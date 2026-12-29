@@ -52,6 +52,9 @@ jobs:
     # Main-only deployment rule over environment-scoped credentials; no manual
     # gate (#ENV-REVIEWERS).
     environment: production-release
+    # Takes no file from a cache another job wrote (github-actions-validate.sh
+    # check 18).
+    cache-mode: none
     permissions:
       contents: write
       id-token: write # cosign keyless signing (GitHub OIDC)
@@ -82,7 +85,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lego/cli/go.mod
-          cache-dependency-path: lego/cli/go.sum
+          cache: false
       - name: validate upstream import pin
         run: bash scripts/ops/bex-cli-validate.sh
       - name: test launcher

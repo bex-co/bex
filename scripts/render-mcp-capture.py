@@ -7,6 +7,11 @@ builds it, drives it through the MCP stdio handshake, and asks it for its own
 `tools/list` -- so the pin records what the server ACTUALLY registers rather
 than what a regex over its source suggests.
 
+The clone and the build get the variables they need and no others. The server
+runs in a container that holds only its own binary: no network, no mount, and
+the two variables it reads. So a tools capture needs Docker running; --results
+starts no server and does not.
+
 Output is deterministic for a given upstream commit: tools and argument names
 are sorted, and every recorded field is derived from the repository. Re-running
 against the same commit produces byte-identical `tools` output.
@@ -42,7 +47,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import uuid
 
 UPSTREAM = "https://github.com/render-oss/render-mcp-server.git"
 REPO = "github.com/render-oss/render-mcp-server"
@@ -108,6 +115,21 @@ def upstream_features(workdir):
     return sorted(set(names))
 
 
+# What git and go get of this process's environment.
+CLONE_ENV = (
+    "PATH", "HOME", "TMPDIR",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO",
+)
+BUILD_ENV = CLONE_ENV + ("GOPROXY", "GOSUMDB", "GOPRIVATE", "GOPATH", "GOCACHE", "GOMODCACHE")
+
+
+def only(names, **fixed):
+    """This process's variables in names, plus the fixed ones."""
+    return {**{name: os.environ[name] for name in names if name in os.environ}, **fixed}
+
+
 def run(cmd, **kw):
     try:
         return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
@@ -118,17 +140,62 @@ def run(cmd, **kw):
         raise
 
 
-def list_tools(binary, features=""):
-    """Start the built server with FEATURES_ENABLED=features and return its
+def checkout(ref, workdir):
+    """Clone upstream at `ref` into workdir and return the pin's source block."""
+    env = only(CLONE_ENV)
+    run(["git", "clone", "--quiet", UPSTREAM, workdir], env=env)
+    run(["git", "checkout", "--quiet", ref], cwd=workdir, env=env)
+    commit = run(["git", "rev-parse", "HEAD"], cwd=workdir, env=env).stdout.strip()
+    commit_date = run(["git", "log", "-1", "--format=%cI", "HEAD"], cwd=workdir, env=env).stdout.strip()
+    return {"repo": REPO, "ref": ref, "commit": commit, "commitDate": commit_date}
+
+
+def docker_arch():
+    """The Docker host's architecture, which Docker names as GOARCH does."""
+    cmd = ["docker", "version", "--format", "{{.Server.Arch}}"]
+    try:
+        return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        raise SystemExit(
+            "render-mcp-capture: Docker is not running; start it and run this again, "
+            "because upstream's server only runs in a container"
+        ) from None
+
+
+def build_image(workdir, arch, image):
+    """Build the checked-out server and import it as an image that holds
+    nothing else."""
+    binary = os.path.join(workdir, "render-mcp-server.bin")
+    # GOTOOLCHAIN=auto: upstream's own go.mod line picks the toolchain.
+    # actions/setup-go exports GOTOOLCHAIN=local, and the job went red
+    # without comparing anything when upstream required go 1.27.5 and
+    # setup-go's 1.27 was 1.27.4 (w6/251).
+    env = only(BUILD_ENV, GOTOOLCHAIN="auto", CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
+    run(["go", "build", "-o", binary, "."], cwd=workdir, env=env)
+    # The container's user is not the file's owner, whatever the umask was.
+    os.chmod(binary, 0o755)
+    rootfs = binary + ".tar"
+    with tarfile.open(rootfs, "w") as tar:
+        tar.add(binary, arcname="server")
+    run(["docker", "import", "--change", 'ENTRYPOINT ["/server"]', rootfs, image])
+
+
+def list_tools(image, features=""):
+    """Start the server's image with FEATURES_ENABLED=features and return its
     normalized tools/list."""
     payload = "".join(json.dumps(m) + "\n" for m in HANDSHAKE)
-    env = dict(os.environ, RENDER_API_KEY="rnd_placeholder_capture_only", FEATURES_ENABLED=features)
     proc = subprocess.run(
-        [binary],
+        [
+            "docker", "run", "--rm", "--interactive", "--name", image, "--pull", "never",
+            "--network", "none", "--read-only", "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges", "--user", "65534:65534",
+            "--env", "RENDER_API_KEY=rnd_placeholder_capture_only",
+            "--env", f"FEATURES_ENABLED={features}",
+            image,
+        ],
         input=payload,
         capture_output=True,
         text=True,
-        env=env,
         timeout=120,
     )
     for line in proc.stdout.splitlines():
@@ -171,27 +238,17 @@ def with_gated_tools(base, gated_by):
 
 def capture(ref):
     """Clone upstream at `ref`, build it, and return (provenance, tools)."""
+    arch = docker_arch()
     workdir = tempfile.mkdtemp(prefix="render-mcp-capture-")
+    image = f"render-mcp-capture-{uuid.uuid4().hex}"
     try:
-        run(["git", "clone", "--quiet", UPSTREAM, workdir])
-        run(["git", "checkout", "--quiet", ref], cwd=workdir)
-        commit = run(["git", "rev-parse", "HEAD"], cwd=workdir).stdout.strip()
-        commit_date = run(
-            ["git", "log", "-1", "--format=%cI", "HEAD"], cwd=workdir
-        ).stdout.strip()
-
-        binary = os.path.join(workdir, "render-mcp-server.bin")
-        # GOTOOLCHAIN=auto: upstream's own go.mod line picks the toolchain.
-        # actions/setup-go exports GOTOOLCHAIN=local, and the job went red
-        # without comparing anything when upstream required go 1.27.5 and
-        # setup-go's 1.27 was 1.27.4 (w6/251).
-        run(["go", "build", "-o", binary, "."], cwd=workdir, env=dict(os.environ, GOTOOLCHAIN="auto"))
+        source = checkout(ref, workdir)
+        build_image(workdir, arch, image)
 
         features = upstream_features(workdir)
         enabled = [f for f in features if f not in DECLINED_FEATURES]
-        tools = with_gated_tools(list_tools(binary), {f: list_tools(binary, f) for f in enabled})
+        tools = with_gated_tools(list_tools(image), {f: list_tools(image, f) for f in enabled})
 
-        source = {"repo": REPO, "ref": ref, "commit": commit, "commitDate": commit_date}
         if features:
             source["features"] = {
                 "captured": enabled,
@@ -199,6 +256,10 @@ def capture(ref):
             }
         return source, tools
     finally:
+        # --rm removes a container that exits; one stopped by the timeout, or by
+        # Ctrl-C, still runs under the image's name.
+        subprocess.run(["docker", "rm", "--force", image], capture_output=True)
+        subprocess.run(["docker", "image", "rm", "--force", image], capture_output=True)
         shutil.rmtree(workdir, ignore_errors=True)
 
 
@@ -457,12 +518,7 @@ def capture_results(ref):
     """Clone upstream at `ref` and return (provenance, results document)."""
     workdir = tempfile.mkdtemp(prefix="render-mcp-results-")
     try:
-        run(["git", "clone", "--quiet", UPSTREAM, workdir])
-        run(["git", "checkout", "--quiet", ref], cwd=workdir)
-        commit = run(["git", "rev-parse", "HEAD"], cwd=workdir).stdout.strip()
-        commit_date = run(
-            ["git", "log", "-1", "--format=%cI", "HEAD"], cwd=workdir
-        ).stdout.strip()
+        source = checkout(ref, workdir)
         raw_types = {}
         for name, (path, fields) in RESULT_TYPES.items():
             with open(os.path.join(workdir, path), encoding="utf-8") as fh:
@@ -479,7 +535,6 @@ def capture_results(ref):
                 entry["fields"] = dict(sorted(fields.items()))
             raw_types[name] = entry
         types = {name: raw_types[name] for name in sorted(raw_types)}
-        source = {"repo": REPO, "ref": ref, "commit": commit, "commitDate": commit_date}
         tools = {}
         for name in sorted(RESULT_FORMS):
             spec = {k: v for k, v in RESULT_FORMS[name].items() if v is not None}

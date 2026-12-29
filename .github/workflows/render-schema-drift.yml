@@ -37,9 +37,13 @@ jobs:
     if: github.event.schedule != '17 6 * * 0,2-6'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
+    # This job builds upstream's main: it needs neither the Actions cache nor a
+    # token in the checkout.
+    cache-mode: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # w6/m157: .pm is 93% of the tree (board evidence); skip it.
           filter: blob:none
           sparse-checkout-cone-mode: false
@@ -53,8 +57,9 @@ jobs:
         with:
           go-version: "1.27"
           cache: false
-      # Builds render-oss/render-mcp-server and reads its own tools/list, so the
-      # comparison is against what upstream actually registers (w1/m70).
+      # Builds render-oss/render-mcp-server, starts it in a container and reads
+      # its own tools/list, so the comparison is against what upstream actually
+      # registers (w1/m70).
       - name: Compare Render's MCP tool surface with the reviewed pin
         run: scripts/render-mcp-drift.sh
 

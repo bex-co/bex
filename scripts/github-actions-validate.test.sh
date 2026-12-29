@@ -454,10 +454,37 @@ assert "commented npx in a credentialed job passes" 0 "$(job_body "$ARM" "      
           # was: npx eas-cli@24.11.0 build
           ./build")"
 
-# --- check 13: every buildx builder boots the reviewed BuildKit pin ---------
-BUILDX='docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1'
+# --- check 18: no Actions cache beside a credential --------------------------
 BUILDKIT_PIN="$(python3 -c 'import json, sys; print(next(r["committed"] for r in json.load(open(sys.argv[1]))["images"] if r["id"] == "helper-buildkit"))' \
   "$root/lego/operator/internal/build/toolchain-freshness.json")"
+cache_job() { # <job lines, the credential included> <uses> [with lines]
+  printf 'jobs:\n  x:\n    runs-on: %s\n%b    steps:\n      - uses: %s\n        with:\n%b' "$ARM" "$1" "$2@$SHA40" "${3:-          key: v\n}"
+}
+RELEASE='    environment: production-release\n'
+PUSHES='    permissions:\n      contents: write\n'
+# RED: an environment, a write token or a secret beside each action that
+# restores a cache by default, or is told to.
+for action in actions/setup-go actions/cache actions/cache/restore docker/setup-qemu-action aquasecurity/setup-trivy aquasecurity/trivy-action; do
+  assert "$action's cache in an environment job fails" 1 "$(cache_job "$RELEASE" "$action")" "ci.yml:6: job x: holds a credential but restores an Actions cache"
+done
+assert "a cache in a write-token job fails" 1 "$(cache_job "$PUSHES" actions/setup-go '          cache-dependency-path: go.sum\n')" "restores an Actions cache"
+assert "a cache in a secret-holding job fails" 1 "$(cache_job '    env:\n      T: ${{ secrets.PRODUCTION_TOKEN }}\n' actions/setup-go)" "restores an Actions cache"
+assert "setup-node with a cache fails" 1 "$(cache_job "$RELEASE" actions/setup-node '          cache: npm\n')" "restores an Actions cache"
+assert "a buildx it downloads is cached and fails" 1 "$(cache_job "$RELEASE" docker/setup-buildx-action "          version: v0.30.0\n          driver-opts: image=$BUILDKIT_PIN\n")" "restores an Actions cache"
+assert "a build that reads the Actions cache fails" 1 "$(cache_job "$PUSHES" docker/build-push-action '          cache-from: type=gha\n')" "restores an Actions cache"
+assert "a cache switched by an expression fails" 1 "$(cache_job "$RELEASE" actions/setup-go '          cache: ${{ inputs.cache }}\n')" "restores an Actions cache"
+assert "a job's own cache-mode wins over the workflow's" 1 "$(printf 'cache-mode: none\n%s' "$(cache_job "$RELEASE    cache-mode: read\n" actions/setup-go)")" "restores an Actions cache"
+# GREEN: the job takes no cache, or the action's own is off.
+assert "cache-mode none on the job passes" 0 "$(cache_job "$RELEASE    cache-mode: none\n" actions/cache)"
+assert "cache-mode none on the workflow passes" 0 "$(printf 'cache-mode: none\n%s' "$(cache_job "$RELEASE" actions/cache)")"
+assert "setup-go without its cache passes" 0 "$(cache_job "$RELEASE" actions/setup-go '          cache: false # built from source\n')"
+assert "setup-qemu without its cache passes" 0 "$(cache_job "$RELEASE" docker/setup-qemu-action '          cache-image: false\n')"
+assert "setup-node without a cache passes" 0 "$(cache_job "$RELEASE" actions/setup-node '          node-version: "24"\n')"
+# GREEN: a job without a credential, a test suite's, keeps its cache.
+assert "a cache in an uncredentialed job passes" 0 "$(cache_job '' actions/setup-go)"
+
+# --- check 13: every buildx builder boots the reviewed BuildKit pin ---------
+BUILDX='docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1'
 OTHER_DIGEST="moby/buildkit:v0.30.0@sha256:$(printf '%064d' 0)"
 buildx_with() { # <driver-opts value>
   job_body "$ARM" "      - uses: $BUILDX
@@ -535,6 +562,17 @@ if grep -Eq "$crit" "$dash" \
   echo "ok: dashboard audit gate present (critical gate + high warn, gate not neutered)"
 else
   echo "FAIL: dashboard-test.yml lost/neutered its yarn npm audit critical-gate + high-warn steps" >&2
+  fails=$((fails + 1))
+fi
+
+# The job that builds Render's MCP server from upstream's main holds no
+# credential, so check 18 does not cover it: it still uses no Actions cache and
+# leaves no token in its checkout.
+drift_job="$(awk '/^  [a-z-]+:$/ { inside = ($1 == "render-mcp:") } inside' "$root/.github/workflows/render-schema-drift.yml")"
+if grep -qx '    cache-mode: none' <<<"$drift_job" && grep -qx '          persist-credentials: false' <<<"$drift_job"; then
+  echo "ok: the render-mcp job uses no cache and leaves no token in its checkout"
+else
+  echo "FAIL: render-schema-drift.yml's render-mcp job needs cache-mode: none and persist-credentials: false" >&2
   fails=$((fails + 1))
 fi
 

@@ -50,6 +50,7 @@
 #     pushes, and its `deploy` job runs one at a time in a fixed group.
 # 17. Whole sparse checkouts: a job whose checkout lists single paths lists
 #     every script its steps run, and every script those run.
+# 18. No cache beside a credential: a credentialed job restores no Actions cache.
 #
 # Setting WORKFLOWS_DIR overrides the scanned tree; the self-test
 # (github-actions-validate.test.sh) points it at fixtures to exercise the
@@ -736,6 +737,11 @@ fi
 # which reads the inventory row itself). Without it buildx boots its default
 # `moby/buildkit:buildx-stable-1`, a moving tag, and builds every image with
 # whatever that tag names that day; no workflow may mention that tag.
+#
+# 18. No cache beside a credential. Another job wrote what an Actions cache
+# holds, and a tool that finds its files there does not check them again. So a
+# job holding a credential sets `cache-mode: none`, which GitHub enforces, or
+# turns the cache off in each action that would restore one.
 tool_pin_violations() {
   local files=() wf
   for wf in $(collect_workflow_files); do
@@ -760,6 +766,13 @@ SECRET = re.compile(r"\$\{\{[^}]*\bsecrets\b")
 HEADER_WRITE = re.compile(r"^  [A-Za-z0-9_-]+:\s*write\b|^permissions:\s*write-all\b")
 JOB_CREDENTIAL = re.compile(r"^    environment:|^      [A-Za-z0-9_-]+:\s*write\b|^    permissions:\s*write-all\b")
 FETCH = re.compile(r"(?<![\w./-])(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx|npm\s+(?:exec|x))(?=\s|$)")
+# The input that turns off the cache an action restores by default.
+CACHE_SWITCH = {
+    "actions/setup-go": "cache",
+    "aquasecurity/setup-trivy": "cache",
+    "aquasecurity/trivy-action": "cache",
+    "docker/setup-qemu-action": "cache-image",
+}
 OUTPUT_REF = re.compile(r"^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.image\s*\}\}$")
 
 def indent(line):
@@ -847,6 +860,26 @@ def pulls_pin(step):
     text = "\n".join(code(line) for _, line in step)
     return PIN in text or re.search(r"native-common-qualify\.py\s+bootstrap\b", text) is not None
 
+def restores_cache(step):
+    text = "\n".join(code(line) for _, line in step)
+    def given(name):
+        match = re.search(rf"^\s+{name}:[ \t]*(.*?)[ \t]*(?:#.*)?$", text, re.M)
+        return match.group(1).strip("\"'") if match else ""
+    uses = re.search(r"uses:\s*([\w./-]+)@", text)
+    action = uses.group(1) if uses else ""
+    if action in CACHE_SWITCH:
+        return given(CACHE_SWITCH[action]) != "false"
+    if action == "actions/setup-node":  # by default only for npm, which no package.json here names
+        return given("cache") != ""
+    if action == "docker/setup-buildx-action":  # only a buildx it downloads
+        return given("version") != "" and given("cache-binary") != "false"
+    return action in ("actions/cache", "actions/cache/restore") or "type=gha" in text
+
+def cache_mode(lines, indent):
+    """The cache-mode key at this indent, or None."""
+    found = (re.match(rf"^{indent}cache-mode:\s*([\w-]+)", line) for _, line in lines)
+    return next((match.group(1) for match in found if match), None)
+
 for path in files:
     try:
         lines = open(path, encoding="utf-8").read().splitlines()
@@ -865,6 +898,10 @@ for path in files:
             for number, line in body:
                 if FETCH.search(code(line)):
                     print(f"{path}:{number}: job {name}: holds a credential but fetches an unlocked package at run time; install it from a lockfile with npm ci and run the installed binary")
+            if (cache_mode(body, "    ") or cache_mode(header, "")) != "none":
+                for start, step in steps(body):
+                    if restores_cache(step):
+                        print(f"{path}:{start}: job {name}: holds a credential but restores an Actions cache; set cache-mode: none on the job")
         earlier = {}
         for start, step in steps(body):
             text = "\n".join(code(l) for _, l in step)
@@ -891,7 +928,7 @@ PY
 }
 tool_pin_problems="$(tool_pin_violations)"
 if [ -n "$tool_pin_problems" ]; then
-  echo "FAIL: a credentialed job fetches an unlocked package, or a buildx builder is not the reviewed BuildKit pin (checks 12-13):" >&2
+  echo "FAIL: a credentialed job fetches an unlocked package or restores an Actions cache, or a buildx builder is not the reviewed BuildKit pin (checks 12, 13 and 18):" >&2
   printf '%s\n' "$tool_pin_problems" >&2
   exit 1
 fi
@@ -1042,7 +1079,7 @@ fi
 # The remaining checks pin the canonical tree's reviewed inventory + deploy.yml
 # wiring; they don't apply to a fixture dir, so stop here under an override.
 if [ "$canonical_tree" -eq 0 ]; then
-  echo "PASS: third-party refs SHA-pinned, Node 20 absent, hosted-runner contract, credential boundary, public-fork isolation, production-secret confinement, locked credentialed tools, pinned BuildKit and bounded jobs (when requested) intact (fixture: $WORKFLOWS_DIR)"
+  echo "PASS: third-party refs SHA-pinned, Node 20 absent, hosted-runner contract, credential boundary, public-fork isolation, production-secret confinement, locked credentialed tools without an Actions cache, pinned BuildKit and bounded jobs (when requested) intact (fixture: $WORKFLOWS_DIR)"
   exit 0
 fi
 
@@ -1153,4 +1190,4 @@ if [ "$(grep -RhE '^    runs-on: (ubuntu-24\.04-arm|ubuntu-latest)[[:space:]]*$'
   exit 1
 fi
 
-echo "PASS: third-party actions SHA-pinned, reviewed inventory current, Node 20 absent, Gitleaks + supersession wiring intact, admin.conf fetchers host-key pinned with valid kubeconfig lifetimes, GitHub-hosted runner contract, bounded uncredentialed jobs, credential boundary, public-fork isolation, production-secret confinement, locked credentialed tools and pinned BuildKit intact"
+echo "PASS: third-party actions SHA-pinned, reviewed inventory current, Node 20 absent, Gitleaks + supersession wiring intact, admin.conf fetchers host-key pinned with valid kubeconfig lifetimes, GitHub-hosted runner contract, bounded uncredentialed jobs, credential boundary, public-fork isolation, production-secret confinement, locked credentialed tools without an Actions cache and pinned BuildKit intact"

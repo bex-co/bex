@@ -97,6 +97,9 @@ jobs:
     # toolchain step it holds.
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Takes no file from a cache another job wrote (github-actions-validate.sh
+    # check 18).
+    cache-mode: none
     outputs:
       key: ${{ steps.publish.outputs.key }}
       digest: ${{ steps.publish.outputs.digest }}
@@ -117,9 +120,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lego/operator/go.mod
-          cache-dependency-path: |
-            lego/operator/go.sum
-            lego/types/go.sum
+          cache: false
       - name: Make the copy and start a build's state from it
         run: bash scripts/native-ready-image.sh make "$RUNNER_TEMP/ready"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

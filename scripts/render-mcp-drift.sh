@@ -10,9 +10,10 @@
 # contractual surface, while descriptions and annotations drift editorially and
 # would otherwise fire this job on non-contractual churn. Refreshing the pin's
 # own `pin`/`source` metadata therefore never registers as drift. The capture
-# starts upstream once per FEATURES_ENABLED feature it knows (w5/m774), so a
-# tool upstream registers only behind a feature is compared with its
-# `feature`, and a new feature's tools show up as added.
+# starts upstream in a container, so it needs Docker running, and once per
+# FEATURES_ENABLED feature it knows (w5/m774), so a tool upstream registers only
+# behind a feature is compared with its `feature`, and a new feature's tools
+# show up as added.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -45,8 +46,9 @@ fi
 upstream="$(mktemp -t bex-render-mcp.XXXXXX)"
 trap 'rm -f "$upstream"' EXIT
 
-# Builds upstream at $ref and reads its own tools/list over the MCP stdio
-# handshake, so the comparison is against what the server actually registers.
+# Builds upstream at $ref, starts it in a container and reads its own tools/list
+# over the MCP stdio handshake, so the comparison is against what the server
+# actually registers.
 "$capture" --ref "$ref" --tools-only --out "$upstream"
 
 if diff -u \
@@ -89,7 +91,7 @@ Upstream's MCP tool surface moved away from the reviewed pin
                  tool may now be Divergent: fix its arguments, or record the
                  reason in mcpAcceptedDivergences (same file).
 
-Then refresh the pin — never by hand-editing its tools array:
+Then refresh the pin, with Docker running — never by hand-editing its tools array:
 
   scripts/render-mcp-capture.py --ref <upstream commit> --out /tmp/render-mcp.json
   # copy .source and .tools from /tmp/render-mcp.json into the pin, bump

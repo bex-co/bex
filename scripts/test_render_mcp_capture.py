@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/render-mcp-capture.py's feature-gated capture (w5/m774).
+"""Unit tests for scripts/render-mcp-capture.py.
 
 Network-free: the upstream server is not built. What is under test is how the
 capture reads upstream's cmd/features.go and merges each feature's tools/list
-into the pin.
+into the pin (w5/m774), and what the processes it starts get of this machine.
 """
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -106,28 +108,112 @@ class WithGatedToolsTest(unittest.TestCase):
         self.assertEqual({t["name"]: t.get("feature") for t in merged}["suspend_service"], "a-feature")
 
 
-class BuildToolchainTest(unittest.TestCase):
-    """w6/251: upstream's go.mod moved to go 1.27.5 while setup-go gave 1.27.4
-    with GOTOOLCHAIN=local, and the drift job went red without comparing."""
+class CaptureProcessesTest(unittest.TestCase):
+    """What the clone, the build and the server get of this machine. Every
+    process a capture starts is recorded here instead of started."""
 
-    def test_upstream_is_built_with_the_toolchain_its_go_mod_names(self):
-        calls = []
+    # A caller's environment: what the clone needs, what only the build needs,
+    # and what neither may see.
+    CLONE = {"PATH": "/usr/bin", "HOME": "/home/dev", "HTTPS_PROXY": "http://proxy:3128", "SSL_CERT_FILE": "/etc/ca.pem"}
+    BUILD = {"GOPROXY": "https://goproxy.example", "GOMODCACHE": "/home/dev/mod"}
+    OTHER = {"SYNTHETIC_TOKEN": "stays-here", "SSH_AUTH_SOCK": "/tmp/agent", "GOFLAGS": "-mod=mod"}
+
+    def capture(self, serve=None):
+        """Run a capture; serve(cmd) replaces what `docker run` answers."""
+        self.calls, self.image_files = [], None
+        answer = json.dumps({"id": 2, "result": {"tools": [{"name": "get_service"}]}})
 
         def fake_run(cmd, **kw):
-            calls.append((cmd, kw))
-            return subprocess.CompletedProcess(cmd, 0, stdout="0123abc\n", stderr="")
+            self.calls.append((cmd, kw))
+            stdout = ""
+            if cmd[:2] == ["git", "clone"]:
+                self.workdir = cmd[-1]
+                os.makedirs(os.path.join(self.workdir, "cmd"))
+                Path(self.workdir, "cmd", "features.go").write_text(FEATURES_GO, encoding="utf-8")
+            elif cmd[:2] == ["go", "build"]:
+                Path(cmd[cmd.index("-o") + 1]).touch(mode=0o700)
+            elif cmd[:2] == ["docker", "version"]:
+                stdout = "arm64\n"
+            elif cmd[:2] == ["docker", "import"]:
+                with tarfile.open(cmd[-2]) as tar:
+                    self.image_files = {member.name: member.mode & 0o777 for member in tar}
+            elif cmd[:2] == ["docker", "run"]:
+                stdout = serve(cmd) if serve else answer
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
 
-        with (
-            mock.patch.dict(os.environ, {"GOTOOLCHAIN": "local"}),
-            mock.patch.object(capture, "run", fake_run),
-            mock.patch.object(capture, "list_tools", return_value=[]),
-            mock.patch.object(capture, "upstream_features", return_value=[]),
-        ):
-            capture.capture("main")
+        # GOTOOLCHAIN=local is what actions/setup-go exports.
+        environ = {**self.CLONE, **self.BUILD, **self.OTHER, "GOTOOLCHAIN": "local"}
+        with mock.patch.dict(os.environ, environ, clear=True), mock.patch.object(capture.subprocess, "run", fake_run):
+            return capture.capture("main")
 
-        builds = [kw for cmd, kw in calls if cmd[:2] == ["go", "build"]]
-        self.assertEqual(len(builds), 1)
-        self.assertEqual(builds[0].get("env", {}).get("GOTOOLCHAIN"), "auto")
+    def started(self, *prefix):
+        return [(cmd, kw) for cmd, kw in self.calls if cmd[: len(prefix)] == list(prefix)]
+
+    def test_git_gets_only_the_clone_variables(self):
+        self.capture()
+        self.assertEqual([kw.get("env") for _, kw in self.started("git")], [self.CLONE] * 4)
+
+    def test_the_build_gets_only_its_variables(self):
+        # GOTOOLCHAIN=auto, not the caller's local (w6/251): upstream's go.mod
+        # moved to go 1.27.5 while setup-go gave 1.27.4, and the drift job went
+        # red without comparing.
+        self.capture()
+        want = {**self.CLONE, **self.BUILD, "GOTOOLCHAIN": "auto", "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "arm64"}
+        self.assertEqual([kw.get("env") for _, kw in self.started("go")], [want])
+
+    def test_the_image_holds_only_the_server(self):
+        self.capture()
+        self.assertEqual(self.image_files, {"server": 0o755})
+
+    def test_the_server_runs_without_network_files_or_other_variables(self):
+        self.capture()
+        starts = [cmd for cmd, _ in self.started("docker", "run")]
+        image = starts[0][-1]
+        # The whole command: one more option could be a mount or a network.
+        self.assertEqual(
+            starts,
+            [
+                [
+                    *("docker", "run", "--rm", "--interactive", "--name", image, "--pull", "never"),
+                    *("--network", "none", "--read-only", "--cap-drop", "ALL"),
+                    *("--security-opt", "no-new-privileges", "--user", "65534:65534"),
+                    *("--env", "RENDER_API_KEY=rnd_placeholder_capture_only"),
+                    *("--env", f"FEATURES_ENABLED={features}", image),
+                ]
+                for features in ("", "service-suspend", "sole-workspace")
+            ],
+        )
+
+    def assert_nothing_left(self):
+        image = self.started("docker", "import")[0][0][-1]
+        self.assertEqual(
+            [cmd for cmd, _ in self.calls[-2:]],
+            [["docker", "rm", "--force", image], ["docker", "image", "rm", "--force", image]],
+        )
+        self.assertFalse(os.path.exists(self.workdir))
+
+    def test_a_capture_leaves_nothing_behind(self):
+        self.capture()
+        self.assert_nothing_left()
+
+    def test_a_server_that_hangs_leaves_nothing_behind(self):
+        def hang(cmd):
+            raise subprocess.TimeoutExpired(cmd, 120)
+
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.capture(serve=hang)
+        self.assert_nothing_left()
+
+    def test_without_docker_nothing_is_cloned(self):
+        for failure in (FileNotFoundError("docker"), subprocess.CalledProcessError(1, "docker", stderr="no daemon")):
+            with (
+                self.subTest(failure=failure),
+                mock.patch.object(capture.subprocess, "run", side_effect=failure) as started,
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                capture.capture("main")
+            self.assertIn("Docker is not running", str(stopped.exception))
+            self.assertEqual(started.call_count, 1)
 
 
 class NormalizeTest(unittest.TestCase):
