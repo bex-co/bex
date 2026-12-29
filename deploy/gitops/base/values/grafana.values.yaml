@@ -8181,6 +8181,72 @@ dashboards:
                "targetBlank": true
               }
              ]
+            },
+            {
+             "id": 16,
+             "type": "timeseries",
+             "title": "Edge open connections",
+             "description": "Open connections through the edge load balancer: HTTP, HTTPS and SSH as Traefik counts them, and external Postgres and Key Value clients as half of the datastore proxies' sockets (12 with no client). All of them share the load balancer's one limit, 10,000 on lb11. EdgeConnectionsOverHalf pages at 5,000 (red line). No data means nothing counts them: EdgeConnectionCountMissing.",
+             "gridPos": { "h": 9, "w": 16, "x": 0, "y": 63 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "short",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "green", "value": null },
+                      { "color": "red", "value": 5000 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "bex:edge_open_connections",
+                 "legendFormat": "all"
+                },
+                {
+                 "refId": "B",
+                 "expr": "sum by (entrypoint) (traefik_open_connections{entrypoint=~\"web|websecure|ssh\"})",
+                 "legendFormat": "{{entrypoint}}"
+                },
+                {
+                 "refId": "C",
+                 "expr": "sum by (container) (container_sockets{namespace=\"bex-system\",container=~\"(kv|pg)-sni-proxy\"}) / 2",
+                 "legendFormat": "{{container}}"
+                }
+              ],
+             "links": [
+              {
+               "title": "Edge load balancer size runbook",
+               "url": "https://github.com/bex-co/bex/blob/main/docs/runbooks/edge-load-balancer-size.md",
+               "targetBlank": true
+              }
+             ]
+            },
+            {
+             "id": 17,
+             "type": "timeseries",
+             "title": "Public Key Value stores by plan",
+             "description": "KeyValuePlanCanFillEdge fires while a store on pro_plus or a larger plan is public: it may hold as many external connections as the whole edge load balancer takes.",
+             "gridPos": { "h": 9, "w": 8, "x": 16, "y": 63 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0, "decimals": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "count by (plan) (bex_keyvalue_info{public=\"true\"})",
+                 "legendFormat": "{{plan}}"
+                }
+              ]
             }
           ]
         }

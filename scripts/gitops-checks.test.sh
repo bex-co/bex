@@ -287,14 +287,18 @@ refuses $backup_key "> secrets age1" "$operator_key |= sub(\"q\", \"p\")"
 refuses $backup_key "BEX_BACKUP_AGE_PUBLIC_KEY is '', not one age public key" "$operator_key = \"\""
 refuses $backup_key "< secrets/openbao-backup" \
   'del(select(.kind == "CronJob" and .metadata.name == "openbao-backup") | .spec.jobTemplate.spec.template.spec.initContainers[].envFrom)' argo-sources
+# refuses_file CHECK VARIABLE FILE MESSAGE SED_EDIT: CHECK, which reads FILE or
+# the path in VARIABLE, with FILE changed by SED_EDIT.
+refuses_file() {
+  local check="scripts/gitops-checks/$1.sh"
+  sed "$5" "$3" >"$tmp/file"
+  ! cmp -s "$3" "$tmp/file" || fail "the edit for $1 changed nothing: $5"
+  if env "$2=$tmp/file" GITOPS_RENDERS="$tmp/good" bash "$check" >"$tmp/out" 2>&1; then fail "$1 passes a $3 with: $5"; fi
+  grep -qF "$4" "$tmp/out" || fail "$1 did not say '$4': $(cat "$tmp/out")"
+}
 # refuses_workflow CHECK MESSAGE SED_EDIT: CHECK with deploy.yml changed by SED_EDIT.
 refuses_workflow() {
-  sed "$3" .github/workflows/deploy.yml >"$tmp/deploy.yml"
-  ! cmp -s .github/workflows/deploy.yml "$tmp/deploy.yml" || fail "the edit for $1 changed nothing: $3"
-  if DEPLOY_WORKFLOW="$tmp/deploy.yml" GITOPS_RENDERS="$tmp/good" bash "scripts/gitops-checks/$1.sh" >"$tmp/out" 2>&1; then
-    fail "$1 passes a deploy.yml with: $3"
-  fi
-  grep -qF "$2" "$tmp/out" || fail "$1 did not say '$2': $(cat "$tmp/out")"
+  refuses_file "$1" DEPLOY_WORKFLOW .github/workflows/deploy.yml "$2" "$3"
 }
 refuses_workflow $argocd "patches a workload's scheduling after the apply" \
   $'/-f "$argo_manifest"/a\\\n          kubectl -n argocd patch deployment "$d" --type strategic -p "$SCHED"'
@@ -380,6 +384,25 @@ if GITOPS_BASE=deploy/gitops/overlays/prod GITOPS_RENDERS="$tmp/good" bash "scri
   fail "$egress passes with the policy in base"
 fi
 grep -qF "it belongs in overlays/prod" "$tmp/out" || fail "$egress did not say where the policy belongs: $(cat "$tmp/out")"
+
+fits=edge-connections-fit-load-balancer
+rule_pack='(select(.kind == "ConfigMap" and .metadata.name == "prometheus-alerting-rules") | .data["alerting_rules.yml"])'
+refuses $fits "at half of lb11's limit, it is 'bex:edge_open_connections > 5000'" \
+  "$rule_pack |= sub(\"edge_open_connections > 5000\"; \"edge_open_connections > 9000\")" prod-apps
+refuses $fits "for the Key Value plans with at least lb11's limit" "$rule_pack |= sub(\"pro_plus.pro_max\"; \"pro_max\")" prod-apps
+refuses $fits "EdgeConnectionsOverHalf is ''" "$rule_pack |= sub(\"alert: EdgeConnectionsOverHalf\"; \"alert: Renamed\")" prod-apps
+exceptions=docs/ADR018/other-datastores-storage.md tiers=lego/types/tiers/tiers.yaml
+limits=lego/types/tiers/connlimit/connlimit.go terraform=infra/terraform/main.tf
+refuses_file $fits EXCEPTIONS $exceptions \
+  "should record 'the edge's \`lb11\` takes 10,000 connections and \`pro_max\` is sold with 20,000', and records 'no exception'" \
+  "s/the edge's \`lb11\` takes/the edge takes/"
+# A plan back on sale, one sold with more, and a larger type, with the exception as it was.
+refuses_file $fits TIERS $tiers "the largest plan on sale is 50g, with 50,000 connections" "/^valkey:/,\$s/paused: true/paused: false/"
+refuses_file $fits CONNECTION_LIMITS $limits "takes 10,000 connections and \`pro_max\` is sold with 30,000'" '/"pro_max": /s/20000/30000/'
+refuses_file $fits CONNECTION_LIMITS $limits "(<) and $tiers (>) differ" '/"pro_max": /d'
+refuses_file $fits TERRAFORM_MAIN $terraform "should record 'no exception'" 's/"lb11"/"lb21"/'
+refuses_file $fits TERRAFORM_MAIN $terraform "at half of lb31's limit, it is 'bex:edge_open_connections > 20000'" 's/"lb11"/"lb31"/'
+refuses_file $fits TERRAFORM_MAIN $terraform "knows no connection limit for the edge's load_balancer_type 'lb12'" 's/"lb11"/"lb12"/'
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"

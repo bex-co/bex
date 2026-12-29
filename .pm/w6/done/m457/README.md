@@ -47,7 +47,7 @@ Recorded in [ADR009 § External connection admission](../../../../docs/ADR009-po
 
 Production on 2026-11-17: 3 platform replicas per proxy, at most 41 MB used by any of them in the last 4 days, and no rejection of any reason in Prometheus' retention. One public database (`basic-1gb`) and one public store (`starter`); `max_connections` 100 and `superuser_reserved_connections` 3 on the database.
 
-**Not in scope, filed:** the edge load balancer admits 10,000 connections across all five listeners, fewer than a `pro_plus` or `pro_max` store or the pooled URL holds on Render ([w6/136](../../136.md), a cost decision).
+**Not in scope, filed:** the edge load balancer admits 10,000 connections across all five listeners, fewer than a `pro_plus` or `pro_max` store or the pooled URL holds on Render ([w6/136](../136.md), a cost decision).
 
 ## Progress — 2026-11-17 (t001–t004, t008, t009)
 

@@ -571,7 +571,7 @@ def verify_edge_and_container_names(prometheus):
     read = {
         "traefik": {"traefik_router_request_duration_seconds_bucket", "traefik_router_requests_total",
                     "traefik_router_responses_bytes_total", "traefik_service_request_duration_seconds_bucket",
-                    "traefik_service_requests_total",
+                    "traefik_service_requests_total", "traefik_open_connections",
                     # Dates the counters of the HTTP egress windows (egressquery).
                     "process_start_time_seconds"},
         "kubernetes-cadvisor": {f"container_{name}" for name in (
@@ -584,6 +584,11 @@ def verify_edge_and_container_names(prometheus):
         rows = [{"__name__": name, "namespace": "tea-a", "pod": "p", "container": "app", "name": "c1"} for name in names]
         kept = [row for row in rows if relabel(jobs[job], row) == row]
         assert {row["__name__"] for row in kept} == read[job], f"{job} must store exactly the names something reads"
+    # bex:edge_open_connections reads the datastore proxies' sockets, and nothing any other container's (w6/136).
+    for namespace, container, stored in (("bex-system", "kv-sni-proxy", True), ("bex-system", "pg-sni-proxy", True),
+                                         ("bex-system", "manager", False), ("tea-a", "kv-sni-proxy", False)):
+        row = {"__name__": "container_sockets", "namespace": namespace, "pod": "p", "container": container, "name": "c1"}
+        assert relabel(jobs["kubernetes-cadvisor"], row) == (row if stored else None), row
 
 
 def verify_filesystem_collector(resources, prometheus, environment):

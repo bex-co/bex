@@ -1,0 +1,126 @@
+# w6/136: the edge load balancer's connections and the plans that can fill it.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+tests:
+  - name: over 5,000 connections across every listener page after five minutes
+    interval: 1m
+    input_series:
+      # 1,900 + 1,900 + 100 + 60 on Traefik; its metrics and dashboard
+      # entrypoints are not behind the load balancer.
+      - series: traefik_open_connections{job="traefik",pod="traefik-a",entrypoint="websecure",protocol="TCP"}
+        values: 1900x20
+      - series: traefik_open_connections{job="traefik",pod="traefik-b",entrypoint="websecure",protocol="TCP"}
+        values: 1900x20
+      - series: traefik_open_connections{job="traefik",pod="traefik-a",entrypoint="web",protocol="TCP"}
+        values: 100x20
+      - series: traefik_open_connections{job="traefik",pod="traefik-a",entrypoint="ssh",protocol="TCP"}
+        values: 60x20
+      - series: traefik_open_connections{job="traefik",pod="traefik-a",entrypoint="metrics",protocol="TCP"}
+        values: 9000x20
+      # 1,600 + 500 streams, each two sockets.
+      - series: container_sockets{job="kubernetes-cadvisor",namespace="bex-system",pod="bex-kv-sni-proxy-a",container="kv-sni-proxy"}
+        values: 1000x5 3200x15
+      - series: container_sockets{job="kubernetes-cadvisor",namespace="bex-system",pod="bex-pg-sni-proxy-a",container="pg-sni-proxy"}
+        values: 1000x20
+      # A tenant's container of the same name is not the proxy.
+      - series: container_sockets{job="kubernetes-cadvisor",namespace="tea-a",pod="app",container="kv-sni-proxy"}
+        values: 9000x20
+    promql_expr_test:
+      - expr: bex:edge_open_connections
+        eval_time: 5m
+        exp_samples:
+          - labels: bex:edge_open_connections
+            value: 4960
+      - expr: bex:edge_open_connections
+        eval_time: 6m
+        exp_samples:
+          - labels: bex:edge_open_connections
+            value: 6060
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: EdgeConnectionsOverHalf
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: EdgeConnectionsOverHalf
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "The edge holds 6060 open connections, over half of what its load balancer takes"
+              description: "At the load balancer's limit every new connection to every site, SSH session and external database fails. Find out whether it is an attack or growth, then ask the user for a larger load balancer. Runbook: docs/runbooks/edge-load-balancer-size.md"
+      - eval_time: 20m
+        alertname: EdgeConnectionCountMissing
+        exp_alerts: []
+  - name: the day's peak with no external datastore client is quiet
+    interval: 1m
+    input_series:
+      - series: traefik_open_connections{job="traefik",pod="traefik-a",entrypoint="websecure",protocol="TCP"}
+        values: 409x20
+      - series: container_sockets{job="kubernetes-cadvisor",namespace="bex-system",pod="bex-kv-sni-proxy-a",container="kv-sni-proxy"}
+        values: 4x20
+    promql_expr_test:
+      - expr: bex:edge_open_connections
+        eval_time: 10m
+        exp_samples:
+          - labels: bex:edge_open_connections
+            value: 411
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: EdgeConnectionsOverHalf
+        exp_alerts: []
+  - name: a count that lost one of its two sources says so after half an hour
+    interval: 1m
+    input_series:
+      - series: traefik_open_connections{job="traefik",pod="traefik-a",entrypoint="websecure",protocol="TCP"}
+        values: 6000x60
+      - series: container_sockets{job="kubernetes-cadvisor",namespace="bex-system",pod="bex-kv-sni-proxy-a",container="kv-sni-proxy"}
+        values: 4x5 stale
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: EdgeConnectionCountMissing
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: EdgeConnectionCountMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Nothing counts the edge's open connections"
+              description: "EdgeConnectionsOverHalf cannot fire: traefik_open_connections (job traefik) or container_sockets of the datastore proxies (job kubernetes-cadvisor) has had no sample for 30m. Look for a Traefik or Kubernetes upgrade that renamed one, and at both jobs' keep rules in deploy/gitops/base/prometheus.yaml. Runbook: docs/runbooks/edge-load-balancer-size.md"
+  - name: a public store on a plan that can fill the edge is named by its plan
+    interval: 1m
+    input_series:
+      - series: bex_keyvalue_info{namespace="tea-a",name="red-a",plan="pro_max",public="true"}
+        values: 1x30
+      - series: bex_keyvalue_info{namespace="tea-b",name="red-b",plan="pro_max",public="true"}
+        values: 1x30
+      # Internal only, and a smaller plan.
+      - series: bex_keyvalue_info{namespace="tea-a",name="red-c",plan="pro_plus"}
+        values: 1x30
+      - series: bex_keyvalue_info{namespace="tea-a",name="red-d",plan="pro",public="true"}
+        values: 1x30
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: KeyValuePlanCanFillEdge
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: KeyValuePlanCanFillEdge
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              plan: pro_max
+            exp_annotations:
+              summary: "2 public Key Value store(s) on pro_max, a plan that can fill the edge load balancer"
+              description: "The plan is sold with at least as many connections as the edge load balancer takes for all of bex, so its external clients could leave none for anyone else. Ask the user for a larger load balancer. Runbook: docs/runbooks/edge-load-balancer-size.md"
+  - name: production's stores of 2026-12-29 are quiet
+    interval: 1m
+    input_series:
+      - series: bex_keyvalue_info{namespace="tea-a",name="red-a",plan="starter",public="true"}
+        values: 1x30
+      - series: bex_keyvalue_info{namespace="tea-b",name="red-b",plan="starter"}
+        values: 1x30
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: KeyValuePlanCanFillEdge
+        exp_alerts: []

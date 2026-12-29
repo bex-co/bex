@@ -134,6 +134,7 @@ spec:
             - ^bex_cnpg_backup_stopped_at_seconds$
             - ^bex_cnpg_cluster_info$
             - ^bex_cnpg_cluster_ready_instance$
+            - ^bex_keyvalue_info$
             - ^kube_cronjob_created$
             - ^kube_cronjob_spec_suspend$
             - ^kube_cronjob_status_last_successful_time$
@@ -165,8 +166,9 @@ spec:
             - ^kube_statefulset_replicas$
             - ^kube_statefulset_status_replicas_ready$
           # CNPG Backup/Cluster objects for base-backup age (w3/m174, ADR031)
-          # and a failover that does not finish (w1/297, ADR009), and CAPH's HCloudMachines for the servers Hetzner refused
-          # (w10/m1183). Neither holds a secret.
+          # and a failover that does not finish (w1/297, ADR009), CAPH's HCloudMachines for the servers Hetzner refused
+          # (w10/m1183), and the KeyValues for the plans that can fill the edge
+          # load balancer (w6/136). None holds a secret.
           rbac:
             extraRules:
               - apiGroups: [postgresql.cnpg.io]
@@ -174,6 +176,9 @@ spec:
                 verbs: [list, watch]
               - apiGroups: [infrastructure.cluster.x-k8s.io]
                 resources: [hcloudmachines]
+                verbs: [list, watch]
+              - apiGroups: [app.bex.co]
+                resources: [keyvalues]
                 verbs: [list, watch]
           customResourceState:
             enabled: true
@@ -258,6 +263,23 @@ spec:
                               reason: [reason]
                               condition_message: [message]
                             valueFrom: [status]
+                  # KeyValuePlanCanFillEdge reads it (w6/136). A store that is
+                  # not public has no public label.
+                  - groupVersionKind: { group: app.bex.co, version: v1alpha1, kind: KeyValue }
+                    metricNamePrefix: bex_keyvalue
+                    labelsFromPath:
+                      namespace: [metadata, namespace]
+                      name: [metadata, name]
+                    metrics:
+                      - name: info
+                        help: "Existing Key Value stores."
+                        each:
+                          type: Info
+                          info:
+                            labelsFromPath:
+                              uid: [metadata, uid]
+                              plan: [spec, plan]
+                              public: [spec, public]
           nodeSelector:
             bex.co/pool: platform
           tolerations:
@@ -625,7 +647,7 @@ spec:
                   # its name here: scripts/obs-scrape-keep-check.sh fails one
                   # that is missing.
                   - source_labels: [__name__]
-                    regex: traefik_router_(request_duration_seconds_bucket|requests_total|responses_bytes_total)|traefik_service_(request_duration_seconds_bucket|requests_total)|process_start_time_seconds|bex_edge_(drained|codec_(bytes|limit_bytes|fallbacks_total))
+                    regex: traefik_router_(request_duration_seconds_bucket|requests_total|responses_bytes_total)|traefik_service_(request_duration_seconds_bucket|requests_total)|traefik_open_connections|process_start_time_seconds|bex_edge_(drained|codec_(bytes|limit_bytes|fallbacks_total))
                     action: keep
               - job_name: traefik-websocket-meter
                 scrape_interval: 15s
@@ -743,17 +765,28 @@ spec:
                   - source_labels: [__tmp_sandbox_pod]
                     regex: (.+)
                     target_label: __name__
+                  # A proxied datastore connection is two of its SNI proxy's
+                  # sockets, which is how bex:edge_open_connections counts the
+                  # external Postgres and Key Value clients (w6/136). Nothing
+                  # reads another container's sockets.
+                  - source_labels: [__name__, namespace, container]
+                    regex: container_sockets;bex-system;(kv|pg)-sni-proxy
+                    target_label: __tmp_proxy_sockets
+                    replacement: "1"
+                  - source_labels: [__name__, __tmp_proxy_sockets]
+                    regex: container_sockets;
+                    action: drop
                   # Of what is left, only the names something reads (w27/009),
                   # the two renamed above included. A new reader adds its name
                   # here: scripts/obs-scrape-keep-check.sh fails one that is
                   # missing.
                   - source_labels: [__name__]
-                    regex: container_cpu_(usage_seconds|cfs_periods|cfs_throttled_periods)_total|container_memory_(working_set_bytes|rss|cache)|container_fs_(reads|writes)(_bytes)?_total|container_network_(receive|transmit)_bytes_total|sandbox_pod_(cpu_usage_seconds_total|memory_working_set_bytes)
+                    regex: container_cpu_(usage_seconds|cfs_periods|cfs_throttled_periods)_total|container_memory_(working_set_bytes|rss|cache)|container_fs_(reads|writes)(_bytes)?_total|container_network_(receive|transmit)_bytes_total|container_sockets|sandbox_pod_(cpu_usage_seconds_total|memory_working_set_bytes)
                     action: keep
                   - source_labels: [container, __tmp_datastore_network, __tmp_sandbox_pod]
                     regex: ";;"
                     action: drop
-                  - regex: __tmp_datastore_network|__tmp_sandbox_pod
+                  - regex: __tmp_datastore_network|__tmp_sandbox_pod|__tmp_proxy_sockets
                     action: labeldrop
               # The alert pipeline watches itself (w3/m174).
               - job_name: prometheus

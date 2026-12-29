@@ -24,6 +24,7 @@ on:
       # Files outside them that gitops-validate.sh and the scripts it runs
       # read or grep (scripts/ci_test_inputs.py finds them).
       - ".env.example"
+      - "docs/ADR018/other-datastores-storage.md"
       - "docs/ADR112-object-storage.md"
       - "infra/clusterapi/**"
       - "infra/packer/bex-worker.pkr.hcl"
@@ -50,6 +51,7 @@ on:
       # Files outside them that gitops-validate.sh and the scripts it runs
       # read or grep (scripts/ci_test_inputs.py finds them).
       - ".env.example"
+      - "docs/ADR018/other-datastores-storage.md"
       - "docs/ADR112-object-storage.md"
       - "infra/clusterapi/**"
       - "infra/packer/bex-worker.pkr.hcl"

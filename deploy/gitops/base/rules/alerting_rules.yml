@@ -1702,6 +1702,48 @@ groups:
           summary: "A public datastore proxy is shedding connections ({{ $labels.job }}, {{ $labels.reason }})"
           description: "bex-pg-proxy or bex-kv-proxy has refused connections for over ten minutes. reason=global means the process is full, handshake means one network holds its share of unfinished handshakes, source is the per-client cap (off unless set), resource means one datastore hostname holds twice its server's connection limit, so its own clients are already being refused by the server, and workspace means one workspace's datastores together hold its share of the process (2,048), so its next clients are refused and nobody else's. A flood or a misbehaving client, or for workspace a customer who has outgrown the share (ADR018, Datastore connection limits by plan); the caps are BEX_PROXY_* and BEX_KV_PROXY_* (lego/operator/internal/sniproxy/env.go). Debug: kubectl -n bex-system logs -l app.bex.co/component=pg-sni-proxy | grep rejected (and kv-sni-proxy)."
 
+      # The edge load balancer takes a fixed number of connections for all five
+      # of its listeners together, and past it no customer's site, SSH session or
+      # external database gets a new one. A larger type costs money, so it waits
+      # until these alerts ask for it (w6/136, ADR009 § External connection
+      # admission). Hetzner serves the count only through its API, so this adds
+      # up what the edge hands on: Traefik's open connections on the HTTP, HTTPS
+      # and SSH entrypoints, and one connection for every two sockets of the
+      # datastore proxies. Each idle proxy keeps about four sockets of its own,
+      # so the six of them read as 12 connections with no client.
+      - record: bex:edge_open_connections
+        expr: |
+          sum(traefik_open_connections{entrypoint=~"web|websecure|ssh"})
+          + sum(container_sockets{namespace="bex-system",container=~"(kv|pg)-sni-proxy"}) / 2
+      # scripts/gitops-checks/edge-connections-fit-load-balancer.sh holds this
+      # threshold to half of the type's limit, and the plans below to those sold
+      # with at least the whole of it. It pages because the count follows the
+      # day, so a warning could clear before the morning's digest.
+      - alert: EdgeConnectionsOverHalf
+        expr: bex:edge_open_connections > 5000
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The edge holds {{ $value | printf \"%.0f\" }} open connections, over half of what its load balancer takes"
+          description: "At the load balancer's limit every new connection to every site, SSH session and external database fails. Find out whether it is an attack or growth, then ask the user for a larger load balancer. Runbook: docs/runbooks/edge-load-balancer-size.md"
+      - alert: EdgeConnectionCountMissing
+        expr: absent(bex:edge_open_connections)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nothing counts the edge's open connections"
+          description: "EdgeConnectionsOverHalf cannot fire: traefik_open_connections (job traefik) or container_sockets of the datastore proxies (job kubernetes-cadvisor) has had no sample for 30m. Look for a Traefik or Kubernetes upgrade that renamed one, and at both jobs' keep rules in deploy/gitops/base/prometheus.yaml. Runbook: docs/runbooks/edge-load-balancer-size.md"
+      - alert: KeyValuePlanCanFillEdge
+        expr: count by (plan) (bex_keyvalue_info{plan=~"pro_plus|pro_max|pro_ultra|50g",public="true"}) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} public Key Value store(s) on {{ $labels.plan }}, a plan that can fill the edge load balancer"
+          description: "The plan is sold with at least as many connections as the edge load balancer takes for all of bex, so its external clients could leave none for anyone else. Ask the user for a larger load balancer. Runbook: docs/runbooks/edge-load-balancer-size.md"
+
       # prometheus-backup (w7/m1096) runs every 2 hours but shares the family's
       # 26h, by choice. Its blocks stay on the server for 30 days and the next
       # run that succeeds uploads every one it missed, so a stalled backup
