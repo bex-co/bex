@@ -9,8 +9,8 @@
 #   - Apps: set app.bex.co/last-active and app.bex.co/wake-started to a UTC
 #     RFC 3339 time, nothing else (no spec, label, finalizer or other
 #     annotation);
-#   - Deployments: raise spec.replicas from none or zero to exactly one, nothing
-#     else.
+#   - Deployments: raise spec.replicas from none or zero to exactly one, on an
+#     App's Deployment only, nothing else.
 #
 # Every other write by it, CREATE and DELETE included, is denied. What the
 # activator really writes is lego/operator/cmd/activator/main.go (wake).
@@ -68,12 +68,15 @@ spec:
             : (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k])) &&
         variables.oldAnnotations.all(k, k in variables.annotations)
     # A Deployment may differ only in spec.replicas, from none or zero to one;
-    # the pod template, selector, strategy and metadata stay as they were.
+    # the pod template, selector, strategy and metadata stay as they were. It is
+    # an App's: the operator names it after the App and has it select that App's
+    # pods. No namespace list, since Apps also live in default and dev-*.
     - name: deploymentWrite
       expression: >-
         request.resource.resource == 'deployments' &&
         variables.sameMetadata &&
         variables.annotations == variables.oldAnnotations &&
+        object.spec.selector.?matchLabels['app.bex.co/app'].orValue('') == object.metadata.name &&
         object.spec.?replicas.orValue(1) == 1 &&
         oldObject.spec.?replicas.orValue(0) < 1 &&
         object.spec.template == oldObject.spec.template &&
@@ -88,7 +91,7 @@ spec:
       reason: Forbidden
       message: >-
         the activator may only set app.bex.co/last-active and app.bex.co/wake-started
-        on an App, or raise a Deployment's replicas from zero to one
+        on an App, or raise the replicas of an App's Deployment from zero to one
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

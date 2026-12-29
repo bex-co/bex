@@ -103,11 +103,12 @@ func policyCluster(t *testing.T) (ctx context.Context, admin, activator client.C
 // (deploy/gitops/base/activator-admission.yaml) in a real API server with the
 // App CRD. The identity holds cluster-admin here, so every denial below is the
 // policy's, not RBAC's: the activator may set its two wake annotations on an App
-// and raise a Deployment from zero to one replica, and nothing else.
+// and raise an App's Deployment from zero to one replica, and nothing else.
 func TestAdmissionPolicyConfinesTheActivator(t *testing.T) {
 	ctx, admin, guard := policyCluster(t)
 	// Fixtures, created as admin: a hibernated App with its scaled-down
-	// Deployment, and a running one.
+	// Deployment, a running one, and two at zero that select no App's pods, or
+	// another App's.
 	const ns = "default"
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "web", Annotations: map[string]string{
@@ -120,6 +121,11 @@ func TestAdmissionPolicyConfinesTheActivator(t *testing.T) {
 	must(t, admin.Create(ctx, asleep))
 	must(t, admin.Create(ctx, running))
 	must(t, admin.Create(ctx, scaled))
+	notAnApps, anotherApps := deployment("not-an-apps", 0), deployment("another-apps", 0)
+	selectPods(notAnApps, map[string]string{"app.kubernetes.io/name": "not-an-apps"})
+	selectPods(anotherApps, map[string]string{appv1alpha1.LabelApp: "web"})
+	must(t, admin.Create(ctx, notAnApps))
+	must(t, admin.Create(ctx, anotherApps))
 
 	merge := func(c client.Client, obj client.Object, patch string) func() error {
 		return func() error {
@@ -164,6 +170,8 @@ func TestAdmissionPolicyConfinesTheActivator(t *testing.T) {
 			return guard.Create(ctx, other, client.DryRunAll)
 		}},
 		{"deployment: replicas 0 to 1", true, merge(guard, asleep, `{"spec":{"replicas":1}}`)},
+		{"deployment: replicas 0 to 1, not an App's", false, merge(guard, notAnApps, `{"spec":{"replicas":1}}`)},
+		{"deployment: replicas 0 to 1, another App's pods", false, merge(guard, anotherApps, `{"spec":{"replicas":1}}`)},
 		{"deployment: replicas 0 to 3", false, merge(guard, asleep, `{"spec":{"replicas":3}}`)},
 		{"deployment: replicas 1 to 2", false, merge(guard, running, `{"spec":{"replicas":2}}`)},
 		{"deployment: replicas 1 to 0", false, merge(guard, running, `{"spec":{"replicas":0}}`)},
@@ -202,19 +210,25 @@ func TestAdmissionPolicyConfinesTheActivator(t *testing.T) {
 	}
 }
 
+// deployment is the App name's Deployment, selecting its pods as the operator
+// has it.
 func deployment(name string, replicas int32) *appsv1.Deployment {
-	labels := map[string]string{"app.bex.co/app": name}
-	return &appsv1.Deployment{
+	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
-			Selector: &metav1.LabelSelector{MatchLabels: labels},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "example.invalid/app:1"}}},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "example.invalid/app:1"}}},
 			},
 		},
 	}
+	selectPods(dep, map[string]string{appv1alpha1.LabelApp: name})
+	return dep
+}
+
+func selectPods(dep *appsv1.Deployment, labels map[string]string) {
+	dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
+	dep.Spec.Template.Labels = labels
 }
 
 func applyPolicy(ctx context.Context, t *testing.T, c client.Client) {

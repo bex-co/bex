@@ -146,6 +146,7 @@ expected_confined_write_objects=$'ValidatingAdmissionPolicy:bex-activator-writes
 for required_activator_guard in \
   "request.userInfo.username == 'system:serviceaccount:bex-system:bex-activator'" \
   "object.spec == oldObject.spec" \
+  "object.spec.selector.?matchLabels['app.bex.co/app'].orValue('') == object.metadata.name" \
   "object.spec.?replicas.orValue(1) == 1" \
   "oldObject.spec.?replicas.orValue(0) < 1" \
   "object.spec.template == oldObject.spec.template" \
