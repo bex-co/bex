@@ -616,8 +616,9 @@ func TestCnpgClusterSpecHA(t *testing.T) {
 	if v, has := ha["enablePDB"]; has {
 		t.Errorf("HA on: enablePDB = %v, want key absent (CNPG default)", v)
 	}
-	if v, has := ha["probes"]; has {
-		t.Errorf("HA on: probes = %v, want key absent (CNPG defaults)", v)
+	// Readiness stays CNPG's: there it picks which instance serves.
+	if want := map[string]any{"liveness": standbyLiveness()}; !reflect.DeepEqual(ha["probes"], want) {
+		t.Errorf("HA on: probes = %v, want only the liveness timing %v", ha["probes"], want)
 	}
 
 	// HA on a plan that already has >1 instances keeps the higher count.

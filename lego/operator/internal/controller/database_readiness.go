@@ -132,3 +132,34 @@ func holdReadinessTiming(live *unstructured.Unstructured, desired map[string]any
 	}
 	_ = unstructured.SetNestedField(desired, timeout, "probes", "readiness", "timeoutSeconds")
 }
+
+// standbyLiveness is the liveness timing of a Cluster with a standby (w6/m1094,
+// ADR009 § Failover). CNPG's liveness check answers for the server's process,
+// not for its speed, and fails a primary that reaches neither the API server
+// nor another instance. The kubelet then stops it, so a primary cut off from
+// both takes no more writes by the time its standby is promoted. CNPG's 3
+// failures 10 s apart find that after 22 to 32 s, these after 14 to 17 s. A
+// check a busy instance answers late still takes the full 5 s to fail, so
+// load now has to hold five in a row, instead of three, for the same 25 s.
+func standbyLiveness() map[string]any {
+	return map[string]any{
+		"periodSeconds":    int64(3),
+		"timeoutSeconds":   int64(5),
+		"failureThreshold": int64(5),
+	}
+}
+
+// holdLivenessTiming keeps a live Cluster's liveness timing, or the lack of
+// one, in a desired spec whose Pods are not otherwise rolling: like the
+// readiness timeout (holdReadinessTiming), it is part of the Pod spec.
+func holdLivenessTiming(live *unstructured.Unstructured, desired map[string]any) {
+	unstructured.RemoveNestedField(desired, "probes", "liveness")
+	for key := range standbyLiveness() {
+		if value, found, _ := unstructured.NestedFieldNoCopy(live.Object, "spec", "probes", "liveness", key); found {
+			_ = unstructured.SetNestedField(desired, value, "probes", "liveness", key)
+		}
+	}
+	if probes, ok := desired["probes"].(map[string]any); ok && len(probes) == 0 {
+		delete(desired, "probes")
+	}
+}

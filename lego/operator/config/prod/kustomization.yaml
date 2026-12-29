@@ -30,6 +30,9 @@ resources:
   # so drills run the fence from the host. Its egress is held to Hetzner's
   # API, the API server and DNS by deploy/gitops/base/node-fence-egress.yaml.
   - ../node-fence
+  # The manager's list of the nodes' Leases, which its node failover check of HA
+  # databases reads (w6/m1094). It is unused until BEX_DB_NODE_FAILOVER is set.
+  - ../node-leases
   # The shared-filesystems store (w6/m888, docs/ADR104-sandbox-render-parity.md
   # § Shared filesystems): one NFS server over a LUKS XFS volume with project
   # quotas, and its agent. Prod-only: the CAPD mock has neither the hcloud CSI

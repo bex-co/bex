@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -36,15 +37,47 @@ func failoverClusterParams(t *testing.T, highAvailability bool) clusterParams {
 
 // TestOnlyAStandbyWaitsBeforeFailover (w6/m1094): Render fails over once the
 // primary has been unavailable for 30 seconds, so a Cluster with a standby
-// carries CNPG's failoverDelay. A lone instance has nothing to promote and
-// keeps CNPG's default.
+// carries CNPG's failoverDelay and the primary Lease its standby waits out. A
+// lone instance has nothing to promote and keeps CNPG's defaults.
 func TestOnlyAStandbyWaitsBeforeFailover(t *testing.T) {
-	if spec := cnpgClusterSpec(failoverClusterParams(t, false)); spec["failoverDelay"] != nil {
-		t.Fatalf("single instance: failoverDelay = %v, want CNPG's default (key absent)", spec["failoverDelay"])
+	for _, key := range []string{"failoverDelay", "primaryLease"} {
+		if spec := cnpgClusterSpec(failoverClusterParams(t, false)); spec[key] != nil {
+			t.Fatalf("single instance: %s = %v, want CNPG's default (key absent)", key, spec[key])
+		}
 	}
 	spec := cnpgClusterSpec(failoverClusterParams(t, true))
 	if spec["instances"] != int64(2) || spec["failoverDelay"] != haFailoverDelaySeconds {
 		t.Fatalf("HA: instances = %v, failoverDelay = %v, want 2 and %d", spec["instances"], spec["failoverDelay"], haFailoverDelaySeconds)
+	}
+}
+
+// TestAStandbyIsPromotedAfterRendersThirtySeconds (w6/m1094): what the
+// operator projects and what its check waits for add up to a promotion 25 to
+// 35 s after a node fails. The rest is what dev-6 measured (ADR009 § Failover):
+// a silence is seen 1 s early (the primary's last renewal) to 3.5 s late, the
+// standby looks at the Lease every 2 s, and promotes itself in 1 to 2.5 s.
+func TestAStandbyIsPromotedAfterRendersThirtySeconds(t *testing.T) {
+	lease := standbyPrimaryLease()
+	duration := time.Duration(lease["leaseDurationSeconds"].(int64)) * time.Second
+	if renewal := time.Duration(lease["renewDeadlineSeconds"].(int64)) * time.Second; renewal >= duration {
+		t.Fatalf("CNPG refuses a renew deadline of %s for a %s Lease", renewal, duration)
+	}
+	soonest := nodeFailoverSilence - time.Second + duration + time.Second
+	latest := nodeFailoverSilence + 3500*time.Millisecond + duration + 2*time.Second + 2500*time.Millisecond
+	if soonest < 25*time.Second || latest > 35*time.Second {
+		t.Fatalf("a standby is promoted %s to %s after its primary's node fails, want 25 to 35 s", soonest, latest)
+	}
+	// The liveness check ends a primary that is cut off, and the smart
+	// shutdown its open sessions, before the latest promotion.
+	liveness := standbyLiveness()
+	stopped := time.Duration(liveness["periodSeconds"].(int64)*liveness["failureThreshold"].(int64)+smartShutdownTimeoutSeconds) * time.Second
+	if stopped > soonest {
+		t.Fatalf("a primary cut off from its cluster takes writes for up to %s, past a promotion at %s", stopped, soonest)
+	}
+	// Three failures 10 s apart, 5 s each, are what CNPG's own check needs to
+	// end an instance that answers late. This one may ask for no less.
+	if window := liveness["failureThreshold"].(int64) * liveness["timeoutSeconds"].(int64); window < 25 {
+		t.Fatalf("%d s of late answers would restart a busy primary, sooner than CNPG's 25 s", window)
 	}
 }
 
@@ -97,14 +130,15 @@ func TestPrimaryClusterServesNoReadService(t *testing.T) {
 
 // TestExistingHAClusterAdoptsFailoverDelayInPlace (w6/m1094, w6/288): an HA
 // Cluster projected before the delay, holding CNPG's defaulted failoverDelay 0,
-// smartShutdownTimeout 180 and its default read Services, takes the delay and
-// the shorter smart shutdown and drops the Services on the next pass without a
-// Pod roll. A second pass writes nothing, and turning HA off withdraws the
+// smartShutdownTimeout 180 and its default read Services, takes the delay, the
+// primary Lease and the shorter smart shutdown and drops the Services on the
+// next pass without a Pod roll. A second pass writes nothing, and turning HA off withdraws the
 // delay so CNPG's default applies again, and keeps the smart shutdown.
 func TestExistingHAClusterAdoptsFailoverDelayInPlace(t *testing.T) {
 	ha := cnpgClusterSpec(failoverClusterParams(t, true))
 	before := runtime.DeepCopyJSONValue(ha).(map[string]any)
 	delete(before, "failoverDelay")
+	delete(before, "primaryLease")
 	delete(before, "smartShutdownTimeout")
 	unstructured.RemoveNestedField(before, "managed", "services", "disabledDefaultServices")
 
@@ -129,6 +163,9 @@ func TestExistingHAClusterAdoptsFailoverDelayInPlace(t *testing.T) {
 	}
 	if got, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "failoverDelay"); got != haFailoverDelaySeconds {
 		t.Fatalf("live failoverDelay = %d, want %d", got, haFailoverDelaySeconds)
+	}
+	if got, _, _ := unstructured.NestedMap(cluster.Object, "spec", "primaryLease"); !reflect.DeepEqual(got, standbyPrimaryLease()) {
+		t.Fatalf("live primaryLease = %v, want %v", got, standbyPrimaryLease())
 	}
 	if got, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "smartShutdownTimeout"); got != smartShutdownTimeoutSeconds {
 		t.Fatalf("live smartShutdownTimeout = %d, want %d", got, smartShutdownTimeoutSeconds)
@@ -155,8 +192,10 @@ func TestExistingHAClusterAdoptsFailoverDelayInPlace(t *testing.T) {
 	if err := projectUnstructuredSpec(cluster, cnpgClusterSpec(failoverClusterParams(t, false))); err != nil {
 		t.Fatal(err)
 	}
-	if v, found, _ := unstructured.NestedFieldNoCopy(cluster.Object, "spec", "failoverDelay"); found {
-		t.Fatalf("turning HA off left failoverDelay = %v, want it withdrawn", v)
+	for _, key := range []string{"failoverDelay", "primaryLease"} {
+		if v, found, _ := unstructured.NestedFieldNoCopy(cluster.Object, "spec", key); found {
+			t.Fatalf("turning HA off left %s = %v, want it withdrawn", key, v)
+		}
 	}
 	if got, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "smartShutdownTimeout"); got != smartShutdownTimeoutSeconds {
 		t.Fatalf("turning HA off left smartShutdownTimeout = %d, want %d", got, smartShutdownTimeoutSeconds)

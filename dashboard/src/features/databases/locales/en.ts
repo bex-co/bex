@@ -1526,8 +1526,9 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haDescription": {
     message:
-      "Replicated cluster with automatic failover. When enabled, a standby is always ready to take over.",
-    description: "HA panel card description",
+      "Replicated cluster with automatic failover. When enabled, a standby takes over once the primary has been unavailable for 30 seconds.",
+    description:
+      "HA panel card description; Render fails over once the primary has been unavailable for 30 seconds (w6/m1094)",
   },
   "databases.haStatus": {
     message: "Status",
@@ -1702,9 +1703,9 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haEnableBody": {
     message:
-      "Enabling HA requires a database restart. Your database will be unavailable temporarily (usually for less than five minutes). The standby then runs on another node with the same compute plan and storage as the primary, takes over automatically if the primary fails, and is billed like the primary.",
+      "Enabling HA requires a database restart. Your database will be unavailable temporarily (usually for less than five minutes). The standby then runs on another node with the same compute plan and storage as the primary, takes over automatically once the primary has been unavailable for 30 seconds, and is billed like the primary.",
     description:
-      "HA enable confirmation body: Render's restart warning, then the standby's plan and storage (w6/m1093)",
+      "HA enable confirmation body: Render's restart warning, then the standby's plan and storage (w6/m1093) and when it takes over (w6/m1094)",
   },
   "databases.haEnablePrice": {
     message: "The standby adds {price}.",

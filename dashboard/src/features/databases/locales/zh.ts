@@ -404,7 +404,7 @@ const zhDatabases: Record<string, string> = {
   // --- HA panel (w1/m22) ---
   "databases.haTitle": "高可用",
   "databases.haDescription":
-    "具备自动故障切换的复制集群。启用后，备节点随时准备接管主节点。",
+    "具备自动故障切换的复制集群。启用后，主实例不可用达 30 秒时，备用实例会自动接管。",
   "databases.haStatus": "状态",
   "databases.haEnabled": "已启用",
   "databases.haDisabled": "未启用",
@@ -453,7 +453,7 @@ const zhDatabases: Record<string, string> = {
   "databases.haStopping": "正在关闭高可用，备用实例将被移除。",
   "databases.haEnableTitle": "为 {name} 启用高可用？",
   "databases.haEnableBody":
-    "启用 HA 需要重启数据库。数据库将暂时不可用（通常不超过五分钟）。之后，备用实例将在另一节点上运行，计算套餐和存储与主实例相同，主实例故障时自动接管，并按主实例同等价格计费。",
+    "启用 HA 需要重启数据库。数据库将暂时不可用（通常不超过五分钟）。之后，备用实例将在另一节点上运行，计算套餐和存储与主实例相同，主实例不可用达 30 秒时自动接管，并按主实例同等价格计费。",
   "databases.haEnablePrice": "备用实例费用为 {price}。",
   "databases.haEnableConfirm": "启用 HA",
   "databases.haDisableTitle": "为 {name} 关闭高可用？",

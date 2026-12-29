@@ -57,7 +57,8 @@ func TestPrimaryClusterHoldsOnlyTheHAStandby(t *testing.T) {
 			if _, has := spec["affinity"]; has != tc.ha {
 				t.Fatal("the HA affinity policy does not follow HA")
 			}
-			if tc.want > 1 && (spec["enablePDB"] != nil || spec["probes"] != nil) {
+			readiness, _, _ := unstructured.NestedMap(spec, "probes", "readiness")
+			if tc.want > 1 && (spec["enablePDB"] != nil || readiness != nil) {
 				t.Fatal("an HA cluster lost CNPG's disruption protection or readiness probe")
 			}
 		})

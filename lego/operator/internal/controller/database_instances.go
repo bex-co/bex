@@ -45,6 +45,20 @@ const haFailoverDelaySeconds int64 = 25
 // shutdown, so changing it rolls no Pod. Measured on dev-6: ADR009 § Failover.
 const smartShutdownTimeoutSeconds int64 = 10
 
+// standbyPrimaryLease is CNPG's spec.primaryLease on a Cluster with a standby.
+// A standby named the new primary promotes itself once the old one has released
+// the Cluster's Lease, or once it has watched that Lease go unrenewed for
+// leaseDurationSeconds: the primary renews it every 2 s and keeps doing so
+// until PostgreSQL has stopped. Only a failover away from a primary nobody can
+// reach waits that out, and one starts only after 15 s of silence
+// (nodeFailoverSilence) or 25 s (haFailoverDelaySeconds), so CNPG's 15 s more
+// ran past Render's 30 (w6/m1094). The renew deadline must stay below the
+// duration. The instance managers read both from the Cluster, so changing them
+// rolls no Pod. Measured on dev-6: ADR009 § Failover.
+func standbyPrimaryLease() map[string]any {
+	return map[string]any{"leaseDurationSeconds": int64(10), "renewDeadlineSeconds": int64(8)}
+}
+
 // databaseInstanceCount is the primary Cluster's instances: the plan's, and a
 // standby with HA. Read replicas are clusters of their own
 // (database_replicas.go), so the HA standby is the only standby CNPG can

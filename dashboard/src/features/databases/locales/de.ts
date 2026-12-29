@@ -464,7 +464,7 @@ const deDatabases: Record<string, string> = {
     "Connection Pooling konnte für {name} nicht deaktiviert werden.",
   "databases.haTitle": "Hochverfügbarkeit",
   "databases.haDescription":
-    "Replizierter Cluster mit automatischem Failover. Wenn aktiviert, steht immer ein Standby zur Übernahme bereit.",
+    "Replizierter Cluster mit automatischem Failover. Wenn aktiviert, übernimmt ein Standby, sobald der Primary 30 Sekunden lang nicht verfügbar war.",
   "databases.haStatus": "Status",
   "databases.haEnabled": "Aktiviert",
   "databases.haDisabled": "Deaktiviert",
@@ -521,7 +521,7 @@ const deDatabases: Record<string, string> = {
     "Hochverfügbarkeit wird ausgeschaltet. Der Standby wird entfernt.",
   "databases.haEnableTitle": "Hochverfügbarkeit für {name} aktivieren?",
   "databases.haEnableBody":
-    "Das Aktivieren von HA erfordert einen Neustart der Datenbank. Deine Datenbank ist vorübergehend nicht verfügbar (meist weniger als fünf Minuten). Danach läuft der Standby auf einem anderen Node mit demselben Compute-Plan und Speicher wie der Primary, übernimmt automatisch, wenn der Primary ausfällt, und wird wie der Primary abgerechnet.",
+    "Das Aktivieren von HA erfordert einen Neustart der Datenbank. Deine Datenbank ist vorübergehend nicht verfügbar (meist weniger als fünf Minuten). Danach läuft der Standby auf einem anderen Node mit demselben Compute-Plan und Speicher wie der Primary, übernimmt automatisch, sobald der Primary 30 Sekunden lang nicht verfügbar war, und wird wie der Primary abgerechnet.",
   "databases.haEnablePrice": "Der Standby kostet zusätzlich {price}.",
   "databases.haEnableConfirm": "HA aktivieren",
   "databases.haDisableTitle": "Hochverfügbarkeit für {name} deaktivieren?",

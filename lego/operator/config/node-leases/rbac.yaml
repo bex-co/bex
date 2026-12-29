@@ -1,0 +1,26 @@
+# One read a second of every node's Lease, in kube-node-lease only. The
+# ClusterRole's get on leases (config/rbac/role.yaml) reads each HA database's
+# primary Lease by name in its own namespace, and lists nothing.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bex-manager-node-leases
+  namespace: kube-node-lease
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bex-manager-node-leases
+  namespace: kube-node-lease
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bex-manager-node-leases
+subjects:
+  - kind: ServiceAccount
+    name: bex-controller-manager
+    namespace: bex-system

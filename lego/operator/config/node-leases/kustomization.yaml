@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The manager's list of the nodes' Leases, for the node failover check of HA
+# databases (w6/m1094, ADR009 § Failover). Beside config/default rather than in
+# it, because its namespace transformer would move the Role out of
+# kube-node-lease; so names are written in full.
+resources:
+  - rbac.yaml

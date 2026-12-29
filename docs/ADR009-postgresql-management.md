@@ -1140,8 +1140,8 @@ Render "automatically triggers a failover to your database's standby instance wh
 | PostgreSQL crashes once, and the back-off holds the restart past 25 s | the same, on a container in CrashLoopBackOff | not run | 31.7, 31.3, 28.8 |
 | the primary's Pod is deleted, and no client holds a connection | `kubectl delete pod` | about 14 on production (above) | 27.3, 26.2, 26.2 |
 | the primary's Pod is deleted while clients hold connections, one session on 5432 and one through PgBouncer on 6432 (w6/288) | `kubectl delete pod` | — | 189.9 with CNPG's 180 s smart shutdown; 26.4, 27.5, 27.1 with 10 s |
-| the node loses its network | `docker network disconnect` of the primary's node | 92.8 | 93.1, 120.7, 121.1 |
-| the node stops responding | `docker pause` of the primary's node | 95.0 | 116.9, 116.5, 119.9 |
+| the node loses its network, before the check below | `docker network disconnect` of the primary's node | 92.8 | 93.1, 120.7, 121.1 |
+| the node stops responding, before the check below | `docker pause` of the primary's node | 95.0 | 116.9, 116.5, 119.9 |
 | manual failover | `spec.failoverAt`, as `POST /v1/postgres/{id}/failover` writes it | — | 3.0, 3.9, 3.0; with clients holding connections and the 10 s smart shutdown, 3.2, 3.1, 3.1 |
 
 - **Writes.** Through `<id>-a`, writes failed for about 6 s around each manual failover and for 24 to 27 s after each Pod deletion, then went on, on the new primary.
@@ -1167,7 +1167,59 @@ Render "automatically triggers a failover to your database's standby instance wh
 - **A deleted primary Pod** promoted the standby after 32.2, 33.5 and 33.9 s (`status.currentPrimary`). CNPG chose the new primary (`status.targetPrimary`) at 27.7–28.0 s, as on dev-6. Promotion itself takes about 5 s longer than on dev-6, because production's instances archive WAL to object storage, and the standby restores the last segment and the timeline history from the archive before it is promoted.
 - **A manual failover** through `POST /v1/postgres/{id}/failover` (202) promoted the standby after 13.5, 14.6 and 13.6 s. `status.targetPrimary` changed at 1.6–2.1 s. The old primary's fast shutdown then took about 5 s, the new primary acquired CNPG's primary lease 0.6 s after the old one released it, and the promotion, with its archive restores, took about 5 s more. The delay plays no part in it.
 
-**A node that hangs or loses its network fails over after about 2 minutes, not 30 s.** CNPG 1.30 defers any failover while the primary's Pod is Ready ("Primary pod is Ready but /pg/status is failing", so that an operator-to-Pod network fault does not cost a failover). A Pod on a node that hangs or is cut off stays Ready until the node lifecycle controller finds the node's heartbeats 50 s old (`node-monitor-grace-period`, at its default in both cluster overlays) and marks its Pods not Ready. CNPG's 10 s status timeout and its requeues brought the start of the clock to 50–80 s, and the standby then took about 17 s to promote while it waited for its WAL receiver to stop. With no delay that was already 93–95 s; the 25 s brought it to 93–121 s. Reaching Render's 30 s here needs the primary's node to be found unresponsive within a few seconds: a lower `node-monitor-grace-period` on the control plane, which marks every Pod on a briefly silent node not Ready sooner and moves the node fence's clock ([ADR004 § A node that fails outright](ADR004-app-deployment.md#a-node-that-fails-outright-w10m779)), or a check of bex's own. bex builds its own check, decided 2026-12-28 ([w6/m1094/t010](../.pm/w6/m1094/t010.md)): a lower grace period still leaves 64 to 97 s.
+#### A node that hangs or loses its network (w6/m1094)
+
+CloudNativePG 1.30 starts no failover while the primary's Pod is Ready ("Primary pod is Ready but /pg/status is failing"), so that a network fault between its operator and the Pod costs none. A Pod on a node that hangs or is cut off stays Ready until Kubernetes has missed the node's heartbeats for 50 s (`node-monitor-grace-period`), so CloudNativePG alone needed 93 to 121 s for these two faults (the first table above). bex's operator therefore starts that failover itself (`database_node_failover.go`), where the manager runs with `BEX_DB_NODE_FAILOVER=true`. Two alternatives were turned down on 2026-12-28 ([w6/m1094](../.pm/w6/m1094/README.md)): a grace period of 20 s, which still leaves 64 to 97 s and marks every Pod on a briefly silent node not Ready sooner, and a sign-off on the difference.
+
+- **Two Leases.** Once a second, the elected operator reads the Lease of each HA database's primary, which its instance manager renews every 2 s, and the Lease of every node, which the kubelet renews every 10 s. A database without HA is never read. A fault inside PostgreSQL leaves the node's Lease fresh, and stays CloudNativePG's, after its 25 s.
+- **15 seconds of silence.** When neither Lease has been renewed for 15 s (`nodeFailoverSilence`), the check asks the primary's instance manager itself. If that does not answer either, it sets `status.targetPrimary` to the standby, as a manual failover does. The silence is counted on the operator's own clock from the last renewal it saw, never from the time written in a Lease, so a clock difference cannot start a failover. A new leader has seen none, and watches for 15 s first.
+- **It refuses when a signal is unclear,** because a false failover can lose the last asynchronous writes and a slow one only time. The failover is then CloudNativePG's again. Once per fault and reason, the Database gets a `NodeFailoverRefused` event, and `bex_database_node_failovers_total` counts it by `outcome`:
+
+  | `outcome` | the check starts no failover while |
+  | --- | --- |
+  | `several_nodes_silent` | a second node's Lease is 12 s old or more, or was within the last 15 s |
+  | `leases_unreadable` | the operator cannot read the Leases, or could not within the last 15 s |
+  | `standby_node_silent` | the standby's node is not renewing its Lease |
+  | `no_ready_standby` | no standby is Ready, or there are several |
+  | `suspended`, `upgrading`, `cluster_busy`, `failing_over` | the database is suspended, in a major upgrade, in any phase but healthy (a restart, for example), or already failing over |
+  | `primary_answers` | the primary still answers the operator, as when one API server of several goes away |
+
+- **The standby's own wait.** A standby named the new primary promotes itself once it has watched the old one's Lease go unrenewed for `leaseDurationSeconds`, on its own clock. CloudNativePG's 15 s put the promotion at 35.9 s, so a Cluster with a standby carries `primaryLease: {leaseDurationSeconds: 10, renewDeadlineSeconds: 8}` (`standbyPrimaryLease`). The instance managers read it from the Cluster, so adopting it rolled no Pod.
+- **The Services follow at once.** CloudNativePG moves its role labels only after two rounds of status questions that the lost instance lets time out, about 8 s after the promotion. For a failover the check started, the operator writes the same labels on the new primary as soon as it is promoted.
+- **A primary that is cut off but alive stops itself.** CloudNativePG's liveness check fails a primary that reaches neither the API server nor its standby, and the kubelet then stops it. A Cluster with a standby is checked every 3 s and stopped after 5 failures, with the same 5 s timeout (`standbyLiveness`), instead of 3 failures 10 s apart. This is part of the Pod spec, so an existing Cluster adopts it when its Pods next roll, under the readiness timeout's rule ([Readiness under load](#readiness-under-load-w8-routine298)).
+
+**dev-6 measurements (2026-12-28; CloudNativePG 1.30.1, PostgreSQL 18.7, Kubernetes 1.36.1).** The operator's own `1c-2g` HA Database, its two instances on two tenant nodes kept for the test. A client Pod wrote a row every half second through `<id>-a`, in a new session each time. Seconds from the fault, one figure per run:
+
+| fault | standby named | standby promoted | first client write on it |
+| --- | --- | --- | --- |
+| the node stops responding (`docker pause`) | 18.2, 17.5, 16.1 | 30.2, 28.6, 27.7 | 31.3, 30.7, 28.3 |
+| the node loses its network (`docker network disconnect`) | 17.4, 18.1, 18.0, 16.9 | 29.5, 29.8, 28.7, 28.4 | 31.5, 29.8, 30.3, 29.4 |
+| the same two faults, but the node comes back after 20 s (hung, then cut) | 17.1, 17.6 | 26.4, 29.8 | 26.9, 31.3 |
+| PostgreSQL crashes and stays down, CloudNativePG's own failover | 29.6, 29.2, 28.4, 29.7; 31.5 beside a test suite on the same host | 31.0, 31.5, 29.4, 31.0; 35.3 beside it | 34.9, 35.7, 34.4, 35.6; 40.3 beside it |
+| the primary's Pod is deleted, CloudNativePG's own failover | 27.2, 25.6, 27.3 | 28.7, 27.0, 29.7 | 30.9, 28.2, 31.2 |
+| manual failover, `POST /v1/postgres/{id}/failover` | 1.3, 1.0, 1.0 | 7.0, 5.1, 5.5 | not measured |
+
+- **No row the client saw acknowledged was missing** in any run, 50 to 170 rows each.
+- **How long a cut-off primary still takes writes.** From inside its own Pod, a new session could write until 14.7, 15.5, 18.3 and 15.5 s after the cut, and a session already open until 25.4, 25.8, 29.7 and 25.5 s. That is 3 to 4 s before the promotion in three runs, and 1.0 s after it in one. A second Cluster on the same node with CloudNativePG's default liveness timing took writes until 28.1 s in new sessions and 38.4 s in an open one. Nothing outside the node can reach it, and `pg_rewind` drops what it wrote once the node is back.
+- **A hung node** that ran again after 80 s let its primary take 1 to 3 more local writes, for up to 1.5 s, before it followed the new one.
+- **A node that comes back mid-failover** changes nothing: its primary finds another target named, stops, and follows the new primary.
+
+**What must not fail over.** The same kind of database; the last four rows ran on a disposable cluster with three control-plane nodes, because dev-6's cluster has one and is shared:
+
+| case | result |
+| --- | --- |
+| the primary's node silent for 10 s (cut, and hung) and for 12 s (cut) | no failover and no restart |
+| the standby's node cut, and hung, for 80 s | no failover, and no client write failed |
+| PostgreSQL killed once, and the kubelet restarts it at once | no failover |
+| both nodes cut for 80 s | refused (`standby_node_silent`). The primary stopped itself, and came back as the primary with every row |
+| one API server of three restarted, then all three at once | no failover and no restart |
+| all three API servers gone for 42 s | no failover and no restart. The operator lost its leader election, and the next leader watched for 15 s first |
+| the primary's node and another worker hung for 60 s | refused (`several_nodes_silent`) |
+| a control-plane roll during which every worker's Lease stopped for 146 s (`scripts/control-plane-roll-drill.sh run`) | no failover and no restart |
+
+**What the faster liveness check costs.** On the `1c-2g` instance one check takes about 5.6 ms of CPU, so 0.2 % of its CPU at one every 3 s. It needs no database connection. Measured on a saturated instance, the check answered within 0.5 s under `pgbench` with 64 to 90 clients. With 90 CPU-bound queries on the one CPU, half the answers took over 0.9 s and 2 of 40 over the 5 s timeout, and the instance was never restarted. A check that times out still takes its full 5 s, so load has to hold five in a row to stop a primary, 25 s as before.
+
+**Production should be about 5 s slower,** as the check above found for a deleted Pod: its standby restores the last WAL from the archive before it is promoted. Render's 30 s are when it triggers a failover, not when that ends.
 
 #### A failover held by a WAL receiver (w1/m1202)
 

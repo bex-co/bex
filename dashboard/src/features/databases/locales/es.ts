@@ -467,7 +467,7 @@ const esDatabases: Record<string, string> = {
     "No se pudo deshabilitar la agrupación de conexiones para {name}.",
   "databases.haTitle": "Alta disponibilidad",
   "databases.haDescription":
-    "Clúster replicado con conmutación por error automática. Cuando está habilitada, siempre hay una réplica en espera lista para tomar el relevo.",
+    "Clúster replicado con conmutación por error automática. Cuando está habilitada, una réplica en espera toma el relevo si el primario deja de estar disponible durante 30 segundos.",
   "databases.haStatus": "Estado",
   "databases.haEnabled": "Habilitada",
   "databases.haDisabled": "Deshabilitada",
@@ -527,7 +527,7 @@ const esDatabases: Record<string, string> = {
     "La alta disponibilidad se está desactivando. Se está quitando la réplica en espera.",
   "databases.haEnableTitle": "¿Habilitar la alta disponibilidad en {name}?",
   "databases.haEnableBody":
-    "Habilitar HA requiere reiniciar la base de datos. Tu base de datos no estará disponible temporalmente (normalmente menos de cinco minutos). Después, la réplica en espera se ejecuta en otro nodo con el mismo plan de cómputo y almacenamiento que el primario, toma el relevo automáticamente si el primario falla y se factura igual que el primario.",
+    "Habilitar HA requiere reiniciar la base de datos. Tu base de datos no estará disponible temporalmente (normalmente menos de cinco minutos). Después, la réplica en espera se ejecuta en otro nodo con el mismo plan de cómputo y almacenamiento que el primario, toma el relevo automáticamente si el primario deja de estar disponible durante 30 segundos y se factura igual que el primario.",
   "databases.haEnablePrice": "La réplica en espera añade {price}.",
   "databases.haEnableConfirm": "Habilitar HA",
   "databases.haDisableTitle": "¿Deshabilitar la alta disponibilidad en {name}?",

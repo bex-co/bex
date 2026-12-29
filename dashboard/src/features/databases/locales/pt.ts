@@ -465,7 +465,7 @@ const ptDatabases: Record<string, string> = {
     "Não foi possível desativar o pool de conexões para {name}.",
   "databases.haTitle": "Alta disponibilidade",
   "databases.haDescription":
-    "Cluster replicado com failover automático. Quando ativada, um standby está sempre pronto para assumir.",
+    "Cluster replicado com failover automático. Quando ativada, um standby assume se o primário ficar indisponível por 30 segundos.",
   "databases.haStatus": "Status",
   "databases.haEnabled": "Ativada",
   "databases.haDisabled": "Desativada",
@@ -524,7 +524,7 @@ const ptDatabases: Record<string, string> = {
     "A alta disponibilidade está sendo desativada. O standby está sendo removido.",
   "databases.haEnableTitle": "Ativar a alta disponibilidade em {name}?",
   "databases.haEnableBody":
-    "Ativar HA exige reiniciar o banco de dados. Seu banco de dados ficará indisponível temporariamente (geralmente por menos de cinco minutos). Depois, o standby roda em outro nó com o mesmo plano de computação e armazenamento do primário, assume automaticamente se o primário falhar e é cobrado como o primário.",
+    "Ativar HA exige reiniciar o banco de dados. Seu banco de dados ficará indisponível temporariamente (geralmente por menos de cinco minutos). Depois, o standby roda em outro nó com o mesmo plano de computação e armazenamento do primário, assume automaticamente se o primário ficar indisponível por 30 segundos e é cobrado como o primário.",
   "databases.haEnablePrice": "O standby adiciona {price}.",
   "databases.haEnableConfirm": "Ativar HA",
   "databases.haDisableTitle": "Desativar a alta disponibilidade em {name}?",

@@ -453,7 +453,7 @@ const koDatabases: Record<string, string> = {
     "{name} 데이터베이스의 커넥션 풀링을 비활성화하지 못했습니다.",
   "databases.haTitle": "고가용성",
   "databases.haDescription":
-    "자동 페일오버를 지원하는 복제 클러스터입니다. 활성화하면 대기 인스턴스가 항상 인계받을 준비를 하고 있습니다.",
+    "자동 페일오버를 지원하는 복제 클러스터입니다. 활성화하면 프라이머리를 30초 동안 사용할 수 없을 때 대기 인스턴스가 인계받습니다.",
   "databases.haStatus": "상태",
   "databases.haEnabled": "활성화됨",
   "databases.haDisabled": "비활성화됨",
@@ -510,7 +510,7 @@ const koDatabases: Record<string, string> = {
     "고가용성을 끄는 중입니다. 대기 인스턴스를 제거하고 있습니다.",
   "databases.haEnableTitle": "{name} 데이터베이스의 고가용성을 활성화할까요?",
   "databases.haEnableBody":
-    "HA를 활성화하려면 데이터베이스를 다시 시작해야 합니다. 데이터베이스를 일시적으로 사용할 수 없습니다(보통 5분 미만). 이후 프라이머리와 동일한 컴퓨팅 플랜과 스토리지를 갖춘 대기 인스턴스가 다른 노드에서 실행되며, 프라이머리에 장애가 발생하면 자동으로 인계받고 프라이머리와 동일하게 과금됩니다.",
+    "HA를 활성화하려면 데이터베이스를 다시 시작해야 합니다. 데이터베이스를 일시적으로 사용할 수 없습니다(보통 5분 미만). 이후 프라이머리와 동일한 컴퓨팅 플랜과 스토리지를 갖춘 대기 인스턴스가 다른 노드에서 실행되며, 프라이머리를 30초 동안 사용할 수 없으면 자동으로 인계받고 프라이머리와 동일하게 과금됩니다.",
   "databases.haEnablePrice": "대기 인스턴스로 {price}이(가) 추가됩니다.",
   "databases.haEnableConfirm": "HA 활성화",
   "databases.haDisableTitle":

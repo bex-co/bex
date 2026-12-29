@@ -556,12 +556,15 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// instance also gets a readiness check load cannot time out
 	// (singleInstanceReadiness). Omitting the keys restores CNPG's defaults when
 	// a Cluster grows from one instance. A Cluster with a standby waits before
-	// an unplanned failover, as Render's does (haFailoverDelaySeconds).
+	// an unplanned failover, as Render's does (haFailoverDelaySeconds), and its
+	// primary stops sooner once it is cut off (standbyLiveness).
 	if instances == 1 {
 		spec["enablePDB"] = false
 		spec["probes"] = map[string]any{"readiness": singleInstanceReadiness()}
 	} else {
 		spec["failoverDelay"] = haFailoverDelaySeconds
+		spec["primaryLease"] = standbyPrimaryLease()
+		spec["probes"] = map[string]any{"liveness": standbyLiveness()}
 	}
 	// Pod anti-affinity: primary and standbys MUST land on distinct nodes so a
 	// single node failure never takes out every instance. CNPG's default type is
@@ -1440,6 +1443,7 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 				delete(spec, "priorityClassName")
 			}
 			holdReadinessTiming(cluster, spec)
+			holdLivenessTiming(cluster, spec)
 			holdRestartParameter(cluster, spec, paramMaxConnections, 0, 0)
 			holdRestartParameter(cluster, spec, paramMaxWorkerProcesses, cnpgWorkerProcesses, 0)
 			holdRestartParameter(cluster, spec, paramMaxReplicationSlots, cnpgReplicationSlots, 0)
@@ -2278,7 +2282,11 @@ const (
 	cnpgPodRoleLabel      = "cnpg.io/podRole"
 	cnpgPodRoleInstance   = "instance"
 	cnpgInstanceRoleLabel = "cnpg.io/instanceRole"
-	cnpgReplicaRole       = "replica"
+	// cnpgLegacyRoleLabel is the instance role's earlier name, which
+	// CloudNativePG still writes with it.
+	cnpgLegacyRoleLabel = "role"
+	cnpgPrimaryRole     = "primary"
+	cnpgReplicaRole     = "replica"
 )
 
 // restartRolloutBound caps how long a requested restart holds the Database
@@ -2797,11 +2805,7 @@ func (r *DatabaseReconciler) triggerCNPGSwitchover(ctx context.Context, cluster 
 	if target == "" {
 		return false, nil
 	}
-	clusterPatch := cluster.DeepCopy()
-	if err := unstructured.SetNestedField(clusterPatch.Object, target, "status", "targetPrimary"); err != nil {
-		return false, err
-	}
-	if err := r.Status().Patch(ctx, clusterPatch, client.MergeFrom(cluster)); err != nil {
+	if err := patchTargetPrimary(ctx, r.Client, cluster, target); err != nil {
 		return false, err
 	}
 	return true, nil

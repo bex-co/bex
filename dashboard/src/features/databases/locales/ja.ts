@@ -460,7 +460,7 @@ const jaDatabases: Record<string, string> = {
     "{name} のコネクションプーリングを無効にできませんでした。",
   "databases.haTitle": "高可用性",
   "databases.haDescription":
-    "自動フェイルオーバー付きのレプリケーションクラスターです。有効にすると、常にスタンバイが引き継ぎ可能な状態で待機します。",
+    "自動フェイルオーバー付きのレプリケーションクラスターです。有効にすると、プライマリが 30 秒間利用できない場合にスタンバイが引き継ぎます。",
   "databases.haStatus": "ステータス",
   "databases.haEnabled": "有効",
   "databases.haDisabled": "無効",
@@ -519,7 +519,7 @@ const jaDatabases: Record<string, string> = {
     "高可用性をオフにしています。スタンバイを削除しています。",
   "databases.haEnableTitle": "{name} の高可用性を有効にしますか？",
   "databases.haEnableBody":
-    "HA を有効にするにはデータベースの再起動が必要です。データベースは一時的に利用できなくなります（通常は 5 分未満）。その後、プライマリと同じコンピュートプランとストレージを持つスタンバイが別のノードで稼働し、プライマリに障害が発生すると自動的に引き継ぎます。スタンバイはプライマリと同様に課金されます。",
+    "HA を有効にするにはデータベースの再起動が必要です。データベースは一時的に利用できなくなります（通常は 5 分未満）。その後、プライマリと同じコンピュートプランとストレージを持つスタンバイが別のノードで稼働し、プライマリが 30 秒間利用できない場合に自動的に引き継ぎます。スタンバイはプライマリと同様に課金されます。",
   "databases.haEnablePrice": "スタンバイにより {price} が追加されます。",
   "databases.haEnableConfirm": "HA を有効にする",
   "databases.haDisableTitle": "{name} の高可用性を無効にしますか？",

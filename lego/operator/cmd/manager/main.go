@@ -37,6 +37,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
@@ -995,6 +996,7 @@ func setupDatastoreReconcilers(
 		setupLog.Error(err, "Failed to create controller", "controller", "database")
 		os.Exit(1)
 	}
+	setupNodeFailover(mgr)
 	internalProxyImage := backupHelperImage(uncachedClient)
 	if internalProxyImage == "" {
 		setupLog.Error(errors.New("operator image is unavailable"),
@@ -1019,4 +1021,35 @@ func setupDatastoreReconcilers(
 		setupLog.Error(err, "Failed to create controller", "controller", "keyvalue")
 		os.Exit(1)
 	}
+}
+
+// setupNodeFailover registers the check that fails an HA database over once its
+// primary and the node under it both fall silent (ADR009 § Failover), where
+// BEX_DB_NODE_FAILOVER is "true". Elsewhere CloudNativePG's own failover, about
+// two minutes for such a fault, is the only one.
+func setupNodeFailover(mgr ctrl.Manager) {
+	if os.Getenv("BEX_DB_NODE_FAILOVER") != "true" {
+		return
+	}
+	// A client of its own, without a client-side rate limit: the check reads
+	// at a fixed pace, and a read held back behind others would look like an
+	// API server that does not answer.
+	config := rest.CopyConfig(mgr.GetConfig())
+	config.QPS = -1
+	live, err := client.New(config, client.Options{Scheme: mgr.GetScheme()})
+	if err != nil {
+		setupLog.Error(err, "Failed to create the node failover check's client")
+		os.Exit(1)
+	}
+	if err := mgr.Add(&controller.DatabaseNodeFailover{
+		Client: mgr.GetClient(),
+		Live:   live,
+		// record.EventRecorder, as the Database controller's.
+		Recorder: mgr.GetEventRecorderFor("database-node-failover"), //nolint:staticcheck
+		Answers:  controller.InstanceManagerAnswers,
+	}); err != nil {
+		setupLog.Error(err, "Failed to add runnable", "runnable", "database-node-failover")
+		os.Exit(1)
+	}
+	setupLog.Info("node failover check enabled for HA databases")
 }

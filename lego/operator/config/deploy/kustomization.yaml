@@ -10,6 +10,7 @@ kind: Kustomization
 # a local deploy runs them on IMG like the rest.
 resources:
   - ../default
+  - ../node-leases
 
 # Copies the agent image below to bex-api (../agent-image/kustomization.yaml).
 transformers:
