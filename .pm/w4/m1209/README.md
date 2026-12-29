@@ -1,13 +1,13 @@
 # w4 · m1209 — A sandbox's `/tmp` holds no bex entry, as Render's does not
 
-**Worker:** worker4 **Goal:** in a new bex sandbox `ls -A /tmp` prints nothing, `/tmp` can be removed and made again, and files in it still survive a filesystem snapshot and a suspension, as on Render. The pool's gVisor stops mounting its own tmpfs on `/tmp` on a config key, so the read-only `/tmp/.bex-keep` mount goes. **Status:** todo (t001 done)
+**Worker:** worker4 **Goal:** in a new bex sandbox `ls -A /tmp` prints nothing, `/tmp` can be removed and made again, and files in it still survive a filesystem snapshot and a suspension, as on Render. The pool's gVisor stops mounting its own tmpfs on `/tmp` on a config key, so the read-only `/tmp/.bex-keep` mount goes. **Status:** todo (t001–t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | bex-co/gvisor publishes `release-20261102.0-bex.2`, whose runsc leaves `/tmp` alone under `--internal-tmpfs=false` — **DONE** | 1h | — |
-| [t002](t002.md) | git pins that release and the key for both handlers, CI proves it, and the base entrypoint makes a missing or empty `/tmp` writable by all | 1h | t001 |
+| [t002](done/t002.md) | git pins that release and the key for both handlers, CI proves it, and the base entrypoint makes a missing or empty `/tmp` writable by all — **DONE** | 1h | t001 |
 | [t003](t003.md) | The production sandbox node runs the new runsc: one replacement, new node first, no customer's session ended | 1h | t002 |
 | [t004](t004.md) | The templates lose the `/tmp/.bex-keep` mount, a check refuses any mount under `/tmp`, and the ADRs say so | 45m | t002, t003 |
 | [t005](t005.md) | Live: a new production sandbox has an empty `/tmp` that a snapshot and a suspension keep | 30m | t004 |
