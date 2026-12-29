@@ -452,13 +452,14 @@ func queryFrontend(maxBodyLen int) pgconn.BuildFrontendFunc {
 }
 
 // mapQueryConnectError answers in fixed words the causes the caller can wait
-// out or clear, and redacts the rest, since a driver error can carry
-// connection details. These failures happened before any SQL ran.
+// out or clear, and a certificate that failed its check, and redacts the rest,
+// since a driver error can carry connection details. These failures happened
+// before any SQL ran.
 //
 // pgx tries every address the host resolves to and joins their errors, so what
 // PostgreSQL answered on one, or a certificate refused there, is read before
 // another's refused socket.
-func mapQueryConnectError(err error) error {
+func mapQueryConnectError(err error, lim queryLimits) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
@@ -474,7 +475,7 @@ func mapQueryConnectError(err error) error {
 		}
 	}
 	if refused := (*serverCertificateError)(nil); errors.As(err, &refused) {
-		return errQueryConnClose
+		return refused.answer(lim)
 	}
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		return core.Unavailable("database connection was refused; retry the query")
@@ -508,7 +509,7 @@ func (q *querySession) connect(ctx context.Context) (*pgx.Conn, error) {
 	}
 	conn, err := dialDatabase(ctx, q.connString, q.trust, q.lim, q.readOnly)
 	if err != nil {
-		return nil, mapQueryConnectError(err)
+		return nil, mapQueryConnectError(err, q.lim)
 	}
 	registerQueryCodecs(conn.TypeMap())
 	q.conn = conn

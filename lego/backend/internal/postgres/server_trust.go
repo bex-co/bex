@@ -34,6 +34,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -87,6 +88,45 @@ func (e *serverCertificateError) Error() string {
 }
 
 func (e *serverCertificateError) Unwrap() error { return e.cause }
+
+// Render's words for a certificate that failed its check (render-mcp-server
+// pkg/postgres/tools.go at 45c981a, connectErrorResult), with bex support for
+// Render support. The console's answer leaves out the advice about the
+// allowlist, which it ignores, and about running an MCP server, which it isn't.
+const (
+	certificateNotVerified = "The database server's TLS certificate could not be verified, so no credentials or query were sent. "
+	certificateAdviceMCP   = "Do not retry; changing the IP allowlist won't help. " +
+		"If you run this MCP server yourself, update the root certificates on its machine. Otherwise report this to bex support."
+	certificateAdviceConsole = "Do not retry. Report this to bex support."
+)
+
+// answer is what the caller reads for e under lim. dialDatabase logs e itself.
+func (e *serverCertificateError) answer(lim queryLimits) error {
+	advice := certificateAdviceConsole
+	if lim.renderJSONBytes > 0 {
+		advice = certificateAdviceMCP
+	}
+	return core.Unavailable(certificateNotVerified + advice + " Reason: " + e.fault())
+}
+
+// fault says why the check failed in Render's four fixed reasons
+// (certificateFault), because the cause quotes the unverified certificate.
+func (e *serverCertificateError) fault() string {
+	var (
+		host      x509.HostnameError
+		authority x509.UnknownAuthorityError
+		invalid   x509.CertificateInvalidError
+	)
+	switch {
+	case errors.As(e.cause, &host):
+		return "the certificate is for a different host."
+	case errors.As(e.cause, &authority):
+		return "the certificate isn't signed by a trusted authority."
+	case errors.As(e.cause, &invalid):
+		return "the certificate has expired or is otherwise invalid."
+	}
+	return "the certificate failed verification."
+}
 
 // verify is a tls.Config's VerifyPeerCertificate: it checks the chain the
 // server sent, its own certificate first.
@@ -182,7 +222,7 @@ var serverTrustRetryDelay = 2 * time.Second
 // dialDatabase connects to a database's instance at connString, with the
 // session rails of buildQueryConnConfig. A certificate refused twice, each time
 // against the roots as they were then, is logged here, since a caller's answer
-// does not say it.
+// gives only its fixed reason.
 func dialDatabase(ctx context.Context, connString string, trust serverTrustSource, lim queryLimits, readOnly bool) (*pgx.Conn, error) {
 	var refused *serverCertificateError
 	conn, err := dialDatabaseOnce(ctx, connString, trust, lim, readOnly)

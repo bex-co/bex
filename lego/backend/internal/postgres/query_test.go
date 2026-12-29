@@ -554,7 +554,7 @@ func TestQueryConnectErrorsClassifyOnlyKnownCauses(t *testing.T) {
 		{"any other refusal", &pgconn.PgError{Code: pgerrcode.InsufficientPrivilege, Message: "internal detail"}, errQueryConnClose},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := mapQueryConnectError(fmt.Errorf("driver: %w", tc.err))
+			err := mapQueryConnectError(fmt.Errorf("driver: %w", tc.err), consoleQueryLimits)
 			if !errors.Is(err, tc.want) || strings.Contains(err.Error(), "internal detail") {
 				t.Fatalf("unexpected query error: %v", err)
 			}
@@ -567,15 +567,18 @@ func TestQueryConnectErrorsClassifyOnlyKnownCauses(t *testing.T) {
 // the server's answer is the one the caller can act on, in either order.
 func TestQueryConnectErrorReadsTheServersAnswerBeforeARefusedSocket(t *testing.T) {
 	refused := &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
-	for _, tc := range []struct{ code, want string }{
-		{pgerrcode.CannotConnectNow, "starting up"},
-		{pgerrcode.TooManyConnections, "no free connection"},
-		{pgerrcode.InvalidAuthorizationSpecification, "no longer signs in"},
+	for _, tc := range []struct {
+		answered error
+		want     string
+	}{
+		{&pgconn.PgError{Code: pgerrcode.CannotConnectNow}, "starting up"},
+		{&pgconn.PgError{Code: pgerrcode.TooManyConnections}, "no free connection"},
+		{&pgconn.PgError{Code: pgerrcode.InvalidAuthorizationSpecification}, "no longer signs in"},
+		{&serverCertificateError{"dpg-x", errors.New("internal detail")}, "could not be verified"},
 	} {
-		answered := &pgconn.PgError{Code: tc.code}
-		for _, err := range []error{errors.Join(refused, answered), errors.Join(answered, refused)} {
-			if got := mapQueryConnectError(err); !errors.Is(got, core.ErrUnavailable) || !strings.Contains(got.Error(), tc.want) {
-				t.Errorf("SQLSTATE %s joined with a refused socket = %v, want %q", tc.code, got, tc.want)
+		for _, err := range []error{errors.Join(refused, tc.answered), errors.Join(tc.answered, refused)} {
+			if got := mapQueryConnectError(err, consoleQueryLimits); !errors.Is(got, core.ErrUnavailable) || !strings.Contains(got.Error(), tc.want) {
+				t.Errorf("%v joined with a refused socket = %v, want %q", tc.answered, got, tc.want)
 			}
 		}
 	}

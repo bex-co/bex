@@ -62,12 +62,15 @@ func newTestKey(t *testing.T) *ecdsa.PrivateKey {
 	return key
 }
 
-// sign issues tmpl under parent (self-signed when parent is nil).
+// sign issues tmpl under parent (self-signed when parent is nil), valid now
+// unless tmpl says when.
 func sign(t *testing.T, tmpl *x509.Certificate, parent *testCA, key *ecdsa.PrivateKey) *x509.Certificate {
 	t.Helper()
 	testSerial++
 	tmpl.SerialNumber = big.NewInt(testSerial)
-	tmpl.NotBefore, tmpl.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	if tmpl.NotAfter.IsZero() {
+		tmpl.NotBefore, tmpl.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	}
 	issuer, signer := tmpl, key
 	if parent != nil {
 		issuer, signer = parent.cert, parent.key

@@ -21,8 +21,13 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
 	"errors"
+	"log"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +36,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
 	"github.com/jackc/pgx/v5/pgproto3"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -169,6 +175,25 @@ func issued(t *testing.T, ca *testCA, name string, usage x509.ExtKeyUsage, inter
 	}
 	return cert
 }
+
+// expired is a server's certificate for name that ca signed and that ran out
+// an hour ago.
+func expired(t *testing.T, ca *testCA, name string) tls.Certificate {
+	t.Helper()
+	key := newTestKey(t)
+	leaf := sign(t, &x509.Certificate{Subject: pkix.Name{CommonName: name}, DNSNames: []string{name},
+		NotBefore: time.Now().Add(-2 * time.Hour), NotAfter: time.Now().Add(-time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, ca, key)
+	return tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: key}
+}
+
+// The fixed reasons of Render's certificateFault, as its callers read them
+// (render-mcp-server pkg/postgres/tools.go at 45c981a).
+const (
+	reasonOtherHost = "the certificate is for a different host."
+	reasonUntrusted = "the certificate isn't signed by a trusted authority."
+	reasonInvalid   = "the certificate has expired or is otherwise invalid."
+)
 
 // quickTrustRetry makes a refused dial ask again at once.
 func quickTrustRetry(t *testing.T) {
@@ -312,8 +337,8 @@ func TestEverySQLDialVerifiesTheServer(t *testing.T) {
 
 			refused := newTLSPostgresServer(t, issued(t, stranger, "dpg-rw", x509.ExtKeyUsageServerAuth))
 			svc, d = trustDatabase(t, refused.addr, map[string]*testCA{databasePrivateCASuffix: own})
-			if err := tc.run(ctx, svc, d); err != nil && !errors.Is(err, errQueryConnClose) {
-				t.Errorf("a refused certificate answers %v, want %v", err, errQueryConnClose)
+			if err := tc.run(ctx, svc, d); err != nil && !errors.Is(err, errQueryConnClose) && !strings.HasPrefix(err.Error(), certificateNotVerified) {
+				t.Errorf("a refused certificate answers %v", err)
 			}
 			refused.refusedBeforeSignIn(t)
 		})
@@ -337,38 +362,46 @@ func TestDatabaseServerTrust(t *testing.T) {
 		cas   map[string]*testCA
 		cert  func(id string) tls.Certificate
 		hosts func(d *appv1alpha1.Database)
-		ok    bool
+		// refused is the reason the caller reads, "" when the database is
+		// signed in to.
+		refused string
 	}{
-		{name: "private", cas: private, ok: true,
+		{name: "private", cas: private,
 			cert: func(id string) tls.Certificate { return issued(t, own, id+"-rw", server) }},
-		{name: "public, its issued certificate not served yet", cas: both, ok: true,
+		{name: "public, its issued certificate not served yet", cas: both,
 			cert: func(id string) tls.Certificate { return issued(t, own, id+"-rw", server) }},
-		{name: "public, its own issued certificate", cas: both, ok: true,
+		{name: "public, its own issued certificate", cas: both,
 			cert: func(id string) tls.Certificate {
 				return issued(t, intermediate, id+domain, server, intermediate)
 			}},
-		{name: "public, the platform's wildcard certificate", cas: both, ok: true,
+		{name: "public, the platform's wildcard certificate", cas: both,
 			cert: func(string) tls.Certificate { return issued(t, intermediate, "*"+domain, server, intermediate) }},
-		{name: "made private, its issued certificate still served", cas: both, ok: true,
+		{name: "made private, its issued certificate still served", cas: both,
 			hosts: func(d *appv1alpha1.Database) { d.Status.ExternalHost = "" },
 			cert: func(id string) tls.Certificate {
 				return issued(t, intermediate, id+domain, server, intermediate)
 			}},
 
-		{name: "another CA", cas: both,
+		{name: "another CA", cas: both, refused: reasonUntrusted,
 			cert: func(id string) tls.Certificate { return issued(t, stranger, id+domain, server) }},
-		{name: "a public certificate for another host", cas: both,
+		{name: "a public certificate for another host", cas: both, refused: reasonOtherHost,
 			cert: func(string) tls.Certificate {
 				return issued(t, intermediate, "dpg-other"+domain, server, intermediate)
 			}},
-		{name: "a public certificate without its intermediate", cas: both,
+		{name: "a public certificate without its intermediate", cas: both, refused: reasonUntrusted,
 			cert: func(id string) tls.Certificate { return issued(t, intermediate, id+domain, server) }},
-		{name: "a public certificate, on a private database", cas: private,
+		{name: "a public certificate, on a private database", cas: private, refused: reasonUntrusted,
 			cert: func(id string) tls.Certificate {
 				return issued(t, intermediate, id+domain, server, intermediate)
 			}},
-		{name: "a client certificate of the database's own CA", cas: both,
+		{name: "a client certificate of the database's own CA", cas: private, refused: reasonInvalid,
 			cert: func(id string) tls.Certificate { return issued(t, own, id+"-rw", x509.ExtKeyUsageClientAuth) }},
+		{name: "a client certificate of the database's own CA, on a public database", cas: both, refused: reasonOtherHost,
+			cert: func(id string) tls.Certificate { return issued(t, own, id+"-rw", x509.ExtKeyUsageClientAuth) }},
+		{name: "its own certificate, expired", cas: private, refused: reasonInvalid,
+			cert: func(id string) tls.Certificate { return expired(t, own, id+"-rw") }},
+		{name: "its own issued certificate, expired", cas: both, refused: reasonInvalid,
+			cert: func(id string) tls.Certificate { return expired(t, root, id+domain) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The database's id is minted with it, so the server is given its
@@ -384,15 +417,113 @@ func TestDatabaseServerTrust(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err := svc.ExecuteQuery(t.Context(), d.Name, "SELECT 1", false)
-			if tc.ok {
+			if tc.refused == "" {
 				pg.signedInTo(t, "")
 				return
 			}
-			if !errors.Is(err, errQueryConnClose) {
-				t.Errorf("ExecuteQuery = %v, want errQueryConnClose", err)
+			if !errors.Is(err, core.ErrUnavailable) || !strings.HasSuffix(err.Error(), " Reason: "+tc.refused) {
+				t.Errorf("ExecuteQuery = %v, want the reason %q", err, tc.refused)
 			}
 			pg.refusedBeforeSignIn(t)
 		})
+	}
+}
+
+// TestARefusedCertificateAnswersInRendersWords (w6/292) runs a query on each
+// surface against a server whose certificate fails the check. The caller reads
+// Render's sentence and one of its fixed reasons, never what the certificate
+// holds; bex-api's log has the cause; and neither of the two dials sends the
+// server a session start or a password.
+func TestARefusedCertificateAnswersInRendersWords(t *testing.T) {
+	quickTrustRetry(t)
+	own, stranger, root := newTestCA(t, "own", nil), newTestCA(t, "stranger", nil), newTestCA(t, "public root", nil)
+	const domain = ".db.example.test"
+	const mcpWords = "The database server's TLS certificate could not be verified, so no credentials or query were sent. " +
+		"Do not retry; changing the IP allowlist won't help. " +
+		"If you run this MCP server yourself, update the root certificates on its machine. Otherwise report this to bex support. Reason: "
+	const consoleWords = "The database server's TLS certificate could not be verified, so no credentials or query were sent. " +
+		"Do not retry. Report this to bex support. Reason: "
+
+	surfaces := map[string]func(t *testing.T, svc *Service, id string) (answer, words string){
+		"MCP": func(t *testing.T, svc *Service, id string) (string, string) {
+			res := mcpQueryWire(t, svc, `{"postgresId":"`+id+`","sql":"SELECT 1"}`)
+			if string(res["isError"]) != "true" {
+				t.Errorf("isError = %s, want true", res["isError"])
+			}
+			return mcpQueryText(t, res), mcpWords
+		},
+		"REST": func(t *testing.T, svc *Service, id string) (string, string) {
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/postgres/"+id+"/query", strings.NewReader(`{"sql":"SELECT 1"}`)))
+			var body struct{ Error, Message string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusServiceUnavailable || body.Error != body.Message {
+				t.Errorf("REST => %d %s (%v), want a 503", rec.Code, rec.Body, err)
+			}
+			return body.Message, consoleWords
+		},
+		"GraphQL": func(t *testing.T, svc *Service, id string) (string, string) {
+			schema, err := pgGQLSchema(svc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := graphql.Do(graphql.Params{Schema: schema, Context: t.Context(),
+				RequestString: `mutation { executeDatabaseQuery(id:"` + id + `", sql:"SELECT 1") { rowCount } }`})
+			if len(res.Errors) != 1 {
+				t.Fatalf("GraphQL errors = %v, want one", res.Errors)
+			}
+			return res.Errors[0].Message, consoleWords
+		},
+	}
+	for _, tc := range []struct {
+		name, reason, logged string
+		cert                 func(id string) tls.Certificate
+	}{
+		{"another host", reasonOtherHost, "dpg-other" + domain, func(string) tls.Certificate {
+			return issued(t, root, "dpg-other"+domain, x509.ExtKeyUsageServerAuth)
+		}},
+		{"another CA", reasonUntrusted, "unknown authority", func(id string) tls.Certificate {
+			return issued(t, stranger, id+domain, x509.ExtKeyUsageServerAuth)
+		}},
+		{"expired", reasonInvalid, "expired", func(id string) tls.Certificate { return expired(t, root, id+domain) }},
+	} {
+		for surface, ask := range surfaces {
+			t.Run(tc.name+" on "+surface, func(t *testing.T) {
+				var logged bytes.Buffer
+				log.SetOutput(&logged)
+				t.Cleanup(func() { log.SetOutput(os.Stderr) })
+				pg := newTLSPostgresServer(t)
+				svc, d := trustDatabase(t, pg.addr, map[string]*testCA{databasePrivateCASuffix: own, databasePublicCASuffix: root})
+				pg.present(tc.cert(d.Name))
+				d.Status.ExternalHost = d.Name + domain
+				if err := svc.Client.Update(t.Context(), d); err != nil {
+					t.Fatal(err)
+				}
+				if got, words := ask(t, svc, d.Name); got != words+tc.reason {
+					t.Errorf("answered\n %s\nwant\n %s", got, words+tc.reason)
+				}
+				pg.refusedBeforeSignIn(t)
+				if n := pg.dials(); n != 2 {
+					t.Errorf("dialed %d times, want 2", n)
+				}
+				if line := logged.String(); !strings.Contains(line, d.Name) || !strings.Contains(line, tc.logged) || strings.Contains(line, "s3cret-pw") {
+					t.Errorf("logged %q, want the database and the cause %q", line, tc.logged)
+				}
+			})
+		}
+	}
+}
+
+// A certificate that cannot be read, and any cause Render has no reason for,
+// answers its last one.
+func TestACertificateRefusedForAnotherCause(t *testing.T) {
+	roots := x509.NewCertPool()
+	for _, raw := range [][][]byte{nil, {[]byte("no certificate")}} {
+		var refused *serverCertificateError
+		if err := (databaseServerTrust{privateRoots: roots}).verify(raw, nil); !errors.As(err, &refused) || refused.fault() != "the certificate failed verification." {
+			t.Errorf("verify(%q) = %v, want the last reason", raw, err)
+		}
 	}
 }
 
@@ -455,8 +586,8 @@ func TestARefusedCertificateIsAskedForOnceMore(t *testing.T) {
 	t.Run("neither did", func(t *testing.T) {
 		pg := newTLSPostgresServer(t, issued(t, root, "dpg-rw", x509.ExtKeyUsageServerAuth))
 		svc, d := trustDatabase(t, pg.addr, map[string]*testCA{databasePrivateCASuffix: own})
-		if _, err := svc.ExecuteQuery(t.Context(), d.Name, "SELECT 1", false); !errors.Is(err, errQueryConnClose) {
-			t.Errorf("ExecuteQuery = %v, want errQueryConnClose", err)
+		if _, err := svc.ExecuteQuery(t.Context(), d.Name, "SELECT 1", false); err == nil || !strings.HasSuffix(err.Error(), reasonUntrusted) {
+			t.Errorf("ExecuteQuery = %v, want the reason %q", err, reasonUntrusted)
 		}
 		pg.refusedBeforeSignIn(t)
 		if n := pg.dials(); n != 2 {
