@@ -2317,7 +2317,7 @@
       },
       "\"job\"": {
         "state": "unsupported",
-        "reason": "one-off jobs are a deliberate non-goal (ADR018 — row, execution products beyond running services); a fromService reference to a job target cannot resolve"
+        "reason": "a one-off job is created on a service and never declared in a Blueprint, so a fromService reference to a job target cannot resolve"
       },
       "\"redis\"": {
         "state": "translated",

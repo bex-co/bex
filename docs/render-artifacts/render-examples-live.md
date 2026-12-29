@@ -29,7 +29,7 @@ A check is what the template's README or Render guide says to look for:
 
 Every check runs after each of the template's resources has reached `live` (a deploy) or `available` (a datastore). The script carries the same table, and fails a run at `check` on a line of any other kind, so a misspelt check cannot pass unread.
 
-A private service's guide checks it from a peer, by connecting to it over the private network. bex runs no one-off jobs (`POST /v1/services/{id}/jobs` answers that they are not supported), so the script creates the peer as an ordinary service: a background worker named `render-examples-live-peer-<repo>`, from the public `busybox` image, in the same workspace and in the private service's environment. Its start command connects to each private service the checks name, at `<internal host>:<port>`, every 10 seconds. It logs the printable bytes of each answer, and the check reads that line through `GET /v1/logs`. What the peer sends depends on the protocol, which defaults by port:
+A private service's guide checks it from a peer, by connecting to it over the private network. The script creates the peer as an ordinary service: a background worker named `render-examples-live-peer-<repo>`, from the public `busybox` image, in the same workspace and in the private service's environment. Its start command connects to each private service the checks name, at `<internal host>:<port>`, every 10 seconds. It logs the printable bytes of each answer, and the check reads that line through `GET /v1/logs`. What the peer sends depends on the protocol, which defaults by port:
 
 - MySQL (3306): nothing, because the server greets first with its version and authentication plugin.
 - Postgres (5432): an SSLRequest, which the server answers `N` or `S`.

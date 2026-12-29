@@ -94,7 +94,7 @@ Build the sweep from the current help tree and compatibility ledger. For each su
 | Env and configuration | Use supported create/update flags for env vars, secret files, health/build/start/cron settings; read back safely and prove a harmless marker reaches the process. Never capture real secrets. |
 | Logs | Supported ranges, resource filters, and live streaming; generate a unique harmless marker, verify filtering, bound the stream, and check interrupt behavior. |
 | Postgres and Key Value | Free create → inspect → connect through supported CLI entrypoints → harmless query/PING → delete, on the run's one public fixture of each. Verify ID/name resolution and actual connections without printing connection credentials. |
-| SSH | Supported service/name/instance selection reaches the intended owned running instance; preserve passthrough semantics; exclude documented ephemeral non-goals. |
+| SSH | Supported service/name/instance selection reaches the intended owned running instance; preserve passthrough semantics; `--ephemeral` and `--plan` start an instance of their own on a paid service, gone soon after the session ends. |
 | Blueprints | Validate valid and invalid `render.yaml` fixtures; inspect output modes, source locations, and exit status. Validation is not apply/deploy evidence. Test apply only if the pinned CLI exposes it. |
 | Sandbox | Exercise supported create/list/exec/stop only if free and safely disposable; verify output/exit status and eventual deletion. |
 | Branding and automation | Bex root/nested help, examples, docs destination, version identity and completion; parse supported JSON output and separate diagnostic streams according to upstream semantics. Preserve contract filenames and known residuals. |

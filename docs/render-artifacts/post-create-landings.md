@@ -68,7 +68,8 @@ The dashboard hooks must treat a missing required id as a failed create. Falling
 | Resource | Current dashboard behavior | Classification |
 | --- | --- | --- |
 | Blueprint | `/blueprints` lists and details Git-connected Blueprints; `/blueprint/new` (Render's path; the old `/blueprints/new` redirects) provides the repo, branch, `render.yaml` path, validation, and create flow. A Blueprint can also be auto-registered when a deploy includes a repo plus a manifest. | Create lands on the Blueprint detail page, where validation, sync, auto-sync, and history are available. |
-| Preview / workflow / task / one-off-job resources | No dashboard create action | Deliberate non-goals in `.pm/DO_NOT_DO.md`, not omissions from this contract. |
+| One-off job | No dashboard create action | As on Render, a job is created through the API or the CLI; the service's One-Off Jobs page lists them ([one-off-jobs-page.md](one-off-jobs-page.md)). |
+| Preview / workflow / task resources | No dashboard create action | Deliberate non-goals in `.pm/DO_NOT_DO.md`, not omissions from this contract. |
 
 ## Automated and browser evidence
 
