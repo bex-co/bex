@@ -10,9 +10,9 @@ allowed-tools: Bash, Read, Glob, Grep
 
 `/release <component> [patch|minor|major|X.Y.Z]` (Codex: `$release`) — `cli` (tag prefix `bex-cli/v`) or `mobile` (tag prefix `bex-mobile/v`, see the Mobile section). Sections 1–5 are written for the CLI. Reject `platform` until the ADR058 `bex/v*` train exists.
 
-**Authorization:** a release request authorizes syncing shipped code, choosing the version by the rules below, pushing a new tag, running the release workflow, and verifying channels. Announce the version and source SHA, then proceed without confirmation. Honor explicit preview-only, no-publish, or exact-version constraints. A request only to edit this skill is not an instruction to publish.
+**Authorization:** the user's `/release` authorizes syncing shipped code, choosing the version by the rules below, pushing the new release tag without a separate `/land` (tags only, as the root `AGENTS.md` says), running the release workflow, and verifying channels. Announce the version and source SHA, then proceed without confirmation. Honor explicit preview-only, no-publish, or exact-version constraints. A request only to edit this skill is not an instruction to publish.
 
-**Invariants (ADR058):** release only code already on `origin/main`. Code changes land through `/land`; this skill does not commit or push branches in the bex repository. Publishing the Homebrew formula remains part of the authorized release. Preserve local work. Never delete, move, or reuse an existing remote tag, even if it has no GitHub Release. Recover with a fresh version instead.
+**Invariants (ADR058):** release only code already on `origin/main`. Code changes land through `/land`; this skill does not commit or push branches in the bex repository, which `/release` does not authorize. Publishing the Homebrew formula remains part of the authorized release. Preserve local work. Never delete, move, or reuse an existing remote tag, even if it has no GitHub Release. Recover with a fresh version instead.
 
 ## 1 — Prepare the source automatically
 
