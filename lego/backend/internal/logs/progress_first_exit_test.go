@@ -294,7 +294,7 @@ func TestFirstExitVerdictSuppressionAndFallbacks(t *testing.T) {
 				d.FirstExitAt, d.FirstExitCode = run1Exit, &exit0
 				d.ExitCode = &exit1
 			}),
-			slices.Concat(built, []string{rendersDeploying, rendersWebConc1, rendersRunning, exitedEarly, rendersTroubleshoot}),
+			slices.Concat(built, []string{rendersDeploying, rendersWebConc1, rendersRunning, rendersExitedEarly, rendersTroubleshoot}),
 		},
 		{
 			"OOMKilled keeps existing closing line even if FirstExitAt was recorded",
@@ -636,11 +636,12 @@ func TestFirstExitVerdictReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 }
 
-// w6/228: pins the exact Render log API bytes for `==> Instance <id>
-// restarted` (yellow marker, bold text, from MichaelAbateTSU/TradeAgent's
-// captures at 39b0a0d25d and b0c1f16ec8) across REST, GraphQL and MCP, while
-// `==> Application exited early` stays plain until a capture shows its codes.
-func TestRestartLineBytesMatchRendersCaptureOnRESTGraphQLAndMCP(t *testing.T) {
+// w6/228: pins the exact Render log API bytes across REST, GraphQL and MCP
+// for `==> Application exited early` (the whole line red and bold, read from
+// Render's log API on 2026-12-28) and `==> Instance <id> restarted` (yellow
+// marker, bold text, from MichaelAbateTSU/TradeAgent's captures at 39b0a0d25d
+// and b0c1f16ec8).
+func TestExitedEarlyAndRestartLineBytesMatchRendersOnRESTGraphQLAndMCP(t *testing.T) {
 	run1Start := firstAppStart
 	run1Exit := firstAppStart.Add(4 * time.Second)
 	run2Start := run1Exit.Add(2 * time.Second)
@@ -648,7 +649,7 @@ func TestRestartLineBytesMatchRendersCaptureOnRESTGraphQLAndMCP(t *testing.T) {
 	code0 := int32(0)
 
 	const wantRestarted = "\x1b[0;33m\x1b[1m==> \x1b[0m\x1b[1mInstance " + restartInstance + " restarted\x1b[0m"
-	const wantExitedEarly = "==> Application exited early"
+	const wantExitedEarly = "\x1b[0;31m\x1b[1m==> Application exited early\x1b[0m"
 
 	d := nativeRollout("update_failed")
 	d.FinishedAt = closedAt
@@ -695,6 +696,9 @@ func TestRestartLineBytesMatchRendersCaptureOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 	if got := displayText(wantRestarted); got != "==> Instance "+restartInstance+" restarted" {
 		t.Fatalf("displayText(%q) = %q", wantRestarted, got)
+	}
+	if got := displayText(wantExitedEarly); got != "==> Application exited early" {
+		t.Fatalf("displayText(%q) = %q", wantExitedEarly, got)
 	}
 
 	// GraphQL

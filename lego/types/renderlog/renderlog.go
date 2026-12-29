@@ -84,7 +84,8 @@ var (
 	// restarted` is yellow (TradeAgent, w6/228). A failure is the whole line
 	// in red and bold, no reset after the marker: `==> Exited with status 1`,
 	// the port scan's timeout and its docs line (Sentry-AI), `==> Timed Out`
-	// (upmyrank-poc).
+	// (upmyrank-poc), `==> Application exited early` (bex's own read of
+	// Render's log API, 2026-12-28, w6/228).
 	PlatformStep    = Form{Open: "\x1b[0;34m\x1b[1m==> \x1b[0m\x1b[1m", Close: "\x1b[0m"}
 	PlatformSuccess = Form{Open: "\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1m", Close: "\x1b[0m"}
 	PlatformWarning = Form{Open: "\x1b[0;33m\x1b[1m==> \x1b[0m\x1b[1m", Close: "\x1b[0m"}

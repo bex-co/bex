@@ -1309,9 +1309,8 @@ func rolloutLines(d DeployProgress, deploying, includeClosing bool, w phaseWrite
 			at = d.FinishedAt
 		}
 		last = at
-		exited, form := appExitLine(*d.FirstExitCode)
 		out = append(out,
-			w.platform(d.ID, at, styled(form, exited)),
+			w.platform(d.ID, at, styled(renderlog.PlatformFailure, appExitLine(*d.FirstExitCode))),
 			w.platform(d.ID, at, styled(renderlog.PlatformStep, troubleshootLine)),
 		)
 	}
@@ -1635,16 +1634,16 @@ const (
 	troubleshootLine = "==> Common ways to troubleshoot your deploy: https://render.com/docs/troubleshooting-deploys"
 )
 
-// appExitLine is Render's verdict for a start command that exited with code,
-// and its form: `==> Application exited early` for status 0, plain until a
-// capture of Render's log API shows its codes (w32/085), and `==> Exited with
-// status N` in red otherwise (w32/m576). A pre-deploy command's exit keeps
-// `Exited with status N` whatever its status (w32/m572).
-func appExitLine(code int32) (string, renderlog.Form) {
+// appExitLine is Render's verdict for a start command that exited with code:
+// `==> Application exited early` for status 0 and `==> Exited with status N`
+// otherwise. Render's log API writes both in red, renderlog.PlatformFailure
+// (w32/m576, w6/228). A pre-deploy command's exit keeps `Exited with status N`
+// whatever its status (w32/m572).
+func appExitLine(code int32) string {
 	if code == 0 {
-		return exitedEarlyLine, renderlog.Plain
+		return exitedEarlyLine
 	}
-	return fmt.Sprintf(exitedLineFormat, code), renderlog.PlatformFailure
+	return fmt.Sprintf(exitedLineFormat, code)
 }
 
 // Render's primary URL block (w32/m567), from deploy logs users quoted in
@@ -1823,7 +1822,7 @@ func rendersVerdict(d DeployProgress, serviceType string) (verdict string, form 
 		case d.TimedOut:
 			return timedOutLine, renderlog.PlatformFailure
 		case d.ExitCode != nil && !d.OOMKilled:
-			return appExitLine(*d.ExitCode)
+			return appExitLine(*d.ExitCode), renderlog.PlatformFailure
 		}
 	}
 	return "", renderlog.Plain

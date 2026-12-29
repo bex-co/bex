@@ -34,13 +34,16 @@ import (
 // Render's platform lines as Render's log API returns them (w32/m576), copied
 // byte for byte from ivanseibel/tretta's capture (04b-render-logs.json at
 // b0f216c985), kush252/Sentry-AI's (investigation_data.jsonl at 13d4e291cc)
-// and Ishan2036924/upmyrank-poc's (smoke_v0207_1_r2_063029.json).
+// and Ishan2036924/upmyrank-poc's (smoke_v0207_1_r2_063029.json), and
+// rendersExitedEarly from bex's own read of Render's log API (2026-12-28,
+// w6/228).
 // rendersDeploying, rendersWebConc1, rendersRunning and rendersLive are in
 // progress_rollout_test.go.
 const (
 	rendersURLBlank     = "\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1m\x1b[0m"
 	rendersURLRule      = "\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1m///////////////////////////////////////////////////////////\x1b[0m"
 	rendersExited1      = "\x1b[0;31m\x1b[1m==> Exited with status 1\x1b[0m"
+	rendersExitedEarly  = "\x1b[0;31m\x1b[1m==> Application exited early\x1b[0m"
 	rendersTimedOut     = "\x1b[0;31m\x1b[1m==> Timed Out\x1b[0m"
 	rendersTroubleshoot = "\x1b[0;34m\x1b[1m==> \x1b[0m\x1b[1mCommon ways to troubleshoot your deploy: https://render.com/docs/troubleshooting-deploys\x1b[0m"
 	rendersPortTimeout  = "\x1b[0;31m\x1b[1m==> Port scan timeout reached, no open ports detected. Bind your service to at least one port. " +
@@ -48,9 +51,6 @@ const (
 	rendersPortDocs         = "\x1b[0;31m\x1b[1m==> Docs on specifying a port: https://render.com/docs/web-services#port-binding\x1b[0m"
 	rendersDetectedPort     = "\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1mDetected service running on port 8080\x1b[0m"
 	rendersDetectedPortDocs = "\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1mDocs on specifying a port: https://render.com/docs/web-services#port-binding\x1b[0m"
-	// exitedEarly is Render's verdict for a start command that exited 0
-	// (w6/m772), plain until a capture shows its codes (w32/085).
-	exitedEarly = "==> Application exited early"
 )
 
 // rendersURLLine is the block's URL line for url, green as the live line.
@@ -226,7 +226,7 @@ func TestEveryPlatformLineCarriesItsForm(t *testing.T) {
 		{"==> Exited with status 1", failure},
 		{"==> Exited with status 3", failure},
 		{"==> Exited with status 128", failure},
-		{exitedEarlyLine, plain},
+		{exitedEarlyLine, failure},
 		{timedOutLine, failure},
 		{buildFailedLine, plain},
 		{"==> Publish directory dist does not exist!", plain},
@@ -275,7 +275,7 @@ func TestRendersPlatformLinesByteForByte(t *testing.T) {
 	for _, capture := range []string{
 		rendersDeploying, rendersWebConc1, rendersLive, rendersURLBlank, rendersURLRule, rendersTimedOut,
 		rendersTroubleshoot, rendersPortTimeout, rendersPortDocs, rendersDetectedPort, rendersDetectedPortDocs,
-		rendersExited1, restartedLine(restartInstance), rendersRunningLine("node main.js"),
+		rendersExited1, rendersExitedEarly, restartedLine(restartInstance), rendersRunningLine("node main.js"),
 		rendersURLLine("https://hello.onbex.co + 1 more domain"),
 	} {
 		if !messages[capture] {

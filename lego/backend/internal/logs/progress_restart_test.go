@@ -77,7 +77,7 @@ func TestRestartLinesNameTheInstanceAtEachRestart(t *testing.T) {
 			restartedLine(restartInstance), rendersRunning, restartedLine(restartInstance), rendersRunning,
 		})},
 		{"a start command that exited 0", crashLoop(&code0, restarts...), slices.Concat(built, []string{
-			rendersDeploying, rendersWebConc1, rendersRunning, exitedEarly, rendersTroubleshoot,
+			rendersDeploying, rendersWebConc1, rendersRunning, rendersExitedEarly, rendersTroubleshoot,
 			restartedLine(restartInstance), rendersRunning, restartedLine(restartInstance), rendersRunning,
 		})},
 		{"a row with no restart recorded", crashLoop(&code1), slices.Concat(built, []string{
@@ -586,7 +586,7 @@ func TestEveryRestartedRunNarratesItsRunningLine(t *testing.T) {
 		{
 			"a restart in the first start's second, exit 0", []time.Time{firstAppStart}, firstAppStart, &code0,
 			[]InstanceRestart{{At: firstAppStart, Instance: restartInstance}},
-			[]string{rendersRunning, exitedEarly, rendersTroubleshoot, restartedLine(restartInstance), rendersRunning},
+			[]string{rendersRunning, rendersExitedEarly, rendersTroubleshoot, restartedLine(restartInstance), rendersRunning},
 		},
 		{
 			"a restart in the first start's second, noticed later in it", []time.Time{firstAppStart}, firstAppStart, &code1,
