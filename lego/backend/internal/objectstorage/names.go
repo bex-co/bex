@@ -42,6 +42,17 @@ var bucketNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
 // SystemBucketName is the name of a workspace's system bucket in region r.
 func SystemBucketName(r Region) string { return SystemBucketPrefix + string(r) }
 
+// SystemBucketRegion returns the region whose system bucket is called name; ok is
+// false for every other name.
+func SystemBucketRegion(name string) (region Region, ok bool) {
+	for _, r := range Regions {
+		if name == SystemBucketName(r) {
+			return r, true
+		}
+	}
+	return "", false
+}
+
 // IsSystemBucketName reports whether name is in the reserved namespace.
 func IsSystemBucketName(name string) bool { return strings.HasPrefix(name, SystemBucketPrefix) }
 

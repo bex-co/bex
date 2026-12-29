@@ -17,6 +17,7 @@ limitations under the License.
 package s3gw
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -56,9 +57,14 @@ func (g *Gateway) preflight(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bucketName, _ := splitPath(r.URL.Path)
-	b, err := g.cfg.Service.ResolveBucket(r.Context(), key.WorkspaceID, bucketName)
+	// A preflight only reads: a system bucket is created by an authenticated request. One
+	// that does not exist yet has no rules, and naming it is no failure of the address.
+	b, err := g.cfg.Service.GetBucket(r.Context(), key.WorkspaceID, bucketName)
 	if err != nil {
-		g.failures.record(client)
+		_, system := objectstorage.SystemBucketRegion(bucketName)
+		if !system || !errors.Is(err, objectstorage.ErrBucketNotFound) {
+			g.failures.record(client)
+		}
 		deny()
 		return
 	}

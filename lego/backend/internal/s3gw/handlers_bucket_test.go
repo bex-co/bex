@@ -420,6 +420,20 @@ func TestARefusedRuleNamesTheS3ElementNotTheStoredField(t *testing.T) {
 	}
 }
 
+// preflight sends the unsigned OPTIONS request a browser sends before target; an empty
+// value leaves its header out.
+func (p *pgRig) preflight(target, origin, method, headers string) *httptest.ResponseRecorder {
+	p.t.Helper()
+	r := httptest.NewRequest(http.MethodOptions, "https://objects.onbex.co"+target, nil)
+	for k, v := range map[string]string{"Origin": origin, "Access-Control-Request-Method": method, "Access-Control-Request-Headers": headers} {
+		if v != "" {
+			r.Header.Set(k, v)
+		}
+	}
+	rec, _ := p.do(r)
+	return rec
+}
+
 func TestThePreflightIsRoutedByTheKeyIdOfAPresignedURLAndEveryRefusalLooksTheSame(t *testing.T) {
 	p := newPGRig(t)
 	k := p.newKey(objectstorage.KeyPermissionRead, 0)
@@ -433,16 +447,7 @@ func TestThePreflightIsRoutedByTheKeyIdOfAPresignedURLAndEveryRefusalLooksTheSam
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	preflight := func(target, origin, method, headers string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodOptions, "https://objects.onbex.co"+target, nil)
-		for k, v := range map[string]string{"Origin": origin, "Access-Control-Request-Method": method, "Access-Control-Request-Headers": headers} {
-			if v != "" {
-				r.Header.Set(k, v)
-			}
-		}
-		rec, _ := p.do(r)
-		return rec
-	}
+	preflight := p.preflight
 	presigned := p.presign(k, "GET", "/site/a.txt", time.Hour).URL.RequestURI()
 	ok := preflight(presigned, "https://app.example", "GET", "range")
 	h := ok.Header()

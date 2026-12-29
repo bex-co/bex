@@ -18,6 +18,7 @@ package s3gw
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -78,5 +79,38 @@ func TestAPresignedReadFromABrowserOriginCarriesTheMatchingRulesHeaders(t *testi
 	p.put(k, "/plain/o", 10)
 	if h := get("plain", "https://app.example"); h.Get("Access-Control-Allow-Origin") != "" || h.Get("Vary") != "" {
 		t.Errorf("a bucket with no CORS rules answered %v", h)
+	}
+}
+
+// A preflight only reads. A system bucket nothing has used yet has no row and no rules: the
+// preflight is refused, leaves no row, and is no failure of the address. A name that can
+// never be a bucket of the workspace still is one.
+func TestAPreflightCreatesNoBucketAndAnUnusedSystemBucketIsNoFailure(t *testing.T) {
+	p := newPGRig(t)
+	k := p.newKey(objectstorage.KeyPermissionRead, 0)
+	preflight := func(bucket string) int {
+		target := p.presign(k, "GET", "/"+bucket+"/a.txt", time.Hour).URL.RequestURI()
+		return p.preflight(target, "https://app.example", "GET", "").Code
+	}
+	client := p.gw.clientKey(httptest.NewRequest(http.MethodOptions, "/", nil))
+	for range 2 * objectstorage.MaxFailedAuthsPerMinute {
+		for _, region := range objectstorage.Regions {
+			if code := preflight(objectstorage.SystemBucketName(region)); code != 403 {
+				t.Fatalf("a preflight of the unused %s = %d, want 403", objectstorage.SystemBucketName(region), code)
+			}
+		}
+	}
+	buckets, err := p.Svc.ListBuckets(t.Context(), p.ws)
+	if err != nil || len(buckets) != 0 {
+		t.Errorf("the preflights left buckets %+v (%v), want none", buckets, err)
+	}
+	if p.gw.failures.exhausted(client) {
+		t.Error("preflights of an unused system bucket used up the address's failures")
+	}
+	for range 2 * objectstorage.MaxFailedAuthsPerMinute {
+		preflight("render-elsewhere")
+	}
+	if !p.gw.failures.exhausted(client) {
+		t.Error("preflights of a missing bucket did not use up the address's failures")
 	}
 }

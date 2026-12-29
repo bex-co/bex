@@ -43,10 +43,8 @@ func (s *Service) ResolveBucket(ctx context.Context, workspaceID, name string) (
 	if !s.Enabled() {
 		return store.ObjectBucket{}, ErrNotConfigured
 	}
-	for _, r := range Regions {
-		if name == SystemBucketName(r) {
-			return s.SystemBucket(ctx, workspaceID, r)
-		}
+	if region, ok := SystemBucketRegion(name); ok {
+		return s.SystemBucket(ctx, workspaceID, region)
 	}
 	return s.GetBucket(ctx, workspaceID, name)
 }
