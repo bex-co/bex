@@ -62,7 +62,9 @@ const f20 = `f20() { f=; [ $# -ge 20 ] && shift 19 && f=$1; }
 
 // commandStart is the wrapper's child, passed to it as its own argument: it
 // records itself and its parent, then becomes the command, keeping its PID.
-// The wrapper names setsid first where the image has it; it does not fork
+// The wrapper starts it through setsid where the image has it, so the
+// registry names the command only once it leads its own process group: a stop
+// that read the wrapper's group first signalled nothing. setsid does not fork
 // here, since this child never leads a process group.
 const commandStart = `r=$1
 shift

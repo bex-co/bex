@@ -186,9 +186,9 @@ cd -- "${start:-/}" 2>/dev/null || cd /
 ` + sandboxdir.PickShell + `reg=$1
 if [ -z "$reg" ] || { [ ! -d "${reg%/*}" ] && ! mkdir -p "${reg%/*}" 2>/dev/null; }; then exec "$shell" -c "$5"; fi
 ` + logCopyStart + `if [ -n "$copy" ]; then
-  /bin/sh -c "$2" bex-exec "$reg" $ss "$shell" -c "$5" >"$reg.o" 2>"$reg.e"
+  $ss /bin/sh -c "$2" bex-exec "$reg" "$shell" -c "$5" >"$reg.o" 2>"$reg.e"
 else
-  /bin/sh -c "$2" bex-exec "$reg" $ss "$shell" -c "$5"
+  $ss /bin/sh -c "$2" bex-exec "$reg" "$shell" -c "$5"
 fi
 rc=$?
 ` + commandEnd + `

@@ -258,6 +258,43 @@ func testStopLeavesOtherCommandsRunning(t *testing.T) {
 	}
 }
 
+// The registry names a command only once it leads its own process group, even
+// where setsid is slow to start. A stop reads the group and then signals its
+// members, so one that read the wrapper's group just before the command left
+// it would signal nothing and report the command as running.
+func TestACommandIsRegisteredOnceItLeadsItsGroup(t *testing.T) {
+	needProc(t)
+	useExecHelper(t, filepath.Join(t.TempDir(), "bex-exec"))
+	setsid, err := exec.LookPath("setsid")
+	if err != nil {
+		t.Skip("no setsid on this host")
+	}
+	slow := t.TempDir()
+	if err := os.WriteFile(filepath.Join(slow, "setsid"), []byte("#!/bin/sh\nsleep 0.5\nexec "+setsid+" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cmd := sessionCommand(t, filepath.Join(dir, "exe-11"), `sleep 300`)
+	cmd.Env[1] = "PATH=" + slow + ":" + strings.TrimPrefix(cmd.Env[1], "PATH=")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.Fields(waitForContent(t, filepath.Join(dir, "exe-11.run")))[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	killLater(t, strconv.Itoa(pid))
+	if group, err := syscall.Getpgid(pid); err != nil || group != pid {
+		t.Errorf("the registered command %d is in process group %d (%v), want its own", pid, group, err)
+	}
+	if got := stopRegistry(t, dir, 5, "exe-11"); !strings.HasPrefix(got, "exited exe-11 143 ") {
+		t.Fatalf("stop = %q, want exe-11 exited 143", got)
+	}
+	if code := commandExitCode(t, cmd.Wait()); code != 143 {
+		t.Fatalf("the wrapper exited %d, want 143", code)
+	}
+}
+
 // A command the wrapper could not give a session of its own (an image
 // without setsid, or a wrapper from before w22/m790), in a process group bex
 // did not start (a runtime that gives an exec no session of its own), is
