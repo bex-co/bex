@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -33,6 +34,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
@@ -54,6 +56,13 @@ import (
 // (pkg/config/config.go:21), copied from upstream rather than from bex's
 // errNoWorkspace so that a change to bex's sentence fails here.
 const renderNoWorkspace = "no workspace selected. To resolve: (1) call the `list_workspaces` tool to see the workspaces this account has access to, (2) ask the user which workspace to use — do NOT pick one yourself, since acting on the wrong workspace can cause destructive changes to unintended resources, (3) once the user confirms, retry the original tool call with that `workspaceId`. The `select_workspace` tool remains available for clients that rely on MCP session state"
+
+// cloudAgentsNoWorkspace is what /mcp/cloud-agents answers in its place
+// (w37/084): renderNoWorkspace without its last sentence, which points at
+// select_workspace, a tool that endpoint does not serve. Devin's MCP server,
+// its reference, has no such refusal. Written out rather than cut from
+// renderNoWorkspace, so that a change to either sentence fails here.
+const cloudAgentsNoWorkspace = "no workspace selected. To resolve: (1) call the `list_workspaces` tool to see the workspaces this account has access to, (2) ask the user which workspace to use — do NOT pick one yourself, since acting on the wrong workspace can cause destructive changes to unintended resources, (3) once the user confirms, retry the original tool call with that `workspaceId`"
 
 // renderNoWorkspaceFor is what tool's Render handler answers for a valid call
 // with no workspace from a caller with several: get_metrics and
@@ -118,12 +127,17 @@ var validBeforeWorkspace = map[string]map[string]any{
 
 func requireNoWorkspaceSelected(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any) {
 	t.Helper()
+	requireNoWorkspaceRefusal(t, cs, tool, args, renderNoWorkspace)
+}
+
+func requireNoWorkspaceRefusal(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any, want string) {
+	t.Helper()
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
-		t.Fatalf("%s: %v, want Render's no-workspace tool error", tool, err)
+		t.Fatalf("%s: %v, want the no-workspace tool error %q", tool, err, want)
 	}
-	if !res.IsError || mcpText(res) != renderNoWorkspace {
-		t.Fatalf("%s = error=%t %q, want Render's no-workspace tool error", tool, res.IsError, mcpText(res))
+	if !res.IsError || mcpText(res) != want {
+		t.Fatalf("%s = error=%t %q, want the no-workspace tool error %q", tool, res.IsError, mcpText(res), want)
 	}
 }
 
@@ -335,32 +349,86 @@ func TestMCPNoWorkspaceRefusalNeverRunsTheTool(t *testing.T) {
 	}
 }
 
+// cloudAgentsSessionIdentity connects a client as id to /mcp/cloud-agents.
+func cloudAgentsSessionIdentity(t *testing.T, srv *Server, id core.Identity) *mcp.ClientSession {
+	t.Helper()
+	ctx := core.WithIdentity(context.Background(), id)
+	serverT, clientT := mcp.NewInMemoryTransports()
+	if _, err := srv.MCPToolsetServer(ToolsetCloudAgents).Connect(ctx, serverT, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "orchestrator", Version: "0"}, nil).Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
 // The cloud-agents mount shares the binding (ADR094): an orchestrator's API key
 // reaches one workspace and is served with no workspaceId, while a person's
 // OAuth token with two workspaces names the one its session runs in.
 func TestMCPCloudAgentsFollowsTheSoleWorkspaceRule(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
-	connect := func(id core.Identity) *mcp.ClientSession {
-		ctx := core.WithIdentity(context.Background(), id)
-		serverT, clientT := mcp.NewInMemoryTransports()
-		if _, err := srv.MCPToolsetServer(ToolsetCloudAgents).Connect(ctx, serverT, nil); err != nil {
-			t.Fatal(err)
-		}
-		cs, err := mcp.NewClient(&mcp.Implementation{Name: "orchestrator", Version: "0"}, nil).Connect(ctx, clientT, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = cs.Close() })
-		return cs
-	}
-	person := connect(core.Identity{Subject: "person", ClientID: "codex", Method: "oauth2", Human: true, CanonicalScopes: core.ScopeCloudAgents})
-	requireNoWorkspaceSelected(t, person, "list_agent_sessions", nil)
+	person := cloudAgentsSessionIdentity(t, srv, core.Identity{Subject: "person", ClientID: "codex", Method: "oauth2", Human: true, CanonicalScopes: core.ScopeCloudAgents})
+	requireNoWorkspaceRefusal(t, person, "list_agent_sessions", nil, cloudAgentsNoWorkspace)
 
 	// The tool itself answers (this server wires no session store), so the
 	// call got past the workspace binding.
-	res, err := connect(keyOf("key-1")).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_agent_sessions", Arguments: map[string]any{}})
+	res, err := cloudAgentsSessionIdentity(t, srv, keyOf("key-1")).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_agent_sessions", Arguments: map[string]any{}})
 	if err != nil || !strings.HasPrefix(mcpText(res), "AGENT_SESSION_NOT_CONFIGURED:") {
 		t.Fatalf("a one-workspace API key's list_agent_sessions = %v %q, want the tool's own answer", err, mcpText(res))
+	}
+}
+
+// On /mcp/cloud-agents every tool that needs a workspace answers a caller with
+// several who names none in that endpoint's words, and each name they quote is
+// a tool the endpoint lists or an argument of the tool called: select_workspace
+// is neither (w37/084). The same call on /mcp answers Render's sentence, which
+// names select_workspace, a tool /mcp serves.
+func TestMCPCloudAgentsNoWorkspaceNamesOnlyItsTools(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	person := core.Identity{Subject: "person", Method: "session", Human: true}
+	cloudAgents := cloudAgentsSessionIdentity(t, srv, person)
+	full := mcpSessionIdentity(t, srv, person)
+	listed, err := cloudAgents.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := map[string]bool{}
+	for _, tool := range listed.Tools {
+		served[tool.Name] = true
+	}
+	quoted := regexp.MustCompile("`([^`]*)`")
+	refused := 0
+	for _, tool := range listed.Tools {
+		if _, callerScoped := mcpCallerScopedTools[tool.Name]; callerScoped {
+			continue
+		}
+		call := &mcp.CallToolParams{Name: tool.Name, Arguments: map[string]any{}}
+		res, err := cloudAgents.CallTool(context.Background(), call)
+		if err != nil {
+			t.Fatalf("/mcp/cloud-agents %s: %v", tool.Name, err)
+		}
+		schema, _ := json.Marshal(tool.InputSchema)
+		var arguments struct{ Properties map[string]json.RawMessage }
+		if err := json.Unmarshal(schema, &arguments); err != nil {
+			t.Fatalf("%s's input schema: %v", tool.Name, err)
+		}
+		for _, name := range quoted.FindAllStringSubmatch(mcpText(res), -1) {
+			if _, argument := arguments.Properties[name[1]]; !served[name[1]] && !argument {
+				t.Errorf("/mcp/cloud-agents %s's refusal names `%s`, which that endpoint neither lists nor takes as an argument of %s", tool.Name, name[1], tool.Name)
+			}
+		}
+		if !res.IsError || mcpText(res) != cloudAgentsNoWorkspace {
+			t.Errorf("/mcp/cloud-agents %s with no workspaceId = error=%t %q, want %q", tool.Name, res.IsError, mcpText(res), cloudAgentsNoWorkspace)
+			continue
+		}
+		refused++
+		requireNoWorkspaceSelected(t, full, tool.Name, map[string]any{})
+	}
+	if refused < len(agentsessions.CloudAgentsTools) {
+		t.Fatalf("only %d of /mcp/cloud-agents' tools refused; the sweep did not reach the toolset's %d", refused, len(agentsessions.CloudAgentsTools))
 	}
 }
 

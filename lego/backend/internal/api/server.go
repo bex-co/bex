@@ -3049,7 +3049,9 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 			r.RegisterMCP(srv)
 		}
 	}
-	gate := mcpWorkspaceGate{sessions: mcpSessions{store: s.mcpSessions, now: time.Now}}
+	// The one narrow mount, /mcp/cloud-agents, answers a call with no
+	// workspace without pointing at select_workspace, which it does not serve.
+	gate := mcpWorkspaceGate{sessions: mcpSessions{store: s.mcpSessions, now: time.Now}, cloudAgents: toolset != nil}
 	if s.Apps != nil {
 		gate.base = s.Apps.Base
 		if gate.base != nil {

@@ -164,7 +164,7 @@ func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Conte
 // the call names (gate.inferredWorkspace, render-mcp-server #292, w37/023)
 // without saving it, unless the tool answers a missing one itself
 // (mcpAnswersMissingService); otherwise the call runs only if the caller has a
-// sole workspace (mcpRequireSoleWorkspace), as Render's Resolve orders them.
+// sole workspace (gate.requireSoleWorkspace), as Render's Resolve orders them.
 // A caller-scoped tool (one that answers about the caller rather than a
 // workspace) passes straight through, as does any request shape that isn't a
 // tool call; list_workspaces then selects a sole listed workspace for the
@@ -257,7 +257,7 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 			return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
 		}
 	}
-	if err := mcpRequireSoleWorkspace(ctx, gate.base, call.Params.Name); err != nil {
+	if err := gate.requireSoleWorkspace(ctx, call.Params.Name); err != nil {
 		if _, readsFirst := mcpReadBeforeWorkspace[call.Params.Name]; !readsFirst {
 			return mcpCallError(ctx, err), nil
 		}
@@ -392,30 +392,30 @@ var mcpLookupBeforeWorkspace = map[string]mcpPreWorkspaceLookup{
 // noWorkspaceRefusal is the refusal mcputil.WithRefusal carries for a call
 // that names no workspace from a caller with several: Render's lookup error
 // when tool looks up its resource before reading the workspace and nothing the
-// caller can view holds it (w37/021), and otherwise mcpNoWorkspaceRefusal.
+// caller can view holds it (w37/021), and otherwise o.noWorkspaceFor(tool).
 func (o mcpWorkspaceGate) noWorkspaceRefusal(ctx context.Context, tool string, arguments json.RawMessage) (refusal error, lookupNotFound bool) {
 	lookup, ok := mcpLookupBeforeWorkspace[tool]
 	if !ok {
-		return mcpNoWorkspaceRefusal(tool), false
+		return o.noWorkspaceFor(tool), false
 	}
 	var args map[string]json.RawMessage
 	if json.Unmarshal(arguments, &args) != nil {
-		return mcpNoWorkspaceRefusal(tool), false
+		return o.noWorkspaceFor(tool), false
 	}
 	raw, exists := args[lookup.arg]
 	if !exists {
-		return mcpNoWorkspaceRefusal(tool), false
+		return o.noWorkspaceFor(tool), false
 	}
 	id, err := decodeMCPStringParam(raw, lookup.arg)
 	if err != nil {
-		return mcpNoWorkspaceRefusal(tool), false
+		return o.noWorkspaceFor(tool), false
 	}
 	if lookup.trim {
 		id = strings.TrimSpace(id)
 	}
 	found, err := o.canViewLookupResource(ctx, lookup.arg, id)
 	if err != nil || found {
-		return mcpNoWorkspaceRefusal(tool), false
+		return o.noWorkspaceFor(tool), false
 	}
 	return mcpLookupNotFoundRefusal(tool, lookup.arg, id), true
 }
@@ -497,29 +497,45 @@ func mcpLookupNotFoundRefusal(tool, arg, id string) error {
 	return err
 }
 
-// mcpNoWorkspaceRefusal is errNoWorkspace as tool's Render handler answers
-// it. Two wrap it: get_metrics' repo.go:79-82 and tools.go:228-230, and
-// update_blueprint's Blueprint lookup (blueprint/tools.go:207-209). Every
-// other handler answers it bare.
-func mcpNoWorkspaceRefusal(tool string) error {
+// noWorkspaceFor is the endpoint's no-workspace refusal (o.noWorkspace) as
+// tool's Render handler answers it. Two wrap it: get_metrics' repo.go:79-82
+// and tools.go:228-230, and update_blueprint's Blueprint lookup
+// (blueprint/tools.go:207-209). Every other handler answers it bare.
+func (o mcpWorkspaceGate) noWorkspaceFor(tool string) error {
 	switch tool {
 	case "get_metrics":
-		return fmt.Errorf("failed to get metrics: failed to get workspace: %w", errNoWorkspace)
+		return fmt.Errorf("failed to get metrics: failed to get workspace: %w", o.noWorkspace())
 	case "update_blueprint":
-		return fmt.Errorf("The Blueprint could not be retrieved: %w. This call did not update it or start planning.", errNoWorkspace)
+		return fmt.Errorf("The Blueprint could not be retrieved: %w. This call did not update it or start planning.", o.noWorkspace())
 	}
-	return errNoWorkspace
+	return o.noWorkspace()
 }
 
-// errNoWorkspace is Render's config.ErrNoWorkspace word for word
-// (render-mcp-server pkg/config/config.go:21 at 11c519d): what a call that
-// names no workspace answers when the caller cannot be placed in exactly one.
-var errNoWorkspace = errors.New("no workspace selected. To resolve: " +
+// mcpNoWorkspaceSteps is Render's config.ErrNoWorkspace up to its last
+// sentence: the three steps that resolve it, each naming a tool or an argument
+// both endpoints serve.
+const mcpNoWorkspaceSteps = "no workspace selected. To resolve: " +
 	"(1) call the `list_workspaces` tool to see the workspaces this account has access to, " +
 	"(2) ask the user which workspace to use — do NOT pick one yourself, since acting on the " +
 	"wrong workspace can cause destructive changes to unintended resources, " +
-	"(3) once the user confirms, retry the original tool call with that `workspaceId`. " +
-	"The `select_workspace` tool remains available for clients that rely on MCP session state")
+	"(3) once the user confirms, retry the original tool call with that `workspaceId`"
+
+// errNoWorkspace is Render's config.ErrNoWorkspace word for word
+// (render-mcp-server pkg/config/config.go:21 at 11c519d): what a call that
+// names no workspace answers on /mcp when the caller cannot be placed in
+// exactly one.
+var errNoWorkspace = errors.New(mcpNoWorkspaceSteps +
+	". The `select_workspace` tool remains available for clients that rely on MCP session state")
+
+// errNoWorkspaceCloudAgents is what /mcp/cloud-agents answers in its place
+// (w37/084): Render's steps without the sentence that points at
+// select_workspace, a tool that endpoint does not serve. Devin's MCP server,
+// the endpoint's reference (ADR047, ADR094 D1), has no such refusal to follow:
+// its tools act in the first organization the caller joined unless an X-Org-Id
+// header names another, and what it refuses without a credential names its
+// other endpoint, not a step (mcp.deepwiki.com, the server mcp.devin.ai runs,
+// read 2026-12-29).
+var errNoWorkspaceCloudAgents = errors.New(mcpNoWorkspaceSteps)
 
 // mcpWorkspaceFreeTools are Render's workspace-scoped tools whose handlers
 // never read the call's workspace (render-mcp-server 11c519d: GetService,
@@ -550,26 +566,36 @@ var mcpAnswersMissingService = map[string]struct{}{
 	"list_events":  {},
 }
 
-// mcpRequireSoleWorkspace is Render's sole-workspace rule (render-mcp-server
+// requireSoleWorkspace is Render's sole-workspace rule (render-mcp-server
 // #285, pkg/workspace/tools.go withSoleWorkspace) for a call that names no
 // workspace and whose session selected none: it runs only when the caller
 // belongs to exactly one, in that one, which is what the caller's default
-// resolves to. Several, or a membership lookup that fails, answers
-// errNoWorkspace before the tool runs, never the oldest of them. Nothing is
-// stored: the next call decides again.
+// resolves to. Several, or a membership lookup that fails, answers the
+// endpoint's no-workspace refusal (o.noWorkspace) before the tool runs, never
+// the oldest of them. Nothing is stored: the next call decides again.
 //
 // The membership set is ListOwnerIDs', the one REST's lists span. A caller
 // with no membership of its own (the platform bootstrap client) and the
 // store-off mode keep the single default workspace, as those lists do.
-func mcpRequireSoleWorkspace(ctx context.Context, base *core.Base, tool string) error {
-	if _, free := mcpWorkspaceFreeTools[tool]; free || base == nil {
+func (o mcpWorkspaceGate) requireSoleWorkspace(ctx context.Context, tool string) error {
+	if _, free := mcpWorkspaceFreeTools[tool]; free || o.base == nil {
 		return nil
 	}
-	members, err := base.ListOwnerIDs(ctx, nil)
+	members, err := o.base.ListOwnerIDs(ctx, nil)
 	if err != nil || len(members) > 1 {
-		return errNoWorkspace
+		return o.noWorkspace()
 	}
 	return nil
+}
+
+// noWorkspace is the endpoint's answer to a call no workspace can be found
+// for: Render's sentence on /mcp, and on /mcp/cloud-agents the same without
+// the select_workspace pointer.
+func (o mcpWorkspaceGate) noWorkspace() error {
+	if o.cloudAgents {
+		return errNoWorkspaceCloudAgents
+	}
+	return errNoWorkspace
 }
 
 // mcpResourceArguments are the arguments Render's validateResourceWorkspace
@@ -583,11 +609,14 @@ var mcpResourceArguments = []string{"serviceId", "postgresId", "keyValueId", "bl
 // Base that resolves workspaces and the services and datastores a call names,
 // and the Blueprint store's owner lookup. base is nil when no feature carries
 // one (store-off tests), and blueprints when no Blueprint store is wired.
+// cloudAgents is set on /mcp/cloud-agents, which words its no-workspace
+// refusal without the tool it does not serve (noWorkspace, w37/084).
 type mcpWorkspaceGate struct {
-	base       *core.Base
-	blueprints func(ctx context.Context, id string) (string, error)
-	sessions   mcpSessions
-	registry   *mcpToolRegistry
+	base        *core.Base
+	blueprints  func(ctx context.Context, id string) (string, error)
+	sessions    mcpSessions
+	registry    *mcpToolRegistry
+	cloudAgents bool
 }
 
 // mcpToolNotFound is Render's answer to a tool call naming no tool its server

@@ -35,6 +35,8 @@ import (
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpgoserver "github.com/mark3labs/mcp-go/server"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // The replay (w37/m1153): each POST a session sends for a method bex serves
@@ -60,12 +62,18 @@ const renderMCPGoVersion = "v1.4.0"
 // for progress. get_service and trigger_deploy first read the argument they
 // need as Render's handlers do (render-mcp-server 7466ded): mcp-go's
 // RequireString (pkg/service/tools.go) and validate.RequiredToolParam
-// (pkg/deploy/tools.go), each through GetArguments.
-func mcpGoReplayServer(instructions string, tools []string) http.Handler {
+// (pkg/deploy/tools.go), each through GetArguments. With noWorkspace, every
+// tool but list_workspaces answers Render's config.ErrNoWorkspace instead, as
+// a workspace-scoped tool of Render's answers a caller in several workspaces
+// who names none (pkg/workspace/tools.go withSoleWorkspace).
+func mcpGoReplayServer(instructions string, tools []string, noWorkspace bool) http.Handler {
 	s := mcpgoserver.NewMCPServer("render-mcp-server", "dev",
 		mcpgoserver.WithInstructions(instructions), mcpgoserver.WithHooks(new(mcpgoserver.Hooks)))
 	for _, name := range tools {
 		s.AddTool(mcpgo.NewTool(name), func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+			if noWorkspace && name != "list_workspaces" {
+				return mcpgo.NewToolResultError(renderNoWorkspace), nil
+			}
 			switch name {
 			case "get_service":
 				if _, err := req.RequireString("serviceId"); err != nil {
@@ -97,7 +105,10 @@ func mcpGoReplayServer(instructions string, tools []string) http.Handler {
 // naming the tool mcp-go read (mcpUnknownCloudAgentsTool, w37/082). A
 // tools/call mcp-go reads whose arguments are no object is refused -32602
 // "Invalid request parameters" with data "", before the tool is looked up
-// (mcpUnreadArguments, w37/083).
+// (mcpUnreadArguments, w37/083). Devin's server has no no-workspace refusal,
+// so Render's is answered without the sentence that points at
+// select_workspace, which /mcp/cloud-agents does not serve
+// (errNoWorkspaceCloudAgents, w37/084).
 func mcpGoAsDevin(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -115,7 +126,7 @@ func mcpGoAsDevin(h http.Handler) http.Handler {
 			if unread {
 				return devinUnreadArgumentsAnswer(message)
 			}
-			return devinUnknownToolAnswer(message)
+			return cloudAgentsNoWorkspaceAnswer(devinUnknownToolAnswer(message))
 		}
 		var out []byte
 		for _, line := range bytes.SplitAfter(rec.Body.Bytes(), []byte("\n")) {
@@ -152,6 +163,14 @@ func devinUnknownToolAnswer(message []byte) []byte {
 	return []byte(`{"jsonrpc":"2.0","id":` + string(refusal.ID) + `,"result":` + string(result) + "}\n")
 }
 
+// cloudAgentsNoWorkspaceAnswer is message with Render's no-workspace refusal
+// in /mcp/cloud-agents' words.
+func cloudAgentsNoWorkspaceAnswer(message []byte) []byte {
+	render, _ := json.Marshal(renderNoWorkspace)
+	ours, _ := json.Marshal(cloudAgentsNoWorkspace)
+	return bytes.Replace(message, render, ours, 1)
+}
+
 // devinUnreadArgumentsAnswer is Devin's refusal of arguments that are no
 // object in place of mcp-go's answer to the call, which ran the tool or
 // refused an unknown one; mcp-go's refusal of a request it could not read
@@ -171,12 +190,15 @@ func devinUnreadArgumentsAnswer(message []byte) []byte {
 
 // mcpReplayRow is one POST of the replay, sent after the session's DELETE
 // when deleted is set. A row in words calls the tools it names on each
-// endpoint, and compares a tool's error in its words.
+// endpoint, and compares a tool's error in its words. A row from a caller
+// with several workspaces is sent to bex by one, and to an mcp-go whose tools
+// refuse it as Render's do.
 type mcpReplayRow struct {
 	name, body string
 	header     map[string]string
 	deleted    bool
 	words      bool
+	several    bool
 }
 
 // mcpReplayAnswer is what the replay compares of an answer.
@@ -413,6 +435,22 @@ func mcpReplayRows() []mcpReplayRow {
 			rows[start+i].words = true
 		}
 	}
+	// A call that names no workspace from a caller with several, in words: the
+	// refusal names select_workspace on /mcp, which serves it, and not on
+	// /mcp/cloud-agents, which does not (w37/084). list_workspaces still runs,
+	// and a tool only /mcp serves is unknown on /mcp/cloud-agents first.
+	start := len(rows)
+	for _, params := range []string{
+		`{"name":"list_agent_sessions","arguments":{}}`, `{"name":"list_agent_sessions"}`, `{"name":"list_agent_sessions","arguments":null}`,
+		`{"name":"list_agent_sessions","arguments":"x"}`, `{"name":"list_agent_sessions","arguments":{},"_meta":{"progressToken":"p"}}`,
+		`{"name":"create_agent_session","arguments":{}}`, `{"name":"get_agent_session","arguments":{"id":"ags-x"}}`,
+		`{"name":"list_repos","arguments":{}}`, `{"name":"list_services","arguments":{}}`, `{"name":"list_workspaces","arguments":{}}`,
+	} {
+		add("tools/call from a caller in two workspaces "+params, call(params))
+	}
+	for i := range rows[start:] {
+		rows[start+i].words, rows[start+i].several = true, true
+	}
 	for _, params := range []string{`{"cursor":1,"_meta":"x"}`, `{"_meta":"x","cursor":1}`} {
 		add("tools/list "+params, list(params))
 	}
@@ -488,9 +526,10 @@ var mcpReplayLeft = map[string]string{}
 // TestMCPServedMethodsReplayMCPGo replays every row on mcp-go and on bex's two
 // endpoints, each in a session of its own, and fails on each row where they
 // differ. /mcp/cloud-agents serves no instructions, calls list_agent_sessions
-// where /mcp calls list_workspaces but in a row in words, and refuses a tool
+// where /mcp calls list_workspaces but in a row in words, refuses a tool
 // outside its toolset and arguments that are no object in Devin's words, and
-// its mcp-go does the same.
+// a call with no workspace without pointing at select_workspace, and its
+// mcp-go does the same.
 func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, dep := range info.Deps {
@@ -535,9 +574,19 @@ func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 	}
 	mcpHandler, cloudAgents := srv.mcpHTTPHandler(), srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)
 	endpoints := map[string]endpoint{
-		"/mcp":               {mcpHandler, mcpGoReplayServer("instructions", listed(mcpHandler)), "list_workspaces"},
-		cloudAgentsMountPath: {cloudAgents, mcpGoAsDevin(mcpGoReplayServer("", listed(cloudAgents))), "list_agent_sessions"},
-		"tick":               {mcpStreamableHandler(sync.OnceValue(progressServer), mcpEndpoint{path: "/mcp"}), mcpGoReplayServer("", []string{"tick"}), "tick"},
+		"/mcp":               {mcpHandler, mcpGoReplayServer("instructions", listed(mcpHandler), false), "list_workspaces"},
+		cloudAgentsMountPath: {cloudAgents, mcpGoAsDevin(mcpGoReplayServer("", listed(cloudAgents), false)), "list_agent_sessions"},
+		"tick":               {mcpStreamableHandler(sync.OnceValue(progressServer), mcpEndpoint{path: "/mcp"}), mcpGoReplayServer("", []string{"tick"}, false), "tick"},
+	}
+	// soleWorkspaceServer's person belongs to both of its workspaces.
+	person := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r.WithContext(core.WithIdentity(r.Context(), core.Identity{Subject: "person", Method: "session", Human: true})))
+		})
+	}
+	several := map[string]endpoint{
+		"/mcp":               {person(mcpHandler), mcpGoReplayServer("instructions", listed(mcpHandler), true), "list_workspaces"},
+		cloudAgentsMountPath: {person(cloudAgents), mcpGoAsDevin(mcpGoReplayServer("", listed(cloudAgents), true)), "list_agent_sessions"},
 	}
 	rows := 0
 	for _, row := range mcpReplayRows() {
@@ -547,6 +596,9 @@ func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 		}
 		for _, path := range paths {
 			e := endpoints[path]
+			if row.several {
+				e = several[path]
+			}
 			sent := row
 			if !row.words {
 				sent.body = strings.ReplaceAll(row.body, `"list_workspaces"`, `"`+e.tool+`"`)
