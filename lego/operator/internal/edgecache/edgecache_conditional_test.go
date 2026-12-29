@@ -19,6 +19,7 @@ package edgecache
 import (
 	"bytes"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -162,6 +163,108 @@ func TestTheFillAnswersTheLeadersMatchingValidatorWith304AndStoresThePage(t *tes
 	other := newCache(t, ProfileAll, page(`"v1"`), nil)
 	if w := get(other, "GET", "http://app.test/x.css", map[string]string{"If-None-Match": `"v0"`}); w.Code != http.StatusOK || w.Body.String() != "body:/x.css" || w.Header().Get(StatusHeader) != statusMiss {
 		t.Fatalf("a fill for a stale validator = %d %s %q, want the full page as a MISS", w.Code, w.Header().Get(StatusHeader), w.Body.String())
+	}
+}
+
+// conditionalApp serves one cacheable page through net/http, which evaluates
+// every conditional header itself. It records the headers of each request.
+type conditionalApp struct {
+	mu   sync.Mutex
+	seen []http.Header
+}
+
+func (a *conditionalApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	a.seen = append(a.seen, r.Header.Clone())
+	a.mu.Unlock()
+	w.Header().Set("Cache-Control", "public, max-age=60, stale-while-revalidate=30")
+	w.Header().Set("ETag", `"v1"`)
+	modified, _ := http.ParseTime(lastModified)
+	http.ServeContent(w, r, "x.css", modified, strings.NewReader("page"))
+}
+
+// requests returns the headers the app got since the last call.
+func (a *conditionalApp) requests() []http.Header {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	seen := a.seen
+	a.seen = nil
+	return seen
+}
+
+// unmetPreconditions are preconditions conditionalApp's page does not meet.
+var unmetPreconditions = map[string]string{
+	"If-Match":            `"v0"`,
+	"If-Unmodified-Since": "Mon, 16 Nov 2026 10:00:00 GMT",
+}
+
+func TestAFillCarriesNoneOfTheClientsPreconditions(t *testing.T) {
+	const target = "http://app.test/x.css"
+	for name, value := range unmetPreconditions {
+		for _, tc := range []struct {
+			state  string
+			age    time.Duration // of the page stored first, if any
+			method string
+			extra  map[string]string
+			code   int
+			status string
+		}{
+			{"a miss", 0, "GET", nil, http.StatusOK, statusMiss},
+			{"a HEAD miss", 0, "HEAD", nil, http.StatusOK, statusMiss},
+			{"a Range miss", 0, "GET", map[string]string{"Range": "bytes=0-1"}, http.StatusPartialContent, statusMiss},
+			{"a miss in another encoding", 0, "GET", map[string]string{"Accept-Encoding": "zstd"}, http.StatusOK, statusMiss},
+			{"an expired page", 91 * time.Second, "GET", nil, http.StatusOK, statusRevalidated},
+			{"a background refresh", 61 * time.Second, "GET", nil, http.StatusOK, statusUpdating},
+		} {
+			t.Run(name+" on "+tc.state, func(t *testing.T) {
+				clock := newSyncedClock(time.Unix(1_800_000_000, 0))
+				app := &conditionalApp{}
+				h := newCacheOver(t, app, Config{Profile: ProfileAll, MaxBytes: 1 << 20, MaxObjectBytes: 1 << 16, Now: clock.Now})
+				if tc.age > 0 {
+					get(h, "GET", target, nil)
+					clock.Advance(tc.age)
+					app.requests()
+				}
+
+				header := map[string]string{name: value}
+				maps.Copy(header, tc.extra)
+				w := get(h, tc.method, target, header)
+				h.waitBackground()
+				if w.Code != tc.code || w.Header().Get(StatusHeader) != tc.status {
+					t.Errorf("got %d %s, want %d %s: the cache ignores %s", w.Code, w.Header().Get(StatusHeader), tc.code, tc.status, name)
+				}
+				seen := app.requests()
+				if len(seen) != 1 {
+					t.Fatalf("the app got %d requests, want the one fill", len(seen))
+				}
+				if got := seen[0].Values(name); len(got) != 0 {
+					t.Errorf("the fill carried %s: %q", name, got)
+				}
+
+				w = get(h, "GET", target, nil)
+				if w.Code != http.StatusOK || w.Body.String() != "page" || w.Header().Get(StatusHeader) != statusHit {
+					t.Errorf("the next GET = %d %s %q, want the page as a HIT", w.Code, w.Header().Get(StatusHeader), w.Body.String())
+				}
+			})
+		}
+	}
+}
+
+func TestARequestTheCacheDoesNotAnswerKeepsItsPreconditions(t *testing.T) {
+	for name, value := range unmetPreconditions {
+		for _, method := range []string{http.MethodPost, http.MethodPut} {
+			t.Run(name+" on "+method, func(t *testing.T) {
+				app := &conditionalApp{}
+				h := newCacheOver(t, app, Config{Profile: ProfileAll, MaxBytes: 1 << 20, MaxObjectBytes: 1 << 16})
+				w := get(h, method, "http://app.test/x.css", map[string]string{name: value})
+				if w.Code != http.StatusPreconditionFailed || w.Header().Get(StatusHeader) != statusDynamic {
+					t.Errorf("got %d %s, want the app's own 412 as DYNAMIC", w.Code, w.Header().Get(StatusHeader))
+				}
+				if seen := app.requests(); len(seen) != 1 || seen[0].Get(name) != value {
+					t.Errorf("the app got %v, want one request with %s: %s", seen, name, value)
+				}
+			})
+		}
 	}
 }
 

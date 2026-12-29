@@ -1289,17 +1289,21 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, 
 		}
 	}()
 
-	// The stored body must suit every client the key covers, so the upstream
-	// sees one canonical encoding preference and never the client's own
-	// validators or Range/If-Range headers; when revalidating an expired entry
-	// with stored validators, send the stored entry's validators instead so the
-	// origin can answer 304. A HEAD is filled with a GET, as Cloudflare fills
-	// one (developers.cloudflare.com/cache/concepts/cache-behavior): the page
-	// is stored, and decide sends the leader its header fields alone.
+	// The stored answer must suit every client the key covers, so the upstream
+	// sees one canonical encoding preference and none of the client's own
+	// conditional or Range headers; when revalidating an expired entry with
+	// stored validators, send the stored entry's validators instead so the
+	// origin can answer 304. The cache ignores If-Match and If-Unmodified-Since
+	// (RFC 9110 §13.1.1, §13.1.4), as Render's edge does. A HEAD is filled with
+	// a GET, as Cloudflare fills one
+	// (developers.cloudflare.com/cache/concepts/cache-behavior): the page is
+	// stored, and decide sends the leader its header fields alone.
 	out := r.Clone(context.WithValue(originCtx, fillKey{}, st))
 	out.Method = http.MethodGet
 	out.Header.Del("If-None-Match")
 	out.Header.Del("If-Modified-Since")
+	out.Header.Del("If-Match")
+	out.Header.Del("If-Unmodified-Since")
 	out.Header.Del("Range")
 	out.Header.Del("If-Range")
 	if stale != nil {
