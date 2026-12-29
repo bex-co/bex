@@ -107,8 +107,6 @@ const zhServices: Record<string, string> = {
     "已保存的更改尚未生效。请先恢复服务，再部署以应用这些更改。",
   "services.undeployedChangesHint":
     "已保存的更改尚未生效。请通过常规部署应用这些更改。",
-  "services.undeployedChangesApplyingHint":
-    "已保存的更改将在当前部署完成后生效。",
   "services.undeployedChangesOverrideHint":
     "本次部署运行的是为本次部署选择的 {running}。保存的镜像是 {saved}；标准部署会回到该镜像。",
   "services.statusSleepingHint":

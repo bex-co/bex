@@ -121,8 +121,6 @@ const ptServices: Record<string, string> = {
     "As alterações salvas ainda não estão no ar. Retome o serviço e depois faça um deploy para aplicá-las.",
   "services.undeployedChangesHint":
     "As alterações salvas ainda não estão no ar. Use um deploy padrão para aplicá-las.",
-  "services.undeployedChangesApplyingHint":
-    "As alterações salvas entram no ar quando o deploy atual terminar.",
   "services.undeployedChangesOverrideHint":
     "Este deploy executa {running}, escolhida para este deploy. A imagem salva é {saved}; um deploy padrão volta a ela.",
   "services.statusSleepingHint":

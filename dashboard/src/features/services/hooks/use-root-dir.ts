@@ -33,7 +33,8 @@ export interface UseRootDirResult {
  * bex-api's `setRootDir` (w1/m18, w35/m1081) — Render's Root Directory setting
  * and Verify Settings multi-field save. The mutation validates and writes
  * `spec.rootDir` together with the reviewed commands/paths in one patch and
- * opens at most one deploy.
+ * opens at most one deploy, whose page then opens wherever the owner is by
+ * then, as on Render (w7/120).
  */
 export function useRootDir(): UseRootDirResult {
   const { run, busy } = useFieldMutation(
@@ -48,6 +49,7 @@ export function useRootDir(): UseRootDirResult {
       error: "services.buildDeployError",
     },
     (data) => data.setRootDir,
+    true,
   );
 
   return { setRootDir: run, busy };

@@ -48,20 +48,27 @@ export type OpenStartedDeploy = (
  * docs/render-artifacts/service-settings-page.md § Which saves open their
  * deploy). Call the returned function as the save starts: as with
  * useOpenStarted, the deploy opens only while the owner is still on that page.
- * It reads the page from the browser, so a hook that uses it needs no router
- * to render alone.
+ * `fromAnyPage` opens it wherever they are by then, as Render does for Docker
+ * Command and Root Directory (w7/120). It reads the page from the browser, so
+ * a hook that uses it needs no router to render alone.
  */
-export function useOpenStartedDeploy(): () => OpenStartedDeploy {
+export function useOpenStartedDeploy(): (
+  fromAnyPage?: boolean,
+) => OpenStartedDeploy {
   const navigate = useNavigate();
   const base = useServiceBase();
-  return useCallback(() => {
-    const from = window.location.pathname;
-    return (serviceId, deployId) => {
-      if (!deployId || window.location.pathname !== from) return;
-      void navigate({
-        to: `${base}/$serviceId/deploys/$deployId`,
-        params: { serviceId, deployId },
-      });
-    };
-  }, [navigate, base]);
+  return useCallback(
+    (fromAnyPage = false) => {
+      const from = window.location.pathname;
+      return (serviceId, deployId) => {
+        if (!deployId) return;
+        if (!fromAnyPage && window.location.pathname !== from) return;
+        void navigate({
+          to: `${base}/$serviceId/deploys/$deployId`,
+          params: { serviceId, deployId },
+        });
+      };
+    },
+    [navigate, base],
+  );
 }

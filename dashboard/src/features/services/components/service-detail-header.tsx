@@ -189,6 +189,9 @@ export function ServiceDetailHeader({
     ? repoBrowseUrl(service.repo, service.branch)
     : null;
   const openPorts = openPortsDisplay(service);
+  const undeployedChangesHint = service.undeployedChanges
+    ? undeployedChangesHintKey(service)
+    : null;
   // Below the desktop layout the Service ID and the bex-native facts
   // (runtime, slug, instances, revision, age) start folded behind "Details",
   // and on a phone the source repository does too, so the tab's own content
@@ -434,12 +437,12 @@ export function ServiceDetailHeader({
           />
         ) : null}
 
-        {service.undeployedChanges ? (
+        {undeployedChangesHint ? (
           // Save only, cancellation and rollback can leave saved settings different
           // from the runtime. Restart preserves it. Read the operator's distinction
           // instead of inferring it from the most recent deploy's status.
           <p className="text-muted-foreground text-sm" role="status">
-            {t(undeployedChangesHintKey(service), {
+            {t(undeployedChangesHint, {
               running: service.servingImage ?? "",
               saved: service.imagePath ?? "",
             })}

@@ -196,8 +196,8 @@ describe("Compute page from a plan save's answer on (w3-routine/280)", () => {
     expect(document.body).not.toHaveTextContent(
       /next deploy|Deploy the saved compute plan/,
     );
-    expect(screen.getByTestId("header")).toHaveTextContent(
-      "Saved changes go live when the current deploy finishes.",
+    expect(screen.getByTestId("header")).not.toHaveTextContent(
+      /Saved changes/,
     );
     expect(names().filter((name) => name === "Server")).toHaveLength(1);
   });

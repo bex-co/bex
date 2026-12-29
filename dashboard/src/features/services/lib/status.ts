@@ -566,22 +566,21 @@ export function computeStats(services: ServiceView[]): ServiceStats {
   };
 }
 
-/** Which undeployed-changes notice to show: while a rolling deploy already
- *  carries the saved settings, telling the user to deploy again invites a
- *  redundant second deploy (w4/m184); a suspended service must resume before
- *  any deploy can run (w4/m234). */
+/** Which undeployed-changes notice to show, null for none: while a deploy
+ *  already carries the saved settings there is nothing to do, and Render shows
+ *  no notice (w7/120); a suspended service must resume before any deploy can
+ *  run (w4/m234). */
 export function undeployedChangesHintKey(
   s: Pick<
     ServiceView,
     "undeployedChangesApplying" | "suspended" | "undeployedChangesReason"
   >,
 ):
-  | "services.undeployedChangesApplyingHint"
   | "services.undeployedChangesSuspendedHint"
   | "services.undeployedChangesOverrideHint"
-  | "services.undeployedChangesHint" {
-  if (s.undeployedChangesApplying)
-    return "services.undeployedChangesApplyingHint";
+  | "services.undeployedChangesHint"
+  | null {
+  if (s.undeployedChangesApplying) return null;
   if (s.suspended) return "services.undeployedChangesSuspendedHint";
   // A per-deploy image override saved nothing: the notice names the running
   // and saved images instead of urging a deploy that would undo it (w4/414).

@@ -122,8 +122,6 @@ const esServices: Record<string, string> = {
     "Los cambios guardados aún no están activos. Reanuda el servicio y luego despliega para aplicarlos.",
   "services.undeployedChangesHint":
     "Los cambios guardados aún no están activos. Usa un despliegue estándar para aplicarlos.",
-  "services.undeployedChangesApplyingHint":
-    "Los cambios guardados se activarán cuando termine el despliegue en curso.",
   "services.undeployedChangesOverrideHint":
     "Este despliegue ejecuta {running}, elegido para este despliegue. La imagen guardada es {saved}; un despliegue estándar vuelve a ella.",
   "services.statusSleepingHint":

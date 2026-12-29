@@ -120,8 +120,6 @@ const ruServices: Record<string, string> = {
     "Сохранённые изменения ещё не применены. Возобновите сервис, затем выполните деплой, чтобы применить их.",
   "services.undeployedChangesHint":
     "Сохранённые изменения ещё не применены. Выполните обычный деплой, чтобы применить их.",
-  "services.undeployedChangesApplyingHint":
-    "Сохранённые изменения вступят в силу, когда завершится текущий деплой.",
   "services.undeployedChangesOverrideHint":
     "Этот деплой запускает {running}, выбранный для него. Сохранённый образ — {saved}; обычный деплой вернётся к нему.",
   "services.statusSleepingHint":

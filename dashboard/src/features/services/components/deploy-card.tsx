@@ -111,9 +111,12 @@ export function DeployCard({
   const createReasonKey = capabilities.reasonKey("can_create");
   const createReason = createReasonKey ? t(createReasonKey) : undefined;
   const copy = COMMAND_COPY[commandKind];
-  const { setStartCommand, busy: commandBusy } = useStartCommand(copy.toasts);
   const { setPreDeployCommand, busy: preDeployBusy } = usePreDeployCommand();
   const startCommand = commandKind === "start";
+  const { setStartCommand, busy: commandBusy } = useStartCommand(
+    copy.toasts,
+    !startCommand,
+  );
   const preDeployRow = showPreDeployCommand && (
     <EditableFieldRow
       label={t("services.preDeployLabel")}

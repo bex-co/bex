@@ -442,11 +442,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Notice when saved settings differ from the running release, including Save only, cancellation, rollback or restart",
   },
-  "services.undeployedChangesApplyingHint": {
-    message: "Saved changes go live when the current deploy finishes.",
-    description:
-      "Notice while an in-flight deploy already carries the saved settings, so no further deploy is needed (w4/m184)",
-  },
   "services.undeployedChangesOverrideHint": {
     message:
       "This deploy runs {running}, chosen for this deploy. The saved image is {saved}; a standard deploy returns to it.",

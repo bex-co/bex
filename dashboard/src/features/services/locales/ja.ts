@@ -120,8 +120,6 @@ const jaServices: Record<string, string> = {
     "保存した変更はまだ反映されていません。サービスを再開してからデプロイすると反映されます。",
   "services.undeployedChangesHint":
     "保存した変更はまだ反映されていません。標準のデプロイを実行すると反映されます。",
-  "services.undeployedChangesApplyingHint":
-    "保存した変更は、現在のデプロイが完了すると反映されます。",
   "services.undeployedChangesOverrideHint":
     "このデプロイでは、このデプロイ用に選択した {running} を実行します。保存されているイメージは {saved} で、標準のデプロイを実行すると元に戻ります。",
   "services.statusSleepingHint":

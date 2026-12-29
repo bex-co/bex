@@ -36,7 +36,7 @@ describe("Build & Deploy setting hooks", () => {
   it("persists a start command through setStartCommand", async () => {
     const mutate = vi.fn().mockResolvedValue({});
     mockUseMutation.mockReturnValue([mutate]);
-    const { result } = renderHook(() => useStartCommand(START));
+    const { result } = renderHook(() => useStartCommand(START, false));
 
     await act(async () => {
       expect(await result.current.setStartCommand("srv-1", "npm start")).toBe(
@@ -54,7 +54,7 @@ describe("Build & Deploy setting hooks", () => {
     mockUseMutation.mockReturnValue([
       vi.fn().mockRejectedValue(new Error("forbidden")),
     ]);
-    const { result } = renderHook(() => useStartCommand(START));
+    const { result } = renderHook(() => useStartCommand(START, false));
 
     await act(async () => {
       expect(await result.current.setStartCommand("srv-1", "npm start")).toBe(
@@ -73,7 +73,7 @@ describe("Build & Deploy setting hooks", () => {
       success: "services.dockerCommandSuccess",
       error: "services.dockerCommandError",
     };
-    const { result } = renderHook(() => useStartCommand(docker));
+    const { result } = renderHook(() => useStartCommand(docker, true));
     await act(async () => {
       await result.current.setStartCommand("srv-1", "bin/run");
     });
@@ -82,7 +82,7 @@ describe("Build & Deploy setting hooks", () => {
     mockUseMutation.mockReturnValue([
       vi.fn().mockRejectedValue(new Error("forbidden")),
     ]);
-    const failing = renderHook(() => useStartCommand(docker));
+    const failing = renderHook(() => useStartCommand(docker, true));
     await act(async () => {
       await failing.result.current.setStartCommand("srv-1", "bin/run");
     });

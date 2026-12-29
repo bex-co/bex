@@ -42,10 +42,11 @@ const toasts = {
 };
 const refetch = async () => [];
 
-/** Each save by its mutation's root field. */
+/** Each save by its mutation's root field; Docker Command shares one. */
 function useSaves() {
   const { setHealthCheckPath } = useHealthCheckPath();
-  const { setStartCommand } = useStartCommand(toasts);
+  const { setStartCommand } = useStartCommand(toasts, false);
+  const { setStartCommand: setDockerCommand } = useStartCommand(toasts, true);
   const { setBuildCommand } = useBuildCommand();
   const { setPreDeployCommand } = usePreDeployCommand();
   const { setRootDir } = useRootDir();
@@ -57,6 +58,7 @@ function useSaves() {
   return {
     setHealthCheckPath: () => setHealthCheckPath("srv-1", "/healthz"),
     setStartCommand: () => setStartCommand("srv-1", "npm start"),
+    setDockerCommand: () => setDockerCommand("srv-1", "./serve"),
     setBuildCommand: () => setBuildCommand("srv-1", "npm ci"),
     setPreDeployCommand: () => setPreDeployCommand("srv-1", "npm run migrate"),
     setRootDir: () => setRootDir("srv-1", "api"),
@@ -75,6 +77,7 @@ type Field = keyof Saves;
 const OPENS: Field[] = [
   "setHealthCheckPath",
   "setStartCommand",
+  "setDockerCommand",
   "setBuildCommand",
   "setPreDeployCommand",
   "setRootDir",
@@ -88,7 +91,19 @@ const STAYS: Field[] = [
   "removeDisk",
 ];
 
-const operation = (field: string) => field[0].toUpperCase() + field.slice(1);
+/** The saves Render opens the deploy of without its path guard (w7/120). */
+const FROM_ANY_PAGE: Field[] = [
+  "setDockerCommand",
+  "setRootDir",
+  "updateCronJob",
+];
+
+const rootField = (field: Field) =>
+  field === "setDockerCommand" ? "setStartCommand" : field;
+const operation = (field: Field) => {
+  const root = rootField(field);
+  return root[0].toUpperCase() + root.slice(1);
+};
 
 async function openPage(
   field: Field,
@@ -100,7 +115,7 @@ async function openPage(
   const disk = field.endsWith("Disk");
   const { client, names } = fakeBexApi({
     [operation(field)]: {
-      [field]: {
+      [rootField(field)]: {
         __typename: disk ? "Disk" : "Service",
         id: disk ? "dsk-1" : "srv-1",
         latestDeployId: deployId,
@@ -188,15 +203,19 @@ describe("a save that started a deploy (w7/m1098)", () => {
     },
   );
 
-  it("does not pull back an owner who left the page while it saved", async () => {
-    const { router, save } = await openPage("setHealthCheckPath", "dep-9");
+  it.each(OPENS)("%s after its owner left the page", async (field) => {
+    const { router, save } = await openPage(field, "dep-9");
     await act(async () => {
       const saving = save();
       await router.navigate({ to: "/services/srv-1/logs" as never });
       await saving;
     });
     await settle();
-    expect(window.location.pathname).toBe("/services/srv-1/logs");
+    expect(window.location.pathname).toBe(
+      FROM_ANY_PAGE.includes(field)
+        ? "/services/srv-1/deploys/dep-9"
+        : "/services/srv-1/logs",
+    );
   });
 });
 

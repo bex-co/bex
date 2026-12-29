@@ -52,6 +52,8 @@ export function useFieldMutation<
   opensDeployOf?: (
     data: TData,
   ) => (StartedDeploy & { id?: string | null }) | null | undefined,
+  /** Open that deploy even after the owner left the page (useOpenStartedDeploy). */
+  opensFromAnyPage = false,
 ): {
   run: (...args: TArgs) => Promise<boolean>;
   busy: boolean;
@@ -70,7 +72,7 @@ export function useFieldMutation<
       const variables = toVariables(...args);
       setBusy(true);
       setLastError(null);
-      const openDeploy = deployOpener();
+      const openDeploy = deployOpener(opensFromAnyPage);
       try {
         // w4/m126: a protected environment now guards the settings that
         // repoint a service or redefine how it is built and started, and it
@@ -95,9 +97,10 @@ export function useFieldMutation<
         setBusy(false);
       }
     },
-    // toVariables, keys and opensDeployOf must stay stable for the life of the mount: they are
-    // call-site literals, or (the Deploy card's command toasts) fixed by a
-    // command kind that cannot change while the card is mounted.
+    // toVariables, keys, opensDeployOf and opensFromAnyPage must stay stable
+    // for the life of the mount: they are call-site literals, or (the Deploy
+    // card's command) fixed by a command kind that cannot change while the
+    // card is mounted.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [mutate, t, askForConfirmation, deployOpener],
   );

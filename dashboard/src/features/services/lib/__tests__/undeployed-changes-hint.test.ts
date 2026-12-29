@@ -5,7 +5,7 @@ import {
 } from "@/features/services/lib/status";
 
 // The undeployed-changes notice names the next step that can actually run:
-// nothing while a rolling deploy already carries the saves (w4/m184), and
+// none while a deploy already carries the saves, as on Render (w7/120), and
 // Resume before any deploy on a suspended service (w4/m234).
 describe("undeployedChangesHintKey", () => {
   it.each([
@@ -19,7 +19,7 @@ describe("undeployedChangesHintKey", () => {
     ],
     [
       { undeployedChangesApplying: true, suspended: false },
-      "services.undeployedChangesApplyingHint",
+      null,
     ],
     // w4/414: an image override saved nothing, so it gets its own notice;
     // a genuine saved change alongside it still reads as saved.

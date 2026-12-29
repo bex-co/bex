@@ -122,8 +122,6 @@ const deServices: Record<string, string> = {
     "Gespeicherte Änderungen sind noch nicht live. Setze den Service fort und deploye dann, um sie anzuwenden.",
   "services.undeployedChangesHint":
     "Gespeicherte Änderungen sind noch nicht live. Nutze ein Standard-Deployment, um sie anzuwenden.",
-  "services.undeployedChangesApplyingHint":
-    "Gespeicherte Änderungen gehen live, sobald das aktuelle Deployment abgeschlossen ist.",
   "services.undeployedChangesOverrideHint":
     "Dieses Deployment führt {running} aus, ausgewählt für dieses Deployment. Das gespeicherte Image ist {saved}; ein Standard-Deployment kehrt dazu zurück.",
   "services.statusSleepingHint":

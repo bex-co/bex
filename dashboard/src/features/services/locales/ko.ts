@@ -120,8 +120,6 @@ const koServices: Record<string, string> = {
     "저장된 변경 사항이 아직 적용되지 않았습니다. 서비스를 재개한 다음 배포하여 적용하세요.",
   "services.undeployedChangesHint":
     "저장된 변경 사항이 아직 적용되지 않았습니다. 표준 배포로 적용하세요.",
-  "services.undeployedChangesApplyingHint":
-    "저장된 변경 사항은 현재 배포가 끝나면 적용됩니다.",
   "services.undeployedChangesOverrideHint":
     "이 배포는 이번 배포를 위해 선택한 이미지로 실행됩니다: {running}. 저장된 이미지: {saved}. 표준 배포를 하면 저장된 이미지로 돌아갑니다.",
   "services.statusSleepingHint":

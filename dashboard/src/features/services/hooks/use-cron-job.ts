@@ -24,7 +24,8 @@ export interface UseCronJobResult {
   /**
    * Fires updateCronJob; resolves true on success (toasted either way). A
    * container cron's command change opens the deploy it started, as Render's
-   * Docker Command save opens its build (w7/m1098).
+   * Docker Command save opens its build (w7/m1098), even after the owner left
+   * the page (w7/120).
    *
    * `command` carries three distinct intents and all three reach the wire
    * unchanged, because the backend distinguishes them: `null` keeps the stored
@@ -118,12 +119,14 @@ export function useCronJob(): UseCronJobResult {
       write: (confirm?: string) => Promise<StartedDeploy | null | undefined>,
       // The success toast's description; null shows no toast.
       describe: ((saved?: StartedDeploy | null) => string) | null,
+      // Open that deploy even after the owner left the page.
+      opensFromAnyPage = false,
     ) => {
       // A previous save for this service committed but never published:
       // the caller's sibling value may be the restored pre-save snapshot.
       if (staleId === id) return false;
       setBusy(true);
-      const openDeploy = deployOpener();
+      const openDeploy = deployOpener(opensFromAnyPage);
       try {
         let saved: StartedDeploy | null | undefined;
         try {
@@ -175,6 +178,7 @@ export function useCronJob(): UseCronJobResult {
                 )
               : "services.cronScheduleSaved",
           ),
+        changed === "command",
       ),
     [mutateCron, save, t],
   );

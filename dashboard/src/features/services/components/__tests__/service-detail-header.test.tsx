@@ -257,18 +257,13 @@ describe("ServiceDetailHeader", () => {
     ).toBeInTheDocument();
   });
 
-  // w4/m184: while the rolling deploy already carries the saved settings,
-  // telling the user to deploy again invites a redundant second deploy.
-  it("says the saved changes are on their way while the carrying deploy runs", async () => {
+  // w7/120: Render shows no notice while a deploy that carries the save runs.
+  it("shows no saved-changes notice while a deploy that carries them runs", async () => {
     renderHeader(
       svc({ undeployedChanges: true, undeployedChangesApplying: true }),
     );
-    expect(
-      await screen.findByText(
-        "Saved changes go live when the current deploy finishes.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Use a standard deploy/)).toBeNull();
+    await screen.findByRole("heading", { name: "app" });
+    expect(screen.queryByText(/Saved changes/)).toBeNull();
   });
 
   it("says nothing about undeployed changes on an ordinary service", async () => {
