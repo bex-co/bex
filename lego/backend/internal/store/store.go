@@ -3191,12 +3191,15 @@ func (s *PGStore) SetAppSource(ctx context.Context, id, repo, image, branch stri
 // ReplaceAppRegistryCredential changes only the credential of the same saved
 // source. A retry after the row changed but before its projection landed is
 // accepted as long as the source and the intended replacement still match.
+// branch comes from the App, whose CRD fills in DefaultBranch where the row of
+// an image service, or of a repo saved without one, holds a blank.
 func (s *PGStore) ReplaceAppRegistryCredential(ctx context.Context, id, repo, image, branch, oldID, newID string) (bool, error) {
 	const where = ` AND repo IS NOT DISTINCT FROM NULLIF($2, '')
 		AND image IS NOT DISTINCT FROM NULLIF($3, '')
-		AND branch = $4 AND registry_credential_id IN ($5, $6)`
+		AND COALESCE(NULLIF(branch, ''), '` + appv1alpha1.DefaultBranch + `') = $4
+		AND registry_credential_id IN ($5, $6)`
 	_, err := s.updateAppRow(ctx, where, `registry_credential_id = $6`,
-		`a.registry_credential_id = $5`, ErrNotFound, id, repo, image, branch, oldID, newID)
+		`a.registry_credential_id = $5`, ErrNotFound, id, repo, image, cmp.Or(branch, appv1alpha1.DefaultBranch), oldID, newID)
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
 	}

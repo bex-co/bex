@@ -28,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w9/092: the tier, replica and source setters write a row only when it does
@@ -122,6 +123,21 @@ func TestPGAppRowSettersReportWhetherTheyChanged(t *testing.T) {
 		}
 		if matched, err := st.ReplaceAppRegistryCredential(ctx, app.ID, got.Repo, got.Image, got.Branch, oldID, "rgc-unrelated"); err != nil || matched {
 			t.Fatalf("a stale binding can overwrite its replacement: matched=%v, err=%v", matched, err)
+		}
+	})
+
+	// The App always reads DefaultBranch where the row holds a blank, so the
+	// rebind of an image service compares the two forms (w7/m873).
+	t.Run("registry replacement matches a row saved without a branch", func(t *testing.T) {
+		const image, oldID, replacementID = "registry.example.com/acme/web:v1", "rgc-old", "rgc-replacement"
+		if _, err := st.SetAppSource(ctx, app.ID, "", image, "", new(oldID)); err != nil {
+			t.Fatal(err)
+		}
+		if matched, err := st.ReplaceAppRegistryCredential(ctx, app.ID, "", image, "stale-branch", oldID, replacementID); err != nil || matched {
+			t.Fatalf("another branch matched=%v, err=%v", matched, err)
+		}
+		if matched, err := st.ReplaceAppRegistryCredential(ctx, app.ID, "", image, appv1alpha1.DefaultBranch, oldID, replacementID); err != nil || !matched {
+			t.Fatalf("the App's defaulted branch matched=%v, err=%v", matched, err)
 		}
 	})
 }

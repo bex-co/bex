@@ -36,7 +36,7 @@ Total: **11 tasks, ~9h15m**.
 - **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first) and ADR018's [Registry credentials row](../../../../docs/ADR018/deployment-sources-iac.md). Render parity applies: the change is on REST, GraphQL, MCP and the dashboard.
 - **Expected outcome:** a script or Terraform configuration written for Render creates and uses these credentials on bex with no added field, and one credential covers every region of an account.
 - **Why now:** ADR018 marks the row ✅, which hides the gap. [w27/006](../006.md) makes ECR logins work at all, and this milestone's pull work builds on it.
-- **Not verified:** a real private pull from ECR or Google, which needs a private image and a cloud account ([w7/m873](../../../w7/m873/README.md) waits for the same), and how Render's server matches hosts or logs in for Dockerfile builds.
+- **Not verified:** a real private pull from ECR or Google, which needs a private image and a cloud account ([w7/m873](../../../w7/done/m873/README.md) waits for the same), and how Render's server matches hosts or logs in for Dockerfile builds.
 - **No divergence is signed off here.** `host` stays as an optional extra input. If t005's design fails, asking for a host on Docker builds needs the user's sign-off.
 
 ## Closeout (2026-12-23)
@@ -48,6 +48,6 @@ Each definition-of-done line, with what shows it:
 3. **Dockerfile builds.** `TestDockerfileBuildSignsInToItsPrivateBases` on the pinned BuildKit: an `ARG` base, a second stage and `COPY --from` got the login, and a lookalike host did not. The token was in no log, config or layer. Asking for a host was not needed.
 4. **Lookalikes.** `TestCredentialNeverSignsInOutsideItsScope`, `TestServes`, `TestServesECR` and `TestCredentialHelperAnswersForItsRegistrysHostsAlone`.
 5. **Stored hosts.** `TestCredentialWithAHostKeepsToIt` and `TestRegistryCredentialRegistryBackfill`.
-6. **ADR018.** The row says what ships, and that no real private ECR or Google image was pulled. That pull waits with [w7/m873](../../../w7/m873/README.md).
+6. **ADR018.** The row says what ships, and that no real private ECR or Google image was pulled. That pull waits with [w7/m873](../../../w7/done/m873/README.md).
 
 **Not run:** a Dockerfile build on a cluster. The shared local operator serves every dev stack and was not replaced. The build Job's own script ran on the pinned BuildKit image instead.

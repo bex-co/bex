@@ -558,11 +558,11 @@ Render's External URL warning in the same editor ("This variable references an E
 | `registryCredentials` | query | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
 | `removeUserCredential` | mutation | non-goal | DO_NOT_DO #GIT-WORKSPACE-OWNED: Git access stays workspace-owned (ADR078); no per-member Git credentials |
 | `servicesForDeployCredential` | query | non-goal | DO_NOT_DO #GIT-WORKSPACE-OWNED: Git access stays workspace-owned (ADR078); no per-member Git credentials |
-| `servicesForRegistryCredential` | query | partial | [w7/m873](../../.pm/w7/m873/README.md) (the replacement workflow and tests are implemented; the dev-7 external private-image pull remains to be verified) |
-| `updateRegistryCredentialOnServices` | mutation | partial | [w7/m873](../../.pm/w7/m873/README.md) (the replacement workflow and tests are implemented; the dev-7 external private-image pull remains to be verified) |
+| `servicesForRegistryCredential` | query | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
+| `updateRegistryCredentialOnServices` | mutation | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
 | `userRecentRepos` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
 | `userRepoList` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
-| `validateRegistryCredentialUpdate` | query | partial | [w7/m873](../../.pm/w7/m873/README.md) (the replacement workflow and tests are implemented; the dev-7 external private-image pull remains to be verified) |
+| `validateRegistryCredentialUpdate` | query | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
 
 ### Logs and metrics
 
