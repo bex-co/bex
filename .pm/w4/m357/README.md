@@ -1,18 +1,18 @@
 # w4 · m357 — A new public Postgres keeps its private-CA certificate: the copied external URL carries `sslmode=verify-full` and fails on a stock client ("root certificate file … does not exist"), a regression of w2/m245's publicly trusted URL
 
-**Worker:** worker4 **Goal:** a new public Postgres serves a publicly trusted certificate within minutes of becoming Available, and its connection info is again Render's `postgresql://user:pass@<id>.db.bex.co:5432/db` with no `sslmode` and no CA, so a copied URL connects from any stock client. While issuance is pending, the user is told so. A new public Key Value gets its TLS listener (and so any external access) within the same window; round 254 showed it has none at all while issuance stalls. **Status:** blocked — needs a `bex.co`-scoped Cloudflare DNS token (t002 wildcard); t001 diagnosed (Let's Encrypt's 50/week `bex.co` budget emptied by QA churn), t003–t006 shipped 2026-11-14 by `/loopx w4`; t007 replays the live DoD after the token and deploy
+**Worker:** worker4 **Goal:** a new public Postgres serves a publicly trusted certificate within minutes of becoming Available, and its connection info is again Render's `postgresql://user:pass@<id>.db.bex.co:5432/db` with no `sslmode` and no CA, so a copied URL connects from any stock client. While issuance is pending, the user is told so. A new public Key Value gets its TLS listener (and so any external access) within the same window; round 254 showed it has none at all while issuance stalls. **Status:** todo (t001 and t003–t006 done; next is t002, the datastore wildcards: the two `_acme-challenge` CNAMEs it needs exist since 2026-12-27, and no new token is needed); t001 diagnosed (Let's Encrypt's 50/week `bex.co` budget emptied by QA churn), t003–t006 shipped 2026-11-14 by `/loopx w4`; t007 replays the live DoD after t002 deploys
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Diagnose on production why a new Database's public certificate never issues — **DONE** | 30m | — |
-| [t002](t002.md) | Restore issuance for new public databases, with a guard so QA churn cannot exhaust it again — **GATED** (wildcard needs a bex.co DNS token) | 1h30m | t001 |
+| [t002](t002.md) | Restore issuance for new public databases, with a guard so QA churn cannot exhaust it again | 1h30m | t001 |
 | [t003](done/t003.md) | Say on the Connections card, REST and GraphQL when the publicly trusted certificate is pending or failed — **DONE** | 45m | t001 |
 | [t004](done/t004.md) | Render parity — **DONE** | 20m | t002, t003 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004 |
-| [t007](t007.md) | Closeout (live replay on production) | 20m | t005, t006 |
+| [t007](t007.md) | Closeout (live replay on production) | 20m | t002, t005, t006 |
 
 ## Definition of done
 
@@ -53,7 +53,7 @@ All on production, workspace `bex-canary`, on a Free Postgres created from New �
   - The copied URL as is → `root certificate file "/Users/tianpan/.postgresql/root.crt" does not exist / Either provide the file, use the system's trusted roots with sslrootcert=system, or change sslmode…`.
   - With `PGSSLROOTCERT` set to the downloaded CA: `qa_r253_owner|qa_r253|PostgreSQL 18.6 …`, `CREATE TABLE`, `INSERT 0 2`, `2`.
   - The same URL with `?sslmode=require` → `ok-require`.
-- **The regression window.** [w4/610](../610.md)'s round 210 (2026-11-12 16:56–17:10 UTC, pin `77531cc764d3`) recorded `psql "$(pbpaste)"` connecting straight from the copied External connection string, and a psql command of the Render form `PGPASSWORD=<pw> psql -h <id>.db.bex.co -U qa_r210_user2 qa_r210`. That is the `PubliclyTrusted` contract.
+- **The regression window.** [w4/610](../done/610.md)'s round 210 (2026-11-12 16:56–17:10 UTC, pin `77531cc764d3`) recorded `psql "$(pbpaste)"` connecting straight from the copied External connection string, and a psql command of the Render form `PGPASSWORD=<pw> psql -h <id>.db.bex.co -U qa_r210_user2 qa_r210`. That is the `PubliclyTrusted` contract.
 - **The code path.** `externalURLQuery` (`lego/backend/internal/postgres/service.go:1185-1186`) returns the Render form only when `d.Status.ExternalCertificate == PubliclyTrusted`. Otherwise it appends `sslmode=verify-full` and the CA. The operator sets `PubliclyTrusted` once the `<db>-public-tls` Certificate is Ready, its chain verifies and CNPG serves it (`lego/operator/internal/controller/database_public_tls.go:154-210`, `:313-331`), and reports failures as the `PublicCertificateReady` condition (`:97-100`, `:210-217`). Neither the REST read nor GraphQL `Database` exposes that state (REST keys: `public` only; GraphQL: `Cannot query field "externalCertificate"`).
 - **No code change explains it.** `git log` shows no change to `database_public_tls.go` or `postgres/service.go` between the two pins. `BEX_DB_CLUSTER_ISSUER` is still set in `lego/operator/config/prod/kustomization.yaml:111`.
 
@@ -160,6 +160,8 @@ Both read `available` at 10:44:42 and were deleted afterwards (`DELETE` 204, the
 
 ## Gate — t002's wildcard (user action)
 
+**Superseded on 2026-12-27:** no token is needed any more, see [解阻记录 2026-12-27](#解阻记录-2026-12-27用户决定unblock-w4-d1). The text below is the earlier ask, kept as history.
+
 Create a Cloudflare API token, **Zone → DNS → Edit** and **Zone → Zone → Read**, **Zone Resources: Include → Specific zone → `bex.co`** only, no expiry or a long one. Store it as `BEX_DATASTORE_DNS_TOKEN` in `.env` (name added to `.env.example` with the wildcard work) and in the GitHub `production-deploy` environment. Then the remaining t002 work is: a namespaced DNS-01 Issuer plus `*.db.bex.co` and `*.kv.bex.co` Certificates (the ADR093 pattern), the deploy step installing the token Secret, and the operator copying the wildcard Secret into each public datastore's namespace instead of ordering a certificate. Widening the existing `onbex.co` token to `bex.co` would also work but couples the two zones' blast radius.
 
 ## Round 508 — still stalled for Key Value (2026-11-16 10:57–11:01 UTC, pin `a82eaeec84dd`)
@@ -196,3 +198,20 @@ Create a Cloudflare API token, **Zone → DNS → Edit** and **Zone → Zone →
   - `sslmode=require` connects, and so does `&sslrootcert=<the served serverCaCertificate>`, which also completed a create / insert / select `42` / drop round trip.
 - **DoD 4 holds:** after "Reveal connection info", the Connections card reads "Publicly trusted certificate not issued yet. Issuing this database's publicly trusted certificate failed, and bex retries it automatically. The CA path works meanwhile: connect with the CA below or sslmode=require." It also offers "Download CA certificate" with a `PGSSLROOTCERT="/path/to/<id>-ca.pem"` hint.
 - So the state is unchanged since round 573, now for Postgres as well as Key Value, about 25 h later. The gate above (t002's DNS-01 wildcard, which needs the user's Cloudflare token) is still what clears it.
+
+## 解阻记录 2026-12-27（用户决定，`/unblock w4` D1）
+
+- **涉及：** t002，以及其后的 t007。**来源：** 用户决定。用户让 agent 用 `cf` 命令行直接添加这两条记录。
+- **采用：** `*.db.bex.co` 和 `*.kv.bex.co` 各一张通配符证书，用 DNS-01 签发；验证记录通过 CNAME 委托到 `onbex.co`，由集群里现有的 `traefik/cloudflare-dns-token` 写入。不再需要 `BEX_DATASTORE_DNS_TOKEN`，现有 token 的范围不变（ADR093 D2）。
+- **对标依据：** Render 每个区域的数据库共用一张 Let's Encrypt 通配符证书（`*.frankfurt-postgres.render.com`、`*.oregon-postgres.render.com`，2026-12-27 复核）。
+- **已完成（2026-12-27 22:52 UTC）：** Cloudflare 的 `bex.co` zone 新增两条 DNS only 的 CNAME。`1.1.1.1`、`8.8.8.8` 和权威服务器都已返回正确结果；`*.db.bex.co` 与 `*.kv.bex.co` 的 A 记录没有变化。
+
+  | 名称 | 指向 |
+  | --- | --- |
+  | `_acme-challenge.db.bex.co` | `db._acme-challenge.onbex.co` |
+  | `_acme-challenge.kv.bex.co` | `kv._acme-challenge.onbex.co` |
+
+- **代价：** 能写 `onbex.co` DNS 的 token 从此也能为这两个数据库域名签证书，token 泄露的影响面随之变大。在 Cloudflare 删掉这两条 CNAME 即可收回。
+- **剩余条件：** 无用户动作。这条签发路径还没有实测，由 worker 先在 Let's Encrypt staging 上验证。
+- **worker 下一步：** 见 [t002](t002.md) § 剩余步骤 2026-12-27。
+- **验收：** DoD 1–6 不变；另外，新建公网数据库或 Key Value 时不再产生新的 Order。

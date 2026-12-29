@@ -1,6 +1,6 @@
 # w4 · m326 — A wildcard custom domain (`*.example.com`) is refused on every surface, though Render supports it; the refusal's own comment says Render does not, and the divergence has no sign-off
 
-**Worker:** worker4 **Goal:** a service accepts a wildcard custom domain as Render does: the same DNS instructions, verification, a certificate, and routing for every hostname under it. Concrete hosts keep winning over a wildcard, and no workspace can capture another's hostnames. **Status:** blocked — t001–t005, t007–t009, t012 and t013 done (shipped); the dedicated ACME delegation zone and its token are the user's (t011), then t006 live replays and t010 closes
+**Worker:** worker4 **Goal:** a service accepts a wildcard custom domain as Render does: the same DNS instructions, verification, a certificate, and routing for every hostname under it. Concrete hosts keep winning over a wildcard, and no workspace can capture another's hostnames. **Status:** todo (t001–t005, t007–t009, t012 and t013 done and shipped; next is t011: its delegation zone `bexdns.com` and token are ready since 2026-12-28; then t006 replays live on names under the same domain and t010 closes)
 
 ## Tasks (in order)
 
@@ -11,14 +11,14 @@
 | [t003](done/t003.md) | Operator: route every name under the wildcard and issue its certificate by DNS-01 through the delegated `_acme-challenge` record — **DONE** | 120m | t001 |
 | [t004](done/t004.md) | Dashboard: the Add Custom Domain dialog accepts a wildcard and shows both DNS records, en and zh — **DONE** | 45m | t002 |
 | [t005](done/t005.md) | Blast radius: reserved hosts, public suffixes, apex/www pairing, plan limits, and existing concrete domains — **DONE** | 30m | t002, t003 |
-| [t006](t006.md) | Live verification on a test zone bex controls | 30m | t004, t005 |
+| [t006](t006.md) | Live verification on a test zone bex controls | 30m | t004, t005, t011 |
 | [t007](done/t007.md) | Render parity — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 10m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007 |
 | [t012](done/t012.md) | Meter, chart and log the wildcard route with its App — **DONE** | 60m | t003 |
 | [t013](done/t013.md) | Verify one of an overlapping pair across replicas, and follow Render's record rules where a wildcard is involved — **DONE** | 90m | t002 |
 | [t011](t011.md) | Provision the ACME delegation zone and wire the wildcard DNS-01 issuer | 45m | t002, t003, t013 |
-| [t010](t010.md) | Closeout | 10m | t008, t009, t011 |
+| [t010](t010.md) | Closeout | 10m | t006, t008, t009, t011 |
 
 Thirteen tasks, 635m (10h35m).
 
@@ -111,3 +111,16 @@ Added 2026-12-09 by w4/811's worker. While bex-api answers `CUSTOM_DOMAIN_WILDCA
 - in `lego/cli/internal/skills/skills_test.go`: the wildcard half of `claimProblem` and the check that the three domain files say bex refuses them.
 
 Then regenerate with `lego/cli/hack/sync-skills.sh`.
+
+## 解阻记录 2026-12-28（用户决定，`/unblock w4` D4）
+
+- **涉及：** t011，以及其后的 t006、t010。**来源：** 用户决定，新买了 `bexdns.com` 并放进 Cloudflare。
+- **采用：** `bexdns.com` 专门用来存放客户通配符域名的验证记录，不放任何其他内容。`BEX_ACME_DELEGATION_ZONE` 设为 `verify.bexdns.com`，客户看到的目标就是 `<slug>.verify.bexdns.com`。
+- **对标依据：** Render 让客户把 `_acme-challenge` 指向 `<slug>.verify.renderdns.com`（[custom-domains](https://render.com/docs/custom-domains)，2026-12-28 复核），也与托管域名 `onrender.com` 分开。
+- **已核实（2026-12-28）：** zone 状态为 active，`.com` 注册局已指向 Cloudflare 的名称服务器，没有任何 DNS 记录，注册到 2027-12-28。
+- **代价：** 该域名要一直续费；一旦过期，所有客户的通配符证书都无法续期。
+- **token 已就绪（2026-12-28 23:56 UTC）：** 账号 API token `bex-acme-delegation`，权限为 DNS Write 和 Zone Read，只限 `bexdns.com`，不过期。用户授权 agent 在用户自己的浏览器里创建。已验证：token 有效，只能列出 `bexdns.com`，读 `bex.co` 和 `onbex.co` 的记录都返回 403；写入并删除了一条测试 TXT，zone 恢复为空。已写入本 checkout 的 `.env` 和 `production-deploy` 环境，名称为 `BEX_ACME_DELEGATION_DNS_TOKEN`。
+- **剩余条件：** 无用户动作。
+- **测试域名（用户决定，D5）：** 也用 `bexdns.com`，不碰用户的其他域名。`*.bex.co` 和 `*.onbex.co` 是保留域名，不能用来测。测试记录只在测试期间存在，测完全部删除，恢复为空 zone；用户已授权 worker 为此增删 `bexdns.com` 的记录。
+- **worker 下一步：** 先做 [t011](t011.md)，再做 [t006](t006.md)。
+- **验收：** t011、t006 与 Definition of done 原有标准不变。
