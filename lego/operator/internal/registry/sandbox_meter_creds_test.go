@@ -18,6 +18,7 @@ package registry
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
@@ -45,8 +46,8 @@ func getSecret(t *testing.T, c *Creds, name string) corev1.Secret {
 }
 
 // The meter's read user can read the snapshot repositories and nothing else; the
-// reaper can also delete; the importer can push but not delete (w2/m358); all
-// three are scoped to snapshots/**.
+// reaper can also delete; the importer can push but not delete (w2/m358); the
+// committer can do all of it; every one is scoped to snapshots/**.
 func TestSandboxMeterCredsMintScopedUsers(t *testing.T) {
 	ctx := context.Background()
 	c := meterTestCreds(t)
@@ -64,13 +65,20 @@ func TestSandboxMeterCredsMintScopedUsers(t *testing.T) {
 	if string(sec.Data[SandboxImporterUserKey]) != SandboxImporterUser {
 		t.Errorf("importer username = %q", sec.Data[SandboxImporterUserKey])
 	}
-	reader, reaper, importer := string(sec.Data[SandboxMeterReaderPasswordKey]), string(sec.Data[SandboxMeterReaperPasswordKey]), string(sec.Data[SandboxImporterPasswordKey])
-	if reader == "" || reaper == "" || importer == "" || reader == reaper || importer == reader || importer == reaper {
-		t.Fatalf("passwords must be set and distinct, got %q, %q and %q", reader, reaper, importer)
+	if string(sec.Data[SandboxCommitterUserKey]) != SandboxCommitterUser {
+		t.Errorf("committer username = %q", sec.Data[SandboxCommitterUserKey])
+	}
+	passwords := map[string]string{}
+	for _, key := range []string{SandboxMeterReaderPasswordKey, SandboxMeterReaperPasswordKey, SandboxImporterPasswordKey, SandboxCommitterPasswordKey} {
+		password := string(sec.Data[key])
+		if other, taken := passwords[password]; password == "" || taken {
+			t.Fatalf("passwords must be set and distinct: %s is %q (%s)", key, password, other)
+		}
+		passwords[password] = key
 	}
 
 	ht := getSecret(t, c, "zot-htpasswd")
-	for _, user := range []string{SandboxMeterReaderUser, SandboxMeterReaperUser, SandboxImporterUser, "bex-builder", "snap-tea-a-sandbox"} {
+	for _, user := range []string{SandboxMeterReaderUser, SandboxMeterReaperUser, SandboxImporterUser, SandboxCommitterUser, "bex-builder", "snap-tea-a-sandbox"} {
 		if _, ok := htpasswdUserHash(ht.Data[htpasswdKey], user); !ok {
 			t.Errorf("htpasswd entry for %s missing (the existing users must survive)", user)
 		}
@@ -86,8 +94,11 @@ func TestSandboxMeterCredsMintScopedUsers(t *testing.T) {
 	if !zotRepoUserGrants(data, snapshotsRepoGlob, SandboxImporterUser, zotImportActions) {
 		t.Error("the importer lacks read, create and update on snapshots/**")
 	}
-	// The reader must never gain delete, only the importer writes, and it never
-	// deletes.
+	if !zotRepoUserGrants(data, snapshotsRepoGlob, SandboxCommitterUser, zotReadWriteActions) {
+		t.Error("the committer lacks read, create, update and delete on snapshots/**")
+	}
+	// The reader must never gain delete, and of bex-api's users only the
+	// importer writes, and it never deletes.
 	if zotRepoUserGrants(data, snapshotsRepoGlob, SandboxImporterUser, zotReadWriteActions) {
 		t.Error("the importer must not be able to delete")
 	}
@@ -106,7 +117,7 @@ func TestSandboxMeterCredsMintScopedUsers(t *testing.T) {
 		for _, p := range policies {
 			users, _ := p.(map[string]any)["users"].([]any)
 			for _, u := range users {
-				if u == SandboxMeterReaderUser || u == SandboxMeterReaperUser || u == SandboxImporterUser {
+				if strings.HasPrefix(u.(string), "bex-sandbox-") {
 					t.Errorf("%v is granted on %s, outside snapshots/**", u, repo)
 				}
 			}
@@ -166,7 +177,7 @@ func TestSandboxMeterCredsHealAMissingPasswordAndAMissingSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh, ht := getSecret(t, c, SandboxMeterSecretName), getSecret(t, c, "zot-htpasswd")
-	for user, key := range map[string]string{SandboxMeterReaderUser: SandboxMeterReaderPasswordKey, SandboxMeterReaperUser: SandboxMeterReaperPasswordKey, SandboxImporterUser: SandboxImporterPasswordKey} {
+	for user, key := range map[string]string{SandboxMeterReaderUser: SandboxMeterReaderPasswordKey, SandboxMeterReaperUser: SandboxMeterReaperPasswordKey, SandboxImporterUser: SandboxImporterPasswordKey, SandboxCommitterUser: SandboxCommitterPasswordKey} {
 		hash, ok := htpasswdUserHash(ht.Data[htpasswdKey], user)
 		if !ok {
 			t.Fatalf("htpasswd entry for %s missing", user)
@@ -198,7 +209,10 @@ func TestSandboxMeterCredsReachEveryNamespacePattern(t *testing.T) {
 	for _, ns := range []string{"tea-a-sandbox", "tea-b-sandbox"} {
 		repo := SnapshotRepoGlob(ns)
 		if !zotRepoGrantsWith(data, repo, SnapshotZotUsername(ns), zotReadOnlyActions, sandboxMeterGrants()) {
-			t.Errorf("%s = %v, want the namespace's read user plus the meter's reader, reaper and importer", repo, zotRepos(data)[repo])
+			t.Errorf("%s = %v, want the namespace's read user plus the platform's reader, reaper, importer and committer", repo, zotRepos(data)[repo])
+		}
+		if !zotRepoUserGrants(data, repo, SandboxCommitterUser, zotReadWriteActions) {
+			t.Errorf("%s = %v, want the committer on it", repo, zotRepos(data)[repo])
 		}
 	}
 	if !zotRepoGrantsWith(data, "tea-a/web", "app-tea-a-web", zotReadWriteActions, nil) {
@@ -243,6 +257,9 @@ func TestSnapshotCredsGrantMeterUsersWhenEnabledAndNeverThrash(t *testing.T) {
 	}
 	if after := readSecret(t, c, testZotNS, "zot-config").ResourceVersion; after != settled {
 		t.Errorf("the two writers fight: zot-config resourceVersion %s -> %s", settled, after)
+	}
+	if !zotRepoUserGrants(storedConfig(t, c), SnapshotRepoGlob(ns), SandboxCommitterUser, zotReadWriteActions) {
+		t.Error("a namespace reconcile took the committer off the namespace's pattern")
 	}
 }
 

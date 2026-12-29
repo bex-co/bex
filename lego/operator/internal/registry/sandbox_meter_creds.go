@@ -14,21 +14,22 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// The sandbox storage meter's registry users (w22/m321, docs/ADR023 § Sandbox
-// snapshot storage). bex-api sizes a suspended sandbox's retained image from its
-// manifest and deletes a terminated sandbox's images, and until now it had no
-// registry credential of its own: the only identity that could do either was
-// bex-builder, which holds Zot's adminPolicy and must not be handed to bex-api.
-// Two platform-wide users cover exactly that, each scoped to the snapshot prefix
-// and nothing else:
+// The platform's registry users on the sandbox snapshot repositories (w22/m321,
+// docs/ADR023 § Sandbox snapshot storage). Sandboxes never use bex-builder,
+// which holds Zot's adminPolicy: each part of their storage has a platform-wide
+// user of its own, scoped to the snapshot prefix and nothing else:
 //
-//	bex-sandbox-meter   read          (sizing)
-//	bex-sandbox-reaper  read, delete  (deleting a gone sandbox's images)
+//	bex-sandbox-meter      read                          (bex-api: sizing)
+//	bex-sandbox-reaper     read, delete                  (bex-api: a gone sandbox's images)
+//	bex-sandbox-importer   read, create, update          (bex-api: imported images)
+//	bex-sandbox-committer  read, create, update, delete  (the snapshot commit Jobs)
 //
 // They live in the registry namespace's Secret below, where the operator already
 // manages Zot's own Secrets, so its Secret cache and RBAC stay as they are (the
 // manager ClusterRole deliberately has no Secret access in bex-system). bex-api
-// reads that one Secret by name through a namespaced Role.
+// reads that one Secret by name through a namespaced Role. The committer's
+// credential is copied from it to the Jobs' namespace (snapshot_push_creds.go);
+// it gives bex-api nothing its reaper and importer do not.
 
 package registry
 
@@ -36,6 +37,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -57,6 +59,9 @@ const (
 	// SandboxImporterUser copies imported sandbox images into a workspace's
 	// snapshot repositories (w2/m358).
 	SandboxImporterUser = "bex-sandbox-importer"
+	// SandboxCommitterUser pushes a sandbox's saved disk from the snapshot
+	// commit Jobs (EnsureSandboxMeterCreds writes it to their push Secret).
+	SandboxCommitterUser = "bex-sandbox-committer"
 
 	// The Secret's keys; bex-api reads the same names.
 	SandboxMeterReaderUserKey     = "reader-username"
@@ -65,6 +70,8 @@ const (
 	SandboxMeterReaperPasswordKey = "reaper-password"
 	SandboxImporterUserKey        = "importer-username"
 	SandboxImporterPasswordKey    = "importer-password"
+	SandboxCommitterUserKey       = "committer-username"
+	SandboxCommitterPasswordKey   = "committer-password"
 
 	// snapshotsRepoGlob covers every sandbox snapshot repository, which the
 	// patched controller nests as snapshots/<ws>-sandbox/<sandbox>-<container>.
@@ -88,6 +95,9 @@ var sandboxMeterUsers = []struct {
 	{SandboxMeterReaderUser, SandboxMeterReaderUserKey, SandboxMeterReaderPasswordKey, zotReadOnlyActions},
 	{SandboxMeterReaperUser, SandboxMeterReaperUserKey, SandboxMeterReaperPasswordKey, zotReadDeleteActions},
 	{SandboxImporterUser, SandboxImporterUserKey, SandboxImporterPasswordKey, zotImportActions},
+	// Delete is for the committer's own pending- tag, which it removes once
+	// the image has its final one.
+	{SandboxCommitterUser, SandboxCommitterUserKey, SandboxCommitterPasswordKey, zotReadWriteActions},
 }
 
 // sandboxMeterGrants are the platform's grants on a snapshot pattern.
@@ -106,7 +116,7 @@ func isSnapshotNamespaceGlob(repo string) bool {
 }
 
 // snapshotPlatformGrants is what a snapshot pattern carries besides its
-// namespace's own read-only user: the meter's two users, once they are minted.
+// namespace's own read-only user: sandboxMeterUsers, once they are minted.
 func (c *Creds) snapshotPlatformGrants(repo string) []zotGrant {
 	if c.SandboxMeterUsers && isSnapshotNamespaceGlob(repo) {
 		return sandboxMeterGrants()
@@ -119,7 +129,10 @@ func (c *Creds) snapshotPlatformGrants(repo string) []zotGrant {
 //     generated password for each (a missing or empty one is regenerated);
 //  2. a htpasswd entry for each in the zot-htpasswd Secret;
 //  3. an ACL entry for each on "snapshots/**" in zot-config: read for the
-//     meter, read and delete for the reaper, read and push for the importer.
+//     meter, read and delete for the reaper, read and push for the importer,
+//     all three for the committer;
+//  4. the snapshot commit Jobs' push Secret, once Zot accepts the committer
+//     (snapshot_push_creds.go).
 //
 // A new entry takes effect once Zot reloads the projected Secrets, like every
 // other credential here, so a write nudges the Zot pod (verify.go).
@@ -154,7 +167,22 @@ func (c *Creds) EnsureSandboxMeterCreds(ctx context.Context) error {
 	if wrote || wroteNamespaces {
 		c.nudgeZot(ctx)
 	}
+	if err := c.ensureSnapshotPushSecret(ctx, passwords[SandboxCommitterUser]); err != nil {
+		return fmt.Errorf("snapshot push secret: %w", err)
+	}
 	return nil
+}
+
+// snapshotNamespaceGlobs lists data's workspace snapshot patterns, sorted.
+func snapshotNamespaceGlobs(data map[string]any) []string {
+	var globs []string
+	for repo := range zotRepos(data) {
+		if isSnapshotNamespaceGlob(repo) {
+			globs = append(globs, repo)
+		}
+	}
+	slices.Sort(globs)
+	return globs
 }
 
 // grantMeterOnNamespacePatterns adds the platform's users to every existing
@@ -167,14 +195,8 @@ func (c *Creds) grantMeterOnNamespacePatterns(ctx context.Context) (bool, error)
 			if err != nil {
 				return nil, false, err
 			}
-			var patterns []string
-			for repo := range zotRepos(data) {
-				if isSnapshotNamespaceGlob(repo) {
-					patterns = append(patterns, repo)
-				}
-			}
 			changed := false
-			for _, repo := range patterns {
+			for _, repo := range snapshotNamespaceGlobs(data) {
 				for _, g := range sandboxMeterGrants() {
 					if !zotRepoUserGrants(data, repo, g.user, g.actions) {
 						addZotRepoUser(data, repo, g.user, g.actions)
@@ -236,7 +258,7 @@ func (c *Creds) ensureSandboxMeterSecret(ctx context.Context) (map[string]string
 		}
 		switch {
 		case err == nil:
-			logf.FromContext(ctx).Info("provisioned sandbox meter registry credentials", "secret", SandboxMeterSecretName)
+			logf.FromContext(ctx).Info("provisioned sandbox registry credentials", "secret", SandboxMeterSecretName)
 		case create && apierrors.IsAlreadyExists(err):
 			// A concurrent reconcile won the race; its passwords are the ones
 			// the htpasswd entries must hash.

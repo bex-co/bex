@@ -235,6 +235,11 @@ func (c *Creds) clearActivation(appName string) {
 // repo to avoid existence leaks, so 404 is not a perfect ACL proof but 401/403
 // are definitive rejections) count as accepted.
 func (c *Creds) probeFor(ctx context.Context, id identity.Identity, password string) (bool, error) {
+	return c.probeRepo(ctx, id.Repo(), id.ZotUsername(), password)
+}
+
+// probeRepo is probeFor for any user on any repository.
+func (c *Creds) probeRepo(ctx context.Context, repo, user, password string) (bool, error) {
 	requestCtx, cancel := boundedhttp.WithTimeout(ctx)
 	defer cancel()
 	ctx = requestCtx
@@ -246,11 +251,11 @@ func (c *Creds) probeFor(ctx context.Context, id identity.Identity, password str
 	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
 		base = "http://" + base
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v2/"+id.Repo()+"/tags/list", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v2/"+repo+"/tags/list", nil)
 	if err != nil {
 		return false, err
 	}
-	req.SetBasicAuth(id.ZotUsername(), password)
+	req.SetBasicAuth(user, password)
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return false, err

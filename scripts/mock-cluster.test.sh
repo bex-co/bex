@@ -623,7 +623,25 @@ PATH="$fakebin:$PATH" DRY_RUN=1 BEX_REGISTRY_SECRETS_NO_ENV_FILE=1 BEX_REGISTRY_
 set -e
 check "registry-secrets.sh still loads .env by default (production path unchanged)" "$rc_env" "1"
 check "BEX_REGISTRY_SECRETS_NO_ENV_FILE=1 skips .env" "$rc_noenv" "0"
-rm -f "$fakebin/htpasswd"
+# A rotation refreshes bex-builder and keeps every user the operator minted, or
+# deploys, sandbox saves and resumes would fail until its next pass.
+printf '#!/bin/sh\ncat >/dev/null; echo "bex-builder:new-hash"\n' >"$fakebin/htpasswd"
+cat >"$fakebin/kubectl" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in
+"get secret zot-htpasswd "*) jq -cn --arg h "$OLD_HTPASSWD" '{data: {htpasswd: ($h | @base64)}}' ;;
+"apply -f -") cat >>"$APPLIED" ;;
+esac
+FAKE
+chmod +x "$fakebin/kubectl"
+old_htpasswd="$(printf '%s\n' bex-builder:old bex-puller:x app-tea-x-web:a snap-tea-x-sandbox:b \
+  bex-sandbox-meter:c bex-sandbox-reaper:d bex-sandbox-importer:e bex-sandbox-committer:f)"
+APPLIED="$tmp/rs-applied" OLD_HTPASSWD="$old_htpasswd" PATH="$fakebin:$PATH" BEX_REGISTRY_SECRETS_NO_ENV_FILE=1 \
+  BEX_REGISTRY_BUILDER_PASSWORD="$dev_pw" bash "$rs/scripts/registry-secrets.sh" >/dev/null
+check "a rotation renews bex-builder, keeps the operator's users and drops the rest" \
+  "$(sed -n 's/^  htpasswd: //p' "$tmp/rs-applied" | base64 -d | tr '\n' ' ')" \
+  "bex-builder:new-hash app-tea-x-web:a snap-tea-x-sandbox:b bex-sandbox-meter:c bex-sandbox-reaper:d bex-sandbox-importer:e bex-sandbox-committer:f"
+rm -f "$fakebin/htpasswd" "$fakebin/kubectl"
 # 27. Every node must answer 401 anonymously and 200 for bex-builder on
 #     127.0.0.1:30500; the credential reaches curl on stdin, never argv.
 dcalls="$tmp/docker-calls"; : >"$dcalls"

@@ -738,7 +738,7 @@ registry_secrets_present() {
 # ensure_registry_credentials keeps the existing dev password when it still
 # verifies against zot-htpasswd and every Secret is there; otherwise it mints
 # a new one and (re)applies the whole set with scripts/registry-secrets.sh,
-# which preserves the operator's app-* users. Sets REGISTRY_CREDS_ROTATED=1
+# which preserves the operator's own users. Sets REGISTRY_CREDS_ROTATED=1
 # when it wrote, because a running Zot reads htpasswd only at start.
 REGISTRY_CREDS_ROTATED=
 ensure_registry_credentials() {

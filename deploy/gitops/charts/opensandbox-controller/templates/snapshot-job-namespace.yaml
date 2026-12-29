@@ -61,4 +61,25 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "opensandbox.serviceAccountName" . }}
     namespace: {{ include "opensandbox.namespace" . }}
+---
+# bex's operator keeps the Jobs' registry credential, snapshotPushSecret, here
+# (lego/operator/internal/registry/snapshot_push_creds.go). The ClusterRole is
+# deploy/gitops/base/tenant-namespace-clusterroles.yaml's: Secrets
+# get/create/update/patch, which this binding grants in this namespace alone.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bex-operator-snapshot-push
+  namespace: {{ .Values.controller.snapshot.jobNamespace }}
+  labels:
+    {{- include "opensandbox.labels" . | nindent 4 }}
+    app.kubernetes.io/component: snapshot-jobs
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bex-operator-snapshot-pull
+subjects:
+  - kind: ServiceAccount
+    name: bex-controller-manager
+    namespace: bex-system
 {{- end }}

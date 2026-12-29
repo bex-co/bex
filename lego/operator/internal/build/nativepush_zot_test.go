@@ -191,17 +191,98 @@ func TestStaticCarrierPushSendsOnlyItsOwnLayersOnceBusyboxIsLinked(t *testing.T)
 	}
 }
 
+// The snapshot commit Jobs' user does on every sandbox's snapshot repository
+// what a save does (upload blobs, tag, retag, delete its pending tag), in a
+// workspace with a pattern of its own and in one without, and writes nowhere
+// else: not an App's image or build cache, nor the platform's own images.
+func TestSnapshotCommitterActsOnSnapshotRepositoriesOnly(t *testing.T) {
+	if os.Getenv("BEX_TEST_ZOT") != "1" {
+		t.Skip("set BEX_TEST_ZOT=1 to push to the pinned Zot with the pinned skopeo in Docker")
+	}
+	zot := startOperatorZot(t, t.TempDir(), "web")
+	image := ociImage(t, randomLayer(t, "disk"))
+	const manifestType = "application/vnd.oci.image.manifest.v1+json"
+
+	// send answers a request's status and Location as auth's user.
+	send := func(auth, method, target, contentType string, body []byte) (int, string) {
+		t.Helper()
+		if strings.HasPrefix(target, "/") {
+			target = "http://" + zot.host + target
+		}
+		req, err := http.NewRequest(method, target, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", auth)
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Location")
+	}
+	expect := func(auth, method, path, contentType string, body []byte, want int) {
+		t.Helper()
+		if got, _ := send(auth, method, path, contentType, body); got != want {
+			t.Errorf("%s %s = %d, want %d", method, path, got, want)
+		}
+	}
+	save := func(auth, repo string, tags ...string) {
+		t.Helper()
+		for _, blob := range append([]testBlob{image.config}, image.layers...) {
+			status, upload := send(auth, http.MethodPost, "/v2/"+repo+"/blobs/uploads/", "", nil)
+			if status != http.StatusAccepted {
+				t.Fatalf("start an upload to %s = %d, want 202", repo, status)
+			}
+			if status, _ = send(auth, http.MethodPut, upload+"?digest="+url.QueryEscape(blob.digest), "application/octet-stream", blob.data); status != http.StatusCreated {
+				t.Fatalf("upload to %s = %d, want 201", repo, status)
+			}
+		}
+		for _, tag := range tags {
+			expect(auth, http.MethodPut, "/v2/"+repo+"/manifests/"+tag, manifestType, image.manifest.data, http.StatusCreated)
+		}
+	}
+
+	expect(zot.committerAuth, http.MethodGet, "/v2/", "", nil, http.StatusOK) // nerdctl login
+	for _, repo := range []string{
+		"snapshots/" + zot.workspace + "-sandbox/sbx-1-sandbox",    // the workspace has its own pattern
+		"snapshots/tea-d4m985zot00000000001-sandbox/sbx-2-sandbox", // snapshots/** alone matches
+	} {
+		save(zot.committerAuth, repo, "pending-snap-gen1", "snap-gen1", "snap-gen1")
+		expect(zot.committerAuth, http.MethodGet, "/v2/"+repo+"/manifests/pending-snap-gen1", "", nil, http.StatusOK)
+		expect(zot.committerAuth, http.MethodDelete, "/v2/"+repo+"/manifests/pending-snap-gen1", "", nil, http.StatusAccepted)
+		expect(zot.committerAuth, http.MethodGet, "/v2/"+repo+"/manifests/snap-gen1", "", nil, http.StatusOK)
+	}
+
+	app := identity.ForApp("web", zot.workspace)
+	for _, repo := range []string{app.Repo(), app.CacheRepo(), registry.PlatformBaseRepository, "bex-cnb-builder"} {
+		save(zot.builderAuth, repo, "rev-1")
+		if repo != "bex-cnb-builder" { // every authenticated user reads the shared builder
+			expect(zot.committerAuth, http.MethodGet, "/v2/"+repo+"/manifests/rev-1", "", nil, http.StatusForbidden)
+			expect(zot.committerAuth, http.MethodGet, "/v2/"+repo+"/tags/list", "", nil, http.StatusForbidden)
+		}
+		expect(zot.committerAuth, http.MethodPost, "/v2/"+repo+"/blobs/uploads/", "", nil, http.StatusForbidden)
+		expect(zot.committerAuth, http.MethodPut, "/v2/"+repo+"/manifests/rev-1", manifestType, image.manifest.data, http.StatusForbidden)
+		expect(zot.committerAuth, http.MethodDelete, "/v2/"+repo+"/manifests/"+image.manifest.digest, "", nil, http.StatusForbidden)
+	}
+}
+
 type operatorZot struct {
-	name, host  string
-	builderAuth string
-	appAuth     map[string]string // App → Basic header
-	workspace   string
+	name, host    string
+	builderAuth   string
+	committerAuth string            // the snapshot commit Jobs' user
+	appAuth       map[string]string // App → Basic header
+	workspace     string
 }
 
 func (z *operatorZot) repo(app string) string { return identity.ForApp(app, z.workspace).Repo() }
 
 // startOperatorZot runs the pinned Zot with the config and htpasswd the
-// operator writes for apps (EnsureCredsFor) beside the builder's entry.
+// operator writes for apps (EnsureCredsFor) and for sandbox snapshots, the
+// workspace's own included, beside the builder's entry.
 func startOperatorZot(t *testing.T, dir string, apps ...string) *operatorZot {
 	t.Helper()
 	ctx := context.Background()
@@ -241,6 +322,18 @@ func startOperatorZot(t *testing.T, dir string, apps ...string) *operatorZot {
 		}
 		z.appAuth[app] = basicAuth(user, password)
 	}
+	creds.SandboxMeterUsers = true
+	if err := creds.EnsureSnapshotCreds(ctx, z.workspace+"-sandbox"); err != nil {
+		t.Fatal(err)
+	}
+	if err := creds.EnsureSandboxMeterCreds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var sandbox corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "bex-registry", Name: registry.SandboxMeterSecretName}, &sandbox); err != nil {
+		t.Fatal(err)
+	}
+	z.committerAuth = basicAuth(string(sandbox.Data[registry.SandboxCommitterUserKey]), string(sandbox.Data[registry.SandboxCommitterPasswordKey]))
 	for name, key := range map[string]string{"zot-config": "config.json", "zot-htpasswd": "htpasswd"} {
 		var sec corev1.Secret
 		if err := cl.Get(ctx, client.ObjectKey{Namespace: "bex-registry", Name: name}, &sec); err != nil {

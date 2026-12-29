@@ -111,9 +111,9 @@ var (
 	// pushes there and its kubelet pulls from there.
 	zotReadWriteActions = []string{zotActionRead, zotActionCreate, zotActionUpdate, zotActionDelete}
 
-	// zotReadOnlyActions is a snapshot consumer's grant. Sandbox rootfs
-	// snapshots are pushed by the commit Job as zotBuilderUser through the
-	// global adminPolicy, so no tenant identity ever needs write.
+	// zotReadOnlyActions is a snapshot consumer's grant. The commit Job pushes
+	// sandbox rootfs snapshots as SandboxCommitterUser, so no tenant identity
+	// ever needs write.
 	zotReadOnlyActions = []string{zotActionRead}
 )
 

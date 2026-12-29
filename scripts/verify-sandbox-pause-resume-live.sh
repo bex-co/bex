@@ -9,10 +9,11 @@ set -euo pipefail
 # — with a disposable sandbox that is terminated on exit.
 #
 # Run AFTER: the patched controller image is deployed (post-/ship Argo
-# rollout), scripts/snapshot-registry-secrets.sh has created the push
-# credential, and the prod snapshot transport values are enabled (registry +
-# snapshotPushSecret + resumePullSecret; see the prod values file comment —
-# do NOT run push-only). This script asserts honestly and fails loudly: a
+# rollout), the operator has written the push credential
+# (docs/runbooks/sandbox-snapshot-push-credential.md), and the prod snapshot
+# transport values are enabled (registry + snapshotPushSecret +
+# resumePullSecret; see the prod values file comment — do NOT run push-only).
+# This script asserts honestly and fails loudly: a
 # Pausing hang, a PSS-rejected commit pod, or a resume image-pull failure all
 # surface as named failures with the relevant kubectl evidence.
 #

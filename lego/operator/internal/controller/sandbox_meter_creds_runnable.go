@@ -23,8 +23,8 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-// sandboxMeterCredsMinter is the registry package's provisioning of the storage
-// meter's two Zot users and their Secret.
+// sandboxMeterCredsMinter is the registry package's provisioning of the
+// platform's Zot users on the sandbox snapshot repositories and their Secrets.
 type sandboxMeterCredsMinter interface {
 	EnsureSandboxMeterCreds(ctx context.Context) error
 }
@@ -43,7 +43,7 @@ const (
 // per-namespace snapshot credentials these are platform-wide, so nothing
 // triggers a reconcile for them: the runnable ensures once at start, retries
 // while that fails, and re-ensures periodically. Mechanism only: bex-api reads
-// the resulting Secret.
+// the resulting Secret, and the snapshot commit Jobs mount theirs.
 type SandboxMeterCredsRunnable struct {
 	Registry sandboxMeterCredsMinter
 	// Retry and Resync override the defaults; tests shorten them.

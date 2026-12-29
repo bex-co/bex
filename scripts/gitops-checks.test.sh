@@ -232,6 +232,15 @@ refuses $snapshots "MachineDeployment bex-tenant-0 (nodes like bex-tenant-0-abcd
 refuses $snapshots "must bind bex-sandbox-snapshot-jobs with Deny,Audit, not 'bex-sandbox-snapshot-jobs Audit'" \
   '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-sandbox-snapshot-jobs") | .spec.validationActions) = ["Audit"]' prod-apps
 refuses $snapshots "the policy has no rule on the node's name" "del($snapshot_jobs | .spec.validations[0])" prod-apps
+push=snapshot-push-secret-belongs-to-the-operator
+push_binding='select(.kind == "RoleBinding" and .metadata.name == "bex-operator-snapshot-push")'
+refuses $push "< ClusterRole/bex-operator-snapshot-pull -> ServiceAccount bex-system/bex-controller-manager" "del($push_binding)" argo-sources
+refuses $push "are not the operator's on Secrets and the controller's on Jobs" \
+  "($push_binding | .subjects) += [{\"kind\": \"ServiceAccount\", \"name\": \"opensandbox-controller-manager\", \"namespace\": \"opensandbox-system\"}]" argo-sources
+refuses $push "covers 'events,jobs,jobs/status,pods,secrets'" \
+  '(select(.kind == "Role" and .metadata.name == "opensandbox-snapshot-jobs") | .rules) += [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"]}]' argo-sources
+refuses $push "does not run with --snapshot-push-secret=bex-snapshot-push" \
+  '(select(.kind == "Deployment" and .metadata.name == "opensandbox-controller-manager") | .spec.template.spec.containers[].args[] | select(. == "--snapshot-push-secret=bex-snapshot-push")) = "--snapshot-push-secret=other"' argo-sources
 argocd=argocd-install-needs-no-patch
 controller='select(.kind == "StatefulSet" and .metadata.name == "argocd-application-controller")'
 refuses $argocd "StatefulSet/argocd-application-controller renders without the platform pool's" \

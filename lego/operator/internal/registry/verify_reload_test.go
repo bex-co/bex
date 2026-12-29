@@ -67,6 +67,13 @@ func (z *projectedZot) project(ctx context.Context, cl client.Client) error {
 	return nil
 }
 
+// serve makes document the config Zot has loaded.
+func (z *projectedZot) serve(document []byte) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	z.document = document
+}
+
 func (z *projectedZot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	user, pass, ok := r.BasicAuth()
 	repo, found := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v2/"), "/tags/list")
@@ -80,11 +87,23 @@ func (z *projectedZot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var doc map[string]any
 	_ = json.Unmarshal(document, &doc)
-	if zotRepoHasUser(doc, repo, user) {
+	if zotRepoHasUser(doc, longestMatch(doc, repo), user) {
 		w.WriteHeader(http.StatusNotFound) // authorized; nothing pushed yet
 		return
 	}
 	w.WriteHeader(http.StatusForbidden)
+}
+
+// longestMatch is the one pattern of doc whose policies Zot applies to repo.
+func longestMatch(doc map[string]any, repo string) string {
+	longest := ""
+	for pattern := range zotRepos(doc) {
+		prefix, isGlob := strings.CutSuffix(pattern, "**")
+		if (pattern == repo || isGlob && strings.HasPrefix(repo, prefix)) && len(pattern) > len(longest) {
+			longest = pattern
+		}
+	}
+	return longest
 }
 
 // countZotPodOps wraps base so pod patches (nudges) and deletes (restarts) are

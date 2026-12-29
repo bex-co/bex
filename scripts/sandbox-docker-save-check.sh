@@ -139,13 +139,19 @@ node sh -c 'cp -a /opt/gvisor/. /usr/local/bin/ && runsc --version'
 
 say "a registry that asks for a password, as production's"
 password="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-docker run --rm --entrypoint htpasswd httpd:2.4-alpine -nbB bex-builder "$password" >"$dir/htpasswd"
+committer_password="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+for user in "bex-builder $password" "bex-sandbox-committer $committer_password"; do
+  docker run --rm --entrypoint htpasswd httpd:2.4-alpine -nbB "${user% *}" "${user#* }" | sed '/^$/d'
+done >"$dir/htpasswd"
+# The commit Jobs push as production's do: the operator's committer, which acts
+# on snapshots/** only (lego/operator/internal/registry/sandbox_meter_creds.go).
 cat >"$dir/zot.json" <<'ZOT'
 {"distSpecVersion": "1.1.0",
  "storage": {"rootDirectory": "/var/lib/registry", "dedupe": true, "gc": true, "gcDelay": "3h", "gcInterval": "3h"},
  "http": {"address": "0.0.0.0", "port": "5000", "compat": ["docker2s2"], "readTimeout": "10m", "writeTimeout": "10m",
           "auth": {"htpasswd": {"path": "/etc/zot/htpasswd"}},
-          "accessControl": {"repositories": {"**": {"defaultPolicy": []}},
+          "accessControl": {"repositories": {"**": {"defaultPolicy": []},
+                                             "snapshots/**": {"policies": [{"users": ["bex-sandbox-committer"], "actions": ["read", "create", "update", "delete"]}]}},
                             "adminPolicy": {"users": ["bex-builder"], "actions": ["read", "create", "update", "delete"]}}},
  "log": {"level": "warn"}}
 ZOT
@@ -174,9 +180,10 @@ helm template opensandbox deploy/gitops/charts/opensandbox-controller --namespac
   --set "controller.snapshot.registry=$zot:5000/snapshots,controller.snapshot.registryInsecure=true,controller.snapshot.freezeFirstPause=true" \
   --set controller.snapshot.snapshotPushSecret=bex-snapshot-push,controller.snapshot.resumePullSecret=bex-snapshot-pull,controller.snapshot.commitJobTimeout=20m \
   | kubectl apply --server-side -f - >/dev/null
-for secret in "opensandbox-snapshot bex-snapshot-push" "$ns bex-snapshot-pull"; do
-  kubectl -n "${secret% *}" create secret docker-registry "${secret#* }" --docker-server="$zot:5000" --docker-username=bex-builder --docker-password="$password" >/dev/null
-done
+kubectl -n opensandbox-snapshot create secret docker-registry bex-snapshot-push --docker-server="$zot:5000" \
+  --docker-username=bex-sandbox-committer --docker-password="$committer_password" >/dev/null
+kubectl -n "$ns" create secret docker-registry bex-snapshot-pull --docker-server="$zot:5000" \
+  --docker-username=bex-builder --docker-password="$password" >/dev/null
 }
 if [ ! -e "$dir/ready" ]; then cluster; touch "$dir/ready"; fi
 kind load docker-image --name "$name" "${loaded[@]}" >"$dir/load.log" 2>&1 || { cat "$dir/load.log" >&2; fail "kind load"; }

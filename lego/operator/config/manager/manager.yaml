@@ -161,8 +161,9 @@ spec:
           # read user (sizing) and a read-and-delete user (the reaper), both on
           # snapshots/** only, into the bex-sandbox-registry Secret in the registry
           # namespace, which bex-api reads by name (deploy/gitops/base/
-          # bex-api-sandbox-registry-rbac.yaml). Minting changes Zot's ACL and bounces
-          # it once. Unset, nothing is minted.
+          # bex-api-sandbox-registry-rbac.yaml), and the snapshot commit Jobs' push
+          # user, whose credential it keeps in opensandbox-snapshot/bex-snapshot-push.
+          # Minting changes Zot's ACL, which Zot reloads. Unset, nothing is minted.
           - name: BEX_SANDBOX_METER_CREDS
             value: "1"
           # Namespace containing tenant App/Database/KeyValue CRs and their

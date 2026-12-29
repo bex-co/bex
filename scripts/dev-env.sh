@@ -1507,8 +1507,10 @@ agent_snapshot_nodes() {
 # paused and a stopped turn's disk kept (ADR047 D12, w22/m413). Without it
 # bex-api has no sandbox registry and every stopped turn reads "lost".
 #
-#  1. The commit Job's push credential, in the Job namespace the chart made:
-#     bex-builder's, which mock-cluster.sh keeps in bex-build/bex-registry-push.
+#  1. The commit Job's push credential, in the Job namespace the chart made: the
+#     operator-minted committer's, which can write snapshots/** only. The
+#     operator writes it there too, up to 10 minutes after the chart made the
+#     namespace; this does not wait for it.
 #  2. One registry name for the host and the nodes. bex-api runs on the host,
 #     where zot.bex-registry.svc does not resolve, and it writes the registry's
 #     host into the image reference a continued turn boots from. So bex-api is
@@ -1520,18 +1522,19 @@ agent_snapshot_nodes() {
 #     Local only: a node-wide read credential is what production's
 #     per-namespace Secret exists to avoid.
 agent_snapshot_registry() {
-  local password reader node
-  password="$(kubectl -n bex-build get secret bex-registry-push -o json |
-    jq -r '.data["config.json"] // empty | @base64d | fromjson | .auths["zot.bex-registry.svc:5000"].password // empty')"
-  if [ -z "$password" ]; then
-    echo "error: bex-build/bex-registry-push has no bex-builder password — re-run 'bash scripts/mock-cluster.sh'" >&2
+  local committer reader node
+  committer="$(kubectl -n bex-registry get secret bex-sandbox-registry -o json |
+    jq -c '.data | select(."committer-username" and ."committer-password") |
+      (."committer-username" | @base64d) as $user | (."committer-password" | @base64d) as $password |
+      {auths: {"zot.bex-registry.svc:5000": {username: $user, password: $password, auth: ($user + ":" + $password | @base64)}}}')"
+  if [ -z "$committer" ]; then
+    echo "error: bex-registry/bex-sandbox-registry has no committer user — the shared operator mints it; build it from this tree with 'bash scripts/mock-cluster.sh operator'" >&2
     return 1
   fi
-  printf '%s' "$password" | jq -Rs '{auths: {"zot.bex-registry.svc:5000": {username: "bex-builder", password: .,
-      auth: ("bex-builder:" + . | @base64)}}}' |
+  printf '%s' "$committer" |
     kubectl -n opensandbox-snapshot create secret generic bex-snapshot-push \
       --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=/dev/stdin \
-      --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+      --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f - >/dev/null
 
   reader="$(kubectl -n bex-registry get secret bex-sandbox-registry -o json |
     jq -r '.data | select(."reader-username" and ."reader-password") |

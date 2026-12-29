@@ -146,8 +146,10 @@ assert "agent-up runs the commit Job on production's pinned committer image" \
   "sed -n '/^agent_image_committer()/,/^}/p' scripts/dev-env.sh | grep -q 'deploy/gitops/base/values/opensandbox-controller.values.yaml' && yq -r .controller.snapshot.imageCommitterImage deploy/gitops/base/values/opensandbox-controller.values.yaml | grep -q '@sha256:'"
 assert "agent-up forwards the registry on the port the nodes are told about" \
   "printf '%s' \"\$agent_up_block\" | grep -q 'forward zot zot \"\$ZOT_PORT:5000\" bex-registry' && grep -q \"certs.d/localhost:\\\$ZOT_PORT/hosts.toml\" scripts/dev-env.sh"
+assert "the commit Job pushes as the committer the operator mints, never bex-builder" \
+  "sed -n '/^agent_snapshot_registry()/,/^}/p' scripts/dev-env.sh | grep -q 'committer-password' && ! sed -n '/^agent_snapshot_registry()/,/^}/p' scripts/dev-env.sh | grep -qE 'bex-builder|bex-registry-push'"
 assert "the nodes pull with the read-only registry user, never bex-builder" \
-  "sed -n '/^agent_snapshot_registry()/,/^}/p' scripts/dev-env.sh | grep -q 'reader-username' && ! sed -n '/^agent_snapshot_registry()/,/^}/p' scripts/dev-env.sh | grep -q 'Basic \$password'"
+  "sed -n '/^agent_snapshot_registry()/,/^}/p' scripts/dev-env.sh | grep -q 'reader-username' && ! sed -n '/^agent_snapshot_registry()/,/^}/p' scripts/dev-env.sh | grep -q 'Basic \$committer'"
 assert "agent-down removes the nodes' registry entry and its forward" \
   "sed -n '/^cmd_agent_down()/,/^}/p' scripts/dev-env.sh | grep -q 'agent_snapshot_registry_off' && sed -n '/^cmd_agent_down()/,/^}/p' scripts/dev-env.sh | grep -q 'openbao zot; do'"
 assert "agent mode does not set BEX_ALLOW_INSECURE_AUTHZ" \

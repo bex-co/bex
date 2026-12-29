@@ -3,9 +3,10 @@
 # digest, base values) runs commit/unpause Jobs in the dedicated
 # `opensandbox-snapshot` namespace (privileged PSS) and nests snapshot repos
 # per tenant namespace (`snapshots/<ws>-sandbox/…`). Credentials:
-#   - push: `opensandbox-snapshot/bex-snapshot-push` (out-of-band,
-#     scripts/snapshot-registry-secrets.sh — bex-builder holds Zot's
-#     adminPolicy, so no ACL change);
+#   - push: the operator writes `opensandbox-snapshot/bex-snapshot-push` for
+#     `bex-sandbox-committer`, a Zot user scoped to `snapshots/**`
+#     (registry.ensureSnapshotPushSecret, gated on BEX_SANDBOX_METER_CREDS;
+#     docs/runbooks/sandbox-snapshot-push-credential.md);
 #   - resume-pull: the operator mints per-workspace `bex-snapshot-pull`
 #     Secrets into every `app.bex.co/regime=sandbox` namespace, each backed by
 #     a read-only `snap-<ns>` Zot user scoped to `snapshots/<ns>/**`

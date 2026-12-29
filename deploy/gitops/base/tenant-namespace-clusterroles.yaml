@@ -154,7 +154,10 @@ rules:
 # update/patch so EnsureSnapshotCreds can backfill the protected-from-tenant-
 # mount label on Secrets minted before round-11 #1 (w2/m82). Rotation
 # (credential rewrite) remains a deliberate future extension. The grant
-# exists solely through per-sandbox-namespace RoleBindings (never cluster-wide).
+# exists solely through RoleBindings, never cluster-wide: one per sandbox
+# namespace, and one in the snapshot Jobs' own namespace, where the operator
+# keeps their push credential (charts/opensandbox-controller,
+# snapshot-job-namespace.yaml).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

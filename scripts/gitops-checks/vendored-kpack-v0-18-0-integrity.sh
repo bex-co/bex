@@ -72,7 +72,7 @@ kpack_sa_namespace="$(yq -N \
 if [ "$kpack_sa_namespace" != "bex-system" ] \
   || ! grep -Fq 'KPACK_NS="${BEX_KPACK_NAMESPACE:-bex-system}"' scripts/registry-secrets.sh \
   || ! grep -Fq 'apply_secret "$KPACK_NS" bex-registry-push-kpack' scripts/registry-secrets.sh \
-  || ! grep -Fq '$1 ~ /^app-/ && NF == 2' scripts/registry-secrets.sh; then
-  echo "FAIL: kpack builder credential must share bex-system with its ServiceAccount and registry rotation must preserve app-* identities" >&2
+  || ! grep -Fq '$1 ~ /^(app|snap|bex-sandbox)-/ && NF == 2' scripts/registry-secrets.sh; then
+  echo "FAIL: kpack builder credential must share bex-system with its ServiceAccount and registry rotation must preserve the operator's identities" >&2
   fail=1
 fi

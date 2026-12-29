@@ -7,8 +7,10 @@
 # used. Each App gets its own htpasswd user and a per-repo Zot ACL
 # entry, managed dynamically by the operator (legacy "app-<name>"; labeled
 # Apps "app-<tea-id>-<name>" per docs/ADR073). This script:
-#   - refreshes bex-builder while preserving operator-managed app-* users
-#     already present in zot-htpasswd (bex-puller remains removed);
+#   - refreshes bex-builder while preserving the operator-managed users
+#     already present in zot-htpasswd: app-* (Apps), snap-* (sandbox
+#     namespaces) and bex-sandbox-* (the platform's users on sandbox
+#     snapshots); bex-puller remains removed;
 #   - does NOT create bex-registry-pull (deprecated; superseded by per-App
 #     "reg-pull-<name>" / "reg-pull-<tea-id>-<name>" Secrets in the apps
 #     namespace created by the operator).
@@ -37,7 +39,7 @@
 #                             (default bex-system; charts/kpack/platform.yaml)
 #
 # Secrets created (idempotent — re-run to rotate):
-#   bex-registry/zot-htpasswd        key htpasswd   (bcrypt, bex-builder + preserved per-App users)
+#   bex-registry/zot-htpasswd        key htpasswd   (bcrypt, bex-builder + preserved operator users)
 #   <build-ns>/bex-registry-push     key config.json  (docker-config, bex-builder)
 #   <build-ns>/bex-registry-push-kpack type dockerconfigjson (same credential + alias)
 #   <build-ns>/bex-registry-pull     type dockerconfigjson (bex-builder cred for publish Job)
@@ -116,7 +118,7 @@ registry_config() {
 
 if [ "${DRY_RUN:-}" = "1" ]; then
   echo "would ensure namespace $REGISTRY_NS"
-  echo "would apply secret $REGISTRY_NS/zot-htpasswd (key htpasswd, refresh bex-builder + preserve existing app-* users)"
+  echo "would apply secret $REGISTRY_NS/zot-htpasswd (key htpasswd, refresh bex-builder + preserve the operator's app-*, snap-* and bex-sandbox-* users)"
   echo "would apply secret $BUILD_NS/bex-registry-push (key config.json, user bex-builder → $REGISTRY)"
   echo "would apply secret $BUILD_NS/bex-registry-push-kpack (dockerconfigjson, user bex-builder → $KPACK_REGISTRY)"
   echo "would apply secret $BUILD_NS/bex-registry-pull (dockerconfigjson, bex-builder for publish Job)"
@@ -135,15 +137,16 @@ kubectl get namespace "$BUILD_NS" >/dev/null 2>&1 || kubectl create namespace "$
 kubectl get namespace "$KPACK_NS" >/dev/null 2>&1 || kubectl create namespace "$KPACK_NS" >/dev/null
 
 # 1. htpasswd (bcrypt) Zot mounts via externalSecrets (deploy/gitops/base/zot.yaml).
-# Refresh the out-of-band builder hash but retain the operator's existing
-# repository-scoped App identities. Re-running this rotation script must not
-# invalidate every live App until its next reconcile. Unknown and deprecated
-# users (including bex-puller) are deliberately not carried forward.
+# Refresh the out-of-band builder hash but retain every repository-scoped
+# identity the operator minted. Re-running this rotation script must not
+# invalidate a live App, or a sandbox's save or resume, until the operator's
+# next pass. Unknown and deprecated users (including bex-puller) are
+# deliberately not carried forward.
 EXISTING_HTPASSWD="$(kubectl get secret zot-htpasswd -n "$REGISTRY_NS" -o json 2>/dev/null \
   | jq -r '.data.htpasswd | @base64d' 2>/dev/null || true)"
 HTPASSWD="$({
   printf '%s\n' "$(htpasswd_line bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD")"
-  printf '%s\n' "$EXISTING_HTPASSWD" | awk -F: '$1 ~ /^app-/ && NF == 2 { print }'
+  printf '%s\n' "$EXISTING_HTPASSWD" | awk -F: '$1 ~ /^(app|snap|bex-sandbox)-/ && NF == 2 { print }'
 } | awk -F: 'NF == 2 && !seen[$1]++ { print }')"
 apply_secret "$REGISTRY_NS" zot-htpasswd Opaque htpasswd "$HTPASSWD"
 
@@ -175,6 +178,6 @@ kubectl get namespace "$BUILD_NS" >/dev/null 2>&1 || kubectl create namespace "$
 apply_secret "$BUILD_NS" bex-registry-pull kubernetes.io/dockerconfigjson \
   .dockerconfigjson "$(registry_config bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD")"
 
-echo "applied: $REGISTRY_NS/zot-htpasswd (bex-builder + preserved app-* users), $BUILD_NS/bex-registry-push{,-kpack,-pull}, $KPACK_NS/bex-registry-push-kpack"
+echo "applied: $REGISTRY_NS/zot-htpasswd (bex-builder + the preserved operator users), $BUILD_NS/bex-registry-push{,-kpack,-pull}, $KPACK_NS/bex-registry-push-kpack"
 echo "operator will mint per-App reg-pull-<name> / reg-pull-<tea-id>-<name> Secrets and add app-* htpasswd entries as Apps are reconciled"
 echo "after first reconcile, restart Zot to load initial zot-config:  kubectl rollout restart statefulset zot -n $REGISTRY_NS"
