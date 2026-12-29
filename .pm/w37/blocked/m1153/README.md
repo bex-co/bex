@@ -1,6 +1,6 @@
 # w37 · m1153 — A request bex serves is read, and answered, as mcp-go's dispatcher reads and answers it for Render's MCP server
 
-**Worker:** worker37 **Goal:** the four methods bex serves on `/mcp` and `/mcp/cloud-agents` (`initialize`, `ping`, `tools/list`, `tools/call`) read each id, key and params as mark3labs/mcp-go v1.4.0's dispatcher reads them for `render-oss/render-mcp-server`, and answer with its status, id, code, message and bytes. **Status:** todo (t001–t006 and t008–t010 done; t007 waits for production)
+**Worker:** worker37 **Goal:** the four methods bex serves on `/mcp` and `/mcp/cloud-agents` (`initialize`, `ping`, `tools/list`, `tools/call`) read each id, key and params as mark3labs/mcp-go v1.4.0's dispatcher reads them for `render-oss/render-mcp-server`, and answer with its status, id, code, message and bytes. **Status:** blocked (t001–t006 and t008–t010 done in `c132d402fa`; t007 waits until production's pin carries it)
 
 ## Tasks (in order)
 
@@ -29,7 +29,7 @@ Total: **11 tasks, ~7h15m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w37/072](../done/072.md), filed by [w37/065](../done/065.md) (`a6fdbb442d`, 2026-12-27). That fix replayed 369 POSTs on mcp-go v1.4.0 with the transport options of `render-oss/render-mcp-server` at `7466ded` (`cmd/server.go`, `WithStreamableHTTPProtocolVersions(mcp.LegacyProtocolVersions()...)`), and 32 served-method reads still differed.
+- **Source:** promoted from inbox note [w37/072](../../done/072.md), filed by [w37/065](../../done/065.md) (`a6fdbb442d`, 2026-12-27). That fix replayed 369 POSTs on mcp-go v1.4.0 with the transport options of `render-oss/render-mcp-server` at `7466ded` (`cmd/server.go`, `WithStreamableHTTPProtocolVersions(mcp.LegacyProtocolVersions()...)`), and 32 served-method reads still differed.
 - **Findings at promotion** (2026-12-29, `main` at `f2433ba1ef`; go-sdk v1.9.1 and mcp-go v1.4.0 from the module cache):
   - **bex today.** `session` (`lego/backend/internal/api/mcp_session.go:136-156`) runs `answerUnserved`, which returns false for `mcpRequestMethods` (`mcp_transport.go:241`). The request then goes to the go-sdk unchanged, apart from `mcpGoSDKRequest`'s `Accept` and `Last-Event-ID`. No commit since `a6fdbb442d` changes how these four are read or answered.
   - **How the go-sdk reads.** It decodes with segmentio/encoding/json and `DontMatchCaseInsensitiveStructFields` (`internal/json/json.go:39,49`). So a key in another case is unknown at every level, params' fields included (`NAME` in a `tools/call`), not only `JSONRPC`, `ID` and `METHOD`. An id it cannot hold fails with `invalid ID type %T` or `invalid numeric ID %q` (`internal/jsonrpc2/messages.go:46,50`), and a message whose tag is not exactly `jsonrpc` fails with `invalid message version tag` (`:205`).
@@ -37,7 +37,7 @@ Total: **11 tasks, ~7h15m**.
   - **How mcp-go answers.** It writes a JSON answer with `json.NewEncoder(w).Encode` (`server/streamable_http.go:1022`), so the answer ends with a newline. `decorateResponse` adds caching hints only in 2026-07-28 (`server/response.go:46`). The go-sdk adds `ttlMs` and `cacheScope` to every list result in every version (`mcp/protocol.go:1264,1273`; `Server.resolveCacheable`, `mcp/server.go:1173`).
   - **Where bex can shape the answer.** `mcpListingWriter` (`mcp_listing.go`) already rewrites `tools/list`'s bytes. `mcpAnswerWriter` and `mcpCacheControlWriter` (`mcp_transport.go`) wrap every answer, the event stream a request with a `progressToken` gets included.
   - **The replay harness is gone.** w37/065's harness was a one-off and is no longer on disk, so t001 rebuilds it from the pinned sources. It is not committed (`AGENTS.md`: no one-off scripts).
-- **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first); [ADR006](../../../docs/ADR006-bex-api.md) (the MCP adapter tracks Render's official server); the MCP rows of [ADR018](../../../docs/ADR018-render-parity.md).
+- **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR006](../../../../docs/ADR006-bex-api.md) (the MCP adapter tracks Render's official server); the MCP rows of [ADR018](../../../../docs/ADR018-render-parity.md).
 - **Expected outcome:** a client written against Render's hosted MCP server, or one that reads its bytes, meets mcp-go's ids, refusals and answers on bex for the requests bex serves. Before this, it met them only for the requests bex refuses.
 - **Why now:** w37/065 settled every refusal before and around dispatch. These four methods are what is left, and ADR018 lists them as a difference with no sign-off.
 - **Render parity:** included (MCP's HTTP transport only). REST and GraphQL have no JSON-RPC layer and are unchanged.
