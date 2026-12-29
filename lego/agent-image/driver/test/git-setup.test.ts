@@ -510,12 +510,14 @@ test("a review of a fork does not start without its exact commit", async (t) => 
 
 // A failed clone's reason reaches the customer (w9-routine/175): git's own
 // words, without the command line or the address of the session's Git proxy.
-test("a refused clone is described without its command line or the proxy's address", async () => {
+test("a refused clone is described without its command line or the proxy's address", async (t) => {
   const cwd = await mkdtemp(path.join(tmpdir(), "bex-agent-refused-"));
   const server = createServer((_request, response) => {
     response.writeHead(403, { "Content-Type": "text/plain" });
     response.end("forbidden\n");
   });
+  // Left open by a failed assertion, it would keep this file from ending.
+  t.after(() => server.close());
   await new Promise<void>((resolve) =>
     server.listen(0, "127.0.0.1", () => resolve()),
   );
@@ -535,6 +537,65 @@ test("a refused clone is described without its command line or the proxy's addre
   assert.match(unreachable, /connect to the Git proxy port/);
   for (const said of [refused, unreachable])
     assert.doesNotMatch(said, /127\.0\.0\.1|http|\/git\/|core\.|Command/);
+});
+
+// A stand-in git, because a machine without git's translations, CI's
+// included, hears English in every language.
+test("git's words are read in English whatever language the host speaks", async (t) => {
+  const bin = await mkdtemp(path.join(tmpdir(), "bex-agent-git-language-"));
+  await writeFile(
+    path.join(bin, "git"),
+    `#!/bin/sh
+case "$LC_ALL" in
+C | C.*) echo "fatal: unable to access the repository" >&2 ;;
+*) echo "致命错误：无法访问仓库" >&2 ;;
+esac
+exit 128
+`,
+    { mode: 0o755 },
+  );
+  const { PATH, LC_ALL } = process.env;
+  t.after(() => {
+    process.env.PATH = PATH;
+    if (LC_ALL === undefined) delete process.env.LC_ALL;
+    else process.env.LC_ALL = LC_ALL;
+  });
+  process.env.PATH = `${bin}${path.delimiter}${PATH}`;
+  process.env.LC_ALL = "zh_CN.UTF-8";
+  await assert.rejects(gitAsync(bin, ["fetch"]), (error) => {
+    assert.equal(
+      describeGitError(error, ""),
+      "fatal: unable to access the repository",
+    );
+    return true;
+  });
+});
+
+test("a repository whose file and branch names are not ASCII is checked out as it is", async () => {
+  const { root, remote } = await bareRemote();
+  const base = "développement/主线";
+  const file = "文档/naïve résumé.md";
+  const seed = path.join(root, "seed");
+  git(seed, ["checkout", "-b", base]);
+  await mkdir(path.dirname(path.join(seed, file)));
+  await writeFile(path.join(seed, file), "内容\n");
+  git(seed, ["add", "-A"]);
+  git(seed, ["commit", "-m", "文档"]);
+  git(seed, ["push", remote, base]);
+  git(remote, ["symbolic-ref", "HEAD", `refs/heads/${base}`]);
+  const cwd = path.join(root, "workspace");
+  await mkdir(cwd);
+  // The first pass clones, the second finds the checkout there; neither is
+  // told the default branch.
+  for (const pass of ["clone", "disk"]) {
+    const { baseline } = await ensureRepo(
+      baseConfig(cwd, { repoUrl: remote, baseBranch: "" }),
+    );
+    assert.equal(baseline.baseBranch, base, pass);
+    assert.equal(baseline.baseOid, git(seed, ["rev-parse", "HEAD"]), pass);
+    assert.equal(await readFile(path.join(cwd, file), "utf8"), "内容\n", pass);
+    assert.equal(await gitAsync(cwd, ["status", "--porcelain"]), "", pass);
+  }
 });
 
 test("a git failure in the checkout ends the turn with its code and one sentence", async (t) => {

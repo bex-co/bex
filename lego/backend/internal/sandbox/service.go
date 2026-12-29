@@ -1642,9 +1642,11 @@ func (s *Service) createAgentSandbox(ctx context.Context, a agentSandbox) (Sandb
 	return s.createResolved(ctx, a.workspaceID, template, tmpl, plan, defaultSandboxTimeout, policy, a.env, bindings, a.poolFull)
 }
 
-// EnterAgentSessionPhase narrows one exact session sandbox from setup registry
-// access to its immutable agent baseline. Durable sandbox metadata, rather than
-// transition-call input, supplies the model endpoint and tenant widening.
+// EnterAgentSessionPhase moves the egress policy of one exact session sandbox
+// from the setup phase to the agent phase. Both phases admit the same
+// destinations, package registries included (ADR047 D5). What the move guards
+// is that they stay the prepared ones: it is refused unless the caller's model
+// endpoint and egress are those the setup policy was prepared with.
 func (l *AgentSessionLifecycle) EnterAgentSessionPhase(ctx context.Context, workspaceID, sessionID, sandboxID, modelEndpoint string, egress sessionegress.Egress) error {
 	s := l.service
 	if s.SessionEgress == nil {
@@ -1655,7 +1657,7 @@ func (l *AgentSessionLifecycle) EnterAgentSessionPhase(ctx context.Context, work
 		return err
 	}
 	// Re-validate that the sandbox is the exact one bound to this session before
-	// narrowing its egress (target integrity), but take the model endpoint and
+	// moving its policy (target integrity), but take the model endpoint and
 	// allowlist from the caller — they are not (and cannot be) stored as labels.
 	if _, err := s.agentSessionSandbox(ctx, key, workspaceID, sessionID, sandboxID); err != nil {
 		return err

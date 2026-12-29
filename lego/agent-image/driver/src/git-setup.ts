@@ -107,8 +107,10 @@ export function describeGitError(error: unknown, repoUrl: string): string {
 // git runs the driver's own setup-phase and read-only Git calls. The workspace
 // and its repository-local configuration are tenant-controlled, so
 // these calls never run hooks, fsmonitor helpers, credential prompts or
-// external diff commands. The agent's own Git is deliberately not hardened:
-// repo hooks run for it as they would for a developer.
+// external diff commands. They run in the C locale, because describeGitError
+// and filterRefused read git's messages in English. The agent's own Git is
+// deliberately not hardened: repo hooks run for it as they would for a
+// developer.
 export async function git(cwd: string, args: string[]): Promise<string> {
   const hardenedArgs = [
     "-c",
@@ -127,6 +129,7 @@ export async function git(cwd: string, args: string[]): Promise<string> {
       maxBuffer: 32 * 1024 * 1024,
       env: {
         ...process.env,
+        LC_ALL: "C",
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_TERMINAL_PROMPT: "0",

@@ -178,8 +178,8 @@ async function main(): Promise<void> {
   process.once("SIGINT", signalShutdown);
   try {
     // Setup phase: check out the session branch (cloning only when the
-    // workspace is still empty) before the agent runs.
-    // Package-registry egress is open here; the agent phase then narrows it (D5).
+    // workspace is still empty) before the agent runs. Setup and the agent
+    // reach the same destinations, package registries included (ADR047 D5).
     await setup;
     // An editor's sandbox (ADR054 D8) runs no turn: it says its checkout is
     // ready and stays up for the editor until bex-api closes it.
