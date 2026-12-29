@@ -877,6 +877,50 @@ groups:
           summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in <14d"
           description: "An issued cert-manager Certificate expires in under 14 days and has not renewed (renewal normally completes at 30 days out). Debug: kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }}; kubectl -n {{ $labels.namespace }} get certificaterequest,order,challenge"
 
+      # Two weeks before the rule above, and at once: a renewal that is a day
+      # late has a cause to find, and about 29 days are left to fix it. The
+      # renewal time is 0 for a Certificate that never issued. Tenants'
+      # custom domains are subtracted as above.
+      - alert: CertificateRenewalOverdue
+        expr: |
+          (time() - (certmanager_certificate_renewal_timestamp_seconds > 0) > 86400)
+          unless on (namespace, name)
+          certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"}
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} is over a day past its renewal time"
+          description: "cert-manager should have renewed this platform Certificate {{ $value | humanizeDuration }} ago; it keeps serving until it expires. If several fire at once, look at cert-manager itself first (AcmeChallengeSlotsNearlyFull, CertManagerControllerUnavailable, kubectl -n cert-manager logs deploy/cert-manager). Debug one: kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }}; kubectl -n {{ $labels.namespace }} get certificaterequest,order,challenge"
+
+      # cert-manager works on a fixed number of ACME challenges at once in the
+      # whole cluster (maxConcurrentChallenges in cert-manager.yaml) and logs
+      # reaching it at debug level only. 150 is 75% of that limit:
+      # scripts/gitops-checks/acme-challenge-alert-follows-the-limit.sh.
+      - record: bex:acme_challenges_in_progress
+        expr: |
+          count(count by (namespace, name) (certmanager_certificate_challenge_status{processing="true"}))
+      - alert: AcmeChallengeSlotsNearlyFull
+        expr: bex:acme_challenges_in_progress > 150
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "cert-manager is working on {{ $value }} ACME challenges at once, over 75% of its limit"
+          description: "Every certificate order shares the limit: customers' domains, public datastores, platform hosts and the wildcards. At the limit new challenges take turns (docs/ADR005-custom-domain.md, Projection and certificates), so certificates take longer. See whose they are: kubectl get challenges.acme.cert-manager.io -A. To give more room, raise maxConcurrentChallenges in deploy/gitops/base/cert-manager.yaml with its workers and this rule."
+
+      # The certificate rules above are blind without the controller's metrics.
+      - alert: CertManagerControllerUnavailable
+        expr: |
+          sum(absent(up{job="cert-manager"}))
+          or (max(up{job="cert-manager"}) == 0)
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The cert-manager controller does not answer Prometheus"
+          description: "Prometheus has not scraped the cert-manager controller for 15 minutes. If it is down, no certificate is issued or renewed; if only the scrape fails, the certificate alerts are blind. Check kubectl -n cert-manager get deploy,pods and kubectl -n cert-manager logs deploy/cert-manager, then the cert-manager target in Prometheus."
+
       # The info-tier twin: a tenant custom-domain cert that WAS issued
       # but is not renewing. Same customer-DNS cause (the domain moved
       # behind a proxy or away from bex after issuance), same routing

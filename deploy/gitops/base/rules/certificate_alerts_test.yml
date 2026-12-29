@@ -282,3 +282,119 @@ tests:
             exp_annotations:
               summary: "database tea-a/dpg-slow has waited over 10 minutes for its publicly trusted certificate (RateLimited)"
               description: "The datastore's PublicCertificateReady condition has been False for over 10 minutes. Reason RateLimited means Let's Encrypt refused the order with its new-certificates-per-registered-domain limit for bex.co (50 per rolling week, refilled about one per 202 minutes); cert-manager then backs the Certificate off 1h, 2h, 4h up to 32h. Debug: kubectl -n tea-a describe certificate dpg-slow-public-tls (Database) or dpg-slow-kv-tls (Key Value). The lasting fix is the *.db.bex.co / *.kv.bex.co DNS-01 wildcard in docs/ADR009-postgresql-management.md § Publicly trusted server certificates."
+
+  # A platform certificate a day past its renewal time pages at once. The clock
+  # starts at unix 0, so a renewal time of 1 is as long ago as the test runs.
+  - name: an overdue renewal pages for platform certificates only
+    interval: 1m
+    input_series:
+      # 25 hours late, still serving.
+      - series: 'certmanager_certificate_renewal_timestamp_seconds{namespace="traefik", name="onbex-wildcard"}'
+        values: "1x1600"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="traefik", name="onbex-wildcard"}'
+        values: "1x1600"
+      # Renewed ten minutes after its time: the renewal time moves on.
+      - series: 'certmanager_certificate_renewal_timestamp_seconds{namespace="auth", name="kratos-public-tls"}'
+        values: "1x10 5184000x1590"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="auth", name="kratos-public-tls"}'
+        values: "1x1600"
+      # Never issued: the renewal time reads 0. CertificateNotReady's job.
+      - series: 'certmanager_certificate_renewal_timestamp_seconds{namespace="bex-system", name="bex-ssh-shell-tls"}'
+        values: "0x1600"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="bex-system", name="bex-ssh-shell-tls"}'
+        values: "0x1600"
+      # A tenant's custom domain is the tenant's DNS, not a platform fault.
+      - series: 'certmanager_certificate_renewal_timestamp_seconds{namespace="tea-abc", name="tea-abc-web-tls-shop.example.com"}'
+        values: "1x1600"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-web-tls-shop.example.com"}'
+        values: "1x1600"
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: CertificateRenewalOverdue
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: CertificateRenewalOverdue
+        exp_alerts:
+          - exp_labels:
+              { severity: critical, namespace: traefik, name: onbex-wildcard }
+            exp_annotations:
+              summary: "Certificate traefik/onbex-wildcard is over a day past its renewal time"
+              description: "cert-manager should have renewed this platform Certificate 1d 0h 59m 59s ago; it keeps serving until it expires. If several fire at once, look at cert-manager itself first (AcmeChallengeSlotsNearlyFull, CertManagerControllerUnavailable, kubectl -n cert-manager logs deploy/cert-manager). Debug one: kubectl -n traefik describe certificate onbex-wildcard; kubectl -n traefik get certificaterequest,order,challenge"
+
+  # Slots are counted per challenge, not per series: cert-manager exports one
+  # series for each state a challenge can be in, and one that waits is not
+  # being worked on.
+  - name: ACME challenges in progress are counted once each
+    interval: 1m
+    input_series:
+      - series: 'certmanager_certificate_challenge_status{processing="true", status="pending", namespace="tea-a", name="c1"}'
+        values: "1x10"
+      - series: 'certmanager_certificate_challenge_status{processing="true", status="valid", namespace="tea-a", name="c1"}'
+        values: "0x10"
+      - series: 'certmanager_certificate_challenge_status{processing="true", status="pending", namespace="traefik", name="c1"}'
+        values: "1x10"
+      - series: 'certmanager_certificate_challenge_status{processing="false", status="", namespace="tea-a", name="waits"}'
+        values: "1x10"
+    promql_expr_test:
+      - expr: bex:acme_challenges_in_progress
+        eval_time: 5m
+        exp_samples:
+          - labels: bex:acme_challenges_in_progress
+            value: 2
+  - name: ACME challenge slots page above 75% of the limit
+    interval: 1m
+    input_series:
+      - series: bex:acme_challenges_in_progress
+        values: "150x19 151x40"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AcmeChallengeSlotsNearlyFull
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: AcmeChallengeSlotsNearlyFull
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "cert-manager is working on 151 ACME challenges at once, over 75% of its limit"
+              description: "Every certificate order shares the limit: customers' domains, public datastores, platform hosts and the wildcards. At the limit new challenges take turns (docs/ADR005-custom-domain.md, Projection and certificates), so certificates take longer. See whose they are: kubectl get challenges.acme.cert-manager.io -A. To give more room, raise maxConcurrentChallenges in deploy/gitops/base/cert-manager.yaml with its workers and this rule."
+
+  - name: a cert-manager controller that stops answering pages
+    interval: 1m
+    input_series:
+      - series: 'up{job="cert-manager", instance="10.0.0.1:9402"}'
+        values: "1x10 0x40"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CertManagerControllerUnavailable
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: CertManagerControllerUnavailable
+        exp_alerts: &controller_unavailable_alerts
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "The cert-manager controller does not answer Prometheus"
+              description: "Prometheus has not scraped the cert-manager controller for 15 minutes. If it is down, no certificate is issued or renewed; if only the scrape fails, the certificate alerts are blind. Check kubectl -n cert-manager get deploy,pods and kubectl -n cert-manager logs deploy/cert-manager, then the cert-manager target in Prometheus."
+  # The target is gone, as with the Deployment scaled to 0.
+  - name: a cert-manager controller with no Pod pages
+    interval: 1m
+    input_series:
+      - series: 'up{job="cert-manager", instance="10.0.0.1:9402"}'
+        values: "1x10 stale"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CertManagerControllerUnavailable
+        exp_alerts: *controller_unavailable_alerts
+  # A rollout: the old Pod's target is down while the new one answers.
+  - name: a cert-manager rollout does not page
+    interval: 1m
+    input_series:
+      - series: 'up{job="cert-manager", instance="10.0.0.1:9402"}'
+        values: "0x50"
+      - series: 'up{job="cert-manager", instance="10.0.0.2:9402"}'
+        values: "1x50"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: CertManagerControllerUnavailable
+        exp_alerts: []

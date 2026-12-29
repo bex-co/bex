@@ -201,6 +201,7 @@ independent bash scripts/gitops-checks/kpack-controller-holds-only-build-rights.
 independent bash scripts/gitops-checks/platform-backups-share-operator-age-key.sh
 independent bash scripts/gitops-checks/wildcard-domains-use-their-own-dns01-zone.sh
 independent bash scripts/gitops-checks/datastore-wildcards-stay-in-traefik.sh
+independent bash scripts/gitops-checks/acme-challenge-alert-follows-the-limit.sh
 for i in "${!independent_pids[@]}"; do
   rc=0
   wait "${independent_pids[$i]}" || rc=$?

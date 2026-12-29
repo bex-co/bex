@@ -314,6 +314,12 @@ for edit in \
 done
 refuses $wildcards "copies a datastore wildcard into tenant namespaces" \
   "(select(.kind == \"Deployment\" and .metadata.name == \"bex-controller-manager\") | .spec.template.spec.containers[0].env) += [{\"name\": \"BEX_KV_WILDCARD_TLS_SECRET\", \"value\": \"traefik/kv-wildcard-tls\"}]"
+challenges=acme-challenge-alert-follows-the-limit
+challenge_limit='(select(.kind == "Application" and .metadata.name == "cert-manager") | .spec.source.helm.values)'
+refuses $challenges "75% of the limit of 400 is 'bex:acme_challenges_in_progress > 300'" \
+  "$challenge_limit |= sub(\"maxConcurrentChallenges: 200\"; \"maxConcurrentChallenges: 400\")" prod-apps
+refuses $challenges "cert-manager Application sets no maxConcurrentChallenges" \
+  "$challenge_limit |= sub(\"maxConcurrentChallenges: 200\"; \"\")" prod-apps
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"

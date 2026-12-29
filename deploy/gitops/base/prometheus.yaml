@@ -389,17 +389,18 @@ spec:
               # Black hole for non-paging (info) alerts: a receiver with no notifier
               # config delivers nowhere while Alertmanager still tracks the alert.
               - name: "null"
-            # One page per broken thing. A not-Ready cert is already paging, so its
-            # "expiring" twin is redundant; and a tenant custom-domain cert owned
-            # by the info rules must never reach the platform rules even if a
-            # future edit loosens their carve-out. `equal` pins both to the same
-            # Certificate — both rule families carry namespace + name.
+            # One page per broken thing. A cert that is not Ready or long past its
+            # renewal is already reported, so its "expiring" twin is redundant;
+            # and a tenant custom-domain cert owned by the info rules must never
+            # reach the platform rules even if a future edit loosens their
+            # carve-out. `equal` pins both to the same Certificate — both rule
+            # families carry namespace + name.
             inhibit_rules:
-              - source_matchers: [alertname="CertificateNotReady"]
+              - source_matchers: [alertname=~"CertificateNotReady|CertificateRenewalOverdue"]
                 target_matchers: [alertname="CertificateExpiringSoon"]
                 equal: [namespace, name]
               - source_matchers: [alertname=~"TenantCustomDomainCert.*"]
-                target_matchers: [alertname=~"CertificateNotReady|CertificateExpiringSoon"]
+                target_matchers: [alertname=~"CertificateNotReady|CertificateRenewalOverdue|CertificateExpiringSoon"]
                 equal: [namespace, name]
               # ADR091 D5: the balance tiers are one global series each
               # (min() across replicas, no labels left), so the critical
@@ -1288,7 +1289,7 @@ spec:
                     regex: kubelet_volume_stats_(used|capacity|available)_bytes
                     action: keep
               # cert-manager controller metrics (:9402) — certmanager_certificate_*
-              # for the CertificateNotReady / CertificateExpiringSoon alerts. Pod SD
+              # for the Certificate* and AcmeChallengeSlotsNearlyFull alerts. Pod SD
               # scoped to the controller pod (webhook/cainjector don't serve these).
               - job_name: cert-manager
                 scrape_interval: 60s
@@ -1306,6 +1307,11 @@ spec:
                   - source_labels: [__meta_kubernetes_pod_ip]
                     target_label: __address__
                     replacement: ${1}:9402
+                # A challenge's reason is free text: each wording would be a
+                # series of its own. The Challenge itself keeps it.
+                metric_relabel_configs:
+                  - regex: reason
+                    action: labeldrop
               # OpenBao PER-POD telemetry (:8200 /v1/sys/metrics) — seal state for
               # the OpenBaoSealed alert. Per-pod (not the round-robin Service) so a
               # single sealed raft follower is visible; sealed members still serve

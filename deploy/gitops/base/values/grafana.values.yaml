@@ -4759,6 +4759,60 @@ dashboards:
                  "legendFormat": "{{pod}} {{to}}"
                 }
               ]
+            },
+            {
+             "id": 47,
+             "type": "timeseries",
+             "title": "ACME challenges: worked on and waiting",
+             "description": "Challenges cert-manager is working on at once, and those waiting for a slot. AcmeChallengeSlotsNearlyFull fires at 75% of maxConcurrentChallenges (deploy/gitops/base/cert-manager.yaml). While any wait, the operator has them take turns (ADR005 § Projection and certificates). Reads 0 only while the cert-manager exporter is up.",
+             "gridPos": { "h": 8, "w": 12, "x": 0, "y": 236 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "bex:acme_challenges_in_progress or (count(up{job=\"cert-manager\"} == 1) * 0)",
+                 "legendFormat": "worked on"
+                },
+                {
+                 "refId": "B",
+                 "expr": "count(certmanager_certificate_challenge_status{processing=\"false\", status=~\"|pending|processing|ready\"} == 1) or (count(up{job=\"cert-manager\"} == 1) * 0)",
+                 "legendFormat": "waiting"
+                }
+              ]
+            },
+            {
+             "id": 48,
+             "type": "timeseries",
+             "title": "Platform certificates past their renewal time",
+             "description": "How long ago cert-manager should have renewed each platform Certificate; tenants' custom domains are left out. A normal renewal clears within minutes. CertificateRenewalOverdue pages past one day (red line).",
+             "gridPos": { "h": 8, "w": 12, "x": 12, "y": 236 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "s",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "green", "value": null },
+                      { "color": "red", "value": 86400 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "(time() - (certmanager_certificate_renewal_timestamp_seconds > 0) > 0) unless on (namespace, name) certmanager_certificate_ready_status{condition=\"True\", namespace=~\"tea-.*\", name=~\".+-tls-.+\", name!~\".*-tls-.*onbex\\\\.co.*\"}",
+                 "legendFormat": "{{namespace}}/{{name}}"
+                }
+              ]
             }
           ]
         }

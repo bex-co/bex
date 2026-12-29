@@ -20,6 +20,13 @@ spec:
         crds:
           enabled: true                # install the cert-manager CRDs
           keep: true                   # don't GC CRDs (+ issued certs) on uninstall
+        # One limit for every ACME challenge in the cluster, HTTP-01 and DNS-01
+        # alike. An HTTP-01 challenge being worked on runs a solver Pod (10m CPU,
+        # 64Mi) in its certificate's namespace. The workers (5 by default) go up
+        # with the limit, and AcmeChallengeSlotsNearlyFull fires at 75% of it
+        # (scripts/gitops-checks/acme-challenge-alert-follows-the-limit.sh).
+        maxConcurrentChallenges: 200
+        extraArgs: [--concurrent-workers=20]
         # w1/m19 t003: platform pool — controller (top-level) + webhook + cainjector
         # + startupapicheck each schedule independently, so each needs the pin.
         # nodeSelector REPLACES the chart default, so keep kubernetes.io/os: linux.

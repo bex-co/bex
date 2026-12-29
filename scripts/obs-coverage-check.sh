@@ -70,6 +70,9 @@ WAIVED_ALERTS=(
   # (sources)" panel shows the cluster-autoscaler target including absence
   # (w10/m1183).
   "ClusterAutoscalerMetricsMissing"
+  # reason: up-only source-loss alert; Platform availability's "Scrape health
+  # (sources)" panel shows the cert-manager target including absence.
+  "CertManagerControllerUnavailable"
   # reason: the always-firing heartbeat (expr vector(1)) has no series by
   # design; its absence is observed outside the cluster by
   # scripts/ops/alerting-heartbeat.sh, not on a panel (w3/m174).
