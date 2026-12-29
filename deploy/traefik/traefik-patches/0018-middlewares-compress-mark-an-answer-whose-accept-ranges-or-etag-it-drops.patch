@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 01:35:00 -0800
+Subject: [PATCH 18/18] middlewares/compress: mark an answer whose
+ Accept-Ranges or ETag it drops
+
+Render's edge, Cloudflare, writes the cf-cache-status of an answer it
+decodes in the place of a field it took out: over HTTP/2 the
+Accept-Ranges it dropped, and where it dropped an ETag that is no quoted
+tag, that ETag or the Content-Encoding (go-httpbin.onrender.com's
+/response-headers, 2026-12-29 09:18-09:26 UTC, bex w8-routine/554,
+docs/render-artifacts/edge-headers.md). Go's server, which writes the
+order (patches/0032), could not tell such an answer from one the app sent
+without the field.
+
+weakenETag now leaves a key with no value for each field it drops,
+"accept-ranges" and "etag", in lower case, which no app's answer can
+carry and no server writes.
+---
+ pkg/middlewares/compress/etag.go      | 13 +++++++++++--
+ pkg/middlewares/compress/etag_test.go | 24 ++++++++++++++++++++++++
+ 2 files changed, 35 insertions(+), 2 deletions(-)
+
+diff --git a/pkg/middlewares/compress/etag.go b/pkg/middlewares/compress/etag.go
+index 0dd793d2..1ca3c712 100644
+--- a/pkg/middlewares/compress/etag.go
++++ b/pkg/middlewares/compress/etag.go
+@@ -30,8 +30,13 @@ const (
+ 	// weakEtagKey is the key of the ETag Cloudflare writes in place of a
+ 	// strong one, in the spelling it writes it: Go's server writes that field
+ 	// where Cloudflare does, not by its name (patches/0029), and no app's
+-	// answer can carry a key Go's client did not canonicalize.
++	// answer can carry a key Go's client did not canonicalize. With no value
++	// it marks an answer whose ETag Cloudflare dropped, and noRangesKey one
++	// whose Accept-Ranges it did: Go's server writes no field for them, and
++	// Cloudflare's cf-cache-status in their place where Cloudflare does
++	// (patches/0032, bex w8-routine/554).
+ 	weakEtagKey = "etag"
++	noRangesKey = "accept-ranges"
+ )
+ 
+ // proxyCodings are the codings Render's proxy encodes an answer in: it adds
+@@ -70,12 +75,16 @@ func decodedApp(h http.Header) bool {
+ // weakened when it is strong and dropped when it is no quoted tag. An answer
+ // whose first ETag is weak, or empty, keeps them all.
+ func weakenETag(h http.Header) {
+-	delete(h, acceptRanges)
++	if _, ok := h[acceptRanges]; ok {
++		delete(h, acceptRanges)
++		h[noRangesKey] = nil
++	}
+ 	tags := h[etag]
+ 	if len(tags) == 0 || tags[0] == "" || strings.HasPrefix(tags[0], "W/") {
+ 		return
+ 	}
+ 	delete(h, etag)
++	h[weakEtagKey] = nil
+ 	if strings.HasPrefix(tags[0], `"`) {
+ 		h[weakEtagKey] = []string{"W/" + tags[0]}
+ 	}
+diff --git a/pkg/middlewares/compress/etag_test.go b/pkg/middlewares/compress/etag_test.go
+index 4954fa7a..4238184a 100644
+--- a/pkg/middlewares/compress/etag_test.go
++++ b/pkg/middlewares/compress/etag_test.go
+@@ -152,3 +152,27 @@ func TestETagAsRenderEdge(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// TestWeakenETagMarksWhatItDrops pins the keys with no value under which Go's
++// server reads which of an answer's fields Render's edge dropped, to write
++// cf-cache-status in their place (patches/0032, bex w8-routine/554).
++func TestWeakenETagMarksWhatItDrops(t *testing.T) {
++	testCases := []struct {
++		desc string
++		h    http.Header
++		want http.Header
++	}{
++		{desc: "both", h: http.Header{"Accept-Ranges": {"bytes"}, "Etag": {`"v"`}}, want: http.Header{"accept-ranges": nil, "etag": {`W/"v"`}}},
++		{desc: "a weak ETag", h: http.Header{"Accept-Ranges": {"none"}, "Etag": {`W/"v"`}}, want: http.Header{"accept-ranges": nil, "Etag": {`W/"v"`}}},
++		{desc: "an unquoted ETag", h: http.Header{"Etag": {"v"}}, want: http.Header{"etag": nil}},
++		{desc: "neither", h: http.Header{"Expires": {"0"}}, want: http.Header{"Expires": {"0"}}},
++	}
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			t.Parallel()
++
++			weakenETag(test.h)
++			assert.Equal(t, test.want, test.h)
++		})
++	}
++}

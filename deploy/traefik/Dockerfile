@@ -252,6 +252,14 @@
 # that edge writes none, which these refusals and the edge plugin call; a
 # Handler that does not call it keeps Go's 100 (w8-routine/553).
 #
+# patches/0032-net-http-write-cf-cache-status-in-the-place-of-a-field-render-s-edge-took-out.patch
+# writes the cf-cache-status of an answer Render's edge decodes in the place
+# of the field of the app's it took out: over HTTP/1.x, and over HTTP/2 to a
+# method other than GET and HEAD, the ETag it weakened or dropped, or else
+# the Content-Encoding; over HTTP/2 to a GET or a HEAD the Accept-Ranges it
+# dropped, which traefik-patches/0018 marks, and after the app's fields with
+# none (w8-routine/554).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -386,6 +394,11 @@
 # as Render's edge ends such a WebSocket; one that keeps sending is not cut,
 # and the time spent passing bytes on to a slow client does not count
 # (w37/071).
+#
+# traefik-patches/0018-middlewares-compress-mark-an-answer-whose-accept-ranges-or-etag-it-drops.patch
+# has the compress middleware leave a key with no value, which no server
+# writes, for the Accept-Ranges and the ETag it drops, for Go's server to
+# place cf-cache-status by (patches/0032, w8-routine/554).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
