@@ -203,11 +203,13 @@ const enWebhooks: Record<string, TranslationEntry> = {
   },
   "webhooks.latestFailed": {
     message: "Failed",
-    description: "Latest endpoint attempt failed terminally",
+    description:
+      "Latest endpoint attempt failed, and no retry is pending or the endpoint is disabled",
   },
   "webhooks.latestRetrying": {
     message: "Retrying",
-    description: "Latest endpoint attempt failed with a retry pending",
+    description:
+      "Latest attempt of an enabled endpoint failed with a retry pending",
   },
   "webhooks.createSubmit": {
     message: "Create webhook",

@@ -159,6 +159,28 @@ describe("WebhooksPanel", () => {
     expect(payments).toHaveTextContent("Maintenance Mode Enabled");
   });
 
+  // w3-routine/301: the sender skips a disabled endpoint, so its pending retry
+  // is not being tried.
+  it("says Retrying for a pending retry only while the webhook is enabled", async () => {
+    const pendingRetry = {
+      latestStatus: "failed",
+      latestParentStatus: "pending",
+      latestSentAt: "2026-08-17T11:00:00Z",
+    } as const;
+    endpoints = [
+      endpoint("whk-on", "switched-on", pendingRetry),
+      endpoint("whk-off", "switched-off", { ...pendingRetry, enabled: false }),
+    ];
+    renderPanel();
+
+    const on = (await screen.findByText("switched-on")).closest("tr")!;
+    expect(on).toHaveTextContent("Retrying");
+    expect(on).not.toHaveTextContent("Failed");
+    const off = screen.getByText("switched-off").closest("tr")!;
+    expect(off).toHaveTextContent("Failed");
+    expect(off).not.toHaveTextContent("Retrying");
+  });
+
   it("searches names, destinations, and translated event labels", async () => {
     const user = userEvent.setup();
     renderPanel();
