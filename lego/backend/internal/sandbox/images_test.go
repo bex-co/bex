@@ -956,8 +956,9 @@ func TestImportImagePersistsWorkingDirAndPassesItToCreate(t *testing.T) {
 		})
 	}
 
-	// Pre-migration build whose image is unreadable from the registry still
-	// creates cleanly with entrypoint unchanged (best-effort backfill).
+	// Pre-migration build whose image cannot be read while the registry is down
+	// still creates cleanly with entrypoint unchanged (best-effort backfill).
+	// One the registry says it does not hold is failed (images_lost_test.go).
 	legacyMissing, _, err := f.st.CreateSandboxBuild(ctx, store.NewSandboxBuild{
 		WorkspaceID: f.ws, SandboxGroupID: f.group.ID, Name: "legacy",
 		SourceRepository: "docker.io", SourceImage: "library/legacy", SourceReference: "1",
@@ -972,6 +973,7 @@ func TestImportImagePersistsWorkingDirAndPassesItToCreate(t *testing.T) {
 	if ok, err := f.st.SucceedSandboxBuild(ctx, legacyMissing.ID, "sha256:"+strings.Repeat("2", 64), 128); err != nil || !ok {
 		t.Fatalf("succeed legacy = %v, %v", ok, err)
 	}
+	f.svc.Images.Registry.BaseURL = "http://127.0.0.1:1" // nothing listens
 	code, body := f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,"buildId":%q,"networkPolicy":{"default":"deny-all"}}`, f.ws, f.group.ID, legacyMissing.ID))
 	var sb Sandbox
 	if err := json.Unmarshal([]byte(body), &sb); code != http.StatusCreated || err != nil {

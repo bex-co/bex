@@ -321,6 +321,18 @@ func (s *PGStore) FailSandboxBuild(ctx context.Context, id, code, reason string)
 	return err
 }
 
+// LoseSandboxBuildImage fails a succeeded build whose stored image,
+// imageDigest, the sandbox registry no longer holds (w3-routine/313): its name
+// and source digest can be imported again, its size no longer counts as
+// stored, and finished_at stays the import's own end. A build that is no
+// longer succeeded with that image, or is deleted, is left alone.
+func (s *PGStore) LoseSandboxBuildImage(ctx context.Context, id, imageDigest, code, reason string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE sandbox_builds
+		SET status = 'failed', size_bytes = NULL, failure_code = $3, failure_reason = $4, updated_at = now()
+		WHERE id = $1 AND status = 'succeeded' AND image_digest = $2 AND deleted_at IS NULL`, id, imageDigest, code, storable(reason))
+	return err
+}
+
 // FailGroupSandboxBuilds fails a group's pending and running builds, whose
 // imports then stop (their heartbeat finds the build settled), when the group
 // is deleted.

@@ -442,6 +442,83 @@ func TestSandboxBuildUserIgnoredPG(t *testing.T) {
 	}
 }
 
+// w3-routine/313: a succeeded build whose image the registry lost is failed,
+// so its name and digest make a new build and its size stops counting. Only
+// the image that was found lost counts: a build that names another one by
+// then, still imports or is deleted keeps its state.
+func TestLoseSandboxBuildImagePG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-build-lost").ID
+	group, err := st.EnsureDefaultSandboxGroup(ctx, ws, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := NewSandboxBuild{
+		WorkspaceID: ws, SandboxGroupID: group.ID, Name: "app", SizeBytes: 128,
+		SourceRepository: "docker.io", SourceImage: "library/app", SourceReference: "1", SourceDigest: "sha256:app",
+	}
+	create := func(wantNew bool) SandboxBuild {
+		t.Helper()
+		b, created, err := st.CreateSandboxBuild(ctx, in, 0)
+		if err != nil || created != wantNew {
+			t.Fatalf("create = %+v, created %v, %v; want created %v", b, created, err, wantNew)
+		}
+		return b
+	}
+	lose := func(id, digest string) SandboxBuild {
+		t.Helper()
+		if err := st.LoseSandboxBuildImage(ctx, id, digest, "internal_error", "import it again"); err != nil {
+			t.Fatal(err)
+		}
+		b, err := scanSandboxBuild(st.Pool.QueryRow(ctx, `SELECT `+sandboxBuildColumns+` FROM sandbox_builds WHERE id = $1`, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	stored := func(want int64) {
+		t.Helper()
+		if got, err := st.SandboxStorageBytes(ctx, ws); err != nil || got != want {
+			t.Fatalf("stored bytes = %d, %v; want %d", got, err, want)
+		}
+	}
+
+	b := create(true)
+	if got := lose(b.ID, "sha256:stored"); got.Status != SandboxBuildPending {
+		t.Fatalf("a build still importing = %+v, want it left alone", got)
+	}
+	if ok, err := st.SucceedSandboxBuild(ctx, b.ID, "sha256:stored", 128); err != nil || !ok {
+		t.Fatalf("succeed = %v, %v", ok, err)
+	}
+	was := lose(b.ID, "sha256:another")
+	if was.Status != SandboxBuildSucceeded || create(false).ID != b.ID {
+		t.Fatalf("a build that names another image = %+v, want it left alone", was)
+	}
+	stored(128)
+
+	got := lose(b.ID, "sha256:stored")
+	if got.Status != SandboxBuildFailed || got.FailureCode == nil || *got.FailureCode != "internal_error" ||
+		got.FailureReason == nil || *got.FailureReason != "import it again" || got.SizeBytes != nil || !got.FinishedAt.Equal(*was.FinishedAt) {
+		t.Fatalf("lost build = %+v, want it failed with the reason, no size, and the import's own finish time", got)
+	}
+	stored(0)
+	if _, err := st.NewestSucceededSandboxBuild(ctx, ws, group.ID, "app"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("by name = %v, want ErrNotFound", err)
+	}
+
+	again := create(true)
+	if ok, err := st.SucceedSandboxBuild(ctx, again.ID, "sha256:stored", 128); err != nil || !ok {
+		t.Fatalf("succeed = %v, %v", ok, err)
+	}
+	if ok, err := st.DeleteSandboxBuild(ctx, ws, group.ID, again.ID); err != nil || !ok {
+		t.Fatalf("delete = %v, %v", ok, err)
+	}
+	if got := lose(again.ID, "sha256:stored"); got.Status != SandboxBuildSucceeded {
+		t.Fatalf("a deleted build = %+v, want it left alone", got)
+	}
+}
+
 // w5/214: a build records the compressed size its manifest declares past
 // 2^31 bytes. The insert's NULLIF($9, 0) typed the size int4, so every import
 // of an image over about 2.1 GB compressed answered 500 before it started.

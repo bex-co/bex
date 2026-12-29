@@ -343,25 +343,6 @@ func TestACreateOnlyMarksABuildImportedBeforeThatNamesNoUser(t *testing.T) {
 	}
 }
 
-// A build imported before whose image the registry cannot serve is a 503 the
-// caller can retry, not a sandbox that would run as the image's user.
-func TestACreateFromABuildImportedBeforeNeedsItsImage(t *testing.T) {
-	f := newImageFixture(t)
-	before, _ := f.importedBefore(t, "legacy-gone", userImage(t, "app"))
-	gone := "sha256:" + strings.Repeat("0", 64)
-	if _, err := f.st.Pool.Exec(context.Background(), `UPDATE sandbox_builds SET image_digest = $2 WHERE id = $1`, before.ID, gone); err != nil {
-		t.Fatal(err)
-	}
-	created := len(f.os.boxes)
-	code, body := f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,"buildId":%q}`, f.ws, f.group.ID, before.ID))
-	if code != http.StatusServiceUnavailable || errCode(body) != CodeSandboxImagesUnavailable || strings.Contains(body, hostOf(f.sink)) {
-		t.Fatalf("create = %d %s, want 503 %s and no registry address", code, body, CodeSandboxImagesUnavailable)
-	}
-	if after := f.buildRow(t, before.ID); after.UserIgnored || *after.ImageDigest != gone || len(f.os.boxes) != created {
-		t.Fatalf("row = %+v with %d sandboxes; want it unchanged and no sandbox started", after, len(f.os.boxes))
-	}
-}
-
 // deletedMeanwhile is a store whose build is deleted between a create's read
 // of it and the record of its rewrite.
 type deletedMeanwhile struct{ ImageStore }

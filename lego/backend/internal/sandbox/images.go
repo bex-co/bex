@@ -188,6 +188,7 @@ type ImageStore interface {
 	SetSandboxBuildWorkingDir(ctx context.Context, id, workingDir string) error
 	IgnoreSandboxBuildUser(ctx context.Context, id, imageDigest string) (bool, error)
 	FailSandboxBuild(ctx context.Context, id, code, reason string) error
+	LoseSandboxBuildImage(ctx context.Context, id, imageDigest, code, reason string) error
 	DeleteSandboxBuild(ctx context.Context, workspaceID, groupID, id string) (bool, error)
 	RestoreSandboxBuild(ctx context.Context, workspaceID, groupID, id string) error
 	FailStaleSandboxBuilds(ctx context.Context, staleAfter time.Duration, reason string) ([]store.SandboxBuild, error)
@@ -750,13 +751,24 @@ func (s *Service) ImportImage(ctx context.Context, groupID string, req ImportIma
 	}
 	// The store counts imports still copying at their declared size and checks
 	// this one's against the cap under a workspace-wide lock (round 24, S-3).
-	b, created, err := s.Images.Store.CreateSandboxBuild(ctx, store.NewSandboxBuild{
+	in := store.NewSandboxBuild{
 		WorkspaceID: group.WorkspaceID, SandboxGroupID: group.ID, Name: req.Name,
 		SourceRepository: src.source.Repository, SourceImage: src.source.Image, SourceReference: src.source.Reference,
 		SourceDigest: src.ref.DigestStr(), SizeBytes: src.size, MaxStorageBytes: s.MaxStorageBytes,
 		PlatformBudgetBytes: s.Images.PlatformBudgetBytes, WorkspaceShareBytes: s.Images.workspaceShare(),
 		WorkingDir: src.workingDir,
-	}, s.Images.maxInFlight())
+	}
+	b, created, err := s.Images.Store.CreateSandboxBuild(ctx, in, s.Images.maxInFlight())
+	if err == nil && !created {
+		// The build the group has is no answer once its image is lost: it is
+		// failed, and the import makes a new one, as it does for any other
+		// failed build (w3-routine/313).
+		if lost := s.Images.lostImage(ctx, b); lost != nil {
+			if err = s.Images.failLost(ctx, b, lost); err == nil {
+				b, created, err = s.Images.Store.CreateSandboxBuild(ctx, in, s.Images.maxInFlight())
+			}
+		}
+	}
 	var limit *store.SandboxStorageLimitError
 	switch {
 	case errors.As(err, &limit):
@@ -1098,33 +1110,75 @@ func (s *Service) createImage(ctx context.Context, workspace, groupID, buildID, 
 			"the default sandbox group has no image with that buildName",
 			map[string]any{"field": "buildName"})
 	}
+	for {
+		b, err := s.succeededBuild(ctx, workspace, group.ID, buildID, buildName)
+		if err != nil {
+			return "", nil, err
+		}
+		ref, workingDir, err := s.Images.startImage(ctx, b)
+		if !errors.Is(err, errImageUnknown) {
+			return ref, workingDir, err
+		}
+		// The registry answered that it does not hold the build's image, so no
+		// create from it can succeed. The build is failed and the selection
+		// made again: an id now names a failed build, and a name its newest
+		// build that still succeeded, as on Render.
+		if err := s.Images.failLost(ctx, b, err); err != nil {
+			return "", nil, store.MapError(err)
+		}
+	}
+}
+
+// succeededBuild is the build a create's buildId or buildName names in the
+// group, once it has succeeded: Render's 404 or 409 otherwise.
+func (s *Service) succeededBuild(ctx context.Context, workspace, groupID, buildID, buildName string) (store.SandboxBuild, error) {
 	var b store.SandboxBuild
+	var err error
 	if buildID != "" {
-		b, err = s.Images.Store.SandboxBuild(ctx, workspace, group.ID, buildID)
+		b, err = s.Images.Store.SandboxBuild(ctx, workspace, groupID, buildID)
 		if errors.Is(err, store.ErrNotFound) {
-			return "", nil, buildNotFound(buildID)
+			return b, buildNotFound(buildID)
 		}
 	} else {
-		b, err = s.Images.Store.NewestSucceededSandboxBuild(ctx, workspace, group.ID, buildName)
+		b, err = s.Images.Store.NewestSucceededSandboxBuild(ctx, workspace, groupID, buildName)
 		if errors.Is(err, store.ErrNotFound) {
-			return "", nil, s.noSucceededBuild(ctx, workspace, group.ID, buildName)
+			return b, s.noSucceededBuild(ctx, workspace, groupID, buildName)
 		}
 	}
 	if err != nil {
-		return "", nil, store.MapError(err)
+		return b, store.MapError(err)
 	}
 	if b.Status != store.SandboxBuildSucceeded || b.ImageDigest == nil {
-		return "", nil, core.NewConflictError(CodeBuildNotSucceeded,
-			fmt.Sprintf("image %s is %s; a sandbox can start from it once it has succeeded", b.ID, b.Status),
-			map[string]any{"buildId": b.ID, "status": b.Status})
+		message := fmt.Sprintf("image %s is %s; a sandbox can start from it once it has succeeded", b.ID, b.Status)
+		if b.Status == store.SandboxBuildFailed {
+			message = fmt.Sprintf("image %s has failed%s", b.ID, failedBecause(b))
+		}
+		return b, core.NewConflictError(CodeBuildNotSucceeded, message, map[string]any{"buildId": b.ID, "status": b.Status})
 	}
-	repo, err := s.Images.imageRepository(workspace, b.ID)
+	return b, nil
+}
+
+// failedBecause is a failed build's reason as the end of a refusal, empty for
+// a build that has none.
+func failedBecause(b store.SandboxBuild) string {
+	if b.Status != store.SandboxBuildFailed || b.FailureReason == nil {
+		return ""
+	}
+	return ": " + *b.FailureReason
+}
+
+// startImage is the stored image a sandbox from b starts from, with its saved
+// WorkingDir. It asks the registry only about a build whose USER or WorkingDir
+// is not recorded yet, and is errImageUnknown when the registry does not hold
+// that build's image.
+func (im *Images) startImage(ctx context.Context, b store.SandboxBuild) (string, *string, error) {
+	repo, err := im.imageRepository(b.WorkspaceID, b.ID)
 	if err != nil {
 		return "", nil, err
 	}
 	digest := *b.ImageDigest
 	if !b.UserIgnored {
-		if digest, err = s.Images.ignoreStoredUser(ctx, b, repo); err != nil {
+		if digest, err = im.ignoreStoredUser(ctx, b, repo); err != nil {
 			return "", nil, err
 		}
 	}
@@ -1135,19 +1189,79 @@ func (s *Service) createImage(ctx context.Context, workspace, groupID, buildID, 
 	// inspect the mirrored image once and backfill working_dir (including ""
 	// for images with no WORKDIR) so legacy builds keep their WORKDIR.
 	if workingDir == nil {
-		inspectCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		wd, ierr := s.Images.readImportedWorkingDir(inspectCtx, ref)
+		inspectCtx, cancel := context.WithTimeout(ctx, storedReadTimeout)
+		wd, ierr := im.readImportedWorkingDir(inspectCtx, ref)
 		cancel()
+		if errors.Is(ierr, errImageUnknown) {
+			return "", nil, ierr
+		}
 		if ierr != nil {
 			log.Printf("sandbox images: inspect legacy working_dir for %s: %v", b.ID, ierr)
 		} else {
 			workingDir = &wd
-			if berr := s.Images.Store.SetSandboxBuildWorkingDir(ctx, b.ID, wd); berr != nil {
+			if berr := im.Store.SetSandboxBuildWorkingDir(ctx, b.ID, wd); berr != nil {
 				log.Printf("sandbox images: backfill working_dir for %s: %v", b.ID, berr)
 			}
 		}
 	}
 	return ref.String(), workingDir, nil
+}
+
+// errImageUnknown is the sandbox registry's own answer that it does not hold
+// an image (imageUnknown). It fails a succeeded build for good (failLost), so
+// no other failure to read an image may carry it.
+var errImageUnknown = errors.New("the sandbox registry does not know the image")
+
+// imageUnknown reports whether err, from reading an image's manifest, is the
+// registry's definite answer that it does not know the image: a 404 that says
+// so in the distribution API's words. A bare 404 may come from something other
+// than the registry, and Zot also sends MANIFEST_UNKNOWN with a 503, when a sync
+// from another registry failed (v2.1.22, routes.go), so neither half is enough
+// alone. A storage Zot cannot read is a 503 or a 500 there, never a 404.
+func imageUnknown(err error) bool {
+	var terr *transport.Error
+	if !errors.As(err, &terr) || terr.StatusCode != http.StatusNotFound || len(terr.Errors) == 0 {
+		return false
+	}
+	for _, d := range terr.Errors {
+		if d.Code != transport.NameUnknownErrorCode && d.Code != transport.ManifestUnknownErrorCode {
+			return false
+		}
+	}
+	return true
+}
+
+// lostImageReason is the failureReason of a build whose stored image is gone,
+// as after a rebuild without the registry's volume
+// (docs/runbooks/control-plane-restore.md gives the same one).
+const lostImageReason = "the stored image was lost because of an error on bex's side; import it again"
+
+// failLost fails a succeeded build whose image the registry does not know, for
+// the reason unknown (errImageUnknown). Its name and digest can then be
+// imported again, and its size no longer counts as stored. A build that changed
+// since it was read is left alone.
+func (im *Images) failLost(ctx context.Context, b store.SandboxBuild, unknown error) error {
+	log.Printf("sandbox images: build %s lost its image: %v", b.ID, unknown)
+	return im.Store.LoseSandboxBuildImage(ctx, b.ID, *b.ImageDigest, buildFailedInternal, lostImageReason)
+}
+
+// lostImage asks the registry for a succeeded build's image and returns its
+// errImageUnknown when it does not hold it; nil for every other answer, and for
+// a build with no stored image yet.
+func (im *Images) lostImage(ctx context.Context, b store.SandboxBuild) error {
+	if b.Status != store.SandboxBuildSucceeded || b.ImageDigest == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, storedReadTimeout)
+	defer cancel()
+	repo, err := im.imageRepository(b.WorkspaceID, b.ID)
+	if err != nil {
+		return nil
+	}
+	if _, err = im.readStoredImage(ctx, repo.Digest(*b.ImageDigest)); errors.Is(err, errImageUnknown) {
+		return err
+	}
+	return nil
 }
 
 // asRoot is img with its config's User emptied, and whether it named one.
@@ -1177,6 +1291,11 @@ func asRoot(img v1.Image) (v1.Image, bool, error) {
 // two small reads and two small writes, inside the create's own response time.
 const ignoreUserTimeout = 15 * time.Second
 
+// storedReadTimeout bounds one look at a stored image that its caller can do
+// without: a legacy build's WORKDIR, and whether an import's build still has
+// its image.
+const storedReadTimeout = 5 * time.Second
+
 // ignoreStoredUser returns the digest a sandbox starts from for a build
 // imported before w3-routine/m765, whose stored image may still name a USER.
 // The first create from such a build pays for it, once: the config and the
@@ -1189,6 +1308,9 @@ func (im *Images) ignoreStoredUser(ctx context.Context, b store.SandboxBuild, re
 	ctx, cancel := context.WithTimeout(ctx, ignoreUserTimeout)
 	defer cancel()
 	digest, err := im.writeAsRoot(ctx, repo, *b.ImageDigest)
+	if errors.Is(err, errImageUnknown) {
+		return "", err
+	}
 	if err != nil {
 		log.Printf("sandbox images: ignore the USER of %s: %v", b.ID, err)
 		return "", core.NewUnavailableError(CodeSandboxImagesUnavailable,
@@ -1215,17 +1337,17 @@ func (im *Images) ignoreStoredUser(ctx context.Context, b store.SandboxBuild, re
 // USER ignored, which it writes under rootImageTag; digest itself when the
 // image names none.
 func (im *Images) writeAsRoot(ctx context.Context, repo name.Repository, digest string) (string, error) {
-	opts, err := im.registryOptions(ctx)
-	if err != nil {
-		return "", err
-	}
-	img, err := readStoredImage(repo.Digest(digest), opts)
+	img, err := im.readStoredImage(ctx, repo.Digest(digest))
 	if err != nil {
 		return "", err
 	}
 	rooted, named, err := asRoot(img)
 	if err != nil || !named {
 		return digest, err
+	}
+	opts, err := im.registryOptions(ctx)
+	if err != nil {
+		return "", err
 	}
 	if err := remote.Write(repo.Tag(rootImageTag), uploadOnly{rooted}, opts...); err != nil {
 		return "", err
@@ -1235,9 +1357,17 @@ func (im *Images) writeAsRoot(ctx context.Context, repo name.Repository, digest 
 }
 
 // readStoredImage is an image the sandbox registry holds, once its config is
-// known to be small enough to read.
-func readStoredImage(ref name.Digest, opts []remote.Option) (v1.Image, error) {
+// known to be small enough to read; errImageUnknown when the registry answers
+// that it does not hold it.
+func (im *Images) readStoredImage(ctx context.Context, ref name.Digest) (v1.Image, error) {
+	opts, err := im.registryOptions(ctx)
+	if err != nil {
+		return nil, err
+	}
 	img, err := remote.Image(ref, opts...)
+	if imageUnknown(err) {
+		return nil, fmt.Errorf("%w: %w", errImageUnknown, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1247,11 +1377,7 @@ func readStoredImage(ref name.Digest, opts []remote.Option) (v1.Image, error) {
 // readImportedWorkingDir reads OCI Config.WorkingDir from a build already
 // stored in the sandbox registry (for pre-m828 rows whose working_dir is NULL).
 func (im *Images) readImportedWorkingDir(ctx context.Context, ref name.Digest) (string, error) {
-	opts, err := im.registryOptions(ctx)
-	if err != nil {
-		return "", err
-	}
-	img, err := readStoredImage(ref, opts)
+	img, err := im.readStoredImage(ctx, ref)
 	if err != nil {
 		return "", err
 	}
@@ -1281,7 +1407,7 @@ func (s *Service) noSucceededBuild(ctx context.Context, workspace, groupID, name
 	}
 	newest := builds[0]
 	return core.NewConflictError(CodeBuildNotSucceeded,
-		fmt.Sprintf("no image named %q in sandbox group %s has succeeded; the newest, %s, is %s", name, groupID, newest.ID, newest.Status),
+		fmt.Sprintf("no image named %q in sandbox group %s has succeeded; the newest, %s, is %s%s", name, groupID, newest.ID, newest.Status, failedBecause(newest)),
 		map[string]any{"buildName": name, "sandboxGroupId": groupID, "buildId": newest.ID, "status": newest.Status})
 }
 

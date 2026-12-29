@@ -537,6 +537,7 @@ func (f *imageFixture) seedBuild(t *testing.T, name, status string) store.Sandbo
 		WorkspaceID: f.ws, SandboxGroupID: f.group.ID, Name: name,
 		SourceRepository: "docker.io", SourceImage: "library/" + name, SourceReference: status,
 		SourceDigest: fmt.Sprintf("sha256:%064x", seededBuilds.Add(1)),
+		WorkingDir:   new(string), // recorded, so a create asks the registry, which has no such image, nothing
 	}, 0)
 	if err != nil {
 		t.Fatal(err)

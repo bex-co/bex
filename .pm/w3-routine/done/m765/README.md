@@ -101,7 +101,7 @@ The six utilities include no program that waits. Measured on the local cluster (
 
 - **On production, a custom image's sandbox does the three things Render's page says:** its commands are root's whatever the image's `USER`, the eight variables name files that exist, and an image with only the six utilities runs commands, stops them and ends promptly. REST, the CLI and MCP agree ([t005](done/t005.md#result-2026-12-29-loopx-w3-routine)).
 - **Not seen on production:** a sandbox from a build imported before the change (definition of done, line 2), and the import of an image with only the six.
-- **Still different from Render, or found on the way:** an image with no CA bundle ([310](../../blocked/310.md)), a `deny-all` sandbox ([311](../311.md)), an upload into an image with only the six ([312](../312.md)), and a build whose image the registry lost ([313](../../313.md)).
+- **Still different from Render, or found on the way:** an image with no CA bundle ([310](../../blocked/310.md)), a `deny-all` sandbox ([311](../311.md)), an upload into an image with only the six ([312](../312.md)), and a build whose image the registry lost ([313](../313.md)).
 
 ## What was built first (2026-12-04, `/loopx w3-routine`)
 

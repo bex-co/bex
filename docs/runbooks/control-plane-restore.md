@@ -10,6 +10,7 @@ A restore still changes these things, and this runbook covers each:
 
 - **Services and workspaces created after the restore point** have no row in the recovered database. Their objects keep running, unbilled and unmanaged (no deploys, no settings), as kept orphans (`reason="no_tombstone"`). Someone decides each one (step 4).
 - **Services and workspaces deleted after the restore point** have their rows again. The projector creates their App CRs and namespaces again, and their owners are billed for them. Delete those rows before the cutover (step 2).
+- **Imported sandbox images and sandbox snapshots** are listed again, but their images are on the registry's volume, not in the database. Without the old volume no sandbox can start from them, so fail them ([step 3](#imported-images-and-sandbox-snapshots)).
 - **The Managed OIDC signing keys are the backup's again.** Whoever could read that backup can sign with them. Rotate them right after the cutover (step 3).
 - **Everything else written after the restore point** is lost: deploys, settings, members, keys. That is ADR031's recovery point, not this runbook's. It includes which usage was already sent to Stripe, so billing stays off until step 6 has chosen where it resumes.
 
@@ -107,6 +108,58 @@ UPDATE sandbox_tenant_keys SET api_key = 'osk-' || replace(gen_random_uuid()::te
 Nothing else holds these keys: OpenSandbox asks bex-api which workspace a key names and keeps the answer for a minute, so a replaced key stops working within that.
 
 Example, 2026-12-18: the table was truncated. A workspace that made no sandbox call afterwards kept two suspended sandboxes metered for ten days although neither they nor their images existed any more. Such a sandbox now ends at its deadline, 30 days after its suspension, without a key (w6/493), which is still later than the first pass would have ended it.
+
+### Imported images and sandbox snapshots
+
+An imported sandbox image and a sandbox snapshot are rows of `bex-db` whose images lie on Zot's volume. When the new registry started without the old volume, the rows come back alone. An image still reads `succeeded` and a snapshot `available`, a sandbox from either fails, and the snapshot's storage is metered until it expires. bex-api fails a lost image only when it asks the registry for it, which most creates do not, and never a lost snapshot ([ADR104 § Images](../ADR104-sandbox-render-parity.md#images-w2m358), "A lost image"). So fail them all here, on the recovered Cluster, before bex-api starts on it.
+
+**Nothing undoes this, so copy first whatever you still mean to copy.** That holds without this step too: once bex-api runs, it fails an image by itself as soon as someone asks for it and the registry answers that it does not know it. A volume, or single repositories, you want back must be in the new registry before then.
+
+1. List what the new registry holds:
+
+   ```bash
+   kubectl -n bex-registry port-forward svc/zot 15000:5000 >/dev/null &
+   sleep 3
+   reader() { kubectl -n bex-registry get secret bex-sandbox-registry -o jsonpath="{.data.reader-$1}" | base64 -d; }
+   date -u +%FT%TZ   # <listed at>
+   printf 'user = "%s:%s"\n' "$(reader username)" "$(reader password)" |
+     curl -fsS --config - http://127.0.0.1:15000/v2/_catalog |
+     jq -r '"\(.repositories | length) repositories; held: " + ([.repositories[] | capture("/(images|snapshots)/(?<id>(sbb|snp)-[0-9a-v]{20})$").id] | join(","))'
+   kill %1
+   ```
+
+   What follows `held:` is `<held>` below, empty when the registry holds none of them. No line at all means the registry did not answer: stop there, because an empty list would fail every image and snapshot.
+
+2. Fail the rest. `<old registry stopped>` is when the old registry last ran: the customer pays for a snapshot's storage until then.
+
+   ```sql
+   -- on the RECOVERED Cluster
+   BEGIN;
+   UPDATE sandbox_builds
+   SET status = 'failed', size_bytes = NULL, failure_code = 'internal_error', updated_at = now(),
+       failure_reason = 'the stored image was lost because of an error on bex''s side; import it again'
+   WHERE status = 'succeeded' AND deleted_at IS NULL
+     AND finished_at < '<listed at>' AND id <> ALL('{<held>}');
+   WITH lost AS (
+     UPDATE sandbox_snapshots
+     SET status = 'failed', error = 'the stored snapshot was lost because of an error on bex''s side'
+     WHERE status = 'available' AND deleted_at IS NULL
+       AND captured_at < '<listed at>' AND id <> ALL('{<held>}')
+     RETURNING workspace_id, id)
+   UPDATE sandbox_storage_objects o
+   SET ended_at = greatest(o.started_at, date_trunc('second', timestamptz '<old registry stopped>'))
+   FROM lost
+   WHERE o.workspace_id = lost.workspace_id AND o.object_id = lost.id AND o.kind = 'snapshot' AND o.ended_at IS NULL;
+   COMMIT;
+   ```
+
+   Before `COMMIT`, check the two row counts `psql` prints, the images and then the snapshots, against what the database held less what the registry holds. An import or a capture that was still running needs nothing: bex-api fails it itself, after 5 and 20 minutes.
+
+If bex-api has already run on the recovered database, the step is the same: `<listed at>` leaves out what was imported or captured since. The snapshot hours it metered meanwhile stay in `usage_hourly`.
+
+A customer then reads the image as `failed`, with a reason that says to import it again, and the same name and digest is a new import. A snapshot reads `failed` too, and a sandbox from either answers Render's `409`.
+
+Example, 2026-12-18: the rebuild started with an empty registry and nobody ran such a step. Eleven days later an imported image from before still read `succeeded` and could start nothing (w3-routine/313).
 
 ## 4. Decide each kept object
 
