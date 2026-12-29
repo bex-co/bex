@@ -348,6 +348,21 @@ assert "a command run in a platform pod fails" 1 "$(prod_job "      - run: |
           kubectl -n bex-system exec -i \"\$primary\" -c postgres -- \\
             psql -At -d bex -c \"SELECT 1\"")" 'ci.yml:7: job x: `kubectl exec`'
 assert "stdout sent to stderr still reaches the log" 1 "$(prod_job "      - run: kubectl get pods -A >&2")" '`kubectl get`'
+assert "stdout sent to a terminal device still reaches the log" 1 "$(prod_job "      - run: |
+          kubectl get pods -A >/dev/stderr")" 'ci.yml:7: job x: `kubectl get`'
+assert "stdout appended to a terminal device still reaches the log" 1 "$(prod_job "      - run: |
+          kubectl get pods -A | sort >> /dev/stderr")" 'ci.yml:7: job x: `kubectl get`'
+assert "a loop over the output may print it" 1 "$(prod_job "      - run: |
+          kubectl get pods -A | while read -r p; do echo \"\$p\"; done")" 'ci.yml:7: job x: `kubectl get`'
+assert "--all-namespaces=true leaves the platform namespace" 1 "$(prod_job "      - run: kubectl -n monitoring get pods --all-namespaces=true")" '`kubectl get`'
+assert "-A=true leaves the platform namespace" 1 "$(prod_job "      - run: kubectl -n monitoring get pods -A=true")" '`kubectl get`'
+for o in "-o json" "-o yaml" "-oyaml" "-o=json" "--output yaml" "--output=json" "-o \"json\""; do
+  assert "a whole object ($o) from a platform namespace fails" 1 "$(prod_job "      - run: kubectl -n bex-system get pods $o")" '`kubectl get`'
+done
+for r in "get secrets -o yaml" "get secret x" "describe secret x" "get configmaps,secrets" "get deploy/x secret/y -o name" \
+  "get secret x -o yaml | python3 scripts/ops/lib/public_log.py"; do
+  assert "a Secret read fails: $r" 1 "$(prod_job "      - run: kubectl -n secrets $r")" 'prints a Secret to this public log'
+done
 assert "a --public-log script called without it fails" 1 "$(prod_job "      - run: bash scripts/ops/cluster-diagnose.sh \"\$SID\"")" \
   'scripts/ops/cluster-diagnose.sh supports --public-log'
 assert "redacted, captured, redirected and platform reads pass" 0 "$(prod_job "      - run: |
@@ -366,6 +381,12 @@ assert "redacted, captured, redirected and platform reads pass" 0 "$(prod_job " 
           kubectl -n bex-system exec deploy/bex-api -c api -- /api version | python3 scripts/ops/lib/public_log.py
           kubectl -n bex-system exec deploy/bex-api -c api -- /api version >\"\$RUNNER_TEMP/version\"
           v=\"\$(kubectl -n bex-system exec deploy/bex-api -c api -- /api version)\"
+          kubectl -n argocd get application openfga -o yaml | grep -A25 operationState: | python3 scripts/ops/lib/public_log.py
+          kubectl -n argocd get application openfga -o jsonpath='{.status.health.status}'
+          kubectl -n auth get secret x -o yaml >>\"\$RUNNER_TEMP/secret\"
+          s=\"\$(kubectl -n auth get secret x -o jsonpath='{.data.key}')\"
+          until kubectl -n auth get secret x >/dev/null 2>&1; do sleep 5; done
+          kubectl -n secrets get pod secret
           kubectl apply -f manifest.yaml
           bash scripts/ops/cluster-diagnose.sh \"\$SID\" --public-log")"
 assert "a reviewed public-log comment passes" 0 "$(prod_job "      - run: |

@@ -6,12 +6,14 @@ This repository is public, so every Actions log is too (w5/m501, ADR019
 environment, or the admin.conf fetch), a kubectl read (get, describe, logs,
 exec, top, events, wait) whose output reaches the log fails unless it
   - is captured ($(...), <(...), backticks) or redirected to a file,
-  - ends its pipeline in scripts/ops/lib/public_log.py, or in grep -q, wc, a
-    `while read` loop or a redirect,
-  - reads one platform namespace by literal -n, with no -A, no -o wide, and
-    neither nodes, Machines, `describe pod`, logs nor exec (they name nodes
-    and addresses, or carry whatever tenants sent or stored), or
+  - ends its pipeline in scripts/ops/lib/public_log.py, or in grep -q, wc or a
+    redirect,
+  - reads one platform namespace by literal -n, with no -A, no -o wide, yaml or
+    json, and neither nodes, Machines, `describe pod`, logs nor exec (they name
+    nodes and addresses, or carry whatever tenants sent or stored), or
   - sits under a reviewed `# public-log: <reason>` comment.
+A read of Secrets gets neither the third pass nor public_log.py's, which hashes
+names and leaves values as they are.
 A script that offers --public-log is called with it. Scripts a job runs are
 reviewed, not parsed: their output goes through public_log.py.
 
@@ -35,7 +37,15 @@ VALUE_OPTS = {
 }
 NODE_RESOURCES = re.compile(r"^(nodes?|no|machines?(\.cluster\.x-k8s\.io)?|hcloudmachines?\S*)(/|$)")
 POD_RESOURCES = re.compile(r"^(pods?|po)(/|$)")
-SILENT_SINKS = re.compile(r"^(python3 scripts/ops/lib/public_log\.py|grep -[a-zA-Z]*[qc]|wc\b|while\b|read\b|true\b|:\s*$)")
+SECRET_RESOURCES = re.compile(r"^secrets?([./]|$)", re.I)
+# Output formats that print more than a platform namespace's names and states.
+# Q is a quoted format, which pipeline() does not keep.
+FULL_OUTPUTS = {"wide", "yaml", "json", "Q"}
+REDACTOR = re.compile(r"^python3 scripts/ops/lib/public_log\.py")
+SILENT_SINKS = re.compile(r"^(grep -[a-zA-Z]*[qc]|wc\b|read\b|true\b|:\s*$)")
+# A redirect of stdout, except to a device that is the log itself.
+REDIRECT = re.compile(
+    r"(?:(?<![0-9&>])>{1,2}|&>{1,2})\s*(?!/dev/(?:stdout|stderr|tty|fd/)|/proc/self/fd/)[^&\s>]")
 KUBECTL = re.compile(r"(?<![\w./-])kubectl(?![\w.-])")
 SCRIPT = re.compile(r"scripts/((?:ops/)?[\w.-]+\.sh)\b")
 # A job that runs an admin.conf fetcher (`bash|sh <script>`, or `run: <script>`)
@@ -102,21 +112,24 @@ def captured(line: str, pos: int) -> bool:
 
 
 def redirected(stage: str) -> bool:
-    return re.search(r"(?<![0-9&>])>{1,2}\s*[^&\s]|&>", stage) is not None
+    return REDIRECT.search(stage) is not None
 
 
 def parse(args: list[str]) -> dict:
-    """The namespace, verb and resource of `kubectl <args>`, and whether it
-    spans every namespace or asks for the wide output."""
-    out = {"ns": None, "verb": None, "resource": None, "all": False, "wide": False}
+    """The namespace, verb and resources of `kubectl <args>`, its output format,
+    and whether it spans every namespace."""
+    out = {"ns": None, "verb": None, "resources": [], "all": False, "output": None}
     i = 0
     while i < len(args):
         a = args[i]
         value = args[i + 1] if i + 1 < len(args) else None
-        if a in ("-A", "--all-namespaces"):
+        if a == "--":  # the rest is exec's own command
+            break
+        if re.fullmatch(r"-A.*|--all-namespaces(=.*)?", a):
             out["all"] = True
-        elif re.fullmatch(r"(-o|--output)=?wide|-owide", a) or (a in ("-o", "--output") and value == "wide"):
-            out["wide"] = True
+        fmt = re.fullmatch(r"(?:-o=?|--output=)(.+)", a)
+        if fmt or a in ("-o", "--output"):
+            out["output"] = fmt.group(1) if fmt else value
         m = re.fullmatch(r"(?:-n|--namespace)=(.+)", a) or re.fullmatch(r"-n([^-=].*)", a)
         if m:
             out["ns"] = m.group(1)
@@ -128,21 +141,24 @@ def parse(args: list[str]) -> dict:
         elif not a.startswith("-"):
             if out["verb"] is None:
                 out["verb"] = a
-            elif out["resource"] is None:
-                out["resource"] = a
+            elif not out["resources"]:
+                out["resources"] = a.split(",")
+            elif "/" in a:  # `get deploy/x secret/y`; without a slash, a name
+                out["resources"].append(a)
         i += 1
     return out
 
 
+def reads(cmd: dict, kind: re.Pattern) -> bool:
+    return any(kind.match(r) for r in cmd["resources"])
+
+
 def platform_scoped(cmd: dict) -> bool:
-    if cmd["all"] or cmd["wide"] or cmd["ns"] not in COMPONENT_NAMESPACES:
+    if cmd["all"] or cmd["output"] in FULL_OUTPUTS or cmd["ns"] not in COMPONENT_NAMESPACES:
         return False
-    if cmd["verb"] in ("logs", "exec"):
+    if cmd["verb"] in ("logs", "exec") or reads(cmd, NODE_RESOURCES):
         return False
-    resource = cmd["resource"] or ""
-    if NODE_RESOURCES.match(resource):
-        return False
-    return not (cmd["verb"] == "describe" and (not resource or POD_RESOURCES.match(resource)))
+    return not (cmd["verb"] == "describe" and (not cmd["resources"] or reads(cmd, POD_RESOURCES)))
 
 
 def production(block: list[tuple[int, str]]) -> bool:
@@ -212,16 +228,18 @@ def violations(path: pathlib.Path, scripts: set[str]) -> list[str]:
                 cmd = parse(stages[0].split()[1:])
                 if cmd["verb"] not in READ_VERBS:
                     continue
-                if captured(line, m.start()) or redirected(stages[0]):
+                sink = stages[-1]
+                if captured(line, m.start()) or redirected(stages[0]) or redirected(sink) or SILENT_SINKS.match(sink):
                     continue
-                if len(stages) > 1 and (SILENT_SINKS.match(stages[-1]) or redirected(stages[-1])):
+                if reads(cmd, SECRET_RESOURCES):
+                    prints = "prints a Secret to this public log"
+                    fix = "capture it or redirect it to a file (public_log.py hashes names, not values)"
+                elif REDACTOR.match(sink) or platform_scoped(cmd):
                     continue
-                if platform_scoped(cmd):
-                    continue
-                out.append(
-                    f"{path}:{n}: job {name}: `kubectl {cmd['verb']}` prints to this public log; "
-                    "pipe it through scripts/ops/lib/public_log.py, capture it, or read one platform namespace"
-                )
+                else:
+                    prints = "prints to this public log"
+                    fix = "pipe it through scripts/ops/lib/public_log.py, capture it, or read one platform namespace"
+                out.append(f"{path}:{n}: job {name}: `kubectl {cmd['verb']}` {prints}; {fix}")
     return out
 
 
