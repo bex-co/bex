@@ -220,7 +220,7 @@ func (m *conformSandboxCredStore) UpdateSandboxGroupCredential(ctx context.Conte
 	return r.cred, nil, p.SecretRef, nil
 }
 
-func (m *conformSandboxCredStore) RestoreSandboxGroupCredential(_ context.Context, ws, gid, cid string, targetVersionID int64, updatedBy string) (store.SandboxCredential, []string, error) {
+func (m *conformSandboxCredStore) RestoreSandboxGroupCredential(_ context.Context, ws, gid, cid string, targetVersionID int64, updatedBy string, moveSecret error) (store.SandboxCredential, []string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.byCred[cid]
@@ -236,6 +236,15 @@ func (m *conformSandboxCredStore) RestoreSandboxGroupCredential(_ context.Contex
 	}
 	if target == nil {
 		return store.SandboxCredential{}, nil, store.ErrSandboxCredentialVersionNotFound
+	}
+	secretDomain := ""
+	for _, v := range r.versions { // oldest first
+		if v.SecretRef == target.SecretRef {
+			secretDomain = v.Config.Domain
+		}
+	}
+	if d := target.Config.Domain; moveSecret != nil && (d != r.cred.Config.Domain || d != secretDomain) {
+		return store.SandboxCredential{}, nil, moveSecret
 	}
 	from := targetVersionID
 	v := store.SandboxCredentialVersion{

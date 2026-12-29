@@ -872,8 +872,12 @@ func (s *PGStore) UpdateSandboxGroupCredential(
 // RestoreSandboxGroupCredential restores a retained version as a new current
 // version with a higher monotonic ID and restoredFromVersionId set. Returns any
 // evicted OpenBao secret_refs to purge post-commit.
+//
+// A non-nil moveSecret refuses, with that error, a restore that sends the
+// version's secret to another domain: one that is not the credential's current
+// domain, or not the domain of the newest retained version with that secret.
 func (s *PGStore) RestoreSandboxGroupCredential(
-	ctx context.Context, workspaceID, groupID, credID string, targetVersionID int64, updatedBy string,
+	ctx context.Context, workspaceID, groupID, credID string, targetVersionID int64, updatedBy string, moveSecret error,
 ) (restored SandboxCredential, evictedSecretRefs []string, err error) {
 	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if _, err := s.lockSandboxGroupForCredentials(ctx, tx, workspaceID, groupID); err != nil {
@@ -881,22 +885,30 @@ func (s *PGStore) RestoreSandboxGroupCredential(
 		}
 		var nextVersionID int64
 		var createdAt time.Time
+		var currentDomain string
 		if err := tx.QueryRow(ctx, `
-			SELECT next_version_id, created_at
+			SELECT next_version_id, created_at, domain
 			FROM sandbox_group_credentials
 			WHERE workspace_id = $1 AND sandbox_group_id = $2 AND credential_id = $3`,
-			workspaceID, groupID, credID).Scan(&nextVersionID, &createdAt); err != nil {
+			workspaceID, groupID, credID).Scan(&nextVersionID, &createdAt, &currentDomain); err != nil {
 			return classify("sandbox group credential", err)
 		}
-		var targetFingerprint, targetSecretRef string
+		var targetFingerprint, targetSecretRef, secretDomain string
 		var targetConfigJSON []byte
 		var targetSecretBytes, targetConfigSerializedBytes int
 		err := tx.QueryRow(ctx, `
-			SELECT fingerprint, secret_ref, config_json, secret_bytes, config_serialized_bytes
-			FROM sandbox_group_credential_versions
-			WHERE workspace_id = $1 AND sandbox_group_id = $2 AND credential_id = $3 AND version_id = $4`,
+			SELECT v.fingerprint, v.secret_ref, v.config_json, v.secret_bytes, v.config_serialized_bytes,
+			       (SELECT newest.config_json->>'domain'
+			        FROM sandbox_group_credential_versions newest
+			        WHERE newest.sandbox_group_id = v.sandbox_group_id
+			          AND newest.credential_id = v.credential_id
+			          AND newest.secret_ref = v.secret_ref
+			        ORDER BY newest.version_id DESC
+			        LIMIT 1)
+			FROM sandbox_group_credential_versions v
+			WHERE v.workspace_id = $1 AND v.sandbox_group_id = $2 AND v.credential_id = $3 AND v.version_id = $4`,
 			workspaceID, groupID, credID, targetVersionID).Scan(
-			&targetFingerprint, &targetSecretRef, &targetConfigJSON, &targetSecretBytes, &targetConfigSerializedBytes)
+			&targetFingerprint, &targetSecretRef, &targetConfigJSON, &targetSecretBytes, &targetConfigSerializedBytes, &secretDomain)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrSandboxCredentialVersionNotFound
 		}
@@ -906,6 +918,9 @@ func (s *PGStore) RestoreSandboxGroupCredential(
 		var cfg SandboxCredentialConfig
 		if err := json.Unmarshal(targetConfigJSON, &cfg); err != nil {
 			return fmt.Errorf("decode retained credential config: %w", err)
+		}
+		if moveSecret != nil && (cfg.Domain != currentDomain || cfg.Domain != secretDomain) {
+			return moveSecret
 		}
 		cfg = CanonicalSandboxCredentialConfig(cfg)
 		now := time.Now().UTC()

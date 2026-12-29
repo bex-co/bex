@@ -43,6 +43,9 @@ func connectedAgent() core.Identity {
 	}
 }
 
+// connectedAppRefusal is what the class gates tell such an app.
+const connectedAppRefusal = "apps connected with OAuth cannot do this; use the bex dashboard or CLI"
+
 // schemaServer is matrixServer with its GraphQL schema compiled, as Handler
 // does, so the tests can drive the GraphQL handler directly.
 func schemaServer(t *testing.T) *Server {
@@ -212,7 +215,7 @@ func TestAConnectedAgentIsRefusedTheGatedSettingsOnEverySurface(t *testing.T) {
 	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", PlatformClients: coretest.PlatformClients{}}
 	srv := withSchema(t, NewServer(base, Deps{}))
 	agent := connectedAgent()
-	const says = "apps connected with OAuth cannot do this; use the bex dashboard or CLI"
+	const says = connectedAppRefusal
 
 	for _, c := range gatedSettingCalls.rest {
 		if status, body := restAs(t, srv, agent, c.method, c.path, c.body); status != http.StatusForbidden || body["message"] != says {
@@ -350,7 +353,7 @@ func billingReadAnswers(t *testing.T, srv *Server, id core.Identity) map[string]
 // would refuse.
 func TestNoBillingReadIsAConnectedApps(t *testing.T) {
 	srv := billingCallers(t)
-	const says = "apps connected with OAuth cannot do this; use the bex dashboard or CLI"
+	const says = connectedAppRefusal
 
 	for call, answer := range billingReadAnswers(t, srv, connectedAgent()) {
 		if want := "FORBIDDEN: " + says; answer != want && answer != "403 "+want {

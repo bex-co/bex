@@ -210,12 +210,12 @@ func TestSandboxGroupCredentialsLifecyclePG(t *testing.T) {
 		t.Fatalf("v5 evicted = %v, want [%s]", ev, v1Ref)
 	}
 	// Restoring evicted v1 must fail with ErrSandboxCredentialVersionNotFound.
-	if _, _, err := st.RestoreSandboxGroupCredential(ctx, ws, g.ID, "ApiKey", 1, "usr-c"); !errors.Is(err, ErrSandboxCredentialVersionNotFound) {
+	if _, _, err := st.RestoreSandboxGroupCredential(ctx, ws, g.ID, "ApiKey", 1, "usr-c", nil); !errors.Is(err, ErrSandboxCredentialVersionNotFound) {
 		t.Fatalf("restore evicted v1 = %v, want ErrSandboxCredentialVersionNotFound", err)
 	}
 
 	// Restore retained v2 -> mints v6 with restoredFromVersionId=2 and matching fingerprint!
-	v6, ev, err := st.RestoreSandboxGroupCredential(ctx, ws, g.ID, "ApiKey", 2, "usr-c")
+	v6, ev, err := st.RestoreSandboxGroupCredential(ctx, ws, g.ID, "ApiKey", 2, "usr-c", nil)
 	if err != nil {
 		t.Fatalf("restore v2: %v", err)
 	}
@@ -332,6 +332,65 @@ func TestSandboxGroupCredentialsLifecyclePG(t *testing.T) {
 	if !recreated.CreatedAt.After(createdAt) {
 		t.Fatalf("re-created ApiKey created_at = %s, want after the first create's %s", recreated.CreatedAt, createdAt)
 	}
+}
+
+// A restore given moveSecret refuses with it, and changes nothing, when the
+// version's secret would go to another domain: not the credential's current
+// one, or not the one that secret was last on, whatever value the credential
+// has had since. A restore that keeps the secret where it was goes through, and
+// so does every restore without moveSecret.
+func TestSandboxCredentialRestoreMovesNoSecretWhenRefusedPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sb-restore-move").ID
+	g, err := st.CreateSandboxGroup(ctx, ws, "restore-move", SandboxGroupRegion, "", 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := func(domain string) SandboxCredentialConfig {
+		return SandboxCredentialConfig{Domain: domain, Enabled: true, Injection: SandboxCredentialInjection{Type: "header", Name: "Authorization"}}
+	}
+	const id, a, b = "key", "a.example.com", "b.example.com"
+	set := func(domain, secret string) {
+		t.Helper()
+		if _, _, _, err := st.UpdateSandboxGroupCredential(ctx, ws, g.ID, id, func(ctx context.Context, salt []byte, _ SandboxCredential) (SandboxCredentialPreparedWrite, error) {
+			return makeCredPrepare(config(domain), secret, "usr-a")(ctx, salt)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := errors.New("refused")
+	restore := func(version int64, moveSecret, want error) {
+		t.Helper()
+		before, err := st.GetSandboxGroupCredential(ctx, ws, g.ID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.RestoreSandboxGroupCredential(ctx, ws, g.ID, id, version, "usr-a", moveSecret); !errors.Is(err, want) {
+			t.Fatalf("restore of version %d = %v, want %v", version, err, want)
+		}
+		after, err := st.GetSandboxGroupCredential(ctx, ws, g.ID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if changed := after.CurrentVersion.ID != before.CurrentVersion.ID; changed != (want == nil) {
+			t.Fatalf("restore of version %d left version %d after %d", version, after.CurrentVersion.ID, before.CurrentVersion.ID)
+		}
+	}
+
+	if _, _, err := st.CreateSandboxGroupCredential(ctx, ws, g.ID, id, makeCredPrepare(config(a), "stored", "usr-a")); err != nil { // 1
+		t.Fatal(err)
+	}
+	set(a, "rotated")        // 2
+	restore(1, refused, nil) // 3: the same domain, an earlier value
+	set(b, "stored")         // 4
+	restore(1, refused, refused)
+	set(a, "another") // 5
+	restore(1, refused, refused)
+	restore(2, refused, nil) // 6: that value was never on b
+	restore(4, refused, refused)
+	restore(1, nil, nil)     // 7
+	restore(3, refused, nil) // 8: the stored value is back on a
 }
 
 // A group's allow-all sandboxes reach the credential broker from its first

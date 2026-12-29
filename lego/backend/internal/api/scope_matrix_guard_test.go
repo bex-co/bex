@@ -312,7 +312,7 @@ var secretMints = map[string]string{
 	"deploys.Service.GetDeployHook":                    "",
 	"deploys.Service.RegenerateDeployHook":             "",
 	"postgres.Service.CreateUser":                      "postgres.Service.createUser",
-	"sandbox.Service.UpdateGroupCredential":            "", // a new domain without the value
+	"sandbox.Service.authorizeStoredSecretMove":        "", // sends a stored secret to another domain
 }
 
 // otherMints are the rest of classGateCensus, by why bex.write is enough.

@@ -52,10 +52,38 @@ type secretMintFixture struct {
 }
 
 // movedCredential is the sandbox credential the fixture stores, in
-// mintSandboxGroup.
+// mintSandboxGroup: one secret, on first.example.com in version 1,
+// second.example.com in version 2 and third.example.com in version 3.
 const movedCredential = "openai"
 
-var mintSandboxGroup = ids.New(ids.SandboxGroup)
+var (
+	mintSandboxGroup    = ids.New(ids.SandboxGroup)
+	movedCredentialPath = "/v1/sandbox-groups/" + mintSandboxGroup + "/credentials/" + movedCredential
+)
+
+// surfaceCall is one call secretMintFixture.call sends: op names the surface
+// and the operation, path is REST's, and body is REST's body, GraphQL's
+// document or MCP's arguments.
+type surfaceCall struct{ op, path, body string }
+
+// credentialMoves send movedCredential's stored secret to another domain, by
+// an update without its value and by a restore, on every surface.
+func credentialMoves() []surfaceCall {
+	return append([]surfaceCall{
+		{"REST PATCH /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}", movedCredentialPath, `{"domain":"rest.example.com"}`},
+		{"GQL Mutation.updateSandboxGroupCredential", "", fmt.Sprintf(`mutation { updateSandboxGroupCredential(sandboxGroupId: %q, id: %q, input: {domain: "gql.example.com"}) { id } }`, mintSandboxGroup, movedCredential)},
+		{"MCP update_sandbox_group_credential", "", fmt.Sprintf(`{"sandboxGroupId":%q,"credentialId":%q,"domain":"mcp.example.com"}`, mintSandboxGroup, movedCredential)},
+	}, credentialRestores(1, 2, 1)...)
+}
+
+// credentialRestores restore a version of movedCredential on each surface.
+func credentialRestores(rest, gql, mcp int) []surfaceCall {
+	return []surfaceCall{
+		{"REST POST /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}/restore", movedCredentialPath + "/restore", fmt.Sprintf(`{"versionId":%d}`, rest)},
+		{"GQL Mutation.restoreSandboxGroupCredential", "", fmt.Sprintf(`mutation { restoreSandboxGroupCredential(sandboxGroupId: %q, id: %q, versionId: %d) { id } }`, mintSandboxGroup, movedCredential, gql)},
+		{"MCP restore_sandbox_group_credential", "", fmt.Sprintf(`{"sandboxGroupId":%q,"credentialId":%q,"versionId":%d}`, mintSandboxGroup, movedCredential, mcp)},
+	}
+}
 
 // movingKey is an API key an Admin made to manage sandbox credentials alone.
 const movingKey = "key-moves-credentials"
@@ -87,10 +115,15 @@ func newSecretMintFixture(t *testing.T) *secretMintFixture {
 	if err := f.binds.BindKey(t.Context(), key.ID, "tea-a", ""); err != nil {
 		t.Fatal(err)
 	}
-	session := core.Identity{Subject: bexClient().Subject, Method: core.MethodSession}
+	session := sessionOf(bexClient().Subject)
 	if status, out := restAs(t, f.srv, session, http.MethodPost, "/v1/sandbox-groups/"+mintSandboxGroup+"/credentials",
-		fmt.Sprintf(`{"id":%q,"domain":"api.example.com","value":"stored","injection":{"type":"header","name":"Authorization"}}`, movedCredential)); status != http.StatusCreated {
+		fmt.Sprintf(`{"id":%q,"domain":"first.example.com","value":"stored","injection":{"type":"header","name":"Authorization"}}`, movedCredential)); status != http.StatusCreated {
 		t.Fatalf("storing a sandbox credential = %d %v", status, out)
+	}
+	for _, domain := range []string{"second.example.com", "third.example.com"} {
+		if status, out := restAs(t, f.srv, session, http.MethodPatch, movedCredentialPath, fmt.Sprintf(`{"domain":%q}`, domain)); status != http.StatusOK {
+			t.Fatalf("moving the sandbox credential to %s = %d %v", domain, status, out)
+		}
 	}
 	return f
 }
@@ -109,12 +142,12 @@ func (f *secretMintFixture) credentials(t *testing.T) string {
 }
 
 // Each verb that hands out a credential which reads what bex.sensitive guards,
-// and a sandbox credential's move to another domain without its value, asks an
-// OAuth token for that scope, with one refusal on every surface, and a
-// refused call leaves every credential as it was (ADR012 §7). The CLI's token
-// holds the scope, and a dashboard session carries none to check. Nor does an
-// API key, which may only make the move: Render's keys manage sandbox
-// credentials, and no key creates a key.
+// and a sandbox credential's move to another domain without its value, by an
+// update or a restore, asks an OAuth token for that scope, with one refusal on
+// every surface, and a refused call leaves every credential as it was (ADR012
+// §7). The CLI's token holds the scope, and a dashboard session carries none to
+// check. Nor does an API key, which may only make the move: Render's keys
+// manage sandbox credentials, and no key creates a key.
 func TestSecretMintsAskForTheSensitiveScope(t *testing.T) {
 	cliGrant, err := core.NormalizeOAuthGrant(cliauth.DeviceGrantScope, nil, bexClientID, "")
 	if err != nil {
@@ -138,8 +171,7 @@ func TestSecretMintsAskForTheSensitiveScope(t *testing.T) {
 	} {
 		t.Run(caller.name, func(t *testing.T) {
 			f := newSecretMintFixture(t)
-			type call struct{ op, path, body string }
-			mints := []call{
+			mints := []surfaceCall{
 				{"REST POST /v1/api-keys", "/v1/api-keys", `{"name":"ci"}`},
 				{"GQL Mutation.createApiKey", "", `mutation { createApiKey(name: "ci") { id } }`},
 				{"MCP create_api_key", "", `{"name":"ci"}`},
@@ -155,15 +187,10 @@ func TestSecretMintsAskForTheSensitiveScope(t *testing.T) {
 				{"GQL Mutation.regenerateDeployHook", "", `mutation { regenerateDeployHook(serviceId: "web") { url } }`},
 				{"MCP regenerate_deploy_hook", "", `{"serviceId":"web"}`},
 			}
-			moves := []call{
-				{"REST PATCH /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}", "/v1/sandbox-groups/" + mintSandboxGroup + "/credentials/" + movedCredential, `{"domain":"rest.example.com"}`},
-				{"GQL Mutation.updateSandboxGroupCredential", "", fmt.Sprintf(`mutation { updateSandboxGroupCredential(sandboxGroupId: %q, id: %q, input: {domain: "gql.example.com"}) { id } }`, mintSandboxGroup, movedCredential)},
-				{"MCP update_sandbox_group_credential", "", fmt.Sprintf(`{"sandboxGroupId":%q,"credentialId":%q,"domain":"mcp.example.com"}`, mintSandboxGroup, movedCredential)},
-			}
 			if caller.movesOnly {
 				mints = nil
 			}
-			for _, call := range slices.Concat(mints, moves) {
+			for _, call := range slices.Concat(mints, credentialMoves()) {
 				if err := f.binds.SetKeyGrant(t.Context(), f.keyID, core.KeyGrant{}); err != nil {
 					t.Fatal(err)
 				}
@@ -177,6 +204,35 @@ func TestSecretMintsAskForTheSensitiveScope(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An app a person connected with OAuth, whatever scopes they approved, leaves a
+// sandbox credential's stored secret on the domain it is on, by an update or a
+// restore, with one refusal on every surface (ADR012 §7). A restore that keeps
+// the domain is the app's as before.
+func TestAConnectedAppKeepsASandboxCredentialsDomain(t *testing.T) {
+	f := newSecretMintFixture(t)
+	stored := func() (domain string, versions int) {
+		c := f.boxes.byCred[movedCredential]
+		return c.cred.Config.Domain, len(c.versions)
+	}
+	domain, versions := stored()
+	for _, call := range credentialMoves() {
+		answer, _ := f.call(t, connectedAgent(), call.op, call.path, call.body)
+		if !strings.Contains(answer, "FORBIDDEN") || !strings.Contains(answer, connectedAppRefusal) {
+			t.Errorf("%s = %s, want FORBIDDEN %q", call.op, answer, connectedAppRefusal)
+		}
+		if d, v := stored(); d != domain || v != versions {
+			t.Fatalf("%s left the credential on %s at %d versions, want %s at %d", call.op, d, v, domain, versions)
+		}
+	}
+	for _, call := range credentialRestores(3, 3, 3) {
+		answer, _ := f.call(t, connectedAgent(), call.op, call.path, call.body)
+		versions++
+		if d, v := stored(); d != domain || v != versions {
+			t.Fatalf("%s on the same domain left the credential on %s at %d versions, want %s at %d: %s", call.op, d, v, domain, versions, answer)
+		}
 	}
 }
 

@@ -38,7 +38,7 @@ type CredentialStore interface {
 	ListSandboxGroupCredentialVersions(ctx context.Context, workspaceID, groupID, credID string) ([]store.SandboxCredentialVersion, error)
 	CreateSandboxGroupCredential(ctx context.Context, workspaceID, groupID, credID string, prepare store.SandboxCredentialPrepareCreateFn) (store.SandboxCredential, string, error)
 	UpdateSandboxGroupCredential(ctx context.Context, workspaceID, groupID, credID string, prepare store.SandboxCredentialPrepareUpdateFn) (store.SandboxCredential, []string, string, error)
-	RestoreSandboxGroupCredential(ctx context.Context, workspaceID, groupID, credID string, targetVersionID int64, updatedBy string) (store.SandboxCredential, []string, error)
+	RestoreSandboxGroupCredential(ctx context.Context, workspaceID, groupID, credID string, targetVersionID int64, updatedBy string, moveSecret error) (store.SandboxCredential, []string, error)
 	DeleteSandboxGroupCredential(ctx context.Context, workspaceID, groupID, credID string, onBeforeCommit func(ctx context.Context, secretRefs []string) error) ([]string, bool, error)
 }
 
@@ -385,16 +385,25 @@ func (s *Service) CreateGroupCredential(ctx context.Context, groupID string, req
 	return s.credentialView(ctx, created)
 }
 
+// authorizeStoredSecretMove decides whether the caller may send a credential's
+// stored secret to another domain, by an update that names one without a value
+// or by a restore. It takes the export class (ADR012 §7, w33/m975), as
+// repointing a webhook does, and asks an OAuth token for bex.sensitive, as
+// revealing a secret does. Render's keys may manage sandbox credentials, so
+// an attributed key passes; a delegated third-party client does not.
+func (s *Service) authorizeStoredSecretMove(ctx context.Context) error {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return err
+	}
+	return s.RequireVerbCapability(ctx, core.RelCanViewSensitive)
+}
+
 // UpdateGroupCredential updates a credential with split RBAC (ADR122 D4):
 // Developers (`can_create`) may update `injection`, `methods`, `paths`, and
 // `enabled`; changing `domain` or `value` requires an Admin (`can_manage`).
 //
-// Moving a credential to another domain without resending its value sends the
-// stored secret to a host the caller names, which nobody who set it chose:
-// that branch alone takes the export class (ADR012 §7, w33/m975), as
-// repointing a webhook does, and asks an OAuth token for bex.sensitive, as
-// revealing a secret does. Render's keys may manage sandbox credentials, so
-// an attributed key passes; a delegated third-party client does not.
+// Moving a credential to another domain without resending its value moves the
+// stored secret: that branch alone asks authorizeStoredSecretMove.
 func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID string, req UpdateGroupCredentialRequest) (GroupCredential, error) {
 	rel := core.RelCanCreate
 	if req.Domain != nil || req.Value != nil {
@@ -408,9 +417,7 @@ func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID str
 	// and applied inside it once the stored domain is known to differ.
 	var moveSecret error
 	if req.Domain != nil && req.Value == nil {
-		if moveSecret = s.AuthorizeExportClass(ctx); moveSecret == nil {
-			moveSecret = s.RequireVerbCapability(ctx, core.RelCanViewSensitive)
-		}
+		moveSecret = s.authorizeStoredSecretMove(ctx)
 	}
 	if err := ValidateCredentialID(credID); err != nil {
 		return GroupCredential{}, err
@@ -581,7 +588,8 @@ func (s *Service) ListGroupCredentialVersions(ctx context.Context, groupID, cred
 
 // RestoreGroupCredential restores a retained credential version as a new
 // current version with a higher monotonic ID and `restoredFromVersionId` set.
-// Requires Admin (`can_manage`).
+// Requires Admin (`can_manage`), and authorizeStoredSecretMove when the version
+// sends its secret to another domain, as the same move by an update does.
 func (s *Service) RestoreGroupCredential(ctx context.Context, groupID, credID string, versionID int64) (GroupCredential, error) {
 	ctx, group, err := s.credentialGroup(ctx, groupID, core.RelCanManage)
 	if err != nil {
@@ -600,8 +608,14 @@ func (s *Service) RestoreGroupCredential(ctx context.Context, groupID, credID st
 	if err != nil {
 		return GroupCredential{}, err
 	}
-	restored, evictedRefs, err := s.Credentials.RestoreSandboxGroupCredential(ctx, group.WorkspaceID, group.ID, credID, versionID, actor)
+	// Asked here, outside the store's transaction, and applied inside it once
+	// the restore is known to move the secret.
+	moveSecret := s.authorizeStoredSecretMove(ctx)
+	restored, evictedRefs, err := s.Credentials.RestoreSandboxGroupCredential(ctx, group.WorkspaceID, group.ID, credID, versionID, actor, moveSecret)
 	if err != nil {
+		if core.IsPublicError(err) {
+			return GroupCredential{}, err
+		}
 		return GroupCredential{}, mapCredentialStoreErr(err, credID, versionID)
 	}
 	s.purgeEvictedSecretRefs(ctx, group.WorkspaceID, group.ID, credID, evictedRefs)

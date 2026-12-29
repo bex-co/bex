@@ -431,7 +431,7 @@ func (m *memCredStore) UpdateSandboxGroupCredential(ctx context.Context, workspa
 	return rec.cred, evicted, wroteNewRef, nil
 }
 
-func (m *memCredStore) RestoreSandboxGroupCredential(_ context.Context, workspaceID, groupID, credID string, targetVersionID int64, updatedBy string) (store.SandboxCredential, []string, error) {
+func (m *memCredStore) RestoreSandboxGroupCredential(_ context.Context, workspaceID, groupID, credID string, targetVersionID int64, updatedBy string, moveSecret error) (store.SandboxCredential, []string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.creds[groupID][credID]
@@ -447,6 +447,15 @@ func (m *memCredStore) RestoreSandboxGroupCredential(_ context.Context, workspac
 	}
 	if target == nil {
 		return store.SandboxCredential{}, nil, store.ErrSandboxCredentialVersionNotFound
+	}
+	secretDomain := ""
+	for _, v := range rec.versions { // oldest first
+		if v.SecretRef == target.SecretRef {
+			secretDomain = v.Config.Domain
+		}
+	}
+	if d := target.Config.Domain; moveSecret != nil && (d != rec.cred.Config.Domain || d != secretDomain) {
+		return store.SandboxCredential{}, nil, moveSecret
 	}
 	now := time.Now().UTC()
 	from := targetVersionID
