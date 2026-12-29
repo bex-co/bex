@@ -187,6 +187,7 @@ func staticPairHopOrder(t *testing.T, tlsBase, source string) {
 			t.Errorf("%s over HTTPS: %+v; want one answer with the fields %q", method, answers, want)
 		}
 	}
+	h2HeaderNames(t, tlsBase, http.MethodGet, "/stored") // a HEAD before any GET would name a length
 	for method, want := range map[string][]string{
 		http.MethodGet:  {":status", "date", "content-type", "content-length", "location", "cf-cache-status", "vary", "server", "cf-ray"},
 		http.MethodHead: {":status", "date", "content-type", "location", "cf-cache-status", "vary", "server", "cf-ray"},

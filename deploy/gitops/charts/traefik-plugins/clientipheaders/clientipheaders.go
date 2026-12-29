@@ -88,9 +88,10 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"hash/maphash"
+	"hash/fnv"
 	"html"
 	"io"
 	"mime"
@@ -246,6 +247,9 @@ type sanitizer struct {
 func New(_ context.Context, next http.Handler, config *Config, _ string) (http.Handler, error) {
 	if config != nil && config.HTTPSRedirect {
 		startHold()
+		if config.StaticSite {
+			redirectPeersOnce.Do(func() { go redirectPeers.run() })
+		}
 		return &httpsRedirect{
 			next:       next,
 			staticSite: config.StaticSite,
@@ -925,10 +929,13 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, from, t
 		// case; a web service's 301 does not.
 		status = "BYPASS"
 		hdr["Vary"] = []string{"accept-encoding"}
-		if !staticRedirects.mark(redirectKey(r, from)) && r.Method == http.MethodHead {
-			// The length of the body http.Redirect writes to a GET.
-			body := "<a href=\"" + html.EscapeString(target) + "\">" + http.StatusText(code) + "</a>.\n\n"
-			hdr["Content-Length"] = []string{strconv.Itoa(len(body))}
+		if key := redirectKey(r, from); !staticRedirects.mark(key) {
+			redirectPeers.send(key)
+			if r.Method == http.MethodHead {
+				// The length of the body http.Redirect writes to a GET.
+				body := "<a href=\"" + html.EscapeString(target) + "\">" + http.StatusText(code) + "</a>.\n\n"
+				hdr["Content-Length"] = []string{strconv.Itoa(len(body))}
+			}
 		}
 	}
 	if h.staticSite && r.Method == http.MethodPut {
@@ -945,18 +952,17 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, from, t
 	http.Redirect(w, r, target, code)
 }
 
-// redirectMarks are the paths whose static-site 301 this edge pod has answered
-// to a GET or a HEAD. Render's names its body's Content-Length to the first
-// HEAD of a path, and none to a HEAD after it or after a GET, whatever the
-// query (captured 2026-12-29 on port 80 of 4 static sites and on 52 pairs'
-// hop on, w8-routine/556).
+// redirectMarks are the paths whose static-site 301 the edge has answered to a
+// GET or a HEAD, by redirectKey. Render's names its body's Content-Length to
+// the first HEAD of a path, and none to a HEAD after it or after a GET,
+// whatever the query (captured 2026-12-29 on port 80 of 4 static sites and on
+// 52 pairs' hop on, w8-routine/556).
 //
 // They are bounded by two sets, of which the older goes when the newer is
 // full: a flood of paths forgets the oldest only, and nothing walks a set in
 // the interpreter. A path that is forgotten names its length once more.
 type redirectMarks struct {
 	mu           sync.Mutex
-	seed         maphash.Seed
 	newer, older map[uint64]bool
 }
 
@@ -964,7 +970,7 @@ type redirectMarks struct {
 const maxRedirectMarks = 1 << 14
 
 func newRedirectMarks() *redirectMarks {
-	return &redirectMarks{seed: maphash.MakeSeed(), newer: map[uint64]bool{}, older: map[uint64]bool{}}
+	return &redirectMarks{newer: map[uint64]bool{}, older: map[uint64]bool{}}
 }
 
 // staticRedirects is shared by every static site's redirect instance: Traefik
@@ -973,29 +979,131 @@ func newRedirectMarks() *redirectMarks {
 var staticRedirects = newRedirectMarks()
 
 // mark marks key, and reports whether it was marked.
-func (m *redirectMarks) mark(key string) bool {
-	k := maphash.String(m.seed, key)
+func (m *redirectMarks) mark(key uint64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.newer[k] {
+	if m.newer[key] {
 		return true
 	}
-	marked := m.older[k]
+	marked := m.older[key]
 	if len(m.newer) >= maxRedirectMarks {
 		m.newer, m.older = map[uint64]bool{}, m.newer
 	}
-	m.newer[k] = true
+	m.newer[key] = true
 	return marked
 }
 
-// redirectKey is the key of r's redirect from host: its scheme, host and
-// path, as in Cloudflare's cache key, which here leaves out the query.
-func redirectKey(r *http.Request, host string) string {
+// redirectKey is a hash of the scheme, host and path of r, a request to host,
+// as in Cloudflare's cache key, which here leaves out the query. Every edge pod
+// makes the same one.
+func redirectKey(r *http.Request, host string) uint64 {
 	scheme := "https://"
 	if plainHTTP(r) {
 		scheme = "http://"
 	}
-	return scheme + host + r.URL.EscapedPath()
+	h := fnv.New64a()
+	_, _ = io.WriteString(h, scheme+host+r.URL.EscapedPath())
+	return h.Sum64()
+}
+
+// markPeers shares marks among the edge's pods, each in a datagram of its own:
+// the load balancer hands a client's next connection to another pod, which
+// would name a path's length again. One that is lost costs that and no more.
+// A pod takes datagrams only from the others that lookup lists, and opens no
+// port while it is the only one.
+type markPeers struct {
+	marks  *redirectMarks
+	listen string                   // the UDP address this pod receives on, and sends from
+	lookup func() ([]string, error) // every pod's address, its own among them
+	mu     sync.Mutex
+	conn   net.PacketConn
+	peers  map[string]net.Addr // replaced whole, never changed
+}
+
+const (
+	// redirectPeersHost is the headless Service that lists the edge's Ready
+	// pods (base/values/traefik.values.yaml), and redirectPeersPort the port
+	// they share their marks on.
+	redirectPeersHost  = "traefik-peers.traefik.svc.cluster.local"
+	redirectPeersPort  = "9103"
+	redirectPeersEvery = 5 * time.Second
+)
+
+var (
+	redirectPeers     = &markPeers{marks: staticRedirects, listen: ":" + redirectPeersPort, lookup: lookupRedirectPeers}
+	redirectPeersOnce sync.Once
+)
+
+func lookupRedirectPeers() ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), redirectPeersEvery)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupHost(ctx, redirectPeersHost)
+	addrs := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		addrs = append(addrs, net.JoinHostPort(ip, redirectPeersPort))
+	}
+	return addrs, err
+}
+
+func (p *markPeers) run() {
+	for {
+		p.refresh()
+		time.Sleep(redirectPeersEvery)
+	}
+}
+
+// refresh looks the peers up; a lookup that fails keeps the last ones.
+func (p *markPeers) refresh() {
+	addrs, err := p.lookup()
+	if err != nil {
+		return
+	}
+	peers := map[string]net.Addr{}
+	for _, addr := range addrs {
+		if a, err := net.ResolveUDPAddr("udp", addr); err == nil {
+			peers[a.String()] = a
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.peers = peers
+	if p.conn == nil && len(peers) > 1 {
+		if conn, err := net.ListenPacket("udp", p.listen); err == nil {
+			p.conn = conn
+			go p.receive(conn)
+		}
+	}
+}
+
+func (p *markPeers) receive(conn net.PacketConn) {
+	buf := make([]byte, 9) // a byte more than a mark, which a longer datagram fills
+	for {
+		n, from, err := conn.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		p.mu.Lock()
+		_, known := p.peers[from.String()]
+		p.mu.Unlock()
+		if known && n == 8 {
+			p.marks.mark(binary.BigEndian.Uint64(buf[:8]))
+		}
+	}
+}
+
+// send tells the other pods that this one marked key.
+func (p *markPeers) send(key uint64) {
+	p.mu.Lock()
+	conn, peers := p.conn, p.peers
+	p.mu.Unlock()
+	if conn == nil {
+		return
+	}
+	mark := make([]byte, 8)
+	binary.BigEndian.PutUint64(mark, key)
+	for _, addr := range peers {
+		_, _ = conn.WriteTo(mark, addr)
+	}
 }
 
 func plainHTTP(r *http.Request) bool {

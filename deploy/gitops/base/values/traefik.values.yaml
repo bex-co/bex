@@ -19,7 +19,7 @@ deployment:
     - name: bex-client-ip-headers-plugin
       configMap:
         # Content-hashed like the egress plugin above (w8/m123).
-        name: bex-client-ip-headers-plugin-7ck6777hh5
+        name: bex-client-ip-headers-plugin-cfg5ktcmtt
     - name: bex-s3-metadata-case-plugin
       configMap:
         # Content-hashed like the two above (w21/113): the S3 gateway's route
@@ -393,3 +393,22 @@ extraObjects:
       headers:
         customResponseHeaders:
           Server: cloudflare
+  # The edge's Ready pods, one DNS record each: the client-identity plugin
+  # tells the others, over UDP, which static-site paths it has redirected
+  # (clientipheaders.go's markPeers, w8-routine/556). An edge of one pod sends
+  # nothing and opens no port.
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: traefik-peers
+      namespace: traefik
+    spec:
+      clusterIP: None
+      selector:
+        app.kubernetes.io/instance: traefik-traefik
+        app.kubernetes.io/name: traefik
+      ports:
+        - name: marks
+          protocol: UDP
+          port: 9103
+          targetPort: 9103

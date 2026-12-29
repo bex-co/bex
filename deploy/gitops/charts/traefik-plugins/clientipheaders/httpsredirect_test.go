@@ -295,26 +295,88 @@ func TestStaticSiteRedirectNamesItsLengthToAPathsFirstHead(t *testing.T) {
 // not.
 func TestRedirectMarksForgetTheOldest(t *testing.T) {
 	m := newRedirectMarks()
-	flood := func(name string, n int) {
+	const kept, idle, a, b = 1, 2, 1 << 20, 1 << 21
+	flood := func(first uint64, n int) {
 		for i := 0; i < n; i++ { // Yaegi v0.16.1 has no range over an int
-			m.mark(name + strconv.Itoa(i))
+			m.mark(first + uint64(i))
 		}
 		if len(m.newer) > maxRedirectMarks || len(m.older) > maxRedirectMarks {
 			t.Fatalf("%d and %d paths marked, want at most %d in each set", len(m.newer), len(m.older), maxRedirectMarks)
 		}
 	}
-	m.mark("kept")
-	m.mark("idle")
-	flood("a", maxRedirectMarks)
-	if !m.mark("kept") {
+	m.mark(kept)
+	m.mark(idle)
+	flood(a, maxRedirectMarks)
+	if !m.mark(kept) {
 		t.Error("a path was forgotten before as many new ones came as a set holds")
 	}
-	flood("b", maxRedirectMarks)
-	if !m.mark("kept") || !m.mark("b"+strconv.Itoa(maxRedirectMarks-1)) {
+	flood(b, maxRedirectMarks)
+	if !m.mark(kept) || !m.mark(b+maxRedirectMarks-1) {
 		t.Error("a path asked for again, or the newest, was forgotten")
 	}
-	if m.mark("idle") {
+	if m.mark(idle) {
 		t.Error("the oldest path was never forgotten")
+	}
+}
+
+// w8-routine/556: a path one edge pod redirects is marked on the others within
+// a moment, so a client's next HEAD names no length at whichever pod it
+// reaches. A pod takes no mark from an address that is not one of theirs, or
+// of another size, and one that is alone opens no port.
+func TestRedirectMarksReachTheOtherPods(t *testing.T) {
+	// Two pods, and a stranger, on ports of their own.
+	free := func() string {
+		c, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		return c.LocalAddr().String()
+	}
+	addrs := []string{free(), free()}
+	pod := func(listen string, listed ...string) *markPeers {
+		p := &markPeers{marks: newRedirectMarks(), listen: listen, lookup: func() ([]string, error) { return listed, nil }}
+		p.refresh()
+		return p
+	}
+	one, two := pod(addrs[0], addrs...), pod(addrs[1], addrs...)
+	defer func() { _ = one.conn.Close(); _ = two.conn.Close() }()
+	marked := func(p *markPeers, key uint64) bool {
+		p.marks.mu.Lock()
+		defer p.marks.mu.Unlock()
+		return p.marks.newer[key]
+	}
+
+	stranger, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stranger.Close() }()
+	_, _ = stranger.WriteTo([]byte{0, 0, 0, 0, 0, 0, 0, 1}, two.peers[addrs[1]])
+	_, _ = one.conn.WriteTo([]byte{0, 0, 0, 0, 0, 0, 0, 2, 0}, two.peers[addrs[1]])
+	_, _ = one.conn.WriteTo([]byte{3}, two.peers[addrs[1]])
+	one.send(4)
+	for i := 0; i < 500 && !marked(two, 4); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !marked(two, 4) {
+		t.Fatal("a mark never reached the other pod")
+	}
+	for key := uint64(0); key < 4; key++ { // sent before it, so read before it
+		if marked(two, key) {
+			t.Errorf("mark %d was taken from a stranger, or from a datagram that is no mark", key)
+		}
+	}
+
+	alone := pod(free(), addrs[0])
+	alone.send(5)
+	if alone.conn != nil {
+		t.Error("a pod that is alone opened a port")
+	}
+	one.lookup = func() ([]string, error) { return nil, io.EOF }
+	one.refresh()
+	if len(one.peers) != 2 {
+		t.Error("a lookup that failed dropped the peers")
 	}
 }
 

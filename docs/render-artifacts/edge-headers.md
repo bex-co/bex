@@ -733,7 +733,7 @@ A static site's `301` names a `Content-Length` to the first `HEAD` of a path ([�
 
 ### A redirect's `Content-Length` to a `HEAD` (w8-routine/556)
 
-**Captured:** 2026-12-29 11:33–12:04 UTC, a new connection per request, all through `SJC`: port 80 of the static sites `vue`, `hugo`, `gatsby` and `jekyll` (`.onrender.com`), and the hop on to the canonical host of 52 static sites' www/apex pairs, found through their public `render.yaml`s (their names are left out), over HTTPS on HTTP/1.1, and on HTTP/2 for 3 of them.
+**Captured:** 2026-12-29 11:33–12:39 UTC, a new connection per request, all through `SJC`: port 80 of the static sites `vue`, `hugo`, `gatsby` and `jekyll` (`.onrender.com`), and the hop on to the canonical host of 52 static sites' www/apex pairs, found through their public `render.yaml`s (their names are left out), over HTTPS on HTTP/1.1, and on HTTP/2 for 3 of them.
 
 A static site's `301` names its body's `Content-Length` to the first `HEAD` of a path, the length a `GET` of the same URL reads (70 for `/p556-a-vue` on `vue`), and none to a `HEAD` after it. What leaves a path's next `HEAD` with none:
 
@@ -746,11 +746,11 @@ A static site's `301` names its body's `Content-Length` to the first `HEAD` of a
 | port 80's redirect before the hop on, over HTTPS, of the same host and path, or the hop on before port 80's (52 of 52 pairs each way) | the length |
 | the site's own answer over HTTPS before port 80's | the length |
 
-Render keeps a path for 30 minutes at least, but not every one: of 132 paths redirected once and then asked for with a `HEAD` once, 1 to 30 minutes later, 131 read none, all six at 1,805 s among them, and one named its length again, after 1,207 s. So did `vue`'s root within 24 minutes on the same day ([w8-routine/549](../../.pm/w8-routine/done/549.md)).
+Render forgets a path now and then, at no fixed age: of 208 paths redirected once and then asked for with a `HEAD` once, 1 to 65 minutes later, 202 read none, five of the six at 3,902 s among them, and six named their length again, after 1,207, 1,621, 1,913, 2,408 (two) and 3,902 s. So did `vue`'s root within 24 minutes on the same day ([w8-routine/549](../../.pm/w8-routine/done/549.md)).
 
 A web service's `301` names none.
 
-**bex answered** every `HEAD` with none, as Go's `http.Redirect` writes none. **bex answers** as Render does since the edge plugin remembers the paths whose static-site `301` it has answered to a `GET` or a `HEAD` (`redirectMarks`), by scheme, host and path. `TestStaticSiteRedirectNamesItsLengthToAPathsFirstHead` pins the rows, and `TestStaticSiteHeaderOrderOnTheDeployedTraefik` (port 80), `TestHostRedirectOnTheDeployedTraefik` (the hop on, over HTTP/1.1 and HTTP/2) and `TestHTTPSRedirectOnTheDeployedTraefik` read the answer on bex's build. Two differences stay: each of the edge's Traefik pods remembers its own, where Render's two addresses share one memory, so a path's `HEAD`s name the length once per pod; and a pod forgets a path only after 16,384 others, or when it restarts.
+**bex answered** every `HEAD` with none, as Go's `http.Redirect` writes none. **bex answers** as Render does since the edge plugin remembers the paths whose static-site `301` it has answered to a `GET` or a `HEAD` (`redirectMarks`), by scheme, host and path. `TestStaticSiteRedirectNamesItsLengthToAPathsFirstHead` pins the rows, and `TestStaticSiteHeaderOrderOnTheDeployedTraefik` (port 80), `TestHostRedirectOnTheDeployedTraefik` (the hop on, over HTTP/1.1 and HTTP/2) and `TestHTTPSRedirectOnTheDeployedTraefik` read the answer on bex's build. The edge's pods tell each other the paths they redirect, a hash in a UDP datagram to each address the headless Service `traefik-peers` lists (`markPeers`), as Render's two addresses share one memory: the load balancer hands a client's next connection to another pod, and with a memory of its own each of the three pods named a path's length once (12:27 UTC, `dab98f50b9`). A pod forgets a path after 16,384 others, or when it restarts. `TestRedirectMarksReachTheOtherPods` pins the sharing.
 
 ### Over HTTP/2 (w8-routine/536)
 
