@@ -1,6 +1,6 @@
 # Platform backup age-key rotation
 
-This is the rotation procedure for ADR050 Tier A: etcd, OpenBao, and paid KeyValue backups. It does not rotate S3 credentials, OpenBao unseal keys, Barman/Postgres SSE, or the separate disk-snapshot age keypair (ADR082). The private identities stay in operator `.env` / GitHub Actions custody; only public recipients enter Git or the cluster.
+This is the rotation procedure for ADR050 Tier A: etcd, OpenBao, Prometheus, and paid KeyValue backups. It does not rotate S3 credentials, OpenBao unseal keys, Barman/Postgres SSE, or the separate disk-snapshot age keypair (ADR082). The private identities stay in operator `.env` / GitHub Actions custody; only public recipients enter Git or the cluster.
 
 ## Rotation contract
 
@@ -38,24 +38,30 @@ The enabled surfaces are:
 
 | Writer | Recipient source |
 | --- | --- |
-| etcd | `kube-system/bex-backup-age` ConfigMap, `AGE_PUBLIC_KEY` |
-| OpenBao | `secrets/bex-backup-age` ConfigMap, `AGE_PUBLIC_KEY` |
+| etcd | `kube-system/bex-backup-age` ConfigMap, `AGE_PUBLIC_KEY`, committed in `deploy/gitops/overlays/prod/backup-age-key.yaml` |
+| OpenBao | `secrets/bex-backup-age`, in the same file |
+| Prometheus | `monitoring/bex-backup-age`, in the same file |
 | paid KeyValue | operator `BEX_BACKUP_AGE_PUBLIC_KEY`, committed in `lego/operator/config/prod/kustomization.yaml` |
 
-Load the new **public** recipient into the command environment from its custodied file, then replace the two ConfigMaps using the explicit target context:
+Change all four in Git, in one commit. Do not edit the ConfigMaps with `kubectl`: Argo CD puts back what Git holds. Load the new **public** recipient from its custodied file and replace the old one in both files:
 
 ```sh
-AGE_BACKUP_PUBLIC_KEY=$(cat "$rotation_dir/new.recipient")
-for namespace in kube-system secrets; do
-  kubectl --context "$BACKUP_KUBE_CONTEXT" -n "$namespace" create configmap bex-backup-age \
-    --from-literal=AGE_PUBLIC_KEY="$AGE_BACKUP_PUBLIC_KEY" --dry-run=client -o yaml |
-    kubectl --context "$BACKUP_KUBE_CONTEXT" apply -f -
-done
+NEW_RECIPIENT=$(cat "$rotation_dir/new.recipient") perl -pi -e 's/\bage1[a-z0-9]{58}\b/$ENV{NEW_RECIPIENT}/' \
+  deploy/gitops/overlays/prod/backup-age-key.yaml lego/operator/config/prod/kustomization.yaml
+git diff --stat -- deploy lego   # one line in the operator overlay, three in the other file
+bash scripts/gitops-checks/platform-backups-share-operator-age-key.sh
 ```
 
-Replace the public recipient in the production operator overlay, review the diff, and use the repository's authorized ship/deploy workflow. Verify the running operator deployment's public environment value and its reconciled `kvbak-*` CronJobs. Editing `.env` alone does not update the committed overlay or cluster. Do not disable encryption during cutover.
+Review the diff and use the repository's authorized ship/deploy workflow. Then verify what production holds: the three ConfigMaps, the running operator deployment's public environment value, and its reconciled `kvbak-*` CronJobs.
 
-Let already-running backup jobs finish and record the final old-recipient backup timestamp across **all three** writers. Job pods created before the cutover retain their old environment even after a ConfigMap changes. The retirement boundary begins after the last such job, not the first key edit.
+```sh
+kubectl --context "$BACKUP_KUBE_CONTEXT" get configmaps -A --field-selector metadata.name=bex-backup-age \
+  -o custom-columns=NAMESPACE:.metadata.namespace,KEY:.data.AGE_PUBLIC_KEY
+```
+
+Editing `.env` alone does not update the committed files or the cluster. Do not disable encryption during cutover.
+
+Let already-running backup jobs finish and record the final old-recipient backup timestamp across **all** writers. Job pods created before the cutover retain their old environment even after a ConfigMap changes. The retirement boundary begins after the last such job, not the first key edit.
 
 ## 3. Verify old and new restores
 
@@ -69,7 +75,7 @@ Record the rollout revision, successful object URIs/timestamps, reader identitie
 
 ADR031 currently retains **seven snapshots per Tier A prefix**, not a guaranteed seven-day lifetime. Failed, suspended, or inactive writers may leave old objects indefinitely; copied archives or retained object versions can extend that further. Postgres's 30-day retention belongs to Tier B and does not determine this key's retirement date.
 
-List every etcd/OpenBao/KeyValue backup prefix with the reader credential. Confirm every old-recipient object has expired, or retain its key as long as that object is intentionally retained. Include offline copies and any retained versions in the custody inventory. Do not delete old backups just to meet a rotation date. A calendar wait without an inventory is insufficient.
+List every etcd/OpenBao/Prometheus/KeyValue backup prefix with the reader credential. Prometheus's blocks expire by age, not by count. Confirm every old-recipient object has expired, or retain its key as long as that object is intentionally retained. Include offline copies and any retained versions in the custody inventory. Do not delete old backups just to meet a rotation date. A calendar wait without an inventory is insufficient.
 
 Only after the inventory and new-key-only restore drill pass:
 

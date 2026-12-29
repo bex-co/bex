@@ -11,6 +11,7 @@ resources:
   - grafana-cli-analytics.sealedsecret.yaml
   - grafana-product-analytics.sealedsecret.yaml
   - analytics-datasource-probe.yaml
+  - backup-age-key.yaml # bex-backup-age: the key the etcd, OpenBao and Prometheus backups encrypt to (ADR050 §1)
   - render-v1-user-namespace-admission.yaml # API-server CEL guard: every render-v1 workload runs in a pod user namespace; remove before BEX_RENDER_V1_USER_NAMESPACES (ADR089 D2)
   - sandbox-snapshot-job-admission.yaml # API-server CEL guard: the OpenSandbox controller's Jobs run the image committer on a sandbox node and nothing else (ADR042 D5)
 patches:

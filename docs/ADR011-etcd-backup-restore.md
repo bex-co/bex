@@ -33,6 +33,12 @@ source .env && kubectl -n kube-system create secret generic etcd-backup-s3 \
   --from-literal=AWS_SECRET_ACCESS_KEY="$TF_STATE_SECRET_KEY"
 ```
 
+The snapshot is encrypted before upload when `kube-system` has the `bex-backup-age` ConfigMap, and uploaded as it is when it does not. Production's is in Git (`deploy/gitops/overlays/prod/backup-age-key.yaml`) and needs no step here. On another cluster, create it from your own age public key ([ADR050](ADR050-encrypted-platform-backups.md) §1):
+
+```sh
+kubectl -n kube-system create configmap bex-backup-age --from-literal=AGE_PUBLIC_KEY="$AGE_BACKUP_PUBLIC_KEY"
+```
+
 Verify a backup landed (or trigger one now). Manual one-shot Job creation is break-glass since codex-security round-9 #2 (cluster-wide `jobs:create` is unconstrained pod-template authoring, so the routine operator credential no longer holds it) — use the admin kubeconfig from `fetch-app-kubeconfig.sh` here, not `scripts/operator-kubeconfig.sh`:
 
 ```sh

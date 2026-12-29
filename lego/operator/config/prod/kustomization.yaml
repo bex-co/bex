@@ -143,8 +143,9 @@ patches:
       # ADR050 Tier A: age recipient PUBLIC key (non-secret) — makes the paid
       # KeyValue backup Job age-encrypt each RDB before upload. The private half
       # is out-of-band (.env/CI, AGE_BACKUP_PRIVATE_KEY); empty/removed ⇒ plain
-      # upload. The etcd/OpenBao CronJobs read the same key from the out-of-band
-      # bex-backup-age ConfigMap instead (docs/ADR050-encrypted-platform-backups.md).
+      # upload. The etcd, OpenBao and Prometheus CronJobs read the same key from
+      # deploy/gitops/overlays/prod/backup-age-key.yaml instead; a GitOps check
+      # keeps the two equal (docs/ADR050-encrypted-platform-backups.md).
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:

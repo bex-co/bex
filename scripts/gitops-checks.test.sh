@@ -250,6 +250,17 @@ refuses $rights "> cluster-wide /secrets: get" \
   "$(grant bex-operator-day-to-day "" secrets get) | (select(.kind == \"ClusterRole\" and .metadata.name == \"bex-operator-day-to-day\") | .metadata.labels) = {\"servicebinding.io/controller\": \"true\"}" prod-apps
 refuses $rights "no render holds ClusterRole cluster-admin" \
   '(select(.kind == "ClusterRoleBinding" and .metadata.name == "bex-operator-day-to-day")) |= (.subjects = [{"kind": "Group", "name": "system:serviceaccounts"}] | .roleRef.name = "cluster-admin")' prod-apps
+backup_key=platform-backups-share-operator-age-key
+for ns in kube-system secrets monitoring; do
+  key_map="select(.kind == \"ConfigMap\" and .metadata.name == \"bex-backup-age\" and .metadata.namespace == \"$ns\")"
+  refuses $backup_key "< $ns age1" "del($key_map)" prod-apps
+  refuses $backup_key "> $ns age1other" "($key_map | .data.AGE_PUBLIC_KEY) = \"age1other\"" prod-apps
+done
+operator_key='(select(.kind == "Deployment") | .spec.template.spec.containers[].env[] | select(.name == "BEX_BACKUP_AGE_PUBLIC_KEY") | .value)'
+refuses $backup_key "> secrets age1" "$operator_key |= sub(\"q\", \"p\")"
+refuses $backup_key "BEX_BACKUP_AGE_PUBLIC_KEY is '', not one age public key" "$operator_key = \"\""
+refuses $backup_key "< secrets/openbao-backup" \
+  'del(select(.kind == "CronJob" and .metadata.name == "openbao-backup") | .spec.jobTemplate.spec.template.spec.initContainers[].envFrom)' argo-sources
 # refuses_workflow CHECK MESSAGE SED_EDIT: CHECK with deploy.yml changed by SED_EDIT.
 refuses_workflow() {
   sed "$3" .github/workflows/deploy.yml >"$tmp/deploy.yml"
