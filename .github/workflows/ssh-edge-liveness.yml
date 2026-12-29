@@ -348,6 +348,44 @@ jobs:
             echo "::error::the log-pipeline probe could not run (exit $PROBE_RC) — Loki or the cluster read failed, so no pipeline was assessed" >&2
           fi
           exit 1
+      # w4/881. Every tenant wildcard certificate rests on bex's own bexdns.com
+      # and one Cloudflare token, and no alert sees either fail. It shares this
+      # job for the cluster read: the token it tries is the one cert-manager
+      # holds, not a copy in GitHub. `unknown` (the registry, Cloudflare or the
+      # cluster did not answer) fails the run and leaves the issue as it is.
+      - name: Check the domain and token wildcard certificates rest on
+        id: wildcard
+        if: always()
+        run: |
+          code=0
+          bash scripts/ops/wildcard-delegation-liveness.sh > "$RUNNER_TEMP/wildcard-probe.txt" 2>&1 || code=$?
+          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/wildcard-probe.txt" > wildcard-probe.txt
+          cat wildcard-probe.txt
+          case "$code" in 0) status=ok ;; 1) status=broken ;; *) status=unknown ;; esac
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Open or update the wildcard-certificate tracking issue
+        if: always() && steps.wildcard.outputs.status == 'broken'
+        run: |
+          {
+            printf 'The fault is on the bex side, not in the DNS of a tenant. No wildcard custom domain can get or renew a certificate until it is fixed, and those already issued stop working when they expire.\n\n'
+            printf 'Probe output:\n\n```\n%s\n```\n\n' "$(cat wildcard-probe.txt)"
+            printf '%s\n' 'For the domain, renew `bexdns.com` or set its name servers back at the registrar named above. For the token, make a new Cloudflare account token with DNS Edit and Zone Read on `bexdns.com` alone, put it in `.env` and the `production-deploy` environment as `BEX_ACME_DELEGATION_DNS_TOKEN`, and install it with `BEX_SECRET_CHANGE=1 bash scripts/ops/acme-delegation-token-secret.sh`. Background: docs/ADR005-custom-domain.md, Wildcard domains.'
+          } > issue-body.md
+          bash scripts/ops/lib/tracking-issue.sh open --label wildcard-certificates-down \
+            --color B60205 --description "bex cannot issue wildcard custom domains' certificates (w4/881)" \
+            --title "Wildcard custom domains cannot renew their certificates: $(sed -n 's/^FAIL: //p' wildcard-probe.txt | head -1)" --body-file issue-body.md
+      - name: Close the wildcard-certificate tracking issue once it recovers
+        if: always() && steps.wildcard.outputs.status == 'ok'
+        run: |
+          bash scripts/ops/lib/tracking-issue.sh close --label wildcard-certificates-down --comment "bexdns.com is registered and served by Cloudflare, and cert-manager's token may edit its records again."
+      - name: Fail the run when wildcard certificates cannot be issued
+        if: always() && steps.wildcard.outputs.status != 'ok'
+        env:
+          WILDCARD_STATUS: ${{ steps.wildcard.outputs.status }}
+        run: |
+          echo "::error::what wildcard certificates rest on is $WILDCARD_STATUS; see the probe step" >&2
+          exit 1
       # Last, and only after every cluster read: admin.conf outlives the SSH key
       # because the probe needs it, so it is scrubbed here rather than above.
       - name: Scrub the cluster kubeconfig

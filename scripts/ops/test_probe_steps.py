@@ -44,6 +44,7 @@ PROBES = (
     ("isolation-matrix", "isolation-matrix", "sandbox", "verify-sandbox-isolation-live.sh"),
     ("isolation-matrix", "isolation-matrix", "broker", "verify-sandbox-isolation-live.sh"),
     ("ssh-edge-liveness", "request-logs-liveness", "probe", "request-logs-liveness.sh"),
+    ("ssh-edge-liveness", "request-logs-liveness", "wildcard", "wildcard-delegation-liveness.sh"),
 )
 
 
@@ -137,6 +138,19 @@ class ProbeSteps(unittest.TestCase):
                     returned, log = self.work.run(issue_step, {"code": "1", "down": "true"})
                     self.assertEqual(returned, 0, log)
                     self.assert_public((self.work.path / "issue").read_text(), "the issue")
+
+    def test_only_a_broken_wildcard_probe_opens_the_issue_and_only_a_healthy_one_closes_it(self):
+        every = steps("ssh-edge-liveness", "request-logs-liveness")
+        probe = next(s for s in every if s.get("id") == "wildcard")
+        self.work.script(self.work.path / "scripts/ops/wildcard-delegation-liveness.sh", PROBE)
+        for code, status in (("0", "ok"), ("1", "broken"), ("2", "unknown"), ("127", "unknown")):
+            self.work.run(probe, STUB_CODE=code)
+            self.assertEqual(self.work.outputs()["status"], status, code)
+        for action, status in (("open", "broken"), ("close", "ok")):
+            step, = (s for s in every if f"tracking-issue.sh {action} --label wildcard-" in s.get("run", ""))
+            self.assertEqual(step["if"], f"always() && steps.wildcard.outputs.status == '{status}'")
+            _, log = self.work.run(step)
+            self.assertIn("wildcard-certificates-down", (self.work.path / "issue-args").read_text(), log)
 
     def test_the_disk_inventorys_own_error_is_redacted_and_fails_the_step(self):
         self.work.script(self.work.path / "scripts/ops/service-disk-inventory.sh", PROBE)

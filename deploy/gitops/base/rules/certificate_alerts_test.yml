@@ -321,6 +321,47 @@ tests:
               summary: "Certificate traefik/onbex-wildcard is over a day past its renewal time"
               description: "cert-manager should have renewed this platform Certificate 1d 0h 59m 59s ago; it keeps serving until it expires. If several fire at once, look at cert-manager itself first (AcmeChallengeSlotsNearlyFull, CertManagerControllerUnavailable, kubectl -n cert-manager logs deploy/cert-manager). Debug one: kubectl -n traefik describe certificate onbex-wildcard; kubectl -n traefik get certificaterequest,order,challenge"
 
+  # w4/881: a wildcard custom domain fails when the tenant's _acme-challenge
+  # CNAME is wrong, so it pages no one under either name it can have:
+  # "<app>-tls" when it is the App's only host, "<app>-tls--wildcard.<base>"
+  # beside others. The datastores' wildcards also issue over DNS-01, but bex
+  # owns every record they need, so theirs pages.
+  - name: one tenant's broken wildcard pages no one, the datastores' own wildcard does
+    interval: 1m
+    input_series:
+      # Never issued.
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-only-tls", issuer_name="letsencrypt-dns01-delegated"}'
+        values: "0x1600"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-web-tls--wildcard.example.com", issuer_name="letsencrypt-dns01-delegated"}'
+        values: "0x1600"
+      # Issued, a day past its renewal time and 10d from its end.
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-old-tls", issuer_name="letsencrypt-dns01-delegated"}'
+        values: "1x1600"
+      - series: 'certmanager_certificate_renewal_timestamp_seconds{namespace="tea-abc", name="tea-abc-old-tls", issuer_name="letsencrypt-dns01-delegated"}'
+        values: "1x1600"
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="tea-abc", name="tea-abc-old-tls", issuer_name="letsencrypt-dns01-delegated"}'
+        values: "864000x1600"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="traefik", name="db-wildcard", issuer_name="datastore-dns01"}'
+        values: "1x1600"
+      - series: 'certmanager_certificate_renewal_timestamp_seconds{namespace="traefik", name="db-wildcard", issuer_name="datastore-dns01"}'
+        values: "1x1600"
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="traefik", name="db-wildcard", issuer_name="datastore-dns01"}'
+        values: "864000x1600"
+    promql_expr_test:
+      - expr: count by (alertname, severity, name) (ALERTS{alertname=~".*Cert.*", alertstate="firing", name!=""})
+        eval_time: 26h
+        exp_samples:
+          - labels: '{alertname="CertificateRenewalOverdue", severity="critical", name="db-wildcard"}'
+            value: 1
+          - labels: '{alertname="CertificateExpiringSoon", severity="warning", name="db-wildcard"}'
+            value: 1
+          - labels: '{alertname="TenantCustomDomainCertNotReady", severity="info", name="tea-abc-only-tls"}'
+            value: 1
+          - labels: '{alertname="TenantCustomDomainCertNotReady", severity="info", name="tea-abc-web-tls--wildcard.example.com"}'
+            value: 1
+          - labels: '{alertname="TenantCustomDomainCertExpiringSoon", severity="info", name="tea-abc-old-tls"}'
+            value: 1
+
   # Slots are counted per challenge, not per series: cert-manager exports one
   # series for each state a challenge can be in, and one that waits is not
   # being worked on.

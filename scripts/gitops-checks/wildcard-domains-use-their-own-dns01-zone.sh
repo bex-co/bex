@@ -31,6 +31,13 @@ if [ "$settings" != "letsencrypt-dns01-delegated verify.bexdns.com" ]; then
   echo "FAIL: production's wildcard issuer and delegation zone are '$settings', want 'letsencrypt-dns01-delegated verify.bexdns.com'" >&2
   fail=1
 fi
+# The probe that pages when the zone or the token fails asks about that zone.
+probe=scripts/ops/wildcard-delegation-liveness.sh
+probed="$(sed -n 's/^ZONE=//p' "$probe")"
+if [[ -z "$probed" || "$settings" != *".$probed" ]]; then
+  echo "FAIL: $probe asks about '$probed', not the domain of production's delegation zone" >&2
+  fail=1
+fi
 
 # The test points this at a broken copy.
 workflow="${DEPLOY_WORKFLOW:-.github/workflows/deploy.yml}"
@@ -46,9 +53,11 @@ if [ "$(sed -e 's/#.*//' scripts/production-secrets.txt | awk '$1 == "BEX_ACME_D
   echo "FAIL: BEX_ACME_DELEGATION_DNS_TOKEN must be assigned to production-deploy alone in scripts/production-secrets.txt" >&2
   fail=1
 fi
-# The issuer alone spends the token.
+# The issuer alone spends the token; the probe only asks Cloudflare whether it
+# still works.
 stray="$(git grep -lF acme-delegation-dns-token -- deploy lego scripts .github \
   | grep -vxF -e deploy/gitops/charts/cert-manager-issuers/clusterissuers.yaml -e "$installer" \
+    -e "$probe" -e scripts/ops/wildcard-delegation-liveness.test.sh \
     -e scripts/ops/dns01-token-secret.test.sh -e scripts/gitops-checks/wildcard-domains-use-their-own-dns01-zone.sh || true)"
 if [ -n "$stray" ]; then
   echo "FAIL: cert-manager/acme-delegation-dns-token is referenced outside the wildcard issuer: $stray" >&2

@@ -817,11 +817,19 @@ groups:
       # that lands as a later cert ("<app>-tls-<sub>.onbex.co") is kept
       # by the name!~onbex.co guard. (lego/types v1alpha1.TLSSecretName;
       # "onbex.co" is BEX_BASE_DOMAIN — keep in sync.)
+      # A wildcard custom domain is the tenant's too, whatever its name:
+      # alone on an App it is the first host and so "<app>-tls". Only such
+      # domains use the issuer letsencrypt-dns01-delegated, and it fails
+      # when the tenant's _acme-challenge CNAME is wrong. bex's own side of
+      # it, the bexdns.com domain and its token, is what
+      # scripts/ops/wildcard-delegation-liveness.sh watches (w4/881).
       - alert: CertificateNotReady
         expr: |
           (certmanager_certificate_ready_status{condition="True"} == 0)
           unless
           certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"}
+          unless
+          certmanager_certificate_ready_status{condition="True", issuer_name="letsencrypt-dns01-delegated"}
         for: 15m
         labels:
           severity: warning
@@ -843,7 +851,11 @@ groups:
       # issuance (DNS propagation + ACME) isn't flagged as stuck.
       - alert: TenantCustomDomainCertNotReady
         expr: |
-          certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"} == 0
+          (
+            certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"}
+            or
+            certmanager_certificate_ready_status{condition="True", issuer_name="letsencrypt-dns01-delegated"}
+          ) == 0
         for: 1h
         labels:
           severity: info
@@ -870,6 +882,8 @@ groups:
           )
           unless on (namespace, name)
           certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"}
+          unless on (namespace, name)
+          certmanager_certificate_ready_status{condition="True", issuer_name="letsencrypt-dns01-delegated"}
         for: 1h
         labels:
           severity: warning
@@ -886,6 +900,8 @@ groups:
           (time() - (certmanager_certificate_renewal_timestamp_seconds > 0) > 86400)
           unless on (namespace, name)
           certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"}
+          unless on (namespace, name)
+          certmanager_certificate_ready_status{condition="True", issuer_name="letsencrypt-dns01-delegated"}
         for: 15m
         labels:
           severity: critical
@@ -928,7 +944,11 @@ groups:
       # visible, never paged).
       - alert: TenantCustomDomainCertExpiringSoon
         expr: |
-          (certmanager_certificate_expiration_timestamp_seconds{namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"} - time()) < (14 * 24 * 3600)
+          (
+            certmanager_certificate_expiration_timestamp_seconds{namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"}
+            or
+            certmanager_certificate_expiration_timestamp_seconds{issuer_name="letsencrypt-dns01-delegated"}
+          ) - time() < (14 * 24 * 3600)
           and on (namespace, name) certmanager_certificate_ready_status{condition="True"} == 1
         for: 1h
         labels:
