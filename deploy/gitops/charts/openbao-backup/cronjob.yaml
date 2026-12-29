@@ -11,12 +11,13 @@
 #  - Runs in ns `secrets` (where OpenBao lives), as ServiceAccount bao-snapshot.
 #  - Authenticates to OpenBao via the Kubernetes auth method (role `bao-snapshot`,
 #    policy = read on sys/storage/raft/snapshot only) — set up idempotently by
-#    scripts/ops/bao-k8s-auth.sh. No root token, no static secret.
+#    scripts/ops/bao-k8s-auth.sh. No root token, no static secret. Only the
+#    snapshot step holds the ServiceAccount token, one that lasts 10 minutes.
 #  - Snapshot is ALREADY encrypted (OpenBao encrypts at rest). ADR050 Tier A adds
-#    an OPTIONAL client-side age TRANSPORT layer on top (the `encrypt` init step,
-#    gated on the bex-backup-age ConfigMap's AGE_PUBLIC_KEY) so the S3 object is
-#    also unreadable without the out-of-band private key; unset ⇒ unchanged. Keep
-#    the bucket private regardless.
+#    a client-side age TRANSPORT layer on top (the `encrypt` init step, with the
+#    bex-backup-age ConfigMap's AGE_PUBLIC_KEY) so the S3 object is also
+#    unreadable without the out-of-band private key. Without a key the step fails
+#    on production and is skipped elsewhere. Keep the bucket private regardless.
 #  - Credentials come from the `openbao-backup-s3` Secret (NOT in git), created
 #    once per cluster from .env — exact command in the runbook.
 #  - aws-cli pinned < 2.23: newer CLIs send CRC64 checksums many S3-compatibles
@@ -39,6 +40,13 @@ spec:
         spec:
           restartPolicy: Never
           serviceAccountName: bao-snapshot
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
           # w1/m19 t003: platform pool
           nodeSelector:
             bex.co/pool: platform
@@ -53,7 +61,7 @@ spec:
               command: ["/bin/sh", "-ceu"]
               args:
                 - |
-                  jwt="$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)"
+                  jwt="$(cat /var/run/secrets/openbao-login/token)"
                   # exchange the pod's SA token for a short-lived OpenBao token (k8s auth)
                   BAO_TOKEN="$(bao write -field=token auth/kubernetes/login role=bao-snapshot jwt="$jwt")"
                   export BAO_TOKEN
@@ -61,21 +69,31 @@ spec:
               env:
                 - name: BAO_ADDR
                   value: http://openbao.secrets.svc:8200
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
               volumeMounts:
+                - name: login-token
+                  mountPath: /var/run/secrets/openbao-login
+                  readOnly: true
                 - name: backup
                   mountPath: /backup
             - name: compress # separate step: the aws-cli image ships no gzip
               image: busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
               command: ["gzip", "-9", "/backup/openbao-snapshot.snap"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - name: backup
                   mountPath: /backup
             # ADR050 Tier A: client-side age encryption between compress and upload.
-            # Opt-in — runs only when AGE_PUBLIC_KEY is supplied by the OPTIONAL
-            # bex-backup-age ConfigMap in this namespace (key AGE_PUBLIC_KEY, the
-            # committed public half; the private key stays out-of-band in .env/CI,
-            # ADR050 §1). Unset/absent ConfigMap ⇒ pass-through, byte-identical to
-            # the pre-ADR050 plain .gz upload.
+            # The key is AGE_PUBLIC_KEY in this namespace's bex-backup-age ConfigMap
+            # (the public half; the private key stays out-of-band in .env/CI,
+            # ADR050 §1). Without it the step fails where AGE_REQUIRED is set, as
+            # production's overlay does, and elsewhere leaves the plain .gz.
             #
             # NO RUNTIME PACKAGE INSTALL (w1/m66 F16). This step previously ran
             # `apk add --no-cache age`, resolving code from a mutable package
@@ -94,8 +112,15 @@ spec:
                   value: "bdc69c09cbdd6cf8b1f333d372a1f58247b3a33146406333e30c0f26e8f51377"
               args:
                 - |
-                  if [ -z "${AGE_PUBLIC_KEY:-}" ]; then exit 0; fi
-                  cd /tmp
+                  if [ -z "${AGE_PUBLIC_KEY:-}" ]; then
+                    if [ "${AGE_REQUIRED:-false}" != false ]; then
+                      echo "error: bex-backup-age has no AGE_PUBLIC_KEY, which this cluster requires; nothing is uploaded" >&2
+                      exit 1
+                    fi
+                    echo "bex-backup-age has no AGE_PUBLIC_KEY; this backup is uploaded without age encryption"
+                    exit 0
+                  fi
+                  cd /backup
                   wget -q -O age.tgz \
                     "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
                   echo "${AGE_SHA256}  age.tgz" | sha256sum -c -
@@ -107,6 +132,10 @@ spec:
                 - configMapRef:
                     name: bex-backup-age
                     optional: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - name: backup
                   mountPath: /backup
@@ -114,6 +143,8 @@ spec:
             - name: upload
               image: amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2
               command: ["/bin/bash", "-ceu"]
+              env:
+                - { name: HOME, value: /backup } # aws configure writes there
               args:
                 - |
                   retain=7 # rolling window: keep the newest N snapshots
@@ -134,9 +165,17 @@ spec:
               envFrom:
                 - secretRef:
                     name: openbao-backup-s3
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - name: backup
                   mountPath: /backup
           volumes:
+            - name: login-token
+              projected:
+                sources:
+                  - serviceAccountToken: { path: token, expirationSeconds: 600 }
             - name: backup
               emptyDir: {}

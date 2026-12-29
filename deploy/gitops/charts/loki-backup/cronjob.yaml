@@ -87,6 +87,7 @@ spec:
                     name: loki-backup-s3
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - { name: work, mountPath: /work }
@@ -96,6 +97,7 @@ spec:
               command: ["python3", "-I", "/scripts/pack.py", "--data", "/data", "--cluster-ca", "/cluster/ca.crt", "--remote", "/work/remote.txt", "--out", "/work"]
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities: { drop: ["ALL"] }
               resources:
                 requests: { cpu: 100m, memory: 64Mi }
@@ -135,6 +137,7 @@ spec:
                     name: bex-backup-age
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - { name: work, mountPath: /work }
@@ -149,6 +152,7 @@ spec:
                     name: loki-backup-s3
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - { name: work, mountPath: /work }

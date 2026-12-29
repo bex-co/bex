@@ -4,7 +4,7 @@
 
 Raft's `snapshot save` takes a point-in-time, internally-consistent copy of the **already-encrypted** store while OpenBao keeps serving — no seal, no downtime.
 
-> Because the snapshot is already encrypted, [ADR050-encrypted-platform-backups.md](ADR050-encrypted-platform-backups.md) applies only its credential-scoping half (§3) here, not its Tier A encryption step.
+> The snapshot is already encrypted by OpenBao. [ADR050-encrypted-platform-backups.md](ADR050-encrypted-platform-backups.md) adds its Tier A encryption step as a second, transport layer (§2) and its credential scoping (§3).
 
 ![Architecture: in the Hetzner app cluster, Argo CD creates the openbao-backup CronJob and ServiceAccount from git; its nightly 03:45 UTC pod in the secrets namespace logs in with Kubernetes auth (role bao-snapshot), takes a Raft snapshot of OpenBao, reads credentials from the inert Secret openbao-backup-s3, and uploads to external Hetzner Object Storage (openbao-snapshots/), pruning to keep 7; for disaster recovery a human operator fetches a snapshot and runs bao operator raft snapshot restore](assets/ADR015-openbao-backup-restore.svg)
 
@@ -16,7 +16,8 @@ A CronJob `secrets/openbao-backup` (Argo app `openbao-backup` in the gitops base
 | --- | --- | --- |
 | snapshot | `openbao/openbao` (matches the chart) | Kubernetes-auth login as SA `bao-snapshot` (role → `snapshot` policy: read on `sys/storage/raft/snapshot` only), then `bao operator raft snapshot save` against `http://openbao.secrets.svc:8200` |
 | compress | `busybox` | `gzip -9` (the aws-cli image ships no gzip) |
-| upload + prune | `amazon/aws-cli` (pinned < 2.23) | upload `openbao-<UTC timestamp>.snap.gz` to `s3://$S3_BUCKET/openbao-snapshots/`, then delete all but the newest 7 |
+| encrypt | `alpine` + checksum-pinned `age` | age-encrypt to `secrets/bex-backup-age`'s `AGE_PUBLIC_KEY` ([ADR050](ADR050-encrypted-platform-backups.md) §1); without a key it fails on production and is skipped elsewhere |
+| upload + prune | `amazon/aws-cli` (pinned < 2.23) | upload `openbao-<UTC timestamp>.snap.gz.age` (`.snap.gz` when not encrypted) to `s3://$S3_BUCKET/openbao-snapshots/`, then delete all but the newest 7 |
 
 Schedule: **03:45 UTC daily** (staggered after etcd-backup's 03:15). Retention: **7 snapshots**, pruned by the job itself. The snapshot is already encrypted at rest by OpenBao; keep the bucket private regardless.
 

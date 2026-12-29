@@ -154,6 +154,30 @@ patches:
       - op: add
         path: /spec/sources/0/helm/valueFiles/-
         value: $values/deploy/gitops/overlays/prod/values/traefik.values.yaml
+  # Production's backups are encrypted or fail (ADR050 §1): without a key the
+  # charts upload as they are, which is for a cluster that has none.
+  # BackupCronJobStale then reports the missing backup. loki-backup always
+  # requires its key. scripts/gitops-checks/platform-backups-share-operator-age-key.sh
+  # runs each encrypt step without one. A JSON patch, because a strategic merge
+  # by container name would move the encrypt step ahead of the snapshot.
+  - target:
+      group: argoproj.io
+      version: v1alpha1
+      kind: Application
+      name: (etcd|openbao|prometheus)-backup
+    patch: |-
+      - op: add
+        path: /spec/source/kustomize
+        value:
+          patches:
+            - target: { kind: CronJob }
+              patch: |-
+                - op: test
+                  path: /spec/jobTemplate/spec/template/spec/initContainers/2/name
+                  value: encrypt
+                - op: add
+                  path: /spec/jobTemplate/spec/template/spec/initContainers/2/env/-
+                  value: { name: AGE_REQUIRED, value: "true" }
   # bex-tenant-pods (base) only records on production, without refusing, until
   # its rules have met every Pod production creates. By 2027-01-15, and after at
   # least seven days in which no API server counted a failed check of it

@@ -19,9 +19,13 @@
 #    stacked-etcd image when kubeadm still selects an older 3.5 patch.
 #  - Credentials come from the `etcd-backup-s3` Secret (NOT in git), created
 #    once per cluster from .env — exact command in the runbook.
-#  - Optional client-side encryption (ADR050 Tier A): the `encrypt` init step
-#    age-encrypts the snapshot before upload when the OPTIONAL bex-backup-age
-#    ConfigMap provides AGE_PUBLIC_KEY; unset ⇒ plain .gz upload (unchanged).
+#  - Client-side encryption (ADR050 Tier A): the `encrypt` init step
+#    age-encrypts the snapshot before upload to the bex-backup-age ConfigMap's
+#    AGE_PUBLIC_KEY. Without a key it fails on production, and elsewhere the
+#    upload is a plain .gz.
+#  - Only `snapshot` and `compress` run as root, without capabilities: kubeadm's
+#    client key and the snapshot etcdctl writes are readable by root alone. The
+#    archive is made readable for the stages after them.
 #  - aws-cli pinned <2.23: newer CLIs send CRC64 checksums many S3-compatibles
 #    reject (same quirk as `skip_s3_checksum` in infra/terraform/versions.tf).
 apiVersion: batch/v1
@@ -41,6 +45,13 @@ spec:
       template:
         spec:
           restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
           hostNetwork: true
           nodeSelector:
             node-role.kubernetes.io/control-plane: ""
@@ -60,6 +71,12 @@ spec:
                 - snapshot
                 - save
                 - /backup/etcd-snapshot.db
+              securityContext:
+                runAsNonRoot: false
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - name: etcd-ca-crt
                   mountPath: /etc/kubernetes/pki/etcd/ca.crt
@@ -74,16 +91,21 @@ spec:
                   mountPath: /backup
             - name: compress # separate step: neither the etcd nor aws-cli image ships gzip
               image: busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
-              command: ["gzip", "-9", "/backup/etcd-snapshot.db"]
+              command: ["/bin/sh", "-ceu", "gzip -9 /backup/etcd-snapshot.db; chmod 0644 /backup/etcd-snapshot.db.gz"]
+              securityContext:
+                runAsNonRoot: false
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - name: backup
                   mountPath: /backup
             # ADR050 Tier A: client-side age encryption between compress and upload.
-            # Opt-in — runs only when AGE_PUBLIC_KEY is supplied by the OPTIONAL
-            # bex-backup-age ConfigMap in this namespace (key AGE_PUBLIC_KEY, the
-            # committed public half; the private key stays out-of-band in .env/CI,
-            # ADR050 §1). Unset/absent ConfigMap ⇒ pass-through, byte-identical to
-            # the pre-ADR050 plain .gz upload.
+            # The key is AGE_PUBLIC_KEY in this namespace's bex-backup-age ConfigMap
+            # (the public half; the private key stays out-of-band in .env/CI,
+            # ADR050 §1). Without it the step fails where AGE_REQUIRED is set, as
+            # production's overlay does, and elsewhere leaves the plain .gz.
             #
             # NO RUNTIME PACKAGE INSTALL (w1/m66 F16). This step previously ran
             # `apk add --no-cache age`, resolving code from a mutable package
@@ -102,8 +124,15 @@ spec:
                   value: "bdc69c09cbdd6cf8b1f333d372a1f58247b3a33146406333e30c0f26e8f51377"
               args:
                 - |
-                  if [ -z "${AGE_PUBLIC_KEY:-}" ]; then exit 0; fi
-                  cd /tmp
+                  if [ -z "${AGE_PUBLIC_KEY:-}" ]; then
+                    if [ "${AGE_REQUIRED:-false}" != false ]; then
+                      echo "error: bex-backup-age has no AGE_PUBLIC_KEY, which this cluster requires; nothing is uploaded" >&2
+                      exit 1
+                    fi
+                    echo "bex-backup-age has no AGE_PUBLIC_KEY; this backup is uploaded without age encryption"
+                    exit 0
+                  fi
+                  cd /backup
                   wget -q -O age.tgz \
                     "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
                   echo "${AGE_SHA256}  age.tgz" | sha256sum -c -
@@ -115,6 +144,10 @@ spec:
                 - configMapRef:
                     name: bex-backup-age
                     optional: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - name: backup
                   mountPath: /backup
@@ -122,6 +155,8 @@ spec:
             - name: upload
               image: amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2
               command: ["/bin/bash", "-ceu"]
+              env:
+                - { name: HOME, value: /backup } # aws configure writes there
               args:
                 - |
                   retain=7 # rolling window: keep the newest N snapshots
@@ -146,6 +181,10 @@ spec:
               envFrom:
                 - secretRef:
                     name: etcd-backup-s3
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - name: backup
                   mountPath: /backup

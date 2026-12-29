@@ -59,7 +59,7 @@ kubectl --context "$BACKUP_KUBE_CONTEXT" get configmaps -A --field-selector meta
   -o custom-columns=NAMESPACE:.metadata.namespace,KEY:.data.AGE_PUBLIC_KEY
 ```
 
-Editing `.env` alone does not update the committed files or the cluster. Do not disable encryption during cutover.
+Editing `.env` alone does not update the committed files or the cluster. Do not disable encryption during cutover: without a key production's etcd, OpenBao, Prometheus and Loki Jobs fail and upload nothing.
 
 Let already-running backup jobs finish and record the final old-recipient backup timestamp across **all** writers. Job pods created before the cutover retain their old environment even after a ConfigMap changes. The retirement boundary begins after the last such job, not the first key edit.
 

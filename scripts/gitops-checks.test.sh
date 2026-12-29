@@ -287,6 +287,35 @@ refuses $backup_key "> secrets age1" "$operator_key |= sub(\"q\", \"p\")"
 refuses $backup_key "BEX_BACKUP_AGE_PUBLIC_KEY is '', not one age public key" "$operator_key = \"\""
 refuses $backup_key "< secrets/openbao-backup" \
   'del(select(.kind == "CronJob" and .metadata.name == "openbao-backup") | .spec.jobTemplate.spec.template.spec.initContainers[].envFrom)' argo-sources
+# stage JOB STEP: the yq path of a backup CronJob's step.
+stage() {
+  printf '(select(.kind == "CronJob" and .metadata.name == "%s") | .spec.jobTemplate.spec.template.spec | (.initContainers[], .containers[]) | select(.name == "%s"))' "$@"
+}
+for job in etcd openbao prometheus; do
+  refuses $backup_key "/$job-backup's encrypt step must refuse to run without AGE_PUBLIC_KEY; it exits 0" \
+    "del($(stage "$job-backup" encrypt).env[] | select(.name == \"AGE_REQUIRED\"))" argo-sources
+done
+refuses $backup_key "monitoring/loki-backup's encrypt step must refuse to run without AGE_PUBLIC_KEY" \
+  "$(stage loki-backup encrypt).args[0] |= sub(\"AGE_PUBLIC_KEY:.\"; \"AGE_PUBLIC_KEY:-\")" argo-sources
+refuses $backup_key "etcd-backup runs its steps in the order 'encrypt snapshot compress'" \
+  '(select(.kind == "CronJob" and .metadata.name == "etcd-backup") | .spec.jobTemplate.spec.template.spec.initContainers) |= [.[2], .[0], .[1]]' argo-sources
+stages=platform-backup-stages-hold-only-what-they-use
+backup_pod='(select(.kind == "CronJob" and .metadata.name == "openbao-backup") | .spec.jobTemplate.spec.template.spec)'
+refuses $stages "> secrets/openbao-backup compress runs as uid 0" "$(stage openbao-backup compress).securityContext.runAsUser = 0" argo-sources
+refuses $stages "> secrets/openbao-backup upload runs as uid 0" "del($backup_pod.securityContext.runAsUser)" argo-sources
+refuses $stages "> monitoring/prometheus-backup pack can write its root filesystem" \
+  "del($(stage prometheus-backup pack).securityContext.readOnlyRootFilesystem)" argo-sources
+refuses $stages "> kube-system/etcd-backup snapshot keeps capabilities" \
+  "$(stage etcd-backup snapshot).securityContext.capabilities.add = [\"DAC_READ_SEARCH\"]" argo-sources
+refuses $stages "> kube-system/etcd-backup upload keeps capabilities" "del($(stage etcd-backup upload).securityContext.capabilities)" argo-sources
+refuses $stages "> monitoring/loki-backup encrypt may gain privileges" \
+  "$(stage loki-backup encrypt).securityContext.allowPrivilegeEscalation = true" argo-sources
+refuses $stages "> secrets/openbao-backup encrypt has no seccomp profile" "del($backup_pod.securityContext.seccompProfile)" argo-sources
+refuses $stages "> secrets/openbao-backup upload gets a ServiceAccount token by default" "del($backup_pod.automountServiceAccountToken)" argo-sources
+refuses $stages "> secrets/openbao-backup upload mounts a ServiceAccount token" \
+  "$(stage openbao-backup upload).volumeMounts += [{\"name\": \"login-token\", \"mountPath\": \"/token\"}]" argo-sources
+refuses $stages "here-string, which needs a writable /tmp: prometheus-backup-scripts-" \
+  '(select(.kind == "ConfigMap" and .metadata.name == "prometheus-backup-scripts-*") | .data["s3.sh"]) += "tr a b <<<a"' argo-sources
 # refuses_file CHECK VARIABLE FILE MESSAGE SED_EDIT: CHECK, which reads FILE or
 # the path in VARIABLE, with FILE changed by SED_EDIT.
 refuses_file() {

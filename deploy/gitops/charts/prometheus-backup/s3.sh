@@ -43,7 +43,9 @@ case "$cmd" in
     deleted=0
     while read -r key holders; do
       [ -n "$key" ] || continue
-      if [ "$holders" != - ] && ! tr ',' '\n' <<<"$holders" | grep -q -x -F -f "$work/in-bucket.txt"; then
+      # A pipe, not a here-string: this image's bash keeps one in a file under
+      # /tmp, and the root filesystem is read-only.
+      if [ "$holders" != - ] && ! grep -q -x -F -f "$work/in-bucket.txt" < <(printf '%s' "$holders" | tr ',' '\n'); then
         echo "kept $key: none of $holders is in the bucket yet"
         continue
       fi

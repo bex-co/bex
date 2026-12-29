@@ -9,7 +9,7 @@
 # Each source in this repository renders as Argo CD renders it: a directory
 # with a Chart.yaml through helm template, with the Application's release name,
 # namespace, value files, values and parameters, and any other through
-# kustomize. An object that names no namespace gets its Application's
+# kustomize, with the Application's patches. An object that names no namespace gets its Application's
 # destination, as Argo CD gives it, unless its kind is cluster-scoped. The
 # operator's tree (lego/operator/config/prod) is left out: checks read it as its
 # own render, bex-operator-prod.
@@ -42,7 +42,7 @@ yq ea -o=json -I=0 'select(.kind == "Application")' "$apps" | jq -c '
      valueFiles: (.helm.valueFiles // []),
      # Argo CD reads valuesObject instead of values when both are set.
      values: (.helm.valuesObject // .helm.values // {} | if type == "string" then . else tojson end),
-     parameters: (.helm.parameters // [])}' >"$tmp/sources"
+     parameters: (.helm.parameters // []), patches: (.kustomize.patches // [])}' >"$tmp/sources"
 
 n=0
 while IFS= read -r source; do
@@ -79,6 +79,13 @@ while IFS= read -r source; do
     done < <(jq -r '.[] | (if .forceString then "--set-string=" else "--set=" end) + "\(.name)=\(.value)"' "$tmp/parameters-$n.json")
     helm template "$release" "$path" --namespace "$namespace" "${args[@]}" >"$tmp/render-$n.yaml"
   else
+    # An Application's patches follow its source's own, as in Argo CD.
+    patches="$(jq -c '.patches' <<<"$source")"
+    if [ "$patches" != "[]" ]; then
+      cp -R "$path" "$tmp/source-$n"
+      path="$tmp/source-$n"
+      PATCHES="$patches" yq -i '.patches = (.patches // []) + env(PATCHES)' "$path/kustomization.yaml"
+    fi
     kubectl kustomize "$path" >"$tmp/render-$n.yaml"
   fi
   yq ea -o=json -I=0 'select(. != null)' "$tmp/render-$n.yaml" |

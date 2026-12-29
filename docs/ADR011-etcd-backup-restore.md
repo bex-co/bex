@@ -16,7 +16,8 @@ A CronJob `kube-system/etcd-backup` (Argo app `etcd-backup` in the gitops base �
 | --- | --- | --- |
 | snapshot | `registry.k8s.io/etcd` (same image kubeadm already runs) | `etcdctl snapshot save` against `https://127.0.0.1:2379` (hostNetwork, on the control-plane node) using kubeadm's etcd health-check client certificate and key and the etcd CA certificate, mounted as three read-only `hostPath` files from `/etc/kubernetes/pki/etcd` (never the directory, which also holds the CA's signing key; `scripts/gitops-validate.sh` enforces it) |
 | compress | `busybox` | `gzip -9` (neither the etcd nor aws-cli image ships gzip) |
-| upload + prune | `amazon/aws-cli` (pinned < 2.23 — newer CLIs send CRC64 checksums S3-compatibles reject) | upload `etcd-<UTC timestamp>.db.gz` to `s3://$S3_BUCKET/etcd-snapshots/`, then delete all but the newest 7 |
+| encrypt | `alpine` + checksum-pinned `age` | age-encrypt to `kube-system/bex-backup-age`'s `AGE_PUBLIC_KEY` ([ADR050](ADR050-encrypted-platform-backups.md) §1) |
+| upload + prune | `amazon/aws-cli` (pinned < 2.23 — newer CLIs send CRC64 checksums S3-compatibles reject) | upload `etcd-<UTC timestamp>.db.gz.age` (`.db.gz` when not encrypted) to `s3://$S3_BUCKET/etcd-snapshots/`, then delete all but the newest 7 |
 
 Schedule: **03:15 UTC daily**. Retention: **7 snapshots**, pruned by the job itself — no bucket lifecycle rule needed, nothing to configure out-of-band on Hetzner Object Storage.
 
@@ -33,7 +34,7 @@ source .env && kubectl -n kube-system create secret generic etcd-backup-s3 \
   --from-literal=AWS_SECRET_ACCESS_KEY="$TF_STATE_SECRET_KEY"
 ```
 
-The snapshot is encrypted before upload when `kube-system` has the `bex-backup-age` ConfigMap, and uploaded as it is when it does not. Production's is in Git (`deploy/gitops/overlays/prod/backup-age-key.yaml`) and needs no step here. On another cluster, create it from your own age public key ([ADR050](ADR050-encrypted-platform-backups.md) §1):
+The snapshot is encrypted before upload when `kube-system` has the `bex-backup-age` ConfigMap. Without it the Job fails on production, and elsewhere uploads the snapshot as it is. Production's is in Git (`deploy/gitops/overlays/prod/backup-age-key.yaml`) and needs no step here. On another cluster, create it from your own age public key ([ADR050](ADR050-encrypted-platform-backups.md) §1):
 
 ```sh
 kubectl -n kube-system create configmap bex-backup-age --from-literal=AGE_PUBLIC_KEY="$AGE_BACKUP_PUBLIC_KEY"

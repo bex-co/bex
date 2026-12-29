@@ -1,7 +1,8 @@
 # The public key production's static backup CronJobs encrypt to (ADR050 Tier A):
 # etcd in kube-system, OpenBao in secrets, Prometheus and Loki in monitoring.
-# Each reads its own namespace's copy. The charts keep it optional for a cluster
-# that has no key, all but loki-backup's, which then backs up nothing.
+# Each reads its own namespace's copy, and on production none uploads without
+# it: kustomization.yaml sets AGE_REQUIRED on the three whose charts keep the key
+# optional, and loki-backup's always requires it.
 #
 # The same value as BEX_BACKUP_AGE_PUBLIC_KEY in
 # lego/operator/config/prod/kustomization.yaml, which the paid Key Value backups

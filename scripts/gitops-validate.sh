@@ -201,6 +201,7 @@ independent bash scripts/gitops-checks/argocd-install-needs-no-patch.sh
 independent bash scripts/gitops-checks/kpack-controller-holds-only-build-rights.sh
 independent bash scripts/gitops-checks/tenant-pods-stay-on-tenant-pools.sh
 independent bash scripts/gitops-checks/platform-backups-share-operator-age-key.sh
+independent bash scripts/gitops-checks/platform-backup-stages-hold-only-what-they-use.sh
 independent bash scripts/gitops-checks/wildcard-domains-use-their-own-dns01-zone.sh
 independent bash scripts/gitops-checks/datastore-wildcards-stay-in-traefik.sh
 independent bash scripts/gitops-checks/acme-challenge-alert-follows-the-limit.sh

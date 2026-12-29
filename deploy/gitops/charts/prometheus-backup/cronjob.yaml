@@ -18,11 +18,12 @@
 #    Prometheus writes them world-readable, so uid 65534 reads them as they are,
 #    and only the pack step mounts them, read-only.
 #  - blocks.py decides what to upload and what to delete, and packs the blocks
-#    it uploads into the EmptyDir. The encrypt step age-encrypts them when the
-#    OPTIONAL bex-backup-age ConfigMap in this namespace sets AGE_PUBLIC_KEY
-#    (ADR050 Tier A), and s3.sh uploads them and then deletes only remote
-#    blocks whose replacement is in the bucket. The scripts and their rules are
-#    in this directory; scripts/test_prometheus_backup.py tests them.
+#    it uploads into the EmptyDir. The encrypt step age-encrypts them to the
+#    AGE_PUBLIC_KEY of this namespace's bex-backup-age ConfigMap (ADR050 Tier
+#    A); without a key it fails on production and is skipped elsewhere. s3.sh
+#    uploads them and then deletes only remote blocks whose replacement is in
+#    the bucket. The scripts and their rules are in this directory;
+#    scripts/test_prometheus_backup.py tests them.
 #  - Prometheus cuts a block about an hour after each even hour and compacts in
 #    the same pass, so the run at 20 past each odd hour finds them.
 #  - Credentials come from the `prometheus-backup-s3` Secret (NOT in git), the
@@ -84,6 +85,7 @@ spec:
                     name: prometheus-backup-s3
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - { name: work, mountPath: /work }
@@ -93,6 +95,7 @@ spec:
               command: ["python3", "-I", "/scripts/blocks.py", "--data", "/data", "--remote", "/work/remote.txt", "--out", "/work"]
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities: { drop: ["ALL"] }
               resources:
                 requests: { cpu: 100m, memory: 64Mi }
@@ -102,8 +105,8 @@ spec:
                 - { name: scripts, mountPath: /scripts, readOnly: true }
                 - { name: data, mountPath: /data, readOnly: true }
             # ADR050 Tier A: client-side age encryption between pack and upload,
-            # as in etcd-backup and openbao-backup. Opt-in: it runs only when
-            # the OPTIONAL bex-backup-age ConfigMap supplies AGE_PUBLIC_KEY. It
+            # as in etcd-backup and openbao-backup. Without AGE_PUBLIC_KEY it
+            # fails where AGE_REQUIRED is set, as production's overlay does. It
             # fetches one pinned release artifact and verifies its SHA-256
             # before running it (w1/m66 F16); a mismatch fails the Job, so
             # nothing is uploaded rather than uploaded unencrypted.
@@ -117,7 +120,14 @@ spec:
                   value: "bdc69c09cbdd6cf8b1f333d372a1f58247b3a33146406333e30c0f26e8f51377"
               args:
                 - |
-                  if [ -z "${AGE_PUBLIC_KEY:-}" ]; then exit 0; fi
+                  if [ -z "${AGE_PUBLIC_KEY:-}" ]; then
+                    if [ "${AGE_REQUIRED:-false}" != false ]; then
+                      echo "error: bex-backup-age has no AGE_PUBLIC_KEY, which this cluster requires; nothing is uploaded" >&2
+                      exit 1
+                    fi
+                    echo "bex-backup-age has no AGE_PUBLIC_KEY; this backup is uploaded without age encryption"
+                    exit 0
+                  fi
                   cd /work
                   wget -q -O age.tgz \
                     "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
@@ -134,6 +144,7 @@ spec:
                     optional: true
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - { name: work, mountPath: /work }
@@ -148,6 +159,7 @@ spec:
                     name: prometheus-backup-s3
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - { name: work, mountPath: /work }
