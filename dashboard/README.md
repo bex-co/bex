@@ -79,7 +79,7 @@ Auth (login/registration/recovery/settings/logout) is real, deployed, and verifi
 
 ## Errors in production
 
-The pod's log is where to look. A failed render or bex-api read logs `level: error`. The browser reports its own (`src/common/lib/client-errors.ts`, `POST /api/client-errors`) as `level: warn`, at most 30 `client_error` and 30 `csp_refused` lines a minute per pod, and then how many it dropped:
+The pod's log is where to look. A failed render or bex-api read logs `level: error`. The browser reports its own (`src/common/lib/client-errors.ts`, `POST /api/client-errors`) as `level: warn`, at most 30 `client_error` and 30 `csp_refused` lines a minute per pod, at most 10 of each for one client (an address, or an IPv6 /64), and then how many it dropped:
 
 - `client_error route|chunk|script <class> at <asset>:<line>:<column>` with the route template in `path`: an error screen, a file of the build that would not load, or another uncaught error. `React31` is React's minified code; `React418text` and `React418HTML` are a page whose server and browser drew different text, or different elements. No message, id or person is recorded. Three in a day raise `ClientErrorsReported` ([ADR010](../docs/ADR010-observability.md#client-errors)).
 - `client_error route|script <class> in <function> at <bundle>:<line>:<column> on ios|android <version>`: the same from the mobile app (`mobile/src/common/client-errors.ts`), whose bundle keeps its functions' names, so `git grep` the function at the tag `bex-mobile/v<version>`. `route` is a page lost to the error screen, and `script` any other error: the app closes on one, unless only a chart was lost.

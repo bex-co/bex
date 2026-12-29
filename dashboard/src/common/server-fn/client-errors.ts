@@ -9,21 +9,34 @@ import { writeServerLog, type ServerLogWriter } from "@/common/lib/server-log";
  *
  * Anyone can post here, signed in or not, so nothing sent is trusted: every
  * field must match a narrow pattern, a report that does not is dropped, the
- * body is capped, and a pod writes at most `MAX_LINES` a minute of each type.
- * The line says no more than the report may: no message, no address with an id
- * in it, and nothing about who sent it.
+ * body is capped, and a pod writes at most `MAX_LINES` a minute of each type,
+ * `MAX_CLIENT_LINES` of them for one client. The line says no more than the
+ * report may: no message, no address with an id in it, and nothing about who
+ * sent it.
  */
 const MAX_BODY_BYTES = 8 * 1024;
 const MAX_LINES = 30;
+// As many crashes as one page or one launch of the app reports.
+const MAX_CLIENT_LINES = 10;
 const WINDOW_MS = 60_000;
 
-// This minute's reports. Each type has a limit of its own, so a page that
-// reports many policy refusals leaves the crashes theirs.
-const reports = { client_error: 0, csp_refused: 0 };
+/** A minute's reports of one type, and the lines written for them: in all, and
+ * by client. Only a written line adds a client, so there are at most
+ * `MAX_LINES` of them. */
+const freshMinute = () => ({
+  reports: 0,
+  lines: 0,
+  clientLines: new Map<string, number>(),
+});
+
+// Each type has a limit of its own, so a page that reports many policy refusals
+// leaves the crashes theirs.
+const minutes = { client_error: freshMinute(), csp_refused: freshMinute() };
 
 /** Test seam: start a fresh minute. */
 export function resetClientErrorLimitForTests(): void {
-  reports.client_error = reports.csp_refused = 0;
+  minutes.client_error = freshMinute();
+  minutes.csp_refused = freshMinute();
 }
 
 const NAME = /^\w{1,60}$/;
@@ -188,21 +201,45 @@ async function boundedText(request: Request): Promise<string | undefined> {
 
 type Line = NonNullable<ReturnType<typeof crashLine | typeof policyLine>>;
 
-/** Write a line within its type's limit. A type's minute starts at its first
- * report, and says at its end how many were dropped. */
-function writeLimited({ type, ...line }: Line, out?: ServerLogWriter): void {
-  if (reports[type]++ === 0) {
+/**
+ * The client a report counts against: the address bex's edge names in
+ * `True-Client-IP`, whatever the caller sent there, and for IPv6 its /64, as
+ * `netutil.SourceKey` counts one. Requests without the header count as one.
+ */
+function clientKey(request: Request): string {
+  const address = request.headers.get("true-client-ip") ?? "";
+  if (!address.includes(":")) return address;
+  const [head, tail = []] = address
+    .split("::")
+    .map((side) => side.split(":").filter(Boolean));
+  const zeros = Math.max(0, 8 - head.length - tail.length);
+  return [...head, ...Array<string>(zeros).fill("0"), ...tail]
+    .slice(0, 4)
+    .join(":");
+}
+
+/** Write a line within its type's limit and its client's. A type's minute
+ * starts at its first report, and says at its end how many were dropped. */
+function writeLimited(
+  { type, ...line }: Line,
+  client: string,
+  out?: ServerLogWriter,
+): void {
+  const minute = minutes[type];
+  if (minute.reports++ === 0) {
     setTimeout(() => {
-      const dropped = reports[type] - MAX_LINES;
-      reports[type] = 0;
-      if (dropped <= 0) return;
+      minutes[type] = freshMinute();
+      const dropped = minute.reports - minute.lines;
+      if (dropped === 0) return;
       const msg = `${type} reports over the limit dropped: ${dropped}`;
       writeServerLog({ level: "warn", msg }, out);
     }, WINDOW_MS).unref();
   }
-  if (reports[type] <= MAX_LINES) {
-    writeServerLog({ level: "warn", ...line }, out);
-  }
+  const clientLines = minute.clientLines.get(client) ?? 0;
+  if (minute.lines >= MAX_LINES || clientLines >= MAX_CLIENT_LINES) return;
+  minute.lines++;
+  minute.clientLines.set(client, clientLines + 1);
+  writeServerLog({ level: "warn", ...line }, out);
 }
 
 export async function receiveClientError(
@@ -220,6 +257,6 @@ export async function receiveClientError(
   if (!isFields(body)) return new Response(null, { status: 400 });
   const policy = body["csp-report"];
   const line = isFields(policy) ? policyLine(policy) : crashLine(body);
-  if (line) writeLimited(line, out);
+  if (line) writeLimited(line, clientKey(request), out);
   return new Response(null, { status: 204 });
 }

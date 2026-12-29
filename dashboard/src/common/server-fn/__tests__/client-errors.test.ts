@@ -8,9 +8,10 @@ let written: string[];
 const out = { write: (chunk: string) => void written.push(chunk) };
 const lines = () => written.map((line) => JSON.parse(line));
 
-async function post(body: unknown): Promise<number> {
+async function post(body: unknown, client?: string): Promise<number> {
   const request = new Request("https://d.test/api/client-errors", {
     method: "POST",
+    headers: client === undefined ? {} : { "True-Client-IP": client },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
   return (await receiveClientError(request, out)).status;
@@ -216,13 +217,18 @@ it("writes nothing a stranger made up", async () => {
   expect(await post({ ...crash, name: "x".repeat(9_000) })).toBe(413);
 });
 
+/** `count` reports, no two from one client. */
+async function postFromMany(body: unknown, count: number): Promise<void> {
+  for (let i = 0; i < count; i++) await post(body, `192.0.2.${i}`);
+}
+
 it.each([
   ["client_error", crash],
   ["csp_refused", refusal],
 ])(
   "writes thirty %s lines a minute, then how many it dropped",
   async (kind, report) => {
-    for (let i = 0; i < 50; i++) await post(report);
+    await postFromMany(report, 50);
     expect(written).toHaveLength(30);
     vi.advanceTimersByTime(60_000);
     expect(written).toHaveLength(31);
@@ -238,11 +244,49 @@ it.each([
 );
 
 it("still logs a crash in a minute full of policy refusals, and the reverse", async () => {
-  for (let i = 0; i < 31; i++) await post(refusal);
+  await postFromMany(refusal, 31);
   await post(crash);
   expect(lines().at(-1).msg).toMatch(/^client_error route TypeError/);
   vi.advanceTimersByTime(60_000);
-  for (let i = 0; i < 31; i++) await post(crash);
+  await postFromMany(crash, 31);
   await post(refusal);
   expect(lines().at(-1).msg).toBe("csp_refused script-src eval");
 });
+
+it("writes ten lines a minute of each type for one client, and leaves the rest to others", async () => {
+  for (let i = 0; i < 200; i++) await post(crash, "192.0.2.1");
+  expect(written).toHaveLength(10);
+  await post({ ...crash, name: "RangeError" }, "192.0.2.2");
+  expect(lines().at(-1).msg).toMatch(/^client_error route RangeError/);
+  await post(refusal, "192.0.2.1");
+  expect(lines().at(-1).msg).toBe("csp_refused script-src eval");
+  vi.advanceTimersByTime(60_000);
+  expect(lines().at(-1).msg).toBe(
+    "client_error reports over the limit dropped: 190",
+  );
+  await post(crash, "192.0.2.1");
+  expect(lines().at(-1).msg).toMatch(/^client_error route TypeError/);
+  expect(written.join("")).not.toContain("192.0.2");
+});
+
+it("counts the reports that name no client as one client's", async () => {
+  for (let i = 0; i < 11; i++) await post(crash);
+  expect(written).toHaveLength(10);
+});
+
+it.each([
+  ["2001:db8:1:2::1", "2001:db8:1:2:a:b:c:d", "2001:db8:1:3::1"],
+  // The /64's own zeros are in what `::` stands for.
+  ["2001:db8::1", "2001:db8::a:b:c:d", "2001:db8:0:1::1"],
+  ["2001:db8::1:2:3:4:5", "2001:db8:0:1::9", "2001:db8::2:2:3:4:5"],
+])(
+  "counts %s and %s, of one IPv6 /64, as one client, and %s as another",
+  async (address, neighbor, other) => {
+    for (let i = 0; i < 10; i++) await post(crash, address);
+    await post(crash, neighbor);
+    expect(written).toHaveLength(10);
+    await post(crash, other);
+    expect(written).toHaveLength(11);
+    expect(written.join("")).not.toContain("2001:db8");
+  },
+);
