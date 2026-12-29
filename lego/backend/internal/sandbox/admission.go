@@ -208,6 +208,31 @@ func (s *Service) resolveGroup(ctx context.Context, workspace, groupID string) (
 	return s.loadGroup(ctx, workspace, groupID)
 }
 
+// lookupGroup is resolveGroup's read-only half, for the snapshot and build
+// lookups a create runs on its way to admission: it resolves the group the
+// lookup runs in without ensuring the default one, so a create the lookup
+// refuses (an unknown snapshot or build) changes nothing — the default
+// group is ensured only by admission, on the path that creates. found is
+// false when the unnamed workspace has no default group yet, so nothing can
+// be in it. A named group loads as resolveGroup loads it.
+func (s *Service) lookupGroup(ctx context.Context, workspace, groupID string) (store.SandboxGroup, bool, error) {
+	if groupID != "" {
+		g, err := s.loadGroup(ctx, workspace, groupID)
+		if err != nil {
+			return store.SandboxGroup{}, false, err
+		}
+		return g, true, nil
+	}
+	g, err := s.Groups.DefaultSandboxGroup(ctx, workspace)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.SandboxGroup{}, false, nil
+	}
+	if err != nil {
+		return store.SandboxGroup{}, false, store.MapError(err)
+	}
+	return g, true, nil
+}
+
 func (s *Service) defaultGroup(ctx context.Context, workspace string) (store.SandboxGroup, error) {
 	g, err := s.Groups.EnsureDefaultSandboxGroup(ctx, workspace, s.newGroupLimit())
 	if err != nil {

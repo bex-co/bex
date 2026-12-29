@@ -212,6 +212,17 @@ func (s *PGStore) EnsureDefaultSandboxGroup(ctx context.Context, workspaceID str
 	return out, err
 }
 
+// DefaultSandboxGroup returns the workspace's default group, or ErrNotFound
+// when it has none: EnsureDefaultSandboxGroup's read half, for lookups that
+// must not create the group on their way to refusing.
+func (s *PGStore) DefaultSandboxGroup(ctx context.Context, workspaceID string) (SandboxGroup, error) {
+	g, err := s.defaultSandboxGroup(ctx, workspaceID)
+	if err != nil {
+		return SandboxGroup{}, classify("sandbox group", err)
+	}
+	return g, nil
+}
+
 func (s *PGStore) defaultSandboxGroup(ctx context.Context, workspaceID string) (SandboxGroup, error) {
 	return scanSandboxGroup(s.Pool.QueryRow(ctx,
 		`SELECT `+sandboxGroupColumns+` FROM sandbox_groups WHERE workspace_id = $1 AND is_default`, workspaceID))

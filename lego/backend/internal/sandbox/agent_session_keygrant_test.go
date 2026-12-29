@@ -465,6 +465,9 @@ func TestRestoreAgentSessionSnapshotRefusesWithoutSessionAccess(t *testing.T) {
 			var posted atomic.Bool
 			svc := snapshotTestService(snapshotsOnlyGrants(), runningAgentSessionSandboxClient(t, "key-1", &posted),
 				&availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: tc.snap})
+			// The snapshot sits in the workspace's default group, so that
+			// group exists for the unnamed lookup to resolve into.
+			svc.Groups = &fakeGroupStore{defaultGroup: store.SandboxGroup{ID: ids.New(ids.SandboxGroup), WorkspaceID: "tea-a", Name: "Default", IsDefault: true}}
 			_, err := svc.Create(keyCtx("key-1"), req)
 			deniedForAgentsManage(t, err)
 			if posted.Load() {
@@ -476,7 +479,7 @@ func TestRestoreAgentSessionSnapshotRefusesWithoutSessionAccess(t *testing.T) {
 				Client:    runningAgentSessionSandboxClient(t, "alice", &posted),
 				Snapshots: &Snapshots{Store: &availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: tc.snap}},
 				Images:    &Images{},
-				Groups:    &fakeGroupStore{},
+				Groups:    &fakeGroupStore{defaultGroup: store.SandboxGroup{ID: ids.New(ids.SandboxGroup), WorkspaceID: "tea-a", Name: "Default", IsDefault: true}},
 
 				Templates:       map[string]Template{"base": {Image: "alpine:3"}},
 				DefaultTemplate: "base",

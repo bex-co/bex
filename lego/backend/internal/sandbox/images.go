@@ -1083,9 +1083,20 @@ func (s *Service) createImage(ctx context.Context, workspace, groupID, buildID, 
 	if err := s.validateCreateImage(buildID, buildName); err != nil {
 		return "", nil, err
 	}
-	group, err := s.resolveGroup(ctx, workspace, groupID)
+	// The lookup resolves the group read-only: ensuring the default group
+	// here created it on the way to refusing an unknown build, and a
+	// workspace with no default group yet holds no build to name.
+	group, found, err := s.lookupGroup(ctx, workspace, groupID)
 	if err != nil {
 		return "", nil, err
+	}
+	if !found {
+		if buildID != "" {
+			return "", nil, buildNotFound(buildID)
+		}
+		return "", nil, core.NewNotFoundError(CodeBuildNotFound,
+			"the default sandbox group has no image with that buildName",
+			map[string]any{"field": "buildName"})
 	}
 	var b store.SandboxBuild
 	if buildID != "" {

@@ -65,6 +65,9 @@ func (m *conformSandboxCredStore) CreateSandboxGroup(context.Context, string, st
 func (m *conformSandboxCredStore) EnsureDefaultSandboxGroup(context.Context, string, int) (store.SandboxGroup, error) {
 	return m.group, nil
 }
+func (m *conformSandboxCredStore) DefaultSandboxGroup(context.Context, string) (store.SandboxGroup, error) {
+	return m.group, nil
+}
 func (m *conformSandboxCredStore) SandboxGroups(context.Context, string) ([]store.SandboxGroup, error) {
 	return []store.SandboxGroup{m.group}, nil
 }

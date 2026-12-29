@@ -239,6 +239,9 @@ func (m *memCredStore) CreateSandboxGroup(context.Context, string, string, strin
 func (m *memCredStore) EnsureDefaultSandboxGroup(context.Context, string, int) (store.SandboxGroup, error) {
 	return store.SandboxGroup{}, errors.New("unused")
 }
+func (m *memCredStore) DefaultSandboxGroup(context.Context, string) (store.SandboxGroup, error) {
+	return store.SandboxGroup{}, errors.New("unused")
+}
 func (m *memCredStore) SandboxGroups(context.Context, string) ([]store.SandboxGroup, error) {
 	return nil, errors.New("unused")
 }
