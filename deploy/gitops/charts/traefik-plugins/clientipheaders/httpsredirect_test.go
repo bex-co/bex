@@ -290,31 +290,55 @@ func TestStaticSiteRedirectNamesItsLengthToAPathsFirstHead(t *testing.T) {
 	}
 }
 
-// w8-routine/556: the marks are bounded: a flood of new paths forgets the
-// oldest, never the newest, and a path asked for again outlives those that are
-// not.
+// w8-routine/556: a path is remembered for a turn at least after it was last
+// asked for, and forgotten after two, and the other pods are told of it once a
+// turn. The marks are bounded: a flood of new paths forgets the oldest, never
+// the newest.
 func TestRedirectMarksForgetTheOldest(t *testing.T) {
 	m := newRedirectMarks()
+	at := time.Date(2026, 12, 29, 13, 0, 0, 0, time.UTC)
+	for i, tc := range []struct {
+		after        time.Duration // since the path was last asked for
+		marked, tell bool
+	}{
+		{0, false, true},
+		{time.Second, true, false},
+		{redirectMarkTurn - 2*time.Second, true, false},
+		{redirectMarkTurn - time.Second, true, true},
+		{redirectMarkTurn, true, true},
+		{2 * redirectMarkTurn, false, true},
+		{100 * redirectMarkTurn, false, true},
+	} {
+		at = at.Add(tc.after)
+		if marked, tell := m.mark(7, at); marked != tc.marked || tell != tc.tell {
+			t.Errorf("#%d, %v after the last: marked %v, tell %v; want %v, %v", i, tc.after, marked, tell, tc.marked, tc.tell)
+		}
+	}
+
+	marked := func(key uint64) bool {
+		was, _ := m.mark(key, at)
+		return was
+	}
 	const kept, idle, a, b = 1, 2, 1 << 20, 1 << 21
 	flood := func(first uint64, n int) {
 		for i := 0; i < n; i++ { // Yaegi v0.16.1 has no range over an int
-			m.mark(first + uint64(i))
+			m.mark(first+uint64(i), at)
 		}
 		if len(m.newer) > maxRedirectMarks || len(m.older) > maxRedirectMarks {
 			t.Fatalf("%d and %d paths marked, want at most %d in each set", len(m.newer), len(m.older), maxRedirectMarks)
 		}
 	}
-	m.mark(kept)
-	m.mark(idle)
+	marked(kept)
+	marked(idle)
 	flood(a, maxRedirectMarks)
-	if !m.mark(kept) {
+	if !marked(kept) {
 		t.Error("a path was forgotten before as many new ones came as a set holds")
 	}
 	flood(b, maxRedirectMarks)
-	if !m.mark(kept) || !m.mark(b+maxRedirectMarks-1) {
+	if !marked(kept) || !marked(b+maxRedirectMarks-1) {
 		t.Error("a path asked for again, or the newest, was forgotten")
 	}
-	if m.mark(idle) {
+	if marked(idle) {
 		t.Error("the oldest path was never forgotten")
 	}
 }

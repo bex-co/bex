@@ -733,7 +733,7 @@ A static site's `301` names a `Content-Length` to the first `HEAD` of a path ([�
 
 ### A redirect's `Content-Length` to a `HEAD` (w8-routine/556)
 
-**Captured:** 2026-12-29 11:33–12:39 UTC, a new connection per request, all through `SJC`: port 80 of the static sites `vue`, `hugo`, `gatsby` and `jekyll` (`.onrender.com`), and the hop on to the canonical host of 52 static sites' www/apex pairs, found through their public `render.yaml`s (their names are left out), over HTTPS on HTTP/1.1, and on HTTP/2 for 3 of them.
+**Captured:** 2026-12-29 11:33–13:01 UTC, a new connection per request, all through `SJC`: port 80 of the static sites `vue`, `hugo`, `gatsby` and `jekyll` (`.onrender.com`), and the hop on to the canonical host of 52 static sites' www/apex pairs, found through their public `render.yaml`s (their names are left out), over HTTPS on HTTP/1.1, and on HTTP/2 for 3 of them.
 
 A static site's `301` names its body's `Content-Length` to the first `HEAD` of a path, the length a `GET` of the same URL reads (70 for `/p556-a-vue` on `vue`), and none to a `HEAD` after it. What leaves a path's next `HEAD` with none:
 
@@ -746,11 +746,20 @@ A static site's `301` names its body's `Content-Length` to the first `HEAD` of a
 | port 80's redirect before the hop on, over HTTPS, of the same host and path, or the hop on before port 80's (52 of 52 pairs each way) | the length |
 | the site's own answer over HTTPS before port 80's | the length |
 
-Render forgets a path now and then, at no fixed age: of 208 paths redirected once and then asked for with a `HEAD` once, 1 to 65 minutes later, 202 read none, five of the six at 3,902 s among them, and six named their length again, after 1,207, 1,621, 1,913, 2,408 (two) and 3,902 s. So did `vue`'s root within 24 minutes on the same day ([w8-routine/549](../../.pm/w8-routine/done/549.md)).
+Render forgets a path nobody asks for, at no fixed age. Paths of `vue`, `hugo`, `gatsby` and `jekyll`, redirected at 11:33–11:54 UTC and then asked for with a `HEAD`, some of them more than once:
+
+| Since the path was last asked for | Forgotten: the `HEAD` names the length |
+| --------------------------------- | -------------------------------------- |
+| up to 22 minutes                  | 2 of 154                               |
+| 27 to 40 minutes                  | 8 of 60                                |
+| 47 to 65 minutes                  | 11 of 30                               |
+| 67 to 87 minutes                  | 30 of 40                               |
+
+A request keeps a path longer: of the paths redirected 87 minutes before, 1 of 6 last asked for 22 minutes before was forgotten, and 5 of 6 never asked for since. `vue`'s root was forgotten within 24 minutes on the same day ([w8-routine/549](../../.pm/w8-routine/done/549.md)).
 
 A web service's `301` names none.
 
-**bex answered** every `HEAD` with none, as Go's `http.Redirect` writes none. **bex answers** as Render does since the edge plugin remembers the paths whose static-site `301` it has answered to a `GET` or a `HEAD` (`redirectMarks`), by scheme, host and path. `TestStaticSiteRedirectNamesItsLengthToAPathsFirstHead` pins the rows, and `TestStaticSiteHeaderOrderOnTheDeployedTraefik` (port 80), `TestHostRedirectOnTheDeployedTraefik` (the hop on, over HTTP/1.1 and HTTP/2) and `TestHTTPSRedirectOnTheDeployedTraefik` read the answer on bex's build. The edge's pods tell each other the paths they redirect, a hash in a UDP datagram to each address the headless Service `traefik-peers` lists (`markPeers`), as Render's two addresses share one memory: the load balancer hands a client's next connection to another pod, and with a memory of its own each of the three pods named a path's length once (12:27 UTC, `dab98f50b9`). A pod forgets a path after 16,384 others, or when it restarts. `TestRedirectMarksReachTheOtherPods` pins the sharing.
+**bex answered** every `HEAD` with none, as Go's `http.Redirect` writes none. **bex answers** as Render does since the edge plugin remembers the paths whose static-site `301` it has answered to a `GET` or a `HEAD` (`redirectMarks`), by scheme, host and path. `TestStaticSiteRedirectNamesItsLengthToAPathsFirstHead` pins the rows, and `TestStaticSiteHeaderOrderOnTheDeployedTraefik` (port 80), `TestHostRedirectOnTheDeployedTraefik` (the hop on, over HTTP/1.1 and HTTP/2) and `TestHTTPSRedirectOnTheDeployedTraefik` read the answer on bex's build. The edge's pods tell each other the paths they redirect, a hash in a UDP datagram to each address the headless Service `traefik-peers` lists (`markPeers`), as Render's two addresses share one memory: the load balancer hands a client's next connection to another pod, and with a memory of its own each of the three pods named a path's length once (12:27 UTC, `dab98f50b9`). A pod forgets a path 45 to 90 minutes after its last request, sooner when more than 16,384 others come in that time, and all of them when it restarts. `TestRedirectMarksReachTheOtherPods` pins the sharing and `TestRedirectMarksForgetTheOldest` the forgetting.
 
 ### Over HTTP/2 (w8-routine/536)
 

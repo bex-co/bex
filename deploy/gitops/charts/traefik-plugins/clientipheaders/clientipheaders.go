@@ -929,13 +929,15 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, from, t
 		// case; a web service's 301 does not.
 		status = "BYPASS"
 		hdr["Vary"] = []string{"accept-encoding"}
-		if key := redirectKey(r, from); !staticRedirects.mark(key) {
+		key := redirectKey(r, from)
+		marked, tell := staticRedirects.mark(key, time.Now())
+		if tell {
 			redirectPeers.send(key)
-			if r.Method == http.MethodHead {
-				// The length of the body http.Redirect writes to a GET.
-				body := "<a href=\"" + html.EscapeString(target) + "\">" + http.StatusText(code) + "</a>.\n\n"
-				hdr["Content-Length"] = []string{strconv.Itoa(len(body))}
-			}
+		}
+		if !marked && r.Method == http.MethodHead {
+			// The length of the body http.Redirect writes to a GET.
+			body := "<a href=\"" + html.EscapeString(target) + "\">" + http.StatusText(code) + "</a>.\n\n"
+			hdr["Content-Length"] = []string{strconv.Itoa(len(body))}
 		}
 	}
 	if h.staticSite && r.Method == http.MethodPut {
@@ -956,18 +958,25 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, from, t
 // GET or a HEAD, by redirectKey. Render's names its body's Content-Length to
 // the first HEAD of a path, and none to a HEAD after it or after a GET,
 // whatever the query (captured 2026-12-29 on port 80 of 4 static sites and on
-// 52 pairs' hop on, w8-routine/556).
+// 52 pairs' hop on, w8-routine/556). It forgets a path that nobody asks for,
+// at no fixed age: 2 of 154 up to 22 minutes after the last request, 8 of 60
+// after 27 to 40, 11 of 30 after 47 to 65 and 30 of 40 after 67 to 87.
 //
-// They are bounded by two sets, of which the older goes when the newer is
-// full: a flood of paths forgets the oldest only, and nothing walks a set in
-// the interpreter. A path that is forgotten names its length once more.
+// They are in two sets, of which the older goes and the newer takes its place
+// every redirectMarkTurn, or once it is full: a path is forgotten one to two
+// turns after its last request, a flood of paths forgets the oldest first, and
+// nothing walks a set in the interpreter.
 type redirectMarks struct {
 	mu           sync.Mutex
 	newer, older map[uint64]bool
+	turned       time.Time
 }
 
-// maxRedirectMarks bounds each of the two sets.
-const maxRedirectMarks = 1 << 14
+const (
+	redirectMarkTurn = 45 * time.Minute
+	// maxRedirectMarks bounds each of the two sets.
+	maxRedirectMarks = 1 << 14
+)
 
 func newRedirectMarks() *redirectMarks {
 	return &redirectMarks{newer: map[uint64]bool{}, older: map[uint64]bool{}}
@@ -978,19 +987,24 @@ func newRedirectMarks() *redirectMarks {
 // configuration change, which would empty an instance's own.
 var staticRedirects = newRedirectMarks()
 
-// mark marks key, and reports whether it was marked.
-func (m *redirectMarks) mark(key uint64) bool {
+// mark marks key at now, and reports whether it was marked, and whether to tell
+// the other pods: they keep the path as long as this one when each hears of it
+// once a turn.
+func (m *redirectMarks) mark(key uint64, now time.Time) (marked, tell bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.newer[key] {
-		return true
-	}
-	marked := m.older[key]
-	if len(m.newer) >= maxRedirectMarks {
+	if since := now.Sub(m.turned); since >= redirectMarkTurn || len(m.newer) >= maxRedirectMarks {
 		m.newer, m.older = map[uint64]bool{}, m.newer
+		if since >= 2*redirectMarkTurn {
+			m.older = map[uint64]bool{}
+		}
+		m.turned = now
+	}
+	if m.newer[key] {
+		return true, false
 	}
 	m.newer[key] = true
-	return marked
+	return m.older[key], true
 }
 
 // redirectKey is a hash of the scheme, host and path of r, a request to host,
@@ -1086,7 +1100,7 @@ func (p *markPeers) receive(conn net.PacketConn) {
 		_, known := p.peers[from.String()]
 		p.mu.Unlock()
 		if known && n == 8 {
-			p.marks.mark(binary.BigEndian.Uint64(buf[:8]))
+			p.marks.mark(binary.BigEndian.Uint64(buf[:8]), time.Now())
 		}
 	}
 }
