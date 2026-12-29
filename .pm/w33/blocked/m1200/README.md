@@ -1,6 +1,6 @@
 # w33 · m1200 — A cached native build downloads its service's own cache, not the platform layers its node already holds
 
-**Worker:** worker33 **Goal:** a cached native build stops fetching about 1 GB of base, runtime and tool layers that the [ready copy](../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w33m984--a-native-build-starts-from-a-ready-copy) on its node holds unpacked. That is 7 to 8 s of every cached native build, between the checkout and the build command. **Status:** in progress (t001 to t007 done; t008 walks production once its pin carries the change and the build nodes hold the copy made for it)
+**Worker:** worker33 **Goal:** a cached native build stops fetching about 1 GB of base, runtime and tool layers that the [ready copy](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w33m984--a-native-build-starts-from-a-ready-copy) on its node holds unpacked. That is 7 to 8 s of every cached native build, between the checkout and the build command. **Status:** blocked (t001 to t007 done; t008 walks production once its pin carries `dafa907a9f`)
 
 ## Tasks (in order)
 
@@ -37,11 +37,11 @@ Total: **8 tasks, about 8h05m**. Estimates are not measured.
 
    The tests that hold this today pass with no assertion loosened: `TestS3BuildCacheKeepsEveryCredentialOutOfBuildKit`, `TestXDGCacheKeepsEveryCredentialOutOfBuildKit`, `TestS3BuildCacheTargetsOnlyThisAppLifetime`, `TestS3CacheSaveStoresNothingTheTenantPointedElsewhere`, `TestCacheSaveRefusesSymlinkSwappedMidUpload`, `TestTheReadyCopyIsMountedInANativeBuildsBuildkitAlone` and the `bex-build-job-shape` admission tests.
 5. **A build without the ready copy behaves as now.** A Dockerfile build, a registry-backend build and a native build given no copy get the Job they get today, and they restore, import, export and store a whole layout as today (a test compares them). The one difference allowed is what an earlier build that had the copy left in the store: a native build with no copy that finds such a cache builds clean, like a first build, and t001 says how often that happens.
-6. ADR060 D3 says what is stored, what is fetched and what happens when either is short, and [`live-deploy-following.md`](../../../docs/render-artifacts/live-deploy-following.md) gives the new cached timing.
+6. ADR060 D3 says what is stored, what is fetched and what happens when either is short, and [`live-deploy-following.md`](../../../../docs/render-artifacts/live-deploy-following.md) gives the new cached timing.
 
 ## Ordered with w22/m1174
 
-[w22/m1174](../../w22/blocked/m1174/README.md) covers the same stretch of code: the layer cache's export and upload, after the image's solve. **Neither waits for the other, and this one goes first.**
+[w22/m1174](../../../w22/blocked/m1174/README.md) covers the same stretch of code: the layer cache's export and upload, after the image's solve. **Neither waits for the other, and this one goes first.**
 
 - **Why first.** w22/m1174's code is shipped. What is left is a Wasabi root key only the user can make, then `BEX_BUILD_CACHE_KEYS=workspace` on production and a walk. It has no date, and nothing here needs it.
 - **Both orders have to work.** The switch can come at any time, so t002 to t004 hold in both of `buildkitBesidePush`'s orders:
@@ -49,13 +49,13 @@ Total: **8 tasks, about 8h05m**. Estimates are not measured.
   - w22/m1174's: the push comes right after the image, and the cache's export after the push.
 - **What w22/m1174 needs from here stays true.** `cacheReadyFile` is written last, once what `cache-save` stores is final. No solve runs while the push does. A failed export leaves the build successful.
 - **The switch cools no cache made here.** `identity.BuildCacheRoot` gives the same root under either key.
-- **w22/m1174's last walk may need another fixture.** It reads that `Build successful` comes before the cache's export ends. If t001 picks direction 2, a native build whose toolchain the copy holds exports no layer cache. That walk then needs a runtime the copy does not hold (Ruby, or Node 20). t008 reports which.
+- **w22/m1174's last walk may need another fixture.** It reads that `Build successful` comes before the cache's export ends. t001 picked direction 2, so a native build whose toolchain the copy holds exports no layer cache, and `Build successful` has nothing to come before. That walk needs a runtime the copy does not hold: Ruby, or Node with `NODE_VERSION=20`.
 
-[w33/m867](../blocked/m867/README.md) (the `$XDG_CACHE_HOME` archive's compression) is a separate object and is not touched here.
+[w33/m867](../m867/README.md) (the `$XDG_CACHE_HOME` archive's compression) is a separate object and is not touched here.
 
 ## Triage (2026-12-29, `/loopx w33`, `main` at `59d18cdcd0`)
 
-The premise of [w33/047](../done/047.md) holds, and none of its directions has been tried.
+The premise of [w33/047](../../done/047.md) holds, and none of its directions has been tried.
 
 - **The whole layout is fetched.** `cache-restore` runs `aws s3 sync` over the App's `layer-cache/` prefix (`s3CacheRestoreLayer`, `lego/operator/internal/build/s3cache.go`), and the export is `mode=max` (`cacheExport`, `solves.go`), so it carries every toolchain layer.
 - **What the layer cache is still good for is small** when the build starts from the copy. Every release runs its build command (`nativeReleaseRevision`, `native.go`), so the layer cache serves the toolchain steps and an unchanged source copy, and nothing after them.
@@ -66,9 +66,15 @@ The premise of [w33/047](../done/047.md) holds, and none of its directions has b
   3. _Download beside the clone._ It fetches the same gigabyte, so on its own it cannot meet definition of done 2. It is an addition at most. `cache-check` holds back the download so that a bad ref fails without paying for it, and keeps the store's credential away from `git`.
 - **More than an hour, over more than one task:** a measured choice, a change to the save, one to the restore, the lost-cache cases, a budget test and a production walk.
 
+## Parked (2026-12-29)
+
+`dafa907a9f` ships t002 to t007. Definition of done 1 and 3 to 6 hold, each with its evidence in [t001](done/t001.md) to [t007](done/t007.md). Point 2 is production's, which t008 walks.
+
+- **Gate:** pin must carry `dafa907a9f`. Before that, the same push makes `native-ready-image.yml` build the copy again, with the list of its toolchains, and pin it for the build nodes. Until they hold that one, builds export their layer cache as before, so t008 checks the list first.
+
 ## t001: a go, on direction 2 (2026-12-29)
 
-**The mechanism.** A native build whose whole toolchain the ready copy holds exports no layer cache. It stores an index without layers in its place, and the next build fetches that index and the service's own archive alone. Every other build keeps today's cache. [ADR060 D3](../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w33m1200--a-build-the-ready-copy-serves-keeps-no-layer-cache) has the decision, its fallbacks and why the other two lost.
+**The mechanism.** A native build whose whole toolchain the ready copy holds exports no layer cache. It stores an index without layers in its place, and the next build fetches that index and the service's own archive alone. Every other build keeps today's cache. [ADR060 D3](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w33m1200--a-build-the-ready-copy-serves-keeps-no-layer-cache) has the decision, its fallbacks and why the other two lost.
 
 **Where it was measured.** The operator's own `BuildJob` with all its phases, in a disposable one-node kind cluster on this host (kernel 7.0, containerd 2.3.1, Kubernetes 1.36.1), with production's own ready copy, MinIO behind a proxy that sends and takes 140 MB/s in all, and Zot. The two prototypes were build overlays; none of their code is in the repository. The host is arm64 and the images amd64, so `RUN` steps ran under QEMU. Nothing ran on production.
 
@@ -109,8 +115,8 @@ Seconds from `Checking out commit` to `Running build command`, with cache-restor
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w33/047](../done/047.md), found by [w33/m984](../blocked/m984/README.md) (w33/m984/t008's production walk, 2026-12-29).
-- **Goal linkage:** Render parity ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). Nine public Render logs reach the build command 0.7 to 16.7 s after the checkout. bex's cached Node build took 34.7 s, and 7 to 8 s of that was this download.
+- **Source:** promoted from [w33/047](../../done/047.md), found by [w33/m984](../m984/README.md) (w33/m984/t008's production walk, 2026-12-29).
+- **Goal linkage:** Render parity ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). Nine public Render logs reach the build command 0.7 to 16.7 s after the checkout. bex's cached Node build took 34.7 s, and 7 to 8 s of that was this download.
 - **Expected outcome:** every cached native build that starts from the copy reaches its command about 7 s sooner, and stores and fetches about 1 GB less.
 - **Why now:** a cached deploy is what a customer sees every day, and it is the shape w33/m984 is expected to miss still: its next walk is expected to read about 25 s against 20 s until this ships.
 - **Render parity included:** the build log's `Downloading cache...` and `Downloaded … in …s.` lines change what they say, and may change when they appear.

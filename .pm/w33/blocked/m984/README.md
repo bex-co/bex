@@ -55,7 +55,7 @@ With the bex CLI built from `main` and the QA user in `bex-canary`, pin `84d77a0
 - **Why Node missed: its source.** `examples/hello-node` builds from the whole bex checkout. In the second `--clear-cache` build's pod, BuildKit used its full 2 CPUs for about 12 s with almost no disk wait while it received the 39,000 files one by one, and then took 6 to 7 s to copy them into the layer. Python's phase, with a few files, took 2.4 s.
 - **A cached build** also waited 7 to 8 s for a download of 1.0 to 1.1 GB, most of it layers that the copy holds.
 - **Fixtures,** both free, so $0 at list price: `qa-m984-node-2358` (`srv-dcpfffimshms73cui850`, (disposable), 15 minutes) and `qa-m984-py-0003` (`srv-dcpfjtdp5p5c73c8gg60`, (disposable), 6 minutes). Both were deleted and answer `404`. The control `hello-go` answers `200`.
-- **What came of it:** [t009](done/t009.md) fixes the placement and copies the source once. The cached download is [w33/m1200](../../m1200/README.md).
+- **What came of it:** [t009](done/t009.md) fixes the placement and copies the source once. The cached download is [w33/m1200](../m1200/README.md).
 
 ## On production so far (2026-12-28)
 
