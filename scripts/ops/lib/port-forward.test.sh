@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Self-test for scripts/ops/lib/port-forward.sh (w22/m1233). A fake kubectl on
 # PATH plays each way a real one starts: it says so at once, says so late,
-# exits first, binds only [::1], never says anything, or forwards two ports.
-# The helper hands out an address only after kubectl's own 127.0.0.1 line for
-# that remote port, under every bash this host has (macOS's 3.2 and a newer
-# one), in a caller with `set -euo pipefail`.
+# exits first, binds only [::1], never says anything, forwards two ports, or
+# names the Pod's port where the Service's was asked for. The helper hands out
+# an address only after kubectl's own 127.0.0.1 line for every remote port,
+# under every bash this host has (macOS's 3.2 and a newer one), in a caller with
+# `set -euo pipefail`.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 LIB="$here/port-forward.sh"
@@ -41,15 +42,33 @@ case "$FAKE" in
     exec sleep 600
     ;;
   two-ports)
-    # Out of order, with the [::1] lines kubectl prints beside them.
-    echo 'Forwarding from 127.0.0.1:41001 -> 4445'
-    echo 'Forwarding from [::1]:41001 -> 4445'
-    echo 'Forwarding from 127.0.0.1:41000 -> 4444'
-    echo 'Forwarding from [::1]:41000 -> 4444'
+    # In the order asked, as kubectl binds them, with the [::1] lines it prints
+    # beside them when it listens there too.
+    echo 'Forwarding from 127.0.0.1:41001 -> 4444'
+    echo 'Forwarding from [::1]:41001 -> 4444'
+    echo 'Forwarding from 127.0.0.1:41000 -> 4445'
+    echo 'Forwarding from [::1]:41000 -> 4445'
     exec sleep 600
     ;;
   one-of-two)
     echo 'Forwarding from 127.0.0.1:41000 -> 4444'
+    exec sleep 600
+    ;;
+  second-of-two)
+    # kubectl goes on when it cannot bind one of the ports.
+    echo 'Unable to listen on port 0: Listeners failed to create with the following errors: [stub]' >&2
+    echo 'Forwarding from 127.0.0.1:41000 -> 4445'
+    exec sleep 600
+    ;;
+  target-port)
+    # For a Service, kubectl names the Pod's port: prometheus-server's 80 is 9090.
+    echo 'Forwarding from 127.0.0.1:41234 -> 9090'
+    exec sleep 600
+    ;;
+  two-target-ports)
+    # The Pod's port of the second is the Service's port of the first.
+    echo 'Forwarding from 127.0.0.1:41001 -> 8000'
+    echo 'Forwarding from 127.0.0.1:41000 -> 80'
     exec sleep 600
     ;;
   *)
@@ -162,11 +181,22 @@ for entry in "${bashes[@]}"; do
 
   run "$b" two-ports 'pf_start kubectl -- pod/hydra-0 4444 4445
     echo "ports=${pf_ports[*]} addr=$pf_addr"'
-  check "$v: two ports map to their own local ports, in the caller's order" has "ports=41000 41001 addr=127.0.0.1:41000"
+  check "$v: two ports map to their own local ports, in the caller's order" has "ports=41001 41000 addr=127.0.0.1:41001"
   check "$v: both are asked for" grep -qxF -- "port-forward --address 127.0.0.1 pod/hydra-0 :4444 :4445" "$STATE/args"
 
   run "$b" one-of-two 'pf_start kubectl -- pod/hydra-0 4444 4445 || echo "failed rc=$?"' PF_TIMEOUT=1
   check "$v: a port kubectl never reported fails the start, though another was" has "failed rc=1"
+
+  run "$b" second-of-two 'pf_start kubectl -- pod/hydra-0 4444 4445 || echo "failed rc=$? ports=[${pf_ports[*]-}]"' PF_TIMEOUT=1
+  check "$v: the second port's line is never handed out as the first's" has "failed rc=1 ports=[]"
+
+  run "$b" target-port 'pf_start kubectl -- svc/prometheus-server 80
+    echo "ports=${pf_ports[*]} addr=$pf_addr"' PF_TIMEOUT=1
+  check "$v: a Service whose Pod listens on another port starts" has "ports=41234 addr=127.0.0.1:41234"
+
+  run "$b" two-target-ports 'pf_start kubectl -- svc/web 80 443
+    echo "ports=${pf_ports[*]} addr=$pf_addr"' PF_TIMEOUT=1
+  check "$v: and two such ports map to their own local ports" has "ports=41001 41000 addr=127.0.0.1:41001"
 
   run "$b" ok 'pf_start kubectl -- service/a 8080; a=$pf_pid
     pf_start kubectl -- service/b 9090; b=$pf_pid

@@ -7,9 +7,15 @@
 # scripts/ops/authz-model.sh sent OpenFGA's preshared key to it in its first
 # readiness probe. Here the kernel picks a free local port, and the caller
 # learns it only from this kubectl's own `Forwarding from 127.0.0.1:<port> ->
-# <remote>` line. A kubectl that is still running proves nothing: client-go
+# <pod port>` line. A kubectl that is still running proves nothing: client-go
 # keeps running when only [::1] binds. scripts/ops/lib/test_port_forward_callers.py
 # refuses a background `kubectl port-forward` written anywhere else.
+#
+# <pod port> is not compared with the port asked for: for a Service, kubectl
+# names the Pod's port (`svc/prometheus-server :80` prints `-> 9090`). kubectl
+# binds the ports, and prints their lines, in the order they were asked for, and
+# prints none for a port it could not bind. So the nth line is the nth port's,
+# once there is a line for every port.
 #
 # Usage (sourced; bash 3.2 or newer, `set -euo pipefail` welcome):
 #   . scripts/ops/lib/port-forward.sh
@@ -49,7 +55,7 @@ fi
 
 # shellcheck disable=SC2034 # pf_pid, pf_addr and pf_log are the caller's results
 pf_start() {
-  local cmd=() remotes=() locals=() resource remote log pid port deadline reason timeout="${PF_TIMEOUT:-90}"
+  local cmd=() locals=() resource remote log pid port deadline reason timeout="${PF_TIMEOUT:-90}"
   pf_pid="" pf_port="" pf_addr="" pf_log="" pf_error=""
   pf_ports=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do
@@ -77,7 +83,6 @@ pf_start() {
         return 2
         ;;
     esac
-    remotes+=("$remote")
     locals+=(":$remote")
   done
 
@@ -92,10 +97,10 @@ pf_start() {
   deadline=$((SECONDS + timeout))
   while :; do
     pf_ports=()
-    for remote in "${remotes[@]}"; do
-      port="$(awk -v want="$remote" '
-        $1 == "Forwarding" && $2 == "from" && $4 == "->" && $5 == want && NF == 5 &&
-          index($3, "127.0.0.1:") == 1 && substr($3, 11) ~ /^[0-9]+$/ { print substr($3, 11); exit }' "$log")"
+    while [ "${#pf_ports[@]}" -lt "${#locals[@]}" ]; do
+      port="$(awk -v nth="$((${#pf_ports[@]} + 1))" '
+        $1 == "Forwarding" && $2 == "from" && $4 == "->" && $5 ~ /^[0-9]+$/ && NF == 5 &&
+          index($3, "127.0.0.1:") == 1 && substr($3, 11) ~ /^[0-9]+$/ && ++n == nth { print substr($3, 11); exit }' "$log")"
       [ -n "$port" ] || break
       pf_ports+=("$port")
     done
@@ -105,7 +110,7 @@ pf_start() {
       reason="kubectl exited before it reported a local port for every remote port"
       break
     fi
-    if [ "${#pf_ports[@]}" -eq "${#remotes[@]}" ]; then
+    if [ "${#pf_ports[@]}" -eq "${#locals[@]}" ]; then
       pf_pid="$pid"
       pf_port="${pf_ports[0]}"
       pf_addr="127.0.0.1:$pf_port"
