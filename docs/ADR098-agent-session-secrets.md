@@ -1,6 +1,6 @@
 # ADR098 — Cloud Agent secrets: workspace agent secrets and inline session secrets
 
-**Status:** Accepted, 2026-11-05. Implemented by w9-routine/m174. Amended 2026-11-13 by w9-routine/m385: [D9 — Scopes](#d9--scopes-secrets-that-apply-without-being-named). Amended 2026-12-28: a secret can leave the sandbox ([Consequences](#consequences)).
+**Status:** Accepted, 2026-11-05. Implemented by w9-routine/m174. Amended 2026-11-13 by w9-routine/m385: [D9 — Scopes](#d9--scopes-secrets-that-apply-without-being-named). Amended 2026-12-28: a secret can leave the sandbox ([Consequences](#consequences)), and it stays set for the whole sandbox, which differs from Devin ([D5](#a-secret-is-set-for-the-whole-sandbox-not-for-one-command-divergence-from-devin-2026-12-28)).
 
 **Source:** w9-routine/m174, the top Devin gap in ADR094's 2026-11-02 gap list. A customer has to be able to give an agent session the API keys it needs, for example for integration tests or a third-party API, without putting them in the repo or the prompt.
 
@@ -80,6 +80,30 @@ If a workspace secret was deleted after it was attached, the dispatch fails with
 The driver spawns the agent with its own env (`acp.ts`), so the agent and every tool it runs see the variables. Secret names are not stated to the agent beyond what the user wrote in the task. _Amended 2026-12-23 (w36/m1151):_ the prompt overlay ([ADR090 D2](ADR090-agent-owned-delivery.md#d2--platform-system-prompt-overlay)) told every session that its sandbox held no secret. In a session that was given secrets it now says that their values are in environment variables, still without a name, and that they stay out of commits, pull requests, shared files and replies.
 
 **Accepted tradeoff:** the values sit in the sandbox pod's env for the pod's life, which is one turn. They take the same path `BEX_AGENT_PROMPT` already takes. Anyone with Kubernetes read access to the tenant namespace can read them, which is the operator trust boundary already established in ADR043. They are never stamped into sandbox metadata, labels or audit.
+
+#### A secret is set for the whole sandbox, not for one command (divergence from Devin, 2026-12-28)
+
+**Devin.** During a session it "provides each secret to the specific commands and tools that need it". Its secrets "are not exported into every shell, so scripts should not assume a variable like `$API_KEY` is already set" ([Secrets](https://docs.devin.ai/product-guides/secrets)). Its agent names a repository's secret in the `env` of its own `exec` tool ([Templates](https://docs.devin.ai/onboard-devin/environment/templates)). Blueprint steps are different: every secret is "injected before every step runs during builds" ([Blueprint reference](https://docs.devin.ai/onboard-devin/environment/blueprint-reference)). All three pages were read on 2026-12-28.
+
+**bex.** Setup steps get every applied secret, as Devin's do ([ADR109 D4](ADR109-agent-repo-environment.md#d4--environment-and-secrets), [ADR111 D6](ADR111-agent-repo-environment-snapshots.md#d6--secrets)). So does every program in the session, and that is the difference.
+
+Decided on 2026-12-28 by an agent that the user had told to decide and act as the platform owner; these are not the user's own words. **bex keeps the whole-sandbox environment.** Giving a secret to one command would stop one case: a program that reads only its own environment, in a command that was given no secret. The install script of a package that the agent adds during its turn is the example that matters. It would not stop these:
+
+- **A setup step.** `npm ci` in a setup step runs its packages' install scripts with every applied secret, in both products.
+- **The command that needs the secret.** A test run that is given a key also gives it to every installed package that the tests load.
+- **A program that looks further.** The driver, the agent and everything they start run as one user, uid 10001. A value removed from the agent's environment stays readable in the environment that the container started with ([ADR062, Context](ADR062-sandbox-credential-vault.md#context)). Delivering it another way does not help enough: bex runs several vendors' agents, and their shell tools do not know bex's secrets, so the agent would have to ask for one with a command. Any program in the sandbox can run that command too.
+- **An agent that hostile text steers.** It can ask for any secret the session has.
+
+It would also break work that runs today:
+
+- **Whatever reads a variable that nobody handed it.** Tests, a `.npmrc` that names `${NPM_TOKEN}`, the repository's checks, saved prompts and automations would each fail until the agent worked out which secret to pass.
+- **What the agent program starts by itself.** An MCP server in the repository's `.mcp.json` that uses `${VAR}` starts before the agent runs any command.
+- **Plain settings.** An agent secret is the only setting that gives a session a variable. `PYTHON_VERSION` arrives as one ([ADR047](ADR047-cloud-coding-agent-sessions.md#a-session-runs-the-python-its-repository-asks-for-amendment-w4m544-2026-11-20)). Devin has `$ENVRC` for these.
+- **A terminal in the sandbox.** It has the secrets because the container does.
+
+**What a workspace can do.** Set the scope to `explicit` (D9) and name the secret only in the sessions that need it. Those sessions and their children ([ADR102 D4](ADR102-agent-child-sessions.md#d4--secrets-inherit-may-narrow-never-add)) get it; no other session does, and no snapshot build. The key itself should be limited to its job ([Consequences](#consequences)).
+
+**What would change this answer.** Keeping the value out of the sandbox altogether, as bex does for the model key (ADR062) and for a sandbox group's credentials ([ADR122](ADR122-sandbox-credential-brokering.md)): a program can then use the key but not read it. That works only for a key sent over HTTPS to a host the workspace names, so it would be a second kind of secret beside this one, and a decision of its own.
 
 ### D6 — Redaction before persistence
 
