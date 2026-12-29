@@ -4,6 +4,7 @@ data/
 .DS_Store
 # credentials — never commit
 *.kubeconfig
+*.kubeconfig.tmp.*
 deploy/opensandbox/*.kubeconfig
 deploy/opensandbox/sandbox.example.toml
 

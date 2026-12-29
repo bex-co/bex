@@ -5,8 +5,9 @@
 # which every local user can read with `ps` (and /proc/<pid>/cmdline, and
 # process accounting) while the request runs. The w3/m302 worker saw
 # HCLOUD_TOKEN, which controls the whole Hetzner project, that way.
-# This gate fails when a tracked shell script passes a production secret as an
-# argument, and names each hit as file:line.
+# This gate fails when a tracked shell script, or a shell block of a tracked
+# document, passes a production secret as an argument, and names each hit as
+# file:line.
 #
 # What is a secret, in each file on its own:
 #   * the names in scripts/production-secrets.txt, less those whose ending says
@@ -15,7 +16,8 @@
 #     cannot list them.
 #   * a value the script mints or reads: an S3 SecretAccessKey, an OpenBao
 #     client_token, root_token or unseal key, a kubectl `create token`, a bearer
-#     from bex_hydra_token_request.
+#     from bex_hydra_token_request, a private key under a node's
+#     /etc/kubernetes/pki.
 #   * whatever carries one of these on: a variable assigned from it (NAME= or
 #     NAME+=), a `for` variable that walks it, a function's parameter that is
 #     given it, and a file `create token` was redirected to, where $(cat ...)
@@ -39,6 +41,11 @@
 # builds a header, and this one, which spells out the forms it refuses.
 #
 # Scope:
+#   * a document (*.md) is read as its fenced blocks marked sh, bash, shell or
+#     zsh, because an operator runs them like a script's lines. They count as
+#     one script, since a later step uses what an earlier one set. A block with
+#     no mark is mostly output and is not read, nor is the board (.pm), which
+#     records commands that were run.
 #   * .github/workflows are not scanned. They run on ephemeral GitHub-hosted
 #     runners, one job per VM, where any process that can read argv already
 #     runs as the job's user with the secret in its environment, so argv adds
@@ -81,7 +88,9 @@ operator_held=(
   BAO_TOKEN WASABI_ROOT_SECRET_KEY BEX_REGISTRY_BUILDER_PASSWORD
 )
 not_secret='_(CLIENT_ID|KEY_ID|ISSUER_ID|PUBLIC_KEY|KNOWN_HOSTS|BUCKET|ENDPOINT|REGION)$'
-minted='SecretAccessKey|client_token|root_token|keys_base64|unseal_keys_b64|[[:space:]]create token '
+minted='SecretAccessKey|client_token|root_token|keys_base64|unseal_keys_b64|[[:space:]]create token |/etc/kubernetes/pki/[A-Za-z0-9_/-]+[.]key'
+# The flag with its argument, joined by = or a space.
+literal='--from-literal(=|[[:space:]]+["$A-Za-z0-9_])'
 
 if [ -n "$rev" ]; then
   table="$(git show "$rev:$list")" || {
@@ -105,26 +114,8 @@ if [[ ! "$names" =~ ^[A-Za-z_][A-Za-z0-9_|]*$ ]]; then
   exit 2
 fi
 
-# git_grep <flag> <ERE> <pathspec...>: git grep over the tree-ish or the working
-# tree, without the tree-ish prefix it adds. A failure is an error (exit 2), not
-# a pass.
-git_grep() {
-  local flag="$1" pattern="$2" out status=0
-  shift 2
-  out="$(git grep -IE "$flag" -e "$pattern" ${rev:+"$rev"} -- "$@")" || status=$?
-  if [ "$status" -gt 1 ]; then
-    echo "error: git grep failed (exit $status); is $PWD a git checkout?" >&2
-    exit 2
-  fi
-  awk -v p="${rev:+$rev:}" 'p != "" && index($0, p) == 1 { $0 = substr($0, length(p) + 1) } NF' <<< "$out"
-}
-
-# The flag with its argument, joined by = or a space; this file's own mentions have neither.
-literal="$(git_grep -n '--from-literal(=|[[:space:]]+["$A-Za-z0-9_])' '*.sh' \
-  ':(exclude)scripts/dev-env.sh' ':(exclude)scripts/mock-cluster.sh' |
-  awk '{ text = $0; sub(/^[^:]*:[0-9]+:/, "", text); if (text !~ /^[[:space:]]*#/ && text !~ /configmap/) print }')"
-
-# The scanner reads each file whole and prints a hit as <sink>:<file>:<line>:<text>.
+# The scanner reads each file whole and prints a hit as <sink>:<file>:<line>:<text>,
+# with the sink "literal" for a --from-literal.
 # It walks a line byte by byte with substr, and macOS's awk dies matching a piece
 # that splits a UTF-8 character, so it runs under LC_ALL=C.
 read -r -d '' scanner << 'AWK' || true
@@ -252,9 +243,9 @@ function add(set, key) { if (!(key in set)) { set[key] = 1; grew = 1 } }
 # report(sink, pos): print the physical line that index pos of line L is on.
 function report(sink, pos,    k) {
   for (k = parts[L]; k > 1 && begin[L, k] > pos; k--) ;
-  k = lineno[L, k]
-  print sink ":" file ":" k ":" raw[k]
+  report_line(sink, lineno[L, k])
 }
+function report_line(sink, k) { print sink ":" file ":" k ":" raw[k] }
 # check(): one file, in raw[1..lines].
 function check(    n, r, l, k, j, s, from, m, p, q, a, f, shut, calls) {
   split(names, listed, "|"); for (k in listed) secret[listed[k]] = 1
@@ -345,22 +336,49 @@ function check(    n, r, l, k, j, s, from, m, p, q, a, f, shut, calls) {
     }
   }
 }
+# command(s): line s of a document when it stands in a shell block, else "", so
+# that line numbers hold. fence is what opened the block s is in, shell whether
+# that is a shell block.
+function command(s,    t, mark) {
+  t = s; sub(/^[ \t]+/, "", t)
+  if (match(t, /^(```+|~~~+)/)) {
+    mark = substr(t, 1, RLENGTH); t = substr(t, RLENGTH + 1); sub(/[ \t]+$/, "", t)
+    if (fence == "") {
+      # ```text``` on one line is code in a sentence, not a block.
+      if (t !~ /`/) { fence = mark; shell = (t ~ /^[ \t]*((ba|z)?sh|shell)([ \t{].*)?$/) }
+      return ""
+    }
+    if (t == "" && index(mark, fence) == 1) { fence = ""; return "" }
+  }
+  return (fence != "" && shell) ? s : ""
+}
 function reset() {
-  lines = 0
+  lines = 0; fence = ""
   split("", raw); split("", text); split("", parts); split("", begin); split("", lineno); split("", fn)
   split("", dropped); split("", defined); split("", callline); split("", callee); split("", secret)
   split("", held); split("", param); split("", kube)
 }
 BEGIN { split("jq psql awk gawk mawk env", tool, " ") }
 FNR == 1 { check(); reset(); file = FILENAME }
-{ raw[++lines] = $0 }
+{ raw[++lines] = (file ~ /[.]md$/) ? command($0) : $0 }
+raw[lines] ~ literal && raw[lines] !~ /^[ \t]*#|configmap/ && file !~ /^scripts\/(dev-env|mock-cluster)[.]sh$/ { report_line("literal", lines) }
 END { check() }
 AWK
 
-found="$(git_grep -l "$names|$minted" '*.sh' ":(exclude)$helper" ":(exclude)$self")"
+# The files worth reading: git searches them for one pattern a line several times
+# faster than for one long alternation. A search that fails is an error, not a
+# pass.
+patterns="$(tr '|' '\n' <<< "$names"; printf '%s\n' "$minted" "$literal")"
+status=0
+found="$(git grep -IlE -f - ${rev:+"$rev"} -- '*.sh' '*.md' ':(exclude).pm' \
+  ":(exclude)$helper" ":(exclude)$self" <<< "$patterns")" || status=$?
+if [ "$status" -gt 1 ]; then
+  echo "error: git grep failed (exit $status); is $PWD a git checkout?" >&2
+  exit 2
+fi
 files=()
 while IFS= read -r file; do
-  [ -z "$file" ] || files+=("$file")
+  [ -z "$file" ] || files+=("${file#"${rev:+$rev:}"}")
 done <<< "$found"
 hits=""
 if [ "${#files[@]}" -gt 0 ]; then
@@ -373,17 +391,19 @@ if [ "${#files[@]}" -gt 0 ]; then
       exit 2
     }
   fi
-  hits="$(cd "$root" && LC_ALL=C awk -v names="$names" -v minted="$minted" "$scanner" "${files[@]}")" || {
+  hits="$(cd "$root" && LC_ALL=C awk -v names="$names" -v minted="$minted" -v literal="$literal" "$scanner" "${files[@]}")" || {
     echo "error: the scan failed" >&2
     exit 2
   }
 fi
 
-[ -n "$hits" ] || [ -n "$literal" ] || exit 0
+[ -n "$hits" ] || exit 0
 
-if [ -n "$literal" ]; then
+literals="$(sed -n 's/^literal://p' <<< "$hits")"
+hits="$(sed '/^literal:/d' <<< "$hits")"
+if [ -n "$literals" ]; then
   echo "FAIL: a Secret value is passed to kubectl as --from-literal, where ps shows it to every local user:" >&2
-  printf '%s\n' "$literal" | cut -c1-200 | sed 's/^/  /' >&2
+  printf '%s\n' "$literals" | cut -c1-200 | sed 's/^/  /' >&2
   cat >&2 << 'EOF'
 
 Pass it as a file instead: --from-file=KEY=<a file in a 0700 directory>, or

@@ -16,24 +16,25 @@ Note the attack's start and end in UTC and, when it hit some services and not ot
 
 ## 2. Reach the control-plane API
 
-From a shell with the production app cluster's kubeconfig (`bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`), in a history-disabled shell so the token stays out of it:
+From a bash shell (not zsh) at the repository's root with the production app cluster's kubeconfig (`bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`), history disabled so the token stays out of it:
 
 ```bash
 kubectl -n bex-system port-forward svc/bex-api 18091:8091 &
 export BEX_CP_URL=http://127.0.0.1:18091
 export BEX_CP_TOKEN="$(kubectl -n bex-system get secret bex-control-plane -o jsonpath='{.data.token}' | base64 -d)"
 WS=tea-…   # the workspace
+. scripts/ops/lib/curl-auth.sh
 ```
 
-Never print the token.
+Never print the token. `bex_curl_bearer` keeps it out of curl's arguments, which `ps` shows.
 
 ## 3. Declare, extend, withdraw, list
 
 Declare (omit `serviceIds` to cover every service of the workspace):
 
 ```bash
-curl -sS -X POST "$BEX_CP_URL/v1/tenants/$WS/egress-attack-windows" \
-  -H "Authorization: Bearer $BEX_CP_TOKEN" -H 'Content-Type: application/json' \
+bex_curl_bearer BEX_CP_TOKEN -sS -X POST "$BEX_CP_URL/v1/tenants/$WS/egress-attack-windows" \
+  -H 'Content-Type: application/json' \
   -d '{"startsAt":"2026-11-27T03:15:00Z","endsAt":"2026-11-27T09:00:00Z",
        "serviceIds":["srv-…"],"actor":"you@bex.co","reason":"router request spike from 4k sources"}'
 ```
@@ -55,16 +56,16 @@ An unknown workspace or window answers `404`.
 Extend a live window (either end; an extension only widens it):
 
 ```bash
-curl -sS -X PATCH "$BEX_CP_URL/v1/tenants/$WS/egress-attack-windows/eaw-…" \
-  -H "Authorization: Bearer $BEX_CP_TOKEN" -H 'Content-Type: application/json' \
+bex_curl_bearer BEX_CP_TOKEN -sS -X PATCH "$BEX_CP_URL/v1/tenants/$WS/egress-attack-windows/eaw-…" \
+  -H 'Content-Type: application/json' \
   -d '{"endsAt":"2026-11-27T15:00:00Z","actor":"you@bex.co","reason":"attack still running"}'
 ```
 
 To narrow a window or change its services, withdraw it and declare the new one. Withdraw (the row stays, with who withdrew it and why):
 
 ```bash
-curl -sS -X DELETE "$BEX_CP_URL/v1/tenants/$WS/egress-attack-windows/eaw-…" \
-  -H "Authorization: Bearer $BEX_CP_TOKEN" -H 'Content-Type: application/json' \
+bex_curl_bearer BEX_CP_TOKEN -sS -X DELETE "$BEX_CP_URL/v1/tenants/$WS/egress-attack-windows/eaw-…" \
+  -H 'Content-Type: application/json' \
   -d '{"actor":"you@bex.co","reason":"the customer ran a load test"}'
 ```
 
@@ -73,7 +74,7 @@ A withdrawal puts the window's hours not yet sent to Stripe back on the bill. **
 List the workspace's windows, withdrawn ones included, each with every declaration, extension and withdrawal and its actor and reason:
 
 ```bash
-curl -sS "$BEX_CP_URL/v1/tenants/$WS/egress-attack-windows" -H "Authorization: Bearer $BEX_CP_TOKEN"
+bex_curl_bearer BEX_CP_TOKEN -sS "$BEX_CP_URL/v1/tenants/$WS/egress-attack-windows"
 ```
 
 ## 4. Check the result

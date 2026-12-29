@@ -165,7 +165,9 @@ SUITES = {
     ".github/workflows/sign-in-acceptance.yml": Suite((), (), {
         "docs/ADR079-security-review-round18.md": "named in env-file.sh's permission error",
     }, runs=True),
-    ".github/workflows/docs.yml": Suite((), (), {}, runs=True, board=True),
+    ".github/workflows/docs.yml": Suite((), (), {
+        "scripts/ops/lib/psql_uri.py": "named in secret-argv-validate.sh's failure message",
+    }, runs=True, board=True),
     ".github/workflows/cli-test.yml": Suite(
         ("lego/cli", "lego/backend/internal/cliauth", "lego/backend/internal/api", "plugins/pi/bex",
          "plugins/opencode/bex"),

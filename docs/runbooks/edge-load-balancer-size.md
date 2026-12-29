@@ -15,12 +15,13 @@ The count, `bex:edge_open_connections`, is on Grafana's **Data plane** dashboard
 - `traefik_open_connections` on the entrypoints `web`, `websecure` and `ssh`;
 - half of `container_sockets` of `bex-pg-sni-proxy` and `bex-kv-sni-proxy`, because a proxied connection is two sockets. The six idle proxies read as about 12 connections.
 
-Hetzner's own count, one line per sample, from a shell where `HCLOUD_TOKEN` is set:
+Hetzner's own count, one line per sample, from a bash shell (not zsh) at the repository's root where `HCLOUD_TOKEN` is set:
 
 ```bash
+. scripts/ops/lib/curl-auth.sh # keeps the token out of curl's arguments, which ps shows
 api=https://api.hetzner.cloud/v1
-id=$(curl -sS -H "Authorization: Bearer $HCLOUD_TOKEN" "$api/load_balancers?name=bex-traefik" | jq '.load_balancers[0].id')
-curl -sSG -H "Authorization: Bearer $HCLOUD_TOKEN" "$api/load_balancers/$id/metrics" -d type=open_connections \
+id=$(bex_curl_bearer HCLOUD_TOKEN -sS "$api/load_balancers?name=bex-traefik" | jq '.load_balancers[0].id')
+bex_curl_bearer HCLOUD_TOKEN -sSG "$api/load_balancers/$id/metrics" -d type=open_connections \
   -d start="$(date -u -v-1H +%FT%TZ 2>/dev/null || date -u -d '1 hour ago' +%FT%TZ)" -d end="$(date -u +%FT%TZ)" |
   jq -r '.metrics.time_series.open_connections.values[] | "\(.[0] | todate) \(.[1])"'
 ```

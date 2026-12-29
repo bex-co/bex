@@ -157,7 +157,7 @@ assert "nothing is said when no App is staged" "! grep -q 'is not used' '$tmp/ap
 
 echo "==> what up writes in a new dev-N directory is never committable"
 # dev-1 to dev-10 carry a .gitignore of their own; a directory up creates does not.
-for f in .kubeconfig .pids/bex-api.pid logs/bex-api.log bin/bex-api .agent/ssh_host_ed25519_key \
+for f in .kubeconfig .kubeconfig.tmp.a1B2c3 .pids/bex-api.pid logs/bex-api.log bin/bex-api .agent/ssh_host_ed25519_key \
   .rendered-kratos.values.yaml .github-app-dev.pem override.env; do
   assert "git ignores dev-36/$f" "git check-ignore -q '.pm/w36/dev-36/$f'"
 done
@@ -951,6 +951,49 @@ assert "NotReady nodes are named, and mock-cluster.sh is the next step" \
 assert "a cordoned Ready node is not NotReady" "! grep -q '^problem=.*bex-tenant-0-b' '$sc_tmp/out'"
 unset -f docker kubectl sc_run sc_server
 rm -rf "$sc_tmp"
+
+echo "==> up's kubeconfig copy is private to its owner from the first byte"
+# The real refresh_kubeconfig in a directory of its own, under umask 022, with
+# and without a shared file to copy. The stubs note the mode of each kubeconfig
+# there while one is being written and whenever the cluster is asked.
+. scripts/lib/private-file.sh
+eval "$(awk '/^refresh_kubeconfig\(\)/,/^}$/' scripts/dev-env.sh)"
+kc="$tmp/kc"
+kc_modes() { # every kubeconfig's mode, one a line
+  local file
+  for file in "$kc"/dev/.kubeconfig*; do
+    [ ! -f "$file" ] || stat -c '%a' "$file" 2>/dev/null || stat -f '%Lp' "$file"
+  done
+}
+kc_run() {
+  : >"$kc/modes"
+  set +e
+  # shellcheck disable=SC2329 # stubs, called by refresh_kubeconfig
+  (
+    set -euo pipefail
+    umask 022
+    cd "$kc"
+    cat() { kc_modes >>"$kc/modes"; command cat "$@"; }
+    kind() { kc_modes >>"$kc/modes"; printf 'server: https://0.0.0.0:32773\nfrom: kind\n'; }
+    docker() { [ "$1" != port ] || echo 127.0.0.1:55067; }
+    kubectl() { kc_modes >>"$kc/modes"; [ "$1 $2" != "get storageclass" ] || echo true; }
+    KUBECONFIG_FILE=dev/.kubeconfig
+    refresh_kubeconfig
+  ) >"$kc/out" 2>&1
+  set -e
+}
+for from in shared kind; do
+  rm -rf "$kc" && mkdir -p "$kc/infra/local" "$kc/dev"
+  [ "$from" = kind ] || printf 'server: https://127.0.0.1:32773\nfrom: shared\n' >"$kc/infra/local/bex.kubeconfig"
+  kc_run
+  assert "the copy from $from names the published port" \
+    "[ \"\$(paste -sd' ' '$kc/dev/.kubeconfig')\" = 'server: https://127.0.0.1:55067 from: $from' ]"
+  assert "  it was mode 600 at every step" "grep -q . '$kc/modes' && ! grep -vx 600 '$kc/modes'"
+  chmod 644 "$kc/dev/.kubeconfig"
+  kc_run
+  assert "  and an earlier one that others could read is closed" "[ \"\$(kc_modes)\" = 600 ]"
+done
+unset -f kc_modes kc_run refresh_kubeconfig
 
 assert "status never touches the shared kubeconfig" \
   "! sed -n '/^status_cluster()/,/^}/p' scripts/dev-env.sh | grep -q 'infra/local'"

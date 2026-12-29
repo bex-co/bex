@@ -179,16 +179,23 @@ EOF
 ```
 
 ```sh
-# Phase 4. Update the CAPI in-cluster Secrets with the new CA material.
+# Phase 4. Update the CAPI in-cluster Secret with the new CA material.
 # CAPI stores the CA cert+key in bex-capi/bex-ca. After the rotation the
 # in-cluster copy is stale and must be updated so CAPI can mint future node
 # certs from the new CA.
-kubectl -n bex-capi get secret bex-ca -o json \
-  | jq --arg cert "$(ssh -i ~/.ssh/bex "root@${CP_IP}" cat /etc/kubernetes/pki/ca.crt | base64 -w0)" \
-       --arg key  "$(ssh -i ~/.ssh/bex "root@${CP_IP}" cat /etc/kubernetes/pki/ca.key  | base64 -w0)" \
-       '.data["tls.crt"] = $cert | .data["tls.key"] = $key' \
-  | kubectl apply -f -
-echo "CAPI bex-ca Secret updated"
+#
+# The key goes from ssh to jq to kubectl on pipes: an argument shows in ps, and
+# `kubectl apply` would keep a second copy of the key in the Secret's
+# last-applied-configuration annotation, which this removes if it is there. A
+# file that did not arrive whole changes nothing.
+from_cp() { ssh -n -i ~/.ssh/bex "root@${CP_IP}" cat "$1"; }
+jq -n --rawfile cert <(from_cp /etc/kubernetes/pki/ca.crt) \
+      --rawfile key <(from_cp /etc/kubernetes/pki/ca.key) '
+    def whole($end): if rtrimstr("\n") | endswith($end) then @base64 else error("no \($end) at the end") end;
+    {metadata: {annotations: {"kubectl.kubernetes.io/last-applied-configuration": null}},
+     data: {"tls.crt": ($cert | whole("END CERTIFICATE-----")), "tls.key": ($key | whole("PRIVATE KEY-----"))}}' \
+  | kubectl -n bex-capi patch secret bex-ca --type merge --patch-file /dev/stdin \
+  && echo "CAPI bex-ca Secret updated"
 ```
 
 ```sh

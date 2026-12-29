@@ -43,6 +43,8 @@ isolate_docker
 # Production's chart pins (deploy/helm-artifacts.lock), sha-checked (w2/m295 t003).
 # shellcheck source=lib/helm-pinned.sh
 . scripts/lib/helm-pinned.sh
+# shellcheck source=lib/private-file.sh
+. scripts/lib/private-file.sh
 
 AGENT_TEMPLATES="scripts/dev-env/agent"
 
@@ -342,9 +344,9 @@ refresh_kubeconfig() {
     # mock-cluster.sh owns the authoritative CAPD workload-cluster kubeconfig.
     # Keep an isolated copy so down/status keep working if another harness
     # refreshes the shared file while this environment is running.
-    cp infra/local/bex.kubeconfig "$KUBECONFIG_FILE"
+    private_file "$KUBECONFIG_FILE" cat infra/local/bex.kubeconfig
   else
-    kind get kubeconfig --name bex >"$KUBECONFIG_FILE" # legacy direct-kind path
+    private_file "$KUBECONFIG_FILE" kind get kubeconfig --name bex # legacy direct-kind path
   fi
   # Re-derive the apiserver endpoint instead of trusting what was recorded.
   #

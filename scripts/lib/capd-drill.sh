@@ -15,15 +15,8 @@ die() { log "error: $*"; exit 1; }
 mgmt() { kubectl --kubeconfig "$MGMT_KUBECONFIG" "$@"; }
 wl() { kubectl --kubeconfig "$WL_KUBECONFIG" --request-timeout="${WL_TIMEOUT:-10s}" "$@"; }
 
-# private_file writes what a command prints to a file that is private to its
-# owner from the first byte. A command that fails leaves the file as it was.
-private_file() ( # <file> <command...>
-  file=$1 copy=""
-  shift
-  umask 077
-  trap 'rm -f -- "$copy"' EXIT
-  copy=$(mktemp "$file.tmp.XXXXXX") && "$@" >"$copy" && mv "$copy" "$file"
-)
+# shellcheck source=scripts/lib/private-file.sh
+. "$(dirname "${BASH_SOURCE[0]}")/private-file.sh"
 
 refresh_mgmt() {
   mkdir -p "$state"

@@ -70,11 +70,12 @@
 #      the audit log answered 500 until a repair migration, w4/701), or HEAD
 #      holds a `.down.sql`. Blocks: the schema only moves forward, and nothing
 #      runs a down migration (w22/m1224).
-#  11. A tracked shell script at HEAD passes a production credential in a
-#      curl header, user or request body argument, or as an argument of jq,
-#      psql, awk, env or kubectl exec (scripts/secret-argv-validate.sh), where
-#      `ps` shows it to every local user. Blocks: pass it on stdin or in the
-#      environment, to curl through scripts/ops/lib/curl-auth.sh (w3/m472).
+#  11. A tracked shell script, or a document's shell block, at HEAD passes a
+#      production credential in a curl header, user or request body argument, or
+#      as an argument of jq, psql, awk, env or kubectl exec
+#      (scripts/secret-argv-validate.sh), where `ps` shows it to every local
+#      user. Blocks: pass it on stdin or in the environment, to curl through
+#      scripts/ops/lib/curl-auth.sh (w3/m472).
 #  12. The push changes .pm/ or bex-api's startup passes, and adds a milestone
 #      number its own workstream already uses, leaves an open/blocked task with
 #      an id: differing from its path, or leaves a one-time startup pass with no

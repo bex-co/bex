@@ -23,6 +23,7 @@ s3='TF_STATE_SECRET''_KEY'
 boot='BEX_BOOTSTRAP_CLIENT''_SECRET'
 mint='bex_hydra_token''_request'
 fl='--from-''literal'
+pki='/etc/kubernetes/''pki/ca.key'
 
 repo="$work/repo"
 mkdir -p "$repo/scripts/lib" "$repo/scripts/ops/lib"
@@ -115,6 +116,21 @@ printf 'kubectl create secret generic bex %s=token="$token"\n' "$fl" > "$repo/sc
   printf 'kubectl exec "$pod" -- sh -c %s\n' "'curl -H \"X-Vault-Token: \$$bao\" u; psql \"\$$bao\"'"
   printf 'put() { kubectl exec -i "$pod" -- sh -c "cat > /x" <<< "$1"; }\nput "$%s"\n' "$bao"
 } > "$repo/scripts/exec-clean.sh"
+# A document whose shell blocks are clean, and one that spells the refused forms
+# where nobody runs them: in a sentence, in a block of another language or of no
+# language, in the shell block a longer fence quotes, and on the board.
+mkdir -p "$repo/docs" "$repo/.pm"
+{
+  printf 'Send it with the helper:\n\n```sh\nbex_curl_bearer %s "$url"\n```\n' "$hc"
+  printf '\n```bash title="read two files"\njq -n --rawfile key <(ssh "$host" cat %s) "{}"\n```\n' "$pki"
+} > "$repo/docs/clean.md"
+{
+  printf 'Never `curl -H "X: $%s"`, nor ```curl -H "X: $%s"``` in a sentence.\n' "$hc" "$hc"
+  printf 'curl -H "X: $%s"\n%s=x=y\n' "$hc" "$fl"
+  printf '```text\ncurl -H "X: $%s"\n```\n~~~\ncurl -H "X: $%s"\n~~~\n' "$hc" "$hc"
+  printf '````markdown\n```sh\ncurl -H "X: $%s"\n```\n````\n' "$hc"
+} > "$repo/docs/prose.md"
+printf '```sh\ncurl -H "X: $%s"\nkubectl create secret generic s %s=x="$x"\n```\n' "$hc" "$fl" > "$repo/.pm/note.md"
 git -C "$repo" add -A
 git -C "$repo" commit -qm clean
 
@@ -140,21 +156,24 @@ expect_pass() {
   git -C "$repo" rm -qf scripts/planted.sh
 }
 
-# expect_hit <description> <lines> [<line number>]: planting the lines as
+# expect_hit <description> <lines> [<line number>] [<file>]: planting the lines as
 # line 3 on fails the gate, which names the file and the line (3 unless given);
-# removing them passes again.
+# removing them passes again. The file is a script, or the document given.
 expect_hit() {
-  local description="$1" line="$2" want="${3:-3}"
-  printf '#!/usr/bin/env bash\nset -e\n%s\n' "$line" > "$repo/scripts/planted.sh"
-  git -C "$repo" add scripts/planted.sh
+  local description="$1" line="$2" want="${3:-3}" file="${4:-scripts/planted.sh}"
+  case "$file" in
+    *.md) printf '# Runbook\n\n%s\n' "$line" > "$repo/$file" ;;
+    *) printf '#!/usr/bin/env bash\nset -e\n%s\n' "$line" > "$repo/$file" ;;
+  esac
+  git -C "$repo" add "$file"
   if run; then
     bad "$description: not refused"
-  elif grep -q "scripts/planted.sh:$want:" "$work/out"; then
+  elif grep -q "^  $file:$want:" "$work/out"; then
     ok "$description"
   else
-    bad "$description: refused without naming scripts/planted.sh:$want"
+    bad "$description: refused without naming $file:$want"
   fi
-  git -C "$repo" rm -qf scripts/planted.sh
+  git -C "$repo" rm -qf "$file"
 }
 
 # The pre-w3/m472 fetch-app-kubeconfig.sh:77 form, continued on the next line.
@@ -273,6 +292,22 @@ expect_hit "a loop over minted keys" \
 expect_hit "a token read back from a file in a directory, whatever else was redirected" \
   "$(printf 'kubectl %s api > "$DIR/api.jwt" 2> "$err"\ncurl -H "Authorization: Bearer $(< "${DIR}/api.jwt")" "$url"' 'create'' token')" 4
 
+expect_hit "a private key read from a node's pki directory" \
+  "$(printf 'jq -n --arg crt "$(ssh "$host" cat /etc/kubernetes/pki/ca.crt)" \\\n  --arg key "$(ssh "$host" cat %s | base64)" "{}"' "$pki")" 4
+
+# A document's shell blocks, whatever marks them, by the document's own lines.
+expect_doc_hit() { expect_hit "$1" "$2" "$3" docs/planted.md; }
+for mark in '```sh' '```bash' '```shell' '``` zsh' '~~~sh' '````bash title="x"'; do
+  expect_doc_hit "a document's block opened by $mark" "$(printf '%s\ncurl -H "X: $%s" "$url"' "$mark" "$hc")" 4
+done
+expect_doc_hit "a block inside a list" "$(printf -- '- Run it:\n\n  ```sh\n  curl -H "X: $%s" "$url"\n  ```' "$hc")" 6
+expect_doc_hit "a block after one of another language" \
+  "$(printf '```yaml\na: 1\n```\n\n```sh\ncurl -H "X: $%s" "$url"\n```' "$hc")" 8
+expect_doc_hit "a value an earlier block read" \
+  "$(printf '```sh\nt="$%s"\n```\n\nThen:\n\n```sh\npsql "$t"\n```' "$bao")" 10
+expect_doc_hit "a Secret value as a literal flag in a document" \
+  "$(printf '```sh\nkubectl create secret generic s %s=k="$v"\n```' "$fl")" 4
+
 # The operator-held names no table lists, and the names that are not secrets.
 for name in HCLOUD CLOUDFLARE_API BEX_CP BAO; do
   expect_hit "${name}_TOKEN, though no table lists it" "$(printf 'curl -H "Authorization: Bearer $%s_TOKEN" "$url"' "$name")"
@@ -329,4 +364,4 @@ if [ "$fails" -ne 0 ]; then
   echo "$fails check(s) failed" >&2
   exit 1
 fi
-echo "PASS: secret-argv-validate refuses a production secret in a curl header, user or request body, an argument of jq, psql, awk or env, or a kubectl exec command line, and a Secret value as kubectl --from-literal"
+echo "PASS: secret-argv-validate refuses a production secret in a curl header, user or request body, an argument of jq, psql, awk or env, or a kubectl exec command line, and a Secret value as kubectl --from-literal, in scripts and in the shell blocks of documents"
