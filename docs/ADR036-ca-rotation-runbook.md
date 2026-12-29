@@ -26,8 +26,11 @@ kubeadm renews all component client certs in place. No downtime for running work
 ### Procedure
 
 ```sh
-# 1. Check current expiry on the primary CP node.
-CP_IP=$(curl -sf -H "Authorization: Bearer $HCLOUD_TOKEN" \
+# 1. Check current expiry on the primary CP node. bex_curl_bearer, which needs
+#    bash (not zsh), keeps the token out of curl's arguments, which ps shows.
+. scripts/ops/lib/env-file.sh && bex_load_env ./.env
+. scripts/ops/lib/curl-auth.sh
+CP_IP=$(bex_curl_bearer HCLOUD_TOKEN -sf \
   "https://api.hetzner.cloud/v1/servers?label_selector=caph-cluster-bex" \
   | jq -r '[.servers[] | select(.name | startswith("bex-control-plane"))][0].public_net.ipv4.ip')
 ssh -i ~/.ssh/bex "root@${CP_IP}" \
@@ -148,7 +151,7 @@ EOF
 
 ```sh
 # Phase 2b. On each WORKER node: rotate the kubelet client cert.
-for worker_ip in $(curl -sf -H "Authorization: Bearer $HCLOUD_TOKEN" \
+for worker_ip in $(bex_curl_bearer HCLOUD_TOKEN -sf \
     "https://api.hetzner.cloud/v1/servers?label_selector=caph-cluster-bex" \
     | jq -r '.servers[] | select(.name | startswith("bex-md-")) | .public_net.ipv4.ip'); do
   ssh -i ~/.ssh/bex "root@${worker_ip}" bash -s <<'EOF'

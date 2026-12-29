@@ -34,12 +34,12 @@ Two out-of-band steps — the same trust boundary as `bao-init.sh` (nothing in g
 2. **The S3 credentials Secret** (reuses the Terraform-state Object Storage creds from `.env`, exactly like etcd-backup):
 
    ```sh
-   source .env && kubectl -n secrets create secret generic openbao-backup-s3 \
-     --from-literal=S3_ENDPOINT="$TF_STATE_ENDPOINT" \
-     --from-literal=S3_BUCKET="$TF_STATE_BUCKET" \
-     --from-literal=AWS_DEFAULT_REGION="$TF_STATE_REGION" \
-     --from-literal=AWS_ACCESS_KEY_ID="$TF_STATE_ACCESS_KEY" \
-     --from-literal=AWS_SECRET_ACCESS_KEY="$TF_STATE_SECRET_KEY"
+   # On stdin: an argument shows in ps. `create` refuses a Secret that is already there.
+   . scripts/ops/lib/env-file.sh && bex_load_env ./.env && . scripts/ops/lib/secret-install.sh &&
+     secret_manifest secrets openbao-backup-s3 Opaque \
+       S3_ENDPOINT "$TF_STATE_ENDPOINT" S3_BUCKET "$TF_STATE_BUCKET" AWS_DEFAULT_REGION "$TF_STATE_REGION" \
+       AWS_ACCESS_KEY_ID "$TF_STATE_ACCESS_KEY" AWS_SECRET_ACCESS_KEY "$TF_STATE_SECRET_KEY" |
+     kubectl create -f -
    ```
 
 Verify a backup landed (or trigger one now). Manual one-shot Job creation is break-glass since codex-security round-9 #2 (the routine operator credential no longer holds `jobs:create`) — use the admin kubeconfig from `fetch-app-kubeconfig.sh` here:
@@ -79,7 +79,7 @@ For each node in the roll:
 
    ```sh
    set +x
-   set -a; source .env; set +a
+   . scripts/ops/lib/env-file.sh && bex_load_env ./.env
    bash scripts/ops/bao-init.sh
    ```
 

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Send a bearer token or an OAuth2 client secret to curl without putting it on
-# a command line (w3/m472).
+# Send a bearer token, an OpenBao token or an OAuth2 client secret to curl
+# without putting it on a command line (w3/m472).
 #
 # `curl -H "Authorization: Bearer $TOKEN"` puts the token in curl's argv, which
 # any local user can read with `ps` (and /proc/<pid>/cmdline, and process
@@ -19,6 +19,9 @@
 # It runs curl with "Authorization: Bearer <value of VAR_NAME>" and returns
 # curl's exit status. curl's stdin carries the config, so the other arguments
 # cannot also read stdin (`-d @-`, `-T -`): the helper refuses them.
+#
+#   bex_curl_bao <VAR_NAME> <curl args...>
+# The same, with OpenBao's header: "X-Vault-Token: <value of VAR_NAME>".
 #
 #   bex_hydra_token_request <SECRET_VAR_NAME> <client-id> <token-url> [curl args...]
 # It POSTs an OAuth2 client-credentials grant for <client-id>, with the value
@@ -67,13 +70,17 @@ _bex_curl_stdin_check() {
   done
 }
 
-bex_curl_bearer() {
-  local name="$1"
-  shift
+# _bex_curl_header <header up to the value> <VAR_NAME> <curl args...>
+_bex_curl_header() {
+  local header="$1" name="$2"
+  shift 2
   _bex_curl_secret_check "$name" || return 1
   _bex_curl_stdin_check "$@" || return 1
-  curl --config - "$@" <<< "header = \"Authorization: Bearer ${!name}\""
+  curl --config - "$@" <<< "header = \"$header${!name}\""
 }
+
+bex_curl_bearer() { _bex_curl_header "Authorization: Bearer " "$@"; }
+bex_curl_bao() { _bex_curl_header "X-Vault-Token: " "$@"; }
 
 bex_hydra_token_request() {
   if [ "$#" -lt 3 ]; then

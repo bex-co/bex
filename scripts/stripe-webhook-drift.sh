@@ -40,6 +40,8 @@ set -euo pipefail
 
 WEBHOOK_URL="${BEX_WEBHOOK_URL:-https://api.bex.co/v1/webhooks/stripe}"
 BACKEND_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lego/backend" && pwd)"
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/ops/lib/curl-auth.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 unusable() { echo "UNUSABLE: $*" >&2; exit 2; }
@@ -57,7 +59,7 @@ expected_events="$(cd "$BACKEND_DIR" && go run ./internal/billing/cmd/webhookcon
 expected_version="$(cd "$BACKEND_DIR" && go run ./internal/billing/cmd/webhookcontract version)" \
   || unusable "could not read the pinned Stripe API version from the backend module"
 
-endpoints="$(curl -sS -u "$BEX_STRIPE_SECRET_KEY:" "https://api.stripe.com/v1/webhook_endpoints?limit=100")" \
+endpoints="$(bex_curl_bearer BEX_STRIPE_SECRET_KEY -sS "https://api.stripe.com/v1/webhook_endpoints?limit=100")" \
   || unusable "could not list Stripe webhook endpoints"
 if [ "$(echo "$endpoints" | jq -r 'has("error")')" = "true" ]; then
   unusable "Stripe rejected the endpoint list: $(echo "$endpoints" | jq -r '.error.message')"

@@ -5,40 +5,50 @@
 # which every local user can read with `ps` (and /proc/<pid>/cmdline, and
 # process accounting) while the request runs. The w3/m302 worker saw
 # HCLOUD_TOKEN, which controls the whole Hetzner project, that way.
-# scripts/ops/lib/curl-auth.sh hands it to curl on stdin instead:
-# `bex_curl_bearer NAME <curl args>` for a bearer, and
-# `bex_hydra_token_request NAME <client-id> <token-url>` for an OAuth2 client
-# secret in a token request's body.
+# This gate fails when a tracked shell script passes a production secret as an
+# argument, and names each hit as file:line.
 #
-# This gate fails when a tracked shell script passes a production-class name
-# as the argument of a header or user flag (-H/--header, -u/--user,
-# --proxy-user, --oauth2-bearer) or of a request body flag (-d/--data,
-# --data-raw, --data-binary, --data-urlencode, -F/--form, --form-string), in a
-# curl call or an argument array built for one, and names each hit as
-# file:line. The names are scripts/production-secrets.txt's, plus two that are
-# checked whether or not they are listed: HCLOUD_TOKEN, and
-# CLOUDFLARE_API_TOKEN, an operator-minted production token (bex.co DNS edit,
-# scripts/ssh-dns-cloudflare.sh) that is never a GitHub secret, so the table
-# can never list it.
+# What is a secret, in each file on its own:
+#   * the names in scripts/production-secrets.txt, less those whose ending says
+#     they are not secret (a client id, a public key, a bucket ...), and the
+#     operator-held names below, which are never GitHub secrets, so that table
+#     cannot list them.
+#   * a value the script mints or reads: an S3 SecretAccessKey, an OpenBao
+#     client_token, root_token or unseal key, a kubectl `create token`, a bearer
+#     from bex_hydra_token_request.
+#   * whatever carries one of these on: a variable assigned from it (NAME= or
+#     NAME+=), a `for` variable that walks it, a function's parameter that is
+#     given it, and a file `create token` was redirected to, where $(cat ...)
+#     reads it back.
+#
+# Where it may not go:
+#   * a header, user or request body flag (-H/--header, -u/--user,
+#     --proxy-user, --oauth2-bearer, -d/--data/--data-raw/--data-binary/
+#     --data-urlencode, -F/--form/--form-string), in a curl call or an argument
+#     array built for one.
+#   * any argument of jq, psql, awk or env.
+#   * any argument of a kubectl exec, run directly or through a function around
+#     kubectl. kubectl also carries it in the request's URL.
+#
+# What passes, because it is not an argument: an expansion after a pipe or a
+# redirection (`-d @- <<< "...$NAME"`), an assignment ahead of the command
+# (PGPASSWORD="$password" psql ...), one in single quotes or escaped (\$NAME, the
+# pod's own variable), and ${NAME:+text}, which is never the value. Lines
+# continued with a backslash are read as one, and comment lines are skipped. So
+# are two files: scripts/ops/lib/curl-auth.sh, the one sanctioned place that
+# builds a header, and this one, which spells out the forms it refuses.
 #
 # Scope:
-#   * every tracked *.sh. Comment lines are skipped, and so is the helper,
-#     the one sanctioned place that builds the header and the token request.
-#   * a bearer minted from a listed client secret counts as listed: in each
-#     file, a variable assigned from $(bex_hydra_token_request <listed name> ...
-#     is checked like the name itself.
-#   * a body read from stdin passes (`-d @- <<< "...$NAME"`): the whitespace
-#     after `@-` ends the flag's argument before the expansion.
 #   * .github/workflows are not scanned. They run on ephemeral GitHub-hosted
 #     runners, one job per VM, where any process that can read argv already
 #     runs as the job's user with the secret in its environment, so argv adds
 #     no exposure. (Moving infra.yml's calls would also start a production
 #     Terraform apply.)
-#   * the check is lexical. A secret first copied into another variable
-#     (auth="Authorization: Bearer $HCLOUD_TOKEN"; curl -H "$auth"), or passed
-#     to a function by value, is not seen: call the helpers instead.
 #   * user and local-stack tokens (RENDER_API_KEY, BEX_API_TOKEN, CP_TOKEN, ...)
 #     are not production-class names and stay out of scope (w3/m472 t003).
+#   * the check is lexical. It does not follow a function defined in another
+#     file, a secret read from any other file, or a Python script, and it reads a
+#     string or a $( ) that goes on over a line end one line at a time.
 #
 # It also fails on any `--from-literal` outside a ConfigMap: `kubectl create
 # secret ... --from-literal=KEY=VALUE` puts the value in kubectl's argv, and
@@ -48,16 +58,6 @@
 # (scripts/ops/lib/secret-install.sh). A ConfigMap on the same line passes, and
 # so do the two local-cluster harnesses, scripts/dev-env.sh and
 # scripts/mock-cluster.sh, whose Secrets hold random development values.
-#
-# And it fails when a kubectl exec command line expands a secret: a
-# production-class name, or a variable its file assigns from one
-# (secret="${BEX_BOOTSTRAP_CLIENT_SECRET:-}"), passed to kubectl exec directly
-# or through a function the file defines around kubectl. kubectl carries its
-# arguments in its own argv and in the exec request's URL. Hand the value to
-# the command on stdin (kubectl exec -i ... <<< "$value"), or send it to the
-# service's API in a body curl reads on stdin. An expansion in single quotes or
-# escaped (\$NAME) is the pod's own, and one after a pipe or redirection is
-# not an argument: both pass. Lines continued with a backslash are read as one.
 #
 # Usage: bash scripts/secret-argv-validate.sh [<tree-ish>]
 #   no argument  the working tree's tracked files (CI, local runs)
@@ -71,6 +71,18 @@ rev="${1:-}"
 
 list=scripts/production-secrets.txt
 helper=scripts/ops/lib/curl-auth.sh
+self=scripts/secret-argv-validate.sh
+# Production secrets that an operator holds, checked whether or not the table
+# lists them.
+operator_held=(
+  HCLOUD_TOKEN CLOUDFLARE_API_TOKEN
+  BEX_STRIPE_SECRET_KEY BEX_STRIPE_WEBHOOK_SECRET
+  BEX_CP_DB_URI BEX_CP_ADMIN_URI BEX_CP_TOKEN
+  BAO_TOKEN WASABI_ROOT_SECRET_KEY BEX_REGISTRY_BUILDER_PASSWORD
+)
+not_secret='_(CLIENT_ID|KEY_ID|ISSUER_ID|PUBLIC_KEY|KNOWN_HOSTS|BUCKET|ENDPOINT|REGION)$'
+minted='SecretAccessKey|client_token|root_token|keys_base64|unseal_keys_b64|[[:space:]]create token '
+
 if [ -n "$rev" ]; then
   table="$(git show "$rev:$list")" || {
     echo "error: cannot read $list at $rev" >&2
@@ -82,109 +94,132 @@ else
     exit 2
   }
 fi
-names="$( { sed 's/#.*//' <<< "$table" | awk 'NF { print $1 }'; echo HCLOUD_TOKEN; echo CLOUDFLARE_API_TOKEN; } | sort -u | paste -sd'|' -)"
+listed="$(awk -v not_secret="$not_secret" '{ sub(/#.*/, "") } NF && $1 !~ not_secret { print $1 }' <<< "$table")"
+[ -n "$listed" ] || {
+  echo "error: $list names no secret" >&2
+  exit 2
+}
+names="$(printf '%s\n' "$listed" "${operator_held[@]}" | paste -sd'|' -)"
 if [[ ! "$names" =~ ^[A-Za-z_][A-Za-z0-9_|]*$ ]]; then
   echo "error: $list holds a name that is not a shell variable name" >&2
   exit 2
 fi
 
-flag='(-[A-Za-z]*[HudF]|--header|--user|--proxy-user|--oauth2-bearer|--data|--data-raw|--data-binary|--data-urlencode|--form|--form-string)'
-# The flag's argument up to the expansion: unquoted characters and whole
-# "quoted" words, then optionally a quote it is still inside.
-arg="([^[:space:]'\"]|\"[^\"]*\")*(\"[^\"]*)?"
-# argv_re <name|name...>: one of the flags with an argument that expands a name.
-argv_re() { printf '%s' "(^|[[:space:](])$flag([[:space:]]+|=)?$arg\\\$\\{?($1)([^A-Za-z0-9_]|\$)"; }
-# VAR="$(bex_hydra_token_request NAME ..." or VAR="$({ bex_hydra_token_request NAME ...",
-# NAME listed; group 2 is VAR.
-mint_re="(^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)=\"?\\\$\\([[:space:]]*(\\{[[:space:]]*)?bex_hydra_token_request[[:space:]]+\"?($names)([^A-Za-z0-9_]|\$)"
-
-# grep_sh <ERE> <pathspec...>: the matching lines as file:line:text, without
-# the tree-ish prefix git grep adds or comment lines. A git grep failure is an
-# error (exit 2), not a pass.
-grep_sh() {
-  local pattern="$1" out status=0
-  shift
-  out="$(git grep -nIE -e "$pattern" ${rev:+"$rev"} -- "$@")" || status=$?
-  case "$status" in
-    0) ;;
-    1) return 0 ;;
-    *)
-      echo "error: git grep failed (exit $status); is $PWD a git checkout?" >&2
-      exit 2
-      ;;
-  esac
-  awk -v p="${rev:+$rev:}" '
-    p != "" && index($0, p) == 1 { $0 = substr($0, length(p) + 1) }
-    { text = $0; sub(/^[^:]*:[0-9]+:/, "", text); if (text ~ /^[[:space:]]*#/) next; print }
-  ' <<< "$out"
+# git_grep <flag> <ERE> <pathspec...>: git grep over the tree-ish or the working
+# tree, without the tree-ish prefix it adds. A failure is an error (exit 2), not
+# a pass.
+git_grep() {
+  local flag="$1" pattern="$2" out status=0
+  shift 2
+  out="$(git grep -IE "$flag" -e "$pattern" ${rev:+"$rev"} -- "$@")" || status=$?
+  if [ "$status" -gt 1 ]; then
+    echo "error: git grep failed (exit $status); is $PWD a git checkout?" >&2
+    exit 2
+  fi
+  awk -v p="${rev:+$rev:}" 'p != "" && index($0, p) == 1 { $0 = substr($0, length(p) + 1) } NF' <<< "$out"
 }
 
-hits="$(grep_sh "$(argv_re "$names")" '*.sh' ":(exclude)$helper")"
-
-# Bearers minted from a listed client secret, as file<TAB>VAR, then each file
-# checked for its own minted names.
-minted="$(grep_sh "$mint_re" '*.sh' ":(exclude)$helper" | while IFS= read -r hit; do
-  text="${hit#*:}"
-  text="${text#*:}"
-  if [[ "$text" =~ $mint_re ]]; then
-    printf '%s\t%s\n' "${hit%%:*}" "${BASH_REMATCH[2]}"
-  fi
-done)"
-if [ -n "$minted" ]; then
-  # The awk below tests `in` before it assigns v[$1]: mawk, Ubuntu's default
-  # awk, creates the element on an assignment's left first, so the one-line
-  # `v[$1] = ($1 in v) ? ...` yields "|token", whose empty alternative matches
-  # every `$(`.
-  while IFS=$'\t' read -r file vars; do
-    hits+=$'\n'"$(grep_sh "$(argv_re "$vars")" ":(literal)$file")"
-  done < <(awk -F '\t' '{ if ($1 in v) v[$1] = v[$1] "|" $2; else v[$1] = $2 } END { for (f in v) print f "\t" v[f] }' <<< "$minted")
-fi
-hits="$(awk 'NF && !seen[$0]++' <<< "$hits")"
 # The flag with its argument, joined by = or a space; this file's own mentions have neither.
-literal="$(grep_sh '--from-literal(=|[[:space:]]+["$A-Za-z0-9_])' '*.sh' \
+literal="$(git_grep -n '--from-literal(=|[[:space:]]+["$A-Za-z0-9_])' '*.sh' \
   ':(exclude)scripts/dev-env.sh' ':(exclude)scripts/mock-cluster.sh' |
-  awk '{ text = $0; sub(/^[^:]*:[0-9]+:/, "", text); if (text !~ /configmap/) print }')"
+  awk '{ text = $0; sub(/^[^:]*:[0-9]+:/, "", text); if (text !~ /^[[:space:]]*#/ && text !~ /configmap/) print }')"
 
-# kubectl exec: each file that names kubectl and an exec word is read whole,
-# continued lines joined, and its secrets (the listed names and the variables
-# it assigns from them) and its functions around kubectl are followed to a
-# fixed point.
-read -r -d '' exec_prog << 'AWK' || true
+# The scanner reads each file whole and prints a hit as <sink>:<file>:<line>:<text>.
+# It walks a line byte by byte with substr, and macOS's awk dies matching a piece
+# that splits a UTF-8 character, so it runs under LC_ALL=C.
+read -r -d '' scanner << 'AWK' || true
 function ident(s, i,    j) {
   j = i
   while (j <= length(s) && substr(s, j, 1) ~ /^[A-Za-z0-9_]$/) j++
   return substr(s, i, j - i)
 }
+# shifts(t): how many positional parameters the `shift`s in t drop.
+function shifts(t,    k, m) {
+  k = 0
+  while (match(t, /(^|[ \t;&{])shift([ \t]+[0-9]+)?([ \t;&]|$)/)) {
+    m = substr(t, RSTART, RLENGTH); gsub(/[^0-9]/, "", m)
+    k += (m == "") ? 1 : m; t = substr(t, RSTART + RLENGTH)
+  }
+  return k
+}
+# holds(s, i, id): whether $id, expanded at i of s, the text of line L, is a
+# secret: a name, or a parameter of the function line L is in.
+function holds(s, i, id,    k) {
+  if (id in secret) return 1
+  if (fn[L] == "" || id !~ /^(@|[1-9][0-9]*)$/) return 0
+  k = dropped[L] + shifts(substr(s, 1, i))
+  if (id != "@") return ((fn[L], id + k) in param)
+  for (k++; k <= 20; k++) if ((fn[L], k) in param) return 1
+  return 0
+}
 # scan(s, i, word): walk s from i to the end of the command (word=0) or of the
-# word (word=1) there, past quotes and $( ) or ( ) nesting. Sets HIT to the
-# first secret it expands outside single quotes ("" for none) and WORDS to its
-# top-level words.
-function scan(s, i, word,    n, c, nc, st, sp, stk, id, w) {
-  n = length(s); st = "n"; sp = 0; HIT = ""; WORDS = ""; w = ""
+# word (word=1) there, past quotes, redirections and $( ) or ( ) nesting. Sets
+# HIT to where it first expands a secret outside single quotes, or mints one in a
+# $( ) (0 for nowhere), WORDS to its top-level words, and STOP to where it
+# stopped.
+function scan(s, i, word,    n, c, nc, st, sp, stk, at, id, w, j, h, ws) {
+  n = length(s); st = "n"; sp = 0; HIT = 0; WORDS = ""; w = ""
   while (i <= n) {
     c = substr(s, i, 1)
     if (st == "s") { if (c == "\047") st = "n"; i++; continue }
     if (c == "\\") { i += 2; continue }
     if (st == "n" && sp == 0) {
       if (c ~ /[ \t]/) { WORDS = WORDS " " w; w = ""; if (word) break; i++; continue }
+      if (c ~ /[<>]/ && !word) {
+        # What a redirection names is not an argument; what follows it is.
+        while (substr(s, i, 1) ~ /[<>& \t]/) i++
+        h = HIT; ws = WORDS; scan(s, i, 1); HIT = h; WORDS = ws; i = (STOP > i) ? STOP : i + 1
+        continue
+      }
       if (c ~ /[|;&<>]/ || c == ")") break
       if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t]/)) break
       w = w c
     }
     if (c == "\"") { st = (st == "d") ? "n" : "d"; i++; continue }
     if (c == "\047" && st == "n") { st = "s"; i++; continue }
-    if (c == "(" && st == "n") { stk[++sp] = st; i++; continue }
-    if (c == ")" && st == "n" && sp > 0) { st = stk[sp--]; i++; continue }
+    if (c == "(" && st == "n") { stk[++sp] = st; at[sp] = 0; i++; continue }
+    if (c == ")" && st == "n" && sp > 0) { if (!HIT && at[sp] && mints(substr(s, at[sp], i - at[sp]))) HIT = at[sp]; st = stk[sp--]; i++; continue }
     if (c == "$") {
       nc = substr(s, i + 1, 1)
-      if (nc == "(") { stk[++sp] = st; st = "n"; i += 2; continue }
+      if (nc == "(") { stk[++sp] = st; at[sp] = i; st = "n"; i += 2; continue }
       if (nc == "\047" && st == "n") { st = "s"; i += 2; continue }
-      id = (nc == "{") ? ident(s, i + 2) : ident(s, i + 1)
-      if (HIT == "" && (id in secret)) HIT = id
+      j = (nc == "{") ? i + 2 : i + 1
+      id = (substr(s, j, 1) ~ /[@*]/) ? "@" : ident(s, j)
+      if (nc ~ /[0-9]/) id = nc
+      # ${NAME:+text} is the text, never the value.
+      if (!HIT && id != "" && !(nc == "{" && substr(s, j + length(id)) ~ /^:?\+/) && holds(s, i, id)) HIT = i
     }
     i++
   }
-  WORDS = WORDS " " w " "
+  for (; sp > 0; sp--) if (!HIT && at[sp] && mints(substr(s, at[sp]))) HIT = at[sp]
+  WORDS = WORDS " " w " "; STOP = i
+}
+# mints(t): whether t, a $( ... without its end, prints a secret the script mints
+# or reads: one of `minted`, a bearer for a listed client secret, or a file a
+# token was written to.
+function mints(t) {
+  if (t ~ minted) return 1
+  if (match(t, /bex_hydra_token_request[ \t]+"?/) && (ident(t, RSTART + RLENGTH) in secret)) return 1
+  return match(t, /^\$\([ \t]*(cat[ \t]|<)[ \t]*/) && (target(substr(t, RLENGTH + 1)) in held)
+}
+# target(t): the file name t starts with, without quotes and braces.
+function target(t) {
+  match(t, /^[^ \t;|&)]*/); t = substr(t, 1, RLENGTH); gsub(/["{}]/, "", t)
+  return t
+}
+# podless(s): s with what stands in single quotes blanked: in a kubectl exec it is
+# the pod's own command line.
+function podless(s,    i, c, st, t) {
+  st = "n"
+  for (i = 1; i <= length(s); i++) {
+    c = substr(s, i, 1)
+    if (st == "s" && c != "\047") c = " "
+    else if (c == "\047" && st != "d") st = (st == "s") ? "n" : "s"
+    else if (c == "\"") st = (st == "d") ? "n" : "d"
+    else if (c == "\\") c = c substr(s, ++i, 1)
+    t = t c
+  }
+  return t
 }
 # wordat(s, name, from): 1, with POS set, when name stands as a word at or
 # after index from; 0 when it does not.
@@ -198,108 +233,153 @@ function wordat(s, name, from,    t, k, b, a) {
   }
   return 0
 }
-# kexec(s, mode): 1 when s runs kubectl, or a function around it, at all
-# (mode 0), with an exec word (1), or with an exec word and a secret in its
-# arguments (2).
-function kexec(s, mode,    nm, from) {
+# execs(s): 1 when s runs a kubectl exec, directly or through a function around
+# kubectl, with HIT set to the secret in its arguments, if any.
+function execs(s,    nm, from, found) {
   for (nm in kube) {
     from = 1
     while (wordat(s, nm, from)) {
-      scan(s, POS, 0)
-      if (mode == 0 || ((kube[nm] == 2 || index(WORDS, " exec ")) && (mode == 1 || HIT != ""))) return 1
       from = POS + 1
+      scan(s, POS, 0)
+      if (index(WORDS, " exec ")) { found = 1; if (HIT) return 1 }
     }
   }
-  return 0
+  HIT = 0
+  return found
 }
-{ raw[NR] = $0 }
-END {
-  n = 0
-  for (r = 1; r <= NR; r++) {
+# add(set, key): put key in set; the fixed point below runs until nothing is new.
+function add(set, key) { if (!(key in set)) { set[key] = 1; grew = 1 } }
+# report(sink, pos): print the physical line that index pos of line L is on.
+function report(sink, pos,    k) {
+  for (k = parts[L]; k > 1 && begin[L, k] > pos; k--) ;
+  k = lineno[L, k]
+  print sink ":" file ":" k ":" raw[k]
+}
+# check(): one file, in raw[1..lines].
+function check(    n, r, l, k, j, s, from, m, p, q, a, f, shut, calls) {
+  split(names, listed, "|"); for (k in listed) secret[listed[k]] = 1
+  # Join continued lines, keeping where each physical line begins.
+  for (r = 1; r <= lines; r++) {
     l = raw[r]
     if (l ~ /^[ \t]*#/) continue
-    start = r
-    while (l ~ /\\$/ && r < NR) l = substr(l, 1, length(l) - 1) " " raw[++r]
-    n++; text[n] = l; at[n] = start
+    n++; parts[n] = 1; begin[n, 1] = 1; lineno[n, 1] = r
+    while (l ~ /\\$/ && r < lines) {
+      l = substr(l, 1, length(l) - 1) " " raw[++r]
+      parts[n]++; begin[n, parts[n]] = length(l) - length(raw[r]) + 1; lineno[n, parts[n]] = r
+    }
+    text[n] = l
   }
-  split(names, listed, "|"); for (k in listed) secret[listed[k]] = 1
+  # fn[k] is the function line k is in: a one-line f() { ...; }, or a body up to
+  # the line that closes it at the indentation of its definition. dropped[k] is
+  # how many parameters the body shifted away before that line.
+  for (k = 1; k <= n; k++) {
+    s = text[k]
+    if (!match(s, /^[ \t]*(function[ \t]+)?[A-Za-z_][A-Za-z0-9_:-]*[ \t]*(\(\))?[ \t]*[{(]/)) continue
+    f = substr(s, 1, RLENGTH); l = substr(s, RLENGTH + 1)
+    if (f !~ /\(\)/ && f !~ /function/) continue
+    shut = (f ~ /\{$/) ? "\\}" : "\\)"
+    sub(/^[ \t]*(function[ \t]+)?/, "", f); sub(/[ \t]*(\(\))?[ \t]*[{(]$/, "", f)
+    sub(/[^ \t].*/, "", s)
+    defined[f] = 1; fn[k] = f
+    if (l !~ (shut "[ \t;]*$") || l ~ /^[ \t]*$/)
+      for (j = k + 1; j <= n && text[j] !~ ("^" s shut); j++) fn[j] = f
+  }
+  for (k = 1; k <= n; k++) {
+    if (!(k in fn)) fn[k] = ""
+    dropped[k] = (fn[k] != "" && k > 1 && fn[k - 1] == fn[k]) ? dropped[k - 1] + shifts(text[k - 1]) : 0
+    if (index(text[k], "$")) for (f in defined) if (wordat(text[k], f, 1)) { calls++; callline[calls] = k; callee[calls] = f }
+  }
+  # Follow each secret through assignments, loops, files and calls.
   do {
     grew = 0
-    for (k = 1; k <= n; k++) {
-      s = text[k]; from = 1
-      while (match(substr(s, from), /(^|[ \t;&|(!])[A-Za-z_][A-Za-z0-9_]*\+?=/)) {
-        m = substr(s, from + RSTART - 1, RLENGTH); eq = from + RSTART - 1 + RLENGTH
+    for (L = 1; L <= n; L++) {
+      s = text[L]; from = 1
+      if (index(s, "=")) while (match(substr(s, from), /(^|[ \t;&|(!])[A-Za-z_][A-Za-z0-9_]*\+?=/)) {
+        m = substr(s, from + RSTART - 1, RLENGTH); from += RSTART - 1 + RLENGTH
         sub(/^[ \t;&|(!]/, "", m); sub(/\+?=$/, "", m)
-        scan(s, eq, 1)
-        if (HIT != "" && !(m in secret)) { secret[m] = 1; grew = 1 }
-        from = eq
+        if (!(m in secret)) { scan(s, from, 1); if (HIT) add(secret, m) }
+      }
+      if (match(s, /(^|[ \t;])for[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+in[ \t]/)) {
+        m = substr(s, RSTART, RLENGTH); p = RSTART + RLENGTH
+        sub(/^[ \t;]*for[ \t]+/, "", m); sub(/[ \t].*/, "", m)
+        scan(s, p, 0); if (HIT) add(secret, m)
+      }
+      if (match(s, /[ \t]create token [^|;>]*>[ \t]*/)) add(held, target(substr(s, RSTART + RLENGTH)))
+    }
+    for (j = 1; j <= calls; j++) {
+      L = callline[j]; f = callee[j]; s = text[L]; from = 1
+      while (wordat(s, f, from)) {
+        from = p = POS + length(f)
+        for (a = 1; a <= 20; a++) {
+          while (substr(s, p, 1) ~ /[ \t]/) p++
+          if (substr(s, p, 1) ~ /^[|;&<>)#]?$/) break
+          scan(s, p, 1); if (HIT) add(param, f SUBSEP a)
+          p = (STOP > p) ? STOP : p + 1
+        }
       }
     }
   } while (grew)
-  # Functions: a one-line f() { ...; }, or a body up to the line that closes
-  # it at the indentation of its definition.
-  for (k = 1; k <= n; k++) {
-    s = text[k]
-    if (!match(s, /^[ \t]*(function[ \t]+)?[A-Za-z_][A-Za-z0-9_:-]*[ \t]*(\(\))?[ \t]*\{/)) continue
-    hd = substr(s, 1, RLENGTH); ind = s; sub(/[^ \t].*/, "", ind)
-    if (hd !~ /\(\)/ && hd !~ /function/) continue
-    fn = hd; sub(/^[ \t]*(function[ \t]+)?/, "", fn); sub(/[ \t]*(\(\))?[ \t]*\{$/, "", fn)
-    body = substr(s, RLENGTH + 1)
-    if (body !~ /\}[ \t;]*$/ || body ~ /^[ \t]*$/)
-      for (j = k + 1; j <= n && text[j] !~ ("^" ind "\\}"); j++) body = body "; " text[j]
-    fbody[fn] = body
-  }
-  # kube[name]: 1 runs kubectl, 2 runs kubectl exec. `in` before reading
-  # kube[fn]: reading an element creates it, in every awk.
+  # kube: kubectl, and each function that runs it.
   kube["kubectl"] = 1
   do {
     grew = 0
-    for (fn in fbody) {
-      if ((fn in kube) && kube[fn] == 2) continue
-      if (kexec(fbody[fn], 1)) { kube[fn] = 2; grew = 1 }
-      else if (!(fn in kube) && kexec(fbody[fn], 0)) { kube[fn] = 1; grew = 1 }
-    }
+    for (L = 1; L <= n; L++) if (fn[L] != "" && !(fn[L] in kube)) for (f in kube) if (wordat(text[L], f, 1)) { add(kube, fn[L]); break }
   } while (grew)
-  for (k = 1; k <= n; k++) if (kexec(text[k], 2)) print file ":" at[k] ":" raw[at[k]]
+  for (L = 1; L <= n; L++) {
+    s = text[L]
+    if (!index(s, "$")) continue
+    if (execs(s)) { if (HIT) report("exec", HIT); s = podless(s) }
+    from = 1
+    while (match(substr(s, from), /(^|[ \t(+"\047])(-[A-Za-z]*[HudF]|--header|--user|--proxy-user|--oauth2-bearer|--data|--data-raw|--data-binary|--data-urlencode|--form|--form-string)/)) {
+      q = from + RSTART - 1; m = substr(s, q, 1); p = from += RSTART - 1 + RLENGTH
+      # "-H" "value" is the flag and its argument, "--header=value" is one word.
+      if (m ~ /["\047]/) { if (substr(s, p, 1) == m) p++; else { scan(s, q, 1); if (HIT) report("curl", HIT); continue } }
+      if (substr(s, p, 1) == "=") p++
+      else while (substr(s, p, 1) ~ /[ \t]/) p++
+      if (substr(s, p, 1) ~ /^[|;&<>)]?$/) continue
+      scan(s, p, 1); if (HIT) report("curl", HIT)
+    }
+    for (j in tool) {
+      from = 1
+      while (wordat(s, tool[j], from)) { from = POS + 1; scan(s, POS, 0); if (HIT) report(tool[j], HIT) }
+    }
+  }
 }
+function reset() {
+  lines = 0
+  split("", raw); split("", text); split("", parts); split("", begin); split("", lineno); split("", fn)
+  split("", dropped); split("", defined); split("", callline); split("", callee); split("", secret)
+  split("", held); split("", param); split("", kube)
+}
+BEGIN { split("jq psql awk gawk mawk env", tool, " ") }
+FNR == 1 { check(); reset(); file = FILENAME }
+{ raw[++lines] = $0 }
+END { check() }
 AWK
-exec_status=0
-exec_files="$(git grep -lIE --all-match -e 'kubectl' -e '[[:space:]]exec([[:space:]]|$)' ${rev:+"$rev"} -- '*.sh')" || exec_status=$?
-if [ "$exec_status" -gt 1 ]; then
-  echo "error: git grep failed (exit $exec_status); is $PWD a git checkout?" >&2
-  exit 2
-fi
-exec_hits=""
+
+found="$(git_grep -l "$names|$minted" '*.sh' ":(exclude)$helper" ":(exclude)$self")"
+files=()
 while IFS= read -r file; do
-  [ -n "$file" ] || continue
+  [ -z "$file" ] || files+=("$file")
+done <<< "$found"
+hits=""
+if [ "${#files[@]}" -gt 0 ]; then
+  root=.
   if [ -n "$rev" ]; then
-    file="${file#"$rev:"}"
-    content="$(git show "$rev:$file")"
-  else
-    content="$(cat -- "$file")"
+    root="$(mktemp -d)"
+    trap 'rm -rf -- "$root"' EXIT
+    git archive "$rev" -- "${files[@]}" | tar -x -C "$root" || {
+      echo "error: cannot read $rev" >&2
+      exit 2
+    }
   fi
-  # Bytes, not characters: the program walks a line with substr, and macOS's awk
-  # dies matching a piece that splits a UTF-8 character.
-  exec_hits+="$(LC_ALL=C awk -v names="$names" -v file="$file" "$exec_prog" <<< "$content")"$'\n'
-done <<< "$exec_files"
-exec_hits="$(awk 'NF' <<< "$exec_hits")"
-
-[ -n "$hits" ] || [ -n "$literal" ] || [ -n "$exec_hits" ] || exit 0
-
-if [ -n "$exec_hits" ]; then
-  echo "FAIL: a secret is expanded into a kubectl exec command line, where ps shows it to every local user:" >&2
-  printf '%s\n' "$exec_hits" | cut -c1-200 | sed 's/^/  /' >&2
-  cat >&2 << 'EOF'
-
-Hand it to the command on stdin instead:
-  kubectl exec -i <pod> -- sh -c 'read -r value; ...' <<< "$value"
-or send it to the service's API in a body curl reads on stdin (-d @-).
-The secrets checked are scripts/production-secrets.txt's names, HCLOUD_TOKEN,
-CLOUDFLARE_API_TOKEN, and in each file a variable assigned from one of them.
-EOF
-  [ -n "$hits" ] || [ -n "$literal" ] || exit 1
-  echo >&2
+  hits="$(cd "$root" && LC_ALL=C awk -v names="$names" -v minted="$minted" "$scanner" "${files[@]}")" || {
+    echo "error: the scan failed" >&2
+    exit 2
+  }
 fi
+
+[ -n "$hits" ] || [ -n "$literal" ] || exit 0
 
 if [ -n "$literal" ]; then
   echo "FAIL: a Secret value is passed to kubectl as --from-literal, where ps shows it to every local user:" >&2
@@ -316,16 +396,42 @@ EOF
 fi
 
 echo "FAIL: a production credential is passed on a command line, where ps shows it to every local user:" >&2
-printf '%s\n' "$hits" | cut -c1-200 | sed 's/^/  /' >&2
-cat >&2 << 'EOF'
-
-Pass it to curl on stdin instead (w3/m472):
-  source scripts/ops/lib/curl-auth.sh
+awk '{ sub(/^[a-z]+:/, "") } !seen[$0]++' <<< "$hits" | cut -c1-200 | sed 's/^/  /' >&2
+printf '\nPass it on stdin or in the environment instead (w3/m472):\n' >&2
+while IFS= read -r sink; do
+  case "$sink" in
+    curl) cat << 'EOF' ;;
+curl, after `source scripts/ops/lib/curl-auth.sh`:
   bex_curl_bearer HCLOUD_TOKEN <curl args...>
+  bex_curl_bao BAO_ROOT_TOKEN <curl args...>
   bex_hydra_token_request BEX_BOOTSTRAP_CLIENT_SECRET <client-id> <token-url>
   curl ... -d @- <<< "<a body that expands the name>"
-The names checked are scripts/production-secrets.txt's, plus HCLOUD_TOKEN and
-CLOUDFLARE_API_TOKEN, and in each file a variable assigned from
-$(bex_hydra_token_request <listed name> ...).
+EOF
+    exec) cat << 'EOF' ;;
+kubectl exec: hand it to the command on stdin, or send it to the service's API:
+  kubectl exec -i <pod> -- sh -c 'read -r value; ...' <<< "$value"
+EOF
+    jq) cat << 'EOF' ;;
+jq: read it as a line of input, or an exported variable as env.NAME:
+  jq -Rn '{password: input}' <<< "$value"
+EOF
+    psql) cat << 'EOF' ;;
+psql: PGPASSWORD="$password" psql ..., or for a URI in an exported variable:
+  python3 scripts/ops/lib/psql_uri.py <VAR_NAME> <psql args...>
+EOF
+    env) cat << 'EOF' ;;
+env: export it in a subshell that then runs the command:
+  (export NAME="$value"; exec <command>)
+EOF
+    *) cat << 'EOF' ;;
+awk: NAME="$value" awk '... ENVIRON["NAME"] ...'
+EOF
+  esac
+done <<< "$(cut -d: -f1 <<< "$hits" | sort -u)" >&2
+cat >&2 << EOF
+A secret is a name in $list, an operator-held one in
+$self, a value the script mints (a token, an S3 secret
+key, an unseal key), and in the same file each variable, loop variable and function
+parameter that is given one.
 EOF
 exit 1

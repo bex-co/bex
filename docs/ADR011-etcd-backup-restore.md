@@ -26,12 +26,12 @@ Schedule: **03:15 UTC daily**. Retention: **7 snapshots**, pruned by the job its
 Argo syncs the CronJob from git, but the credentials Secret is created out-of-band (never in git). It reuses the Terraform-state Object Storage creds from `.env`:
 
 ```sh
-source .env && kubectl -n kube-system create secret generic etcd-backup-s3 \
-  --from-literal=S3_ENDPOINT="$TF_STATE_ENDPOINT" \
-  --from-literal=S3_BUCKET="$TF_STATE_BUCKET" \
-  --from-literal=AWS_DEFAULT_REGION="$TF_STATE_REGION" \
-  --from-literal=AWS_ACCESS_KEY_ID="$TF_STATE_ACCESS_KEY" \
-  --from-literal=AWS_SECRET_ACCESS_KEY="$TF_STATE_SECRET_KEY"
+# On stdin: an argument shows in ps. `create` refuses a Secret that is already there.
+. scripts/ops/lib/env-file.sh && bex_load_env ./.env && . scripts/ops/lib/secret-install.sh &&
+  secret_manifest kube-system etcd-backup-s3 Opaque \
+    S3_ENDPOINT "$TF_STATE_ENDPOINT" S3_BUCKET "$TF_STATE_BUCKET" AWS_DEFAULT_REGION "$TF_STATE_REGION" \
+    AWS_ACCESS_KEY_ID "$TF_STATE_ACCESS_KEY" AWS_SECRET_ACCESS_KEY "$TF_STATE_SECRET_KEY" |
+  kubectl create -f -
 ```
 
 The snapshot is encrypted before upload when `kube-system` has the `bex-backup-age` ConfigMap. Without it the Job fails on production, and elsewhere uploads the snapshot as it is. Production's is in Git (`deploy/gitops/overlays/prod/backup-age-key.yaml`) and needs no step here. On another cluster, create it from your own age public key ([ADR050](ADR050-encrypted-platform-backups.md) §1):

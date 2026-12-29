@@ -23,6 +23,8 @@ MODEL_FILE=deploy/gitops/authz/model.json
 NS=auth
 # shellcheck source=scripts/ops/lib/port-forward.sh
 . scripts/ops/lib/port-forward.sh
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
 
 if [ -z "${OPENFGA_PRESHARED_KEY:-}" ] && [ -f .env ]; then
   . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
@@ -44,9 +46,9 @@ if [ -z "$url" ]; then
 fi
 
 fga() { # METHOD PATH [JSON_BODY]
-  local args=(-s -X "$1" "$url$2" -H "Authorization: Bearer $key")
+  local args=(-s -X "$1" "$url$2")
   [ "${3:-}" != "" ] && args+=(-H 'Content-Type: application/json' -d "$3")
-  curl "${args[@]}"
+  bex_curl_bearer key "${args[@]}"
 }
 
 if [ "${DRY_RUN:-}" = "1" ]; then

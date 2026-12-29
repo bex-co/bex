@@ -48,7 +48,9 @@ grants_sql="$script_dir/../../lego/backend/internal/sshgateway/dbrole/dbrole.sql
 [[ -f "$grants_sql" ]] || { echo "missing grants DDL: $grants_sql" >&2; exit 1; }
 
 if [[ -n "${BEX_CP_ADMIN_URI:-}" ]]; then
-  command -v psql >/dev/null || { echo "missing required command: psql" >&2; exit 1; }
+  for command in psql python3; do
+    command -v "$command" >/dev/null || { echo "missing required command: $command" >&2; exit 1; }
+  done
 fi
 if [[ -z "${BEX_CP_ADMIN_URI:-}" || ( "$grants_only" != "1" && "${SKIP_SECRET:-}" != "1" ) ]]; then
   command -v kubectl >/dev/null || { echo "missing required command: kubectl" >&2; exit 1; }
@@ -56,7 +58,7 @@ fi
 
 apply_sql() {
   if [[ -n "${BEX_CP_ADMIN_URI:-}" ]]; then
-    psql "$BEX_CP_ADMIN_URI" -v ON_ERROR_STOP=1 -q
+    python3 "$script_dir/lib/psql_uri.py" BEX_CP_ADMIN_URI -v ON_ERROR_STOP=1 -q
   else
     local primary
     primary="$(kubectl -n "$namespace" get pod \

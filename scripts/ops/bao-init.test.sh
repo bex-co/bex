@@ -65,6 +65,37 @@ chmod 644 .env
 set_env_var BAO_ROOT_TOKEN perms-check >/dev/null
 assert "replace path re-pins 644 back to 600" "[ \"\$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env)\" = 600 ]"
 
+# 1g. on a host whose umask is 022, the copy that replaces .env is owner-only
+# before it holds a line, and the value is in no command's arguments.
+mkdir bin
+cat >bin/mv <<'STUB'
+#!/usr/bin/env bash
+stat -c '%a' "$1" 2>/dev/null >>"$RECORD.modes" || stat -f '%Lp' "$1" >>"$RECORD.modes"
+exec /bin/mv "$@"
+STUB
+cat >bin/awk <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >>"$RECORD.argv"
+stat -c '%a' .env.?????? 2>/dev/null >>"$RECORD.modes" || stat -f '%Lp' .env.?????? >>"$RECORD.modes"
+exec "$REAL_AWK" "$@"
+STUB
+chmod +x bin/mv bin/awk
+chmod 644 .env
+(
+  umask 022
+  export RECORD="$tmp/record" REAL_AWK
+  REAL_AWK="$(command -v awk)"
+  PATH="$tmp/bin:$PATH"
+  set_env_var BAO_ROOT_TOKEN argv-check
+)
+assert "under umask 022 the replace path wrote the value" "grep -q '^BAO_ROOT_TOKEN=argv-check$' .env"
+assert "the copy was 600 while it was written and when it was moved" "[ \"\$(paste -sd' ' record.modes)\" = '600 600' ]"
+assert "the value is in no command's arguments" "[ -s record.argv ] && ! grep -q argv-check record.argv"
+rm .env
+(umask 022 && set_env_var BAO_ROOT_TOKEN fresh)
+assert "under umask 022 a new .env is 600" "[ \"\$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env)\" = 600 ]"
+assert "no copy is left behind" "[ -z \"\$(ls -A | grep '^\.env\.')\" ]"
+
 cd - >/dev/null
 
 echo "==> BAO keys declared in .env.example + pushed by gh-secrets.sh (via scripts/production-secrets.txt, w3/m173)"

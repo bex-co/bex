@@ -5,7 +5,7 @@
 #   1. POSITIVE: an authenticated caller PUTs env-vars on a service; the value
 #      lands in OpenBao under tenants/<workspace>/services/<svc>/env (confirmed with a
 #      scoped OpenBao read, not just the k8s Secret), bex-api materializes it into
-#      the <svc>-env Secret, a restart rolls the pods onto it, and the running app
+#      the <svc>-env Secret, a deploy rolls the pods onto it, and the running app
 #      serves the new value over HTTP (traefik/whoami echoes WHOAMI_NAME as its
 #      `Name:` line).
 #   2. FORBIDDEN: with authorization on (BEX_OPENFGA_URL), an OAuth2 client with
@@ -182,12 +182,17 @@ start_operator() {
   BEX_RUNTIME=kubernetes BEX_BACKUP_HELPER_IMAGE="${BEX_OPERATOR_IMG:-bex-operator:dev}" \
     "$bindir/manager" --health-probe-bind-address=0 --webhook-cert-path="$bindir/certs" >"$bindir/operator.log" 2>&1 &
 }
-start_api() { # extra env...
-  # Authorization is on throughout (OpenFGA), as in production.
-  env "$@" "BEX_HYDRA_ADMIN_URL=http://$HYDRA_ADMIN" BEX_API_ADDR="$API" \
-    "BEX_OPENFGA_URL=http://$OPENFGA" "BEX_OPENFGA_TOKEN=$OPENFGA_PRESHARED_KEY" \
-    BEX_CP_DB_URI="$CP_DB_URI" BEX_CP_ADDR="$CP" BEX_CP_TOKEN="$CP_TOKEN" BEX_CP_IDENTITY="$CP_IDENTITY" \
-    "$bindir/bex-api" >>"$bindir/api.log" 2>&1 &
+start_api() { # [NAME=VALUE...], more of its environment
+  # Exported, not passed to `env`, whose arguments ps shows. Authorization is on
+  # throughout (OpenFGA), as in production.
+  (
+    # shellcheck disable=SC2163 # each argument is NAME=value
+    [ $# -eq 0 ] || export "$@"
+    export BEX_HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" BEX_API_ADDR="$API" \
+      BEX_OPENFGA_URL="http://$OPENFGA" BEX_OPENFGA_TOKEN="$OPENFGA_PRESHARED_KEY" \
+      BEX_CP_DB_URI="$CP_DB_URI" BEX_CP_ADDR="$CP" BEX_CP_TOKEN="$CP_TOKEN" BEX_CP_IDENTITY="$CP_IDENTITY"
+    exec "$bindir/bex-api"
+  ) >>"$bindir/api.log" 2>&1 &
   API_PID=$!
   wait_server "http://$API/healthz" 30 "$API_PID" "$bindir/api.log" || fail "bex-api did not come up"
 }
@@ -213,13 +218,15 @@ echo "==> creating this run's workspace (bex-bootstrap its admin) and the $SVC s
 OWNER="$(cp_post /v1/tenants '{"name":"secrets-verify","plan":"hobby","admin":"bex-bootstrap"}' | jq -r '.id // ""')"
 [ -n "$OWNER" ] || fail "the control-plane API created no workspace"
 APP_NS="$OWNER"
+# The first deploy fails when its namespace is not made within a minute.
+kubectl wait --for=create --timeout=120s namespace/"$APP_NS" >/dev/null || fail "the workspace's namespace was never created"
 SVC_ID="$(cp_post /v1/apps "$(jq -nc --arg t "$OWNER" --arg n "$SVC" '{tenantId:$t,name:$n,image:"traefik/whoami",port:80,replicas:1}')" | jq -r '.id // ""')"
 [ -n "$SVC_ID" ] || fail "the control-plane API created no service"
 CR="$OWNER-$SVC" # core.CRName
 { kubectl -n "$APP_NS" wait --for=create --timeout=90s deployment/"$CR" &&
   kubectl -n "$APP_NS" wait --for=condition=Available --timeout=120s deployment/"$CR"; } \
   || fail "$CR Deployment never became Available (is ${BEX_OPERATOR_IMG:-bex-operator:dev} on the nodes?)"
-# A restart is a deploy on the live one (w22/m1227): wait for the first to go live.
+# The next deploy supersedes one that has not gone live: wait for the first.
 live=""
 for _ in $(seq 1 60); do
   request GET "/v1/services/$SVC_ID/deploys?limit=1" boot_token ""
@@ -240,10 +247,10 @@ assert_code 200 "PUT env-vars"
 
 # Present in OpenBao itself (not only the derived k8s Secret): read with a scoped
 # bex-api SA login, exactly the path bex-api wrote.
-scoped="$(curl -sf -X POST "http://$BAO/v1/auth/kubernetes/login" \
-  -d "{\"role\":\"bex-api\",\"jwt\":\"$(cat "$jwt_file")\"}" | yq '.auth.client_token' -)"
+scoped="$(curl -sf -X POST "http://$BAO/v1/auth/kubernetes/login" -d @- \
+  <<<"{\"role\":\"bex-api\",\"jwt\":\"$(cat "$jwt_file")\"}" | yq '.auth.client_token' -)"
 [ -n "$scoped" ] && [ "$scoped" != "null" ] || fail "bex-api SA could not log into OpenBao"
-bao_val="$(curl -sf -H "X-Vault-Token: $scoped" \
+bao_val="$(bex_curl_bao scoped -sf \
   "http://$BAO/v1/tenants/data/$OWNER/services/$SVC/env" | yq '.data.data.WHOAMI_NAME' -)"
 [ "$bao_val" = "$WANT" ] || fail "OpenBao does not hold the value: got '$bao_val', want '$WANT'"
 echo "    ok: value present in OpenBao (tenants/$OWNER/services/$SVC/env)"
@@ -251,16 +258,17 @@ echo "    ok: value present in OpenBao (tenants/$OWNER/services/$SVC/env)"
 kubectl -n "$APP_NS" get secret "$CR-env" >/dev/null 2>&1 || fail "$CR-env Secret was not materialized"
 echo "    ok: $CR-env Secret materialized"
 
-# The PUT only saves; a restart takes the saved Secret into the pods.
-request POST "/v1/services/$SVC_ID/restart" boot_token ""
-assert_code 200 "POST restart"
+# The PUT only saves, and a restart keeps the running release's settings: a
+# deploy takes the saved Secret into the pods.
+request POST "/v1/services/$SVC_ID/deploys" boot_token '{}'
+assert_code 201 "POST deploys"
 env_from=""
 for _ in $(seq 1 30); do
   env_from="$(kubectl -n "$APP_NS" get deployment "$CR" -o jsonpath='{.spec.template.spec.containers[0].envFrom[*].secretRef.name}')"
   [[ "$env_from" == *"$CR-env"* ]] && break
   sleep 2
 done
-[[ "$env_from" == *"$CR-env"* ]] || fail "the Deployment does not read $CR-env after the restart (envFrom: '$env_from')"
+[[ "$env_from" == *"$CR-env"* ]] || fail "the Deployment does not read $CR-env after the deploy (envFrom: '$env_from')"
 kubectl -n "$APP_NS" rollout status deployment/"$CR" --timeout=120s >/dev/null || fail "rollout after env change did not complete"
 echo "    ok: Deployment reads it (envFrom $env_from) and its pods rolled"
 

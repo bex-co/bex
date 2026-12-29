@@ -8,6 +8,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import sys
 from pathlib import Path
 from unittest import TestCase, main, mock
 
@@ -184,9 +185,13 @@ class ReadTest(TestCase):
 
     def test_run_sql_direct_uri(self):
         fake = mock.Mock(return_value=mock.Mock(returncode=0, stdout="[]\n", stderr=""))
-        self.assertEqual("[]\n", NAMES.run_sql("SELECT 1", env={"BEX_CP_DB_URI": "postgres://x"}, run=fake))
-        self.assertEqual(["psql", "postgres://x", "-v", "ON_ERROR_STOP=1", "-qAt"], fake.call_args.args[0])
+        env = {"BEX_CP_DB_URI": "postgres://u:p@h/d"}
+        self.assertEqual("[]\n", NAMES.run_sql("SELECT 1", env=env, run=fake))
+        # psql_uri.py keeps the password out of psql's arguments.
+        self.assertEqual([sys.executable, str(SCRIPT.with_name("ops") / "lib" / "psql_uri.py"),
+                          "BEX_CP_DB_URI", "-v", "ON_ERROR_STOP=1", "-qAt"], fake.call_args.args[0])
         self.assertEqual("SELECT 1", fake.call_args.kwargs["input"])
+        self.assertEqual(env, fake.call_args.kwargs["env"])
 
     def test_run_sql_execs_into_the_cnpg_primary_by_default(self):
         fake = mock.Mock(side_effect=[mock.Mock(returncode=0, stdout="bex-db-2", stderr=""),

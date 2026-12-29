@@ -55,6 +55,7 @@ on:
       - "scripts/test_stripe_orphan_audit.py"
       - "scripts/stripe-customer-names.py"
       - "scripts/test_stripe_customer_names.py"
+      - "scripts/ops/lib/psql_uri.py"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/migration_order_guard.py"
       # They split the suite into this workflow's jobs.
@@ -132,6 +133,7 @@ on:
       - "scripts/test_stripe_orphan_audit.py"
       - "scripts/stripe-customer-names.py"
       - "scripts/test_stripe_customer_names.py"
+      - "scripts/ops/lib/psql_uri.py"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/migration_order_guard.py"
       # They split the suite into this workflow's jobs.

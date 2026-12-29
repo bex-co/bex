@@ -42,7 +42,9 @@ for cmd in kubectl curl jq; do
   command -v "$cmd" >/dev/null || fail "missing required command: $cmd"
 done
 if [[ -n "${BEX_CP_DB_URI:-}" ]]; then
-  command -v psql >/dev/null || fail "BEX_CP_DB_URI is set but psql is not installed"
+  for cmd in psql python3; do
+    command -v "$cmd" >/dev/null || fail "BEX_CP_DB_URI is set but $cmd is not installed"
+  done
 fi
 kubectl config current-context >/dev/null 2>&1 \
   || fail "no kubectl context — export KUBECONFIG (counter 3 reads Database/KeyValue CRs from the cluster; the DB and Kratos reads also fall back to it unless BEX_CP_DB_URI and KRATOS_ADMIN_URL are set)"
@@ -63,7 +65,7 @@ wait_http() {
 # primary as the local postgres superuser.
 run_sql() {
   if [[ -n "${BEX_CP_DB_URI:-}" ]]; then
-    psql "$BEX_CP_DB_URI" -v ON_ERROR_STOP=1 -qAt
+    python3 "$(dirname "$0")/ops/lib/psql_uri.py" BEX_CP_DB_URI -v ON_ERROR_STOP=1 -qAt
   else
     local primary
     primary="$(kubectl -n "$namespace" get pod \

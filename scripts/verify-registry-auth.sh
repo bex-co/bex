@@ -15,7 +15,8 @@
 #
 # The credentialed probes need the plaintext passwords (to build the Basic auth
 # header); they are read from .env (gitignored) — the same keys
-# scripts/registry-secrets.sh mints the Secrets from.
+# scripts/registry-secrets.sh mints the Secrets from. The header goes to the
+# pod's curl on stdin, never in kubectl's arguments.
 #
 # Usage:  bash scripts/verify-registry-auth.sh
 # Exit 0 on full compliance; non-zero with the failing probe on stdout.
@@ -45,10 +46,11 @@ BUILDER_AUTH="$(b64 "bex-builder:$BEX_REGISTRY_BUILDER_PASSWORD")"
 ok()   { echo "  PASS  $1"; }
 fail() { echo "  FAIL  $1" >&2; exit 1; }
 
-# http_code <pod> <curl-args...> — prints just the HTTP status code.
+# http_code <pod> <curl-args...> — prints just the HTTP status code. The pod's
+# curl reads a config from stdin, where a credential goes: /dev/null for none.
 http_code() {
   local pod="$1"; shift
-  kubectl exec -n "$NS" "$pod" -- curl -s -o /dev/null -w '%{http_code}' --max-time "$TIMEOUT" "$@"
+  kubectl exec -i -n "$NS" "$pod" -- curl -s -o /dev/null -w '%{http_code}' --max-time "$TIMEOUT" --config - "$@"
 }
 
 cleanup() { kubectl delete pod "$PROBE" -n "$NS" --ignore-not-found &>/dev/null || true; }
@@ -66,17 +68,17 @@ kubectl wait --for=condition=Ready pod/"$PROBE" -n "$NS" --timeout=120s >/dev/nu
 echo "registry-auth probes (from build-labeled pod $NS/$PROBE → $ZOT):"
 
 # --- DENY: anonymous enumeration + poisoning ---
-code="$(http_code "$PROBE" "http://$ZOT/v2/_catalog")"
+code="$(http_code "$PROBE" "http://$ZOT/v2/_catalog" </dev/null)"
 [ "$code" = "401" ] && ok "anonymous GET /v2/_catalog → 401 (enumeration denied)" \
   || fail "anonymous GET /v2/_catalog → $code (expected 401 — auth is off or anonymous is allowed)"
 
 code="$(http_code "$PROBE" -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' \
-  -d '{}' "http://$ZOT/v2/authprobe/manifests/latest")"
+  -d '{}' "http://$ZOT/v2/authprobe/manifests/latest" </dev/null)"
 case "$code" in 401|403) ok "anonymous PUT /v2/authprobe/manifests/latest → $code (push denied)" \
   ;; *) fail "anonymous push → $code (expected 401/403 — anyone can poison a tag)" ;; esac
 
 # --- ALLOW: credentialed catalog access (proves the Secrets work) ---
-code="$(http_code "$PROBE" -H "Authorization: Basic $BUILDER_AUTH" "http://$ZOT/v2/_catalog")"
+code="$(http_code "$PROBE" "http://$ZOT/v2/_catalog" <<<"header = \"Authorization: Basic $BUILDER_AUTH\"")"
 [ "$code" = "200" ] && ok "bex-builder GET /v2/_catalog → 200" \
   || fail "bex-builder GET /v2/_catalog → $code (expected 200 — bootstrap credential / htpasswd drift)"
 

@@ -27,6 +27,8 @@ cd "$(dirname "$0")/.."
 
 # shellcheck source=scripts/ops/bao-endpoints.sh
 . scripts/ops/bao-endpoints.sh
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
 
 NS=secrets
 BAO="" # this run's own port-forward, set once OpenBao answers through it
@@ -76,7 +78,6 @@ echo "==> ensuring init/unseal/tenants mount (idempotent baseline)"
 bash scripts/ops/bao-init.sh
 
 bao_load_keys || exit 1
-root_token="$BAO_ROOT_TOKEN"
 
 echo "==> init/unseal is idempotent — re-running changes nothing"
 before="$(curl -sf "http://$BAO/v1/sys/seal-status")"
@@ -89,26 +90,26 @@ BAO_ADDR="http://$BAO" bash scripts/ops/bao-k8s-auth.sh
 
 echo "==> KV v2 write/read under tenants/"
 VALUE="verify-$(date +%s)"
-curl -sf -H "X-Vault-Token: $root_token" -X POST "http://$BAO/v1/tenants/data/verify" \
+bex_curl_bao BAO_ROOT_TOKEN -sf -X POST "http://$BAO/v1/tenants/data/verify" \
   -d "{\"data\":{\"secret\":\"$VALUE\"}}" >/dev/null || fail "KV write failed"
-readback="$(curl -sf -H "X-Vault-Token: $root_token" "http://$BAO/v1/tenants/data/verify" | yq '.data.data.secret' -)"
+readback="$(bex_curl_bao BAO_ROOT_TOKEN -sf "http://$BAO/v1/tenants/data/verify" | yq '.data.data.secret' -)"
 [ "$readback" = "$VALUE" ] || fail "KV read-back mismatch: got $readback want $VALUE"
 
 echo "==> scoped bex-api ServiceAccount login"
 sa_jwt="$(kubectl -n bex-system create token bex-api --duration=10m)"
 [ -n "$sa_jwt" ] || fail "could not mint a token for ServiceAccount bex-api/bex-system"
-login_resp="$(curl -sf -X POST "http://$BAO/v1/auth/kubernetes/login" -d "{\"role\":\"bex-api\",\"jwt\":\"$sa_jwt\"}")"
+login_resp="$(curl -sf -X POST "http://$BAO/v1/auth/kubernetes/login" -d @- <<<"{\"role\":\"bex-api\",\"jwt\":\"$sa_jwt\"}")"
 scoped_token="$(printf '%s' "$login_resp" | yq '.auth.client_token' -)"
 [ -n "$scoped_token" ] && [ "$scoped_token" != "null" ] || fail "bex-api SA login did not return a client_token"
 
 echo "==> scoped token can read/write tenants/*"
-curl -sf -H "X-Vault-Token: $scoped_token" -X POST "http://$BAO/v1/tenants/data/verify-scoped" \
+bex_curl_bao scoped_token -sf -X POST "http://$BAO/v1/tenants/data/verify-scoped" \
   -d '{"data":{"secret":"scoped-write-ok"}}' >/dev/null || fail "scoped token could not write under tenants/"
-scoped_readback="$(curl -sf -H "X-Vault-Token: $scoped_token" "http://$BAO/v1/tenants/data/verify-scoped" | yq '.data.data.secret' -)"
+scoped_readback="$(bex_curl_bao scoped_token -sf "http://$BAO/v1/tenants/data/verify-scoped" | yq '.data.data.secret' -)"
 [ "$scoped_readback" = "scoped-write-ok" ] || fail "scoped token read-back mismatch"
 
 echo "==> scoped token is denied outside tenants/*"
-denied_code="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Vault-Token: $scoped_token" "http://$BAO/v1/sys/mounts")"
+denied_code="$(bex_curl_bao scoped_token -s -o /dev/null -w '%{http_code}' "http://$BAO/v1/sys/mounts")"
 [ "$denied_code" = "403" ] || fail "expected 403 reading sys/mounts with the scoped token, got $denied_code"
 
 echo "==> restarting openbao (delete pod — StatefulSet strategy is OnDelete) — must come back sealed"
@@ -132,12 +133,12 @@ sealed_pod="$(kubectl -n "$NS" get pod openbao-0 \
 [ "$sealed_pod" = "Running False" ] || fail "expected a sealed pod to be 'Running False' (phase, Ready), got '$sealed_pod'"
 
 echo "==> sealed OpenBao must refuse KV reads"
-sealed_read_code="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Vault-Token: $root_token" "http://$BAO/v1/tenants/data/verify")"
+sealed_read_code="$(bex_curl_bao BAO_ROOT_TOKEN -s -o /dev/null -w '%{http_code}' "http://$BAO/v1/tenants/data/verify")"
 [ "$sealed_read_code" = "503" ] || fail "expected 503 reading tenants/ while sealed, got $sealed_read_code"
 
 echo "==> re-running bao-init.sh restores access with the same three keys"
 BAO_ADDR="http://$BAO" bash scripts/ops/bao-init.sh
-restored="$(curl -sf -H "X-Vault-Token: $root_token" "http://$BAO/v1/tenants/data/verify" | yq '.data.data.secret' -)"
+restored="$(bex_curl_bao BAO_ROOT_TOKEN -sf "http://$BAO/v1/tenants/data/verify" | yq '.data.data.secret' -)"
 [ "$restored" = "$VALUE" ] || fail "value lost across restart+unseal: got $restored want $VALUE"
 kubectl -n "$NS" wait --for=condition=Ready pod/openbao-0 --timeout=60s >/dev/null || fail "the unsealed pod did not turn Ready"
 

@@ -11,8 +11,10 @@ Usage:
 
 A live key additionally requires BEX_STRIPE_ALLOW_LIVE=1. FILE is the JSON
 array printed by MAPPINGS_SQL below (run it read-only against the control-plane
-database, e.g. `psql "$BEX_CP_DB_URI" -At -c "$(scripts/stripe_orphan_audit.py --print-sql)"`);
-without it, tagged unbound Customers are reported as `unbound_unknown`.
+database, e.g. `python3 scripts/ops/lib/psql_uri.py BEX_CP_DB_URI -At -c
+"$(scripts/stripe_orphan_audit.py --print-sql)"`, which keeps the URI's password
+off the command line); without it, tagged unbound Customers are reported as
+`unbound_unknown`.
 """
 
 from __future__ import annotations

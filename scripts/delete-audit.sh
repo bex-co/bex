@@ -51,6 +51,8 @@ cd "$(dirname "$0")/.."
 if [ -f .env ]; then
   . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
 
 APPS_NS="${APPS_NS:-default}"
 BUILD_NS="${BEX_BUILD_NAMESPACE:-$APPS_NS}"
@@ -134,8 +136,7 @@ print(count)
 bao_secret_exists() {
   local path="$1"
   local body
-  body=$(curl -sf --connect-timeout 2 --max-time 5 \
-    -H "X-Vault-Token: ${BAO_TOKEN:-}" \
+  body=$(bex_curl_bao BAO_TOKEN -sf --connect-timeout 2 --max-time 5 \
     "$BAO_URL/v1/tenants/data/$BAO_TENANT/$path" 2>/dev/null) || return 1
   printf '%s' "$body" | python3 -c 'import json,sys; sys.exit(0 if ((json.load(sys.stdin).get("data") or {}).get("data") or {}) else 1)'
 }

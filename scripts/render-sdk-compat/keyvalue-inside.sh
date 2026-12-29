@@ -32,15 +32,16 @@ work=$(mktemp -d)
 store_id=""
 service_id=""
 failures=0
-# The token goes to curl in a header file, never in argv.
+# The token goes to curl in a header file and a request body on stdin, and to
+# jq in the environment, never in argv.
 umask 077
 printf 'Authorization: Bearer %s\n' "$RENDER_API_KEY" >"$work/auth"
 
 api() { # method path [json body]; prints the body, fails on a non-2xx status
   local code data=()
-  [ $# -lt 3 ] || data=(--data-binary "$3")
+  [ $# -lt 3 ] || data=(--data-binary @-)
   code=$(curl -sS -o "$work/body" -w '%{http_code}' -X "$1" -H @"$work/auth" \
-    -H 'Content-Type: application/json' ${data[@]+"${data[@]}"} "$base$2")
+    -H 'Content-Type: application/json' ${data[@]+"${data[@]}"} "$base$2" <<<"${3:-}")
   if [ "${code:0:1}" != 2 ]; then
     echo "$1 $2 -> $code $(head -c 300 "$work/body")" >&2
     return 1
@@ -93,11 +94,11 @@ fi
 
 start="sh -c 'pip install --quiet --disable-pip-version-check render-sdk==$python_sdk_version redis && exec python -c \"\$KV_SERVICE_PY\"'"
 body=$(jq -nc --arg name "$service_name" --arg owner "$RENDER_WORKSPACE_ID" --arg image "$image" \
-  --arg start "$start" --arg key "$RENDER_API_KEY" --arg store "$store_name" \
+  --arg start "$start" --arg store "$store_name" \
   --rawfile script scripts/render-sdk-compat/keyvalue_service.py \
   '{type: "web_service", name: $name, ownerId: $owner, image: {ownerId: $owner, imagePath: $image},
     serviceDetails: {runtime: "image", plan: "free", envSpecificDetails: {dockerCommand: $start}},
-    envVars: [{key: "RENDER_API_KEY", value: $key}, {key: "RENDER_WORKSPACE_ID", value: $owner},
+    envVars: [{key: "RENDER_API_KEY", value: env.RENDER_API_KEY}, {key: "RENDER_WORKSPACE_ID", value: $owner},
               {key: "KV_NAME", value: $store}, {key: "KV_SERVICE_PY", value: $script}]}')
 if created=$(api POST /services "$body") && service_id=$(jq -r .service.id <<<"$created") &&
   until_status "$service_id" 900 deploy_status live '^(build_failed|update_failed|canceled|deactivated|pre_deploy_failed)$'; then

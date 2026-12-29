@@ -162,10 +162,10 @@ apply_secret() {
   # app.bex.co/protected-from-tenant-mount matches the operator's label-based
   # rejection (LabelProtectedFromTenantMount in lego/types), so a tenant App
   # that names this Secret in a mount field is refused.
-  jq -cn \
-    --arg namespace "$NAMESPACE" --arg name "$SECRET_NAME" \
-    --arg access "$access" --arg secret "$secret" --arg region "$S3_REGION" \
-    '{apiVersion:"v1", kind:"Secret", type:"Opaque",
+  printf '%s\n%s\n' "$access" "$secret" | jq -cRn \
+    --arg namespace "$NAMESPACE" --arg name "$SECRET_NAME" --arg region "$S3_REGION" \
+    '[inputs] as [$access, $secret] |
+    {apiVersion:"v1", kind:"Secret", type:"Opaque",
       metadata:{namespace:$namespace,name:$name,
         labels:{"app.kubernetes.io/managed-by":"build-cache-s3-credentials",
           "app.bex.co/protected-from-tenant-mount":"true"}},

@@ -69,9 +69,11 @@ Two out-of-band steps — the same trust boundary as etcd/openbao:
 1. **Create the `bex-db-backup-s3` Secret** (reuses the Terraform-state Object Storage creds from `.env`, exactly like the etcd/openbao S3 secrets):
 
    ```sh
-   source .env && kubectl -n bex-system create secret generic bex-db-backup-s3 \
-     --from-literal=AWS_ACCESS_KEY_ID="$TF_STATE_ACCESS_KEY" \
-     --from-literal=AWS_SECRET_ACCESS_KEY="$TF_STATE_SECRET_KEY"
+   # On stdin: an argument shows in ps. `create` refuses a Secret that is already there.
+   . scripts/ops/lib/env-file.sh && bex_load_env ./.env && . scripts/ops/lib/secret-install.sh &&
+     secret_manifest bex-system bex-db-backup-s3 Opaque \
+       AWS_ACCESS_KEY_ID "$TF_STATE_ACCESS_KEY" AWS_SECRET_ACCESS_KEY "$TF_STATE_SECRET_KEY" |
+     kubectl create -f -
    ```
 
 2. **Verify WAL archiving has started** (CNPG starts archiving immediately once the Secret exists and the cluster reaches `Ready`):
@@ -104,7 +106,7 @@ Two out-of-band steps — the same trust boundary as etcd/openbao:
 4. **Confirm the backup artifact landed in object storage**:
 
    ```sh
-   source .env
+   . scripts/ops/lib/env-file.sh && bex_load_env ./.env
    # Barman nests artifacts under <destinationPath>/<serverName>/ (serverName = cluster name "bex-db")
    aws --endpoint-url "$TF_STATE_ENDPOINT" s3 ls "s3://$TF_STATE_BUCKET/bex-db/bex-db/" --recursive | head -10
    # Expect: base/YYYYMMDDTHHMMSS/backup.info, base/.../data.tar.gz, wals/.../*.gz
@@ -117,9 +119,11 @@ Two out-of-band steps — the same trust boundary as etcd/openbao:
 The shared `auth/auth-dbs` ObjectStore references one out-of-band Secret. Provision it from the same backup-plane credentials used by the other critical stores; never commit or print them:
 
 ```sh
-source .env && kubectl -n auth create secret generic auth-dbs-backup-s3 \
-  --from-literal=AWS_ACCESS_KEY_ID="$TF_STATE_ACCESS_KEY" \
-  --from-literal=AWS_SECRET_ACCESS_KEY="$TF_STATE_SECRET_KEY"
+# On stdin: an argument shows in ps. `create` refuses a Secret that is already there.
+. scripts/ops/lib/env-file.sh && bex_load_env ./.env && . scripts/ops/lib/secret-install.sh &&
+  secret_manifest auth auth-dbs-backup-s3 Opaque \
+    AWS_ACCESS_KEY_ID "$TF_STATE_ACCESS_KEY" AWS_SECRET_ACCESS_KEY "$TF_STATE_SECRET_KEY" |
+  kubectl create -f -
 ```
 
 After Argo syncs `barman-cloud-objectstores` and `auth-dbs`, verify all three Clusters report `ContinuousArchiving=True` and each nightly schedule exists:

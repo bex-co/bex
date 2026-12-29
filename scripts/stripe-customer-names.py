@@ -53,7 +53,9 @@ import os
 import subprocess
 import sys
 from collections import namedtuple
+from pathlib import Path
 
+PSQL_URI = Path(__file__).resolve().parent / "ops/lib/psql_uri.py"
 WORKSPACE_KEY = "bex_workspace"
 DELETED_KEY = "bex_deleted_at"
 # A company name a member set in Billing info (w6/m628); billing's
@@ -113,7 +115,7 @@ def run_sql(sql, env=None, run=subprocess.run):
     kubectl exec into the CNPG primary as the local postgres superuser."""
     env = os.environ if env is None else env
     if env.get("BEX_CP_DB_URI"):
-        cmd = ["psql", env["BEX_CP_DB_URI"], "-v", "ON_ERROR_STOP=1", "-qAt"]
+        cmd = [sys.executable, str(PSQL_URI), "BEX_CP_DB_URI", "-v", "ON_ERROR_STOP=1", "-qAt"]
     else:
         namespace = env.get("BEX_SYSTEM_NAMESPACE") or "bex-system"
         cluster = env.get("BEX_CP_DB_CLUSTER") or "bex-db"
@@ -128,7 +130,7 @@ def run_sql(sql, env=None, run=subprocess.run):
                                f"(set BEX_CP_DB_URI for a direct connection)\n{found.stderr}")
         cmd = ["kubectl", "-n", namespace, "exec", "-i", primary, "--",
                "psql", "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1", "-qAt"]
-    out = run(cmd, input=sql, capture_output=True, text=True, encoding="utf-8")
+    out = run(cmd, input=sql, env=env, capture_output=True, text=True, encoding="utf-8")
     if out.returncode != 0:
         raise RuntimeError(f"control-plane query failed (exit {out.returncode})\n{out.stderr}")
     return out.stdout

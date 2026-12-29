@@ -6,10 +6,11 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 audit="${1:-$repo_root/scripts/delete-audit.sh}"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-mkdir -p "$tmp/repo/scripts" "$tmp/bin"
+mkdir -p "$tmp/repo/scripts/ops/lib" "$tmp/bin"
 # Preserve the script's bootstrap while keeping the real repository's .env out
 # of the test. The optional path permits the same cases against a before-fix copy.
 cp "$audit" "$tmp/repo/scripts/delete-audit.sh"
+cp "$repo_root/scripts/ops/lib/curl-auth.sh" "$tmp/repo/scripts/ops/lib/"
 
 cat >"$tmp/bin/kubectl" <<'PY'
 #!/usr/bin/env python3
@@ -170,11 +171,23 @@ case "$AUDIT_TEST_SCENARIO" in
   s3-orphan) echo '2026-10-02 00:00:00 100 dump.rdb' ;;
 esac
 SH
-chmod +x "$tmp/bin/kubectl" "$tmp/bin/aws"
+# OpenBao: a service that still holds a value, for the token it is sent on
+# stdin; the token never shows in the arguments.
+cat >"$tmp/bin/curl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in *fixture-bao-token*) echo 'HARNESS_ERROR: the OpenBao token is in an argument' >>"$AUDIT_TEST_TRACE" ;; esac
+[ "$(cat)" = 'header = "X-Vault-Token: fixture-bao-token"' ] || exit 22
+case "$*" in
+  *"http://bao.example.test/v1/tenants/data/tea-audit/services/red-audit/env") echo '{"data":{"data":{"KEY":"value"}}}' ;;
+  *) echo '{"data":{"data":{}}}' ;;
+esac
+SH
+chmod +x "$tmp/bin/kubectl" "$tmp/bin/aws" "$tmp/bin/curl"
 
 run_case() {
   local scenario="$1" expected_status="$2" expected_text="$3" s3="${4:-0}"
-  local target="${5:---kv}" destination="" endpoint="" status=0
+  local target="${5:---kv}" bao="${6:-}" destination="" endpoint="" status=0
   if [ "$s3" = "1" ]; then
     destination="s3://audit-backups"
     endpoint="https://s3.example.test"
@@ -183,6 +196,7 @@ run_case() {
   env -i PATH="$tmp/bin:$PATH" APPS_NS=tea-audit \
     AUDIT_TEST_SCENARIO="$scenario" AUDIT_TEST_TRACE="$tmp/trace" AUDIT_TEST_TARGET="$target" \
     BEX_KV_BACKUP_DESTINATION="$destination" BEX_KV_BACKUP_ENDPOINT="$endpoint" \
+    BEX_OPENBAO_URL="$bao" BAO_TOKEN="${bao:+fixture-bao-token}" \
     bash "$tmp/repo/scripts/delete-audit.sh" "$target" red-audit \
     >"$tmp/output" 2>&1 || status=$?
   local case_failed=0
@@ -256,6 +270,7 @@ run_case s3-error fail '' 1
 run_case app-absent pass 'no App-owned jobs' 0 --app
 run_case app-helper-orphan fail '1 App-owned jobs' 0 --app
 run_case app-helper-error fail 'Cannot inspect jobs' 0 --app
+run_case app-secret-orphan fail 'services/red-audit/env' 0 --app http://bao.example.test
 run_case static-helper-error fail 'Cannot inspect jobs' 0 --static
 run_case db-absent pass 'no durable backup-purge jobs' 0 --db
 run_case db-helper-orphan fail '1 backup-purge jobs remain' 0 --db

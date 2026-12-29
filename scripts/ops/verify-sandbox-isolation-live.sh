@@ -149,17 +149,17 @@ create_bound_principal() {
   client_id="m35-$(openssl rand -hex 10)"
   client_secret="$(openssl rand -hex 32)"
   client_body="$fixture_dir/hydra-$client_id.json"
-  jq -nc --arg id "$client_id" --arg secret "$client_secret" --arg name "$name" --arg creator "$creator" \
-    '{client_id:$id,client_name:$name,client_secret:$secret,
+  jq -Rnc --arg id "$client_id" --arg name "$name" --arg creator "$creator" \
+    '{client_id:$id,client_name:$name,client_secret:input,
       grant_types:["client_credentials"],token_endpoint_auth_method:"client_secret_post",
-      metadata:({"bex.co/api-key":true} + (if $creator == "" then {} else {"bex.co/created-by":$creator} end))}' >"$client_body"
+      metadata:({"bex.co/api-key":true} + (if $creator == "" then {} else {"bex.co/created-by":$creator} end))}' >"$client_body" <<<"$client_secret"
   code="$(curl --silent --show-error --output "$fixture_dir/hydra-create-$client_id.json" \
     --write-out '%{http_code}' --request POST --header 'Content-Type: application/json' \
     --data-binary "@$client_body" "$hydra_admin/admin/clients")"
   [ "$code" = 201 ] || fail "creating Hydra client for $name returned HTTP $code"
 
   bind_subject "$workspace" "$client_id" "$relation" "$name"
-  jq -nc --arg id "$client_id" --arg secret "$client_secret" '{id:$id,secret:$secret}' >"$output"
+  jq -Rnc --arg id "$client_id" '{id:$id,secret:input}' >"$output" <<<"$client_secret"
 }
 
 db_primary() {
@@ -380,10 +380,10 @@ done
 
 echo "==> create a short-lived bootstrap principal and default-workspace grant"
 client_body="$fixture_dir/bootstrap-client.json"
-jq -nc --arg id "$bootstrap_client" --arg secret "$bootstrap_secret" \
-  '{client_id:$id,client_name:"m35 disposable verifier",client_secret:$secret,
+jq -Rnc --arg id "$bootstrap_client" \
+  '{client_id:$id,client_name:"m35 disposable verifier",client_secret:input,
     grant_types:["client_credentials"],token_endpoint_auth_method:"client_secret_post"}' \
-  >"$client_body"
+  >"$client_body" <<<"$bootstrap_secret"
 code="$(curl --silent --show-error --output "$fixture_dir/bootstrap-create.json" \
   --write-out '%{http_code}' --request POST --header 'Content-Type: application/json' \
   --data-binary "@$client_body" "$hydra_admin/admin/clients")"

@@ -101,6 +101,16 @@ refuse "an empty bearer is refused" bex_curl_bearer BEARER_EMPTY -sf https://api
 BEARER_BAD='a"b'
 refuse "a bearer with a quote is refused" bex_curl_bearer BEARER_BAD -sf https://api.example.invalid/v1
 
+# --- bex_curl_bao ------------------------------------------------------------
+reset
+bex_curl_bao BEARER_FIXTURE -sf https://bao.example.invalid/v1 > /dev/null || bad "the OpenBao call failed"
+[ "$(cat "$work/stdin")" = "header = \"X-Vault-Token: $BEARER_FIXTURE\"" ] \
+  && ok "the OpenBao token reaches curl as a config header on stdin" || bad "curl's stdin was: $(cat "$work/stdin")"
+[ "$(argv)" = "--config - -sf https://bao.example.invalid/v1" ] && ok "the OpenBao token is not in curl's argv" \
+  || bad "curl's argv was: $(argv)"
+refuse "an empty OpenBao token is refused" bex_curl_bao BEARER_EMPTY -sf https://bao.example.invalid/v1
+refuse "an OpenBao call whose body reads stdin is refused" bex_curl_bao BEARER_FIXTURE -d @- https://bao.example.invalid/v1
+
 # stdin carries the secret, so a body or upload read from stdin would be lost
 # (w22/146): every way to ask curl for stdin is refused, in both helpers.
 refuse "a bearer call whose body reads stdin is refused" \

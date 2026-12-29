@@ -29,10 +29,16 @@ mkdir -p "$repo/scripts/lib" "$repo/scripts/ops/lib"
 git -C "$repo" init -q
 git -C "$repo" config user.email test@example.invalid
 git -C "$repo" config user.name test
-# A list without HCLOUD_TOKEN or CLOUDFLARE_API_TOKEN: the gate covers them
-# whether or not they are listed.
-printf '# fixture\n%s production-restore\n%s production-infra # comment\n%s production-deploy\n' \
-  "$bao" "$s3" "$boot" > "$repo/scripts/production-secrets.txt"
+# Listed names that are not secrets, and user and local-stack tokens.
+public_names=(BEX_GITHUB_OIDC_CLIENT_ID EXPO_ASC_KEY_ID EXPO_ASC_ISSUER_ID BEX_SSH_PUBLIC_KEY
+  BEX_SSH_KNOWN_HOSTS TF_STATE_BUCKET TF_STATE_ENDPOINT TF_STATE_REGION)
+user_names=(RENDER_API_KEY BEX_API_TOKEN CP_TOKEN)
+# A list without the operator-held names: the gate covers them whether or not
+# they are listed.
+{
+  printf '# fixture\n%s production-restore\n%s production-infra # comment\n%s production-deploy\n' "$bao" "$s3" "$boot"
+  printf '%s production-deploy\n' "${public_names[@]}"
+} > "$repo/scripts/production-secrets.txt"
 # Clean forms: the helpers, a header built elsewhere, the token on stdin, a
 # request body on stdin, a bearer minted through the helper and sent through
 # it, a commented-out example, an unlisted name (a user token, which w3/m472
@@ -54,8 +60,29 @@ printf '# fixture\n%s production-restore\n%s production-infra # comment\n%s prod
   printf 'curl -H "Authorization: Bearer $DEV_ONLY_TOKEN" http://localhost\n'
   printf 'curl -H "Authorization: Bearer $RENDER_API_KEY" https://api.render.com/v1/services\n'
   printf 'curl -H "Authorization: Bearer ${%s_OTHER}" http://localhost\n' "$hc"
-  printf 'env -u %s curl -u user https://x/$%s\n' "$hc" "$hc"
+  printf 'curl -u user https://x/$%s\n' "$hc"
 } > "$repo/scripts/clean.sh"
+# The same secrets handed to the other commands off their command lines: a line
+# of input, the environment, an assignment ahead of the command, an export in a
+# subshell, and the text of ${NAME:+text}.
+{
+  printf 'secret="${%s:?}"\n' "$s3"
+  printf 'jq -Rn "{password: input}" <<< "$secret"\n'
+  printf 'PW="$secret" jq -n "{password: env.PW}"\n'
+  printf 'PGPASSWORD="$secret" psql -h "$host" -c "select 1"\n'
+  printf 'VALUE="$secret" awk %s "$file"\n' "'{ print ENVIRON[\"VALUE\"] }'"
+  printf '(export TOKEN="$secret"; exec ./server)\n'
+  printf 'env ${%s:+--with-token} ./server\n' "$s3"
+  printf 'store() { jq -Rn "{name: \\$n, value: input}" --arg n "$1" <<< "$2"; }\n'
+  printf 'store password "$secret"\n'
+  printf 'curl --config <(printf "header = \\"X: %%%%s\\"" "$secret") "$url"\n'
+  printf 'init_file="$dir/%s.json"\njq -r .token "$init_file"\n' 'root''_token'
+} > "$repo/scripts/sinks-clean.sh"
+# A file beside the one a minted token was written to holds something else.
+{
+  printf 'kubectl %s api > "$DIR/api.jwt"\n' 'create token'
+  printf 'curl -H "Authorization: Bearer $(cat "$DIR/local.key")" http://localhost\n'
+} > "$repo/scripts/files-clean.sh"
 # A minted bearer is a listed name only in the file that mints it: another
 # file's variable of the same name is not one.
 printf 'curl -H "Authorization: Bearer $boot_bearer" http://localhost\n' > "$repo/scripts/other.sh"
@@ -85,6 +112,8 @@ printf 'kubectl create secret generic bex %s=token="$token"\n' "$fl" > "$repo/sc
   printf 'kubectl exec "$pod" -- env TOKEN="$RENDER_API_KEY" true\n'
   printf 'in_pod() { kubectl -n "$ns" exec "$pod" -- "$@"; }\n'
   printf 'in_pod bao status\n'
+  printf 'kubectl exec "$pod" -- sh -c %s\n' "'curl -H \"X-Vault-Token: \$$bao\" u; psql \"\$$bao\"'"
+  printf 'put() { kubectl exec -i "$pod" -- sh -c "cat > /x" <<< "$1"; }\nput "$%s"\n' "$bao"
 } > "$repo/scripts/exec-clean.sh"
 git -C "$repo" add -A
 git -C "$repo" commit -qm clean
@@ -102,6 +131,14 @@ if mawk_bin="$(command -v mawk)"; then
   ln -s "$mawk_bin" "$work/mawk/awk"
   if PATH="$work/mawk:$PATH" run HEAD; then ok "the clean forms pass under mawk"; else bad "the clean forms failed under mawk: $(cat "$work/out")"; fi
 fi
+
+# expect_pass <description> <lines>: planting the lines passes.
+expect_pass() {
+  printf '%s\n' "$2" > "$repo/scripts/planted.sh"
+  git -C "$repo" add scripts/planted.sh
+  if run; then ok "$1"; else bad "$1: refused: $(cat "$work/out")"; fi
+  git -C "$repo" rm -qf scripts/planted.sh
+}
 
 # expect_hit <description> <lines> [<line number>]: planting the lines as
 # line 3 on fails the gate, which names the file and the line (3 unless given);
@@ -170,7 +207,7 @@ expect_hit "a Secret value as a literal flag and a separate argument" \
 # through a function around kubectl, inside a command substitution, and to a
 # multi-line wrapper.
 expect_hit "the old auth-bootstrap-client.sh form" \
-  "$(printf 'secret="${env_bootstrap_secret:-${%s:-}}"\nexec_hydra() { kubectl -n "$NS" exec "$HYDRA_POD" -- hydra "$@"; }\nif exec_hydra update client "$CLIENT_ID" \\\n    --secret "$secret" \\\n    --name "bex bootstrap" > /dev/null 2>&1; then\n  echo updated\nfi' "$boot")" 5
+  "$(printf 'secret="${env_bootstrap_secret:-${%s:-}}"\nexec_hydra() { kubectl -n "$NS" exec "$HYDRA_POD" -- hydra "$@"; }\nif exec_hydra update client "$CLIENT_ID" \\\n    --secret "$secret" \\\n    --name "bex bootstrap" > /dev/null 2>&1; then\n  echo updated\nfi' "$boot")" 4
 expect_hit "a listed name in a kubectl exec argument" \
   "$(printf 'kubectl -n "$ns" exec "$pod" -- env TOKEN="$%s" bao status' "$bao")"
 expect_hit "a listed name through a function around kubectl" \
@@ -178,7 +215,78 @@ expect_hit "a listed name through a function around kubectl" \
 expect_hit "a listed name in a command substitution argument" \
   "$(printf 'kubectl exec "$pod" -- x "$(printf %%s "$%s" | base64)"' "$s3")"
 expect_hit "a listed name passed to a multi-line wrapper" \
-  "$(printf 'in_pod() {\n  kubectl -n "$ns" exec "$pod" -- sh -c "$1"\n}\nin_pod "bao login $%s"' "$bao")" 6
+  "$(printf 'in_pod() {\n  kubectl -n "$ns" exec "$pod" -- sh -c "$1"\n}\nin_pod "bao login $%s"' "$bao")" 4
+
+# Every sink, by a listed name and by what carries one on.
+expect_hit "a listed name in a jq argument" \
+  "$(printf 'jq -n --arg password "$%s" "{password: \\$password}"' "$bao")"
+expect_hit "a listed name in a psql argument" \
+  "$(printf 'psql "$%s" -c "select 1"' "$bao")"
+expect_hit "a listed name in an awk argument" \
+  "$(printf 'awk -v value="$%s" "{ print value }" file' "$bao")"
+expect_hit "a listed name in an env argument" \
+  "$(printf 'env TOKEN="$%s" ./server' "$bao")"
+expect_hit "a variable assigned from a listed name, in a header" \
+  "$(printf 'token="${%s:-}"\ncurl -H "X-Vault-Token: $token" "$url"' "$bao")" 4
+expect_hit "a header built in a variable" \
+  "$(printf 'auth="X-Vault-Token: $%s"\ncurl -H "$auth" "$url"' "$bao")" 4
+expect_hit "an argument array that carries a secret" \
+  "$(printf 'vars+=(TOKEN="$%s")\nenv "${vars[@]}" ./server' "$bao")" 4
+expect_hit "a loop variable that walks a secret" \
+  "$(printf 'for key in "$%s" "$other"; do\n  curl -H "X-Vault-Token: $key" "$url"\ndone' "$bao")" 4
+expect_hit "a function's parameter" \
+  "$(printf 'store() {\n  jq -n --arg name "$1" \\\n    --arg value "$2" "{}"\n}\nstore password "$%s"' "$bao")" 5
+expect_hit "a function's parameter after a shift" \
+  "$(printf 'store() {\n  local name="$1"; shift\n  jq -n --arg value "$1" "{}"\n}\nstore password "$%s"' "$bao")" 5
+expect_hit "a function's parameters as a whole, in a body in parentheses" \
+  "$(printf 'store() (\n  awk "$@"\n)\nstore -v value="$%s" "{ print value }"' "$bao")" 4
+
+expect_hit "an argument after a redirection" \
+  "$(printf 'psql 2> /dev/null "$%s" -c "select 1"' "$bao")"
+expect_hit "an argument after a process substitution" \
+  "$(printf 'jq -n --slurpfile a <(kubectl get x -o json) --arg p "$%s" "{}"' "$bao")"
+expect_hit "a flag given only when the name is set" \
+  "$(printf 'curl ${%s:+-H "X-Vault-Token: $%s"} "$url"' "$bao" "$bao")"
+expect_hit "a flag in quotes" \
+  "$(printf 'args=("-H" "X-Vault-Token: $%s")' "$bao")"
+expect_hit "a flag and its argument in one quoted word" \
+  "$(printf 'curl "--header=X-Vault-Token: $%s" "$url"' "$bao")"
+
+# A value the script mints or reads is a secret from there on.
+expect_hit "a minted S3 secret key" \
+  "$(printf 'read -r access secret <<< "$minted"\nsecret="$(jq -r .AccessKey.%s <<< "$minted")"\njq -n --arg s "$secret" "{}"' 'SecretAccess''Key')" 5
+expect_hit "an OpenBao login's token" \
+  "$(printf 't="$(jq -r .auth.%s <<< "$login")"\ncurl -H "X-Vault-Token: $t" "$url"' 'client''_token')" 4
+expect_hit "an OpenBao root token read from an init result" \
+  "$(printf 't="$(jq -r .%s <<< "$init")"\nkubectl exec "$pod" -- bao login "$t"' 'root''_token')" 4
+expect_hit "an OpenBao unseal key read from an init result" \
+  "$(printf 'k="$(jq -r .%s[0] <<< "$init")"\nkubectl exec "$pod" -- bao operator unseal "$k"' 'keys''_base64')" 4
+expect_hit "a Kubernetes service account's token" \
+  "$(printf 'jwt="$(kubectl -n auth %s api)"\ncurl "$url" -d "{\\"jwt\\":\\"$jwt\\"}"' 'create'' token')" 4
+expect_hit "a Kubernetes service account's token read back from its file" \
+  "$(printf 'kubectl -n auth %s api > "$jwt_file"\ncurl "$url" -d "{\\"jwt\\":\\"$(cat "$jwt_file")\\"}"' 'create'' token')" 4
+
+expect_hit "a minted token used where it is minted" \
+  "$(printf 'curl -H "Authorization: Bearer $(kubectl %s api)" "$url"' 'create'' token')"
+expect_hit "a loop over minted keys" \
+  "$(printf 'for k in $(jq -r ".%s[]" <<< "$init"); do\n  kubectl exec "$pod" -- bao operator unseal "$k"\ndone' 'unseal_keys''_b64')" 4
+expect_hit "a token read back from a file in a directory, whatever else was redirected" \
+  "$(printf 'kubectl %s api > "$DIR/api.jwt" 2> "$err"\ncurl -H "Authorization: Bearer $(< "${DIR}/api.jwt")" "$url"' 'create'' token')" 4
+
+# The operator-held names no table lists, and the names that are not secrets.
+for name in HCLOUD CLOUDFLARE_API BEX_CP BAO; do
+  expect_hit "${name}_TOKEN, though no table lists it" "$(printf 'curl -H "Authorization: Bearer $%s_TOKEN" "$url"' "$name")"
+done
+for name in BEX_STRIPE_SECRET_KEY BEX_STRIPE_WEBHOOK_SECRET BEX_CP_DB_URI BEX_CP_ADMIN_URI \
+  WASABI_ROOT_SECRET_KEY BEX_REGISTRY_BUILDER_PASSWORD; do
+  expect_hit "$name, though no table lists it" "$(printf 'psql "$%s"' "$name")"
+done
+for name in "${public_names[@]}" "${user_names[@]}"; do
+  expect_pass "$name may be an argument" "$(
+    printf 'curl -H "X: $%s" "$url"\njq -n --arg x "$%s" "{}"\npsql "$%s"\n' "$name" "$name" "$name"
+    printf 'awk -v x="$%s" "{ print x }" file\nenv X="$%s" ./server\nkubectl exec "$pod" -- x "$%s"\n' "$name" "$name" "$name"
+  )"
+done
 
 # macOS's awk splits a UTF-8 character when it walks a line, and died on one.
 utf8_locale="$(locale -a 2> /dev/null | grep -iE '^(C|en_US)\.utf-?8$' | head -1 || true)"
@@ -202,9 +310,23 @@ printf 'BAD-NAME production-deploy\n' > "$repo/scripts/production-secrets.txt"
 rc=0
 run || rc=$?
 [ "$rc" = 2 ] && ok "a malformed name list is an error (exit 2)" || bad "a malformed name list gave exit $rc"
+# So is one that names no secret, a tree-ish that does not exist, and a
+# directory git knows nothing of.
+printf '# nothing\n%s production-infra\n' "${public_names[0]}" > "$repo/scripts/production-secrets.txt"
+rc=0
+run || rc=$?
+[ "$rc" = 2 ] && ok "a list that names no secret is an error (exit 2)" || bad "a list that names no secret gave exit $rc"
+rc=0
+run no-such-revision || rc=$?
+[ "$rc" = 2 ] && ok "an unknown revision is an error (exit 2)" || bad "an unknown revision gave exit $rc"
+mkdir -p "$work/plain/scripts"
+printf '%s production-restore\n' "$bao" > "$work/plain/scripts/production-secrets.txt"
+rc=0
+GIT_CEILING_DIRECTORIES="$work" SECRET_ARGV_ROOT="$work/plain" bash "$validator" > "$work/out" 2>&1 || rc=$?
+[ "$rc" = 2 ] && ok "a directory that is not a checkout is an error (exit 2)" || bad "a directory that is not a checkout gave exit $rc"
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails check(s) failed" >&2
   exit 1
 fi
-echo "PASS: secret-argv-validate refuses a production credential in a curl header, user or request body argument or a kubectl exec command line, and a Secret value as kubectl --from-literal"
+echo "PASS: secret-argv-validate refuses a production secret in a curl header, user or request body, an argument of jq, psql, awk or env, or a kubectl exec command line, and a Secret value as kubectl --from-literal"

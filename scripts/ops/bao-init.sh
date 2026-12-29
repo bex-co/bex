@@ -38,19 +38,24 @@ NS=secrets
 # Pure function (no cd, no .env read at define-time) so it is unit-testable via
 # `source scripts/ops/bao-init.sh` (the main guard below keeps sourcing side-effect-free).
 # .env aggregates the platform's most privileged material (cloud, registry,
-# OpenBao root + unseal quorum — codex-security round-18 #1), so every write
-# also pins the file to owner-only 0600: the awk/mv replace path would
-# otherwise recreate it with the umask default (typically 0644).
-set_env_var() {
-  local name="$1" val="$2" file="${BAO_KEYS_FILE:-.env}"
+# OpenBao root + unseal quorum — codex-security round-18 #1), so the file is
+# owner-only 0600 from its first byte, and so is the copy that replaces it; a
+# file that was wider is narrowed before the write. awk reads VALUE from its
+# environment, which no other user can read, not from its arguments, which ps
+# shows. A subshell, so the umask and the trap stay in it.
+set_env_var() (
+  name="$1" val="$2" file="${BAO_KEYS_FILE:-.env}" copy=""
+  umask 077
+  if [ -f "$file" ]; then chmod 600 "$file" || exit 1; fi
   if [ -f "$file" ] && grep -q "^${name}=" "$file"; then
-    awk -F= -v n="$name" -v v="$val" 'BEGIN{OFS="="} $1==n{print n,v; next} {print}' "$file" >"$file.tmp"
-    mv "$file.tmp" "$file"
+    trap 'rm -f "$copy"' EXIT
+    copy="$(mktemp "$file.XXXXXX")" &&
+      NEW_VALUE="$val" awk -F= -v n="$name" 'BEGIN{OFS="="} $1==n{print n,ENVIRON["NEW_VALUE"]; next} {print}' "$file" >"$copy" &&
+      mv "$copy" "$file"
   else
     printf '%s=%s\n' "$name" "$val" >>"$file"
   fi
-  chmod 600 "$file"
-}
+)
 
 # held_keys FILE — the keys that already have a value, one per line: on any line
 # of FILE that assigns one, or in the environment unless BAO_KEYS_FILE says to

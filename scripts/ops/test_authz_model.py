@@ -41,6 +41,12 @@ esac
 exit 1
 """
 
+# curl: the real one, with its arguments recorded.
+STUB_CURL = """#!/usr/bin/env bash
+printf '%s\\n' "$@" >> "$STUB_CURL_ARGV"
+exec "$REAL_CURL" "$@"
+"""
+
 
 class Recorder:
     """An HTTP listener that records each request's method, path and
@@ -94,9 +100,11 @@ class AuthzModelPortForwardTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         (self.tmp / "bin").mkdir()
-        (self.tmp / "bin" / "kubectl").write_text(STUB_KUBECTL)
-        (self.tmp / "bin" / "kubectl").chmod(0o755)
+        for name, stub in (("kubectl", STUB_KUBECTL), ("curl", STUB_CURL)):
+            (self.tmp / "bin" / name).write_text(stub)
+            (self.tmp / "bin" / name).chmod(0o755)
         self.argv = self.tmp / "argv"
+        self.curl_argv = self.tmp / "curl-argv"
         self.pids = self.tmp / "pids"
         self.argv.write_text("")
         self.pids.write_text("")
@@ -126,6 +134,8 @@ class AuthzModelPortForwardTest(unittest.TestCase):
             "TMPDIR": str(self.tmp),
             "STUB_ARGV": str(self.argv),
             "STUB_PIDS": str(self.pids),
+            "STUB_CURL_ARGV": str(self.curl_argv),
+            "REAL_CURL": shutil.which("curl"),
             "FAKE_PORT": str(fake_port),
             # A stub that breaks fails the run in seconds, not port-forward.sh's 90.
             "PF_TIMEOUT": "10",
@@ -152,6 +162,8 @@ class AuthzModelPortForwardTest(unittest.TestCase):
         self.assertIn("applied model model-1", result.stdout)
         keyed = [r for r in fake.requests if r[2] == f"Bearer {KEY}"]
         self.assertTrue(keyed, fake.requests)
+        self.assertIn("/stores/store-1/authorization-models", self.curl_argv.read_text())
+        self.assertNotIn(KEY, self.curl_argv.read_text())
         self.assertEqual(self.stubs_running(), [], "the forward outlived the script")
 
     def test_the_readiness_probe_carries_no_key(self):
