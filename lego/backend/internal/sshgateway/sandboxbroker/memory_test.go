@@ -227,13 +227,20 @@ func leaveRoom(t *testing.T, b *Broker, n int64) (release func()) {
 // waitReleased waits until b's connections have given back what they counted.
 func waitReleased(t *testing.T, b *Broker) {
 	t.Helper()
+	if !waitHeld(b, 0) {
+		t.Errorf("%d bytes stay counted once every connection has ended", b.memory.held())
+	}
+}
+
+// waitHeld waits until b counts at most n bytes, and reports whether it does.
+func waitHeld(b *Broker, n int64) bool {
 	for range 500 {
-		if b.memory.held() == 0 {
-			return
+		if b.memory.held() <= n {
+			return true
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Errorf("%d bytes stay counted once every connection has ended", b.memory.held())
+	return false
 }
 
 func okHandler(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }
@@ -321,10 +328,17 @@ func TestResponseHeadersAreCounted(t *testing.T) {
 			})
 			conn := h.terminated(t, proto)
 			tr := oneConnTransport(conn)
+			_, _ = io.Copy(io.Discard, get(t, tr, "/").Body)
+			idle := b.memory.held()
 			resp := get(t, tr, "/long")
 			_, _ = io.Copy(io.Discard, resp.Body)
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("with room: %s", resp.Status)
+			}
+			// The client reads the response's end before the broker gives its
+			// headers back, and room measured in between grows by them.
+			if !waitHeld(b, idle) {
+				t.Fatalf("%d bytes stay counted after the response, want %d", b.memory.held(), idle)
 			}
 			defer leaveRoom(t, b, 100*kib)()
 			if resp := get(t, tr, "/long"); resp.StatusCode != http.StatusBadGateway {
