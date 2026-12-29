@@ -125,7 +125,7 @@ func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testi
 			{body: head + repo + `,"envVars":[{"key":"1 BAD=KEY","value":"x"}],"environmentId":"` + absent + `"}`, want: "environment variable keys must consist of alphabetic characters, digits, '_', '-', or '.', must not start with a digit, and must not be a single '.'", source: readW6437},
 		})
 	}
-	const badDisk = `"serviceDetails":{"runtime":"node","disk":{"name":"data","mountPath":"nope","sizeGB":0}}`
+	const badDisk = `"serviceDetails":{"runtime":"node","envSpecificDetails":{"startCommand":"npm start"},"disk":{"name":"data","mountPath":"nope","sizeGB":0}}`
 	for environmentID, refused := range map[string]renderCreateRefusal{
 		absent: {want: "not found: environment: " + absent, source: inferredW6437, status: http.StatusNotFound},
 		found:  {want: "2 errors occurred:\n\t* MountPath must have leading slash: nope\n\t* Size (0) must but between 1 and 1000\n\n", source: readW7116},
