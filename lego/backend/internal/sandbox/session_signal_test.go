@@ -113,7 +113,9 @@ func testASessionSignalReachesTheCommandsProcessGroup(t *testing.T) {
 // at one moment. This command's child is replaced by a child of its own again
 // and again, so a sender that lists the group's processes and then signals
 // the list names some that have ended and misses the one that has not: the
-// chain ran on and held the command's output open.
+// chain ran on and held the command's output open. The chain runs under sh,
+// and bash forks nothing once it has started: bash blocks SIGTERM while it
+// forks, so a child it forks just then misses even a kill of the whole group.
 func TestASignalReachesAChildForkedAsItIsSent(t *testing.T) {
 	onBothPaths(t, testASignalReachesAChildForkedAsItIsSent)
 }
@@ -125,7 +127,11 @@ func testASignalReachesAChildForkedAsItIsSent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			cmd := sessionRegisteredCommand(t, filepath.Join(dir, "exe-s3"), `next() { next & }; next; echo started >"$HOME/started"; sleep 60`)
+			cmd := sessionRegisteredCommand(t, filepath.Join(dir, "exe-s3"), `sh "$HOME/next"; echo started >"$HOME/started"; exec sleep 60`)
+			home := strings.TrimPrefix(cmd.Env[0], "HOME=")
+			if err := os.WriteFile(filepath.Join(home, "next"), []byte(`sh "$0" &`), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -136,7 +142,7 @@ func testASignalReachesAChildForkedAsItIsSent(t *testing.T) {
 			// The registered command leads its group, so this ends the chain
 			// where the signal did not.
 			t.Cleanup(func() { _ = syscall.Kill(-group, syscall.SIGKILL) })
-			waitForContent(t, filepath.Join(strings.TrimPrefix(cmd.Env[0], "HOME="), "started"))
+			waitForContent(t, filepath.Join(home, "started"))
 			send(t, dir, "exe-s3")
 			waited := make(chan error, 1)
 			go func() { waited <- cmd.Wait() }()
