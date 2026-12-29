@@ -164,7 +164,13 @@ func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 // An answer that comes at once lets the rest of the body come, past the
 // window the stream began with too, and no frame resets the stream
 // (w8-routine/561); bex.48 reset it with NO_ERROR, and with STREAM_CLOSED for
-// each DATA sent after that. Opt-in: needs Docker.
+// each DATA sent after that.
+//
+// A control byte in a field's value reads as one of those answers too, by the
+// field it is in, or is left out with a field Cloudflare drops, and a NUL or a
+// line end resets the stream alone (w8-routine/566). bex.51 reset the stream
+// for each and ended the connection once the body came.
+// Opt-in: needs Docker.
 func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send refused HTTP/2 requests with a body on its way to the deployed Traefik build")
@@ -204,6 +210,13 @@ func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 		{"257 header fields the server answers", "POST", "/%e", fields, "400", true},
 		{"a cut-short escape", "POST", "/%e", nil, "520", true},
 		{"an app's answer", "POST", "/x", nil, "200", true},
+		{"a control byte in a value", "POST", "/x", []string{"x-v", "a\x01b"}, "400", false},
+		{"a control byte in the path", "POST", "/x\x01", nil, "400", false},
+		{"a control byte in a Host", "POST", "/x", []string{"host", "probe.onbex.co\x01"}, "400", false},
+		{"a control byte in a Transfer-Encoding", "POST", "/x", []string{"transfer-encoding", "chunked\x01"}, "501", false},
+		{"a control byte in TE", "POST", "/x", []string{"te", "trailers\x01"}, "200", true},
+		{"a NUL in a value", "POST", "/x", []string{"x-v", "a\x00b"}, h2StreamReset, false},
+		{"a line end in a value", "POST", "/x", []string{"x-v", "a\nb"}, h2StreamReset, false},
 	} {
 		expect := append([]string{"expect", "100-continue"}, row.header...)
 		early := ""
@@ -216,18 +229,26 @@ func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 		if at, after := h2BodyExchange(t, tlsBase, row.method, row.path, expect, 3); at != early || after != row.status {
 			t.Errorf("%s, 100-continue: %q before its body's end and %q after it, want %q and %q", row.what, at, after, early, row.status)
 		}
+		if row.status == h2StreamReset {
+			continue // a client sends little of a body after a reset
+		}
 		if at, after := h2BodyExchange(t, tlsBase, row.method, row.path, row.header, size); at != early || after != row.status {
 			t.Errorf("%s, 9 MiB: %q before its body's end and %q after it, want %q and %q", row.what, at, after, early, row.status)
 		}
 	}
 }
 
+// h2StreamReset is what h2BodyExchange gives for a request the edge answers
+// with a reset of its stream alone.
+const h2StreamReset = "PROTOCOL_ERROR"
+
 // h2BodyExchange sends a request with a body of size bytes to tlsBase over
 // HTTP/2, all but the last byte at once, that byte half a second later, and
 // then a PURGE on the next stream, which must be answered. A window that
-// stays shut on the body, or a stream reset, fails the test. It returns the
-// statuses that came before the last byte was sent, joined by a space, a 100
-// among them, and every status of the request.
+// stays shut on the body, or a connection that ends, fails the test. It
+// returns the statuses that came before the last byte was sent, joined by a
+// space, a 100 among them, and every status of the request; a reset of its
+// stream reads as one, by its error code.
 func h2BodyExchange(t *testing.T, tlsBase, method, path string, header []string, size int) (early, all string) {
 	t.Helper()
 	c := h2Dial(t, tlsBase)
@@ -267,12 +288,12 @@ func h2BodyExchange(t *testing.T, tlsBase, method, path string, header []string,
 			switch {
 			case e.err != nil:
 				t.Fatalf("%s %s: %v", method, path, e.err)
-			case e.reset != "":
+			case e.reset != "" && e.stream != 1:
 				t.Errorf("%s %s: stream %d reset with %s", method, path, e.stream, e.reset)
 			case e.window > 0:
 				windows[e.stream] += int(e.window)
 			case e.stream == 1:
-				statuses = append(statuses, e.status)
+				statuses = append(statuses, e.status+e.reset)
 			case e.stream == 3:
 				next = true
 			}

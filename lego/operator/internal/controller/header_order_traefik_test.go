@@ -399,6 +399,8 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		{"HEAD of an app's deflate", "HEAD", "/deflate", []string{"accept-encoding", "gzip"},
 			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "content-encoding", "cf-ray"})},
 		{"TRACE", "TRACE", "/", nil, front},
+		// The empty 400 (w8-routine/566), for which bex.51 reset the stream.
+		{"a control byte in a value", "GET", "/", []string{"x-v", "a\x01b"}, []string{":status", "date", "content-length", "cf-ray"}},
 		{"a path Cloudflare cannot parse", "GET", "/%zz", nil, front},
 		{"PURGE", "PURGE", "/", nil,
 			[]string{":status", "date", "content-type", "content-length", "x-frame-options", "cache-control", "expires", "referrer-policy", "server", "cf-ray"}},
