@@ -395,7 +395,7 @@ Render's proxy is a Go server. It gives an answer with a body and no `Content-Ty
 
 ### A stream with no type (w8-routine/541)
 
-**Captured:** 2026-12-28 00:13–01:06 UTC on `httpbin.onrender.com` (uvicorn) and `httpbin-1.onrender.com` (gunicorn), `curl` 8.5.0 over HTTP/2, with `Accept-Encoding: gzip`, `br`, `gzip, br`, `identity` and none.
+**Captured:** 2026-12-28 00:13–01:06 UTC on `httpbin.onrender.com` (uvicorn) and `httpbin-1.onrender.com` (gunicorn), `curl` 8.5.0 over HTTP/2, with `Accept-Encoding: gzip`, `br`, `gzip, br`, `identity` and none; and on 2026-12-29 06:49 UTC the same over HTTP/1.1 and HTTP/2, 4 reads of each, with `go-httpbin.onrender.com`'s `/response-headers` for what Cloudflare does to an answer it encodes itself ([w8-routine/552](../../.pm/w8-routine/552.md)).
 
 Render's proxy, Go's `httputil.ReverseProxy`, flushes the header of a stream (an answer with no length) from a timer it starts as the header is written (`maxLatencyWriter`), while it reads the stream's first piece. When that piece is already there, Go's server writes the header with it and types it by its sniff; when the timer wins, the header goes out alone, with no type. So the type follows a race, not the request:
 
@@ -406,6 +406,13 @@ Render's proxy, Go's `httputil.ReverseProxy`, flushes the header of a stream (an
 | gunicorn's `/stream/2`, which the app types `application/json` | `vary: Accept-Encoding` in 4 of 4 reads, encoded for the client |
 
 No public Render app streams with no type and a first piece that lags; by Go's source its header goes out at once with no type.
+
+**Who encodes it.** Render's proxy passes most typed reads on as it got them, and Cloudflare encodes them itself. Go's server sniffs the type only as it writes the header, after the proxy has chosen to compress nothing. On 2026-12-29, 33 of 40 reads of `/stream/chars/20/10` had a type. 27 of the 33 had no `vary`, and in each of those `cf-cache-status` follows the app's fields and Cloudflare's own `content-encoding` follows it, over HTTP/1.1 and HTTP/2, where an answer it decodes reads `cf-cache-status` among the app's fields over HTTP/1.1. Their Brotli starts with other bytes (`83 04 80`) than the proxy's does (`90 00 10`, in the 3 `br` reads that carry the proxy's `vary` and its `content-encoding` among the app's fields). gunicorn's typed `/stream/2` read the proxy's order and `vary` in 40 of 40.
+
+| An answer Render's proxy leaves as the app wrote it (`font/ttf`, `font/otf`, `application/wasm`, `image/x-icon`, `text/x-component`) | Render |
+| --- | --- |
+| to a client that takes `gzip` or `br` | encoded by Cloudflare: no `vary`, chunked, a strong `ETag` weak and no `Accept-Ranges` |
+| to no `Accept-Encoding` | the app's length, `ETag` and `Accept-Ranges`, no `vary` |
 
 **bex answered** with no type in every read: the edge plugin's `originServerWriter`, which flushes for the proxy under Yaegi, flushed a stream's header at once, before any body, so `typeWriter` passed it on untyped. **bex answers** with the type of the stream's first piece since the plugin (`deploy/gitops/charts/traefik-plugins/clientipheaders`, `af22c9386f`) gives the header of a stream with no `Content-Type` or `Content-Encoding`, to a request that is not a `HEAD`, a delayed flush of `streamHeadWait`, 10 ms, which the flush of the stream's first piece takes over. A header whose first piece lags past it goes out with no type, as Render's proxy writes it, and typed streams and bodies of known length flush as before. `TestSniffedTypeOnTheDeployedTraefik` pins both on a web service's chain. **Walked on production** on 2026-12-28 ([w8-routine/541](../../.pm/w8-routine/done/541.md)): a disposable Free web service of the `dmuth1/fastapi-httpbin` image in `bex-canary`, read beside `httpbin.onrender.com` in the same minute, read no type in 8 of 8 rows (`/stream/chars/20/10` to none, `gzip`, `br` and `gzip, br`, `/stream/3` to none and `gzip`, and the first two over HTTP/1.1) before the plugin rolled (00:54 UTC), where Render typed 2 of its 4, and `text/plain; charset=utf-8` in 8 of 8 once Argo rolled the tenant Traefik onto it (typed from 01:02:49 UTC, 12 of 12 fresh connections by 01:05), where Render typed 4 of 4. A client that takes `br` reads identity, and `gzip, br` gzip, as bex's edge offers no Brotli (signed-off difference (3) of [ADR018 § Deploys](../ADR018/deploys.md)). These differences stay ([w8-routine/552](../../.pm/w8-routine/552.md)):
 

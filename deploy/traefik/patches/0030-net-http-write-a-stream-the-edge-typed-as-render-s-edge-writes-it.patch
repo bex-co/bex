@@ -1,0 +1,247 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Mon, 28 Dec 2026 23:10:00 -0800
+Subject: [PATCH 30/30] net/http: write a stream the edge typed as Render's
+ edge writes it
+
+Render's proxy, a Go server, gives a stream an app sends with no type the
+type of its first piece only as it writes the header, after the rest of
+the proxy has passed the answer on: it gives the stream neither the Vary
+of its type nor its Brotli, so Cloudflare decodes nothing, and encodes the
+stream itself for a client that takes a coding. Such an answer reads
+cf-cache-status after the app's fields and then Cloudflare's
+Content-Encoding, over HTTP/1.1 and HTTP/2 (httpbin.onrender.com's
+/stream/chars/20/10, 2026-12-29 05:17-06:50 UTC, bex w8-routine/552,
+docs/render-artifacts/edge-headers.md).
+
+bex's compress middleware marks such a stream under the key "Edge Sniffed"
+(EdgeSniffedKey, traefik-patches/0016), which no client or app can send.
+EdgeEncodesItself reads it, and both servers then write the answer with its
+cf-cache-status late, as they write the HEAD's answer whose coding the edge
+named.
+---
+ src/net/http/edgeorder_test.go                | 31 +++++++++++++++++--
+ src/net/http/internal/http2/edgeorder_test.go | 24 ++++++++++++--
+ src/net/http/internal/http2/server.go         |  9 +++---
+ src/net/http/internal/httpcommon/edgeorder.go | 21 ++++++++++++-
+ src/net/http/server.go                        |  7 +++--
+ 5 files changed, 79 insertions(+), 13 deletions(-)
+
+diff --git a/src/net/http/edgeorder_test.go b/src/net/http/edgeorder_test.go
+index 15e9affe..01ad2a09 100644
+--- a/src/net/http/edgeorder_test.go
++++ b/src/net/http/edgeorder_test.go
+@@ -42,7 +42,10 @@ import (
+ // reads where the Content-Encoding Cloudflare took out stood, and
+ // cf-cache-status, where it sits among the app's fields, where the app's ETag
+ // did; and an answer to a GET with a Range, whose body Cloudflare passes on,
+-// reads as one a client that takes Brotli gets (bex w8-routine/548).
++// reads as one a client that takes Brotli gets (bex w8-routine/548). A stream
++// bex's edge typed by its first piece, which Cloudflare encodes itself, reads
++// cf-cache-status after the app's fields and then Cloudflare's
++// Content-Encoding (bex w8-routine/552).
+ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 	l := edgeReadListeners[0]
+ 	addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
+@@ -71,6 +74,17 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			h.Set("Content-Encoding", "gzip")
+ 		case "/png":
+ 			h.Set("Content-Type", "image/png")
++		// A stream bex's edge typed by its first piece, gzipped for the
++		// client or not, and one with a Vary of the app's.
++		case "/sniffed-stream", "/sniffed-stream-gzip", "/sniffed-stream-vary":
++			h.Set("Content-Type", "text/plain; charset=utf-8")
++			h["Edge Sniffed"] = []string{"1"}
++			if r.URL.Path == "/sniffed-stream-gzip" {
++				h.Set("Content-Encoding", "gzip")
++			}
++			if r.URL.Path == "/sniffed-stream-vary" {
++				h.Set("Vary", "Accept-Encoding")
++			}
+ 		// An answer whose strong ETag Cloudflare weakened, gzipped for the
+ 		// client or not, and one whose own ETag is weak.
+ 		case "/weakened", "/weakened-gzip", "/weak":
+@@ -189,7 +203,7 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			return
+ 		}
+ 		io.WriteString(w, "{}")
+-		if r.URL.Path == "/stream" {
++		if strings.Contains(r.URL.Path, "stream") {
+ 			w.(Flusher).Flush()
+ 			io.WriteString(w, "{}")
+ 		}
+@@ -226,6 +240,17 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"a stream", "GET /stream HTTP/1.1",
+ 			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "CF-RAY"})},
++		// httpbin.onrender.com's /stream/chars/20/10, whose first piece
++		// Render's proxy types: Cloudflare encodes it itself (captured
++		// 2026-12-29, bex w8-routine/552).
++		{"a stream the edge typed", "GET /sniffed-stream HTTP/1.1",
++			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app(), sorted, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
++		{"a stream the edge typed, gzipped for the client", "GET /sniffed-stream-gzip HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app(), sorted, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "Content-Encoding", "CF-RAY"})},
++		{"a stream the edge typed, gzipped for a browser", "GET /sniffed-stream-gzip HTTP/1.1\r\nAccept-Encoding: gzip, deflate, br, zstd",
++			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app(), sorted, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "Content-Encoding", "CF-RAY"})},
++		{"a stream the edge typed, with the app's Vary", "GET /sniffed-stream-vary HTTP/1.1",
++			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app(), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
+ 		// go-httpbin's /gzip, which the app encodes itself: Cloudflare
+ 		// passes it on as it came to a client that takes gzip, the app's
+ 		// Content-Encoding among its fields, and writes its own vary after
+@@ -353,7 +378,7 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 				header["CF-RAY"], header["cf-cache-status"], header["Connection"])
+ 		}
+ 		lower := strings.ToLower(answer)
+-		if strings.Contains(lower, "injected") || strings.Contains(lower, "edge order") || strings.Contains(lower, "edge encoded") || strings.Contains(lower, "edge origin order") ||
++		if strings.Contains(lower, "injected") || strings.Contains(lower, "edge order") || strings.Contains(lower, "edge encoded") || strings.Contains(lower, "edge sniffed") || strings.Contains(lower, "edge origin order") ||
+ 			strings.Contains(lower, "x-bex-edge-order") != slices.Contains(row.want, "x-bex-edge-order") {
+ 			t.Errorf("%s: %q: %q; want no line of the Handler's order or mark", row.what, row.request, answer)
+ 		}
+diff --git a/src/net/http/internal/http2/edgeorder_test.go b/src/net/http/internal/http2/edgeorder_test.go
+index 7e42f568..7ebe0558 100644
+--- a/src/net/http/internal/http2/edgeorder_test.go
++++ b/src/net/http/internal/http2/edgeorder_test.go
+@@ -36,7 +36,10 @@ import (
+ // cf-cache-status, as a GET's answer Cloudflare decodes (bex
+ // w8-routine/540). The ETag Cloudflare weakened reads where the
+ // content-encoding it took out stood, and an answer to a GET with a Range as
+-// one a client that takes Brotli gets (bex w8-routine/548).
++// one a client that takes Brotli gets (bex w8-routine/548). A stream bex's
++// edge typed by its first piece reads cf-cache-status after the app's fields,
++// whatever the method, and then Cloudflare's content-encoding (bex
++// w8-routine/552).
+ func TestServerWritesHeaderInRenderOrder(t *testing.T) {
+ 	synctest.Test(t, testServerWritesHeaderInRenderOrder)
+ }
+@@ -67,6 +70,14 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			h.Set("Content-Encoding", "gzip")
+ 		case "/png":
+ 			h.Set("Content-Type", "image/png")
++		// A stream bex's edge typed by its first piece, gzipped for the
++		// client or not.
++		case "/sniffed-stream", "/sniffed-stream-gzip":
++			h.Set("Content-Type", "text/plain; charset=utf-8")
++			h["Edge Sniffed"] = []string{"1"}
++			if r.URL.Path == "/sniffed-stream-gzip" {
++				h.Set("Content-Encoding", "gzip")
++			}
+ 		// An answer whose strong ETag Cloudflare weakened.
+ 		case "/weakened":
+ 			h.Set("Content-Type", "application/json")
+@@ -146,7 +157,7 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			return
+ 		}
+ 		io.WriteString(w, "{}")
+-		if r.URL.Path == "/stream" {
++		if strings.Contains(r.URL.Path, "stream") {
+ 			w.(http.Flusher).Flush()
+ 			io.WriteString(w, "{}")
+ 		}
+@@ -192,6 +203,15 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			slices.Concat(sized, app("content-encoding"), cookies, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "cf-ray"})},
+ 		{"a stream", "GET", "/stream", "",
+ 			slices.Concat([]string{":status", "date", "content-type"}, app(), cookies, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "cf-ray"})},
++		// httpbin.onrender.com's /stream/chars/20/10, whose first piece
++		// Render's proxy types: Cloudflare encodes it itself (captured
++		// 2026-12-29, bex w8-routine/552).
++		{"a stream the edge typed", "GET", "/sniffed-stream", "",
++			slices.Concat([]string{":status", "date", "content-type"}, app(), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "cf-ray"})},
++		{"a stream the edge typed, gzipped for the client", "GET", "/sniffed-stream-gzip", "gzip",
++			slices.Concat([]string{":status", "date", "content-type"}, app(), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "content-encoding", "cf-ray"})},
++		{"a POST's stream the edge typed, gzipped for a browser", "POST", "/sniffed-stream-gzip", "gzip, deflate, br, zstd",
++			slices.Concat([]string{":status", "date", "content-type"}, app(), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "content-encoding", "cf-ray"})},
+ 		// Nothing to decode: HEAD, a 204, a type Render's proxy leaves as it is.
+ 		{"HEAD", "HEAD", "/json", "",
+ 			slices.Concat([]string{":status", "date", "content-type"}, app(), cookies, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "cf-ray"})},
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index 52f60d82..f2270048 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -2637,8 +2637,9 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
+ 		endStream := (rws.handlerDone && !rws.hasTrailers() && len(p) == 0) || isHeadResp
+ 		// bex: a HEAD's answer whose coding the edge named in place of the
+ 		// app's reads as one it decodes, its cf-cache-status late, as a
+-		// GET's (w8-routine/540).
+-		recodedHead := isHeadResp && httpcommon.EdgeRecodesHead(rws.snapHeader)
++		// GET's (w8-routine/540), and so does a stream it encodes itself
++		// (w8-routine/552).
++		lateStatus := isHeadResp && httpcommon.EdgeRecodesHead(rws.snapHeader) || httpcommon.EdgeEncodesItself(rws.snapHeader)
+ 		err = rws.conn.writeHeaders(rws.stream, &writeResHeaders{
+ 			streamID:      rws.stream.id,
+ 			httpResCode:   rws.status,
+@@ -2650,8 +2651,8 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
+ 
+ 			// bex: in the order Render's hosts write it (w8-routine/536).
+ 			edgeOrder:      true,
+-			edgeTranscoded: recodedHead || httpcommon.EdgeTranscodes(rws.snapHeader, !isHeadResp && bodyAllowedForStatus(rws.status), rws.edgePassesOn),
+-			edgeLateStatus: recodedHead || rws.req.Method == "GET",
++			edgeTranscoded: lateStatus || httpcommon.EdgeTranscodes(rws.snapHeader, !isHeadResp && bodyAllowedForStatus(rws.status), rws.edgePassesOn),
++			edgeLateStatus: lateStatus || rws.req.Method == "GET",
+ 		})
+ 		if err != nil {
+ 			return 0, err
+diff --git a/src/net/http/internal/httpcommon/edgeorder.go b/src/net/http/internal/httpcommon/edgeorder.go
+index fbe474b3..4614d830 100644
+--- a/src/net/http/internal/httpcommon/edgeorder.go
++++ b/src/net/http/internal/httpcommon/edgeorder.go
+@@ -50,6 +50,14 @@ const EdgeOwnEtagKey = "etag"
+ // it on (bex w8-routine/528).
+ const EdgeEncodedKey = "Edge Encoded"
+ 
++// EdgeSniffedKey is the Header key under which bex's edge marks a stream it
++// typed by its first piece (traefik-patches/0016). Render's proxy passes such
++// a stream on as the app wrote it, with no Vary of its type, and Cloudflare
++// encodes it for the client itself. Like EdgeOrderKey the key holds a space,
++// so no client or app can send it and no writer sends it on (bex
++// w8-routine/552).
++const EdgeSniffedKey = "Edge Sniffed"
++
+ // EdgeOriginOrderKey is the Header key under which a Handler names the field
+ // in which an answer's origin lists the order of its fields, as bex's edge
+ // plugin does on a static site's route (bex w8-routine/537). That origin,
+@@ -157,7 +165,8 @@ func edgeOriginName(key string, cacheHeld bool) string {
+ 
+ // The fields Cloudflare writes after the origin's: an answer through
+ // Render's proxy whose body it decodes, one whose cf-cache-status it writes
+-// late, one it passes on as it came, and any other. The cf-cache-status of
++// late, one it encodes itself among them, one it passes on as it came, and
++// any other. The cf-cache-status of
+ // an answer it decodes sits among the origin's fields, but for a GET's over
+ // HTTP/2, where it follows them, ahead of the Vary Cloudflare adds to an
+ // answer the app encoded, which otherwise comes first (bex w8-routine/528,
+@@ -327,6 +336,16 @@ func EdgeRecodesHead(h map[string][]string) bool {
+ 	return encoded && textproto.MIMEHeader(h).Get("Content-Encoding") != "" && !edgeCarriesAppCoding(h)
+ }
+ 
++// EdgeEncodesItself reports whether Cloudflare encodes h's body, if it does,
++// from the bytes the app wrote, a stream's bex's edge typed by its first
++// piece: it writes its Content-Encoding after cf-cache-status, which follows
++// the origin's fields over HTTP/1.1 and HTTP/2 and for every method
++// (httpbin.onrender.com's /stream/chars/20/10, 2026-12-29, bex
++// w8-routine/552).
++func EdgeEncodesItself(h map[string][]string) bool {
++	return len(h[EdgeSniffedKey]) > 0
++}
++
+ // edgeCarriesAppCoding reports whether h, an answer the app encoded, carries
+ // the app's Content-Encoding still, the one bex's edge marks it with.
+ func edgeCarriesAppCoding(h map[string][]string) bool {
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index c5dcbc24..285859e1 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -1649,10 +1649,11 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 	writeStatusLine(w.conn.bufw, code, w.statusBuf[:])
+ 	// bex: in the order Render's hosts write it (w8-routine/526).
+ 	// A HEAD's answer whose coding the edge named in place of the app's
+-	// reads as one it decodes, its cf-cache-status late (w8-routine/540).
+-	recodedHead := isHEAD && httpcommon.EdgeRecodesHead(header)
++	// reads as one it decodes, its cf-cache-status late (w8-routine/540), and
++	// so does a stream it encodes itself (w8-routine/552).
++	lateStatus := isHEAD && httpcommon.EdgeRecodesHead(header) || httpcommon.EdgeEncodesItself(header)
+ 	transcoded := httpcommon.EdgeTranscodes(header, !isHEAD && bodyAllowedForStatus(code), w.edgePassesOn)
+-	writeEdgeHeader(w.conn.bufw, cw.header, excludeHeader, setHeader, transcoded || recodedHead, recodedHead)
++	writeEdgeHeader(w.conn.bufw, cw.header, excludeHeader, setHeader, transcoded || lateStatus, lateStatus)
+ 	w.conn.bufw.Write(crlf)
+ }
+ 

@@ -237,6 +237,12 @@
 # which Cloudflare asks Render's proxy for the client's codings alone, as one
 # it passes on as it came (w8-routine/548).
 #
+# patches/0030-net-http-write-a-stream-the-edge-typed-as-render-s-edge-writes-it.patch
+# writes a stream traefik-patches/0016 marks, one with no type of the app's
+# that Render's proxy types by its first piece and Cloudflare encodes itself,
+# with cf-cache-status after the app's fields and then Cloudflare's
+# Content-Encoding, over HTTP/1.x and HTTP/2 (w8-routine/552).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -354,6 +360,13 @@
 # bytes it came with, no longer named br, which the compress middleware gzips
 # for a client that takes gzip, as Cloudflare encodes them again; a gzip body
 # to a client that takes gzip still passes on unread (w8-routine/550).
+#
+# traefik-patches/0016-middlewares-compress-pass-a-stream-with-no-type-on-as-render-s-edge-does.patch
+# has the compress middleware give a stream it types by its first piece no
+# Vary of that type, as Render's proxy gives it none, and send the header of a
+# stream with no type whose first piece lags at once, and its body as the app
+# wrote it, where the gzip handler held both and gzipped them by its own sniff
+# (w8-routine/552).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
