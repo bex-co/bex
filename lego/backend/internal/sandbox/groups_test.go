@@ -142,7 +142,12 @@ func (f *groupFixture) doAs(t *testing.T, subject, method, path, body string) (i
 
 // record is doAs with the whole response, for a test that reads its headers.
 func (f *groupFixture) record(subject, method, path, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(identityCtx(subject))
+	return f.recordCtx(identityCtx(subject), method, path, body)
+}
+
+// recordCtx is record for the caller ctx names: a key's or an app's token.
+func (f *groupFixture) recordCtx(ctx context.Context, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}

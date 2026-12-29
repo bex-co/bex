@@ -194,6 +194,9 @@ var classGateCensus = map[string]classGate{
 		"REST GET /v1/workspaces/{workspaceId}/billing/email", "GQL Query.workspaceBillingEmail", "MCP get_billing_email"}},
 	"workspaces.Service.PipelineSettings": {gate: readGate, ops: []string{"GQL Query.pipelineSettings"}},
 	"usage.Service.readSummary":           {gate: readGate, ops: []string{"REST GET /v1/usage", "GQL Query.usage", "MCP get_usage"}},
+	// Render's keys import sandbox images; no app connected to it does.
+	"sandbox.Service.ImportImage": {gate: exportGate, ops: []string{
+		"REST POST /v1/sandbox-groups/{sandboxGroupId}/builds", "GQL Mutation.importSandboxImage", "MCP import_sandbox_image"}},
 	"environments.Service.SetACL": {gate: exportGate, ops: []string{
 		"REST PATCH /v1/environments/{id}/acl", "GQL Mutation.setEnvironmentACL"}},
 

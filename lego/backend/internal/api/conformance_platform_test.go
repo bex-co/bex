@@ -48,6 +48,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/audit"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/members"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
@@ -1200,8 +1201,10 @@ func TestRenderConformanceSandboxes(t *testing.T) {
 			Client:    fakeClient(),
 			Namespace: "default",
 			Workspace: fakeWorkspace{"client-1": ws},
-			Clock:     func() time.Time { return conformEpoch },
-			Plans:     proPlan(),
+			// An image import takes the export class: a key with a recorded creator.
+			KeyCreators: coretest.KeyCreators{"client-1": "user-1"},
+			Clock:       func() time.Time { return conformEpoch },
+			Plans:       proPlan(),
 		},
 		Deps{
 			SandboxClient:          sandbox.NewClient(osSrv.URL),

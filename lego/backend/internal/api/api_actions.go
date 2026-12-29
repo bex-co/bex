@@ -920,7 +920,9 @@ var apiActions = []apiAction{
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeySandboxesView}, ops: []string{
 		"REST GET /v1/sandbox-groups/{sandboxGroupId}/builds", "GQL Query.sandboxBuildSources", "GQL Query.sandboxImages", "MCP list_sandbox_images",
 	}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeySandboxesGroups}, ops: []string{
+	// An app a person connected over OAuth imports no image, as on Render: the verb
+	// takes the export class (ADR012 § 7). An API key needs what Render's does.
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeySandboxesGroups}, ops: []string{
 		"REST POST /v1/sandbox-groups/{sandboxGroupId}/builds", "GQL Mutation.importSandboxImage", "MCP import_sandbox_image",
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeySandboxesView}, ops: []string{

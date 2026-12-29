@@ -40,8 +40,11 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -222,6 +225,96 @@ func TestImportImageThenStartASandboxFromIt(t *testing.T) {
 	code, body = f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,"buildName":"py"}`, f.ws, other.ID))
 	if code != http.StatusNotFound || errCode(body) != CodeBuildNotFound {
 		t.Fatalf("create by name in a group without it = %d %s", code, body)
+	}
+}
+
+// importEverywhere asks for the same import on REST, GraphQL and MCP as the
+// caller ctx names, and returns each surface's answer.
+func (f *imageFixture) importEverywhere(t *testing.T, ctx context.Context, imageName, ref string) map[string]string {
+	t.Helper()
+	rec := f.recordCtx(ctx, http.MethodPost, "/v1/sandbox-groups/"+f.group.ID+"/builds", fmt.Sprintf(`{"name":%q,"sourceImage":%q}`, imageName, ref))
+	answers := map[string]string{"REST": rec.Body.String()}
+
+	args := map[string]any{"sandboxGroupId": f.group.ID, "name": imageName, "sourceImage": ref}
+	res := graphql.Do(graphql.Params{Schema: newGQLDriver(t, f.svc).schema, Context: ctx, VariableValues: args,
+		RequestString: `mutation($sandboxGroupId: String!, $name: String!, $sourceImage: String!) {
+			importSandboxImage(sandboxGroupId: $sandboxGroupId, name: $name, sourceImage: $sourceImage) { id } }`})
+	out, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers["GraphQL"] = string(out)
+
+	tool, err := mcpClientAs(t, f.svc, ctx).CallTool(context.Background(), &mcp.CallToolParams{Name: "import_sandbox_image", Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers["MCP"] = tool.Content[0].(*mcp.TextContent).Text
+	return answers
+}
+
+// Importing an image takes the export class (ADR012 §7), as on Render, whose
+// keys import images and whose OAuth apps have no sandbox tool. An app a person
+// connected reads the class's refusal on every surface, whatever its scopes,
+// and leaves no build. The person's session, their API key and the bex CLI
+// import on every surface, and the app starts a sandbox from an image the
+// group already has.
+func TestImportingAnImageTakesTheExportClass(t *testing.T) {
+	f := newImageFixture(t)
+	f.svc.Base.Workspace = fakeWorkspace{"id-a": f.ws, "key-a": f.ws, "key-orphan": f.ws}
+	f.svc.Base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+	f.svc.Base.KeyCreators = coretest.KeyCreators{"key-a": "id-a", "key-orphan": ""}
+	ref := hostOf(f.source) + "/library/py:3.13"
+	pushImage(t, ref, linuxAMD64, 256)
+	token := func(client string, scopes ...string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{
+			Subject: "id-a", Method: core.MethodOAuth2, Human: true, ClientID: client, CanonicalScopes: strings.Join(scopes, " "),
+		})
+	}
+	key := func(id string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{Subject: id, ClientID: id, Method: core.MethodOAuth2})
+	}
+	connected := token("claude", core.ScopeRead, core.ScopeWrite, core.ScopeSensitive, core.ScopeCloudAgents)
+
+	for _, c := range []struct {
+		who, says string
+		ctx       context.Context
+	}{
+		{"a connected app with every scope", "apps connected with OAuth cannot do this", connected},
+		{"a connected app with bex.write alone", "apps connected with OAuth cannot do this", token("claude", core.ScopeWrite)},
+		{"a key with no recorded creator", "no recorded creator", key("key-orphan")},
+	} {
+		for surface, answer := range f.importEverywhere(t, c.ctx, "refused", ref) {
+			if !strings.Contains(answer, "FORBIDDEN") || !strings.Contains(answer, c.says) {
+				t.Errorf("%s on %s = %s, want FORBIDDEN saying %q", c.who, surface, answer, c.says)
+			}
+		}
+	}
+	if rows, err := f.st.SandboxBuilds(context.Background(), f.ws, f.group.ID, "", nil); err != nil || len(rows) != 0 {
+		t.Fatalf("refused imports left %d builds, %v", len(rows), err)
+	}
+
+	for who, ctx := range map[string]context.Context{
+		"session": callerCtx(), "key": key("key-a"), "cli": token("bex-cli", core.ScopeRead, core.ScopeWrite),
+	} {
+		for surface, answer := range f.importEverywhere(t, ctx, who, ref) {
+			if !strings.Contains(answer, `"sbb-`) {
+				t.Errorf("%s on %s = %s, want a build", who, surface, answer)
+			}
+		}
+		// The three surfaces asked for one name and digest, so one build.
+		rows, err := f.st.SandboxBuilds(context.Background(), f.ws, f.group.ID, who, nil)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%s left %d builds, %v; want 1", who, len(rows), err)
+		}
+		if done := f.waitBuild(t, rows[0].ID); done.Status != store.SandboxBuildSucceeded {
+			t.Fatalf("%s's import = %+v", who, done)
+		}
+	}
+
+	if rec := f.recordCtx(connected, http.MethodPost, "/v1/sandboxes",
+		fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,"buildName":"session"}`, f.ws, f.group.ID)); rec.Code != http.StatusCreated {
+		t.Errorf("a connected app's sandbox from the group's image = %d %s, want 201", rec.Code, rec.Body)
 	}
 }
 

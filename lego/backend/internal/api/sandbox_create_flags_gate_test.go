@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
@@ -50,6 +51,8 @@ func TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer(t *testing
 	srv := NewServer(&core.Base{
 		Client: fakeClient(sampleApp("web")), Namespace: "default",
 		Workspace: fakeWorkspace{"client-1": "tea-a"}, Authz: &fakeChecker{allow: true},
+		// An image import takes the export class: a key with a recorded creator.
+		KeyCreators: coretest.KeyCreators{"client-1": "user-1"},
 	}, Deps{
 		SandboxClient:          sandbox.NewClient(upstream.URL),
 		SandboxTemplates:       map[string]sandbox.Template{"base": {Image: "alpine:3", CPU: "500m", Memory: "512Mi"}},

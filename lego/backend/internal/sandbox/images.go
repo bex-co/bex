@@ -704,7 +704,12 @@ func (im *Images) sourceOptions(ctx context.Context, cred *RegistryCredential) [
 
 // ImportImage starts importing an image into a group and returns its build. A
 // name and digest the group already has, or is importing, returns that build.
+// It takes the export class (ADR012 §7): Render's keys import images and its
+// OAuth apps have no sandbox tool, so an app a person connected imports none.
 func (s *Service) ImportImage(ctx context.Context, groupID string, req ImportImageRequest) (Build, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return Build{}, err
+	}
 	ctx, group, err := s.imageGroup(ctx, groupID, core.RelCanCreate)
 	if err != nil {
 		return Build{}, err
