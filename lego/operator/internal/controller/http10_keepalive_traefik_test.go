@@ -32,8 +32,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestHTTP10KeepAliveOnTheDeployedTraefik is w8-routine/524's actual-proxy
@@ -114,19 +112,7 @@ func testHTTP10KeepAliveWebService(t *testing.T) {
 			probe(rw, req)
 		}
 	})
-	app := &appv1alpha1.App{}
-	app.Name = "probe"
-	names, specs := edgeCompressionMiddlewares(app)
-	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true)})
-	for i, name := range names {
-		middlewares[name] = specs[i]
-	}
-	dockerArgs, traefikArgs := tenantEdgeArgs(t)
-	_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
-		label: "http10-keepalive-web", chain: slices.Concat([]string{"probe-https"}, names, []string{"probe-origin-server"}),
-		middlewares: middlewares, tls: true, readyPath: "/next", readyStatus: http.StatusMovedPermanently,
-		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
-	})
+	_, tlsBase := runWebServiceEdge(t, "http10-keepalive-web", "/next", origin)
 	const ka, next = keepAliveHeader, "GET /next HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n"
 	for _, row := range []struct {
 		method, path, header, status string

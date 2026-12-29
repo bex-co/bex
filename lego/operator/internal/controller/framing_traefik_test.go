@@ -27,8 +27,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestFramingOnTheDeployedTraefik is w8-routine/531's actual-proxy gate. On
@@ -51,19 +49,7 @@ func TestFramingOnTheDeployedTraefik(t *testing.T) {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the framing of the deployed Traefik build's answers")
 	}
 	origin := framingProbeOrigin()
-	app := &appv1alpha1.App{}
-	app.Name = "probe"
-	names, specs := edgeCompressionMiddlewares(app)
-	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true)})
-	for i, name := range names {
-		middlewares[name] = specs[i]
-	}
-	dockerArgs, traefikArgs := tenantEdgeArgs(t)
-	_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
-		label: "framing", chain: slices.Concat([]string{"probe-https"}, names, []string{"probe-origin-server"}),
-		middlewares: middlewares, tls: true, readyPath: "/html", readyStatus: http.StatusMovedPermanently,
-		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
-	})
+	_, tlsBase := runWebServiceEdge(t, "framing", "/html", origin)
 
 	browser := "gzip, deflate, br, zstd"
 	h1 := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{}, DisableCompression: true}

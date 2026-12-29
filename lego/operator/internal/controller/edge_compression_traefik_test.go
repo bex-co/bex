@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -41,7 +42,7 @@ import (
 // edgeTraefikImage is the Traefik the deployed chart runs: the `image` pin in
 // deploy/gitops/base/values/traefik.values.yaml (w8/m145), bex's own build
 // since w8-routine/m993.
-const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:3605c85f3b94cf02f757f403b662567f126effdc2f071ffbb325329e4cfcd672"
+const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:7229e1af0c3ce6fc0887afd2c72fd47ae529e96776dcad15482dcaf3b841db20"
 
 // edgeTraefikRunImage is the image the actual-proxy gates run:
 // edgeTraefikImage, or BEX_TRAEFIK_IMAGE, as scripts/test_edge_websocket.py
@@ -54,8 +55,10 @@ func edgeTraefikRunImage() string {
 // operator's own middleware chain, loaded into the deployed Traefik release,
 // gzips eligible responses that decode byte for byte, leaves partial, encoded,
 // excluded and refused responses as the origin wrote them, and does not
-// buffer a stream. The no-transform and strong-ETag rows pin the two
-// differences from Render signed off in ADR018. The status rows pin the
+// buffer a stream. The no-transform row pins a difference from Render signed
+// off in ADR018; the ETag of a web service's route is
+// TestETagOnTheDeployedTraefik's, and this chain, with no Rndr-Id, keeps the
+// origin's. The status rows pin the
 // statuses Render's edge, Cloudflare, gzips at, 200, 403 and 404 and no
 // other (w8-routine/529), which bex.17 fails. Opt-in: needs Docker.
 func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
@@ -135,7 +138,7 @@ func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 		{name: "zstd only is identity", path: "/text", acceptEncoding: "zstd", wantStatus: 200, want: text},
 		{name: "no offer is identity", path: "/text", wantStatus: 200, want: text},
 		{name: "refused coding is identity", path: "/text", acceptEncoding: "gzip;q=0, br;q=0", wantStatus: 200, want: text},
-		{name: "strong ETag kept (ADR018 divergence)", path: "/etag", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", wantETag: `"v1"`, want: text},
+		{name: "strong ETag kept off a web service's route", path: "/etag", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", wantETag: `"v1"`, want: text},
 		{name: "no-transform compressed (ADR018 divergence)", path: "/no-transform", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", wantETag: `"v1"`, want: text},
 		{name: "authored encoding passes through", path: "/authored", acceptEncoding: "gzip, br", wantStatus: 200, wantEncoding: "gzip", want: text},
 		{name: "event stream untouched", path: "/events", acceptEncoding: "gzip, br", wantStatus: 200, want: text},
@@ -281,6 +284,27 @@ type edgeTraefikConfig struct {
 	readyPath               string
 	readyStatus             int
 	tls                     bool
+}
+
+// runWebServiceEdge runs Traefik, its container named by label, with the
+// entrypoints and a web service's chain as in production in front of origin,
+// and returns its plain-HTTP and HTTPS base URLs once port 80 redirects
+// readyPath.
+func runWebServiceEdge(t *testing.T, label, readyPath string, origin http.Handler) (base, tlsBase string) {
+	t.Helper()
+	app := &appv1alpha1.App{}
+	app.Name = "probe"
+	names, specs := edgeCompressionMiddlewares(app)
+	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true)})
+	for i, name := range names {
+		middlewares[name] = specs[i]
+	}
+	dockerArgs, traefikArgs := tenantEdgeArgs(t)
+	return runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
+		label: label, chain: slices.Concat([]string{"probe-https"}, names, []string{"probe-origin-server"}),
+		middlewares: middlewares, tls: true, readyPath: readyPath, readyStatus: http.StatusMovedPermanently,
+		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
+	})
 }
 
 // runEdgeTraefik runs the deployed Traefik release in Docker, routing every

@@ -224,7 +224,9 @@ image:
   # cuts once it has begun ends over TLS with no TLS close (w8-routine/543),
   # and a request that repeats a field Cloudflare's front reads once gets
   # its 400 page, over HTTP/2 too (w8-routine/544), and the refusals that
-  # wait for a body read it to its end, past 8 MiB too (w8-routine/545);
+  # wait for a body read it to its end, past 8 MiB too (w8-routine/545), and
+  # a weakened ETag and an answer to a Range read in Cloudflare's order
+  # (w8-routine/548);
   # and with Traefik's proxy patched, so an app's answer the edge cannot pass
   # on gets Render's proxy's empty 502, and its connection wrappers give the
   # socket, and its compress middleware, so an answer's Vary is the one
@@ -238,14 +240,17 @@ image:
   # and its proxy decodes an answer the app encoded as Render's edge does
   # (w8-routine/540), and a draining edge writes the file
   # BEX_EDGE_DRAINED_FILE names and serves until the WebSocket egress meter
-  # has been scraped reading it (w37/064)
+  # has been scraped reading it (w37/064), and an answer Render's edge
+  # decodes reads its strong ETag weak and no Accept-Ranges, where one to a
+  # Range keeps both, its length and no Vary the proxy does not give it
+  # (w8-routine/548), and the memory its codecs hold is bounded
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.34-c57029f8b149. The chart uses the version before
+  # traefik-3.7.17-bex.36-e1fc51ba4dec. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:3605c85f3b94cf02f757f403b662567f126effdc2f071ffbb325329e4cfcd672
+  tag: v3.7.17@sha256:7229e1af0c3ce6fc0887afd2c72fd47ae529e96776dcad15482dcaf3b841db20
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

@@ -66,9 +66,11 @@ const edgeMinGzipBytes = 48
 // again an answer the app encoded that bex's proxy decoded, as Render's edge
 // decodes an app's deflate and zstd for every client and its gzip and br
 // for a client that does not take them (deploy/traefik/traefik-patches/0011,
-// w8-routine/540). Two differences from Render remain, signed off by the
-// user in ADR018: a Cache-Control: no-transform response is still
-// compressed, and a strong ETag stays strong on the encoded body (w8/m83).
+// w8-routine/540), and drops the Accept-Ranges and weakens the strong ETag of
+// an answer Render's edge decodes for the client, as it does
+// (deploy/traefik/traefik-patches/0014, w8-routine/548). One difference from
+// Render remains, signed off by the user in ADR018: a Cache-Control:
+// no-transform response is still compressed (w8/m83).
 // A suspended web service's route leaves the chain out, so its 503 reads no
 // Vary, as Render's does (reconcileIngressWithMiddlewares, w8-routine/542).
 func edgeCompressionMiddlewares(app *appv1alpha1.App) (names []string, specs []map[string]any) {

@@ -34,7 +34,6 @@ import (
 	"golang.org/x/net/http2/hpack"
 
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestHeaderOrderOnTheDeployedTraefik is w8-routine/526's actual-proxy gate.
@@ -60,7 +59,9 @@ import (
 // gzips again for one that takes gzip, reads as an answer it decodes, its
 // own Content-Encoding last, and its HEAD with that Content-Encoding after
 // cf-cache-status (w8-routine/540), which bex.28 fails: the app's deflate
-// passed on. Opt-in: needs Docker.
+// passed on. A strong ETag Cloudflare weakens reads where the
+// Content-Encoding it took out stood (w8-routine/548), which bex.35 fails.
+// Opt-in: needs Docker.
 func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of the deployed Traefik build's answers")
@@ -105,6 +106,23 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		{"the fields Cloudflare spells itself", tlsBase, request("GET /fields HTTP/1.1", ""),
 			slices.Concat(sized, []string{"Accept-Ranges"}, acao, []string{"Age", "Cache-Control", "etag", "expires", "location", "rndr-id", "Server",
 				"www-authenticate", "x-api-key", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
+		// go-httpbin.onrender.com's /response-headers of a type Render's
+		// proxy compresses (w8-routine/548): the ETag Cloudflare weakened
+		// where the Content-Encoding it took out stood, cf-cache-status
+		// where the app's ETag did, and no Accept-Ranges; with a Range, as
+		// the app sent them.
+		{"an ETag Cloudflare weakens", tlsBase, request("GET /tagged HTTP/1.1", ""),
+			slices.Concat(chunked, acao, []string{"content-disposition", "etag", "content-language", "cf-cache-status", "expires", "rndr-id", "Server", "vary", "x-render-origin-server", "CF-RAY"})},
+		{"an ETag Cloudflare weakens, gzipped", tlsBase, request("GET /tagged HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat(chunked, acao, []string{"content-disposition", "etag", "content-language", "cf-cache-status", "expires", "rndr-id", "Server", "vary", "x-render-origin-server", "Content-Encoding", "CF-RAY"})},
+		{"HEAD of an ETag Cloudflare weakens", tlsBase, request("HEAD /tagged HTTP/1.1", ""),
+			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "Server", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
+		{"an ETag to a browser", tlsBase, request("GET /tagged HTTP/1.1", "Accept-Encoding: gzip, deflate, br, zstd\r\n"),
+			slices.Concat(sized, []string{"Accept-Ranges"}, acao, []string{"content-disposition", "Content-Encoding", "content-language", "etag", "expires", "rndr-id", "Server", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
+		{"a Range the app ignores", tlsBase, request("GET /tagged HTTP/1.1", "Range: bytes=0-9\r\n"),
+			slices.Concat(sized, []string{"Accept-Ranges"}, acao, []string{"content-disposition", "content-language", "etag", "expires", "rndr-id", "Server", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
+		{"a Range the app ignores, gzipped", tlsBase, request("GET /tagged HTTP/1.1", "Range: bytes=0-9\r\nAccept-Encoding: gzip\r\n"),
+			slices.Concat(sized, []string{"Accept-Ranges"}, acao, []string{"content-disposition", "Content-Encoding", "content-language", "etag", "expires", "rndr-id", "Server", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
 		{"a 204", tlsBase, request("GET /204 HTTP/1.1", ""),
 			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"Content-Encoding", "rndr-id", "Server", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
 		{"a stream", tlsBase, request("GET /stream HTTP/1.1", ""),
@@ -222,6 +240,10 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat([]string{":status"}, sized, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
 		{"a 204", "GET", "/204", nil,
 			slices.Concat([]string{":status"}, typed, acao, []string{"content-encoding", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		// go-httpbin.onrender.com's /response-headers with a strong ETag
+		// (w8-routine/548).
+		{"an ETag Cloudflare weakens", "GET", "/tagged", nil,
+			slices.Concat([]string{":status"}, typed, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
 		{"a stream", "GET", "/stream", nil,
 			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
 		// go-httpbin.onrender.com's /gzip: passed on as it came to a client
@@ -360,6 +382,13 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 			h.Set("WWW-Authenticate", "Basic")
 			// Written as the app wrote it; Go's client canonicalizes it.
 			h["x-API-key"] = []string{"v"}
+		case "/tagged":
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			h.Set("Accept-Ranges", "bytes")
+			h.Set("Content-Disposition", "inline")
+			h.Set("Content-Language", "en")
+			h.Set("ETag", `"v"`)
+			h.Set("Expires", "0")
 		case "/gzip", "/gzip-vary":
 			// go-httpbin's /gzip encodes whatever the request named.
 			h.Set("Content-Type", "application/json; charset=utf-8")
@@ -390,19 +419,7 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 		}
 		_, _ = io.WriteString(rw, text)
 	})
-	app := &appv1alpha1.App{}
-	app.Name = "probe"
-	names, specs := edgeCompressionMiddlewares(app)
-	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true)})
-	for i, name := range names {
-		middlewares[name] = specs[i]
-	}
-	dockerArgs, traefikArgs := tenantEdgeArgs(t)
-	return runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
-		label: label, chain: slices.Concat([]string{"probe-https"}, names, []string{"probe-origin-server"}),
-		middlewares: middlewares, tls: true, readyPath: "/json", readyStatus: http.StatusMovedPermanently,
-		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
-	})
+	return runWebServiceEdge(t, label, "/json", origin)
 }
 
 // orderSite is a probe site served on its platform host, with a route

@@ -31,8 +31,6 @@ import (
 
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestDecodedOnTheDeployedTraefik is w8-routine/540's actual-proxy gate. On
@@ -57,19 +55,7 @@ func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 	doc := strings.Repeat(`{"probe": "bex decodes what Render's edge decodes"}`+"\n", 30)
 	png := append([]byte("\x89PNG\x0D\x0A\x1A\x0A"), bytes.Repeat([]byte{0, 1, 2, 3}, 100)...)
 	origin := decodedProbeOrigin(t, doc, png)
-	app := &appv1alpha1.App{}
-	app.Name = "probe"
-	names, specs := edgeCompressionMiddlewares(app)
-	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true)})
-	for i, name := range names {
-		middlewares[name] = specs[i]
-	}
-	dockerArgs, traefikArgs := tenantEdgeArgs(t)
-	_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
-		label: "decoded", chain: slices.Concat([]string{"probe-https"}, names, []string{"probe-origin-server"}),
-		middlewares: middlewares, tls: true, readyPath: "/deflate", readyStatus: http.StatusMovedPermanently,
-		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
-	})
+	_, tlsBase := runWebServiceEdge(t, "decoded", "/deflate", origin)
 
 	const browser = "gzip, deflate, br, zstd"
 	// What the client reads: the app's answer decoded, gzipped again, or as
