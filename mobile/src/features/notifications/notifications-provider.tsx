@@ -23,6 +23,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import type { SupportedLanguage } from "@/common/preferences/preferences";
 import { authManager, useAuth } from "@/features/auth/auth-provider";
 import { mobileConfig } from "@/features/auth/config";
+import { openSession } from "@/features/auth/types";
 import { openPage } from "@/features/navigation/open-page";
 import {
   isDashboardRoute,
@@ -178,10 +179,10 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const access = useCapabilities();
   const network = useNetworkState();
   const { language } = useTranslations();
-  const sessionId =
-    auth.status === "signedIn" ? auth.session.sessionId : "signed-out";
-  const subject =
-    auth.status === "signedIn" ? auth.session.subject : "signed-out";
+  const { sessionId, subject } = openSession(auth) ?? {
+    sessionId: "signed-out",
+    subject: "signed-out",
+  };
   const workspaceId = workspace.selected?.id ?? "no-workspace";
   const generation = access.generation;
   const live = useRef({ workspace, access, network, language });

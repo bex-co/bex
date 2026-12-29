@@ -936,6 +936,9 @@ export const de = {
     expiredTitle: "Sitzung braucht eine Verbindung",
     expiredBody:
       "Dein Zugriffstoken ist abgelaufen, während bex offline war. Stelle die Verbindung wieder her, um es sicher zu erneuern.",
+    unansweredTitle: "Sitzung konnte nicht erneuert werden",
+    unansweredBody:
+      "Der Server hat deine Sitzung nicht bestätigt. bex versucht es von selbst weiter und öffnet sich wieder, sobald es klappt.",
     retry: "Erneut versuchen",
     signOutUnconfirmed:
       "Dieses Gerät ist abgemeldet, aber bex konnte den Server nicht informieren. Sobald du wieder verbunden bist, versucht bex es erneut. Wenn du die App vorher schließt, widerrufe bex mobile auf dashboard.bex.co unter Einstellungen → Verbundene Agents.",

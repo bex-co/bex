@@ -16,7 +16,7 @@ import { mobileConfig } from "./config";
 import type { AuthState } from "./types";
 import { resetIdentityBoundary } from "@/common/apollo/data-boundary";
 import { useNetworkState } from "@/common/apollo/network-state";
-import { useAppStateStatus } from "@/common/hooks/use-recovery";
+import { useAppStateStatus, useRecovery } from "@/common/hooks/use-recovery";
 import {
   sessionAlerts,
   sessionCleanup,
@@ -59,12 +59,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
   const network = useNetworkState();
   useEffect(() => {
-    if (network !== "online") return;
-    void authManager.retryPendingRevocations();
-    // A refresh that lost its connection left the session stored but closed.
-    if (authManager.getState().status === "expired")
-      void authManager.restore().catch(() => undefined);
+    if (network === "online") void authManager.retryPendingRevocations();
   }, [network]);
+  // A refresh without an answer left the session closed. In front and online the
+  // app asks again: at once when it returns to either, else after growing waits.
+  const { poll: reopen, cancel: stopReopening } = useRecovery({
+    maxAttempts: Infinity,
+    attempt: async ({ reason, attempt }) => {
+      const closed = () => authManager.getState().status === "expired";
+      if (!closed()) return;
+      // A "poll" begins as the refresh has just failed, so it waits first.
+      if (reason !== "poll" || attempt > 1) await authManager.restore();
+      if (closed()) throw new Error("the session is still closed");
+    },
+  });
+  const closed = state.status === "expired";
+  useEffect(() => {
+    if (!closed) return;
+    void reopen();
+    return stopReopening;
+  }, [closed, reopen, stopReopening]);
   const appState = useAppStateStatus();
   // Offline too: an iPhone needs no network to stop its alerts, and Android
   // calls a network offline that it could not check.

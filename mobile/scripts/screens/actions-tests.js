@@ -5,6 +5,7 @@ const {
   action,
   button,
   capabilityData,
+  closeSession,
   confirmAction,
   confirmSession,
   connection,
@@ -105,12 +106,13 @@ test("confirmation checks the latest target, submits once, and preserves ambiguo
     await f.close();
   }
 });
-test("an accepted action closes its dialog, shows progress, and keeps its result through the re-read", async () => {
+test("an accepted action closes its dialog, shows progress, and keeps its result through the re-read, also when the session closes before the answer", async () => {
   const f = await openService();
   try {
     await decisions(f);
     await confirmAction(f, "restartService");
     assert.equal(modals(f), 1);
+    await closeSession(true);
     await replyNotification(f, "MobileRestartService", {
       restartServer: {
         __typename: "Deploy",
@@ -120,6 +122,7 @@ test("an accepted action closes its dialog, shows progress, and keeps its result
         createdAt: "2026-12-21T00:01:00Z",
       },
     });
+    await closeSession(false);
     // Accepted, not yet converged.
     assert.equal(modals(f), 0);
     assert.ok(treeText(f.root).includes(translate("safeActions.accepted")));

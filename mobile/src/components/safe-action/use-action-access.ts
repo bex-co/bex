@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { dataBoundary } from "@/common/apollo/data-boundary";
 import { useAuth } from "@/features/auth/auth-provider";
+import { openSession } from "@/features/auth/types";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { useCapabilities } from "@/features/capabilities/capabilities-provider";
 import { accessMessage } from "@/features/capabilities/capability-policy";
@@ -12,7 +13,7 @@ export function useActionAccess() {
   const { selected } = useWorkspace();
   const capabilities = useCapabilities();
   const key = JSON.stringify([
-    state.status === "signedIn" ? state.session.sessionId : null,
+    openSession(state)?.sessionId ?? null,
     selected?.id ?? null,
     capabilities.generation,
   ]);

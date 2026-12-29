@@ -6,6 +6,7 @@ const {
   adapters,
   appState,
   capabilityData,
+  closeSession,
   connection,
   fixture,
   inboxData,
@@ -177,7 +178,7 @@ test("a delayed receipt and inbox response cannot publish into a switched worksp
     await f.close();
   }
 });
-test("a workspace's cached inbox is cleared when it is left, and kept while it is open", async () => {
+test("a workspace's cached inbox is cleared when it is left, and kept while it is open, also through a closed session", async () => {
   world.initialNotification = null;
   const old = "bex.notifications.inbox.v1:test-session:tea-old";
   const a = "bex.notifications.inbox.v1:test-session:tea-a";
@@ -192,6 +193,9 @@ test("a workspace's cached inbox is cleared when it is left, and kept while it i
     await replyNotification(f, "MobileNotificationInbox", inboxData());
     assert.ok(storage.has(a));
     assert.ok(!storage.has(old), "left by an earlier version of the app");
+    await closeSession(true);
+    assert.ok(storage.has(a));
+    await closeSession(false);
     await React.act(async () => f.observed.workspace.switchWorkspace("tea-b"));
     assert.ok(!storage.has(a));
   } finally {

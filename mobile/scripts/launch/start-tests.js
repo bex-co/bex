@@ -23,7 +23,7 @@ const {
   storedSession,
   workspaces,
 } = require("./harness");
-const { test } = require("../harness");
+const { mockClock, test } = require("../harness");
 const assert = require("node:assert/strict");
 const React = require("react");
 
@@ -81,7 +81,7 @@ test("an app that Android builds again in its process opens where it was", async
   });
 });
 test("an app built again still looks for a session it lost, and still ends a refused one", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  mockClock(t);
   seed();
   world.server["/token"] = lost;
   await launched(async (a) => {

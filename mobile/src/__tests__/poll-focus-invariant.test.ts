@@ -15,6 +15,8 @@ const INTERVALS: Record<string, string> = {
     "the unread badge shows on every tab",
 };
 const APP_RECOVERIES: Record<string, string> = {
+  "src/features/auth/auth-provider.tsx":
+    "a closed session is opened again for the whole app",
   "src/features/capabilities/capabilities-provider.tsx":
     "access is confirmed for the whole app",
   "src/features/logs/use-log-session.ts":

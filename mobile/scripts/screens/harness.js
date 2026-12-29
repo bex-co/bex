@@ -62,10 +62,19 @@ const notificationReceived = new Set();
 const notificationTapped = new Set();
 const notificationBadges = [];
 const sessionClearHooks = new Set();
+const authListeners = new Set();
 const notificationIdentity = {
   status: "signedIn",
   session: { subject: "test-subject", sessionId: "test-session" },
 };
+/** Closed: a refresh got no answer, and the pages stay (ADR012 §8b). */
+const closeSession = (closed) =>
+  React.act(async () => {
+    world.auth = closed
+      ? { state: { status: "expired", open: notificationIdentity.session } }
+      : {};
+    authListeners.forEach((listener) => listener());
+  });
 const appRouter = {
   navigate: (route) => routes.push(route),
   replace: (route) => routes.push(route),
@@ -93,7 +102,14 @@ const adapters = {
     TextInput: Object.assign((props) => h("TextInput", props), {
       State: { currentlyFocusedInput: () => world.focusedField },
     }),
-    Keyboard: { addListener: () => ({ remove: () => undefined }) },
+    Keyboard: {
+      addListener: () => ({ remove: () => undefined }),
+      dismiss: () => undefined,
+    },
+    BackHandler: {
+      addEventListener: () => ({ remove: () => undefined }),
+      exitApp: () => undefined,
+    },
     ActivityIndicator: "ActivityIndicator",
     TouchableOpacity: "TouchableOpacity",
     ScrollView: "ScrollView",
@@ -232,10 +248,19 @@ const adapters = {
     },
   },
   "@/features/auth/auth-provider": {
-    useAuth: () => ({ state: notificationIdentity, ...world.auth }),
+    useAuth: () => ({
+      state: notificationIdentity,
+      ...React.useSyncExternalStore(
+        (listener) => {
+          authListeners.add(listener);
+          return () => authListeners.delete(listener);
+        },
+        () => world.auth,
+      ),
+    }),
     authManager: {
       getAccessToken: async () => "token",
-      getState: () => notificationIdentity,
+      getState: () => world.auth?.state ?? notificationIdentity,
       registerSessionClearHook: (hook) => {
         sessionClearHooks.add(hook);
         return () => sessionClearHooks.delete(hook);
@@ -1781,6 +1806,7 @@ module.exports = {
   assertLogsKept,
   button,
   capabilityData,
+  closeSession,
   composerText,
   confirmAction,
   confirmSession,

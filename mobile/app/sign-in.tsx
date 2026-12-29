@@ -2,32 +2,18 @@ import { useState } from "react";
 import { Redirect } from "expo-router";
 import { AuthStateScreen, OpeningScreen } from "@/features/auth/auth-screen";
 import { useAuth } from "@/features/auth/auth-provider";
+import { SessionClosedScreen } from "@/features/auth/session-cover";
 import { authFailureCode } from "@/features/auth/errors";
 
 export default function SignInScreen() {
-  const { state, signIn, retryRestore } = useAuth();
+  const { state, signIn } = useAuth();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   if (state.status === "signedIn") return <Redirect href="/(app)" />;
   if (state.status === "loading") {
     return <OpeningScreen />;
   }
-  if (state.status === "expired") {
-    return (
-      <AuthStateScreen
-        titleKey="auth.expiredTitle"
-        bodyKey="auth.expiredBody"
-        actionKey="auth.retry"
-        busy={busy}
-        onAction={() => {
-          setBusy(true);
-          retryRestore()
-            .catch(() => undefined)
-            .finally(() => setBusy(false));
-        }}
-      />
-    );
-  }
+  if (state.status === "expired") return <SessionClosedScreen />;
   return (
     <AuthStateScreen
       titleKey="auth.signInTitle"

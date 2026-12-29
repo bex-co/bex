@@ -935,6 +935,9 @@ export const es = {
     expiredTitle: "La sesión necesita conexión",
     expiredBody:
       "Tu token de acceso caducó mientras bex estaba sin conexión. Vuelve a conectarte para renovarlo de forma segura.",
+    unansweredTitle: "No se pudo renovar la sesión",
+    unansweredBody:
+      "El servidor no confirmó tu sesión. bex sigue intentándolo por sí solo y vuelve a abrirse cuando lo consigue.",
     retry: "Reintentar",
     signOutUnconfirmed:
       "Se cerró la sesión en este dispositivo, pero bex no pudo avisar al servidor. Lo intentará de nuevo cuando recuperes la conexión. Si cierras la app antes, revoca bex mobile en Configuración → Agentes conectados, en dashboard.bex.co.",

@@ -33,7 +33,7 @@ const {
   storedSession,
   translations,
 } = require("./harness");
-const { test } = require("../harness");
+const { mockClock, test } = require("../harness");
 const assert = require("node:assert/strict");
 const React = require("react");
 const authorizeRequest = require("../../src/features/auth/authorize-request.json");
@@ -240,6 +240,7 @@ function openPages(...names) {
 }
 
 test("on Android, a sign-in ends on the screen that asked, and on Status when its answer starts the app", async (t) => {
+  mockClock(t);
   t.after(resetRoute);
   const signedOut = () => {
     seed({ workspace: null });
@@ -390,6 +391,7 @@ async function killedInTheBrowser() {
 const complete = (callback) =>
   outcomeOf(() => world.auth.completeSignIn(callback));
 test("signing out while a callback is being completed stays signed out", async (t) => {
+  mockClock(t);
   t.after(resetRoute);
   const routes = [];
   router.replace = (to) => routes.push(to);
@@ -427,7 +429,8 @@ test("signing out while a callback is being completed stays signed out", async (
     assert.equal(world.server.screenHint, "select_account");
   });
 });
-test("one callback is redeemed once, also when the old session is refused meanwhile", async () => {
+test("one callback is redeemed once, also when the old session is refused meanwhile", async (t) => {
+  mockClock(t);
   // The first observer still waits for the endpoints, or has sent the code.
   for (const point of [DISCOVER, "/token"]) {
     const callback = await killedInTheBrowser();
@@ -493,7 +496,8 @@ test("a sign-in that fails after its code was exchanged ends the grant it got", 
     });
   }
 });
-test("a sign-in the phone cannot store ends, and so does the session it was to replace", async () => {
+test("a sign-in the phone cannot store ends, and so does the session it was to replace", async (t) => {
+  mockClock(t);
   for (const before of ["expired", "signedOut"]) {
     seed({ workspace: null });
     if (before === "signedOut") secure.delete(SESSION_KEY);
@@ -527,7 +531,7 @@ test("a sign-in the phone cannot store ends, and so does the session it was to r
   }
 });
 test("a finished callback is answered for 30 s, and not once its session was refreshed", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  mockClock(t);
   const after = (ms) => t.mock.timers.setTime(Date.now() + ms);
   /** A session its own callback has just opened. */
   const signedInBy = async (a) => {
@@ -596,7 +600,8 @@ test("a finished callback is answered for 30 s, and not once its session was ref
     });
   }
 });
-test("a refresh of the old session leaves the sign-in that replaces it to both its observers", async () => {
+test("a refresh of the old session leaves the sign-in that replaces it to both its observers", async (t) => {
+  mockClock(t);
   const callback = await killedInTheBrowser();
   world.server["/token"] = lost;
   await launched(async (a) => {
@@ -617,7 +622,8 @@ test("a refresh of the old session leaves the sign-in that replaces it to both i
     assert.equal(a.requests.filter(isExchange).length, 1);
   });
 });
-test("a sign-out forgets a sign-in left open in the browser, and a refused session does not", async () => {
+test("a sign-out forgets a sign-in left open in the browser, and a refused session does not", async (t) => {
+  mockClock(t);
   let callback = await killedInTheBrowser();
   await launched(async (a) => {
     assert.equal(await a.finish(), "status of tea-a loaded");
@@ -658,7 +664,8 @@ test("a sign-out before the browser opens keeps it closed", async () => {
     assert.ok(!secure.has(PENDING_KEY));
   });
 });
-test("a sign-in over a session with an unconfirmed rotation revokes that too", async () => {
+test("a sign-in over a session with an unconfirmed rotation revokes that too", async (t) => {
+  mockClock(t);
   // The rotation waits for UserInfo, or its answer is still on the way.
   for (const point of ["held", "/token"]) {
     seed({ workspace: null });
@@ -694,6 +701,7 @@ test("a sign-in over a session with an unconfirmed rotation revokes that too", a
   }
 });
 test("a sign-in callback keeps its address until its screen is left", async (t) => {
+  mockClock(t);
   t.after(resetRoute);
   const callback = await killedInTheBrowser();
   // Everything but the address is right, and a parameter names an invite.

@@ -223,8 +223,8 @@ test("leaving an invitation opens Status, and leaves no other page or app open b
 test("a link opened while signed out leaves one sign-in screen, and the app alone after it", async () => {
   followRedirects();
   const signedOut = { status: "signedOut" };
-  const { state: signedIn } =
-    adapters["@/features/auth/auth-provider"].useAuth();
+  const signedIn =
+    adapters["@/features/auth/auth-provider"].authManager.getState();
   let state;
   const readers = new Set();
   adapters["@/features/auth/auth-provider"].useAuth = () => ({

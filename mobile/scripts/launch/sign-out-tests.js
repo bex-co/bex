@@ -96,7 +96,7 @@ test("a sign-out ends the grant, whether or not bex-api takes the access token",
   }
 });
 test("a sign-in over a session whose tokens expired ends that one's grant", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  mockClock(t);
   for (const [point, expected] of [
     ["/token", [atIssuer("refresh-1")]],
     // Its rotation was answered, and UserInfo never confirmed it.
@@ -134,7 +134,8 @@ test("a token answered after the sign-out ends with its refresh token too", asyn
     ]);
   });
 });
-test("the revocation endpoint is the issuer's: another origin is refused, none is the usual path", async () => {
+test("the revocation endpoint is the issuer's: another origin is refused, none is the usual path", async (t) => {
+  mockClock(t);
   // Stored by an earlier version, and an issuer that does not name it.
   seed({ document: storedDiscovery({ revocationEndpoint: undefined }) });
   world.server[DISCOVER] = () =>

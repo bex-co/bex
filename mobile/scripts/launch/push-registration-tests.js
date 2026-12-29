@@ -390,7 +390,8 @@ test("a start that finds no session stops the phone, whatever became of the sess
       });
     }
 });
-test("a session the phone could not read stops the phone when it is looked for again", async () => {
+test("a session the phone could not read stops the phone when it is looked for again", async (t) => {
+  mockClock(t);
   for (const again of ["in the app", "at the next start"]) {
     leftRegistered({ stored: "{" });
     await launched(async (a) => {

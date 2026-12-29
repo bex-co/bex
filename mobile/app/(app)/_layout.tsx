@@ -3,6 +3,7 @@ import { Stack } from "expo-router";
 import { useTheme } from "@/common/theme";
 import { AuthStateScreen, OpeningScreen } from "@/features/auth/auth-screen";
 import { useAuth } from "@/features/auth/auth-provider";
+import { openSession } from "@/features/auth/types";
 import { SignInRedirect } from "@/features/auth/sign-in-redirect";
 import { useRetainedRepoFrequency } from "@/features/agent-sessions/composer/use-retained-repo-frequency";
 import {
@@ -116,9 +117,12 @@ export default function AppLayout() {
   if (state.status === "loading") {
     return <OpeningScreen />;
   }
-  if (state.status !== "signedIn") return <SignInRedirect />;
+  // Closed until its refresh is answered, a session keeps its pages, which
+  // SessionCover covers. Refused, logged out or replaced, it loses them here.
+  const session = openSession(state);
+  if (!session) return <SignInRedirect />;
   return (
-    <WorkspaceProvider key={state.session.sessionId}>
+    <WorkspaceProvider key={session.sessionId}>
       <CapabilitiesProvider>
         <NotificationsProvider>
           <AppDrawerProvider>

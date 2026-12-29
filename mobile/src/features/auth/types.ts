@@ -48,8 +48,21 @@ export type AuthState =
   | { status: "loading" }
   /** `unrevoked`: a Log out did not reach the server, which may still accept its tokens. */
   | { status: "signedOut"; unrevoked?: boolean }
-  | { status: "expired" }
+  /**
+   * The session waits for a refresh that got no answer. `open`: the one whose
+   * pages stay, covered, until then; null at a start, which has shown none.
+   */
+  | { status: "expired"; open: StoredSession | null }
   | { status: "signedIn"; session: StoredSession };
+
+/**
+ * Whose pages are mounted, also while the session is closed. It names them, and
+ * is no evidence that anything may be read or sent.
+ */
+export function openSession(state: AuthState): StoredSession | null {
+  if (state.status === "signedIn") return state.session;
+  return state.status === "expired" ? state.open : null;
+}
 
 export interface AuthStorage {
   load(): Promise<StoredSession | null>;

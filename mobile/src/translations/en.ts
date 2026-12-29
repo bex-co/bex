@@ -909,6 +909,9 @@ export const en = {
     expiredTitle: "Session needs a connection",
     expiredBody:
       "Your access token expired while bex was offline. Reconnect to refresh it safely.",
+    unansweredTitle: "Couldn't refresh your session",
+    unansweredBody:
+      "The server did not confirm your session. bex keeps trying by itself and opens again when it does.",
     retry: "Try again",
     signOutUnconfirmed:
       "This device is signed out, but bex could not tell the server. It tries again when you reconnect. If you close the app before that, revoke bex mobile under Settings → Connected agents on dashboard.bex.co.",

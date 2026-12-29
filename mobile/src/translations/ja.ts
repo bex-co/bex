@@ -916,6 +916,9 @@ export const ja = {
     expiredTitle: "セッションには接続が必要です",
     expiredBody:
       "bex がオフラインの間に、アクセストークンの有効期限が切れました。安全に更新するため、再接続してください。",
+    unansweredTitle: "セッションを更新できませんでした",
+    unansweredBody:
+      "サーバーでセッションを確認できませんでした。bex は自動的に再試行し、確認できると再び開きます。",
     retry: "もう一度試す",
     signOutUnconfirmed:
       "このデバイスはログアウトしましたが、bex はサーバーに通知できませんでした。再接続すると自動で再試行します。その前にアプリを閉じる場合は、dashboard.bex.co の「設定 → 接続済みのエージェント」で bex mobile を失効させてください。",

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import {
+  BackHandler,
   // eslint-disable-next-line no-restricted-imports -- the one place that wraps it
   Modal as NativeModal,
   PanResponder,
@@ -12,6 +13,7 @@ import {
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { isSwipe } from "@/components/app-drawer/app-drawer-gestures";
 import { focusedField } from "@/components/text-input";
+import { SessionCover, useSessionClosed } from "@/features/auth/session-cover";
 
 const styles = StyleSheet.create({ outside: { position: "absolute" } });
 const keepMove = (event: GestureResponderEvent) => {
@@ -44,8 +46,17 @@ const WINDOW_FOCUS_MS = 200;
  * A field in it with `autoFocus` opens the keyboard. Android opens none for a
  * field that takes the focus before the modal's window has it, so the field
  * takes it again a moment after `onShow`, which itself can come too early.
+ *
+ * While the session is closed it is covered like the app below it, and Back
+ * leaves the app.
  */
-export function Modal({ children, onShow, ...props }: ModalProps) {
+export function Modal({
+  children,
+  onShow,
+  onRequestClose,
+  ...props
+}: ModalProps) {
+  const closed = useSessionClosed();
   const [swipeTaker] = useState(createSwipeTaker);
   const { visible = true } = props;
   /** The field that had the focus before, on the page below. */
@@ -73,6 +84,7 @@ export function Modal({ children, onShow, ...props }: ModalProps) {
           "landscape",
         ]}
         {...props}
+        onRequestClose={closed ? BackHandler.exitApp : onRequestClose}
         onShow={(event) => {
           if (Platform.OS === "android")
             setTimeout(openKeyboard, WINDOW_FOCUS_MS);
@@ -80,7 +92,7 @@ export function Modal({ children, onShow, ...props }: ModalProps) {
         }}
       >
         <SafeAreaProvider {...swipeTaker.panHandlers}>
-          {children}
+          <SessionCover>{children}</SessionCover>
         </SafeAreaProvider>
       </NativeModal>
     </View>

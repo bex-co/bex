@@ -1,20 +1,23 @@
 import { AuthFailure, authFailureCode } from "./errors";
 import type { MobileConfig } from "./config";
-import type {
-  AccountChoice,
-  AuthState,
-  AuthStorage,
-  OAuthTokenSet,
-  OAuthTransport,
-  RevocableGrant,
-  SessionCleanup,
-  StoredSession,
+import {
+  openSession,
+  type AccountChoice,
+  type AuthState,
+  type AuthStorage,
+  type OAuthTokenSet,
+  type OAuthTransport,
+  type RevocableGrant,
+  type SessionCleanup,
+  type StoredSession,
 } from "./types";
 
 type Listener = (state: AuthState) => void;
 type SessionClearHook = (session: StoredSession | null) => Promise<void> | void;
 
 const MAX_UNREVOKED = 8;
+/** How long before its end a token is replaced. */
+const REFRESH_AHEAD_MS = 30_000;
 
 const noCleanup: SessionCleanup = {
   clearLocal: async () => {},
@@ -42,6 +45,8 @@ export class SessionManager {
    * resurrect it (see refreshCurrent). Never decremented.
    */
   private authGeneration = 0;
+  /** An access token that has to be replaced before anything else is sent. */
+  private spent: string | null = null;
   /** Log outs so far. A sign-in begun before the last one is dropped. */
   private signOuts = 0;
   /** The steps that write the stored session and publish it take turns. */
@@ -107,10 +112,14 @@ export class SessionManager {
     return result;
   }
 
-  private isFresh(session: StoredSession): boolean {
-    return session.expiresAt > this.now() + 30_000;
+  private works(session: StoredSession, forMs = 0): boolean {
+    return (
+      session.accessToken !== this.spent &&
+      session.expiresAt > this.now() + forMs
+    );
   }
 
+  /** Opens the stored session, or again the one that was closed. */
   async restore(): Promise<void> {
     this.restorePromise ??= this.restoreStored().finally(() => {
       this.restorePromise = undefined;
@@ -124,6 +133,8 @@ export class SessionManager {
     try {
       const adopted = await this.inTurn(async () => {
         if (superseded()) return false;
+        // Its pages may be open under a cover, and a reset would drop them.
+        if (this.current && this.state.status === "expired") return true;
         const session = await this.storage.load();
         if (superseded()) return false;
         await this.onBoundaryReset();
@@ -138,8 +149,13 @@ export class SessionManager {
       if (adopted) await this.forceRefresh();
     } catch {
       // A refused session was ended by the refresh itself.
-      if (!superseded()) this.setState({ status: "expired" });
+      if (!superseded()) this.close();
     }
+  }
+
+  /** Keeps the session and its pages, which show and ask nothing meanwhile. */
+  private close(): void {
+    this.setState({ status: "expired", open: openSession(this.state) });
   }
 
   async signIn(): Promise<void> {
@@ -231,11 +247,24 @@ export class SessionManager {
     if (!session || this.state.status === "signedOut") {
       throw new AuthFailure("invalid_grant");
     }
-    if (this.isFresh(session)) return session.accessToken;
-    return (await this.forceRefresh()).accessToken;
+    if (this.works(session, REFRESH_AHEAD_MS)) return session.accessToken;
+    try {
+      return (await this.refresh()).accessToken;
+    } catch (error) {
+      // Asked ahead of time, so the next request can ask again.
+      if (this.current === session && this.works(session))
+        return session.accessToken;
+      throw error;
+    }
   }
 
+  /** Replaces a token that the server refused, or that a start found. */
   async forceRefresh(): Promise<StoredSession> {
+    this.spent = this.current?.accessToken ?? null;
+    return this.refresh();
+  }
+
+  private async refresh(): Promise<StoredSession> {
     if (this.refreshPromise) return this.refreshPromise;
     const refresh = this.refreshCurrent().finally(() => {
       if (this.refreshPromise === refresh) this.refreshPromise = undefined;
@@ -297,8 +326,8 @@ export class SessionManager {
         code === "storage"
       ) {
         await this.endSession(unused).cleared;
-      } else {
-        this.setState({ status: "expired" });
+      } else if (!this.works(previous)) {
+        this.close();
       }
       throw error;
     }

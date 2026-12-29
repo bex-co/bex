@@ -1,8 +1,9 @@
-import { StyleSheet, View } from "react-native";
+import { StyleSheet } from "react-native";
 import { Text } from "@/components/text";
 import { Fragment, useRef, type ReactNode } from "react";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "@/components/button";
+import { Covered } from "@/components/covered";
 import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { DetailHeader } from "@/components/detail-header";
@@ -39,17 +40,8 @@ export function AccessBoundary({
   return (
     <Fragment key={generation}>
       <RecoveryHoldContext.Provider value={!active}>
-        <View
-          style={styles.fill}
-          accessibilityElementsHidden={covered.current}
-          importantForAccessibility={
-            covered.current ? "no-hide-descendants" : "auto"
-          }
-        >
-          {children}
-        </View>
+        <Covered by={covered.current && fallback}>{children}</Covered>
       </RecoveryHoldContext.Provider>
-      {covered.current ? <View style={styles.cover}>{fallback}</View> : null}
     </Fragment>
   );
 }
@@ -116,8 +108,6 @@ export function AccessRequiredScreen({ action }: { action: CapabilityAction }) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  fill: { flex: 1 },
-  cover: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
   content: { gap: space.lg },
   body: { fontSize: fontSizes.sm, lineHeight: fontSizes.sm * 1.5 },
 });

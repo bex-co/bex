@@ -9,7 +9,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const ts = require("typescript");
 const React = require("react");
-const { ApolloProvider } = require("@apollo/client/react");
+// Before `loadApp`, whose "./config" would also replace rxjs's own.
+require("@apollo/client/react");
 const { focusEffect, nativeText } = require("../load-app");
 const {
   clearTimers,
@@ -35,6 +36,7 @@ const appListeners = new Set();
 const networkListeners = new Set();
 const languageListeners = new Set();
 const tokenListeners = new Set();
+const backListeners = [];
 const AppState = {
   currentState: "active",
   addEventListener: (_, listener) => {
@@ -175,8 +177,34 @@ const adapters = {
     useWindowDimensions: () => ({ width: 390, height: 844 }),
     AppState,
     AccessibilityInfo: { announceForAccessibility: () => undefined },
+    PanResponder: { create: () => ({ panHandlers: {} }) },
+    Modal: "Modal",
+    TextInput: Object.assign((props) => h("TextInput", props), {
+      State: { currentlyFocusedInput: () => null },
+    }),
+    Keyboard: { dismiss: () => world.native.push("keyboard closed") },
+    BackHandler: {
+      // As on the phone, the newest listener that answers true is the last.
+      addEventListener: (_, listener) => {
+        backListeners.unshift(listener);
+        return {
+          remove: () =>
+            void backListeners.splice(backListeners.indexOf(listener), 1),
+        };
+      },
+      exitApp: () => world.native.push("left the app"),
+    },
   },
-  "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+  "react-native-safe-area-context": {
+    SafeAreaView: "SafeAreaView",
+    SafeAreaProvider: "SafeAreaProvider",
+  },
+  // Around everything: their work has no part in what these tests check.
+  "react-native-gesture-handler": {
+    GestureHandlerRootView: passThrough,
+  },
+  "./theme-provider": { ThemeProvider: passThrough },
+  "./language-provider": { LanguageProvider: passThrough },
   "@expo/vector-icons/Ionicons": { __esModule: true, default: "Ionicons" },
   "expo-router": {
     router: {
@@ -307,6 +335,7 @@ const adapters = {
         },
         () => world.connectivity,
       ),
+    NetworkStateProvider: passThrough,
   },
   // It moves the real router, over which screens/sign-in-tests.js tests it.
   "@/features/auth/sign-in-redirect": {
@@ -381,7 +410,12 @@ function Screens() {
 }
 /** What the Status tab does: read the workspace's resources behind the gate. */
 function StatusScreen() {
-  return h(world.app.AccessBoundary, null, h(Resources));
+  return h(
+    world.app.AccessBoundary,
+    null,
+    h(Resources),
+    world.Page && h(world.Page),
+  );
 }
 function Resources() {
   world.workspace = world.app.useWorkspace();
@@ -587,12 +621,12 @@ async function launch() {
   world.inFlight = [];
   tokenListeners.clear();
   AppState.currentState = "active";
-  const {
-    AuthProvider,
-    useAuth,
-  } = require("../../src/features/auth/auth-provider");
+  const { useAuth } = require("../../src/features/auth/auth-provider");
   world.app = {
     useAuth,
+    Modal: require("../../src/components/modal").Modal,
+    useForegroundPollInterval: require("../../src/common/hooks/use-recovery")
+      .useForegroundPollInterval,
     AppLayout: require("../../app/(app)/_layout").default,
     InviteScreen: require("../../app/invite").default,
     ...require("../../src/features/invites/received-invites"),
@@ -604,18 +638,17 @@ async function launch() {
     useQuery: require("@apollo/client/react").useQuery,
     ...require("../../src/features/notifications/notifications-provider"),
   };
-  const {
-    InviteProvider,
-  } = require("../../src/features/invites/invite-provider");
+  const { Providers } = require("../../src/common/providers/providers");
   const { apolloClient } = require("../../src/common/apollo/apollo-client");
   let root;
   const waves = [];
   const requests = [];
   const screens = [];
+  /** What a person or a screen reader gets: nothing of what is covered. */
   const text = (node) =>
     typeof node === "string"
       ? node
-      : node.props?.behind
+      : node.props?.behind || node.props?.accessibilityElementsHidden
         ? ""
         : (node.children ?? []).map(text).join(" ");
   const look = () => {
@@ -632,11 +665,7 @@ async function launch() {
         h(
           React.Profiler,
           { id: "app", onRender },
-          h(
-            ApolloProvider,
-            { client: apolloClient },
-            h(AuthProvider, null, h(InviteProvider, null, h(Shell))),
-          ),
+          h(Providers, null, h(Shell)),
         ),
       ),
     );
@@ -665,6 +694,8 @@ async function launch() {
     screens,
     answer,
     screen: look,
+    /** Every view that is mounted, covered ones included. */
+    views: (match) => root.container.queryAll(match),
     count: (name) => requests.filter((request) => request.name === name).length,
     /** Answers until the app asks nothing more. */
     finish: async () => {
@@ -748,6 +779,12 @@ async function appState(...states) {
       for (const listener of [...appListeners]) listener(state);
     });
   await settle();
+}
+/** Android's Back, or the gesture for it. */
+async function pressBack() {
+  await React.act(async () => {
+    for (const listener of [...backListeners]) if (listener()) break;
+  });
 }
 async function network(state) {
   await React.act(async () => {
@@ -1011,6 +1048,8 @@ const fresh = () => ({
   alerts: undefined,
   stackMounts: 0,
   Screen: undefined,
+  Page: undefined,
+  type: undefined,
   server: undefined,
   inFlight: [],
   redraw: undefined,
@@ -1029,6 +1068,7 @@ resetToLoaded(
   networkListeners,
   languageListeners,
   tokenListeners,
+  backListeners,
   urlListeners,
   linkingReaders,
 );
@@ -1079,6 +1119,7 @@ module.exports = {
   pass,
   pausedByEnable,
   preferences,
+  pressBack,
   receives,
   redeemed,
   refused,

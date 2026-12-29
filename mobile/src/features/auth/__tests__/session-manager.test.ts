@@ -1,5 +1,6 @@
 import { AuthFailure } from "../errors";
 import { SessionManager } from "../session-manager";
+import { openSession } from "../types";
 import type {
   AccountChoice,
   AuthStorage,
@@ -276,6 +277,123 @@ describe("SessionManager", () => {
     await subject.forceRefresh().catch(() => undefined);
     expect(subject.getState().status).toBe("expired");
     expect(storage.value?.refreshToken).toBe("refresh-access-a");
+  });
+
+  it("goes on with the old token while it works, and asks again at the next request", async () => {
+    let now = 0;
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    const subject = manager(storage, transport, () => now);
+    await subject.signIn();
+    const statuses: string[] = [];
+    subject.subscribe(({ status }) => statuses.push(status));
+    for (const code of ["offline", "unavailable"] as const) {
+      transport.refreshError = new AuthFailure(code);
+      now = 100_000; // 20 s before it ends
+      expect(await subject.getAccessToken()).toBe("access-a");
+      now = 119_999;
+      expect(await subject.getAccessToken()).toBe("access-a");
+    }
+    expect(transport.refreshCalls).toBe(4);
+    transport.refreshError = undefined;
+    expect(await subject.getAccessToken()).toBe("access-b");
+    expect(new Set(statuses)).toEqual(new Set(["signedIn"]));
+
+    // Once it has ended, it is not given out again.
+    transport.refreshError = new AuthFailure("offline");
+    now = 240_000;
+    const failed = await subject.getAccessToken().catch(({ code }) => code);
+    expect(failed).toBe("offline");
+    expect(subject.getState().status).toBe("expired");
+  });
+
+  it("ends a session refused ahead of time, while its token still works", async () => {
+    let now = 0;
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    const subject = manager(storage, transport, () => now);
+    await subject.signIn();
+    now = 100_000;
+    transport.refreshError = new AuthFailure("invalid_grant");
+    const failed = await subject.getAccessToken().catch(({ code }) => code);
+    expect(failed).toBe("invalid_grant");
+    expect(subject.getState().status).toBe("signedOut");
+    expect(storage.value).toBe(null);
+  });
+
+  it("closes over a token that the server refused, however long it had", async () => {
+    let now = 0;
+    const transport = new FakeTransport();
+    const subject = manager(new MemoryStorage(), transport, () => now);
+    await subject.signIn();
+    // A request asks ahead of time, and another one is refused meanwhile.
+    now = 100_000;
+    const answer = gate();
+    transport.refreshGate = answer.passed;
+    transport.refreshError = new AuthFailure("offline");
+    const asked = [subject.getAccessToken(), subject.forceRefresh()].map(
+      (request) => request.catch(({ code }) => code),
+    );
+    answer.open();
+    expect(await Promise.all(asked)).toEqual(["offline", "offline"]);
+    expect(transport.refreshCalls).toBe(1);
+    expect(subject.getState().status).toBe("expired");
+    // The clock says it works. It is not sent again all the same.
+    now = 0;
+    const failed = await subject.getAccessToken().catch(({ code }) => code);
+    expect(failed).toBe("offline");
+  });
+
+  it("opens the closed session again without clearing what its pages hold", async () => {
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    let resets = 0;
+    const subject = manager(
+      storage,
+      transport,
+      () => 0,
+      async () => void (resets += 1),
+    );
+    await subject.signIn();
+    resets = 0;
+    const open = () => openSession(subject.getState())?.sessionId;
+    transport.refreshError = new AuthFailure("offline");
+    await subject.forceRefresh().catch(() => undefined);
+    for (let tries = 0; tries < 2; tries += 1) {
+      await subject.restore();
+      expect(subject.getState().status).toBe("expired");
+      expect(open()).toBe("session-123456789");
+    }
+    transport.refreshError = undefined;
+    await subject.restore();
+    expect(subject.getState().status).toBe("signedIn");
+    expect(open()).toBe("session-123456789");
+    expect(resets).toBe(0);
+
+    // Refused, it ends like an open one.
+    transport.refreshError = new AuthFailure("offline");
+    await subject.forceRefresh().catch(() => undefined);
+    transport.refreshError = new AuthFailure("invalid_grant");
+    await subject.restore();
+    expect(subject.getState().status).toBe("signedOut");
+    expect(open()).toBe(undefined);
+    expect(storage.value).toBe(null);
+    expect(resets).toBe(1);
+  });
+
+  it("names no open session for one that a start could not refresh", async () => {
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    await manager(storage, transport, () => 0).signIn();
+    const subject = manager(storage, transport, () => 0);
+    transport.refreshError = new AuthFailure("offline");
+    for (let tries = 0; tries < 2; tries += 1) {
+      await subject.restore();
+      expect(subject.getState()).toEqual({ status: "expired", open: null });
+    }
+    transport.refreshError = undefined;
+    await subject.restore();
+    expect(subject.getState().status).toBe("signedIn");
   });
 
   it("does not expose an expired restored session before refresh succeeds", async () => {
@@ -781,20 +899,15 @@ describe("SessionManager when a sign-in overlaps the end of a session", () => {
   it("a refused old session does not cancel the sign-in that replaces it", async () => {
     for (const order of ["refused first", "sign-in first"]) {
       for (const saveError of [undefined, new Error("denied")]) {
-        const { storage, transport, reset, subject, shown, signIn } =
-          await expired();
+        const { storage, transport, subject, shown, signIn } = await expired();
         transport.refused = "refresh-access-a";
         const answer = gate();
         transport.refreshGate = answer.passed;
         const refreshing = subject.forceRefresh().catch(() => undefined);
         const step = gate();
         if (order === "refused first") transport.authorizeGate = step.passed;
-        else {
-          // A restore has the turn, and the sign-in waits for the next one.
-          reset.gate = step.passed;
-          void subject.restore();
-          await settle();
-        }
+        // The sign-in is already writing its session.
+        else storage.saveGate = step.passed;
         const signingIn = signIn();
         await settle();
         answer.open();
