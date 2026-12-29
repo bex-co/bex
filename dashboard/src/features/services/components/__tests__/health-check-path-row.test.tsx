@@ -118,8 +118,11 @@ describe("HealthCheckPathRow", () => {
     await user.type(input, "healthz");
 
     expect(input).toHaveAttribute("aria-invalid", "true");
+    // After the row's help (w22/170).
     expect(input).toHaveAccessibleDescription(
-      "Must start with /, or be empty for a port-only check",
+      expect.stringContaining(
+        "Must start with /, or be empty for a port-only check",
+      ),
     );
     expect(
       screen.getByRole("button", { name: /save changes/i }),
@@ -145,7 +148,7 @@ describe("HealthCheckPathRow", () => {
 
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input).toHaveAccessibleDescription(
-      "Must not contain a space: write it as %20",
+      expect.stringContaining("Must not contain a space: write it as %20"),
     );
     const save = screen.getByRole("button", { name: /save changes/i });
     expect(save).toBeDisabled();

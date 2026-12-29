@@ -929,8 +929,14 @@ describe("a member without permission to change settings", () => {
     serverState.service = service;
     const page = renderSettings();
     await cardsIn(["source", "deploy", "domains", "networking", "maintenance"]);
+    // A row's reason line has an id too, as its control's description
+    // (w22/170): only the sections that draw one are counted.
     const reasons = (root: ParentNode, attribute: string) =>
-      [...root.querySelectorAll<HTMLElement>(`[${attribute}]`)]
+      [
+        ...root.querySelectorAll<HTMLElement>(
+          `[${attribute}]:not([data-slot=editable-field-reason])`,
+        ),
+      ]
         .filter((el) => within(el).queryAllByText(CREATE_REASON).length > 0)
         .map((el) => el.getAttribute(attribute));
     const held = ["general", "edge-caching", "notifications", "health-checks"];

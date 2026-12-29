@@ -33,6 +33,10 @@ interface ComboboxProps {
   disabled?: boolean;
   triggerOn?: "change" | "blur"; // When to trigger onValueChange for custom values
   ariaLabel?: string; // Accessible name for the combobox input (a11y + tests)
+  /** Ids of the lines that describe the input, such as a field's help. */
+  ariaDescribedBy?: string;
+  /** The value is refused, as a field's validation error says. */
+  ariaInvalid?: boolean;
 }
 
 export function Combobox({
@@ -46,6 +50,8 @@ export function Combobox({
   disabled = false,
   triggerOn = "change",
   ariaLabel,
+  ariaDescribedBy,
+  ariaInvalid = false,
 }: ComboboxProps) {
   const { t } = useTranslations();
   const defaultPlaceholder = placeholder || t("common.comboboxPlaceholder");
@@ -236,6 +242,8 @@ export function Combobox({
               autoComplete="off"
               role="combobox"
               aria-label={ariaLabel}
+              aria-describedby={ariaDescribedBy}
+              aria-invalid={ariaInvalid || undefined}
               aria-expanded={panelOpen}
               aria-autocomplete="list"
             />

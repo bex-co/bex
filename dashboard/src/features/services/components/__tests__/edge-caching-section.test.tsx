@@ -248,8 +248,9 @@ describe("EdgeCachingSection (w1/m1127)", () => {
       /^Couldn't save the cache profile\. Try again\.$/,
     );
     expect(field()).toBeInvalid();
+    // After the row's help (w22/170).
     expect(field()).toHaveAccessibleDescription(
-      "Couldn't save the cache profile. Try again.",
+      expect.stringContaining("Couldn't save the cache profile. Try again."),
     );
     expect(mockClearSaveError).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Cancel" }));

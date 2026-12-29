@@ -327,12 +327,8 @@ export function OrganizationSettingsSkeleton({
             <EditableFieldRowPreview
               label={t("organizations.fieldName")}
               readOnly={readOnly}
+              disabledReason={t("organizations.nameOwnerOnly")}
             />
-            {readOnly ? (
-              <p className="text-xs text-muted-foreground">
-                {t("organizations.nameOwnerOnly")}
-              </p>
-            ) : null}
           </CardContent>
         </Card>
       </Region>

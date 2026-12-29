@@ -4,6 +4,8 @@ import {
   useId,
   useRef,
   useState,
+  type HTMLAttributes,
+  type HTMLInputTypeAttribute,
   type ReactNode,
 } from "react";
 import { Loader2, Pencil } from "lucide-react";
@@ -70,7 +72,7 @@ export interface EditableFieldConfirm {
 export interface EditableFieldRowProps {
   /** Field label; also the input's default accessible name. */
   label: string;
-  /** Help text under the label. */
+  /** Help text under the label; also the control's accessible description. */
   hint?: ReactNode;
   /** Renders an "Optional" badge beside the label. */
   optional?: boolean;
@@ -80,6 +82,11 @@ export interface EditableFieldRowProps {
    *  The input/select takes its accessible name from `label`. */
   editLabel: string;
   placeholder?: string;
+  /** The text input's type, such as `email`, which opens a phone's email
+   *  keyboard. Not for a `command`, whose control is a textarea. */
+  type?: HTMLInputTypeAttribute;
+  /** The keyboard a phone opens for the text control, such as `url`. */
+  inputMode?: HTMLAttributes<HTMLInputElement>["inputMode"];
   /** Monospace input text for paths / schedules. */
   mono?: boolean;
   /**
@@ -176,6 +183,8 @@ export function EditableFieldRow({
   value,
   editLabel,
   placeholder,
+  type,
+  inputMode,
   mono = false,
   command = false,
   busy = false,
@@ -198,7 +207,7 @@ export function EditableFieldRow({
   onSave,
 }: EditableFieldRowProps) {
   const { t } = useTranslations();
-  const errorId = useId();
+  const id = useId();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const [confirming, setConfirming] = useState(false);
@@ -252,12 +261,29 @@ export function EditableFieldRow({
   const validationError = editing ? (validate?.(draft) ?? null) : null;
   // A draft that cannot be saved explains itself before the last save does.
   const fieldError = validationError ?? (editing ? saveError : null);
-  const errorProps = {
-    "aria-invalid": fieldError !== null || undefined,
-    "aria-describedby": fieldError !== null ? errorId : undefined,
-  };
   const description =
     validationError === null ? (describe?.(shown) ?? null) : null;
+  const showsReason = disabled && disabledReason != null;
+  // Every line the row shows about its control describes that control, in
+  // the order they read (w22/170): the hint, the value's description, the
+  // error and why the row is disabled.
+  const hintId = `${id}-hint`;
+  const descriptionId = `${id}-description`;
+  const errorId = `${id}-error`;
+  const reasonId = `${id}-reason`;
+  const describedBy =
+    [
+      hint != null && hintId,
+      description != null && descriptionId,
+      fieldError !== null && errorId,
+      showsReason && reasonId,
+    ]
+      .filter(Boolean)
+      .join(" ") || undefined;
+  const fieldProps = {
+    "aria-invalid": fieldError !== null || undefined,
+    "aria-describedby": describedBy,
+  };
   const isDirty = dirty ? dirty(normalized) : normalized !== value;
   const canSave = isDirty && validationError === null && !validating;
 
@@ -352,7 +378,9 @@ export function EditableFieldRow({
           )}
         </div>
         {hint != null && (
-          <div className="text-muted-foreground mt-1 text-sm">{hint}</div>
+          <div id={hintId} className="text-muted-foreground mt-1 text-sm">
+            {hint}
+          </div>
         )}
       </div>
 
@@ -393,6 +421,8 @@ export function EditableFieldRow({
               disabled={disabled || !editing || busy}
               allowCustom
               ariaLabel={label}
+              ariaDescribedBy={describedBy}
+              ariaInvalid={fieldError !== null}
               placeholder={placeholder}
               className={cn(mono && "font-mono text-sm", readModeClass)}
             />
@@ -407,7 +437,7 @@ export function EditableFieldRow({
               ref={triggerRef}
               size="sm"
               aria-label={label}
-              {...errorProps}
+              {...fieldProps}
               className={cn(
                 "min-h-8 min-w-0 flex-1 text-left whitespace-normal data-[size=sm]:h-auto *:data-[slot=select-value]:line-clamp-none",
                 editingLineClass,
@@ -463,8 +493,10 @@ export function EditableFieldRow({
               value={shown}
               disabled={disabled || !editing || busy}
               aria-label={label}
-              {...errorProps}
+              {...fieldProps}
               placeholder={placeholder}
+              type={type}
+              inputMode={inputMode}
               autoComplete="off"
               className={cn(
                 "flex-1",
@@ -516,7 +548,9 @@ export function EditableFieldRow({
       </div>
 
       {description != null && (
-        <p className="text-muted-foreground text-sm">{description}</p>
+        <p id={descriptionId} className="text-muted-foreground text-sm">
+          {description}
+        </p>
       )}
 
       {fieldError !== null && (
@@ -525,8 +559,14 @@ export function EditableFieldRow({
         </p>
       )}
 
-      {disabled && disabledReason != null && (
-        <p className="text-muted-foreground text-sm">{disabledReason}</p>
+      {showsReason && (
+        <p
+          id={reasonId}
+          data-slot="editable-field-reason"
+          className="text-muted-foreground text-sm"
+        >
+          {disabledReason}
+        </p>
       )}
 
       {confirmDraft && (

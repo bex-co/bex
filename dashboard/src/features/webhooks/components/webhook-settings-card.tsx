@@ -298,6 +298,7 @@ export function WebhookSettingsCard({
             label={t("webhooks.fieldUrl")}
             hint={t("webhooks.fieldUrlHelp")}
             value={endpoint.url}
+            inputMode="url"
             editLabel={t("webhooks.urlEdit")}
             busy={saving}
             disabled={!canManage}

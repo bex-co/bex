@@ -10,14 +10,19 @@ import { WorkspaceEmailFieldSkeleton } from "./workspace-details-card-skeleton";
  * what bex adds: it mails an address only once an account has verified it.
  *
  * Render's `RowInput` (w22/162): the stored address, which the server
- * lower-cases, read-only until Edit, then Cancel and Save changes.
+ * lower-cases, read-only until Edit, then Cancel and Save changes. An email
+ * input, so a phone opens its email keyboard (w22/170).
  */
 export function WorkspaceEmailField({
   workspaceId,
   canEdit,
+  noPermissionReason,
 }: {
   workspaceId: string;
   canEdit: boolean;
+  /** Shown while `canEdit` is false: the role's sentence once the role is
+   *  known, the capability check's own copy when it failed, else nothing. */
+  noPermissionReason?: string;
 }) {
   const { t } = useTranslations();
   const { email, loading, busy, error, clearError, save } =
@@ -31,10 +36,11 @@ export function WorkspaceEmailField({
         label={t("workspaces.fieldEmail")}
         hint={`${t("workspaces.fieldEmailHelp")} ${t("workspaces.fieldEmailVerified")}`}
         value={email ?? ""}
+        type="email"
         editLabel={t("workspaces.emailEdit")}
         busy={busy}
         disabled={!canEdit || email === null}
-        disabledReason={canEdit ? undefined : t("workspaces.emailNoPermission")}
+        disabledReason={canEdit ? undefined : noPermissionReason}
         validate={(draft) =>
           isValidEmail(draft) ? null : t("workspaces.fieldEmailInvalid")
         }

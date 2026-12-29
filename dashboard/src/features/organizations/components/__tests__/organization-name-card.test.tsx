@@ -99,8 +99,19 @@ describe("OrganizationNameCard", () => {
     expect(
       screen.queryByRole("button", { name: "Edit organization name" }),
     ).toBeNull();
+    // The row's own description (w22/170).
+    expect(name()).toHaveAccessibleDescription(
+      "Only Owners can rename the organization.",
+    );
+  });
+
+  it("gives an Owner no reason", () => {
+    render(
+      <OrganizationNameCard organizationId="org-1" name="Acme" canRename />,
+    );
+    expect(name()).not.toHaveAccessibleDescription();
     expect(
-      screen.getByText("Only Owners can rename the organization."),
-    ).toBeInTheDocument();
+      screen.queryByText("Only Owners can rename the organization."),
+    ).toBeNull();
   });
 });

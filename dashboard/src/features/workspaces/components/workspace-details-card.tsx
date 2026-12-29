@@ -18,7 +18,7 @@ import { LocalDate } from "@/common/components/local-time";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import { useRenameWorkspace } from "@/features/workspaces/hooks/use-rename-workspace";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { WorkspaceAvatar } from "@/features/avatars/components/avatar";
 import { AvatarEditor } from "@/features/avatars/components/avatar-row";
 import { AvatarType } from "@/features/avatars/hooks/use-avatar-actions";
@@ -51,12 +51,27 @@ export interface WorkspaceDetailsCardProps {
  * The name is Render's `RowInput` (w22/162): the saved name, read-only until
  * Edit, then Cancel and Save changes. Closed, it always shows the saved name,
  * so a page left open never offers to write an old one back.
+ *
+ * Name, Email and Avatar are held until the capability check allows them,
+ * and say "Only workspace admins…" only once it has refused the role
+ * (w22/170): while it checks they say nothing, and when it fails they say so.
  */
 export function WorkspaceDetailsCard({ workspace }: WorkspaceDetailsCardProps) {
   const { t } = useTranslations();
   const { rename, busy, error } = useRenameWorkspace();
   const { refetch, workspaces } = useWorkspace();
-  const capabilities = useCapabilities();
+  const nameGate = useCapabilityGate(
+    "canManage",
+    "workspaces.nameNoPermission",
+  );
+  const emailGate = useCapabilityGate(
+    "canManage",
+    "workspaces.emailNoPermission",
+  );
+  const avatarGate = useCapabilityGate(
+    "canManage",
+    "avatars.workspaceNoPermission",
+  );
   const planOwner = organizationPlanOwner(workspace, workspaces);
   const planNameKey = workspacePlanNameKey(workspace.plan);
 
@@ -75,8 +90,8 @@ export function WorkspaceDetailsCard({ workspace }: WorkspaceDetailsCardProps) {
           value={workspace.name}
           editLabel={t("workspaces.nameEdit")}
           busy={busy}
-          disabled={!capabilities.canManage}
-          disabledReason={t("workspaces.nameNoPermission")}
+          disabled={nameGate.denied}
+          disabledReason={nameGate.reason}
           // Render's freeform name; bex-api applies the same rule (w3/m246).
           validate={(draft) =>
             isValidLabel(draft) ? null : t("workspaces.fieldNameError")
@@ -103,7 +118,8 @@ export function WorkspaceDetailsCard({ workspace }: WorkspaceDetailsCardProps) {
         <WorkspaceEmailField
           key={workspace.id}
           workspaceId={workspace.id}
-          canEdit={capabilities.canManage}
+          canEdit={!emailGate.denied}
+          noPermissionReason={emailGate.reason}
         />
 
         {/* Render's Avatar, after the email (w1/m648): Admins change it; every
@@ -125,8 +141,8 @@ export function WorkspaceDetailsCard({ workspace }: WorkspaceDetailsCardProps) {
             }
             isUpload={Boolean(workspace.avatarURL)}
             defaultMonogram={workspaceMonogram(workspace.id, workspace.name)}
-            canEdit={capabilities.canManage}
-            noPermissionMessage={t("avatars.workspaceNoPermission")}
+            canEdit={!avatarGate.denied}
+            noPermissionMessage={avatarGate.reason}
           />
         </div>
 

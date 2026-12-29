@@ -34,16 +34,12 @@ export function OrganizationNameCard({
           editLabel={t("organizations.nameEdit")}
           busy={saving}
           disabled={!canRename}
+          disabledReason={t("organizations.nameOwnerOnly")}
           validate={(draft) =>
             isValidLabel(draft) ? null : t("common.labelInvalid")
           }
           onSave={rename}
         />
-        {canRename ? null : (
-          <p className="text-xs text-muted-foreground">
-            {t("organizations.nameOwnerOnly")}
-          </p>
-        )}
       </CardContent>
     </Card>
   );

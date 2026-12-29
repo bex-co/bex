@@ -255,8 +255,11 @@ export function pageStructure(root: HTMLElement) {
     ),
     /** What a Member or Guest reads in Security's place (w1/m792). */
     securityNotice: root.querySelector("[data-security-notice]")?.textContent,
-    /** The cards' static notes (who may change a setting). */
-    notes: texts("[data-slot=card-content] > p.text-xs"),
+    /** The cards' static notes (who may change a setting), a read-only
+     *  row's own reason among them. */
+    notes: texts(
+      "[data-slot=card-content] > p.text-xs, [data-slot=card-content] [data-slot=editable-field-reason]",
+    ),
     /** Every button on the page, in order (a skeleton's reserved boxes). */
     buttons: actionLabels(root.querySelector("[data-page-scroll]")),
   };

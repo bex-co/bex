@@ -1691,7 +1691,8 @@ describe("build setting row validation (w21/045)", () => {
     const input = await editRow(user, label, value);
 
     expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(input).toHaveAccessibleDescription(message);
+    // After the row's help (w22/170).
+    expect(input).toHaveAccessibleDescription(expect.stringContaining(message));
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     // The rebuild confirmation never opens for a value that can never build.
     await user.type(input, "{Enter}");
@@ -1711,7 +1712,7 @@ describe("build setting row validation (w21/045)", () => {
     });
     expect(
       screen.getByRole("textbox", { name: "Root Directory" }),
-    ).toHaveAccessibleDescription("At most 512 bytes");
+    ).toHaveAccessibleDescription(expect.stringContaining("At most 512 bytes"));
   });
 
   it.each(["./", "server/", "a//b"])(

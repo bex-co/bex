@@ -793,4 +793,130 @@ describe("EditableFieldRow", () => {
       expect(lineTaker).not.toHaveClass("basis-full");
     },
   );
+
+  // w22/170: every line the row shows about its control is that control's
+  // description, so a screen reader reads the help with the field, and an
+  // error or a reason after it.
+  describe("the row's lines describe its control (w22/170)", () => {
+    const HINT = "Where your service's code lives.";
+
+    it("describes the input by its hint, then by a validation error", async () => {
+      const user = userEvent.setup();
+      render(
+        <EditableFieldRow
+          label="Root Directory"
+          hint={HINT}
+          value="app"
+          editLabel="Edit root directory"
+          validate={(d) => (d.includes("..") ? "No .. segment" : null)}
+          onSave={ok()}
+        />,
+      );
+      const input = screen.getByRole("textbox", { name: "Root Directory" });
+      expect(input).toHaveAccessibleDescription(HINT);
+
+      await user.click(
+        screen.getByRole("button", { name: "Edit root directory" }),
+      );
+      await user.type(input, "/..");
+      expect(input).toBeInvalid();
+      expect(input).toHaveAccessibleDescription(`${HINT} No .. segment`);
+
+      await user.type(input, "{Escape}");
+      expect(input).toHaveAccessibleDescription(HINT);
+    });
+
+    it("describes the input by the value's description and a disabled row's reason", () => {
+      render(
+        <EditableFieldRow
+          label="Schedule"
+          hint={HINT}
+          value="*/5 * * * *"
+          editLabel="Edit schedule"
+          describe={() => "Every 5 minutes"}
+          disabled
+          disabledReason="Only admins can change it."
+          onSave={ok()}
+        />,
+      );
+      expect(
+        screen.getByRole("textbox", { name: "Schedule" }),
+      ).toHaveAccessibleDescription(
+        `${HINT} Every 5 minutes Only admins can change it.`,
+      );
+    });
+
+    it("describes nothing when the row shows no line", () => {
+      render(
+        <EditableFieldRow
+          label="Name"
+          value="web"
+          editLabel="Edit name"
+          onSave={ok()}
+        />,
+      );
+      expect(screen.getByRole("textbox", { name: "Name" })).not.toHaveAttribute(
+        "aria-describedby",
+      );
+    });
+
+    it("describes the select trigger by its hint", () => {
+      render(
+        <EditableFieldRow
+          label="Notifications"
+          hint={HINT}
+          value="default"
+          editLabel="Edit notifications"
+          options={[{ value: "default", label: "Use workspace default" }]}
+          onSave={ok()}
+        />,
+      );
+      expect(
+        screen.getByRole("combobox", { name: "Notifications" }),
+      ).toHaveAccessibleDescription(HINT);
+    });
+
+    it("describes the combobox by its hint, then by a validation error", async () => {
+      const user = userEvent.setup();
+      render(
+        <EditableFieldRow
+          label="Branch"
+          hint={HINT}
+          value="main"
+          editLabel="Edit branch"
+          comboboxOptions={[{ value: "main", label: "main" }]}
+          validate={(d) => (d.trim() === "" ? "Branch is required." : null)}
+          onSave={ok()}
+        />,
+      );
+      const combo = screen.getByRole("combobox", { name: "Branch" });
+      expect(combo).toHaveAccessibleDescription(HINT);
+      expect(combo).not.toBeInvalid();
+
+      await user.click(screen.getByRole("button", { name: "Edit branch" }));
+      await user.clear(combo);
+      expect(combo).toBeInvalid();
+      expect(combo).toHaveAccessibleDescription(`${HINT} Branch is required.`);
+    });
+  });
+
+  // w22/170: the keyboard a phone opens for the field.
+  it.each([
+    [{ type: "email" }, "type", "email"],
+    [{ inputMode: "url" as const }, "inputmode", "url"],
+  ])("passes %j to the input", (props, attribute, expected) => {
+    render(
+      <EditableFieldRow
+        label="Field"
+        value=""
+        editLabel="Edit field"
+        onSave={ok()}
+        {...props}
+      />,
+    );
+    expect(screen.getByRole("textbox", { name: "Field" })).toHaveAttribute(
+      attribute,
+      expected,
+    );
+  });
 });

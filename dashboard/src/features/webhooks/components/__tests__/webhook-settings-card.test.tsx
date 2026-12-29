@@ -188,9 +188,16 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
     expect(screen.queryByText(notice)).toBeNull();
 
     await editUrl(user);
+    // A phone opens its URL keyboard (w22/170).
+    expect(url).toHaveAttribute("inputmode", "url");
+    expect(url).toHaveAccessibleDescription(
+      "bex sends each notification to this URL as a POST request.",
+    );
     await user.clear(url);
     await user.type(url, "https://10.0.0.5/hook");
     expect(screen.getByText(notice)).toBeInTheDocument();
+    // A screen reader reads the notice with the field, after its help.
+    expect(url).toHaveAccessibleDescription(notice);
     expect(url).not.toHaveAttribute("aria-invalid", "true");
     await user.click(
       screen.getAllByRole("button", { name: "Save changes" })[0]!,

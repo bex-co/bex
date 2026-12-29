@@ -13,6 +13,8 @@ import {
 import { shape } from "@/test/card-shape";
 import { WorkspaceDetailsCard } from "@/features/workspaces/components/workspace-details-card";
 import { WorkspaceDetailsCardSkeleton } from "@/features/workspaces/components/workspace-details-card-skeleton";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { mockCapabilities } from "@/test/mocks/capabilities";
 import {
   organizationPlanOwner,
   type WorkspaceView,
@@ -23,9 +25,20 @@ vi.mock("@/features/workspaces/hooks/use-rename-workspace", () => ({
   useRenameWorkspace: () => ({ rename, busy: false, error: null }),
 }));
 
-// The Email row has tests of its own (workspace-email-field.test.tsx).
+// The Email row has tests of its own (workspace-email-field.test.tsx); here
+// only whether the card lets it edit, and the reason it gives it.
 vi.mock("@/features/workspaces/components/workspace-email-field", () => ({
-  WorkspaceEmailField: () => <div data-testid="workspace-email-field" />,
+  WorkspaceEmailField: ({
+    canEdit,
+    noPermissionReason,
+  }: {
+    canEdit: boolean;
+    noPermissionReason?: string;
+  }) => (
+    <div data-testid="workspace-email-field" data-can-edit={String(canEdit)}>
+      {noPermissionReason}
+    </div>
+  ),
 }));
 
 // The caller's workspaces: a secondary links to its primary only when the
@@ -44,10 +57,12 @@ vi.mock("@/features/avatars/hooks/use-avatar-actions", async (original) => ({
   >()),
   useAvatarActions: () => avatarActions,
 }));
-const canManage = vi.hoisted(() => ({ value: true }));
-vi.mock("@/features/capabilities/hooks/use-capabilities", () => ({
-  useCapabilities: () => ({ canManage: canManage.value }),
-}));
+// An Admin's capabilities unless a test says otherwise (test/setup.ts resets
+// the mock after each test).
+const capabilitiesAre = (overrides: Parameters<typeof mockCapabilities>[0]) =>
+  vi.mocked(useCapabilities).mockReturnValue(mockCapabilities(overrides));
+/** A member whose role the check has refused. */
+const MEMBER = { role: "DEVELOPER", canManage: false };
 
 const workspace: WorkspaceView = {
   id: "tea-1",
@@ -263,7 +278,7 @@ describe("WorkspaceDetailsCard — switching workspaces (w5/059)", () => {
   });
 
   it("shows every other member the name read-only with the reason", () => {
-    canManage.value = false;
+    capabilitiesAre(MEMBER);
     render(<WorkspaceDetailsCard workspace={workspace} />);
     expect(name()).toHaveValue("acme");
     expect(name()).toBeDisabled();
@@ -273,7 +288,82 @@ describe("WorkspaceDetailsCard — switching workspaces (w5/059)", () => {
     expect(
       screen.getByText("Only workspace admins can rename the workspace."),
     ).toBeInTheDocument();
-    canManage.value = true;
+    expect(name()).toHaveAccessibleDescription(
+      "Only workspace admins can rename the workspace.",
+    );
+  });
+});
+
+// w22/170: Name, Email and Avatar are held until the check allows them, and
+// say "Only workspace admins…" only once it has refused the role. An Admin
+// read that sentence on a hard reload, while the authz service was down, and
+// for a moment after the tab sat in the background.
+describe("WorkspaceDetailsCard — before the role is known (w22/170)", () => {
+  const name = () => screen.getByRole("textbox", { name: "Name" });
+  const email = () => screen.getByTestId("workspace-email-field");
+  const ROLE_SENTENCES = [
+    "Only workspace admins can rename the workspace.",
+    "Only workspace admins can change the workspace email.",
+    "Only workspace admins can set the workspace image.",
+  ];
+  const UNAVAILABLE =
+    "Permissions could not be refreshed. Try again — this is not a role change.";
+
+  /** Hovers the Avatar's Edit, where its reason shows as a tooltip. */
+  async function hoverAvatarEdit() {
+    const edit = screen.getByRole("button", { name: "Edit" });
+    expect(edit).toBeDisabled();
+    await userEvent.hover(edit.parentElement!);
+  }
+
+  it("holds every row and names no role while capabilities are checking", async () => {
+    capabilitiesAre({ canManage: false, loading: true, loaded: false });
+    render(<WorkspaceDetailsCard workspace={workspace} />);
+    expect(name()).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Edit workspace name" }),
+    ).toBeNull();
+    expect(name()).not.toHaveAccessibleDescription();
+    expect(email()).toHaveAttribute("data-can-edit", "false");
+    expect(email()).toBeEmptyDOMElement();
+    await hoverAvatarEdit();
+    for (const sentence of ROLE_SENTENCES) {
+      expect(screen.queryAllByText(sentence)).toHaveLength(0);
+    }
+  });
+
+  it("says the check failed, not the role, while capabilities are unavailable", async () => {
+    capabilitiesAre({ canManage: false, loaded: false, unavailable: true });
+    render(<WorkspaceDetailsCard workspace={workspace} />);
+    expect(name()).toBeDisabled();
+    expect(name()).toHaveAccessibleDescription(UNAVAILABLE);
+    expect(email()).toHaveAttribute("data-can-edit", "false");
+    expect(email()).toHaveTextContent(UNAVAILABLE);
+    await hoverAvatarEdit();
+    expect(await screen.findAllByText(UNAVAILABLE)).not.toHaveLength(0);
+    for (const sentence of ROLE_SENTENCES) {
+      expect(screen.queryAllByText(sentence)).toHaveLength(0);
+    }
+  });
+
+  it("names the role on each row once the check has refused it", async () => {
+    capabilitiesAre(MEMBER);
+    render(<WorkspaceDetailsCard workspace={workspace} />);
+    expect(name()).toHaveAccessibleDescription(ROLE_SENTENCES[0]);
+    expect(email()).toHaveAttribute("data-can-edit", "false");
+    expect(email()).toHaveTextContent(ROLE_SENTENCES[1]);
+    await hoverAvatarEdit();
+    expect(await screen.findAllByText(ROLE_SENTENCES[2])).not.toHaveLength(0);
+  });
+
+  it("lets an Admin edit every row, with no reason", () => {
+    render(<WorkspaceDetailsCard workspace={workspace} />);
+    expect(
+      screen.getByRole("button", { name: "Edit workspace name" }),
+    ).toBeEnabled();
+    expect(email()).toHaveAttribute("data-can-edit", "true");
+    expect(email()).toBeEmptyDOMElement();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
   });
 });
 
@@ -412,7 +502,6 @@ describe("WorkspaceDetailsCard — an organization's secondary (w7/m464)", () =>
       render(<WorkspaceDetailsCard workspace={view} />);
 
     it("shows an Admin the monogram of the name with Render's Edit menu", async () => {
-      canManage.value = true;
       const user = userEvent.setup();
       const { container } = card();
       expect(screen.getByText("Avatar")).toBeVisible();
@@ -429,7 +518,6 @@ describe("WorkspaceDetailsCard — an organization's secondary (w7/m464)", () =>
     });
 
     it("shows the upload, which an Admin can reset", async () => {
-      canManage.value = true;
       const user = userEvent.setup();
       card({ ...workspace, avatarURL: "https://api.bex.test/v1/avatars/k" });
       expect(
@@ -443,7 +531,7 @@ describe("WorkspaceDetailsCard — an organization's secondary (w7/m464)", () =>
     });
 
     it("shows every other member the avatar with Edit disabled and the reason", async () => {
-      canManage.value = false;
+      capabilitiesAre(MEMBER);
       const user = userEvent.setup();
       card({ ...workspace, avatarURL: "https://api.bex.test/v1/avatars/k" });
       expect(
@@ -457,7 +545,6 @@ describe("WorkspaceDetailsCard — an organization's secondary (w7/m464)", () =>
           "Only workspace admins can set the workspace image.",
         ),
       ).not.toHaveLength(0);
-      canManage.value = true;
     });
 
     it("reserves the row in the pending card: the 64 px circle over the Edit button", () => {

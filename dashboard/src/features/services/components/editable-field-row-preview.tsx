@@ -33,18 +33,21 @@ export function PencilSpacer() {
  * `narrowLines` 20px lines below `sm` (a long option label such as the
  * recommended maxmemory policy wraps there) and one line from `sm`.
  * `readOnly` previews a row the caller may not edit: the disabled look and
- * the pencil's empty column, as the loaded row draws them.
+ * the pencil's empty column, as the loaded row draws them, with its
+ * `disabledReason` under them.
  */
 export function EditableFieldRowPreview({
   label,
   hint,
   select,
   readOnly = false,
+  disabledReason,
 }: {
   label: string;
   hint?: ReactNode;
   select?: { narrowLines: 1 | 2 };
   readOnly?: boolean;
+  disabledReason?: ReactNode;
 }) {
   return (
     <div className="space-y-2" data-slot="editable-field-row-preview">
@@ -95,6 +98,14 @@ export function EditableFieldRowPreview({
           </Button>
         )}
       </div>
+      {readOnly && disabledReason != null && (
+        <p
+          data-slot="editable-field-reason"
+          className="text-muted-foreground text-sm"
+        >
+          {disabledReason}
+        </p>
+      )}
     </div>
   );
 }

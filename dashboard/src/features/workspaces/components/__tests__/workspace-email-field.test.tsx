@@ -41,7 +41,13 @@ const refusal = (message: string, code: string) => ({
   errors: [new GraphQLError(message, { extensions: { code } })],
 });
 
-async function field(mocks: MockedResponse[], canEdit = true) {
+async function field(
+  mocks: MockedResponse[],
+  {
+    canEdit = true,
+    noPermissionReason,
+  }: { canEdit?: boolean; noPermissionReason?: string } = {},
+) {
   const user = userEvent.setup();
   const client = new ApolloClient({
     link: new MockLink(mocks),
@@ -49,7 +55,11 @@ async function field(mocks: MockedResponse[], canEdit = true) {
   });
   render(
     <ApolloProvider client={client}>
-      <WorkspaceEmailField workspaceId="tea-1" canEdit={canEdit} />
+      <WorkspaceEmailField
+        workspaceId="tea-1"
+        canEdit={canEdit}
+        noPermissionReason={noPermissionReason}
+      />
     </ApolloProvider>,
   );
   return {
@@ -60,6 +70,8 @@ async function field(mocks: MockedResponse[], canEdit = true) {
 }
 
 const save = () => screen.getByRole("button", { name: "Save changes" });
+const HELP =
+  "Email address for workspace updates, such as system notifications. Notices are sent only to an address a workspace member has verified.";
 const edit = (user: ReturnType<typeof userEvent.setup>) =>
   user.click(screen.getByRole("button", { name: "Edit workspace email" }));
 
@@ -88,11 +100,22 @@ describe("WorkspaceEmailField", () => {
     await waitFor(() => expect(input).toHaveValue("team@example.com"));
     expect(input).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
-    expect(
-      screen.getByText(
-        "Email address for workspace updates, such as system notifications. Notices are sent only to an address a workspace member has verified.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText(HELP)).toBeInTheDocument();
+  });
+
+  // w22/170: a phone opens its email keyboard, and a screen reader reads the
+  // help with the field, and the error after it.
+  it("is an email input described by its help, then by its error", async () => {
+    const { user, input } = await field([read("owner@example.com")]);
+    expect(input).toHaveAttribute("type", "email");
+    expect(input).toHaveAccessibleDescription(HELP);
+    await edit(user);
+    await user.clear(input);
+    await user.type(input, "team");
+    expect(input).toBeInvalid();
+    expect(input).toHaveAccessibleDescription(
+      `${HELP} Please enter a valid email address`,
+    );
   });
 
   it("keeps the edit when a save fails", async () => {
@@ -141,15 +164,31 @@ describe("WorkspaceEmailField", () => {
   });
 
   it("shows every other member the address, disabled with the reason", async () => {
-    const { input } = await field([read("team@example.com")], false);
+    const { input } = await field([read("team@example.com")], {
+      canEdit: false,
+      noPermissionReason:
+        "Only workspace admins can change the workspace email.",
+    });
     expect(input).toHaveValue("team@example.com");
     expect(input).toBeDisabled();
     expect(
       screen.queryByRole("button", { name: "Edit workspace email" }),
     ).toBeNull();
+    expect(input).toHaveAccessibleDescription(
+      `${HELP} Only workspace admins can change the workspace email.`,
+    );
+  });
+
+  // w22/170: while the role is being checked there is no reason to give.
+  it("holds the address with no reason when the card gives none", async () => {
+    const { input } = await field([read("team@example.com")], {
+      canEdit: false,
+    });
+    expect(input).toBeDisabled();
     expect(
-      screen.getByText("Only workspace admins can change the workspace email."),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "Edit workspace email" }),
+    ).toBeNull();
+    expect(input).toHaveAccessibleDescription(HELP);
   });
 
   it("says a failed read is not an empty address", async () => {
