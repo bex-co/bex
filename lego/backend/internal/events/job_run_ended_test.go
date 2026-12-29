@@ -149,6 +149,13 @@ func TestJobRunEndedFailureReasonAcrossSurfaces(t *testing.T) {
 			wantGQLReasonCode: store.EventReasonTimedOut,
 		},
 		{
+			// Render's Job Run Ended reason has no image pull member.
+			name:              "image pull failure is a GraphQL reason code only",
+			status:            store.EventStatusFailed,
+			reasonCode:        store.EventReasonImagePullBackoff,
+			wantGQLReasonCode: store.EventReasonImagePullBackoff,
+		},
+		{
 			name:   "legacy failed without cause omits reason",
 			status: store.EventStatusFailed,
 		},

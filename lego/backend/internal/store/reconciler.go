@@ -1025,9 +1025,6 @@ func cronRunFactsWithImage(appID string, run appv1alpha1.CronRun, defaultImage s
 	}
 	if status == EventStatusFailed {
 		ended.ReasonCode, ended.ExitCode = RunFailureReasonCode(run.FailureReason), run.ExitCode
-		if run.FailureReason == appv1alpha1.CronRunReasonImagePullFailed {
-			ended.ReasonCode = EventReasonImagePullBackoff
-		}
 		if run.FailureReason == appv1alpha1.CronRunReasonOOMKilled {
 			ended.MemoryLimit = run.MemoryLimit
 		}
@@ -1110,6 +1107,8 @@ func RunFailureReasonCode(reason string) string {
 		return EventReasonEvicted
 	case appv1alpha1.CronRunReasonDeadlineExceeded:
 		return EventReasonTimedOut
+	case appv1alpha1.CronRunReasonImagePullFailed:
+		return EventReasonImagePullBackoff
 	default:
 		return ""
 	}

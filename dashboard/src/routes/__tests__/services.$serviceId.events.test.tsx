@@ -2688,7 +2688,7 @@ describe("ServiceEventsPage — job_run_ended failure reasons (w38/m1052)", () =
     return renderEvents("app", "dev@example.com");
   }
 
-  it("renders all four failed job_run_ended variants and omits reasons on succeeded/canceled/legacy rows", async () => {
+  it("renders every failed job_run_ended variant and omits reasons on succeeded/canceled/legacy rows", async () => {
     feed(
       row("job-exit", "job_run_ended", 10, {
         status: "failed",
@@ -2718,6 +2718,10 @@ describe("ServiceEventsPage — job_run_ended failure reasons (w38/m1052)", () =
       row("job-timeout", "job_run_ended", 5, {
         status: "failed",
         reasonCode: "timed_out",
+      }),
+      row("job-image", "job_run_ended", 4, {
+        status: "failed",
+        reasonCode: "image_pull_backoff",
       }),
       row("job-legacy-fail", "job_run_ended", 4, {
         status: "failed",
@@ -2754,6 +2758,9 @@ describe("ServiceEventsPage — job_run_ended failure reasons (w38/m1052)", () =
     ).toBeInTheDocument();
     expect(
       screen.getByText("The job hit the 30-day limit and was stopped."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The runtime could not pull the configured image."),
     ).toBeInTheDocument();
     // Never cron's 12-hour timeout copy, and never any failure text for the
     // succeeded (exit 1) or canceled (timed_out) rows.

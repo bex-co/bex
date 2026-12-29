@@ -149,11 +149,21 @@ func TestRecordJobRunEnded(t *testing.T) {
 			wantReasonCode: store.EventReasonTimedOut,
 		},
 		{
-			name:   "failed unmapped reason (image pull) leaves reason_code empty",
+			name:   "failed image pull",
 			status: store.JobFailed,
 			appJob: &appv1alpha1.AppJob{Status: appv1alpha1.AppJobStatus{
 				Phase:  appv1alpha1.AppJobFailed,
 				Reason: appv1alpha1.AppJobReasonImagePullFailed,
+			}},
+			want:           store.EventStatusFailed,
+			wantReasonCode: store.EventReasonImagePullBackoff,
+		},
+		{
+			name:   "failed unmapped reason leaves reason_code empty",
+			status: store.JobFailed,
+			appJob: &appv1alpha1.AppJob{Status: appv1alpha1.AppJobStatus{
+				Phase:  appv1alpha1.AppJobFailed,
+				Reason: appv1alpha1.AppJobReasonConfigUnavailable,
 			}},
 			want: store.EventStatusFailed,
 		},

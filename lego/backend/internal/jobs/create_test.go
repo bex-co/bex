@@ -996,6 +996,15 @@ func TestReconcileRecordsJobRunEndedFailureDetails(t *testing.T) {
 			wantReasonCode: store.EventReasonTimedOut,
 		},
 		{
+			name:  "image pull failed",
+			phase: appv1alpha1.AppJobFailed,
+			status: appv1alpha1.AppJobStatus{
+				Reason:  appv1alpha1.AppJobReasonImagePullFailed,
+				Message: "The job's image could not be pulled: The image registry.example.com/app:1 was not found in its registry",
+			},
+			wantReasonCode: store.EventReasonImagePullBackoff,
+		},
+		{
 			name:  "succeeded emits no failure reason",
 			phase: appv1alpha1.AppJobSucceeded,
 		},
