@@ -417,6 +417,14 @@ func WriteErr(w http.ResponseWriter, err error) {
 	// Every classified (public) error keeps its intended, safe message. The
 	// GraphQL surface shares IsPublicError so the two answer identically.
 	if !IsPublicError(err) {
+		// A request its caller hung up on is no failure of bex-api's
+		// (w37/078): nothing is logged, and its 499 keeps it out of the 5xx
+		// bex_api_http_requests_total counts for a failure, as GraphQL's
+		// canceled outcome does (w37/055).
+		if hungUp(w, err) {
+			WriteErrStatus(w, StatusClientClosedRequest, clientClosedRequestMessage)
+			return
+		}
 		log.Printf("bex-api: internal error: %v", err)
 		WriteErrStatus(w, http.StatusInternalServerError, "internal error")
 		return
@@ -476,9 +484,53 @@ func notFoundAnswer(w http.ResponseWriter, err error) (int, string, bool) {
 	if resource == "" {
 		return 0, "", false
 	}
+	if a, ok := wrapperIn[*notFoundWriter](w); ok {
+		return a.answer(resource)
+	}
+	return 0, "", false
+}
+
+// StatusClientClosedRequest is what WriteErr answers a request whose caller
+// hung up before the answer (AnswerHangUps): nginx's 499, which Traefik, bex's
+// edge, records for the same request. Nobody reads it.
+const StatusClientClosedRequest = 499
+
+const clientClosedRequestMessage = "client closed request"
+
+// hangUpWriter carries the context of the request it answers to WriteErr,
+// forwarding Flush and Unwrap as codeFilterWriter does.
+type hangUpWriter struct {
+	http.ResponseWriter
+	ctx context.Context
+}
+
+// AnswerHangUps lets WriteErr tell a request's caller hanging up from a
+// failure: an unclassified error that is the request's own cancellation
+// (CallerCanceled) is answered StatusClientClosedRequest and not logged. Any
+// other error, a context.Canceled while the caller still waits included, is
+// logged as before. bex-api wraps every REST request (w37/078).
+func AnswerHangUps(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(&hangUpWriter{ResponseWriter: w, ctx: r.Context()}, r)
+	})
+}
+
+func (w *hangUpWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
+
+func (w *hangUpWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// hungUp reports whether err is the cancellation of the request an
+// AnswerHangUps wrapper anywhere in w's Unwrap chain answers.
+func hungUp(w http.ResponseWriter, err error) bool {
+	h, ok := wrapperIn[*hangUpWriter](w)
+	return ok && CallerCanceled(h.ctx, err)
+}
+
+// wrapperIn is the first W in w's Unwrap chain, w included.
+func wrapperIn[W http.ResponseWriter](w http.ResponseWriter) (W, bool) {
 	for w != nil {
-		if a, ok := w.(*notFoundWriter); ok {
-			return a.answer(resource)
+		if found, ok := w.(W); ok {
+			return found, true
 		}
 		inner, ok := w.(interface{ Unwrap() http.ResponseWriter })
 		if !ok {
@@ -486,24 +538,15 @@ func notFoundAnswer(w http.ResponseWriter, err error) (int, string, bool) {
 		}
 		w = inner.Unwrap()
 	}
-	return 0, "", false
+	var none W
+	return none, false
 }
 
 // addErrorCode sets body's code unless a FilterErrorCodes wrapper anywhere in
 // w's Unwrap chain refuses it.
 func addErrorCode(w http.ResponseWriter, body map[string]any, code string) {
-	for w != nil {
-		if f, ok := w.(*codeFilterWriter); ok {
-			if !f.keep(code) {
-				return
-			}
-			break
-		}
-		inner, ok := w.(interface{ Unwrap() http.ResponseWriter })
-		if !ok {
-			break
-		}
-		w = inner.Unwrap()
+	if f, ok := wrapperIn[*codeFilterWriter](w); ok && !f.keep(code) {
+		return
 	}
 	body["code"] = code
 }
@@ -711,6 +754,8 @@ func statusErrID(code int) string {
 		return "unavailable"
 	case http.StatusNotImplemented:
 		return "not_implemented"
+	case StatusClientClosedRequest:
+		return "client_closed_request"
 	default:
 		return "internal_error"
 	}

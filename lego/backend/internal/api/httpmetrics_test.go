@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -33,6 +34,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/clitelemetry"
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -723,6 +726,80 @@ func TestOriginMetricsCountsShedRequests(t *testing.T) {
 	if !hasSample(gatherSamples(t, reg), "bex_api_http_requests_total",
 		map[string]string{"surface": surfaceREST, "status": "401"}) {
 		t.Error("an unauthenticated request was not counted")
+	}
+}
+
+// w37/078: a REST request whose caller hung up during its backend call was
+// logged as "bex-api: internal error: … context canceled" and counted as a
+// 500, which BexApiOriginHighErrorRate reads, 10 times in 40 minutes on
+// production. It is not logged and is counted under 499. A cancellation the
+// handler's own code made while its caller waits, and a real failure after the
+// caller hung up, are still logged internal errors and counted as 500s.
+func TestARESTRequestItsCallerHungUpOnIsNoInternalError(t *testing.T) {
+	var hangUp context.CancelFunc
+	var listErr func(ctx context.Context) error
+	base := &core.Base{
+		Client: interceptor.NewClient(fakeClient(sampleApp("web")).(client.WithWatch), interceptor.Funcs{
+			List: func(ctx context.Context, _ client.WithWatch, _ client.ObjectList, _ ...client.ListOption) error {
+				return listErr(ctx)
+			},
+		}),
+		Namespace: "default",
+	}
+	h, reg, _ := meteredServer(t, base, Deps{})
+	logged := captureLog(t)
+	get := func(ctx context.Context) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/services", nil)
+		r.Header.Set("Authorization", "Bearer "+testToken)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	series := func(status string) map[string]string {
+		return map[string]string{"surface": surfaceREST, "route": "GET /v1/services", "method": http.MethodGet, "status": status}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	hangUp = cancel
+	listErr = func(ctx context.Context) error {
+		hangUp()
+		<-ctx.Done()
+		return fmt.Errorf("list apps: %w", ctx.Err())
+	}
+	if w := get(ctx); w.Code != core.StatusClientClosedRequest {
+		t.Errorf("an abandoned request answered %d %q, want %d", w.Code, w.Body, core.StatusClientClosedRequest)
+	}
+	if logged.Len() != 0 {
+		t.Errorf("an abandoned request logged:\n%s", logged)
+	}
+	if got := counterValue(t, reg, "bex_api_http_requests_total", series("499")); got != 1 {
+		t.Errorf("an abandoned request counted %v 499s, want 1", got)
+	}
+	if hasSample(gatherSamples(t, reg), "bex_api_http_requests_total", series("500")) {
+		t.Error("an abandoned request was counted as a 500")
+	}
+
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i, c := range []struct {
+		name, line string
+		ctx        context.Context
+		err        error
+	}{
+		{"a cancellation the handler made itself", "list apps: context canceled", context.Background(), fmt.Errorf("list apps: %w", context.Canceled)},
+		{"a real failure after the caller hung up", "list apps: connection refused", gone, errors.New("list apps: connection refused")},
+	} {
+		logged.Reset()
+		listErr = func(context.Context) error { return c.err }
+		if w := get(c.ctx); w.Code != http.StatusInternalServerError {
+			t.Errorf("%s answered %d %q, want 500", c.name, w.Code, w.Body)
+		}
+		if !strings.Contains(logged.String(), "bex-api: internal error: "+c.line) {
+			t.Errorf("%s logged %q, want the internal error", c.name, logged)
+		}
+		if got := counterValue(t, reg, "bex_api_http_requests_total", series("500")); got != float64(i+1) {
+			t.Errorf("%s: %v 500s counted, want %d", c.name, got, i+1)
+		}
 	}
 }
 
