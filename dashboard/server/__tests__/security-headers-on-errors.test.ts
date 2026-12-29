@@ -46,9 +46,13 @@ function respond(
   return finish(new Response(null, init), routeRules);
 }
 
-function finish(res: Response, routeRules: RouteRules = matched): Response {
+function finish(
+  res: Response,
+  routeRules: RouteRules = matched,
+  path = "/anything",
+): Response {
   let hook:
-    | ((res: Response, event: { req: Request; context: unknown }) => void)
+    | ((res: Response, event: { url: URL; context: unknown }) => void)
     | undefined;
   securityHeadersOnEveryResponse({
     hooks: {
@@ -59,7 +63,7 @@ function finish(res: Response, routeRules: RouteRules = matched): Response {
   } as never);
   if (!hook) throw new Error("the plugin registered no response hook");
   hook(res, {
-    req: new Request("https://dashboard.bex.co/anything"),
+    url: new URL(path, "https://dashboard.bex.co"),
     context: { routeRules: routeRules ?? undefined },
   });
   return res;
@@ -114,6 +118,19 @@ describe("the security headers on every response", () => {
     [302, "no-store"],
   ])("a %i response keeps its own %s", (status, policy) => {
     const res = respond({ status, headers: { "cache-control": policy } });
+    expect(res.headers.get("cache-control")).toBe(policy);
+  });
+
+  // In any case, as the router matches a path.
+  it.each([
+    ["/API/sessions", "private, no-store"],
+    ["/Api/connected-agents/", "private, no-store"],
+    ["/API", "private, no-store"],
+    ["/apix", "private, no-cache"],
+    ["/services/api/logs", "private, no-cache"],
+  ])("an ok answer at %s leaves with %s", (path, policy) => {
+    const page = { headers: { "cache-control": "private, no-cache" } };
+    const res = finish(new Response(null, page), matched, path);
     expect(res.headers.get("cache-control")).toBe(policy);
   });
 

@@ -31,10 +31,10 @@ export function emailVerificationPath(next?: string | null): string {
 /**
  * What an unverified session may still open: the wall, the way out, and an
  * emailed invite's link, which only hands its token to the tab that then meets
- * the wall (invite-token.ts).
+ * the wall (invite-token.ts). In any case, as the router matches a path.
  */
 const OPEN_PATH =
-  /^\/(auth\/(verification|logout)|(team|org)-invite(\/.*)?)\/?$/;
+  /^\/(auth\/(verification|logout)|(team|org)-invite(\/.*)?)\/?$/i;
 
 /** Pages that report something already over: nothing to come back to. */
 const REPORT_PATH = /^\/auth\/(error|account-deleted)\/?$/;

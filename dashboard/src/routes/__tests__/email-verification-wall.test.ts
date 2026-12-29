@@ -93,6 +93,10 @@ describe("the verification wall", () => {
     "/auth/logout",
     "/team-invite/0123456789abcdef0123456789abcdef",
     "/org-invite/0123456789abcdef0123456789abcdef",
+    // The router matches a path in any case.
+    "/Team-Invite/0123456789abcdef0123456789abcdef",
+    "/ORG-INVITE/0123456789abcdef0123456789abcdef",
+    "/Auth/Logout",
   ])("leaves %s open", async (href) => {
     expect(await sentTo(href, signedIn(false))).toBeUndefined();
   });

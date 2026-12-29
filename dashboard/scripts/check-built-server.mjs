@@ -207,8 +207,14 @@ test("a page stays private, revalidated and tied to its cookies", async () => {
 
 // h3 writes the matched route rule's headers over an ok Response's own, so only
 // the built server shows which cache policy a server route's answer leaves with.
-test("no cache stores an answer of the server routes under /api", async () => {
-  for (const path of ["/api/sessions", "/api/connected-agents"]) {
+// In any case, as the router matches a path.
+test("no cache stores an answer of the server routes under /api, in any case", async () => {
+  for (const path of [
+    "/api/sessions",
+    "/api/connected-agents",
+    "/API/sessions",
+    "/API/connected-agents",
+  ]) {
     const res = await fetch(origin + path);
     assert.equal(res.status, 200, path);
     assert.deepEqual(await res.json(), [], path);

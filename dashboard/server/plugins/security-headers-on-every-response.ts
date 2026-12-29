@@ -1,5 +1,6 @@
 import { definePlugin } from "nitro";
 import { getRouteRules } from "nitro/app";
+import type { H3Event } from "nitro/h3";
 
 import {
   CSP_NONCE_HEADER,
@@ -14,7 +15,8 @@ import {
 // answered by a server function left without them (w21/m410 t003). Only the
 // SECURITY_HEADER_NAMES are copied: the rule's cache policy is for the path's ok
 // answer, so an immutable asset's would keep an error for a year. A response
-// that names no cache policy of its own is `NEVER_STORED` instead.
+// that names no cache policy of its own is `NEVER_STORED` instead, and so is
+// every answer under `/api`, in any case, as the router matches a path.
 // h3 refuses a malformed URL before it matches a rule; that answer takes the
 // rules of `/`, whose security headers are every path's. A response with
 // immutable headers arrives here as a copy (`middleware/own-response.ts`).
@@ -35,6 +37,8 @@ interface EventWithRouteRules {
   };
 }
 
+const API_PATH = /^\/api(\/|$)/i;
+
 // The nonce `createCspNonce` mints: 16 bytes, base64.
 const NONCE = /^[A-Za-z0-9+/]{22}==$/;
 
@@ -49,7 +53,10 @@ export default definePlugin((nitroApp) => {
         response.headers.set(lower, value);
       }
     }
-    if (!response.headers.has("cache-control")) {
+    if (
+      !response.headers.has("cache-control") ||
+      API_PATH.test((event as H3Event).url.pathname)
+    ) {
       response.headers.set("cache-control", NEVER_STORED);
     }
     const nonce = response.headers.get(CSP_NONCE_HEADER);
