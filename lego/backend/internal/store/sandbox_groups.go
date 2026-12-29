@@ -212,11 +212,17 @@ func (s *PGStore) EnsureDefaultSandboxGroup(ctx context.Context, workspaceID str
 	return out, err
 }
 
-// DefaultSandboxGroup returns the workspace's default group, or ErrNotFound
-// when it has none: EnsureDefaultSandboxGroup's read half, for lookups that
-// must not create the group on their way to refusing.
+// DefaultSandboxGroup returns the group EnsureDefaultSandboxGroup would answer,
+// or ErrNotFound when that would have to add one. It writes nothing, for
+// lookups that must not create the group on their way to refusing. With no
+// group marked the default it is the oldest one outside an environment, which
+// ensure would promote: a group taken out of its environment leaves the
+// workspace like that, and what it holds must still be found.
 func (s *PGStore) DefaultSandboxGroup(ctx context.Context, workspaceID string) (SandboxGroup, error) {
-	g, err := s.defaultSandboxGroup(ctx, workspaceID)
+	g, err := scanSandboxGroup(s.Pool.QueryRow(ctx, `
+		SELECT `+sandboxGroupColumns+` FROM sandbox_groups
+		WHERE workspace_id = $1 AND deleting_at IS NULL AND (is_default OR environment_id IS NULL)
+		ORDER BY is_default DESC, created_at, id LIMIT 1`, workspaceID))
 	if err != nil {
 		return SandboxGroup{}, classify("sandbox group", err)
 	}

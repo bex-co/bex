@@ -213,8 +213,8 @@ func (s *Service) resolveGroup(ctx context.Context, workspace, groupID string) (
 // lookup runs in without ensuring the default one, so a create the lookup
 // refuses (an unknown snapshot or build) changes nothing — the default
 // group is ensured only by admission, on the path that creates. found is
-// false when the unnamed workspace has no default group yet, so nothing can
-// be in it. A named group loads as resolveGroup loads it.
+// false when admission would have to add the default group, so nothing can be
+// in it yet. A named group loads as resolveGroup loads it.
 func (s *Service) lookupGroup(ctx context.Context, workspace, groupID string) (store.SandboxGroup, bool, error) {
 	if groupID != "" {
 		g, err := s.loadGroup(ctx, workspace, groupID)
