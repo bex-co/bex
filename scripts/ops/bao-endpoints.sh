@@ -61,8 +61,11 @@ bao_forward() {
     pf_stop "$pf_pid"
     sleep 2
     left=$((deadline - SECONDS))
-    [ "$left" -gt 0 ] || { echo "error: $2 in ns $1 never answered a valid OpenBao seal-status through a port-forward" >&2; return 1; }
-    PF_TIMEOUT="$left" pf_start kubectl -n "$1" -- "$2" 8200 || return 1
+    # The limit can also run out while a new try still waits for its port.
+    if [ "$left" -le 0 ] || ! PF_TIMEOUT="$left" pf_start kubectl -n "$1" -- "$2" 8200; then
+      echo "error: $2 in ns $1 never answered a valid OpenBao seal-status through a port-forward" >&2
+      return 1
+    fi
   done
 }
 

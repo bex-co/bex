@@ -33,7 +33,8 @@ exec jq "$flags" "$1"
 
 # Plays $FAKE's words in turn, one per port-forward, then repeats the last:
 # `dies` reports a port nothing listens on and exits at the first try through it,
-# `silent` a port that accepts and never answers, `up` the stub's own.
+# `silent` a port that accepts and never answers, `up` the stub's own, and
+# `portless` none at all.
 KUBECTL = """#!/usr/bin/env bash
 case " $* " in *" get pods "*) echo "openbao-1 openbao-0"; exit 0 ;; esac
 echo start >>"$STATE/starts"
@@ -258,7 +259,10 @@ class BaoInitTest(unittest.TestCase):
                 self.assertEqual(started, count)
 
     def test_a_forward_that_never_answers_fails_within_the_limit(self):
-        for play, limit in (("dies", 3), ("silent", 8)):
+        # Bash counts whole seconds, so a limit can end up to one early. A failed
+        # try takes 2 seconds (`dies`) or 7 (`silent`), and the second one must
+        # still start on a busy machine: 4 seconds more than that.
+        for play, limit in (("dies", 6), ("silent", 11), ("dies portless", 6)):
             with self.subTest(play):
                 proc, seconds, started = self.forwarded(play, BAO_ANSWER_TIMEOUT=str(limit))
                 self.assertEqual(proc.returncode, 1)
