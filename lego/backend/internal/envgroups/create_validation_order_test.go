@@ -24,11 +24,11 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// A create's own contents are pure validation, so they answer before the
-// environment lookup and the per-workspace group quota: an invalid variable
-// or secret file over quota (or naming an environment that does not resolve
-// here) gets the 400 naming its field, not the gate's refusal. A valid
-// create over quota still meets ENV_GROUP_LIMIT.
+// The environment a create names answers before its contents — Render's
+// live order, pinned by the api package's render-create test — and the
+// contents answer before the per-workspace group quota: an invalid variable
+// or secret file over quota gets the 400 naming its field, not the gate's
+// refusal. A valid create over quota still meets ENV_GROUP_LIMIT.
 
 func codeOf(err error) string {
 	var coded *core.CodedError
@@ -80,7 +80,7 @@ func TestCreateEnvGroupInvalidContentsMeetNoQuota(t *testing.T) {
 	})
 }
 
-func TestCreateEnvGroupInvalidContentsMeetNoEnvironmentLookup(t *testing.T) {
+func TestCreateEnvGroupForeignEnvironmentAnswersBeforeInvalidContents(t *testing.T) {
 	svc := newService(newFakeStore(), sampleApp("web"))
 	calls := 0
 	svc.EnvironmentWorkspace = func(context.Context, string) (string, error) {
@@ -92,11 +92,11 @@ func TestCreateEnvGroupInvalidContentsMeetNoEnvironmentLookup(t *testing.T) {
 		EnvironmentID: "env-prod",
 		EnvVars:       []CreateEnvVarInput{{Key: "BAD KEY", Value: "x", ValueSet: true}},
 	})
-	if codeOf(err) != "ENVIRONMENT_VARIABLE_INVALID" {
-		t.Fatalf("invalid create naming a foreign environment = %v, want ENVIRONMENT_VARIABLE_INVALID", err)
+	if !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("invalid create naming a foreign environment = %v, want the environment refusal (ErrForbidden) before the contents", err)
 	}
-	if calls != 0 {
-		t.Fatalf("environment resolver consulted %d times, want 0: pure validation answers first", calls)
+	if calls != 1 {
+		t.Fatalf("environment resolver consulted %d times, want 1: the environment answers first", calls)
 	}
 }
 

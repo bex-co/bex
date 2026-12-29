@@ -603,18 +603,19 @@ func (s *Service) createEnvGroupAuthorized(ctx context.Context, req CreateEnvGro
 	if !ok {
 		return EnvGroupView{}, core.ErrForbidden
 	}
-	// The sent contents are pure validation, so they answer before the
-	// environment lookup and the quota gate: an invalid variable or secret
-	// file gets its own field refusal, not the gate's.
+	// The named environment answers before the contents (Render's live
+	// order), and the contents — pure validation — answer before the quota
+	// gate: an invalid variable or secret file gets its own field refusal,
+	// not the gate's.
+	if err := s.validateEnvironment(ctx, req.EnvironmentID, workspace); err != nil {
+		return EnvGroupView{}, err
+	}
 	env, err := prepareCreateEnv(req.EnvVars)
 	if err != nil {
 		return EnvGroupView{}, err
 	}
 	files, err := prepareCreateFiles(req.SecretFiles)
 	if err != nil {
-		return EnvGroupView{}, err
-	}
-	if err := s.validateEnvironment(ctx, req.EnvironmentID, workspace); err != nil {
 		return EnvGroupView{}, err
 	}
 	// Round-11 #3: per-workspace create quota, checked before the id is minted
@@ -2338,8 +2339,11 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		if !ok {
 			return nil, core.ErrForbidden
 		}
-		// As in createEnvGroupAuthorized, the declared variables' own
-		// validation answers before the environment lookup and quota.
+		// As in createEnvGroupAuthorized: the named environment answers
+		// before the declared variables, and they before the quota.
+		if err := s.validateEnvironment(ctx, entry.EnvironmentID, workspace); err != nil {
+			return nil, err
+		}
 		inputs := make([]CreateEnvVarInput, 0, len(literals)+len(generates))
 		for _, key := range core.SortedKeys(literals) {
 			inputs = append(inputs, CreateEnvVarInput{Key: key, Value: literals[key], ValueSet: true})
@@ -2349,9 +2353,6 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		}
 		env, err := prepareCreateEnv(inputs)
 		if err != nil {
-			return nil, err
-		}
-		if err := s.validateEnvironment(ctx, entry.EnvironmentID, workspace); err != nil {
 			return nil, err
 		}
 		if err := s.envGroupQuota(ctx, workspace); err != nil {
