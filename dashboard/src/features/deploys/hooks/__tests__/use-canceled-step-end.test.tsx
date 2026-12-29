@@ -117,6 +117,12 @@ describe("stepLogEnd", () => {
     ).toBe("2026-10-11T04:09:18.000Z");
   });
 
+  it("keeps its one-second margin past an end read to the microsecond (w37/069)", () => {
+    expect(
+      stepLogEnd("2026-10-11T04:09:01.5668Z", "2026-10-11T04:09:17.208403Z"),
+    ).toBe("2026-10-11T04:09:18.208Z");
+  });
+
   it("never ends before the cancellation itself", () => {
     expect(
       stepLogEnd("2026-10-11T04:09:01.5668Z", "2026-10-11T04:08:50Z"),

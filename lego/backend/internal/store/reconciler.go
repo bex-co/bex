@@ -2428,9 +2428,10 @@ func preDeployTimes(app *appv1alpha1.App) (started, finished time.Time) {
 	return stepTimes(app.Status.PreDeploy)
 }
 
-// stepTimes lifts a PreDeployStatus's RFC3339 start/finish stamps, falling back
-// to now for an absent/unparseable value so a fact always carries a sortable
-// timestamp.
+// stepTimes lifts a PreDeployStatus's RFC3339 start/finish stamps, to the
+// microsecond the operator records them at since w37/069 (a whole second
+// before), falling back to now for an absent/unparseable value so a fact
+// always carries a sortable timestamp.
 func stepTimes(pd *appv1alpha1.PreDeployStatus) (started, finished time.Time) {
 	now := time.Now().UTC()
 	started, finished = now, now
@@ -3409,7 +3410,8 @@ func pipelineMinutesExhaustedFact(open Deploy, app *appv1alpha1.App, status stri
 }
 
 // recordedBuildRun reads the operator's recorded build execution window
-// (status.buildRun, w6/m123) for one deploy row's release generation. Like
+// (status.buildRun, w6/m123) for one deploy row's release generation, to the
+// microsecond the operator recorded it at (w37/069). Like
 // recordedBuildFailure, the Generation attribution is what lets a row trust
 // the window even after status.releaseGeneration has moved past it.
 func recordedBuildRun(app *appv1alpha1.App, generation int64) (start, finish time.Time, ok bool) {
@@ -3417,8 +3419,8 @@ func recordedBuildRun(app *appv1alpha1.App, generation int64) (start, finish tim
 	if br == nil || generation == 0 || br.Generation != generation {
 		return time.Time{}, time.Time{}, false
 	}
-	start, serr := time.Parse(time.RFC3339, br.StartedAt)
-	finish, ferr := time.Parse(time.RFC3339, br.FinishedAt)
+	start, serr := time.Parse(time.RFC3339Nano, br.StartedAt)
+	finish, ferr := time.Parse(time.RFC3339Nano, br.FinishedAt)
 	if serr != nil || ferr != nil {
 		return time.Time{}, time.Time{}, false
 	}

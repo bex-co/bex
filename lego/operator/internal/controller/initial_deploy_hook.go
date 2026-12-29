@@ -108,7 +108,7 @@ func (r *AppReconciler) reconcileInitialDeployHook(ctx context.Context, app *app
 		return 0
 	}
 	gen := releaseGeneration(app)
-	started := time.Now().UTC().Format(time.RFC3339)
+	started := stepTime(time.Now())
 	first := true
 	if hook := app.Status.InitialDeployHook; hook != nil && hook.Generation == gen {
 		if hook.Status != appv1alpha1.PreDeployRunning {

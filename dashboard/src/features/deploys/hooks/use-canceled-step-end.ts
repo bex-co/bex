@@ -11,11 +11,12 @@ const EVENTS_PAGE = 100;
 // the two from putting the fact just past the search ceiling.
 const CEILING_SKEW_MS = 60_000;
 
-// An event's timestamp keeps the fraction its row records (w37/059), but the
-// operator stamps a pre-deploy step's end to the whole second while log
-// timestamps carry nanoseconds, so the step's final lines can sit later in the
-// very second its end fact names. The log bound is inclusive of that whole
-// second.
+// An event's timestamp keeps the fraction its row records (w37/059), and the
+// operator records a pre-deploy step's end to the microsecond when it reads
+// the end in the second the step's Job ended (w37/069). An end read later, and
+// every end recorded before then, is that whole second while log timestamps
+// carry nanoseconds, so the step's final lines can sit later in the very
+// second its end fact names. The log bound is inclusive of that whole second.
 const EVENT_PRECISION_MS = 1000;
 
 /**
@@ -80,7 +81,7 @@ function stepEndRequest(
   };
 }
 
-/** The later of the cancellation and the step's (whole-second) end fact. */
+/** The later of the cancellation and the step's end fact, past its second. */
 export function stepLogEnd(finishedAt: string, factTimestamp: string): string {
   const fact = Date.parse(factTimestamp) + EVENT_PRECISION_MS;
   return Number.isFinite(fact) && fact > Date.parse(finishedAt)

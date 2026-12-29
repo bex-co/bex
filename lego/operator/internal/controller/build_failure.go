@@ -150,8 +150,8 @@ func stampBuildRun(app *appv1alpha1.App, start, finish time.Time) {
 	}
 	app.Status.BuildRun = &appv1alpha1.BuildRunStatus{
 		Generation: releaseGeneration(app),
-		StartedAt:  start.UTC().Format(time.RFC3339),
-		FinishedAt: finish.UTC().Format(time.RFC3339),
+		StartedAt:  stepTime(start),
+		FinishedAt: stepTime(finish),
 	}
 }
 

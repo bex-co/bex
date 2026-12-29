@@ -654,7 +654,7 @@ func stampReleaseStart(app *appv1alpha1.App, before int64, now time.Time) {
 	}
 	app.Status.ReleaseStart = &appv1alpha1.ReleaseStart{
 		Generation: gen,
-		StartedAt:  now.UTC().Format(time.RFC3339),
+		StartedAt:  stepTime(now),
 	}
 }
 
@@ -681,5 +681,5 @@ func startHeldRelease(app *appv1alpha1.App, now time.Time) {
 	if rs == nil || rs.Generation != releaseGeneration(app) || rs.StartedAt != "" {
 		return
 	}
-	app.Status.ReleaseStart = &appv1alpha1.ReleaseStart{Generation: rs.Generation, StartedAt: now.UTC().Format(time.RFC3339)}
+	app.Status.ReleaseStart = &appv1alpha1.ReleaseStart{Generation: rs.Generation, StartedAt: stepTime(now)}
 }

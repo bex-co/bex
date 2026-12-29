@@ -1577,6 +1577,9 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 	if err != nil {
 		return halt(r.fail(ctx, app, appv1alpha1.ReasonBuildFailed, fmt.Errorf("dispatching build: %w", err)))
 	}
+	// When this pass read the build: a push it read as the kubelet reported
+	// it is dated by this read, to the microsecond (stepEnd, w37/069).
+	seen := time.Now()
 	// The caps above are list-then-create, so two concurrent reconciles can each
 	// see the same free slot. Re-count on the one pass that actually created a
 	// build and shed the excess (docs/ADR060 D6) — self-correcting, and still not
@@ -1608,7 +1611,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 	}
 	switch obs.Phase {
 	case build.PhaseSucceeded:
-		return r.storeBuiltArtifact(ctx, app, obs, buildNs, artifact)
+		return r.storeBuiltArtifact(ctx, app, obs, seen, buildNs, artifact)
 	case build.PhaseFailed:
 		r.endBuildManagedOIDC(ctx, app, buildNs, obs.Phase)
 		view := viewForBuildFault(obs.Fault)
@@ -1667,8 +1670,8 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 // anything else can end the pass, then meters the build. Until the artifact is
 // stored, every pass re-enters buildFromSource for a build that already
 // succeeded: admission, the digest lookup and the metering again (w5/108).
-// Once it is, resolveDeployImage reuses it.
-func (r *AppReconciler) storeBuiltArtifact(ctx context.Context, app *appv1alpha1.App, obs build.Observation, buildNs, artifact string) (string, ctrl.Result, bool, error) {
+// Once it is, resolveDeployImage reuses it. seen is when the pass read obs.
+func (r *AppReconciler) storeBuiltArtifact(ctx context.Context, app *appv1alpha1.App, obs build.Observation, seen time.Time, buildNs, artifact string) (string, ctrl.Result, bool, error) {
 	image := r.pinBuiltImage(ctx, app, obs.Image)
 	app.Status.ArtifactFingerprint, app.Status.ArtifactImage = artifact, image
 	// Stop minting in the same write that claims the build outcome. A retrying
@@ -1677,10 +1680,13 @@ func (r *AppReconciler) storeBuiltArtifact(ctx context.Context, app *appv1alpha1
 	app.Status.BuildManagedOIDC = nil
 	// The build's own window rides the same write, so bex-api dates
 	// build_ended at the image push, not at the pass that saw the rollout
-	// begin (w33/m569). A static site's build ends with its publish instead
-	// (w4/493), which bex-api dates when it sees the publish's outcome.
+	// begin (w33/m569), to the microsecond when this pass read the push as
+	// it was reported, as Render dates a build that succeeded (w37/069). A
+	// failed build keeps its Job's whole second, as Render's reads. A static
+	// site's build ends with its publish instead (w4/493), which bex-api
+	// dates when it sees the publish's outcome.
 	if app.Spec.Type != appv1alpha1.TypeStaticSite {
-		stampBuildRun(app, obs.StartedAt, obs.FinishedAt)
+		stampBuildRun(app, obs.StartedAt, stepEnd(obs.FinishedAt, seen, obs.StartedAt))
 	}
 	// An unconditional write, not updateStatusIfChanged: a pass that read the
 	// App before an earlier pass stored this artifact must conflict here. Its
@@ -9108,7 +9114,7 @@ func (r *AppReconciler) reconcilePreDeploy(ctx context.Context, app *appv1alpha1
 	// TTL reap).
 	firstForGen := true
 	now := time.Now()
-	step := appv1alpha1.PreDeployStatus{Generation: gen, StartedAt: now.UTC().Format(time.RFC3339)}
+	step := appv1alpha1.PreDeployStatus{Generation: gen, StartedAt: stepTime(now)}
 	recordedJob := ""
 	if pd := app.Status.PreDeploy; pd != nil && pd.Generation == gen {
 		firstForGen = false
@@ -9335,7 +9341,7 @@ func failedStep(job string, gen int64, started, msg string) *appv1alpha1.PreDepl
 // start, or that can no longer run. What was recorded of its launch stays.
 func endedStep(step appv1alpha1.PreDeployStatus, msg string, now time.Time) *appv1alpha1.PreDeployStatus {
 	settled := metav1.NewMicroTime(now)
-	step.Status, step.Message, step.FinishedAt, step.SettledAt = appv1alpha1.PreDeployFailed, msg, now.UTC().Format(time.RFC3339), &settled
+	step.Status, step.Message, step.FinishedAt, step.SettledAt = appv1alpha1.PreDeployFailed, msg, stepTime(now), &settled
 	return &step
 }
 
@@ -9387,10 +9393,11 @@ func (r *AppReconciler) stepJobOptions(app *appv1alpha1.App, gen int64) predeplo
 }
 
 // preDeployEnded is step settled to how its Job ended, dated by the Job's own
-// finish rather than by when a pass read it; ok is false while the Job runs.
-// It also records the moment the verdict was settled and what the step's
-// container showed of its command's run: its start and its exit status
-// (w32/m572).
+// finish, to the microsecond the pass read it at when it read the end as it
+// was reported, and never by a late pass's read (stepEnd, w37/069); ok is
+// false while the Job runs. It also records the moment the verdict was
+// settled and what the step's container showed of its command's run: its
+// start and its exit status (w32/m572).
 func (r *AppReconciler) preDeployEnded(ctx context.Context, job *batchv1.Job, step appv1alpha1.PreDeployStatus) (appv1alpha1.PreDeployStatus, bool) {
 	switch predeploy.Observe(job) {
 	case predeploy.StateSucceeded:
@@ -9403,7 +9410,8 @@ func (r *AppReconciler) preDeployEnded(ctx context.Context, job *batchv1.Job, st
 	now := time.Now()
 	settled := metav1.NewMicroTime(now)
 	run := predeploy.ContainerRun(ctx, r.Client, job)
-	step.FinishedAt, step.SettledAt = jobFinishedAt(job, now).Format(time.RFC3339), &settled
+	started, _ := time.Parse(time.RFC3339Nano, step.StartedAt)
+	step.FinishedAt, step.SettledAt = stepTime(stepEnd(jobFinishedAt(job, now), now, started)), &settled
 	step.ContainerStartedAt = containerStart(step.ContainerStartedAt, run)
 	step.ExitCode, step.OOMKilled = run.ExitCode, run.OOMKilled
 	return step, true

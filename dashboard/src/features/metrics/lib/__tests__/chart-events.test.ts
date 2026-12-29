@@ -48,6 +48,44 @@ describe("toChartEventMarkers", () => {
     expect(markers.map((m) => m.id)).toEqual(["evt-early", "evt-late"]);
   });
 
+  it("orders a build's and a pre-deploy step's events in one second by their fraction (w37/069)", () => {
+    // Newest first, as the feed lists them: a step's start read to the
+    // microsecond after a build end recorded to the whole second, and a
+    // fraction trimmed of its trailing zeros, as Render's are.
+    const markers = toChartEventMarkers(
+      [
+        event({
+          id: "pre-started",
+          type: "pre_deploy_started",
+          timestamp: "2026-07-17T10:20:08.373257Z",
+        }),
+        event({
+          id: "build-ended",
+          type: "build_ended",
+          timestamp: "2026-07-17T10:20:08.0531Z",
+        }),
+        event({
+          id: "older-build-ended",
+          type: "build_ended",
+          timestamp: "2026-07-17T10:20:08Z",
+        }),
+        event({
+          id: "build-started",
+          type: "build_started",
+          timestamp: "2026-07-17T10:19:57.718395Z",
+        }),
+      ],
+      WINDOW_START,
+      WINDOW_END,
+    );
+    expect(markers.map((m) => m.id)).toEqual([
+      "build-started",
+      "older-build-ended",
+      "build-ended",
+      "pre-started",
+    ]);
+  });
+
   it("marks deploy_started with the neutral start treatment and short commit or image digest", () => {
     const digest = `sha256:9f86d08${"0".repeat(57)}`;
     const markers = toChartEventMarkers(

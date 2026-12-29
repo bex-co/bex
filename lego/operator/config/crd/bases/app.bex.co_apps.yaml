@@ -1406,8 +1406,9 @@ spec:
                     format: int32
                     type: integer
                   finishedAt:
-                    description: FinishedAt is when the Job reached its terminal condition
-                      (RFC3339).
+                    description: |-
+                      FinishedAt is when the build pushed its image or the Job reached its
+                      terminal condition (RFC3339, to the microsecond at most).
                     type: string
                   generation:
                     description: |-
@@ -1885,8 +1886,10 @@ spec:
                     format: int32
                     type: integer
                   finishedAt:
-                    description: FinishedAt is when it completed or failed (RFC3339);
-                      empty while running.
+                    description: |-
+                      FinishedAt is when it completed or failed (RFC3339): its Job's end, to
+                      the microsecond the operator read it at when it read it as it was
+                      reported (w37/069). Empty while running.
                     type: string
                   generation:
                     description: |-
@@ -1929,8 +1932,9 @@ spec:
                     format: date-time
                     type: string
                   startedAt:
-                    description: StartedAt is when the pre-deploy Job began (RFC3339);
-                      empty before it starts.
+                    description: |-
+                      StartedAt is when the operator began the pre-deploy step (RFC3339, to
+                      the microsecond since w37/069); empty before it starts.
                     type: string
                   status:
                     description: 'Status is the step outcome: Running, Succeeded,
@@ -2273,8 +2277,10 @@ spec:
                     format: int32
                     type: integer
                   finishedAt:
-                    description: FinishedAt is when it completed or failed (RFC3339);
-                      empty while running.
+                    description: |-
+                      FinishedAt is when it completed or failed (RFC3339): its Job's end, to
+                      the microsecond the operator read it at when it read it as it was
+                      reported (w37/069). Empty while running.
                     type: string
                   generation:
                     description: |-
@@ -2317,8 +2323,9 @@ spec:
                     format: date-time
                     type: string
                   startedAt:
-                    description: StartedAt is when the pre-deploy Job began (RFC3339);
-                      empty before it starts.
+                    description: |-
+                      StartedAt is when the operator began the pre-deploy step (RFC3339, to
+                      the microsecond since w37/069); empty before it starts.
                     type: string
                   status:
                     description: 'Status is the step outcome: Running, Succeeded,

@@ -2087,7 +2087,8 @@ const (
 )
 
 // ReleaseStart pairs a release generation with the time the operator
-// dispatched it (RFC3339), so a reader can tell whose start it is.
+// dispatched it (RFC3339, to the microsecond since w37/069), so a reader can
+// tell whose start it is.
 type ReleaseStart struct {
 	// +required
 	Generation int64 `json:"generation"`
@@ -2117,11 +2118,14 @@ type PreDeployStatus struct {
 	// +optional
 	Generation int64 `json:"generation,omitempty"`
 
-	// StartedAt is when the pre-deploy Job began (RFC3339); empty before it starts.
+	// StartedAt is when the operator began the pre-deploy step (RFC3339, to
+	// the microsecond since w37/069); empty before it starts.
 	// +optional
 	StartedAt string `json:"startedAt,omitempty"`
 
-	// FinishedAt is when it completed or failed (RFC3339); empty while running.
+	// FinishedAt is when it completed or failed (RFC3339): its Job's end, to
+	// the microsecond the operator read it at when it read it as it was
+	// reported (w37/069). Empty while running.
 	// +optional
 	FinishedAt string `json:"finishedAt,omitempty"`
 
@@ -2187,10 +2191,14 @@ type PreDeployStatus struct {
 }
 
 // BuildRunStatus is when a source build Job actually ran, from the Job's own
-// status timestamps (start) and its terminal condition (finish) — never the
-// operator's observation clock, so the window survives a manager restart and
-// a late first observation alike (w6/m123). One slot, replaced by the next
-// terminal build, bounded exactly like status.preDeploy and ConditionBuild.
+// status timestamps (start) and its image push or terminal condition
+// (finish), which Kubernetes keeps to the whole second. A succeeded build's
+// finish is the microsecond the operator read the push at, when it read the
+// push as the kubelet reported it (w37/069). A later read keeps the push's
+// own second, never the operator's observation clock, so the window survives
+// a manager restart and a late first observation alike (w6/m123). One slot,
+// replaced by the next terminal build, bounded exactly like status.preDeploy
+// and ConditionBuild.
 type BuildRunStatus struct {
 	// Generation is the release generation whose build this window describes
 	// (status.releaseGeneration at dispatch), so a stale window from an earlier
@@ -2202,7 +2210,8 @@ type BuildRunStatus struct {
 	// +optional
 	StartedAt string `json:"startedAt,omitempty"`
 
-	// FinishedAt is when the Job reached its terminal condition (RFC3339).
+	// FinishedAt is when the build pushed its image or the Job reached its
+	// terminal condition (RFC3339, to the microsecond at most).
 	// +optional
 	FinishedAt string `json:"finishedAt,omitempty"`
 
