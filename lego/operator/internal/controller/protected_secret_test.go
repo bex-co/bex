@@ -37,8 +37,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/bex-co/bex/lego/operator/internal/build"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
+	"github.com/bex-co/bex/lego/operator/internal/registry"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -275,11 +277,14 @@ func TestRejectConfiguredOperationalSecretNames(t *testing.T) {
 	r := &AppReconciler{
 		Client:              buildClient,
 		BuildClient:         buildClient,
+		Scheme:              scheme,
 		RegistryPullSecret:  "zot-shared-pull",
 		RegistryPushSecret:  "bex-registry-push",
 		TenantSignKeySecret: "bex-tenant-sign",
 		StaticStore:         publish.Store{Secret: "bex-static-publish-s3"},
+		BuildCacheStore:     build.CacheStore{Secret: "bex-build-cache-s3"},
 		DiskSnapshots:       DiskSnapshotStore{S3Secret: "bex-disk-snapshot", AgeSecret: "bex-disk-snapshot-age"},
+		PerAppRegistry:      &registry.Creds{HTPasswdName: "zot-htpasswd", ConfigName: "zot-config"},
 
 		DatastoreBackupSecrets: []string{"bex-db-backup-s3", "bex-kv-backup-s3"},
 	}
@@ -313,7 +318,8 @@ func TestRejectConfiguredOperationalSecretNames(t *testing.T) {
 	// Each script-made credential must be refused through EVERY
 	// projection field the validator covers, not just one.
 	for _, secret := range []string{
-		"bex-static-publish-s3", "bex-disk-snapshot", "bex-disk-snapshot-age", "bex-db-backup-s3", "bex-kv-backup-s3",
+		"bex-static-publish-s3", "bex-build-cache-s3", "bex-disk-snapshot", "bex-disk-snapshot-age",
+		"bex-db-backup-s3", "bex-kv-backup-s3", "zot-htpasswd", "zot-config",
 	} {
 		for field, mutate := range secretMountFields {
 			t.Run("rejects "+secret+" via "+field, func(t *testing.T) {

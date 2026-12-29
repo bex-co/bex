@@ -2980,10 +2980,11 @@ func (r *AppReconciler) rejectProtectedSecretRefs(ctx context.Context, app *appv
 		return nil
 	}
 	// Operator-configured operational Secrets (shared pull/push credentials,
-	// build-ns pull credential, tenant signing key, static-site publish
-	// credential, disk-snapshot and datastore backup credentials) are created
-	// out of band by scripts, so a copy may lack the protected label — deny
-	// them by NAME, without a lookup, whether or not the Secret exists yet.
+	// build-ns pull credential, tenant signing key, static-site publish and
+	// S3 build cache credentials, disk-snapshot and datastore backup
+	// credentials, the registry's htpasswd and config) are created out of
+	// band, so a copy may lack the protected label — deny them by NAME,
+	// without a lookup, whether or not the Secret exists yet.
 	// The build credentials normally live in the build namespace, but with
 	// BEX_BUILD_NAMESPACE unset that IS the App namespace. Only an actual
 	// App-side reference is denied; configuring the name alone changes nothing,
@@ -3010,12 +3011,18 @@ func (r *AppReconciler) rejectProtectedSecretRefs(ctx context.Context, app *appv
 }
 
 // operationalSecretNames are the Secrets the operator is configured with
-// (rejectProtectedSecretRefs); an unset one is "".
+// (rejectProtectedSecretRefs); an unset one is "". They are every Secret name
+// the manager reads from its environment but a datastore wildcard's, which is
+// kubernetes.io/tls and so refused by its type (PlatformOnlySecret).
 func (r *AppReconciler) operationalSecretNames() []string {
-	return append([]string{
+	names := append([]string{
 		r.RegistryPullSecret, r.RegistryPushSecret, r.RegistryBuildPullSecret, r.TenantSignKeySecret,
-		r.StaticStore.Secret, r.DiskSnapshots.S3Secret, r.DiskSnapshots.AgeSecret,
+		r.StaticStore.Secret, r.BuildCacheStore.Secret, r.DiskSnapshots.S3Secret, r.DiskSnapshots.AgeSecret,
 	}, r.DatastoreBackupSecrets...)
+	if r.PerAppRegistry != nil {
+		names = append(names, r.PerAppRegistry.HTPasswdName, r.PerAppRegistry.ConfigName)
+	}
+	return names
 }
 
 // refuseReleaseCopy keeps a release's configuration copies to the Secrets an
