@@ -59,16 +59,24 @@ var fileOverrides = map[string]string{
 }
 
 // filePatches correct, after the rewrite, guidance where bex deliberately
-// differs from Render (ADR018): bex refuses wildcard custom domains until
-// w4/m326's ACME delegation zone exists, offers no preview environments
-// (.pm/DO_NOT_DO.md) and connects no GitLab or Bitbucket account. Upstream's
-// CAA records for Let's Encrypt and Google Trust Services stay: bex issues
-// from both, as Render does (ADR005 § Two certificate authorities, w21/m618).
+// differs from Render (ADR018): a wildcard custom domain takes two DNS records
+// here, not three, and asks nothing of its root domain (ADR005 § Wildcard
+// domains, w4/m326); bex offers no preview environments (.pm/DO_NOT_DO.md) and
+// connects no GitLab or Bitbucket account. Upstream's CAA records for Let's
+// Encrypt and Google Trust Services stay: bex issues from both, as Render does
+// (ADR005 § Two certificate authorities, w21/m618).
 var filePatches = map[string][]rule{
 	"render-domains/SKILL.md": {
-		r(`(?s)## Wildcard Domains\n.*?\n## CAA Records`, "## Wildcard Domains\n\n"+noWildcardDomains+"\n\n## CAA Records"),
-		r(`- Setting up a \*\*wildcard domain\*\* \(`+"`"+`\*\.example\.com`+"`"+`\)\n`, ""),
-		r(`\| Cloudflare proxy \+ wildcard without root domain \|[^\n]*\n`, ""),
+		r(`Requires \*\*three CNAME records\*\*`, "Requires **two CNAME records**"),
+		r("`<service-id>\\.verify\\.renderdns\\.com`", "`<service>.verify.bexdns.com`"),
+		// Render's third record and its root-domain rule come from its
+		// Cloudflare edge. bex verifies `*` by its CNAME, which a proxied
+		// record hides, and every renewal reads `_acme-challenge` again.
+		r("\\| `_cf-custom-hostname` \\|[^\\n]*\\n", ""),
+		r(`(?m)^\*\*Cloudflare users:\*\* If you add [^\n]*$`, "The root domain does not have to point to bex.\n\n"+
+			"**Cloudflare users:** Set both records to DNS only (gray cloud). `*` can be proxied once the domain is verified; `_acme-challenge` must stay DNS only, or the certificate cannot renew."),
+		r(`\| Cloudflare proxy \+ wildcard without root domain \| Disable proxying \(gray cloud\) for the root domain \|`,
+			"| Cloudflare proxy + wildcard | Set both wildcard records to DNS only (gray cloud) before verifying |"),
 		// bex names a CAA refusal and the values to add (w21/m618).
 		r(`Without these, TLS certificate issuance fails silently\.`,
 			"Without these, no certificate is issued, and the domain's `certificateReason` names the records to add."),
@@ -259,13 +267,9 @@ var filePatches = map[string][]rule{
 		r(`- \*\*Auto-deploy\*\*, \*\*CI-gated deploys\*\*, and \*\*PR preview\*\* generation`, "- **Auto-deploy** and **CI-gated deploys**"),
 		r(`(?m)^## Auto-Deploy and PR Previews$`, "## Auto-Deploy"),
 		r(`- \*\*PR previews\*\* are configured under [^\n]*`, "- bex has no pull request previews or preview environments: leave a Blueprint's `previews` settings out."),
-		r(`- \*\*Wildcard\*\* domains \(e\.g\. `+"`"+`\*\.example\.com`+"`"+`\) are supported when configured and verified\.`, "- "+noWildcardDomains),
 		// A service's port is set only through PORT (w1/m1203).
 		r(`bex sets it for you; the \*\*default is often `+"`10000`"+`\*\* and you can change the configured value in the service \*\*Settings\*\* in the Dashboard\.`,
 			"bex sets it to **`10000`** by default; to serve on another port, set a `PORT` environment variable on the service. A service has no separate port setting: the API and the MCP tools refuse a `port` field, as Render's API has none."),
-	},
-	"render-web-services/references/custom-domains.md": {
-		r(`(?s)(## Wildcard domains\n\n).*?\n(\n## TLS certificates)`, "${1}"+noWildcardDomains+"\n$2"),
 	},
 	"render-web-services/references/deployments.md": {
 		r(`(?m)^- PR previews are configured [^\n]*\n`, ""),
@@ -328,13 +332,6 @@ var filePatches = map[string][]rule{
 		r("at the root level to disable preview environments by default\\.", "at the root level (bex has no preview environments and accepts this opt-out)."),
 	},
 }
-
-// noWildcardDomains is what the pack says about wildcard custom domains while
-// bex-api refuses them for want of w4/m326's ACME delegation zone. m326's
-// closeout drops it with the patches that use it and bex-access's mention, so
-// the pack keeps Render's wildcard guidance (w4/811).
-const noWildcardDomains = "bex does not support wildcard custom domains (`*.example.com`) yet, and refuses one with " +
-	"`CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`. Add each subdomain as its own custom domain."
 
 // gitRepoHosts is where bex reads a repository from: a public one on GitHub,
 // GitLab or Bitbucket, as Render does (w8/344, w8/345), and a private one on

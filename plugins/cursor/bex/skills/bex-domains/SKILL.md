@@ -27,6 +27,7 @@ bex automatically provisions and renews TLS certificates (via Let's Encrypt and 
 
 - Adding a **custom domain** to a web service or static site
 - Configuring **DNS records** (CNAME, A, or ALIAS) with a provider
+- Setting up a **wildcard domain** (`*.example.com`)
 - Troubleshooting **certificate issuance** or **domain verification** failures
 - Choosing between **apex** (`example.com`) and **www** (`www.example.com`)
 - **Disabling the `onbex.co` subdomain** after adding a custom domain
@@ -76,7 +77,18 @@ After verification, bex issues a TLS certificate automatically.
 
 ## Wildcard Domains
 
-bex does not support wildcard custom domains (`*.example.com`) yet, and refuses one with `CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`. Add each subdomain as its own custom domain.
+Wildcard domains (`*.example.com`) route all matching subdomains to one service.
+
+Requires **two CNAME records**:
+
+| Name | Value | Purpose |
+|------|-------|---------|
+| `*` | `<service>.onbex.co` | Routes traffic |
+| `_acme-challenge` | `<service>.verify.bexdns.com` | Let's Encrypt validation |
+
+The root domain does not have to point to bex.
+
+**Cloudflare users:** Set both records to DNS only (gray cloud). `*` can be proxied once the domain is verified; `_acme-challenge` must stay DNS only, or the certificate cannot renew.
 
 ## CAA Records
 
@@ -123,6 +135,7 @@ Blueprint `domains` only **declare** the domain association. You still need to c
 | AAAA records present | Remove all IPv6 AAAA records for the domain |
 | CAA records blocking issuance | Add `letsencrypt.org` and `pki.goog` entries |
 | Verifying too quickly | Wait 2-5 minutes for DNS propagation, then flush caches |
+| Cloudflare proxy + wildcard | Set both wildcard records to DNS only (gray cloud) before verifying |
 | Trying to add domain to a private service | Custom domains only work on web services and static sites |
 | 502 after verification | Routing rules are updating — wait a few minutes |
 

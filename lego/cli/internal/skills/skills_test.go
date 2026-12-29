@@ -102,27 +102,11 @@ func previewLines(text string) []string {
 	}), "\n")
 }
 
-// wildcardDomain matches a mention of a wildcard custom domain. bex-api
-// refuses one as CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE until w4/m326's ACME
-// delegation zone exists, so the pack names one only to say so (w4/811).
-var wildcardDomain = regexp.MustCompile(`(?i)\bwildcard\b|\*\.example\.com`)
-
-// noWildcardDomains is the pack's statement that bex refuses them.
-var noWildcardDomains = regexp.MustCompile("\\bbex does not support wildcard custom domains\\b[^\\n]*`CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`")
-
-// wildcardExempt is the pack's wildcard text that offers none: a line saying
-// bex refuses them, bex-access's list of what bex does not offer, a heading,
-// the bex-domains description's trigger terms (which route a wildcard request
-// to the skill that says bex refuses it), and a sandbox egress rule's
-// wildcard host.
-var wildcardExempt = regexp.MustCompile(`^.*` + noWildcardDomains.String() + `.*$|` +
-	`bex does not offer [^.;\n]*\bwildcard custom domains\b|^#+ Wildcard [Dd]omains$|` +
-	`apex domains?, wildcard domains?,|, or add a wildcard domain\.$|a wildcard works only as the leftmost label`)
-
 // deniesServed matches a claim that bex lacks sandbox groups or Render's
-// SDKs, which it serves since w4/791 (w4/811).
-var deniesServed = regexp.MustCompile(`(?i)\bbex (does not|doesn't|cannot|can't) (offer|support|serve|have|run)\b[^.;\n]*\b(sandbox groups?|SDKs?)\b|` +
-	`\bbex has no\b[^.;\n]*\b(sandbox groups?|SDKs?)\b`)
+// SDKs, which it serves since w4/791 (w4/811), or wildcard custom domains,
+// which it serves since w4/m326.
+var deniesServed = regexp.MustCompile(`(?i)\bbex (does not|doesn't|cannot|can't) (offer|support|serve|have|run)\b[^.;\n]*\b(sandbox groups?|SDKs?|wildcard)\b|` +
+	`\bbex has no\b[^.;\n]*\b(sandbox groups?|SDKs?|wildcard)\b|CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`)
 
 // otherGitHost matches GitLab or Bitbucket named as a repository host, once
 // gitHostName has taken out a host name in an example remote. bex reads a
@@ -144,18 +128,15 @@ var renderOnlyFact = regexp.MustCompile(`\bPrivateLink\b|\bRedis 6\b|\bDecember 
 // renderOnlyExempt is the pack's text that says bex differs.
 var renderOnlyExempt = regexp.MustCompile(`\bbex does not offer AWS PrivateLink\b|\(Free plan: append to build command\)`)
 
-// claimProblem names what line claims that bex does not bear out: a wildcard
-// custom domain, a lack of sandbox groups or the SDK, a GitLab or Bitbucket
+// claimProblem names what line claims that bex does not bear out: a lack of
+// sandbox groups, the SDK or wildcard custom domains, a GitLab or Bitbucket
 // repository that is not public (w4/811), or a fact of Render's own.
 func claimProblem(line string) string {
 	if m := renderOnlyFact.FindString(renderOnlyExempt.ReplaceAllString(line, "")); m != "" {
 		return "states " + m + ", which holds on Render and not on bex"
 	}
-	if m := wildcardDomain.FindString(wildcardExempt.ReplaceAllString(line, "")); m != "" {
-		return "names a wildcard custom domain (" + m + ") other than to say bex refuses one"
-	}
 	if m := deniesServed.FindString(line); m != "" {
-		return "says bex lacks sandbox groups or the SDK (" + m + "), which bex serves"
+		return "says bex lacks what it serves (" + m + ")"
 	}
 	if m := otherGitHost.FindString(gitHostName.ReplaceAllString(line, "")); m != "" && !strings.Contains(line, "public") {
 		return "names " + m + " without saying the repository must be public; bex connects GitHub alone"
@@ -257,8 +238,8 @@ func TestPackOperatesBexOnly(t *testing.T) {
 			if m := renderPreview.FindString(previews[n]); m != "" {
 				t.Errorf("%s:%d: %q offers a preview, which bex does not have", rel, n+1, m)
 			}
-			// The pack claims nothing bex does not bear out about wildcard
-			// domains, sandbox groups, the SDK or Git hosts (w4/811).
+			// The pack claims nothing bex does not bear out about sandbox
+			// groups, the SDK, wildcard domains or Git hosts (w4/811).
 			if problem := claimProblem(line); problem != "" {
 				t.Errorf("%s:%d: %s", rel, n+1, problem)
 			}
@@ -295,12 +276,22 @@ func TestPackOperatesBexOnly(t *testing.T) {
 			t.Errorf("%s does not say bex has no preview environments: %v", file, err)
 		}
 	}
-	// Every skill that tells an agent about wildcard custom domains says bex
-	// refuses them, as production does until w4/m326 (w4/811).
-	for _, file := range []string{"bex-domains/SKILL.md", "bex-web-services/SKILL.md", "bex-web-services/references/custom-domains.md"} {
-		if data, err := pack.ReadFile("pack/skills/" + file); err != nil || !noWildcardDomains.Match(data) {
-			t.Errorf("%s does not say bex refuses wildcard custom domains: %v", file, err)
+	// A wildcard custom domain takes bex's two records, not Render's three,
+	// and no root domain (ADR005 § Wildcard domains, w4/m326).
+	domains, err := pack.ReadFile("pack/skills/bex-domains/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, wildcards, _ := strings.Cut(string(domains), "\n## Wildcard Domains\n")
+	wildcards, _, _ = strings.Cut(wildcards, "\n## ")
+	for _, want := range []string{"**two CNAME records**", "| `*` | `<service>.onbex.co` |", "| `_acme-challenge` | `<service>.verify.bexdns.com` |",
+		"The root domain does not have to point to bex.", "`_acme-challenge` must stay DNS only"} {
+		if !strings.Contains(wildcards, want) {
+			t.Errorf("bex-domains/SKILL.md § Wildcard Domains does not say %q:\n%s", want, wildcards)
 		}
+	}
+	if strings.Contains(string(domains), "_cf-custom-hostname") {
+		t.Error("bex-domains/SKILL.md asks for Render's _cf-custom-hostname record, which bex does not read")
 	}
 	// A Blueprint that turns no previews on accepts Render's preview-only
 	// fields with a warning, as Render applies them nowhere there: the pack
@@ -375,7 +366,7 @@ func TestRenderPreview(t *testing.T) {
 	for _, text := range []string{
 		"bex has no preview environments: leave `previews` and `previewPlan` out.",
 		"- **Review Apps** → no bex equivalent (bex has no pull request previews)",
-		"bex does not offer Render Workflows, preview environments or wildcard custom domains; skip any guidance about them.",
+		"bex does not offer Render Workflows or preview environments; skip any guidance about them.",
 		"previews:\n  generation: off\nprojects:",
 		"- Always include `previews: { generation: off }` at the root level.",
 		"Call `preview_blueprint` before syncing.",
@@ -390,9 +381,9 @@ func TestRenderPreview(t *testing.T) {
 
 func TestClaimProblem(t *testing.T) {
 	for _, line := range []string{
-		"- **Wildcard** domains (e.g. `*.example.com`) are supported when configured and verified.",
-		"- You can add **wildcard** hostnames such as **`*.example.com`** when your plan and workflow support it.",
-		"bex does not offer Render Workflows, sandbox groups, the Render SDK, preview environments or wildcard custom domains.",
+		"bex does not offer Render Workflows, sandbox groups, the Render SDK or preview environments.",
+		"bex does not offer Render Workflows, preview environments or wildcard custom domains; skip any guidance about them.",
+		"Add each subdomain on its own: a wildcard is refused with `CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`.",
 		"  Git repository on GitHub, GitLab, or Bitbucket for Blueprint sync. bex CLI",
 		"   - `repo`: user-provided GitHub/GitLab URL",
 		"AWS PrivateLink is a separate Pro-or-higher feature for connecting a bex private network to compatible AWS-hosted systems.",
@@ -407,11 +398,8 @@ func TestClaimProblem(t *testing.T) {
 		}
 	}
 	for _, line := range []string{
-		"bex does not support wildcard custom domains (`*.example.com`) yet, and refuses one with `CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`.",
-		"bex does not offer Render Workflows, preview environments or wildcard custom domains; skip any guidance about them.",
-		"## Wildcard Domains",
-		"  records, apex domains, wildcard domains, and certificate troubleshooting.",
-		"Matching is exact (`example.com` doesn't cover `api.example.com`), and a wildcard works only as the leftmost label.",
+		"- **Wildcard** domains (e.g. `*.example.com`) are supported when configured and verified.",
+		"bex does not offer Render Workflows or preview environments; skip any guidance about them.",
 		"   | `git@gitlab.com:user/repo.git` | `https://gitlab.com/user/repo` |",
 		"- [ ] Pushed to git remote (a public repository on GitHub, GitLab or Bitbucket, or a private one on GitHub)",
 		"A workspace can have multiple sandbox groups; the first sandbox creates a default group.",
