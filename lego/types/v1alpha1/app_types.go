@@ -215,6 +215,15 @@ const AnnotationAutoDeployDisabledReason = "app.bex.co/auto-deploy-disabled-reas
 // leaves them in place.
 const AnnotationResumeLifts = "app.bex.co/resume-lifts"
 
+// AnnotationBillingResumeDeploy records that a billing sweeper's lift has
+// already opened its one resume deploy for the billing hold whose value it
+// carries (the month, or a high-egress suspension's time). The lift claims
+// it under an optimistic-lock patch before opening the deploy, so parallel
+// sweeps on two replicas open one deploy between them, and a deploy that
+// fails or is canceled is not re-opened by every later sweep: the hold
+// stays until a person's Resume retries, as a failed Resume's does.
+const AnnotationBillingResumeDeploy = "app.bex.co/billing-resume-deploy"
+
 // ResumeLifts is the marks AnnotationResumeLifts lists.
 func (a *App) ResumeLifts() []string {
 	if a == nil || a.Annotations[AnnotationResumeLifts] == "" {

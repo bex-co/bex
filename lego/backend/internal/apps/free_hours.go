@@ -305,9 +305,86 @@ func (w BillingSuspensionWorker) Suspend(ctx context.Context, a *appv1alpha1.App
 	return w.Svc.suspendForBilling(ctx, a, w.Annotation, value)
 }
 
-// Resume lifts the hold.
+// Resume lifts the hold. A service that never served — its first deploy
+// still rolling when a hold landed, which ended that rollout and stamped
+// its release canceled — cannot come back on the plain lift: nothing
+// re-requests the release, so it would read resumed and answer no-deploy
+// until deployed by hand (#700). When this lift is the last hold keeping
+// it down, it comes back through the deploy its resume opens (w5/m773),
+// lifting the hold once that deploy is live, as a person's Resume does. A
+// served service plain-lifts, rescales on its kept template, as before.
+//
+// The lift opens that deploy at most once per hold (#701): it claims the
+// hold's value under AnnotationBillingResumeDeploy in an optimistic-lock
+// patch before opening anything, so two replicas lifting from one listing
+// open one deploy between them, and a failed or canceled lift deploy —
+// settleResume drops the resume marks and leaves the hold — is left for a
+// person's Resume to retry instead of being re-opened every sweep. A
+// claim already standing for this hold therefore leaves the service
+// suspended, behind the deploy the claim opened or for the person's retry.
 func (w BillingSuspensionWorker) Resume(ctx context.Context, a *appv1alpha1.App) error {
+	if w.Svc.billingLiftOpensDeploy(a, w.Annotation) {
+		claimed, err := w.Svc.claimBillingResumeDeploy(ctx, a, w.Annotation)
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			return nil
+		}
+		deployID, _, err := w.Svc.ResumeDeploy(ctx, core.DisplayedAppName(a), a, func(a *appv1alpha1.App) {
+			markResumeLifts(a, []string{w.Annotation})
+		})
+		if err != nil {
+			return err
+		}
+		if deployID != "" { // opened, or a resume already in flight
+			return nil
+		}
+		// No deploy opened (an empty repository): the plain lift.
+	}
 	return w.Svc.resumeFromBilling(ctx, a, w.Annotation)
+}
+
+// billingLiftOpensDeploy reports whether lifting annotation alone would
+// fully unsuspend a, a has never served, and a resume deploy can open for
+// it: store-managed, a deploys verb wired, and a revision-serving type — a
+// cron job serves no revision, carriers are never listed here, and both
+// keep the plain lift.
+func (s *Service) billingLiftOpensDeploy(a *appv1alpha1.App, annotation string) bool {
+	return s.ResumeDeploy != nil && s.Store != nil && managedAppID(a) != "" &&
+		a.Status.ActiveRevision == "" && a.Spec.Type != appv1alpha1.TypeCronJob &&
+		!core.IsBuildSource(a) && a.HeldByAny(annotation) && !a.SuspensionHeldWithout(annotation)
+}
+
+// claimBillingResumeDeploy stamps a's claim for the hold annotation carries
+// and reports whether this call won it. The stamp lands through
+// rollout.PatchAppLocked, which re-reads and re-runs the mutation on a
+// conflict, so the check inside the mutation judges the live App: a claim
+// another replica stamped since this sweep listed already stands here when
+// the mutation re-runs, and this call loses.
+func (s *Service) claimBillingResumeDeploy(ctx context.Context, a *appv1alpha1.App, annotation string) (bool, error) {
+	value := a.Annotations[annotation]
+	claimed := false
+	err := rollout.PatchAppLocked(ctx, s.Client, a, func(a *appv1alpha1.App) error {
+		// Re-decided on every run: a re-read after a conflicted patch
+		// judges the claim the winner stamped, not this run's earlier one.
+		claimed = false
+		if a.Annotations[appv1alpha1.AnnotationBillingResumeDeploy] == value {
+			return nil // already claimed for this hold; nothing to stamp
+		}
+		if a.Annotations == nil {
+			a.Annotations = map[string]string{}
+		}
+		a.Annotations[appv1alpha1.AnnotationBillingResumeDeploy] = value
+		claimed = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	// A mutation that stamped nothing changed nothing; PatchAppLocked still
+	// patched, which is harmless, but the claim is another sweep's.
+	return claimed, nil
 }
 
 // List returns every service App in the cluster.
