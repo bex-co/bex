@@ -303,6 +303,11 @@ func (r *run) sync(src, dst location, o *transferOptions, sizeOnly, deleteExtra 
 		w.cancel(err)
 		return err
 	}
+	var dir *destDir // a local destination: every write and delete in it goes through its handle
+	if !dst.Remote {
+		dir = &destDir{path: dst.Path}
+		defer dir.close()
+	}
 	var doomed []types.ObjectIdentifier // keys to delete from a bucket, a batch at a time
 	flush := func() {
 		keys := doomed
@@ -318,7 +323,7 @@ func (r *run) sync(src, dst location, o *transferOptions, sizeOnly, deleteExtra 
 			return false
 		}
 		if s.copy {
-			j, ok := r.syncJob(src, dst, s.src, o)
+			j, ok := r.syncJob(src, dst, dir, s.src, o)
 			if ok {
 				r.execute(w, j)
 			}
@@ -333,9 +338,10 @@ func (r *run) sync(src, dst location, o *transferOptions, sizeOnly, deleteExtra 
 				flush()
 			}
 		default:
-			path := filepath.Join(dst.Path, filepath.FromSlash(s.dst.Key))
+			name := filepath.FromSlash(s.dst.Key)
+			path := filepath.Join(dst.Path, name)
 			r.execute(w, job{label: "delete " + path, run: func(context.Context) error {
-				if err := os.Remove(path); err != nil {
+				if err := dir.remove(name); err != nil {
 					return err
 				}
 				r.rep.add(result{Action: "delete", Target: path})
@@ -356,8 +362,9 @@ func (l location) entryName(key string) string {
 	return filepath.Join(l.Path, filepath.FromSlash(key))
 }
 
-// syncJob is the copy of one entry from src's side to dst's.
-func (r *run) syncJob(src, dst location, e entry, o *transferOptions) (job, bool) {
+// syncJob is the copy of one entry from src's side to dst's, which dir holds
+// when it is local.
+func (r *run) syncJob(src, dst location, dir *destDir, e entry, o *transferOptions) (job, bool) {
 	switch {
 	case !src.Remote:
 		return r.uploadJob(e.Path, e.Size, dst.Bucket, dst.Key+e.Key, o), true
@@ -366,7 +373,8 @@ func (r *run) syncJob(src, dst location, e entry, o *transferOptions) (job, bool
 			r.warn(fmt.Sprintf("warning: skipping s3://%s/%s%s: its name is not a path that stays inside %s", src.Bucket, src.Key, e.Key, dst.Path))
 			return job{}, false
 		}
-		return r.downloadJob(location{Remote: true, Bucket: src.Bucket, Key: src.Key + e.Key}, dst.entryName(e.Key), remoteInfo{Size: e.Size, Modified: e.Modified}, o), true
+		return r.downloadJob(location{Remote: true, Bucket: src.Bucket, Key: src.Key + e.Key}, dst.entryName(e.Key), dir, filepath.FromSlash(e.Key),
+			remoteInfo{Size: e.Size, Modified: e.Modified}, o), true
 	}
 	return r.copyJob(location{Remote: true, Bucket: src.Bucket, Key: src.Key + e.Key}, location{Remote: true, Bucket: dst.Bucket, Key: dst.Key + e.Key},
 		remoteInfo{Size: e.Size, Modified: e.Modified}, o), true

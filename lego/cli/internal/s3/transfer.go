@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -155,22 +156,84 @@ func (w countingWriterAt) WriteAt(p []byte, off int64) (int, error) {
 	return n, err
 }
 
-// download fetches bucket/key into dest, through a temporary file beside it
-// that is renamed over dest only when every byte arrived, so a failed or
-// interrupted download leaves no half file and does not replace an older one.
-// size is the object's length and modified the time to give the file.
-func (r *run) download(ctx context.Context, bucket, key, dest string, size int64, modified time.Time) (err error) {
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+// destDir is the local directory downloads write into, made and opened the
+// first time one needs it. Every path below it is reached through that handle,
+// so a symbolic link in it may lead anywhere inside it, and a path that leads
+// out through one is refused.
+type destDir struct {
+	path string
+	once sync.Once
+	root *os.Root
+	err  error
+}
+
+func (d *destDir) open() (*os.Root, error) {
+	d.once.Do(func() {
+		if d.err = os.MkdirAll(d.path, 0o755); d.err == nil {
+			d.root, d.err = os.OpenRoot(d.path)
+		}
+	})
+	return d.root, d.err
+}
+
+// close releases the handle once nothing more is written through it.
+func (d *destDir) close() {
+	if d.root != nil {
+		_ = d.root.Close()
+	}
+}
+
+// mkdirAll makes the directory name below d, and the ones above it.
+func (d *destDir) mkdirAll(name string) error {
+	root, err := d.open()
+	if err == nil {
+		err = root.MkdirAll(name, 0o755)
+	}
+	return d.explain(name, err)
+}
+
+// remove deletes the file name below d.
+func (d *destDir) remove(name string) error {
+	root, err := d.open()
+	if err == nil {
+		err = root.Remove(name)
+	}
+	return d.explain(name, err)
+}
+
+// explain names a path that os.Root refused: one behind a symbolic link that
+// leads out of d or is absolute. os.Root does not export that error, only its
+// text.
+func (d *destDir) explain(name string, err error) error {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if e.Error() == "path escapes from parent" {
+			return fmt.Errorf("%s is behind a symbolic link that leads out of %s or is absolute, and bex s3 writes only inside the directory it was given", filepath.Join(d.path, name), d.path)
+		}
+	}
+	return err
+}
+
+// download fetches bucket/key into name below dir, through a temporary file
+// beside it that is renamed over it only when every byte arrived, so a failed
+// or interrupted download leaves no half file and does not replace an older
+// one. size is the object's length and modified the time to give the file.
+func (r *run) download(ctx context.Context, bucket, key string, dir *destDir, name string, size int64, modified time.Time) (err error) {
+	defer func() { err = dir.explain(name, err) }()
+	root, err := dir.open()
+	if err != nil {
 		return err
 	}
-	tmp, err := createBeside(dest)
+	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return err
+	}
+	tmp, tmpName, err := createBeside(root, name)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if err != nil {
 			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
+			_ = root.Remove(tmpName)
 		}
 	}()
 	if size != 0 {
@@ -183,31 +246,31 @@ func (r *run) download(ctx context.Context, bucket, key, dest string, size int64
 		}
 	}
 	if !modified.IsZero() {
-		if err := os.Chtimes(tmp.Name(), modified, modified); err != nil {
+		if err := root.Chtimes(tmpName, modified, modified); err != nil {
 			return err
 		}
 	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), dest)
+	return root.Rename(tmpName, name)
 }
 
-// createBeside makes a new file next to dest, named for it, with the
-// permissions a new file gets.
-func createBeside(dest string) (*os.File, error) {
+// createBeside makes a new file next to name below root, named for it, with
+// the permissions a new file gets, and returns it with its name below root.
+func createBeside(root *os.Root, name string) (*os.File, string, error) {
 	for range 8 {
 		var salt [4]byte
 		if _, err := rand.Read(salt[:]); err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		name := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".bex-"+hex.EncodeToString(salt[:]))
-		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+		tmpName := filepath.Join(filepath.Dir(name), "."+filepath.Base(name)+".bex-"+hex.EncodeToString(salt[:]))
+		f, err := root.OpenFile(tmpName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
 		if !errors.Is(err, fs.ErrExist) {
-			return f, err
+			return f, tmpName, err
 		}
 	}
-	return nil, fmt.Errorf("could not make a temporary file beside %s", dest)
+	return nil, "", fmt.Errorf("could not make a temporary file beside %s", filepath.Join(root.Name(), name))
 }
 
 // streamTo writes bucket/key to w, in order and without a temporary file.

@@ -506,3 +506,65 @@ func TestRecursiveDownloadRefusesNamesThatEscapeTheDirectory(t *testing.T) {
 		t.Error("a folder marker did not make its directory")
 	}
 }
+
+// TestRecursiveDownloadWritesOnlyInsideItsDestination: a symbolic link in the
+// destination that leads elsewhere inside it is followed; a file whose path
+// leads out through one fails with the reason, the rest arrive, the command
+// exits 1 and mv keeps that object.
+func TestRecursiveDownloadWritesOnlyInsideItsDestination(t *testing.T) {
+	for _, verb := range []string{"cp", "mv", "sync"} {
+		t.Run(verb, func(t *testing.T) {
+			g := newRig(t)
+			g.s3.put("photos", "t/ok", []byte("ok"), testNow)
+			g.s3.put("photos", "t/out/victim", []byte("replaced"), testNow)
+			g.s3.put("photos", "t/out/made/", nil, testNow) // a folder marker
+			g.s3.put("photos", "t/in/x", []byte("x"), testNow)
+			base := t.TempDir()
+			outside := filepath.Join(base, "outside")
+			old := writeBytes(t, outside, "victim", []byte("the outside file"))
+			dest := filepath.Join(base, "dest")
+			if err := os.MkdirAll(filepath.Join(dest, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join("..", "outside"), filepath.Join(dest, "out")); err != nil {
+				t.Skip(err)
+			}
+			if err := os.Symlink("sub", filepath.Join(dest, "in")); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{verb, "s3://photos/t", dest}
+			if verb != "sync" {
+				args = append(args, "--recursive")
+			}
+			_, stderr, err := g.bex(args...)
+			if err == nil || exitCode(err) != 1 || !strings.Contains(err.Error(), "operations failed") {
+				t.Errorf("err = %v (exit %d), want failed operations and exit 1", err, exitCode(err))
+			}
+			want := filepath.Join(dest, "out", "victim") + " is behind a symbolic link that leads out of " + dest
+			if !strings.Contains(stderr, want) {
+				t.Errorf("stderr = %q, want %q", stderr, want)
+			}
+			sameBytes(t, filepath.Join(outside, "victim"), old)
+			if got := entriesOf(t, outside); !slices.Equal(got, []string{"victim"}) {
+				t.Errorf("outside the destination: %v, want only the file that was there", got)
+			}
+			if isDir(filepath.Join(outside, "made")) {
+				t.Error("a folder marker made a directory outside the destination")
+			}
+			sameBytes(t, filepath.Join(dest, "ok"), []byte("ok"))
+			sameBytes(t, filepath.Join(dest, "sub", "x"), []byte("x"))
+			if _, ok := g.s3.object("photos", "t/out/victim"); !ok {
+				t.Errorf("%s deleted an object it did not download", verb)
+			}
+			if _, ok := g.s3.object("photos", "t/ok"); ok == (verb == "mv") {
+				t.Errorf("after %s, s3://photos/t/ok is there: %v", verb, ok)
+			}
+
+			// A single download goes where the path typed leads, links included.
+			if verb == "cp" {
+				g.must("cp", "s3://photos/t/out/victim", filepath.Join(dest, "out", "victim"))
+				sameBytes(t, filepath.Join(outside, "victim"), []byte("replaced"))
+			}
+		})
+	}
+}

@@ -267,12 +267,17 @@ func (r *run) cpDown(src, dst location, o *transferOptions) error {
 		if isDir(dest) || strings.HasSuffix(dest, string(os.PathSeparator)) || strings.HasSuffix(dest, "/") {
 			dest = filepath.Join(dest, baseName(src.Key))
 		}
-		return r.single(r.downloadJob(src, dest, info, o))
+		// The path typed is followed as the system follows it, links included.
+		dir := &destDir{path: filepath.Dir(dest)}
+		defer dir.close()
+		return r.single(r.downloadJob(src, dest, dir, filepath.Base(dest), info, o))
 	}
 	if info, err := os.Stat(dst.Path); err == nil && !info.IsDir() {
 		return usageError("%s is not a directory: a --recursive download needs one", dst.Path)
 	}
 	prefix := asDir(src.Key)
+	dir := &destDir{path: dst.Path}
+	defer dir.close()
 	w := r.newGroup(o.concurrency)
 	err := pageEach(w.ctx, r.client, src.Bucket, prefix, "", func(page *sdk.ListObjectsV2Output) error {
 		for _, obj := range page.Contents {
@@ -285,16 +290,14 @@ func (r *run) cpDown(src, dst location, o *transferOptions) error {
 				r.warn(fmt.Sprintf("warning: skipping s3://%s/%s: its name is not a path that stays inside %s", src.Bucket, key, dst.Path))
 				continue
 			}
-			dest := filepath.Join(dst.Path, filepath.FromSlash(rel))
-			if strings.HasSuffix(key, "/") { // a folder marker
-				if !o.dryrun {
-					if err := os.MkdirAll(dest, 0o755); err != nil {
-						return err
-					}
-				}
-				continue
+			name := filepath.FromSlash(strings.TrimSuffix(rel, "/"))
+			dest := filepath.Join(dst.Path, name)
+			switch {
+			case !strings.HasSuffix(key, "/"):
+				r.execute(w, r.downloadJob(location{Remote: true, Bucket: src.Bucket, Key: key}, dest, dir, name, infoOf(obj), o))
+			case !o.dryrun: // a folder marker
+				w.do("make directory "+dest, func(context.Context) error { return dir.mkdirAll(name) })
 			}
-			r.execute(w, r.downloadJob(location{Remote: true, Bucket: src.Bucket, Key: key}, dest, infoOf(obj), o))
 			if !w.alive() {
 				return w.ctx.Err()
 			}
@@ -304,12 +307,12 @@ func (r *run) cpDown(src, dst location, o *transferOptions) error {
 	return r.finishGroup(w, err)
 }
 
-// downloadJob is the download of one object, and for mv the deletion of the
-// object after it arrived.
-func (r *run) downloadJob(src location, dest string, info remoteInfo, o *transferOptions) job {
+// downloadJob is the download of one object to name below dir, shown as dest,
+// and for mv the deletion of the object after it arrived.
+func (r *run) downloadJob(src location, dest string, dir *destDir, name string, info remoteInfo, o *transferOptions) job {
 	return job{label: "download " + src.String(), size: info.Size, run: func(ctx context.Context) error {
 		if !o.dryrun {
-			if err := r.download(ctx, src.Bucket, src.Key, dest, info.Size, info.Modified); err != nil {
+			if err := r.download(ctx, src.Bucket, src.Key, dir, name, info.Size, info.Modified); err != nil {
 				return err
 			}
 			if o.move {
