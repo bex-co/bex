@@ -36,7 +36,8 @@ import (
 
 // The credential-class gates a verb can take (ADR012 §7): the two class
 // gates, and the gate that refuses an app a person connected over OAuth alone:
-// a billing read, or a billing figure or setting inside another answer.
+// a billing read, a billing figure or setting inside another answer, or push
+// settings outside the default workspace.
 const (
 	mintGate   = "AuthorizeMintClass"
 	exportGate = "AuthorizeExportClass"
@@ -250,6 +251,8 @@ var classGateCensus = map[string]classGate{
 	"agentsessions.Service.spendFor": {gate: readGate,
 		branch: "the agent environment's spend figures, caps and trust tier, null to a connected app"},
 	"sandbox.Service.costFor": {gate: readGate, branch: "a sandbox's cost, null to a connected app"},
+	"notifications.Service.pushInEveryWorkspace": {gate: readGate,
+		branch: "push settings and browser subscriptions outside the person's default workspace, for the bex CLI and the mobile app (user decision 2026-12-28, w34-routine/239)"},
 }
 
 // gatedReads are the reads that take a gate: each previews an invite, or
