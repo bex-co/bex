@@ -19,6 +19,7 @@ package controller
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -32,10 +33,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/operator/internal/healthprobe"
 	"github.com/bex-co/bex/lego/operator/internal/portscan"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -632,6 +635,173 @@ func TestWebHTTPRollingCandidateKeepsTheGraceUnlessItsLowestListenerAnswersHTTP(
 		app.Spec.PortMode = appv1alpha1.PortModeWebImageConfiguredV1
 		if waiting, message := r.selectWebImageHTTP(t.Context(), app, dep); waiting || message != "" || reader.calls.Load() != 0 {
 			t.Fatalf("waiting=%v message=%q after %d reads, want no detection for a configured port", waiting, message, reader.calls.Load())
+		}
+	})
+}
+
+// w22/m1236: RabbitMQ's shape with a Health Check Path, epmd's and AMQP's
+// binary listeners below the management port, passes its check on the
+// management port while that port is discovered, so its candidate is Ready.
+// The look at Ready still declines it, epmd being the lowest listener
+// (w8/m141), the scan after the grace picks the management port, and the
+// template projected before the choice is the one after it.
+func TestRabbitMQShapeWithAPathIsCheckedOnItsManagementPortAndKeepsTheGrace(t *testing.T) {
+	healthy := func(conn net.Conn) { _, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n") }
+	amqp := func(conn net.Conn) { _, _ = io.WriteString(conn, "AMQP\x00\x00\x09\x01") }
+	ports := loopbackListeners(t, func(net.Conn) {}, amqp, healthy)
+	epmd, broker, management := ports[0], ports[1], ports[2]
+	network := func() *appv1alpha1.ImageNetworkStatus {
+		return &appv1alpha1.ImageNetworkStatus{Image: "rabbitmq@sha256:1", PrimaryPort: epmd, Ports: []int32{epmd, broker, management}}
+	}
+
+	app := webImageApp(1)
+	app.Spec.HealthCheckPath = "/health"
+	app.Status.ImageNetwork = network()
+	p := execParams()
+	dep := project(app, p)
+	declared := discoveryCheckOf(t, appContainerOf(t, dep), "/health")
+	if !slices.Equal(declared, []int32{epmd, broker, management}) {
+		t.Fatalf("declared = %v, want the image's three ports", declared)
+	}
+	stored := dep.Spec.Template.DeepCopy()
+	asInts := func(ports []int32) []int {
+		out := make([]int, len(ports))
+		for i, port := range ports {
+			out[i] = int(port)
+		}
+		return out
+	}
+	reserved := asInts(appv1alpha1.ReservedImagePorts())
+	if err := healthprobe.CheckPorts(t.Context(), "127.0.0.1", asInts(declared), nil, reserved, "/health", "", 2*time.Second); err != nil {
+		t.Fatalf("the candidate's check: %v, want it to pass on the management port", err)
+	}
+
+	reader := &cannedListeners{open: asInts(ports)}
+	look := func(started time.Duration) *appv1alpha1.ImageNetworkStatus {
+		r, candidate, deployment := detectFixture(t, started, &cannedScanner{}, func(a *appv1alpha1.App, pod *corev1.Pod) {
+			a.Spec.Type, a.Spec.PortMode, a.Spec.HealthCheckPath = appv1alpha1.TypeWebService, appv1alpha1.PortModeWebImageV1, "/health"
+			a.Status.ImageNetwork = network()
+			pod.UID, pod.Status.PodIP = "pod-1", "127.0.0.1"
+			pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+		})
+		r.Listeners = reader
+		r.selectWebImageHTTP(t.Context(), candidate, deployment)
+		return candidate.Status.ImageNetwork
+	}
+	if got := look(time.Second); got.HTTPSelection != "" {
+		t.Fatalf("at Ready: selection %q on %d, want the grace kept below epmd", got.HTTPSelection, got.PrimaryPort)
+	}
+	chosen := look(time.Minute)
+	if chosen.HTTPSelection != appv1alpha1.HTTPSelectionDetected || chosen.PrimaryPort != management {
+		t.Fatalf("after the grace: selection %q on %d, want the management port %d", chosen.HTTPSelection, chosen.PrimaryPort, management)
+	}
+
+	app.Status.ImageNetwork = chosen
+	applyDeploymentSpec(dep, app, p)
+	if !apiequality.Semantic.DeepEqual(dep.Spec.Template, *stored) {
+		t.Fatalf("choosing the management port changed the template:\n%+v", appContainerOf(t, dep))
+	}
+}
+
+// w22/m1236: when the look at Ready declines a candidate and leaves its port
+// to the grace, it says why, naming the ports where there are any, and the
+// operator logs that once per pod, however many passes see the candidate. A
+// candidate not Ready yet, or one already looked at, is no decline, and one
+// chosen at Ready logs only the line naming its port.
+func TestTheLookAtReadyLogsWhyItDeclined(t *testing.T) {
+	closes := func(net.Conn) {}
+	silent := func(conn net.Conn) { _, _ = conn.Read(make([]byte, 1)) }
+	ports := loopbackListeners(t, closes, silent, answer404)
+	binary, quiet, web := ports[0], ports[1], ports[2]
+	candidate := func(ip string) (*appv1alpha1.App, *corev1.Pod) {
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a"},
+			Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, PortMode: appv1alpha1.PortModeWebImageV1},
+			Status:     appv1alpha1.AppStatus{ImageNetwork: &appv1alpha1.ImageNetworkStatus{Image: "image@sha256:1", PrimaryPort: web, Ports: []int32{web}}},
+		}
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "web-1", Namespace: "tea-a", UID: "pod-1"},
+			Status:     corev1.PodStatus{PodIP: ip, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+		}
+		return app, pod
+	}
+	for _, tc := range []struct {
+		name    string
+		reader  ListenerSource
+		ip      string
+		declare []int32
+		port    int32
+		decline string
+		detail  []any
+	}{
+		{"no listener reader", nil, "127.0.0.1", nil, 0, declineNoReader, nil},
+		{"the reader's error", &cannedListeners{err: errors.New("connection reset")}, "127.0.0.1", nil, 0, declineReadFailed,
+			[]any{"error", "reading listeners on node : connection reset"}},
+		{"only reserved listeners", &cannedListeners{open: []int{18012, 19099}}, "127.0.0.1", nil, 0, declineNoCandidate, nil},
+		{"the probe's error", &cannedListeners{open: []int{int(web)}}, "pod-ip", nil, 0, declineProbeFailed,
+			[]any{"error", "httpport: a numeric pod IP is required"}},
+		{"no listener answers HTTP", &cannedListeners{open: []int{int(binary)}}, "127.0.0.1", []int32{binary}, 0, declineNoHTTP, nil},
+		{"a lower listener", &cannedListeners{open: []int{int(binary), int(web)}}, "127.0.0.1", nil, 0, declineLowerPort,
+			[]any{"lowest", binary, "found", web}},
+		{"a port that has not answered", &cannedListeners{open: []int{int(quiet), int(web)}}, "127.0.0.1", []int32{quiet, web}, 0, declineNotAnswering,
+			[]any{"unanswered", quiet}},
+		{"its lowest listener answers HTTP", &cannedListeners{open: []int{int(web)}}, "127.0.0.1", nil, web, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, pod := candidate(tc.ip)
+			if tc.declare != nil {
+				app.Status.ImageNetwork.Ports = tc.declare
+			}
+			r := &AppReconciler{}
+			if tc.reader != nil {
+				r.Listeners = tc.reader
+			}
+			look := r.lookAtReady(t.Context(), app, pod)
+			if look.port != tc.port || look.decline != tc.decline || !slices.Equal(look.detail, tc.detail) {
+				t.Fatalf("look = %+v, want port %d declined %q with %v", look, tc.port, tc.decline, tc.detail)
+			}
+			if again := r.lookAtReady(t.Context(), app, pod); again.port != 0 || again.decline != "" {
+				t.Fatalf("a second look at the same pod = %+v, want none", again)
+			}
+
+			var log capturedLog
+			ctx := log.into(t.Context())
+			r = &AppReconciler{}
+			if tc.reader != nil {
+				r.Listeners = tc.reader
+			}
+			for range 3 {
+				r.httpPortAtReady(ctx, app, pod)
+			}
+			lines := strings.Count(log.String(), "HTTP port left to the startup grace")
+			if want := min(len(tc.decline), 1); lines != want || tc.decline != "" && !strings.Contains(log.String(), `"decline"="`+tc.decline+`"`) {
+				t.Fatalf("logged %q, want %d line naming %q", log.String(), want, tc.decline)
+			}
+		})
+	}
+
+	t.Run("a candidate not Ready yet", func(t *testing.T) {
+		app, pod := candidate("127.0.0.1")
+		pod.Status.Conditions = nil
+		var log capturedLog
+		if port := (&AppReconciler{}).httpPortAtReady(log.into(t.Context()), app, pod); port != 0 || log.String() != "" {
+			t.Fatalf("port %d, logged %q; want nothing", port, log.String())
+		}
+	})
+
+	t.Run("a candidate chosen at Ready", func(t *testing.T) {
+		r, app, dep := detectFixture(t, time.Second, &cannedScanner{}, func(a *appv1alpha1.App, pod *corev1.Pod) {
+			a.Spec.Type, a.Spec.PortMode = appv1alpha1.TypeWebService, appv1alpha1.PortModeWebImageV1
+			a.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "image@sha256:1", PrimaryPort: web, Ports: []int32{web}}
+			pod.UID, pod.Status.PodIP = "pod-1", "127.0.0.1"
+			pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+		})
+		r.Listeners = &cannedListeners{open: []int{int(web)}}
+		var log capturedLog
+		r.selectWebImageHTTP(log.into(t.Context()), app, dep)
+		want := `"msg"="Detected HTTP on port ` + strconv.Itoa(int(web)) + `; serving it"`
+		if len(log.lines) != 1 || !strings.Contains(log.lines[0], want) {
+			t.Fatalf("logged %q, want the one line %s", log.String(), want)
 		}
 	})
 }

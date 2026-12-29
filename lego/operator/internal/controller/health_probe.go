@@ -25,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/healthprobe"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -41,7 +42,10 @@ import (
 // image volumes, the app container mounts it straight out of bex's image
 // (healthProbeImageVolume). A service with no path keeps the TCP probe, except
 // a first web image release still discovering its HTTP port, which checks any
-// open port with the same helper (w4/m350).
+// open port with the same helper (w4/m350). A web image release with a path
+// whose HTTP port is still being discovered checks the path on the port
+// discovery would choose, naming no port (healthProbeDiscoveryHandler,
+// w22/m1236), so neither changes its template once the port is chosen.
 const (
 	healthProbeVolumeName = "bex-health"
 	healthProbeMountPath  = "/bex-health"
@@ -59,13 +63,30 @@ const (
 // The Host header and path travel as arguments, so the three probes still
 // cannot disagree. A zero host sends the pod address, as the HTTP probe did.
 func healthProbeExecHandler(path string, port int, host string) corev1.ProbeHandler {
-	command := []string{healthProbeBinary, "check",
-		"--port", strconv.Itoa(port), "--path", path,
-		"--timeout", (time.Duration(healthCheckTimeoutSeconds) * time.Second).String()}
+	return healthProbeCheckHandler(path, host, "--port", strconv.Itoa(port))
+}
+
+// healthProbeCheckHandler is the helper's "check" of path with Host host on
+// the port the flags of target name.
+func healthProbeCheckHandler(path, host string, target ...string) corev1.ProbeHandler {
+	command := append([]string{healthProbeBinary, "check"}, target...)
+	command = append(command, "--path", path, "--timeout", (time.Duration(healthCheckTimeoutSeconds) * time.Second).String())
 	if host != "" {
 		command = append(command, "--host", host)
 	}
 	return corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: command}}
+}
+
+// healthProbeDiscoveryHandler is healthProbeExecHandler for a web image
+// release whose HTTP port is still being discovered (w22/m1236). It names no
+// port: the helper checks path on the port discovery would choose, the lowest
+// of declared answering HTTP, else the lowest port the pod listens on that
+// does, bex's reserved ports aside. The candidate turns Ready on its real
+// port, where checking the provisional primary kept it unready until the
+// grace, and its template stays the same whichever port is chosen, so
+// choosing it rolls no second instance.
+func healthProbeDiscoveryHandler(path string, declared []int32, host string) corev1.ProbeHandler {
+	return healthProbeCheckHandler(path, host, "--ports", joinPorts(declared), "--skip", joinPorts(appv1alpha1.ReservedImagePorts()))
 }
 
 // healthProbeOpenPortHandler is Render's default check, "TCP socket probes to
@@ -74,14 +95,18 @@ func healthProbeExecHandler(path string, port int, host string) corev1.ProbeHand
 // sidecar ports aside. It names no port, so a first release's template stays
 // the same whichever port HTTP discovery chooses (w4/m350).
 func healthProbeOpenPortHandler() corev1.ProbeHandler {
-	reserved := appv1alpha1.ReservedImagePorts()
-	skip := make([]string, len(reserved))
-	for i, port := range reserved {
-		skip[i] = strconv.Itoa(int(port))
-	}
 	return corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{healthProbeBinary, "open-port",
-		"--skip", strings.Join(skip, ","),
+		"--skip", joinPorts(appv1alpha1.ReservedImagePorts()),
 		"--timeout", (time.Duration(healthCheckTimeoutSeconds) * time.Second).String()}}}
+}
+
+// joinPorts is ports as the helper's comma-separated list.
+func joinPorts(ports []int32) string {
+	fields := make([]string, len(ports))
+	for i, port := range ports {
+		fields[i] = strconv.Itoa(int(port))
+	}
+	return strings.Join(fields, ",")
 }
 
 // healthProbeDrainHandler is the preStop drain of an instance that may still
@@ -142,8 +167,33 @@ func healthProbeChecksOpenPort(exec *corev1.ExecAction) bool {
 	return exec != nil && len(exec.Command) >= 2 && exec.Command[0] == healthProbeBinary && exec.Command[1] == "open-port"
 }
 
+// healthProbeDiscoveryPorts reads the declared ports back off a check on the
+// port discovery would choose (healthProbeDiscoveryHandler's inverse); ok is
+// false for any other command, a check on a named port included.
+func healthProbeDiscoveryPorts(exec *corev1.ExecAction) (declared []int32, ok bool) {
+	if _, _, _, check := healthProbeExecArgs(exec); !check {
+		return nil, false
+	}
+	args := exec.Command[2:]
+	for i := 0; i+1 < len(args); i += 2 {
+		if args[i] != "--ports" {
+			continue
+		}
+		ports, err := healthprobe.ParsePorts(args[i+1])
+		if err != nil {
+			return nil, false
+		}
+		for _, port := range ports {
+			declared = append(declared, int32(port))
+		}
+		return declared, true
+	}
+	return nil, false
+}
+
 // healthProbeExecArgs reads the path, port and Host back off an exec health
-// probe (healthProbeExecHandler's inverse); ok is false for any other command.
+// probe (healthProbeExecHandler's and healthProbeDiscoveryHandler's inverse,
+// the latter's port 0); ok is false for any other command.
 func healthProbeExecArgs(exec *corev1.ExecAction) (path, host string, port int, ok bool) {
 	if exec == nil || len(exec.Command) < 2 || exec.Command[0] != healthProbeBinary || exec.Command[1] != "check" {
 		return "", "", 0, false

@@ -20,6 +20,10 @@ limitations under the License.
 // every same-host redirect (every relative Location) up to ten hops and scores
 // the final response, so a health path that answers 302 never became Ready.
 // This check makes one request, follows nothing, and scores that response.
+//
+// A web image whose HTTP port is still being discovered is checked on the port
+// discovery would choose (CheckPorts, w22/m1236), so its pod template, and its
+// probe with it, need not change once the port is chosen.
 package healthprobe
 
 import (
@@ -33,6 +37,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,6 +66,9 @@ const (
 	// NoOpenPorts is the any-open-port check finding nothing listening, as
 	// Render's port scan words it ("No open ports detected").
 	NoOpenPorts = TCPFailed + ": no open ports detected"
+	// NoHTTPPorts is CheckPorts finding listeners of which none answers HTTP,
+	// as Render's port scan words it ("No open HTTP ports detected").
+	NoHTTPPorts = HTTPFailed + ": no open HTTP ports detected"
 )
 
 // StatusFailure is the failure of an HTTP check that answered status.
@@ -83,8 +91,7 @@ func TimeoutFailure(kind string, timeout time.Duration) string {
 // Render's timeout of timeout, anything else as the error under the request
 // (the dial's "connect: connection refused"), without the URL.
 func requestFailure(err error, timeout time.Duration) error {
-	var netErr net.Error
-	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout() {
+	if timedOut(err) {
 		return errors.New(TimeoutFailure(HTTPFailed, timeout))
 	}
 	if urlErr := (*url.Error)(nil); errors.As(err, &urlErr) {
@@ -115,6 +122,35 @@ func parseCheckPath(path string) (*url.URL, error) {
 	return rel, nil
 }
 
+// ParsePorts reads the helper's comma-separated port list, "" naming none.
+func ParsePorts(list string) ([]int, error) {
+	var ports []int
+	for field := range strings.SplitSeq(list, ",") {
+		if field == "" {
+			continue
+		}
+		port, err := strconv.Atoi(field)
+		if err != nil {
+			return nil, err
+		}
+		ports = append(ports, port)
+	}
+	return ports, nil
+}
+
+// timedOut reports a request that ran out of time rather than got an answer.
+func timedOut(err error) bool {
+	var netErr net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// refused reports a request whose connection was never made: nothing listens
+// on the port for the address dialed.
+func refused(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
+}
+
 // Check makes one GET to http://addr:port<path> with Host header host (empty:
 // the URL's own), never following a redirect, and returns nil when the status
 // is healthy. The request is bounded by timeout, or by ctx when it ends
@@ -127,10 +163,81 @@ func Check(ctx context.Context, addr string, port int, path, host string, timeou
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	status, err := get(ctx, addr, port, rel, host)
+	if err != nil {
+		return requestFailure(err, timeout)
+	}
+	if !Healthy(status) {
+		return errors.New(StatusFailure(status))
+	}
+	return nil
+}
+
+// CheckPorts is Check on the port HTTP discovery would choose, for a web image
+// whose HTTP port is not known yet (w22/m1236): the lowest of declared that
+// answers HTTP, else the lowest port the pod listens on that does, the ports
+// of skip left out. That port's status decides, as Check's does. A port that
+// refuses the connection, closes it or answers another protocol is passed
+// over, as discovery passes over epmd and AMQP below RabbitMQ's management
+// port. Every port is asked the check's own GET of path, once: a GET / first
+// would reach the app's root on every check for as long as the release runs.
+// listening is read only when no declared port answers HTTP. The deadline is
+// the whole check's, so a port that accepts and stays silent fails it with
+// Render's timeout. Finding no HTTP port fails it with one line: Render's "no
+// open HTTP ports detected" when some port accepted, else the last port's
+// refusal, else NoOpenPorts when there was no port to try.
+func CheckPorts(ctx context.Context, addr string, declared []int, listening func() []int, skip []int, path, host string, timeout time.Duration) error {
+	rel, err := parseCheckPath(path)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	tried := slices.Clone(skip)
+	var lastRefusal error
+	accepted := false
+	for _, ports := range []func() []int{func() []int { return declared }, listening} {
+		if ports == nil {
+			continue
+		}
+		for _, port := range slices.Sorted(slices.Values(ports())) {
+			if slices.Contains(tried, port) {
+				continue
+			}
+			tried = append(tried, port)
+			status, err := get(ctx, addr, port, rel, host)
+			switch {
+			case err == nil && Healthy(status):
+				return nil
+			case err == nil:
+				return errors.New(StatusFailure(status))
+			case ctx.Err() != nil || timedOut(err):
+				return errors.New(TimeoutFailure(HTTPFailed, timeout))
+			case refused(err):
+				lastRefusal = err
+			default:
+				accepted = true
+			}
+		}
+	}
+	switch {
+	case accepted:
+		return errors.New(NoHTTPPorts)
+	case lastRefusal != nil:
+		return requestFailure(lastRefusal, timeout)
+	}
+	return errors.New(NoOpenPorts)
+}
+
+// get makes one GET of rel to http://addr:port with Host header host (empty:
+// the URL's own) and Render's User-Agent, never following a redirect, and
+// returns the status it answered. An error is no HTTP answer: a refused or
+// closed connection, another protocol's bytes, or ctx's end.
+func get(ctx context.Context, addr string, port int, rel *url.URL, host string) (int, error) {
 	target := url.URL{Scheme: "http", Host: net.JoinHostPort(addr, strconv.Itoa(port))}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	// The path is passed through as authored, query string included.
 	if rel != nil {
@@ -146,14 +253,11 @@ func Check(ctx context.Context, addr string, port int, path, host string, timeou
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return requestFailure(err, timeout)
+		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	if !Healthy(resp.StatusCode) {
-		return errors.New(StatusFailure(resp.StatusCode))
-	}
-	return nil
+	return resp.StatusCode, nil
 }
 
 // PodAddrs lists this pod's non-loopback unicast addresses, IPv4 first: the

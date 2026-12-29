@@ -17,6 +17,13 @@ limitations under the License.
 package controller
 
 import (
+	"fmt"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -25,6 +32,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -204,14 +212,132 @@ var _ = Describe("A first web image deploy on an undeclared port (w4/m350)", fun
 		Expect(apiequality.Semantic.DeepEqual(envtestDeployment(nn).Spec.Template, held)).To(BeTrue(), "the promoted release rolled again")
 	})
 
-	It("keeps the HTTP check on the chosen port for a service with a Health Check Path", func() {
+	It("keeps the check on the port discovery would choose for a service with a Health Check Path (w22/m1236)", func() {
 		nn, _, run := firstRelease("first-deploy-undeclared-health", func(a *appv1alpha1.App) { a.Spec.HealthCheckPath = "/health" })
+		first := envtestDeployment(nn).Spec.Template
+		simulateTemplatePod(nn, "first", true)
 		detect(nn, run)
-		for _, probe := range probesOf(envtestDeployment(nn).Spec.Template.Spec.Containers[0]) {
+		Expect(apiequality.Semantic.DeepEqual(envtestDeployment(nn).Spec.Template, first)).To(BeTrue(),
+			"choosing 10000 changed the template: %+v", envtestDeployment(nn).Spec.Template.Spec.Containers[0])
+		Expect(first.Spec.Containers[0].Ports).To(BeEmpty())
+		for _, probe := range probesOf(first.Spec.Containers[0]) {
 			path, _, port, ok := healthProbeExecArgs(probe.Exec)
 			Expect(ok).To(BeTrue())
 			Expect(path).To(Equal("/health"))
-			Expect(port).To(Equal(10000))
+			Expect(port).To(BeZero())
+			declared, discovers := healthProbeDiscoveryPorts(probe.Exec)
+			Expect(discovers).To(BeTrue())
+			Expect(declared).To(Equal([]int32{80}), "the ports the release was projected with, not 80 and the chosen 10000")
 		}
 	})
 })
+
+// A web image deploy with a Health Check Path whose image declares a port
+// nothing listens on below the one its server answers on (w22/m1236) checks
+// its path on the port discovery would choose. The candidate turns Ready on
+// its real port, the look at Ready chooses that port before the grace, and
+// the template does not change when it is chosen, so each deploy, the first
+// and a rolling one, rolls one ReplicaSet. Before, the check ran on the
+// provisional primary: the candidate stayed unready until the grace, and
+// choosing the port moved the check and the container ports, rolling a second.
+var _ = Describe("A web image deploy with a Health Check Path (w22/m1236)", func() {
+	It("chooses its port at Ready and rolls one template per deploy", func() {
+		const probeImage = "ghcr.io/bex-co/bex@sha256:1111"
+		closed, served := closedBelowHTTPPort()
+		exposed := func(ports ...int32) string {
+			keys := make([]string, len(ports))
+			for i, port := range ports {
+				keys[i] = fmt.Sprintf(`"%d/tcp":{}`, port)
+			}
+			return strings.Join(keys, ",")
+		}
+		nn := types.NamespacedName{Name: "health-path-discovered-port", Namespace: "default"}
+		r := &AppReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes, BackupHelperImage: probeImage,
+			HTTPClient: imageConfigRegistry(GinkgoT(), exposed(closed, served)),
+			Listeners:  &cannedListeners{open: []int{int(served)}},
+		}
+		run := func() (ctrl.Result, error) { return r.Reconcile(ctx, reconcile.Request{NamespacedName: nn}) }
+		Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: nn.Name, Namespace: nn.Namespace},
+			Spec: appv1alpha1.AppSpec{
+				Image: "docker.io/traefik/whoami:v1.10", Type: appv1alpha1.TypeWebService,
+				PortMode: appv1alpha1.PortModeWebImageV1, Replicas: 1, HealthCheckPath: "/health",
+			},
+		})).To(Succeed())
+		DeferCleanup(func() { deleteOwner(ctx, envtestApp(nn), run) })
+
+		deploy := func(hash, revision string) {
+			GinkgoHelper()
+			reconcileToFixedPoint(run)
+			Expect(webImageHTTPSelectionPending(envtestApp(nn))).To(BeTrue(), "the test must exercise a pending discovery")
+			template := envtestDeployment(nn).Spec.Template
+			Expect(template.Labels[labelRevision]).To(Equal(revision))
+			c := template.Spec.Containers[0]
+			Expect(c.Ports).To(BeEmpty(), "discovery may still move the primary")
+			for _, probe := range probesOf(c) {
+				declared, ok := healthProbeDiscoveryPorts(probe.Exec)
+				Expect(ok).To(BeTrue(), "probe %+v: want the check on the port discovery would choose", probe.ProbeHandler)
+				Expect(declared).To(Equal([]int32{closed, served}))
+			}
+
+			By("the candidate is Ready on its real port, which the look at Ready chooses before the grace")
+			startCandidate(nn, hash)
+			reconcileToFixedPoint(run)
+			network := envtestApp(nn).Status.ImageNetwork
+			Expect(network.HTTPSelection).To(Equal(appv1alpha1.HTTPSelectionDetected))
+			Expect(network.PrimaryPort).To(Equal(served))
+			markEnvtestDeploymentReady(nn)
+			reconcileToFixedPoint(run)
+
+			By("choosing the port and going live leave the template: one ReplicaSet")
+			Expect(apiequality.Semantic.DeepEqual(envtestDeployment(nn).Spec.Template, template)).To(BeTrue(),
+				"the deploy's pod template changed: %+v", envtestDeployment(nn).Spec.Template.Spec.Containers[0])
+			app := envtestApp(nn)
+			Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
+			Expect(app.Status.ActiveRevision).To(Equal(revision))
+			assertImagePortService(nn, served)
+		}
+
+		deploy("first", "rev-1")
+
+		By("a new image over the serving release")
+		r.HTTPClient = imageConfigRegistry(GinkgoT(), exposed(served, closed))
+		app := envtestApp(nn)
+		app.Spec.Image = "docker.io/traefik/whoami:v1.11"
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		deploy("second", "rev-2")
+	})
+})
+
+// closedBelowHTTPPort is two loopback ports, the lower one nothing listens on
+// and the higher one answering HTTP 200 for as long as the spec runs.
+func closedBelowHTTPPort() (closed, served int32) {
+	GinkgoHelper()
+	ls := make([]net.Listener, 0, 2)
+	for range 2 {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		ls = append(ls, l)
+	}
+	slices.SortFunc(ls, func(a, b net.Listener) int { return a.Addr().(*net.TCPAddr).Port - b.Addr().(*net.TCPAddr).Port })
+	Expect(ls[0].Close()).To(Succeed())
+	go func() { _ = http.Serve(ls[1], http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {})) }()
+	DeferCleanup(func() { _ = ls[1].Close() })
+	return int32(ls[0].Addr().(*net.TCPAddr).Port), int32(ls[1].Addr().(*net.TCPAddr).Port)
+}
+
+// startCandidate writes the pod of the Deployment's current template as the
+// kubelet would a second after its app container started and passed its
+// check: Running and Ready on the loopback address the spec's listeners serve.
+func startCandidate(nn types.NamespacedName, hash string) {
+	GinkgoHelper()
+	pod := simulateTemplatePod(nn, hash, true)
+	Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(pod), pod)).To(Succeed())
+	pod.Status.Phase, pod.Status.PodIP = corev1.PodRunning, "127.0.0.1"
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+		Name: appContainerName, Image: "whoami", ImageID: "whoami", Ready: true, Started: new(true),
+		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(time.Now().Add(-time.Second))}},
+	}}
+	Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+}

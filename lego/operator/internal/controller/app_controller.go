@@ -8506,7 +8506,9 @@ func probeStallText(kind string, probe *corev1.Probe, restarts int32) string {
 		// the port (w8/259).
 		port, ok = probe.TCPSocket.Port.String(), true
 	}
-	if !ok {
+	if !ok || port == "" {
+		// A check on the port discovery would choose names none (w22/m1236):
+		// its stall keeps the path advice and names no port 0.
 		return appv1alpha1.OtherProbeStallReason(kind, restarts)
 	}
 	return appv1alpha1.ProbeStallReason(kind, tcp, path, port, restarts)
@@ -8567,12 +8569,16 @@ func probeHadTimeToFail(probe *corev1.Probe, startedAt time.Time) bool {
 }
 
 // probeGET is the path and port a GET probe checks, whether the kubelet sends
-// it or the exec health-probe helper does; ok is false for any other check.
+// it or the exec health-probe helper does, port "" when the helper checks the
+// port discovery would choose (w22/m1236); ok is false for any other check.
 func probeGET(probe *corev1.Probe) (path, port string, ok bool) {
 	if g := probe.HTTPGet; g != nil {
 		return g.Path, g.Port.String(), true
 	}
 	if path, _, port, ok := healthProbeExecArgs(probe.Exec); ok {
+		if port == 0 {
+			return path, "", true
+		}
 		return path, strconv.Itoa(port), true
 	}
 	return "", "", false

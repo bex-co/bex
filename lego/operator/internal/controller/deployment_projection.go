@@ -233,6 +233,12 @@ type deploymentParams struct {
 	// openPortCheck is a first web image release whose template must not
 	// depend on the HTTP port discovery chooses (checksAnyOpenPort, w4/m350).
 	openPortCheck bool
+	// discoveryCheck is a web image release with a Health Check Path whose
+	// template must not depend on the HTTP port discovery chooses: it checks
+	// the path on the port discovery would choose, trying discoveryPorts
+	// first (discoveryCheckPorts, w22/m1236).
+	discoveryCheck bool
+	discoveryPorts []int32
 	// managedOIDC is the release's token mounts (managed_oidc.go); the zero
 	// value for none.
 	managedOIDC oidcMounts
@@ -287,6 +293,13 @@ func (p deploymentParams) usesOpenPortCheck(app *appv1alpha1.App) bool {
 	return p.openPortCheck && p.usesHealthProbeBinary(app)
 }
 
+// pinsContainerPorts reports a pod template that lists its container ports:
+// not a worker's, and not one whose check names no port, so that HTTP
+// discovery moving the primary does not change the template.
+func (p deploymentParams) pinsContainerPorts(app *appv1alpha1.App) bool {
+	return !p.worker && !p.usesOpenPortCheck(app) && !p.discoveryCheck
+}
+
 // checksAnyOpenPort reports a release whose pod template must be the same
 // whichever port HTTP discovery chooses (w4/m350): the first release of a web
 // service whose image chooses its own HTTP port, with no Health Check Path.
@@ -300,16 +313,61 @@ func (p deploymentParams) usesOpenPortCheck(app *appv1alpha1.App) bool {
 // the same way (w4/m320): the hold and the Services' pin, not its probe, keep
 // it out of traffic until promotion, so discovery does not roll the template a
 // second time and start another instance. Later releases with a known port
-// keep the TCP probe on it.
+// keep the TCP probe on it. A release with a Health Check Path checks its path
+// on the port discovery would choose instead (discoveryCheckPorts, w22/m1236).
 func checksAnyOpenPort(stored corev1.PodTemplateSpec, app *appv1alpha1.App, p deploymentParams) bool {
-	if p.worker || p.healthProbeImage == "" || app.Spec.HTTPHealthCheckPath() != "" ||
-		!discoversWebImagePort(app) {
+	if !outlivesHTTPDiscovery(app, p) || app.Spec.HTTPHealthCheckPath() != "" {
 		return false
 	}
 	if stored.Labels[labelRevision] == releaseRevision(app) && storedChecksOpenPort(stored.Spec) {
 		return true
 	}
 	return app.Status.ActiveRevision == "" && app.Status.ServingNetwork == nil || webImageHTTPSelectionGuardsServing(app)
+}
+
+// discoveryCheckPorts is the declared ports a web image release with a Health
+// Check Path checks its path on first while its HTTP port is discovered, and
+// whether it does (w22/m1236). Checked on the provisional primary, such a
+// candidate stayed unready on a port nothing listened on until the grace, and
+// discovery then moved its probe and container ports, rolling a second
+// instance; under Recreate, a second outage. Checked on the port discovery
+// would choose, it turns Ready on its real port, the look at Ready
+// (httpPortAtReady) chooses that port, and the template, which pins no
+// container port, does not change. The release keeps the check, and the ports
+// its stored template carries, once that template carries it: discovery adds
+// an undeclared port it chooses to the network's ports. A release whose port
+// is known checks it by number.
+func discoveryCheckPorts(stored corev1.PodTemplateSpec, app *appv1alpha1.App, p deploymentParams) ([]int32, bool) {
+	if !outlivesHTTPDiscovery(app, p) || app.Spec.HTTPHealthCheckPath() == "" {
+		return nil, false
+	}
+	if stored.Labels[labelRevision] == releaseRevision(app) {
+		if declared, ok := storedDiscoveryPorts(stored.Spec); ok {
+			return declared, true
+		}
+	}
+	if !webImageHTTPSelectionPending(app) {
+		return nil, false
+	}
+	return slices.Clone(app.Status.ImageNetwork.Ports), true
+}
+
+// outlivesHTTPDiscovery reports a release whose check may have to name no port
+// so that its template outlives HTTP discovery: a web service whose image
+// chooses its own HTTP port, on an operator that can install its helper.
+func outlivesHTTPDiscovery(app *appv1alpha1.App, p deploymentParams) bool {
+	return !p.worker && p.healthProbeImage != "" && discoversWebImagePort(app)
+}
+
+// storedDiscoveryPorts is the declared ports a stored pod spec's app container
+// checks its path on while the port is discovered (discoveryCheckPorts).
+func storedDiscoveryPorts(spec corev1.PodSpec) ([]int32, bool) {
+	for _, c := range spec.Containers {
+		if c.Name == appContainerName && c.StartupProbe != nil {
+			return healthProbeDiscoveryPorts(c.StartupProbe.Exec)
+		}
+	}
+	return nil, false
 }
 
 // storedChecksOpenPort reports a stored pod spec whose app container checks any
@@ -478,7 +536,7 @@ func appContainerEnv(app *appv1alpha1.App, p deploymentParams) []corev1.EnvVar {
 // probeHost is the Host header its HTTP health probes send ("" for none).
 func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) corev1.Container {
 	var ports []corev1.ContainerPort
-	if !p.worker && !p.usesOpenPortCheck(app) {
+	if p.pinsContainerPorts(app) {
 		ports = []corev1.ContainerPort{{Name: servingPortName, ContainerPort: int32(p.port)}}
 		if app.Spec.HasImagePorts() && app.Status.ImageNetwork != nil {
 			ports = make([]corev1.ContainerPort, 0, len(app.Status.ImageNetwork.Ports))
@@ -554,6 +612,8 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 			switch {
 			case p.usesOpenPortCheck(app):
 				handler = healthProbeOpenPortHandler()
+			case p.discoveryCheck:
+				handler = healthProbeDiscoveryHandler(httpPath, p.discoveryPorts, probeHost)
 			case httpPath != "":
 				handler = healthProbeExecHandler(httpPath, p.port, probeHost)
 			}
@@ -829,6 +889,7 @@ func applyDeploymentSpec(dep *appsv1.Deployment, app *appv1alpha1.App, p deploym
 		probeHost = healthProbeHost(app, p.baseDomain)
 	}
 	p.openPortCheck = checksAnyOpenPort(dep.Spec.Template, app, p)
+	p.discoveryPorts, p.discoveryCheck = discoveryCheckPorts(dep.Spec.Template, app, p)
 	p.sshHelper = sshHelperEligible(app)
 	if p.launch == launchUnknown && servesImageProgram(dep.Spec.Template, app, p.image) {
 		p.launch = launchImage

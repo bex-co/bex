@@ -253,30 +253,76 @@ func (r *AppReconciler) selectWebImageHTTP(ctx context.Context, app *appv1alpha1
 // candidate is looked at once, when it is Ready, and only with its node's
 // reader, which names every listener: a sweep cannot tell a closed port from
 // one it missed, and a sweep per candidate is the load w6/m530 removed.
-// Render's reserved ports are no listener here, as in the scan.
+// Render's reserved ports are no listener here, as in the scan. A candidate
+// the look declines writes one operator log line saying why (w22/m1236), so a
+// deploy that waited the grace can be explained; a candidate not Ready yet,
+// or already looked at, is no decline and writes none.
 func (r *AppReconciler) httpPortAtReady(ctx context.Context, app *appv1alpha1.App, pod *corev1.Pod) int32 {
-	if r.Listeners == nil || !podReady(pod) {
-		return 0
+	look := r.lookAtReady(ctx, app, pod)
+	if look.decline != "" {
+		keysAndValues := append([]any{"app", app.Name, "pod", pod.Name, "decline", look.decline}, look.detail...)
+		logf.FromContext(ctx).Info("HTTP port left to the startup grace", keysAndValues...)
+	}
+	return look.port
+}
+
+// Why the look at Ready declined a candidate (readyLook.decline).
+const (
+	declineNoReader     = "no listener reader"
+	declineReadFailed   = "listener read failed"
+	declineNoCandidate  = "no listener outside the reserved ports"
+	declineProbeFailed  = "HTTP probe failed"
+	declineNoHTTP       = "no listener answers HTTP yet"
+	declineLowerPort    = "a lower listener is not the HTTP port"
+	declineNotAnswering = "a port has not answered yet"
+)
+
+// readyLook is what the look at Ready found: the port chosen, or why a
+// candidate it looked at was declined, with the ports or error that say so
+// as log key-values. Both are empty for a candidate it did not look at.
+type readyLook struct {
+	port    int32
+	decline string
+	detail  []any
+}
+
+// lookAtReady is httpPortAtReady's look, without its log line.
+func (r *AppReconciler) lookAtReady(ctx context.Context, app *appv1alpha1.App, pod *corev1.Pod) readyLook {
+	if !podReady(pod) {
+		return readyLook{}
 	}
 	key := app.Namespace + "/" + app.Name
 	if scanned, ok := r.httpReadyScanned.Load(key); ok && scanned.(types.UID) == pod.UID {
-		return 0
+		return readyLook{}
 	}
 	r.httpReadyScanned.Store(key, pod.UID)
+	if r.Listeners == nil {
+		return readyLook{decline: declineNoReader}
+	}
 	open, err := r.readerListeners(ctx, pod)
+	if err != nil {
+		return readyLook{decline: declineReadFailed, detail: []any{"error", err.Error()}}
+	}
 	candidates := httpCandidates(open.Ports)
-	if err != nil || len(candidates) == 0 {
-		return 0
+	if len(candidates) == 0 {
+		return readyLook{decline: declineNoCandidate}
 	}
 	host := healthProbeHost(app, r.BaseDomain)
 	found, err := httpport.Probe(ctx, pod.Status.PodIP, host, app.Status.ImageNetwork.Ports)
 	if err == nil && found.Port == 0 {
 		found, err = httpport.Probe(ctx, pod.Status.PodIP, host, candidates)
 	}
-	if err != nil || found.Port != candidates[0] || found.Unanswered != 0 {
-		return 0
+	switch {
+	case err != nil:
+		return readyLook{decline: declineProbeFailed, detail: []any{"error", err.Error()}}
+	case found.Unanswered != 0:
+		return readyLook{decline: declineNotAnswering, detail: []any{"unanswered", found.Unanswered}}
+	case found.Port == 0:
+		return readyLook{decline: declineNoHTTP}
+	case found.Port != candidates[0]:
+		return readyLook{decline: declineLowerPort, detail: []any{"lowest", candidates[0], "found", found.Port}}
 	}
-	return found.Port
+	return readyLook{port: found.Port}
 }
 
 // detectedWebHTTPPort is the deploy reason that names port as the release's

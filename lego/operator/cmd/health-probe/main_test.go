@@ -31,10 +31,11 @@ import (
 func fakeDrain(t *testing.T) *[]time.Duration {
 	t.Helper()
 	slept := &[]time.Duration{}
-	oldAddrs, oldSleep := podAddrs, drainSleep
+	oldAddrs, oldListening, oldSleep := podAddrs, listening, drainSleep
 	podAddrs = func() []string { return []string{"127.0.0.1"} }
+	listening = func() []int { return nil }
 	drainSleep = func(d time.Duration) { *slept = append(*slept, d) }
-	t.Cleanup(func() { podAddrs, drainSleep = oldAddrs, oldSleep })
+	t.Cleanup(func() { podAddrs, listening, drainSleep = oldAddrs, oldListening, oldSleep })
 	return slept
 }
 
@@ -75,6 +76,10 @@ func TestDrainWaitsOnlyForAPassingInstance(t *testing.T) {
 		wantSleep bool
 	}{
 		{"http check passes", []string{"--seconds", "60", "check", "--port", healthy, "--path", "/health"}, true},
+		{"http check on the discovered port passes", []string{"--seconds", "60", "check",
+			"--ports", closedPort(t) + "," + healthy, "--skip", "18012,18013,19099", "--path", "/health"}, true},
+		{"http check on the discovered port answers 500", []string{"--seconds", "60", "check",
+			"--ports", failing, "--path", "/health"}, false},
 		{"tcp check passes", []string{"--seconds", "60", "tcp", "--port", healthy}, true},
 		{"http check answers 500", []string{"--seconds", "60", "check", "--port", failing, "--path", "/health"}, false},
 		{"http check refused", []string{"--seconds", "60", "check", "--port", closedPort(t), "--path", "/health"}, false},
@@ -84,6 +89,7 @@ func TestDrainWaitsOnlyForAPassingInstance(t *testing.T) {
 		{"no check", []string{"--seconds", "60"}, false},
 		{"unknown check", []string{"--seconds", "60", "ping", "--port", healthy}, false},
 		{"bad check flag", []string{"--seconds", "60", "check", "--port", "x"}, false},
+		{"bad port list", []string{"--seconds", "60", "check", "--ports", "80,x", "--path", "/health"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			slept := fakeDrain(t)
@@ -139,6 +145,56 @@ func TestCheckPrintsOneLineInRendersWords(t *testing.T) {
 			}
 			if got := out.String(); got != tc.want+"\n" {
 				t.Fatalf("printed %q, want the one line %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// w22/m1236: "check --ports" runs the check on the port discovery would
+// choose, falling back to the pod's listeners, and prints its failure as one
+// line. A check names its port one way: --port or --ports, never both or
+// neither.
+func TestCheckOnTheDiscoveredPort(t *testing.T) {
+	fakeDrain(t)
+	healthy := serveStatus(t, http.StatusOK, 0)
+	unavailable := serveStatus(t, http.StatusServiceUnavailable, 0)
+	refused := closedPort(t)
+	listen := func(ports ...string) {
+		listening = func() []int {
+			out := make([]int, 0, len(ports))
+			for _, p := range ports {
+				n, _ := strconv.Atoi(p)
+				out = append(out, n)
+			}
+			return out
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		listening []string
+		code      int
+		printed   string
+	}{
+		{"a declared port answers", []string{"check", "--ports", refused + "," + healthy, "--path", "/health"}, nil, 0, ""},
+		{"a listener answers", []string{"check", "--ports", refused, "--skip", unavailable, "--path", "/health"},
+			[]string{unavailable, healthy}, 0, ""},
+		{"a declared port answers 503", []string{"check", "--ports", unavailable, "--path", "/health"}, []string{healthy}, 1,
+			"HTTP health check failed with status code 503\n"},
+		{"nothing listens", []string{"check", "--ports", refused, "--path", "/health"}, nil, 1,
+			"HTTP health check failed: dial tcp 127.0.0.1:" + refused + ": connect: connection refused\n"},
+		{"no declared port", []string{"check", "--ports", "", "--path", "/health"}, []string{healthy}, 0, ""},
+		{"both forms", []string{"check", "--port", healthy, "--ports", healthy, "--path", "/health"}, nil, 2, ""},
+		{"neither form", []string{"check", "--path", "/health"}, nil, 2, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listen(tc.listening...)
+			var out strings.Builder
+			old := failures
+			failures = &out
+			t.Cleanup(func() { failures = old })
+			if code := runCheck(tc.args); code != tc.code || out.String() != tc.printed {
+				t.Fatalf("exit %d printing %q, want %d printing %q", code, out.String(), tc.code, tc.printed)
 			}
 		})
 	}

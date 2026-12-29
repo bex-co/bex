@@ -23,8 +23,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -303,5 +305,231 @@ func TestInstallCopiesTheHelpersBesideIt(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(bare); len(entries) != 1 {
 		t.Fatalf("installed %v, want the probe alone", entries)
+	}
+}
+
+// loopbackPorts starts one loopback listener per handler, lowest port first,
+// and serves the i-th port with handlers[i]: nil for a port nothing listens
+// on, which is released before the call returns.
+func loopbackPorts(t *testing.T, handlers ...func(net.Listener)) []int {
+	t.Helper()
+	ls := make([]net.Listener, len(handlers))
+	for i := range ls {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ls[i] = l
+	}
+	slices.SortFunc(ls, func(a, b net.Listener) int { return a.Addr().(*net.TCPAddr).Port - b.Addr().(*net.TCPAddr).Port })
+	ports := make([]int, len(ls))
+	for i, l := range ls {
+		ports[i] = l.Addr().(*net.TCPAddr).Port
+		if handlers[i] == nil {
+			_ = l.Close()
+			continue
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		go handlers[i](l)
+	}
+	return ports
+}
+
+// answering serves status on every path and counts the requests for path.
+func answering(status int, path string, hits *atomic.Int32) func(net.Listener) {
+	return func(l net.Listener) {
+		_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == path && hits != nil {
+				hits.Add(1)
+			}
+			if status/100 == 3 {
+				w.Header().Set("Location", "/elsewhere")
+			}
+			w.WriteHeader(status)
+		}))
+	}
+}
+
+// binary is a listener that speaks another protocol: it writes AMQP's
+// protocol header to every connection and closes it, as RabbitMQ's 5672 does
+// to an HTTP request.
+func binary(l net.Listener) {
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		_, _ = conn.Write([]byte("AMQP\x00\x00\x09\x01"))
+		_ = conn.Close()
+	}
+}
+
+// silent accepts every connection and never answers it.
+func silent(t *testing.T) func(net.Listener) {
+	var mu sync.Mutex
+	var held []net.Conn
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range held {
+			_ = c.Close()
+		}
+	})
+	return func(l net.Listener) {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			held = append(held, conn)
+			mu.Unlock()
+		}
+	}
+}
+
+func listed(ports ...int) func() []int { return func() []int { return ports } }
+
+// w22/m1236: while a web image's HTTP port is discovered, its Health Check
+// Path is checked on the port discovery would choose: the lowest declared
+// port answering HTTP, else the lowest listener that does. A declared port
+// nothing listens on and a lower listener that speaks another protocol are
+// passed over, an undeclared listener answering HTTP below a declared one
+// does not take the check from it, and the request is the check's own GET of
+// the path, never a GET / first.
+func TestCheckPortsChecksThePortDiscoveryWouldChoose(t *testing.T) {
+	var hits, roots atomic.Int32
+	count := func(l net.Listener) {
+		_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				roots.Add(1)
+			}
+			if r.URL.Path == "/health" {
+				hits.Add(1)
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+	}
+
+	t.Run("a declared port nothing listens on, then a declared HTTP port", func(t *testing.T) {
+		hits.Store(0)
+		ports := loopbackPorts(t, nil, count)
+		if err := CheckPorts(t.Context(), "127.0.0.1", []int{ports[1], ports[0]}, listed(), nil, "/health", "", 2*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if hits.Load() != 1 || roots.Load() != 0 {
+			t.Fatalf("/health asked %d times and / %d, want the path once and never the root", hits.Load(), roots.Load())
+		}
+	})
+
+	t.Run("a lower listener that speaks another protocol", func(t *testing.T) {
+		hits.Store(0)
+		ports := loopbackPorts(t, binary, count)
+		if err := CheckPorts(t.Context(), "127.0.0.1", ports, listed(), nil, "/health", "", 2*time.Second); err != nil {
+			t.Fatalf("declared: %v", err)
+		}
+		if err := CheckPorts(t.Context(), "127.0.0.1", nil, listed(ports...), nil, "/health", "", 2*time.Second); err != nil {
+			t.Fatalf("listening: %v", err)
+		}
+		if hits.Load() != 2 {
+			t.Fatalf("/health asked %d times, want once per check", hits.Load())
+		}
+	})
+
+	t.Run("a lower undeclared HTTP listener and a declared port answering 503", func(t *testing.T) {
+		ports := loopbackPorts(t, answering(http.StatusOK, "/health", nil), answering(http.StatusServiceUnavailable, "/health", nil))
+		err := CheckPorts(t.Context(), "127.0.0.1", []int{ports[1]}, listed(ports...), nil, "/health", "", 2*time.Second)
+		if err == nil || err.Error() != "HTTP health check failed with status code 503" {
+			t.Fatalf("CheckPorts = %v, want the declared port's 503", err)
+		}
+	})
+
+	t.Run("no declared port listens and an undeclared listener answers 200", func(t *testing.T) {
+		ports := loopbackPorts(t, nil, answering(http.StatusOK, "/health", nil))
+		if err := CheckPorts(t.Context(), "127.0.0.1", []int{ports[0]}, listed(ports[1]), nil, "/health", "", 2*time.Second); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("a declared port that answers a redirect", func(t *testing.T) {
+		var elsewhere atomic.Int32
+		ports := loopbackPorts(t, answering(http.StatusFound, "/elsewhere", &elsewhere))
+		if err := CheckPorts(t.Context(), "127.0.0.1", ports, listed(), nil, "/health", "", 2*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if elsewhere.Load() != 0 {
+			t.Fatal("the redirect was followed")
+		}
+	})
+
+	t.Run("a skipped port that answers HTTP", func(t *testing.T) {
+		ports := loopbackPorts(t, answering(http.StatusOK, "/health", nil))
+		err := CheckPorts(t.Context(), "127.0.0.1", nil, listed(ports...), ports, "/health", "", 2*time.Second)
+		if err == nil || err.Error() != NoOpenPorts {
+			t.Fatalf("CheckPorts = %v, want %q: bex's own port is not the service's", err, NoOpenPorts)
+		}
+	})
+}
+
+// w22/m1236: a check on the port discovery would choose fails with one line
+// in Render's words: the timeout of a port that accepts and stays silent, which
+// ends the whole check, "no open HTTP ports detected" when listeners answer
+// another protocol, the refusal when nothing listens, and "no open ports
+// detected" when there is no port to try. Listening is read only when no
+// declared port answers HTTP.
+func TestCheckPortsWordsItsFailureAsRender(t *testing.T) {
+	never := func() []int { t.Error("listening read although a declared port answered HTTP"); return nil }
+	ports := loopbackPorts(t, silent(t), binary, nil, answering(http.StatusOK, "/health", nil))
+	quiet, other, closed, ok := ports[0], ports[1], ports[2], ports[3]
+	for _, tc := range []struct {
+		name      string
+		declared  []int
+		listening func() []int
+		want      string
+	}{
+		{"a silent declared port", []int{quiet, ok}, never, "HTTP health check failed (timed out after 0.2 seconds)"},
+		{"a listener of another protocol", []int{closed}, listed(other), NoHTTPPorts},
+		{"nothing listening", []int{closed}, listed(), "HTTP health check failed: dial tcp 127.0.0.1:" + strconv.Itoa(closed) + ": connect: connection refused"},
+		{"no port at all", nil, listed(), NoOpenPorts},
+		{"no listener reader", nil, nil, NoOpenPorts},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			err := CheckPorts(t.Context(), "127.0.0.1", tc.declared, tc.listening, nil, "/health", "", 200*time.Millisecond)
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("CheckPorts = %v, want %q", err, tc.want)
+			}
+			if elapsed := time.Since(start); elapsed > 2*time.Second {
+				t.Fatalf("the check took %s, past its timeout", elapsed)
+			}
+		})
+	}
+	if err := CheckPorts(t.Context(), "127.0.0.1", []int{ok}, never, nil, "/health", "", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPorts(t.Context(), "127.0.0.1", []int{ok}, never, nil, "health", "", time.Second); err == nil ||
+		err.Error() != HTTPFailed+": invalid health check path" {
+		t.Fatalf("an invalid path: %v", err)
+	}
+}
+
+// w22/m1236: a pod with only an IPv6 address is checked on it, the port joined
+// in brackets, as Check's is.
+func TestCheckPortsOnAnIPv6PodAddress(t *testing.T) {
+	l, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skip("no IPv6 loopback:", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	var host atomic.Value
+	go func() {
+		_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { host.Store(r.Host) }))
+	}()
+	port := l.Addr().(*net.TCPAddr).Port
+	if err := CheckPorts(t.Context(), "::1", nil, listed(port), nil, "/health", "", 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := host.Load(), "[::1]:"+strconv.Itoa(port); got != want {
+		t.Fatalf("Host %v, want %q", got, want)
 	}
 }

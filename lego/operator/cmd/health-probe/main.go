@@ -18,7 +18,10 @@ limitations under the License.
 // as an exec probe on a service with a Health Check Path (w8/m133;
 // internal/healthprobe). "install DEST" copies this binary into the pod's
 // shared volume (the init container); "check" runs one no-redirect request
-// and exits 0 for a 2xx/3xx answer; "open-port" exits 0 when the pod accepts a
+// and exits 0 for a 2xx/3xx answer, on --port or, for a web image whose HTTP
+// port is still being discovered, on the port discovery would choose: the
+// lowest of --ports answering HTTP, else the lowest listener that does,
+// --skip aside (w22/m1236); "open-port" exits 0 when the pod accepts a
 // TCP connection on any port it listens on (w4/m350), Render's default check;
 // "tcp" exits 0 when the pod accepts a connection on one port, the kubelet's
 // TCP probe. "drain --seconds N CHECK…" is the preStop hook (w4/m353): it runs
@@ -34,18 +37,17 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/healthprobe"
 )
 
-// podAddrs, drainSleep and failures are seams for the tests. failures is
-// where a failed check prints its line; the kubelet keeps stdout and stderr
-// alike.
+// podAddrs, listening, drainSleep and failures are seams for the tests.
+// failures is where a failed check prints its line; the kubelet keeps stdout
+// and stderr alike.
 var (
 	podAddrs             = healthprobe.PodAddrs
+	listening            = healthprobe.Listening
 	drainSleep           = time.Sleep
 	failures   io.Writer = os.Stderr
 )
@@ -67,7 +69,8 @@ func checkContext(timeout time.Duration) (context.Context, context.CancelFunc) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: health-probe install DEST | check --port N --path P [--host H] [--timeout D]"+
+		fmt.Fprintln(os.Stderr, "usage: health-probe install DEST"+
+			" | check (--port N | --ports P,Q [--skip R,S]) --path P [--host H] [--timeout D]"+
 			" | open-port [--skip P,Q] [--timeout D] | tcp --port N [--timeout D] | drain --seconds N CHECK [ARGS…]")
 		os.Exit(2)
 	}
@@ -139,13 +142,31 @@ func podAddr() (string, bool) {
 	return addrs[0], true
 }
 
+// portListFlag defines a comma-separated port list flag on fs, recording in
+// set, unless it is nil, that it was given, even as "".
+func portListFlag(fs *flag.FlagSet, name, usage string, ports *[]int, set *bool) {
+	fs.Func(name, usage, func(list string) (err error) {
+		if set != nil {
+			*set = true
+		}
+		*ports, err = healthprobe.ParsePorts(list)
+		return err
+	})
+}
+
+// check runs the HTTP check on --port, or with --ports instead on the port
+// HTTP discovery would choose (healthprobe.CheckPorts). Exactly one is given.
 func check(args []string) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	port := fs.Int("port", 0, "container port")
+	var declared, skip []int
+	discovers := false
+	portListFlag(fs, "ports", "comma-separated declared ports, checked in place of --port", &declared, &discovers)
+	portListFlag(fs, "skip", "comma-separated ports that are not the service's", &skip, nil)
 	path := fs.String("path", "/", "request path and query")
 	host := fs.String("host", "", "Host header")
 	timeout := fs.Duration("timeout", 5*time.Second, "request timeout")
-	if err := fs.Parse(args); err != nil || *port <= 0 {
+	if err := fs.Parse(args); err != nil || *port < 0 || (*port > 0) == discovers {
 		return 2
 	}
 	addr, ok := podAddr()
@@ -154,7 +175,13 @@ func check(args []string) int {
 	}
 	ctx, cancel := checkContext(*timeout)
 	defer cancel()
-	if err := healthprobe.Check(ctx, addr, *port, *path, *host, *timeout); err != nil {
+	var err error
+	if discovers {
+		err = healthprobe.CheckPorts(ctx, addr, declared, listening, skip, *path, *host, *timeout)
+	} else {
+		err = healthprobe.Check(ctx, addr, *port, *path, *host, *timeout)
+	}
+	if err != nil {
 		_, _ = fmt.Fprintln(failures, err)
 		return 1
 	}
@@ -163,21 +190,11 @@ func check(args []string) int {
 
 func openPort(args []string) int {
 	fs := flag.NewFlagSet("open-port", flag.ContinueOnError)
-	skipList := fs.String("skip", "", "comma-separated ports that are not the service's")
+	var skip []int
+	portListFlag(fs, "skip", "comma-separated ports that are not the service's", &skip, nil)
 	timeout := fs.Duration("timeout", 5*time.Second, "check timeout")
 	if err := fs.Parse(args); err != nil {
 		return 2
-	}
-	var skip []int
-	for field := range strings.SplitSeq(*skipList, ",") {
-		if field == "" {
-			continue
-		}
-		port, err := strconv.Atoi(field)
-		if err != nil {
-			return 2
-		}
-		skip = append(skip, port)
 	}
 	addr, ok := podAddr()
 	if !ok {
@@ -185,7 +202,7 @@ func openPort(args []string) int {
 	}
 	ctx, cancel := checkContext(*timeout)
 	defer cancel()
-	if _, err := healthprobe.OpenPort(ctx, addr, healthprobe.Listening(), skip, *timeout); err != nil {
+	if _, err := healthprobe.OpenPort(ctx, addr, listening(), skip, *timeout); err != nil {
 		_, _ = fmt.Fprintln(failures, err)
 		return 1
 	}
