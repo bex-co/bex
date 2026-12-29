@@ -629,6 +629,17 @@ func (s *conformSandboxStore) StopSandboxExecution(_ context.Context, ws, execut
 	return nil
 }
 
+// TouchSandboxExecution refreshes an open record, as the PG store does.
+func (s *conformSandboxStore) TouchSandboxExecution(_ context.Context, ws, executionID string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.execs[executionID]; ok && e.WorkspaceID == ws && e.StoppedAt == nil {
+		e.SeenAt = &at
+		s.execs[executionID] = e
+	}
+	return nil
+}
+
 func (s *conformSandboxStore) StopOpenSandboxExecutions(context.Context, string, string, time.Time) error {
 	return nil
 }
