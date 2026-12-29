@@ -1,0 +1,1474 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Mon, 28 Dec 2026 17:30:00 -0800
+Subject: [PATCH 13/13] middlewares/compress, proxy/httputil: hold the codecs' memory
+ to a budget
+
+A gzip writer holds about 1.1 MiB, a brotli decoder its stream's window,
+up to 16 MiB, and about 2.8 MiB of tables, and a zstd decoder its window,
+up to 8 MiB, while its answer is open. bex's edge gzips a web service's
+answers and decodes the ones the app encoded.
+
+pkg/codecbudget is one budget of 256 MiB for the process, a quarter of
+it a workspace's at most. A gzip writer takes what it holds as its
+answer's body begins and gives it back once the handler has closed it,
+a brotli or zstd decoder as its stream declares its window, each of a
+zstd body's frames included, and until the body is closed. Both may fill
+half of the budget and of the share. Past that an answer is gzipped by
+klauspost's stateless writer, which holds about a quarter as much, and
+once the budget or the share is full it goes out as the app wrote it,
+its Vary the same. An answer whose decoder finds no room passes on in
+the app's own coding. gzip and deflate decoders hold 32 KiB and take
+nothing, so a client that names no coding still reads its answer
+decoded. An answer that finds room is what it was, byte for byte.
+
+The edge plugin's route instance names the workspace on the answer's
+header, under a key no server writes, and the
+compress middleware takes it off. bex_edge_codec_bytes,
+bex_edge_codec_limit_bytes and bex_edge_codec_fallbacks_total say what
+the codecs hold, the budget, and the answers that went on with a lighter
+codec or none.
+---
+ pkg/codecbudget/codecbudget.go                | 160 ++++++++++++
+ pkg/codecbudget/codecbudget_test.go           |  66 +++++
+ pkg/middlewares/compress/budget.go            |  95 +++++++
+ pkg/middlewares/compress/budget_test.go       | 232 ++++++++++++++++++
+ pkg/middlewares/compress/compress.go          |  10 +-
+ pkg/middlewares/compress/status.go            |  27 +-
+ pkg/middlewares/compress/vary.go              |   7 +-
+ pkg/observability/metrics/prometheus.go       |   8 +
+ .../metrics/prometheus_codecs.go              |  32 +++
+ .../metrics/prometheus_codecs_test.go         |  47 ++++
+ pkg/proxy/httputil/edgedecode.go              |  57 +++--
+ pkg/proxy/httputil/edgedecode_room.go         | 139 +++++++++++
+ pkg/proxy/httputil/edgedecode_room_test.go    | 228 +++++++++++++++++
+ pkg/testhelpers/open_answers.go               |  81 ++++++
+ 14 files changed, 1167 insertions(+), 22 deletions(-)
+ create mode 100644 pkg/codecbudget/codecbudget.go
+ create mode 100644 pkg/codecbudget/codecbudget_test.go
+ create mode 100644 pkg/middlewares/compress/budget.go
+ create mode 100644 pkg/middlewares/compress/budget_test.go
+ create mode 100644 pkg/observability/metrics/prometheus_codecs.go
+ create mode 100644 pkg/observability/metrics/prometheus_codecs_test.go
+ create mode 100644 pkg/proxy/httputil/edgedecode_room.go
+ create mode 100644 pkg/proxy/httputil/edgedecode_room_test.go
+ create mode 100644 pkg/testhelpers/open_answers.go
+
+diff --git a/pkg/codecbudget/codecbudget.go b/pkg/codecbudget/codecbudget.go
+new file mode 100644
+index 0000000..5f7cb69
+--- /dev/null
++++ b/pkg/codecbudget/codecbudget.go
+@@ -0,0 +1,160 @@
++// Package codecbudget bounds the memory Traefik's codecs hold at once (bex).
++//
++// A gzip writer and a brotli or zstd decoder hold their state for as long as
++// their answer is open. Each takes what it holds from the process's one
++// budget before it starts, a workspace at most a quarter of it, and an answer
++// whose codec finds no room goes on with a lighter one or with none.
++package codecbudget
++
++import (
++	"context"
++	"sync"
++	"sync/atomic"
++)
++
++const (
++	// limit is the most bytes every open codec holds at once.
++	limit = 256 << 20
++	// share: a workspace holds at most 1/share of the budget.
++	share = 4
++)
++
++// Mark is how much of the budget, and of a workspace's share of it, a codec
++// may fill: 1/Mark.
++type Mark int64
++
++const (
++	// Whole is all of it.
++	Whole Mark = 1
++	// Half is what the codecs that hold the most stop at, so that the rest
++	// is left to the light gzip writer.
++	Half Mark = 2
++)
++
++// Fallback is what an answer went on with when its codec found no room.
++type Fallback int
++
++const (
++	// Light is a gzip writer that keeps no state between writes.
++	Light Fallback = iota
++	// Plain is no compression.
++	Plain
++	// Encoded is the app's own coding, not decoded.
++	Encoded
++	// Fallbacks is how many there are.
++	Fallbacks
++)
++
++func (f Fallback) String() string {
++	return [...]string{"light", "plain", "encoded"}[f]
++}
++
++// Budget is what the codecs hold now, in all and per workspace.
++type Budget struct {
++	limit, share int64
++
++	mu          sync.Mutex
++	used        int64
++	byWorkspace map[string]int64
++
++	fellBack [Fallbacks]atomic.Int64
++}
++
++// New returns a budget of limit bytes, 1/share of it a workspace's at most.
++func New(limit, share int64) *Budget {
++	return &Budget{limit: limit, share: share, byWorkspace: map[string]int64{}}
++}
++
++// Process is the budget of every codec in the process.
++var Process = New(limit, share)
++
++// take reserves n bytes for workspace, and reports whether both the budget
++// and the workspace's share of it had them up to mark.
++func (b *Budget) take(workspace string, n int64, mark Mark) bool {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	most := b.limit / int64(mark)
++	if b.used+n > most || b.byWorkspace[workspace]+n > most/b.share {
++		return false
++	}
++	b.used += n
++	b.byWorkspace[workspace] += n
++	return true
++}
++
++// give returns n bytes workspace reserved.
++func (b *Budget) give(workspace string, n int64) {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	b.used -= n
++	if left := b.byWorkspace[workspace] - n; left > 0 {
++		b.byWorkspace[workspace] = left
++	} else {
++		delete(b.byWorkspace, workspace)
++	}
++}
++
++// Used returns the bytes held now.
++func (b *Budget) Used() int64 {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	return b.used
++}
++
++// Limit returns the most bytes held at once.
++func (b *Budget) Limit() int64 { return b.limit }
++
++// FellBack returns how many answers went on with f.
++func (b *Budget) FellBack(f Fallback) int64 { return b.fellBack[f].Load() }
++
++// workspaceKey is the context key of a request's workspace.
++type workspaceKey struct{}
++
++// WithWorkspace returns ctx naming the workspace whose share the codecs of
++// its request take. A request with none shares one share with every other
++// such request.
++func WithWorkspace(ctx context.Context, workspace string) context.Context {
++	return context.WithValue(ctx, workspaceKey{}, workspace)
++}
++
++// Charge is what one answer's codec holds of the budget. It is not safe for
++// concurrent use.
++type Charge struct {
++	budget    *Budget
++	workspace string
++	held      int64
++}
++
++// For returns the charge of a codec for ctx's request, which holds nothing
++// yet.
++func (b *Budget) For(ctx context.Context) *Charge {
++	workspace, _ := ctx.Value(workspaceKey{}).(string)
++	return &Charge{budget: b, workspace: workspace}
++}
++
++// Hold raises the charge to n bytes, and reports whether there was room up
++// to mark. A charge that holds as much already keeps what it holds.
++func (c *Charge) Hold(n int64, mark Mark) bool {
++	if n <= c.held {
++		return true
++	}
++	if !c.budget.take(c.workspace, n-c.held, mark) {
++		return false
++	}
++	c.held = n
++	return true
++}
++
++// Held returns the bytes the charge holds.
++func (c *Charge) Held() int64 { return c.held }
++
++// FellBack counts the charge's answer as one that went on with f.
++func (c *Charge) FellBack(f Fallback) { c.budget.fellBack[f].Add(1) }
++
++// Release gives back what the charge holds. A second call gives nothing.
++func (c *Charge) Release() {
++	if c.held > 0 {
++		c.budget.give(c.workspace, c.held)
++		c.held = 0
++	}
++}
+diff --git a/pkg/codecbudget/codecbudget_test.go b/pkg/codecbudget/codecbudget_test.go
+new file mode 100644
+index 0000000..3790511
+--- /dev/null
++++ b/pkg/codecbudget/codecbudget_test.go
+@@ -0,0 +1,66 @@
++package codecbudget
++
++import (
++	"sync"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++)
++
++// bex: a workspace holds at most its share, up to half of it for the codecs
++// that hold the most, every workspace together at most the budget, and what
++// is released is there again.
++func TestBudget(t *testing.T) {
++	budget := New(800, 4)
++	charge := func(workspace string) *Charge {
++		return budget.For(WithWorkspace(t.Context(), workspace))
++	}
++
++	a, light := charge("a"), charge("a")
++	assert.True(t, a.Hold(100, Half), "half of a workspace's 200")
++	assert.False(t, a.Hold(101, Half), "past half of its share")
++	assert.EqualValues(t, 100, a.Held(), "a refused charge keeps what it holds")
++	assert.True(t, a.Hold(40, Half), "a charge that holds as much")
++	assert.EqualValues(t, 100, budget.Used())
++	assert.True(t, light.Hold(100, Whole), "the other half")
++	assert.False(t, charge("a").Hold(1, Whole), "past its share")
++	assert.False(t, charge("a").Hold(1, Half))
++
++	b, c := charge("b"), charge("c")
++	assert.True(t, b.Hold(100, Half), "another workspace's share is its own")
++	assert.True(t, c.Hold(100, Half))
++	assert.EqualValues(t, 400, budget.Used())
++	assert.False(t, charge("d").Hold(1, Half), "past half of the budget")
++	d, e := charge("d"), charge("e")
++	assert.True(t, d.Hold(200, Whole))
++	assert.True(t, e.Hold(200, Whole))
++	assert.False(t, charge("f").Hold(1, Whole), "past the budget")
++
++	for _, held := range []*Charge{a, light, b, c, d, e} {
++		held.Release()
++		held.Release() // gives nothing more
++	}
++	assert.Zero(t, budget.Used())
++	assert.Empty(t, budget.byWorkspace)
++	assert.True(t, charge("a").Hold(200, Whole), "what was released is there again")
++}
++
++// bex: codecs that start and end at once never hold more than the budget.
++func TestBudgetIsSafeForConcurrentUse(t *testing.T) {
++	budget := New(1000, 4)
++	var wg sync.WaitGroup
++	for i := range 32 {
++		ctx := WithWorkspace(t.Context(), string(rune('a'+i%8)))
++		wg.Go(func() {
++			for range 1000 {
++				charge := budget.For(ctx)
++				charge.Hold(90, Half)
++				charge.Hold(120, Whole)
++				assert.LessOrEqual(t, budget.Used(), budget.Limit())
++				charge.Release()
++			}
++		})
++	}
++	wg.Wait()
++	assert.Zero(t, budget.Used())
++}
+diff --git a/pkg/middlewares/compress/budget.go b/pkg/middlewares/compress/budget.go
+new file mode 100644
+index 0000000..42049fa
+--- /dev/null
++++ b/pkg/middlewares/compress/budget.go
+@@ -0,0 +1,95 @@
++package compress
++
++import (
++	"io"
++	"mime"
++	"net/http"
++	"strconv"
++
++	"github.com/klauspost/compress/gzhttp"
++	"github.com/klauspost/compress/gzhttp/writer"
++	"github.com/klauspost/compress/gzhttp/writer/gzkp"
++	"github.com/klauspost/compress/gzip"
++	"github.com/traefik/traefik/v3/pkg/codecbudget"
++)
++
++// bex: a gzip writer holds about 1.1 MiB while its answer is open. The open
++// ones take it from the process's codec budget (pkg/codecbudget), in the
++// share of the workspace whose route the answer came through. Up to half of
++// the budget and of the share, an answer is gzipped as ever. Past that it
++// gets klauspost's stateless gzip, which holds about a quarter as much and
++// writes a page up to about 7% larger, and once the budget or the share is
++// full it goes out as the app wrote it. Its Vary is its type's all the same.
++const (
++	// gzipBytes is what a gzip writer holds, and lightGzipBytes a
++	// stateless one.
++	gzipBytes      = 1152 << 10
++	lightGzipBytes = 320 << 10
++)
++
++// edgeWorkspaceKey is the key under which the edge plugin's route instance
++// names its workspace on the answer's header before the request reaches the
++// middleware (deploy/gitops/charts/traefik-plugins/clientipheaders). Go's
++// server writes no key that holds a space, so none reaches a client.
++const edgeWorkspaceKey = "Edge Workspace"
++
++// nameWorkspace returns req with the workspace of its route, taken off the
++// answer's header, in its context, where the proxy behind the middleware
++// reads it too.
++func nameWorkspace(rw http.ResponseWriter, req *http.Request) *http.Request {
++	h := rw.Header()
++	named := h[edgeWorkspaceKey]
++	if len(named) == 0 {
++		return req
++	}
++	delete(h, edgeWorkspaceKey)
++	return req.WithContext(codecbudget.WithWorkspace(req.Context(), named[0]))
++}
++
++// charge takes what the answer's gzip writer will hold, once, as its body
++// begins and before its header is written, or has the gzip handler pass the
++// answer on as it came.
++func (w *gzipStatusWriter) charge() {
++	if w.charged || w.answer == nil {
++		return
++	}
++	w.charged = true
++	if !w.mayGzip() {
++		return
++	}
++	switch gzip := w.answer.gzip; {
++	case gzip.Hold(gzipBytes, codecbudget.Half):
++	case gzip.Hold(lightGzipBytes, codecbudget.Whole):
++		w.answer.light = true
++		gzip.FellBack(codecbudget.Light)
++	default:
++		w.Header()[gzhttp.HeaderNoCompression] = []string{"1"}
++		gzip.FellBack(codecbudget.Plain)
++	}
++}
++
++// mayGzip reports whether the gzip handler may gzip the answer: false only
++// for one it passes on whatever its body.
++func (w *gzipStatusWriter) mayGzip() bool {
++	h := w.Header()
++	if len(h[gzhttp.HeaderNoCompression]) > 0 || h.Get(contentEncoding) != "" || h.Get("Content-Range") != "" {
++		return false
++	}
++	if n, err := strconv.Atoi(h.Get(contentLength)); err == nil && n > 0 && n < w.minSize {
++		return false
++	}
++	mediaType, _, err := mime.ParseMediaType(h.Get(contentType))
++	return err != nil || w.answer.compressible(mediaType)
++}
++
++// budgetedGzip makes the gzip handler's writers: the light one for an answer
++// charge gave it.
++var budgetedGzip = writer.GzipWriterFactory{
++	Levels: gzkp.Levels,
++	New: func(rw io.Writer, level int) writer.GzipWriter {
++		if vw, ok := rw.(*varyWriter); ok && vw.light {
++			level = gzip.StatelessCompression
++		}
++		return gzkp.NewWriter(rw, level)
++	},
++}
+diff --git a/pkg/middlewares/compress/budget_test.go b/pkg/middlewares/compress/budget_test.go
+new file mode 100644
+index 0000000..8ac5a99
+--- /dev/null
++++ b/pkg/middlewares/compress/budget_test.go
+@@ -0,0 +1,232 @@
++package compress
++
++import (
++	"bytes"
++	"fmt"
++	"io"
++	"math/rand"
++	"net/http"
++	"net/http/httptest"
++	"strconv"
++	"testing"
++	"time"
++
++	"github.com/klauspost/compress/gzip"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/codecbudget"
++	"github.com/traefik/traefik/v3/pkg/config/dynamic"
++	"github.com/traefik/traefik/v3/pkg/testhelpers"
++)
++
++// budgetEdge serves next through the middleware as the workspace the test
++// names in X-Workspace, as the edge plugin's route instance names it.
++func budgetEdge(t *testing.T, next http.Handler) *httptest.Server {
++	t.Helper()
++	handler, err := New(t.Context(), next, dynamic.Compress{
++		Encodings: []string{gzipName}, IncludedContentTypes: []string{"text/html"}, MinResponseBodyBytes: 48,
++	}, "test")
++	require.NoError(t, err)
++	edge := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		rw.Header()[edgeWorkspaceKey] = []string{req.Header.Get("X-Workspace")}
++		handler.ServeHTTP(rw, req)
++	}))
++	edge.EnableHTTP2 = true
++	edge.StartTLS()
++	t.Cleanup(edge.Close)
++	return edge
++}
++
++// page is n bytes of HTML that gzip makes about half as long.
++func page(n int) []byte {
++	random := rand.New(rand.NewSource(1))
++	var b bytes.Buffer
++	for b.Len() < n {
++		fmt.Fprintf(&b, "<li id=\"%d\">%x</li>\n", random.Int31(), random.Int63())
++	}
++	return b.Bytes()[:n]
++}
++
++// bex: however many answers are open, their gzip writers hold no more than
++// their workspace's share of the budget. Up to half of the share an answer is
++// gzipped as ever, then by the light writer, and past the share it goes out
++// as the app wrote it, with the same Vary, while another workspace's answer
++// is gzipped as ever. What the writers held is given back once the answers
++// end.
++func TestOpenAnswersStayUnderTheBudget(t *testing.T) {
++	body := page(4 << 20)
++	edge := budgetEdge(t, http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++		rw.Header().Set(contentType, "text/html; charset=utf-8")
++		_, _ = rw.Write(body)
++	}))
++	process := codecbudget.Process
++	share := process.Limit() / 4
++	light, plain := process.FellBack(codecbudget.Light), process.FellBack(codecbudget.Plain)
++	before := testhelpers.LiveHeap()
++
++	full := int(share / 2 / gzipBytes)
++	lighter := int((share - int64(full)*gzipBytes) / lightGzipBytes)
++	passed := 230 - full - lighter
++	answers, closeConn := testhelpers.OpenAnswers(t, edge.URL, full+lighter+passed,
++		http.Header{"Accept-Encoding": {"gzip"}, "X-Workspace": {"tea-open"}})
++	for i, answer := range answers {
++		want := gzipName
++		if i >= full+lighter {
++			want = ""
++		}
++		assert.Equal(t, want, answer.Get(contentEncoding), "answer %d", i)
++		assert.Equal(t, []string{acceptEncoding}, answer.Values(vary), "answer %d", i)
++	}
++	assert.EqualValues(t, lighter, process.FellBack(codecbudget.Light)-light)
++	assert.EqualValues(t, passed, process.FellBack(codecbudget.Plain)-plain)
++	assert.LessOrEqual(t, process.Used(), share)
++	// Every open answer holds about 0.1 MiB beside its writer.
++	assert.Less(t, testhelpers.LiveHeap()-before, share+int64(len(answers))*(192<<10), "what the open answers hold")
++
++	req := testhelpers.MustNewRequest(http.MethodGet, edge.URL, nil)
++	req.Header.Set(acceptEncoding, gzipName)
++	req.Header.Set("X-Workspace", "tea-other")
++	resp, err := edge.Client().Do(req)
++	require.NoError(t, err)
++	got, err := io.ReadAll(resp.Body)
++	require.NoError(t, err)
++	require.NoError(t, resp.Body.Close())
++	assert.Equal(t, gzipOnce(t, gzip.DefaultCompression, body), got, "another workspace's answer")
++
++	closeConn()
++	assert.Eventually(t, func() bool { return process.Used() == 0 }, 10*time.Second, 10*time.Millisecond)
++}
++
++// bex: a page under half its workspace's share of the budget is gzipped as
++// it always was, byte for byte, one past that by the light writer and one
++// past the share goes as the app wrote it. It decodes to the same page each
++// way, and says its coding depends on the client's.
++func TestAnAnswerPastTheBudgetReadsTheSame(t *testing.T) {
++	body := page(1 << 20)
++	edge := budgetEdge(t, http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++		rw.Header().Set(contentType, "text/html")
++		_, _ = rw.Write(body)
++	}))
++	read := func() (*http.Response, []byte) {
++		req := testhelpers.MustNewRequest(http.MethodGet, edge.URL, nil)
++		req.Header.Set(acceptEncoding, gzipName)
++		req.Header.Set("X-Workspace", "tea-same")
++		resp, err := edge.Client().Do(req)
++		require.NoError(t, err)
++		got, err := io.ReadAll(resp.Body)
++		require.NoError(t, err)
++		require.NoError(t, resp.Body.Close())
++		assert.Equal(t, "Accept-Encoding", resp.Header.Get(vary))
++		return resp, got
++	}
++	others := codecbudget.Process.For(codecbudget.WithWorkspace(t.Context(), "tea-same"))
++	defer others.Release()
++	process := codecbudget.Process
++	share := process.Limit() / 4
++
++	_, full := read()
++	assert.True(t, bytes.Equal(gzipOnce(t, gzip.DefaultCompression, body), full))
++	assert.True(t, bytes.Equal(body, gunzip(t, full)))
++
++	require.True(t, others.Hold(share/2, codecbudget.Half))
++	fell := process.FellBack(codecbudget.Light)
++	resp, light := read()
++	assert.Equal(t, gzipName, resp.Header.Get(contentEncoding))
++	assert.EqualValues(t, 1, process.FellBack(codecbudget.Light)-fell)
++	assert.True(t, bytes.Equal(body, gunzip(t, light)))
++
++	require.True(t, others.Hold(share, codecbudget.Whole))
++	resp, plain := read()
++	assert.Empty(t, resp.Header.Get(contentEncoding))
++	assert.True(t, bytes.Equal(body, plain))
++}
++
++func gunzip(t *testing.T, body []byte) []byte {
++	t.Helper()
++	zr, err := gzip.NewReader(bytes.NewReader(body))
++	require.NoError(t, err)
++	got, err := io.ReadAll(zr)
++	require.NoError(t, err)
++	return got
++}
++
++// gzipOnce is body gzipped by one write, as budgetEdge's app writes it.
++func gzipOnce(t *testing.T, level int, body []byte) []byte {
++	t.Helper()
++	var b bytes.Buffer
++	w, err := gzip.NewWriterLevel(&b, level)
++	require.NoError(t, err)
++	_, err = w.Write(body)
++	require.NoError(t, err)
++	require.NoError(t, w.Close())
++	return b.Bytes()
++}
++
++// bex: an answer takes room only when the middleware may gzip it: not for a
++// type it passes on, a body shorter than it gzips, a status Render's edge
++// does not gzip, an answer with no body yet or one the app encoded.
++func TestWhatTakesRoom(t *testing.T) {
++	long, short := page(8<<10), page(40)
++	testCases := []struct {
++		desc, contentType, contentEncoding string
++		status                             int
++		body                               []byte
++		sized                              bool
++		takes                              bool
++	}{
++		{desc: "a page", body: long, takes: true},
++		{desc: "a page with its length", body: long, sized: true, takes: true},
++		{desc: "a 404", status: http.StatusNotFound, body: long, takes: true},
++		{desc: "a type that does not parse", contentType: "text/html;;", body: long, takes: true},
++		{desc: "an image", contentType: "image/png", body: long},
++		{desc: "a short page with its length", body: short, sized: true},
++		{desc: "a 500", status: http.StatusInternalServerError, body: long},
++		{desc: "a page the app encoded", contentEncoding: brotliName, body: long},
++		{desc: "a stream that has sent nothing"},
++	}
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			used := codecbudget.Process.Used()
++			handler, err := New(t.Context(), http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++				rw.Header().Set(contentType, "text/html")
++				if test.contentType != "" {
++					rw.Header().Set(contentType, test.contentType)
++				}
++				if test.contentEncoding != "" {
++					rw.Header().Set(contentEncoding, test.contentEncoding)
++				}
++				if test.sized {
++					rw.Header().Set(contentLength, strconv.Itoa(len(test.body)))
++				}
++				if test.status != 0 {
++					rw.WriteHeader(test.status)
++				}
++				_, _ = rw.Write(test.body)
++				require.NoError(t, http.NewResponseController(rw).Flush())
++				assert.Equal(t, test.takes, codecbudget.Process.Used() > used, "while it is open")
++			}), dynamic.Compress{Encodings: []string{gzipName}, IncludedContentTypes: []string{"text/html"}, MinResponseBodyBytes: 48}, "test")
++			require.NoError(t, err)
++			req := testhelpers.MustNewRequest(http.MethodGet, "http://probe.onbex.co", nil)
++			req.Header.Set(acceptEncoding, gzipName)
++			handler.ServeHTTP(httptest.NewRecorder(), req)
++			assert.Equal(t, used, codecbudget.Process.Used(), "once it has ended")
++		})
++	}
++}
++
++// bex: a handler that panics, as the proxy does when a client goes away
++// partway through an answer, gives back what its writer held.
++func TestAPanicGivesTheRoomBack(t *testing.T) {
++	used := codecbudget.Process.Used()
++	handler, err := New(t.Context(), http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++		rw.Header().Set(contentType, "text/html")
++		_, _ = rw.Write(page(8 << 10))
++		assert.Greater(t, codecbudget.Process.Used(), used)
++		panic(http.ErrAbortHandler)
++	}), dynamic.Compress{Encodings: []string{gzipName}}, "test")
++	require.NoError(t, err)
++	req := testhelpers.MustNewRequest(http.MethodGet, "http://probe.onbex.co", nil)
++	req.Header.Set(acceptEncoding, gzipName)
++	assert.PanicsWithValue(t, http.ErrAbortHandler, func() { handler.ServeHTTP(httptest.NewRecorder(), req) })
++	assert.Equal(t, used, codecbudget.Process.Used())
++}
+diff --git a/pkg/middlewares/compress/compress.go b/pkg/middlewares/compress/compress.go
+index 4ec8b32..e6dd9cf 100644
+--- a/pkg/middlewares/compress/compress.go
++++ b/pkg/middlewares/compress/compress.go
+@@ -11,6 +11,7 @@ import (
+ 	"github.com/andybalholm/brotli"
+ 	"github.com/klauspost/compress/gzhttp"
+ 	"github.com/klauspost/compress/zstd"
++	"github.com/traefik/traefik/v3/pkg/codecbudget"
+ 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
+ 	"github.com/traefik/traefik/v3/pkg/middlewares"
+ )
+@@ -137,6 +138,7 @@ func (c *compress) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 	// bex: every answer's Vary is its type's, whichever way it goes
+ 	// (w8-routine/522), or Cloudflare's when the app encoded it
+ 	// (w8-routine/528), and its framing Render's edge's (w8-routine/531).
++	req = nameWorkspace(rw, req)
+ 	vw := newVaryWriter(rw, c.compressible, req)
+ 	defer vw.setVary(http.StatusOK)
+ 	rw = vw
+@@ -200,6 +202,10 @@ func (c *compress) chooseHandler(typ string, rw http.ResponseWriter, req *http.R
+ 	}
+ 	if vw, ok := rw.(*varyWriter); ok {
+ 		vw.handled()
++		// bex: what the gzip writer holds is given back once the handler
++		// has closed it, however the request ends (budget.go).
++		vw.gzip = codecbudget.Process.For(req.Context())
++		defer vw.gzip.Release()
+ 	}
+ 	handler.ServeHTTP(rw, req)
+ }
+@@ -221,12 +227,14 @@ func (c *compress) newGzipHandler() (http.Handler, error) {
+ 	if len(c.includes) > 0 {
+ 		wrapper, err = gzhttp.NewWrapper(
+ 			gzhttp.EnableZstd(false),
++			gzhttp.Implementation(budgetedGzip),
+ 			gzhttp.ContentTypes(c.includes),
+ 			gzhttp.MinSize(c.minSize),
+ 		)
+ 	} else {
+ 		wrapper, err = gzhttp.NewWrapper(
+ 			gzhttp.EnableZstd(false),
++			gzhttp.Implementation(budgetedGzip),
+ 			gzhttp.ExceptContentTypes(c.excludes),
+ 			gzhttp.MinSize(c.minSize),
+ 		)
+@@ -238,7 +246,7 @@ func (c *compress) newGzipHandler() (http.Handler, error) {
+ 
+ 	// bex: gzip only an answer whose status Render's edge gzips
+ 	// (w8-routine/529).
+-	return wrapper(gzipStatuses(c.next)), nil
++	return wrapper(gzipStatuses(c.next, c.minSize)), nil
+ }
+ 
+ func (c *compress) newBrotliHandler(middlewareName string) (http.Handler, error) {
+diff --git a/pkg/middlewares/compress/status.go b/pkg/middlewares/compress/status.go
+index df2aece..7f7ba8b 100644
+--- a/pkg/middlewares/compress/status.go
++++ b/pkg/middlewares/compress/status.go
+@@ -28,19 +28,33 @@ type gzipStatusWriter struct {
+ 	// decided is set once the answer's final status is known: its first
+ 	// final WriteHeader, or a Write or Flush before one, which is a 200.
+ 	decided bool
++
++	// answer is the writer behind the gzip handler, whose charge the gzip
++	// writer's memory goes to, taken once, at the first byte of body
++	// (budget.go). minSize is the shortest body the handler gzips.
++	answer  *varyWriter
++	minSize int
++	charged bool
+ }
+ 
+ // gzipStatuses has next answer through a gzipStatusWriter when the gzip
+ // handler may encode the answer. The writer it hands a request it does not
+ // encode, gzhttp's NoGzipResponseWriter, takes the mark out only at its
+ // first write, which an interim answer can be, so it gets none.
+-func gzipStatuses(next http.Handler) http.Handler {
++func gzipStatuses(next http.Handler, minSize int) http.Handler {
+ 	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+-		switch rw.(type) {
+-		case *gzhttp.GzipResponseWriter, gzhttp.GzipResponseWriterWithCloseNotify:
+-			rw = &gzipStatusWriter{ResponseWriter: rw}
++		var gw *gzhttp.GzipResponseWriter
++		switch w := rw.(type) {
++		case *gzhttp.GzipResponseWriter:
++			gw = w
++		case gzhttp.GzipResponseWriterWithCloseNotify:
++			gw = w.GzipResponseWriter
++		default:
++			next.ServeHTTP(rw, req)
++			return
+ 		}
+-		next.ServeHTTP(rw, req)
++		answer, _ := gw.ResponseWriter.(*varyWriter)
++		next.ServeHTTP(&gzipStatusWriter{ResponseWriter: rw, answer: answer, minSize: minSize}, req)
+ 	})
+ }
+ 
+@@ -74,6 +88,9 @@ func (w *gzipStatusWriter) WriteHeader(code int) {
+ 
+ func (w *gzipStatusWriter) Write(p []byte) (int, error) {
+ 	w.decide(http.StatusOK)
++	if len(p) > 0 {
++		w.charge()
++	}
+ 	return w.ResponseWriter.Write(p)
+ }
+ 
+diff --git a/pkg/middlewares/compress/vary.go b/pkg/middlewares/compress/vary.go
+index 68d9bd1..03bde7a 100644
+--- a/pkg/middlewares/compress/vary.go
++++ b/pkg/middlewares/compress/vary.go
+@@ -8,6 +8,7 @@ import (
+ 	"slices"
+ 	"sync"
+ 
++	"github.com/traefik/traefik/v3/pkg/codecbudget"
+ 	"golang.org/x/net/http/httpguts"
+ )
+ 
+@@ -52,7 +53,11 @@ type varyWriter struct {
+ 	// headGzip is whether the request is a HEAD whose client the
+ 	// middleware would gzip a GET's answer for (bex w8-routine/540).
+ 	headGzip bool
+-	once     sync.Once
++	// gzip is what the answer's gzip writer holds of the process's codec
++	// budget, and light whether it is the light one (budget.go).
++	gzip  *codecbudget.Charge
++	light bool
++	once  sync.Once
+ }
+ 
+ const (
+diff --git a/pkg/observability/metrics/prometheus.go b/pkg/observability/metrics/prometheus.go
+index cd6272b..16252fa 100644
+--- a/pkg/observability/metrics/prometheus.go
++++ b/pkg/observability/metrics/prometheus.go
+@@ -101,6 +101,14 @@ func RegisterPrometheus(ctx context.Context, config *otypes.Prometheus) Registry
+ 			log.Ctx(ctx).Warn().Msg("bex_edge_drained is already registered")
+ 		}
+ 	}
++	// bex: what the codecs hold in memory (prometheus_codecs.go).
++	for _, collector := range edgeCodecs {
++		if err := promRegistry.Register(collector); err != nil {
++			if _, ok := errors.AsType[stdprometheus.AlreadyRegisteredError](err); !ok {
++				log.Ctx(ctx).Warn().Err(err).Msg("The codec budget's metrics are not registered")
++			}
++		}
++	}
+ 	// bex: and the drained file a plugin's meter reads, which an earlier
+ 	// container may have left (prometheus_drained_file.go, w37/064).
+ 	ClearDrainedFile()
+diff --git a/pkg/observability/metrics/prometheus_codecs.go b/pkg/observability/metrics/prometheus_codecs.go
+new file mode 100644
+index 0000000..bcd2094
+--- /dev/null
++++ b/pkg/observability/metrics/prometheus_codecs.go
+@@ -0,0 +1,32 @@
++package metrics
++
++import (
++	stdprometheus "github.com/prometheus/client_golang/prometheus"
++	"github.com/traefik/traefik/v3/pkg/codecbudget"
++)
++
++// bex: what the process's codecs hold of their memory budget
++// (pkg/codecbudget), the budget, and the answers that went on with a lighter
++// codec or none because it, or their workspace's share of it, was full.
++var edgeCodecs = codecCollectors(codecbudget.Process)
++
++func codecCollectors(budget *codecbudget.Budget) []stdprometheus.Collector {
++	collectors := []stdprometheus.Collector{
++		stdprometheus.NewGaugeFunc(stdprometheus.GaugeOpts{
++			Name: "bex_edge_codec_bytes",
++			Help: "Memory the open answers' gzip writers and brotli and zstd decoders hold now.",
++		}, func() float64 { return float64(budget.Used()) }),
++		stdprometheus.NewGaugeFunc(stdprometheus.GaugeOpts{
++			Name: "bex_edge_codec_limit_bytes",
++			Help: "The most memory the codecs hold at once.",
++		}, func() float64 { return float64(budget.Limit()) }),
++	}
++	for f := range codecbudget.Fallbacks {
++		collectors = append(collectors, stdprometheus.NewCounterFunc(stdprometheus.CounterOpts{
++			Name:        "bex_edge_codec_fallbacks_total",
++			Help:        "Answers whose codec found no room: gzipped by the light writer, sent plain, or passed on in the app's coding.",
++			ConstLabels: stdprometheus.Labels{"to": f.String()},
++		}, func() float64 { return float64(budget.FellBack(f)) }))
++	}
++	return collectors
++}
+diff --git a/pkg/observability/metrics/prometheus_codecs_test.go b/pkg/observability/metrics/prometheus_codecs_test.go
+new file mode 100644
+index 0000000..0b54190
+--- /dev/null
++++ b/pkg/observability/metrics/prometheus_codecs_test.go
+@@ -0,0 +1,47 @@
++package metrics
++
++import (
++	"strings"
++	"testing"
++
++	stdprometheus "github.com/prometheus/client_golang/prometheus"
++	"github.com/prometheus/client_golang/prometheus/testutil"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/codecbudget"
++)
++
++// bex: a scrape reads what the codecs hold of their budget, and the answers
++// that went on with a lighter codec or none, one series for each way.
++func TestEdgeCodecs(t *testing.T) {
++	budget := codecbudget.New(1000, 4)
++	charge := budget.For(t.Context())
++	require.True(t, charge.Hold(200, codecbudget.Whole))
++	charge.FellBack(codecbudget.Plain)
++	charge.FellBack(codecbudget.Encoded)
++	charge.FellBack(codecbudget.Encoded)
++
++	registry := stdprometheus.NewPedanticRegistry()
++	for _, collector := range codecCollectors(budget) {
++		require.NoError(t, registry.Register(collector))
++	}
++	require.NoError(t, testutil.GatherAndCompare(registry, strings.NewReader(`
++# HELP bex_edge_codec_bytes Memory the open answers' gzip writers and brotli and zstd decoders hold now.
++# TYPE bex_edge_codec_bytes gauge
++bex_edge_codec_bytes 200
++# HELP bex_edge_codec_fallbacks_total Answers whose codec found no room: gzipped by the light writer, sent plain, or passed on in the app's coding.
++# TYPE bex_edge_codec_fallbacks_total counter
++bex_edge_codec_fallbacks_total{to="encoded"} 2
++bex_edge_codec_fallbacks_total{to="light"} 0
++bex_edge_codec_fallbacks_total{to="plain"} 1
++# HELP bex_edge_codec_limit_bytes The most memory the codecs hold at once.
++# TYPE bex_edge_codec_limit_bytes gauge
++bex_edge_codec_limit_bytes 1000
++`)))
++
++	charge.Release()
++	require.NoError(t, testutil.GatherAndCompare(registry, strings.NewReader(`
++# HELP bex_edge_codec_bytes Memory the open answers' gzip writers and brotli and zstd decoders hold now.
++# TYPE bex_edge_codec_bytes gauge
++bex_edge_codec_bytes 0
++`), "bex_edge_codec_bytes"))
++}
+diff --git a/pkg/proxy/httputil/edgedecode.go b/pkg/proxy/httputil/edgedecode.go
+index 6b39074..d997ebf 100644
+--- a/pkg/proxy/httputil/edgedecode.go
++++ b/pkg/proxy/httputil/edgedecode.go
+@@ -16,6 +16,7 @@ import (
+ 	"github.com/klauspost/compress/gzip"
+ 	"github.com/klauspost/compress/zlib"
+ 	"github.com/klauspost/compress/zstd"
++	"github.com/traefik/traefik/v3/pkg/codecbudget"
+ )
+ 
+ // bex (w8-routine/540): Render's edge, Cloudflare, asks every app for
+@@ -77,9 +78,16 @@ func decodeEncoded(res *http.Response, coding string) {
+ 	}
+ 	prefix, _ := body.Peek(body.Buffered())
+ 	complete := res.ContentLength >= 0 && int64(len(prefix)) >= res.ContentLength
+-	if decodes, err := decodesFromStart(coding, prefix, complete); !decodes {
+-		// A zstd frame wider than the edge decodes passes on as it came,
+-		// for a client that decodes it itself.
++	room := codecbudget.Process.For(res.Request.Context())
++	if decodes, err := decodesFromStart(coding, prefix, complete, room); !decodes {
++		room.Release()
++		// A body whose decoder finds no room, or a zstd frame wider than
++		// the edge decodes, passes on as it came, for a client that decodes
++		// it itself.
++		if errors.Is(err, errNoRoom) {
++			room.FellBack(codecbudget.Encoded)
++			return
++		}
+ 		if coding == "deflate" && takesCoding(acceptEncoding, "gzip") || errors.Is(err, zstd.ErrWindowSizeExceeded) {
+ 			return
+ 		}
+@@ -89,7 +97,7 @@ func decodeEncoded(res *http.Response, coding string) {
+ 	res.Header.Del("Content-Encoding")
+ 	res.Header.Del("Content-Length")
+ 	res.ContentLength = -1
+-	res.Body = &edgeBody{Reader: &decoding{coding: coding, src: body}, body: app}
++	res.Body = &edgeBody{Reader: &decoding{coding: coding, src: body, room: room}, body: app}
+ }
+ 
+ // askedGzipKey is the context key of an app's request for which the proxy
+@@ -117,10 +125,12 @@ func askedForGzip(req *http.Request) bool {
+ 	return asked
+ }
+ 
+-// newEdgeDecoder returns a reader of src decoded from coding. zstd's window
+-// is held to the 8 MiB a client must support for HTTP (RFC 9659), as
+-// browsers hold it, so that no app's frame makes the edge hold more.
+-func newEdgeDecoder(coding string, src io.Reader) (io.ReadCloser, error) {
++// newEdgeDecoder returns a reader of src decoded from coding, once room has
++// what a brotli or zstd decoder holds for the window its stream declares
++// (edgedecode_room.go). zstd's window is held to the 8 MiB a client must
++// support for HTTP (RFC 9659), as browsers hold it, so that no app's frame
++// makes the edge hold more.
++func newEdgeDecoder(coding string, src *bufio.Reader, room *codecbudget.Charge) (io.ReadCloser, error) {
+ 	switch coding {
+ 	case "gzip":
+ 		gz, err := gzip.NewReader(src)
+@@ -131,9 +141,16 @@ func newEdgeDecoder(coding string, src io.Reader) (io.ReadCloser, error) {
+ 	case "deflate":
+ 		return zlib.NewReader(src)
+ 	case "br":
++		first, err := src.Peek(1)
++		if err != nil {
++			return nil, err
++		}
++		if !room.Hold(brotliWindow(first[0])+brotliTables, codecbudget.Half) {
++			return nil, errNoRoom
++		}
+ 		return io.NopCloser(brotli.NewReader(src)), nil
+ 	default:
+-		dec, err := zstd.NewReader(src, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(8<<20))
++		dec, err := zstd.NewReader(&zstdFrames{src: src, room: room}, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(zstdMaxWindow))
+ 		if err != nil {
+ 			return nil, err
+ 		}
+@@ -144,9 +161,10 @@ func newEdgeDecoder(coding string, src io.Reader) (io.ReadCloser, error) {
+ // decodesFromStart reports whether prefix, the start of a body in coding
+ // (complete when it is the whole body), decodes: it yields a byte, or ends
+ // as the coding ends a body, or stops short of a body that goes on. When it
+-// does not, err says why.
+-func decodesFromStart(coding string, prefix []byte, complete bool) (bool, error) {
+-	dec, err := newEdgeDecoder(coding, bytes.NewReader(prefix))
++// does not, err says why. What the decoder of the whole body will hold is
++// then in room.
++func decodesFromStart(coding string, prefix []byte, complete bool, room *codecbudget.Charge) (bool, error) {
++	dec, err := newEdgeDecoder(coding, bufio.NewReader(bytes.NewReader(prefix)), room)
+ 	if err == nil {
+ 		var b [1]byte
+ 		var n int
+@@ -158,7 +176,14 @@ func decodesFromStart(coding string, prefix []byte, complete bool) (bool, error)
+ 			return true, nil
+ 		}
+ 	}
+-	return errors.Is(err, io.ErrUnexpectedEOF) && !complete, err
++	if !errors.Is(err, io.ErrUnexpectedEOF) || complete {
++		return false, err
++	}
++	// A prefix too short to declare its zstd window may declare any.
++	if coding == "zstd" && room.Held() == 0 && !room.Hold(zstdMaxWindow+zstdState, codecbudget.Half) {
++		return false, errNoRoom
++	}
++	return true, nil
+ }
+ 
+ // decoding reads src decoded from coding, its decoder made at the first
+@@ -166,14 +191,15 @@ func decodesFromStart(coding string, prefix []byte, complete bool) (bool, error)
+ // before the header goes out.
+ type decoding struct {
+ 	coding string
+-	src    io.Reader
++	src    *bufio.Reader
++	room   *codecbudget.Charge
+ 	dec    io.ReadCloser
+ 	err    error
+ }
+ 
+ func (d *decoding) Read(p []byte) (int, error) {
+ 	if d.dec == nil && d.err == nil {
+-		d.dec, d.err = newEdgeDecoder(d.coding, d.src)
++		d.dec, d.err = newEdgeDecoder(d.coding, d.src, d.room)
+ 	}
+ 	if d.err != nil {
+ 		return 0, d.err
+@@ -182,6 +208,7 @@ func (d *decoding) Read(p []byte) (int, error) {
+ }
+ 
+ func (d *decoding) Close() error {
++	defer d.room.Release()
+ 	if d.dec == nil {
+ 		return nil
+ 	}
+diff --git a/pkg/proxy/httputil/edgedecode_room.go b/pkg/proxy/httputil/edgedecode_room.go
+new file mode 100644
+index 0000000..d8c2e59
+--- /dev/null
++++ b/pkg/proxy/httputil/edgedecode_room.go
+@@ -0,0 +1,139 @@
++package httputil
++
++import (
++	"bufio"
++	"errors"
++	"io"
++	"math"
++
++	"github.com/klauspost/compress/zstd"
++	"github.com/traefik/traefik/v3/pkg/codecbudget"
++)
++
++// bex: a brotli or zstd decoder holds the window its stream declares, up to
++// 16 MiB and 8 MiB, while its answer is open. The open ones take it from the
++// process's codec budget (pkg/codecbudget), up to half of it, in the share of
++// the workspace whose route the answer came through. An answer whose decoder
++// finds no room passes on in the app's own coding, for a client that decodes
++// it itself. gzip and deflate hold 32 KiB and take none: the edge asks the
++// app for gzip itself for a client that names no coding, which must read the
++// body decoded.
++const (
++	// brotliTables is the most a brotli decoder holds beside its window:
++	// three groups of 256 Huffman tables, their context maps and its input.
++	brotliTables = 2816 << 10
++	// zstdMaxWindow is the widest zstd window the edge decodes, and
++	// zstdState what its decoder holds beside a window.
++	zstdMaxWindow = 8 << 20
++	zstdState     = 640 << 10
++)
++
++// errNoRoom is the error of a decoder the codec budget has no room for.
++var errNoRoom = errors.New("the codec budget has no room for the decoder")
++
++// brotliWindow returns the window a brotli stream's first byte declares
++// (RFC 7932, section 9.1).
++func brotliWindow(b byte) int64 {
++	switch {
++	case b&1 == 0:
++		return 1 << 16
++	case b>>1&7 != 0:
++		return 1 << (17 + b>>1&7)
++	case b>>4&7 != 0:
++		return 1 << (8 + b>>4&7)
++	default:
++		return 1 << 17
++	}
++}
++
++// zstdFrames passes a zstd body on to its decoder, and has room hold each
++// frame's window before the decoder reads the frame: a body is any number of
++// frames, and a later one may declare a wider window than the first.
++type zstdFrames struct {
++	src  *bufio.Reader
++	room *codecbudget.Charge
++	// left is what is left of the piece being passed on: a frame's header,
++	// or one of its blocks.
++	left int64
++	// inFrame is whether a block comes next, and checksum whether the
++	// frame's checksum follows its last one.
++	inFrame, checksum bool
++}
++
++func (z *zstdFrames) Read(p []byte) (int, error) {
++	if z.left == 0 {
++		if err := z.next(); err != nil {
++			return 0, err
++		}
++	}
++	n, err := z.src.Read(p[:min(int64(len(p)), z.left)])
++	z.left -= int64(n)
++	return n, err
++}
++
++// next reads what the next piece is, without taking it from src. A piece cut
++// short passes on, for the decoder to find it so.
++func (z *zstdFrames) next() error {
++	if z.inFrame {
++		return z.block()
++	}
++	var frame zstd.Header
++	for n := 5; ; n++ {
++		b, err := z.src.Peek(n)
++		if len(b) == 0 {
++			return err
++		}
++		decodeErr := frame.Decode(b)
++		if decodeErr == nil {
++			break
++		}
++		if !errors.Is(decodeErr, io.ErrUnexpectedEOF) {
++			return decodeErr
++		}
++		if err != nil {
++			z.left = math.MaxInt64
++			return nil
++		}
++	}
++	z.left = int64(frame.HeaderSize)
++	if frame.Skippable {
++		z.left += int64(frame.SkippableSize)
++		return nil
++	}
++	window := frame.WindowSize
++	if frame.SingleSegment {
++		window = frame.FrameContentSize
++	}
++	if window > zstdMaxWindow {
++		return zstd.ErrWindowSizeExceeded
++	}
++	if !z.room.Hold(int64(window)+zstdState, codecbudget.Half) {
++		return errNoRoom
++	}
++	z.inFrame, z.checksum = true, frame.HasCheckSum
++	return nil
++}
++
++// block reads what the next block of a frame is (RFC 8878, section 3.1.1.2):
++// whether it is the last, its type, and its size, which for a repeated byte
++// (type 1) is not its length.
++func (z *zstdFrames) block() error {
++	b, _ := z.src.Peek(3)
++	if len(b) < 3 {
++		z.left = math.MaxInt64
++		return nil
++	}
++	header := int64(b[0]) | int64(b[1])<<8 | int64(b[2])<<16
++	last, kind, size := header&1 == 1, header>>1&3, header>>3
++	if kind == 1 {
++		size = 1
++	}
++	z.left = 3 + size
++	if last {
++		z.inFrame = false
++		if z.checksum {
++			z.left += 4
++		}
++	}
++	return nil
++}
+diff --git a/pkg/proxy/httputil/edgedecode_room_test.go b/pkg/proxy/httputil/edgedecode_room_test.go
+new file mode 100644
+index 0000000..89e4a84
+--- /dev/null
++++ b/pkg/proxy/httputil/edgedecode_room_test.go
+@@ -0,0 +1,228 @@
++package httputil
++
++import (
++	"bufio"
++	"bytes"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"strings"
++	"testing"
++	"testing/iotest"
++	"time"
++
++	"github.com/andybalholm/brotli"
++	"github.com/klauspost/compress/zstd"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/codecbudget"
++	"github.com/traefik/traefik/v3/pkg/testhelpers"
++)
++
++// roomEdge serves app through the proxy, over HTTP/2, as the workspace the
++// request names in X-Workspace, as the compress middleware names it.
++func roomEdge(t *testing.T, app http.HandlerFunc) *httptest.Server {
++	t.Helper()
++	backend := httptest.NewServer(app)
++	t.Cleanup(backend.Close)
++	backendURL, err := url.Parse(backend.URL)
++	require.NoError(t, err)
++	proxy := buildSingleHostProxy(backendURL, true, false, 0, http.DefaultTransport, newBufferPool())
++	edge := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		proxy.ServeHTTP(rw, req.WithContext(codecbudget.WithWorkspace(req.Context(), req.Header.Get("X-Workspace"))))
++	}))
++	edge.EnableHTTP2 = true
++	edge.StartTLS()
++	t.Cleanup(edge.Close)
++	return edge
++}
++
++// readAs is edge's answer to a GET of path by workspace, asking for
++// acceptEncoding, "" for none.
++func readAs(t *testing.T, edge *httptest.Server, path, workspace, acceptEncoding string) (http.Header, []byte) {
++	t.Helper()
++	req := testhelpers.MustNewRequest(http.MethodGet, edge.URL+path, nil)
++	req.Header.Set("X-Workspace", workspace)
++	if acceptEncoding != "" {
++		req.Header.Set("Accept-Encoding", acceptEncoding)
++	}
++	client := edge.Client()
++	client.Transport.(*http.Transport).DisableCompression = true
++	res, err := client.Do(req)
++	require.NoError(t, err)
++	body, err := io.ReadAll(res.Body)
++	require.NoError(t, err)
++	require.NoError(t, res.Body.Close())
++	return res.Header, body
++}
++
++// bex: however many brotli or zstd answers are open, their decoders hold no
++// more than half of their workspace's share of the budget, and the next
++// answer passes on in the app's coding. A gzip one takes no room, so a client
++// that names no coding still reads its answer decoded. What the decoders held
++// is given back once the answers end.
++func TestOpenDecodedAnswersStayUnderTheBudget(t *testing.T) {
++	doc := strings.Repeat(edgeDecodeDoc, 20000)
++	brotlied := func(window int) []byte {
++		var b bytes.Buffer
++		w := brotli.NewWriterOptions(&b, brotli.WriterOptions{Quality: 1, LGWin: window})
++		_, err := io.WriteString(w, doc)
++		require.NoError(t, err)
++		require.NoError(t, w.Close())
++		return b.Bytes()
++	}
++	answers := map[string][]byte{
++		"/br/22": brotlied(22), "/br/24": brotlied(24),
++		"/zstd": encodeAs(t, "zstd", doc), "/gzip": encodeAs(t, "gzip", doc),
++	}
++	edge := roomEdge(t, func(rw http.ResponseWriter, req *http.Request) {
++		coding, _, _ := strings.Cut(req.URL.Path[1:], "/")
++		rw.Header().Set("Content-Encoding", coding)
++		rw.Header().Set("Content-Type", "application/json")
++		_, _ = rw.Write(answers[req.URL.Path])
++	})
++	process := codecbudget.Process
++	half := process.Limit() / 4 / 2
++	for _, test := range []struct {
++		path     string
++		decoding int
++	}{
++		{"/br/22", int(half / (4<<20 + brotliTables))},
++		{"/br/24", int(half / (16<<20 + brotliTables))},
++		{"/zstd", int(half / (8<<20 + zstdState))}, // the window of klauspost's default level
++	} {
++		t.Run(test.path, func(t *testing.T) {
++			passed, before := process.FellBack(codecbudget.Encoded), testhelpers.LiveHeap()
++			const open = 40
++			workspace := "tea" + test.path
++			got, closeConn := testhelpers.OpenAnswers(t, edge.URL+test.path, open,
++				http.Header{"Accept-Encoding": {"gzip"}, "X-Workspace": {workspace}})
++			coding, _, _ := strings.Cut(test.path[1:], "/")
++			for i, answer := range got {
++				want := ""
++				if i >= test.decoding {
++					want = coding
++				}
++				assert.Equal(t, want, answer.Get("Content-Encoding"), "answer %d", i)
++			}
++			assert.EqualValues(t, open-test.decoding, process.FellBack(codecbudget.Encoded)-passed)
++			assert.LessOrEqual(t, process.Used(), half)
++			assert.Less(t, testhelpers.LiveHeap()-before, half+open*(512<<10), "what the open answers hold")
++
++			_, body := readAs(t, edge, test.path, workspace, "gzip")
++			assert.True(t, bytes.Equal(answers[test.path], body), "the next answer passes on as the app encoded it")
++			header, body := readAs(t, edge, "/gzip", workspace, "")
++			assert.Empty(t, header.Get("Content-Encoding"))
++			assert.True(t, doc == string(body), "a client that names no coding reads its answer")
++			header, body = readAs(t, edge, test.path, "tea-other", "gzip")
++			assert.Empty(t, header.Get("Content-Encoding"))
++			assert.True(t, doc == string(body), "another workspace's answer is decoded")
++
++			closeConn()
++			assert.Eventually(t, func() bool { return process.Used() == 0 }, 10*time.Second, 10*time.Millisecond)
++		})
++	}
++}
++
++// bex: brotliWindow reads the window every brotli encoder setting declares.
++func TestBrotliWindow(t *testing.T) {
++	for bits := 10; bits <= 24; bits++ {
++		var b bytes.Buffer
++		w := brotli.NewWriterOptions(&b, brotli.WriterOptions{Quality: 5, LGWin: bits})
++		_, err := io.WriteString(w, edgeDecodeDoc)
++		require.NoError(t, err)
++		require.NoError(t, w.Close())
++		assert.EqualValues(t, 1<<bits, brotliWindow(b.Bytes()[0]), "%d window bits", bits)
++	}
++}
++
++// zstdFrame is doc in one zstd frame of window, or in one segment, its size
++// for its window.
++func zstdFrame(t *testing.T, doc string, window int, single, checksum bool) []byte {
++	t.Helper()
++	var b bytes.Buffer
++	w, err := zstd.NewWriter(&b, zstd.WithWindowSize(window), zstd.WithSingleSegment(single), zstd.WithEncoderCRC(checksum))
++	require.NoError(t, err)
++	if single {
++		return w.EncodeAll([]byte(doc), nil)
++	}
++	_, err = io.WriteString(w, doc)
++	require.NoError(t, err)
++	require.NoError(t, w.Flush())
++	require.NoError(t, w.Close())
++	return b.Bytes()
++}
++
++// bex: a zstd body of any frames decodes whatever pieces it arrives in, its
++// decoder charged for the widest window declared so far, and stops with
++// errNoRoom at a later frame the budget has no room for, never decoding it.
++func TestZstdFramesTakeRoomForTheWidest(t *testing.T) {
++	long := strings.Repeat(edgeDecodeDoc, 300)
++	run := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x43, 0x01, 0x00, 'x'} // a 1 KiB window and one block, 40 times "x"
++	skipped := []byte{0x50, 0x2a, 0x4d, 0x18, 3, 0, 0, 0, 1, 2, 3}
++	narrow, wide := zstdFrame(t, edgeDecodeDoc, 1<<10, false, true), zstdFrame(t, long, 2<<20, false, false)
++	testCases := []struct {
++		desc   string
++		frames [][]byte
++		want   string
++		window int64
++	}{
++		{"one", [][]byte{narrow}, edgeDecodeDoc, 1 << 10},
++		{"a wider one after it", [][]byte{narrow, wide}, edgeDecodeDoc + long, 2 << 20},
++		{"a narrower one after it", [][]byte{wide, narrow}, long + edgeDecodeDoc, 2 << 20},
++		{"skippable and repeated ones", [][]byte{skipped, run, skipped, narrow}, strings.Repeat("x", 40) + edgeDecodeDoc, 1 << 10},
++		{"one with its size for its window", [][]byte{zstdFrame(t, long, 8<<20, true, true)}, long, int64(len(long))},
++	}
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			body := bytes.Join(test.frames, nil)
++			for _, src := range []io.Reader{bytes.NewReader(body), iotest.OneByteReader(bytes.NewReader(body))} {
++				room := codecbudget.Process.For(codecbudget.WithWorkspace(t.Context(), t.Name()))
++				dec, err := newEdgeDecoder("zstd", bufio.NewReader(src), room)
++				require.NoError(t, err)
++				got, err := io.ReadAll(dec)
++				require.NoError(t, err)
++				assert.Equal(t, test.want, string(got))
++				assert.Equal(t, test.window+zstdState, room.Held())
++				room.Release()
++			}
++		})
++	}
++
++	t.Run("no room for the wider one", func(t *testing.T) {
++		ctx := codecbudget.WithWorkspace(t.Context(), t.Name())
++		others := codecbudget.Process.For(ctx)
++		defer others.Release()
++		require.True(t, others.Hold(codecbudget.Process.Limit()/4/2-1<<20, codecbudget.Half))
++		room := codecbudget.Process.For(ctx)
++		defer room.Release()
++		dec, err := newEdgeDecoder("zstd", bufio.NewReader(bytes.NewReader(append(narrow[:len(narrow):len(narrow)], wide...))), room)
++		require.NoError(t, err)
++		got, err := io.ReadAll(dec)
++		require.ErrorIs(t, err, errNoRoom)
++		assert.Equal(t, edgeDecodeDoc, string(got))
++	})
++}
++
++// bex: a zstd body whose first bytes end before its frame declares a window
++// takes room for the widest the edge decodes, so that it cannot run out
++// partway, and one too wide to decode takes none, its size declared or not.
++func TestAZstdStartTakesRoomBeforeTheHeader(t *testing.T) {
++	room := codecbudget.Process.For(codecbudget.WithWorkspace(t.Context(), t.Name()))
++	decodes, err := decodesFromStart("zstd", zstdFrame(t, edgeDecodeDoc, 1<<10, false, false)[:5], false, room)
++	require.NoError(t, err)
++	assert.True(t, decodes)
++	assert.EqualValues(t, zstdMaxWindow+zstdState, room.Held())
++	room.Release()
++
++	for _, header := range [][]byte{
++		{0x28, 0xb5, 0x2f, 0xfd, 0x00, 14 << 3},                       // a 16 MiB window
++		{0x28, 0xb5, 0x2f, 0xfd, 0x80 | 0x20, 0x01, 0x00, 0x00, 0x01}, // one segment of 16 MiB and a byte
++	} {
++		decodes, err = decodesFromStart("zstd", append(header, 1, 0, 0), true, room)
++		assert.False(t, decodes)
++		require.ErrorIs(t, err, zstd.ErrWindowSizeExceeded)
++		assert.Zero(t, room.Held())
++	}
++}
+diff --git a/pkg/testhelpers/open_answers.go b/pkg/testhelpers/open_answers.go
+new file mode 100644
+index 0000000..eac9475
+--- /dev/null
++++ b/pkg/testhelpers/open_answers.go
+@@ -0,0 +1,81 @@
++package testhelpers
++
++import (
++	"crypto/tls"
++	"net/http"
++	"net/url"
++	"runtime"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++	"golang.org/x/net/http2"
++	"golang.org/x/net/http2/hpack"
++)
++
++// OpenAnswers asks an HTTP/2 server over TLS for target n times with header,
++// one after another on one connection, and returns the answers' headers. It
++// reads no body, so the answers stay open until the test ends or closeConn
++// is called (bex).
++func OpenAnswers(t *testing.T, target string, n int, header http.Header) (answers []http.Header, closeConn func()) {
++	t.Helper()
++	u, err := url.Parse(target)
++	require.NoError(t, err)
++	conn, err := tls.Dial("tcp", u.Host, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = conn.Close() })
++
++	_, err = conn.Write([]byte(http2.ClientPreface))
++	require.NoError(t, err)
++	framer := http2.NewFramer(conn, conn)
++	framer.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
++	require.NoError(t, framer.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: 0}))
++
++	var block strings.Builder
++	encoder := hpack.NewEncoder(&block)
++	for i := range n {
++		block.Reset()
++		fields := []hpack.HeaderField{
++			{Name: ":method", Value: http.MethodGet}, {Name: ":scheme", Value: "https"},
++			{Name: ":authority", Value: "probe.onbex.co"}, {Name: ":path", Value: u.RequestURI()},
++		}
++		for name, values := range header {
++			for _, value := range values {
++				fields = append(fields, hpack.HeaderField{Name: strings.ToLower(name), Value: value})
++			}
++		}
++		for _, field := range fields {
++			require.NoError(t, encoder.WriteField(field))
++		}
++		require.NoError(t, framer.WriteHeaders(http2.HeadersFrameParam{
++			StreamID: uint32(2*i + 1), BlockFragment: []byte(block.String()), EndStream: true, EndHeaders: true,
++		}))
++		// One at a time, so that each finds what the ones before it hold.
++		for len(answers) == i {
++			frame, err := framer.ReadFrame()
++			require.NoError(t, err)
++			switch f := frame.(type) {
++			case *http2.SettingsFrame:
++				if !f.IsAck() {
++					require.NoError(t, framer.WriteSettingsAck())
++				}
++			case *http2.MetaHeadersFrame:
++				answer := http.Header{}
++				for _, field := range f.RegularFields() {
++					answer.Add(field.Name, field.Value)
++				}
++				answers = append(answers, answer)
++			}
++		}
++	}
++	return answers, func() { _ = conn.Close() }
++}
++
++// LiveHeap returns the bytes of the heap a collection keeps (bex).
++func LiveHeap() int64 {
++	runtime.GC()
++	runtime.GC()
++	var stats runtime.MemStats
++	runtime.ReadMemStats(&stats)
++	return int64(stats.HeapAlloc)
++}

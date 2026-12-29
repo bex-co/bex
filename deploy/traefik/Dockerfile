@@ -325,6 +325,12 @@
 # scraped reading it too, so a draining edge pod's WebSocket egress is
 # counted where a scrape reads it (w37/064).
 #
+# traefik-patches/0013-middlewares-compress-proxy-httputil-hold-the-codecs-memory-to-a-budget.patch
+# takes what every open answer's gzip writer, or brotli or zstd decoder, holds
+# from one budget of 256 MiB for the process, a quarter of it a workspace's at
+# most. Past half of either an answer is gzipped by a lighter writer, and one
+# the app encoded passes on as it came; past the whole it goes uncompressed.
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
@@ -384,8 +390,8 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
       git apply --check "$patch" && git apply "$patch" || { echo "$patch does not apply" >&2; exit 1; }; \
     done
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
-    && go test ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
+    go vet ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
+    && go test ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
     && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown' ./pkg/server/ ./pkg/server/router/tcp/
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
