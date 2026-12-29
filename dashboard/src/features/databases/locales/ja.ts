@@ -759,6 +759,16 @@ const jaDatabases: Record<string, string> = {
     "アップグレードするとこのデータベースが再開されます。",
   "databases.planPaymentAddCard": "カードを追加",
   "databases.planPaymentUpdateCard": "カードを更新",
+  "databases.planPickerAddCardAndSave": "カードを追加して保存",
+  "databases.planPickerUpdateCardAndSave": "カードを更新して保存",
+  "databases.planCardStepAddTitle":
+    "アップグレードするにはカードを追加してください",
+  "databases.planCardStepUpdateTitle":
+    "アップグレードするにはカードを更新してください",
+  "databases.planCardStepDescription":
+    "{name} は有料プランです。次に新しい料金を確認します。",
+  "databases.planCardStepWaiting":
+    "新しいタブで手続きを完了してください。カードが保存されると、ここで確認画面が開きます。",
   "databases.planPickerFree":
     "Free データベースは 30 日後に期限切れとなり、テストやプロトタイピング向けです。",
   "databases.fieldDiskDescription":

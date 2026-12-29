@@ -770,6 +770,15 @@ const deDatabases: Record<string, string> = {
     "Ein Upgrade setzt diese Datenbank fort.",
   "databases.planPaymentAddCard": "Karte hinzufügen",
   "databases.planPaymentUpdateCard": "Karte aktualisieren",
+  "databases.planPickerAddCardAndSave": "Karte hinzufügen und speichern",
+  "databases.planPickerUpdateCardAndSave": "Karte aktualisieren und speichern",
+  "databases.planCardStepAddTitle": "Für ein Upgrade eine Karte hinzufügen",
+  "databases.planCardStepUpdateTitle":
+    "Für ein Upgrade die Karte aktualisieren",
+  "databases.planCardStepDescription":
+    "{name} ist ein kostenpflichtiger Plan. Als Nächstes prüfst du den neuen Preis.",
+  "databases.planCardStepWaiting":
+    "Schließe den Vorgang im neuen Tab ab. Sobald deine Karte gespeichert ist, öffnet sich hier die Prüfung.",
   "databases.planPickerFree":
     "Kostenlose Datenbanken laufen nach 30 Tagen ab und sind für Tests und Prototypen gedacht.",
   "databases.fieldDiskDescription":

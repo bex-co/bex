@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { BillingStatus } from "@/graphql/schema-types";
-import { planPaymentNotice } from "@/features/databases/lib/plan-payment";
+import {
+  planPaymentNotice,
+  upgradeNeedsCard,
+} from "@/features/databases/lib/plan-payment";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
 const NOW = Date.parse("2026-12-28T12:00:00Z");
@@ -102,6 +105,38 @@ describe("planPaymentNotice", () => {
   it("says nothing about a suspension an upgrade does not lift", () => {
     for (const status of REFUSING) {
       expect(notice(USER_SUSPENDED, status)).toBeNull();
+    }
+  });
+});
+
+// w37/079: Render's Save asks for the card before the review exactly while
+// the plan gate refuses a paid upgrade of a database whose plan may change.
+describe("upgradeNeedsCard", () => {
+  const needs = (
+    database: DatabaseDetailView,
+    billingStatus: BillingStatus | null,
+    mayEdit = true,
+  ) => upgradeNeedsCard({ database, billingStatus, mayEdit });
+
+  it("asks for a card while the gate refuses, a workspace without one included", () => {
+    for (const status of REFUSING) {
+      for (const database of [RUNNING, ENFORCED, EXPIRED_FREE]) {
+        expect(needs(database, status)).toBe(true);
+      }
+    }
+  });
+
+  it("never asks while the gate would accept or is unknown", () => {
+    for (const database of [RUNNING, ENFORCED, EXPIRED_FREE, USER_SUSPENDED]) {
+      expect(needs(database, BillingStatus.Active)).toBe(false);
+      expect(needs(database, null)).toBe(false);
+    }
+  });
+
+  it("never asks a user who may not change the plan, or for a suspension an upgrade does not lift", () => {
+    for (const status of REFUSING) {
+      expect(needs(RUNNING, status, false)).toBe(false);
+      expect(needs(USER_SUSPENDED, status)).toBe(false);
     }
   });
 });

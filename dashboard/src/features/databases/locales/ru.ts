@@ -765,6 +765,14 @@ const ruDatabases: Record<string, string> = {
     "Повышение тарифа возобновит работу этой базы данных.",
   "databases.planPaymentAddCard": "Добавить карту",
   "databases.planPaymentUpdateCard": "Обновить карту",
+  "databases.planPickerAddCardAndSave": "Добавить карту и сохранить",
+  "databases.planPickerUpdateCardAndSave": "Обновить карту и сохранить",
+  "databases.planCardStepAddTitle": "Добавьте карту, чтобы повысить тариф",
+  "databases.planCardStepUpdateTitle": "Обновите карту, чтобы повысить тариф",
+  "databases.planCardStepDescription":
+    "{name} — платный тариф. Далее вы проверите новую цену.",
+  "databases.planCardStepWaiting":
+    "Завершите в новой вкладке. Когда карта будет сохранена, здесь откроется проверка.",
   "databases.planPickerFree":
     "Бесплатные базы данных истекают через 30 дней и предназначены для тестирования и прототипирования.",
   "databases.fieldDiskDescription":

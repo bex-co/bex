@@ -2514,6 +2514,37 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "Payment-method warning button: replaces the workspace's card that is not valid (Render's database Plan page (`eT`, w37/068))",
   },
+  "databases.planPickerAddCardAndSave": {
+    message: "Add card and save",
+    description:
+      "Database Plan page save button with a paid plan chosen while the workspace has no card a paid upgrade needs; it asks for the card before the review (Render's database Plan page `saveLabel` (`eT`, w37/079))",
+  },
+  "databases.planPickerUpdateCardAndSave": {
+    message: "Update card and save",
+    description:
+      "Database Plan page save button with a paid plan chosen while the workspace's card is not valid; it asks for a new card before the review (Render's database Plan page `saveLabel` (`eT`, w37/079))",
+  },
+  "databases.planCardStepAddTitle": {
+    message: "Add a card to upgrade",
+    description:
+      "Title of the step before the plan review that asks a workspace with no card for one (Render's add-card modal on the database Plan page (`eT`, w37/079))",
+  },
+  "databases.planCardStepUpdateTitle": {
+    message: "Update your card to upgrade",
+    description:
+      "Title of the step before the plan review that asks a workspace whose card is not valid for a new one (Render's add-card modal on the database Plan page (`eT`, w37/079))",
+  },
+  "databases.planCardStepDescription": {
+    message: "{name} is a paid plan. Next, you'll review the new price.",
+    description:
+      "Line of the card step before the plan review; {name} is the chosen plan (Render's add-card modal on the database Plan page (`eT`, w37/079))",
+  },
+  "databases.planCardStepWaiting": {
+    message:
+      "Finish in the new tab. The review opens here once your card is saved.",
+    description:
+      "Card step status after its button opened the hosted card form in a new tab: the plan review takes the step's place when the card is bound (w37/079)",
+  },
   "databases.planPickerFree": {
     message:
       "Free databases expire after 30 days and are intended for testing and prototyping.",

@@ -777,6 +777,14 @@ const ptDatabases: Record<string, string> = {
     "Fazer upgrade retoma este banco de dados.",
   "databases.planPaymentAddCard": "Adicionar cartão",
   "databases.planPaymentUpdateCard": "Atualizar cartão",
+  "databases.planPickerAddCardAndSave": "Adicionar cartão e salvar",
+  "databases.planPickerUpdateCardAndSave": "Atualizar cartão e salvar",
+  "databases.planCardStepAddTitle": "Adicione um cartão para fazer upgrade",
+  "databases.planCardStepUpdateTitle": "Atualize seu cartão para fazer upgrade",
+  "databases.planCardStepDescription":
+    "{name} é um plano pago. Em seguida, você vai revisar o novo preço.",
+  "databases.planCardStepWaiting":
+    "Conclua na nova aba. A revisão abre aqui assim que seu cartão for salvo.",
   "databases.planPickerFree":
     "Bancos de dados gratuitos expiram após 30 dias e são destinados a testes e prototipagem.",
   "databases.fieldDiskDescription":

@@ -948,3 +948,144 @@ describe("DatabasePlanSection payment-method warning (w37/068)", () => {
     expect(screen.queryByTestId("plan-payment-warning")).toBeNull();
   });
 });
+
+// w37/079: Render's Save while billing refuses the upgrade. With a paid plan
+// drafted it reads "Add card and save" (or "Update card and save") and asks
+// for the card before the review; the review, and only the review, applies
+// the change, once the status read says the card is bound.
+describe("DatabasePlanSection card before the review (w37/079)", () => {
+  const addCard = vi.fn();
+  const billing = (status: BillingStatus | null): UseBillingStatusResult => ({
+    status,
+    addCard,
+    addingCard: false,
+    addCardReason: undefined,
+  });
+
+  beforeEach(() => addCard.mockReset());
+
+  function renderWith(status: BillingStatus | null) {
+    vi.mocked(useBillingStatus).mockReturnValue(billing(status));
+    const onChanged = vi.fn();
+    const view = render(
+      <DatabasePlanSection database={DATABASE} onChanged={onChanged} />,
+    );
+    return { ...view, onChanged };
+  }
+
+  it("asks a workspace without a card for one before the review, and applies nothing", async () => {
+    const user = userEvent.setup();
+    renderWith(BillingStatus.PaymentMethodRequired);
+
+    // At rest, and with Free kept, the Save is the plain one.
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: /Starter/ }));
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Add card and save" }));
+
+    const step = await screen.findByRole("dialog");
+    expect(step).toHaveAccessibleName("Add a card to upgrade");
+    expect(step).toHaveTextContent(
+      "Starter is a paid plan. Next, you'll review the new price.",
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    await user.click(within(step).getByRole("button", { name: "Add card" }));
+    expect(addCard).toHaveBeenCalledOnce();
+    expect(step).toHaveTextContent(
+      "Finish in the new tab. The review opens here once your card is saved.",
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(updatePlan).not.toHaveBeenCalled();
+  });
+
+  it("returns to the plan rows with the choice kept when the card step closes", async () => {
+    const user = userEvent.setup();
+    renderWith(BillingStatus.PaymentMethodRemoved);
+    await user.click(screen.getByRole("radio", { name: /Pro/ }));
+    await user.click(screen.getByRole("button", { name: "Add card and save" }));
+    const step = await screen.findByRole("dialog");
+    await user.click(within(step).getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("radio", { name: /Pro/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(updatePlan).not.toHaveBeenCalled();
+  });
+
+  it("asks for a new card while the workspace's card is not valid", async () => {
+    const user = userEvent.setup();
+    renderWith(BillingStatus.Suspended);
+    await user.click(screen.getByRole("radio", { name: /Starter/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Update card and save" }),
+    );
+    const step = await screen.findByRole("dialog");
+    expect(step).toHaveAccessibleName("Update your card to upgrade");
+    await user.click(within(step).getByRole("button", { name: "Update card" }));
+    expect(addCard).toHaveBeenCalledOnce();
+  });
+
+  it("opens the review once the card is bound, and the review applies the change", async () => {
+    const user = userEvent.setup();
+    const { rerender, onChanged } = renderWith(
+      BillingStatus.PaymentMethodRequired,
+    );
+    await user.click(screen.getByRole("radio", { name: /Starter/ }));
+    await user.click(screen.getByRole("button", { name: "Add card and save" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Add card",
+      }),
+    );
+
+    // The status read after Checkout: the card is bound.
+    vi.mocked(useBillingStatus).mockReturnValue(billing(BillingStatus.Active));
+    rerender(<DatabasePlanSection database={DATABASE} onChanged={onChanged} />);
+
+    const review = await screen.findByRole("alertdialog");
+    expect(review).toHaveTextContent("Total$7.21/month");
+    expect(screen.queryByTestId("plan-card-step")).toBeNull();
+    expect(updatePlan).not.toHaveBeenCalled();
+    await user.click(
+      within(review).getByRole("button", { name: "Update compute" }),
+    );
+    expect(updatePlan).toHaveBeenCalledWith("dpg-shop", "starter", "Starter");
+    expect(onChanged).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the plain Save and review while the gate would accept, or for Free", async () => {
+    const cases: [BillingStatus | null, RegExp][] = [
+      [BillingStatus.Active, /Starter/],
+      [null, /Starter/],
+      [BillingStatus.PaymentMethodRequired, /Free/],
+    ];
+    for (const [status, plan] of cases) {
+      const user = userEvent.setup();
+      vi.mocked(useBillingStatus).mockReturnValue(billing(status));
+      render(
+        <DatabasePlanSection
+          database={{ ...DATABASE, plan: "pro", diskSizeGB: 1 }}
+          onChanged={vi.fn()}
+        />,
+      );
+      await user.click(screen.getByRole("radio", { name: plan }));
+      expect(
+        screen.queryByRole("button", { name: /card and save/ }),
+      ).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      const review = await screen.findByRole("alertdialog");
+      expect(screen.queryByTestId("plan-card-step")).toBeNull();
+      await user.click(
+        within(review).getByRole("button", { name: "Update compute" }),
+      );
+      expect(updatePlan).toHaveBeenCalledOnce();
+      expect(addCard).not.toHaveBeenCalled();
+      updatePlan.mockClear();
+      cleanup();
+    }
+  });
+});

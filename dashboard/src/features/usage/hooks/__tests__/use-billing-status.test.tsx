@@ -151,5 +151,9 @@ describe("useBillingStatus (w37/068)", () => {
       () => expect(result.current.status).toBe(BillingStatus.Active),
       { timeout: 6_000 },
     );
+    // Bound: the window's 2 s reads stop with it.
+    const reads = asked.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    expect(asked).toHaveBeenCalledTimes(reads);
   });
 });

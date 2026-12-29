@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@apollo/client/react";
 import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { skipPollWhenHidden } from "@/common/lib/polling";
@@ -42,16 +42,18 @@ export function useBillingStatus(): UseBillingStatusResult {
   const { canViewBilling } = useCapabilities();
   const { reason: roleReason } = useCapabilityGate("canManageBilling");
   const confirm = useBillingConfirmPoll();
+  // The last answer was ACTIVE: the card is bound, so the read stops.
+  const [bound, setBound] = useState(false);
   const { data } = useKeptAnswer(
     useQuery(BillingReadinessDocument, {
       variables: { workspaceId: currentWorkspaceId ?? "" },
       skip: currentWorkspaceId == null || !canViewBilling,
       fetchPolicy: "cache-and-network",
       // Read again only while a card is binding (useBillingConfirmPoll's
-      // window after Add card), never at the baseline: each read waits on
-      // Stripe (w22/101).
+      // window after Add card, until it binds), never at the baseline: each
+      // read waits on Stripe (w22/101).
       pollInterval:
-        confirm.pollInterval === BILLING_CONFIRM_POLL_MS
+        confirm.pollInterval === BILLING_CONFIRM_POLL_MS && !bound
           ? BILLING_CONFIRM_POLL_MS
           : 0,
       skipPollAttempt: skipPollWhenHidden,
@@ -66,6 +68,8 @@ export function useBillingStatus(): UseBillingStatusResult {
     paymentMethodLockedUntil: readiness?.paymentMethodLockedUntil ?? "",
   });
   const answer = readiness?.billingStatus ?? null;
+  const active = answer === BillingStatus.Active;
+  if (bound !== active) setBound(active);
   const status = answer === BillingStatus.Unknown ? null : answer;
   // Add card comes with a status that refuses the upgrade.
   const offersCard = status !== null && status !== BillingStatus.Active;

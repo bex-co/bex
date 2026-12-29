@@ -781,6 +781,15 @@ const esDatabases: Record<string, string> = {
     "Mejorar el plan reanuda esta base de datos.",
   "databases.planPaymentAddCard": "Añadir tarjeta",
   "databases.planPaymentUpdateCard": "Actualizar tarjeta",
+  "databases.planPickerAddCardAndSave": "Añadir tarjeta y guardar",
+  "databases.planPickerUpdateCardAndSave": "Actualizar tarjeta y guardar",
+  "databases.planCardStepAddTitle": "Añade una tarjeta para mejorar el plan",
+  "databases.planCardStepUpdateTitle":
+    "Actualiza tu tarjeta para mejorar el plan",
+  "databases.planCardStepDescription":
+    "{name} es un plan de pago. A continuación, revisarás el nuevo precio.",
+  "databases.planCardStepWaiting":
+    "Termina en la pestaña nueva. La revisión se abrirá aquí cuando se guarde tu tarjeta.",
   "databases.planPickerFree":
     "Las bases de datos gratuitas caducan a los 30 días y están pensadas para pruebas y prototipos.",
   "databases.fieldDiskDescription":

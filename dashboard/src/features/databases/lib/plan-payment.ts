@@ -38,12 +38,33 @@ export function planPaymentNotice({
   mayEdit: boolean;
   now: number;
 }): PlanPaymentNotice | null {
-  if (!mayEdit || billingStatus == null) return null;
-  if (billingStatus === BillingStatus.Active) return null;
+  if (!upgradeNeedsCard({ database, billingStatus, mayEdit })) return null;
   const update = billingStatus === BillingStatus.Suspended;
   if (!isSuspended(database))
     return update ? { update, heldByBilling: false } : null;
-  if (!database.billingSuspended) return null;
   const expired = freeExpiryState(database.expiresAt, now) === "expired";
   return { update, heldByBilling: !expired };
+}
+
+/**
+ * Whether a paid plan for this database needs a card first (Render's `w` in
+ * `eT`, read 2026-12-29 for w37/079): the user may change the plan, the
+ * workspace's billing refuses a paid upgrade (`billingStatus` known and not
+ * ACTIVE, bex-api's own plan gate), and no suspension an upgrade does not
+ * lift holds the database. Its Save then reads "Add card and save" with a
+ * paid plan drafted and asks for the card before the review. Never while the
+ * gate would accept or is unknown: the Save is then the plain one.
+ */
+export function upgradeNeedsCard({
+  database,
+  billingStatus,
+  mayEdit,
+}: {
+  database: DatabaseDetailView;
+  billingStatus: BillingStatus | null;
+  mayEdit: boolean;
+}): boolean {
+  if (!mayEdit || billingStatus == null) return false;
+  if (billingStatus === BillingStatus.Active) return false;
+  return !isSuspended(database) || database.billingSuspended === true;
 }

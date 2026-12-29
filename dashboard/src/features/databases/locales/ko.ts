@@ -751,6 +751,14 @@ const koDatabases: Record<string, string> = {
     "업그레이드하면 이 데이터베이스가 재개됩니다.",
   "databases.planPaymentAddCard": "카드 추가",
   "databases.planPaymentUpdateCard": "카드 업데이트",
+  "databases.planPickerAddCardAndSave": "카드 추가 후 저장",
+  "databases.planPickerUpdateCardAndSave": "카드 업데이트 후 저장",
+  "databases.planCardStepAddTitle": "업그레이드하려면 카드를 추가하세요",
+  "databases.planCardStepUpdateTitle": "업그레이드하려면 카드를 업데이트하세요",
+  "databases.planCardStepDescription":
+    "{name}은(는) 유료 요금제입니다. 다음 단계에서 새 가격을 검토합니다.",
+  "databases.planCardStepWaiting":
+    "새 탭에서 완료하세요. 카드가 저장되면 여기에서 검토 화면이 열립니다.",
   "databases.planPickerFree":
     "무료 데이터베이스는 30일 후 만료되며 테스트와 프로토타이핑 용도로 제공됩니다.",
   "databases.fieldDiskDescription":

@@ -60,12 +60,14 @@ import {
 import { highAvailabilityRequested } from "@/features/databases/lib/status";
 import {
   planPaymentNotice,
+  upgradeNeedsCard,
   type PlanPaymentNotice,
 } from "@/features/databases/lib/plan-payment";
 import {
   databaseReviewPricing,
   reviewStorageGB,
 } from "@/features/databases/lib/plan-review";
+import { BillingStatus } from "@/graphql/schema-types";
 import type {
   DatabaseDetailView,
   DatabaseInstanceTypeView,
@@ -106,6 +108,19 @@ export function DatabasePlanSection({
     now,
   });
   const dirty = selected != null && selected !== database.plan;
+  // Render's Save while billing refuses the upgrade (w37/079): with a paid
+  // plan drafted it reads "Add card and save" and asks for the card before
+  // the review, which opens once the status read says the card is bound.
+  const updateCard = billing.status === BillingStatus.Suspended;
+  const cardFirst =
+    dirty &&
+    selectedType != null &&
+    !freeSelected &&
+    upgradeNeedsCard({
+      database,
+      billingStatus: billing.status,
+      mayEdit: !createDenied,
+    });
   let planError: string | null = null;
   if (dirty && selectedType) {
     const params = { name: selectedType.name };
@@ -147,7 +162,8 @@ export function DatabasePlanSection({
   const canSave = dirty && selectedType != null && planError == null;
 
   async function handleConfirm() {
-    if (createDenied || !canSave || !selectedType) return;
+    // The review is the only way to the change, and it waits for the card.
+    if (createDenied || !canSave || !selectedType || cardFirst) return;
     setReviewError(null);
     const result = await updatePlan(
       database.id,
@@ -226,7 +242,7 @@ export function DatabasePlanSection({
           </p>
         ) : null}
 
-        <div className="flex justify-end gap-2 border-t pt-4">
+        <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
           <Button
             variant="outline"
             onClick={() => setSelected(database.plan)}
@@ -244,7 +260,13 @@ export function DatabasePlanSection({
                 setReviewing(true);
               }}
             >
-              {t("databases.planPickerSave")}
+              {cardFirst
+                ? t(
+                    updateCard
+                      ? "databases.planPickerUpdateCardAndSave"
+                      : "databases.planPickerAddCardAndSave",
+                  )
+                : t("databases.planPickerSave")}
             </Button>
           </PermissionTooltip>
         </div>
@@ -260,9 +282,18 @@ export function DatabasePlanSection({
         />
       </CardContent>
 
+      {selectedType ? (
+        <PlanCardStep
+          open={reviewing && cardFirst}
+          planName={selectedType.name}
+          update={updateCard}
+          billing={billing}
+          onClose={() => setReviewing(false)}
+        />
+      ) : null}
       {review ? (
         <ReviewChangesDialog
-          open={reviewing && !createDenied}
+          open={reviewing && !cardFirst && !createDenied}
           description={t("databases.reviewComputeLead")}
           lineItems={review.lines}
           total={review.total}
@@ -325,23 +356,115 @@ function PlanPaymentWarning({
       <AlertTitle className="line-clamp-none">{t(title)}</AlertTitle>
       <AlertDescription className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p>{t(message)}</p>
-        <PermissionTooltip reason={billing.addCardReason}>
-          <Button
-            variant="outline"
-            size="sm"
-            loading={billing.addingCard}
-            disabled={billing.addCardReason != null}
-            onClick={billing.addCard}
-          >
-            {t(
-              update
-                ? "databases.planPaymentUpdateCard"
-                : "databases.planPaymentAddCard",
-            )}
-          </Button>
-        </PermissionTooltip>
+        <AddCardButton
+          billing={billing}
+          update={update}
+          variant="outline"
+          size="sm"
+        />
       </AlertDescription>
     </Alert>
+  );
+}
+
+/**
+ * Render's card step before the review of a paid plan while billing refuses
+ * the upgrade (its add-card modal `Mc` with the plan's title and line, w37/079).
+ * Add card opens the hosted Checkout bex adds every card through, in a new
+ * tab; the review takes this step's place once the status read says the card
+ * is bound. Closing it returns to the plan rows with the choice kept.
+ */
+function PlanCardStep({
+  open,
+  planName,
+  update,
+  billing,
+  onClose,
+}: {
+  open: boolean;
+  planName: string;
+  update: boolean;
+  billing: UseBillingStatusResult;
+  onClose: () => void;
+}) {
+  const { t } = useTranslations();
+  // Checkout's tab was opened from this step: say where to finish. Cleared
+  // when the step closes, by the user or by the card binding.
+  const [opened, setOpened] = useState(false);
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (prevOpen !== open) {
+    setPrevOpen(open);
+    if (!open) setOpened(false);
+  }
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent data-testid="plan-card-step">
+        <DialogHeader>
+          <DialogTitle>
+            {t(
+              update
+                ? "databases.planCardStepUpdateTitle"
+                : "databases.planCardStepAddTitle",
+            )}
+          </DialogTitle>
+          <DialogDescription>
+            {t("databases.planCardStepDescription", { name: planName })}
+          </DialogDescription>
+        </DialogHeader>
+        {opened ? (
+          <p
+            className="text-muted-foreground text-center text-sm sm:text-left"
+            role="status"
+          >
+            {t("databases.planCardStepWaiting")}
+          </p>
+        ) : null}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <AddCardButton
+            billing={billing}
+            update={update}
+            onAdd={() => setOpened(true)}
+          />
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Add card or Update card: hosted Checkout in a new tab, held with the
+ *  reason for a role that cannot add one or while a removed card waits. */
+function AddCardButton({
+  billing,
+  update,
+  onAdd,
+  ...button
+}: {
+  billing: UseBillingStatusResult;
+  update: boolean;
+  onAdd?: () => void;
+} & Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
+  const { t } = useTranslations();
+  return (
+    <PermissionTooltip reason={billing.addCardReason}>
+      <Button
+        {...button}
+        loading={billing.addingCard}
+        disabled={billing.addCardReason != null}
+        onClick={() => {
+          onAdd?.();
+          billing.addCard();
+        }}
+      >
+        {t(
+          update
+            ? "databases.planPaymentUpdateCard"
+            : "databases.planPaymentAddCard",
+        )}
+      </Button>
+    </PermissionTooltip>
   );
 }
 

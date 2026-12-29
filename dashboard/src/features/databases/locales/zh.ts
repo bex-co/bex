@@ -669,6 +669,14 @@ const zhDatabases: Record<string, string> = {
   "databases.planPaymentResumeMessage": "升级后此数据库将恢复运行。",
   "databases.planPaymentAddCard": "添加银行卡",
   "databases.planPaymentUpdateCard": "更新银行卡",
+  "databases.planPickerAddCardAndSave": "添加银行卡并保存",
+  "databases.planPickerUpdateCardAndSave": "更新银行卡并保存",
+  "databases.planCardStepAddTitle": "添加银行卡以升级",
+  "databases.planCardStepUpdateTitle": "更新银行卡以升级",
+  "databases.planCardStepDescription":
+    "{name} 是付费套餐。接下来你将查看新的价格。",
+  "databases.planCardStepWaiting":
+    "请在新标签页中完成。银行卡保存后，此处会打开价格确认。",
   "databases.planPickerFree":
     "免费数据库会在 30 天后过期，仅适用于测试和原型开发。",
   "databases.fieldDiskDescription":
