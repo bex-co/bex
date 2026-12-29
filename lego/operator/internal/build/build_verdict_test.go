@@ -19,7 +19,6 @@ package build
 import (
 	"context"
 	"fmt"
-	"slices"
 	"testing"
 	"time"
 
@@ -95,7 +94,8 @@ func TestBuildJobPrefersTheBuildNodesWithoutRequiringThem(t *testing.T) {
 		for _, term := range spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution {
 			matches := len(term.Preference.MatchExpressions) > 0
 			for _, e := range term.Preference.MatchExpressions {
-				matches = matches && e.Operator == corev1.NodeSelectorOpIn && slices.Contains(e.Values, labels[e.Key])
+				_, carried := labels[e.Key]
+				matches = matches && e.Operator == corev1.NodeSelectorOpExists && carried
 			}
 			if matches {
 				sum += term.Weight

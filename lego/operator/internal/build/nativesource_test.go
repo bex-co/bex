@@ -138,7 +138,8 @@ func TestTheArchiveTakesTheCopysPlaceInEveryRecipe(t *testing.T) {
 		must(t, err)
 		return string(out)
 	}
-	recipes := []Options{{Runtime: nativeNodeRuntime, StaticSite: true}, {Runtime: nativeNodeRuntime, RootDir: "examples/hello-node"}}
+	recipes := make([]Options, 0, 2+len(nativeToolchains))
+	recipes = append(recipes, Options{Runtime: nativeNodeRuntime, StaticSite: true}, Options{Runtime: nativeNodeRuntime, RootDir: "examples/hello-node"})
 	for _, runtime := range slices.Sorted(maps.Keys(nativeToolchains)) {
 		recipes = append(recipes, Options{Runtime: runtime})
 	}

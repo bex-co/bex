@@ -2577,10 +2577,10 @@ fi
 	}
 }
 
-// preferNodes is a preference for the nodes label is "true" on.
+// preferNodes is a preference for the nodes that carry label.
 func preferNodes(weight int32, label string) corev1.PreferredSchedulingTerm {
 	return corev1.PreferredSchedulingTerm{Weight: weight, Preference: corev1.NodeSelectorTerm{
-		MatchExpressions: []corev1.NodeSelectorRequirement{{Key: label, Operator: corev1.NodeSelectorOpIn, Values: []string{"true"}}},
+		MatchExpressions: []corev1.NodeSelectorRequirement{{Key: label, Operator: corev1.NodeSelectorOpExists}},
 	}}
 }
 
