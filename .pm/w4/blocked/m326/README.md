@@ -1,6 +1,6 @@
 # w4 · m326 — A wildcard custom domain (`*.example.com`) is refused on every surface, though Render supports it; the refusal's own comment says Render does not, and the divergence has no sign-off
 
-**Worker:** worker4 **Goal:** a service accepts a wildcard custom domain as Render does: the same DNS instructions, verification, a certificate, and routing for every hostname under it. Concrete hosts keep winning over a wildcard, and no workspace can capture another's hostnames. **Status:** todo (t001–t005, t007–t009, t012 and t013 done and shipped; next is t011: its delegation zone `bexdns.com` and token are ready since 2026-12-28; then t006 replays live on names under the same domain and t010 closes)
+**Worker:** worker4 **Goal:** a service accepts a wildcard custom domain as Render does: the same DNS instructions, verification, a certificate, and routing for every hostname under it. Concrete hosts keep winning over a wildcard, and no workspace can capture another's hostnames. **Status:** blocked on a deploy, nothing from the user (t001–t005, t007–t009, t012 and t013 done; t011 half done: the issuer, the token's deploy steps and their check shipped in `7f30fea98b`; its second push, t006 and t010 follow once production carries that commit)
 
 ## Tasks (in order)
 
@@ -95,9 +95,9 @@ Signed in to `bex-canary` after the release pins this build, on an owned Free we
 
 - **Source:** the finding above (round 98 of the `/qa-find-bugs w4` loop, 2026-11-11). The durable evidence is the probe record.
 - **Goal linkage:**
-  - [ADR005](../../../docs/ADR005-custom-domain.md) (custom domains) and [ADR093](../../../docs/ADR093-onbex-wildcard-tls.md) (DNS-01 precedent).
-  - [ADR018](../../../docs/ADR018-render-parity.md) custom-domains row.
-  - [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+  - [ADR005](../../../../docs/ADR005-custom-domain.md) (custom domains) and [ADR093](../../../../docs/ADR093-onbex-wildcard-tls.md) (DNS-01 precedent).
+  - [ADR018](../../../../docs/ADR018-render-parity.md) custom-domains row.
+  - [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a multi-tenant app moves from Render to bex with its wildcard domain intact.
 - **Why now:** the divergence has no sign-off, and the code comment that justifies it misstates Render, so the next reader would wrongly treat it as settled.
 - **Render parity included (t007):** REST, GraphQL, MCP and the dashboard change.
@@ -124,3 +124,11 @@ Then regenerate with `lego/cli/hack/sync-skills.sh`.
 - **测试域名（用户决定，D5）：** 也用 `bexdns.com`，不碰用户的其他域名。`*.bex.co` 和 `*.onbex.co` 是保留域名，不能用来测。测试记录只在测试期间存在，测完全部删除，恢复为空 zone；用户已授权 worker 为此增删 `bexdns.com` 的记录。
 - **worker 下一步：** 先做 [t011](t011.md)，再做 [t006](t006.md)。
 - **验收：** t011、t006 与 Definition of done 原有标准不变。
+
+## Blocked (2026-12-29)
+
+**Gate:** pin must carry `7f30fea98b`. It clears by itself with the next deploy, and nothing is needed from the user.
+
+- **Why two pushes.** Only a deploy installs the token (`deploy.yml`), while Argo CD syncs bex-api's and the operator's settings from `main` within minutes. Pushed together, production would accept wildcards for hours before a certificate could issue.
+- **Already true on production (read-only, 2026-12-29 00:56 UTC):** Argo CD synced `7f30fea98b`, and the ClusterIssuer `letsencrypt-dns01-delegated` is `Ready` with its ACME account registered. The token Secret is not there yet. Neither setting is on bex-api or the operator, so wildcards are still refused as `CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`.
+- **Next:** [t011 § Second push](t011.md#second-push), then [t006](t006.md), then [t010](t010.md). w4/846 tests on `bexdns.com` too: never run both at once.
