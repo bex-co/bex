@@ -519,19 +519,39 @@ func (s *Service) pushSubject(ctx context.Context) (subject string, ok bool, err
 	return id.Subject, true, nil
 }
 
-// requirePushWorkspace holds push settings and browser subscriptions in a
-// workspace other than the caller's default to a person's own browser session.
-// Before these operations read ownerId no caller reached one there, and
-// whether an OAuth token may is the user's open decision (w34-routine/239).
-// Call it after Authorize, which refuses a workspace the caller is not in.
+// pushInEveryWorkspace reports whether the caller may use push settings and
+// browser subscriptions in every workspace the person belongs to: their own
+// browser session, the bex CLI and the mobile app (user decision 2026-12-28,
+// w34-routine/239). The platform registry says whether a token is from a
+// client bex provisioned, asked fresh; it also lists bex Desktop, which the
+// decision does not name. ClientID is the one Hydra issued the token to. A
+// registry that cannot answer is an error, never a yes.
+func (s *Service) pushInEveryWorkspace(ctx context.Context) (bool, error) {
+	if _, err := core.RequireBrowserSession(ctx, "", ""); err == nil {
+		return true, nil
+	}
+	id, ok := core.IdentityFrom(ctx)
+	if !ok || id.Method != core.MethodOAuth2 || !id.Human ||
+		(id.ClientID != core.RenderCLIClientID && id.ClientID != core.MobileClientID) {
+		return false, nil
+	}
+	err := s.RefuseConnectedApp(ctx)
+	if errors.Is(err, core.ErrAuthzUnavailable) {
+		return false, err
+	}
+	return err == nil, nil
+}
+
+// requirePushWorkspace holds a caller pushInEveryWorkspace does not admit to
+// its default workspace, named or not. Call it after Authorize, which refuses
+// a workspace the caller is not in.
 func (s *Service) requirePushWorkspace(ctx context.Context) error {
 	named, ok := core.WorkspaceFrom(ctx)
 	if !ok || s.Base.Workspace == nil {
 		return nil
 	}
-	_, err := core.RequireBrowserSession(ctx, "PUSH_WORKSPACE_SESSION_REQUIRED",
-		"push settings and browser subscriptions outside your default workspace need a signed-in browser session")
-	if err == nil {
+	everywhere, err := s.pushInEveryWorkspace(ctx)
+	if everywhere {
 		return nil
 	}
 	if id, ok := core.IdentityFrom(ctx); ok {
@@ -539,7 +559,11 @@ func (s *Service) requirePushWorkspace(ctx context.Context) error {
 			return nil
 		}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return core.NewForbiddenError("PUSH_WORKSPACE_SESSION_REQUIRED",
+		"push settings and browser subscriptions outside your default workspace need the bex dashboard, CLI or mobile app", nil)
 }
 
 // GetSettings returns the CALLER's own deploy-notification preferences in one

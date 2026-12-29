@@ -36,9 +36,8 @@ import (
 )
 
 const (
-	// RenderCLIClientID is hard-coded by render-oss/cli. It is one permanent,
-	// secretless platform client, never a tenant-created bex API key.
-	RenderCLIClientID = "429024F5E608930E2A65EF92591A25CC"
+	// RenderCLIClientID is the CLI's, hard-coded by render-oss/cli.
+	RenderCLIClientID = core.RenderCLIClientID
 
 	// MobileClientID is the permanent, secretless first-party native client
 	// provisioned by scripts/ops/auth-bootstrap-client.sh (ADR012 §8b).

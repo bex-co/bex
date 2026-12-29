@@ -395,11 +395,12 @@ func (s *Service) ListWebPushSubscriptions(ctx context.Context) ([]WebPushSubscr
 }
 
 // UnregisterWebPushSubscription idempotently revokes one caller-owned browser
-// in the workspace ownerId names. With no ownerId, a browser session revokes
-// it in every workspace the caller registered it in, which is what a sign-out
-// asks for; as in RevokeDeviceSession, the gate is can_view on the caller's
-// own workspace and the store matches their subject. Any other caller stays in
-// its default workspace, the one requirePushWorkspace leaves it.
+// in the workspace ownerId names. With no ownerId, a caller
+// pushInEveryWorkspace admits revokes it in every workspace the person
+// registered it in, which is what a sign-out asks for; as in
+// RevokeDeviceSession, the gate is can_view on the caller's own workspace and
+// the store matches their subject. Any other caller stays in its default
+// workspace, the one requirePushWorkspace leaves it.
 func (s *Service) UnregisterWebPushSubscription(ctx context.Context, browserID string) (bool, error) {
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return false, err
@@ -418,9 +419,14 @@ func (s *Service) UnregisterWebPushSubscription(ctx context.Context, browserID s
 	if !deviceIDPattern.MatchString(browserID) {
 		return false, fmt.Errorf("%w: browserId must be a safe opaque identifier", core.ErrBadRequest)
 	}
+	everywhere := false
+	if _, named := core.WorkspaceFrom(ctx); !named {
+		if everywhere, err = s.pushInEveryWorkspace(ctx); err != nil {
+			return false, err
+		}
+	}
 	var revoked []string
-	_, named := core.WorkspaceFrom(ctx)
-	if _, sessionErr := core.RequireBrowserSession(ctx, "", ""); !named && sessionErr == nil {
+	if everywhere {
 		revoked, err = s.Store.RevokeWebPushBrowser(ctx, subject, browserID)
 	} else {
 		var changed bool

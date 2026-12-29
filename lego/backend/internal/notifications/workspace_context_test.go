@@ -23,6 +23,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -260,44 +261,110 @@ func testBrowser(t *testing.T) RegisterWebPushInput {
 	}
 }
 
-// Outside the caller's default workspace, push settings and browser
-// subscriptions answer only a browser session (w34-routine/239). A token keeps
-// its default workspace, named or not, and an unregister without ownerId stays
-// there.
-func TestPushSettingsOutsideTheDefaultWorkspaceNeedABrowserSession(t *testing.T) {
-	members := coretest.Members{"alice": {"tea-a", "tea-b"}}
-	app := core.WithIdentity(context.Background(), core.Identity{
-		Subject: "alice", Method: core.MethodOAuth2, Human: true, ClientID: "claude", CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+// pushClient is alice's token from an OAuth client, with every scope. It claims
+// to be from a platform client whatever the registry says, which must not count.
+func pushClient(clientID string) context.Context {
+	return core.WithIdentity(context.Background(), core.Identity{
+		Subject: "alice", Method: core.MethodOAuth2, Human: true, ClientID: clientID, PlatformClient: true,
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeSensitive + " " + core.ScopeWrite,
 	})
-	for who, token := range map[string]context.Context{"connected app": app, "platform client": identity("alice")} {
-		t.Run(who, func(t *testing.T) {
-			st := newFakeStore()
-			svc := subscriptionService(st, members, nil)
+}
+
+// pushCalls are the five push-settings and browser-subscription verbs.
+func pushCalls(svc *Service, browser RegisterWebPushInput) map[string]func(context.Context) error {
+	return map[string]func(context.Context) error{
+		"GetPushSettings": func(ctx context.Context) error { _, err := svc.GetPushSettings(ctx); return err },
+		"UpdatePushSettings": func(ctx context.Context) error {
+			_, err := svc.UpdatePushSettings(ctx, defaultPushSettings)
+			return err
+		},
+		"ListWebPushSubscriptions": func(ctx context.Context) error { _, err := svc.ListWebPushSubscriptions(ctx); return err },
+		"RegisterWebPushSubscription": func(ctx context.Context) error {
+			_, err := svc.RegisterWebPushSubscription(ctx, browser)
+			return err
+		},
+		"UnregisterWebPushSubscription": func(ctx context.Context) error {
+			_, err := svc.UnregisterWebPushSubscription(ctx, browser.BrowserID)
+			return err
+		},
+	}
+}
+
+// platformRegistry is the deployed BEX_OAUTH_PLATFORM_CLIENTS.
+var platformRegistry = coretest.PlatformClients{core.RenderCLIClientID: true, core.MobileClientID: true, "bex-desktop": true}
+
+// The bex CLI and the mobile app use push settings and browser subscriptions in
+// every workspace the person belongs to (user decision 2026-12-28,
+// w34-routine/239), and an unregister without ownerId reaches them all.
+func TestPushSettingsInEveryWorkspaceForTheCLIAndTheMobileApp(t *testing.T) {
+	for _, clientID := range []string{core.RenderCLIClientID, core.MobileClientID} {
+		t.Run(clientID, func(t *testing.T) {
+			svc := subscriptionService(newFakeStore(), coretest.Members{"alice": {"tea-a", "tea-b"}, "bob": {"tea-c"}}, nil)
+			svc.PlatformClients = platformRegistry
 			browser := testBrowser(t)
-			policy := defaultPushSettings
-			policy.TimeZone = "Asia/Tokyo"
-			session := core.WithWorkspace(humanSessionCtx("alice"), "tea-b")
-			if _, err := svc.RegisterWebPushSubscription(session, browser); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := svc.UpdatePushSettings(session, policy); err != nil {
-				t.Fatal(err)
+			token := pushClient(clientID)
+			inB := core.WithWorkspace(token, "tea-b")
+			for name, call := range pushCalls(svc, browser) {
+				if err := call(inB); err != nil {
+					t.Errorf("%s in tea-b = %v", name, err)
+				}
+				if err := call(core.WithWorkspace(token, "tea-c")); !errors.Is(err, core.ErrForbidden) {
+					t.Errorf("%s in a workspace alice is not in = %v, want ErrForbidden", name, err)
+				}
 			}
 
-			calls := map[string]func(context.Context) error{
-				"GetPushSettings": func(ctx context.Context) error { _, err := svc.GetPushSettings(ctx); return err },
-				"UpdatePushSettings": func(ctx context.Context) error {
-					_, err := svc.UpdatePushSettings(ctx, defaultPushSettings)
-					return err
-				},
-				"ListWebPushSubscriptions": func(ctx context.Context) error { _, err := svc.ListWebPushSubscriptions(ctx); return err },
-				"UnregisterWebPushSubscription": func(ctx context.Context) error {
-					_, err := svc.UnregisterWebPushSubscription(ctx, browser.BrowserID)
-					return err
-				},
+			policy := defaultPushSettings
+			policy.TimeZone = "Asia/Tokyo"
+			if _, err := svc.UpdatePushSettings(inB, policy); err != nil {
+				t.Fatal(err)
 			}
-			if who == "platform client" { // a connected app registers nothing anywhere
-				calls["RegisterWebPushSubscription"] = func(ctx context.Context) error { _, err := svc.RegisterWebPushSubscription(ctx, browser); return err }
+			for ctx, zone := range map[context.Context]string{inB: "Asia/Tokyo", token: "UTC"} {
+				if got, err := svc.GetPushSettings(ctx); err != nil || got.TimeZone != zone {
+					t.Errorf("time zone = %q, %v, want %q", got.TimeZone, err, zone)
+				}
+			}
+			for _, ctx := range []context.Context{token, inB} {
+				if _, err := svc.RegisterWebPushSubscription(ctx, browser); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if changed, err := svc.UnregisterWebPushSubscription(token, browser.BrowserID); err != nil || !changed {
+				t.Errorf("unregister without ownerId = %v, %v", changed, err)
+			}
+			for _, ctx := range []context.Context{token, inB} {
+				if got, err := svc.ListWebPushSubscriptions(ctx); err != nil || len(got) != 0 {
+					t.Errorf("browsers after an unregister without ownerId = %+v, %v", got, err)
+				}
+			}
+		})
+	}
+}
+
+// Every other token keeps its default workspace, named or not, and its
+// unregister without ownerId stays there: a connected app's, bex Desktop's,
+// which the registry lists and the decision does not name, and one with the
+// CLI's client id where no registry vouches for it.
+func TestPushSettingsOutsideTheDefaultWorkspaceRefuseOtherTokens(t *testing.T) {
+	for who, tc := range map[string]struct {
+		clientID string
+		registry core.PlatformClientResolver
+	}{
+		"connected app":           {"claude", platformRegistry},
+		"bex Desktop":             {"bex-desktop", platformRegistry},
+		"a client not registered": {core.RenderCLIClientID, coretest.PlatformClients{core.MobileClientID: true}},
+		"no registry":             {core.MobileClientID, nil},
+	} {
+		t.Run(who, func(t *testing.T) {
+			svc := subscriptionService(newFakeStore(), coretest.Members{"alice": {"tea-a", "tea-b"}}, nil)
+			svc.PlatformClients = tc.registry
+			token, browser := pushClient(tc.clientID), testBrowser(t)
+			session := browserInTeaB(t, svc, browser)
+			calls := pushCalls(svc, browser)
+			if who != "bex Desktop" { // only a registered client registers a browser anywhere
+				if err := calls["RegisterWebPushSubscription"](core.WithWorkspace(token, "tea-b")); !errors.Is(err, core.ErrForbidden) {
+					t.Errorf("RegisterWebPushSubscription in tea-b = %v, want ErrForbidden", err)
+				}
+				delete(calls, "RegisterWebPushSubscription")
 			}
 			for name, call := range calls {
 				assertForbiddenCode(t, name+" in tea-b", call(core.WithWorkspace(token, "tea-b")), "PUSH_WORKSPACE_SESSION_REQUIRED")
@@ -305,17 +372,66 @@ func TestPushSettingsOutsideTheDefaultWorkspaceNeedABrowserSession(t *testing.T)
 			if changed, err := svc.UnregisterWebPushSubscription(token, browser.BrowserID); err != nil || changed {
 				t.Errorf("unregister without ownerId = %v, %v, want the tea-b browser untouched", changed, err)
 			}
-			if got, err := svc.GetPushSettings(session); err != nil || got.TimeZone != "Asia/Tokyo" {
-				t.Errorf("tea-b's settings after the refusals = %q, %v", got.TimeZone, err)
-			}
-			if got, err := svc.ListWebPushSubscriptions(session); err != nil || len(got) != 1 {
-				t.Errorf("tea-b's browsers after the refusals = %+v, %v", got, err)
-			}
+			assertTeaBUntouched(t, svc, session)
 			for name, call := range calls {
 				if err := call(core.WithWorkspace(token, "tea-a")); err != nil {
 					t.Errorf("%s naming the default workspace = %v", name, err)
 				}
 			}
 		})
+	}
+}
+
+// failingRegistry is a platform registry that cannot answer when asked fresh.
+// Its cached answer is a yes, which must not count.
+type failingRegistry struct{ coretest.PlatformClients }
+
+func (failingRegistry) IsPlatformClientFresh(context.Context, string) (bool, error) {
+	return false, errors.New("registry down")
+}
+
+func TestPushSettingsFailClosedWithoutThePlatformRegistry(t *testing.T) {
+	svc := subscriptionService(newFakeStore(), coretest.Members{"alice": {"tea-a", "tea-b"}}, nil)
+	svc.PlatformClients = failingRegistry{platformRegistry}
+	token, browser := pushClient(core.MobileClientID), testBrowser(t)
+	session := browserInTeaB(t, svc, browser)
+	calls := pushCalls(svc, browser)
+	for name, call := range calls {
+		if err := call(core.WithWorkspace(token, "tea-b")); !errors.Is(err, core.ErrAuthzUnavailable) {
+			t.Errorf("%s in tea-b = %v, want ErrAuthzUnavailable", name, err)
+		}
+	}
+	if err := calls["UnregisterWebPushSubscription"](token); !errors.Is(err, core.ErrAuthzUnavailable) {
+		t.Errorf("unregister without ownerId = %v, want ErrAuthzUnavailable", err)
+	}
+	assertTeaBUntouched(t, svc, session)
+	if err := calls["GetPushSettings"](core.WithWorkspace(token, "tea-a")); err != nil {
+		t.Errorf("GetPushSettings naming the default workspace = %v", err)
+	}
+}
+
+// browserInTeaB gives alice, in tea-b, a browser and a time zone of her own,
+// and returns the browser session that did it.
+func browserInTeaB(t *testing.T, svc *Service, browser RegisterWebPushInput) context.Context {
+	t.Helper()
+	session := core.WithWorkspace(humanSessionCtx("alice"), "tea-b")
+	if _, err := svc.RegisterWebPushSubscription(session, browser); err != nil {
+		t.Fatal(err)
+	}
+	policy := defaultPushSettings
+	policy.TimeZone = "Asia/Tokyo"
+	if _, err := svc.UpdatePushSettings(session, policy); err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+func assertTeaBUntouched(t *testing.T, svc *Service, session context.Context) {
+	t.Helper()
+	if got, err := svc.GetPushSettings(session); err != nil || got.TimeZone != "Asia/Tokyo" {
+		t.Errorf("tea-b's settings after the refusals = %q, %v", got.TimeZone, err)
+	}
+	if got, err := svc.ListWebPushSubscriptions(session); err != nil || len(got) != 1 {
+		t.Errorf("tea-b's browsers after the refusals = %+v, %v", got, err)
 	}
 }
