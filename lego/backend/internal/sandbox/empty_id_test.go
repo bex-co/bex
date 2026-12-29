@@ -37,7 +37,7 @@ import (
 
 // countingRecords wraps fakeRecords to assert empty/dot sandbox IDs never
 // issue unnecessary control-plane DB lookups via creatingSandbox, endedSandbox,
-// or endedSandboxOwner.
+// or recordedSandboxOwner.
 type countingRecords struct {
 	fakeRecords
 	mu    sync.Mutex
@@ -58,11 +58,11 @@ func (c *countingRecords) GetSandboxRecord(ctx context.Context, ws, id string) (
 	return c.fakeRecords.GetSandboxRecord(ctx, ws, id)
 }
 
-func (c *countingRecords) RecordedSandboxWorkspaces(ctx context.Context, id string, now time.Time) ([]string, error) {
+func (c *countingRecords) RecordedSandboxWorkspaces(ctx context.Context, id string, workspaces []string) ([]string, error) {
 	c.mu.Lock()
 	c.calls++
 	c.mu.Unlock()
-	return c.fakeRecords.RecordedSandboxWorkspaces(ctx, id, now)
+	return c.fakeRecords.RecordedSandboxWorkspaces(ctx, id, workspaces)
 }
 
 func (c *countingRecords) resetCalls() int {

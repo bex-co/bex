@@ -90,7 +90,7 @@ func TestSandboxRecordsPG(t *testing.T) {
 	if want := []string{absent, ended, legacy}; !slices.Equal(listed, want) {
 		t.Fatalf("ended records = %v, want %v newest first and not the fresh %s", listed, want, fresh)
 	}
-	if workspaces, err := st.RecordedSandboxWorkspaces(ctx, absent, time.Now()); err != nil || !slices.Equal(workspaces, []string{ws}) {
+	if workspaces, err := st.RecordedSandboxWorkspaces(ctx, absent, []string{other, ws}); err != nil || !slices.Equal(workspaces, []string{ws}) {
 		t.Fatalf("ended workspaces of %s = %v (err %v), want [%s]", absent, workspaces, err, ws)
 	}
 
@@ -268,26 +268,6 @@ func TestEndedReadsAnswerADeadlineBeforeTheSweepPG(t *testing.T) {
 		t.Fatalf("errored records = %v, want none: a deadline is not a failed create", got)
 	}
 
-	routes := func(id string, at time.Time) []string {
-		t.Helper()
-		workspaces, err := st.RecordedSandboxWorkspaces(ctx, id, at)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return workspaces
-	}
-	if got := routes(expired, now); !slices.Equal(got, []string{ws}) {
-		t.Fatalf("routing of a record past its deadline = %v, want [%s]", got, ws)
-	}
-	for _, id := range []string{future, noDeadline} {
-		if got := routes(id, now); len(got) != 0 {
-			t.Fatalf("routing of live record %s = %v, want none", id, got)
-		}
-	}
-	if got := routes(expired, deadline.Add(-time.Second)); len(got) != 0 {
-		t.Fatalf("routing before the deadline = %v, want none", got)
-	}
-
 	// The sweep then writes the end the reads answered.
 	if err := st.EndAbsentSandboxes(ctx, ws, []string{future, noDeadline}, now); err != nil {
 		t.Fatal(err)
@@ -330,7 +310,7 @@ func TestSandboxRecordCreatesInFlightPG(t *testing.T) {
 	if got, want := creating(), []string{ended, settled, failed}; !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
 		t.Fatalf("creates in flight = %v, want %v", got, want)
 	}
-	if workspaces, err := st.RecordedSandboxWorkspaces(ctx, settled, time.Now()); err != nil || !slices.Equal(workspaces, []string{ws}) {
+	if workspaces, err := st.RecordedSandboxWorkspaces(ctx, settled, []string{ws}); err != nil || !slices.Equal(workspaces, []string{ws}) {
 		t.Fatalf("routing of a create in flight = %v (err %v), want [%s]", workspaces, err, ws)
 	}
 	// The sweep of absent records leaves a create in flight, however old.
@@ -551,5 +531,37 @@ func TestSandboxRecordImagesAndCreatingAgentSessionPG(t *testing.T) {
 	creating, err := st.CreatingSandboxes(ctx, ws)
 	if err != nil || len(creating) != 1 || creating[0].SandboxID != withImg || creating[0].AgentSessionID != "ags-123" {
 		t.Fatalf("CreatingSandboxes = %+v (%v), want %s with AgentSessionID ags-123", creating, err, withImg)
+	}
+}
+
+// The routing read finds a record in any state, live and settled included
+// (w6/483), in the workspaces it is asked about and in no other.
+func TestRecordedSandboxWorkspacesReadsOnlyTheWorkspacesAskedPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws, other := lifecycleTenant(t, st, "sandbox-routing").ID, lifecycleTenant(t, st, "sandbox-routing-other").ID
+	stamp := time.Now().UnixNano()
+	past, future := time.Now().Add(-time.Minute), time.Now().Add(time.Hour)
+	for name, r := range map[string]SandboxRecord{
+		"creating":          {CreatingUntil: &future},
+		"settled":           {},
+		"settled, expiring": {ExpiresAt: &future},
+		"past its deadline": {ExpiresAt: &past},
+		"ended":             {TerminatedAt: &past},
+	} {
+		r.WorkspaceID, r.Owner, r.View = ws, "usr-1", []byte(`{}`)
+		r.SandboxID = fmt.Sprintf("sbx-%d-%s", stamp, name)
+		if err := st.RecordSandbox(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct{ asked, want []string }{
+			{[]string{other, ws}, []string{ws}},
+			{[]string{other}, nil},
+			{nil, nil},
+		} {
+			if got, err := st.RecordedSandboxWorkspaces(ctx, r.SandboxID, tc.asked); err != nil || !slices.Equal(got, tc.want) {
+				t.Errorf("%s: holders among %v = %v (err %v), want %v", name, tc.asked, got, err, tc.want)
+			}
+		}
 	}
 }

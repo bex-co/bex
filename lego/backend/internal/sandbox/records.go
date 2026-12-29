@@ -44,7 +44,7 @@ type RecordStore interface {
 	// it (w8-routine/434).
 	EndedSandbox(ctx context.Context, workspaceID, sandboxID string, now time.Time) (store.SandboxRecord, error)
 	EndedSandboxes(ctx context.Context, workspaceID string, erroredOnly bool, now time.Time) ([]store.SandboxRecord, error)
-	RecordedSandboxWorkspaces(ctx context.Context, sandboxID string, now time.Time) ([]string, error)
+	RecordedSandboxWorkspaces(ctx context.Context, sandboxID string, workspaceIDs []string) ([]string, error)
 	// The asynchronous create (w22/m791, creating.go).
 	CreatingSandboxes(ctx context.Context, workspaceID string) ([]store.SandboxRecord, error)
 	SettleSandboxCreate(ctx context.Context, workspaceID, sandboxID string) (bool, error)

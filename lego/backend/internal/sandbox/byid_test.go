@@ -20,17 +20,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // byIDKeys is a tenant-key provider with the lookup-only seam. It records
@@ -221,5 +226,159 @@ func TestByIDExplicitOwnerKeepsScopedBehavior(t *testing.T) {
 	}
 	if got, err := svc.Get(core.WithWorkspace(identityCtx("id-a"), "tea-b"), "sbx-b"); err != nil || got.Workspace != "tea-b" {
 		t.Fatalf("Get with matching ownerId = %+v, %v", got, err)
+	}
+}
+
+// settleBeforeRouting finishes a held create, once, after no member namespace
+// held the sandbox and just before the routing reads its record. It logs what
+// each read of a record found.
+type settleBeforeRouting struct {
+	RecordStore
+	settle  func()
+	settled bool
+	reads   []string
+}
+
+func (r *settleBeforeRouting) RecordedSandboxWorkspaces(ctx context.Context, id string, workspaces []string) ([]string, error) {
+	if !r.settled {
+		r.settled = true
+		r.settle()
+	}
+	found, err := r.RecordStore.RecordedSandboxWorkspaces(ctx, id, workspaces)
+	r.reads = append(r.reads, fmt.Sprintf("holders among %v: %v, %v", workspaces, found, err))
+	return found, err
+}
+
+func (r *settleBeforeRouting) GetSandboxRecord(ctx context.Context, ws, id string) (store.SandboxRecord, error) {
+	record, err := r.RecordStore.GetSandboxRecord(ctx, ws, id)
+	r.reads = append(r.reads, fmt.Sprintf("record in %s: %v", ws, err))
+	return record, err
+}
+
+func (r *settleBeforeRouting) EndedSandbox(ctx context.Context, ws, id string, now time.Time) (store.SandboxRecord, error) {
+	record, err := r.RecordStore.EndedSandbox(ctx, ws, id, now)
+	r.reads = append(r.reads, fmt.Sprintf("ended record in %s: %v", ws, err))
+	return record, err
+}
+
+// byIDVerbs are the by-id verbs of a sandbox that runs with port 8080 exposed.
+var byIDVerbs = slices.Concat(windowVerbs, []windowVerb{
+	{"read", http.MethodGet, "", "", http.StatusOK, ""},
+	{"list ports", http.MethodGet, "/ports", "", http.StatusOK, ""},
+	{"read a port", http.MethodGet, "/ports/8080", "", http.StatusOK, ""},
+	{"expose a port", http.MethodPut, "/ports/3000", "", http.StatusOK, ""},
+	{"hide a port", http.MethodDelete, "/ports/8080", "", http.StatusNoContent, ""},
+})
+
+// newRoutedFixture is the window fixture with id-a's sandbox, port 8080
+// exposed, in a workspace that is not id-a's default, and id-x a member of two
+// other workspaces.
+func newRoutedFixture(t *testing.T) (*creatingFixture, Sandbox, *settleBeforeRouting) {
+	t.Helper()
+	f, sb, _ := newWindowFixture(t)
+	exposed := newExposedSet()
+	exposed.ports[portKey(sb.ID, 8080)] = f.ws
+	f.svc.ExposedPorts, f.svc.PortsDomain, f.svc.PortRevokeWait = exposed, portsTestDomain, time.Millisecond
+	members := coretest.Members{"id-a": {"tea-default", f.ws}, "id-x": {"tea-x", "tea-y"}}
+	f.svc.Base.Workspace = members
+	f.svc.Base.MemberWorkspaceIDs = func(_ context.Context, id core.Identity) ([]string, error) {
+		return members[id.Subject], nil
+	}
+	window := &settleBeforeRouting{RecordStore: f.st, settle: f.run}
+	f.svc.Records = window
+	return f, sb, window
+}
+
+// TestByIDVerbsRouteAcrossCreateSettlement (w6/483): a by-id verb that names
+// no workspace finds a sandbox of the caller's second workspace when its create
+// settles between the live lookups and the record read of the routing,
+// answering as it does once the create has settled.
+func TestByIDVerbsRouteAcrossCreateSettlement(t *testing.T) {
+	for _, v := range byIDVerbs {
+		t.Run(v.name, func(t *testing.T) {
+			for _, settled := range []bool{true, false} {
+				f, sb, window := newRoutedFixture(t)
+				if settled {
+					window.settled = true
+					f.run()
+				}
+				code, body := v.call(identityCtx("id-a"), f, sb.ID)
+				if code != v.want || errCode(body) != v.code {
+					t.Errorf("settled before it %t: %d %s, want %d %s", settled, code, body, v.want, v.code)
+				}
+				if v.name == "read" && !strings.Contains(body, `"status":"running"`) {
+					t.Errorf("settled before it %t: read %s, want it running", settled, body)
+				}
+				if !window.settled {
+					t.Error("the create never settled between the live lookups and the record read")
+				}
+			}
+		})
+	}
+}
+
+// TestByIDVerbRoutesToAWorkspaceWithNoTenantKey: a workspace that lost its
+// tenant key (w6/493) still holds its sandboxes' records, so a by-id verb that
+// names no workspace reaches one, and mints the key there, as a call that
+// names the workspace does.
+func TestByIDVerbRoutesToAWorkspaceWithNoTenantKey(t *testing.T) {
+	f, sb, window := newRoutedFixture(t)
+	window.settled = true
+	f.run()
+	keys := &byIDKeys{}
+	f.svc.Keys = keys
+	got, err := f.svc.Get(identityCtx("id-a"), sb.ID)
+	if err != nil || got.ID != sb.ID || got.Status != StatusRunning {
+		t.Errorf("read = %+v, %v, want the running sandbox", got, err)
+	}
+	if !slices.Equal(keys.minted, []string{f.ws}) {
+		t.Errorf("minted keys for %v, want only the sandbox's own workspace %s", keys.minted, f.ws)
+	}
+}
+
+// TestByIDRoutingNeverReadsAnotherWorkspacesRecord: while a sandbox is
+// created, as its create settles and once it runs, its id answers a member of
+// two other workspaces as an id that exists nowhere does, from the same
+// lookups with the same results.
+func TestByIDRoutingNeverReadsAnotherWorkspacesRecord(t *testing.T) {
+	nowhere := ids.New(ids.Sandbox)
+	for _, v := range byIDVerbs {
+		t.Run(v.name, func(t *testing.T) {
+			f, sb, window := newRoutedFixture(t)
+			lists := func() int {
+				f.os.mu.Lock()
+				defer f.os.mu.Unlock()
+				return f.os.listCalls
+			}
+			// answer is what the verb answers for id, and the lookups it made.
+			answer := func(id string) (string, []string) {
+				before := lists()
+				window.reads = nil
+				code, body := v.call(identityCtx("id-x"), f, id)
+				return fmt.Sprintf("%d %s", code, strings.ReplaceAll(body, id, nowhere)),
+					append(window.reads, fmt.Sprintf("%d OpenSandbox lists", lists()-before))
+			}
+			window.settled = true // held until the window below
+			want, wantLookups := answer(nowhere)
+			if !strings.HasPrefix(want, "404 ") || !strings.Contains(want, "sandbox not found") || len(wantLookups) < 2 {
+				t.Fatalf("an id that exists nowhere = %s from %q, want a 404 after a record read", want, wantLookups)
+			}
+			same := func(when string) {
+				t.Helper()
+				if got, lookups := answer(sb.ID); got != want || !slices.Equal(lookups, wantLookups) {
+					t.Errorf("%s = %s from %q, want %s from %q", when, got, lookups, want, wantLookups)
+				}
+			}
+			same("while it is created")
+			window.settled = false
+			// The settlement makes lookups of its own.
+			if got, _ := answer(sb.ID); got != want || !window.settled {
+				t.Errorf("as its create settles = %s, settled %t, want %s", got, window.settled, want)
+			}
+			same("once it runs")
+			if code, got, body := f.getSandbox(t, "id-a", sb.ID); code != http.StatusOK || got.Status != StatusRunning {
+				t.Errorf("its owner reads it %d %s after the refusals, want it running", code, body)
+			}
+		})
 	}
 }

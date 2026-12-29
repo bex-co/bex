@@ -88,10 +88,10 @@ func (s *Service) notAMember(ctx context.Context, workspace string) bool {
 // stopping at the first whose namespace holds the id with matching workspace
 // metadata: a sandbox in the caller's default never depends on another member
 // namespace answering. An id no namespace holds is routed to the member
-// workspace holding its ended record (w3/m318). It only routes: ownedSandbox
-// still applies the owner/admin boundary in the chosen workspace. Anything it
-// cannot decide (no membership listing) leaves the verb on its
-// default-workspace path.
+// workspace holding its record (recordedSandboxOwner). It only routes:
+// liveOrRecorded still applies the owner/admin boundary in the chosen
+// workspace. Anything it cannot decide (no membership listing) leaves the verb
+// on its default-workspace path.
 func (s *Service) sandboxOwner(id string) core.ResourceOwner {
 	return func(ctx context.Context) ([]string, error) {
 		if !validOpenSandboxID(id) || !s.enabled() || s.MemberWorkspaceIDs == nil {
@@ -113,26 +113,20 @@ func (s *Service) sandboxOwner(id string) core.ResourceOwner {
 		if err != nil || live != nil {
 			return live, err
 		}
-		return s.endedSandboxOwner(ctx, id, members)
+		return s.recordedSandboxOwner(ctx, id, members)
 	}
 }
 
-// endedSandboxOwner routes an ended sandbox (w3/m318), which OpenSandbox no
-// longer answers for, to the member workspace holding its record.
-func (s *Service) endedSandboxOwner(ctx context.Context, id string, members []string) ([]string, error) {
+// recordedSandboxOwner is the member workspace holding id's record, whatever
+// the record's state: the sandbox ended (w3/m318), OpenSandbox does not list it
+// yet (w22/m791), or its create settled after liveSandboxOwner asked, and it
+// runs there now (w6/483). Which of these it is, the verb finds out in that
+// workspace.
+func (s *Service) recordedSandboxOwner(ctx context.Context, id string, members []string) ([]string, error) {
 	if s.Records == nil {
 		return nil, nil
 	}
-	holders, err := s.Records.RecordedSandboxWorkspaces(ctx, id, s.Now())
-	if err != nil {
-		return nil, err
-	}
-	for _, ws := range holders {
-		if slices.Contains(members, ws) {
-			return []string{ws}, nil
-		}
-	}
-	return nil, nil
+	return s.Records.RecordedSandboxWorkspaces(ctx, id, members)
 }
 
 // liveSandboxOwner is the member workspace whose OpenSandbox namespace holds

@@ -392,15 +392,15 @@ func (s *PGStore) EndedSandboxes(ctx context.Context, workspaceID string, errore
 	return out, rows.Err()
 }
 
-// RecordedSandboxWorkspaces are the workspaces holding a record of sandboxID
-// ended at now, or one whose create is still in flight: the routing read that
-// lets a by-id verb find the sandbox's workspace while OpenSandbox does not
-// answer for it, once it ended or before it lists it (w22/m791). Each
-// disjunct has a small partial index (migrations 0224, 0371 and 0395).
-func (s *PGStore) RecordedSandboxWorkspaces(ctx context.Context, sandboxID string, now time.Time) ([]string, error) {
+// RecordedSandboxWorkspaces are those of workspaceIDs that hold a record of
+// sandboxID, live or ended: the routing read that lets a by-id verb find the
+// sandbox's workspace when OpenSandbox did not answer for it. The caller passes
+// its own workspaces, so another workspace's record is never read, and each is
+// one probe of the primary key.
+func (s *PGStore) RecordedSandboxWorkspaces(ctx context.Context, sandboxID string, workspaceIDs []string) ([]string, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT workspace_id FROM sandbox_records WHERE sandbox_id = $1 AND (terminated_at IS NOT NULL OR creating_until IS NOT NULL OR `+pastDeadline(2)+`)
-		ORDER BY workspace_id`, sandboxID, now)
+		SELECT workspace_id FROM sandbox_records WHERE workspace_id = ANY($1::text[]) AND sandbox_id = $2
+		ORDER BY workspace_id`, workspaceIDs, sandboxID)
 	if err != nil {
 		return nil, err
 	}

@@ -833,7 +833,7 @@ func (s *conformSandboxStore) SandboxSharedFilesystems(_ context.Context, ws str
 	}
 	return out, nil
 }
-func (s *conformSandboxStore) RecordedSandboxWorkspaces(context.Context, string, time.Time) ([]string, error) {
+func (s *conformSandboxStore) RecordedSandboxWorkspaces(context.Context, string, []string) ([]string, error) {
 	return nil, nil
 }
 

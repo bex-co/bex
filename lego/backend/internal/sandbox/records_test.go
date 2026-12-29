@@ -105,7 +105,7 @@ func (f *fakeRecords) ClearSandboxCreate(context.Context, string, string) error 
 func (f *fakeRecords) EndErroredSandbox(context.Context, string, string, time.Time) (bool, error) {
 	return false, nil
 }
-func (f *fakeRecords) RecordedSandboxWorkspaces(context.Context, string, time.Time) ([]string, error) {
+func (f *fakeRecords) RecordedSandboxWorkspaces(context.Context, string, []string) ([]string, error) {
 	return nil, nil
 }
 
