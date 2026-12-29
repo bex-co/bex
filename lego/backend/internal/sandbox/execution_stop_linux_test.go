@@ -41,7 +41,7 @@ const prSetChildSubreaper = 36
 // which failed about one run in six.
 func TestStopDoesNotWaitOnZombies(t *testing.T) { onBothPaths(t, testStopDoesNotWaitOnZombies) }
 func testStopDoesNotWaitOnZombies(t *testing.T) {
-	needProc(t)
+	copyingTo(t)
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, prSetChildSubreaper, 1, 0); errno != 0 {
 		t.Skipf("cannot adopt orphans here: %v", errno)
 	}

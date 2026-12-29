@@ -139,3 +139,35 @@ func TestOnlyASessionsHelperLogsTheSignal(t *testing.T) {
 		})
 	}
 }
+
+// The shell creates a command's registry entry empty and then fills it. A
+// signal that looks in between waits for the entry, as it does before there
+// is one, and reaches the command.
+func TestASignalWaitsForAnEntryStillBeingWritten(t *testing.T) {
+	needProc(t)
+	useExecHelper(t, filepath.Join(t.TempDir(), "bex-exec"))
+	registered, dir := t.TempDir(), t.TempDir()
+	cmd := sessionRegisteredCommand(t, filepath.Join(registered, "exe-s2"), `sleep 300`)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	entry := waitForContent(t, filepath.Join(registered, "exe-s2.run"))
+	killLater(t, strings.Fields(entry)[0])
+	run := filepath.Join(dir, "exe-s2.run")
+	if err := os.WriteFile(run, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wrote := make(chan error, 1)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		wrote <- os.WriteFile(run, []byte(entry), 0o600)
+	}()
+	signalRegistry(t, dir, "SIGTERM", "exe-s2")
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	waitGone(t, "after the signal", strings.Fields(entry)[0])
+	if code := commandExitCode(t, cmd.Wait()); code != 143 {
+		t.Fatalf("the command exited %d, want 143: the signal ended it", code)
+	}
+}

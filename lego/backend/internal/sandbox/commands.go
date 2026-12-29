@@ -64,8 +64,9 @@ const f20 = `f20() { f=; [ $# -ge 20 ] && shift 19 && f=$1; }
 // records itself and its parent, then becomes the command, keeping its PID.
 // The wrapper starts it through setsid where the image has it, so the
 // registry names the command only once it leads its own process group: a stop
-// that read the wrapper's group first signalled nothing. setsid does not fork
-// here, since this child never leads a process group.
+// that read the wrapper's group first missed the command and ended the log's
+// copiers (logCopy) instead. setsid does not fork here, since this child
+// never leads a process group.
 const commandStart = `r=$1
 shift
 ` + f20 + `line=
@@ -210,13 +211,13 @@ fi
 // session's `signal` frame (w22/m1208). A session's command is handed to the
 // sandbox when its client is told it started, so a signal sent at once may
 // come before the wrapper registered the command: it waits up to five
-// seconds for the entry.
+// seconds for the entry, which the shell creates empty and then fills.
 const commandSignal = `cd "$1" 2>/dev/null || exit 0
 sig=$2
 shift 2
-` + probeFuncs + groupFuncs + `if [ ! -e "$1.run" ]; then
+` + probeFuncs + groupFuncs + `if [ ! -s "$1.run" ]; then
   end=$(( $(date +%s) + 5 ))
-  while [ ! -e "$1.run" ] && [ "$(date +%s)" -lt "$end" ]; do nap; done
+  while [ ! -s "$1.run" ] && [ "$(date +%s)" -lt "$end" ]; do nap; done
 fi
 if target "$1"; then
   members

@@ -258,11 +258,12 @@ var logCopyTarget = "/proc/1/fd/1"
 // The four copiers ignore SIGPIPE: when the client goes, tee keeps feeding
 // the log and drops only the exec stream. The command restores it before it
 // starts, so the command keeps the default. The copiers stay in the
-// wrapper's process group and the command runs in a session of its own
-// (setsid), so stopping a command (commandStop signals its group) never cuts
-// its copy short. The wrapper waits for them, so nothing outlives it to
-// become a zombie of a PID 1 that never reaps. Where the log cannot be
-// opened or a tool is missing (a slim image), the command runs uncopied.
+// wrapper's process group and the command is registered only once it leads a
+// session of its own (setsid), so stopping a command (commandStop signals its
+// group), however early, never cuts its copy short. The wrapper waits for
+// them, so nothing outlives it to become a zombie of a PID 1 that never
+// reaps. Where the log cannot be opened or a tool is missing (a slim image),
+// the command runs uncopied.
 //
 // Each step here starts as few processes as the shell allows: the log is
 // tested with a builtin, gawk/mawk is found without running awk (preferring

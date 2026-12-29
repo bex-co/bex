@@ -124,7 +124,7 @@ func TestStopEndsTheCommandAndEveryProcessItStarted(t *testing.T) {
 	onBothPaths(t, testStopEndsTheCommandAndEveryProcessItStarted)
 }
 func testStopEndsTheCommandAndEveryProcessItStarted(t *testing.T) {
-	needProc(t)
+	copyingTo(t)
 	dir := t.TempDir()
 	pids := filepath.Join(dir, "pids")
 	cmd := sessionCommand(t, filepath.Join(dir, "exe-1"), `sleep 300 & echo $! >> `+pids+`; sleep 300 & echo $! >> `+pids+`; wait`)
@@ -154,7 +154,7 @@ func TestStopLetsACommandHandleSIGTERMOnce(t *testing.T) {
 	onBothPaths(t, testStopLetsACommandHandleSIGTERMOnce)
 }
 func testStopLetsACommandHandleSIGTERMOnce(t *testing.T) {
-	needProc(t)
+	copyingTo(t)
 	dir := t.TempDir()
 	count := filepath.Join(dir, "count")
 	cmd := sessionCommand(t, filepath.Join(dir, "exe-2"), `n=0; trap 'n=$((n+1)); echo $n > `+count+`; sleep 0.5; exit 7' TERM; echo ready > `+count+`; while :; do sleep 0.05; done`)
@@ -178,7 +178,7 @@ func TestStopKillsACommandThatIgnoresSIGTERM(t *testing.T) {
 	onBothPaths(t, testStopKillsACommandThatIgnoresSIGTERM)
 }
 func testStopKillsACommandThatIgnoresSIGTERM(t *testing.T) {
-	needProc(t)
+	copyingTo(t)
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready")
 	cmd := sessionCommand(t, filepath.Join(dir, "exe-3"), `trap '' TERM; echo ready > `+ready+`; while :; do sleep 0.05; done`)
@@ -205,7 +205,7 @@ func TestStopOfAFinishedCommandSignalsNothing(t *testing.T) {
 	onBothPaths(t, testStopOfAFinishedCommandSignalsNothing)
 }
 func testStopOfAFinishedCommandSignalsNothing(t *testing.T) {
-	needProc(t)
+	copyingTo(t)
 	dir := t.TempDir()
 	left := filepath.Join(dir, "left")
 	cmd := sessionCommand(t, filepath.Join(dir, "exe-4"), `sleep 300 >/dev/null 2>&1 & echo $! > `+left+`; exit 3`)
@@ -230,7 +230,7 @@ func TestStopLeavesOtherCommandsRunning(t *testing.T) {
 	onBothPaths(t, testStopLeavesOtherCommandsRunning)
 }
 func testStopLeavesOtherCommandsRunning(t *testing.T) {
-	needProc(t)
+	copyingTo(t)
 	dir := t.TempDir()
 	stopped := sessionCommand(t, filepath.Join(dir, "exe-5"), `sleep 300`)
 	kept := sessionCommand(t, filepath.Join(dir, "exe-6"), `sleep 300`)
@@ -261,13 +261,13 @@ func testStopLeavesOtherCommandsRunning(t *testing.T) {
 // The registry names a command only once it leads its own process group, even
 // where setsid is slow to start. A stop reads the group and then signals its
 // members, so one that read the wrapper's group just before the command left
-// it would signal nothing and report the command as running.
+// it would end the log's copiers and report the command as running.
 func TestACommandIsRegisteredOnceItLeadsItsGroup(t *testing.T) {
-	needProc(t)
+	copyingTo(t)
 	useExecHelper(t, filepath.Join(t.TempDir(), "bex-exec"))
 	setsid, err := exec.LookPath("setsid")
 	if err != nil {
-		t.Skip("no setsid on this host")
+		t.Fatal(err)
 	}
 	slow := t.TempDir()
 	if err := os.WriteFile(filepath.Join(slow, "setsid"), []byte("#!/bin/sh\nsleep 0.5\nexec "+setsid+" \"$@\"\n"), 0o755); err != nil {
@@ -331,7 +331,7 @@ func TestStopNeverSignalsAGroupTheRuntimeShares(t *testing.T) {
 	onBothPaths(t, testStopNeverSignalsAGroupTheRuntimeShares)
 }
 func testStopNeverSignalsAGroupTheRuntimeShares(t *testing.T) {
-	needProc(t)
+	copyingTo(t)
 	other := exec.Command("sleep", "300")
 	if err := other.Start(); err != nil {
 		t.Fatal(err)

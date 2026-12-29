@@ -17,11 +17,14 @@ limitations under the License.
 package sandbox
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -162,6 +165,75 @@ func testStoppingACommandKeepsItsCopy(t *testing.T) {
 	// bash may also report its signalled sleep on stderr ("Terminated").
 	if got := copiedLines(t, target); !slices.Contains(got, "\x1eorunning") || !slices.Contains(got, "\x1eostopping") {
 		t.Fatalf("the log holds %q, want the line the command wrote as it stopped", got)
+	}
+}
+
+// A stop that lands in a command's first moments ends the command and spares
+// its copy, so the wrapper ends too and closes the exec stream. While a
+// command was registered in its wrapper's process group, such a stop also
+// signalled the copiers still opening their FIFOs, and the wrapper waited for
+// good on the one left at the other end (w3-routine/197).
+func TestAStopAtACommandsFirstMomentEndsItsStream(t *testing.T) {
+	onBothPaths(t, testAStopAtACommandsFirstMomentEndsItsStream)
+}
+func testAStopAtACommandsFirstMomentEndsItsStream(t *testing.T) {
+	copyingTo(t)
+	dir := t.TempDir()
+	// Each stop meets the copiers at a different step, so it takes many: 200,
+	// from ten subtests at once.
+	for worker := range 10 {
+		t.Run(strconv.Itoa(worker), func(t *testing.T) {
+			t.Parallel()
+			for i := range 20 {
+				stopAtFirstMoment(t, dir, fmt.Sprintf("exe-m%d-%d", worker, i))
+			}
+		})
+	}
+}
+
+// stopAtFirstMoment starts a command and stops it as soon as its registry
+// entry can be read. It looks far more often than waitForContent, whose 10 ms
+// would let most copiers finish starting.
+func stopAtFirstMoment(t *testing.T, dir, id string) {
+	t.Helper()
+	cmd := sessionCommand(t, filepath.Join(dir, id), `sleep 300`)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	var entry []string
+	// fail ends what the wrapper and the command left before it reports.
+	fail := func(format string, args ...any) {
+		t.Helper()
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if len(entry) > 0 {
+			if pid, err := strconv.Atoi(entry[0]); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		t.Fatalf(id+": "+format, args...)
+	}
+	for deadline := time.Now().Add(20 * time.Second); len(entry) == 0; time.Sleep(100 * time.Microsecond) {
+		if time.Now().After(deadline) {
+			fail("the command was never registered")
+		}
+		b, _ := os.ReadFile(filepath.Join(dir, id+".run"))
+		entry = strings.Fields(string(b))
+	}
+	if got := stopRegistry(t, dir, 5, id); !strings.HasPrefix(got, "exited "+id+" 143 ") {
+		fail("stop = %q, want it exited 143", got)
+	}
+	select {
+	case err := <-ended:
+		if code := commandExitCode(t, err); code != 143 {
+			t.Fatalf("%s: the wrapper exited %d, want the command's 143", id, code)
+		}
+	case <-time.After(20 * time.Second):
+		fail("the command was stopped and its stream never ended")
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, id+".*")); len(left) != 0 {
+		t.Fatalf("%s: the wrapper left %v", id, left)
 	}
 }
 
