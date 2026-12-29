@@ -266,6 +266,10 @@ refuses $rights "> cluster-wide /secrets: get" \
   "$(grant bex-operator-day-to-day "" secrets get) | (select(.kind == \"ClusterRole\" and .metadata.name == \"bex-operator-day-to-day\") | .metadata.labels) = {\"servicebinding.io/controller\": \"true\"}" prod-apps
 refuses $rights "no render holds ClusterRole cluster-admin" \
   '(select(.kind == "ClusterRoleBinding" and .metadata.name == "bex-operator-day-to-day")) |= (.subjects = [{"kind": "Group", "name": "system:serviceaccounts"}] | .roleRef.name = "cluster-admin")' prod-apps
+refuses $rights "must bind bex-kpack-build-pods with Deny,Audit, not 'bex-kpack-build-pods Audit'" \
+  '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-kpack-build-pods") | .spec.validationActions) = ["Audit"]' prod-apps
+refuses $rights "must bind bex-kpack-build-pods with Deny,Audit, not ''" \
+  'del(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-kpack-build-pods"))' prod-apps
 backup_key=platform-backups-share-operator-age-key
 for ns in kube-system secrets monitoring; do
   key_map="select(.kind == \"ConfigMap\" and .metadata.name == \"bex-backup-age\" and .metadata.namespace == \"$ns\")"

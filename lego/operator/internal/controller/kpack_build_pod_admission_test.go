@@ -294,16 +294,23 @@ var _ = Describe("kpack build Pod admission", func() {
 		}
 
 		// What else its rights reach: its builds' Secrets and logs, the
-		// builder's credential, and what its informers list, across namespaces.
-		// Nothing else there or in any other namespace.
+		// builder's credential, the ServiceAccounts that name those Secrets, and
+		// what its informers list, across namespaces. Nothing else there or in
+		// any other namespace.
 		type access struct{ verb, resource, namespace, name string }
 		for ask, allowed := range map[access]bool{
-			{"get", "secrets", "bex-build", "bld-web-kpack-registry"}:   true,
-			{"get", "secrets", "bex-build", "sign-web"}:                 true,
-			{"get", "secrets", "bex-system", "bex-registry-push-kpack"}: true,
-			{"get", "pods/log", "bex-build", running.Name}:              true,
-			{"watch", "pods", "", ""}:                                   true,
-			{"watch", "persistentvolumeclaims", "", ""}:                 true,
+			{"get", "secrets", "bex-build", "bld-web-kpack-registry"}:     true,
+			{"get", "secrets", "bex-build", "sign-web"}:                   true,
+			{"get", "secrets", "bex-system", "bex-registry-push-kpack"}:   true,
+			{"get", "pods/log", "bex-build", running.Name}:                true,
+			{"get", "pods", "bex-build", running.Name}:                    true,
+			{"get", "serviceaccounts", "bex-build", account}:              true,
+			{"list", "serviceaccounts", "bex-build", ""}:                  true,
+			{"get", "serviceaccounts", "bex-system", "bex-kpack-builder"}: true,
+			{"list", "pods", "", ""}:                                      true,
+			{"watch", "pods", "", ""}:                                     true,
+			{"list", "persistentvolumeclaims", "", ""}:                    true,
+			{"watch", "persistentvolumeclaims", "", ""}:                   true,
 
 			{"list", "secrets", "bex-build", ""}:                   false,
 			{"get", "secrets", "bex-system", "another"}:            false,

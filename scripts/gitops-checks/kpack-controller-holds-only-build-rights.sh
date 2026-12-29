@@ -44,3 +44,13 @@ if [ "$got" != "$want" ]; then
   diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") >&2 || true
   fail=1
 fi
+
+# The Pods it may create in bex-build are held to the build-Pod shape
+# (deploy/gitops/base/kpack-build-pod-admission.yaml), and production refuses
+# any other rather than only recording it.
+binding='select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-kpack-build-pods")'
+actions="$(yq -N "$binding | .spec.policyName + \" \" + (.spec.validationActions | join(\",\"))" "$(gitops_render prod-apps)")"
+if [ "$actions" != "bex-kpack-build-pods Deny,Audit" ]; then
+  echo "FAIL: production must bind bex-kpack-build-pods with Deny,Audit, not '$actions'" >&2
+  fail=1
+fi

@@ -12,7 +12,8 @@ v0.18.0 adds arm64/multi-architecture component images and resolves registry ima
 
 `controller-cluster-role.yaml` replaces the rules of the upstream `kpack-controller-admin` ClusterRole, and `controller-roles.yaml` adds what the controller needs in `bex-build` and `bex-system` alone. `scripts/gitops-checks/kpack-controller-holds-only-build-rights.sh` pins the result.
 
-- **On a kpack upgrade,** compare the new upstream ClusterRole and the controller's API calls with these files, then run a first build, a cached one, a failing one, a cancelled one and a rebase on a kind cluster.
+- **If builds or the ClusterBuilder run elsewhere:** the Roles, and the `bex-kpack-build-pods` admission policy, name `bex-build` and `bex-system`. An install that sets the operator's `BEX_BUILD_NAMESPACE`, or `BEX_KPACK_NAMESPACE` for `scripts/registry-secrets.sh`, to another namespace moves them too, or its buildpack builds fail.
+- **On a kpack upgrade,** compare the new upstream ClusterRole and the controller's API calls with these files, and the Pod it builds with the policy, then run a first build, a cached one, a failing one, a cancelled one and a rebase on a kind cluster.
 - **Look for a missing right in the API server's audit log** (`responseStatus.code` 403 for `system:serviceaccount:kpack:controller`). A refused Secret read fails the build for good with the reason in the Build's status, and the controller's log does not mention it.
 
 `platform.yaml` imports the complete image named by `BEX_CNB_BUILDER` into a `ClusterStore`. Because current kpack builds a `ClusterBuilder` from a store and stack rather than referencing a prebuilt builder directly, its order mirrors the top-level order embedded in the default Paketo builder.
