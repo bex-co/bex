@@ -2129,9 +2129,8 @@ func (s *Service) FollowLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 }
 
 // followLogs is FollowLogs with a transport keepalive. A non-nil heartbeat is
-// called every TailHeartbeatInterval on an app tail, from the same goroutine
-// that calls emit, so a transport can write its keepalive without racing a log
-// frame.
+// called every TailHeartbeatInterval on every tail, serialized with emit, so a
+// transport can write its keepalive without racing a log frame.
 func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry) error, heartbeat func() error) error {
 	// Render's subscribe with no startTime sends its backlog (sendBacklog) and
 	// then what is generated from that point on: a zero Since followed each pod
@@ -2247,7 +2246,7 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 		if q.renderStream {
 			return s.followBuilds(ctx, q, resource, pc, emit, heartbeat)
 		}
-		return s.followBuildLogs(ctx, q, resource, pc, emit)
+		return s.followBuildLogs(ctx, q, resource, pc, emit, heartbeat)
 	}
 	if q.mixesBuild() {
 		return s.followPodsAndBuilds(ctx, q, selectors, target, podsLive, resource, pc, emit, heartbeat)
@@ -2302,49 +2301,24 @@ func (s *Service) followBuilds(ctx context.Context, q LogQuery, resource string,
 	wait *= time.Duration(max(1, q.pace.every))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var mu sync.Mutex
-	var writeErr error
+	out := &tailWriter{cancel: cancel}
+	stop := out.keepAlive(ctx, s.tailHeartbeatInterval(), heartbeat)
+	defer stop()
 	var last time.Time
 	sent := newRecentKeys(followBuildsDedupe)
 	send := func(e LogEntry) error {
-		mu.Lock()
-		defer mu.Unlock()
-		if writeErr != nil {
-			return writeErr
-		}
-		if !sent.add(logID(e)) {
-			return nil
-		}
-		if err := emit(e); err != nil {
-			writeErr = err
-			cancel()
-			return err
-		}
-		if t, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil && t.After(last) {
-			last = t
-		}
-		return nil
-	}
-	if heartbeat != nil {
-		go func() {
-			ticker := time.NewTicker(s.tailHeartbeatInterval())
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-				}
-				mu.Lock()
-				if writeErr == nil {
-					if err := heartbeat(); err != nil {
-						writeErr = err
-						cancel()
-					}
-				}
-				mu.Unlock()
+		return out.do(func() error {
+			if !sent.add(logID(e)) {
+				return nil
 			}
-		}()
+			if err := emit(e); err != nil {
+				return err
+			}
+			if t, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil && t.After(last) {
+				last = t
+			}
+			return nil
+		})
 	}
 	prog := s.newProgressFollower(q, resource, pc)
 	if prog != nil {
@@ -2354,10 +2328,7 @@ func (s *Service) followBuilds(ctx context.Context, q LogQuery, resource string,
 	for {
 		passStart := time.Now()
 		_ = s.followBuild(ctx, q, resource, pc.isBuildSource(), prog, send)
-		mu.Lock()
-		failed := writeErr
-		mu.Unlock()
-		if failed != nil {
+		if failed := out.failed(); failed != nil {
 			return failed
 		}
 		if ctx.Err() != nil {
@@ -2366,10 +2337,7 @@ func (s *Service) followBuilds(ctx context.Context, q LogQuery, resource string,
 		if !pc.isBuildSource() {
 			_ = s.followPreDeploy(ctx, q, resource, pc.namespace, prog, seenPreDeploy, send)
 		}
-		mu.Lock()
-		failed, resume := writeErr, last.Add(time.Nanosecond)
-		mu.Unlock()
-		if failed != nil {
+		if failed := out.failed(); failed != nil {
 			return failed
 		}
 		if ctx.Err() != nil {
@@ -2379,7 +2347,7 @@ func (s *Service) followBuilds(ctx context.Context, q LogQuery, resource string,
 		// this pass's start, so a build that began while it looked is read
 		// whole.
 		next := passStart
-		if !last.IsZero() && resume.Before(next) {
+		if resume := last.Add(time.Nanosecond); !last.IsZero() && resume.Before(next) {
 			next = resume
 		}
 		if next.After(q.Since) {
@@ -3070,6 +3038,70 @@ func (s *Service) tailHeartbeatInterval() time.Duration {
 	return DefaultTailHeartbeatInterval
 }
 
+// tailWriter is a build tail's writer: its lines and its transport keepalive
+// go out under one lock, so a keepalive never lands inside a frame, and the
+// first write that fails ends the tail (cancel) and answers every later write.
+type tailWriter struct {
+	mu     sync.Mutex
+	err    error
+	cancel context.CancelFunc
+}
+
+// do runs write under the lock unless an earlier write failed; an error from
+// write fails the tail.
+func (t *tailWriter) do(write func() error) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.err != nil {
+		return t.err
+	}
+	if err := write(); err != nil {
+		t.err = err
+		t.cancel()
+		return err
+	}
+	return nil
+}
+
+// failed is the write that failed the tail, or nil.
+func (t *tailWriter) failed() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.err
+}
+
+// keepAlive writes heartbeat (nil-safe) every interval until ctx ends or a
+// write fails. A build's quiet phase (a module download, an upload) writes no
+// line, and Cloudflare ends a response idle for 100 s. stop ends it and waits,
+// so no keepalive races the refusal frame a transport writes once the tail
+// returns.
+func (t *tailWriter) keepAlive(ctx context.Context, every time.Duration, heartbeat func() error) (stop func()) {
+	if heartbeat == nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			if t.do(heartbeat) != nil {
+				return
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 // revalidateInterval resolves the watchdog cadence: 0 means "not configured"
 // and falls back to DefaultRevalidateInterval; a negative value disables the
 // watchdog outright (admission-only, the pre-w4/034 behavior).
@@ -3111,8 +3143,22 @@ func (s *Service) revalidateTailTarget(ctx context.Context, namespace, name stri
 // direct publish, w6/m771) arrives when the row records the build's start,
 // not after the build (w8/m159 t009); after
 // the pod's streams end, the tail waits for the row's verdict (awaitClose).
-func (s *Service) followBuildLogs(ctx context.Context, q LogQuery, resource string, pc progressContext, emit func(LogEntry) error) error {
-	return s.followBuild(ctx, q, resource, pc.isBuildSource(), s.newProgressFollower(q, resource, pc), emit)
+//
+// heartbeat (nil-safe) is written on its interval under the same lock as every
+// line, as followBuilds does, so a quiet build phase keeps the stream open.
+func (s *Service) followBuildLogs(ctx context.Context, q LogQuery, resource string, pc progressContext, emit func(LogEntry) error, heartbeat func() error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	out := &tailWriter{cancel: cancel}
+	stop := out.keepAlive(ctx, s.tailHeartbeatInterval(), heartbeat)
+	defer stop()
+	err := s.followBuild(ctx, q, resource, pc.isBuildSource(), s.newProgressFollower(q, resource, pc), func(e LogEntry) error {
+		return out.do(func() error { return emit(e) })
+	})
+	if failed := out.failed(); failed != nil {
+		return failed
+	}
+	return err
 }
 
 // followBuild is followBuildLogs with its narration follower supplied, so a

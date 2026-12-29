@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -390,6 +391,161 @@ func TestSubscribeWritesAKeepaliveOnAnIdleTail(t *testing.T) {
 			}
 		})
 	}
+}
+
+// quietBuildService serves App web with one running build whose pod prints
+// "go: downloading modules" and then nothing until end closes (never, when nil)
+// or the tail lets go of it.
+func quietBuildService(end <-chan struct{}) *Service {
+	quietBuild := func(ctx context.Context, _, _, _ string, _ time.Time) (io.ReadCloser, error) {
+		r, w := io.Pipe()
+		go func() {
+			_, _ = io.WriteString(w, time.Now().UTC().Format(time.RFC3339Nano)+" go: downloading modules\n")
+			select {
+			case <-ctx.Done():
+			case <-end:
+			}
+			_ = w.Close()
+		}()
+		return r, nil
+	}
+	svc := tailService(quietBuild, sampleApp("web"),
+		buildPodFor("web", "bld-web-gen-1-quiet", "builds", "buildkit", time.Now()))
+	svc.BuildNamespace = "builds"
+	svc.BuildPodWaitInterval = 10 * time.Millisecond
+	return svc
+}
+
+// w3-routine/232: the dashboard's build tail (SSE, and NDJSON for curl) writes
+// its keepalive while a running build is quiet. It wrote nothing between build
+// lines, so a build silent for 100 s (a module download, an upload) passed
+// Cloudflare's idle cutoff, and the deploy page reconnected behind "Live tail
+// disconnected — reconnecting…".
+func TestSubscribeWritesAKeepaliveOnAQuietBuild(t *testing.T) {
+	for _, tc := range []struct {
+		accept    string
+		keepalive string
+	}{
+		{"text/event-stream", ": keepalive"},
+		{"application/x-ndjson", ""},
+	} {
+		t.Run(tc.accept, func(t *testing.T) {
+			srv := revalidationTestServer(quietBuildService(nil))
+			defer srv.Close()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/logs/subscribe?resource=web&type=build", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Accept", tc.accept)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("subscribe: %v", err)
+			}
+			defer resp.Body.Close()
+
+			lines := make(chan string, 64)
+			go func() {
+				defer close(lines)
+				sc := bufio.NewScanner(resp.Body)
+				for sc.Scan() {
+					lines <- sc.Text()
+				}
+			}()
+			sawLine, keepalives := false, 0
+			deadline := time.After(5 * time.Second)
+			for keepalives < 3 {
+				select {
+				case line, ok := <-lines:
+					if !ok {
+						t.Fatalf("the build tail ended after %d keepalives; a quiet build must hold it open", keepalives)
+					}
+					if strings.Contains(line, "go: downloading modules") {
+						sawLine = true
+					} else if sawLine && line == tc.keepalive {
+						keepalives++
+					}
+				case <-deadline:
+					t.Fatalf("a quiet build wrote %d keepalives after its line (saw the line: %v), want 3", keepalives, sawLine)
+				}
+			}
+		})
+	}
+}
+
+// The build tail's keepalive belongs to the tail: a keepalive that fails to
+// write ends it as a failed line does, and none is written once the tail has
+// returned to its transport, which then writes its refusal on the same writer.
+func TestBuildTailKeepaliveEndsWithTheTail(t *testing.T) {
+	build := LogQuery{App: "web", Types: []string{LogTypeBuild}}
+	discard := func(LogEntry) error { return nil }
+
+	t.Run("a failed keepalive ends the tail", func(t *testing.T) {
+		svc := quietBuildService(nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		gone := errors.New("client went away")
+		done := make(chan error, 1)
+		go func() { done <- svc.followLogs(ctx, build, discard, func() error { return gone }) }()
+		select {
+		case err := <-done:
+			if !errors.Is(err, gone) {
+				t.Fatalf("followLogs = %v, want the keepalive's write error", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a build tail whose keepalive failed stayed open")
+		}
+	})
+
+	t.Run("no keepalive after the tail returns", func(t *testing.T) {
+		// A tail that does not wait for its keepalive loses this race about
+		// half the time, so end enough tails to see it.
+		for range 12 {
+			end := make(chan struct{})
+			svc := quietBuildService(end)
+			svc.TailHeartbeatInterval = time.Millisecond
+			var returned atomic.Bool
+			var late atomic.Int32
+			beat := make(chan struct{}, 1)
+			heartbeat := func() error {
+				select {
+				case beat <- struct{}{}:
+				default:
+				}
+				time.Sleep(5 * time.Millisecond) // a slow client write
+				if returned.Load() {
+					late.Add(1)
+				}
+				return nil
+			}
+			done := make(chan error, 1)
+			go func() {
+				err := svc.followLogs(context.Background(), build, discard, heartbeat)
+				returned.Store(true)
+				done <- err
+			}()
+			select {
+			case <-beat:
+			case <-time.After(5 * time.Second):
+				t.Fatal("a quiet build sent no keepalive")
+			}
+			close(end) // the build's output ends
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("a build tail whose build ended = %v, want nil", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the build tail did not end with its build")
+			}
+			time.Sleep(20 * time.Millisecond)
+			if n := late.Load(); n > 0 {
+				t.Fatalf("%d keepalives were still being written after the tail returned", n)
+			}
+		}
+	})
 }
 
 // The WebSocket transport (the Render CLI's) pings an idle tail.
