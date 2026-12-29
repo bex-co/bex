@@ -24,6 +24,15 @@ gitops_check_exit() {
 }
 trap gitops_check_exit EXIT
 
+# same WANT GOT MESSAGE: fail with MESSAGE and the entries that differ unless
+# the two sorted lists, one entry a line, are the same.
+same() {
+  [ "$1" != "$2" ] || return 0
+  echo "FAIL: $3" >&2
+  diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed -n 's/^</  missing:/p; s/^>/  extra:  /p' >&2 || true
+  fail=1
+}
+
 # gitops_render NAME: print the path of a rendered manifest. gitops-validate.sh
 # renders each once and names their directory in GITOPS_RENDERS; a check run
 # alone renders what it needs. argo-sources is what production's Argo CD

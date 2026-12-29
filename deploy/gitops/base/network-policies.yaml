@@ -614,8 +614,18 @@ spec:
 
 ---
 # secrets: OpenBao on :8200
-# Allowed: bex-system (bex-api uses k8s-auth to fetch tenant env-vars).
-# Blocked: tenant pods in the apps namespace (auth-scoped, but defense-in-depth).
+# Allowed: secrets itself, on every port (Raft between the members, a member
+#   joining, the backup), and the bex-system workloads that read a secret
+#   (BEX_OPENBAO_URL), on :8200 alone: bex-api (environment variables and every
+#   other credential it stores), the log forwarder (stream tokens) and bex-s3
+#   (access keys). Prometheus is admitted by the policy after this one.
+# Blocked: everything else, tenant pods included (auth-scoped, but
+#   defense-in-depth).
+# Each caller is named by a label its Deployment selects on, which cannot
+# change while the Deployment exists. A new caller is added here:
+# scripts/gitops-checks/openbao-admits-its-callers.sh holds both policies to
+# their exact shape and compares this one with the workloads whose manifests
+# name a host in secrets.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -630,6 +640,23 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: bex-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bex-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bex-system
+          podSelector:
+            matchLabels:
+              app.bex.co/component: log-forwarder
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bex-system
+          podSelector:
+            matchLabels:
+              app.bex.co/component: s3gw
+      ports:
+        - { protocol: TCP, port: 8200 }
     - from:
         - namespaceSelector:
             matchLabels:
@@ -642,8 +669,8 @@ spec:
 # network layer, so vault_core_unsealed never ingested and OpenBaoSealed
 # evaluated an empty vector (the SECOND independent way that critical alert was
 # dead; the first was the missing namespace label, fixed the same day). Scoped
-# to the OpenBao server pods on the one metrics-bearing port, mirroring
-# allow-monitoring-auth-db-metrics.
+# to the Prometheus server, by the labels allow-bex-system-prometheus selects it
+# with, and to the OpenBao server pods on the one metrics-bearing port.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -661,6 +688,10 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              app.kubernetes.io/component: server
       ports:
         - protocol: TCP
           port: 8200

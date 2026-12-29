@@ -45,13 +45,6 @@ yq -o=json -I=0 'sort_keys(..)' "$apps" "$operator" | jq -rs --arg loki "$loki" 
 ' | sort -u >"$check_tmp/lines"
 
 lines() { sed -n "s/^$1: //p" "$check_tmp/lines"; }
-# same WANT GOT MESSAGE: compare two sorted lists, one entry a line.
-same() {
-  [ "$1" != "$2" ] || return 0
-  echo "FAIL: $3" >&2
-  diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed -n 's/^</  missing:/p; s/^>/  extra:  /p' >&2 || true
-  fail=1
-}
 same "$(printf '%s\n' "$api -> $loki" "$forwarder -> $loki" "$api -> $prometheus" "$forwarder -> $prometheus" "$manager -> $prometheus" | sort)" \
   "$(lines rule)" "monitoring's rules for bex-system are not the five this check names"
 same "$(lines caller)" "$(lines admitted)" \

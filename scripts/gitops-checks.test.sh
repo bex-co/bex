@@ -228,6 +228,37 @@ refuses $callers "$workloads" \
 refuses $callers "extra:   bex-kv-sni-proxy ->" "($kv | .spec.template.metadata.labels.\"app.bex.co/component\") = \"log-forwarder\""
 refuses $callers "missing: bex-kv-sni-proxy -> prometheus-alertmanager" \
   "($kv | .spec.template.spec.containers[0].env) += [{\"name\": \"ALERTS\", \"value\": \"http://prometheus-alertmanager.monitoring.svc:9093\"}]"
+store=openbao-admits-its-callers
+rules="the network policies in secrets are not the two this check names"
+workloads="the bex-system workloads OpenBao admits are not the ones whose manifests name a host in secrets"
+# secrets_edit NAME EDIT: the yq edit that changes secrets' NetworkPolicy NAME's spec so.
+secrets_edit() {
+  printf '(select(.kind == "NetworkPolicy" and .metadata.namespace == "secrets" and .metadata.name == "%s") | .spec) |= (%s)' "$1" "$2"
+}
+for edit in \
+  'del(.ingress[0].ports)' \
+  '.ingress[0].ports[0].endPort = 8201' \
+  'del(.ingress[0].from[0].podSelector)' \
+  '.ingress[0].from += [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "traefik"}}}]' \
+  'del(.ingress[1])' \
+  '.ingress += [{"ports": [{"port": 8200}]}]'; do
+  refuses $store "$rules" "$(secrets_edit deny-tenant-ingress "$edit")" prod-apps
+done
+for edit in \
+  'del(.ingress[0].from[0].podSelector)' \
+  'del(.ingress[0].from[0].podSelector.matchLabels."app.kubernetes.io/component")' \
+  '.podSelector = {}'; do
+  refuses $store "$rules" "$(secrets_edit allow-monitoring-openbao-metrics "$edit")" prod-apps
+done
+refuses $store "$rules" 'select(.kind != "NetworkPolicy" or .metadata.name != "allow-monitoring-openbao-metrics")' prod-apps
+refuses $store "$rules" \
+  '(select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-node-image-pulls") | .metadata.namespace) = "secrets"' prod-apps
+refuses $store "$workloads" "$(secrets_edit deny-tenant-ingress 'del(.ingress[0].from[2])')" prod-apps
+refuses $store "missing: bex-system/bex-s3gw" \
+  'del(select(.kind == "Deployment" and .metadata.name == "bex-s3gw") | .spec.template.metadata.labels."app.bex.co/component")'
+refuses $store "extra:   bex-system/bex-kv-sni-proxy" "($kv | .spec.template.metadata.labels.\"app.bex.co/component\") = \"s3gw\""
+refuses $store "missing: bex-system/bex-kv-sni-proxy" \
+  "($kv | .spec.template.spec.containers[0].env) += [{\"name\": \"STORE\", \"value\": \"http://openbao.secrets.svc:8200\"}]"
 snapshots=sandbox-snapshot-jobs-admission-knows-its-nodes
 snapshot_jobs='select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-sandbox-snapshot-jobs")'
 refuses $snapshots "the controller runs as system:serviceaccount:opensandbox-system:opensandbox-controller-manager" \
