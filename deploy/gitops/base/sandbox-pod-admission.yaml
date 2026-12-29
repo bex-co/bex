@@ -150,6 +150,21 @@ spec:
           object.metadata.?labels['bex.co/execd'].orValue('') == oldObject.metadata.?labels['bex.co/execd'].orValue('')))
       reason: Forbidden
       message: sandbox Pod identity, egress and execd labels (bex.co/sandbox-group, bex.co/sandbox-id, bex.co/workspace, bex.co/agent-session, bex.co/agent-repository, bex.co/agent-branch, bex.co/agent-dispatch-turn, bex.co/egress, bex.co/sandbox-https, bex.co/execd) must be valid at CREATE, exclude agent-session Pods from sandbox-group, and remain strictly immutable on UPDATE
+    # The labels a new Pod starts with; the rule above keeps them for its life.
+    # Each may be absent: a sandbox created before a label existed resumes
+    # without it. The presence of bex.co/agent-session marks an agent session,
+    # as it does for the Cilium policies and the egress meter. Its value has no
+    # fixed form (a repository environment build carries its own id there).
+    - expression: >-
+        request.operation != 'CREATE' ||
+        (object.metadata.?labels['bex.co/workspace'].orValue('') in ['', namespaceObject.metadata.?labels['app.bex.co/workspace'].orValue('')] &&
+         object.metadata.?labels['bex.co/sandbox-id'].orValue('').matches('^(sbx-[0-9a-v]{20})?$') &&
+         object.metadata.?labels['bex.co/egress'].orValue('') in ['', 'allow-all', 'allow-list', 'deny-all'] &&
+         object.metadata.?labels['bex.co/execd'].orValue('') in ['', 'none'] &&
+         (!object.metadata.?labels['bex.co/agent-session'].hasValue() ||
+          (!object.metadata.?labels['bex.co/sandbox-id'].hasValue() && !object.metadata.?labels['bex.co/egress'].hasValue())))
+      reason: Forbidden
+      message: a new sandbox Pod's bex.co/workspace must be its namespace's workspace, bex.co/sandbox-id an sbx- id, bex.co/egress allow-all, allow-list or deny-all, and bex.co/execd none, each where present, and a Pod with bex.co/agent-session carries no bex.co/sandbox-id or bex.co/egress
     # w6/m888 (ADR104 § Shared filesystems): a sandbox Pod mounts no host
     # path, no inline network or CSI volume, and no claim but its own
     # namespace's shared-filesystems claim, and only shared filesystems'

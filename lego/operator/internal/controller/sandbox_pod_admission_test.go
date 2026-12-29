@@ -38,8 +38,12 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// sandboxAdmissionNamespace is the sandbox namespace sandboxPodAdmission makes.
-const sandboxAdmissionNamespace = "tea-00000000000000000000-sandbox"
+// sandboxAdmissionNamespace is the sandbox namespace sandboxPodAdmission makes,
+// labelled as sandboxAdmissionWorkspace's.
+const (
+	sandboxAdmissionWorkspace = "tea-00000000000000000000"
+	sandboxAdmissionNamespace = sandboxAdmissionWorkspace + "-sandbox"
+)
 
 // sandboxPodAdmission starts an API server of its own with the deployed
 // bex-sandbox-pods policy and a sandbox namespace, and returns its admin client
@@ -67,7 +71,7 @@ func sandboxPodAdmission() client.Client {
 		Expect(admin.Create(ctx, &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: class}, Handler: handler})).To(Succeed())
 	}
 	Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: sandboxAdmissionNamespace, Labels: map[string]string{
-		"app.bex.co/regime": "sandbox",
+		"app.bex.co/regime": "sandbox", appv1alpha1.LabelWorkspace: sandboxAdmissionWorkspace,
 	}}})).To(Succeed())
 	Expect(admin.Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: sandboxAdmissionNamespace}})).To(Succeed())
 
@@ -212,6 +216,73 @@ var _ = Describe("Sandbox Pod admission labels", func() {
 			annotated.Annotations = map[string]string{"bex.co/matrix": "probe"}
 			Expect(admin.Update(ctx, annotated, client.DryRunAll)).To(Succeed(), "an annotation on a Pod with %s=%q", key, change.from)
 		}
+	})
+
+	// Each label may be absent: a sandbox created before one existed resumes
+	// without it.
+	It("holds a new Pod to its namespace's workspace and to the sandbox id, egress and execd values bex stamps, with no id or egress on an agent session", func() {
+		admin := sandboxPodAdmission()
+		const (
+			workspace = "bex.co/workspace"
+			group     = appv1alpha1.LabelSandboxGroup
+			id        = appv1alpha1.LabelSandboxID
+			session   = appv1alpha1.LabelAgentSession
+			egress    = appv1alpha1.LabelSandboxEgress
+			execd     = "bex.co/execd"
+			sandboxID = "sbx-cph1rs3idesc73a2b2mg"
+			sessionID = "ags-cph1rs3idesc73a2b2mg"
+		)
+		offer := func(labels map[string]string) error {
+			p := admissionSandboxPod(nil, nil, nil)
+			maps.Copy(p.Labels, labels)
+			return admin.Create(ctx, p, client.DryRunAll)
+		}
+		with := func(base map[string]string, key, value string) map[string]string {
+			labels := maps.Clone(base)
+			labels[key] = value
+			return labels
+		}
+		sandbox := map[string]string{
+			workspace: sandboxAdmissionWorkspace, id: sandboxID, group: "sbg-cph1rs3idesc73a2b2mg",
+			egress: appv1alpha1.SandboxEgressAllowAll, execd: "none",
+		}
+		agent := map[string]string{workspace: sandboxAdmissionWorkspace, session: sessionID, execd: "none"}
+
+		for name, labels := range map[string]map[string]string{
+			"a sandbox":                      sandbox,
+			"an allow-list sandbox":          with(sandbox, egress, appv1alpha1.SandboxEgressAllowList),
+			"a deny-all sandbox":             with(sandbox, egress, appv1alpha1.SandboxEgressDenyAll),
+			"an agent session":               agent,
+			"a repository environment build": with(agent, session, "arb-cph1rs3idesc73a2b2mg"),
+			"a Pod with none of the labels":  {},
+		} {
+			Expect(offer(labels)).To(Succeed(), name)
+		}
+		for key := range sandbox {
+			older := maps.Clone(sandbox)
+			delete(older, key)
+			Expect(offer(older)).To(Succeed(), "a sandbox without %s", key)
+		}
+
+		var admitted []string
+		for name, labels := range map[string]map[string]string{
+			"another workspace's sandbox":           with(sandbox, workspace, "tea-11111111111111111111"),
+			"another workspace's agent session":     with(agent, workspace, "tea-11111111111111111111"),
+			"a sandbox id that is no id":            with(sandbox, id, "bogus"),
+			"a sandbox id with more after it":       with(sandbox, id, sandboxID+"0"),
+			"another kind's id as the sandbox id":   with(sandbox, id, sessionID),
+			"an unknown egress":                     with(sandbox, egress, "bogus"),
+			"an unknown execd":                      with(sandbox, execd, "bogus"),
+			"an agent session with a sandbox id":    with(agent, id, sandboxID),
+			"an agent session with an egress":       with(agent, egress, appv1alpha1.SandboxEgressAllowAll),
+			"a sandbox with an empty agent session": with(map[string]string{id: sandboxID}, session, ""),
+			"an egress with an empty agent session": with(map[string]string{egress: appv1alpha1.SandboxEgressDenyAll}, session, ""),
+		} {
+			if !deniedBySandboxPods(offer(labels)) {
+				admitted = append(admitted, name)
+			}
+		}
+		Expect(admitted).To(BeEmpty(), "Pods the policy must refuse at create")
 	})
 
 	// bex-api stamps an agent session's repository and branch digests
