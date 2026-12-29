@@ -109,3 +109,4 @@
 - [ ] [097](097.md) — Mobile: closing the app while it says "Opening bex" can sign the person out (~40m, minor) ← from the 2026-12-29 `mobile-qa` run (ninth round)
 - [ ] [098](098.md) — Mobile, Android: a new customer who goes to read the emailed code and comes back by the app's icon has lost the sign-up page (~1h, major; before the next mobile release) ← from the 2026-12-29 `mobile-qa` run (ninth round)
 - [ ] [099](099.md) — Mobile: four small texts: an empty workspace, usage of zero, "Load more" that fails silently, and Run now naming the run it just started (~40m, minor) ← from the 2026-12-29 `mobile-qa` run (ninth round)
+- [ ] [100](100.md) — Mobile tests: `yarn test:unit` can end green with tests missing from its report (~40m, minor) ← from 096's worker, 2026-12-29
