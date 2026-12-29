@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  buildSecurityHeaders,
+  withScriptNonce,
+} from "../../../../server/security-headers";
+import {
   receiveClientError,
   resetClientErrorLimitForTests,
 } from "../client-errors";
@@ -27,6 +31,18 @@ const crash = {
 const refusal = {
   "csp-report": { "effective-directive": "script-src", "blocked-uri": "eval" },
 };
+
+/** The policy a page of production has, as a browser's report repeats it. */
+function productionPolicy(): string {
+  vi.stubEnv("NODE_ENV", "production");
+  const auth = "https://auth.d.test";
+  const headers = buildSecurityHeaders(auth, auth, undefined, {
+    apiURL: "https://api.d.test/graphql",
+    googleAnalytics: true,
+  });
+  vi.unstubAllEnvs();
+  return withScriptNonce(headers["Content-Security-Policy"], "bm9uY2U=");
+}
 
 beforeEach(() => {
   written = [];
@@ -161,7 +177,10 @@ it("says when the dashboard's own code was refused, and not when the visitor's b
       " in index-1a2b3c4d.js:1:234",
     ],
     [
-      { "source-file": "https://js.stripe.com/v3?x=1" },
+      {
+        "source-file": "https://js.stripe.com/v3?x=1",
+        "original-policy": productionPolicy(),
+      },
       " in https://js.stripe.com",
     ],
     // What the browser puts in the page has the page's address, or none.
@@ -187,6 +206,61 @@ it("says when the dashboard's own code was refused, and not when the visitor's b
   });
   expect(lines()[0].msg).toBe(
     "csp_refused script-src-elem https://d.test in document",
+  );
+});
+
+it.each([
+  ["https://js.stripe.com/v3", " in https://js.stripe.com"],
+  [
+    "https://www.googletagmanager.com/gtag/js?id=G-1",
+    " in https://www.googletagmanager.com",
+  ],
+  ["https://cdn.test/inject.js", ""],
+  // Named by the policy, but not as a source of scripts.
+  ["https://api.stripe.com/a.js", ""],
+  // Hosts that only look like one it names.
+  ["https://js.stripe.com.cdn.test/v3", ""],
+  ["https://notjs.stripe.com/v3", ""],
+  ["https://notgoogletagmanager.com/gtag/js", ""],
+  ["https://googletagmanager.com/gtag/js", ""],
+  ["http://js.stripe.com/v3", ""],
+  ["https://js.stripe.com:8443/v3", ""],
+])(
+  "names another party's script only when the policy's script-src does: %s",
+  async (source, from) => {
+    const report = {
+      "document-uri": "https://d.test/services/srv-secret",
+      "effective-directive": "connect-src",
+      "blocked-uri": "https://api.test/v1",
+      "source-file": source,
+      "original-policy": productionPolicy(),
+    };
+    await post({ "csp-report": report });
+    // Nor is what it asked of the dashboard's own origin the page's.
+    await post({
+      "csp-report": { ...report, "blocked-uri": "https://d.test/a" },
+    });
+    expect(lines().map((l) => l.msg)).toEqual([
+      `csp_refused connect-src https://api.test${from}`,
+      `csp_refused connect-src https://d.test${from}`,
+    ]);
+  },
+);
+
+it("names no other party's script when the report has no policy to check", async () => {
+  for (const policy of [undefined, 1, "", "default-src https://cdn.test"]) {
+    await post({
+      "csp-report": {
+        "document-uri": "https://d.test/",
+        "effective-directive": "connect-src",
+        "blocked-uri": "https://api.test/v1",
+        "source-file": "https://cdn.test/a.js",
+        "original-policy": policy,
+      },
+    });
+  }
+  expect(new Set(lines().map((l) => l.msg))).toEqual(
+    new Set(["csp_refused connect-src https://api.test"]),
   );
 });
 

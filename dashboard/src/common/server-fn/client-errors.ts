@@ -129,22 +129,42 @@ function position(value: unknown): number {
   return Number.isInteger(value) && Number(value) >= 0 ? Number(value) : 0;
 }
 
+/** Whether `script-src` of the policy a report repeats names the host `script`
+ * came from, itself or under a `*.` wildcard. */
+function policyNames(script: URL, policy: unknown): boolean {
+  if (typeof policy !== "string") return false;
+  const sources = /(?:^|;)\s*script-src\s([^;]*)/.exec(policy)?.[1] ?? "";
+  return sources.split(/\s+/).some((source) => {
+    const named = URL.parse(source);
+    if (named?.protocol !== script.protocol) return false;
+    return named.host.startsWith("*.")
+      ? script.host.endsWith(named.host.slice(1))
+      : script.host === named.host;
+  });
+}
+
 /**
  * Where in the dashboard a refusal came from, or undefined when nothing shows
  * that it did: a visitor's browser may add scripts of its own to the page, and
- * refusing those is the policy's work.
+ * what those ask for is not the dashboard's.
  *
- * The policy runs a script with an address only when the dashboard loaded it,
- * so what such a script asked for is the dashboard's: `index-1a2b3c4d.js:1:234`,
- * or another party's origin (`https://js.stripe.com`). So is anything of the
- * page's own origin the policy refused, which its HTML asked for: `document`.
+ * Under 'strict-dynamic' the browser runs a script from any address once some
+ * script adds it to the page, so running does not make it the dashboard's. A
+ * file of the build is: `index-1a2b3c4d.js:1:234`. So is another party's
+ * script from a host the policy names (`https://js.stripe.com`), and anything
+ * of the page's own origin the policy refused, which its HTML asked for:
+ * `document`.
  */
 function dashboardSource(report: Fields, page: URL | null): string | undefined {
   if (!page) return undefined;
   const file = report["source-file"];
   const source = typeof file === "string" ? URL.parse(file) : null;
   if (source && /^https?:$/.test(source.protocol)) {
-    if (source.origin !== page.origin) return source.origin.slice(0, 120);
+    if (source.origin !== page.origin) {
+      return policyNames(source, report["original-policy"])
+        ? source.origin.slice(0, 120)
+        : undefined;
+    }
     const asset = /^\/_assets\/([\w.$-]{1,120}\.js)$/.exec(
       source.pathname,
     )?.[1];
