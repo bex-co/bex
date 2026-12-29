@@ -1,6 +1,6 @@
 # w33 · m984 — A native build reaches its build command within seconds of its checkout, as on Render: the build nodes keep the platform's base and runtime images ready
 
-**Worker:** worker33 **Goal:** a native build stops spending most of a minute between `Checking out commit` and `==> Running build command`. BuildKit starts empty in every build pod and unpacks the 3.2 GB common base and the runtime before the command's step can run. Nine public Render logs show 0.7 to 16.7 s for the same stretch. **Status:** blocked (t001 to t007 done; t008 waits for production's pin to carry `aa65cc690e`)
+**Worker:** worker33 **Goal:** a native build stops spending most of a minute between `Checking out commit` and `==> Running build command`. BuildKit starts empty in every build pod and unpacks the 3.2 GB common base and the runtime before the command's step can run. Nine public Render logs show 0.7 to 16.7 s for the same stretch. **Status:** blocked (t001 to t007 and t009 done; t008 walks production again once its pin carries `5472cb4996` and `29cd95f6c6`)
 
 ## Tasks (in order)
 
@@ -13,9 +13,10 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
-| [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t007 |
+| [t009](done/t009.md) | Builds go to the build nodes, and a native build copies its source once (both found by t008's first walk) — **DONE** | 3h | t007 |
+| [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t007, t009 |
 
-Total: **8 tasks, about 9h20m**, of which t001 to t007 are done. Estimates are not measured.
+Total: **9 tasks, about 12h20m**, of which all but t008 are done. Estimates are not measured.
 
 ## Definition of done
 
@@ -27,11 +28,40 @@ The stretch is measured from `Checking out commit` to `==> Running build command
 4. On production, in `bex-canary` with the bex CLI and the QA user, a disposable free native Node service from `examples/hello-node` (`https://github.com/bex-co/bex` `main`, build `npm install`, start `node main.js`) on its first, a cached and a `--clear-cache` deploy, and a disposable free native Python service from `render-examples/flask-hello-world` `master` on its first deploy, each meet t002's budget for their shape, which is at most 20 s. The services are then deleted, and `GET /v1/services/<id>` answers `404`.
 5. The ADRs say what the node keeps and why it does not break tenant isolation: ADR034 § 6 and an ADR060 D3 amendment, with ADR060's rejected `hostPath` cache kept rejected for tenant data. [`docs/render-artifacts/live-deploy-following.md`](../../../../docs/render-artifacts/live-deploy-following.md) § The clone lines records the new timing.
 
+## Unblock record (2026-12-28)
+
+Recorded by `/loopx w33` from verified evidence; no user decision was taken. It affects t008 alone.
+
+- **The gate cleared.** Production's pin `84d77a001cb5` (`c1b6ae666d`, 23:33Z) carries `aa65cc690e` (`git merge-base --is-ancestor aa65cc690e 84d77a001cb5`), and the running controller has that pin's operator image.
+- **Every build node holds the copy the operator gives builds.** Read at 23:58Z: `native-ready` is 3 of 3 ready on its current template. The three build nodes list `bex-cnb-run@sha256:8df0eef0…`, the digest that DaemonSet names and the operator reads, and each copy's marker names the BuildKit image the operator builds with. The live `bex-build-job-shape` policy allows the volume.
+- **Next:** t008's walk, then the closeout.
+
+## First production walk (2026-12-29)
+
+With the bex CLI built from `main` and the QA user in `bex-canary`, pin `84d77a001cb5`, 2026-12-28 23:58Z to 2026-12-29 00:14Z. **Definition of done, point 4, does not hold: Node missed its budget on every shape.**
+
+| build | deploy | checkout to command | budget | buildkit phase to the command | its steps |
+| --- | --- | --- | --- | --- | --- |
+| Node, first | `dep-dcpfffimshms73cui85g` | **27.9 s** | 20 s, missed | 21.0 s | 7.1 s |
+| Node, cached, source changed | `dep-dcpfhqtp5p5c73c8ge9g` | **34.7 s** | 20 s, missed | 20.3 s | 7.0 s |
+| Node, `--clear-cache` | `dep-dcpfj1dp5p5c73c8gfng` | **29.4 s** | 20 s, missed | 20.0 s | 6.0 s |
+| Node, `--clear-cache` again | `dep-dcpfknlp5p5c73c8gggg` | **27.8 s** | 20 s, missed | 19.5 s | 6.5 s |
+| Python, first | `dep-dcpfjtdp5p5c73c8gg6g` | 10.5 s | 15 s, met | 2.4 s | 0 s |
+| Python, cached, same source | `dep-dcpflhamshms73cuiaig` | 17.6 s | 20 s, met | 4.0 s | 0 s |
+| Python, `--clear-cache` | `dep-dcpfm22mshms73cuiam0` | 12.7 s | 15 s, met | 2.5 s | 0 s |
+
+- **Every build used the copy; none fell back.** The operator logged `"ready": true` with 0 s of pulling and 0 s of unpacking for all seven.
+- **None ran on a build node.** All seven pods ran on one `bex-tenant-0` node, with the three build nodes empty. That node did not hold the copy, so the first pod waited 1m30s for the kubelet to pull it, before its clone. The later six found it there. The stretch above does not include that wait, but the customer's deploy did.
+- **Why Node missed: its source.** `examples/hello-node` builds from the whole bex checkout. In the second `--clear-cache` build's pod, BuildKit used its full 2 CPUs for about 12 s with almost no disk wait while it received the 39,000 files one by one, and then took 6 to 7 s to copy them into the layer. Python's phase, with a few files, took 2.4 s.
+- **A cached build** also waited 7 to 8 s for a download of 1.0 to 1.1 GB, most of it layers that the copy holds.
+- **Fixtures,** both free, so $0 at list price: `qa-m984-node-2358` (`srv-dcpfffimshms73cui850`, (disposable), 15 minutes) and `qa-m984-py-0003` (`srv-dcpfjtdp5p5c73c8gg60`, (disposable), 6 minutes). Both were deleted and answer `404`. The control `hello-go` answers `200`.
+- **What came of it:** [t009](done/t009.md) fixes the placement and copies the source once. The cached download is [w33/047](../../047.md).
+
 ## On production so far (2026-12-28)
 
 - **The copy is on the build nodes.** `native-ready-image.yml` made it from the push (14 minutes, all seven toolchains checked) and wrote its digest in `2d87b73d1c`. The `native-ready` DaemonSet has been Ready on `bex-tenant-lg` and both `bex-tenant-burst` nodes since 16:29Z. The first pull took 1m36s to 1m40s and 8 GB of each node.
 - **No machine was replaced** by the build pools' new node label: the same three Machines, with their old creation dates.
-- **No build uses it yet.** Production's operator is `eb53e34e24` (pin `d62aa7a5f3`), from before `aa65cc690e`, and does not know of it. Deploys are at least six hours apart.
+- **Builds use it since pin `84d77a001cb5`** (2026-12-28 23:33Z), as the walk above shows.
 - **Definition of done:** points 1, 2, 3 and 5 hold. Point 4, the walk, is t008's.
 
 ## t002: a go (2026-12-28)
