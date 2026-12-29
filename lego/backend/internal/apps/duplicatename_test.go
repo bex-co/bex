@@ -35,9 +35,10 @@ import (
 // duplicatename_test.go covers w4/m19's create-surface contract at the
 // REST/GraphQL adapters (MCP's equivalent lives in internal/api alongside its
 // session-based tool-calling harness): a same-workspace duplicate name is a
-// clean 409/error, never a 500 and never a silent redeploy.
+// clean refusal, never a 500 and never a silent redeploy. REST answers
+// Render's 400 (w7/123), GraphQL bex's CONFLICT.
 
-func TestREST_CreateDuplicateNameIs409(t *testing.T) {
+func TestREST_CreateDuplicateNameIsRenders400(t *testing.T) {
 	svc, _ := newService(nil, sampleApp("web"))
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
@@ -47,23 +48,12 @@ func TestREST_CreateDuplicateNameIs409(t *testing.T) {
 	req := httptest.NewRequest("POST", "/v1/services", strings.NewReader(body))
 	validated(t, mux).ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("POST /v1/services duplicate name: %d body=%s, want 409", rec.Code, rec.Body.String())
-	}
-	var out struct {
-		Error string
-		Code  string
-	}
+	var out struct{ Message string }
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if !strings.Contains(out.Error, "already in use") {
-		t.Errorf("error message = %q, want it to say the name is already in use", out.Error)
-	}
-	// w6/m49: a stable machine-readable code, not just message text, so a
-	// dashboard hook can detect this without matching backend copy.
-	if out.Code != "CONFLICT" {
-		t.Errorf("code = %q, want CONFLICT", out.Code)
+	if rec.Code != http.StatusBadRequest || out.Message != "name: (web) already in use" {
+		t.Fatalf("POST /v1/services duplicate name: %d body=%s, want Render's 400", rec.Code, rec.Body.String())
 	}
 }
 

@@ -116,7 +116,7 @@ func TestRESTCreateNestedRenderSubdomainPolicyNoLongerUnknownField(t *testing.T)
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"type":"web_service","name":"","repo":"https://github.com/x/app","serviceDetails":{"env":"go","renderSubdomainPolicy":"disabled"}}`
+	body := `{"type":"web_service","name":"","repo":"https://github.com/x/app","serviceDetails":{"env":"go","envSpecificDetails":{"startCommand":"./app"},"renderSubdomainPolicy":"disabled"}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusBadRequest {

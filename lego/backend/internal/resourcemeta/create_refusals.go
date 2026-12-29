@@ -125,6 +125,13 @@ func ServiceCreateImageRequired() error {
 	return core.BadRequestSentence("image is required when using the image runtime")
 }
 
+// ServiceCreateEnvSpecificDetailsRequired is Render's service create's answer
+// to a native runtime sent with no serviceDetails.envSpecificDetails, judged
+// after the repo and before the env vars (read live 2026-12-29, w7/116).
+func ServiceCreateEnvSpecificDetailsRequired() error {
+	return core.BadRequestSentence("serviceDetails must include envSpecificDetails when creating non-static, non-docker services")
+}
+
 // ServiceCreateEnvKeyRequired is Render's service create's answer to an env
 // var with an empty key, judged after a missing repo or image and before the
 // environment (read live 2026-12-26, w6/425), and, in the same words, to a
@@ -172,6 +179,13 @@ func ServiceCreateInstancesNotTaken(serviceType string) error {
 // numInstances and before a disk. Every other name passes it, one of spaces,
 // of 300 characters or with a tab included (read live 2026-12-27, w6/439).
 func ServiceCreateNameRequired() error { return core.BadRequestSentence("Name must not be empty") }
+
+// ServiceCreateNameInUse is Render's service create's answer to a name another
+// service of the workspace has, judged before a secret file with no name (read
+// live 2026-12-29, w7/116).
+func ServiceCreateNameInUse(name string) error {
+	return core.BadRequestSentence("name: (" + name + ") already in use")
+}
 
 // ServiceCreateInstancesOverLimit is Render's service create's answer to a
 // numInstances above its limit, judged with the name (ServiceCreateRefusals).

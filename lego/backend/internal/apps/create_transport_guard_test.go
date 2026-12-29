@@ -896,8 +896,8 @@ func gqlSpelling(flat map[string]any) map[string]any {
 
 // restSpelling nests a flat create the way a Render client sends it: the
 // runtime, a cron's schedule and a static site's publish path under
-// serviceDetails, native commands in its envSpecificDetails, and the image as
-// an object.
+// serviceDetails, native commands in its envSpecificDetails, which a native
+// runtime needs even when it is empty (w7/123), and the image as an object.
 func restSpelling(flat map[string]any) map[string]any {
 	in, details, native := map[string]any{}, map[string]any{}, map[string]any{}
 	for key, value := range flat {
@@ -912,7 +912,7 @@ func restSpelling(flat map[string]any) map[string]any {
 			in[key] = value
 		}
 	}
-	if len(native) > 0 {
+	if len(native) > 0 || flat["type"] != "static_site" {
 		details["envSpecificDetails"] = native
 	}
 	if len(details) > 0 {

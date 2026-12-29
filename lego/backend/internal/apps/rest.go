@@ -1591,6 +1591,7 @@ func (s *Service) createService(w http.ResponseWriter, r *http.Request) {
 	}
 	app, err := s.Create(r.Context(), req)
 	if err != nil {
+		err = cmp.Or(renderNameInUse(err), err)
 		core.WriteErr(w, core.RESTEnvironmentNotFound(err, req.EnvironmentID))
 		return
 	}
@@ -1666,11 +1667,11 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 // judgeInRendersOrder judges the fields Render's service create refuses
 // first, in its order and words (read live 2026-12-25, w6/400 and w6/m1169):
 // the plan, autoDeploy, the type, the region, the runtime, a missing repo or
-// image, a repo it does not take and an env var's key. bex's own stand-ins for
-// a runtime (an image, a builder, a build source) keep standing in for one,
-// and a plan or a runtime keeps bex's spellings (a tier id, "pro plus",
-// "Node"). GraphQL keeps Create's own answers; the MCP create tools relay
-// these for what they forward (checkMCPForwarded).
+// image, a repo it does not take, a native runtime with no envSpecificDetails
+// and an env var's key. bex's own stand-ins for a runtime (an image, a
+// builder, a build source) keep standing in for one, and a plan or a runtime
+// keeps bex's spellings (a tier id, "pro plus", "Node"). GraphQL keeps
+// Create's own answers; the MCP create tools relay these for what they forward (checkMCPForwarded).
 func (r createServiceRequest) judgeInRendersOrder() error {
 	details := ptr.Deref(r.ServiceDetails, serviceDetailsReq{})
 	plan := cmp.Or(details.Plan, r.Plan)
@@ -1697,6 +1698,11 @@ func (r createServiceRequest) judgeInRendersOrder() error {
 	source := createSource{serviceType: r.Type, runtime: sent, repo: r.Repo, image: r.imagePath(), buildSourceID: r.buildSourceID()}
 	if err := source.refusal(); err != nil {
 		return err
+	}
+	// Render's sentence exempts Docker, and the pinned CLI sends an image
+	// service without the object.
+	if r.Type != appv1alpha1.TypeStaticSite && blueprintNativeRuntime(runtime) && r.buildSourceID() == "" && details.EnvSpecificDetails == nil {
+		return resourcemeta.ServiceCreateEnvSpecificDetailsRequired()
 	}
 	return createEnvKeyRefusal(r.EnvVars)
 }
@@ -1826,8 +1832,9 @@ func (r createServiceRequest) judgeRegion() error {
 }
 
 // judgeAfterEnvironment is Render's service create's answer to a numInstances
-// it does not take, to a name left out or sent empty and to a bad disk, which
-// it judges in that order after the environment and before the secret files:
+// it does not take, to a name left out or sent empty, to a bad disk, and to a
+// name in use before a secret file with no name, which it judges in that order
+// after the environment (a name in use beside a bad disk is unread):
 // an environment that names nothing answers first, in Render's words, on a
 // create that names itself too (read live 2026-12-25 to 2026-12-27, w6/m1169,
 // w6/425, w6/437). Any other name passes it, and one bex does not take, a name
@@ -1839,9 +1846,18 @@ func (s *Service) judgeAfterEnvironment(ctx context.Context, r createServiceRequ
 		refusal = r.diskRefusal()
 	}
 	if refusal == nil && slices.ContainsFunc(r.SecretFiles, func(f secretFileInput) bool { return f.Name == "" }) {
-		// Render's words for one, though it leaves the service it began (read
-		// live 2026-12-29, w7/116); bex writes nothing.
-		refusal = resourcemeta.ServiceCreateEnvKeyRequired()
+		// Create answers a name in use on every other body.
+		shown, err := s.tenantNames(ctx)
+		if err != nil {
+			return err
+		}
+		if name := strings.TrimSpace(r.Name); shown[name] {
+			refusal = resourcemeta.ServiceCreateNameInUse(name)
+		} else {
+			// Render's words for one, though it leaves the service it began
+			// (read live 2026-12-29, w7/116); bex writes nothing.
+			refusal = resourcemeta.ServiceCreateEnvKeyRequired()
+		}
 	}
 	if refusal == nil {
 		return nil

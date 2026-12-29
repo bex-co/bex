@@ -677,10 +677,11 @@ func checkMCPForwarded(rootDir, autoDeploy, region, runtime *string, source crea
 }
 
 // createFromMCP is Create for the service create tools, relaying the REST
-// create's refusal of a name sent empty, `Name must not be empty`, which
-// Render's handlers forward (read from the pin's source, w6/438). It answers
-// once the environment is found, as on REST (judgeAfterEnvironment); one that
-// names nothing keeps bex's words, environmentId being a bex argument here.
+// create's refusals of a name, which Render's handlers forward (read from the
+// pin's source, w6/438): one in use (renderNameInUse), and one sent empty,
+// `Name must not be empty`. The empty one answers once the environment is
+// found, as on REST (judgeAfterEnvironment); an environmentId that names
+// nothing keeps bex's words, being a bex argument here.
 func (s *Service) createFromMCP(ctx context.Context, req CreateRequest) (AppView, error) {
 	if req.Name == "" {
 		tenantID, _ := s.Tenant(ctx)
@@ -689,7 +690,11 @@ func (s *Service) createFromMCP(ctx context.Context, req CreateRequest) (AppView
 		}
 		return AppView{}, mcputil.RelayedRefusal(resourcemeta.ServiceCreateNameRequired())
 	}
-	return s.Create(ctx, req)
+	v, err := s.Create(ctx, req)
+	if inUse := renderNameInUse(err); inUse != nil {
+		return AppView{}, mcputil.RelayedRefusal(inUse)
+	}
+	return v, err
 }
 
 func (a createCronJobArgs) checkRuntime() error {

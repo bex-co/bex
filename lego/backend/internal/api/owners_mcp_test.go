@@ -236,9 +236,8 @@ func TestMCPWorkspaceSchemasAreStatelessAndCanonical(t *testing.T) {
 
 // TestMCP_CreateDuplicateNameErrors is w4/m19's MCP leg: create_web_service
 // twice with the same name in the same (default) workspace must reject the
-// second call as a tool error — never a silent redeploy, matching the
-// REST/GraphQL 409 shape (TestREST_CreateDuplicateNameIs409,
-// TestGraphQL_CreateServiceDuplicateNameErrors in the apps package).
+// second call as a tool error — never a silent redeploy — that relays the REST
+// create's refusal, as Render's handler does (w7/123).
 func TestMCP_CreateDuplicateNameErrors(t *testing.T) {
 	st := newFakeWSStore()
 	mustCreate(t, st, "acme", "hobby", "client-1")
@@ -266,14 +265,8 @@ func TestMCP_CreateDuplicateNameErrors(t *testing.T) {
 			msg += tc.Text
 		}
 	}
-	if !strings.Contains(strings.ToLower(msg), "already in use") {
-		t.Errorf("tool error = %q, want it to say the name is already in use", msg)
-	}
-	// w6/m49/t007: MCP has no structured extensions like GraphQL, so the
-	// stable code has to travel in the text (core.MCPError) or an agent
-	// cannot tell a conflict from a validation failure by message alone.
-	if !strings.HasPrefix(msg, "CONFLICT: ") {
-		t.Errorf("tool error = %q, want the CONFLICT: code prefix (core.MCPError)", msg)
+	if want := "received response code 400: name: (web) already in use"; msg != want {
+		t.Errorf("tool error = %q, want %q", msg, want)
 	}
 }
 

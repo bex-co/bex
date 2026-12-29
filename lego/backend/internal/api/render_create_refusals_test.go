@@ -18,8 +18,10 @@ package api
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"strings"
@@ -27,6 +29,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // Where a row of the create refusal tables comes from: the board item whose
@@ -58,6 +61,7 @@ const (
 	bexRuleW6439   = "bex's rule w6/439 2026-12-27"
 	bexRuleW7M1100 = "bex's rule w7/m1100 2026-12-28"
 	bexRuleW7116   = "bex's rule w7/116 2026-12-29"
+	bexRuleW7123   = "bex's rule w7/123 2026-12-29"
 )
 
 var refusalSource = regexp.MustCompile(`^(read|inferred|bex's rule) w\d+/m?\d+ \d{4}-\d{2}-\d{2}$`)
@@ -128,7 +132,9 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		runtimes = ". valid runtimes are: [docker, elixir, go, node, python, ruby, rust, image]"
 		owners   = ". valid owner IDs can be found using the /v1/owners API."
 		repo     = `"repo":"https://github.com/acme/app"`
+		native   = `"envSpecificDetails":{"startCommand":"npm start"}`
 
+		noNative  = "serviceDetails must include envSpecificDetails when creating non-static, non-docker services"
 		emptyKey  = "empty environment variable key"
 		badKey    = "environment variable keys must consist of alphabetic characters, digits, '_', '-', or '.', must not start with a digit, and must not be a single '.'"
 		overLimit = "Limit exceeded: Please contact Support to unlock the full scaling capabilities for your workspace."
@@ -208,11 +214,16 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"git@github.com:acme","serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: inferredW7116},
 		{body: `{"type":"static_site","name":"web","ownerId":"tea-cli","repo":"https://gitlab.com/acme/app/-/tree/main"}`, want: badRepo + formats, source: inferredW7116},
 		{body: `{"type":"static_site","name":"web","ownerId":"tea-cli","repo":"https://bitbucket.org/acme/app/src/main"}`, want: badRepo + formats, source: inferredW7116},
+		// A native runtime with no envSpecificDetails, after the repo and before
+		// the env vars.
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"node"}}`, want: noNative, source: readW7116},
+		{body: `{"type":"cron_job","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"Python","schedule":"0 * * * *","envSpecificDetails":null}}`, want: noNative, source: inferredW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"https://github.com/acme","serviceDetails":{"runtime":"node"}}`, want: badRepo + formats, source: inferredW7116},
 		// An env var with an empty key, wherever it is in the list, after a
 		// missing repo and before numInstances and the name. One left out
 		// reads the same.
 		{body: `{"type":"web_service","ownerId":"tea-cli","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"node"}}`, want: "repo is required when using runtime: node", source: readW6437},
-		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"node","numInstances":0}}`, want: emptyKey, source: readW6425},
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"node",` + native + `,"numInstances":0}}`, want: emptyKey, source: readW6425},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"A","value":"x"},{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: emptyKey, source: readW6437},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"","generateValue":true}],"serviceDetails":{"runtime":"docker"}}`, want: emptyKey, source: readW6437},
 		{body: `{"type":"static_site","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"","value":"x"}]}`, want: emptyKey, source: readW6437},
@@ -222,7 +233,7 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"cobol","ownerId":"tea-cli","envVars":[{"value":"x"}]}`, want: "invalid service type: cobol" + types, source: inferredW6437},
 		// A key that breaks Render's rule, in the same place. One only bex
 		// refuses keeps bex's words there.
-		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"1 BAD=KEY","value":"x"}],"environmentId":"evm-c0000000000000000000","serviceDetails":{"runtime":"node"}}`, want: badKey, source: readW6437},
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"1 BAD=KEY","value":"x"}],"environmentId":"evm-c0000000000000000000","serviceDetails":{"runtime":"node",` + native + `}}`, want: badKey, source: readW6437},
 		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"A=B","value":"x"}],"serviceDetails":{"runtime":"docker","numInstances":0}}`, want: badKey, source: inferredW6437},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"A","value":"x"},{"key":"1A","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badKey, source: inferredW6437},
 		{body: `{"type":"static_site","name":"web","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":".","value":"x"}]}`, want: badKey, source: inferredW6437},
@@ -274,7 +285,7 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","plan":"free",` + badDisk + `}}`, want: freeDisk, source: bexRuleW7M1100},
 		// The name, left out or empty; a name of spaces passes it, and bex
 		// refuses it as no label.
-		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"node"}}`, want: "Name must not be empty", source: readW6M1169},
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"node",` + native + `}}`, want: "Name must not be empty", source: readW6M1169},
 		{body: `{"type":"web_service","name":"","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker"}}`, want: "Name must not be empty", source: readW6M1169},
 		{body: `{"type":"static_site","ownerId":"tea-cli",` + repo + `}`, want: "Name must not be empty", source: readW6M1169},
 		{body: `{"type":"web_service","name":" ","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker"}}`, want: "name must be a non-empty label without leading or trailing spaces", source: bexRuleW6439},
@@ -305,6 +316,7 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		`{"type":"web_service","name":"key","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"_a.B-1","value":"x"},{"key":"-","value":""},{"key":"__","value":""}],"serviceDetails":{"runtime":"docker"},"dryRun":true}`,
 		`{"type":"web_service","name":"dsk","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 1) + `},"dryRun":true}`,
 		`{"type":"web_service","name":"img","ownerId":"tea-cli","image":{"imagePath":"nginx:alpine","ownerId":""},"dryRun":true}`,
+		`{"type":"web_service","name":"img","ownerId":"tea-cli","image":{"imagePath":"nginx:alpine","ownerId":""},"serviceDetails":{"runtime":"image"},"dryRun":true}`,
 		`{"type":"web_service","name":"bld","ownerId":"tea-cli",` + repo + `,"builder":"dockerfile","dryRun":true}`,
 		`{"type":"web_service","name":"nde","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"Node","envSpecificDetails":{"startCommand":"npm start"}},"dryRun":true}`,
 		`{"type":"web_service","name":"env","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"env":"docker"},"dryRun":true}`,
@@ -313,6 +325,63 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		if w := do(t, h, http.MethodPost, "/v1/services", testToken, body); w.Code != http.StatusOK {
 			t.Errorf("POST /v1/services %s = %d %s, want a dry run", body, w.Code, strings.TrimSpace(w.Body.String()))
 		}
+	}
+}
+
+// TestRenderServiceCreatesAnswerANameInUseInRendersWords is Render's live read
+// of a create under a name another service of the workspace has (2026-12-29,
+// w7/116) through the composed server: 400 `name: (<name>) already in use`,
+// before a secret file with no name. The MCP create tools relay it, and
+// GraphQL keeps bex's CONFLICT. A name no service is shown as, which only
+// maps onto another's resource name, is one Render takes, so bex's own refusal
+// of it stays.
+func TestRenderServiceCreatesAnswerANameInUseInRendersWords(t *testing.T) {
+	inWorkspace := func(name, shown string) *appv1alpha1.App {
+		a := sampleApp(core.CRName("tea-cli", name))
+		a.Namespace = "tea-cli"
+		a.Labels = map[string]string{core.LabelTenant: "tea-cli", core.LabelServiceName: name}
+		a.Spec.DisplayName = shown
+		return a
+	}
+	base := &core.Base{Client: fakeClient(inWorkspace("web", ""), inWorkspace("my-api", "My API")), Namespace: "default",
+		Workspace: fakeWorkspace{"client-1": "tea-cli"}}
+	h, srv := serverWith(t, base, Deps{APIKeys: newFakeKeyStore(), Region: "fsn1"})
+	const (
+		web     = "name: (web) already in use"
+		badFile = `"secretFiles":[{"name":"","content":"x"}],`
+	)
+	body := func(name, more string) string {
+		return `{"type":"web_service","name":"` + name + `","ownerId":"tea-cli","repo":"https://github.com/acme/app",` + more + `"serviceDetails":{"runtime":"docker"}}`
+	}
+	checkRenderCreateRefusals(t, h, "/v1/services", []renderCreateRefusal{
+		{body: body("web", badFile), want: web, source: readW7116},
+		{body: body("web", ""), want: web, source: inferredW7116},
+		{body: body("web", `"dryRun":true,`), want: web, source: bexRuleW7123},
+		{body: body("My API", ""), want: "name: (My API) already in use", source: inferredW7116},
+		{body: body("My API", badFile), want: "name: (My API) already in use", source: inferredW7116},
+		{body: body("free", badFile), want: "empty environment variable key", source: readW7116},
+		{body: body("Web", ""), want: `name "Web" maps to resource name "web", which is already in use`, status: http.StatusConflict, source: bexRuleW7123},
+	})
+
+	cs := mcpSessionAs(t, srv, "client-1")
+	for tool, args := range map[string]map[string]any{
+		"create_web_service": {"runtime": "docker"},
+		"create_cron_job":    {"runtime": "docker", "schedule": "0 * * * *"},
+		"create_static_site": {"buildCommand": ""},
+	} {
+		maps.Copy(args, map[string]any{"name": "web", "workspaceId": "tea-cli", "repo": "https://github.com/acme/app"})
+		if isError, got := callResult(t, cs, tool, args); !isError || got != "received response code 400: "+web {
+			t.Errorf("%s %v = %q (isError %v), want the relayed refusal", tool, args, got, isError)
+		}
+	}
+	checkGraphQLRefusals(t, h, map[string]string{
+		`createService(name: "web", image: "nginx:1")`:    `name \"web\" is already in use`,
+		`createService(name: "My API", image: "nginx:1")`: `name \"My API\" maps to resource name \"my-api\", which is already in use`,
+	})
+
+	var services appv1alpha1.AppList
+	if err := base.Client.List(context.Background(), &services); err != nil || len(services.Items) != 2 {
+		t.Fatalf("the refused calls left %d services (%v), want the two there were", len(services.Items), err)
 	}
 }
 

@@ -3164,7 +3164,11 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error
 	v, err := s.create(ctx, req)
 	if label != "" && refusesServiceName(err, req.Name) {
 		// Name what the user typed as well as the resource name it maps to.
-		return v, core.NewConflictError("CONFLICT", fmt.Sprintf("name %q maps to resource name %q, which is already in use", label, req.Name), nil)
+		inUse := core.NewConflictError("CONFLICT", fmt.Sprintf("name %q maps to resource name %q, which is already in use", label, req.Name), nil)
+		if names, readErr := s.tenantNames(ctx); readErr == nil && names[label] {
+			return v, &serviceNameInUseError{CodedError: inUse, name: label}
+		}
+		return v, inUse
 	}
 	if err != nil {
 		return v, err
@@ -4256,7 +4260,32 @@ func (s *Service) stampManagedOIDC(ctx context.Context, a *appv1alpha1.App, tena
 // workspace was created as or is displayed as — one wording for a create's
 // plan, its store write and a rename, so a dry-run answers what the call does.
 func errServiceNameInUse(name string) error {
-	return core.NewConflictError("CONFLICT", fmt.Sprintf("name %q is already in use", name), nil)
+	return &serviceNameInUseError{
+		CodedError: core.NewConflictError("CONFLICT", fmt.Sprintf("name %q is already in use", name), nil),
+		name:       name,
+	}
+}
+
+// serviceNameInUseError is bex's CONFLICT for a name another service of the
+// workspace is shown as, carrying that name for renderNameInUse. A free-form
+// name that only maps onto another service's resource name is no such name:
+// Render takes it, so its refusal stays bex's own on every surface.
+type serviceNameInUseError struct {
+	*core.CodedError
+	name string
+}
+
+func (e *serviceNameInUseError) Unwrap() error { return e.CodedError }
+
+// renderNameInUse is Render's service create's answer to a name in use, 400
+// `name: (<name>) already in use`, when that is what err refuses, else nil.
+// REST answers it and the MCP create tools relay it; GraphQL keeps CONFLICT.
+func renderNameInUse(err error) error {
+	var inUse *serviceNameInUseError
+	if !errors.As(err, &inUse) {
+		return nil
+	}
+	return resourcemeta.ServiceCreateNameInUse(inUse.name)
 }
 
 // refusesServiceName reports whether err is errServiceNameInUse for name: a
