@@ -276,11 +276,14 @@ func TestARefusedResumeOpensNoDeploy(t *testing.T) {
 }
 
 // Only a member's Resume opens a deploy. The month's allowance lifting its own
-// suspension (Free instance hours, included bandwidth) brings the service back
-// without one, and an idle wake never reaches bex-api: the activator scales the
-// Deployment up itself.
+// suspension (Free instance hours, included bandwidth) brings a served service
+// back without one, and an idle wake never reaches bex-api: the activator scales
+// the Deployment up itself. A service that never served has no kept template
+// to rescale, so its allowance lift opens its first deploy instead
+// (billing_resume_never_served_test.go).
 func TestAPlatformResumeOpensNoDeploy(t *testing.T) {
 	a := suspendedManagedApp()
+	a.Status.ActiveRevision = "rev-1"
 	a.Annotations = map[string]string{core.AnnotFreeHoursSuspended: "2026-10"}
 	svc, cl := newService(&recordingStore{}, a)
 	hook := &resumeHook{cl: cl, deployID: "dep-x"}
