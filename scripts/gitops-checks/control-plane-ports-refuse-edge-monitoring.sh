@@ -14,7 +14,11 @@ render="$(gitops_render prod-apps)"
 # refuses the dashboard, Kratos and the gateways, default deny refuses every
 # other port, and a host or remote-node deny on :8000 fails the kubelet's
 # probes of bex-db.
-echo "==> bex-api :8091 and bex-db :5432/:8000 refuse traefik and monitoring but for their callers"
+#
+# A third deny keeps the operator's webhook port (:9443) for the API servers,
+# which call it from the control-plane hosts: it refuses every pod, in any
+# namespace, and no host entity, or the webhooks stop answering.
+echo "==> bex-api :8091, bex-db :5432/:8000 and the operator's :9443 refuse the pods that do not call them"
 
 # pinned NAME WANT WHAT: the CiliumClusterwideNetworkPolicy's spec, keys sorted.
 pinned() {
@@ -34,6 +38,9 @@ pinned bex-api-internal-ingress \
 pinned bex-db-ingress \
   '{"enableDefaultDeny":{"ingress":false},"endpointSelector":{"matchLabels":{"k8s:cnpg.io/cluster":"bex-db","k8s:io.kubernetes.pod.namespace":"bex-system"}},"ingressDeny":[{"fromEndpoints":[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"traefik"}},{"matchExpressions":[{"key":"k8s:io.kubernetes.pod.namespace","operator":"In","values":["monitoring"]},{"key":"k8s:app.kubernetes.io/name","operator":"NotIn","values":["grafana","analytics-datasource-probe"]}]}],"toPorts":[{"ports":[{"port":"5432","protocol":"TCP"}]}]},{"fromEndpoints":[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"traefik"}},{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"monitoring"}}],"toPorts":[{"ports":[{"port":"8000","protocol":"TCP"}]}]}]}' \
   "bex-db :5432 to traefik and to every monitoring pod but Grafana and the analytics probe, and :8000 to both namespaces"
+pinned operator-webhook-ingress \
+  '{"enableDefaultDeny":{"ingress":false},"endpointSelector":{"matchLabels":{"k8s:control-plane":"controller-manager","k8s:io.kubernetes.pod.namespace":"bex-system"}},"ingressDeny":[{"fromEndpoints":[{"matchExpressions":[{"key":"k8s:io.kubernetes.pod.namespace","operator":"Exists"}]}],"toPorts":[{"ports":[{"port":"9443","protocol":"TCP"}]}]}]}' \
+  "the operator's :9443 to every pod and to no host"
 
 # The probe's Job pods carry no other stable label, so without this one the
 # :5432 deny refuses it and AnalyticsDatasourceProbeStale fires.

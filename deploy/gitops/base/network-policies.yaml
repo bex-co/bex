@@ -227,8 +227,9 @@ spec:
 #   namespaces on every port of every pod selected here. The narrower policy
 #   below admits CNPG control traffic only to bex-db pods. Cilium denies take
 #   back the ports neither namespace needs: bex-api :8091 and bex-db :5432 and
-#   :8000 (the two policies right after this one), bex-api :8095 and the
-#   ssh-gateway's internal ports (tenant-node-egress.yaml).
+#   :8000 (the two policies right after this one), the operator's :9443
+#   (operator-webhook-ingress below), bex-api :8095 and the ssh-gateway's
+#   internal ports (tenant-node-egress.yaml).
 # Blocked: tenant pods in the apps namespace.
 # Every bex-system pod but the listener reader (w6/m530) and the image-pull
 # proxy (w4/m717): both have tighter ingress policies of their own (listener-reader
@@ -386,7 +387,8 @@ spec:
 # Ignore-policy instance-id webhook timed out and failed open, leaving
 # RENDER_INSTANCE_ID empty (w4/386 live check, 2026-11-01). The rule names no
 # peer because a host-network caller matches no namespace or pod selector;
-# it is scoped to the controller-manager pods' TLS webhook port alone.
+# it is scoped to the controller-manager pods' TLS webhook port alone, and
+# operator-webhook-ingress right after it leaves that port to the hosts.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -402,6 +404,37 @@ spec:
     - ports:
         - protocol: TCP
           port: 9443
+
+---
+# The operator's webhook port (:9443) answers the kube-apiservers alone, and no
+# pod calls it. A caller on a host network, as every apiserver is, reaches the
+# operator as Cilium's host, remote-node or kube-apiserver entity, and none of
+# those carries a pod namespace label, so this deny on every peer that has one
+# refuses all pods and no apiserver. Never add one of those entities: a deny
+# overrides every allow, so RENDER_INSTANCE_ID would be empty again (above) and
+# no Pod labelled app.bex.co/verify-image could be created.
+# enableDefaultDeny.ingress is false: this policy only subtracts.
+# scripts/gitops-checks/control-plane-ports-refuse-edge-monitoring.sh pins it.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: operator-webhook-ingress
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: bex-system
+      k8s:control-plane: controller-manager
+  enableDefaultDeny:
+    ingress: false
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: Exists
+      toPorts:
+        - ports:
+            - port: "9443"
+              protocol: TCP
 
 ---
 # The dashboard's SSR fetches bex-api in-cluster (VITE_SSR_API_URL =

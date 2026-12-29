@@ -199,8 +199,21 @@ for edit in \
   '.endpointSelector.matchLabels."k8s:cnpg.io/cluster" = "auth-db"'; do
   refuses $ports "bex-db-ingress must deny" "$(ccnp_edit bex-db-ingress "$edit")" prod-apps
 done
+for edit in \
+  '.enableDefaultDeny.ingress = true' \
+  '.ingressDeny[0].fromEndpoints = [{}]' \
+  '.ingressDeny[0].fromEndpoints[0].matchExpressions = [{"key": "k8s:io.kubernetes.pod.namespace", "operator": "NotIn", "values": ["bex-system"]}]' \
+  '.ingressDeny[0].fromEntities = ["remote-node"]' \
+  '.ingressDeny += [{"fromEntities": ["host", "kube-apiserver"], "toPorts": [{"ports": [{"port": "9443", "protocol": "TCP"}]}]}]' \
+  'del(.ingressDeny[0].toPorts)' \
+  '.ingressDeny[0].toPorts[0].ports[0].port = "8081"' \
+  'del(.endpointSelector.matchLabels."k8s:control-plane")' \
+  'del(.ingressDeny)'; do
+  refuses $ports "operator-webhook-ingress must deny" "$(ccnp_edit operator-webhook-ingress "$edit")" prod-apps
+done
 refuses $ports "no such policy" 'select(.metadata.name != "bex-api-internal-ingress")' prod-apps
 refuses $ports "no such policy" 'select(.metadata.name != "bex-db-ingress")' prod-apps
+refuses $ports "no such policy" 'select(.metadata.name != "operator-webhook-ingress")' prod-apps
 probe_job='select(.kind == "CronJob" and .metadata.name == "analytics-datasource-probe")'
 refuses $ports "must carry app.kubernetes.io/name: analytics-datasource-probe" "del($probe_job | .spec.jobTemplate.spec.template.metadata)" prod-apps
 refuses $ports "must carry app.kubernetes.io/name: analytics-datasource-probe" \
