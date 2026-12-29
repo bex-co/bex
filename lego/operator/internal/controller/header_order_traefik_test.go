@@ -553,6 +553,29 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 	return runWebServiceEdge(t, label, "/json", origin)
 }
 
+// agedCopies serves h, the static server, with each answer to a request that
+// carries an X-Aged-Copy as h lists it from a copy it has held for more than
+// 300 seconds (TestAStoredCopysCacheControlIsListedByItsAge), which a gate
+// cannot wait for.
+func agedCopies(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Aged-Copy") != "" {
+			w = agedCopy{w}
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+type agedCopy struct{ http.ResponseWriter }
+
+func (w agedCopy) WriteHeader(code int) {
+	const list = "X-Bex-Edge-Order"
+	w.Header().Set(list, strings.Replace(w.Header().Get(list), "Cache-Control", "cache-control", 1))
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w agedCopy) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 // orderSite is a probe site served on its platform host, with a route
 // redirect.
 type orderSite struct{ probeSite }
@@ -575,13 +598,15 @@ func (orderSite) Resolve(string) (staticserver.Site, bool) {
 // the static server's list. bex.26 fails it: every answer read as an app's,
 // Accept-Ranges first and Server among the fields. Over HTTP/1.1 the
 // origin's field names read in lower case but for those Cloudflare spells
-// itself, a stored copy its Cache-Control too (w8-routine/538), which bex.27
-// fails, but not a fetched one, as 62 of 62 MISS answers of five static sites
-// read on 2026-12-29 (w8-routine/551), which bex.37 fails. Port 80's redirect
-// lists Vary ahead of Location, and to a HEAD after cf-cache-status, as eight
-// static sites' did on 2026-12-29 (w8-routine/549); to the first HEAD of a
-// path it names its body's Content-Length too, and to the next none
-// (w8-routine/556). Opt-in: needs Docker.
+// itself, a stored copy it has revalidated its Cache-Control too
+// (w8-routine/538), which bex.27 fails, but not a fetched one, as 62 of 62
+// MISS answers of five static sites read on 2026-12-29 (w8-routine/551), which
+// bex.37 fails, nor the copy it stores until its 300 seconds run out, as 570
+// of 570 HITs of eleven read that day (w8-routine/559), which bex.46 fails.
+// Port 80's redirect lists Vary ahead of Location, and to a HEAD after
+// cf-cache-status, as eight static sites' did on 2026-12-29 (w8-routine/549);
+// to the first HEAD of a path it names its body's Content-Length too, and to
+// the next none (w8-routine/556). Opt-in: needs Docker.
 func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of a static site's answers on the deployed Traefik build")
@@ -595,7 +620,7 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		"h2.css":      {Body: css, ContentType: "text/css; charset=utf-8", LastModified: published},
 	}}
 	dockerArgs, traefikArgs := tenantEdgeArgs(t)
-	base, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, staticserver.New(site, site, 1<<20)), edgeTraefikConfig{
+	base, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, agedCopies(staticserver.New(site, site, 1<<20))), edgeTraefikConfig{
 		label: "static-order", chain: []string{"probe-https", "probe-static-site"}, tls: true,
 		middlewares: tenantEdgeMiddlewares(map[string]any{"probe-https": staticSiteRedirectSpec, "probe-static-site": staticSiteSpec}),
 		readyPath:   "/index.html", readyStatus: http.StatusMovedPermanently,
@@ -614,17 +639,23 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		what, base, request string
 		want                []string
 	}{
-		// vue.onrender.com's /favicon.ico, fetched, then stored.
+		// vue.onrender.com's /favicon.ico, fetched, then stored, then
+		// revalidated.
 		{"an icon, fetched", tlsBase, request("GET /favicon.ico HTTP/1.1", ""),
 			slices.Concat(sized, []string{"Cache-Control", "Accept-Ranges"}, file, []string{"cf-cache-status", "CF-RAY"})},
 		{"an icon, stored", tlsBase, request("GET /favicon.ico HTTP/1.1", ""),
+			slices.Concat(sized, []string{"Cache-Control"}, file, []string{"Accept-Ranges", "cf-cache-status", "CF-RAY"})},
+		{"an icon, revalidated", tlsBase, request("GET /favicon.ico HTTP/1.1", "X-Aged-Copy: 1\r\n"),
 			slices.Concat(sized, []string{"cache-control"}, file, []string{"Accept-Ranges", "cf-cache-status", "CF-RAY"})},
 		// create-react-app.onrender.com's stylesheet, fetched for a gzip
 		// client: cf-cache-status among the fields and Cloudflare's gzip
-		// last; then stored, decoded for a client that names no coding.
+		// last; then stored, decoded for a client that names no coding, and
+		// revalidated.
 		{"a stylesheet, fetched, gzipped", tlsBase, request("GET /app.css HTTP/1.1", "Accept-Encoding: gzip\r\n"),
 			slices.Concat(chunked, []string{"Cache-Control", "cf-cache-status"}, compressed, []string{"Content-Encoding", "CF-RAY"})},
 		{"a stylesheet, stored, decoded", tlsBase, request("GET /app.css HTTP/1.1", ""),
+			slices.Concat(chunked, []string{"Cache-Control"}, compressed, []string{"cf-cache-status", "CF-RAY"})},
+		{"a stylesheet, revalidated, decoded", tlsBase, request("GET /app.css HTTP/1.1", "X-Aged-Copy: 1\r\n"),
 			slices.Concat(chunked, []string{"cache-control"}, compressed, []string{"cf-cache-status", "CF-RAY"})},
 		// The site's own answers, with no Server of its origin's.
 		{"a route redirect", tlsBase, request("GET /old/page HTTP/1.1", ""),

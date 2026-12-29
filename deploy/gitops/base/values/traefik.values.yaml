@@ -228,7 +228,9 @@ image:
   # (w8-routine/537), and an answer Render's origin sent names its fields in
   # lower case but for those Cloudflare spells itself, as Render's hosts
   # name them (w8-routine/538), the Cache-Control of a file the static
-  # server fetches among them (w8-routine/551), and an app that has started
+  # server fetches among them (w8-routine/551), and of the copy it stores
+  # until that is 300 seconds old, as the server lists it (w8-routine/559),
+  # and an app that has started
   # no answer when the default ServersTransport's responseHeaderTimeout runs
   # out gets Cloudflare's 524, as on Render (w37/063), and an answer the
   # edge decoded reads in Cloudflare's order (w8-routine/540), and a request
@@ -272,11 +274,11 @@ image:
   # in an Accept-Encoding names no coding, as there (w8-routine/557)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.46-e5a9a0a08fed. The chart uses the version before
+  # traefik-3.7.17-bex.47-d33a937dad3b. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:83d68925b61f5774d576cbd001438e5e1e6da4181669311b5a385047bdc39133
+  tag: v3.7.17@sha256:ad9fc770c1fd7e70ab3263a1e92f98e9c99b9fd767efb3d5275112f6f03f0e89
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
