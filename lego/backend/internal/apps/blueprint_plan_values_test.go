@@ -505,6 +505,39 @@ func TestBlueprintDiskGrowthSurvivesApprovalPG(t *testing.T) {
 	})
 }
 
+// A plan shows a storage increase from the size the database has, the one its
+// own read answers, whatever its spec stores: nothing on a database created
+// before a create stored a size, and possibly less than what is allocated
+// (w3-routine/303).
+func TestBlueprintPlanShowsAStorageIncreaseFromTheSizeInEffect(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		spec, allocated int32
+		declared        string
+		from            string
+	}{
+		{"never stored", 0, 1, "15", "1"},
+		{"stored below the one allocated", 1, 15, "20", "15"},
+		{"grown by disk autoscaling, not allocated yet", 15, 1, "20", "15"},
+		{"stored as allocated", 5, 5, "15", "5"},
+	} {
+		svc := &Service{Base: &core.Base{Namespace: "default", Client: fakeClient(&appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: "dpg-grown", Namespace: "default"},
+			Spec:       appv1alpha1.DatabaseSpec{Name: "db", Plan: "basic-256mb", StorageGB: tc.spec},
+			Status:     appv1alpha1.DatabaseStatus{AllocatedStorageGB: tc.allocated},
+		})}}
+		for _, surface := range blueprintValidationSurfaces(t, svc) {
+			t.Run(tc.name+"/"+surface.name, func(t *testing.T) {
+				plan := surface.validate(t, "databases:\n  - name: db\n    diskSizeGB: "+tc.declared+"\n")["plan"]
+				want := []BlueprintFieldChange{{Path: "diskSizeGB", From: tc.from, To: tc.declared}}
+				if db := planAction(t, decodeRawPlanActions(t, plan), "db"); db.Operation != BlueprintPlanUpdate || !reflect.DeepEqual(db.ChangedFields, want) {
+					t.Fatalf("plan = %+v, want an update of %+v", db, want)
+				}
+			})
+		}
+	}
+}
+
 // A field that changes in a part its display values leave out shows neither
 // value, as headers and routes do, rather than the same one twice.
 func TestBlueprintPlanShowsNoPairOfEqualValues(t *testing.T) {

@@ -978,7 +978,7 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			action.ChangedFields = blueprintPlanFieldChanges(maps.Keys(resource.Fields), func(name string) (bool, error) {
 				return ApplyBlueprintDatabaseSpec(live.DeepCopy(), database.spec, oneField(database.fields, name), now)
 			})
-			enrichDatabaseFieldChanges(action.ChangedFields, live.Spec, probe.Spec)
+			enrichDatabaseFieldChanges(action.ChangedFields, live, probe)
 		}
 		r.planDatastoreRenameBack(&action, store.BlueprintClaimDatabase)
 		if err := r.planMoves(ctx, &action, database.grouping, database.ungrouped, false, live.Labels); err != nil {

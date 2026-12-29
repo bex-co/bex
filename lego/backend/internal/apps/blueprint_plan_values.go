@@ -27,6 +27,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -276,25 +277,28 @@ func replicaNamesOnlyIn(source, other []appv1alpha1.DatabaseReadReplica) []strin
 	return names
 }
 
-func enrichDatabaseFieldChanges(changes []BlueprintFieldChange, live, probe appv1alpha1.DatabaseSpec) {
+func enrichDatabaseFieldChanges(changes []BlueprintFieldChange, live, probe *appv1alpha1.Database) {
 	for i := range changes {
 		switch changes[i].Path {
 		case "plan":
-			changes[i].setDisplayValues(cmp.Or(live.Plan, "free"), cmp.Or(probe.Plan, "free"))
+			changes[i].setDisplayValues(cmp.Or(live.Spec.Plan, "free"), cmp.Or(probe.Spec.Plan, "free"))
 		case "readReplicas":
-			removed := replicaNamesOnlyIn(live.ReadReplicas, probe.ReadReplicas)
-			added := replicaNamesOnlyIn(probe.ReadReplicas, live.ReadReplicas)
+			removed := replicaNamesOnlyIn(live.Spec.ReadReplicas, probe.Spec.ReadReplicas)
+			added := replicaNamesOnlyIn(probe.Spec.ReadReplicas, live.Spec.ReadReplicas)
 			if len(removed)+len(added) > 0 {
 				changes[i].ReplicaChanges = &BlueprintReplicaChanges{Removed: removed, Added: added}
 			}
 		case "diskSizeGB":
-			changes[i].setDisplayValues(strconv.Itoa(int(live.StorageGB)), strconv.Itoa(int(probe.StorageGB)))
+			// The size in effect, which the sync judges a declared one
+			// against: spec.storageGB is unset on a database created
+			// before a create stored it.
+			changes[i].setDisplayValues(strconv.Itoa(int(postgres.DatabaseStorageHighWater(live))), strconv.Itoa(int(postgres.DatabaseStorageHighWater(probe))))
 		case "highAvailability":
-			changes[i].setDisplayValues(strconv.FormatBool(live.HighAvailability), strconv.FormatBool(probe.HighAvailability))
+			changes[i].setDisplayValues(strconv.FormatBool(live.Spec.HighAvailability), strconv.FormatBool(probe.Spec.HighAvailability))
 		case "storageAutoscalingEnabled":
-			changes[i].setDisplayValues(strconv.FormatBool(live.DiskAutoscaling), strconv.FormatBool(probe.DiskAutoscaling))
+			changes[i].setDisplayValues(strconv.FormatBool(live.Spec.DiskAutoscaling), strconv.FormatBool(probe.Spec.DiskAutoscaling))
 		case "connectionPool":
-			changes[i].setDisplayValues(strconv.FormatBool(live.Pooler), strconv.FormatBool(probe.Pooler))
+			changes[i].setDisplayValues(strconv.FormatBool(live.Spec.Pooler), strconv.FormatBool(probe.Spec.Pooler))
 		}
 	}
 }
