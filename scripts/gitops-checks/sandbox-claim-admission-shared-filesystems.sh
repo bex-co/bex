@@ -33,7 +33,9 @@ sandbox_claim_admission_rule="$(yq -N \
   || { echo "FAIL: sandbox claim admission match is '$sandbox_claim_admission_rule'" >&2; fail=1; }
 for required_guard in \
   "namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'sandbox'" \
-  "object.spec.?storageClassName.orValue('') == 'bex-sfs'" \
+  "object.metadata.?annotations['volume.beta.kubernetes.io/storage-class'].orValue(object.spec.?storageClassName.orValue('')) == 'bex-sfs'" \
+  "oldObject.metadata.?annotations['volume.beta.kubernetes.io/storage-class'].orValue(oldObject.spec.?storageClassName.orValue('')) == 'bex-sfs'" \
+  "request.operation == 'UPDATE' && !variables.sfsClass && !variables.oldSfsClass" \
   "variables.sandbox || !variables.sfsClass" \
   "object.metadata.name == 'shared-filesystems' && variables.sfsClass" \
   "object.spec.accessModes == ['ReadWriteMany']" \

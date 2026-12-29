@@ -41,8 +41,9 @@ import (
 // policy lets a sandbox namespace hold only its shared-filesystems claim on
 // bex-sfs, ReadWriteMany and naming no volume, data source or selector, lets
 // only the PV controller bind it, and keeps bex-sfs out of every other
-// namespace. bex-sfs provisions a claim as its own namespace's directory of
-// the store, so no claim can reach another workspace's data.
+// namespace. It judges the class Kubernetes itself reads. bex-sfs provisions a
+// claim as its own namespace's directory of the store, so no claim can reach
+// another workspace's data.
 var _ = Describe("Sandbox claim admission", func() {
 	It("admits only the shared-filesystems claim on bex-sfs in sandbox namespaces and bex-sfs nowhere else", func() {
 		admissionEnv := &envtest.Environment{BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir()}
@@ -149,6 +150,22 @@ var _ = Describe("Sandbox claim admission", func() {
 			Expect(refused(admin.Create(ctx, bad, client.DryRunAll))).To(BeTrue(), name)
 		}
 
+		By("judging the class Kubernetes reads: the beta annotation before spec.storageClassName")
+		annotated := func(c *corev1.PersistentVolumeClaim, class string) *corev1.PersistentVolumeClaim {
+			c.Annotations = map[string]string{corev1.BetaStorageClassAnnotation: class}
+			return c
+		}
+		for name, bad := range map[string]*corev1.PersistentVolumeClaim{
+			"bex-sfs by annotation alone, outside a sandbox namespace":         annotated(claim(workspace, "data", claimSpec{noClassName: true}), sfs),
+			"bex-sfs by annotation over another class, outside one":            annotated(claim(workspace, "data", claimSpec{class: new("hcloud-volumes")}), sfs),
+			"another class by annotation over bex-sfs, in a sandbox namespace": annotated(claim(sandbox, "shared-filesystems", claimSpec{}), "hcloud-volumes"),
+			"no class by annotation over bex-sfs, in a sandbox namespace":      annotated(claim(sandbox, "shared-filesystems", claimSpec{}), ""),
+		} {
+			Expect(refused(admin.Create(ctx, bad, client.DryRunAll))).To(BeTrue(), name)
+		}
+		Expect(admin.Create(ctx, annotated(claim(workspace, "data", claimSpec{noClassName: true}), "hcloud-volumes"), client.DryRunAll)).
+			To(Succeed(), "another class by annotation outside a sandbox namespace")
+
 		By("admitting other namespaces' claims on other classes")
 		Expect(admin.Create(ctx, claim(workspace, "data", claimSpec{class: new("hcloud-volumes"),
 			modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}}), client.DryRunAll)).To(Succeed())
@@ -156,6 +173,7 @@ var _ = Describe("Sandbox claim admission", func() {
 		By("admitting the shared-filesystems claim, and its binding by the PV controller only")
 		sfsClaim := claim(sandbox, "shared-filesystems", claimSpec{})
 		Expect(admin.Create(ctx, sfsClaim)).To(Succeed())
+		Expect(refused(admin.Update(ctx, annotated(sfsClaim.DeepCopy(), "")))).To(BeTrue(), "a claim on bex-sfs stays on it")
 		stolen := sfsClaim.DeepCopy()
 		stolen.Spec.VolumeName = "pvc-another-workspace"
 		Expect(refused(admin.Update(ctx, stolen))).To(BeTrue(), "a volumeName set by anyone but the PV controller")
