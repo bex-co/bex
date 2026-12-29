@@ -39,12 +39,14 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
 	files "github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxtest"
 )
 
 // w9-routine/174: the platform copies a session's files and skills into every
 // sandbox a turn starts in. One that starts from a kept disk holds an earlier
 // turn's copy, or whatever the agent made of it, so the platform's own upload
-// replaces what is at its fixed path. These tests run the real scripts.
+// replaces what is at its fixed path. These tests run the real scripts, which the
+// pod's helper hands such an upload back to.
 
 // replaceEnv is a sandbox disk with the platform's directory, and a directory
 // outside it that no upload may touch.
@@ -59,6 +61,7 @@ func newReplaceEnv(t *testing.T) *replaceEnv {
 	if runtime.GOOS != "linux" {
 		t.Skip("publishScript needs GNU coreutils (mv -T); runs on Linux CI")
 	}
+	useHelper(t, sandboxtest.Helper(t, ""))
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

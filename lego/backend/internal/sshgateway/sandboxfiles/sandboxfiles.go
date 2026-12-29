@@ -361,7 +361,7 @@ func (s *Server) execute(ctx context.Context, target apps.SSHInstanceTarget, com
 // variable, so no environment can turn it on.
 //
 // Every script starts with it, and its first line takes the record's path
-// off the front of the arguments (shell puts it there), so the scripts below
+// off the front of the arguments (step puts it there), so the scripts below
 // number their own arguments from $1.
 //
 // A directory's name may end in a newline (w8-routine/452), which a command
@@ -460,9 +460,9 @@ done
 
 // The programs an upload's scripts run in the sandbox. bex's own images have
 // them all. An imported image must have only Render's six utilities, cat and
-// mkdir among them (ADR104 § Images), so a file is uploaded by the pod's
-// helper instead (step), which runs none. rm is not listed, because only a
-// failed upload and the platform's own run it.
+// mkdir among them (ADR104 § Images), so a copy is taken by the pod's helper
+// instead (step), which runs none. rm is not listed, because only a failed
+// upload and the platform's own run it.
 const (
 	filePrograms      = "cat mkdir wc tr chmod mv rmdir"
 	directoryPrograms = "cat mkdir tar chmod mv rmdir"
@@ -523,12 +523,6 @@ rmdir "$stage"
 // A variable so this package's tests can point it at a file.
 var startDirRecord = sandboxdir.Record
 
-// shell is the argv that runs script in the sandbox: the record's path, which
-// cdParent takes, then the script's own arguments.
-func shell(script string, args ...string) []string {
-	return append([]string{"/bin/sh", "-c", script, "bex-sandbox-files", startDirRecord}, args...)
-}
-
 // removeScript removes the stage $2 of an upload that failed.
 const removeScript = cdParent + `cd_parent "$1" && rm -rf -- "$2"`
 
@@ -536,16 +530,24 @@ const removeScript = cdParent + `cd_parent "$1" && rm -rf -- "$2"`
 // point it at a binary they build, or at none.
 var helperPath = sandboxdir.Helper
 
-// step is the argv of one step of an upload. A file's goes to the helper under
-// contract, which makes script's checks without the image's programs
-// (cmd/bex-exec/upload.go, w3-routine/312). script still runs in a pod whose helper does not know the
-// contract, or that has none: a sandbox keeps the helper it was created with,
-// also across a resume. A directory's step is always script.
-func step(kind, contract, script string, args ...string) []string {
-	if kind != "file" {
-		return shell(script, args...)
-	}
+// step is the argv of one step of a copy. It goes to the helper under contract,
+// which makes script's checks without the image's programs
+// (cmd/bex-exec/upload.go, w3-routine/312, w3-routine/315). script still runs in
+// a pod whose helper does not know the contract, or that has none: a sandbox
+// keeps the helper it was created with, also across a resume. The record's path,
+// which cdParent takes, comes before the step's own arguments.
+func step(contract, script string, args ...string) []string {
 	return append([]string{"/bin/sh", "-c", sandboxdir.HandToHelper, "bex-sandbox-files", helperPath, contract, script, startDirRecord}, args...)
+}
+
+// uploadStep is step for an upload of kind. The helper hands an upload that
+// replaces a directory (clearDestination), which alone is given $mounts, back to
+// script: it is the platform's own, and goes only into bex's images.
+func uploadStep(kind, contract, script string, args ...string) []string {
+	if kind == "directory" {
+		contract += "-directory"
+	}
+	return step(contract, script, args...)
 }
 
 func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, destination string, replace bool, r *http.Request) error {
@@ -593,7 +595,7 @@ func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, dest
 		mounts = mountTable
 	}
 	var missing bytes.Buffer
-	err = s.execute(ctx, target, step(kind, "upload-check", checkScript, parent, name, kind, mounts, programs), nil,
+	err = s.execute(ctx, target, uploadStep(kind, "upload-check", checkScript, parent, name, kind, mounts, programs), nil,
 		&boundedWriter{writer: &missing, remaining: 256})
 	if errors.Is(err, errMissingProgram) {
 		// The output is the tenant's: only names from the list are repeated.
@@ -633,7 +635,7 @@ func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, dest
 		defer cancel()
 		// Its outcome is discarded, so it skips execute, whose log would repeat
 		// the transfer's own failure.
-		_, _ = s.Executor.Execute(cleanupCtx, target, step(kind, "upload-remove", removeScript, parent, stage), false, nil, nil, io.Discard, io.Discard)
+		_, _ = s.Executor.Execute(cleanupCtx, target, step("upload-remove", removeScript, parent, stage), false, nil, nil, io.Discard, io.Discard)
 	}()
 	reader, writer := io.Pipe()
 	stopPipe := context.AfterFunc(ctx, func() {
@@ -661,7 +663,7 @@ func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, dest
 		_ = writer.CloseWithError(err)
 		validated <- err
 	}()
-	err = s.execute(ctx, target, step(kind, "upload-stage", stageScript, parent, name, stage, kind, mounts), reader, io.Discard)
+	err = s.execute(ctx, target, uploadStep(kind, "upload-stage", stageScript, parent, name, stage, kind, mounts), reader, io.Discard)
 	_ = reader.CloseWithError(err)
 	// An executor can refuse before reading any input. Close the request body
 	// too so a stalled uploader cannot retain the validation goroutine.
@@ -679,7 +681,7 @@ func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, dest
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	err = s.execute(ctx, target, step(kind, "upload-publish", publishScript,
+	err = s.execute(ctx, target, uploadStep(kind, "upload-publish", publishScript,
 		parent, name, stage, kind, strconv.FormatInt(mode, 8), strconv.FormatInt(sent, 10), mounts), nil, io.Discard)
 	published = err == nil
 	return err
@@ -708,7 +710,7 @@ func (s *Server) download(ctx context.Context, target apps.SSHInstanceTarget, so
 	reader, writer := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := s.execute(ctx, target, shell(downloadScript, path.Dir(source), path.Base(source)), nil, writer)
+		err := s.execute(ctx, target, step("download", downloadScript, path.Dir(source), path.Base(source)), nil, writer)
 		done <- err
 		_ = writer.CloseWithError(err)
 	}()

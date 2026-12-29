@@ -23,7 +23,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -104,7 +103,8 @@ func testShellRejectsExistingSymlinkAncestorsAndTargets(t *testing.T) {
 // (w32/024): a symlink to a file sends the file, one to a directory that
 // directory's tree, and a path through a symlinked directory (a virtualenv's
 // lib64 -> lib) its target. Only a dangling one is missing.
-func TestADownloadFollowsSymlinks(t *testing.T) {
+func TestADownloadFollowsSymlinks(t *testing.T) { onBothPaths(t, testADownloadFollowsSymlinks) }
+func testADownloadFollowsSymlinks(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestADownloadFollowsSymlinks(t *testing.T) {
 		{filepath.Join(home, "venv"), "lib64", 0, func(out []byte) bool { return slices.Contains(tarNames(t, out), "./python3.12/x.py") }},
 		{".", "dangling", 66, func(out []byte) bool { return len(out) == 0 }},
 	} {
-		code, out := runCode(t, shell(downloadScript, tc.parent, tc.name), "HOME="+home)
+		code, out := runCode(t, downloadStep(tc.parent, tc.name), "HOME="+home)
 		if code != tc.code || !tc.check(out) {
 			t.Errorf("download of %s/%s = exit %d %q, want exit %d", tc.parent, tc.name, code, out, tc.code)
 		}
@@ -186,7 +186,7 @@ func testADirectoryWhoseNameEndsInANewlineIsAParent(t *testing.T) {
 		parent string
 		env    []string
 	}{{parent, nil}, {".", under}} {
-		if code, out := runCode(t, shell(downloadScript, tc.parent, name), tc.env...); code != 0 || string(out) != "file\n" {
+		if code, out := runCode(t, downloadStep(tc.parent, name), tc.env...); code != 0 || string(out) != "file\n" {
 			t.Errorf("download from %q with env %q = exit %d %q, want the empty file", tc.parent, tc.env, code, out)
 		}
 	}
@@ -238,6 +238,10 @@ func testARefusingStageDrainsTheUpload(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(failingTar, "tar"), []byte("#!/bin/sh\nexit 2\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	extractionFails := 2 // that tar's exit
+	if _, err := os.Stat(helperPath); err == nil {
+		extractionFails = 1 // the helper's own, for what is no archive
+	}
 	upload := bytes.Repeat([]byte("x"), 3<<20)
 	for _, tc := range []struct {
 		name, parent, entry, kind, path string
@@ -246,7 +250,7 @@ func testARefusingStageDrainsTheUpload(t *testing.T) {
 		{"file onto a directory", root, "dir", "file", "", 73},
 		{"directory onto an existing one", root, "dir", "directory", "", 73},
 		{"missing parent", filepath.Join(root, "missing"), "f", "file", "", 66},
-		{"tar fails midway", root, "new", "directory", failingTar + ":", 2},
+		{"extraction fails midway", root, "new", "directory", failingTar + ":", extractionFails},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stdin := bytes.NewReader(upload)
@@ -410,14 +414,14 @@ func testShellResolvesRelativePathsFromTheRecordedDirectory(t *testing.T) {
 			if err := os.Rename(staged, filepath.Join(workdir, parent, "f.txt")); err != nil {
 				t.Fatal(err)
 			}
-			if code, out := run(nil, shell(downloadScript, parent, "f.txt")); code != 0 || string(out) != "file\nabc" {
+			if code, out := run(nil, downloadStep(parent, "f.txt")); code != 0 || string(out) != "file\nabc" {
 				t.Fatalf("%s: download of %s/f.txt = exit %d %q", name, parent, code, out)
 			}
 		}
 		if code, _ := run([]byte("x"), stageStep("sneaky", "f.txt", ".bex-copy-test", "file")); code != 74 {
 			t.Fatalf("%s: an upload through a symlinked directory = exit %d, want 74", name, code)
 		}
-		if code, out := run(nil, shell(downloadScript, "sneaky", "f.txt")); code != 0 || string(out) != "file\nfollowed" {
+		if code, out := run(nil, downloadStep("sneaky", "f.txt")); code != 0 || string(out) != "file\nfollowed" {
 			t.Fatalf("%s: a download through a symlinked directory = exit %d %q, want it followed", name, code, out)
 		}
 		if code, _ := run(nil, checkStep("missing", "f.txt", "file")); code != 66 {
@@ -428,7 +432,7 @@ func testShellResolvesRelativePathsFromTheRecordedDirectory(t *testing.T) {
 		t.Fatalf("HOME holds %v (%v); want nothing written under it", entries, err)
 	}
 	// An absolute path is itself, record or not.
-	if code, out := run(nil, shell(downloadScript, filepath.Join(workdir, "rel"), "f.txt")); code != 0 || string(out) != "file\nabc" {
+	if code, out := run(nil, downloadStep(filepath.Join(workdir, "rel"), "f.txt")); code != 0 || string(out) != "file\nabc" {
 		t.Fatalf("download of an absolute path = exit %d %q", code, out)
 	}
 }
@@ -479,7 +483,7 @@ func testShellResolvesRelativePathsUnderRecordedRoot(t *testing.T) {
 	if err := os.Rename(staged, filepath.Join(dir, "probe.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := run(nil, shell(downloadScript, relDir, "probe.txt")); code != 0 || string(out) != "file\nroot-ok" {
+	if code, out := run(nil, downloadStep(relDir, "probe.txt")); code != 0 || string(out) != "file\nroot-ok" {
 		t.Fatalf("download of %s/probe.txt = exit %d %q", relDir, code, out)
 	}
 	// "." resolves to "/" itself: checking an existing top-level entry under /
@@ -543,7 +547,8 @@ func testShellFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
 	if err := os.Rename(filepath.Join(absDir, ".bex-stage", "data"), filepath.Join(absDir, "after-rm.txt")); err != nil {
 		t.Fatal(err)
 	}
-	dlCmd := exec.Command(shell(downloadScript, absDir, "after-rm.txt")[0], shell(downloadScript, absDir, "after-rm.txt")[1:]...)
+	dl := downloadStep(absDir, "after-rm.txt")
+	dlCmd := exec.Command(dl[0], dl[1:]...)
 	dlCmd.Dir = "/"
 	dlCmd.Env = []string{"HOME=" + root, "PATH=" + os.Getenv("PATH")}
 	if out, err := dlCmd.CombinedOutput(); err != nil || string(out) != "file\nstill-works" {
@@ -590,7 +595,7 @@ func testShellResolvesRelativePathsUnderHome(t *testing.T) {
 		if got, err := os.ReadFile(want); err != nil || string(got) != "abc" {
 			t.Fatalf("%s = %q, %v", want, got, err)
 		}
-		out, err := run(nil, shell(downloadScript, parent, "f.txt"))
+		out, err := run(nil, downloadStep(parent, "f.txt"))
 		if err != nil || string(out) != "file\nabc" {
 			t.Fatalf("download of %s/f.txt = %q, %v", parent, out, err)
 		}
@@ -598,7 +603,7 @@ func testShellResolvesRelativePathsUnderHome(t *testing.T) {
 	// "." is the home directory itself (w32/022): path.Dir and path.Base of
 	// "." are both ".", so a download archives home, and an upload to it is
 	// refused like any existing directory destination.
-	out, err := run(nil, shell(downloadScript, ".", "."))
+	out, err := run(nil, downloadStep(".", "."))
 	if err != nil || !bytes.HasPrefix(out, []byte("directory\n")) {
 		t.Fatalf("download of home = %q, %v", out, err)
 	}
@@ -619,7 +624,7 @@ func testShellResolvesRelativePathsUnderHome(t *testing.T) {
 	if _, err := run([]byte("x"), stageStep("sneaky", "f.txt", ".bex-copy-test", "file")); err == nil {
 		t.Fatal("a symlinked directory under home was entered")
 	}
-	if _, err := run(nil, shell(downloadScript, "missing", "f.txt")); err == nil {
+	if _, err := run(nil, downloadStep("missing", "f.txt")); err == nil {
 		t.Fatal("a missing relative parent read as success")
 	}
 }
@@ -633,9 +638,7 @@ func TestUploadKeepsModTimesAndPublishesPlainModes(t *testing.T) {
 	onBothPaths(t, testUploadKeepsModTimesAndPublishesPlainModes)
 }
 func testUploadKeepsModTimesAndPublishesPlainModes(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("publishScript needs GNU coreutils (mv -T); runs on Linux CI")
-	}
+	needPublish(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

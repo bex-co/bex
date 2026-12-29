@@ -4,8 +4,8 @@ name: sandbox execd image (build + verify)
 # (deploy/opensandbox/execd.Dockerfile, w22/m790, ADR104 D7). Every sandbox
 # pod's execd-installer copies it into /opt/opensandbox, and the exec wrapper
 # hands each command to it, so a command costs the sandbox about a quarter of
-# the CPU the shell wrapper does under gVisor. The file gateway has it upload a
-# file (w3-routine/312). bex-docker-restore, which puts
+# the CPU the shell wrapper does under gVisor. The file gateway has it copy files
+# and directories (w3-routine/312, w3-routine/315). bex-docker-restore, which puts
 # Docker's data back after a resume, comes the same way (w9-routine/m1196), as
 # does the wrapper that starts Docker in a customer's own image (w9-routine/169)
 # and the public CAs for an image without any (w3-routine/310).

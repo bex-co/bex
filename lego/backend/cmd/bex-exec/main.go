@@ -40,8 +40,8 @@ limitations under the License.
 // signal's name. bex-api asks for v2 for sessions alone, so a pod whose
 // helper predates it runs every other command through the helper still.
 //
-// The upload contracts run no command: each is one step of a file's upload
-// (upload.go).
+// The copy contracts run no command: each is one step of a copy into the
+// sandbox, or the copy out of it (upload.go, directory.go).
 //
 // It imports the standard library only, so the static binary stays small.
 package main
@@ -64,7 +64,7 @@ import (
 
 // contracts are the argument layouts this helper knows, separated by
 // spaces. A variable so a test can build a helper of other contracts.
-var contracts = "v1 v2 " + uploadContracts
+var contracts = "v1 v2 " + copyContracts
 
 // signalContract is the contract whose exit log names the ending signal.
 const signalContract = "v2"
@@ -93,7 +93,7 @@ func main() {
 				os.Exit(run(args[1:], args[0] == signalContract))
 			}
 		default:
-			if code, ok := uploadStep(args[0], args[2:]); ok {
+			if code, ok := copyStep(args[0], args[2:]); ok {
 				os.Exit(code)
 			}
 		}

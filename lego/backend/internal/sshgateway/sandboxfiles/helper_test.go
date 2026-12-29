@@ -19,6 +19,7 @@ package sandboxfiles
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -39,10 +41,9 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sandboxtest"
 )
 
-// w3-routine/312: a file's upload is taken by the pod's static helper
+// w3-routine/312, w3-routine/315: a copy is taken by the pod's static helper
 // (cmd/bex-exec), which needs none of the image's programs, and by the scripts
-// in a pod whose helper predates that. The tests of a file's steps run on both
-// paths.
+// in a pod whose helper predates that. The tests of its steps run on both paths.
 
 func TestMain(m *testing.M) {
 	code := m.Run()
@@ -80,19 +81,23 @@ func needPublish(t *testing.T) {
 
 // The steps of an upload, as the gateway runs them.
 func checkStep(parent, name, kind string) []string {
-	return step(kind, "upload-check", checkScript, parent, name, kind, "", "")
+	return uploadStep(kind, "upload-check", checkScript, parent, name, kind, "", "")
 }
 
 func stageStep(parent, name, stage, kind string) []string {
-	return step(kind, "upload-stage", stageScript, parent, name, stage, kind, "")
+	return uploadStep(kind, "upload-stage", stageScript, parent, name, stage, kind, "")
 }
 
 func publishStep(parent, name, stage, kind, mode, size string) []string {
-	return step(kind, "upload-publish", publishScript, parent, name, stage, kind, mode, size, "")
+	return uploadStep(kind, "upload-publish", publishScript, parent, name, stage, kind, mode, size, "")
 }
 
 func removeStep(parent, stage string) []string {
-	return step("file", "upload-remove", removeScript, parent, stage)
+	return step("upload-remove", removeScript, parent, stage)
+}
+
+func downloadStep(parent, name string) []string {
+	return step("download", downloadScript, parent, name)
 }
 
 // sandboxRoot is a directory with no symlink in its path.
@@ -108,6 +113,14 @@ func sandboxRoot(t *testing.T) string {
 // copyIn is what a sandbox whose programs are those in path answers to a copy:
 // an upload of body, or a download when body is nil.
 func copyIn(t *testing.T, path, to string, body []byte, change ...func(*http.Request)) (status int, message string) {
+	t.Helper()
+	w := copyResponse(t, path, to, body, change...)
+	var answer struct{ Message string }
+	_ = json.Unmarshal(w.Body.Bytes(), &answer)
+	return w.Code, answer.Message
+}
+
+func copyResponse(t *testing.T, path, to string, body []byte, change ...func(*http.Request)) *httptest.ResponseRecorder {
 	t.Helper()
 	s := serverFor(func(ctx context.Context, command []string, stdin io.Reader, stdout io.Writer) (int, error) {
 		cmd := exec.CommandContext(ctx, command[0], command[1:]...)
@@ -138,9 +151,7 @@ func copyIn(t *testing.T, path, to string, body []byte, change ...func(*http.Req
 	}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
-	var answer struct{ Message string }
-	_ = json.Unmarshal(w.Body.Bytes(), &answer)
-	return w.Code, answer.Message
+	return w
 }
 
 func asArchive(r *http.Request) { r.Header.Set("Content-Type", "application/x-tar") }
@@ -193,9 +204,95 @@ func TestAFileUploadNeedsNoProgramOfTheImages(t *testing.T) {
 	}
 }
 
-// A copy that still runs the image's programs names those the image lacks, and
-// before anything is sent: a directory's, and a file's in a sandbox created
-// before the helper took it.
+// So is a directory, and it comes back the same.
+func TestADirectoryCopyNeedsNoProgramOfTheImages(t *testing.T) {
+	useHelper(t, sandboxtest.Helper(t, ""))
+	root, six := sandboxRoot(t), sandboxtest.MinimalPath(t)
+	line := root + "\n"
+	useStartDirRecord(t, &line)
+	at := time.Unix(1767323045, 0)
+	folder := archive(t,
+		&tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o750},
+		&tar.Header{Name: "./sub/", Typeflag: tar.TypeDir, Mode: 0o700, ModTime: at},
+		&tar.Header{Name: "./sub/run.sh", Typeflag: tar.TypeReg, Mode: 0o755, Size: 3, ModTime: at},
+		&tar.Header{Name: "./again", Typeflag: tar.TypeLink, Linkname: "./sub/run.sh"},
+		&tar.Header{Name: "./out", Typeflag: tar.TypeSymlink, Linkname: "/etc/hostname"},
+		&tar.Header{Name: "./pipe", Typeflag: tar.TypeFifo},
+	)
+	want := []member{
+		{"again", tar.TypeReg, "", "\x00\x00\x00"},
+		{"out", tar.TypeSymlink, "/etc/hostname", ""},
+		{"sub", tar.TypeDir, "", ""},
+		{"sub/run.sh", tar.TypeLink, "again", ""},
+	}
+	for _, tc := range []struct {
+		name, to string
+		body     []byte
+		change   []func(*http.Request)
+	}{
+		{"absolute", root + "/abs", folder, []func(*http.Request){asArchive}},
+		{"relative", "relative", folder, []func(*http.Request){asArchive}},
+		{"gzipped", root + "/gz", gzipBytes(t, folder), []func(*http.Request){asArchive, asGzip}},
+		{"a name that reads as an option", root + "/-rf $(touch injected)", folder, []func(*http.Request){asArchive}},
+	} {
+		if code, message := copyIn(t, six, tc.to, tc.body, tc.change...); code != http.StatusNoContent {
+			t.Fatalf("%s: the upload = %d %q, want 204", tc.name, code, message)
+		}
+		dir := filepath.Join(root, filepath.Base(tc.to))
+		for name, mode := range map[string]os.FileMode{"": os.ModeDir | 0o750, "sub": os.ModeDir | 0o700, "sub/run.sh": 0o755} {
+			info, err := os.Lstat(filepath.Join(dir, name))
+			if err != nil || info.Mode() != mode || name != "" && !info.ModTime().Equal(at) {
+				t.Errorf("%s: %q = %v (%v), want %v at %v", tc.name, name, info, err, mode, at)
+			}
+		}
+		w := copyResponse(t, six, tc.to, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: the download = %d %s, want 200", tc.name, w.Code, w.Body)
+		}
+		gz, err := gzip.NewReader(w.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		down, err := io.ReadAll(gz)
+		if err != nil {
+			t.Fatal(err)
+		}
+		equalMembers(t, members(t, down), want...)
+	}
+	// What is there is not replaced, and an upload that fails leaves nothing.
+	list := func() []string {
+		names, err := filepath.Glob(root + "/*")
+		hidden, _ := filepath.Glob(root + "/.*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append(names, hidden...)
+	}
+	before := list()
+	if code, _ := copyIn(t, six, root+"/abs", folder, asArchive); code != http.StatusConflict {
+		t.Errorf("an upload over a directory = %d, want 409", code)
+	}
+	if code, _ := copyIn(t, six, root+"/cut", folder[:len(folder)-1024], asArchive); code != http.StatusBadRequest {
+		t.Errorf("a cut upload = %d, want 400", code)
+	}
+	if after := list(); !slices.Equal(before, after) || len(before) != 4 {
+		t.Errorf("the directory holds %q, want the four uploads %q", after, before)
+	}
+}
+
+// earlierHelpers are the helpers of sandboxes created before a step was
+// theirs: none, the one that runs commands alone, and the first that takes a
+// file's upload.
+func earlierHelpers(t *testing.T) map[string]string {
+	return map[string]string{
+		"no helper":                  filepath.Join(t.TempDir(), "bex-exec"),
+		"one that runs commands":     sandboxtest.Helper(t, "v1 v2"),
+		"one that takes files (312)": sandboxtest.Helper(t, "v1 v2 upload-check upload-stage upload-publish upload-remove"),
+	}
+}
+
+// A sandbox created before the helper took a copy runs the image's programs,
+// and one without them is told which it lacks before anything is sent.
 func TestACopyNamesTheProgramsTheSandboxLacks(t *testing.T) {
 	root, six := sandboxRoot(t), sandboxtest.MinimalPath(t)
 	if err := os.Mkdir(filepath.Join(root, "dir"), 0o700); err != nil {
@@ -205,14 +302,10 @@ func TestACopyNamesTheProgramsTheSandboxLacks(t *testing.T) {
 	refusal := func(programs string) string {
 		return "this copy needs programs the sandbox does not have: " + programs + ". Install them in the sandbox or in its image"
 	}
-	for name, helper := range map[string]string{
-		"no helper":          filepath.Join(root, "missing"),
-		"an earlier helper":  sandboxtest.Helper(t, "v1 v2"),
-		"the current helper": sandboxtest.Helper(t, ""),
-	} {
+	for name, helper := range earlierHelpers(t) {
 		t.Run(name, func(t *testing.T) {
 			useHelper(t, helper)
-			if name != "the current helper" {
+			if name != "one that takes files (312)" {
 				if code, message := copyIn(t, six, root+"/new", []byte("x")); code != http.StatusConflict || message != refusal("wc, tr, chmod, mv, rmdir") {
 					t.Errorf("a file's upload = %d %q", code, message)
 				}
@@ -227,6 +320,21 @@ func TestACopyNamesTheProgramsTheSandboxLacks(t *testing.T) {
 				t.Errorf("the directory holds %q, want nothing new", got)
 			}
 		})
+	}
+	useHelper(t, sandboxtest.Helper(t, ""))
+	for _, copied := range []struct {
+		what, to string
+		body     []byte
+		change   []func(*http.Request)
+		want     int
+	}{
+		{"a file's upload", root + "/new", []byte("x"), nil, http.StatusNoContent},
+		{"a directory's upload", root + "/new-dir", folder, []func(*http.Request){asArchive}, http.StatusNoContent},
+		{"a directory's download", root + "/dir", nil, nil, http.StatusOK},
+	} {
+		if code, message := copyIn(t, six, copied.to, copied.body, copied.change...); code != copied.want {
+			t.Errorf("with the current helper %s = %d %q, want %d", copied.what, code, message, copied.want)
+		}
 	}
 }
 
@@ -252,25 +360,32 @@ func TestAMissingProgramsAnswerRepeatsNothingElseTheSandboxPrints(t *testing.T) 
 }
 
 // A sandbox keeps the helper it was created with, also across a resume, so a
-// file still reaches one with an earlier helper, or none, through the scripts.
-func TestAFileReachesASandboxWithAnEarlierHelper(t *testing.T) {
-	for name, helper := range map[string]string{
-		"no helper":         filepath.Join(t.TempDir(), "bex-exec"),
-		"an earlier helper": sandboxtest.Helper(t, "v1 v2"),
-	} {
+// copy still reaches one with an earlier helper, or none, through the scripts.
+func TestACopyReachesASandboxWithAnEarlierHelper(t *testing.T) {
+	for name, helper := range earlierHelpers(t) {
 		t.Run(name, func(t *testing.T) {
 			if runtime.GOOS != "linux" {
 				t.Skip("publishScript needs GNU coreutils (mv -T); runs on Linux CI")
 			}
 			useHelper(t, helper)
-			root := sandboxRoot(t)
+			root, path := sandboxRoot(t), os.Getenv("PATH")
 			for _, body := range []string{"first", "second"} {
-				if code, message := copyIn(t, os.Getenv("PATH"), root+"/f", []byte(body)); code != http.StatusNoContent {
+				if code, message := copyIn(t, path, root+"/f", []byte(body)); code != http.StatusNoContent {
 					t.Fatalf("the upload = %d %q, want 204", code, message)
 				}
 				if got := entries(t, root); !maps.Equal(got, map[string]string{"f": body}) {
 					t.Fatalf("the directory holds %q, want f with %q", got, body)
 				}
+			}
+			folder := archive(t, &tar.Header{Name: "in", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1})
+			if code, message := copyIn(t, path, root+"/d", folder, asArchive); code != http.StatusNoContent {
+				t.Fatalf("a directory's upload = %d %q, want 204", code, message)
+			}
+			if got := entries(t, root); !maps.Equal(got, map[string]string{"f": "second", "d/": "", "d/in": "\x00"}) {
+				t.Fatalf("the directory holds %q, want f and d/in", got)
+			}
+			if code, message := copyIn(t, path, root+"/d", nil); code != http.StatusOK {
+				t.Fatalf("a directory's download = %d %q, want 200", code, message)
 			}
 		})
 	}
@@ -289,8 +404,10 @@ func testAStageIsNeverWhatIsThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, stage := range []string{"there", "link"} {
-		if code, out := runCode(t, stageStep(root, "f", stage, "file")); code != 73 {
-			t.Errorf("staging in %q = exit %d %q, want 73", stage, code, out)
+		for _, kind := range []string{"file", "directory"} {
+			if code, out := runCode(t, stageStep(root, "f", stage, kind)); code != 73 {
+				t.Errorf("staging a %s in %q = exit %d %q, want 73", kind, stage, code, out)
+			}
 		}
 	}
 	if target, err := os.Readlink(root + "/link"); err != nil || target != "there" {
@@ -338,21 +455,21 @@ func testPublishChecksWhatChangedSinceTheStage(t *testing.T) {
 		}, 73},
 		"the stage is gone": {func(t *testing.T, root string) { do(t, os.RemoveAll(root+"/parent/.stage")) }, 73},
 	} {
-		t.Run(name, func(t *testing.T) {
+		check := func(t *testing.T, kind, input string, published map[string]string) {
 			root := sandboxRoot(t)
 			for _, dir := range []string{"parent", "outside"} {
 				do(t, os.Mkdir(filepath.Join(root, dir), 0o700))
 			}
 			writeFile(t, root+"/outside/keep", "mine", 0o600)
-			stage := stageStep(root+"/parent", "f", ".stage", "file")
+			stage := stageStep(root+"/parent", "f", ".stage", kind)
 			cmd := exec.Command(stage[0], stage[1:]...)
-			cmd.Stdin = strings.NewReader("new")
+			cmd.Stdin = strings.NewReader(input)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("stage: %v %s", err, out)
 			}
 			tc.change(t, root)
 			before, err := os.Lstat(root + "/parent/f")
-			if code, out := runCode(t, publishStep(root+"/parent", "f", ".stage", "file", "644", "3")); code != tc.code {
+			if code, out := runCode(t, publishStep(root+"/parent", "f", ".stage", kind, "755", "3")); code != tc.code {
 				t.Fatalf("publish = exit %d %q, want %d", code, out, tc.code)
 			}
 			if got := entries(t, root+"/outside"); !maps.Equal(got, map[string]string{"keep": "mine"}) {
@@ -362,14 +479,19 @@ func testPublishChecksWhatChangedSinceTheStage(t *testing.T) {
 				t.Errorf("outside the path: %v / %v, want mode 0600 as it was", info, err)
 			}
 			if tc.code == 0 {
-				if got := entries(t, root+"/parent"); !maps.Equal(got, map[string]string{"f": "new"}) {
-					t.Errorf("the parent holds %q, want f alone", got)
+				if got := entries(t, root+"/parent"); !maps.Equal(got, published) {
+					t.Errorf("the parent holds %q, want %q", got, published)
 				}
 				return
 			}
 			if after, afterErr := os.Lstat(root + "/parent/f"); (err == nil) != (afterErr == nil) || err == nil && !os.SameFile(before, after) {
 				t.Errorf("a refused publish left %v (%v) at the name, want %v (%v)", after, afterErr, before, err)
 			}
+		}
+		t.Run("a file/"+name, func(t *testing.T) { check(t, "file", "new", map[string]string{"f": "new"}) })
+		folder := string(archive(t, &tar.Header{Name: "in", Typeflag: tar.TypeReg, Mode: 0o600, Size: 1}))
+		t.Run("a directory/"+name, func(t *testing.T) {
+			check(t, "directory", folder, map[string]string{"f/": "", "f/in": "\x00"})
 		})
 	}
 }

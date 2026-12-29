@@ -1,9 +1,9 @@
 #!/bin/sh
 # Checks a built execd image (execd.Dockerfile, w22/m790) from the inside:
 # execd and bootstrap.sh are where the installer copies them from, bex-exec
-# beside them runs a command as the exec wrapper does and uploads a file with no
-# program of the image's (w3-routine/312), execd exits at once
-# without listening on any port (w22/m957), bootstrap.sh starts the
+# beside them runs a command as the exec wrapper does and copies a file and a
+# directory with no program of the image's (w3-routine/312, w3-routine/315),
+# execd exits at once without listening on any port (w22/m957), bootstrap.sh starts the
 # entrypoint whatever the caller's env holds and forwards TERM (w22/m1088), and
 # bex-docker-restore puts Docker's data back before it (w9-routine/m1196). An
 # image with Docker in it, or installed in it later, gets a dockerd that needs no
@@ -51,34 +51,59 @@ grep -q '^exe-check 4 [0-9][0-9]*$' /tmp/bex-exec-check/exits || fail "the exit 
 out=$(./bex-exec v0 'echo "fallback $1"' arg)
 [ "$out" = "fallback arg" ] || fail "an unknown contract ran '$out', want the fallback"
 
-# A file's upload, in the steps the file gateway asks for. A directory's steps
-# are the fallback script's.
+# A copy, in the steps the file gateway asks for. PATH names no program.
 up=/tmp/bex-upload-check
 mkdir "$up"
-upload() {
+copy() {
   step="$1"
   shift
   rc=0
-  PATH=/nonexistent ./bex-exec "upload-$step" 'exit 99' /nonexistent "$up" "$@" || rc=$?
+  PATH=/nonexistent ./bex-exec "$step" 'exit 99' /nonexistent "$up" "$@" || rc=$?
 }
-upload check f file '' ''
+copy upload-check f file '' ''
 [ "$rc" = 0 ] || fail "upload-check exited $rc"
 printf abc >"$up.in"
-upload stage f .stage file '' <"$up.in"
+copy upload-stage f .stage file '' <"$up.in"
 [ "$rc" = 0 ] || fail "upload-stage exited $rc"
-upload publish f .stage file 644 4 ''
+copy upload-publish f .stage file 644 4 ''
 [ "$rc" = 65 ] && [ ! -e "$up/f" ] || fail "upload-publish of a file cut short exited $rc, want 65"
-upload publish f .stage file 644 3 ''
+copy upload-publish f .stage file 644 3 ''
 [ "$rc" = 0 ] && [ "$(cat "$up/f")" = abc ] && [ "$(ls -A "$up")" = f ] || fail "upload-publish exited $rc and left '$(ls -A "$up")'"
 ln -s f "$up/link"
-upload check link file '' ''
+copy upload-check link file '' ''
 [ "$rc" = 73 ] || fail "upload-check of a symlink exited $rc, want 73"
-upload stage g .stage file '' <"$up.in"
-upload remove .stage
+copy upload-stage g .stage file '' <"$up.in"
+copy upload-remove .stage
 [ "$rc" = 0 ] && [ ! -e "$up/.stage" ] || fail "upload-remove exited $rc"
-upload check d directory '' ''
-[ "$rc" = 99 ] || fail "upload-check of a directory exited $rc, want the fallback's 99"
-rm -r "$up" "$up.in"
+rm "$up/f" "$up/link"
+
+# A directory's. The archive has the names the gateway gives its entries.
+from=/tmp/bex-upload-check.src
+mkdir -p "$from/sub"
+echo kept >"$from/sub/f"
+chmod 0750 "$from/sub/f"
+ln "$from/sub/f" "$from/hard"
+ln -s /nowhere "$from/link"
+tar -cf "$up.in" -C "$from" hard link sub
+copy upload-check-directory d directory '' ''
+[ "$rc" = 0 ] || fail "upload-check-directory exited $rc"
+copy upload-stage-directory d .stage directory '' <"$up.in"
+[ "$rc" = 0 ] || fail "upload-stage-directory exited $rc"
+copy upload-publish-directory d .stage directory 755 0 ''
+[ "$rc" = 0 ] && [ "$(ls -A "$up")" = d ] || fail "upload-publish-directory exited $rc and left '$(ls -A "$up")'"
+[ "$(cat "$up/d/sub/f")" = kept ] && [ "$(readlink "$up/d/link")" = /nowhere ] && [ "$up/d/hard" -ef "$up/d/sub/f" ] &&
+  [ "$(ls -l "$up/d/hard" | cut -c 1-10)" = -rwxr-x--- ] || fail "the copied directory holds $(ls -lR "$up/d")"
+copy upload-check-directory d directory '' ''
+[ "$rc" = 73 ] || fail "upload-check-directory of what is there exited $rc, want 73"
+copy download d >"$up.in"
+[ "$rc" = 0 ] && [ "$(head -n 1 "$up.in")" = directory ] || fail "download of a directory exited $rc"
+got=$(tail -n +2 "$up.in" | tar -tf - | sort | tr '\n' ' ')
+[ "$got" = "./ ./hard ./link ./sub/ ./sub/f " ] || fail "download of a directory holds '$got'"
+# An upload that replaces a directory, the platform's own, brings the mounts and
+# is the fallback script's.
+copy upload-check-directory d directory /proc/self/mountinfo ''
+[ "$rc" = 99 ] || fail "upload-check-directory of a replacing upload exited $rc, want the fallback's 99"
+rm -r "$up" "$up.in" "$from"
 
 # No command runner (w22/m957): execd exits at once and never listens, so
 # every port of a sandbox is the user's, 44772 included. bootstrap.sh starts
@@ -245,4 +270,4 @@ mv /usr/local/sbin "$work/sbin" && : >/usr/local/sbin
 rm /usr/local/sbin && mv "$work/sbin" /usr/local/sbin
 rm -r /opt/opensandbox /var/lib/docker /usr/bin/dockerd "$work"
 
-echo "execd image OK: execd listens on nothing, bootstrap.sh reads no env and forwards TERM, bex-exec ($size bytes) uploads a file, bex-docker-restore ($docker_size bytes), dockerd in a customer's image starts with no option, $roots public CAs"
+echo "execd image OK: execd listens on nothing, bootstrap.sh reads no env and forwards TERM, bex-exec ($size bytes) copies files and directories, bex-docker-restore ($docker_size bytes), dockerd in a customer's image starts with no option, $roots public CAs"

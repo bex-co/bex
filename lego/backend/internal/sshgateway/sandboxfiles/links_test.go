@@ -30,7 +30,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -253,12 +252,11 @@ func TestADownloadRefusedBeforeItsFirstByteAnswersItsCause(t *testing.T) {
 
 // An upload's links arrive as links: the archive the pinned client's writeTar
 // sends (symlinks stored, not followed) plus a hard link, as Python's tarfile
-// writes for a second name of one inode, extracted by the real stage script
-// and published by the real publish script (w32/m380 t001).
-func TestUploadedLinksArriveAsLinks(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("publishScript needs GNU coreutils (mv -T); runs on Linux CI")
-	}
+// writes for a second name of one inode, extracted by the real stage step and
+// published by the real publish step (w32/m380 t001).
+func TestUploadedLinksArriveAsLinks(t *testing.T) { onBothPaths(t, testUploadedLinksArriveAsLinks) }
+func testUploadedLinksArriveAsLinks(t *testing.T) {
+	needPublish(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -291,13 +289,13 @@ func TestUploadedLinksArriveAsLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, command := range [][]string{
-		shell(stageScript, root, "up", ".bex-copy-links", "directory"),
-		shell(publishScript, root, "up", ".bex-copy-links", "directory", strconv.FormatInt(mode, 8), "0"),
+	for i, command := range [][]string{
+		stageStep(root, "up", ".bex-copy-links", "directory"),
+		publishStep(root, "up", ".bex-copy-links", "directory", strconv.FormatInt(mode, 8), "0"),
 	} {
 		cmd := exec.Command(command[0], command[1:]...)
 		cmd.Env = []string{"HOME=" + root, "PATH=" + os.Getenv("PATH")}
-		if command[2] == stageScript {
+		if i == 0 {
 			cmd.Stdin = &clean
 		}
 		if out, err := cmd.CombinedOutput(); err != nil {

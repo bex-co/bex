@@ -29,13 +29,6 @@ import (
 // unprivileged test cannot reach. CI runs them as root
 // (.github/workflows/backend-test.yml).
 
-func must(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 // A sandbox has files mounted into it, such as /etc/hosts. An upload to one is
 // refused, and writes neither into what is mounted nor into what is under it.
 func TestUploadRefusesAFileThatIsAMount(t *testing.T) {
@@ -52,10 +45,10 @@ func TestUploadRefusesAFileThatIsAMount(t *testing.T) {
 	must(t, syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""))
 	must(t, syscall.Mount(parent+"/mounted", parent+"/f", "", syscall.MS_BIND, ""))
 
-	if code := stageUpload("", parent, "f", ".stage", strings.NewReader("new")); code != 0 {
+	if code := stageUpload("", parent, "f", ".stage", file, strings.NewReader("new")); code != 0 {
 		t.Fatalf("stage = exit %d, want 0", code)
 	}
-	if code := publishUpload("", parent, "f", ".stage", "644", "3"); code != exitBusy {
+	if code := publishUpload("", parent, "f", ".stage", file, "644", "3"); code != exitBusy {
 		t.Errorf("publish = exit %d, want %d", code, exitBusy)
 	}
 	for _, want := range []string{"mounted", "under"} {
@@ -69,33 +62,49 @@ func TestUploadRefusesAFileThatIsAMount(t *testing.T) {
 	}
 }
 
-// Between the steps the sandbox can put anything in the staged file's place.
-// Only a regular file is published: a link is not followed, and a pipe does not
-// hold the helper.
-func TestPublishTakesOnlyARegularFileFromTheStage(t *testing.T) {
+// Between the steps the sandbox can put anything in the staged entry's place.
+// Only what the kind names is published: a link is not followed, and a pipe does
+// not hold the helper.
+func TestPublishTakesOnlyItsKindFromTheStage(t *testing.T) {
 	t.Chdir(t.TempDir())
-	for name, put := range map[string]func(at, outside string) error{
-		"a link": func(at, outside string) error { return os.Symlink(outside, at) },
-		"a pipe": func(at, _ string) error { return syscall.Mkfifo(at, 0o600) },
-		"none":   func(string, string) error { return nil },
+	link := func(at, outside string) error { return os.Symlink(outside, at) }
+	pipe := func(at, _ string) error { return syscall.Mkfifo(at, 0o600) }
+	none := func(string, string) error { return nil }
+	for _, tc := range []struct {
+		name, kind, staged string
+		put                func(at, outside string) error
+	}{
+		{"a link for a file", file, "data", link},
+		{"a pipe for a file", file, "data", pipe},
+		{"no file", file, "data", none},
+		{"a directory for a file", file, "data", func(at, _ string) error { return os.Mkdir(at, 0o700) }},
+		{"a link for a directory", directory, "tree", link},
+		{"a pipe for a directory", directory, "tree", pipe},
+		{"no directory", directory, "tree", none},
+		{"a file for a directory", directory, "tree", func(at, _ string) error { return os.WriteFile(at, nil, 0o600) }},
 	} {
 		root := t.TempDir()
-		parent, outside := root+"/parent", root+"/outside"
+		parent, outside, content := root+"/parent", root+"/outside", ""
 		must(t, os.Mkdir(parent, 0o700))
-		must(t, os.WriteFile(outside, nil, 0o600))
-		if code := stageUpload("", parent, "f", ".stage", strings.NewReader("")); code != 0 {
-			t.Fatalf("%s: stage = exit %d, want 0", name, code)
+		if tc.kind == file {
+			must(t, os.WriteFile(outside, nil, 0o700))
+		} else {
+			must(t, os.Mkdir(outside, 0o700))
+			content = string(tarOf(t))
 		}
-		must(t, os.Remove(parent+"/.stage/data"))
-		must(t, put(parent+"/.stage/data", outside))
-		if code := publishUpload("", parent, "f", ".stage", "644", "0"); code != exitWrongSize {
-			t.Errorf("%s: publish = exit %d, want %d", name, code, exitWrongSize)
+		if code := stageUpload("", parent, "f", ".stage", tc.kind, strings.NewReader(content)); code != 0 {
+			t.Fatalf("%s: stage = exit %d, want 0", tc.name, code)
+		}
+		must(t, os.Remove(parent+"/.stage/"+tc.staged))
+		must(t, tc.put(parent+"/.stage/"+tc.staged, outside))
+		if code := publishUpload("", parent, "f", ".stage", tc.kind, "644", "0"); code != exitWrongSize {
+			t.Errorf("%s: publish = exit %d, want %d", tc.name, code, exitWrongSize)
 		}
 		if _, err := os.Lstat(parent + "/f"); !os.IsNotExist(err) {
-			t.Errorf("%s was published (%v)", name, err)
+			t.Errorf("%s was published (%v)", tc.name, err)
 		}
-		if info, err := os.Stat(outside); err != nil || info.Mode().Perm() != 0o600 {
-			t.Errorf("%s: outside the stage: %v / %v, want mode 0600 as it was", name, info, err)
+		if info, err := os.Stat(outside); err != nil || info.Mode().Perm() != 0o700 {
+			t.Errorf("%s: outside the stage: %v / %v, want mode 0700 as it was", tc.name, info, err)
 		}
 	}
 }

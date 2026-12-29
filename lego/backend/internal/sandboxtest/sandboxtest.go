@@ -19,7 +19,7 @@ limitations under the License.
 // /bin/sh, cat, mkdir, mount, pivot_root and umount
 // (render.com/docs/sandboxes-creating § Image requirements, read 2026-12-29;
 // w3-routine/m765). The entrypoint, the broker's CA script, the exec wrapper and
-// a file's upload each run under it in their own package's tests. It also builds
+// a copy each run under it in their own package's tests. It also builds
 // the static helper every sandbox pod carries (cmd/bex-exec).
 package sandboxtest
 
