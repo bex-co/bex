@@ -217,15 +217,17 @@ image:
   # static server lists, as Render's static sites' cache writes it
   # (w8-routine/537), and an answer Render's origin sent names its fields in
   # lower case but for those Cloudflare spells itself, as Render's hosts
-  # name them (w8-routine/538), and an app that has started no answer when
-  # the default ServersTransport's responseHeaderTimeout runs out gets
-  # Cloudflare's 524, as on Render (w37/063), and an answer the edge decoded
-  # reads in Cloudflare's order (w8-routine/540), and a request the edge
-  # cuts once it has begun ends over TLS with no TLS close (w8-routine/543),
-  # and a request that repeats a field Cloudflare's front reads once gets
-  # its 400 page, over HTTP/2 too (w8-routine/544), and the refusals that
-  # wait for a body read it to its end, past 8 MiB too (w8-routine/545), and
-  # a weakened ETag and an answer to a Range read in Cloudflare's order
+  # name them (w8-routine/538), the Cache-Control of a file the static
+  # server fetches among them (w8-routine/551), and an app that has started
+  # no answer when the default ServersTransport's responseHeaderTimeout runs
+  # out gets Cloudflare's 524, as on Render (w37/063), and an answer the
+  # edge decoded reads in Cloudflare's order (w8-routine/540), and a request
+  # the edge cuts once it has begun ends over TLS with no TLS close
+  # (w8-routine/543), and a request that repeats a field Cloudflare's front
+  # reads once gets its 400 page, over HTTP/2 too (w8-routine/544), and the
+  # refusals that wait for a body read it to its end, past 8 MiB too
+  # (w8-routine/545), and a weakened ETag and an answer to a Range read in
+  # Cloudflare's order
   # (w8-routine/548);
   # and with Traefik's proxy patched, so an app's answer the edge cannot pass
   # on gets Render's proxy's empty 502, and its connection wrappers give the
@@ -248,11 +250,11 @@ image:
   # bytes, gzipped where it takes gzip (w8-routine/550)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.37-4087ffe1200f. The chart uses the version before
+  # traefik-3.7.17-bex.38-13e96319a84a. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:01dde2ae56d050b89817967e6863b98df107a48f91475f668c00d09066ce32ad
+  tag: v3.7.17@sha256:5f3f094c6746c291627e3b8babd2d216d2161c4d988f5726c4f32e3545a8de73
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

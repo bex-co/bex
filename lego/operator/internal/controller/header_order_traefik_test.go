@@ -444,10 +444,11 @@ func (orderSite) Resolve(string) (staticserver.Site, bool) {
 // the static server's list. bex.26 fails it: every answer read as an app's,
 // Accept-Ranges first and Server among the fields. Over HTTP/1.1 the
 // origin's field names read in lower case but for those Cloudflare spells
-// itself, a copy Cloudflare's cache holds or fetched its Cache-Control too
-// (w8-routine/538), which bex.27 fails. Port 80's redirect lists Vary ahead
-// of Location, and to a HEAD after cf-cache-status, as eight static sites'
-// did on 2026-12-29 (w8-routine/549). Opt-in: needs Docker.
+// itself, a stored copy its Cache-Control too (w8-routine/538), which bex.27
+// fails, but not a fetched one, as 62 of 62 MISS answers of five static sites
+// read on 2026-12-29 (w8-routine/551), which bex.37 fails. Port 80's redirect
+// lists Vary ahead of Location, and to a HEAD after cf-cache-status, as eight
+// static sites' did on 2026-12-29 (w8-routine/549). Opt-in: needs Docker.
 func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of a static site's answers on the deployed Traefik build")
@@ -482,14 +483,14 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	}{
 		// vue.onrender.com's /favicon.ico, fetched, then stored.
 		{"an icon, fetched", tlsBase, request("GET /favicon.ico HTTP/1.1", ""),
-			slices.Concat(sized, []string{"cache-control", "Accept-Ranges"}, file, []string{"cf-cache-status", "CF-RAY"})},
+			slices.Concat(sized, []string{"Cache-Control", "Accept-Ranges"}, file, []string{"cf-cache-status", "CF-RAY"})},
 		{"an icon, stored", tlsBase, request("GET /favicon.ico HTTP/1.1", ""),
 			slices.Concat(sized, []string{"cache-control"}, file, []string{"Accept-Ranges", "cf-cache-status", "CF-RAY"})},
 		// create-react-app.onrender.com's stylesheet, fetched for a gzip
 		// client: cf-cache-status among the fields and Cloudflare's gzip
 		// last; then stored, decoded for a client that names no coding.
 		{"a stylesheet, fetched, gzipped", tlsBase, request("GET /app.css HTTP/1.1", "Accept-Encoding: gzip\r\n"),
-			slices.Concat(chunked, []string{"cache-control", "cf-cache-status"}, compressed, []string{"Content-Encoding", "CF-RAY"})},
+			slices.Concat(chunked, []string{"Cache-Control", "cf-cache-status"}, compressed, []string{"Content-Encoding", "CF-RAY"})},
 		{"a stylesheet, stored, decoded", tlsBase, request("GET /app.css HTTP/1.1", ""),
 			slices.Concat(chunked, []string{"cache-control"}, compressed, []string{"cf-cache-status", "CF-RAY"})},
 		// The site's own answers, with no Server of its origin's.
