@@ -329,6 +329,43 @@ refuses $challenges "75% of the limit of 400 is 'bex:acme_challenges_in_progress
   "$challenge_limit |= sub(\"maxConcurrentChallenges: 200\"; \"maxConcurrentChallenges: 400\")" prod-apps
 refuses $challenges "cert-manager Application sets no maxConcurrentChallenges" \
   "$challenge_limit |= sub(\"maxConcurrentChallenges: 200\"; \"\")" prod-apps
+egress=cert-manager-controller-egress-is-allow-only
+egress_spec='(select(.kind == "CiliumNetworkPolicy" and .metadata.name == "cert-manager-egress") | .spec)'
+# A yq edit of the policy's spec, and what the check then says.
+while IFS='~' read -r edit message; do
+  refuses $egress "$message" "$egress_spec |= ($edit)" prod-apps
+done <<'CASES'
+del(.endpointSelector.matchLabels."app.kubernetes.io/component")~it covers other pods than the controller, or none
+.enableDefaultDeny.egress = false~lacks 'default-denies egress'
+.egressDeny = [{"toEntities": ["remote-node"]}]~holds 'egressDeny'
+.ingress = [{"fromEntities": ["cluster"]}]~holds 'ingress'
+del(.egress[0])~the controller resolves no name
+del(.egress[1])~on TCP/443': the controller loses the API server
+del(.egress[1].toPorts[0].ports[1])~the controller loses the API server, whose backend Cilium sees on 6443
+del(.egress[2])~HTTP-01 checks fail once Cilium balances Services
+del(.egress[3])~lacks '0.0.0.0/0': public addresses are closed
+.egress[3].toPorts[0].ports |= map(select(.port != "53"))~lacks '0.0.0.0/0 on UDP/53': DNS-01 certificates stop renewing
+del(.egress[3].toPorts[0].ports[3])~lacks '0.0.0.0/0 on TCP/53': DNS-01 certificates stop renewing when an answer outgrows UDP
+del(.egress[3].toPorts[0].ports[0])~lacks '0.0.0.0/0 on TCP/80': HTTP-01 checks fail
+.egress[3].toPorts[0].ports[1].endPort = 65535~holds '0.0.0.0/0 on TCP/443-65535'
+del(.egress[3].toPorts)~holds '0.0.0.0/0 on every port'
+.egress[3].toPorts += [{}]~holds '0.0.0.0/0 on every port'
+.egress[3].toCIDRSet[0].except -= ["169.254.0.0/16"]~lacks '0.0.0.0/0 except 169.254.0.0/16': a range that is not public is open
+.egress[3].toCIDRSet[0].except -= ["10.0.0.0/8"]~lacks '0.0.0.0/0 except 10.0.0.0/8'
+.egress[3].toCIDRSet[1].except -= ["fc00::/7"]~lacks '::/0 except fc00::/7'
+.egress[3].toCIDRSet += [{"cidr": "10.0.0.0/8"}]~holds '10.0.0.0/8 on TCP/80'
+.egress += [{"toCIDRSet": [{"cidr": "0.0.0.0/0"}], "toPorts": [{"ports": [{"port": "80", "protocol": "TCP"}]}]}]~holds '0.0.0.0/0 on TCP/80'
+.egress[3].toEntities = ["host"]~holds '{"toEntities":["host"]} on TCP/80'
+.egress += [{"toCIDR": ["10.0.0.0/8"]}]~holds '{"toCIDR":["10.0.0.0/8"]} on every port'
+.egress[1].toEntities += ["host"]~holds '{"toEntities":["kube-apiserver","host"]} on TCP/443'
+del(.egress[2].toEndpoints[0].matchLabels."app.kubernetes.io/name")~holds '{"toEndpoints":[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"traefik"}}]} on TCP/8000'
+.egress += [{}]~holds '{} on every port'
+CASES
+refuses $egress "renders no CiliumNetworkPolicy cert-manager/cert-manager-egress" 'select(.metadata.name != "cert-manager-egress")' prod-apps
+if GITOPS_BASE=deploy/gitops/overlays/prod GITOPS_RENDERS="$tmp/good" bash "scripts/gitops-checks/$egress.sh" >"$tmp/out" 2>&1; then
+  fail "$egress passes with the policy in base"
+fi
+grep -qF "it belongs in overlays/prod" "$tmp/out" || fail "$egress did not say where the policy belongs: $(cat "$tmp/out")"
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"

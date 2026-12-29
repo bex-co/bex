@@ -8,6 +8,7 @@ resources:
   - onbex-default-tls.yaml
   - datastore-wildcard-tls.yaml # the *.db.bex.co and *.kv.bex.co wildcards (ADR009, w4/m357)
   - openfga-pdb.yaml
+  - cert-manager-egress.yaml # the cert-manager controller's egress: DNS, the API server, Traefik and public addresses only (ADR005)
   - coredns-spread.yaml # CoreDNS's two replicas on two nodes, plus its PodDisruptionBudget (w9-routine/164)
   - grafana-cli-analytics.sealedsecret.yaml
   - grafana-product-analytics.sealedsecret.yaml

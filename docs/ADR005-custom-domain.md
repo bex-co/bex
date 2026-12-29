@@ -74,6 +74,8 @@ The operator remains mechanism-only. It does not resolve DNS or transition domai
 
 `AcmeChallengeSlotsNearlyFull` pages at 75% of the limit. Code: `lego/operator/internal/controller/challenge_turns.go`.
 
+**cert-manager's controller has an allow-only egress policy (2026-12-28),** as the static server has. On production it reaches cluster DNS, the API server, Traefik's pods, and public addresses on ports 80, 443 and 53. Port 53 is for DNS-01: cert-manager asks a zone's own nameservers for the TXT record before it submits the challenge. A new issuer or solver that needs another destination needs a rule in `deploy/gitops/overlays/prod/cert-manager-egress.yaml`. That file says why it is not in `base`, and `scripts/gitops-checks/cert-manager-controller-egress-is-allow-only.sh` holds its shape.
+
 **Two certificate authorities (w21/m618, 2026-11-24).** Render issues custom domains' certificates from Let's Encrypt and Google Trust Services ([tls](https://render.com/docs/tls)), and tells a domain with CAA records to allow both, `letsencrypt.org` and `pki.goog`, plus `issuewild` records for a wildcard ([custom-domains](https://render.com/docs/custom-domains#caa-records)). It does not document how it chooses between them. bex's rule:
 
 - **Where a host starts.** Every host's certificate is ordered from the first ClusterIssuer, `BEX_CLUSTER_ISSUER` (Let's Encrypt in production), through ingress-shim, as before.

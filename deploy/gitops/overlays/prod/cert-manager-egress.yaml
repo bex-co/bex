@@ -1,0 +1,96 @@
+# The cert-manager controller's egress (docs/ADR005-custom-domain.md
+# § Projection and certificates): allow-only, as the static server's
+# (../../base/static-server-egress.yaml, which also says why there is no
+# egressDeny). It reaches:
+#
+#   - cluster DNS;
+#   - the Kubernetes API server, on 443 and the 6443 backend Cilium sees after
+#     the kubernetes Service's DNAT;
+#   - Traefik's pods, on the container ports behind 80 and 443. An HTTP-01
+#     check of a host on bex goes to the edge load balancer's public address,
+#     which the next rule covers. This one keeps the check working should
+#     Cilium take over the Service load balancing (ADR125) and send it straight
+#     to a Traefik pod;
+#   - public addresses only, on:
+#       80 and 443: HTTP-01 checks, the ACME servers, Cloudflare's API;
+#       53, UDP and TCP: before a DNS-01 challenge is submitted, cert-manager
+#       asks the zone's own nameservers for its TXT record. Without it
+#       *.onbex.co, the datastore wildcards and customers' wildcards stop
+#       renewing.
+#
+# A new issuer or solver that needs anything else needs a rule here. Metrics,
+# health probes, the webhook and the cainjector are untouched.
+#
+# Production only. Where the Traefik Service is a LoadBalancer, or Traefik runs
+# on the host network, bex's own public address is not world traffic to Cilium,
+# so every HTTP-01 check would fail. The local overlay runs Calico.
+# scripts/gitops-checks/cert-manager-controller-egress-is-allow-only.sh holds
+# this shape.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cert-manager-egress
+  namespace: cert-manager
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: cert-manager
+      app.kubernetes.io/component: controller
+  enableDefaultDeny:
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "6443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: traefik
+            app.kubernetes.io/name: traefik
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+            - port: "8443"
+              protocol: TCP
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 0.0.0.0/8
+            - 10.0.0.0/8
+            - 100.64.0.0/10
+            - 127.0.0.0/8
+            - 169.254.0.0/16
+            - 172.16.0.0/12
+            - 192.0.0.0/24
+            - 192.168.0.0/16
+            - 198.18.0.0/15
+            - 224.0.0.0/3
+        - cidr: ::/0
+          except:
+            - ::1/128
+            - fc00::/7
+            - fe80::/10
+            - ff00::/8
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
