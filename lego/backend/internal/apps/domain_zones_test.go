@@ -124,6 +124,44 @@ func TestReservedDomainsReplaceThePlatformApex(t *testing.T) {
 	}
 }
 
+// The domain public sandbox URLs are served from is reserved when it is a
+// domain of its own (w22/059): its wildcard reaches the shared edge, so a claim
+// at or under it would serve beside sandbox URLs. BEX_RESERVED_DOMAINS, which
+// replaces the platform zones, does not release it. Left at the base domain or
+// under it, the base domain's rule holds alone and an App keeps its own host.
+func TestTheSandboxPortsDomainIsReserved(t *testing.T) {
+	ctx := context.Background()
+	app := sampleApp("web")
+	app.Spec.Subdomain = "web-x1"
+	svc, _ := newBaseDomainService("onbex.co", "dashboard.bex.co", app)
+	svc.ReservedDomains = []string{"bex.co"}
+	if _, err := svc.AddDomain(ctx, "web", "shop.onbex.run"); err != nil {
+		t.Fatalf("with no sandbox ports domain AddDomain(shop.onbex.run) = %v, want it added", err)
+	}
+
+	svc.SandboxPortsDomain = " OnBex.Run. " // a configured value keeps its case and dot
+	for _, host := range []string{"onbex.run", "sbx-d5a0e0ivqc7c73bhh0f0--8080.onbex.run", "app.onbex.run", "a.b.onbex.run"} {
+		if _, err := svc.AddDomain(ctx, "web", host); !isReserved(err) {
+			t.Errorf("AddDomain(%q) = %v, want reserved", host, err)
+		}
+	}
+	for _, host := range []string{"onbex.run.example.com", "myonbex.run"} {
+		if _, err := svc.AddDomain(ctx, "web", host); err != nil {
+			t.Errorf("AddDomain(%q) = %v, want it added: it is not under the sandbox ports domain", host, err)
+		}
+	}
+
+	for _, zone := range []string{"onbex.co", "ports.onbex.co"} {
+		svc.SandboxPortsDomain = zone
+		if svc.reservedHost("web-x1.onbex.co", "web-x1.onbex.co") {
+			t.Errorf("sandbox ports domain %s: the App's own platform host is reserved", zone)
+		}
+		if !svc.reservedHost("web-x1.onbex.co", "x.ports.onbex.co") {
+			t.Errorf("sandbox ports domain %s: x.ports.onbex.co is claimable", zone)
+		}
+	}
+}
+
 // The first host the operator serves, a custom primary or the first custom
 // host of a service whose platform subdomain is off, has its certificate in
 // the legacy "<app>-tls". bex-api looked for "<app>-tls-<host>", and such a

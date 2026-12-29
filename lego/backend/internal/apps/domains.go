@@ -1626,7 +1626,23 @@ func (s *Service) reservedHost(ownPlatformHost, host string) bool {
 			return true
 		}
 	}
-	return s.platformHostReserved(host)
+	return s.sandboxPortsHostReserved(host) || s.platformHostReserved(host)
+}
+
+// sandboxPortsHostReserved reports a host at or under the domain public
+// sandbox URLs are served from when that is a domain of its own, as Render's
+// onrender.run is apart from onrender.com (w22/059). Its wildcard resolves to
+// the shared edge, so a claim there would pass ACME and serve beside sandbox
+// URLs. Held apart from reservedZones so BEX_RESERVED_DOMAINS, which replaces
+// those zones, can never release it. At or under the base domain (equal is
+// its default), the rule above already covers it, with each App's own host
+// exempt.
+func (s *Service) sandboxPortsHostReserved(host string) bool {
+	zone, base := normalizeHostname(s.SandboxPortsDomain), normalizeHostname(s.BaseDomain)
+	if zone == "" || (base != "" && atOrUnder(zone, base)) {
+		return false
+	}
+	return atOrUnder(host, zone)
 }
 
 // platformHostReserved reports a host the platform itself serves (dashboard,
@@ -1646,11 +1662,16 @@ func (s *Service) platformHostReserved(host string) bool {
 		return true
 	}
 	for _, zone := range s.reservedZones(platform) {
-		if host == zone || strings.HasSuffix(host, "."+zone) {
+		if atOrUnder(host, zone) {
 			return true
 		}
 	}
 	return false
+}
+
+// atOrUnder reports whether host is zone or a name under it.
+func atOrUnder(host, zone string) bool {
+	return host == zone || strings.HasSuffix(host, "."+zone)
 }
 
 // reservedZones are the domains no tenant may claim a host at or under:

@@ -139,6 +139,11 @@ type Service struct {
 	// ReservedDomains, from BEX_RESERVED_DOMAINS, replaces the default zones
 	// reserved around the platform hosts (reservedZones).
 	ReservedDomains []string
+	// SandboxPortsDomain is the domain public sandbox URLs are served under
+	// (BEX_SANDBOX_PORTS_DOMAIN; empty where no sandbox URL is served). No
+	// custom domain may sit at or under it, whatever ReservedDomains says
+	// (reservedHost).
+	SandboxPortsDomain string
 	// ACMEDelegationZone, from BEX_ACME_DELEGATION_ZONE, is where a wildcard
 	// custom domain's `_acme-challenge` CNAME points (challengeTarget). Empty
 	// refuses wildcards: no certificate could be issued for one.
