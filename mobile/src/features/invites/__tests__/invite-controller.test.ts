@@ -734,7 +734,9 @@ describe("what an invite gives, read before it is accepted", () => {
   it("leaves the invite to accept without names when it cannot be read", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     for (const answer of [
-      Promise.reject({ errors: [{ extensions: { code: "INVITE_EXPIRED" } }] }),
+      Promise.reject({ errors: [{ message: "no code" }] }),
+      Promise.reject({ errors: [{ extensions: { code: "FORBIDDEN" } }] }),
+      Promise.reject({ statusCode: 503 }),
       Promise.reject(new TypeError("Network request failed")),
       new Promise<InvitePreview>(() => {}),
     ]) {
@@ -753,6 +755,27 @@ describe("what an invite gives, read before it is accepted", () => {
       expect(client.received).toEqual([link]);
       expect(controller.getState().status).toBe("accepted");
     }
+  });
+
+  it("ends an invite that no one can accept any more, and says why", async () => {
+    for (const invite of [link, newer])
+      for (const [code, failure] of [
+        ["INVITE_INVALID", "invalid"],
+        ["INVITE_EXPIRED", "expired"],
+        ["INVITE_ALREADY_ACCEPTED", "already-accepted"],
+      ]) {
+        const { controller, store, client } = setup();
+        await controller.bootstrap("identity-a");
+        await controller.capture(invite, "identity-a");
+        client.previewResult = Promise.reject({
+          errors: [{ extensions: { code } }],
+        });
+        await controller.readPreview("identity-a");
+        expect(controller.getState()).toEqual({ status: "terminal", failure });
+        expect(store.value).toBe(null);
+        await controller.accept("identity-a");
+        expect(client.calls).toBe(0);
+      }
   });
 
   it("ends the invite of someone who belongs there already, and accepts nothing", async () => {

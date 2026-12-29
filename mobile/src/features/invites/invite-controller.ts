@@ -44,6 +44,12 @@ export type InviteTerminalFailure =
 
 export type InviteRetryableFailure = "transport" | "unavailable";
 
+/** Why an invite can be accepted by no one any more. */
+type SpentInvite = Extract<
+  InviteTerminalFailure,
+  "invalid" | "expired" | "already-accepted"
+>;
+
 export type InviteFlowState =
   | { status: "loading" }
   | { status: "empty" }
@@ -122,8 +128,8 @@ export class InviteFlowController {
   }
 
   /**
-   * Reads what the invite on screen gives, once. An invite that cannot be named
-   * can still be accepted: only that answer says why one is refused.
+   * Reads what the invite on screen gives, once, and ends one that is spent.
+   * After any other failure it can still be accepted, without its names.
    */
   async readPreview(subject: string): Promise<void> {
     if (this.state.status !== "ready" || this.reading) return;
@@ -136,20 +142,27 @@ export class InviteFlowController {
       const pending = this.pending;
       if (this.generation !== generation || pending?.subject !== subject)
         return;
-      const preview = await withinTimeLimit(
+      const answer = await withinTimeLimit(
         (signal) =>
           this.client.preview(
             { kind: pending.kind, token: pending.token },
             signal,
           ),
         { signal: abort.signal, limitMs: PREVIEW_LIMIT_MS },
-      ).catch(() => null);
+      ).catch(spentInvite);
       // By now it may be on its way, or not the one on screen.
       if (this.generation !== generation || this.state.status !== "ready")
         return;
-      if (preview?.alreadyMember)
-        await this.settle(pending, generation, preview.membership, true);
-      else this.setState({ status: "ready", kind: pending.kind, preview });
+      if (typeof answer === "string")
+        await this.discard({ status: "terminal", failure: answer });
+      else if (answer?.alreadyMember)
+        await this.settle(pending, generation, answer.membership, true);
+      else
+        this.setState({
+          status: "ready",
+          kind: pending.kind,
+          preview: answer,
+        });
     } catch {
       if (this.generation === generation)
         await this.discard({ status: "terminal", failure: "storage" });
@@ -407,6 +420,19 @@ export function classifyInviteAcceptanceError(
     return "unavailable";
   }
   return "failed";
+}
+
+/** The failure of a read that says the invite is spent; null for any other. */
+function spentInvite(error: unknown): SpentInvite | null {
+  const failure = classifyInviteAcceptanceError(error);
+  switch (failure) {
+    case "invalid":
+    case "expired":
+    case "already-accepted":
+      return failure;
+    default:
+      return null;
+  }
 }
 
 function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {

@@ -19,6 +19,7 @@ const {
   opensInvite,
   preferences,
   redeemed,
+  refused,
   refusing,
   resetRoute,
   secure,
@@ -112,6 +113,38 @@ test("an invite names who invites to what before it can be accepted", async (t) 
       await a.press(accept);
       assert.ok((await a.finish()).endsWith(goToWorkspace));
     });
+});
+test("a link that no one can accept any more says so without a tap, and leads back", async (t) => {
+  const opened = leavable(t);
+  const { failedTitle, failures } = translations.invite;
+  const { backToStatus } = translations.common;
+  const token = "1".repeat(32);
+  for (const [path, preview] of [
+    ["team-invite", "MobileWorkspaceInvitePreview"],
+    ["org-invite", "MobileOrganizationInvitePreview"],
+  ])
+    for (const [code, failure] of [
+      ["INVITE_INVALID", "invalid"],
+      ["INVITE_EXPIRED", "expired"],
+      ["INVITE_ALREADY_ACCEPTED", "already-accepted"],
+    ])
+      await launchedBy(
+        `https://dashboard.bex.co/${path}/${token}`,
+        async (a) => {
+          world.server[preview] = () =>
+            json({ data: null, errors: [refused(code)] });
+          const shown = await a.finish();
+          const said = `${failedTitle} ${failures[failure]} ${backToStatus}`;
+          assert.ok(shown.endsWith(said), shown);
+          assert.equal(storedInvite(), null);
+          opened.length = 0;
+          await a.press(backToStatus);
+          assert.deepEqual(opened, ["/"]);
+          assert.equal(await a.finish(), "status of tea-b loaded");
+          assert.equal(a.count(preview), 1);
+          assert.deepEqual(redeemed(a), []);
+        },
+      );
 });
 test("a link that takes the place of one being read is read itself", async (t) => {
   t.after(resetRoute);
