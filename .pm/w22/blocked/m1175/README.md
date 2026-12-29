@@ -1,6 +1,6 @@
 # w22 · m1175 — A web deploy goes live within seconds of its app listening: a 1 s startup check for every web service, and port detection at Ready
 
-**Worker:** worker22 **Goal:** a web deploy goes live within a few seconds of its app answering, as disk services already do, without the 10 s startup check period or the fixed 20 s wait before an image's port is detected. **Status:** blocked (t001, t002, t005, t006 done in `fe9168f6a6`; production has run it since 2026-12-15T10:05Z and t003's fixture deploys are timed; its 14-day reading of production's deploys waits until 2026-12-29T10:06Z)
+**Worker:** worker22 **Goal:** a web deploy goes live within a few seconds of its app answering, as disk services already do, without the 10 s startup check period or the fixed 20 s wait before an image's port is detected. **Status:** blocked (t001, t002, t005, t006 done in `fe9168f6a6`; t003 and t004 done 2026-12-29: the 14-day reading misses definition of done 2 and 3, the README names why, and [w22/174](../../174.md) and [w22/175](../../175.md) follow; t007 waits for w22/174 and a user decision on point 2)
 
 ## Tasks (in order)
 
@@ -8,8 +8,8 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Every service with a startup check gets a 1 s period and the same total deadline, adopted at its next deploy as m547 did — **DONE** | 1h | — |
 | [t002](done/t002.md) | Port detection runs at Ready when the HTTP port found is the lowest open listener, and keeps the 20 s grace otherwise — **DONE** | 2h | — |
-| [t003](t003.md) | Production: app start → live over 14 days, by configured and detected port | 1h | t001, t002 |
-| [t004](t004.md) | Render parity | 30m | t003 |
+| [t003](done/t003.md) | Production: app start → live over 14 days, by configured and detected port — **DONE** | 1h | t001, t002 |
+| [t004](done/t004.md) | Render parity — **DONE** | 30m | t003 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
 | [t007](t007.md) | Closeout | 10m | t006 |
@@ -77,6 +77,69 @@ Total: **7 tasks, ~5h35m**.
   - The fixtures above were deleted with their deploys, so they are not in it.
 - **Fixtures:** all three free, $0 at list price. `node` lived 22:42:06–22:51:08 (9 min), `port` 22:36:46–22:51:08 (14 min) and `image` 22:36:51–22:51:08 (14 min). Each `DELETE` answered 204 and then `GET` 404. `bex-canary` lists only `hello-go`, no pod or Job of theirs is left, the key is revoked and the QA session is logged out.
 - **Remaining gate:** `date gate: 2026-12-29T10:06Z`, which needs nobody. Then t003 step 2, t004 and t007.
+
+## Unblock record (2026-12-29, `/loopx w22`): the date gate passed
+
+- **Affected:** t003 step 2, t004, t007. **Source:** verified evidence, no user decision.
+- The date gate of 2026-12-29T10:06Z had passed when the worker ran, at 22:45Z. Production's newest pin, `6bf2db0d4fd7` (commit `baefa155fd`, 19:48Z), carries `fe9168f6a6`.
+
+## 14-day reading (t003 step 2, 2026-12-29): point 2 and point 3 do not hold
+
+- **What was read.** Deploys created from 2026-12-15T10:05:02Z to 2026-12-29T10:05:02Z with `status` `live` or `deactivated`, for web services: `finished_at - app_started_at[1]`. The query ran on the replica `bex-db-2` with `default_transaction_read_only`. The same query over the 30 days before returns the unblock record's before figures: configured port 37 deploys, p50 8.3 s; image 22 deploys, p50 22.8 s.
+
+  | group | before, 30 days | after, 14 days | target |
+  | --- | --- | --- | --- |
+  | configured port (`apps.port_mode` empty) | 37, p50 8.3 s | 87, p50 3.5 s (p25 2.7 s, p75 6.8 s, p90 8.7 s) | at most 3 s |
+  | image (`web-image-v1`), all | 22, p50 22.8 s | 31, p50 7.0 s | — |
+  | image, its port detected at this deploy | — | 10, p50 30.6 s | — |
+  | image, its lowest listener the HTTP port | — | 8, p50 30.6 s | at most 5 s |
+  | image, its port already known (`PORT`, a configured port, or kept for the same image) | — | 21, p50 3.3 s | — |
+  | `web-image-configured-v1` | — | 2, 3.1 and 3.3 s | — |
+
+- **Point 2 (configured port, at most 3 s) does not hold: 3.5 s.** By service, before → after:
+  - `beancount-cms-v2` (workspace `bex`, Pro, Docker): 15 deploys at p50 7.7 s → 24 at 2.8 s.
+  - One customer's Starter Node service: 3 at 9.0 s → 11 at 2.6 s.
+  - `block-eden-mono` (`bex`, Starter, Node): 2 at 14.4 s → 10 at 5.8 s. Its Next.js server logs `Ready in 2.2s` 3.1 to 3.3 s after its container starts, and the deploy goes live 1.9 to 2.6 s after that.
+  - `eden-cms-v2` (`bex`, Standard, Docker): 14 at 8.0 s → 39 at 7.2 s, 45% of the group. Its 19 deploys up to 2026-12-28T06:00Z had a p50 of 3.2 s. Its 20 since then had 8.4 s, in two bands, 7.2 to 8.9 s (13) and 12.3 to 13.9 s (7), 5 s apart: the check's timeout and the readiness period are both 5 s.
+  - Three single deploys: 2.7 s (a customer's Node service), 2.7 s (a `bex-canary` QA fixture) and 4.6 s (`block-eden-mono-1`, Go).
+- **Why: `eden-cms-v2`'s own health check.** Since its 2026-12-28 builds, its `/healthz` answers late.
+  - On 2026-12-29 at 06:21 its server logged `Listening on: http://localhost:3000/` 1.6 s after its container started, and the deploy went live 12.3 s after that.
+  - Its newest deploy, at 22:50 (after the window), started its container at 22:50:09. The startup check then failed 5 times between 22:50:11 and 22:50:14 with `HTTP health check failed with status code 503`, and the instance was Ready at 22:50:15 (pod events).
+  - Its pods also log `Readiness probe failed: HTTP health check failed (timed out after 5 seconds)` while serving.
+  - Render's health check waits for that path too, so no platform item follows from it.
+  - Without its 20 deploys since 2026-12-28 the group's p50 is 3.0 s (67 deploys); 34 of the 87 took at most 3 s.
+- **Point 3 (image, lowest listener the HTTP port, at most 5 s) does not hold: 30.6 s.** The 10 image deploys whose port was detected:
+  - `metrics-grafana` (`bex`, Starter), 7 deploys, 30.3 to 32.3 s. Its image declares 3000 and 3030 and listens on 3030 alone (its node's listener reader, 2026-12-29). With its health check path `/healthz`, each release's first instance is checked on 3000, never turns Ready, and so is never looked at when it is Ready. The scan after the 20 s grace chooses 3030 (22.5 to 23.6 s after the start), and a second instance, checked on 3030, goes live 5 to 7 s after it starts. Filed as [w22/174](../../174.md).
+  - `tenant-view-canary` (`bex-canary`, Free), 1 deploy, 4.3 s: port 10000 chosen at Ready, 3.9 s after its start.
+  - Two Free deploys in one customer workspace. One opened a lower listener, 8000, beside 10000, so the grace applies by design (40.6 s). The other declares only 10000: it was Ready 15 s after its start, but its port was chosen at the grace (20.5 s) and it went live at 21.0 s. The operator logs nothing when the look at Ready declines, so why it declined is not recorded; w22/174 asks for that line.
+- **No deploy went live on the wrong port.** Every image service's `detected_http_port` in the window is the one its earlier deploys had. The only image service whose port ever changed, `bex`'s `metrics-loki-gateway` (80, then 10000), changed when a settings change of 2026-11-03 configured 10000. The t004 fixture's URL answered 200.
+- **For the next reading.** Since w27/m1135 (2026-12-21), kube-state-metrics exports no pod start or Ready times, so start → Ready can no longer be told apart from Ready → live in Prometheus. The deploy rows, the operator's `Detected HTTP on port N; serving it` lines in Loki and the pod events of the hour remain.
+- **What follows.**
+  - Point 3: [w22/174](../../174.md), a release with a health check path checked on the port discovery would choose. Then read the image deploys again over 14 days.
+  - Point 2: a user decision. Either point 2 keeps counting each service's own health-check wait, and holds only when the services deploying happen to answer at once, or it is read per service or from the first passing check.
+
+## Render parity (t004, 2026-12-29)
+
+- **Fixture.** The QA user worked in `bex-canary` with a key minted for the run (`qa-20261229-d8459f-mcp`, revoked). It created `qa-20261229-d8459f-m1175` (`srv-dcq3moj22cqc738dgg10`, disposable), a Free web service running `docker.io/traefik/whoami` `v1.10.3`, then deployed `v1.11.0` over it. Times are UTC on 2026-12-29. Container start is the kubelet's whole second, the port choice is the operator's `Detected HTTP on port 80; serving it` line, and live is `finishedAt`.
+
+  | deploy | container started | port chosen | live | start → live | on 2026-12-15 |
+  | --- | --- | --- | --- | --- | --- |
+  | first, `v1.10.3` | 22:59:50 | 22:59:52.736 | 22:59:52.926 | 2.9 s | 9.0 s |
+  | rolling, `v1.11.0` | 23:00:23 | 23:00:26.744 | 23:00:27.235 | 4.2 s | 5.5 and 5.9 s |
+
+- **The deploy log.** Both deploys read the same on `GET /v1/logs`, in this order:
+  1. `==> Deploy queued` and `==> Deploying image docker.io/traefik/whoami:<tag>`.
+  2. `==> Setting WEB_CONCURRENCY=1 by default, based on available CPUs in the instance`.
+  3. The app's own `Starting up on port 80`.
+  4. `==> Your service is live 🎉` at `finishedAt`, then the primary URL block 1 to 6 ms after.
+  5. Five minutes after the second deploy went live, `==> Detected service running on port 80` and its docs line. The first deploy, replaced before then, has none.
+
+  These are the lines and the order that [live-deploy-following.md](../../../../docs/render-artifacts/live-deploy-following.md) records from Render's docs and public deploy logs. No Render account was available, so no Render deploy was run beside it. Render's rollout lines for a prebuilt image are still uncaptured ([w32/085](../../../w32/blocked/085.md)). This milestone moves only when `Your service is live 🎉` comes. No scan line was written, because whoami listened before the 6 s stall mark.
+- **Status on every surface.** REST `GET /v1/services/{id}/deploys/{id}`, GraphQL `deploy(serviceId, deployId)` (the query of the dashboard's deploy page) and MCP `get_deploy` were read in turn, about every 0.4 s. Every read that began after `finishedAt` answered `live` with the same `finishedAt`, and every read before it `update_in_progress`. On the first deploy MCP saw `live` 0.1 s after `finishedAt`, REST 0.8 s and GraphQL 1.2 s after; on the rolling deploy REST 0.1 s, GraphQL 0.5 s and MCP 1.0 s after. All three read the same deploy row, so the dashboard shows `live` at the same moment.
+- **Differences, each filed.**
+  - The flagged side effect holds: a web service not yet listening now gets its first `==> No open ports detected, continuing to scan...` line about 6 s after its start. In the one timed public Render log the first line came 54 s after its process started. Filed as [w22/175](../../175.md).
+  - A release with a health check path on a declared port it does not listen on waits the grace and starts a second instance (point 3 above). Render checks the port its scan detects. Filed as [w22/174](../../174.md).
+- **Fixture cleanup.** Free, so $0 at list price; it lived 22:59:46 to 23:05:51 (6 min). `DELETE` answered 204 and `GET` 404, and its last pod had drained and was gone by 23:10. The key was revoked and the QA session logged out. `bex-canary` also lists `qa-20261226-tailwalk2`, a fixture of another run, left in place.
 
 ## Source + Goal linkage
 
