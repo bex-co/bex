@@ -253,6 +253,7 @@ export function WebhookDeliveriesCard({
                     serviceIndex={serviceIndex}
                     ownerId={currentWorkspaceId}
                     eventLinked={eventLinked}
+                    endpointEnabled={endpointEnabled}
                     canResend={canResend}
                     resending={resendingAttemptId === d.id}
                     onResend={handleResend}
@@ -371,6 +372,7 @@ function DeliveryRow({
   serviceIndex,
   ownerId,
   eventLinked,
+  endpointEnabled,
   canResend,
   resending,
   onResend,
@@ -379,6 +381,7 @@ function DeliveryRow({
   serviceIndex: ServiceIndex;
   ownerId: string | null;
   eventLinked: boolean;
+  endpointEnabled: boolean;
   canResend: boolean;
   resending: boolean;
   onResend: (attemptId: string) => Promise<boolean>;
@@ -541,9 +544,13 @@ function DeliveryRow({
                 </p>
                 {delivery.nextAttemptAt ? (
                   <p>
-                    {t("webhooks.retryScheduled", {
-                      date: nextAttemptAt ?? delivery.nextAttemptAt,
-                    })}
+                    {/* A disabled endpoint is sent nothing: its retry keeps a
+                        time that passes unused, so no time is shown. */}
+                    {endpointEnabled
+                      ? t("webhooks.retryScheduled", {
+                          date: nextAttemptAt ?? delivery.nextAttemptAt,
+                        })
+                      : t("webhooks.retryPaused")}
                   </p>
                 ) : null}
               </div>

@@ -115,6 +115,8 @@ const koWebhooks: Record<string, string> = {
   "webhooks.attemptIdentity": "시도 {attemptId} · 소스 이벤트 {eventId}",
   "webhooks.parentDeliveryStatus": "알림 상태: {status}",
   "webhooks.retryScheduled": "다음 자동 시도: {date}",
+  "webhooks.retryPaused":
+    "웹훅을 다시 활성화할 때까지 자동 시도가 일시 중지됩니다.",
   "webhooks.resend": "다시 보내기",
   "webhooks.resending": "다시 보내는 중…",
   "webhooks.resendConfirmTitle": "이 웹훅을 다시 보낼까요?",

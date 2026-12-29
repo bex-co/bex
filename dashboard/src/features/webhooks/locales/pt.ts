@@ -120,6 +120,8 @@ const ptWebhooks: Record<string, string> = {
     "Tentativa {attemptId} · evento de origem {eventId}",
   "webhooks.parentDeliveryStatus": "Estado da notificação: {status}",
   "webhooks.retryScheduled": "Próxima tentativa automática: {date}",
+  "webhooks.retryPaused":
+    "As tentativas automáticas ficam pausadas até que o webhook seja ativado novamente.",
   "webhooks.resend": "Reenviar",
   "webhooks.resending": "Reenviando…",
   "webhooks.resendConfirmTitle": "Reenviar este webhook?",

@@ -120,6 +120,8 @@ const esWebhooks: Record<string, string> = {
     "Intento {attemptId} · evento de origen {eventId}",
   "webhooks.parentDeliveryStatus": "Estado de la notificación: {status}",
   "webhooks.retryScheduled": "Próximo intento automático: {date}",
+  "webhooks.retryPaused":
+    "Los intentos automáticos están en pausa hasta que el webhook se vuelva a activar.",
   "webhooks.resend": "Reenviar",
   "webhooks.resending": "Reenviando…",
   "webhooks.resendConfirmTitle": "¿Reenviar este webhook?",

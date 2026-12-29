@@ -102,6 +102,7 @@ const zhWebhooks: Record<string, string> = {
   "webhooks.attemptIdentity": "尝试 {attemptId} · 源事件 {eventId}",
   "webhooks.parentDeliveryStatus": "通知状态：{status}",
   "webhooks.retryScheduled": "下次自动尝试：{date}",
+  "webhooks.retryPaused": "自动尝试已暂停，重新启用 Webhook 后才会继续。",
   "webhooks.resend": "重新发送",
   "webhooks.resending": "正在重新发送…",
   "webhooks.resendConfirmTitle": "重新发送此 Webhook？",

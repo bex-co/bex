@@ -183,6 +183,32 @@ describe("WebhookDeliveriesCard", () => {
     expect(screen.getByText(/Next automatic attempt:/)).toBeInTheDocument();
   });
 
+  // w3-routine/308: the sender skips a disabled endpoint, so its pending retry
+  // keeps a time that passes without an attempt.
+  it("gives the next automatic attempt's time only while the endpoint is enabled", async () => {
+    const user = userEvent.setup();
+    const nextAttempt = `Next automatic attempt: ${formatDateTime("2026-08-15T12:01:00Z")}`;
+    const paused =
+      "Automatic attempts are paused until the webhook is enabled again.";
+    const { rerender } = render(
+      <WebhookDeliveriesCard endpointId="whk-1" endpointEnabled={false} />,
+    );
+    await user.click(screen.getByRole("button", { name: /HTTP 502/ }));
+
+    expect(screen.getByText("Notification state: Pending")).toBeInTheDocument();
+    expect(screen.getByText(paused)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Next automatic attempt/),
+    ).not.toBeInTheDocument();
+
+    // Enabled again with the row still open: the retry's time comes back.
+    rerender(
+      <WebhookDeliveriesCard endpointId="whk-1" endpointEnabled={true} />,
+    );
+    expect(screen.getByText(nextAttempt)).toBeInTheDocument();
+    expect(screen.queryByText(paused)).not.toBeInTheDocument();
+  });
+
   // w21/046: a destination bex refuses to dial reads as that in the row, not as
   // a generic "Transport error" that is only explained behind the click.
   it("labels a blocked destination apart from a transport error", async () => {

@@ -406,7 +406,14 @@ const enWebhooks: Record<string, TranslationEntry> = {
   },
   "webhooks.retryScheduled": {
     message: "Next automatic attempt: {date}",
-    description: "Parent notification retry schedule",
+    description:
+      "Parent notification retry schedule, while the webhook is enabled",
+  },
+  "webhooks.retryPaused": {
+    message:
+      "Automatic attempts are paused until the webhook is enabled again.",
+    description:
+      "Shown in place of the retry schedule while the webhook is disabled",
   },
   "webhooks.resend": {
     message: "Resend",

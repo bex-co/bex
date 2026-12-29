@@ -122,6 +122,8 @@ const ruWebhooks: Record<string, string> = {
     "Попытка {attemptId} · исходное событие {eventId}",
   "webhooks.parentDeliveryStatus": "Состояние уведомления: {status}",
   "webhooks.retryScheduled": "Следующая автоматическая попытка: {date}",
+  "webhooks.retryPaused":
+    "Автоматические попытки приостановлены, пока вебхук не будет снова включён.",
   "webhooks.resend": "Отправить повторно",
   "webhooks.resending": "Повторная отправка…",
   "webhooks.resendConfirmTitle": "Отправить этот вебхук повторно?",

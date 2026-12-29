@@ -118,6 +118,8 @@ const jaWebhooks: Record<string, string> = {
   "webhooks.attemptIdentity": "試行 {attemptId} · ソースイベント {eventId}",
   "webhooks.parentDeliveryStatus": "通知の状態: {status}",
   "webhooks.retryScheduled": "次の自動試行: {date}",
+  "webhooks.retryPaused":
+    "Webhook が再び有効になるまで、自動試行は一時停止しています。",
   "webhooks.resend": "再送信",
   "webhooks.resending": "再送信中…",
   "webhooks.resendConfirmTitle": "この Webhook を再送信しますか？",

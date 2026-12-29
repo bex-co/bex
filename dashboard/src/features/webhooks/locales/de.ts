@@ -123,6 +123,8 @@ const deWebhooks: Record<string, string> = {
   "webhooks.attemptIdentity": "Versuch {attemptId} · Quellereignis {eventId}",
   "webhooks.parentDeliveryStatus": "Benachrichtigungsstatus: {status}",
   "webhooks.retryScheduled": "Nächster automatischer Versuch: {date}",
+  "webhooks.retryPaused":
+    "Automatische Versuche sind pausiert, bis der Webhook wieder aktiviert wird.",
   "webhooks.resend": "Erneut senden",
   "webhooks.resending": "Wird erneut gesendet…",
   "webhooks.resendConfirmTitle": "Diesen Webhook erneut senden?",
