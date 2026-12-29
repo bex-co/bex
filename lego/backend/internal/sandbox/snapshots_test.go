@@ -997,7 +997,7 @@ func TestSnapshotSurfacesAgree(t *testing.T) {
 // TestSnapshotRestorePreservesBrokerWiringWithZeroSecrets verifies w2/m535 t005:
 // capturing a filesystem snapshot from a broker-wired sandbox and restoring it
 // preserves bex.co/sandbox-group and Broker CA trust with no proxy variable
-// (while omitting broker wiring when restored under deny-all), and persists zero
+// (while omitting the Broker CA when restored under deny-all), and persists zero
 // credential secret material in snapshot metadata or Pod env/metadata.
 func TestSnapshotRestorePreservesBrokerWiringWithZeroSecrets(t *testing.T) {
 	f := newSnapshotFixture(t)
@@ -1045,18 +1045,18 @@ func TestSnapshotRestorePreservesBrokerWiringWithZeroSecrets(t *testing.T) {
 		t.Fatalf("restored entrypoint missing broker CA bootstrap: %v", restoredBox.entrypoint)
 	}
 
-	// Restore with deny-all override: keeps group label, receives ZERO broker proxy or CA wiring.
+	// Restore with deny-all override: keeps group label and the TLS variables, receives no Broker CA.
 	sealed := f.sandbox(t, fmt.Sprintf(`"snapshotId":%q,"networkPolicy":{"type":"deny-all"}`, snap.ID))
 	sealedBox := f.os.box(f.os.idOf(sealed.ID))
 	if sealedBox.metadata[sessionegress.SandboxGroupLabel] != f.group.ID {
 		t.Fatalf("sealed restored %s = %q, want %q", sessionegress.SandboxGroupLabel, sealedBox.metadata[sessionegress.SandboxGroupLabel], f.group.ID)
 	}
-	if _, ok := sealedBox.env["SSL_CERT_FILE"]; ok {
-		t.Fatalf("deny-all restored sandbox must not receive the broker CA variables: %v", sealedBox.env)
+	if sealedBox.env["SSL_CERT_FILE"] != SandboxBrokerCABundleFile || sealedBox.env["NODE_EXTRA_CA_CERTS"] != SandboxBrokerCABundleFile {
+		t.Fatalf("deny-all restored env = %v, want the TLS variables naming the bundle", sealedBox.env)
 	}
 	assertNoProxyEnv(t, sealedBox.env)
-	if strings.Contains(strings.Join(sealedBox.entrypoint, " "), "sandbox-broker-ca") {
-		t.Fatalf("deny-all restored sandbox must not receive broker CA bootstrap: %v", sealedBox.entrypoint)
+	if strings.Contains(strings.Join(sealedBox.entrypoint, " "), "CERTIFICATE") {
+		t.Fatalf("deny-all restored sandbox must not receive the broker CA: %v", sealedBox.entrypoint)
 	}
 }
 

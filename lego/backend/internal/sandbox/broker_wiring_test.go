@@ -329,49 +329,60 @@ func TestBrokerConfigInjectMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("deny-all receives zero broker wiring", func(t *testing.T) {
-		entry, env := cfg.Inject(context.Background(), &NetworkPolicy{Default: NetworkPolicyDenyAll}, baseTmpl, map[string]string{"FOO": "bar"})
-		if strings.Join(entry, " ") != strings.Join(baseTmpl.Entrypoint, " ") {
-			t.Fatalf("deny-all entrypoint was mutated: %v", entry)
-		}
-		if _, ok := env["HTTPS_PROXY"]; ok {
-			t.Fatalf("deny-all must not receive HTTPS_PROXY: %v", env)
-		}
-		for k := range brokerCAEnv() {
-			if _, ok := env[k]; ok {
-				t.Fatalf("deny-all must not receive %s: %v", k, env)
+	// w3-routine/311: Render overrides the eight in every sandbox and names no
+	// exception, so one the broker never serves has them too. With no broker's
+	// certificate in its bundle, NODE_EXTRA_CA_CERTS names the bundle.
+	downSrv := httptest.NewServer(http.NotFoundHandler())
+	defer downSrv.Close()
+	for _, tc := range []struct {
+		name   string
+		cfg    *BrokerConfig
+		policy NetworkPolicyDefault
+	}{
+		{"deny-all", cfg, NetworkPolicyDenyAll},
+		{"no broker", nil, NetworkPolicyAllowAll},
+		{"no broker, deny-all", nil, NetworkPolicyDenyAll},
+		{"empty proxy URL", &BrokerConfig{CACertPEM: caPEM}, NetworkPolicyAllowAll},
+		{"CA unavailable", &BrokerConfig{ProxyURL: proxyURL, CACertURL: downSrv.URL + GatewayBrokerCACertPath}, NetworkPolicyAllowAll},
+	} {
+		t.Run(tc.name+" gets public roots and no broker certificate", func(t *testing.T) {
+			own := map[string]string{"FOO": "bar", "PIP_CERT": "/opt/own/pip.pem"}
+			entry, env := tc.cfg.Inject(context.Background(), &NetworkPolicy{Default: tc.policy}, baseTmpl, own)
+			wantEnv := map[string]string{
+				"SSL_CERT_FILE":                    SandboxBrokerCABundleFile,
+				"REQUESTS_CA_BUNDLE":               SandboxBrokerCABundleFile,
+				"CURL_CA_BUNDLE":                   SandboxBrokerCABundleFile,
+				"NODE_EXTRA_CA_CERTS":              SandboxBrokerCABundleFile,
+				"AWS_CA_BUNDLE":                    SandboxBrokerCABundleFile,
+				"PIP_CERT":                         "/opt/own/pip.pem", // caller wins
+				"DENO_CERT":                        SandboxBrokerCABundleFile,
+				"GRPC_DEFAULT_SSL_ROOTS_FILE_PATH": SandboxBrokerCABundleFile,
+				"FOO":                              "bar",
 			}
-		}
-	})
+			if !maps.Equal(env, wantEnv) {
+				t.Errorf("env = %v, want exactly %v", env, wantEnv)
+			}
+			if len(own) != 2 {
+				t.Errorf("the caller's map became %v", own)
+			}
+			if len(entry) != 3 || entry[0] != "/bin/sh" || entry[1] != "-c" || !strings.HasSuffix(entry[2], ")\nexec sleep infinity") {
+				t.Fatalf("entrypoint = %q, want the CA script and then the original command", entry)
+			}
+			if strings.Contains(entry[2], "CERTIFICATE") || strings.Contains(entry[2], SandboxBrokerCACertFile) {
+				t.Errorf("entrypoint carries the broker's certificate: %s", entry[2])
+			}
+		})
+	}
 
-	t.Run("agent-session template receives zero broker wiring", func(t *testing.T) {
+	t.Run("agent-session template passes through unchanged", func(t *testing.T) {
 		agentTmpl := Template{Image: "agent:latest", Entrypoint: []string{"bex-agent-driver"}, SessionOnly: true}
-		entry, env := cfg.Inject(context.Background(), &NetworkPolicy{Default: NetworkPolicyAllowAll}, agentTmpl, nil)
-		if strings.Join(entry, " ") != "bex-agent-driver" || len(env) != 0 {
-			t.Fatalf("agent-session template mutated: entry=%v env=%v", entry, env)
-		}
-	})
-
-	t.Run("nil or empty proxy URL is a graceful no-op", func(t *testing.T) {
-		var nilCfg *BrokerConfig
-		entry, env := nilCfg.Inject(context.Background(), &NetworkPolicy{Default: NetworkPolicyAllowAll}, baseTmpl, map[string]string{"A": "1"})
-		if strings.Join(entry, " ") != strings.Join(baseTmpl.Entrypoint, " ") || len(env) != 1 || env["A"] != "1" {
-			t.Fatalf("nil broker mutated create: entry=%v env=%v", entry, env)
-		}
-		emptyCfg := &BrokerConfig{CACertPEM: caPEM}
-		entry, env = emptyCfg.Inject(context.Background(), &NetworkPolicy{Default: NetworkPolicyAllowAll}, baseTmpl, nil)
-		if strings.Join(entry, " ") != strings.Join(baseTmpl.Entrypoint, " ") || len(env) != 0 {
-			t.Fatalf("empty ProxyURL mutated create: entry=%v env=%v", entry, env)
-		}
-	})
-
-	t.Run("CA unavailable skips both proxy and CA atomically", func(t *testing.T) {
-		downSrv := httptest.NewServer(http.NotFoundHandler())
-		defer downSrv.Close()
-		downCfg := &BrokerConfig{ProxyURL: proxyURL, CACertURL: downSrv.URL + GatewayBrokerCACertPath}
-		entry, env := downCfg.Inject(context.Background(), &NetworkPolicy{Default: NetworkPolicyAllowAll}, baseTmpl, nil)
-		if strings.Join(entry, " ") != strings.Join(baseTmpl.Entrypoint, " ") || len(env) != 0 {
-			t.Fatalf("unavailable CA partially wired sandbox: entry=%v env=%v", entry, env)
+		for _, c := range []*BrokerConfig{cfg, nil} {
+			for _, policy := range []NetworkPolicyDefault{NetworkPolicyAllowAll, NetworkPolicyDenyAll} {
+				entry, env := c.Inject(context.Background(), &NetworkPolicy{Default: policy}, agentTmpl, nil)
+				if strings.Join(entry, " ") != "bex-agent-driver" || len(env) != 0 {
+					t.Fatalf("agent-session template mutated: entry=%v env=%v", entry, env)
+				}
+			}
 		}
 	})
 }
@@ -606,6 +617,71 @@ func TestBrokerCAScriptSuppliesPublicRootsToAnImageWithNone(t *testing.T) {
 	sameFiles(t, etcFiles(t, root), map[string]string{
 		"etc/bex/sandbox-broker-ca.crt":        broker1 + "\n",
 		"etc/bex/sandbox-broker-ca-bundle.crt": broker1 + "\n",
+	})
+}
+
+// w3-routine/311: a sandbox with no broker in reach gets a bundle of public
+// roots alone, in the file the TLS variables name, and the image's own files
+// stay as they were.
+func TestBrokerCAScriptWithNoBrokerWritesPublicRootsAlone(t *testing.T) {
+	needSh(t)
+	supplied, own, broker := testCA(t, "supplied-root-ca"), testCA(t, "own-root-ca"), testCA(t, "broker-ca")
+	const bundle, system = "etc/bex/sandbox-broker-ca-bundle.crt", "etc/ssl/certs/ca-certificates.crt"
+	newRoot := func(suppliedRoots bool) string {
+		root := t.TempDir()
+		if suppliedRoots {
+			writeTestFile(t, root+suppliedRootsFile, supplied+"\n")
+		}
+		return root
+	}
+	path := sandboxtest.MinimalPath(t)
+	bootTwice := func(root, path string, want map[string]string) { // a create and a resume
+		t.Helper()
+		for range 2 {
+			bootCAScript(t, root, path, "")
+			sameFiles(t, etcFiles(t, root), want)
+		}
+	}
+
+	t.Run("the image's own roots", func(t *testing.T) {
+		root := newRoot(true)
+		writeTestFile(t, filepath.Join(root, system), own)
+		bootTwice(root, path, map[string]string{bundle: own, system: own})
+	})
+	t.Run("certifi's", func(t *testing.T) {
+		root, path := newRoot(true), sandboxtest.MinimalPath(t)
+		certifi := filepath.Join(root, "certifi.pem")
+		writeTestFile(t, certifi, own)
+		sandboxtest.AddProgram(t, path, "python3", "echo '"+certifi+"'")
+		bootTwice(root, path, map[string]string{bundle: own})
+	})
+	t.Run("the supplied roots", func(t *testing.T) {
+		root := newRoot(true)
+		bootTwice(root, path, map[string]string{bundle: supplied + "\n"})
+		// ca-certificates installed since: the image's own, from the next resume.
+		writeTestFile(t, filepath.Join(root, system), own)
+		bootTwice(root, path, map[string]string{bundle: own, system: own})
+	})
+	t.Run("restored from a brokered sandbox's snapshot", func(t *testing.T) {
+		root := newRoot(true)
+		writeTestFile(t, filepath.Join(root, system), own)
+		bootCAScript(t, root, path, broker)
+		bootCAScript(t, root, path, "")
+		if got := etcFiles(t, root)[bundle]; got != own {
+			t.Errorf("bundle = %q, want the image's roots without the broker's certificate", got)
+		}
+		// And back: the broker's script finds the same original.
+		bootCAScript(t, root, path, broker)
+		if got := etcFiles(t, root)[bundle]; got != own+"\n"+broker+"\n" {
+			t.Errorf("bundle = %q, want the image's roots and the broker's certificate once each", got)
+		}
+	})
+	t.Run("no roots anywhere", func(t *testing.T) {
+		root := newRoot(false) // a Pod from an execd image before the roots
+		bootTwice(root, path, map[string]string{bundle: ""})
+		// A bundle that works is never emptied.
+		writeTestFile(t, filepath.Join(root, bundle), own)
+		bootTwice(root, path, map[string]string{bundle: own})
 	})
 }
 
@@ -1036,7 +1112,7 @@ func TestSandboxGroupLabelAndBrokerWiringAcrossCreateAndResume(t *testing.T) {
 	}
 	assertNoProxyEnv(t, req2.Env)
 
-	// 3. Explicit group + deny-all: stamps group label, ZERO proxy/CA wiring
+	// 3. Explicit group + deny-all: stamps group label, the TLS variables and no broker CA
 	if _, err := svc.Create(ctx, CreateRequest{
 		OwnerID:        ws,
 		SandboxGroupID: explicitGroupID,
@@ -1048,12 +1124,12 @@ func TestSandboxGroupLabelAndBrokerWiringAcrossCreateAndResume(t *testing.T) {
 	if req3.Metadata[sessionegress.SandboxGroupLabel] != explicitGroupID {
 		t.Fatalf("deny-all group label = %q, want %q", req3.Metadata[sessionegress.SandboxGroupLabel], explicitGroupID)
 	}
-	if _, ok := req3.Env["SSL_CERT_FILE"]; ok {
-		t.Fatalf("deny-all must not inject the broker CA variables: %v", req3.Env)
+	if req3.Env["SSL_CERT_FILE"] != SandboxBrokerCABundleFile || req3.Env["NODE_EXTRA_CA_CERTS"] != SandboxBrokerCABundleFile {
+		t.Fatalf("deny-all env = %v, want the TLS variables naming the bundle", req3.Env)
 	}
 	assertNoProxyEnv(t, req3.Env)
-	if strings.Contains(strings.Join(req3.Entrypoint, " "), "sandbox-broker-ca") {
-		t.Fatalf("deny-all must not inject broker CA bootstrap: %v", req3.Entrypoint)
+	if strings.Contains(strings.Join(req3.Entrypoint, " "), "CERTIFICATE") {
+		t.Fatalf("deny-all must not inject the broker CA: %v", req3.Entrypoint)
 	}
 
 	// 4. Agent-session sandbox: NO bex.co/sandbox-group label, NO broker proxy env
@@ -1075,6 +1151,11 @@ func TestSandboxGroupLabelAndBrokerWiringAcrossCreateAndResume(t *testing.T) {
 	}
 	if _, hasProxy := req4.Env["HTTPS_PROXY"]; hasProxy {
 		t.Fatalf("agent-session sandbox must never receive /v1/sandboxes broker HTTPS_PROXY: %v", req4.Env)
+	}
+	for k := range tlsEnv(false) {
+		if v, ok := req4.Env[k]; ok {
+			t.Errorf("agent-session env[%q] = %q, want unset: its TLS variables are the session's own", k, v)
+		}
 	}
 
 	// 5. Resuming a pre-m535 suspended sandbox missing bex.co/sandbox-group patches it before resume.

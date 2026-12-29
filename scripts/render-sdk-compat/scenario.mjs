@@ -939,8 +939,8 @@ if (state.id) {
           { sandboxGroupId: state.group, imageId: image.id },
           { timeoutMs: 600_000 },
         );
-        // The default network policy, so the sandbox reaches the credential
-        // broker where the deployment has one and gets the TLS variables.
+        // The default network policy, so the bundle holds the credential
+        // broker's certificate too where the deployment has a broker.
         const box = await sandboxes.create({
           sandboxGroupId: state.group,
           image: name,
@@ -953,12 +953,11 @@ if (state.id) {
           box.id,
           'id -u; echo "$SSL_CERT_FILE"; echo "$CURL_CA_BUNDLE"; [ -s "$CURL_CA_BUNDLE" ] && echo held',
         ).finally(() => sandboxes.terminate(box.id)); // the group's concurrency limit is 3 (updateGroup): make room again
-        const [uid, brokered, bundle, held] = out.split("\n");
+        const [uid, named, bundle, held] = out.split("\n");
         assert(uid === "0", `the command ran as uid ${uid}, the image's USER`);
-        if (!brokered) return "root; no credential broker on this deployment";
         // The image's own CURL_CA_BUNDLE is replaced by a bundle the sandbox
         // holds.
-        assert(bundle === brokered && held === "held" && code === 0, {
+        assert(named && bundle === named && held === "held" && code === 0, {
           out,
           code,
         });

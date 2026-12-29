@@ -1022,8 +1022,8 @@ def create_from_user_image():
     name = f"{image_name}-user"
     image = sandboxes.images.import_(sandbox_group_id=state["group"], name=name, source=user_image_source)
     sandboxes.images.wait_until_ready(sandbox_group_id=state["group"], image_id=image.id, timeout_seconds=600)
-    # The default network policy, so the sandbox reaches the credential broker
-    # where the deployment has one and gets the TLS variables.
+    # The default network policy, so the bundle holds the credential broker's
+    # certificate too where the deployment has a broker.
     box = sandboxes.create(sandbox_group_id=state["group"], image=name, plan="1c-2g", timeout_seconds=600, wait=True)
     created.append(box.id)
     try:
@@ -1031,12 +1031,10 @@ def create_from_user_image():
     finally:
         # The group's concurrency limit is 3 (update_group): make room again.
         sandboxes.terminate(box.id)
-    uid, brokered, bundle, *held = out.split("\n")
+    uid, named, bundle, *held = out.split("\n")
     assert uid == "0", f"the command ran as uid {uid}, the image's USER"
-    if not brokered:
-        return "root; no credential broker on this deployment"
     # The image's own CURL_CA_BUNDLE is replaced by a bundle the sandbox holds.
-    assert bundle == brokered and held[:1] == ["held"] and code == 0, (out, code)
+    assert named and bundle == named and held[:1] == ["held"] and code == 0, (out, code)
     return f"root, CURL_CA_BUNDLE={bundle}"
 
 

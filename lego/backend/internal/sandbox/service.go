@@ -282,9 +282,10 @@ type Service struct {
 	// in OpenBao. Either nil answers the credential routes 503.
 	Credentials     CredentialStore
 	CredentialVault *CredentialVault
-	// Broker injects the public Sandbox Broker CA trust bundle into allow-all
-	// and allow-list /v1/sandboxes Pods (w2/m535, ADR122 D6). nil or empty
-	// ProxyURL leaves Pods unwired (no-op).
+	// Broker sets Render's TLS variables in every /v1/sandboxes Pod and the file
+	// they name: public roots, and the Sandbox Broker CA in allow-all and
+	// allow-list Pods (w2/m535, ADR122 D6). With nil or an empty ProxyURL no Pod
+	// gets that CA.
 	Broker *BrokerConfig
 	// MaxGroupConcurrency is the ceiling and default of a group's concurrencyLimit
 	// (Render: 10,000; 0 = no ceiling). A higher requested value is capped to it,

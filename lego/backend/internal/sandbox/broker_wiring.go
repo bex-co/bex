@@ -46,9 +46,10 @@ const (
 	// NODE_EXTRA_CA_CERTS).
 	SandboxBrokerCACertFile = "/etc/bex/sandbox-broker-ca.crt"
 
-	// SandboxBrokerCABundleFile is the combined public CAs + Sandbox Broker CA
-	// bundle materialized inside allow-all and allow-list /v1/sandboxes Pods
-	// (used by every CA variable but NODE_EXTRA_CA_CERTS).
+	// SandboxBrokerCABundleFile is the CA bundle materialized inside every
+	// /v1/sandboxes Pod: public CAs, and the Sandbox Broker CA in allow-all and
+	// allow-list ones. Every CA variable names it but an allow-all or allow-list
+	// Pod's NODE_EXTRA_CA_CERTS.
 	SandboxBrokerCABundleFile = "/etc/bex/sandbox-broker-ca-bundle.crt"
 
 	// suppliedRootsFile holds the public CAs bex supplies to an image with none
@@ -69,8 +70,9 @@ var defaultBrokerCAHTTPClient = &http.Client{
 
 // BrokerConfig makes allow-all and allow-list /v1/sandboxes Pods trust the
 // Sandbox Broker CA that bex-ssh-gateway's outbound HTTPS credential broker
-// signs its leaves with (w2/m535, ADR122 D6). Zero ProxyURL disables the
-// wiring cleanly (no-op).
+// signs its leaves with (w2/m535, ADR122 D6). With a zero ProxyURL, or a nil
+// BrokerConfig, no Pod gets that CA and each still gets Render's TLS variables
+// (Inject).
 //
 // Only the PUBLIC Sandbox Broker CA certificate ever enters bex-api or a
 // sandbox Pod; ValidatePublicBrokerCAPEM rejects any PEM containing a private
@@ -277,44 +279,54 @@ func (b *BrokerConfig) fetchCAFromURL(ctx context.Context, caURL string) ([]byte
 	return body, nil
 }
 
-// Inject returns the sandbox container entrypoint and env updated with the
-// public Sandbox Broker CA trust-store bootstrap and its CA variables for
-// allow-all and allow-list /v1/sandboxes Pods.
+// Inject returns the sandbox container entrypoint and env updated with the CA
+// bootstrap script and the eight TLS variables Render sets in every sandbox.
 //
 // Invariants:
-//   - Never injects into deny-all sandboxes (zero egress) or SessionOnly
-//     (agent-session) templates.
-//   - No-op when BrokerConfig is nil or ProxyURL is unset.
+//   - Every /v1/sandboxes Pod gets the eight, whatever its network policy and
+//     with or without a broker (w3-routine/311). SessionOnly (agent-session)
+//     templates pass through unchanged.
+//   - Only an allow-all or allow-list Pod gets the public Sandbox Broker CA. A
+//     deny-all Pod (zero egress) never meets the broker, so its bundle holds
+//     public roots alone, as does every Pod's when ProxyURL is unset or the CA
+//     cannot be read.
 //   - Sets no proxy variable (w4/m1208, ADR122 D6 item 8): a group sandbox's
 //     TCP 443 reaches the broker through Cilium's redirect whatever its client
 //     does with HTTPS_PROXY, and Render's sandboxes have none.
-//   - Broker env vars sit below user-provided env so explicit caller values win.
+//   - The variables sit below user-provided env so explicit caller values win.
 //   - Zero credential secret values ever enter env or the entrypoint script.
 func (b *BrokerConfig) Inject(ctx context.Context, policy *NetworkPolicy, tmpl Template, userEnv map[string]string) ([]string, map[string]string) {
-	if !b.Enabled() || tmpl.SessionOnly || policy == nil || policy.Default == NetworkPolicyDenyAll {
+	if tmpl.SessionOnly {
 		return tmpl.Entrypoint, userEnv
 	}
-	caPEM, err := b.ResolveCAPEM(ctx)
-	if err != nil {
-		log.Printf("sandbox broker: skipping broker wiring for sandbox create (CA unavailable): %v", err)
-		return tmpl.Entrypoint, userEnv
+	var caPEM []byte
+	if b.Enabled() && policy != nil && policy.Default != NetworkPolicyDenyAll {
+		var err error
+		if caPEM, err = b.ResolveCAPEM(ctx); err != nil {
+			log.Printf("sandbox broker: CA unavailable, so this sandbox trusts public roots alone: %v", err)
+		}
 	}
-	merged := brokerCAEnv()
+	merged := tlsEnv(len(caPEM) > 0)
 	maps.Copy(merged, userEnv)
 	return wrapEntrypointWithBrokerCA(tmpl.Entrypoint, caPEM), merged
 }
 
-// brokerCAEnv returns the TLS variables Render overrides during sandbox boot
-// (render.com/docs/sandboxes-creating, § Environment variables from a custom
-// image, read 2026-12-21): the CA alone for NODE_EXTRA_CA_CERTS, which Node
-// adds to its built-in roots, and the combined bundle for the rest, most of
-// which replace a client's roots (w4/859).
-func brokerCAEnv() map[string]string {
+// tlsEnv returns the TLS variables Render overrides during sandbox boot, with
+// no exception for a network policy (render.com/docs/sandboxes-creating § Image
+// runtime behavior, read 2026-12-29). They name the bundle, since most of them
+// replace a client's roots (w4/859). NODE_EXTRA_CA_CERTS adds to Node's built-in
+// roots, so in a brokered sandbox it names the one certificate those lack, the
+// broker's. With no broker's certificate it names the bundle, a file that exists.
+func tlsEnv(brokered bool) map[string]string {
+	nodeExtra := SandboxBrokerCABundleFile
+	if brokered {
+		nodeExtra = SandboxBrokerCACertFile
+	}
 	return map[string]string{
 		"SSL_CERT_FILE":                    SandboxBrokerCABundleFile,
 		"REQUESTS_CA_BUNDLE":               SandboxBrokerCABundleFile,
 		"CURL_CA_BUNDLE":                   SandboxBrokerCABundleFile,
-		"NODE_EXTRA_CA_CERTS":              SandboxBrokerCACertFile,
+		"NODE_EXTRA_CA_CERTS":              nodeExtra,
 		"AWS_CA_BUNDLE":                    SandboxBrokerCABundleFile,
 		"PIP_CERT":                         SandboxBrokerCABundleFile,
 		"DENO_CERT":                        SandboxBrokerCABundleFile,
@@ -323,20 +335,29 @@ func brokerCAEnv() map[string]string {
 }
 
 // brokerCABootstrapScript returns an idempotent POSIX sh snippet that writes
-// the public Sandbox Broker CA PEM to SandboxBrokerCACertFile, combines it with
-// the image's pristine system CA bundle into SandboxBrokerCABundleFile (saving
-// a backup of the original system bundle so resume/snapshot restores never
-// duplicate entries and pick up CA rotations cleanly), and updates existing
-// system bundle files so tools that ignore SSL_CERT_FILE also trust both public
-// CAs and the Sandbox Broker CA.
+// SandboxBrokerCABundleFile, the file the TLS variables name.
 //
 // The bundle's public CAs are the image's own: its system bundle, else
 // certifi's. An image with neither gets suppliedRootsFile, since Render's page
 // asks an image for no CA bundle (w3-routine/310). Those are read from the Pod at
 // each boot and never saved as the image's: a sandbox restored from a snapshot
 // gets its own Pod's, and one that has installed ca-certificates since gets the
-// image's from its next resume. A Pod without that file, from an execd image
-// before it, gets the broker's certificate alone.
+// image's from its next resume.
+//
+// With caPEM, the public Sandbox Broker CA, it also writes that to
+// SandboxBrokerCACertFile, adds it to the bundle, and copies the bundle over the
+// image's existing system bundle files so tools that ignore SSL_CERT_FILE trust
+// both too. It saves the original system bundle first, so resumes and snapshot
+// restores never duplicate entries and pick up CA rotations cleanly.
+//
+// With no caPEM the bundle is the public CAs alone and nothing of the image's
+// changes (w3-routine/311). The saved original still comes first, for a sandbox
+// restored from the snapshot of one whose system files hold the broker's CA.
+//
+// A Pod from an execd image before suppliedRootsFile has none. Its image, when
+// that has no public CAs either, gets the broker's certificate alone; without a
+// broker there is nothing to write, so the script keeps the bundle the sandbox
+// already has, and otherwise leaves an empty file for the variables to name.
 //
 // It needs no program beyond /bin/sh, mkdir and cat, which Render requires of
 // every image (render.com/docs/sandboxes-creating § Image requirements, read
@@ -346,13 +367,11 @@ func brokerCAEnv() map[string]string {
 // suspend kept, never half of the new one. An image without mv gets the file
 // written in place.
 //
-// caPEM MUST already be canonical PEM produced by ValidatePublicBrokerCAPEM
+// caPEM MUST be empty or canonical PEM produced by ValidatePublicBrokerCAPEM
 // (ASCII base64 + BEGIN/END CERTIFICATE only — never arbitrary untrusted text).
 func brokerCABootstrapScript(caPEM []byte) string {
-	trimmed := strings.TrimRight(string(caPEM), "\n")
-	return fmt.Sprintf(`(
+	script := fmt.Sprintf(`(
 umask 022
-_bex_cert=%s
 _bex_bundle=%s
 _bex_orig=/etc/bex/system-ca-bundle.orig.crt
 _bex_roots=%s
@@ -361,36 +380,40 @@ _bex_put() {
   if command -v mv >/dev/null 2>&1; then cat >"$1.tmp" && mv -f "$1.tmp" "$1"; else cat >"$1"; fi
 }
 mkdir -p /etc/bex
-_bex_put "$_bex_cert" <<'BEX_SANDBOX_BROKER_CA_EOF'
-%s
-BEX_SANDBOX_BROKER_CA_EOF
-if [ ! -s "$_bex_orig" ]; then
+_bex_own="$_bex_orig"
+if [ ! -s "$_bex_own" ]; then
   for _bex_ca in $_bex_sys_cas; do
     if [ -s "$_bex_ca" ]; then
-      _bex_put "$_bex_orig" <"$_bex_ca"
+      _bex_own="$_bex_ca"
       break
     fi
   done
-  if [ ! -s "$_bex_orig" ] && command -v python3 >/dev/null 2>&1; then
-    _bex_cf="$(python3 -c 'import certifi; print(certifi.where())' 2>/dev/null || true)"
-    if [ -n "$_bex_cf" ] && [ -s "$_bex_cf" ]; then
-      _bex_put "$_bex_orig" <"$_bex_cf"
-    fi
+  if [ ! -s "$_bex_own" ] && command -v python3 >/dev/null 2>&1; then
+    _bex_own="$(python3 -c 'import certifi; print(certifi.where())' 2>/dev/null || true)"
   fi
 fi
-if [ -s "$_bex_orig" ]; then _bex_roots="$_bex_orig"; fi
+if [ -s "$_bex_own" ]; then _bex_roots="$_bex_own"; fi
+`, SandboxBrokerCABundleFile, suppliedRootsFile)
+	if len(caPEM) == 0 {
+		return script + `if [ -s "$_bex_roots" ]; then
+  _bex_put "$_bex_bundle" <"$_bex_roots"
+elif [ ! -e "$_bex_bundle" ]; then
+  : >"$_bex_bundle"
+fi
+)`
+	}
+	return script + fmt.Sprintf(`_bex_cert=%s
+_bex_put "$_bex_cert" <<'BEX_SANDBOX_BROKER_CA_EOF'
+%s
+BEX_SANDBOX_BROKER_CA_EOF
+if [ -s "$_bex_own" ] && [ ! -s "$_bex_orig" ]; then _bex_put "$_bex_orig" <"$_bex_own"; fi
 { if [ -s "$_bex_roots" ]; then cat "$_bex_roots"; echo; fi; cat "$_bex_cert"; } | _bex_put "$_bex_bundle"
 for _bex_ca in $_bex_sys_cas; do
   if [ -f "$_bex_ca" ] && [ ! -L "$_bex_ca" ] && [ -w "$_bex_ca" ]; then
     cat "$_bex_bundle" >"$_bex_ca"
   fi
 done
-)`,
-		SandboxBrokerCACertFile,
-		SandboxBrokerCABundleFile,
-		suppliedRootsFile,
-		trimmed,
-	)
+)`, SandboxBrokerCACertFile, strings.TrimRight(string(caPEM), "\n"))
 }
 
 // KeepRunning is how a sandbox's entrypoint ends: with the process that keeps

@@ -17,6 +17,7 @@ limitations under the License.
 package sandboxbroker
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -433,10 +434,13 @@ func TestSandboxPodWiringEndToEnd(t *testing.T) {
 		t.Fatalf("allow-list unlisted domain unexpectedly succeeded: HTTP %d", resp.StatusCode)
 	}
 
-	// 6h. deny-all sandbox gets ZERO broker wiring AND is refused by the broker if dialed directly.
+	// 6h. deny-all sandbox's bundle holds public roots without the Broker CA, AND it is refused by the broker if dialed directly.
 	denyEntry, denyEnv := brokerCfg.Inject(context.Background(), &sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyDenyAll}, baseTmpl, nil)
-	if _, hasCA := denyEnv["SSL_CERT_FILE"]; hasCA || strings.Contains(strings.Join(denyEntry, " "), "sandbox-broker-ca") {
-		t.Fatalf("deny-all received broker wiring: env=%v", denyEnv)
+	if denyEnv["SSL_CERT_FILE"] != sandbox.SandboxBrokerCABundleFile {
+		t.Fatalf("deny-all env missing the TLS variables: %v", denyEnv)
+	}
+	if got, err := os.ReadFile(materializeRootfs(t, t.TempDir(), denyEntry)); err != nil || !bytes.Equal(got, upstreams.rootPEM) {
+		t.Fatalf("deny-all bundle = %q, %v; want the image's public roots alone", got, err)
 	}
 	setActivePod("sbx-pod-denyall", "uid-denyall", sbxDenyAll, "deny-all")
 	client = newSandboxHTTPClient()

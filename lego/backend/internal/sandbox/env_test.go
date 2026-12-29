@@ -33,6 +33,15 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
+// withTLSEnv is the environment a create sends OpenSandbox for env: Render's
+// TLS variables, which every sandbox gets (TestBrokerConfigInjectMatrix), and
+// env over them.
+func withTLSEnv(env map[string]string) map[string]string {
+	merged := tlsEnv(false)
+	maps.Copy(merged, env)
+	return merged
+}
+
 // w32/m297: Render's create-time env reaches the sandbox and no response
 // carries a value back, even when OpenSandbox echoes it.
 func TestCreateInjectsEnvAndNeverEchoesIt(t *testing.T) {
@@ -53,14 +62,8 @@ func TestCreateInjectsEnvAndNeverEchoesIt(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
 	}
-	want := map[string]string{"API_KEY": secret, "lower.case-name": "x", "EMPTY": ""}
-	if len(got.Env) != len(want) {
-		t.Fatalf("OpenSandbox env = %v, want %v", got.Env, want)
-	}
-	for k, v := range want {
-		if got.Env[k] != v {
-			t.Errorf("OpenSandbox env[%q] = %q, want %q", k, got.Env[k], v)
-		}
+	if want := withTLSEnv(map[string]string{"API_KEY": secret, "lower.case-name": "x", "EMPTY": ""}); !maps.Equal(got.Env, want) {
+		t.Errorf("OpenSandbox env = %v, want %v", got.Env, want)
 	}
 	if strings.Contains(rec.Body.String(), secret) || strings.Contains(rec.Body.String(), `"env"`) {
 		t.Errorf("create response carries the env: %s", rec.Body.String())
@@ -141,8 +144,8 @@ func TestPlatformEnvNamesAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 		*got = createRequest{}
 		if refusal := create(accepted); refusal != "" {
 			t.Errorf("%s refused %v: %s", surface, slices.Sorted(maps.Keys(accepted)), refusal)
-		} else if !maps.Equal(got.Env, accepted) {
-			t.Errorf("%s: OpenSandbox env = %v, want %v", surface, got.Env, accepted)
+		} else if want := withTLSEnv(accepted); !maps.Equal(got.Env, want) {
+			t.Errorf("%s: OpenSandbox env = %v, want %v", surface, got.Env, want)
 		}
 	}
 }
@@ -272,7 +275,7 @@ func TestCreateMergesTheTemplateEnvUnderTheCallers(t *testing.T) {
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create %s = %d: %s", body, rec.Code, rec.Body.String())
 		}
-		if !maps.Equal(got.Env, want) {
+		if want := withTLSEnv(want); !maps.Equal(got.Env, want) {
 			t.Errorf("create %s: OpenSandbox env = %v, want %v", body, got.Env, want)
 		}
 	}
