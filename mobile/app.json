@@ -117,7 +117,8 @@
           "configureAndroidBackup": true
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "./modules/bex-launcher/app.plugin.js"
     ],
     "extra": {
       "router": {},

@@ -131,9 +131,18 @@ const journeys = {
     }
     await back();
   },
-  // The person leaves the browser by the app's icon and asks again, and then
-  // Android ends the app behind the browser: each once lost the sign-in. Last,
-  // because a failure leaves nobody signed in.
+  // Android ends what Back leaves, unless modules/bex-launcher prevents it.
+  back: async () => {
+    await device.keepWith(async () => {
+      await back();
+      await device.reopen();
+      await see(SERVICE_ROW);
+    });
+  },
+  // The person leaves the browser for the code in an email and comes back by the
+  // app's icon, closes the page and asks again, and then Android ends the app
+  // behind the browser: each once lost the sign-in. Last, because a failure
+  // leaves nobody signed in.
   "sign-in again": async () => {
     await tap("Open menu");
     await tap(/^Signed in as Fixture Owner /);
@@ -141,10 +150,15 @@ const journeys = {
     await tap("LOG OUT");
     await tap("Continue securely");
     await see("Allow fixture sign-in", 60);
-    await device.openFromIcon();
+    for (const store of [false, true]) {
+      await device.reopen({ store });
+      await see("Allow fixture sign-in");
+    }
+    await back();
     await tap("Continue securely");
     await see("Allow fixture sign-in", 60);
     await device.endApp();
+    await device.reopen();
     await tap("Allow fixture sign-in");
     await see(SERVICE_ROW, 90);
   },

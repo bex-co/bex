@@ -102,6 +102,13 @@ so a change there reaches customers only with a new build.
 (cd android && ./gradlew :bex-http:testDebugUnitTest)
 ```
 
+- `modules/bex-launcher`: what the app's icon opens on Android, so that the
+  browser's sign-in page is still there after a look at another app
+  ([ADR048](../docs/ADR048-mobile.md)). Its config plugin, named in `app.json`,
+  changes the project that `expo prebuild` generates.
+  `scripts/launcher-tests.js` runs it on Expo's template, and the nightly
+  workflow walks the result.
+
 ## Release
 
 The app version lives in `app.json` and `package.json`; `yarn bump

@@ -38,9 +38,9 @@ describe("mobile configuration", () => {
       ]);
   });
 
-  it("builds its own HTTP client into the Android app", () => {
-    // Found by a `*Package.kt` that names Expo's interface. What the client does
-    // is tested beside it, and by the nightly run on an emulator.
+  it("builds its own native code into the Android app", () => {
+    // What it does is tested by the nightly run on an emulator, and beside the
+    // HTTP client.
     const { modules } = JSON.parse(
       execFileSync(
         process.execPath,
@@ -55,12 +55,14 @@ describe("mobile configuration", () => {
     ) as {
       modules: { packageName: string; projects?: { packages: string[] }[] }[];
     };
-    const linked = modules.find(
-      ({ packageName }) => packageName === "bex-http",
-    );
-    expect(linked?.projects?.map(({ packages }) => packages)).toEqual([
-      ["co.bex.http.BexHttpPackage"],
-    ]);
+    const linked = (name: string) =>
+      modules
+        .find(({ packageName }) => packageName === name)
+        ?.projects?.map(({ packages }) => packages);
+    // Found by a `*Package.kt` that names Expo's interface.
+    expect(linked("bex-http")).toEqual([["co.bex.http.BexHttpPackage"]]);
+    // An activity, which the manifest names.
+    expect(linked("bex-launcher")).toEqual([[]]);
   });
 
   it("claims only the verified production invite URLs", () => {

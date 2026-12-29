@@ -153,16 +153,36 @@ async function back() {
   await shell("input", "keyevent", "KEYCODE_BACK");
 }
 
-async function restartApp() {
-  await shell("am", "force-stop", PACKAGE);
-  await shell("am", "start", "-n", `${PACKAGE}/.MainActivity`);
+/** Until the home screen is in front, or no longer is. */
+async function homeInFront(wanted) {
+  for (let second = 0; second < 30; second++) {
+    const activities = await shell("dumpsys", "activity", "activities");
+    const home = /topResumedActivity=.*\.(nexuslauncher|launcher3)\//;
+    if (home.test(activities) === wanted) return;
+    await sleep(1000);
+  }
+  throw new Error(`the home screen ${wanted ? "did not open" : "stayed"}`);
 }
 
-/** The app comes to the front as it is, unless Android has ended it. */
-async function openFromIcon() {
-  const main = "-a android.intent.action.MAIN";
-  const launcher = "-c android.intent.category.LAUNCHER";
-  await shell(`am start ${main} ${launcher} -n ${PACKAGE}/.MainActivity`);
+/**
+ * To the home screen, and back into the app by its icon. The store's Open button
+ * asks without the flag of a home screen (FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+ * and Android then starts what is behind the icon also when the app is open.
+ */
+async function reopen({ store = false } = {}) {
+  await shell("input", "keyevent", "KEYCODE_HOME");
+  await homeInFront(true);
+  await shell(
+    "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER",
+    `-f ${store ? "0x10000000" : "0x10200000"}`,
+    `-n ${PACKAGE}/co.bex.launcher.LauncherActivity`,
+  );
+  await homeInFront(false);
+}
+
+async function restartApp() {
+  await shell("am", "force-stop", PACKAGE);
+  await reopen();
 }
 
 /** As Android does to an app behind another one when memory is short. */
@@ -231,18 +251,25 @@ async function keepEvidence(directory, name) {
   );
 }
 
+/** Whether Android built the app's screens since the log was emptied. */
+const built = async () =>
+  /Running "main"/.test(await adb("logcat", "-d", "-s", "ReactNativeJS:*"));
+
 /** Android builds the app again in its process, and React mounts once more. */
 async function rebuildWith(change) {
   await adb("logcat", "-c");
   await change();
   for (let second = 0; second < 30; second++) {
-    if (
-      /Running "main"/.test(await adb("logcat", "-d", "-s", "ReactNativeJS:*"))
-    )
-      return;
+    if (await built()) return;
     await sleep(1000);
   }
   throw new Error("Android did not build the app again");
+}
+
+async function keepWith(change) {
+  await adb("logcat", "-c");
+  await change();
+  if (await built()) throw new Error("Android built the app again");
 }
 
 const setFontScale = (scale) =>
@@ -255,10 +282,11 @@ module.exports = {
   back,
   endApp,
   keepEvidence,
-  openFromIcon,
+  keepWith,
   prepare,
   reach,
   rebuildWith,
+  reopen,
   restartApp,
   see,
   setFontScale,

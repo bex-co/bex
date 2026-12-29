@@ -311,9 +311,9 @@ export class ExpoOAuthTransport implements OAuthTransport {
     try {
       result = await request.promptAsync(discovery, {
         url: authorizationUrl,
-        // Android: the page lies over the app and goes when the app comes back.
-        // In a task of its own it stays, and the next sign-in shows that old
-        // page again, whose answer is refused.
+        // Android: the page lies over the app, which is seen again only once the
+        // page is closed (modules/bex-launcher). In a task of its own it stays,
+        // and the next sign-in shows that old page, whose answer is refused.
         createTask: false,
       });
     } catch (error) {
