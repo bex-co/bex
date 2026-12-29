@@ -493,6 +493,8 @@ const jaAgentSessions: Record<string, string> = {
     "このワークスペースは、今月のエージェントのモデル支出の上限に達しました。管理者が設定 → エージェントで上限を引き上げるか、毎月 1 日（UTC）にリセットされます。",
   "agentSessions.failureRepoNotConnected":
     "このワークスペースの GitHub 接続からセッションのリポジトリにアクセスできなくなったため、bex はクローンできませんでした。アカウント設定 → 連携で接続し直してから、もう一度お試しください。",
+  "agentSessions.failureStarterLostAccess":
+    "このターンを開始したユーザーが、このワークスペースでエージェントのターンを開始できなくなったため、停止しました。続けるには、開発者または管理者がメッセージを送信してください。",
   "agentSessions.failureBalanceDue":
     "このワークスペースの支払いに失敗しました。請求ページで未払いの請求書を支払ってから、新しいセッションを開始してください。",
   "agentSessions.failureProviderScheduleHint":

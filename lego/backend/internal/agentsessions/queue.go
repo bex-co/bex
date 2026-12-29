@@ -104,11 +104,11 @@ type QueueStore interface {
 	// BeginQueuedAgentSessionTurn starts the turn that delivers a queued
 	// message, as author and with the prompt the dispatcher claimed; a message
 	// edited since is refused.
-	BeginQueuedAgentSessionTurn(ctx context.Context, messageID, author, id, prompt, deliveryMode, phase, status string, attachments store.AgentAttachmentBinding, output store.AgentTurnOutput, secretNames []string, skills []store.TurnSkill, model *string) (store.AgentSession, error)
+	BeginQueuedAgentSessionTurn(ctx context.Context, messageID, author, id, prompt, deliveryMode, phase, status string, attachments store.AgentAttachmentBinding, output store.AgentTurnOutput, secretNames []string, skills []store.TurnSkill, model *string, startedBy string) (store.AgentSession, error)
 	// BeginKeyedAgentSessionTurn starts the turn of a direct send that carries
 	// an idempotency key, recording the key and its digest with the turn;
 	// FindKeyedAgentSessionSend finds what a key was first used for.
-	BeginKeyedAgentSessionTurn(ctx context.Context, key, requestHash, id, prompt, deliveryMode, phase, status string, attachments store.AgentAttachmentBinding, output store.AgentTurnOutput, secretNames []string, skills []store.TurnSkill, model *string) (store.AgentSession, error)
+	BeginKeyedAgentSessionTurn(ctx context.Context, key, requestHash, id, prompt, deliveryMode, phase, status string, attachments store.AgentAttachmentBinding, output store.AgentTurnOutput, secretNames []string, skills []store.TurnSkill, model *string, startedBy string) (store.AgentSession, error)
 	FindKeyedAgentSessionSend(ctx context.Context, sessionID, key string) (store.KeyedSend, error)
 }
 

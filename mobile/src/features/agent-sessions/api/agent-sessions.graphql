@@ -89,6 +89,7 @@ query MobileAgentSession($id: String!) {
     prNumber
     prState
     failureReason
+    failureReasonCode
     deliveryNote
     turns
     deliveryMode

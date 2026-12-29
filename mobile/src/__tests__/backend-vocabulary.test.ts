@@ -123,6 +123,16 @@ describe("backend vocabulary", () => {
     ).toEqual([]);
   });
 
+  it("words the session failures whose cause is a member's access", () => {
+    const codes = constants(
+      read("backend/internal/agentsessions/lineage.go"),
+      "StarterLostAccessCode",
+    );
+    expect([...codes.values()]).toEqual(
+      Object.keys(en.agentSessions.detail.failureReasons),
+    );
+  });
+
   it("keeps English words the readable form of the token", () => {
     for (const words of Object.values(en.vocabulary))
       for (const [token, word] of Object.entries(words))

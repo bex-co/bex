@@ -149,36 +149,58 @@ func (s *PGStore) ExtendAgentSessionRetention(ctx context.Context, id string, un
 // of a sandbox a session holds.
 const heldSandboxReapAfter = 2 * time.Minute
 
+// endedWhileStartingSQL holds for a session s whose turn EndMemberAgentTurns
+// ended while its dispatch was still preparing it: the turn reads failed, and
+// the dispatch, not abandoned, still owns the previous turn's sandbox and the
+// undelivered work in it.
+const endedWhileStartingSQL = `(s.phase = 'failed' AND EXISTS (
+	SELECT 1 FROM agent_session_dispatches o WHERE o.session_id = s.id AND o.turn = s.turns AND NOT o.abandoned))`
+
 // HoldAgentSessionSandbox settles turn, which did not start because the turn
 // before it left work that exists only in sandboxID, as failed, and gives the
 // session that sandbox back, in one transaction: the dispatch's intent to end
 // it goes, and turn takes over what the checkout holds undelivered, so the
-// next save and the next message treat the sandbox as turn's own. ErrNotFound
-// when the session is no longer provisioning turn.
+// next save and the next message treat the sandbox as turn's own. A turn that
+// EndMemberAgentTurns ended while it was starting keeps the failure recorded
+// then, and its fact is zero: it was counted then. ErrNotFound when the
+// session is no longer provisioning turn.
 func (s *PGStore) HoldAgentSessionSandbox(ctx context.Context, sessionID string, turn int, sandboxID string, failure AgentSessionFailure, now time.Time) (TerminalTurnFact, error) {
 	failure.Reason = storable(failure.Reason)
 	fact := TerminalTurnFact{Turn: turn, TerminalAt: now}
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE agent_sessions
-			SET sandbox_id = $3, phase = 'failed', status = 'failed', failure_reason = $4, failure_reason_code = $5, failure_cause = $6,
-			    sandbox_wait_since = NULL, sandbox_reap_after = $8, updated_at = $7
-			WHERE id = $1 AND turns = $2 AND sandbox_id = '' AND phase = 'redispatching' AND archived_at IS NULL`,
-			sessionID, turn, sandboxID, failure.Reason, failure.Code, failure.Cause, now, now.Add(heldSandboxReapAfter))
-		if err != nil {
+		var phase string
+		var recorded AgentSessionFailure
+		if err := tx.QueryRow(ctx, `SELECT phase, failure_reason, failure_reason_code, failure_cause FROM agent_sessions s
+			WHERE id = $1 AND turns = $2 AND sandbox_id = '' AND archived_at IS NULL
+			  AND (phase = 'redispatching' OR `+endedWhileStartingSQL+`) FOR UPDATE`, sessionID, turn).Scan(&phase, &recorded.Reason, &recorded.Code, &recorded.Cause); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
+		ended := phase == "failed"
+		if ended {
+			failure = recorded
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_sessions
+			SET sandbox_id = $2, phase = 'failed', status = 'failed', failure_reason = $3, failure_reason_code = $4, failure_cause = $5,
+			    sandbox_wait_since = NULL, sandbox_reap_after = $7, updated_at = $6
+			WHERE id = $1`,
+			sessionID, sandboxID, failure.Reason, failure.Code, failure.Cause, now, now.Add(heldSandboxReapAfter)); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM agent_session_dispatches WHERE session_id = $1 AND turn = $2`, sessionID, turn); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `UPDATE agent_session_turns t
+		if err := tx.QueryRow(ctx, `UPDATE agent_session_turns t
 			SET completed_at = COALESCE(t.completed_at, $3), transcript_complete = false, truncation_reason = $4,
 			    checkout_dirty = p.checkout_dirty, unpushed_commits = p.unpushed_commits
 			FROM agent_session_turns p
 			WHERE t.session_id = $1 AND t.turn = $2 AND p.session_id = $1 AND p.turn = $2 - 1
-			RETURNING t.created_at, t.started_at`, sessionID, turn, now, failure.Reason).Scan(&fact.AcceptedAt, &fact.StartedAt)
+			RETURNING t.created_at, t.started_at`, sessionID, turn, now, failure.Reason).Scan(&fact.AcceptedAt, &fact.StartedAt); err != nil {
+			return err
+		}
+		if ended {
+			fact = TerminalTurnFact{}
+		}
+		return nil
 	})
 	if err != nil {
 		return TerminalTurnFact{}, classify("agent session", err)
@@ -274,12 +296,12 @@ func (s *PGStore) RecordAgentSessionTurnCheckout(ctx context.Context, sessionID 
 // turn (the Completer's close), is resuming from it (an editor's start that
 // found it closing, BeginAgentSessionEditorStart) or has just begun turn+1 (a
 // message replacing it, which blanked the session's sandbox id and recorded
-// sandboxID as the dispatch's previous sandbox), and not when a live row
-// exists; and records on the turn the cause and the checkout that decided it,
-// with its retention reset for the save to answer. A turn whose kept disk
-// already continued into a sandbox is kept again only from the editor sandbox
-// that booted from it (w6/m564): the disk it spent holds the turn's work. nil
-// when nothing was begun.
+// sandboxID as the dispatch's previous sandbox; that turn may have been ended
+// since, before it started), and not when a live row exists; and records on the
+// turn the cause and the checkout that decided it, with its retention reset for
+// the save to answer. A turn whose kept disk already continued into a sandbox
+// is kept again only from the editor sandbox that booted from it (w6/m564): the
+// disk it spent holds the turn's work. nil when nothing was begun.
 func (s *PGStore) BeginAgentSessionRetention(ctx context.Context, sessionID string, turn int, sandboxID, cause string, c TurnCheckout, in NewAgentRetainedImage) (*AgentRetainedImage, error) {
 	var retained *AgentRetainedImage
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
@@ -292,7 +314,7 @@ func (s *PGStore) BeginAgentSessionRetention(ctx context.Context, sessionID stri
 			  AND (t.retention IN ('', 'lost') OR (t.retention = 'continued' AND s.editor_sandbox_id = $4))
 			  AND ((s.turns = $3 AND s.phase IN ('completed', 'failed') AND s.sandbox_id = $4)
 			    OR (s.turns = $3 AND s.phase = 'resuming' AND s.sandbox_id = '' AND s.editor_sandbox_id = $4)
-			    OR (s.turns = $3 + 1 AND s.phase = 'redispatching' AND EXISTS (
+			    OR (s.turns = $3 + 1 AND (s.phase = 'redispatching' OR `+endedWhileStartingSQL+`) AND EXISTS (
 			          SELECT 1 FROM agent_session_dispatches d
 			          WHERE d.session_id = s.id AND d.turn = s.turns AND d.previous_sandbox_id = $4)))
 			ON CONFLICT (session_id) WHERE state <> 'released' DO NOTHING

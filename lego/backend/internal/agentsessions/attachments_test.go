@@ -231,13 +231,13 @@ func (b bindingStore) CreateAgentSession(ctx context.Context, in store.AgentSess
 	return out, nil
 }
 
-func (b bindingStore) BeginAgentSessionTurn(ctx context.Context, id, prompt, delivery, phase, status string, binding store.AgentAttachmentBinding, output store.AgentTurnOutput, secretNames []string, skills []store.TurnSkill, model *string) (store.AgentSession, error) {
+func (b bindingStore) BeginAgentSessionTurn(ctx context.Context, id, prompt, delivery, phase, status string, binding store.AgentAttachmentBinding, output store.AgentTurnOutput, secretNames []string, skills []store.TurnSkill, model *string, startedBy string) (store.AgentSession, error) {
 	row := b.fakeStore.rows[id]
 	snapshot, err := b.rows.bind(row.WorkspaceID, id, row.Turns+1, binding, true)
 	if err != nil {
 		return store.AgentSession{}, err
 	}
-	out, err := b.fakeStore.BeginAgentSessionTurn(ctx, id, prompt, delivery, phase, status, binding, output, secretNames, skills, model)
+	out, err := b.fakeStore.BeginAgentSessionTurn(ctx, id, prompt, delivery, phase, status, binding, output, secretNames, skills, model, startedBy)
 	if err == nil {
 		b.setSnapshot(id, out.Turns, snapshot)
 	}

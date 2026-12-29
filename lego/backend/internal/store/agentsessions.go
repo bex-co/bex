@@ -17,6 +17,7 @@ limitations under the License.
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,9 +99,15 @@ func (p *AgentSessionTranscriptPart) setRowState(state int16) {
 // its exact wire bytes; this row supplies the role and completeness facts the
 // byte stream itself cannot encode.
 type AgentSessionTurn struct {
-	SessionID           string
-	Turn                int
-	Prompt              string
+	SessionID string
+	Turn      int
+	Prompt    string
+	// StartedBy is the member the turn works for: who created the session,
+	// sent the message or wrote the pull-request comment that started it, and
+	// for a turn another session's agent started, whoever that agent's own turn
+	// works for. "" on a turn from before it was recorded, which counts as the
+	// session creator's.
+	StartedBy           string
 	DeliveryMode        string
 	TranscriptComplete  bool
 	TranscriptTruncated bool
@@ -352,6 +359,9 @@ type AgentSession struct {
 	InitialOutput AgentTurnOutput
 	// InitialSkills is create-only input stored on turn 1 (ADR099 D4); never scanned.
 	InitialSkills []TurnSkill
+	// InitialStartedBy is create-only input: the member turn 1 works for when
+	// that is not CreatedBy; never scanned.
+	InitialStartedBy string
 	// AdmissionLimit is create-only input: when positive, the insert is
 	// refused with ErrAgentSessionAdmissionLimit if the workspace already has
 	// that many active sessions matching AdmissionCount. The count and the
@@ -545,8 +555,8 @@ func (s *PGStore) CreateAgentSession(ctx context.Context, in AgentSession) (Agen
 		}
 		if in.InitialPrompt != "" {
 			_, err = tx.Exec(ctx, `
-				INSERT INTO agent_session_turns (session_id, turn, prompt, delivery_mode, output_schema, output_required, skills)
-				VALUES ($1, 1, $2, '', $3, $4, $5)`, in.ID, in.InitialPrompt, in.InitialOutput.nullable(), in.InitialOutput.Required, turnSkillsJSON(in.InitialSkills))
+				INSERT INTO agent_session_turns (session_id, turn, prompt, delivery_mode, output_schema, output_required, skills, started_by)
+				VALUES ($1, 1, $2, '', $3, $4, $5, $6)`, in.ID, in.InitialPrompt, in.InitialOutput.nullable(), in.InitialOutput.Required, turnSkillsJSON(in.InitialSkills), cmp.Or(in.InitialStartedBy, in.CreatedBy))
 			if err == nil {
 				err = bindAgentAttachments(ctx, tx, in.WorkspaceID, in.ID, 1, in.InitialAttachments)
 			}
@@ -653,9 +663,10 @@ func (s *PGStore) AgentSessionWorkspace(ctx context.Context, id string) (string,
 // the model the turn runs, recorded as the session's agent_config.model ("" removes
 // it) in the same transaction, so a message that switches the model
 // (w10/m516) switches it with the turn it starts and never without one; nil
-// leaves it unchanged.
-func (s *PGStore) BeginAgentSessionTurn(ctx context.Context, id, prompt, deliveryMode, phase, status string, attachments AgentAttachmentBinding, output AgentTurnOutput, secretNames []string, skills []TurnSkill, model *string) (AgentSession, error) {
-	return s.beginAgentSessionTurn(ctx, turnOrigin{}, id, prompt, deliveryMode, phase, status, attachments, output, secretNames, skills, model)
+// leaves it unchanged. startedBy is the member the turn works for
+// (AgentSessionTurn.StartedBy).
+func (s *PGStore) BeginAgentSessionTurn(ctx context.Context, id, prompt, deliveryMode, phase, status string, attachments AgentAttachmentBinding, output AgentTurnOutput, secretNames []string, skills []TurnSkill, model *string, startedBy string) (AgentSession, error) {
+	return s.beginAgentSessionTurn(ctx, turnOrigin{}, id, prompt, deliveryMode, phase, status, attachments, output, secretNames, skills, model, startedBy)
 }
 
 // BeginKeyedAgentSessionTurn is BeginAgentSessionTurn for a direct send that
@@ -663,8 +674,8 @@ func (s *PGStore) BeginAgentSessionTurn(ctx context.Context, id, prompt, deliver
 // key and the request's digest on the turn, so a retried send finds the turn
 // it started. A key an earlier send of the session already used, for a turn or
 // a queued message, is ErrAgentSessionKeyUsed and starts nothing.
-func (s *PGStore) BeginKeyedAgentSessionTurn(ctx context.Context, key, requestHash, id, prompt, deliveryMode, phase, status string, attachments AgentAttachmentBinding, output AgentTurnOutput, secretNames []string, skills []TurnSkill, model *string) (AgentSession, error) {
-	return s.beginAgentSessionTurn(ctx, turnOrigin{key: key, requestHash: requestHash}, id, prompt, deliveryMode, phase, status, attachments, output, secretNames, skills, model)
+func (s *PGStore) BeginKeyedAgentSessionTurn(ctx context.Context, key, requestHash, id, prompt, deliveryMode, phase, status string, attachments AgentAttachmentBinding, output AgentTurnOutput, secretNames []string, skills []TurnSkill, model *string, startedBy string) (AgentSession, error) {
+	return s.beginAgentSessionTurn(ctx, turnOrigin{key: key, requestHash: requestHash}, id, prompt, deliveryMode, phase, status, attachments, output, secretNames, skills, model, startedBy)
 }
 
 // BeginQueuedAgentSessionTurn is BeginAgentSessionTurn for a turn that
@@ -675,8 +686,8 @@ func (s *PGStore) BeginKeyedAgentSessionTurn(ctx context.Context, key, requestHa
 // caller read the message when it claimed it: prompt and author are that
 // copy, and a message edited since is ErrQueuedMessageChanged, so a turn never
 // runs text, or as a member, that is no longer the message's.
-func (s *PGStore) BeginQueuedAgentSessionTurn(ctx context.Context, messageID, author, id, prompt, deliveryMode, phase, status string, attachments AgentAttachmentBinding, output AgentTurnOutput, secretNames []string, skills []TurnSkill, model *string) (AgentSession, error) {
-	return s.beginAgentSessionTurn(ctx, turnOrigin{queuedMessageID: messageID, queuedAuthor: author}, id, prompt, deliveryMode, phase, status, attachments, output, secretNames, skills, model)
+func (s *PGStore) BeginQueuedAgentSessionTurn(ctx context.Context, messageID, author, id, prompt, deliveryMode, phase, status string, attachments AgentAttachmentBinding, output AgentTurnOutput, secretNames []string, skills []TurnSkill, model *string, startedBy string) (AgentSession, error) {
+	return s.beginAgentSessionTurn(ctx, turnOrigin{queuedMessageID: messageID, queuedAuthor: author}, id, prompt, deliveryMode, phase, status, attachments, output, secretNames, skills, model, startedBy)
 }
 
 // turnOrigin is what a turn's begin records or checks beyond the session's
@@ -688,7 +699,7 @@ type turnOrigin struct {
 	key, requestHash              string
 }
 
-func (s *PGStore) beginAgentSessionTurn(ctx context.Context, origin turnOrigin, id, prompt, deliveryMode, phase, status string, attachments AgentAttachmentBinding, output AgentTurnOutput, secretNames []string, skills []TurnSkill, model *string) (AgentSession, error) {
+func (s *PGStore) beginAgentSessionTurn(ctx context.Context, origin turnOrigin, id, prompt, deliveryMode, phase, status string, attachments AgentAttachmentBinding, output AgentTurnOutput, secretNames []string, skills []TurnSkill, model *string, startedBy string) (AgentSession, error) {
 	prompt = storable(prompt)
 	var out AgentSession
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
@@ -721,9 +732,9 @@ func (s *PGStore) beginAgentSessionTurn(ctx context.Context, origin turnOrigin, 
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO agent_session_turns (session_id, turn, prompt, delivery_mode, output_schema, output_required, skills, idempotency_key, request_hash)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''))`,
-			id, turns+1, prompt, deliveryMode, output.nullable(), output.Required, turnSkillsJSON(skills), origin.key, origin.requestHash); err != nil {
+			INSERT INTO agent_session_turns (session_id, turn, prompt, delivery_mode, output_schema, output_required, skills, idempotency_key, request_hash, started_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), $10)`,
+			id, turns+1, prompt, deliveryMode, output.nullable(), output.Required, turnSkillsJSON(skills), origin.key, origin.requestHash, startedBy); err != nil {
 			return err
 		}
 		if err := bindAgentAttachments(ctx, tx, workspaceID, id, turns+1, attachments); err != nil {
@@ -798,7 +809,7 @@ func enforceAgentSessionPromptQuota(ctx context.Context, tx pgx.Tx, sessionID, p
 }
 
 // agentSessionTurnColumns are the columns of a turn before its retention.
-const agentSessionTurnColumns = `session_id, turn, prompt, delivery_mode,
+const agentSessionTurnColumns = `session_id, turn, prompt, started_by, delivery_mode,
 		       transcript_complete, transcript_truncated, truncation_reason,
 		       created_at, started_at, completed_at, attachments,
 		       output_schema, output_required, result, result_final, result_redacted, skills, interrupted, interrupt_requested_at`
@@ -865,7 +876,7 @@ func (s *PGStore) agentSessionTurns(ctx context.Context, query, sessionID string
 	out := make([]AgentSessionTurn, 0)
 	for rows.Next() {
 		var turn AgentSessionTurn
-		if err := rows.Scan(&turn.SessionID, &turn.Turn, &turn.Prompt, &turn.DeliveryMode,
+		if err := rows.Scan(&turn.SessionID, &turn.Turn, &turn.Prompt, &turn.StartedBy, &turn.DeliveryMode,
 			&turn.TranscriptComplete, &turn.TranscriptTruncated, &turn.TruncationReason,
 			&turn.CreatedAt, &turn.StartedAt, &turn.CompletedAt, &turn.Attachments,
 			&turn.OutputSchema, &turn.OutputRequired, &turn.Result, &turn.ResultFinal, &turn.ResultRedacted, &turn.Skills, &turn.Interrupted, &turn.InterruptRequestedAt,
@@ -1566,6 +1577,74 @@ func finalizeAgentSessionTx(ctx context.Context, tx pgx.Tx, id, phase, headSHA, 
 	}
 	fact, err := stampTerminalTurn(ctx, tx, id, out.Turns, out.UpdatedAt)
 	return out, fact, err
+}
+
+// EndedAgentTurn is a turn EndMemberAgentTurns ended: its session as the end
+// left it, and the turn's timing for metrics.
+type EndedAgentTurn struct {
+	Session AgentSession
+	Fact    TerminalTurnFact
+}
+
+// startedByAnySQL holds for a turn t of the session s, or a session with no
+// turn yet, that works for one of the subjects in $2.
+const startedByAnySQL = `COALESCE(NULLIF(t.started_by, ''), s.created_by) = ANY($2)`
+
+// EndMemberAgentTurns ends as failed, for failure, the turn of every session
+// in workspaceID that is starting or running for one of starters
+// (AgentSessionTurn.StartedBy), and returns what it ended. Only the turn ends:
+// the session takes the next message. A session that resume is starting a
+// sandbox for (resuming) runs no turn, so it is left alone.
+//
+// Each session is decided again under its row lock, in a transaction of its
+// own, so a turn someone else started since the list is never ended. The first
+// failure stops the pass and is returned with what was ended before it; a
+// repeat ends the rest.
+func (s *PGStore) EndMemberAgentTurns(ctx context.Context, workspaceID string, starters []string, failure AgentSessionFailure) ([]EndedAgentTurn, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT s.id FROM agent_sessions s
+		LEFT JOIN agent_session_turns t ON t.session_id = s.id AND t.turn = s.turns
+		WHERE s.workspace_id = $1 AND s.phase IN ('creating','running','redispatching') AND `+startedByAnySQL+`
+		ORDER BY s.id`, workspaceID, starters)
+	if err != nil {
+		return nil, err
+	}
+	sessionIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	var ended []EndedAgentTurn
+	for _, id := range sessionIDs {
+		var one EndedAgentTurn
+		err := s.withTx(ctx, func(tx pgx.Tx) error {
+			// The lock first, and the turn in a statement of its own: only a
+			// snapshot taken under the lock sees a turn begun while it waited.
+			if err := tx.QueryRow(ctx, `SELECT id FROM agent_sessions
+				WHERE id = $1 AND phase IN ('creating','running','redispatching') FOR UPDATE`, id).Scan(new(string)); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `SELECT s.id FROM agent_sessions s
+				LEFT JOIN agent_session_turns t ON t.session_id = s.id AND t.turn = s.turns
+				WHERE s.id = $1 AND `+startedByAnySQL, id, starters).Scan(new(string)); err != nil {
+				return err
+			}
+			var err error
+			if one.Session, one.Fact, err = finalizeAgentSessionTx(ctx, tx, id, "failed", "", "", failure.Reason); err != nil {
+				return err
+			}
+			one.Session.FailureReasonCode = failure.Code
+			_, err = tx.Exec(ctx, `UPDATE agent_sessions SET failure_reason_code = $2 WHERE id = $1`, id, failure.Code)
+			return err
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue // the turn ended, or another began, since the list
+		}
+		if err != nil {
+			return ended, classify("agent session", err)
+		}
+		ended = append(ended, one)
+	}
+	return ended, nil
 }
 
 // RecordAgentSessionPullRequest persists the draft PR the agent just opened or

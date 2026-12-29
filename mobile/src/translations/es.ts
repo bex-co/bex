@@ -915,6 +915,10 @@ export const es = {
       notFoundBody:
         "Esta sesión no existe en este espacio de trabajo o no tienes acceso a ella.",
       failure: "Fallo",
+      failureReasons: {
+        AGENT_SESSION_STARTER_LOST_ACCESS:
+          "Se detuvo porque la persona que inició este turno ya no puede iniciar turnos del agente en este espacio de trabajo. Un desarrollador o un administrador puede enviar un mensaje para continuar.",
+      },
       deliveryNote: "Los cambios no se entregaron por completo",
       pullRequest: "Pull request",
       draftPr: "Pull request en borrador",

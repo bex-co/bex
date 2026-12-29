@@ -75,6 +75,7 @@ var classifiedDigestFields = map[string]map[string]string{
 		"Takeover":            "server-set (json:\"-\"); digested by pull request number",
 		"Review":              "server-set (json:\"-\"); digested by pull request number",
 		"platformKey":         "internal: marks a platform-minted key; shapes key validation only",
+		"startedBy":           "internal: whom an agent's child works for; a replay returns the first child, whoever the retrying turn works for",
 		"invalid":             "internal: an adapter-unreadable argument, refused before any digest is recorded",
 	},
 	"AgentConfig": {
@@ -95,6 +96,7 @@ var classifiedDigestFields = map[string]map[string]string{
 		"IdempotencyKey":      "the key itself, never digested",
 		"mode":                "server-set by bex's own callers (queue vs yield), never client-shaped",
 		"queuedMessageID":     "server-set by the dispatcher; a delivering send takes no digest",
+		"startedBy":           "internal: whom a parent's agent's message works for; such a send carries no key",
 		"invalid":             "internal: an adapter-unreadable argument, refused before any digest is recorded",
 		"EgressAllowlist":     "digested; case, order and repetition normalized in the digest (pinned in TestSteerRequestHashNormalizesSetLikeLists)",
 		"AttachmentIDs":       "digested; order normalized in the digest (pinned there)",

@@ -336,6 +336,7 @@ var accountDeletionDispositions = map[string]string{
 	"agent_automations.app_client_id":              "retain: OAuth application provenance shared across users, compared with oauth_revocations before each run; never a bearer secret",
 	"agent_automations.created_by":                 "anonymize: CleanupAccountSubject replaces the creator; the marker is no member, so the scheduler pauses the automation as creator_lost_access (ADR101)",
 	"agent_sessions.created_by":                    "anonymize: CleanupAccountSubject replaces the creator; the marker is no member, so the session can no longer spawn children (ADR102 D9)",
+	"agent_session_turns.started_by":               "anonymize: CleanupAccountSubject replaces the member the turn worked for (ADR047 D12)",
 	"alert_email_events.member_subject":            "cascade: subject again, null for the workspace's own email (w39/m6)",
 	"alert_email_streams.member_subject":           "cascade: subject again, null for the workspace's own email (w39/m6)",
 	"alert_email_events.subject":                   "cascade: membership deletion removes failure-alert dedupe records",

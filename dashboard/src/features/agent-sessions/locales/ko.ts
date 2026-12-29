@@ -477,6 +477,8 @@ const koAgentSessions: Record<string, string> = {
     "이 워크스페이스가 이번 달 에이전트 모델 지출 한도에 도달했습니다. 관리자가 설정 → 에이전트에서 한도를 올릴 수 있으며, 매월 1일(UTC)에 초기화됩니다.",
   "agentSessions.failureRepoNotConnected":
     "이 워크스페이스의 GitHub 연결로 세션의 저장소에 더 이상 접근할 수 없어 bex가 저장소를 클론하지 못했습니다. 계정 설정 → 연동에서 다시 연결한 후 다시 시도하세요.",
+  "agentSessions.failureStarterLostAccess":
+    "이 턴을 시작한 사용자가 이 워크스페이스에서 더 이상 에이전트 턴을 시작할 수 없어 중지되었습니다. 개발자 또는 관리자가 메시지를 보내 계속할 수 있습니다.",
   "agentSessions.failureBalanceDue":
     "이 워크스페이스의 결제에 실패했습니다. 결제에서 미결제 청구서를 결제한 후 새 세션을 시작하세요.",
   "agentSessions.failureProviderScheduleHint":

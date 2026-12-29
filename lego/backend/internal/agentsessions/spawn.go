@@ -17,6 +17,7 @@ limitations under the License.
 package agentsessions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -115,6 +116,9 @@ func (s *Service) SpawnChild(ctx context.Context, parentSessionID string, req Sp
 	if req.IdempotencyKey != nil {
 		create.IdempotencyKey, create.platformKey = new(spawnKeyPrefix+parent.ID+":"+*req.IdempotencyKey), true
 	}
+	if create.startedBy, err = s.turnStarter(ctx, parent); err != nil {
+		return View{}, err
+	}
 	// Act as the person who started the parent (ADR101 D4's rule).
 	id, err := s.backgroundIdentity(ctx, parent.CreatedBy)
 	if err != nil {
@@ -129,6 +133,15 @@ func (s *Service) SpawnChild(ctx context.Context, parentSessionID string, req Sp
 			"the person who started this session can no longer start sessions in this workspace", nil)
 	}
 	return view, err
+}
+
+// turnStarter is the member session's current turn works for
+// (store.AgentSessionTurn.StartedBy). What the turn's agent starts works for
+// them too, though it acts as the session's creator: it ends when they may
+// start no more turns, and goes on when only the creator may not.
+func (s *Service) turnStarter(ctx context.Context, session store.AgentSession) (string, error) {
+	turn, err := s.turnLoader(ctx, session.ID, session.Turns)()
+	return cmp.Or(turn.StartedBy, session.CreatedBy), err
 }
 
 // childRepo is the repository a child works in: the parent's own.
@@ -229,7 +242,11 @@ func (s *Service) MessageChildSession(ctx context.Context, envelope agentsession
 	if err != nil {
 		return agentsession.ChildView{}, err
 	}
-	view, err := s.Steer(creatorCtx, SteerRequest{SessionID: envelope.ChildID, Prompt: envelope.Message.Prompt})
+	startedBy, err := s.turnStarter(ctx, parent)
+	if err != nil {
+		return agentsession.ChildView{}, childRefusal(parent.ID, "messaged", err)
+	}
+	view, err := s.Steer(creatorCtx, SteerRequest{SessionID: envelope.ChildID, Prompt: envelope.Message.Prompt, startedBy: startedBy})
 	if err != nil {
 		return agentsession.ChildView{}, childRefusal(parent.ID, "messaged", err)
 	}

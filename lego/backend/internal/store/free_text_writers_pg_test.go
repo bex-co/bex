@@ -286,7 +286,7 @@ var freeTextWriters = []struct {
 	}},
 	{"BeginAgentSessionTurn", "agent_session_turns.prompt", func(f *freeTextRows) (wrote, error) {
 		id := f.session("completed")
-		_, err := f.st.BeginAgentSessionTurn(f.ctx, id, unstorable, "", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, nil)
+		_, err := f.st.BeginAgentSessionTurn(f.ctx, id, unstorable, "", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, nil, "")
 		return wrote{"agent_session_turns": "turn = 2 AND session_id = '" + id + "'"}, err
 	}},
 	{"RecordAgentSessionResult", "agent_session_turns.result", func(f *freeTextRows) (wrote, error) {

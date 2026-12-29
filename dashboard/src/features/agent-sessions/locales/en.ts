@@ -1726,6 +1726,12 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     description:
       "Failure callout for AGENT_SESSION_REPO_NOT_CONNECTED: the repository was disconnected after the session was created. A button beside it opens Account Settings → Integrations",
   },
+  "agentSessions.failureStarterLostAccess": {
+    message:
+      "Stopped because the person who started this turn can no longer start agent turns in this workspace. A Developer or Admin can send a message to continue.",
+    description:
+      "Failure callout for AGENT_SESSION_STARTER_LOST_ACCESS: the turn was stopped because the member who started it was removed from the workspace or given a role that cannot start agent turns",
+  },
   "agentSessions.failureBalanceDue": {
     message:
       "A payment for this workspace failed. Pay the outstanding invoice in Billing, then start a new session.",

@@ -80,7 +80,7 @@ type Store interface {
 	// SetAgentSessionGitHubCLI sets or removes (nil) the session's own `gh`
 	// binding (w10/m599); an archived session comes back unchanged.
 	SetAgentSessionGitHubCLI(context.Context, string, *bool) (store.AgentSession, error)
-	BeginAgentSessionTurn(context.Context, string, string, string, string, string, store.AgentAttachmentBinding, store.AgentTurnOutput, []string, []store.TurnSkill, *string) (store.AgentSession, error)
+	BeginAgentSessionTurn(context.Context, string, string, string, string, string, store.AgentAttachmentBinding, store.AgentTurnOutput, []string, []store.TurnSkill, *string, string) (store.AgentSession, error)
 	// RecordAgentSessionResult stores the structured result submitted for the
 	// session's current turn (ADR094 D5); false when the turn takes none.
 	RecordAgentSessionResult(ctx context.Context, sessionID string, turn int, result json.RawMessage, final bool) (bool, error)
@@ -96,6 +96,9 @@ type Store interface {
 	// AgentSessionModelFailures are the provider's 5xx and 429 statuses the
 	// model proxy reported for the turn (w9/m1195).
 	AgentSessionModelFailures(ctx context.Context, sessionID string, turn int) ([]int, error)
+	// EndMemberAgentTurns ends as failed the turn of every session in the
+	// workspace that is starting or running for one of starters.
+	EndMemberAgentTurns(ctx context.Context, workspaceID string, starters []string, failure store.AgentSessionFailure) ([]store.EndedAgentTurn, error)
 	DeleteAgentSession(context.Context, string) error
 	// Parent and child sessions (ADR102): a whole tree, the descendant check,
 	// the sessions a cancel must cancel, the recorded cancel cause, and the
@@ -845,7 +848,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 		MaxSpendMicroUSD: ceiling, SecretNames: secrets.names,
 		IdempotencyKey: idemKey, IdempotencyHash: idemHash,
 		AutomationID: req.AutomationID, ParentSessionID: parentID,
-		CreatedBy: caller,
+		CreatedBy: caller, InitialStartedBy: req.startedBy,
 		InitialAttachments: store.AgentAttachmentBinding{
 			IDs: req.AttachmentIDs, Caller: caller,
 		},
@@ -2437,25 +2440,28 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	if record.Phase == PhaseFailed {
 		previousFailure = record.FailureReason
 	}
-	attachmentCaller := core.SubjectFrom(ctx)
-	if req.queuedMessageID == "" {
-		if attachmentCaller, err = s.actingSubject(ctx, false); err != nil {
-			return View{}, err
-		}
+	sender, err := s.actingSubject(ctx, false)
+	if err != nil {
+		return View{}, err
+	}
+	attachmentCaller := sender
+	if req.queuedMessageID != "" {
+		attachmentCaller = core.SubjectFrom(ctx)
 	}
 	binding := store.AgentAttachmentBinding{IDs: req.AttachmentIDs, Caller: attachmentCaller}
+	startedBy := cmp.Or(req.startedBy, sender)
 	var begun store.AgentSession
 	switch {
 	case req.queuedMessageID != "":
 		// The same transaction that starts the turn marks the message
 		// delivered, so it starts one turn however often it is attempted. It
 		// refuses a message edited since its claim: the author is the claim's.
-		begun, err = s.Queue.BeginQueuedAgentSessionTurn(ctx, req.queuedMessageID, core.SubjectFrom(ctx), record.ID, prompt, DeliveryRedispatch, PhaseRedispatching, "redispatching", binding, output, secretNames, skills, turnModel)
+		begun, err = s.Queue.BeginQueuedAgentSessionTurn(ctx, req.queuedMessageID, core.SubjectFrom(ctx), record.ID, prompt, DeliveryRedispatch, PhaseRedispatching, "redispatching", binding, output, secretNames, skills, turnModel, startedBy)
 	case keyHash != "":
 		// The key and its digest are recorded with the turn, so a retry finds it.
-		begun, err = s.Queue.BeginKeyedAgentSessionTurn(ctx, key, keyHash, record.ID, prompt, DeliveryRedispatch, PhaseRedispatching, "redispatching", binding, output, secretNames, skills, turnModel)
+		begun, err = s.Queue.BeginKeyedAgentSessionTurn(ctx, key, keyHash, record.ID, prompt, DeliveryRedispatch, PhaseRedispatching, "redispatching", binding, output, secretNames, skills, turnModel, startedBy)
 	default:
-		begun, err = s.Store.BeginAgentSessionTurn(ctx, record.ID, prompt, DeliveryRedispatch, PhaseRedispatching, "redispatching", binding, output, secretNames, skills, turnModel)
+		begun, err = s.Store.BeginAgentSessionTurn(ctx, record.ID, prompt, DeliveryRedispatch, PhaseRedispatching, "redispatching", binding, output, secretNames, skills, turnModel, startedBy)
 	}
 	// A send under the same key may have won the race: this one is its retry.
 	if view, done, replayErr := s.replayOnKeyUsed(ctx, record, key, keyHash, err); done {

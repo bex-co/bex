@@ -205,11 +205,11 @@ func (q *fakeQueueStore) MoveQueuedAgentMessage(_ context.Context, sessionID, me
 	return nil, store.ErrNotFound
 }
 
-func (q *fakeQueueStore) BeginQueuedAgentSessionTurn(context.Context, string, string, string, string, string, string, string, store.AgentAttachmentBinding, store.AgentTurnOutput, []string, []store.TurnSkill, *string) (store.AgentSession, error) {
+func (q *fakeQueueStore) BeginQueuedAgentSessionTurn(context.Context, string, string, string, string, string, string, string, store.AgentAttachmentBinding, store.AgentTurnOutput, []string, []store.TurnSkill, *string, string) (store.AgentSession, error) {
 	return store.AgentSession{}, errors.New("not implemented")
 }
 
-func (q *fakeQueueStore) BeginKeyedAgentSessionTurn(context.Context, string, string, string, string, string, string, string, store.AgentAttachmentBinding, store.AgentTurnOutput, []string, []store.TurnSkill, *string) (store.AgentSession, error) {
+func (q *fakeQueueStore) BeginKeyedAgentSessionTurn(context.Context, string, string, string, string, string, string, string, store.AgentAttachmentBinding, store.AgentTurnOutput, []string, []store.TurnSkill, *string, string) (store.AgentSession, error) {
 	return store.AgentSession{}, errors.New("not implemented")
 }
 

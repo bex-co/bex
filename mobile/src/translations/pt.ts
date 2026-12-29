@@ -903,6 +903,10 @@ export const pt = {
       notFoundBody:
         "Esta sessão não existe neste workspace ou você não tem acesso a ela.",
       failure: "Falha",
+      failureReasons: {
+        AGENT_SESSION_STARTER_LOST_ACCESS:
+          "Parou porque a pessoa que iniciou este turno não pode mais iniciar turnos do agente neste workspace. Um desenvolvedor ou administrador pode enviar uma mensagem para continuar.",
+      },
       deliveryNote: "Alterações não totalmente entregues",
       pullRequest: "Pull request",
       draftPr: "Pull request em rascunho",

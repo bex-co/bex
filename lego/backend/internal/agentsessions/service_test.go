@@ -635,7 +635,7 @@ func (f *fakeStore) CreateAgentSession(ctx context.Context, in store.AgentSessio
 	return in, nil
 }
 
-func (f *fakeStore) BeginAgentSessionTurn(_ context.Context, id, prompt, delivery, phase, status string, _ store.AgentAttachmentBinding, output store.AgentTurnOutput, secretNames []string, skills []store.TurnSkill, model *string) (store.AgentSession, error) {
+func (f *fakeStore) BeginAgentSessionTurn(_ context.Context, id, prompt, delivery, phase, status string, _ store.AgentAttachmentBinding, output store.AgentTurnOutput, secretNames []string, skills []store.TurnSkill, model *string, _ string) (store.AgentSession, error) {
 	row, ok := f.rows[id]
 	if !ok {
 		return store.AgentSession{}, store.ErrNotFound
@@ -940,6 +940,9 @@ func (f *fakeStore) RecordAgentSessionDispatch(_ context.Context, id, sandboxID,
 		}
 	}
 	return row, nil
+}
+func (f *fakeStore) EndMemberAgentTurns(context.Context, string, []string, store.AgentSessionFailure) ([]store.EndedAgentTurn, error) {
+	return nil, nil
 }
 func (f *fakeStore) FinalizeAgentSession(_ context.Context, id, phase, headSHA, deliveryNote, failureReason string) (store.AgentSession, store.TerminalTurnFact, error) {
 	row, ok := f.rows[id]

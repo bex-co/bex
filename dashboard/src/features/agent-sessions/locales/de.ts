@@ -509,6 +509,8 @@ const deAgentSessions: Record<string, string> = {
     "Dieser Workspace hat sein Ausgabenlimit für Agent-Modelle für den Monat erreicht. Ein Admin kann das Limit unter Einstellungen → Agents erhöhen, oder es wird am 1. (UTC) zurückgesetzt.",
   "agentSessions.failureRepoNotConnected":
     "Die GitHub-Verbindungen dieses Workspace erreichen das Repository der Sitzung nicht mehr, daher konnte bex es nicht klonen. Verbinde es unter Kontoeinstellungen → Integrationen erneut und versuche es dann noch einmal.",
+  "agentSessions.failureStarterLostAccess":
+    "Beendet, weil die Person, die diesen Durchgang gestartet hat, in diesem Workspace keine Agent-Durchgänge mehr starten darf. Ein Entwickler oder Admin kann eine Nachricht senden, um fortzufahren.",
   "agentSessions.failureBalanceDue":
     "Eine Zahlung für diesen Workspace ist fehlgeschlagen. Bezahle die offene Rechnung unter Abrechnung und starte dann eine neue Sitzung.",
   "agentSessions.failureProviderScheduleHint":

@@ -260,6 +260,10 @@ type CreateRequest struct {
 	// takeover, a review or an automation run), which may use the namespaces a client
 	// key may not.
 	platformKey bool
+	// startedBy is the member the first turn works for when that is not the
+	// session's creator: the one the spawning agent's own turn works for
+	// (Service.turnStarter). No surface reads it.
+	startedBy string
 	// invalid is an argument the GraphQL adapter could not read (an
 	// outputSchema that is no JSON object), refused once the caller is
 	// authorized, so a caller with no access reads that refusal
@@ -306,6 +310,9 @@ type SteerRequest struct {
 	// delivered in the transaction that starts it.
 	mode            steerMode
 	queuedMessageID string
+	// startedBy is CreateRequest's, for a message a parent's agent sends its
+	// child; "" is the caller.
+	startedBy string
 	// invalid is CreateRequest's: an argument the GraphQL adapter could not
 	// read, refused once the caller is authorized.
 	invalid         error

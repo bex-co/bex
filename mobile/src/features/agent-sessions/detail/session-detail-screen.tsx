@@ -34,7 +34,7 @@ import {
   type OnMissing,
 } from "@/features/resources/missing-resource";
 import { isCancelablePhase, sessionPhaseView } from "../lifecycle";
-import { pullRequestText, sessionName } from "../session-text";
+import { pullRequestText, sessionFailure, sessionName } from "../session-text";
 import { isGitHubPrUrl } from "./github-links";
 import { sessionDetailPollIntervalMs } from "./session-detail-refresh";
 
@@ -234,7 +234,7 @@ function SessionDetail({
                   accessibilityRole="alert"
                   style={[styles.body, { color: theme.error }]}
                 >
-                  {session.failureReason}
+                  {sessionFailure(t, session)}
                 </Text>
               </DashboardCard>
             ) : null}

@@ -173,8 +173,9 @@ type Service struct {
 	// Sessions cancels the agent sessions a departing member started in this
 	// workspace, directly or through the API keys Keys just disposed of
 	// (w5/186): their running turns would otherwise keep minting git and model
-	// credentials until the turn timeout. Nil means agent sessions are not
-	// wired.
+	// credentials until the turn timeout. It also ends the turns they started
+	// on colleagues' sessions, and every running turn of a member whose new
+	// role may start none. Nil means agent sessions are not wired.
 	Sessions MemberSessionCanceler
 	// OrgTuples keeps OpenFGA's org role tuples in step with org membership
 	// (w7/m464, ADR115 D5). Nil when authz is disabled.
@@ -182,10 +183,14 @@ type Service struct {
 }
 
 // MemberSessionCanceler is the members service's seam to agent-session
-// teardown, satisfied by *agentsessions.Service. creators are the subjects
-// whose sessions end: the member and the client ids of their keys.
+// teardown, satisfied by agentsessions.MemberExit. creators and starters are
+// the subjects whose sessions or turns end: the member and, on an exit, the
+// client ids of their keys. CancelMemberSessions ends the sessions they
+// created; EndMemberTurns only the running turns they started, whoever's
+// session each is on.
 type MemberSessionCanceler interface {
 	CancelMemberSessions(ctx context.Context, workspaceID string, creators []string) error
+	EndMemberTurns(ctx context.Context, workspaceID string, starters []string) error
 }
 
 // MemberKeyDisposer is the members service's seam to machine-credential
@@ -1384,6 +1389,10 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 				return MemberView{}, err
 			}
 		}
+		// The stop below may have failed the first time as well.
+		if err := s.endTurnsWithoutCreate(ctx, workspaceID, subject, role); err != nil {
+			return MemberView{}, err
+		}
 		return s.mutatedMemberView(ctx, workspaceID, m)
 	}
 	tenant, err := s.Store.GetTenant(ctx, workspaceID)
@@ -1435,8 +1444,23 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 		return MemberView{}, err
 	}
 	s.RecordMemberRoleChanged(ctx, workspaceID, subject, m.Role, role)
+	// Last, so the member can start no other turn and the change, which stands
+	// even if this fails, is on record. A retry lands in the branch above.
+	if err := s.endTurnsWithoutCreate(ctx, workspaceID, subject, role); err != nil {
+		return MemberView{}, err
+	}
 	m.Role = role
 	return s.mutatedMemberView(ctx, workspaceID, m)
+}
+
+// endTurnsWithoutCreate ends the member's running agent turns when role may
+// start none (can_create: Admin and Developer). Only their turns end: the
+// sessions stay, and colleagues' turns go on.
+func (s *Service) endTurnsWithoutCreate(ctx context.Context, workspaceID, subject, role string) error {
+	if role == "admin" || role == "developer" {
+		return nil
+	}
+	return endMemberTurns(ctx, s.Sessions, workspaceID, []string{subject})
 }
 
 // reconcileQueuedRole applies the exact source-of-truth role, then acknowledges
@@ -1625,11 +1649,11 @@ func (s *Service) Remove(ctx context.Context, workspaceID, member string) error 
 //     would strand a stale tuple the retry can no longer reach (the member is
 //     gone, GetTenantMember 404s). The revoke error is SURFACED, not discarded.
 //     Then stop the agent sessions the member started here, directly or
-//     through the keys step 1 revoked (w5/186): a running turn keeps minting
-//     credentials. After the keys and the role, so neither can start another;
-//     before the row, so a failure leaves a member a retry can find. (A retry
-//     no longer knows the revoked keys' ids; the stop fails only on a
-//     database error.)
+//     through the keys step 1 revoked (w5/186), and their turns on colleagues'
+//     sessions: a running turn keeps minting credentials. After the keys and
+//     the role, so neither can start another; before the row, so a failure
+//     leaves a member a retry can find. (A retry no longer knows the revoked
+//     keys' ids; the stop fails only on a database error.)
 //  3. Delete the row. For the workspace's creator the store ends the
 //     onboarding binding in the same transaction (w5/m372).
 //  4. For an admin, revoke the admin tuple once more. Onboarding re-grants a
@@ -1648,7 +1672,7 @@ func (s *Service) endMembership(
 	if err := s.revokeRoleErr(ctx, workspaceID, "user:"+subject, role); err != nil {
 		return 0, err
 	}
-	if err := cancelMemberSessions(ctx, s.Sessions, workspaceID, append([]string{subject}, revokedKeys...)); err != nil {
+	if err := stopMemberAgents(ctx, s.Sessions, workspaceID, append([]string{subject}, revokedKeys...)); err != nil {
 		return 0, err
 	}
 	if err := s.Store.RemoveMember(ctx, workspaceID, subject); err != nil {
@@ -1802,10 +1826,10 @@ type AccountOffboarder struct {
 	Store     AccountMemberStore
 	Revoker   RoleRevoker
 	Workspace core.WorkspaceResolver
-	// Sessions cancels the deleting account's agent sessions in a workspace
-	// that survives it (w5/186), as a membership exit does. The account's keys
-	// were disposed of before this runs, so sessions a key started are not
-	// found here.
+	// Sessions stops the deleting account's agent sessions and turns in a
+	// workspace that survives it (w5/186), as a membership exit does. The
+	// account's keys were disposed of before this runs, so sessions a key
+	// started are not found here.
 	Sessions MemberSessionCanceler
 }
 
@@ -1825,7 +1849,7 @@ func (a AccountOffboarder) Remove(ctx context.Context, workspaceID, subject stri
 			return fmt.Errorf("revoke %s from workspace %s: %w", subject, workspaceID, err)
 		}
 	}
-	if err := cancelMemberSessions(ctx, a.Sessions, workspaceID, []string{subject}); err != nil {
+	if err := stopMemberAgents(ctx, a.Sessions, workspaceID, []string{subject}); err != nil {
 		return err
 	}
 	if err := a.Store.RemoveAccountMember(ctx, workspaceID, subject); err != nil {
@@ -1843,14 +1867,28 @@ func (a AccountOffboarder) Remove(ctx context.Context, workspaceID, subject stri
 	return nil
 }
 
-// cancelMemberSessions stops the agent sessions creators started in
-// workspaceID; a nil canceler means agent sessions are not wired.
-func cancelMemberSessions(ctx context.Context, c MemberSessionCanceler, workspaceID string, creators []string) error {
+// stopMemberAgents stops what works for a departing member in workspaceID:
+// the agent sessions subjects (the member and their keys) started, and the
+// turns they started on anyone else's. A nil canceler means agent sessions are
+// not wired.
+func stopMemberAgents(ctx context.Context, c MemberSessionCanceler, workspaceID string, subjects []string) error {
 	if c == nil {
 		return nil
 	}
-	if err := c.CancelMemberSessions(ctx, workspaceID, creators); err != nil {
-		return fmt.Errorf("stop the agent sessions %s started in workspace %s: %w", creators[0], workspaceID, err)
+	if err := c.CancelMemberSessions(ctx, workspaceID, subjects); err != nil {
+		return fmt.Errorf("stop the agent sessions %s started in workspace %s: %w", subjects[0], workspaceID, err)
+	}
+	return endMemberTurns(ctx, c, workspaceID, subjects)
+}
+
+// endMemberTurns ends the running agent turns starters started in
+// workspaceID, on their own sessions and on colleagues'.
+func endMemberTurns(ctx context.Context, c MemberSessionCanceler, workspaceID string, starters []string) error {
+	if c == nil {
+		return nil
+	}
+	if err := c.EndMemberTurns(ctx, workspaceID, starters); err != nil {
+		return fmt.Errorf("end the agent turns %s started in workspace %s: %w", starters[0], workspaceID, err)
 	}
 	return nil
 }

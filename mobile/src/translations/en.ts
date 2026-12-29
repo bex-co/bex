@@ -890,6 +890,10 @@ export const en = {
       notFoundBody:
         "This session does not exist in this workspace, or you do not have access to it.",
       failure: "Failure",
+      failureReasons: {
+        AGENT_SESSION_STARTER_LOST_ACCESS:
+          "Stopped because the person who started this turn can no longer start agent turns in this workspace. A Developer or Admin can send a message to continue.",
+      },
       deliveryNote: "Changes not fully delivered",
       pullRequest: "Pull request",
       draftPr: "Draft pull request",

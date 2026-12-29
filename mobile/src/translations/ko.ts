@@ -884,6 +884,10 @@ export const ko = {
       notFoundBody:
         "이 세션이 이 워크스페이스에 존재하지 않거나 접근 권한이 없습니다.",
       failure: "실패",
+      failureReasons: {
+        AGENT_SESSION_STARTER_LOST_ACCESS:
+          "이 턴을 시작한 사용자가 이 워크스페이스에서 더 이상 에이전트 턴을 시작할 수 없어 중지되었습니다. 개발자 또는 관리자가 메시지를 보내 계속할 수 있습니다.",
+      },
       deliveryNote: "변경 사항이 완전히 전달되지 않았습니다",
       pullRequest: "풀 리퀘스트",
       draftPr: "초안 풀 리퀘스트",

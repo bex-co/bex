@@ -453,6 +453,8 @@ const zhAgentSessions: Record<string, string> = {
     "此工作区已达到本月智能体模型支出上限。管理员可以在“设置 → 智能体”中提高上限，或等待每月 1 日（UTC）重置。",
   "agentSessions.failureRepoNotConnected":
     "本工作区的 GitHub 连接已无法访问该会话的仓库，因此 bex 未能克隆它。请在“账户设置 → 集成”中重新连接，然后重试。",
+  "agentSessions.failureStarterLostAccess":
+    "已停止：发起本轮的人已无权在此工作区发起智能体轮次。开发者或管理员可以发送消息继续。",
   "agentSessions.failureBalanceDue":
     "此工作区的一笔付款失败。请在账单页面支付未结发票，然后启动新会话。",
   "agentSessions.failureProviderScheduleHint":

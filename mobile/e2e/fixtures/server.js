@@ -279,6 +279,7 @@ function agentSession() {
     prNumber: null,
     prState: null,
     failureReason: null,
+    failureReasonCode: null,
     deliveryNote: null,
     turns: 2,
     deliveryMode: null,

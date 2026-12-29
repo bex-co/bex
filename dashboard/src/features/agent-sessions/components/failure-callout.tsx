@@ -32,13 +32,15 @@ import { upgradePlanTarget } from "@/features/workspaces/lib/update-plan";
 
 /**
  * The codes whose cause the callout words itself, in the user's language: the
- * model mint's typed refusals (ADR091 D5, D10.3) and a repository the
- * workspace no longer reaches (w9-routine/175).
+ * model mint's typed refusals (ADR091 D5, D10.3), a repository the workspace no
+ * longer reaches (w9-routine/175) and a turn stopped because the member who
+ * started it may start none any more (ADR047 D12).
  */
 const FAILURE_COPY_KEYS: Record<string, string> = {
   AGENT_MODEL_SPEND_CAP_REACHED: "agentSessions.failureSpendCapReached",
   BILLING_BALANCE_DUE: "agentSessions.failureBalanceDue",
   [AGENT_SESSION_REPO_NOT_CONNECTED]: "agentSessions.failureRepoNotConnected",
+  AGENT_SESSION_STARTER_LOST_ACCESS: "agentSessions.failureStarterLostAccess",
 };
 
 export interface FailureCalloutProps {

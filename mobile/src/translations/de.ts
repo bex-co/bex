@@ -916,6 +916,10 @@ export const de = {
       notFoundBody:
         "Diese Sitzung existiert in diesem Workspace nicht oder du hast keinen Zugriff darauf.",
       failure: "Fehler",
+      failureReasons: {
+        AGENT_SESSION_STARTER_LOST_ACCESS:
+          "Beendet, weil die Person, die diesen Durchgang gestartet hat, in diesem Workspace keine Agent-Durchgänge mehr starten darf. Ein Entwickler oder Admin kann eine Nachricht senden, um fortzufahren.",
+      },
       deliveryNote: "Änderungen nicht vollständig übermittelt",
       pullRequest: "Pull Request",
       draftPr: "Draft-Pull-Request",

@@ -207,6 +207,24 @@ describe("FailureCallout", () => {
     ).toBeInTheDocument();
   });
 
+  it("words a turn stopped because its starter lost access, and offers to continue", () => {
+    render(
+      <FailureCallout
+        session={view("failed", {
+          failureReason: "the recorded English sentence",
+          failureReasonCode: "AGENT_SESSION_STARTER_LOST_ACCESS",
+        })}
+      />,
+    );
+    expect(
+      screen.getByText(/can no longer start agent turns in this workspace/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("the recorded English sentence"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
   it("falls back to the lifecycle status for a background-provisioning failure", () => {
     // A dispatch failure stamps the reason on `status`, not `failureReason`.
     render(

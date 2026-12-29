@@ -53,6 +53,10 @@ const (
 	// CreatorRemovedCode is the failureReasonCode of a session canceled because
 	// its creator's membership of the workspace ended (w5/186).
 	CreatorRemovedCode = "AGENT_SESSION_CREATOR_REMOVED"
+	// StarterLostAccessCode is the failureReasonCode of a turn ended because
+	// the member it worked for may no longer start one: their role changed to
+	// one that cannot, or their membership of the workspace ended.
+	StarterLostAccessCode = "AGENT_SESSION_STARTER_LOST_ACCESS"
 	// BranchInUseCode refuses a create or spawn naming a branch another
 	// session in the workspace holds on the same repository (w5/m382).
 	BranchInUseCode = "AGENT_SESSION_BRANCH_IN_USE"
@@ -268,10 +272,10 @@ func (s *Service) recordCancelCause(ctx context.Context, canceled store.AgentSes
 // memberSessionPage bounds one read of a member's unfinished sessions.
 const memberSessionPage = 100
 
-// MemberExit is the trusted adapter the members service ends a departing
-// member's sessions through (w5/186). It is not a Service verb: only the
-// composition root hands it to the members service, whose exit verbs did the
-// authorization.
+// MemberExit is the trusted adapter the members service ends the sessions of
+// a departing member (w5/186), and the turns of one who may start none any
+// more, through. It is not a Service verb: only the composition root hands it
+// to the members service, whose verbs did the authorization.
 type MemberExit struct{ Service *Service }
 
 // CancelMemberSessions cancels every unfinished session that creators (a
@@ -346,6 +350,63 @@ func (m MemberExit) CancelMemberSessions(ctx context.Context, workspaceID string
 		s.recordCancelCause(ctx, canceled, reason, CreatorRemovedCode)
 	}
 	return nil
+}
+
+// starterLostAccess is what a turn EndMemberTurns ended reads. The apps word
+// the code in the reader's language.
+var starterLostAccess = store.AgentSessionFailure{
+	Reason: "Stopped because the person who started this turn can no longer start agent turns in this workspace. A Developer or Admin can send a message to continue.",
+	Code:   StarterLostAccessCode,
+}
+
+// EndMemberTurns ends every running turn in workspaceID that works for one of
+// starters (a member's subject, and on their exit the client ids of the API
+// keys they created), on whoever's session it runs. Unlike
+// CancelMemberSessions it ends the turn and not the session: the turn fails
+// with its reason, its undelivered work is kept as any failed turn's is
+// (ADR047 D12), and a colleague continues the session with a message. A
+// colleague's turn on the member's own session goes on.
+//
+// No per-session check is made. It runs in two passes:
+//
+//  1. Fail every such turn, which stops its mints. A failure here is
+//     returned, so a retry of the membership change ends the rest.
+//  2. Ask each sandbox to stop its agent, as Stop does. Best effort, and in
+//     the background: a failed turn's sandbox mints nothing, and the Completer
+//     closes it, so the sandbox API must not hold the membership change up.
+func (m MemberExit) EndMemberTurns(ctx context.Context, workspaceID string, starters []string) error {
+	s := m.Service
+	starters = slices.DeleteFunc(slices.Clone(starters), func(c string) bool { return c == "" })
+	if s == nil || !s.enabled() || len(starters) == 0 {
+		return nil
+	}
+	ended, err := s.Store.EndMemberAgentTurns(ctx, workspaceID, starters, starterLostAccess)
+	for _, turn := range ended {
+		s.Metrics.observeTerminalTurn(turnOutcomeFailed, turn.Fact)
+		log.Printf("agent-session: ended turn %d of session %s: the member it worked for may start none any more", turn.Fact.Turn, turn.Session.ID)
+	}
+	ended = slices.DeleteFunc(ended, func(turn store.EndedAgentTurn) bool { return turn.Session.SandboxID == "" })
+	if len(ended) > 0 {
+		s.detach(ctx, func(ctx context.Context) { s.stopEndedAgents(ctx, ended) })
+	}
+	if err != nil {
+		return fmt.Errorf("end the turns %v started: %w", starters, err)
+	}
+	return nil
+}
+
+// stopEndedAgents asks the sandbox of each ended turn to stop its agent. The
+// first failure ends the pass, so an unreachable sandbox API costs one timeout,
+// except for a sandbox that is already gone.
+func (s *Service) stopEndedAgents(ctx context.Context, ended []store.EndedAgentTurn) {
+	for _, turn := range ended {
+		session := turn.Session
+		err := s.Sandbox.InterruptSessionTurn(ctx, session.WorkspaceID, session.ID, session.SandboxID, driverTurn(session))
+		if err != nil && !errors.Is(err, core.ErrNotFound) {
+			log.Printf("agent-session: the agents of ended turns are left to the sandbox close (from session %s): %v", session.ID, err)
+			return
+		}
+	}
 }
 
 // Tree is a session tree (ADR102 D8): the root and every session below it.

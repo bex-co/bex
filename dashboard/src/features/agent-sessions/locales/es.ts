@@ -518,6 +518,8 @@ const esAgentSessions: Record<string, string> = {
     "Este espacio de trabajo alcanzó su límite de gasto del modelo del agente para el mes. Un administrador puede subir el límite en Configuración → Agentes, o se restablece el día 1 (UTC).",
   "agentSessions.failureRepoNotConnected":
     "Las conexiones de GitHub de este espacio de trabajo ya no llegan al repositorio de la sesión, así que bex no pudo clonarlo. Vuelve a conectarlo en Configuración de la cuenta → Integraciones e inténtalo de nuevo.",
+  "agentSessions.failureStarterLostAccess":
+    "Se detuvo porque la persona que inició este turno ya no puede iniciar turnos del agente en este espacio de trabajo. Un desarrollador o un administrador puede enviar un mensaje para continuar.",
   "agentSessions.failureBalanceDue":
     "Un pago de este espacio de trabajo falló. Paga la factura pendiente en Facturación y luego inicia una sesión nueva.",
   "agentSessions.failureProviderScheduleHint":

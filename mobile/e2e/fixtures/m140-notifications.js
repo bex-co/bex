@@ -128,6 +128,7 @@
     prUrl: null,
     prNumber: null,
     failureReason: null,
+    failureReasonCode: null,
     turns: 1,
     deliveryMode: "pull_request",
     createdAt: timestamp,

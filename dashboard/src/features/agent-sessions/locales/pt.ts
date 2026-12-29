@@ -518,6 +518,8 @@ const ptAgentSessions: Record<string, string> = {
     "Este workspace atingiu o limite de gastos com o modelo do agente no mês. Um administrador pode aumentar o limite em Configurações → Agentes, ou ele é redefinido no dia 1º (UTC).",
   "agentSessions.failureRepoNotConnected":
     "As conexões do GitHub deste workspace não alcançam mais o repositório da sessão, então a bex não conseguiu cloná-lo. Conecte-o novamente em Configurações da conta → Integrações e tente de novo.",
+  "agentSessions.failureStarterLostAccess":
+    "Parou porque a pessoa que iniciou este turno não pode mais iniciar turnos do agente neste workspace. Um desenvolvedor ou administrador pode enviar uma mensagem para continuar.",
   "agentSessions.failureBalanceDue":
     "Um pagamento deste workspace falhou. Pague a fatura pendente em Faturamento e depois inicie uma nova sessão.",
   "agentSessions.failureProviderScheduleHint":

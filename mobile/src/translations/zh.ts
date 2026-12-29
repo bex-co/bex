@@ -830,6 +830,10 @@ export const zh = {
       notFoundTitle: "未找到会话",
       notFoundBody: "此会话在当前工作区中不存在，或者你没有访问权限。",
       failure: "失败原因",
+      failureReasons: {
+        AGENT_SESSION_STARTER_LOST_ACCESS:
+          "已停止：发起本轮的人已无权在此工作区发起智能体轮次。开发者或管理员可以发送消息继续。",
+      },
       deliveryNote: "改动尚未完全交付",
       pullRequest: "拉取请求",
       draftPr: "草稿拉取请求",

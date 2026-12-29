@@ -534,7 +534,7 @@ func TestRecoveryHoldsTheSandboxOfAnInterruptedSave(t *testing.T) {
 	before := e.session(t)
 	e.finished(t, gitStatus(undeliveredGit))
 	ctx := context.Background()
-	if _, err := e.pg.BeginAgentSessionTurn(ctx, e.id, "carry on", DeliveryRedispatch, PhaseRedispatching, "redispatching", store.AgentAttachmentBinding{}, store.AgentTurnOutput{}, nil, nil, nil); err != nil {
+	if _, err := e.pg.BeginAgentSessionTurn(ctx, e.id, "carry on", DeliveryRedispatch, PhaseRedispatching, "redispatching", store.AgentAttachmentBinding{}, store.AgentTurnOutput{}, nil, nil, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.clock.Advance(time.Hour)

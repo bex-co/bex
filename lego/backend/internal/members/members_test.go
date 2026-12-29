@@ -964,6 +964,81 @@ func TestChangeRoleDemotionGrantFailureFailsClosed(t *testing.T) {
 	}
 }
 
+// A change to a role that may start no agent turn ends the member's running
+// ones, once the new role has settled, so they can start no other. A change
+// between the roles that may ends nothing.
+func TestChangeRoleEndsTheTurnsAMemberMayNoLongerStart(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		ends     bool
+	}{
+		{"developer", "CONTRIBUTOR", true},
+		{"developer", "VIEWER", true},
+		{"admin", "BILLING", true},
+		{"admin", "DEVELOPER", false},
+		{"developer", "ADMIN", false},
+		{"viewer", "DEVELOPER", false},
+	} {
+		t.Run(tc.from+" to "+tc.to, func(t *testing.T) {
+			st := newFakeStore(store.PlanScale)
+			st.seedMember("admin-1", "admin")
+			st.seedMember("bob", tc.from)
+			g := newFakeGranter()
+			g.tuples[key(tc.from, "tea-1", "user:bob")] = true
+			s := svc(st, g, nil, nil)
+			sessions := &recordingSessions{g: g, st: st}
+			settled := false
+			sessions.onEnd = func() {
+				settled = !g.tuples[key(tc.from, "tea-1", "user:bob")] && g.tuples[key(strings.ToLower(tc.to), "tea-1", "user:bob")]
+			}
+			s.Sessions = sessions
+			if _, err := s.ChangeRole(ctxWith("admin-1"), "tea-1", "bob", tc.to); err != nil {
+				t.Fatal(err)
+			}
+			var want [][]string
+			if tc.ends {
+				want = [][]string{{"bob"}}
+			}
+			if !reflect.DeepEqual(sessions.starters, want) || settled != tc.ends {
+				t.Errorf("turns ended for %v (role settled %v), want %v", sessions.starters, settled, want)
+			}
+			if len(sessions.creators) != 0 {
+				t.Errorf("a role change canceled the sessions of %v", sessions.creators)
+			}
+		})
+	}
+}
+
+// A stop that failed is an error on a change that stands, and the same call
+// again finishes it.
+func TestChangeRoleRetriesAFailedEndOfTurns(t *testing.T) {
+	st := newFakeStore(store.PlanScale)
+	st.seedMember("admin-1", "admin")
+	st.seedMember("bob", "developer")
+	g := newFakeGranter()
+	s := svc(st, g, nil, nil)
+	sessions := &recordingSessions{g: g, st: st, endErr: errors.New("database unavailable")}
+	s.Sessions = sessions
+	audit := &recordingAuditSink{}
+	s.Audit = audit
+	if _, err := s.ChangeRole(ctxWith("admin-1"), "tea-1", "bob", "viewer"); err == nil {
+		t.Fatal("a failed end of the member's turns was swallowed")
+	}
+	if st.members["bob"].Role != "viewer" {
+		t.Fatalf("the row reads %q, want the change to stand", st.members["bob"].Role)
+	}
+	if last := audit.events[len(audit.events)-1]; last.Verb != core.AuditVerbMemberRoleChanged {
+		t.Fatalf("the change that stands is not on record: %+v", audit.events)
+	}
+	sessions.endErr = nil
+	if _, err := s.ChangeRole(ctxWith("admin-1"), "tea-1", "bob", "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{"bob"}, {"bob"}}; !reflect.DeepEqual(sessions.starters, want) {
+		t.Fatalf("turns ended for %v, want %v", sessions.starters, want)
+	}
+}
+
 // TestPendingRoleReconciliationRefusesCallerCanManage pins round-19 #3's veto:
 // while the CALLER's own role intent has not converged into OpenFGA (the row is
 // committed, the stale higher tuple still answers fresh checks), the members

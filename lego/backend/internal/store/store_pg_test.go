@@ -283,7 +283,7 @@ func assertAgentSessionTurnRecordsTheModel(ctx context.Context, t *testing.T, s 
 		if _, _, err := s.FinalizeAgentSession(ctx, record.ID, "completed", "", "", ""); err != nil && !errors.Is(err, ErrNotFound) {
 			t.Fatal(err)
 		}
-		_, err := s.BeginAgentSessionTurn(ctx, record.ID, prompt, "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, m)
+		_, err := s.BeginAgentSessionTurn(ctx, record.ID, prompt, "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, m, "")
 		return err
 	}
 	opus := "anthropic/claude-opus-5.5"
@@ -304,7 +304,7 @@ func assertAgentSessionTurnRecordsTheModel(ctx context.Context, t *testing.T, s 
 	if _, err := s.SetAgentSessionLifecycle(ctx, record.ID, "sandbox-1", "running", "running", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.BeginAgentSessionTurn(ctx, record.ID, "too soon", "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, &opus); !errors.Is(err, ErrAgentSessionTurnState) {
+	if _, err := s.BeginAgentSessionTurn(ctx, record.ID, "too soon", "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, &opus, ""); !errors.Is(err, ErrAgentSessionTurnState) {
 		t.Fatalf("begin during a turn = %v, want ErrAgentSessionTurnState", err)
 	}
 	model("")
@@ -325,7 +325,7 @@ func assertAgentSessionRetryClearsFailure(ctx context.Context, t *testing.T, s *
 	if _, _, err := s.FinalizeAgentSession(ctx, record.ID, "failed", "", "", "old push failure"); err != nil {
 		t.Fatalf("fail retry session: %v", err)
 	}
-	record, err = s.BeginAgentSessionTurn(ctx, record.ID, "retry", "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, nil)
+	record, err = s.BeginAgentSessionTurn(ctx, record.ID, "retry", "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, nil, "")
 	if err != nil || record.FailureReason != "" {
 		t.Fatalf("accepted retry retained failure = %+v err=%v", record, err)
 	}
@@ -362,7 +362,7 @@ func assertAgentSessionPromptQuota(ctx context.Context, t *testing.T, s *PGStore
 	if _, err := s.Pool.Exec(ctx, `UPDATE agent_sessions SET turns=84 WHERE id=$1`, record.ID); err != nil {
 		t.Fatalf("advance prompt quota session: %v", err)
 	}
-	if _, err := s.BeginAgentSessionTurn(ctx, record.ID, strings.Repeat("y", 100000), "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, nil); !errors.Is(err, ErrAgentSessionPromptQuota) {
+	if _, err := s.BeginAgentSessionTurn(ctx, record.ID, strings.Repeat("y", 100000), "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, nil, ""); !errors.Is(err, ErrAgentSessionPromptQuota) {
 		t.Fatalf("prompt quota error = %v, want ErrAgentSessionPromptQuota", err)
 	}
 	got, err := s.GetAgentSession(ctx, record.ID)
@@ -389,7 +389,7 @@ func assertAgentSessionTurnAcceptanceCAS(ctx context.Context, t *testing.T, s *P
 		prompt := prompt
 		go func() {
 			<-start
-			_, err := s.BeginAgentSessionTurn(ctx, record.ID, prompt, "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, nil)
+			_, err := s.BeginAgentSessionTurn(ctx, record.ID, prompt, "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, nil, "")
 			errs <- err
 		}()
 	}

@@ -896,6 +896,10 @@ export const ja = {
       notFoundBody:
         "このセッションはこのワークスペースに存在しないか、アクセス権がありません。",
       failure: "失敗",
+      failureReasons: {
+        AGENT_SESSION_STARTER_LOST_ACCESS:
+          "このターンを開始したユーザーが、このワークスペースでエージェントのターンを開始できなくなったため、停止しました。続けるには、開発者または管理者がメッセージを送信してください。",
+      },
       deliveryNote: "変更が完全には反映されていません",
       pullRequest: "プルリクエスト",
       draftPr: "ドラフトのプルリクエスト",

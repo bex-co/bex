@@ -90,7 +90,7 @@ const allowedGraphqlOperations: Record<string, string> = {
     "mutation|inviteId,token|acceptWorkspaceInvite,role,workspaceId,workspaceName",
   MobileAgentRepos: "query|ownerId|defaultBranch,fullName,private,repos",
   MobileAgentSession:
-    "query|id|agentSession,branch,canceledAt,createdAt,deliveryMode,deliveryNote,failureReason,headSha,id,ownerId,phase,prNumber,prState,prUrl,repo,status,title,turns,updatedAt",
+    "query|id|agentSession,branch,canceledAt,createdAt,deliveryMode,deliveryNote,failureReason,failureReasonCode,headSha,id,ownerId,phase,prNumber,prState,prUrl,repo,status,title,turns,updatedAt",
   MobileAgentSessionCapabilities:
     "query|ownerId|accountLogin,agentSessionCapabilities,agents,connected,cpu,defaultTemplate,enabled,github,id,installUrl,label,memoryGb,model,modelKeyReady,models,name,ready,templates",
   MobileAgentSessions:

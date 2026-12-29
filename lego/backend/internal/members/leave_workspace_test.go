@@ -272,9 +272,21 @@ type recordingSessions struct {
 	g        *fakeGranter
 	st       *fakeStore
 	err      error
+	endErr   error
 	creators [][]string
+	starters [][]string
 	hadRole  bool
 	hadRow   bool
+	// onEnd, when set, runs as the turns are ended.
+	onEnd func()
+}
+
+func (r *recordingSessions) EndMemberTurns(_ context.Context, _ string, starters []string) error {
+	r.starters = append(r.starters, starters)
+	if r.onEnd != nil {
+		r.onEnd()
+	}
+	return r.endErr
 }
 
 func (r *recordingSessions) CancelMemberSessions(_ context.Context, workspaceID string, creators []string) error {
@@ -310,22 +322,31 @@ func TestMembershipExitsStopTheMembersAgentSessions(t *testing.T) {
 			if !reflect.DeepEqual(sessions.creators, [][]string{{"dev-1", "key-1"}}) {
 				t.Errorf("sessions stopped for %v, want the member and the key they created", sessions.creators)
 			}
+			if !reflect.DeepEqual(sessions.starters, sessions.creators) {
+				t.Errorf("turns on colleagues' sessions ended for %v, want %v", sessions.starters, sessions.creators)
+			}
 			if sessions.hadRole || !sessions.hadRow {
 				t.Errorf("stopped with role tuple %v and row %v, want after the revoke and before the row delete", sessions.hadRole, sessions.hadRow)
 			}
 		})
-		t.Run(name+" fails closed", func(t *testing.T) {
-			st := leaveFixture(t)
-			g := newFakeGranter()
-			s := svc(st, g, nil, nil)
-			s.Sessions = &recordingSessions{g: g, st: st, err: errors.New("database unavailable")}
-			if err := exit(s); err == nil {
-				t.Fatal("a failed session stop was swallowed")
-			}
-			if _, ok := st.members["dev-1"]; !ok {
-				t.Error("a failed session stop still deleted the row; a retry could not find the member")
-			}
-		})
+		for step, sessions := range map[string]*recordingSessions{
+			"session stop": {err: errors.New("database unavailable")},
+			"turn end":     {endErr: errors.New("database unavailable")},
+		} {
+			t.Run(name+" fails closed on the "+step, func(t *testing.T) {
+				st := leaveFixture(t)
+				g := newFakeGranter()
+				s := svc(st, g, nil, nil)
+				sessions.g, sessions.st = g, st
+				s.Sessions = sessions
+				if err := exit(s); err == nil {
+					t.Fatalf("a failed %s was swallowed", step)
+				}
+				if _, ok := st.members["dev-1"]; !ok {
+					t.Errorf("a failed %s still deleted the row; a retry could not find the member", step)
+				}
+			})
+		}
 	}
 }
 
@@ -340,6 +361,9 @@ func TestAccountOffboarderStopsTheMembersAgentSessions(t *testing.T) {
 	}
 	if !reflect.DeepEqual(sessions.creators, [][]string{{"dev-1"}}) || sessions.hadRole || !sessions.hadRow {
 		t.Errorf("stopped %v (role %v, row %v), want dev-1 after the revoke and before the row delete", sessions.creators, sessions.hadRole, sessions.hadRow)
+	}
+	if !reflect.DeepEqual(sessions.starters, [][]string{{"dev-1"}}) {
+		t.Errorf("turns on colleagues' sessions ended for %v, want dev-1", sessions.starters)
 	}
 
 	failing := AccountOffboarder{Store: accountStoreOver{st}, Revoker: g, Sessions: &recordingSessions{g: g, st: st, err: errors.New("database unavailable")}}
