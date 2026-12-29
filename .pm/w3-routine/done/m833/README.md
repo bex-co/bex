@@ -50,7 +50,7 @@ Total: **8 tasks, ~4h20m**.
 ## Out of scope
 
 - **`WORKDIR /` production walk and `w3-routine/195` ledger cleanup:** tracked in [w3-routine/m828](../m828/README.md) (though t003 re-verifies `WORKDIR /` under the new forced-`/` mechanism).
-- **`USER` ignored, the eight TLS variables, and Render's six utilities:** tracked in [w3-routine/m765](../../blocked/m765/README.md).
+- **`USER` ignored, the eight TLS variables, and Render's six utilities:** tracked in [w3-routine/m765](../m765/README.md).
 - **Upgrading `opensandbox-server` past 0.2.2:** stay on reviewed `0.2.2` with a minimal, self-checking carried patch matching `server-execd-installer-bex-exec.py`.
 
 ## Source + Goal linkage

@@ -1171,9 +1171,9 @@ const ignoreUserTimeout = 15 * time.Second
 // The first create from such a build pays for it, once: the config and the
 // manifest are written again under a tag of their own (rootImageTag), beside
 // the layers already there, and the build then names that image. The image as
-// it was imported stays, for a sandbox that started from it. Two creates at
-// once write the same bytes, and a rewrite that was never recorded is written
-// again by the next create.
+// it was imported keeps its own tag, so a rewrite that was never recorded
+// loses nothing: the next create writes it again. Two creates at once write
+// the same bytes.
 func (im *Images) ignoreStoredUser(ctx context.Context, b store.SandboxBuild, repo name.Repository) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, ignoreUserTimeout)
 	defer cancel()

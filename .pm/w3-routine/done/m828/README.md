@@ -52,7 +52,7 @@ Total: **8 tasks, ~3h35m**.
 ## Out of scope
 
 - **A `WORKDIR` that names a regular file, or removing a `WORKDIR` directory at runtime** ([w3-routine/196](../196.md)): needs an OpenSandbox server patch forcing the Pod's `workingDir` to `/`. Saving the full `working_dir` text here prepares the build row for it.
-- **`USER` ignored, the eight TLS variables, and Render's six utilities** ([w3-routine/m765](../../blocked/m765/README.md)): separate milestone; keep any changes to `images.go` and `baseEntrypoint` clean and easy to rebase with it.
+- **`USER` ignored, the eight TLS variables, and Render's six utilities** ([w3-routine/m765](../m765/README.md)): separate milestone; keep any changes to `images.go` and `baseEntrypoint` clean and easy to rebase with it.
 
 ## Source + Goal linkage
 

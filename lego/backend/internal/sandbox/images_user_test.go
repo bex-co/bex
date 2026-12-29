@@ -315,8 +315,8 @@ func TestACreateIgnoresTheUserOfABuildImportedBefore(t *testing.T) {
 	if manifests != 1 || blobs != 1 {
 		t.Fatalf("the rewrite made these writes: %v; want one blob (the config) and one manifest", rewrite)
 	}
-	// The image as it was imported stays under its own tag: a sandbox started
-	// before the change still pulls it by digest, on a resume.
+	// The image as it was imported stays under its own tag, so a rewrite the
+	// database did not record loses nothing (TestARewriteThatWasNotRecordedIsMadeAgain).
 	if _, kept := f.storedImage(t, before.ID, imageTag); kept != sourceDigest {
 		t.Fatalf("the import's own tag names %s, want it left at %s", kept, sourceDigest)
 	}

@@ -1,6 +1,6 @@
 # w3-routine · m765 — A sandbox from a custom image runs as Render documents: `USER` ignored, the eight TLS variables set, and Render's six utilities enough to start it and run a command
 
-**Worker:** worker3 **Goal:** a sandbox created from an imported image behaves as Render's "Image runtime behavior" and "Image requirements" sections say. Its commands run as `root` whatever the image's `USER`, the eight TLS variables Render names point at the bundle that trusts bex's credential broker, and an image that holds only the six utilities Render requires starts and runs a command. **Status:** blocked (pin must carry `16ab0c70b0`, which ships t001–t004, t007 and t008; the production check t005, the parity walk t006 and the closeout t009 follow it)
+**Worker:** worker3 **Goal:** a sandbox created from an imported image behaves as Render's "Image runtime behavior" and "Image requirements" sections say. Its commands run as `root` whatever the image's `USER`, the eight TLS variables Render names point at the bundle that trusts bex's credential broker, and an image that holds only the six utilities Render requires starts and runs a command. **Status:** done (2026-12-29; checked on production pin `e8d740059970`)
 
 ## Tasks (in order)
 
@@ -10,17 +10,17 @@
 | [t002](done/t002.md) | The four missing TLS variables are set wherever the first four are, under a caller's own value — **DONE** | 30m | — |
 | [t003](done/t003.md) | An image holding only Render's six utilities starts a sandbox and runs a command — **DONE** | 1h | t002 |
 | [t004](done/t004.md) | The SDK replay imports an image with a `USER`, and ADR104, ADR122 and the docs-pages row state what ships — **DONE** | 35m | t001, t003 |
-| [t005](t005.md) | Live check under gVisor: an image with a `USER`, the eight variables, a build imported before the change, and the six-utility image | 45m | t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
+| [t005](done/t005.md) | Live check under gVisor: an image with a `USER`, the eight variables, a build imported before the change, and the six-utility image — **DONE** | 45m | t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006, t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 5h20m**.
 
 ## Definition of done
 
-Each line holds for a command run through REST `exec`, the connect-token path the CLI and SDKs use, and MCP `sandbox_exec`. Lines 1, 2 and 4 are seen once on production, under gVisor ([t005](t005.md)). So is line 5 when its image can be imported there; otherwise it is seen on the local cluster's runc, with its wait seen under gVisor by [t003](done/t003.md)'s first step.
+Each line holds for a command run through REST `exec`, the connect-token path the CLI and SDKs use, and MCP `sandbox_exec`. Lines 1, 4 and 5 were seen on production, under gVisor ([t005](done/t005.md#result-2026-12-29-loopx-w3-routine)); line 5's image came from a filesystem snapshot, since importing it needs a registry to publish it to. Line 2 was to be seen there too and could not be: production's rebuild of 2026-12-18 lost the only image that could show it. It is shown by the rewrite's tests against production's own Zot build and a real Postgres.
 
 1. **Root.** In a sandbox from an imported image whose config names a non-root `USER`, `id -u` prints `0`, before and after a suspend and a resume. The entrypoint's own writes succeed there: `/etc/bex/start-directory` exists, and so do the broker's CA files when the sandbox's egress is brokered.
 2. **Builds imported before the change.** A sandbox created after the change from a build imported before it runs as `root` too.
@@ -92,6 +92,17 @@ The six utilities include no program that waits. Measured on the local cluster (
 - **The push:** the suites ran once and were green (a first start had stopped after 8 seconds at a docs guard); `main` moved twice after them, and each time the fast gates alone ran again.
 - **Checked before the push:** each behavior was broken in turn (22 ways) and its test failed; `internal/sandbox` and `cmd/api` also ran on Linux, where the scripts' process tests do not skip.
 
+## Unblocked (2026-12-29, `/loopx w3-routine`)
+
+- **The gate cleared by itself.** The newest pin on `origin/main` is `e8d740059970` (`032ab12924`, 13:18Z), and `git merge-base --is-ancestor 16ab0c70b0 e8d740059970` succeeds. Affects t005, t006 and t009; no decision changed.
+- **Next:** t005 in `bex-canary`, then t006 and t009.
+
+## Closed (2026-12-29, `/loopx w3-routine`)
+
+- **On production, a custom image's sandbox does the three things Render's page says:** its commands are root's whatever the image's `USER`, the eight variables name files that exist, and an image with only the six utilities runs commands, stops them and ends promptly. REST, the CLI and MCP agree ([t005](done/t005.md#result-2026-12-29-loopx-w3-routine)).
+- **Not seen on production:** a sandbox from a build imported before the change (definition of done, line 2), and the import of an image with only the six.
+- **Still different from Render, or found on the way:** an image with no CA bundle ([310](../../310.md)), a `deny-all` sandbox ([311](../../311.md)), an upload into an image with only the six ([312](../../312.md)), and a build whose image the registry lost ([313](../../313.md)).
+
 ## What was built first (2026-12-04, `/loopx w3-routine`)
 
 Read it with [what differs since](#landed-and-parked-for-production-2026-12-29-loopx-w3-routine).
@@ -102,7 +113,7 @@ t001 to t004, the simplify pass and the tests are one change; the three open tas
 - **The eight variables** ([t002](done/t002.md)): six name the combined bundle; `NODE_EXTRA_CA_CERTS` and `DENO_CERT` name the broker's certificate alone, because Node and Deno add it to their own roots.
 - **The six utilities** ([t003](done/t003.md)): `sleep infinity` where the image has `sleep`; otherwise a `cat` on a pipe it holds open itself, under a shell that hands on SIGTERM. The CA script copies with `cat`, and the exec record takes its time from `/proc`, empties its entry and reads its log with the shell where `date`, `rm` and `awk` are missing.
 - **The premise, seen on production through bex-api** (pin `3c628aa47aea`): a sandbox from `docker.io/curlimages/curl:8.11.1` ran as uid 100, had no `/etc/bex`, and its `curl` failed on a CA file that did not exist (exit 77).
-- **Seen before the pin:** the wait and the new scripts under gVisor, in a default sandbox with a `PATH` of only the six; the rewritten curl image and a six-utility image on the local cluster's runc, in Pods shaped as OpenSandbox's. **Not seen yet:** an import through the real registry, a custom image's sandbox through bex-api after the change, its suspend and resume, and a six-utility image as a sandbox. Those are [t005](t005.md)'s.
+- **Seen before the pin:** the wait and the new scripts under gVisor, in a default sandbox with a `PATH` of only the six; the rewritten curl image and a six-utility image on the local cluster's runc, in Pods shaped as OpenSandbox's. **Not seen yet:** an import through the real registry, a custom image's sandbox through bex-api after the change, its suspend and resume, and a six-utility image as a sandbox. Those are [t005](done/t005.md)'s.
 - **Left on production for t005:** the build `qa-20261204-m765-before` (`sbb-dc9h3m1fkllc73alpoe0`) in `bex-canary`'s Default group, imported before the change. Every sandbox made for these checks was terminated, the run's API key revoked and the QA session logged out.
 - **Choices a user will meet** (each is in the run's `decisions:`): the first create from a build imported before answers 503 when the registry cannot serve its image, where it used to start as the image's user; a sandbox created before the change keeps the image's user until it is recreated; `DENO_CERT` and `NODE_EXTRA_CA_CERTS` name the single certificate and the other six the bundle; a `deny-all` sandbox still gets none of the eight; an image with no CA bundle gets a bundle of the broker's certificate alone; an image without `sleep` shows a `cat` as its idle process.
 

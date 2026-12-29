@@ -45,7 +45,7 @@ The note's premise holds at `origin/main` `bd140b8c4d`:
 
 ## Choices this milestone makes, for the workers to confirm and report
 
-- **Render's six tools, nothing more.** The import requires exactly Render's list. bex's entrypoint today also needs `sleep`, so until [w3-routine/m765](../../../w3-routine/blocked/m765/README.md) lands, an image with the six and no `sleep` imports `succeeded` and still fails to start, as it does today. w3-routine/m765's stashed change makes such an image start. Requiring `sleep` here as well would refuse an image Render accepts. Report it in `decisions:`.
+- **Render's six tools, nothing more.** The import requires exactly Render's list. bex's entrypoint today also needs `sleep`, so until [w3-routine/m765](../../../w3-routine/done/m765/README.md) lands, an image with the six and no `sleep` imports `succeeded` and still fails to start, as it does today. w3-routine/m765's stashed change makes such an image start. Requiring `sleep` here as well would refuse an image Render accepts. Report it in `decisions:`.
 - **Where the tools are looked for.** `/bin/sh` at that path; the other five on the image's `PATH` (its config's `Env`), or the standard `PATH` (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`) when it names none. Render does not say how it looks. Report it in `decisions:`.
 - **Where the check runs.** In the background import, after the 201, from the image bex copies. `mutate.Extract` (go-containerregistry, already in the module) flattens the layers with their whiteouts. A failed check deletes what the copy wrote, as the `!settled` path does.
 
