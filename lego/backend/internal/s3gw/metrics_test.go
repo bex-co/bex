@@ -71,8 +71,8 @@ func TestEveryS3MetricIsKeptByTheScrapeJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(families) != 8 {
-		t.Fatalf("NewMetrics registered %d families, want 8 (an alert or panel may read a new one: update the keep-list and this count)", len(families))
+	if len(families) != 7 {
+		t.Fatalf("NewMetrics registered %d families, want 7 (an alert or panel may read a new one: update the keep-list and this count)", len(families))
 	}
 	for _, f := range families {
 		if !keep.MatchString(f.GetName()) {

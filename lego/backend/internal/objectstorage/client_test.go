@@ -138,7 +138,7 @@ func copies(store objectstorage.Store, src objectstorage.ObjectInfo, uploadID st
 			return store.Copy(context.Background(), src, "tea-x/obk-y/copy", nil)
 		},
 		"UploadPartCopy": func() (objectstorage.CopyResult, error) {
-			return store.UploadPartCopy(context.Background(), src, "tea-x/obk-y/parts", uploadID, 1, "")
+			return store.UploadPartCopy(context.Background(), src, "tea-x/obk-y/parts", uploadID, 1, 0, src.Size)
 		},
 	}
 }
@@ -183,16 +183,62 @@ func TestACopyTakesTheVersionHeadDescribed(t *testing.T) {
 	}
 }
 
-func TestACopyRefusedInsideA200IsRecognised(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/xml")
-		_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>PreconditionFailed</Code><Message>changed</Message></Error>`)
-	}))
-	t.Cleanup(srv.Close)
-	store := objectstorage.NewStore(objectstorage.Config{Endpoint: srv.URL, Region: "us-west-1", Bucket: testBucket, AccessKey: "a", SecretKey: "s", MaxAttempts: 1})
-	for name, copyOf := range copies(store, objectstorage.ObjectInfo{Key: "tea-x/obk-y/a", ETag: `"e"`}, "u") {
-		if _, err := copyOf(); !errors.Is(err, objectstorage.ErrCopySourceChanged) {
-			t.Errorf("%s = %v, want ErrCopySourceChanged", name, err)
+func TestAPartCopyNamesTheBytesItTakes(t *testing.T) {
+	store, fake := newTestStore(t)
+	ctx := context.Background()
+	fake.Put(testBucket, "tea-x/obk-y/a", []byte("12345"))
+	src, err := store.Head(ctx, "tea-x/obk-y/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload, err := store.CreateMultipart(ctx, "tea-x/obk-y/parts", objectstorage.ObjectHeaders{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		first, length int64
+		source, rng   string // of the request; a part of no bytes is written, not copied
+	}{
+		{0, 5, testBucket + "/tea-x%2Fobk-y%2Fa", "bytes=0-4"},
+		{2, 1, testBucket + "/tea-x%2Fobk-y%2Fa", "bytes=2-2"},
+		{0, objectstorage.MaxPartBytes, testBucket + "/tea-x%2Fobk-y%2Fa", "bytes=0-5368709119"},
+		{0, 0, "", ""},
+	} {
+		res, err := store.UploadPartCopy(ctx, src, "tea-x/obk-y/parts", upload, 1, tc.first, tc.length)
+		if err != nil || res.ETag == "" || res.LastModified.IsZero() {
+			t.Errorf("a copy of %d bytes from %d = %+v, %v", tc.length, tc.first, res, err)
+		}
+		reqs := fake.Requests()
+		h := reqs[len(reqs)-1].Header
+		if source, rng := h.Get("X-Amz-Copy-Source"), h.Get("X-Amz-Copy-Source-Range"); source != tc.source || rng != tc.rng {
+			t.Errorf("a copy of %d bytes from %d sent the source %q and the range %q, want %q and %q", tc.length, tc.first, source, rng, tc.source, tc.rng)
+		}
+	}
+	if _, err := store.UploadPartCopy(ctx, src, "tea-x/obk-y/parts", "gone", 1, 0, 0); !errors.Is(err, objectstorage.ErrNoSuchUpload) {
+		t.Errorf("an empty part of an upload that is gone = %v, want ErrNoSuchUpload", err)
+	}
+}
+
+func TestARefusalThatSaysTheSourceChangedIsRecognised(t *testing.T) {
+	src := objectstorage.ObjectInfo{Key: "tea-x/obk-y/a", ETag: `"e"`, Size: 5}
+	for _, tc := range []struct {
+		status int
+		code   string
+	}{
+		{412, "PreconditionFailed"}, {200, "PreconditionFailed"}, // a store may fail a copy inside a 200
+		{416, "InvalidRange"}, {200, "InvalidRange"}, // the range is inside the size that Head gave
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(tc.status)
+			_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>%s</Code><Message>changed</Message></Error>`, tc.code)
+		}))
+		t.Cleanup(srv.Close)
+		store := objectstorage.NewStore(objectstorage.Config{Endpoint: srv.URL, Region: "us-west-1", Bucket: testBucket, AccessKey: "a", SecretKey: "s", MaxAttempts: 1})
+		for name, copyOf := range copies(store, src, "u") {
+			if _, err := copyOf(); !errors.Is(err, objectstorage.ErrCopySourceChanged) {
+				t.Errorf("%s answered %d %s = %v, want ErrCopySourceChanged", name, tc.status, tc.code, err)
+			}
 		}
 	}
 }

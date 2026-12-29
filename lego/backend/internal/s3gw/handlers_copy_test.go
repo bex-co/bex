@@ -23,10 +23,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
-
-	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/fakes3"
@@ -72,6 +71,12 @@ type copyCall struct {
 	left func() copied
 }
 
+// partCopyQuirk is UploadPartCopy at a store that does not compare the source's ETag on that
+// call, as Wasabi does not. A try that met another version leaves its part, and bex counts it.
+const partCopyQuirk = "UploadPartCopy, ETag not compared"
+
+var copyCalls = []string{"CopyObject", "UploadPartCopy", partCopyQuirk}
+
 func (c *copyRig) calls() map[string]copyCall {
 	send := func(target string) func(header, value string) (*httptest.ResponseRecorder, errorDoc) {
 		return func(header, value string) (*httptest.ResponseRecorder, errorDoc) {
@@ -84,6 +89,14 @@ func (c *copyRig) calls() map[string]copyCall {
 			}))
 		}
 	}
+	part := copyCall{send("/dst/parts?partNumber=1&uploadId=" + c.upload), func() copied {
+		var left copied
+		left.size = c.fake.PartSize(c.uploadWasabiID(c.upload), 1)
+		for _, part := range c.listParts(c.k, "dst", "parts", c.upload).Parts {
+			left.counted += part.Size
+		}
+		return left
+	}}
 	return map[string]copyCall{
 		"CopyObject": {send("/dst/copy"), func() copied {
 			body, _ := c.stored(objectstorage.Oregon, c.dst, "copy")
@@ -93,32 +106,32 @@ func (c *copyRig) calls() map[string]copyCall {
 			}
 			return copied{int64(len(body)), counted}
 		}},
-		"UploadPartCopy": {send("/dst/parts?partNumber=1&uploadId=" + c.upload), func() copied {
-			var left copied
-			left.size = c.fake.PartSize(c.uploadWasabiID(c.upload), 1)
-			for _, part := range c.listParts(c.k, "dst", "parts", c.upload).Parts {
-				left.counted += part.Size
-			}
-			return left
-		}},
+		"UploadPartCopy": part,
+		partCopyQuirk: {func(header, value string) (*httptest.ResponseRecorder, errorDoc) {
+			c.fake.SetPartCopyQuirk(true)
+			defer c.fake.SetPartCopyQuirk(false)
+			return part.send(header, value)
+		}, part.left},
 	}
 }
+
+// md5Of is the ETag of an object put in one request, without its quotes.
+func md5Of(body []byte) string { return fmt.Sprintf("%x", md5.Sum(body)) } //nolint:gosec // S3 ETags are MD5
 
 func TestACopyOfASourceThatChangesIsJudgedByTheVersionItCopies(t *testing.T) {
 	before, after := []byte("before"), bytes.Repeat([]byte("after"), 1000)
 	// The first version is of 2020 and the second of now.
 	const between = "Fri, 01 Jan 2021 00:00:00 GMT"
-	etagOf := func(body []byte) string { return fmt.Sprintf(`"%x"`, md5.Sum(body)) } //nolint:gosec // S3 ETags are MD5
-	for _, op := range []string{"CopyObject", "UploadPartCopy"} {
+	for _, op := range copyCalls {
 		for _, tc := range []struct {
 			name, header, value string
 			status              int
 		}{
 			{"no condition", "", "", 200},
-			{"If-Match of the first version", "x-amz-copy-source-if-match", etagOf(before), 412},
+			{"If-Match of the first version", "x-amz-copy-source-if-match", `"` + md5Of(before) + `"`, 412},
 			{"If-Match of any", "x-amz-copy-source-if-match", "*", 200},
 			{"If-None-Match of a third version", "x-amz-copy-source-if-none-match", `"00000000000000000000000000000000"`, 200},
-			{"If-None-Match of the second version", "x-amz-copy-source-if-none-match", etagOf(after), 412},
+			{"If-None-Match of the second version", "x-amz-copy-source-if-none-match", `"` + md5Of(after) + `"`, 412},
 			{"If-Modified-Since an earlier date", "x-amz-copy-source-if-modified-since", "Wed, 01 Jan 2014 00:00:00 GMT", 200},
 			{"If-Unmodified-Since a later date", "x-amz-copy-source-if-unmodified-since", "Fri, 01 Jan 2100 00:00:00 GMT", 200},
 			{"If-Unmodified-Since a date between the two", "x-amz-copy-source-if-unmodified-since", between, 412},
@@ -134,8 +147,14 @@ func TestACopyOfASourceThatChangesIsJudgedByTheVersionItCopies(t *testing.T) {
 					t.Fatalf("%s = %d %q, want %d", op, rec.Code, doc.Code, tc.status)
 				}
 				want := copied{}
-				if tc.status == 200 {
+				switch {
+				case tc.status == 200:
 					want = copied{int64(len(after)), int64(len(after))}
+					if !strings.Contains(rec.Body.String(), md5Of(after)) {
+						t.Errorf("%s did not copy the second version whole: %s", op, rec.Body)
+					}
+				case op == partCopyQuirk:
+					want = copied{int64(len(before)), int64(len(before))}
 				}
 				if got := call.left(); got != want {
 					t.Errorf("%s left %+v, want %+v", op, got, want)
@@ -145,8 +164,55 @@ func TestACopyOfASourceThatChangesIsJudgedByTheVersionItCopies(t *testing.T) {
 	}
 }
 
+func TestAPartCopyOfASourceThatShrinksIsJudgedByTheVersionItCopies(t *testing.T) {
+	before := payload(5000)
+	for _, op := range []string{"UploadPartCopy", partCopyQuirk} {
+		for _, tc := range []struct {
+			name, rng string
+			after     []byte
+			status    int
+			code      string
+			size      int64 // of the part
+		}{
+			{"the whole source", "", []byte("after"), 200, "", 5},
+			{"the whole source, now empty", "", nil, 200, "", 0},
+			{"a range inside both versions", "bytes=0-3", []byte("after"), 200, "", 4},
+			{"a range to the end", "bytes=2-", []byte("after"), 200, "", 3},
+			{"a range that now ends past the source", "bytes=0-4999", []byte("after"), 400, "InvalidArgument", 0},
+			{"a range that now starts past the source", "bytes=4000-4999", []byte("after"), 416, "InvalidRange", 0},
+			{"a range of a source that is now empty", "bytes=0-3", nil, 416, "InvalidRange", 0},
+		} {
+			t.Run(op+"/"+tc.name, func(t *testing.T) {
+				c := newCopyRig(t)
+				call := c.calls()[op]
+				c.setSource(before)
+				c.changeOnce(tc.after)
+				rec, doc := call.send(rangeHeader(tc.rng))
+				if rec.Code != tc.status || doc.Code != tc.code {
+					t.Fatalf("a part copy = %d %q, want %d %q", rec.Code, doc.Code, tc.status, tc.code)
+				}
+				got := call.left()
+				if tc.status == 200 && got != (copied{tc.size, tc.size}) {
+					t.Errorf("a part copy left %+v, want %d bytes", got, tc.size)
+				}
+				if got.size > got.counted {
+					t.Errorf("a part copy left %d bytes and counted %d", got.size, got.counted)
+				}
+			})
+		}
+	}
+}
+
+// rangeHeader is x-amz-copy-source-range with rng, or no header for "".
+func rangeHeader(rng string) (header, value string) {
+	if rng == "" {
+		return "", ""
+	}
+	return "x-amz-copy-source-range", rng
+}
+
 func TestACopyOfASourceThatGrowsIsHeldToTheQuotaByItsNewSize(t *testing.T) {
-	for _, op := range []string{"CopyObject", "UploadPartCopy"} {
+	for _, op := range copyCalls {
 		t.Run(op, func(t *testing.T) {
 			c := newCopyRig(t)
 			call := c.calls()[op]
@@ -161,8 +227,12 @@ func TestACopyOfASourceThatGrowsIsHeldToTheQuotaByItsNewSize(t *testing.T) {
 			if rec, doc := call.send("", ""); rec.Code != 403 || doc.Code != "QuotaExceeded" {
 				t.Errorf("%s of a source that outgrew the quota = %d %q, want 403 QuotaExceeded", op, rec.Code, doc.Code)
 			}
-			if got := call.left(); got != (copied{}) {
-				t.Errorf("a refused %s left %+v", op, got)
+			want := copied{}
+			if op == partCopyQuirk {
+				want = copied{10, 10}
+			}
+			if got := call.left(); got != want {
+				t.Errorf("a refused %s left %+v, want %+v", op, got, want)
 			}
 			if n, objects := c.Svc.InflightForTest(c.ws, objectstorage.Oregon); n != 0 || objects != 0 {
 				t.Errorf("a refused %s still holds %d bytes of %d objects", op, n, objects)
@@ -172,7 +242,7 @@ func TestACopyOfASourceThatGrowsIsHeldToTheQuotaByItsNewSize(t *testing.T) {
 }
 
 func TestACopyOfASourceThatKeepsChangingIsSlowDown(t *testing.T) {
-	for _, op := range []string{"CopyObject", "UploadPartCopy"} {
+	for _, op := range copyCalls {
 		t.Run(op, func(t *testing.T) {
 			c := newCopyRig(t)
 			call := c.calls()[op]
@@ -186,8 +256,12 @@ func TestACopyOfASourceThatKeepsChangingIsSlowDown(t *testing.T) {
 			if rec, doc := call.send("", ""); rec.Code != 503 || doc.Code != "SlowDown" {
 				t.Errorf("%s = %d %q, want 503 SlowDown", op, rec.Code, doc.Code)
 			}
-			if got := call.left(); got != (copied{}) || sent != 3 {
-				t.Errorf("%s left %+v after %d tries, want nothing after 3", op, got, sent)
+			want := copied{}
+			if op == partCopyQuirk {
+				want = copied{3, 3} // the third try was judged by 3 bytes
+			}
+			if got := call.left(); got != want || sent != 3 {
+				t.Errorf("%s left %+v after %d tries, want %+v after 3", op, got, sent, want)
 			}
 			c.fake.SetBeforeCopy(nil)
 			if rec, doc := call.send("", ""); rec.Code != 200 {
@@ -211,71 +285,20 @@ func TestAnEmptyObjectCopies(t *testing.T) {
 	if _, ok := c.stored(objectstorage.Oregon, c.dst, "copy"); !ok {
 		t.Error("the copy of an empty object is not stored")
 	}
-	if parts := c.listParts(c.k, "dst", "parts", c.upload).Parts; len(parts) != 1 || parts[0].Size != 0 {
-		t.Errorf("the part copied from an empty object is %+v, want one of 0 bytes", parts)
+	parts := c.listParts(c.k, "dst", "parts", c.upload).Parts
+	if len(parts) != 1 || parts[0].Size != 0 {
+		t.Fatalf("the part copied from an empty object is %+v, want one of 0 bytes", parts)
 	}
-}
-
-func TestAMultipartCopyThroughAStoreThatRefusesTheConditionAsksOnceAndIsCounted(t *testing.T) {
-	c := newCopyRig(t)
-	m, _ := newTestMetrics(t, c.rig)
-	unconditional := func(op string) float64 { return testutil.ToFloat64(m.unconditional.WithLabelValues(op)) }
-	// Both series are there at 0 before any copy, so a 0 can be told from no reading.
-	if n := testutil.CollectAndCount(m.unconditional); n != 2 {
-		t.Errorf("%d series before any copy, want 2", n)
-	}
-	data := salted(20*mib+345, 7)
-	c.setSource(data)
-	c.fake.RefuseCopyCondition(&fakes3.Refusal{Status: http.StatusNotImplemented, Code: "NotImplemented"})
-	var parts []partRef
-	for i := range 5 {
-		rec, doc := c.do(c.signed(c.k, "PUT", fmt.Sprintf("/dst/parts?partNumber=%d&uploadId=%s", i+1, c.upload), nil, func(r *http.Request) {
-			r.ContentLength = 0
-			r.Header.Set("x-amz-copy-source", "/src/o")
-			r.Header.Set("x-amz-copy-source-range", fmt.Sprintf("bytes=%d-%d", i*5*mib, min((i+1)*5*mib, len(data))-1))
-		}))
-		var res copyPartResultXML
-		if err := xmlUnmarshal(rec.Body.Bytes(), &res); rec.Code != 200 || err != nil {
-			t.Fatalf("part %d = %d %q, %v", i+1, rec.Code, doc.Code, err)
-		}
-		parts = append(parts, partRef{i + 1, res.ETag})
-	}
-	if rec, doc := c.complete(c.k, "dst", "parts", c.upload, parts...); rec.Code != 200 {
-		t.Fatalf("complete = %d %q", rec.Code, doc.Code)
-	}
-	if got, ok := c.stored(objectstorage.Oregon, c.dst, "parts"); !ok || !bytes.Equal(got, data) {
-		t.Error("the copy is not the source, byte for byte")
-	}
-	with, without := 0, 0
+	// No range names the bytes of an empty source, so the part is not a copy at the store.
 	for _, r := range c.fake.Requests() {
-		if r.Header.Get("X-Amz-Copy-Source-If-Match") != "" {
-			with++
-		} else if r.Header.Get("X-Amz-Copy-Source") != "" {
-			without++
+		if r.Header.Get("X-Amz-Copy-Source") != "" && r.Query.Has("partNumber") {
+			t.Errorf("a part of an empty object was copied with the range %q, want it written", r.Header.Get("X-Amz-Copy-Source-Range"))
 		}
 	}
-	if with != 1 || without != 5 {
-		t.Errorf("five parts sent %d copies with the condition and %d without, want 1 and 5", with, without)
+	if rec, doc := c.complete(c.k, "dst", "parts", c.upload, partRef{1, parts[0].ETag}); rec.Code != 200 {
+		t.Errorf("complete = %d %q, want 200", rec.Code, doc.Code)
 	}
-	if n, o := unconditional("UploadPartCopy"), unconditional("CopyObject"); n != 5 || o != 0 {
-		t.Errorf("counted %v part copies and %v copies, want 5 and 0", n, o)
-	}
-	if rec, doc := c.calls()["CopyObject"].send("", ""); rec.Code != 200 || unconditional("CopyObject") != 1 {
-		t.Errorf("CopyObject = %d %q, counted %v times, want 200 and 1", rec.Code, doc.Code, unconditional("CopyObject"))
-	}
-}
-
-func TestACopyMadeWithTheConditionIsNotCountedAsMadeWithoutIt(t *testing.T) {
-	c := newCopyRig(t)
-	m, _ := newTestMetrics(t, c.rig)
-	c.setSource([]byte("before"))
-	for op, call := range c.calls() {
-		c.changeOnce([]byte("after " + op)) // a 412 on the way does not count either
-		if rec, doc := call.send("", ""); rec.Code != 200 {
-			t.Errorf("%s = %d %q, want 200", op, rec.Code, doc.Code)
-		}
-		if n := testutil.ToFloat64(m.unconditional.WithLabelValues(op)); n != 0 {
-			t.Errorf("%s counted %v copies without the condition, want 0", op, n)
-		}
+	if got, ok := c.stored(objectstorage.Oregon, c.dst, "parts"); !ok || len(got) != 0 {
+		t.Errorf("the object of an empty part has %d bytes (stored: %v), want 0", len(got), ok)
 	}
 }

@@ -23,8 +23,6 @@ import (
 	"sync/atomic"
 
 	"github.com/prometheus/client_golang/prometheus"
-
-	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 )
 
 // The S3 surface's telemetry (ADR112 D3, "What watches it"): what it answers, who fails to
@@ -57,7 +55,6 @@ type Metrics struct {
 	bytes          *prometheus.CounterVec
 	egressRefusals prometheus.Counter
 	listingBytes   prometheus.Counter
-	unconditional  *prometheus.CounterVec
 }
 
 // NewMetrics registers the metrics on reg. streams reports the streams in flight on this
@@ -84,12 +81,8 @@ func NewMetrics(reg prometheus.Registerer, streams func() (inFlight, limit int))
 			Namespace: "bex", Subsystem: "s3gw", Name: "listing_response_bytes_total",
 			Help: "Bytes of ListObjects and ListObjectsV2 answers: what Wasabi counts as egress for the listings bex serves.",
 		}),
-		unconditional: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Namespace: "bex", Subsystem: "s3gw", Name: "unconditional_copies_total",
-			Help: "Copies made without x-amz-copy-source-if-match because the store refuses that header, by S3 operation. 0 where the store takes it.",
-		}, []string{"operation"}),
 	}
-	reg.MustRegister(m.requests, m.authFailures, m.bytes, m.egressRefusals, m.listingBytes, m.unconditional,
+	reg.MustRegister(m.requests, m.authFailures, m.bytes, m.egressRefusals, m.listingBytes,
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Namespace: "bex", Subsystem: "s3gw", Name: "streams_in_flight",
 			Help: "Uploads and downloads in flight on this replica.",
@@ -102,19 +95,10 @@ func NewMetrics(reg prometheus.Registerer, streams func() (inFlight, limit int))
 	// Every direction exists from the start, so a rate over a quiet series is 0, not absent.
 	m.bytes.WithLabelValues("in")
 	m.bytes.WithLabelValues("out")
-	m.unconditional.WithLabelValues("CopyObject")
-	m.unconditional.WithLabelValues("UploadPartCopy")
 	for _, reason := range authFailureReasons {
 		m.authFailures.WithLabelValues(reason)
 	}
 	return m
-}
-
-// copied counts a copy that operation made, if it was made without the condition.
-func (m *Metrics) copied(operation string, res objectstorage.CopyResult) {
-	if m != nil && res.Unconditional {
-		m.unconditional.WithLabelValues(operation).Inc()
-	}
 }
 
 // instrument wraps a request's writer and body so what moves is counted, and returns the

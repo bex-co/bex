@@ -268,7 +268,7 @@ func (s *Service) UploadPartCopy(ctx context.Context, workspaceID string, src st
 	ctx, cancel := context.WithTimeout(ctx, s.streamDeadline)
 	defer cancel()
 	return copyJudged(ctx, st, srcWasabi, opts.Conditions, func(src ObjectInfo) (CopyResult, error) {
-		size, err := copyRangeLength(opts.Range, src.Size)
+		first, size, err := copyRange(opts.Range, src.Size)
 		if err != nil {
 			return CopyResult{}, err
 		}
@@ -283,47 +283,66 @@ func (s *Service) UploadPartCopy(ctx context.Context, workspaceID string, src st
 		if err := s.repo.CheckObjectBucketWritable(ctx, workspaceID, dst.ID); err != nil {
 			return CopyResult{}, bucketWriteError(err)
 		}
-		res, err := st.UploadPartCopy(ctx, src, dstWasabi, u.WasabiUploadID, part, opts.Range)
+		res, err := st.UploadPartCopy(ctx, src, dstWasabi, u.WasabiUploadID, part, first, size)
 		if err != nil {
 			return CopyResult{}, err
 		}
-		return res, s.recordPart(ctx, repo, u.ID, part, size, res.ETag)
+		// The row comes before the look at the source: the store holds the part either way.
+		if err := s.recordPart(ctx, repo, u.ID, part, size, res.ETag); err != nil {
+			return CopyResult{}, err
+		}
+		now, err := st.Head(ctx, src.Key)
+		switch {
+		case errors.Is(err, ErrObjectNotFound), err == nil && now.ETag != src.ETag:
+			return CopyResult{}, ErrCopySourceChanged // the part may hold bytes of another version
+		case err != nil:
+			return CopyResult{}, err
+		}
+		return res, nil
 	})
 }
 
-// ErrInvalidCopyRange is an x-amz-copy-source-range that is not bytes=first-last or bytes=first-,
-// the only forms S3 defines for it (a suffix range and several ranges are not).
-var ErrInvalidCopyRange = errors.New("x-amz-copy-source-range must be bytes=first-last")
+var (
+	// ErrInvalidCopyRange is an x-amz-copy-source-range that is not bytes=first-last or
+	// bytes=first-, the only forms bex takes (a suffix range and several ranges are not).
+	ErrInvalidCopyRange = errors.New("x-amz-copy-source-range must be bytes=first-last")
+	// ErrCopyRangePastEnd is an x-amz-copy-source-range that starts inside the source and
+	// names a last byte the source does not have.
+	ErrCopyRangePastEnd = errors.New("x-amz-copy-source-range ends past the source")
+)
 
-// copyRangeLength is the bytes of an object of size bytes that an x-amz-copy-source-range takes:
-// bytes=first-last, bytes=first- to the end, or "" for all of it. A range that starts past the
-// end is ErrRangeNotSatisfiable. The header goes to the store as it came, so both ends are digits
-// and nothing else: what is counted here is what the store reads in it.
-func copyRangeLength(header string, size int64) (int64, error) {
+// copyRange is the bytes of an object of size bytes that an x-amz-copy-source-range takes, as
+// the offset of the first and their number: bytes=first-last, bytes=first- to the end, or ""
+// for all of it. Both ends are digits and nothing else. A range that starts past the end is
+// ErrRangeNotSatisfiable, and one that only ends past it is refused, as on S3, not cut.
+func copyRange(header string, size int64) (first, length int64, err error) {
 	if header == "" {
-		return size, nil
+		return 0, size, nil
 	}
 	spec, ok := strings.CutPrefix(header, "bytes=")
 	from, to, found := strings.Cut(spec, "-")
 	if !ok || !found {
-		return 0, ErrInvalidCopyRange
+		return 0, 0, ErrInvalidCopyRange
 	}
-	first, err := strconv.ParseUint(from, 10, 63) // unlike ParseInt, it takes no sign
+	start, err := strconv.ParseUint(from, 10, 63) // unlike ParseInt, it takes no sign
 	if err != nil {
-		return 0, ErrInvalidCopyRange
+		return 0, 0, ErrInvalidCopyRange
 	}
-	start, end := int64(first), size-1
+	first, last := int64(start), size-1
 	if to != "" {
-		last, err := strconv.ParseUint(to, 10, 63)
-		if err != nil || last < first {
-			return 0, ErrInvalidCopyRange
+		end, err := strconv.ParseUint(to, 10, 63)
+		if err != nil || end < start {
+			return 0, 0, ErrInvalidCopyRange
 		}
-		end = min(int64(last), end)
+		last = int64(end)
 	}
-	if start >= size {
-		return 0, ErrRangeNotSatisfiable
+	switch {
+	case first >= size:
+		return 0, 0, ErrRangeNotSatisfiable
+	case last >= size:
+		return 0, 0, ErrCopyRangePastEnd
 	}
-	return end - start + 1, nil
+	return first, last - first + 1, nil
 }
 
 // CompleteMultipartUpload assembles an upload from the listed parts. The list is rebuilt

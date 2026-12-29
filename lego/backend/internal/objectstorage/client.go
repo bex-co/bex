@@ -112,9 +112,6 @@ var (
 type CopyResult struct {
 	ETag         string
 	LastModified time.Time
-	// Unconditional is a copy made without the source's ETag as its condition, because
-	// the store refuses the header (copyCondition).
-	Unconditional bool
 }
 
 // ListPage is one page of a prefix listing. Next is the key to pass as
@@ -182,9 +179,12 @@ type Store interface {
 	// UploadPartStream streams size bytes from body as part number of the upload through a
 	// presigned UploadPart URL that signs the length, and returns the part's ETag.
 	UploadPartStream(ctx context.Context, key, uploadID string, part int, size int64, body io.Reader) (etag string, err error)
-	// UploadPartCopy copies src, or the byte range of it ("bytes=a-b", "" for all), into
-	// a part of the upload. Only the version src describes is copied, as for Copy.
-	UploadPartCopy(ctx context.Context, src ObjectInfo, dstKey, uploadID string, part int, byteRange string) (CopyResult, error)
+	// UploadPartCopy copies length bytes of src, from the offset first on, into a part of
+	// the upload. Both must lie inside src.Size. The part never holds more than length
+	// bytes. ErrCopySourceChanged is a source that is seen to be another version, but Wasabi
+	// does not compare the ETag on this call (ADR112 D3), so a copy that succeeds may have
+	// taken its bytes from one: the caller has to look at the source again.
+	UploadPartCopy(ctx context.Context, src ObjectInfo, dstKey, uploadID string, part int, first, length int64) (CopyResult, error)
 	// CompleteMultipart assembles the upload from the listed parts and returns the
 	// object's ETag. ErrNoSuchUpload is an upload Wasabi no longer holds.
 	CompleteMultipart(ctx context.Context, key, uploadID string, parts []CompletedPart) (etag string, err error)
@@ -232,8 +232,6 @@ type wasabiStore struct {
 	client    *s3.Client
 	presigner *s3.PresignClient
 	bucket    string
-	// copyObject and copyPart send the copies of the two calls that copy.
-	copyObject, copyPart copyCondition
 }
 
 // NewStore builds the S3 client of one region's bucket.
@@ -242,10 +240,7 @@ func NewStore(cfg Config) Store {
 		Endpoint: cfg.Endpoint, Region: cfg.Region, AccessKey: cfg.AccessKey, SecretKey: cfg.SecretKey,
 		MaxAttempts: cfg.MaxAttempts,
 	})
-	return &wasabiStore{
-		client: client, presigner: s3.NewPresignClient(client), bucket: cfg.Bucket,
-		copyObject: copyCondition{call: "CopyObject"}, copyPart: copyCondition{call: "UploadPartCopy"},
-	}
+	return &wasabiStore{client: client, presigner: s3.NewPresignClient(client), bucket: cfg.Bucket}
 }
 
 func (w *wasabiStore) PresignPut(ctx context.Context, key string, size int64, ttl time.Duration) (string, error) {
@@ -417,26 +412,38 @@ func copyError(err error) error {
 		return ErrObjectNotFound
 	case isPreconditionFailed(err):
 		return ErrCopySourceChanged // the ETag is the only condition bex sends
+	case isRangeNotSatisfiable(err):
+		return ErrCopySourceChanged // the range fits the size the source was judged by
 	}
 	return err
 }
 
-func (w *wasabiStore) UploadPartCopy(ctx context.Context, src ObjectInfo, dstKey, uploadID string, part int, byteRange string) (CopyResult, error) {
+func (w *wasabiStore) UploadPartCopy(ctx context.Context, src ObjectInfo, dstKey, uploadID string, part int, first, length int64) (CopyResult, error) {
 	source, ifMatch, err := w.copySource(src)
 	if err != nil {
 		return CopyResult{}, err
 	}
-	res, err := w.copyPart.send(ifMatch, func(ifMatch *string) (CopyResult, error) {
-		out, err := w.client.UploadPartCopy(ctx, &s3.UploadPartCopyInput{
-			Bucket: aws.String(w.bucket), Key: aws.String(dstKey), UploadId: aws.String(uploadID), PartNumber: aws.Int32(int32(part)),
-			CopySource: source, CopySourceIfMatch: ifMatch, CopySourceRange: nonEmpty(byteRange),
-		})
-		if err != nil || out.CopyPartResult == nil {
+	if length == 0 {
+		// A range cannot name no bytes, and a copy without one takes all the key holds by then.
+		etag, err := w.UploadPartStream(ctx, dstKey, uploadID, part, 0, http.NoBody)
+		if err != nil {
 			return CopyResult{}, err
 		}
-		return CopyResult{ETag: aws.ToString(out.CopyPartResult.ETag), LastModified: aws.ToTime(out.CopyPartResult.LastModified)}, nil
+		return CopyResult{ETag: etag, LastModified: time.Now()}, nil
+	}
+	out, err := w.client.UploadPartCopy(ctx, &s3.UploadPartCopyInput{
+		Bucket: aws.String(w.bucket), Key: aws.String(dstKey), UploadId: aws.String(uploadID), PartNumber: aws.Int32(int32(part)),
+		CopySource: source, CopySourceIfMatch: ifMatch,
+		CopySourceRange: aws.String(fmt.Sprintf("bytes=%d-%d", first, first+length-1)),
 	})
-	return res, copyError(err)
+	if err != nil {
+		return CopyResult{}, copyError(err)
+	}
+	res := CopyResult{}
+	if out.CopyPartResult != nil {
+		res.ETag, res.LastModified = aws.ToString(out.CopyPartResult.ETag), aws.ToTime(out.CopyPartResult.LastModified)
+	}
+	return res, nil
 }
 
 func (w *wasabiStore) CompleteMultipart(ctx context.Context, key, uploadID string, parts []CompletedPart) (string, error) {
@@ -526,7 +533,7 @@ func (w *wasabiStore) Copy(ctx context.Context, src ObjectInfo, dstKey string, h
 	if err != nil {
 		return CopyResult{}, err
 	}
-	in := &s3.CopyObjectInput{Bucket: aws.String(w.bucket), Key: aws.String(dstKey), CopySource: source}
+	in := &s3.CopyObjectInput{Bucket: aws.String(w.bucket), Key: aws.String(dstKey), CopySource: source, CopySourceIfMatch: ifMatch}
 	if h != nil {
 		in.MetadataDirective = types.MetadataDirectiveReplace
 		in.Metadata = h.Metadata
@@ -538,15 +545,15 @@ func (w *wasabiStore) Copy(ctx context.Context, src ObjectInfo, dstKey string, h
 			}
 		}
 	}
-	res, err := w.copyObject.send(ifMatch, func(ifMatch *string) (CopyResult, error) {
-		in.CopySourceIfMatch = ifMatch
-		out, err := w.client.CopyObject(ctx, in)
-		if err != nil || out.CopyObjectResult == nil {
-			return CopyResult{}, err
-		}
-		return CopyResult{ETag: aws.ToString(out.CopyObjectResult.ETag), LastModified: aws.ToTime(out.CopyObjectResult.LastModified)}, nil
-	})
-	return res, copyError(err)
+	out, err := w.client.CopyObject(ctx, in)
+	if err != nil {
+		return CopyResult{}, copyError(err)
+	}
+	res := CopyResult{}
+	if out.CopyObjectResult != nil {
+		res.ETag, res.LastModified = aws.ToString(out.CopyObjectResult.ETag), aws.ToTime(out.CopyObjectResult.LastModified)
+	}
+	return res, nil
 }
 
 func nonEmpty(s string) *string {
@@ -642,15 +649,25 @@ func (w *wasabiStore) DeletePrefix(ctx context.Context, prefix string) (int, err
 	}
 }
 
-// isPreconditionFailed recognises a condition that did not hold by its code as well as its
-// status: a store may fail a copy inside a 200 body, which the SDK reports as a 500.
+// isPreconditionFailed reports a condition that did not hold.
 func isPreconditionFailed(err error) bool {
+	return isAnswer(err, http.StatusPreconditionFailed, "PreconditionFailed")
+}
+
+// isRangeNotSatisfiable reports a range that starts past the end of the object.
+func isRangeNotSatisfiable(err error) bool {
+	return isAnswer(err, http.StatusRequestedRangeNotSatisfiable, "InvalidRange")
+}
+
+// isAnswer recognises a store's error by its code as well as its status: a store may fail a
+// copy inside a 200 body, which the SDK reports as a 500.
+func isAnswer(err error, status int, code string) bool {
 	var re *awshttp.ResponseError
-	if errors.As(err, &re) && re.HTTPStatusCode() == http.StatusPreconditionFailed {
+	if errors.As(err, &re) && re.HTTPStatusCode() == status {
 		return true
 	}
 	var apiErr interface{ ErrorCode() string }
-	return errors.As(err, &apiErr) && apiErr.ErrorCode() == "PreconditionFailed"
+	return errors.As(err, &apiErr) && apiErr.ErrorCode() == code
 }
 
 // isNoSuchUpload reports a multipart upload Wasabi does not hold.

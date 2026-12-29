@@ -103,6 +103,8 @@ func serviceError(w http.ResponseWriter, err error) *Error {
 		return errNotImplemented("Copying between regions is not implemented")
 	case errors.Is(err, objectstorage.ErrInvalidCopyRange):
 		return errInvalidArgument("The x-amz-copy-source-range value must be of the form bytes=first-last.")
+	case errors.Is(err, objectstorage.ErrCopyRangePastEnd):
+		return errInvalidArgument("The range specified is not valid for the source object: its last byte is past the object's end.")
 	case errors.Is(err, objectstorage.ErrPreconditionFailed):
 		return newError(http.StatusPreconditionFailed, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold")
 	case errors.Is(err, objectstorage.ErrRangeNotSatisfiable):

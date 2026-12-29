@@ -113,7 +113,7 @@ const copySourceTries = 3
 // copyJudged copies the version of a source that was judged, for CopyObject and
 // UploadPartCopy: it reads the source with a HEAD, checks cond (the x-amz-copy-source-if-*
 // conditions, which `aws s3 cp` sends to be sure the source did not change under a multipart
-// copy) and hands what the HEAD said to copyOf, which gates that size and copies that ETag.
+// copy) and hands what the HEAD said to copyOf, which gates that size and copies that version.
 // When the source has changed by then, the new one is judged from the start, so the caller
 // gets S3's answer for the object the key holds now. One that changes every time is
 // ErrCopySourceChanged.

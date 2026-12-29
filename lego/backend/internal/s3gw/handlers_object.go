@@ -443,7 +443,6 @@ func (rq *request) copyObject() *Error {
 	if err != nil {
 		return rq.putError(err)
 	}
-	rq.g.cfg.Metrics.copied("CopyObject", res)
 	rq.g.cfg.Base.RecordAllowedWrite(rq.ctx, objectstorage.AuditVerbCopyObject, core.RelCanCreate, rq.workspaceID,
 		core.ObjectTarget(dst.Name, rq.objectKey), "copied from "+core.ObjectTarget(src.Name, srcKey))
 	rq.addCORS(dst)

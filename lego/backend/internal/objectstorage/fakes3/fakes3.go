@@ -74,8 +74,8 @@ type Server struct {
 	down     bool
 	// beforeCopy runs before each copy is served (SetBeforeCopy).
 	beforeCopy func()
-	// refusal answers a copy that carries x-amz-copy-source-if-match (RefuseCopyCondition).
-	refusal *Refusal
+	// partCopyQuirk makes UploadPartCopy ignore x-amz-copy-source-if-match (SetPartCopyQuirk).
+	partCopyQuirk bool
 	// rangeQuirk makes a Range past the end answer 200 with the whole object, as
 	// Wasabi does on a presigned GET (ADR112 § Not verified, 2026-11-16), instead of
 	// S3's 416.
@@ -115,19 +115,13 @@ func (s *Server) SetBeforeCopy(f func()) {
 	s.beforeCopy = f
 }
 
-// Refusal is an error answer: its status and its code. A status of 200 puts the error in
-// the body of a 200, as S3 does for a copy that fails after it has begun.
-type Refusal struct {
-	Status int
-	Code   string
-}
-
-// RefuseCopyCondition answers each copy that carries x-amz-copy-source-if-match with r, as
-// a store that does not take the header would. nil ends it.
-func (s *Server) RefuseCopyCondition(r *Refusal) {
+// SetPartCopyQuirk makes UploadPartCopy ignore x-amz-copy-source-if-match (Wasabi's measured
+// behavior, ADR112 § Not verified, 2026-12-29) instead of answering 412 for another version,
+// which CopyObject does at Wasabi too.
+func (s *Server) SetPartCopyQuirk(on bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refusal = r
+	s.partCopyQuirk = on
 }
 
 // Put seeds or replaces an object.
@@ -297,10 +291,6 @@ func entityHeaders(from http.Header) http.Header {
 // x-amz-copy-source. A missing one is 404, and one whose ETag is not the
 // x-amz-copy-source-if-match is 412; it has then answered the request.
 func (s *Server) copySource(w http.ResponseWriter, r *http.Request) (*Object, bool) {
-	if s.refusal != nil && r.Header.Get("X-Amz-Copy-Source-If-Match") != "" {
-		s.fail(w, r, s.refusal.Status, s.refusal.Code, "x-amz-copy-source-if-match")
-		return nil, false
-	}
 	raw, err := url.PathUnescape(r.Header.Get("X-Amz-Copy-Source"))
 	if err != nil {
 		s.fail(w, r, http.StatusBadRequest, "InvalidArgument", "x-amz-copy-source")
@@ -312,7 +302,8 @@ func (s *Server) copySource(w http.ResponseWriter, r *http.Request) (*Object, bo
 		s.fail(w, r, http.StatusNotFound, "NoSuchKey", "the copy source does not exist")
 		return nil, false
 	}
-	if m := r.Header.Get("X-Amz-Copy-Source-If-Match"); m != "" && m != "*" && strings.Trim(m, `"`) != strings.Trim(src.ETag, `"`) {
+	ignored := s.partCopyQuirk && r.URL.Query().Has("partNumber")
+	if m := r.Header.Get("X-Amz-Copy-Source-If-Match"); !ignored && m != "" && m != "*" && strings.Trim(m, `"`) != strings.Trim(src.ETag, `"`) {
 		s.fail(w, r, http.StatusPreconditionFailed, "PreconditionFailed", "the copy source does not have this ETag")
 		return nil, false
 	}
