@@ -85,6 +85,7 @@ This replaces ADR060 D4's "growing the PVC before it fills again is an operation
 - **Alerts:**
   - `ZotRegistryForecastOverCapacity` (warning) fires when the forecast stays over 85% of capacity for 6 hours.
   - `ZotRegistryFullSoon` (warning) fires when the last three days' trend fills the volume within 14 days, for an hour.
+  - `ZotRegistryForecastStale` (warning) fires when no round has finished for three hours. A forecast that stops leaves `ZotRegistryForecastOverCapacity` silent, as it did on production until 2026-12-22, when every round failed for its credential.
 - `ZotRegistryFillingUp` (70%) and `ZotRegistryAlmostFull` (85%) stay as the last line, not the plan.
 
 ### D5 — A firing registry warning reaches the board

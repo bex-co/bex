@@ -616,6 +616,26 @@ groups:
           summary: "Zot's forecast, {{ $value | humanize1024 }}B, is over 85% of its volume"
           description: "Once every App repository keeps its plan's count of builds (5, 15 or 30, as on Render), Zot will hold more than 85% of its volume. Read which kind grew with sum by (kind) (bex_registry_forecast_bytes) (app_builds, build_cache, sandbox, other), then grow the volume claim and record the size and its reason in deploy/gitops/base/zot.yaml before pushes reach ZotRegistryAlmostFull. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md#d4--the-volumes-size-is-forecast-not-grown-when-an-alert-fires"
 
+      # A forecast that stops leaves ZotRegistryForecastOverCapacity silent:
+      # until 2026-12-22 every round on production failed for its credential,
+      # and nothing said so. The gauge is process-local and 0 until a process's
+      # first full round, so the 3h look-back (three missed hourly rounds) keeps
+      # a restart from reading as stale. The absent branch is a scraped operator
+      # whose series a keep-list drops; one that is not scraped is
+      # BexOperatorQueueMetricsMissing's.
+      - alert: ZotRegistryForecastStale
+        expr: |
+          (time() - max(max_over_time(bex_registry_forecast_success_timestamp_seconds[3h])) > 10800)
+            or
+          (absent(bex_registry_forecast_success_timestamp_seconds)
+            and on() max(up{job="bex-operator"}) == 1)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The Zot registry's size forecast has not been read in over three hours"
+          description: "The operator reads the registry hourly for bex_registry_forecast_bytes, and no round has finished in the last three hours, or its series are gone. Until one does, ZotRegistryForecastOverCapacity compares old figures or none, so growth past the volume warns only from ZotRegistryFullSoon and the fill alerts. Read the operator's log lines 'registry forecast not updated' for the cause (the push credential, the registry, or a bound of one round): kubectl -n bex-system logs deploy/bex-controller-manager. With no such line, check the bex-operator job's keep regex in deploy/gitops/base/prometheus.yaml. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md#d4--the-volumes-size-is-forecast-not-grown-when-an-alert-fires"
+
       # Days until the registry's volume is full at its last three days' rate,
       # capped at 3650 when it is not growing (w9/m1171 t002).
       - record: bex:zot_registry_days_to_full

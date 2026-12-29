@@ -224,6 +224,93 @@ tests:
         alertname: ZotRegistryForecastOverCapacity
         exp_alerts: []
 
+  # ZotRegistryForecastStale (w9-routine/m1171/t007): the last full round was at
+  # 1m (a timestamp of 60), and every later one fails. It is three hours old at
+  # 3h1m and fires 30m later. The forecast it left behind is far under capacity,
+  # so ZotRegistryForecastOverCapacity has nothing to say.
+  - name: ZotRegistryForecastStale fires when no round has finished for three hours
+    interval: 1m
+    input_series:
+      - series: 'bex_registry_forecast_success_timestamp_seconds{job="bex-operator"}'
+        values: "_ 60x240"
+      - series: 'bex_registry_forecast_bytes{job="bex-operator", kind="app_builds"}'
+        values: "_ 1073741824x240"
+      - series: 'bex_registry_capacity_bytes{job="bex-operator"}'
+        values: "214748364800x240"
+    alert_rule_test:
+      - eval_time: 3h25m
+        alertname: ZotRegistryForecastStale
+        exp_alerts: []
+      - eval_time: 3h40m
+        alertname: ZotRegistryForecastStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The Zot registry's size forecast has not been read in over three hours"
+              description: "The operator reads the registry hourly for bex_registry_forecast_bytes, and no round has finished in the last three hours, or its series are gone. Until one does, ZotRegistryForecastOverCapacity compares old figures or none, so growth past the volume warns only from ZotRegistryFullSoon and the fill alerts. Read the operator's log lines 'registry forecast not updated' for the cause (the push credential, the registry, or a bound of one round): kubectl -n bex-system logs deploy/bex-controller-manager. With no such line, check the bex-operator job's keep regex in deploy/gitops/base/prometheus.yaml. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md#d4--the-volumes-size-is-forecast-not-grown-when-an-alert-fires"
+      - eval_time: 3h40m
+        alertname: ZotRegistryForecastOverCapacity
+        exp_alerts: []
+
+  # Production until 2026-12-22: the operator runs, no round ever succeeds, and
+  # its gauge stays 0. The clock starts at 0 here, so three hours pass first.
+  - name: ZotRegistryForecastStale fires for an operator that never finished a round
+    interval: 1m
+    input_series:
+      - series: 'bex_registry_forecast_success_timestamp_seconds{job="bex-operator"}'
+        values: "0x240"
+    alert_rule_test:
+      - eval_time: 3h40m
+        alertname: ZotRegistryForecastStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The Zot registry's size forecast has not been read in over three hours"
+              description: "The operator reads the registry hourly for bex_registry_forecast_bytes, and no round has finished in the last three hours, or its series are gone. Until one does, ZotRegistryForecastOverCapacity compares old figures or none, so growth past the volume warns only from ZotRegistryFullSoon and the fill alerts. Read the operator's log lines 'registry forecast not updated' for the cause (the push credential, the registry, or a bound of one round): kubectl -n bex-system logs deploy/bex-controller-manager. With no such line, check the bex-operator job's keep regex in deploy/gitops/base/prometheus.yaml. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md#d4--the-volumes-size-is-forecast-not-grown-when-an-alert-fires"
+
+  # A restart at 4h: the old process read at 3h55m (14100), the new one has read
+  # nothing for its first 40 minutes and then succeeds (16800). The old value
+  # stands, so a slow first round is no alert.
+  - name: ZotRegistryForecastStale stays silent across a restart
+    interval: 1m
+    input_series:
+      - series: 'bex_registry_forecast_success_timestamp_seconds{job="bex-operator", instance="old"}'
+        values: "3600x119 10800x114 14100x5 stale"
+      - series: 'bex_registry_forecast_success_timestamp_seconds{job="bex-operator", instance="new"}'
+        values: "_x240 0x39 16800x60"
+    alert_rule_test:
+      - eval_time: 4h35m
+        alertname: ZotRegistryForecastStale
+        exp_alerts: []
+      - eval_time: 5h30m
+        alertname: ZotRegistryForecastStale
+        exp_alerts: []
+
+  # Scraped, but the series is dropped before storage: the gauge cannot speak
+  # for itself. An operator that is not scraped (up 0) is not this alert's.
+  - name: ZotRegistryForecastStale fires when a scraped operator's series is missing
+    interval: 1m
+    input_series:
+      - series: 'up{job="bex-operator"}'
+        values: "1x60 0x60"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ZotRegistryForecastStale
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: ZotRegistryForecastStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The Zot registry's size forecast has not been read in over three hours"
+              description: "The operator reads the registry hourly for bex_registry_forecast_bytes, and no round has finished in the last three hours, or its series are gone. Until one does, ZotRegistryForecastOverCapacity compares old figures or none, so growth past the volume warns only from ZotRegistryFullSoon and the fill alerts. Read the operator's log lines 'registry forecast not updated' for the cause (the push credential, the registry, or a bound of one round): kubectl -n bex-system logs deploy/bex-controller-manager. With no such line, check the bex-operator job's keep regex in deploy/gitops/base/prometheus.yaml. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md#d4--the-volumes-size-is-forecast-not-grown-when-an-alert-fires"
+      - eval_time: 1h50m
+        alertname: ZotRegistryForecastStale
+        exp_alerts: []
+
   # ZotRegistryFullSoon (w9/m1171/t002): a 100 GB volume. zot-fast holds 60 GB
   # and grows 2.5 MB a minute (3.6 GB a day), so 14 days on it holds about
   # 110 GB: it fires once that has held for 1h. zot-slow holds 59 GB and grows

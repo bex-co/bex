@@ -10368,6 +10368,44 @@ dashboards:
                "legendFormat": "since the last successful cx-return run"
               }
              ]
+            },
+            {
+             "id": 36,
+             "type": "timeseries",
+             "title": "Zot registry forecast: time since it was last read in full",
+             "description": "The operator reads every repository hourly for the forecast above (docs/ADR130 D4), so the line saws up to about an hour. A round that fails leaves the forecast's last values in place, and this is what shows it. ZotRegistryForecastStale warns past three hours (red line), or when a scraped operator exports no such series (no line here).",
+             "gridPos": {
+              "h": 8,
+              "w": 24,
+              "x": 0,
+              "y": 164
+             },
+             "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+             },
+             "fieldConfig": {
+              "defaults": {
+               "unit": "s",
+               "min": 0,
+               "custom": { "thresholdsStyle": { "mode": "line" } },
+               "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                 { "color": "green", "value": null },
+                 { "color": "red", "value": 10800 }
+                ]
+               }
+              },
+              "overrides": []
+             },
+             "targets": [
+              {
+               "refId": "A",
+               "expr": "time() - max(max_over_time(bex_registry_forecast_success_timestamp_seconds[3h]))",
+               "legendFormat": "since the last full read"
+              }
+             ]
             }
           ]
         }

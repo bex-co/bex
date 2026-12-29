@@ -1053,7 +1053,8 @@ spec:
                     # app_placement => AppOutsideWorkspace (w5/195): an App
                     # no workspace's namespace holds, which nothing else lists.
                     # registry_forecast and registry_capacity =>
-                    # ZotRegistryForecastOverCapacity (w9/m1171, ADR130 D4):
+                    # ZotRegistryForecastOverCapacity and
+                    # ZotRegistryForecastStale (w9/m1171, ADR130 D4):
                     # the registry's size forecast, labelled by kind only.
                     # tenant_backup => TenantBackupMinterNotReady:
                     # paid datastores wait for keys only that minter makes.
