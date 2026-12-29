@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxtest"
 )
 
 // A session's signals (w22/m1208) run the signal script against real
@@ -176,7 +177,7 @@ func TestOnlyASessionsHelperLogsTheSignal(t *testing.T) {
 		{"session under a helper before v2", "v1", sessionArgv, `kill -TERM $$`, "143"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			useExecHelper(t, builtExecHelper(t, tc.contracts))
+			useExecHelper(t, sandboxtest.Helper(t, tc.contracts))
 			dir := t.TempDir()
 			cmd, _, _ := wrappedCommand(t, tc.argv(tc.command, filepath.Join(dir, "exe-s2")))
 			if code := commandExitCode(t, cmd.Run()); code != 143 {

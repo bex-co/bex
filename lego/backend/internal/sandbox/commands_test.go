@@ -319,7 +319,7 @@ const holdOpen = ": | cat 0<>/proc/self/fd/0"
 func TestTheRegistryWorksWithOnlyRendersUtilities(t *testing.T) {
 	needProc(t)
 	useStartDirRecord(t, nil)
-	useExecHelper(t, builtExecHelper(t, ""))
+	useExecHelper(t, sandboxtest.Helper(t, ""))
 	path := sandboxtest.MinimalPath(t)
 	start := func(t *testing.T, dir, id, command string) *exec.Cmd {
 		t.Helper()

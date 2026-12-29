@@ -50,11 +50,6 @@ func runCode(t *testing.T, command []string, env ...string) (int, []byte) {
 	return 0, out
 }
 
-// An upload never follows a symlink: through one it would write where its
-// ticket did not name. A symlinked ancestor answers its own exit (74), a
-// symlinked destination the existing-destination one (73). A follow variable
-// in the environment, which a tenant's image or sandbox env can set, changes
-// nothing.
 // tarNames lists the members of a download script's directory output.
 func tarNames(t *testing.T, out []byte) []string {
 	t.Helper()
@@ -65,7 +60,15 @@ func tarNames(t *testing.T, out []byte) []string {
 	return names
 }
 
+// An upload never follows a symlink: through one it would write where its
+// ticket did not name. A symlinked ancestor answers its own exit (74), a
+// symlinked destination the existing-destination one (73). A follow variable
+// in the environment, which a tenant's image or sandbox env can set, changes
+// nothing.
 func TestShellRejectsExistingSymlinkAncestorsAndTargets(t *testing.T) {
+	onBothPaths(t, testShellRejectsExistingSymlinkAncestorsAndTargets)
+}
+func testShellRejectsExistingSymlinkAncestorsAndTargets(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -81,10 +84,10 @@ func TestShellRejectsExistingSymlinkAncestorsAndTargets(t *testing.T) {
 		command []string
 		code    int
 	}{
-		{shell(checkScript, alias, "new-file", "file"), 74},
-		{shell(stageScript, alias, "new-file", ".bex-copy-test", "file"), 74},
-		{shell(checkScript, root, "alias", "directory"), 73},
-		{shell(stageScript, root, "alias", ".bex-copy-test", "directory"), 73},
+		{checkStep(alias, "new-file", "file"), 74},
+		{stageStep(alias, "new-file", ".bex-copy-test", "file"), 74},
+		{checkStep(root, "alias", "directory"), 73},
+		{stageStep(root, "alias", ".bex-copy-test", "directory"), 73},
 	} {
 		for _, env := range [][]string{nil, {"follow=1", "HOME=" + root}} {
 			if code, out := runCode(t, tc.command, env...); code != tc.code || len(out) != 0 {
@@ -149,9 +152,10 @@ func TestADownloadFollowsSymlinks(t *testing.T) {
 // read such a parent as one (74), and a relative path under such a starting
 // directory found no parent (66).
 func TestADirectoryWhoseNameEndsInANewlineIsAParent(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("publishScript needs GNU coreutils (mv -T); runs on Linux CI")
-	}
+	onBothPaths(t, testADirectoryWhoseNameEndsInANewlineIsAParent)
+}
+func testADirectoryWhoseNameEndsInANewlineIsAParent(t *testing.T) {
+	needPublish(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -166,10 +170,10 @@ func TestADirectoryWhoseNameEndsInANewlineIsAParent(t *testing.T) {
 		command []string
 		env     []string
 	}{
-		{shell(checkScript, parent, name, "file"), nil},
-		{shell(stageScript, parent, name, ".bex-copy-nl", "file"), nil},
-		{shell(publishScript, parent, name, ".bex-copy-nl", "file", "644", "0"), nil},
-		{shell(checkScript, ".", "new", "file"), under},
+		{checkStep(parent, name, "file"), nil},
+		{stageStep(parent, name, ".bex-copy-nl", "file"), nil},
+		{publishStep(parent, name, ".bex-copy-nl", "file", "644", "0"), nil},
+		{checkStep(".", "new", "file"), under},
 	} {
 		if code, out := runCode(t, tc.command, tc.env...); code != 0 {
 			t.Fatalf("%q with env %q = exit %d %q, want 0", tc.command[5:], tc.env, code, out)
@@ -189,12 +193,15 @@ func TestADirectoryWhoseNameEndsInANewlineIsAParent(t *testing.T) {
 }
 
 func TestStageUsesLiteralArgumentsAndNeverPublishes(t *testing.T) {
+	onBothPaths(t, testStageUsesLiteralArgumentsAndNeverPublishes)
+}
+func testStageUsesLiteralArgumentsAndNeverPublishes(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	name := "quotes' $(touch injected); file"
-	command := shell(stageScript, root, name, ".bex-copy-test", "file")
+	command := stageStep(root, name, ".bex-copy-test", "file")
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Stdin = bytes.NewReader([]byte{0, 255, 1})
 	if output, err := cmd.CombinedOutput(); err != nil {
@@ -215,6 +222,9 @@ func TestStageUsesLiteralArgumentsAndNeverPublishes(t *testing.T) {
 // with the refusal's code, because a pods/exec stdin stream the remote stops
 // reading stalls the exec instead of ending it.
 func TestARefusingStageDrainsTheUpload(t *testing.T) {
+	onBothPaths(t, testARefusingStageDrainsTheUpload)
+}
+func testARefusingStageDrainsTheUpload(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +250,7 @@ func TestARefusingStageDrainsTheUpload(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stdin := bytes.NewReader(upload)
-			command := shell(stageScript, tc.parent, tc.entry, ".bex-copy-test", tc.kind)
+			command := stageStep(tc.parent, tc.entry, ".bex-copy-test", tc.kind)
 			cmd := exec.Command(command[0], command[1:]...)
 			cmd.Env = []string{"PATH=" + tc.path + os.Getenv("PATH")}
 			cmd.Stdin = stdin
@@ -264,18 +274,21 @@ func TestARefusingStageDrainsTheUpload(t *testing.T) {
 // The stage cannot check this itself: a gzipped file's length is known only
 // once its trailer is read.
 func TestPublishRefusesAFileItsStageDoesNotHoldWhole(t *testing.T) {
+	onBothPaths(t, testPublishRefusesAFileItsStageDoesNotHoldWhole)
+}
+func testPublishRefusesAFileItsStageDoesNotHoldWhole(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := shell(stageScript, root, "f", ".bex-copy-test", "file")
+	command := stageStep(root, "f", ".bex-copy-test", "file")
 	stage := exec.Command(command[0], command[1:]...)
 	stage.Stdin = bytes.NewReader([]byte("abc"))
 	if out, err := stage.CombinedOutput(); err != nil {
 		t.Fatalf("stage: %v %s", err, out)
 	}
 	for _, size := range []string{"4", "2", ""} {
-		if code, out := runCode(t, shell(publishScript, root, "f", ".bex-copy-test", "file", "644", size)); code != 65 {
+		if code, out := runCode(t, publishStep(root, "f", ".bex-copy-test", "file", "644", size)); code != 65 {
 			t.Fatalf("publish of a 3-byte stage as %q bytes = exit %d %q, want 65", size, code, out)
 		}
 	}
@@ -286,6 +299,9 @@ func TestPublishRefusesAFileItsStageDoesNotHoldWhole(t *testing.T) {
 
 // w8/313: the stdin-less destination check refuses what the stage would.
 func TestCheckRefusesTheStagesDestinations(t *testing.T) {
+	onBothPaths(t, testCheckRefusesTheStagesDestinations)
+}
+func testCheckRefusesTheStagesDestinations(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -312,7 +328,7 @@ func TestCheckRefusesTheStagesDestinations(t *testing.T) {
 		{root, "new", "file", 0},
 		{filepath.Join(root, "missing"), "new", "file", 66},
 	} {
-		if code, _ := runCode(t, shell(checkScript, tc.parent, tc.entry, tc.kind)); code != tc.code {
+		if code, _ := runCode(t, checkStep(tc.parent, tc.entry, tc.kind)); code != tc.code {
 			t.Errorf("check %s %s as %s = exit %d, want %d", tc.parent, tc.entry, tc.kind, code, tc.code)
 		}
 	}
@@ -343,6 +359,9 @@ func useStartDirRecord(t *testing.T, content *string) {
 // HOME. The directory may be reached through a symlink; a symlinked directory
 // under it is still refused for an upload, and followed by a download.
 func TestShellResolvesRelativePathsFromTheRecordedDirectory(t *testing.T) {
+	onBothPaths(t, testShellResolvesRelativePathsFromTheRecordedDirectory)
+}
+func testShellResolvesRelativePathsFromTheRecordedDirectory(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -381,7 +400,7 @@ func TestShellResolvesRelativePathsFromTheRecordedDirectory(t *testing.T) {
 		useStartDirRecord(t, &line)
 		for _, parent := range []string{".", "rel"} {
 			stage := ".bex-copy-" + strings.ReplaceAll(name, " ", "-")
-			if code, out := run([]byte("abc"), shell(stageScript, parent, "f.txt", stage, "file")); code != 0 {
+			if code, out := run([]byte("abc"), stageStep(parent, "f.txt", stage, "file")); code != 0 {
 				t.Fatalf("%s: stage under %q = exit %d %s", name, parent, code, out)
 			}
 			staged := filepath.Join(workdir, parent, stage, "data")
@@ -395,13 +414,13 @@ func TestShellResolvesRelativePathsFromTheRecordedDirectory(t *testing.T) {
 				t.Fatalf("%s: download of %s/f.txt = exit %d %q", name, parent, code, out)
 			}
 		}
-		if code, _ := run([]byte("x"), shell(stageScript, "sneaky", "f.txt", ".bex-copy-test", "file")); code != 74 {
+		if code, _ := run([]byte("x"), stageStep("sneaky", "f.txt", ".bex-copy-test", "file")); code != 74 {
 			t.Fatalf("%s: an upload through a symlinked directory = exit %d, want 74", name, code)
 		}
 		if code, out := run(nil, shell(downloadScript, "sneaky", "f.txt")); code != 0 || string(out) != "file\nfollowed" {
 			t.Fatalf("%s: a download through a symlinked directory = exit %d %q, want it followed", name, code, out)
 		}
-		if code, _ := run(nil, shell(checkScript, "missing", "f.txt", "file")); code != 66 {
+		if code, _ := run(nil, checkStep("missing", "f.txt", "file")); code != 66 {
 			t.Fatalf("%s: a missing relative parent = exit %d, want 66", name, code)
 		}
 	}
@@ -417,6 +436,9 @@ func TestShellResolvesRelativePathsFromTheRecordedDirectory(t *testing.T) {
 // w3-routine/m828: when /etc/bex/start-directory records "/", relative paths
 // resolve under "/" (never under HOME, and without a double leading slash).
 func TestShellResolvesRelativePathsUnderRecordedRoot(t *testing.T) {
+	onBothPaths(t, testShellResolvesRelativePathsUnderRecordedRoot)
+}
+func testShellResolvesRelativePathsUnderRecordedRoot(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -447,7 +469,7 @@ func TestShellResolvesRelativePathsUnderRecordedRoot(t *testing.T) {
 	}
 
 	// Staging and downloading a relative path resolves under "/" into dir.
-	if code, out := run([]byte("root-ok"), shell(stageScript, relDir, "probe.txt", ".bex-copy-root", "file")); code != 0 {
+	if code, out := run([]byte("root-ok"), stageStep(relDir, "probe.txt", ".bex-copy-root", "file")); code != 0 {
 		t.Fatalf("stage under /%s = exit %d %s", relDir, code, out)
 	}
 	staged := filepath.Join(dir, ".bex-copy-root", "data")
@@ -462,7 +484,7 @@ func TestShellResolvesRelativePathsUnderRecordedRoot(t *testing.T) {
 	}
 	// "." resolves to "/" itself: checking an existing top-level entry under /
 	// answers 73 (already exists), not 0 (free in HOME).
-	if code, _ := run(nil, shell(checkScript, ".", topEntry, "file")); code != 73 {
+	if code, _ := run(nil, checkStep(".", topEntry, "file")); code != 73 {
 		t.Fatalf("check . %s under recorded / = exit %d, want 73 (exists under /)", topEntry, code)
 	}
 	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
@@ -474,6 +496,9 @@ func TestShellResolvesRelativePathsUnderRecordedRoot(t *testing.T) {
 // Render's fallback, as a command starts there; where that cannot be entered
 // either, the parent does not exist (exit 66). It never resolves from HOME.
 func TestShellFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
+	onBothPaths(t, testShellFallsBackToRootWhenTheRecordedDirectoryIsGone)
+}
+func testShellFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -488,7 +513,7 @@ func TestShellFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
 	for name, line := range map[string]string{"removed": filepath.Join(root, "removed") + "\n", "empty": "", "relative": "app\n"} {
 		useStartDirRecord(t, &line)
 		// The check script writes nothing, so this is safe as any user.
-		if code, _ := runCode(t, shell(checkScript, ".", "in-home.txt", "directory"), "HOME="+root); code != want {
+		if code, _ := runCode(t, checkStep(".", "in-home.txt", "directory"), "HOME="+root); code != want {
 			t.Errorf("%s: a relative path = exit %d, want %d (not HOME's 73)", name, code, want)
 		}
 	}
@@ -507,7 +532,8 @@ func TestShellFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
 	if err := os.Mkdir(absDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(shell(stageScript, absDir, "after-rm.txt", ".bex-stage", "file")[0], shell(stageScript, absDir, "after-rm.txt", ".bex-stage", "file")[1:]...)
+	command := stageStep(absDir, "after-rm.txt", ".bex-stage", "file")
+	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Dir = "/"
 	cmd.Env = []string{"HOME=" + root, "PATH=" + os.Getenv("PATH")}
 	cmd.Stdin = bytes.NewReader([]byte("still-works"))
@@ -530,13 +556,11 @@ func TestShellFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
 // even when the home itself is reached through a symlink; a symlinked
 // directory under home is still refused for an upload.
 func TestShellResolvesRelativePathsUnderHome(t *testing.T) {
+	onBothPaths(t, testShellResolvesRelativePathsUnderHome)
+}
+func testShellResolvesRelativePathsUnderHome(t *testing.T) {
 	useStartDirRecord(t, nil)
-	// The publish script runs in the sandbox's Linux userland and uses GNU
-	// `mv -T`; BSD mv (a macOS ship-gate host) answers usage exit 64. CI's
-	// Linux runners execute it.
-	if runtime.GOOS != "linux" {
-		t.Skip("publishScript needs GNU coreutils (mv -T); runs on Linux CI")
-	}
+	needPublish(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -556,10 +580,10 @@ func TestShellResolvesRelativePathsUnderHome(t *testing.T) {
 		return cmd.Output()
 	}
 	for _, parent := range []string{"rel", "."} {
-		if out, err := run([]byte("abc"), shell(stageScript, parent, "f.txt", ".bex-copy-test", "file")); err != nil {
+		if out, err := run([]byte("abc"), stageStep(parent, "f.txt", ".bex-copy-test", "file")); err != nil {
 			t.Fatalf("stage under %q: %v %s", parent, err, out)
 		}
-		if out, err := run(nil, shell(publishScript, parent, "f.txt", ".bex-copy-test", "file", "644", "3")); err != nil {
+		if out, err := run(nil, publishStep(parent, "f.txt", ".bex-copy-test", "file", "644", "3")); err != nil {
 			t.Fatalf("publish under %q: %v %s", parent, err, out)
 		}
 		want := filepath.Join(home, parent, "f.txt")
@@ -582,7 +606,7 @@ func TestShellResolvesRelativePathsUnderHome(t *testing.T) {
 		t.Fatalf("home archive = %v, want its files", names)
 	}
 	for _, kind := range []string{"directory", "file"} {
-		if _, err := run(nil, shell(checkScript, ".", ".", kind)); err == nil {
+		if _, err := run(nil, checkStep(".", ".", kind)); err == nil {
 			t.Fatalf("an upload of a %s to home itself was let through", kind)
 		}
 	}
@@ -592,7 +616,7 @@ func TestShellResolvesRelativePathsUnderHome(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "elsewhere"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run([]byte("x"), shell(stageScript, "sneaky", "f.txt", ".bex-copy-test", "file")); err == nil {
+	if _, err := run([]byte("x"), stageStep("sneaky", "f.txt", ".bex-copy-test", "file")); err == nil {
 		t.Fatal("a symlinked directory under home was entered")
 	}
 	if _, err := run(nil, shell(downloadScript, "missing", "f.txt")); err == nil {
@@ -606,6 +630,9 @@ func TestShellResolvesRelativePathsUnderHome(t *testing.T) {
 // plain create's mode. The published file modes inside the tree are tar's own
 // and are not asserted: they depend on the extracting user and tar.
 func TestUploadKeepsModTimesAndPublishesPlainModes(t *testing.T) {
+	onBothPaths(t, testUploadKeepsModTimesAndPublishesPlainModes)
+}
+func testUploadKeepsModTimesAndPublishesPlainModes(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("publishScript needs GNU coreutils (mv -T); runs on Linux CI")
 	}
@@ -634,8 +661,8 @@ func TestUploadKeepsModTimesAndPublishesPlainModes(t *testing.T) {
 	if err != nil || mode != 0o750 {
 		t.Fatalf("copyArchive = %o, %v; want the root's 750", mode, err)
 	}
-	run(clean.Bytes(), shell(stageScript, root, "m", ".bex-copy-dir", "directory"))
-	run(nil, shell(publishScript, root, "m", ".bex-copy-dir", "directory", strconv.FormatInt(mode, 8), "0"))
+	run(clean.Bytes(), stageStep(root, "m", ".bex-copy-dir", "directory"))
+	run(nil, publishStep(root, "m", ".bex-copy-dir", "directory", strconv.FormatInt(mode, 8), "0"))
 	if info, err := os.Stat(filepath.Join(root, "m")); err != nil || info.Mode().Perm() != 0o750 {
 		t.Fatalf("published root = %v, %v; want the archive root's 0750", info, err)
 	}
@@ -645,8 +672,8 @@ func TestUploadKeepsModTimesAndPublishesPlainModes(t *testing.T) {
 		}
 	}
 
-	run([]byte("abc"), shell(stageScript, root, "single.sh", ".bex-copy-file", "file"))
-	run(nil, shell(publishScript, root, "single.sh", ".bex-copy-file", "file", strconv.FormatInt(plainFileMode, 8), "3"))
+	run([]byte("abc"), stageStep(root, "single.sh", ".bex-copy-file", "file"))
+	run(nil, publishStep(root, "single.sh", ".bex-copy-file", "file", strconv.FormatInt(plainFileMode, 8), "3"))
 	if info, err := os.Stat(filepath.Join(root, "single.sh")); err != nil || info.Mode().Perm() != 0o644 {
 		t.Fatalf("published file = %v, %v; want 0644", info, err)
 	}

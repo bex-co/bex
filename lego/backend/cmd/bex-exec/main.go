@@ -40,6 +40,9 @@ limitations under the License.
 // signal's name. bex-api asks for v2 for sessions alone, so a pod whose
 // helper predates it runs every other command through the helper still.
 //
+// The upload contracts run no command: each is one step of a file's upload
+// (upload.go).
+//
 // It imports the standard library only, so the static binary stays small.
 package main
 
@@ -61,7 +64,7 @@ import (
 
 // contracts are the argument layouts this helper knows, separated by
 // spaces. A variable so a test can build a helper of other contracts.
-var contracts = "v1 v2"
+var contracts = "v1 v2 " + uploadContracts
 
 // signalContract is the contract whose exit log names the ending signal.
 const signalContract = "v2"
@@ -83,10 +86,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: bex-exec <contract> <fallback script> <arguments...>")
 		os.Exit(2)
 	}
-	if !slices.Contains(strings.Fields(contracts), args[0]) || len(args) != 7 {
-		fallBack(args[1], args[2:])
+	if slices.Contains(strings.Fields(contracts), args[0]) {
+		switch args[0] {
+		case "v1", signalContract:
+			if len(args) == 7 {
+				os.Exit(run(args[1:], args[0] == signalContract))
+			}
+		default:
+			if code, ok := uploadStep(args[0], args[2:]); ok {
+				os.Exit(code)
+			}
+		}
 	}
-	os.Exit(run(args[1:], args[0] == signalContract))
+	fallBack(args[1], args[2:])
 }
 
 // fallBack hands the command to the shell wrapper. It never returns.
@@ -277,14 +289,8 @@ func startTime(pid int) string {
 // PWD and OLDPWD as the shell's cd exports them.
 func enterStartDir(record string) []string {
 	old, _ := os.Getwd()
-	start := os.Getenv("HOME")
-	if info, err := os.Stat(record); err == nil && info.Mode().IsRegular() {
-		start = "/root"
-		if line := firstLine(record); strings.HasPrefix(line, "/") && isDir(line) {
-			start = line
-		}
-	}
-	if start == "" || !isDir(start) {
+	start := startDir(record)
+	if start == "" {
 		start = "/"
 	}
 	pwd := logicalPath(old, start)
@@ -303,6 +309,23 @@ func enterStartDir(record string) []string {
 		env = append(env, "OLDPWD="+old)
 	}
 	return append(env, "PWD="+pwd)
+}
+
+// startDir is the scripts' start_dir (internal/sandboxdir.Resolve): the
+// record's directory, /root when it names none, $HOME with no record, or ""
+// when there is no such directory.
+func startDir(record string) string {
+	start := os.Getenv("HOME")
+	if info, err := os.Stat(record); err == nil && info.Mode().IsRegular() {
+		start = "/root"
+		if line := firstLine(record); strings.HasPrefix(line, "/") && isDir(line) {
+			start = line
+		}
+	}
+	if !isDir(start) {
+		return ""
+	}
+	return start
 }
 
 // logicalPath is the directory the shell's `cd -L` enters: dir resolved

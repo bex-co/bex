@@ -34,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +47,7 @@ import (
 	"k8s.io/client-go/tools/remotecommand"
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
 	files "github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
@@ -157,9 +159,9 @@ func TestUploadPublishesOnlyAfterCompleteValidation(t *testing.T) {
 					// Model tar's dangerous behavior: even a malformed/truncated
 					// input can look like clean EOF to the remote process.
 					_, _ = io.Copy(io.Discard, input)
-				case cmd[2] == checkScript:
+				case scriptOf(cmd) == checkScript:
 					checks++
-				case cmd[2] == publishScript:
+				case scriptOf(cmd) == publishScript:
 					publishes++
 				default:
 					cleanups++
@@ -207,7 +209,7 @@ func TestARefusedDestinationAnswersBeforeTheUploadStreams(t *testing.T) {
 			var staged, cleaned atomic.Bool
 			s := serverFor(func(ctx context.Context, cmd []string, input io.Reader, _ io.Writer) (int, error) {
 				switch {
-				case cmd[2] == checkScript:
+				case scriptOf(cmd) == checkScript:
 					return tc.code, nil
 				case input != nil:
 					staged.Store(true)
@@ -250,7 +252,7 @@ func TestRawUploadLengthAndSizeRefusals(t *testing.T) {
 				if input != nil {
 					_, _ = io.Copy(io.Discard, input)
 				}
-				if cmd[2] == publishScript {
+				if scriptOf(cmd) == publishScript {
 					published = true
 				}
 				return 0, nil
@@ -266,9 +268,20 @@ func TestRawUploadLengthAndSizeRefusals(t *testing.T) {
 	}
 }
 
-// positional is shell command cmd's $n, counted as its script counts them:
-// after the starting-directory record's path, which shell puts first.
-func positional(cmd []string, n int) string { return cmd[4+n] }
+// scriptOf is the script that the step cmd runs, or that it gives the pod's
+// helper to fall back to.
+func scriptOf(cmd []string) string {
+	if cmd[2] == sandboxdir.HandToHelper {
+		return cmd[6]
+	}
+	return cmd[2]
+}
+
+// positional is step cmd's $n, counted as its script counts them: after the
+// starting-directory record's path, which shell puts first.
+func positional(cmd []string, n int) string {
+	return cmd[slices.Index(cmd, startDirRecord)+n]
+}
 
 func TestChunkedEmptyRawUploadMatchesPinnedCLI(t *testing.T) {
 	published := false
@@ -278,7 +291,7 @@ func TestChunkedEmptyRawUploadMatchesPinnedCLI(t *testing.T) {
 				t.Errorf("empty body = %d bytes, %v", n, err)
 			}
 		}
-		if cmd[2] == publishScript {
+		if scriptOf(cmd) == publishScript {
 			published = true
 			if size := positional(cmd, 6); size != "0" {
 				t.Errorf("published length = %q", size)
@@ -356,7 +369,7 @@ func TestAGzippedFileIsStoredDecoded(t *testing.T) {
 				switch {
 				case input != nil:
 					_, _ = io.Copy(&staged, input)
-				case cmd[2] == publishScript:
+				case scriptOf(cmd) == publishScript:
 					size = positional(cmd, 6)
 				}
 				return 0, nil
@@ -409,9 +422,9 @@ func TestABadGzippedFileIsRefusedAndNotPublished(t *testing.T) {
 					// As tar or cat would: a cut stream can look like a clean EOF.
 					staged.Store(true)
 					_, _ = io.Copy(io.Discard, input)
-				case cmd[2] == publishScript:
+				case scriptOf(cmd) == publishScript:
 					published.Store(true)
-				case cmd[2] != checkScript:
+				case scriptOf(cmd) != checkScript:
 					cleaned.Store(true)
 				}
 				return 0, nil
@@ -567,7 +580,7 @@ func TestNamesWithBackslashesAndControlCharactersCrossTheGateway(t *testing.T) {
 			case input != nil:
 				_, err := io.Copy(&staged, input)
 				return 0, err
-			case cmd[2] == publishScript:
+			case scriptOf(cmd) == publishScript:
 				published = true
 			}
 			return 0, nil
@@ -1039,7 +1052,7 @@ func TestUploadRevocationStopsBodyAndDoesNotPublish(t *testing.T) {
 			close(stopped)
 			return 0, ctx.Err()
 		}
-		if cmd[2] == publishScript {
+		if scriptOf(cmd) == publishScript {
 			published.Store(true)
 		}
 		return 0, nil
@@ -1372,7 +1385,7 @@ func TestUploadPublishesWithTheChosenMode(t *testing.T) {
 			s := serverFor(func(_ context.Context, cmd []string, input io.Reader, _ io.Writer) (int, error) {
 				if input != nil {
 					_, _ = io.Copy(io.Discard, input)
-				} else if cmd[2] == publishScript {
+				} else if scriptOf(cmd) == publishScript {
 					mode = positional(cmd, 5)
 				}
 				return 0, nil

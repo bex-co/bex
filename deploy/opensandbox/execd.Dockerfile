@@ -10,8 +10,9 @@
 # whatever image the sandbox itself runs. The exec wrapper hands each command
 # to /opt/opensandbox/bex-exec when it is there (internal/sandbox
 # execDispatch), so a command costs the sandbox about a quarter of the CPU the
-# shell wrapper does under gVisor. The helper stays out of the user's image
-# and out of every snapshot of it.
+# shell wrapper does under gVisor. It also uploads a file, which then needs no
+# program of the image's (w3-routine/312). The helper stays out of the user's
+# image and out of every snapshot of it.
 #
 # bex-docker-restore comes the same way (ADR104 D6 § Docker's data). Docker's
 # volume starts empty after a resume, and the saved image brings its content as
@@ -77,7 +78,7 @@ ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /workspace/backend
 COPY backend/go.mod backend/go.sum ./
-COPY backend/cmd/bex-exec/main.go ./cmd/bex-exec/
+COPY backend/cmd/bex-exec/ ./cmd/bex-exec/
 COPY backend/cmd/bex-docker-restore/ ./cmd/bex-docker-restore/
 RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH}" GOPROXY=off \
     go build -trimpath -ldflags='-s -w' -o /workspace/ ./cmd/bex-exec ./cmd/bex-docker-restore

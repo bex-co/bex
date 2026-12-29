@@ -95,6 +95,23 @@ const DockerWait = `if [ -e /.bex/docker.tar.gz ] && [ ! -e /var/lib/docker/.bex
 fi
 `
 
+// Helper is where the execd-installer init container puts bex's static helper
+// (cmd/bex-exec) in every sandbox pod (deploy/opensandbox).
+const Helper = "/opt/opensandbox/bex-exec"
+
+// HandToHelper runs a script through the helper where the pod has it. Its
+// arguments are the helper's path, the contract the helper is asked for, the
+// script and the script's own arguments. Everywhere else it runs the script
+// itself, on those last arguments.
+//
+// The helper gets the script too. One that does not know the contract hands
+// back to it before it does anything, so a pod keeps the helper it was created
+// with while its callers move to a later contract.
+const HandToHelper = `h=$1 c=$2 w=$3
+shift 3
+[ -x "$h" ] && exec "$h" "$c" "$w" "$@"
+eval "$w"`
+
 // SessionWorkdir is where an agent session's sandbox starts a command or a
 // shell: the session's checkout, matching Devin (ADR047).
 const SessionWorkdir = "/workspace"

@@ -201,16 +201,9 @@ exit "$rc"`
 // contract $2: one static Go process that does what homeExecScript does
 // without starting a process for each step, so a command costs the sandbox
 // about a quarter of the CPU under gVisor (w22/m790, ADR104 D7). Everywhere
-// else it runs homeExecScript ($3) on the arguments after it.
-//
-// The helper gets homeExecScript too. One that does not know the contract
-// named here hands back to it before the command starts, so a pod keeps the
-// helper it was created with while bex-api moves to a later contract, and
-// every contract keeps those first two arguments (cmd/bex-exec).
-const execDispatch = sandboxdir.DockerWait + `h=$1 c=$2 w=$3
-shift 3
-[ -x "$h" ] && exec "$h" "$c" "$w" "$@"
-eval "$w"`
+// else, and where the helper does not know the contract, homeExecScript ($3)
+// runs on the arguments after it (sandboxdir.HandToHelper).
+const execDispatch = sandboxdir.DockerWait + sandboxdir.HandToHelper
 
 // The helper's argument layouts. Under v1, the arguments homeExecScript
 // takes, after it. v2 takes the same, and its exit log also names the signal
@@ -224,10 +217,9 @@ const (
 	sessionHelperContract = "v2"
 )
 
-// execHelper is where the execd-installer init container puts the helper in
-// every sandbox pod (deploy/opensandbox). A variable so this package's tests
-// can point it at a binary they build, or at none.
-var execHelper = "/opt/opensandbox/bex-exec"
+// execHelper is the helper's path. A variable so this package's tests can
+// point it at a binary they build, or at none.
+var execHelper = sandboxdir.Helper
 
 // startDirRecord is where the wrapper reads the sandbox's starting directory.
 // A variable so this package's tests can point it at a file.

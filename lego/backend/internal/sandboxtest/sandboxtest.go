@@ -18,8 +18,9 @@ limitations under the License.
 // sandbox the image Render's requirements allow: one whose only programs are
 // /bin/sh, cat, mkdir, mount, pivot_root and umount
 // (render.com/docs/sandboxes-creating § Image requirements, read 2026-12-29;
-// w3-routine/m765). The entrypoint, the broker's CA script and the exec wrapper
-// each run under it in their own package's tests.
+// w3-routine/m765). The entrypoint, the broker's CA script, the exec wrapper and
+// a file's upload each run under it in their own package's tests. It also builds
+// the static helper every sandbox pod carries (cmd/bex-exec).
 package sandboxtest
 
 import (
@@ -27,10 +28,68 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
+
+var (
+	helperMu     sync.Mutex
+	helperDir    string
+	helperBuilds = map[string]string{}
+)
+
+// Helper is cmd/bex-exec, built once for a test binary, with the contracts it
+// knows set to contracts, or its own when that is empty. It skips the test
+// where the helper cannot be built. The binary's TestMain ends with
+// RemoveHelpers.
+func Helper(t testing.TB, contracts string) string {
+	t.Helper()
+	helperMu.Lock()
+	defer helperMu.Unlock()
+	if path, ok := helperBuilds[contracts]; ok {
+		if path == "" {
+			t.Skip("the exec helper could not be built here")
+		}
+		return path
+	}
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		goBin = filepath.Join(runtime.GOROOT(), "bin", "go")
+	}
+	if helperDir == "" {
+		if helperDir, err = os.MkdirTemp("", "bex-exec-test-"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(helperDir, "contracts-"+contracts)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The binary keeps its name: the tests tell the paths apart by it.
+	path := filepath.Join(dir, "bex-exec")
+	args := []string{"build", "-o", path}
+	if contracts != "" {
+		args = append(args, "-ldflags", "-X 'main.contracts="+contracts+"'")
+	}
+	build := exec.Command(goBin, append(args, "github.com/bex-co/bex/lego/backend/cmd/bex-exec")...)
+	build.Env = append(build.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		helperBuilds[contracts] = ""
+		t.Skipf("the exec helper could not be built here: %v\n%s", err, out)
+	}
+	helperBuilds[contracts] = path
+	return path
+}
+
+// RemoveHelpers removes what Helper built.
+func RemoveHelpers() {
+	if helperDir != "" {
+		_ = os.RemoveAll(helperDir)
+	}
+}
 
 // MinimalPath returns a directory to use as PATH that holds only Render's six
 // utilities: this host's sh, cat and mkdir, and a stub for each of mount,

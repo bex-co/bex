@@ -21,6 +21,7 @@ package sandboxfiles
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"compress/flate"
 	"compress/gzip"
 	"context"
@@ -33,6 +34,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -221,7 +223,21 @@ var (
 	// errWorkspaceBusy one past its workspace's share of it.
 	errGatewayBusy   = &statusError{status: http.StatusServiceUnavailable, message: "the sandbox file gateway is at capacity; retry the transfer"}
 	errWorkspaceBusy = &statusError{status: http.StatusServiceUnavailable, message: "this workspace's directory transfers hold its share of the sandbox file gateway; retry when one of them ends"}
+	// errMissingProgram is a script's exit 69: the sandbox lacks a program the
+	// script runs. missingPrograms names it.
+	errMissingProgram = &statusError{status: http.StatusConflict, message: "the sandbox does not have a program this copy needs"}
 )
+
+// missingPrograms names the programs a sandbox lacks for a copy
+// (w3-routine/312). It is a conflict and no outage: the same copy fails until
+// they are installed.
+func missingPrograms(missing ...string) error {
+	if len(missing) == 0 {
+		return errMissingProgram
+	}
+	return &statusError{status: errMissingProgram.status, message: fmt.Sprintf(
+		"this copy needs programs the sandbox does not have: %s. Install them in the sandbox or in its image", strings.Join(missing, ", "))}
+}
 
 // hideCause answers errOperationFailed in place of an unclassified failure: a
 // Kubernetes exec error can name the API server, the pod and the node, and a
@@ -304,6 +320,8 @@ func executionError(code int, err error) error {
 		return nil
 	case 66:
 		return &statusError{status: http.StatusNotFound, message: "sandbox source or destination parent does not exist", code: codeFileNotFound}
+	case 69:
+		return errMissingProgram
 	case 73:
 		return &statusError{status: http.StatusConflict, message: "sandbox destination exists or is not a supported file target"}
 	case 74:
@@ -427,15 +445,31 @@ var mountTable = "/proc/self/mountinfo"
 
 // checkScript refuses an upload's destination before any of its body is sent:
 // it runs without stdin, so a refusal never leaves an upload streaming into an
-// exec that will not read it (w8/313).
+// exec that will not read it (w8/313). It refuses a sandbox without one of the
+// programs in $5 too, and prints which it lacks.
 const checkScript = cdParent + destinationFree + `set -eu
 cd_parent "$1"
 name=$2 kind=$3 mounts=${4:-}
 destination_free || exit 73
+missing=
+for program in ${5:-}; do
+  command -v "$program" >/dev/null 2>&1 || missing="$missing $program"
+done
+[ -z "$missing" ] || { echo "$missing"; exit 69; }
 `
 
-// Both supported images supply POSIX sh, tar, cat, wc, tr, rm, rmdir, mkdir,
-// chmod and Linux mv.
+// The programs an upload's scripts run in the sandbox. bex's own images have
+// them all. An imported image must have only Render's six utilities, cat and
+// mkdir among them (ADR104 § Images), so a file is uploaded by the pod's
+// helper instead (step), which runs none. rm is not listed, because only a
+// failed upload and the platform's own run it.
+const (
+	filePrograms      = "cat mkdir wc tr chmod mv rmdir"
+	directoryPrograms = "cat mkdir tar chmod mv rmdir"
+)
+
+// stageScript writes an upload to a private directory beside its destination.
+//
 // Untrusted paths are positional argv, never interpolated into shell source.
 // Extraction always starts in an empty private staging tree; existing target
 // trees are never merged, so their symlinks cannot redirect archive writes: a
@@ -495,16 +529,35 @@ func shell(script string, args ...string) []string {
 	return append([]string{"/bin/sh", "-c", script, "bex-sandbox-files", startDirRecord}, args...)
 }
 
+// removeScript removes the stage $2 of an upload that failed.
+const removeScript = cdParent + `cd_parent "$1" && rm -rf -- "$2"`
+
+// helperPath is the pod's static helper. A variable so this package's tests can
+// point it at a binary they build, or at none.
+var helperPath = sandboxdir.Helper
+
+// step is the argv of one step of an upload. A file's goes to the helper under
+// contract, which makes script's checks without the image's programs
+// (cmd/bex-exec/upload.go, w3-routine/312). script still runs in a pod whose helper does not know the
+// contract, or that has none: a sandbox keeps the helper it was created with,
+// also across a resume. A directory's step is always script.
+func step(kind, contract, script string, args ...string) []string {
+	if kind != "file" {
+		return shell(script, args...)
+	}
+	return append([]string{"/bin/sh", "-c", sandboxdir.HandToHelper, "bex-sandbox-files", helperPath, contract, script, startDirRecord}, args...)
+}
+
 func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, destination string, replace bool, r *http.Request) error {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil {
 		return errUploadContentType
 	}
-	kind := "file"
+	kind, programs := "file", filePrograms
 	switch mediaType {
 	case "application/octet-stream":
 	case "application/x-tar":
-		kind = "directory"
+		kind, programs = "directory", directoryPrograms
 	default:
 		return errUploadContentType
 	}
@@ -539,7 +592,15 @@ func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, dest
 	if replace {
 		mounts = mountTable
 	}
-	if err := s.execute(ctx, target, shell(checkScript, parent, name, kind, mounts), nil, io.Discard); err != nil {
+	var missing bytes.Buffer
+	err = s.execute(ctx, target, step(kind, "upload-check", checkScript, parent, name, kind, mounts, programs), nil,
+		&boundedWriter{writer: &missing, remaining: 256})
+	if errors.Is(err, errMissingProgram) {
+		// The output is the tenant's: only names from the list are repeated.
+		printed := strings.Fields(missing.String())
+		return missingPrograms(slices.DeleteFunc(strings.Fields(programs), func(program string) bool { return !slices.Contains(printed, program) })...)
+	}
+	if err != nil {
 		return err
 	}
 	input := io.Reader(&boundedReader{reader: r.Body, remaining: files.MaxTransferBytes})
@@ -572,7 +633,7 @@ func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, dest
 		defer cancel()
 		// Its outcome is discarded, so it skips execute, whose log would repeat
 		// the transfer's own failure.
-		_, _ = s.Executor.Execute(cleanupCtx, target, shell(cdParent+`cd_parent "$1" && rm -rf -- "$2"`, parent, stage), false, nil, nil, io.Discard, io.Discard)
+		_, _ = s.Executor.Execute(cleanupCtx, target, step(kind, "upload-remove", removeScript, parent, stage), false, nil, nil, io.Discard, io.Discard)
 	}()
 	reader, writer := io.Pipe()
 	stopPipe := context.AfterFunc(ctx, func() {
@@ -600,7 +661,7 @@ func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, dest
 		_ = writer.CloseWithError(err)
 		validated <- err
 	}()
-	err = s.execute(ctx, target, shell(stageScript, parent, name, stage, kind, mounts), reader, io.Discard)
+	err = s.execute(ctx, target, step(kind, "upload-stage", stageScript, parent, name, stage, kind, mounts), reader, io.Discard)
 	_ = reader.CloseWithError(err)
 	// An executor can refuse before reading any input. Close the request body
 	// too so a stalled uploader cannot retain the validation goroutine.
@@ -618,7 +679,8 @@ func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, dest
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	err = s.execute(ctx, target, shell(publishScript, parent, name, stage, kind, strconv.FormatInt(mode, 8), strconv.FormatInt(sent, 10), mounts), nil, io.Discard)
+	err = s.execute(ctx, target, step(kind, "upload-publish", publishScript,
+		parent, name, stage, kind, strconv.FormatInt(mode, 8), strconv.FormatInt(sent, 10), mounts), nil, io.Discard)
 	published = err == nil
 	return err
 }
@@ -627,6 +689,7 @@ const downloadScript = cdParent + `set -eu
 name=$2
 cd_parent "$1" follow
 if [ -d "$name" ]; then
+  command -v tar >/dev/null 2>&1 || exit 69
   printf 'directory\n'
   tar -cf - -C "$name" .
 elif [ -f "$name" ]; then
@@ -666,6 +729,9 @@ func (s *Server) download(ctx context.Context, target apps.SSHInstanceTarget, so
 		}
 		if err == nil {
 			err = errors.New("invalid sandbox transfer response")
+		}
+		if errors.Is(err, errMissingProgram) {
+			err = missingPrograms("tar") // the one downloadScript checks
 		}
 		writeError(w, target.ServiceID, revoked(err))
 		return

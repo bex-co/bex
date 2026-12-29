@@ -316,13 +316,16 @@ jobs:
         run: |
           mapfile -t packages < <(cd ../.. && python3 -B scripts/backend_gate.py --ci unit)
           go test "${packages[@]}"
-      # It gives files their owners and capabilities back, so its tests need root.
-      - name: go test as root (bex-docker-restore)
+      # bex-docker-restore gives files their owners and capabilities back, and an
+      # upload that bex-exec takes must refuse a mount, so their tests need root.
+      - name: go test as root (bex-docker-restore, bex-exec)
         working-directory: lego/backend
         run: |
           set -o pipefail
-          go test -c -o "$RUNNER_TEMP/bex-docker-restore.test" ./cmd/bex-docker-restore
-          sudo "$RUNNER_TEMP/bex-docker-restore.test" -test.v | tee "$RUNNER_TEMP/root-tests.log"
+          for command in bex-docker-restore bex-exec; do
+            go test -c -o "$RUNNER_TEMP/$command.test" "./cmd/$command"
+            sudo "$RUNNER_TEMP/$command.test" -test.v | tee -a "$RUNNER_TEMP/root-tests.log"
+          done
           ! grep -e '--- SKIP' "$RUNNER_TEMP/root-tests.log"
       - name: keep this job's share of the Render response corpus
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
