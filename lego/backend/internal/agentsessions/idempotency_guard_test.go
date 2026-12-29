@@ -10,9 +10,12 @@ https://www.apache.org/licenses/LICENSE-2.0
 package agentsessions
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"reflect"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -20,12 +23,19 @@ import (
 // #648, #680, #682, #685, #690): each landed fix normalized one more
 // spelling at its own site. This guard enumerates every field of the
 // create and steer requests, classifies how the field reaches the
-// idempotency digest, and pins — through the Create and Steer verbs, not
-// the digest functions alone — the respellings validation normalizes away
-// (must replay) and genuinely different values (must conflict). A new
-// field on either request fails TestDigestRequestFieldsAreClassified
-// until it is classified here and given a cell below, so the next field
-// cannot silently join the digest unnormalized — or miss it entirely.
+// idempotency digest, and pins through the Create verb the scalar
+// respellings validation normalizes away (must replay) and genuinely
+// different values (must conflict). The list fields' cells are in
+// TestCreateDigestListFieldsAreNormalized; the Steer verb's, which need
+// Postgres, in queue_keys_pg_test.go. A new field on either request fails
+// TestDigestRequestFieldsAreClassified until it is classified here, so the
+// next field cannot silently join the digest unnormalized — or miss it
+// entirely.
+//
+// Those cells compare two digests of one build, so they pass when a change
+// moves both. TestCreateKeepsItsStoredDigests and
+// TestAKeyedSendKeepsItsStoredDigest hold what the verbs record to its
+// stored text.
 //
 // Invariant (ADR094 D4, ADR047 D12): the digest covers the normalized
 // request. Two sends that produce the same session hash equal; two that
@@ -81,7 +91,7 @@ var classifiedDigestFields = map[string]map[string]string{
 	},
 	"SteerRequest": {
 		"SessionID":           "the scope: a key is unique per session, never digested",
-		"Prompt":              "digested; surrounding whitespace trimmed by validatePrompt before the hash",
+		"Prompt":              "digested; surrounding whitespace trimmed by validatePrompt before the hash (pinned in TestAKeyedSendIgnoresHowTheSameRequestIsSpelled)",
 		"IdempotencyKey":      "the key itself, never digested",
 		"mode":                "server-set by bex's own callers (queue vs yield), never client-shaped",
 		"queuedMessageID":     "server-set by the dispatcher; a delivering send takes no digest",
@@ -92,7 +102,7 @@ var classifiedDigestFields = map[string]map[string]string{
 		"OutputRequired":      "digested resolved, and only spelled when false with a schema (stored-encoding pin in TestSteerRequestHashKeepsItsStoredEncoding)",
 		"SessionSecretsInput": "digested by secret name, see SessionSecretsInput",
 		"Skills":              "digested; order normalized in the digest (pinned there)",
-		"Model":               "digested; padding trimmed by steerModel before the hash (the pinned-model spelling itself is closed in #695, do not reopen)",
+		"Model":               "digested; padding trimmed by steerModel before the hash (pinned there; the pinned-model spelling itself is closed in #695, do not reopen)",
 	},
 }
 
@@ -111,7 +121,7 @@ func TestDigestRequestFieldsAreClassified(t *testing.T) {
 		}
 		for field := range fields {
 			if _, ok := classifiedDigestFields[name][field]; !ok {
-				t.Errorf("%s.%s is not classified in classifiedDigestFields: decide how it reaches the idempotency digest (digested and normalized, server-derived, or internal), add its cell to this guard, and record the disposition", name, field)
+				t.Errorf("%s.%s is not classified in classifiedDigestFields: decide how it reaches the idempotency digest (digested and normalized, server-derived, or internal), give it a respelling cell, and record the disposition; a digested field needs omitempty, or every digest already recorded changes", name, field)
 			}
 		}
 		for field := range classifiedDigestFields[name] {
@@ -199,7 +209,7 @@ func TestIdempotentCreateScalarRespellingsReplay(t *testing.T) {
 			},
 			func(r *CreateRequest) {
 				r.OutputSchema = map[string]any{"type": "object"}
-				r.OutputRequired = boolPtr(true)
+				r.OutputRequired = ptr(true)
 			},
 		},
 	}
@@ -275,7 +285,7 @@ func TestIdempotentCreateDigestOnlyFields(t *testing.T) {
 		t.Fatalf("naming a parent hashes as no parent (%s), want a change", want)
 	}
 	off := base
-	off.AgentConfig.GitHubCLI = boolPtr(false)
+	off.AgentConfig.GitHubCLI = ptr(false)
 	if _, got, err := idempotencyOf("tea-a", off, store.AgentTurnOutput{}); err != nil || got == want {
 		t.Fatalf("githubCli false digest = %s, %v; want a change from the omitted binding's %s", got, err, want)
 	}
@@ -294,4 +304,70 @@ func TestIdempotentCreateDigestOnlyFields(t *testing.T) {
 	}
 }
 
-func boolPtr(v bool) *bool { return &v }
+// storedDigest is the digest of a stored text.
+func storedDigest(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+// A create's digest is a stored format: its key is honored for 24 hours, so a
+// change to the text it hashes answers a retry sent across the deploy with
+// AGENT_SESSION_IDEMPOTENCY_KEY_REUSED instead of the first session. #689,
+// #695 and #699 each changed one of these and were closed for it, while every
+// other test passed.
+//
+// Each cell is read back from the row Create stored, because validation
+// normalizes the request before the digest: a create without tags records
+// "g":[], not the null its Go value would give. Edit a text only when the
+// recorded one is itself the bug, and say in the change which retries it
+// refuses. A new field takes omitempty, which leaves every text as it is.
+func TestCreateKeepsItsStoredDigests(t *testing.T) {
+	enablePlatformCatalog(t)
+	enableMetaRoute(t)
+	muse, _ := agentsession.LookupAgentProfile("muse")
+	for name, tc := range map[string]struct {
+		req  CreateRequest
+		text string
+	}{
+		"only an agent and a task": {
+			CreateRequest{AgentConfig: AgentConfig{Agent: "claude", Task: "fix the tests"}},
+			`{"w":"tea-a","r":"","b":"","c":{"agent":"claude","task":"fix the tests"},"e":null,"t":"fix the tests","g":[]}`,
+		},
+		"a repository": {
+			CreateRequest{Repo: str("bex-co/example"), AgentConfig: AgentConfig{Agent: "claude", Task: "fix the tests"}},
+			`{"w":"tea-a","r":"bex-co/example","b":"","c":{"agent":"claude","task":"fix the tests"},"e":null,"t":"fix the tests","g":[]}`,
+		},
+		// SpawnChild sends its parent's model, so a child of a session whose
+		// agent has one fixed model always spells that model out.
+		"a fixed model spelled out": {
+			CreateRequest{AgentConfig: AgentConfig{Agent: "muse", Model: muse.Model, Task: "fix the tests"}},
+			`{"w":"tea-a","r":"","b":"","c":{"agent":"muse","model":"` + muse.Model + `","task":"fix the tests"},"e":null,"t":"fix the tests","g":[]}`,
+		},
+		"a full request": {
+			CreateRequest{
+				Repo: str("bex-co/example"), Branch: "bex-agent/session-test", Title: "Tests", Tags: []string{"beta", "alpha"},
+				AgentConfig:     AgentConfig{Agent: "claude", Model: catalogOpus, Task: "fix the tests", Template: "agent"},
+				EgressAllowlist: []string{"docs.example.com"}, OutputSchema: map[string]any{"type": "object"}, MaxSpendUSD: ptr(5.5),
+				SessionSecretsInput: SessionSecretsInput{SecretNames: []string{"STRIPE_KEY"}, Secrets: []SecretInput{{Name: "TEST_TOKEN", Value: inlineValue}}},
+				Skills:              []SkillInvocation{{Name: "release", Arguments: "v1"}},
+			},
+			`{"w":"tea-a","r":"bex-co/example","b":"bex-agent/session-test","c":{"agent":"claude","model":"` + catalogOpus + `","task":"fix the tests","template":"agent"},` +
+				`"e":["docs.example.com"],"t":"Tests","g":["alpha","beta"],"o":{"type":"object"},"q":true,"m":5.5,"s":["STRIPE_KEY","TEST_TOKEN"],"k":[{"name":"release","arguments":"v1"}]}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, st, _, _, _ := skillDispatchFixture(t)
+			keys := fixtureModelKeys("tea-a")
+			keys.data[workspaceSecretPath("tea-a", "STRIPE_KEY")] = map[string]string{agentSecretValueField: stripeValue}
+			svc.ModelKeys = keys
+			tc.req.OwnerID, tc.req.IdempotencyKey = "tea-a", str("stored")
+			created, err := svc.Create(caller("alice"), tc.req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := st.rows[created.ID].IdempotencyHash, storedDigest(tc.text); got != want {
+				t.Fatalf("Create recorded digest %s, want %s, that of %s: a retry of a create recorded before this change would be refused", got, want, tc.text)
+			}
+		})
+	}
+}
