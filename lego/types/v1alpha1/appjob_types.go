@@ -78,6 +78,7 @@ const (
 	AppJobReasonProtectedSecretReference = "ProtectedSecretReference"
 	AppJobReasonJobLost                  = "JobLost"
 	AppJobReasonImagePullFailed          = "ImagePullFailed"
+	AppJobReasonContainerCreateFailed    = "ContainerCreateFailed"
 	AppJobReasonCanceled                 = "Canceled"
 )
 

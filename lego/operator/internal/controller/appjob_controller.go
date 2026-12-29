@@ -68,12 +68,18 @@ const (
 	// appJobResync re-reads a job in flight even when no event arrives.
 	appJobResync = time.Minute
 	// appJobStartLimit is how long after its pod was scheduled a job may keep
-	// failing to start, on its image's pull or on a variable whose Secret does
-	// not exist, before it ends: a pre-deploy step's 30 minutes. Counted from
-	// scheduling, so the wait for a node is free. A registry's refusal ends the
-	// job sooner (predeploy.PermanentPullFailure).
+	// failing to start, on its image's pull, on a variable whose Secret does
+	// not exist or on a container that cannot be created, before it ends: a
+	// pre-deploy step's 30 minutes. Counted from scheduling, so the wait for a
+	// node is free. A registry's refusal ends the job sooner
+	// (predeploy.PermanentPullFailure).
 	appJobStartLimit = 30 * time.Minute
 )
+
+// createContainerError is the kubelet's Waiting reason for a container the
+// runtime could not create, for example one whose image sets a USER that the
+// image does not have.
+const createContainerError = "CreateContainerError"
 
 // AppJobReconciler reconciles AppJob objects.
 type AppJobReconciler struct {
@@ -216,6 +222,11 @@ func (r *AppJobReconciler) observe(ctx context.Context, job *appv1alpha1.AppJob)
 					"Point the variable at one that exists, then create the job again.", variable), &seen)
 		}
 	}
+	if seen.uncreatedPod != nil {
+		return ctrl.Result{}, r.stop(ctx, job, kj, appv1alpha1.AppJobReasonContainerCreateFailed,
+			"The job could not start: its container could not be created. "+
+				"If the image sets a USER, check that the image has that user, then create the job again.", &seen)
+	}
 	pullFailed := seen.failedPullPod != nil
 	if pullFailed && seen.pullTransient {
 		retrying, err := r.pullRetrying(ctx, seen.failedPullPod)
@@ -340,6 +351,11 @@ type appJobObservation struct {
 	// unconfiguredPod still waits, appJobStartLimit after it was scheduled, on
 	// configuration the kubelet cannot resolve; nil otherwise.
 	unconfiguredPod *corev1.Pod
+	// uncreatedPod still waits, appJobStartLimit after it was scheduled, on a
+	// container the runtime cannot create, which the kubelet retries for as
+	// long as the pod lives; nil otherwise. A container that was created and
+	// could not start has ended (StartError), as the pod never restarts it.
+	uncreatedPod *corev1.Pod
 }
 
 // observeAppJob reads a job's state from its Kubernetes Job and pods: Running
@@ -368,6 +384,8 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 				seen.failedPullPod, seen.failedPull, seen.pullTransient = &pods[i], cs, true
 			case cs.State.Waiting != nil && cs.State.Waiting.Reason == createContainerConfigError && pastStartLimit(&pods[i], now):
 				seen.unconfiguredPod = &pods[i]
+			case cs.State.Waiting != nil && cs.State.Waiting.Reason == createContainerError && pastStartLimit(&pods[i], now):
+				seen.uncreatedPod = &pods[i]
 			}
 		}
 	}

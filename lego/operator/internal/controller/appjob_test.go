@@ -269,6 +269,74 @@ func TestAppJobMissingVariable(t *testing.T) {
 	}
 }
 
+// A job whose container cannot be created ends 30 minutes after its pod was
+// scheduled, as a job whose variable cannot be resolved does, instead of
+// holding pending to its 30-day deadline. Within the limit, and while the pod
+// is not known to be scheduled, it goes on waiting.
+func TestAppJobContainerCreateFailure(t *testing.T) {
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{appv1alpha1.AddToScheme, corev1.AddToScheme, batchv1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scheduled := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name        string
+		reason      string
+		after       time.Duration
+		unscheduled bool
+		wantFailed  bool
+	}{
+		{name: "at 29 minutes", reason: createContainerError, after: 29 * time.Minute},
+		{name: "at 30 minutes", reason: createContainerError, after: 30 * time.Minute, wantFailed: true},
+		{name: "not known to be scheduled", reason: createContainerError, after: 24 * time.Hour, unscheduled: true},
+		{name: "still pulling its image", reason: appv1alpha1.ReasonContainerCreating, after: 24 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			appJob := &appv1alpha1.AppJob{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "job-1"},
+				Status:     appv1alpha1.AppJobStatus{Phase: appv1alpha1.AppJobPending, JobName: "job-1"},
+			}
+			kj := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "job-1"}}
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "job-1-pod", Labels: map[string]string{appv1alpha1.LabelJob: "job-1"}},
+				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: appContainerName}}},
+				Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+					Name: appContainerName, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{
+						Reason:  tc.reason,
+						Message: `failed to create containerd container: no users found`,
+					}},
+				}}},
+			}
+			if !tc.unscheduled {
+				pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(scheduled)}}
+			}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(appJob).WithObjects(appJob, kj, pod).Build()
+			now := scheduled.Add(tc.after)
+			r := &AppJobReconciler{Client: c, Scheme: scheme, Apps: &AppReconciler{Client: c, Scheme: scheme}, Now: func() time.Time { return now }}
+			result, err := r.observe(context.Background(), appJob)
+			if err != nil {
+				t.Fatalf("observe: %v", err)
+			}
+			jobErr := c.Get(context.Background(), client.ObjectKeyFromObject(kj), &batchv1.Job{})
+			if !tc.wantFailed {
+				if appJob.Status.Phase != appv1alpha1.AppJobPending || appJob.Status.Reason+appJob.Status.Message != "" || jobErr != nil || result.RequeueAfter != appJobResync {
+					t.Fatalf("status = %+v, Job read %v, requeue %v; want the job left waiting", appJob.Status, jobErr, result.RequeueAfter)
+				}
+				return
+			}
+			if appJob.Status.Phase != appv1alpha1.AppJobFailed || appJob.Status.Reason != appv1alpha1.AppJobReasonContainerCreateFailed ||
+				!strings.Contains(appJob.Status.Message, "could not start") || strings.Contains(appJob.Status.Message, "containerd") {
+				t.Fatalf("status = %+v, want a create failure in the job's terms, with no kubelet text", appJob.Status)
+			}
+			if appJob.Status.StartedAt != nil || !appJob.Status.FinishedAt.Time.Equal(now) || !apierrors.IsNotFound(jobErr) {
+				t.Fatalf("startedAt %v, finishedAt %v, Job read %v; want never started, ended now, Job deleted", appJob.Status.StartedAt, appJob.Status.FinishedAt, jobErr)
+			}
+		})
+	}
+}
+
 // The start of a pull counts as running until an event says it failed. Another
 // pod's or another container's events say nothing about this one.
 func TestPullNewest(t *testing.T) {
