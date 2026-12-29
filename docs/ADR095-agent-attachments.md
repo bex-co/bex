@@ -181,7 +181,7 @@ share_file({ path: string, name?: string, description?: string })
 - Scanning would surface build output and caches.
 - The PR remains the deliverable for code. `share_file` is for things that do not belong in the repo: a report, a CSV, a screenshot of the fixed page, a generated image.
 
-**Exfiltration.** The sandbox holds only placeholders (ADR062), so `share_file` cannot leak a platform or model credential. It can only move bytes the agent can already push to its branch, now to the session's own owner.
+**Exfiltration.** The sandbox holds only placeholders (ADR062), so `share_file` cannot leak a platform or model credential. It can only move bytes the agent can already push to its branch, now to the session's own owner. _Amended 2026-12-28:_ a session can also hold the workspace's agent secrets ([ADR098](ADR098-agent-session-secrets.md)). A shared file is not redacted, so it can carry one ([ADR047 D5](ADR047-cloud-coding-agent-sessions.md#d5--egress-default-deny-with-per-session-opt-in), amendment of 2026-12-28).
 
 **Overlay.** The overlay gains one sentence: "To hand the user a file that should not be committed, call `share_file`."
 

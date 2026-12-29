@@ -36,7 +36,7 @@ Signals: kratos, openfga, oauth, consent, challenge
 
 Signals: password, privileged, cliauth, logout
 
-- Accepted divergences from Render (`.pm/DO_NOT_DO.md` `#AUTH-DECLINED`, ADR018 identity, workspaces and account): an email change applies at once and leaves the new address unverified; a password change asks for no current password (Kratos's privileged session is the step-up); the dashboard lists no per-login CLI tokens. Is the finding one of these, or a defect beside them?
+- Accepted divergences from Render (`.pm/DO_NOT_DO.md` `#AUTH-DECLINED`, ADR018 identity, workspaces and account): an account's email does not change at all until Kratos can confirm the new address first (user decision 2026-12-23, `#AUTH-UPSTREAM`, ADR012 §9b), so any way to change it is a finding; a password change asks for no current password (Kratos's privileged session is the step-up); the dashboard lists no per-login CLI tokens. Is the finding one of these, or a defect beside them?
 
 ## The mobile app's sign-in and its stored session (ADR012 §8b)
 

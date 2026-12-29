@@ -49,7 +49,7 @@ Sandbox DNS and public egress are Cilium-enforced outside gVisor: only approved 
 
 Namespace-scoped Pod RBAC is not sufficient to preserve the host boundary: an authorized but compromised controller could submit a runc Pod. Native API-server admission therefore requires the gVisor RuntimeClass, sandbox node placement and identity, and disabled ServiceAccount token for every Pod in a sandbox-regime namespace, regardless of which controller creates it.
 
-This is reachability control, not data-loss prevention: an approved writable HTTPS destination may still accept data into an attacker-controlled account. The guest receives no platform or tenant credentials; credential brokering and content-aware outbound proxying are separate future controls.
+This is reachability control, not data-loss prevention: an approved writable HTTPS destination may still accept data into an attacker-controlled account. The guest receives no platform or tenant credentials; credential brokering and content-aware outbound proxying are separate future controls. _Amended 2026-12-28:_ the guest still receives no platform credential, but a workspace can put its own secrets in it, and they can leave it ([ADR047 D5](ADR047-cloud-coding-agent-sessions.md#d5--egress-default-deny-with-per-session-opt-in), amendment of 2026-12-28).
 
 Other communication is opt-in, namespace-scoped so an allow physically cannot cross tenants, and narrowed to named services/ports. Plan-tier caps move out of bex-api code (`BEX_MAX_*`) into per-namespace `ResourceQuota`/`LimitRange` — enforced by the API server, not bypassable by an application bug.
 

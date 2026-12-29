@@ -1,6 +1,6 @@
 # ADR098 — Cloud Agent secrets: workspace agent secrets and inline session secrets
 
-**Status:** Accepted, 2026-11-05. Implemented by w9-routine/m174. Amended 2026-11-13 by w9-routine/m385: [D9 — Scopes](#d9--scopes-secrets-that-apply-without-being-named).
+**Status:** Accepted, 2026-11-05. Implemented by w9-routine/m174. Amended 2026-11-13 by w9-routine/m385: [D9 — Scopes](#d9--scopes-secrets-that-apply-without-being-named). Amended 2026-12-28: a secret can leave the sandbox ([Consequences](#consequences)).
 
 **Source:** w9-routine/m174, the top Devin gap in ADR094's 2026-11-02 gap list. A customer has to be able to give an agent session the API keys it needs, for example for integration tests or a third-party API, without putting them in the repo or the prompt.
 
@@ -131,5 +131,6 @@ Devin's organization secrets "apply to the entire organization" and reach every 
 
 - An agent can run integration tests and call third-party APIs with real credentials, without the values ever going into the repo or the prompt.
 - Values exist in three places: OpenBao, the sandbox env for one turn, and the agent's own memory and process. They are not in Postgres, the transcript, the turn log, logs or any API read.
+- _Added 2026-12-28:_ **a secret given to an agent can leave the sandbox.** The agent, or a program it runs, can send it to a registry, to GitHub or to a host the workspace allowed, or put it in a commit or a shared file, which D6 does not read. The risk is accepted, and [ADR047 D5](ADR047-cloud-coding-agent-sessions.md#d5--egress-default-deny-with-per-session-opt-in), amendment of 2026-12-28, says why. Give an agent only secrets that are limited to its job, and scope them `repo` or `explicit` (D9) where not every session needs them.
 - Leaving out the values from the idempotency digest means a retried create with the same names but a different value replays the first session. That matches what the key is for.
 - Live check (DoD): a session given a secret runs `curl` against a test endpoint with `$NAME`. The transcript and the tool output show `[redacted:NAME]`, and no read returns the value.
