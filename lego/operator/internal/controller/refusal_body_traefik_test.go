@@ -156,10 +156,15 @@ func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 // its way as Render's hosts do: error 1000, the 405 to a method Cloudflare
 // does not pass, the empty 400 to too many header fields and the 520 of a
 // cut-short escape only once the body has arrived, past 8 MiB too, and
-// PURGE's 400 at once, each with the connection serving its next stream.
-// None of them, and no app's answer, comes after a "100 Continue" to a client
-// that asks for one. The edge plugin before it answered each at once, as did
-// bex.40 its own, and wrote an app's answer a 100. Opt-in: needs Docker.
+// PURGE's 400 and the front's pages at once, each with the connection serving
+// its next stream. None of them, and no app's answer, comes after a "100
+// Continue" to a client that asks for one. The edge plugin before it answered
+// each at once, as did bex.40 its own, and wrote an app's answer a 100.
+//
+// An answer that comes at once lets the rest of the body come, past the
+// window the stream began with too, and no frame resets the stream
+// (w8-routine/561); bex.48 reset it with NO_ERROR, and with STREAM_CLOSED for
+// each DATA sent after that. Opt-in: needs Docker.
 func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send refused HTTP/2 requests with a body on its way to the deployed Traefik build")
@@ -189,6 +194,9 @@ func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 	}{
 		{"PURGE", "PURGE", "/x", nil, "400", false},
 		{"a PURGE the server answers", "PURGE", "/%e", nil, "400", false},
+		{"TRACE", "TRACE", "/x", nil, "405", false},
+		{"a NUL in the path", "POST", "/a%00b", nil, "400", false},
+		{"a bad escape the server answers", "POST", "/%zz", nil, "400", false},
 		{"a CDN-Loop past 16", "POST", "/x", loop, "403", true},
 		{"a CDN-Loop past 16 the server answers", "POST", "/%e", loop, "403", true},
 		{"FOO", "FOO", "/x", nil, "405", true},
@@ -208,18 +216,16 @@ func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 		if at, after := h2BodyExchange(t, tlsBase, row.method, row.path, expect, 3); at != early || after != row.status {
 			t.Errorf("%s, 100-continue: %q before its body's end and %q after it, want %q and %q", row.what, at, after, early, row.status)
 		}
-		if !row.waits {
-			continue
-		}
-		if at, after := h2BodyExchange(t, tlsBase, row.method, row.path, row.header, size); at != "" || after != row.status {
-			t.Errorf("%s, 9 MiB: %q before its body's end and %q after it, want none and %q", row.what, at, after, row.status)
+		if at, after := h2BodyExchange(t, tlsBase, row.method, row.path, row.header, size); at != early || after != row.status {
+			t.Errorf("%s, 9 MiB: %q before its body's end and %q after it, want %q and %q", row.what, at, after, early, row.status)
 		}
 	}
 }
 
 // h2BodyExchange sends a request with a body of size bytes to tlsBase over
 // HTTP/2, all but the last byte at once, that byte half a second later, and
-// then a PURGE on the next stream, which must be answered. It returns the
+// then a PURGE on the next stream, which must be answered. A window that
+// stays shut on the body, or a stream reset, fails the test. It returns the
 // statuses that came before the last byte was sent, joined by a space, a 100
 // among them, and every status of the request.
 func h2BodyExchange(t *testing.T, tlsBase, method, path string, header []string, size int) (early, all string) {
@@ -230,6 +236,7 @@ func h2BodyExchange(t *testing.T, tlsBase, method, path string, header []string,
 		stream uint32
 		status string // of a HEADERS frame
 		window uint32 // of a WINDOW_UPDATE frame
+		reset  string // of a RST_STREAM frame
 		err    error
 	}
 	events := make(chan event, 64)
@@ -245,6 +252,8 @@ func h2BodyExchange(t *testing.T, tlsBase, method, path string, header []string,
 				events <- event{stream: f.StreamID, status: f.PseudoValue("status")}
 			case *http2.WindowUpdateFrame:
 				events <- event{stream: f.StreamID, window: f.Increment}
+			case *http2.RSTStreamFrame:
+				events <- event{stream: f.StreamID, reset: f.ErrCode.String()}
 			}
 		}
 	}()
@@ -258,6 +267,8 @@ func h2BodyExchange(t *testing.T, tlsBase, method, path string, header []string,
 			switch {
 			case e.err != nil:
 				t.Fatalf("%s %s: %v", method, path, e.err)
+			case e.reset != "":
+				t.Errorf("%s %s: stream %d reset with %s", method, path, e.stream, e.reset)
 			case e.window > 0:
 				windows[e.stream] += int(e.window)
 			case e.stream == 1:
@@ -274,8 +285,9 @@ func h2BodyExchange(t *testing.T, tlsBase, method, path string, header []string,
 		for n > 0 {
 			chunk := min(n, 16384, windows[0], windows[1])
 			if chunk == 0 {
-				if len(statuses) > 0 || !read(5*time.Second) {
-					return // answered, or stalled, with the body unread
+				if !read(5 * time.Second) {
+					t.Errorf("%s %s: no window for the last %d bytes of the body", method, path, n)
+					return
 				}
 				continue
 			}
