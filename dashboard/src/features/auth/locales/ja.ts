@@ -213,8 +213,9 @@ const jaAuth: Record<string, string> = {
     "セキュリティキーの名前を入力して、もう一度お試しください。",
   "auth.accountTwoFactorRequiredTitle": "二要素認証が必要です",
   "auth.accountTwoFactorRequiredBody":
-    "二要素認証を有効にすると、認証を必須としているチームにアクセスできます: {teams}。",
-  "auth.accountTwoFactorSetup": "二要素認証を設定",
+    "二要素認証を有効にすると、認証を必須としているチームにアクセスできます: {teams}",
+  "auth.accountTwoFactorMoreTeams": "{teams}、他 {count} 件…",
+  "auth.accountTwoFactorSetup": "二要素認証を有効にする",
 };
 
 export default jaAuth;

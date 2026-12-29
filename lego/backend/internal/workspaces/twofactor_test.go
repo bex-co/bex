@@ -577,6 +577,66 @@ func TestAnAdminWhoLosesTheirSecondFactorAfterEnablingIsBlockedUntilTheyEnrollAg
 	}
 }
 
+// requirementNamesStore adds the read behind Account Settings' 2FA warning to the
+// fake store; organization_login_pg_test.go covers its query.
+type requirementNamesStore struct {
+	*fakeStore
+	names map[string][]string
+}
+
+func (s requirementNamesStore) TwoFactorRequirementNames(_ context.Context, subject string) ([]string, error) {
+	return s.names[subject], nil
+}
+
+type unansweredIdentities struct{ fakeIdentities }
+
+func (unansweredIdentities) MFAEnrolled(context.Context, string) (enrolled, human bool, err error) {
+	return false, false, errors.New("kratos is down")
+}
+
+// Kratos lets a member remove their last factor while a team requires one
+// (w7/m877, signed off 2026-12-29), so Account Settings must name the teams from
+// the next read on, with no wait for the gate's cache.
+func TestAccountTwoFactorRequirementsFollowTheLastFactor(t *testing.T) {
+	f := newTwoFactorFixture(t)
+	f.svc.Store = requirementNamesStore{f.store, map[string][]string{"viewer-1": {"Acme", "Operations"}}}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: f.svc.GraphQLQuery()}),
+	})
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	read := func(ctx context.Context) *graphql.Result {
+		return graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ accountTwoFactorRequirements { enrolled requiredBy } }`})
+	}
+	want := func(when, subject string, enrolled bool, names ...any) {
+		t.Helper()
+		res := read(ctxAs(subject))
+		if len(res.Errors) != 0 {
+			t.Fatalf("%s: errors = %v", when, res.Errors)
+		}
+		got := res.Data.(map[string]any)["accountTwoFactorRequirements"].(map[string]any)
+		if got["enrolled"] != enrolled || !slices.Equal(got["requiredBy"].([]any), names) {
+			t.Fatalf("%s = %v, want enrolled=%v requiredBy=%v", when, got, enrolled, names)
+		}
+	}
+	want("an enrolled member", "viewer-1", true, "Acme", "Operations")
+	f.identities["viewer-1"] = IdentityAttrs{} // removes their last factor
+	want("after the last factor is removed", "viewer-1", false, "Acme", "Operations")
+	f.identities["viewer-1"] = IdentityAttrs{MFAEnabled: true}
+	want("after enrolling again", "viewer-1", true, "Acme", "Operations")
+	want("an account no team requires it of", "admin-2", false)
+
+	if res := read(ctxAsAPIKey("key-1")); len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != "FORBIDDEN" {
+		t.Fatalf("an API key's read = %+v, want FORBIDDEN", res.Errors)
+	}
+	// An unanswered lookup is an error, never "not enrolled".
+	f.svc.Identities = unansweredIdentities{f.identities}
+	if res := read(ctxAs("viewer-1")); len(res.Errors) != 1 {
+		t.Fatalf("with Kratos down = %+v, want one error", res)
+	}
+}
+
 func TestWorkspaceGraphQL_RequireTwoFactorFieldAndMutation(t *testing.T) {
 	f := newTwoFactorFixture(t)
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{

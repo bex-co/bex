@@ -13,7 +13,6 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@/common/components/ui/alert";
-import { conjunctionList } from "@/common/lib/format/language";
 import { ACCOUNT_TWO_FACTOR_HASH } from "@/features/auth/lib/account-security";
 import { AccountTwoFactorRequirementsDocument } from "@/graphql/definitions";
 import { useOryFlow } from "@/common/hooks/use-ory-flow";
@@ -55,7 +54,7 @@ export default function SettingsPage() {
   // Kratos sends the browser there after each Save, and the flow, read again,
   // then says "Your changes have been saved!".
   const flow = useOryFlow("settings", search.flow, { returnTo: "/settings" });
-  const { t, i18n } = useTranslations();
+  const { t } = useTranslations();
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });
   // Render links `/u/settings#build-pipeline` and `/u/<id>/settings#build-pipeline`;
@@ -67,6 +66,9 @@ export default function SettingsPage() {
     skip: movedToBuildPipeline,
   });
   const twoFactor = data?.accountTwoFactorRequirements;
+  // Render names three teams, then counts the rest.
+  const teamNames = twoFactor?.requiredBy.slice(0, 3).join(", ") ?? "";
+  const moreTeams = (twoFactor?.requiredBy.length ?? 0) - 3;
   useLayoutEffect(() => {
     if (!movedToBuildPipeline) return;
     void navigate({
@@ -110,9 +112,13 @@ export default function SettingsPage() {
                 <AlertDescription>
                   <p>
                     {t("auth.accountTwoFactorRequiredBody", {
-                      teams: conjunctionList(i18n.language).format(
-                        twoFactor.requiredBy,
-                      ),
+                      teams:
+                        moreTeams > 0
+                          ? t("auth.accountTwoFactorMoreTeams", {
+                              teams: teamNames,
+                              count: moreTeams,
+                            })
+                          : teamNames,
                     })}
                   </p>
                   <Link

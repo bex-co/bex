@@ -216,8 +216,9 @@ const ruAuth: Record<string, string> = {
   "auth.accountTwoFactorRequiredTitle":
     "Требуется двухфакторная аутентификация",
   "auth.accountTwoFactorRequiredBody":
-    "Включите двухфакторную аутентификацию для доступа к командам, которые её требуют: {teams}.",
-  "auth.accountTwoFactorSetup": "Настроить двухфакторную аутентификацию",
+    "Включите двухфакторную аутентификацию для доступа к командам, которые её требуют: {teams}",
+  "auth.accountTwoFactorMoreTeams": "{teams} и ещё {count}…",
+  "auth.accountTwoFactorSetup": "Включить двухфакторную аутентификацию",
 };
 
 export default ruAuth;

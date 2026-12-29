@@ -220,8 +220,9 @@ const deAuth: Record<string, string> = {
   "auth.accountTwoFactorRequiredTitle":
     "Zwei-Faktor-Authentifizierung ist erforderlich",
   "auth.accountTwoFactorRequiredBody":
-    "Aktiviere die Zwei-Faktor-Authentifizierung, um auf die Teams zuzugreifen, die sie verlangen: {teams}.",
-  "auth.accountTwoFactorSetup": "Zwei-Faktor-Authentifizierung einrichten",
+    "Aktiviere die Zwei-Faktor-Authentifizierung, um auf die Teams zuzugreifen, die sie verlangen: {teams}",
+  "auth.accountTwoFactorMoreTeams": "{teams}, +{count} weitere …",
+  "auth.accountTwoFactorSetup": "Zwei-Faktor-Authentifizierung aktivieren",
 };
 
 export default deAuth;

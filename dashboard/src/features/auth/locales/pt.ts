@@ -218,8 +218,9 @@ const ptAuth: Record<string, string> = {
   "auth.accountTwoFactorRequiredTitle":
     "A autenticação de dois fatores é obrigatória",
   "auth.accountTwoFactorRequiredBody":
-    "Ative a autenticação de dois fatores para acessar as equipes que a exigem: {teams}.",
-  "auth.accountTwoFactorSetup": "Configurar a autenticação de dois fatores",
+    "Ative a autenticação de dois fatores para acessar as equipes que a exigem: {teams}",
+  "auth.accountTwoFactorMoreTeams": "{teams}, +{count} mais…",
+  "auth.accountTwoFactorSetup": "Ativar a autenticação de dois fatores",
 };
 
 export default ptAuth;

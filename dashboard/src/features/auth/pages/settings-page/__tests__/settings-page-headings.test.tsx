@@ -195,16 +195,36 @@ it("names the teams requiring 2FA and links an unenrolled member to enrollment",
     requiredBy: ["Infrastructure", "Operations"],
   };
   const { rerender } = render(<SettingsPage />);
-  expect(screen.getByText(/Infrastructure and Operations/)).toBeInTheDocument();
   expect(
-    screen.getByRole("link", { name: "Set up two-factor authentication" }),
+    screen.getByText(
+      "Enable two-factor authentication to access your teams: Infrastructure, Operations",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Enable Two-Factor Authentication" }),
   ).toHaveAttribute("href", "#two-factor-authentication");
 
-  panelState.twoFactor = { ...panelState.twoFactor, enrolled: true };
+  panelState.twoFactor = {
+    enrolled: false,
+    requiredBy: ["Alpha", "Bravo", "Charlie", "Delta", "Echo"],
+  };
   rerender(<SettingsPage />);
   expect(
-    screen.queryByRole("link", { name: "Set up two-factor authentication" }),
-  ).not.toBeInTheDocument();
+    screen.getByText(
+      "Enable two-factor authentication to access your teams: Alpha, Bravo, Charlie, +2 more…",
+    ),
+  ).toBeInTheDocument();
+
+  for (const quiet of [
+    { enrolled: true, requiredBy: ["Infrastructure", "Operations"] },
+    { enrolled: false, requiredBy: [] },
+  ]) {
+    panelState.twoFactor = quiet;
+    rerender(<SettingsPage />);
+    expect(
+      screen.queryByRole("link", { name: "Enable Two-Factor Authentication" }),
+    ).not.toBeInTheDocument();
+  }
 });
 
 // w3-routine/230: every <SettingsSection> on Account Settings is <h2>, every

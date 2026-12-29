@@ -185,8 +185,9 @@ const zhAuth: Record<string, string> = {
   "auth.securityKeyNameMissing": "请输入安全密钥名称，然后重试。",
   "auth.accountTwoFactorRequiredTitle": "必须启用双重身份验证",
   "auth.accountTwoFactorRequiredBody":
-    "启用双重身份验证后，才能访问要求此验证的团队：{teams}。",
-  "auth.accountTwoFactorSetup": "设置双重身份验证",
+    "启用双重身份验证后，才能访问要求此验证的团队：{teams}",
+  "auth.accountTwoFactorMoreTeams": "{teams}，另有 {count} 个…",
+  "auth.accountTwoFactorSetup": "启用双重身份验证",
 };
 
 export default zhAuth;

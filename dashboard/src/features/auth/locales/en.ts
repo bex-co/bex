@@ -738,16 +738,21 @@ const enAuth: Record<string, TranslationEntry> = {
       'Account settings: the refusal of a new security key without a name (Kratos message 4000002), under the field that Ory Elements labels "Name of the security key"; it calls the field what that label does (w28-routine/014)',
   },
   "auth.accountTwoFactorRequiredTitle": {
-    message: "Two-factor authentication is required",
+    message: "2FA required",
     description: "Account settings heading for a two-factor requirement",
   },
   "auth.accountTwoFactorRequiredBody": {
-    message: "Enable two-factor authentication to access {teams}.",
+    message: "Enable two-factor authentication to access your teams: {teams}",
     description:
       "Account settings warning for an unenrolled member. {teams} lists requiring teams.",
   },
+  "auth.accountTwoFactorMoreTeams": {
+    message: "{teams}, +{count} more…",
+    description:
+      "The {teams} of the two-factor warning past three: {teams} is the first three names, {count} how many more require it.",
+  },
   "auth.accountTwoFactorSetup": {
-    message: "Set up two-factor authentication",
+    message: "Enable Two-Factor Authentication",
     description: "Account settings action that jumps to two-factor enrollment",
   },
 };

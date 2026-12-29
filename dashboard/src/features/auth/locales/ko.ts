@@ -206,8 +206,9 @@ const koAuth: Record<string, string> = {
   "auth.securityKeyNameMissing": "보안 키 이름을 입력하고 다시 시도하세요.",
   "auth.accountTwoFactorRequiredTitle": "2단계 인증이 필요합니다",
   "auth.accountTwoFactorRequiredBody":
-    "2단계 인증을 요구하는 팀에 액세스하려면 인증을 사용 설정하세요: {teams}.",
-  "auth.accountTwoFactorSetup": "2단계 인증 설정",
+    "2단계 인증을 요구하는 팀에 액세스하려면 인증을 사용 설정하세요: {teams}",
+  "auth.accountTwoFactorMoreTeams": "{teams} 외 {count}개…",
+  "auth.accountTwoFactorSetup": "2단계 인증 사용 설정",
 };
 
 export default koAuth;

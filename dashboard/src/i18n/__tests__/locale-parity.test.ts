@@ -73,6 +73,7 @@ const LABEL_ONLY_COUNTS = new Set<string>([
   "services.eventsFilterSelected",
   "services.envGroupsLinkedCount",
   "services.envGroupsAvailableCount",
+  "auth.accountTwoFactorMoreTeams",
   "webhooks.showMore",
   "metrics.legendShowMore",
   "services.headerInternalAddressesShowMore",

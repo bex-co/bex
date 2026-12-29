@@ -221,8 +221,9 @@ const esAuth: Record<string, string> = {
   "auth.accountTwoFactorRequiredTitle":
     "Se requiere la autenticación de dos factores",
   "auth.accountTwoFactorRequiredBody":
-    "Activa la autenticación de dos factores para acceder a los equipos que la requieren: {teams}.",
-  "auth.accountTwoFactorSetup": "Configurar la autenticación de dos factores",
+    "Activa la autenticación de dos factores para acceder a los equipos que la requieren: {teams}",
+  "auth.accountTwoFactorMoreTeams": "{teams}, +{count} más…",
+  "auth.accountTwoFactorSetup": "Activar la autenticación de dos factores",
 };
 
 export default esAuth;
