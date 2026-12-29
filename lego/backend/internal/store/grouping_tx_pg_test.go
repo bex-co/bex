@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -120,5 +121,45 @@ func TestPGReclaimSeesAnEnvironmentAConcurrentCreateCommits(t *testing.T) {
 
 	if _, err := f.s.GetEnvironment(ctx, created.ID); err != nil {
 		t.Errorf("the created environment = %v, want it kept", err)
+	}
+}
+
+// TestPGProjectsMadeInOneTransactionKeepTheirOrder: projects a Blueprint makes
+// in one transaction share created_at, and renaming the first of them leaves
+// the listing's order as it was.
+func TestPGProjectsMadeInOneTransactionKeepTheirOrder(t *testing.T) {
+	f := newGuardFixture(t)
+	ctx := context.Background()
+	if err := f.s.RunGroupingTx(ctx, func(g GroupingStore) error {
+		for _, name := range []string{"alpha", "beta", "gamma"} {
+			if _, err := g.CreateProject(ctx, f.ten.ID, name); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	listed := func() []string {
+		t.Helper()
+		projects, err := f.s.ListProjects(ctx, f.ten.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, p := range projects {
+			out = append(out, p.ID)
+		}
+		return out
+	}
+	before := listed()
+	if len(before) != 4 || before[0] != f.proj.ID {
+		t.Fatalf("projects = %v, want the fixture's %s and then the three made together", before, f.proj.ID)
+	}
+	if err := f.s.RenameProject(ctx, before[1], "renamed"); err != nil {
+		t.Fatal(err)
+	}
+	if after := listed(); !slices.Equal(after, before) {
+		t.Errorf("projects after renaming %s = %v, want the order before it, %v", before[1], after, before)
 	}
 }

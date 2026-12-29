@@ -17,6 +17,7 @@ limitations under the License.
 package projects
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -109,7 +111,7 @@ func (f *fakeProjectStore) CreateProject(_ context.Context, tenantID, name strin
 		}
 	}
 	now := time.Now().UTC()
-	p := store.Project{ID: "prj-created", TenantID: tenantID, Name: name, CreatedAt: now, UpdatedAt: now}
+	p := store.Project{ID: ids.New(ids.Project), TenantID: tenantID, Name: name, CreatedAt: now, UpdatedAt: now}
 	f.projects[p.ID] = p
 	return p, nil
 }
@@ -129,6 +131,10 @@ func (f *fakeProjectStore) ListProjects(_ context.Context, tenantID string) ([]s
 			out = append(out, p)
 		}
 	}
+	// PGStore's order, created_at then id, rather than map order.
+	slices.SortFunc(out, func(a, b store.Project) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
+	})
 	return out, nil
 }
 
@@ -486,10 +492,11 @@ func TestCreateWithDuplicateInlineEnvironmentNamesIt(t *testing.T) {
 
 	// Distinct inline names still create both in one call.
 	svc, st := newSvc()
-	if _, err := svc.CreateWithEnvironments(ctx, "tea-a", "proj2", []EnvironmentInput{{Name: "staging"}, {Name: "prod"}}); err != nil {
+	created, err := svc.CreateWithEnvironments(ctx, "tea-a", "proj2", []EnvironmentInput{{Name: "staging"}, {Name: "prod"}})
+	if err != nil {
 		t.Fatalf("distinct inline environments: %v", err)
 	}
-	if got := st.envs["prj-created"]; len(got) != 2 {
+	if got := st.envs[created.ID]; len(got) != 2 {
 		t.Errorf("created environments = %v, want staging+prod", got)
 	}
 }

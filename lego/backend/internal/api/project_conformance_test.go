@@ -48,6 +48,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/projects"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -71,7 +72,7 @@ func newConformProjectStore(seed ...store.Project) *conformProjectStore {
 }
 
 func (s *conformProjectStore) CreateProject(_ context.Context, tenantID, name string) (store.Project, error) {
-	p := store.Project{ID: "prj-created", TenantID: tenantID, Name: name, CreatedAt: conformEpoch, UpdatedAt: conformEpoch}
+	p := store.Project{ID: ids.New(ids.Project), TenantID: tenantID, Name: name, CreatedAt: conformEpoch, UpdatedAt: conformEpoch}
 	s.projects[p.ID] = p
 	return p, nil
 }
@@ -91,7 +92,7 @@ func (s *conformProjectStore) ListProjects(_ context.Context, tenantID string) (
 			out = append(out, p)
 		}
 	}
-	return out, nil
+	return sortProjects(out), nil
 }
 
 func (s *conformProjectStore) RenameProject(_ context.Context, id, name string) error {
@@ -118,6 +119,7 @@ func (s *conformProjectStore) TouchProject(_ context.Context, id string) error {
 
 func (s *conformProjectStore) DeleteProject(_ context.Context, id string) error {
 	delete(s.projects, id)
+	delete(s.envs, id)
 	return nil
 }
 
@@ -162,7 +164,7 @@ func (s *conformProjectStore) CountWorkspaceGroupings(ctx context.Context, tenan
 }
 
 func (s *conformProjectStore) CreateEnvironment(_ context.Context, projectID, tenantID, name string) (store.Environment, error) {
-	environment := store.Environment{ID: "env-created", ProjectID: projectID, TenantID: tenantID, Name: name}
+	environment := store.Environment{ID: ids.EnvironmentStorageID(ids.New(ids.Environment)), ProjectID: projectID, TenantID: tenantID, Name: name}
 	s.envs[projectID] = append(s.envs[projectID], environment)
 	return environment, nil
 }

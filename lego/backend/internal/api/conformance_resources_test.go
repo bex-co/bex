@@ -677,6 +677,22 @@ func (s *conformEnvGroupStore) ReleaseEnvGroupContent(_ context.Context, id stri
 	return nil
 }
 
+// sortProjects and sortEnvironments order a fake's listing as the store's
+// queries do: by created_at, then id.
+func sortProjects(projects []store.Project) []store.Project {
+	slices.SortFunc(projects, func(a, b store.Project) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return projects
+}
+
+func sortEnvironments(environments []store.Environment) []store.Environment {
+	slices.SortFunc(environments, func(a, b store.Environment) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return environments
+}
+
 type conformProjectEnvStore struct {
 	projects.ProjectStore
 	environments.EnvironmentStore
@@ -757,7 +773,7 @@ func (s *conformProjectEnvStore) ListProjects(_ context.Context, tenantID string
 			out = append(out, p)
 		}
 	}
-	return out, nil
+	return sortProjects(out), nil
 }
 
 func (s *conformProjectEnvStore) RenameProject(_ context.Context, id, name string) error {
@@ -780,6 +796,13 @@ func (s *conformProjectEnvStore) DeleteProject(_ context.Context, id string) err
 		return store.ErrNotFound
 	}
 	delete(s.projects, id)
+	// Like environments.project_id's ON DELETE CASCADE.
+	for key, e := range s.envs {
+		if e.ProjectID == id {
+			delete(s.envs, key)
+			delete(s.envSvcs, key)
+		}
+	}
 	return nil
 }
 
@@ -819,7 +842,7 @@ func (s *conformProjectEnvStore) ListEnvironments(_ context.Context, projectID s
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	return sortEnvironments(out), nil
 }
 
 func (s *conformProjectEnvStore) ListWorkspaceEnvironments(_ context.Context, tenantID string) ([]store.Environment, error) {
@@ -831,7 +854,7 @@ func (s *conformProjectEnvStore) ListWorkspaceEnvironments(_ context.Context, te
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	return sortEnvironments(out), nil
 }
 
 func (s *conformProjectEnvStore) RenameEnvironment(_ context.Context, id, name string) error {

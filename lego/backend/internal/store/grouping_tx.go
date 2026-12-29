@@ -74,9 +74,11 @@ type groupingQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// listProjects orders as queryEnvironments does: projects made in one
+// transaction share created_at, and id keeps their order fixed across updates.
 func listProjects(ctx context.Context, q groupingQuerier, tenantID string) ([]Project, error) {
 	rows, err := q.Query(ctx,
-		`SELECT id, tenant_id, name, created_at, updated_at FROM projects WHERE tenant_id = $1 ORDER BY created_at`, tenantID)
+		`SELECT id, tenant_id, name, created_at, updated_at FROM projects WHERE tenant_id = $1 ORDER BY created_at, id`, tenantID)
 	if err != nil {
 		return nil, err
 	}
