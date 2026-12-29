@@ -194,6 +194,7 @@ func (rq *request) uploadPartCopy() *Error {
 	if err != nil {
 		return rq.putError(err)
 	}
+	rq.g.cfg.Metrics.copied("UploadPartCopy", res)
 	rq.addCORS(dst)
 	return writeXML(rq.w, http.StatusOK, copyPartResultXML{Xmlns: s3Namespace, LastModified: res.LastModified.UTC().Format(s3Time), ETag: res.ETag})
 }

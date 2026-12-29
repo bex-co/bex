@@ -31,3 +31,13 @@ func (s *Service) SetNow(now func() time.Time) { s.nowFunc = now }
 // IsOrphanBucketID reports whether a usage row's bucket_id is an orphan marker
 // rather than a bucket.
 func IsOrphanBucketID(bucketID string) bool { return strings.HasPrefix(bucketID, orphanPrefix) }
+
+// EndCopyConditionPause lets the next copies of st ask for the condition again.
+func EndCopyConditionPause(st Store) {
+	w := st.(*wasabiStore)
+	for _, c := range []*copyCondition{&w.copyObject, &w.copyPart} {
+		c.mu.Lock()
+		c.pausedUntil = time.Time{}
+		c.mu.Unlock()
+	}
+}

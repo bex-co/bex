@@ -74,6 +74,8 @@ type Server struct {
 	down     bool
 	// beforeCopy runs before each copy is served (SetBeforeCopy).
 	beforeCopy func()
+	// refusal answers a copy that carries x-amz-copy-source-if-match (RefuseCopyCondition).
+	refusal *Refusal
 	// rangeQuirk makes a Range past the end answer 200 with the whole object, as
 	// Wasabi does on a presigned GET (ADR112 § Not verified, 2026-11-16), instead of
 	// S3's 416.
@@ -111,6 +113,21 @@ func (s *Server) SetBeforeCopy(f func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.beforeCopy = f
+}
+
+// Refusal is an error answer: its status and its code. A status of 200 puts the error in
+// the body of a 200, as S3 does for a copy that fails after it has begun.
+type Refusal struct {
+	Status int
+	Code   string
+}
+
+// RefuseCopyCondition answers each copy that carries x-amz-copy-source-if-match with r, as
+// a store that does not take the header would. nil ends it.
+func (s *Server) RefuseCopyCondition(r *Refusal) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refusal = r
 }
 
 // Put seeds or replaces an object.
@@ -280,6 +297,10 @@ func entityHeaders(from http.Header) http.Header {
 // x-amz-copy-source. A missing one is 404, and one whose ETag is not the
 // x-amz-copy-source-if-match is 412; it has then answered the request.
 func (s *Server) copySource(w http.ResponseWriter, r *http.Request) (*Object, bool) {
+	if s.refusal != nil && r.Header.Get("X-Amz-Copy-Source-If-Match") != "" {
+		s.fail(w, r, s.refusal.Status, s.refusal.Code, "x-amz-copy-source-if-match")
+		return nil, false
+	}
 	raw, err := url.PathUnescape(r.Header.Get("X-Amz-Copy-Source"))
 	if err != nil {
 		s.fail(w, r, http.StatusBadRequest, "InvalidArgument", "x-amz-copy-source")

@@ -26,6 +26,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/fakes3"
 )
@@ -211,5 +213,69 @@ func TestAnEmptyObjectCopies(t *testing.T) {
 	}
 	if parts := c.listParts(c.k, "dst", "parts", c.upload).Parts; len(parts) != 1 || parts[0].Size != 0 {
 		t.Errorf("the part copied from an empty object is %+v, want one of 0 bytes", parts)
+	}
+}
+
+func TestAMultipartCopyThroughAStoreThatRefusesTheConditionAsksOnceAndIsCounted(t *testing.T) {
+	c := newCopyRig(t)
+	m, _ := newTestMetrics(t, c.rig)
+	unconditional := func(op string) float64 { return testutil.ToFloat64(m.unconditional.WithLabelValues(op)) }
+	// Both series are there at 0 before any copy, so a 0 can be told from no reading.
+	if n := testutil.CollectAndCount(m.unconditional); n != 2 {
+		t.Errorf("%d series before any copy, want 2", n)
+	}
+	data := salted(20*mib+345, 7)
+	c.setSource(data)
+	c.fake.RefuseCopyCondition(&fakes3.Refusal{Status: http.StatusNotImplemented, Code: "NotImplemented"})
+	var parts []partRef
+	for i := range 5 {
+		rec, doc := c.do(c.signed(c.k, "PUT", fmt.Sprintf("/dst/parts?partNumber=%d&uploadId=%s", i+1, c.upload), nil, func(r *http.Request) {
+			r.ContentLength = 0
+			r.Header.Set("x-amz-copy-source", "/src/o")
+			r.Header.Set("x-amz-copy-source-range", fmt.Sprintf("bytes=%d-%d", i*5*mib, min((i+1)*5*mib, len(data))-1))
+		}))
+		var res copyPartResultXML
+		if err := xmlUnmarshal(rec.Body.Bytes(), &res); rec.Code != 200 || err != nil {
+			t.Fatalf("part %d = %d %q, %v", i+1, rec.Code, doc.Code, err)
+		}
+		parts = append(parts, partRef{i + 1, res.ETag})
+	}
+	if rec, doc := c.complete(c.k, "dst", "parts", c.upload, parts...); rec.Code != 200 {
+		t.Fatalf("complete = %d %q", rec.Code, doc.Code)
+	}
+	if got, ok := c.stored(objectstorage.Oregon, c.dst, "parts"); !ok || !bytes.Equal(got, data) {
+		t.Error("the copy is not the source, byte for byte")
+	}
+	with, without := 0, 0
+	for _, r := range c.fake.Requests() {
+		if r.Header.Get("X-Amz-Copy-Source-If-Match") != "" {
+			with++
+		} else if r.Header.Get("X-Amz-Copy-Source") != "" {
+			without++
+		}
+	}
+	if with != 1 || without != 5 {
+		t.Errorf("five parts sent %d copies with the condition and %d without, want 1 and 5", with, without)
+	}
+	if n, o := unconditional("UploadPartCopy"), unconditional("CopyObject"); n != 5 || o != 0 {
+		t.Errorf("counted %v part copies and %v copies, want 5 and 0", n, o)
+	}
+	if rec, doc := c.calls()["CopyObject"].send("", ""); rec.Code != 200 || unconditional("CopyObject") != 1 {
+		t.Errorf("CopyObject = %d %q, counted %v times, want 200 and 1", rec.Code, doc.Code, unconditional("CopyObject"))
+	}
+}
+
+func TestACopyMadeWithTheConditionIsNotCountedAsMadeWithoutIt(t *testing.T) {
+	c := newCopyRig(t)
+	m, _ := newTestMetrics(t, c.rig)
+	c.setSource([]byte("before"))
+	for op, call := range c.calls() {
+		c.changeOnce([]byte("after " + op)) // a 412 on the way does not count either
+		if rec, doc := call.send("", ""); rec.Code != 200 {
+			t.Errorf("%s = %d %q, want 200", op, rec.Code, doc.Code)
+		}
+		if n := testutil.ToFloat64(m.unconditional.WithLabelValues(op)); n != 0 {
+			t.Errorf("%s counted %v copies without the condition, want 0", op, n)
+		}
 	}
 }
