@@ -1,6 +1,6 @@
 # w4 · m326 — A wildcard custom domain (`*.example.com`) is refused on every surface, though Render supports it; the refusal's own comment says Render does not, and the divergence has no sign-off
 
-**Worker:** worker4 **Goal:** a service accepts a wildcard custom domain as Render does: the same DNS instructions, verification, a certificate, and routing for every hostname under it. Concrete hosts keep winning over a wildcard, and no workspace can capture another's hostnames. **Status:** blocked on a deploy, nothing from the user (t001–t005, t007–t009, t012 and t013 done; t011 half done: the issuer, the token's deploy steps and their check shipped in `7f30fea98b`; its second push, t006 and t010 follow once production carries that commit)
+**Worker:** worker4 **Goal:** a service accepts a wildcard custom domain as Render does: the same DNS instructions, verification, a certificate, and routing for every hostname under it. Concrete hosts keep winning over a wildcard, and no workspace can capture another's hostnames. **Status:** todo (t001–t005, t007–t009 and t011–t013 done; t006 and t010 left)
 
 ## Tasks (in order)
 
@@ -17,7 +17,7 @@
 | [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007 |
 | [t012](done/t012.md) | Meter, chart and log the wildcard route with its App — **DONE** | 60m | t003 |
 | [t013](done/t013.md) | Verify one of an overlapping pair across replicas, and follow Render's record rules where a wildcard is involved — **DONE** | 90m | t002 |
-| [t011](t011.md) | Provision the ACME delegation zone and wire the wildcard DNS-01 issuer | 45m | t002, t003, t013 |
+| [t011](done/t011.md) | Provision the ACME delegation zone and wire the wildcard DNS-01 issuer — **DONE** | 45m | t002, t003, t013 |
 | [t010](t010.md) | Closeout | 10m | t006, t008, t009, t011 |
 
 Thirteen tasks, 635m (10h35m).
@@ -95,9 +95,9 @@ Signed in to `bex-canary` after the release pins this build, on an owned Free we
 
 - **Source:** the finding above (round 98 of the `/qa-find-bugs w4` loop, 2026-11-11). The durable evidence is the probe record.
 - **Goal linkage:**
-  - [ADR005](../../../../docs/ADR005-custom-domain.md) (custom domains) and [ADR093](../../../../docs/ADR093-onbex-wildcard-tls.md) (DNS-01 precedent).
-  - [ADR018](../../../../docs/ADR018-render-parity.md) custom-domains row.
-  - [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
+  - [ADR005](../../../docs/ADR005-custom-domain.md) (custom domains) and [ADR093](../../../docs/ADR093-onbex-wildcard-tls.md) (DNS-01 precedent).
+  - [ADR018](../../../docs/ADR018-render-parity.md) custom-domains row.
+  - [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a multi-tenant app moves from Render to bex with its wildcard domain intact.
 - **Why now:** the divergence has no sign-off, and the code comment that justifies it misstates Render, so the next reader would wrongly treat it as settled.
 - **Render parity included (t007):** REST, GraphQL, MCP and the dashboard change.
@@ -122,7 +122,7 @@ Then regenerate with `lego/cli/hack/sync-skills.sh`.
 - **token 已就绪（2026-12-28 23:56 UTC）：** 账号 API token `bex-acme-delegation`，权限为 DNS Write 和 Zone Read，只限 `bexdns.com`，不过期。用户授权 agent 在用户自己的浏览器里创建。已验证：token 有效，只能列出 `bexdns.com`，读 `bex.co` 和 `onbex.co` 的记录都返回 403；写入并删除了一条测试 TXT，zone 恢复为空。已写入本 checkout 的 `.env` 和 `production-deploy` 环境，名称为 `BEX_ACME_DELEGATION_DNS_TOKEN`。
 - **剩余条件：** 无用户动作。
 - **测试域名（用户决定，D5）：** 也用 `bexdns.com`，不碰用户的其他域名。`*.bex.co` 和 `*.onbex.co` 是保留域名，不能用来测。测试记录只在测试期间存在，测完全部删除，恢复为空 zone；用户已授权 worker 为此增删 `bexdns.com` 的记录。
-- **worker 下一步：** 先做 [t011](t011.md)，再做 [t006](t006.md)。
+- **worker 下一步：** 先做 [t011](done/t011.md)，再做 [t006](t006.md)。
 - **验收：** t011、t006 与 Definition of done 原有标准不变。
 
 ## Blocked (2026-12-29)
@@ -131,4 +131,10 @@ Then regenerate with `lego/cli/hack/sync-skills.sh`.
 
 - **Why two pushes.** Only a deploy installs the token (`deploy.yml`), while Argo CD syncs bex-api's and the operator's settings from `main` within minutes. Pushed together, production would accept wildcards for hours before a certificate could issue.
 - **Already true on production (read-only, 2026-12-29 00:56 UTC):** Argo CD synced `7f30fea98b`, and the ClusterIssuer `letsencrypt-dns01-delegated` is `Ready` with its ACME account registered. The token Secret is not there yet. Neither setting is on bex-api or the operator, so wildcards are still refused as `CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`.
-- **Next:** [t011 § Second push](t011.md#second-push), then [t006](t006.md), then [t010](t010.md). w4/846 tests on `bexdns.com` too: never run both at once.
+- **Next:** [t011 § Second push](done/t011.md#second-push), then [t006](t006.md), then [t010](t010.md). w4/846 tests on `bexdns.com` too: never run both at once.
+
+## Unblock 2026-12-29
+
+- **Source:** verified evidence. Production's pin `d5e57e0cee5b` carries `7f30fea98b`, and the cluster holds `cert-manager/acme-delegation-dns-token`, created by that deploy at 06:43 UTC. The gate cleared.
+- **Checked against what main gained since:** the three DNS-01 wildcards bex runs for itself (w4/m357) have an issuer of their own in the `traefik` namespace. cert-manager's new egress policy lets the controller reach public name servers on port 53 and Cloudflare's API, which this issuer needs too.
+- **Next:** t011's second push, then t006 on names under `bexdns.com`, then t010.

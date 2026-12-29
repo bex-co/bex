@@ -261,6 +261,15 @@ patches:
         value:
           name: BEX_API_PUBLIC_URL
           value: https://api.bex.co
+      # w4/m326: a wildcard custom domain's certificate comes from the DNS-01
+      # issuer for the zone bex-api's BEX_ACME_DELEGATION_ZONE names, below
+      # (docs/ADR005 § Wildcard domains). Prod-only like that zone's token.
+      # Rollback: remove both; bex-api then refuses new wildcards.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_WILDCARD_CLUSTER_ISSUER
+          value: letsencrypt-dns01-delegated
   # THE objectgw KILL SWITCH (docs/ADR112-object-storage.md D4,
   # docs/runbooks/objectgw-kill-switch.md). Argo CD syncs production from this
   # overlay with selfHeal, so a `kubectl scale` is reverted within minutes;
@@ -358,6 +367,16 @@ patches:
         value:
           name: BEX_SFS_AGENT_URL
           value: http://sfs-store.bex-sfs.svc:8080
+      # w4/m326: wildcard custom domains are on. A tenant delegates
+      # _acme-challenge to <slug>.verify.bexdns.com, Render's
+      # <slug>.verify.renderdns.com. bexdns.com hosts nothing else
+      # (docs/ADR005 § Wildcard domains). Changing it strands every tenant's
+      # CNAME, and so the renewal of every wildcard certificate.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_ACME_DELEGATION_ZONE
+          value: verify.bexdns.com
       # w2/029: preferred, not required. With 2 replicas + required anti-affinity
       # on 3 platform nodes, every rollout's surge pod (plus the 15s-drain
       # terminating pod it replaces) momentarily needs a 4th node and sat

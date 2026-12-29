@@ -311,6 +311,10 @@ for edit in \
 done
 refuses $delegated "renders no ClusterIssuer letsencrypt-dns01-delegated" \
   'select(.metadata.name != "letsencrypt-dns01-delegated")' argo-sources
+refuses $delegated "delegation zone are 'letsencrypt-prod verify.bexdns.com'" \
+  '(select(.kind == "Deployment" and .metadata.name == "bex-controller-manager") | .spec.template.spec.containers[0].env[] | select(.name == "BEX_WILDCARD_CLUSTER_ISSUER") | .value) = "letsencrypt-prod"'
+refuses $delegated "delegation zone are 'letsencrypt-dns01-delegated onbex.co'" \
+  "($api | .spec.template.spec.containers[0].env[] | select(.name == \"BEX_ACME_DELEGATION_ZONE\") | .value) = \"onbex.co\""
 for edit in \
   '/acme-delegation-token-secret.sh --validate-only$/d' \
   's/secrets.BEX_ACME_DELEGATION_DNS_TOKEN/secrets.BEX_CLOUDFLARE_DNS_TOKEN/'; do

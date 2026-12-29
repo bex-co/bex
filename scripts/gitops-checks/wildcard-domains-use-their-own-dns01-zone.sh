@@ -18,6 +18,20 @@ if [ "$got" != "$want" ]; then
   fail=1
 fi
 
+# The operator orders from that issuer, in the zone bex-api tells tenants to
+# delegate to.
+operator="$(gitops_render bex-operator-prod)"
+# env_value DEPLOYMENT NAME: the value production's DEPLOYMENT gives NAME.
+env_value() {
+  yq -o=json -I=0 "select(.kind == \"Deployment\" and .metadata.name == \"$1\")" "$operator" \
+    | jq -r --arg name "$2" '.spec.template.spec.containers[0].env[] | select(.name == $name) | .value'
+}
+settings="$(env_value bex-controller-manager BEX_WILDCARD_CLUSTER_ISSUER) $(env_value bex-api BEX_ACME_DELEGATION_ZONE)"
+if [ "$settings" != "letsencrypt-dns01-delegated verify.bexdns.com" ]; then
+  echo "FAIL: production's wildcard issuer and delegation zone are '$settings', want 'letsencrypt-dns01-delegated verify.bexdns.com'" >&2
+  fail=1
+fi
+
 # The test points this at a broken copy.
 workflow="${DEPLOY_WORKFLOW:-.github/workflows/deploy.yml}"
 installer=scripts/ops/acme-delegation-token-secret.sh
