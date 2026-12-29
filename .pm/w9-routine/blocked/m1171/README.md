@@ -60,3 +60,11 @@ The next leak, or the next plan upgrade that keeps 30 builds of a large image, i
   - The forecast had never run on production: `bex_registry_forecast_bytes` was absent. The operator looked for the push credential under `.dockerconfigjson`, but `scripts/registry-secrets.sh` writes `bex-registry-push` with the key `config.json`. `a757c5f7d9` reads either key.
 - **Open gap:** no alert fires when the forecast stops updating. `ZotRegistryForecastOverCapacity` has nothing to compare and stays silent, so this failure went unseen until the check. `bex_registry_forecast_success_timestamp_seconds` is there to alert on; t007 decides whether to.
 - **Next, once the gate clears:** t001 reads the week's reports and switches the sweep to `delete`. t005 then plants its orphan and compares the forecast series with a hand calculation.
+
+## Unblock attempt, still parked (2026-12-29)
+
+- **The dispatched gate had cleared, and t001 still could not pass.** Production's pin `84d77a001cb5` carries `a757c5f7d9`, but not `5e8394a4a4`, the fix for the week's false positive. The sweep stays in `report`, and nothing in the registry was changed.
+- **The false positive was checked again on production** ([t001](t001.md) § The week's reports). All 48 images the sweep named had an owner.
+- **t005 step 2 holds:** the forecast is live and within 1% of a separate calculation ([t005](t005.md) § Evidence).
+- **The open gap of 2026-12-22 is closed:** `ZotRegistryForecastStale` warns when no forecast round has finished for three hours ([t007](t007.md) § Evidence).
+- **Next, once the gate clears:** t001 reads seven days of reports, counted from the pin that carries `5e8394a4a4`. If that pin rolled out after 2026-12-29, the week ends later than the date gate: park again with the new date.
