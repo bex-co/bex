@@ -76,6 +76,62 @@ class SelectionTest(unittest.TestCase):
     def test_a_change_outside_src_runs_the_full_suite(self):
         self.assertIsNone(self.select("dashboard/x.ts"))
 
+    def write_locales(self):
+        """A feature whose folder is not its namespace, the catalogs, their loaders and readers."""
+        self.write("src/features/logins/locales/en.ts",
+                   'const en = {\n  "activeSessions.title": { message: "Active sessions" },\n'
+                   '  "activeSessions.signOut":\n    { message: "Sign out" },\n};\nexport default en;\n')
+        self.write("src/features/logins/locales/de.ts",
+                   'import type en from "./en";\nexport default { "activeSessions.title": "Aktive Sitzungen" };\n')
+        self.write("src/features/kv/locales/en.ts", 'export default { "keyvalue.title": "Key Value" };\n')
+        self.write("src/i18n/resources-en.ts",
+                   'import logins from "@/features/logins/locales/en";\nimport kv from "@/features/kv/locales/en";\n')
+        self.write("src/i18n/index.ts", 'export type { default as en } from "./resources-en";\nconst en = () => import("./resources-en");\n')
+        self.write("src/i18n/server-instances.ts", 'import en from "./resources-en";\n')
+        self.write("src/i18n/__tests__/keys.test.ts", 'import en from "../resources-en";\n')
+        self.write("src/test/setup.ts", 'import en from "@/i18n/resources-en";\n')
+        self.write("src/test/mocks/logins.ts", "import {\n  default as en,\n} from '../../features/logins/locales/en'\n")
+        self.write("src/features/logins/components/session-row.tsx", 'export const Row = () => t("activeSessions.title")\n')
+        self.write("src/features/logins/lib/columns.ts", "export const key = (k: string) => t(`activeSessions.${k}`)\n")
+        self.write("src/features/logins/lib/active.ts", 'export const loginsTitle = "logins.title"\n')
+        self.write("src/features/kv/lib/status.ts", 'export const label = "keyvalue.title"\n')
+        self.write("src/features/logins/locales/__tests__/copy.test.ts", 'import en from "../en";\n')
+        self.write("src/features/logins/lib/messages.ts", 'import type en from "../locales/en";\nexport type Key = keyof typeof en;\n')
+
+    def test_a_locale_stands_for_the_files_that_name_its_namespaces_and_import_it_or_a_catalog(self):
+        self.write_locales()
+        chosen = self.select("dashboard/src/features/logins/locales/en.ts")
+        self.assertEqual(
+            [p for p in chosen if p not in self.select("dashboard/src/lib/format.ts")],
+            [
+                "src/features/logins/components/session-row.tsx",
+                "src/features/logins/lib/columns.ts",
+                "src/features/logins/locales/__tests__/copy.test.ts",
+                "src/i18n/__tests__/keys.test.ts",
+                "src/test/mocks/logins.ts",
+            ],
+        )
+
+    def test_a_locale_change_never_hands_on_the_loaders_that_reach_every_test(self):
+        self.write_locales()
+        chosen = self.select("dashboard/src/features/logins/locales/en.ts", "dashboard/src/features/logins/locales/de.ts")
+        for reaches_every_test in (
+            "src/features/logins/locales/en.ts",
+            "src/features/logins/locales/de.ts",
+            "src/i18n/resources-en.ts",
+            "src/i18n/index.ts",
+            "src/i18n/server-instances.ts",
+            "src/test/setup.ts",
+        ):
+            with self.subTest(path=reaches_every_test):
+                self.assertNotIn(reaches_every_test, chosen)
+
+    def test_a_locale_with_a_namespace_nobody_names_is_handed_on_itself(self):
+        self.write_locales()
+        self.write("src/features/kv/lib/status.ts", "export const label = (k: string) => t(`${ns}.${k}`)\n")
+        chosen = self.select("dashboard/src/features/kv/locales/en.ts")
+        self.assertIn("src/features/kv/locales/en.ts", chosen)
+
 
 if __name__ == "__main__":
     unittest.main()

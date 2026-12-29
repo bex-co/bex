@@ -3,7 +3,7 @@
 
 Reads the push's changed paths under dashboard/ on stdin, one per line, as the
 gate lists them, and prints either `full` or the paths, relative to dashboard/,
-to hand to `vitest related --run`. dashboard-test.yml runs the full suite after
+whose related tests the gate runs. dashboard-test.yml runs the full suite after
 every push, so the gate only has to catch what this push can break, fast: the
 full suite takes about five minutes on a laptop, a related run seconds.
 
@@ -17,11 +17,20 @@ or to the shared test setup under src/test/, can reach any test, so it selects
 the full suite. The gate also lists the backend's GraphQL schema, which only
 changes types: `yarn lint` checks those.
 
+The gate lists those tests with `vitest list`, leaving out the setup files,
+which vitest 5 follows too (w22/163): they start the language loaders, whose
+catalogs import every locale, so through them a locale reaches every test. A
+changed locale file therefore stands for the files that name one of its
+namespaces (`"keyvalue.`), read from its keys, for the files other than the
+loaders that import it or a language's catalog, and for itself when a
+namespace has no such file.
+
     git diff --name-only <base>...HEAD -- dashboard | python3 -B scripts/dashboard_test_selection.py
 """
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 import sys
@@ -32,6 +41,15 @@ SOURCE = re.compile(r"\.[cm]?[jt]sx?$")
 DISK_READ = re.compile(r"readFileSync|readdirSync|readFile\(|import\.meta\.glob|\?raw\b")
 GRAPHQL_NAME = re.compile(r"\b(?:query|mutation|subscription|fragment)\s+(\w+)")
 GENERATED = "src/graphql/documents"
+LOCALE = re.compile(r"^src/(?:features/[^/]+/|common/)locales/[^/]+\.ts$")
+CATALOG = re.compile(r"^src/i18n/resources-[^/]+\.ts$")
+# The language loaders, in the browser and on the server, and the setup that
+# starts them: every page reaches a catalog through them.
+LOADERS = ("src/i18n/", "src/test/setup.ts")
+NAMESPACE = re.compile(r"""(?:^|[{,])\s*["']([A-Za-z]\w*)\.[^"'\s]+["']\s*:""", re.M)
+# A static import or re-export of a value: `import type` and `import()` are
+# no edge of the graph vitest walks from a changed file.
+VALUE_IMPORT = re.compile(r"""^\s*(?:import|export)\s+(?!type\b)(?:[^"';]*?\bfrom\s*)?["']([^"']+)["']""", re.M)
 
 
 def read_sources(root: pathlib.Path) -> dict[pathlib.Path, str]:
@@ -69,6 +87,42 @@ def document_users(root: pathlib.Path, sources: dict[pathlib.Path, str], files: 
     ]
 
 
+def imported(root: pathlib.Path, path: pathlib.Path, text: str) -> set[str]:
+    """The files under root that this file imports a value from, without extensions."""
+    found = set()
+    for spec in VALUE_IMPORT.findall(text):
+        if spec.startswith("@/"):
+            target = root / "src" / spec[2:]
+        elif spec.startswith("."):
+            target = path.parent / spec
+        else:
+            continue
+        found.add(SOURCE.sub("", os.path.relpath(target, root)))
+    return found
+
+
+def locale_users(root: pathlib.Path, sources: dict[pathlib.Path, str], locales: list[str]) -> list[str]:
+    """The files a changed locale file stands for in `vitest related`.
+
+    The files that name one of its namespaces and those that import it or a
+    language's catalog (src/i18n/resources-*.ts), never another locale file, a
+    catalog or a loader, and the locale file itself when a namespace of it has
+    no file naming it.
+    """
+    rel = {path: path.relative_to(root).as_posix() for path in sources}
+    readers = {path: text for path, text in sources.items() if not LOCALE.match(rel[path]) and not CATALOG.match(rel[path])}
+    targets = {SOURCE.sub("", p) for p in [*locales, *filter(CATALOG.match, rel.values())]}
+    chosen = {
+        rel[path] for path, text in readers.items()
+        if (TEST_FILE.search(path.name) or not rel[path].startswith(LOADERS)) and imported(root, path, text) & targets
+    }
+    for locale in locales:
+        for namespace in sorted(set(NAMESPACE.findall((root / locale).read_text()))):
+            named = re.compile(r"[\"'`]%s\." % re.escape(namespace))
+            chosen |= {rel[path] for path, text in readers.items() if named.search(text)} or {locale}
+    return sorted(chosen)
+
+
 def select(changed: list[str], root: pathlib.Path = DASHBOARD) -> list[str] | None:
     """None for the full suite, else the files to pass to `vitest related`."""
     rel = [p[len("dashboard/"):] for p in changed if p.startswith("dashboard/")]
@@ -76,7 +130,10 @@ def select(changed: list[str], root: pathlib.Path = DASHBOARD) -> list[str] | No
         return None
     present = [p for p in rel if (root / p).is_file()]
     sources = read_sources(root)
-    chosen = {p for p in present if not p.endswith(".graphql")} | set(disk_readers(root, sources))
+    locales = [p for p in present if LOCALE.match(p)]
+    chosen = {p for p in present if not p.endswith(".graphql") and p not in locales} | set(disk_readers(root, sources))
+    if locales:
+        chosen.update(locale_users(root, sources, locales))
     documents = [p for p in present if p.endswith(".graphql")]
     if documents:
         users = document_users(root, sources, documents)

@@ -23,9 +23,11 @@
 #   3. The push changes dashboard/ (markdown excluded) or the backend's GraphQL
 #      schema, which its types are generated from, and the dashboard's own CI
 #      checks fail: `yarn lint` (typecheck, eslint, knip) whole, and the
-#      tests the push can reach (`vitest related` on its changed src/ files plus
-#      every test that reads a file from disk, scripts/dashboard_test_selection.py;
-#      the full `yarn test` when it changes config, dependencies or src/test/),
+#      tests the push can reach (those related to its changed src/ files, a
+#      locale standing for the files that name its keys, plus every test that
+#      reads a file from disk, scripts/dashboard_test_selection.py, listed by
+#      `vitest list` with the setup files left out, w22/163; the full
+#      `yarn test` when it changes config, dependencies or src/test/),
 #      then, unless it changes only tests, `yarn build` and the built server's
 #      check (`yarn test:built-server`), which the dashboard image runs too.
 #      dashboard-test.yml runs the full suite on main. Blocks: four red
@@ -1472,15 +1474,31 @@ run_dashboard_checks() (
   rm -f "$install_log"
   (cd dashboard && yarn lint)
   # The full suite runs in dashboard-test.yml after the push; here only the
-  # tests this push can reach (scripts/dashboard_test_selection.py).
+  # tests this push can reach (scripts/dashboard_test_selection.py). vitest 5's
+  # `related` follows the setup files too, which reach every locale, so the
+  # tests are listed with them left out (vitest.config.ts) and run with them
+  # (w22/163).
   selected=$(python3 -B scripts/dashboard_test_selection.py <<<"$dashboard_changed")
   if [ "$selected" = full ]; then
     (cd dashboard && yarn test)
+  elif [ -z "$selected" ]; then
+    echo "ship-gates: dashboard — no test can reach this push's changes" >&2
   else
-    related=()
-    while IFS= read -r path; do related+=("$path"); done <<<"$selected"
-    echo "ship-gates: dashboard — running the ${#related[@]} test inputs this push can reach (vitest related)" >&2
-    (cd dashboard && yarn vitest related --run --passWithNoTests "${related[@]}")
+    listed=$(cd dashboard && BEX_VITEST_RELATED="$selected" yarn vitest list --filesOnly)
+    if [ -z "$listed" ]; then
+      echo "ship-gates: dashboard — vitest list named no test, though the tests that read files always run" >&2
+      exit 1
+    fi
+    tests=()
+    while IFS= read -r path; do
+      if [ ! -f "dashboard/$path" ]; then
+        echo "ship-gates: dashboard — vitest list printed \"$path\", which is no file under dashboard/" >&2
+        exit 1
+      fi
+      tests+=("$path")
+    done <<<"$listed"
+    echo "ship-gates: dashboard — running the ${#tests[@]} tests this push can reach, related to $(wc -l <<<"$selected" | tr -d ' ') inputs" >&2
+    (cd dashboard && yarn vitest run "${tests[@]}")
   fi
   # Last: the build rewrites src/routeTree.gen.ts, which lint and the tests read.
   if [ -n "$dashboard_built" ]; then

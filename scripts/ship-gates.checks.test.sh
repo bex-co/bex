@@ -294,19 +294,32 @@ commit unbroken
 [ ! -e "$tmp/tree.lock" ] || fail "the gate left its worktree locked"
 
 # A change under dashboard/src runs lint in full but only the tests it can
-# reach; dashboard-test.yml runs the whole suite after the push.
+# reach; dashboard-test.yml runs the whole suite after the push. vitest lists
+# them with the setup files left out, given the related files in
+# BEX_VITEST_RELATED (vitest.config.ts), and the list runs with them (w22/163).
 mkdir -p "$repo/dashboard/src"
 echo 'export const near = 1' >"$repo/dashboard/src/near.ts"
 commit "dashboard source"
 rm -f "$tmp/yarn.log"
 gate HEAD~1 || fail "a dashboard source push failed the gate: $(cat "$tmp/err")"
 grep -qx "dashboard lint" "$tmp/yarn.log" || fail "a dashboard source change skipped lint: $(cat "$tmp/yarn.log")"
-grep -qx "dashboard vitest related --run --passWithNoTests src/near.ts" "$tmp/yarn.log" \
-  || fail "a dashboard source change did not run vitest related on it: $(cat "$tmp/yarn.log")"
+grep -A1 -x "dashboard vitest list --filesOnly" "$tmp/yarn.log" | grep -qx "BEX_VITEST_RELATED=src/near.ts" \
+  || fail "a dashboard source change did not list the tests related to it: $(cat "$tmp/yarn.log")"
+grep -qx "dashboard vitest run src/near.ts" "$tmp/yarn.log" \
+  || fail "a dashboard source change did not run the tests listed for it: $(cat "$tmp/yarn.log")"
+grep -q "related --run" "$tmp/yarn.log" && fail "vitest related ran, which follows the setup files: $(cat "$tmp/yarn.log")"
 grep -qx "dashboard test" "$tmp/yarn.log" && fail "a dashboard source change ran the full suite"
-rm -f "$tmp/yarn.log"
-if YARN_FAIL="vitest" gate HEAD~1; then fail "a failing related dashboard test did not block the push"; fi
-grep -q "ship-gates: ok" "$tmp/err" && fail "a failing related dashboard test still reported ok"
+for step in "vitest list" "vitest run"; do
+  rm -f "$tmp/yarn.log"
+  if YARN_FAIL="$step" gate HEAD~1; then fail "a failing $step did not block the push"; fi
+  grep -q "ship-gates: ok" "$tmp/err" && fail "a failing $step still reported ok"
+done
+grep -q "dashboard vitest run" "$tmp/yarn.log" || fail "the push was blocked before the listed tests ran: $(cat "$tmp/err")"
+touch "$tmp/list-noise"
+if gate HEAD~1; then fail "a vitest list line that names no file passed"; fi
+grep -q 'vitest list printed "Collecting tests…", which is no file under dashboard/' "$tmp/err" \
+  || fail "the gate did not name the line vitest list printed: $(cat "$tmp/err")"
+rm "$tmp/list-noise"
 
 # A push that can change the built server builds it and runs its check, and
 # either failing blocks (w36/014): the image build fails on the same check.

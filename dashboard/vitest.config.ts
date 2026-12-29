@@ -24,6 +24,14 @@ const maxWorkers = (() => {
   return Math.max(4, Math.floor(Math.min(8, cores / 2, idle)));
 })();
 
+// Ship gate 3 lists the tests a push can reach with `vitest list --filesOnly`,
+// given the files it changed in BEX_VITEST_RELATED, one per line, and then runs
+// that list under this config as it is. vitest 5's `related` follows the setup
+// files too, and setup.ts imports every locale and about 120 other files, so a
+// change to any of them would select every test: the list leaves them out
+// (w22/163). scripts/dashboard_test_selection.py stands in for what they reach.
+const related = process.env.BEX_VITEST_RELATED?.split("\n").filter(Boolean);
+
 export default defineConfig({
   plugins: [
     graphqlCodegen(),
@@ -62,7 +70,10 @@ export default defineConfig({
     testTimeout: 30000,
     // The sweep hydration-probes every page-level test's first render
     // (src/test/route-hydration-sweep.ts, w21/m337).
-    setupFiles: ["./src/test/setup.ts", "./src/test/route-hydration-sweep.ts"],
+    setupFiles: related
+      ? []
+      : ["./src/test/setup.ts", "./src/test/route-hydration-sweep.ts"],
+    ...(related ? { related } : {}),
     // Ory Elements' entries ship extensionless relative imports that only a
     // bundler resolves, as vite.config.ts's `ssr.noExternal` says; inlined, a
     // test can render its real flow components (w7/085).

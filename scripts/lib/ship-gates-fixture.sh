@@ -406,7 +406,14 @@ if [ "\$1" = test ] && [ -e "$tmp/check-overlap" ]; then
   [ -z "\${BEX_TEST_DB_URI:-}" ] || exit 1
   "$tmp/overlap" dashboard backend || exit 1
 fi
-[ "\$1" = "\${YARN_FAIL:-}" ] && exit 1
+[ "\$1" = "\${YARN_FAIL:-}" ] || [ "\$1 \${2:-}" = "\${YARN_FAIL:-}" ] && exit 1
+# vitest list --filesOnly: the related files it was given, as if each were a
+# test, and on demand a line that names no file.
+if [ "\$1 \${2:-}" = "vitest list" ]; then
+  echo "BEX_VITEST_RELATED=\$(printf %s "\${BEX_VITEST_RELATED-unset}" | tr '\\n' ' ')" >>"$tmp/yarn.log"
+  printf '%s\\n' "\${BEX_VITEST_RELATED:-}"
+  [ ! -e "$tmp/list-noise" ] || echo 'Collecting tests…'
+fi
 # The app's codegen, on a schema its committed types are behind.
 if [ "\$1" = codegen ] && [ -e "$tmp/mobile-types-stale" ]; then echo '// new' >>src/generated-graphql/index.ts; fi
 # A file the tests would trip over: only the committed tree counts.
