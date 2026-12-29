@@ -31,7 +31,7 @@ resources:
   # API, the API server and DNS by deploy/gitops/base/node-fence-egress.yaml.
   - ../node-fence
   # The manager's list of the nodes' Leases, which its node failover check of HA
-  # databases reads (w6/m1094). It is unused until BEX_DB_NODE_FAILOVER is set.
+  # databases reads (w6/m1094).
   - ../node-leases
   # The shared-filesystems store (w6/m888, docs/ADR104-sandbox-render-parity.md
   # § Shared filesystems): one NFS server over a LUKS XFS volume with project
@@ -213,6 +213,15 @@ patches:
         value:
           name: BEX_DB_CLUSTER_ISSUER
           value: letsencrypt-prod
+      # w6/m1094: the operator fails an HA database over itself once its
+      # primary and the node under it have both been silent for 15 s, where
+      # CloudNativePG alone takes about 2 minutes (docs/ADR009 § A node that
+      # hangs or loses its network). Remove it to leave that to CloudNativePG.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_DB_NODE_FAILOVER
+          value: "true"
       # w6/m624: a pod that carries the health-probe helper mounts it from an
       # `image` volume of bex's own image instead of the
       # bex-health-probe-install init container, so the kubelet starts the
