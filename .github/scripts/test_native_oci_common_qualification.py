@@ -1118,7 +1118,9 @@ class BuildKitProgressOutputControls(unittest.TestCase):
         real_popen = subprocess.Popen
         processes = []
         commands = []
-        program = "import os;os.write(1,b'A'*4196)"
+        # Alive until it is stopped, as an over-long pull is: macOS answers EPERM
+        # to a signal for a group whose only process has exited.
+        program = "import os,time;os.write(1,b'A'*4196);time.sleep(30)"
         with tempfile.TemporaryDirectory() as directory:
             root, inputs, config, policy, helper, output = BuildKitBootstrapControls().fixture(directory)
             def controlled(command, **kwargs):
