@@ -565,7 +565,41 @@ The Node service builds from the whole bex checkout, 345 MB in 39,029 files, and
 | Python, cached | 17.6 | 4.0 | 20 |
 | Python, `--clear-cache` | 12.7 | 2.5 | 15 |
 
-A cached build also downloads 1.0 to 1.1 GB, 7 to 8 s, most of it the platform's own layers, which the ready copy holds already. [w33/m984](../.pm/w33/blocked/m984/README.md) records whether production meets the budget with these changes.
+A cached build also downloads 1.0 to 1.1 GB, 7 to 8 s, most of it the platform's own layers, which the ready copy holds already ([amended below](#d3-amendment-w33m1200--a-build-the-ready-copy-serves-keeps-no-layer-cache)). [w33/m984](../.pm/w33/blocked/m984/README.md) records whether production meets the budget with these changes.
+
+#### D3 amendment (w33/m1200) — a build the ready copy serves keeps no layer cache
+
+A cached native build fetched its App's whole layer cache before BuildKit started: 1.0 to 1.1 GB, 7 to 8 s on production between the checkout and the build command. By digest, 967 MB of the 1,127 MB a Node build stores are layers the ready copy holds unpacked on the build's own node. The rest is the service's source, 158 MB, which no later build uses: its archive carries the checkout's times, so `ADD source.tar .` misses on every checkout, and every release runs its build command ([w32/046](#d3-amendment-w32046--every-release-runs-a-native-build-command)). For a build that starts from the copy, the layer cache served the toolchain's steps and nothing else, and the copy serves those.
+
+**Decision (from the measurements below, not a user decision): a native build whose whole toolchain the ready copy holds exports no layer cache.** It stores an index without layers in the cache's place. `$XDG_CACHE_HOME` and the dependency directories, the service's own cache, travel as before.
+
+- **How a build knows.** The copy lists the toolchains it holds (`bex-toolchains`): for each, the hash of the generated Dockerfile up to its source copy, which every build already computes as the dependency directories' key. After the image's solve, the buildkit phase looks its own hash up in its own copy. A build given no copy, one whose copy failed its check, one whose copy has no list and one whose toolchain is not listed each export the whole layer cache, as before.
+- **What is stored.** One `index.json` of 238 bytes, naming a blob that no store holds (`heldLayerCache`). `cache-save` is unchanged: it stores that index as it does any, then removes the layers an earlier build stored.
+- **What the next build fetches.** That index. A build given the copy knows it, imports nothing and prints Render's two lines, `==> Downloading cache...` and `==> Downloaded …`, for the index and the archive together. With no archive, a third of production's native builds, the size is a few KB.
+- **When it is short.** The index decides nothing on its own, so nothing an earlier build left out can be missed: a copy that has changed, or lost the toolchain, is asked afresh by each build, and BuildKit is never offered a layout that names a layer it does not have. It has to be so: given a layout whose cached step has lost its layer, BuildKit v0.30.0 fails the build (`content sha256:…: not found`, `TestBuildKitAndALayerCacheThatIsNotWhole`).
+- **Any other reader** takes the index for a layout with a missing blob, which `cache-restore` has always refused before BuildKit sees it: a Dockerfile build after a runtime change, a native build given no copy, and a build by an earlier operator during a rollout or after a rollback. It builds clean, like a first build. The other way round, a whole layout stored by any of them is fetched once more, imported as before, and replaced.
+- **What it costs.** A build with no copy that follows one with it has no layer cache, where it had one: 62 s against 40 s to the command here, for Node. The operator gives builds no copy while a new one reaches the build nodes, up to 1m40s, or while a node joins them. Production ran 342 native builds in the week to 2026-12-28, one every half hour, and the pins the copy follows moved on five days of the month before, so this is less than one build a month.
+- **What else it saves.** The layer cache's export: p50 8.7 s on production, all of it between the image and its push while `cache-save` holds the bucket-wide key ([D3 amendment 2026-12-26](#d3-amendment-2026-12-26--buildkit-ends-before-a-step-holds-the-bucket-wide-cache-key)).
+
+**Measured (2026-12-29)** with the operator's own Job and all its phases, production's ready copy and a store that sends 140 MB/s, in a one-node cluster on an arm64 host. Seconds from `Checking out commit` to `Running build command`, with cache-restore's own in brackets:
+
+| Build | whole layout (before) | the copy's layers left out | no layer cache (chosen) |
+| --- | --- | --- | --- |
+| Node, cached, source changed | 20.7 (8.5) | 16.0 (2) | 12.8 (0) |
+| Python, cached, source changed | 19.9 (8) | 15.3 (1) | 14.3 (0) |
+| Node, at 0.6 of each CPU limit | 22.5 (8.5) | 17.3 (1.5) | 12.3 (1) |
+| Python, at 0.6 of each CPU limit | 25.4 (8) | 16.6 (1) | 15.0 (0) |
+| Node 20, which the copy does not hold | 20.2 (9) | 20.0 (2) | 24.2 (9), the same Job as before |
+| Node, first build after the copy changed | 23.1 (9) | 21.6 (8) | 13.3 (0) |
+| Node, no copy after a build that had it | 39.7 (9) | 58.9 (2) | 61.9 (0) |
+
+Single runs moved by up to 5 s with other work on the host. [w33/m1200](../.pm/w33/m1200/README.md#t001-a-go-on-direction-2-2026-12-29) has the method, the bytes and every shape.
+
+**Rejected**
+
+- **Store the layout without the copy's layers, and put the two together again before the import.** It works, and a runtime the copy does not hold would fetch 209 MB instead of 1.1 GB. But it still fetches and exports the source's layer, which serves nothing, and there is more to go wrong when the copy changes: a service on such a runtime loses its cache whenever a new copy makes the tools' layers again, and the check that the layout is whole then decides whether the build fails.
+- **Download beside the clone.** It moves the gigabyte and does not remove it. Behind the 15 s clone of bex's own repository the 8 s would not show. Behind a small repository's, 7 of them would.
+- **An index that names nothing** (`"manifests":[]`) in place of the missing blob. BuildKit skips it, but buildctl then writes a warning with an internal path into the tenant's log, on every reader that does not know it.
 
 ### D4 — Registry hardening for the build path
 
