@@ -19,12 +19,15 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -147,6 +150,49 @@ func mcpShareListing(next mcp.MethodHandler) mcp.MethodHandler {
 		answer.Store(page)
 		out := *listed
 		out.Tools = []*mcp.Tool{}
+		return &out, nil
+	}
+}
+
+// mcpListingPageSize is the go-sdk's page size, past any number of tools a
+// server registers: Render's server sets no pagination limit
+// (render-mcp-server cmd/server.go at 7466ded), so mcp-go lists every tool in
+// one page and gives out no nextCursor, and bex does the same.
+const mcpListingPageSize = 1 << 30
+
+// mcpGoListCursor reads a tools/list cursor as mark3labs/mcp-go v1.4.0's
+// listByPagination reads it for Render's server (server/server.go), where the
+// go-sdk reads a gob of its own (w37/081). The cursor is the base64 of the
+// name the listing starts after, or that, a dot and the base64 of a
+// tie-break, which no tool has, so the listing holds the tools whose names
+// sort after the name, as mcp-go's sort.Strings orders them and the go-sdk
+// lists them. A cursor that does not decode answers -32602 in base64's words.
+// Neither server pages (mcpListingPageSize), so only a client that makes a
+// cursor up, or brings one from another server, sends one.
+func mcpGoListCursor(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		list, ok := req.(*mcp.ListToolsRequest)
+		if !ok || list.Params == nil || list.Params.Cursor == "" {
+			return next(ctx, method, req)
+		}
+		name, tieBreak, hasTieBreak := strings.Cut(list.Params.Cursor, ".")
+		after, err := base64.StdEncoding.DecodeString(name)
+		if err == nil && hasTieBreak {
+			_, err = base64.StdEncoding.DecodeString(tieBreak)
+		}
+		if err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		whole, params := *list, *list.Params
+		params.Cursor = ""
+		whole.Params = &params
+		result, err := next(ctx, method, &whole)
+		listed, ok := result.(*mcp.ListToolsResult)
+		if err != nil || !ok {
+			return result, err
+		}
+		out := *listed
+		out.Tools = listed.Tools[sort.Search(len(listed.Tools), func(i int) bool { return listed.Tools[i].Name > string(after) }):]
 		return &out, nil
 	}
 }

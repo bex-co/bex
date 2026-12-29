@@ -53,24 +53,24 @@ import (
 const renderMCPGoVersion = "v1.4.0"
 
 // mcpGoReplayServer is mcp-go serving what render-mcp-server's transport
-// does, with the instructions given, if any, and three tools: list_workspaces
-// and list_agent_sessions, which answer text, and tick, which reports one
-// progress step first when the call asks for progress.
-func mcpGoReplayServer(instructions string) http.Handler {
+// does, with the instructions given, if any, and a tool of each name given,
+// which answers text. tick reports one progress step first when the call asks
+// for progress.
+func mcpGoReplayServer(instructions string, tools []string) http.Handler {
 	s := mcpgoserver.NewMCPServer("render-mcp-server", "dev",
 		mcpgoserver.WithInstructions(instructions), mcpgoserver.WithHooks(new(mcpgoserver.Hooks)))
-	for _, name := range []string{"list_workspaces", "list_agent_sessions"} {
-		s.AddTool(mcpgo.NewTool(name), func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return mcpgo.NewToolResultText("[]"), nil
+	for _, name := range tools {
+		s.AddTool(mcpgo.NewTool(name), func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+			if name != "tick" {
+				return mcpgo.NewToolResultText("[]"), nil
+			}
+			if meta := req.Params.Meta; meta != nil && meta.ProgressToken != nil {
+				_ = mcpgoserver.ServerFromContext(ctx).SendNotificationToClient(ctx, "notifications/progress",
+					map[string]any{"progressToken": meta.ProgressToken, "progress": 1, "message": "step"})
+			}
+			return mcpgo.NewToolResultText("done"), nil
 		})
 	}
-	s.AddTool(mcpgo.NewTool("tick"), func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-		if meta := req.Params.Meta; meta != nil && meta.ProgressToken != nil {
-			_ = mcpgoserver.ServerFromContext(ctx).SendNotificationToClient(ctx, "notifications/progress",
-				map[string]any{"progressToken": meta.ProgressToken, "progress": 1, "message": "step"})
-		}
-		return mcpgo.NewToolResultText("done"), nil
-	})
 	return mcpgoserver.NewStreamableHTTPServer(s,
 		mcpgoserver.WithStreamableHTTPProtocolVersions(mcpgo.LegacyProtocolVersions()...),
 		mcpgoserver.WithSessionIdleTTL(30*time.Minute))
@@ -159,7 +159,7 @@ func replayMessageShape(message []byte) []byte {
 }
 
 // replayMembers are an object's member names in their order, with a
-// protocolVersion's value.
+// protocolVersion's value and the names of a listing's tools, in its order.
 func replayMembers(object json.RawMessage) ([]string, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(object))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
@@ -173,8 +173,17 @@ func replayMembers(object json.RawMessage) ([]string, bool) {
 			return nil, false
 		}
 		name := key.(string)
-		if name == "protocolVersion" {
+		switch name {
+		case "protocolVersion":
 			name += "=" + string(value)
+		case "tools":
+			var tools []struct{ Name string }
+			_ = json.Unmarshal(value, &tools)
+			listed := make([]string, len(tools))
+			for i, tool := range tools {
+				listed[i] = tool.Name
+			}
+			name += "=" + strings.Join(listed, " ")
 		}
 		names = append(names, name)
 	}
@@ -279,6 +288,21 @@ func mcpReplayRows() []mcpReplayRow {
 	for _, params := range []string{`{"cursor":1,"_meta":"x"}`, `{"_meta":"x","cursor":1}`} {
 		add("tools/list "+params, list(params))
 	}
+	// mcp-go's cursors (server/server.go listByPagination): the base64 of the
+	// name the listing starts after, alone or with a dot and a tie-break's, and
+	// what does not decode, the go-sdk's own cursor among them (w37/081).
+	for _, cursor := range []string{
+		`bGlzdF93b3Jrc3BhY2Vz.`, `bGlzdF93b3Jrc3BhY2Vz.eA==`, `bGlzdF93b3Jrc3BhY2Vz.x`, `bGlzdF93b3Jrc3BhY2Vz.eA==.eA==`, `.`, `..`, `eA==.`,
+		`bGlzdF93b3Jr`, `bGlzdF9zZXJ2aWNlcw==`, `bGlzdF9hZ2VudF9zZXNzaW9ucw==`, `Y3JlYXRlX3dlYl9zZXJ2aWNl`, `YQ==`, `enp6`, `/w==`, `none`,
+		`bGlz\ndF93b3Jrc3BhY2Vz`, `bGlzdF93b3Jrc3BhY2Vz\r\n`, `\u0062GlzdF93b3Jrc3BhY2Vz`, ` bGlzdF93b3Jrc3BhY2Vz`, `bGlzdF93b3Jrc3BhY2V`,
+		`bGlzdF93b3Jrc3BhY2Vz=`, `bGlzdF93b3Jrc3BhY2Vz==`, `bGlzdF93b3Jrc3BhY2VzYQ`, `YQ`, `YQ=`, `-_8=`, `F38DAQL_gAABAQEHTGFzdFVJRAEMAAAAFP-AAQ9saXN0X3dvcmtzcGFjZXMA`,
+	} {
+		add("tools/list cursor "+cursor, list(`{"cursor":"`+cursor+`"}`))
+	}
+	for _, params := range []string{`{"cursor":"x","cursor":"bGlzdF93b3Jrc3BhY2Vz"}`, `{"cursor":"bGlzdF93b3Jrc3BhY2Vz","CURSOR":"x"}`,
+		`{"CURSOR":"bGlzdF93b3Jrc3BhY2Vz"}`, `{"cursor":"bGlzdF93b3Jrc3BhY2Vz","_meta":{"progressToken":"p"}}`, `{"cursor":"x","_meta":{"progressToken":"p"}}`} {
+		add("tools/list "+params, list(params))
+	}
 	for _, params := range []string{`{"protocolVersion":1,"capabilities":[]}`, `{"capabilities":{"roots":{}},"CAPABILITIES":{"sampling":1}}`,
 		`{"capabilities":{"roots":{}},"capabilities":[]}`, `{"protocolVersion":"2025-06-18","protocolVersion":null}`, `{"protocolversion":"2025-06-18"}`,
 		`{"protocol_version":"2025-06-18"}`, `{"_meta":{"progressToken":"p"},"protocolVersion":"2025-06-18"}`} {
@@ -329,16 +353,9 @@ func mcpReplayRows() []mcpReplayRow {
 }
 
 // mcpReplayLeft are the rows where bex still answers otherwise, each with the
-// item that owns it. A row named here that comes to agree fails the replay,
-// so the list stays true.
-var mcpReplayLeft = map[string]string{
-	// A tools/list cursor is mcp-go's base64 of a tool name: bex's go-sdk
-	// reads its own (w37/081).
-	`tools/list {"cursor":"x"}`:                    "w37/081",
-	`tools/list {"cursor":"bGlzdF93b3Jrc3BhY2Vz"}`: "w37/081",
-	`tools/list {"Cursor":"x"}`:                    "w37/081",
-	`tools/list cursor="x"`:                        "w37/081",
-}
+// item that owns it: none since w37/081. A row named here that comes to agree
+// fails the replay, so the list stays true.
+var mcpReplayLeft = map[string]string{}
 
 // mcpCloudAgentsUnknownTool is how /mcp/cloud-agents refuses a tool it does
 // not serve, where mcp-go answers "tool 'x' not found: tool not found"
@@ -363,11 +380,6 @@ func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 		ours, theirs http.Handler
 		tool         string
 	}
-	endpoints := map[string]endpoint{
-		"/mcp":               {srv.mcpHTTPHandler(), mcpGoReplayServer("instructions"), "list_workspaces"},
-		cloudAgentsMountPath: {srv.mcpToolsetHTTPHandler(ToolsetCloudAgents), mcpGoReplayServer(""), "list_agent_sessions"},
-		"tick":               {mcpStreamableHandler(sync.OnceValue(progressServer), mcpEndpoint{path: "/mcp"}), mcpGoReplayServer(""), "tick"},
-	}
 	open := func(h http.Handler, deleted bool) string {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, mcpPost(mcpReplayInitialize, map[string]string{mcpSessionHeader: ""}))
@@ -385,6 +397,23 @@ func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 			}
 		}
 		return session
+	}
+	// Each endpoint's mcp-go serves a tool of each name bex lists there, so a
+	// listing's tools compare by name.
+	listed := func(h http.Handler) []string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, mcpPost(mcpToolsListBody, map[string]string{mcpSessionHeader: open(h, false)}))
+		names, _ := mcpListedNames(rec.Body.Bytes())
+		if len(names) == 0 {
+			t.Fatalf("tools/list = %d %.200q", rec.Code, rec.Body.String())
+		}
+		return names
+	}
+	mcpHandler, cloudAgents := srv.mcpHTTPHandler(), srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)
+	endpoints := map[string]endpoint{
+		"/mcp":               {mcpHandler, mcpGoReplayServer("instructions", listed(mcpHandler)), "list_workspaces"},
+		cloudAgentsMountPath: {cloudAgents, mcpGoReplayServer("", listed(cloudAgents)), "list_agent_sessions"},
+		"tick":               {mcpStreamableHandler(sync.OnceValue(progressServer), mcpEndpoint{path: "/mcp"}), mcpGoReplayServer("", []string{"tick"}), "tick"},
 	}
 	rows := 0
 	for _, row := range mcpReplayRows() {

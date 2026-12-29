@@ -22,12 +22,13 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/base64"
-	"encoding/gob"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -57,14 +58,27 @@ func gunzipOne(t *testing.T, b []byte) []byte {
 	return plain
 }
 
-// mcpListAfter is the cursor the SDK gives out for the listing after tool.
-func mcpListAfter(t *testing.T, tool string) string {
-	t.Helper()
-	var b bytes.Buffer
-	if err := gob.NewEncoder(&b).Encode(struct{ LastUID string }{tool}); err != nil {
-		t.Fatal(err)
+// mcpListAfter is the cursor mcp-go gives out for the listing after tool
+// (server/server.go encodePageCursor), as bex reads it (mcpGoListCursor).
+func mcpListAfter(tool string) string { return base64.StdEncoding.EncodeToString([]byte(tool)) }
+
+// mcpListedNames are the names a tools/list answer lists, in its order, and
+// its nextCursor; names is nil for an answer that is no listing.
+func mcpListedNames(answer []byte) (names []string, nextCursor *string) {
+	var listing struct {
+		Result *struct {
+			NextCursor *string
+			Tools      []struct{ Name string }
+		}
 	}
-	return base64.URLEncoding.EncodeToString(b.Bytes())
+	if json.Unmarshal(answer, &listing) != nil || listing.Result == nil {
+		return nil, nil
+	}
+	names = []string{}
+	for _, tool := range listing.Result.Tools {
+		names = append(names, tool.Name)
+	}
+	return names, listing.Result.NextCursor
 }
 
 // Every tools/list answer is, to the byte, the one the SDK encodes itself as
@@ -96,9 +110,9 @@ func TestMCPListingIsTheSDKsAnswer(t *testing.T) {
 		tools := all.Result.Tools
 		for name, params := range map[string]string{
 			"whole":                 `"x":1`,
-			"after the first tool":  `"cursor":"` + mcpListAfter(t, tools[0].Name) + `"`,
-			"after a middle tool":   `"cursor":"` + mcpListAfter(t, tools[len(tools)/2].Name) + `"`,
-			"after the last tool":   `"cursor":"` + mcpListAfter(t, tools[len(tools)-1].Name) + `"`,
+			"after the first tool":  `"cursor":"` + mcpListAfter(tools[0].Name) + `"`,
+			"after a middle tool":   `"cursor":"` + mcpListAfter(tools[len(tools)/2].Name) + `"`,
+			"after the last tool":   `"cursor":"` + mcpListAfter(tools[len(tools)-1].Name) + `"`,
 			"from a cursor of none": `"cursor":"none"`,
 		} {
 			for _, id := range []string{`1`, `"\"tools\":[]"`, `"` + strings.Repeat("i", 70000) + `"`} {
@@ -133,6 +147,91 @@ func TestMCPListingFollowsTheRegistry(t *testing.T) {
 	}
 }
 
+// A tools/list cursor is read as mark3labs/mcp-go v1.4.0's listByPagination
+// reads it for Render's server (w37/081, replayed by
+// TestMCPServedMethodsReplayMCPGo). The base64 of a name, alone or with a dot
+// and a tie-break's base64, lists the tools whose names sort after it, on
+// both endpoints and with the key in any case. A cursor that does not decode,
+// the go-sdk's own among them, answers HTTP 200 -32602 in base64's words. The
+// go-sdk answered each of these -32602 "invalid params", or for its own
+// cursor the listing after the name. No listing carries a nextCursor.
+func TestMCPListCursorIsMCPGos(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	for path, e := range mcpServedEndpoints(srv) {
+		list := func(params string) (*httptest.ResponseRecorder, []string) {
+			t.Helper()
+			rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":`+params+`}`, nil)
+			names, next := mcpListedNames(rec.Body.Bytes())
+			if next != nil {
+				t.Errorf("%s tools/list %s carries nextCursor %q, where mcp-go pages nothing for Render", path, params, *next)
+			}
+			return rec, names
+		}
+		_, all := list(`{}`)
+		if len(all) < 2 || !slices.IsSorted(all) {
+			t.Fatalf("%s lists %v, want its tools sorted by name, as mcp-go's sort.Strings orders them", path, all)
+		}
+		for params, after := range map[string]string{
+			`{"cursor":"bGlzdF93b3Jrc3BhY2Vz"}`:                  "list_workspaces",
+			`{"cursor":"bGlzdF93b3Jrc3BhY2Vz."}`:                 "list_workspaces",
+			`{"cursor":"bGlzdF93b3Jrc3BhY2Vz.eA=="}`:             "list_workspaces",
+			`{"Cursor":"bGlzdF93b3Jrc3BhY2Vz"}`:                  "list_workspaces",
+			`{"cursor":"x","CURSOR":"bGlzdF93b3Jr"}`:             "list_work",
+			`{"cursor":"bGlz\ndF93b3Jrc3BhY2Vz\r\n"}`:            "list_workspaces",
+			`{"cursor":"\u0062GlzdF93b3Jrc3BhY2Vz"}`:             "list_workspaces",
+			`{"cursor":"."}`:                                     "",
+			`{"cursor":"enp6"}`:                                  "zzz",
+			`{"cursor":"/w=="}`:                                  "\xff",
+			`{"cursor":"` + mcpListAfter(all[0]) + `"}`:          all[0],
+			`{"cursor":"` + mcpListAfter(all[1]) + `."}`:         all[1],
+			`{"cursor":"` + mcpListAfter(all[len(all)-1]) + `"}`: all[len(all)-1],
+		} {
+			want := slices.DeleteFunc(slices.Clone(all), func(name string) bool { return name <= after })
+			rec, got := list(params)
+			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || !slices.Equal(got, want) ||
+				!strings.HasPrefix(rec.Body.String(), `{"jsonrpc":"2.0","id":1,"result":{"tools":[`) || !strings.HasSuffix(rec.Body.String(), "]}}\n") {
+				t.Errorf("%s tools/list %s = %d %s %.200q, want mcp-go's listing of the %d tools after %q", path, params, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), len(want), after)
+			}
+		}
+		for params, at := range map[string]string{
+			`{"cursor":"x"}`:                      "0",
+			`{"Cursor":"x"}`:                      "0",
+			`{"cursor":"bGlzdF93b3Jrc3BhY2Vz.x"}`: "0",
+			`{"cursor":".."}`:                     "0",
+			`{"cursor":" bGlzdF93b3Jrc3BhY2Vz"}`:  "0",
+			`{"cursor":"-_8="}`:                   "0",
+			`{"cursor":"bGlzdF93b3Jrc3BhY2V"}`:    "16",
+			`{"cursor":"bGlzdF93b3Jrc3BhY2Vz=="}`: "20",
+			`{"cursor":"YQ="}`:                    "3",
+			// The go-sdk's own cursor for the listing after list_workspaces.
+			`{"cursor":"F38DAQL_gAABAQEHTGFzdFVJRAEMAAAAFP-AAQ9saXN0X3dvcmtzcGFjZXMA"}`: "7",
+			`{"cursor":"x","_meta":{"progressToken":"p"}}`:                              "0",
+		} {
+			want := `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"illegal base64 data at input byte ` + at + `"}}` + "\n"
+			if rec, _ := list(params); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want {
+				t.Errorf("%s tools/list %s = %d %s %q, want mcp-go's 200 %q", path, params, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
+			}
+		}
+	}
+}
+
+// However many tools a server registers, one listing holds them all, as
+// mcp-go's does for Render's server, which sets no pagination limit
+// (mcpListingPageSize): the go-sdk's default would page past 1,000.
+func TestMCPListingNeverPages(t *testing.T) {
+	server := fullyWiredServer().MCPServer()
+	for i := range mcp.DefaultPageSize {
+		mcputil.AddTool(server, &mcp.Tool{Name: fmt.Sprintf("zz_%04d", i)}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+			return nil, nil, nil
+		})
+	}
+	h := mcpStreamableHandler(func() *mcp.Server { return server }, mcpEndpoint{path: "/mcp"})
+	names, next := mcpListedNames(postMCP(t, h, mcpToolsListBody, nil).Body.Bytes())
+	if n := len(names); n <= mcp.DefaultPageSize || next != nil || names[n-1] != fmt.Sprintf("zz_%04d", mcp.DefaultPageSize-1) {
+		t.Fatalf("a server of %d tools and more lists %d, nextCursor %v, want every tool in one listing", mcp.DefaultPageSize, n, next)
+	}
+}
+
 // heldWriter reports the write that takes an answer past its first kilobyte,
 // and holds it until released.
 type heldWriter struct {
@@ -158,7 +257,7 @@ func TestMCPListingAnswersShareOneEncoding(t *testing.T) {
 	const answers = 500
 	h := withGzip(mcpStreamableHandler(fullyWiredServer().MCPServer, mcpEndpoint{path: "/mcp"}))
 	listing := postMCP(t, h, mcpToolsListBody, nil).Body.Len()
-	after := mcpListAfter(t, "create_web_service")
+	after := mcpListAfter("create_web_service")
 	heap := func() int {
 		var m runtime.MemStats
 		runtime.GC()

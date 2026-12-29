@@ -3034,6 +3034,7 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 	opts := &mcp.ServerOptions{
 		SchemaCache:               mcpSchemaCache,
 		SupportedProtocolVersions: mcpProtocolVersions,
+		PageSize:                  mcpListingPageSize,
 		// Without this the go-sdk declares logging, which bex does not serve
 		// (mcpRefusedMethods). It adds tools for the ones registered.
 		Capabilities: &mcp.ServerCapabilities{},
@@ -3079,6 +3080,9 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 		// reachable, and never counts as a call.
 		srv.AddReceivingMiddleware(mcpToolsetMiddleware(toolset))
 	}
+	// Outside the toolset: a cursor names a place among the tools this server
+	// lists.
+	srv.AddReceivingMiddleware(mcpGoListCursor)
 	// Outside the toolset: what is shared is what this server lists.
 	srv.AddReceivingMiddleware(mcpShareListing)
 	// Outside every gate, whose store and authorization calls it bounds too.
