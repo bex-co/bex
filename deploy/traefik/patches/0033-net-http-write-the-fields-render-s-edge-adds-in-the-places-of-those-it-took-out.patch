@@ -1,0 +1,586 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 06:23:11 -0800
+Subject: [PATCH 33/33] net/http: write the fields Render's edge adds in the
+ places of those it took out
+
+Render's edge, Cloudflare, writes the fields it adds to an answer it
+decodes, or encodes itself, in the places of the app's it took out: first
+the Content-Encoding of an answer the app encoded, then the ETag it
+weakened or dropped, the Content-Encoding of Render's proxy, and the
+Accept-Ranges it dropped. The weak ETag takes the place after the strong
+one's. Of those left its cf-cache-status takes the first, or over HTTP/2
+to a GET the second, and the vary it adds to an answer the app encoded
+the second after that. A field with no place left follows the app's, the
+weak ETag after that vary and ahead of Cloudflare's Content-Encoding
+(go-httpbin.onrender.com's and httpbin-1.onrender.com's
+/response-headers, 2026-12-29 14:12-14:22 UTC, bex w8-routine/558,
+docs/render-artifacts/edge-headers.md).
+
+EdgeOrder wrote a weak ETag in the Content-Encoding's place in every
+answer, and cf-cache-status as in one Render's proxy encoded, so an
+answer the app encoded, and a stream the edge typed, read both out of
+place. EdgeCoding now returns the places of the three fields (EdgePlaces)
+in place of cf-cache-status's alone, by that one rule (edgePlaces). An
+answer the proxy encoded keeps its order, and so does a HEAD's, but one
+the app encoded whose coding the edge names and whose ETag it dropped,
+which reads over HTTP/1.x as any other HEAD's.
+---
+ src/net/http/edgeorder.go                     |  11 +-
+ src/net/http/edgeorder_test.go                |  51 ++++-
+ src/net/http/internal/http2/edgeorder.go      |   6 +-
+ src/net/http/internal/http2/edgeorder_test.go |  52 ++++-
+ src/net/http/internal/http2/server.go         |   4 +-
+ src/net/http/internal/http2/write.go          |   4 +-
+ src/net/http/internal/httpcommon/edgeorder.go | 188 +++++++++++-------
+ src/net/http/server.go                        |   4 +-
+ 8 files changed, 224 insertions(+), 96 deletions(-)
+
+diff --git a/src/net/http/edgeorder.go b/src/net/http/edgeorder.go
+index 6a48437b..0e684b6a 100644
+--- a/src/net/http/edgeorder.go
++++ b/src/net/http/edgeorder.go
+@@ -16,11 +16,10 @@ import (
+ // writeEdgeHeader writes an HTTP/1.x answer's header fields, h less exclude
+ // and the fields the server adds (extra), in the order Render's hosts write
+ // them (httpcommon.EdgeOrder, bex w8-routine/526), transcoded if Render's
+-// edge would decode its body, with its cf-cache-status in the place of the
+-// field status names (httpcommon.EdgeCoding), or in the order its origin
+-// lists (httpcommon.EdgeOriginOrder, w8-routine/537), less the field that
+-// lists it.
+-func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra extraHeader, transcoded bool, status string) {
++// edge would decode its body, with the fields that edge adds where places
++// puts them (httpcommon.EdgeCoding), or in the order its origin lists
++// (httpcommon.EdgeOriginOrder, w8-routine/537), less the field that lists it.
++func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra extraHeader, transcoded bool, places httpcommon.EdgePlaces) {
+ 	origin, originKey := httpcommon.EdgeOriginOrder(h)
+ 	fields := make([]httpcommon.EdgeField, 0, len(h)+3)
+ 	for k, vv := range h {
+@@ -48,7 +47,7 @@ func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra
+ 			add(string(extraHeaderKeys[i]), v)
+ 		}
+ 	}
+-	for _, f := range httpcommon.EdgeOrder(fields, h[httpcommon.EdgeOrderKey], origin, transcoded, status) {
++	for _, f := range httpcommon.EdgeOrder(fields, h[httpcommon.EdgeOrderKey], origin, transcoded, places) {
+ 		// As Header.WriteSubset writes a field line.
+ 		for _, v := range f.Values {
+ 			bw.WriteString(f.Key)
+diff --git a/src/net/http/edgeorder_test.go b/src/net/http/edgeorder_test.go
+index ce76cec5..b0611c5f 100644
+--- a/src/net/http/edgeorder_test.go
++++ b/src/net/http/edgeorder_test.go
+@@ -49,7 +49,13 @@ import (
+ // A stream
+ // bex's edge typed by its first piece, which Cloudflare encodes itself, reads
+ // cf-cache-status after the app's fields and then Cloudflare's
+-// Content-Encoding (bex w8-routine/552).
++// Content-Encoding (bex w8-routine/552). In an answer the app encoded that
++// Cloudflare decodes, the ETag it weakened reads where the Accept-Ranges it
++// dropped stood, or else after its vary, cf-cache-status where the app's
++// Content-Encoding did, and its vary, where it dropped the ETag, in the
++// Accept-Ranges' place; and in a stream Cloudflare encodes itself, that ETag
++// in the Accept-Ranges' place, or else after cf-cache-status, which reads
++// where the app's ETag did (bex w8-routine/558).
+ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 	l := edgeReadListeners[0]
+ 	addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
+@@ -68,6 +74,25 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			h.Add("Set-Cookie", "a=1")
+ 			h.Add("Set-Cookie", "b=2")
+ 		}
++		// go-httpbin's /response-headers: the query names the ETag, one
++		// Cloudflare weakened or dropped or the app's own weak one, and the
++		// Accept-Ranges it dropped.
++		if q := r.URL.Query(); q.Has("etag") {
++			h.Set("Content-Disposition", "inline")
++			h.Set("Content-Language", "en")
++			h.Set("Expires", "0")
++			switch q.Get("etag") {
++			case "weakened":
++				h["etag"] = []string{`W/"v"`}
++			case "dropped":
++				h["etag"] = nil
++			case "weak":
++				h.Set("Etag", `W/"v"`)
++			}
++			if q.Has("ranges") {
++				h["accept-ranges"] = nil
++			}
++		}
+ 		switch r.URL.Path {
+ 		case "/json", "/stream":
+ 			h.Set("Content-Type", "application/json")
+@@ -261,6 +286,13 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app(), sorted, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "Content-Encoding", "CF-RAY"})},
+ 		{"a stream the edge typed, with the app's Vary", "GET /sniffed-stream-vary HTTP/1.1",
+ 			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app(), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
++		// go-httpbin's /response-headers on font/ttf, which Render's proxy
++		// passes on as it came and Cloudflare encodes (captured 2026-12-29,
++		// bex w8-routine/558).
++		{"a stream the edge typed whose ETag Cloudflare weakened and whose Accept-Ranges it dropped", "GET /sniffed-stream-gzip?etag=weakened&ranges HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection", "a-alpha", "etag", "access-control-allow-origin", "content-disposition", "content-language", "cf-cache-status", "expires"}, sorted, []string{"x-render-origin-server", "x-zeta", "Content-Encoding", "CF-RAY"})},
++		{"a stream the edge typed whose ETag Cloudflare weakened", "GET /sniffed-stream-gzip?etag=weakened HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app("content-disposition", "content-language", "cf-cache-status", "expires"), sorted, []string{"x-render-origin-server", "x-zeta", "etag", "Content-Encoding", "CF-RAY"})},
+ 		// go-httpbin's /gzip, which the app encodes itself: Cloudflare
+ 		// passes it on as it came to a client that takes gzip, the app's
+ 		// Content-Encoding among its fields, and writes its own vary after
+@@ -293,6 +325,23 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "Content-Encoding", "CF-RAY"})},
+ 		{"HEAD of an answer the app encoded, passed on", "HEAD /app-deflate HTTP/1.1\r\nAccept-Encoding: gzip, deflate",
+ 			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
++		// go-httpbin's /response-headers with a Content-Encoding of br, which
++		// its body is not in, beside each ETag, to a client that takes gzip
++		// (captured 2026-12-29, bex w8-routine/558).
++		{"an answer the app encoded whose ETag Cloudflare weakened and whose Accept-Ranges it dropped", "GET /app-recoded?etag=weakened&ranges HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection", "a-alpha", "etag", "access-control-allow-origin", "content-disposition", "cf-cache-status", "content-language", "expires"}, sorted, []string{"x-render-origin-server", "x-zeta", "vary", "Content-Encoding", "CF-RAY"})},
++		{"an answer the app encoded whose ETag Cloudflare weakened", "GET /app-recoded?etag=weakened HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("content-disposition", "cf-cache-status", "content-language", "expires"), sorted, []string{"x-render-origin-server", "x-zeta", "vary", "etag", "Content-Encoding", "CF-RAY"})},
++		{"an answer the app encoded whose ETag and Accept-Ranges Cloudflare dropped", "GET /app-recoded?etag=dropped&ranges HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection", "a-alpha", "vary", "access-control-allow-origin", "content-disposition", "cf-cache-status", "content-language", "expires"}, sorted, []string{"x-render-origin-server", "x-zeta", "Content-Encoding", "CF-RAY"})},
++		{"an answer the app encoded whose ETag Cloudflare dropped", "GET /app-recoded?etag=dropped HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("content-disposition", "cf-cache-status", "content-language", "expires"), sorted, []string{"x-render-origin-server", "x-zeta", "vary", "Content-Encoding", "CF-RAY"})},
++		{"an answer the app encoded with a weak ETag whose Accept-Ranges Cloudflare dropped", "GET /app-recoded?etag=weak&ranges HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("content-disposition", "cf-cache-status", "content-language", "etag", "expires"), sorted, []string{"x-render-origin-server", "x-zeta", "vary", "Content-Encoding", "CF-RAY"})},
++		{"HEAD of an answer the app encoded whose ETag Cloudflare weakened", "HEAD /app-recoded?etag=weakened HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("content-disposition", "etag", "content-language", "expires"), sorted, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "Content-Encoding", "CF-RAY"})},
++		{"HEAD of an answer the app encoded whose ETag Cloudflare dropped", "HEAD /app-recoded?etag=dropped HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("content-disposition", "cf-cache-status", "content-language", "expires"), sorted, []string{"x-render-origin-server", "x-zeta", "Content-Encoding", "CF-RAY"})},
+ 		// go-httpbin's /response-headers with a strong ETag and with a weak
+ 		// one (captured 2026-12-29, bex w8-routine/548).
+ 		{"an answer whose ETag Cloudflare weakened", "GET /weakened HTTP/1.1",
+diff --git a/src/net/http/internal/http2/edgeorder.go b/src/net/http/internal/http2/edgeorder.go
+index 235db44c..a4505044 100644
+--- a/src/net/http/internal/http2/edgeorder.go
++++ b/src/net/http/internal/http2/edgeorder.go
+@@ -16,8 +16,8 @@ import (
+ // bex w8-routine/536), in place of Go's sorted order with content-type,
+ // content-length and date last: date, content-type and content-length
+ // first, then the origin's fields by name, and cf-cache-status and cf-ray
+-// last, as encodeHeaders encodes each field. The cf-cache-status of an answer
+-// Render's edge decodes sits elsewhere over HTTP/2 than over HTTP/1.1
++// last, as encodeHeaders encodes each field. The fields Render's edge adds to
++// an answer it decodes sit elsewhere over HTTP/2 than over HTTP/1.1
+ // (httpcommon.EdgeCoding). An answer whose origin lists its order
+ // (httpcommon.EdgeOriginOrder) gets it, as over HTTP/1.1, less the field
+ // that lists it (bex w8-routine/537).
+@@ -37,7 +37,7 @@ func encodeEdgeHeaders(enc *hpack.Encoder, w *writeResHeaders) {
+ 	add("Date", w.date)
+ 	add("Content-Type", w.contentType)
+ 	add("Content-Length", w.contentLength)
+-	for _, f := range httpcommon.EdgeOrder(fields, w.h[httpcommon.EdgeOrderKey], origin, w.edgeTranscoded, w.edgeStatus) {
++	for _, f := range httpcommon.EdgeOrder(fields, w.h[httpcommon.EdgeOrderKey], origin, w.edgeTranscoded, w.edgePlaces) {
+ 		k, _ := httpcommon.LowerHeader(f.Key)
+ 		isTE := k == "transfer-encoding"
+ 		for _, v := range f.Values {
+diff --git a/src/net/http/internal/http2/edgeorder_test.go b/src/net/http/internal/http2/edgeorder_test.go
+index af18afdb..989e8f00 100644
+--- a/src/net/http/internal/http2/edgeorder_test.go
++++ b/src/net/http/internal/http2/edgeorder_test.go
+@@ -43,7 +43,12 @@ import (
+ // reads as over HTTP/1.1 (bex w8-routine/554). A stream bex's
+ // edge typed by its first piece reads cf-cache-status after the app's fields,
+ // whatever the method, and then Cloudflare's content-encoding (bex
+-// w8-routine/552).
++// w8-routine/552). In an answer the app encoded that Cloudflare decodes, the
++// ETag it weakened reads in the Accept-Ranges' place, or else after its vary,
++// and a GET's cf-cache-status in the ETag's, or else the Accept-Ranges' where
++// it dropped that; another method's reads as over HTTP/1.1. In a stream
++// Cloudflare encodes itself that ETag reads so too, and a GET's
++// cf-cache-status after the app's fields (bex w8-routine/558).
+ func TestServerWritesHeaderInRenderOrder(t *testing.T) {
+ 	synctest.Test(t, testServerWritesHeaderInRenderOrder)
+ }
+@@ -64,6 +69,25 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			h.Add("Set-Cookie", "a=1")
+ 			h.Add("Set-Cookie", "b=2")
+ 		}
++		// go-httpbin's /response-headers: the query names the ETag, one
++		// Cloudflare weakened or dropped or the app's own weak one, and the
++		// Accept-Ranges it dropped.
++		if q := r.URL.Query(); q.Has("etag") {
++			h.Set("Content-Disposition", "inline")
++			h.Set("Content-Language", "en")
++			h.Set("Expires", "0")
++			switch q.Get("etag") {
++			case "weakened":
++				h["etag"] = []string{`W/"v"`}
++			case "dropped":
++				h["etag"] = nil
++			case "weak":
++				h.Set("Etag", `W/"v"`)
++			}
++			if q.Has("ranges") {
++				h["accept-ranges"] = nil
++			}
++		}
+ 		switch r.URL.Path {
+ 		case "/json", "/stream":
+ 			h.Set("Content-Type", "application/json")
+@@ -114,8 +138,6 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			h["vary"] = []string{"accept-encoding"}
+ 			if r.URL.Path == "/app-gzip" {
+ 				h.Set("Content-Encoding", "gzip")
+-			} else {
+-				h["accept-ranges"] = nil // Cloudflare's weak ETag takes its place
+ 			}
+ 		// go-httpbin's /deflate, which bex's proxy decoded and its compress
+ 		// middleware gzipped again, and a deflate body passed on as it came
+@@ -252,6 +274,13 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			slices.Concat([]string{":status", "date", "content-type"}, app(), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "content-encoding", "cf-ray"})},
+ 		{"a POST's stream the edge typed, gzipped for a browser", "POST", "/sniffed-stream-gzip", "gzip, deflate, br, zstd",
+ 			slices.Concat([]string{":status", "date", "content-type"}, app(), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "content-encoding", "cf-ray"})},
++		// go-httpbin's /response-headers on font/ttf, which Render's proxy
++		// passes on as it came and Cloudflare encodes (captured 2026-12-29,
++		// bex w8-routine/558).
++		{"a stream the edge typed whose ETag Cloudflare weakened and whose Accept-Ranges it dropped", "GET", "/sniffed-stream-gzip?etag=weakened&ranges", "gzip",
++			slices.Concat([]string{":status", "date", "content-type", "a-alpha", "etag", "access-control-allow-origin", "content-disposition", "content-language", "expires"}, cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "content-encoding", "cf-ray"})},
++		{"a stream the edge typed whose ETag Cloudflare weakened", "GET", "/sniffed-stream-gzip?etag=weakened", "gzip",
++			slices.Concat([]string{":status", "date", "content-type"}, app("content-disposition", "content-language", "expires"), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "etag", "content-encoding", "cf-ray"})},
+ 		// Nothing to decode: HEAD, a 204, a type Render's proxy leaves as it is.
+ 		{"HEAD", "HEAD", "/json", "",
+ 			slices.Concat([]string{":status", "date", "content-type"}, app(), cookies, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "cf-ray"})},
+@@ -278,6 +307,23 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			slices.Concat([]string{":status", "date", "content-type"}, app(), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "content-encoding", "cf-ray"})},
+ 		{"HEAD of an answer the app encoded, passed on", "HEAD", "/app-deflate", "gzip",
+ 			slices.Concat([]string{":status", "date", "content-type"}, app("content-encoding"), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "cf-ray"})},
++		// go-httpbin's /response-headers with a content-encoding of br, which
++		// its body is not in, beside each ETag, to a client that takes gzip
++		// (captured 2026-12-29, bex w8-routine/558).
++		{"an answer the app encoded whose ETag Cloudflare weakened and whose Accept-Ranges it dropped", "GET", "/app-recoded?etag=weakened&ranges", "gzip",
++			slices.Concat(sized, []string{"a-alpha", "etag", "access-control-allow-origin", "content-disposition", "content-language", "cf-cache-status", "expires"}, cookies, []string{"x-render-origin-server", "x-zeta", "vary", "content-encoding", "cf-ray"})},
++		{"an answer the app encoded whose ETag Cloudflare weakened", "GET", "/app-recoded?etag=weakened", "gzip",
++			slices.Concat(sized, app("content-disposition", "content-language", "cf-cache-status", "expires"), cookies, []string{"x-render-origin-server", "x-zeta", "vary", "etag", "content-encoding", "cf-ray"})},
++		{"an answer the app encoded whose ETag and Accept-Ranges Cloudflare dropped", "GET", "/app-recoded?etag=dropped&ranges", "gzip",
++			slices.Concat(sized, app("content-disposition", "content-language", "cf-cache-status", "expires"), cookies, []string{"x-render-origin-server", "x-zeta", "vary", "content-encoding", "cf-ray"})},
++		{"an answer the app encoded with a weak ETag whose Accept-Ranges Cloudflare dropped", "GET", "/app-recoded?etag=weak&ranges", "gzip",
++			slices.Concat(sized, []string{"a-alpha", "cf-cache-status", "access-control-allow-origin", "content-disposition", "content-language", "etag", "expires"}, cookies, []string{"x-render-origin-server", "x-zeta", "vary", "content-encoding", "cf-ray"})},
++		{"a POST of an answer the app encoded whose ETag Cloudflare weakened and whose Accept-Ranges it dropped", "POST", "/app-recoded?etag=weakened&ranges", "gzip",
++			slices.Concat(sized, []string{"a-alpha", "etag", "access-control-allow-origin", "content-disposition", "cf-cache-status", "content-language", "expires"}, cookies, []string{"x-render-origin-server", "x-zeta", "vary", "content-encoding", "cf-ray"})},
++		{"a POST of an answer the app encoded whose ETag and Accept-Ranges Cloudflare dropped", "POST", "/app-recoded?etag=dropped&ranges", "gzip",
++			slices.Concat(sized, []string{"a-alpha", "vary", "access-control-allow-origin", "content-disposition", "cf-cache-status", "content-language", "expires"}, cookies, []string{"x-render-origin-server", "x-zeta", "content-encoding", "cf-ray"})},
++		{"HEAD of an answer the app encoded whose ETag Cloudflare weakened and whose Accept-Ranges it dropped", "HEAD", "/app-recoded?etag=weakened&ranges", "gzip",
++			slices.Concat([]string{":status", "date", "content-type"}, app("content-disposition", "etag", "content-language", "expires"), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "content-encoding", "cf-ray"})},
+ 		// Render's own answer to a host no service owns.
+ 		{"an answer with no rndr-id", "GET", "/own/unknown-host", "",
+ 			[]string{":status", "date", "content-type", "content-length", "x-content-type-options", "x-render-routing", "cf-cache-status", "server", "cf-ray"}},
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index 84ebc3db..3f094250 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -2642,7 +2642,7 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
+ 
+ 		endStream := (rws.handlerDone && !rws.hasTrailers() && len(p) == 0) || isHeadResp
+ 		// bex: for the order Render's hosts write it in (w8-routine/536).
+-		edgeTranscoded, edgeStatus := httpcommon.EdgeCoding(rws.snapHeader, rws.req.Method, true, bodyAllowedForStatus(rws.status), rws.edgePassesOn)
++		edgeTranscoded, edgePlaces := httpcommon.EdgeCoding(rws.snapHeader, rws.req.Method, true, bodyAllowedForStatus(rws.status), rws.edgePassesOn)
+ 		err = rws.conn.writeHeaders(rws.stream, &writeResHeaders{
+ 			streamID:      rws.stream.id,
+ 			httpResCode:   rws.status,
+@@ -2654,7 +2654,7 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
+ 
+ 			edgeOrder:      true,
+ 			edgeTranscoded: edgeTranscoded,
+-			edgeStatus:     edgeStatus,
++			edgePlaces:     edgePlaces,
+ 		})
+ 		if err != nil {
+ 			return 0, err
+diff --git a/src/net/http/internal/http2/write.go b/src/net/http/internal/http2/write.go
+index b8a65caa..044e81ba 100644
+--- a/src/net/http/internal/http2/write.go
++++ b/src/net/http/internal/http2/write.go
+@@ -199,10 +199,10 @@ type writeResHeaders struct {
+ 
+ 	// edgeOrder is whether the header is an answer's final one, which
+ 	// goes in the order Render's hosts write it, and edgeTranscoded and
+-	// edgeStatus are what its coding does to that order
++	// edgePlaces are what its coding does to that order
+ 	// (httpcommon.EdgeCoding; bex, w8-routine/536, w8-routine/554).
+ 	edgeOrder, edgeTranscoded bool
+-	edgeStatus                string
++	edgePlaces                httpcommon.EdgePlaces
+ }
+ 
+ func encKV(enc *hpack.Encoder, k, v string) {
+diff --git a/src/net/http/internal/httpcommon/edgeorder.go b/src/net/http/internal/httpcommon/edgeorder.go
+index 15fbaad0..d5f073d9 100644
+--- a/src/net/http/internal/httpcommon/edgeorder.go
++++ b/src/net/http/internal/httpcommon/edgeorder.go
+@@ -35,16 +35,14 @@ const EdgeOwnVaryKey = "vary"
+ // Render's edge decodes the weak ETag Cloudflare writes in place of the app's
+ // strong one (traefik-patches/0014), in the spelling Cloudflare writes it,
+ // or, with no value, marks one whose ETag, no quoted tag, Cloudflare dropped
+-// (traefik-patches/0018).
+-// Cloudflare writes the weak ETag where the Content-Encoding it took out
+-// stood (go-httpbin.onrender.com's /response-headers and /etag, 2026-12-29).
+-// As with EdgeOwnVaryKey, no app's answer can carry the key (bex
+-// w8-routine/548).
++// (traefik-patches/0018). Cloudflare writes the weak ETag in the place of a
++// field it took out (edgePlaces). As with EdgeOwnVaryKey, no app's answer can
++// carry the key (bex w8-routine/548).
+ const EdgeOwnEtagKey = "etag"
+ 
+ // EdgeNoRangesKey is the Header key, always with no value, under which bex's
+ // edge marks an answer whose Accept-Ranges Render's edge drops as it decodes
+-// the body (traefik-patches/0018), for edgeStatusPlace. As with
++// the body (traefik-patches/0018), for edgePlaces. As with
+ // EdgeOwnVaryKey, no app's answer can carry the key, and no writer writes a
+ // key with no value (bex w8-routine/554).
+ const EdgeNoRangesKey = "accept-ranges"
+@@ -173,58 +171,107 @@ func edgeOriginName(key string, cacheHeld bool) string {
+ 
+ // The fields Cloudflare writes after the origin's: an answer through
+ // Render's proxy whose body it decodes, or encodes itself, one it passes on
+-// as it came, and any other. The cf-cache-status of an answer it decodes,
+-// where it follows the origin's fields (edgeStatusPlace), comes ahead of the
++// as it came, and any other. A field EdgePlaces puts among the origin's is
++// left out. The cf-cache-status of an answer it decodes comes ahead of the
+ // Vary Cloudflare adds to an answer the app encoded, which otherwise comes
+-// first (bex w8-routine/528, w8-routine/536).
++// first (bex w8-routine/528, w8-routine/536), and the ETag it weakened after
++// that Vary (bex w8-routine/558).
+ var (
+-	edgeLastTranscoded = []string{"Cf-Cache-Status", EdgeOwnVaryKey, "Content-Encoding", "Cf-Ray"}
++	edgeLastTranscoded = []string{"Cf-Cache-Status", EdgeOwnVaryKey, EdgeOwnEtagKey, "Content-Encoding", "Cf-Ray"}
+ 	edgeLastPassedOn   = []string{EdgeOwnVaryKey, "Cf-Cache-Status", "Cf-Ray"}
+ 	edgeLastFields     = []string{"Cf-Cache-Status", "Server", "Cf-Ray"}
+ 	edgeLastOrigin     = []string{"Cf-Ray"}
+ )
+ 
+-// edgeStatusPlace returns the key of the origin's field in whose place, by
+-// name, Cloudflare writes the cf-cache-status of h, the header of an answer
+-// through Render's proxy to a request with method, and "" when it follows the
+-// origin's fields. transcoded is whether Cloudflare decodes the body.
++// EdgePlaces holds, for each field Cloudflare adds to an answer through
++// Render's proxy, the key of the origin's field in whose place, by name, it
++// writes it, "" when it follows the origin's fields (edgeLastTranscoded): its
++// cf-cache-status, the ETag it weakened (EdgeOwnEtagKey) and the Vary it adds
++// to an answer the app encoded (EdgeOwnVaryKey).
++type EdgePlaces struct {
++	Status, Etag, Vary string
++}
++
++// of returns the key in whose place the field key goes, "" when p moves it
++// nowhere.
++func (p EdgePlaces) of(key string) string {
++	switch key {
++	case "Cf-Cache-Status":
++		return p.Status
++	case EdgeOwnEtagKey:
++		return p.Etag
++	case EdgeOwnVaryKey:
++		return p.Vary
++	}
++	return ""
++}
++
++// edgePlaces returns the EdgePlaces of h, the header of an answer through
++// Render's proxy to a request with method, whose body Cloudflare decodes, or
++// encodes itself (own), unless it answers HEAD.
+ //
+-// It writes it where a field of the origin's it took out stood
+-// (go-httpbin.onrender.com's /response-headers with an ETag, Accept-Ranges,
+-// Content-Disposition and Content-Language, 2026-12-29, bex w8-routine/554).
+-// Over HTTP/1.1, and over HTTP/2 to a method other than GET and HEAD, that is
+-// the ETag it weakened or dropped, or else the Content-Encoding of Render's
+-// proxy or the app. A GET's over HTTP/2 and a HEAD's follow the origin's
+-// fields, but over HTTP/2 where Cloudflare dropped the Accept-Ranges, whose
+-// place it takes, a HEAD's in three of four reads. An ETag it dropped changes
+-// both: a GET's over HTTP/2 and a HEAD's over HTTP/1.1 then read in the
+-// Content-Encoding's place, and a HEAD's over HTTP/2 after the origin's
+-// fields. In an answer the app encoded the weak ETag takes the
+-// Accept-Ranges' place, so cf-cache-status does not (bex w8-routine/558).
+-func edgeStatusPlace(h map[string][]string, method string, http2, transcoded bool) string {
++// Cloudflare writes its own fields in the places of the origin's it took out:
++// first the Content-Encoding of an answer the app encoded, then the ETag it
++// weakened or dropped, the Content-Encoding of Render's proxy, and the
++// Accept-Ranges it dropped. The weak ETag takes the place after the strong
++// one's. Of those left its cf-cache-status takes the first, or over HTTP/2 to
++// a GET the second, and its Vary the second after that. A field with no place
++// left follows the origin's (go-httpbin.onrender.com's /response-headers with
++// each kind of ETag, with and without Accept-Ranges, beside a
++// Content-Disposition and a Content-Language, 2026-12-29: of JSON, bex
++// w8-routine/548 and w8-routine/554, with a Content-Encoding its body is not
++// in, and of font/ttf, which Cloudflare encodes itself, bex w8-routine/558).
++//
++// A HEAD's weak ETag takes the Content-Encoding's place. Its cf-cache-status
++// follows the origin's fields, but over HTTP/2 where Cloudflare dropped the
++// Accept-Ranges of an answer the app did not encode, whose place it takes in
++// three of four reads. An ETag it dropped changes both: over HTTP/1.1
++// cf-cache-status then reads in the Content-Encoding's place, and over HTTP/2
++// after the origin's fields (bex w8-routine/554).
++func edgePlaces(h map[string][]string, method string, http2, own bool) (p EdgePlaces) {
+ 	etag, rewritten := h[EdgeOwnEtagKey]
+-	dropped := rewritten && len(etag) == 0
+-	head := method == "HEAD"
+-	if !head && !(http2 && method == "GET") {
++	_, noRanges := h[EdgeNoRangesKey]
++	_, encoded := h[EdgeEncodedKey]
++	if method == "HEAD" {
++		p.Etag = "Content-Encoding"
++		dropped := rewritten && len(etag) == 0
+ 		switch {
+-		case !transcoded:
+-			return ""
+-		case rewritten:
+-			return "Etag"
++		case dropped && !http2:
++			p.Status = "Content-Encoding"
++		case !dropped && http2 && noRanges && !encoded:
++			p.Status = "Accept-Ranges"
+ 		}
+-		return "Content-Encoding"
++		return p
+ 	}
+-	_, noRanges := h[EdgeNoRangesKey]
+-	_, encoded := h[EdgeEncodedKey]
+-	switch {
+-	case dropped && head && http2:
+-		return ""
+-	case dropped:
+-		return "Content-Encoding"
+-	case http2 && noRanges && !encoded:
+-		return "Accept-Ranges"
++
++	free := make([]string, 0, 3)
++	if encoded {
++		free = append(free, "Content-Encoding")
+ 	}
+-	return ""
++	if rewritten {
++		free = append(free, "Etag")
++	}
++	weak := len(free) // the place after the strong ETag's
++	if !encoded && !own {
++		free = append(free, "Content-Encoding")
++	}
++	if noRanges {
++		free = append(free, "Accept-Ranges")
++	}
++	if len(etag) > 0 && weak < len(free) {
++		p.Etag = free[weak]
++		free = slices.Delete(free, weak, weak+1)
++	}
++	if http2 && method == "GET" {
++		free = free[min(1, len(free)):]
++	}
++	if len(free) > 0 {
++		p.Status = free[0]
++	}
++	if len(free) > 2 {
++		p.Vary = free[2]
++	}
++	return p
+ }
+ 
+ // EdgeOrder returns fields, an answer's header fields by key, those the
+@@ -242,13 +289,9 @@ func edgeStatusPlace(h map[string][]string, method string, http2, transcoded boo
+ // name in lower case, and last Cloudflare's own. An answer through Render's
+ // proxy, which carries a Rndr-Id, names its Server among the origin's;
+ // when Cloudflare decodes its body (transcoded) its Content-Encoding comes
+-// last, Cloudflare's own. Its cf-cache-status sits among the origin's fields
+-// in the place of the one status names (edgeStatusPlace), and follows them
+-// when that is empty. The Vary
+-// Cloudflare adds of its own to an answer the app encoded (EdgeOwnVaryKey)
+-// follows them too, and the ETag it weakens (EdgeOwnEtagKey) sits among them
+-// in the place of the Content-Encoding it took out. Any other answer,
+-// Cloudflare's or Render's own, ends with
++// last, Cloudflare's own. The other fields Cloudflare adds to it sit among
++// the origin's where places names one, and follow them where it names none.
++// Any other answer, Cloudflare's or Render's own, ends with
+ // cf-cache-status and Server. CF-RAY ends every one.
+ //
+ // An answer Render's origin sent, which carries one of edgeOriginKeys and
+@@ -256,18 +299,10 @@ func edgeStatusPlace(h map[string][]string, method string, http2, transcoded boo
+ // Render's proxy sends them, but for those Cloudflare spells itself
+ // (edgeOriginName, bex w8-routine/538); every other answer's read as
+ // edgeSpelling spells them, or as Go's canonical key.
+-func EdgeOrder(fields []EdgeField, order, origin []string, transcoded bool, status string) []EdgeField {
++func EdgeOrder(fields []EdgeField, order, origin []string, transcoded bool, places EdgePlaces) []EdgeField {
+ 	// The rest go by name in lower case, as Render's proxy sends them, but
+-	// for the ETag Cloudflare weakened and its cf-cache-status.
+-	place := func(key string) string {
+-		switch key {
+-		case EdgeOwnEtagKey:
+-			return "Content-Encoding"
+-		case "Cf-Cache-Status":
+-			return cmp.Or(status, key)
+-		}
+-		return key
+-	}
++	// for those places moves.
++	place := func(key string) string { return cmp.Or(places.of(key), key) }
+ 	slices.SortFunc(fields, func(a, b EdgeField) int {
+ 		return cmp.Or(edgeCompareFold(place(a.Key), place(b.Key)), strings.Compare(a.Key, b.Key))
+ 	})
+@@ -299,7 +334,7 @@ func EdgeOrder(fields []EdgeField, order, origin []string, transcoded bool, stat
+ 		}
+ 	}
+ 
+-	last := make([]EdgeField, 0, 4) // the longest of the lists below
++	last := make([]EdgeField, 0, 5) // the longest of the lists below
+ 	if len(order) > 0 {
+ 		for _, name := range order {
+ 			if httpguts.ValidHeaderFieldName(name) {
+@@ -326,7 +361,7 @@ func EdgeOrder(fields []EdgeField, order, origin []string, transcoded bool, stat
+ 			keys = edgeLastPassedOn
+ 		}
+ 		for _, key := range keys {
+-			if passedOn && status != "" && key == "Cf-Cache-Status" {
++			if passedOn && places.of(key) != "" {
+ 				continue // among the origin's
+ 			}
+ 			if vv := take(key); vv != nil {
+@@ -356,16 +391,15 @@ func edgeCompareFold(a, b string) int {
+ // order of its header (EdgeOrder): whether the Content-Encoding it carries is
+ // Cloudflare's own, as Cloudflare decodes the body (EdgeTranscodes), encodes
+ // it itself (EdgeEncodesItself) or names the coding of a HEAD's it would
+-// decode (EdgeRecodesHead), and the key of the field in whose place its
+-// cf-cache-status sits, "" where that follows the origin's fields, as it does
+-// in the last two. passedOn is the request's EdgePassesOn.
+-func EdgeCoding(h map[string][]string, method string, http2, bodyAllowed, passedOn bool) (transcoded bool, status string) {
+-	head := method == "HEAD"
+-	if head && EdgeRecodesHead(h) || EdgeEncodesItself(h) {
+-		return true, ""
++// decode (EdgeRecodesHead), and where the fields Cloudflare adds go. passedOn
++// is the request's EdgePassesOn.
++func EdgeCoding(h map[string][]string, method string, http2, bodyAllowed, passedOn bool) (transcoded bool, places EdgePlaces) {
++	head, own := method == "HEAD", EdgeEncodesItself(h)
++	transcoded = own || EdgeTranscodes(h, !head && bodyAllowed, passedOn)
++	if head || transcoded {
++		places = edgePlaces(h, method, http2, own)
+ 	}
+-	transcoded = EdgeTranscodes(h, !head && bodyAllowed, passedOn)
+-	return transcoded, edgeStatusPlace(h, method, http2, transcoded)
++	return transcoded || head && EdgeRecodesHead(h), places
+ }
+ 
+ // EdgeTranscodes reports whether Render's edge decodes the body of an answer
+@@ -404,9 +438,9 @@ func EdgeRecodesHead(h map[string][]string) bool {
+ // EdgeEncodesItself reports whether Cloudflare encodes h's body, if it does,
+ // from the bytes the app wrote, a stream's bex's edge typed by its first
+ // piece: it writes its Content-Encoding after cf-cache-status, which follows
+-// the origin's fields over HTTP/1.1 and HTTP/2 and for every method
+-// (httpbin.onrender.com's /stream/chars/20/10, 2026-12-29, bex
+-// w8-routine/552).
++// the origin's fields over HTTP/1.1 and HTTP/2 and for every method where it
++// takes none of them out (edgePlaces; httpbin.onrender.com's
++// /stream/chars/20/10, 2026-12-29, bex w8-routine/552).
+ func EdgeEncodesItself(h map[string][]string) bool {
+ 	return len(h[EdgeSniffedKey]) > 0
+ }
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index b1f0ff50..1c7905af 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -1648,8 +1648,8 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 
+ 	writeStatusLine(w.conn.bufw, code, w.statusBuf[:])
+ 	// bex: in the order Render's hosts write it (w8-routine/526).
+-	transcoded, status := httpcommon.EdgeCoding(header, w.conn.lastMethod, false, bodyAllowedForStatus(code), w.edgePassesOn)
+-	writeEdgeHeader(w.conn.bufw, cw.header, excludeHeader, setHeader, transcoded, status)
++	transcoded, places := httpcommon.EdgeCoding(header, w.conn.lastMethod, false, bodyAllowedForStatus(code), w.edgePassesOn)
++	writeEdgeHeader(w.conn.bufw, cw.header, excludeHeader, setHeader, transcoded, places)
+ 	w.conn.bufw.Write(crlf)
+ }
+ 

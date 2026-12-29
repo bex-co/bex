@@ -260,6 +260,13 @@
 # dropped, which traefik-patches/0018 marks, and after the app's fields with
 # none (w8-routine/554).
 #
+# patches/0033-net-http-write-the-fields-render-s-edge-adds-in-the-places-of-those-it-took-out.patch
+# places the ETag Render's edge weakens and the vary it adds the same way, and
+# all three in an answer the app encoded, or that edge encodes itself, by the
+# fields it took out there: the weak ETag where the Accept-Ranges stood, or
+# after the app's fields with none, and cf-cache-status where the app's
+# Content-Encoding did, or over HTTP/2 to a GET its ETag (w8-routine/558).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
