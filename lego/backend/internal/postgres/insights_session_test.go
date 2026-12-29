@@ -259,6 +259,7 @@ func TestSizesAnswersALaterStatementsFailure(t *testing.T) {
 func TestQuerySessionStatements(t *testing.T) {
 	session := querySession{
 		connString: testDBURI(t),
+		trust:      testDBTrust(t),
 		lim:        queryLimits{statementTimeout: 500 * time.Millisecond, rowCap: 10},
 		readOnly:   true,
 	}

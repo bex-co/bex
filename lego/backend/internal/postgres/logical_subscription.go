@@ -109,8 +109,8 @@ func parseSubscriptionRequest(req LogicalSubscriptionRequest, params map[string]
 // itself: the publisher's schemas and publication name, the subscriber form
 // for its PostgreSQL major, and a subscriber role that would be replaced
 // while it still owns subscriptions.
-func checkLogicalReplicationSQL(ctx context.Context, uri string, change *logicalReplicationChange) error {
-	conn, err := connectForLogicalReplication(ctx, uri)
+func checkLogicalReplicationSQL(ctx context.Context, uri string, trust serverTrustSource, change *logicalReplicationChange) error {
+	conn, err := connectForLogicalReplication(ctx, uri, trust)
 	if err != nil {
 		return err
 	}
@@ -190,8 +190,8 @@ func serverMajor(ctx context.Context, conn *pgx.Conn) (int, error) {
 // refuseOwnedSubscriptions refuses taking pg_create_subscription from role
 // while it owns subscriptions in any of the instance's databases: they would
 // keep running, owned by a role no longer enabled. The user drops them first.
-func refuseOwnedSubscriptions(ctx context.Context, uri, role string) error {
-	conn, err := connectForLogicalReplication(ctx, uri)
+func refuseOwnedSubscriptions(ctx context.Context, uri string, trust serverTrustSource, role string) error {
+	conn, err := connectForLogicalReplication(ctx, uri, trust)
 	if err != nil {
 		return err
 	}
@@ -223,8 +223,8 @@ func refuseOwnedSubscriptionsOn(ctx context.Context, conn *pgx.Conn, role string
 // SUBSCRIPTION needs beside pg_create_subscription, when it lacks it. It
 // runs as the database's default user, who owns the database through its
 // owner role. The owner and owner-privileged credentials have it already.
-func grantSubscriberCreate(ctx context.Context, uri, role string) error {
-	conn, err := connectForLogicalReplication(ctx, uri)
+func grantSubscriberCreate(ctx context.Context, uri string, trust serverTrustSource, role string) error {
+	conn, err := connectForLogicalReplication(ctx, uri, trust)
 	if err != nil {
 		return err
 	}
@@ -254,9 +254,9 @@ type logicalReplicationState struct {
 
 // readLogicalReplicationState reads the state for publisher and subscriber
 // (either may be empty, which reads false).
-func readLogicalReplicationState(ctx context.Context, uri, publisher, subscriber string) (logicalReplicationState, error) {
+func readLogicalReplicationState(ctx context.Context, uri string, trust serverTrustSource, publisher, subscriber string) (logicalReplicationState, error) {
 	var st logicalReplicationState
-	conn, err := connectForLogicalReplication(ctx, uri)
+	conn, err := connectForLogicalReplication(ctx, uri, trust)
 	if err != nil {
 		return st, err
 	}

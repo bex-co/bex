@@ -110,7 +110,7 @@ func (s *Service) endRetiredSessions(ctx context.Context, d *appv1alpha1.Databas
 	}
 	sql := sqlEndRetiredSessions(role)
 	for _, instance := range instances {
-		ended, err := s.endSessionsAt(ctx, instance.uri, sql)
+		ended, err := s.endSessionsAt(ctx, d, instance.uri, sql)
 		switch {
 		case err != nil:
 			log.WarnContext(ctx, "retired postgres login: its sessions may remain until they disconnect", "instance", instance.name, "err", err)
@@ -135,11 +135,11 @@ func sessionlessReason(d *appv1alpha1.Database) string {
 	return ""
 }
 
-// endSessionsAt polls one instance until sqlEndRetiredSessions reports the
-// role absent or retired, returning the sessions it ended.
-func (s *Service) endSessionsAt(ctx context.Context, uri, sql string) (int, error) {
+// endSessionsAt polls d's instance at uri until sqlEndRetiredSessions reports
+// the role absent or retired, returning the sessions it ended.
+func (s *Service) endSessionsAt(ctx context.Context, d *appv1alpha1.Database, uri, sql string) (int, error) {
 	for {
-		res, err := s.runInsightAt(ctx, uri, sql, false)
+		res, err := s.runInsightAt(ctx, d, uri, sql, false)
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return 0, errRetirementLate

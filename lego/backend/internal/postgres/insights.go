@@ -658,7 +658,7 @@ func (s *Service) openAuthorizedInsight(ctx context.Context, db *appv1alpha1.Dat
 	if err != nil {
 		return nil, err
 	}
-	return s.insightSession(uri, serverSettings), nil
+	return s.insightSession(db, uri, serverSettings), nil
 }
 
 // runAuthorizedInsight runs sql alone in an openAuthorizedInsight session,
@@ -697,17 +697,20 @@ func (s *Service) insightURI(ctx context.Context, db *appv1alpha1.Database, repl
 	return withHost(uri, rs.InternalHost), nil
 }
 
-// runInsightAt runs sql over uri, read-only and tagged as Insights' own.
-func (s *Service) runInsightAt(ctx context.Context, uri, sql string, serverSettings bool) (QueryResult, error) {
-	session := s.insightSession(uri, serverSettings)
+// runInsightAt runs sql over uri, one of db's or its read replicas', read-only
+// and tagged as Insights' own.
+func (s *Service) runInsightAt(ctx context.Context, db *appv1alpha1.Database, uri, sql string, serverSettings bool) (QueryResult, error) {
+	session := s.insightSession(db, uri, serverSettings)
 	defer session.close(ctx)
 	return session.run(ctx, tagInsight(sql))
 }
 
-// insightSession is a read-only session at uri under the Insights' limits.
-func (s *Service) insightSession(uri string, serverSettings bool) *querySession {
+// insightSession is a read-only session at uri, one of db's or its read
+// replicas', under the Insights' limits.
+func (s *Service) insightSession(db *appv1alpha1.Database, uri string, serverSettings bool) *querySession {
 	return &querySession{
 		connString: uri,
+		trust:      s.serverTrust(db),
 		lim:        queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap, serverSettings: serverSettings},
 		readOnly:   true,
 		executor:   s.queryExecutor,

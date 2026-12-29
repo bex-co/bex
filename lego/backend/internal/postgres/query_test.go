@@ -19,6 +19,7 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -584,7 +585,7 @@ func TestQueryConnectErrorReadsTheServersAnswerBeforeARefusedSocket(t *testing.T
 
 // BEX_TEST_DB_URI points at a throwaway database that serves TLS, as
 // CloudNativePG does: every dial of the code under test requires it
-// (requireTLS), whatever sslmode the URI names. scripts/backend-test-deps.sh
+// (requireVerifiedTLS), whatever sslmode the URI names. scripts/backend-test-deps.sh
 // starts one, or
 // `docker run --rm -e POSTGRES_PASSWORD=pw -p 5433:5432 postgres:17 -c ssl=on
 // -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem
@@ -616,14 +617,34 @@ var testDBServesTLS = sync.OnceValue(func() bool {
 	return conn.QueryRow(ctx, "SHOW ssl").Scan(&ssl) != nil || ssl == "on"
 })
 
-// runReadOnlyQuery runs one statement as query_render_postgres and the
-// Insights do, in the read-only envelope.
-func runReadOnlyQuery(ctx context.Context, connString, sql string, lim queryLimits) (QueryResult, error) {
-	return runSQLQuery(ctx, connString, sql, lim, true)
+// testDBTrust is the serverTrustSource of the test PostgreSQL: its self-signed
+// certificate, read once.
+func testDBTrust(t *testing.T) serverTrustSource {
+	t.Helper()
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(testenv.ServerCertificatePEM(t, os.Getenv("BEX_TEST_DB_URI"))) {
+		t.Fatal("the test PostgreSQL's certificate does not parse")
+	}
+	return fixedTrust(databaseServerTrust{database: "the test PostgreSQL", privateRoots: roots})
+}
+
+func fixedTrust(trust databaseServerTrust) serverTrustSource {
+	return func(context.Context) (databaseServerTrust, error) { return trust, nil }
+}
+
+// runReadOnlyQuery runs one statement on the test PostgreSQL as
+// query_render_postgres and the Insights do, in the read-only envelope.
+func runReadOnlyQuery(t *testing.T, connString, sql string, lim queryLimits) (QueryResult, error) {
+	t.Helper()
+	session := querySession{connString: connString, trust: testDBTrust(t), lim: lim, readOnly: true}
+	defer session.close(t.Context())
+	return session.run(t.Context(), sql)
 }
 
 // seedDatabaseAt seeds a Ready Database whose "<name>-app" Secret uri points at
 // the given target, so svc.Query exercises the full secret→dial→execute stack.
+// Its server CA is the test PostgreSQL's certificate, or one that signed
+// nothing where there is no such server.
 // It is public with no saved rules, as a new database is (CreateExposure), so
 // its served allowlist (0.0.0.0/0, ::/0) admits query_render_postgres.
 func seedDatabaseAt(t *testing.T, svc *Service, name, uri string) {
@@ -644,6 +665,18 @@ func seedDatabaseAt(t *testing.T, svc *Service, name, uri string) {
 	if err := svc.Client.Create(ctx, sec); err != nil {
 		t.Fatalf("seed secret: %v", err)
 	}
+	if err := svc.Client.Create(ctx, testDBCASecret(t, name)); err != nil {
+		t.Fatalf("seed server CA: %v", err)
+	}
+}
+
+// testDBCASecret is the "<name>-ca" Secret of a Database on the test PostgreSQL.
+func testDBCASecret(t *testing.T, name string) *corev1.Secret {
+	t.Helper()
+	if os.Getenv("BEX_TEST_DB_URI") == "" || !testDBServesTLS() {
+		return caSecret(name+databasePrivateCASuffix, newTestCA(t, name+databasePrivateCASuffix, nil))
+	}
+	return caSecret(name+databasePrivateCASuffix, &testCA{pem: testenv.ServerCertificatePEM(t, os.Getenv("BEX_TEST_DB_URI"))})
 }
 
 func TestQueryIntegration(t *testing.T) {
@@ -673,13 +706,13 @@ func TestQueryIntegration(t *testing.T) {
 	}
 
 	// Statement timeout fires (short limit via the helper so the test stays fast).
-	_, err = runReadOnlyQuery(ctx, uri, "SELECT pg_sleep(3)", queryLimits{statementTimeout: 500 * time.Millisecond, rowCap: 500})
+	_, err = runReadOnlyQuery(t, uri, "SELECT pg_sleep(3)", queryLimits{statementTimeout: 500 * time.Millisecond, rowCap: 500})
 	if !errors.Is(err, errQueryTimeout) {
 		t.Errorf("pg_sleep => %v, want errQueryTimeout", err)
 	}
 
 	// Row cap truncates and flags.
-	capped, err := runReadOnlyQuery(ctx, uri, "SELECT g FROM generate_series(1, 50) g", queryLimits{statementTimeout: queryStatementTimeout, rowCap: 10})
+	capped, err := runReadOnlyQuery(t, uri, "SELECT g FROM generate_series(1, 50) g", queryLimits{statementTimeout: queryStatementTimeout, rowCap: 10})
 	if err != nil {
 		t.Fatalf("generate_series: %v", err)
 	}
@@ -695,7 +728,7 @@ func TestQueryIntegration(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			query := fmt.Sprintf("SELECT repeat('x', %d)", size)
-			if _, err := runReadOnlyQuery(ctx, uri, query, queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap}); !errors.Is(err, errQueryResultTooLarge) {
+			if _, err := runReadOnlyQuery(t, uri, query, queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap}); !errors.Is(err, errQueryResultTooLarge) {
 				t.Fatalf("oversized result => %v, want errQueryResultTooLarge", err)
 			}
 		})
@@ -869,7 +902,7 @@ func TestQueryMistakesAnswerInPostgresWords(t *testing.T) {
 	}
 
 	// The Insights run bex's own SQL through the same path, and keep the code.
-	if _, err := svc.runInsightAt(t.Context(), uri, "SELECT 1/0", false); err == nil || err.Error() != "bad request (SQLSTATE 22012)" {
+	if _, err := svc.runInsightAt(t.Context(), storedDatabase(t, svc.Client, "mistake-db"), uri, "SELECT 1/0", false); err == nil || err.Error() != "bad request (SQLSTATE 22012)" {
 		t.Errorf("an Insights statement => %v, want the SQLSTATE alone", err)
 	}
 }

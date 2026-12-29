@@ -21,6 +21,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -196,9 +197,9 @@ func TestStandbySlotSweepReachesOnlyAnHAPublishersStandby(t *testing.T) {
 }
 
 // The server is trusted when its chain reaches the database's CloudNativePG
-// CA, or the roots of its issued public certificate through an intermediate
-// it sends, whatever names it carries (an instance is dialed by Pod IP); a
-// chain from any other CA is refused. A database with no CA Secret is not
+// CA, whatever names it carries (an instance is dialed by Pod IP), or, for the
+// database's public host alone, the roots of its issued public certificate
+// through an intermediate it sends; any other chain is refused. A database with no CA Secret is not
 // dialed at all.
 func TestStandbySlotSweepVerifiesTheServerAgainstTheDatabasesCAs(t *testing.T) {
 	cnpgCA := newTestCA(t, "dpg-ha-pub-ca", nil)
@@ -206,16 +207,25 @@ func TestStandbySlotSweepVerifiesTheServerAgainstTheDatabasesCAs(t *testing.T) {
 	intermediate := newTestCA(t, "public intermediate", publicRoot)
 	stranger := newTestCA(t, "stranger", nil)
 	d := haPublisher("dpg-ha-pub")
+	d.Status.ExternalHost = "dpg-ha-pub.db.example.test"
 	svc, _ := newService(d, replicationSecret(t, d.Name, cnpgCA), caSecret(d.Name+"-ca", cnpgCA), caSecret(d.Name+"-public-ca", publicRoot))
-	cfg, err := svc.streamingReplicaTLS(context.Background(), d)
-	if err != nil {
+	if err := svc.Client.Create(context.Background(), instancePod("dpg-ha-pub-2", d.Name, core.CNPGReplicaRole, "10.0.0.2")); err != nil {
 		t.Fatal(err)
+	}
+	var cfg *tls.Config
+	sweeper := &StandbySlotSweeper{Service: svc, sweepStandby: func(_ context.Context, conn *pgx.ConnConfig) ([]string, error) {
+		cfg = conn.TLSConfig
+		return nil, nil
+	}}
+	if err := sweeper.SweepOnce(context.Background()); err != nil || cfg == nil {
+		t.Fatalf("the sweep dialed with TLS %+v, %v", cfg, err)
 	}
 	if leaf, err := x509.ParseCertificate(cfg.Certificates[0].Certificate[0]); err != nil || leaf.Subject.CommonName != cnpgStreamingReplicaUser {
 		t.Fatalf("client certificate = %v, %v; want streaming_replica's", leaf, err)
 	}
 	cnpgLeaf, _ := cnpgCA.leaf(t, "dpg-ha-pub-rw", x509.ExtKeyUsageServerAuth)
 	publicLeaf, _ := intermediate.leaf(t, "dpg-ha-pub.db.example.test", x509.ExtKeyUsageServerAuth)
+	otherLeaf, _ := intermediate.leaf(t, "dpg-other.db.example.test", x509.ExtKeyUsageServerAuth)
 	strangerLeaf, _ := stranger.leaf(t, "dpg-ha-pub-rw", x509.ExtKeyUsageServerAuth)
 	for _, tc := range []struct {
 		name  string
@@ -224,6 +234,7 @@ func TestStandbySlotSweepVerifiesTheServerAgainstTheDatabasesCAs(t *testing.T) {
 	}{
 		{"CloudNativePG's CA", [][]byte{cnpgLeaf.Raw}, true},
 		{"the public roots, through the intermediate sent", [][]byte{publicLeaf.Raw, intermediate.cert.Raw}, true},
+		{"the public roots, for another database", [][]byte{otherLeaf.Raw, intermediate.cert.Raw}, false},
 		{"the public roots, without the intermediate", [][]byte{publicLeaf.Raw}, false},
 		{"another CA", [][]byte{strangerLeaf.Raw}, false},
 		{"no certificate", nil, false},
@@ -234,9 +245,6 @@ func TestStandbySlotSweepVerifiesTheServerAgainstTheDatabasesCAs(t *testing.T) {
 	}
 
 	bare, _ := newService(d, replicationSecret(t, d.Name, cnpgCA))
-	if _, err := bare.streamingReplicaTLS(context.Background(), d); err == nil {
-		t.Fatal("a database with no server CA got a TLS configuration")
-	}
 	w := &StandbySlotSweeper{Service: bare, sweepStandby: func(context.Context, *pgx.ConnConfig) ([]string, error) {
 		t.Fatal("dialed a standby it cannot verify")
 		return nil, nil

@@ -150,6 +150,7 @@ func newLRFixture(t *testing.T) *lrFixture {
 			Data: map[string][]byte{"uri": []byte(f.owner), "password": []byte("owner-pw")}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "dpg-lr-pg-reader", Namespace: "default"},
 			Data: map[string][]byte{"password": []byte("reader-pw")}},
+		testDBCASecret(t, "dpg-lr-pg"),
 	}
 	f.svc, f.sink = newLogicalReplicationService(t, "pro", append(secrets, f.db)...)
 	return f

@@ -156,7 +156,7 @@ func (s *Service) upgradeLogicalSlotsNotice(ctx context.Context, d *appv1alpha1.
 	if err != nil {
 		return "", unreadable(err)
 	}
-	conn, err := connectForLogicalReplication(ctx, uri)
+	conn, err := connectForLogicalReplication(ctx, uri, s.serverTrust(d))
 	if err != nil {
 		return "", unreadable(err)
 	}

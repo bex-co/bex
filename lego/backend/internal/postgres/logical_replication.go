@@ -214,19 +214,20 @@ func (s *Service) SetLogicalReplication(ctx context.Context, req LogicalReplicat
 	if err != nil {
 		return LogicalReplicationResult{}, err
 	}
-	if err := checkLogicalReplicationSQL(ctx, uri, change); err != nil {
+	trust := s.serverTrust(d)
+	if err := checkLogicalReplicationSQL(ctx, uri, trust, change); err != nil {
 		return LogicalReplicationResult{}, err
 	}
 	// Render's form asks for the schemas, so its support grants them; a
 	// subscriber role needs CREATE on the database. The grants are
 	// idempotent, so re-running a request repairs them.
 	if change.publisher {
-		if err := grantPublisherSchemas(ctx, uri, change.next, ownerPrivilegedRoles(d)); err != nil {
+		if err := grantPublisherSchemas(ctx, uri, trust, change.next, ownerPrivilegedRoles(d)); err != nil {
 			return LogicalReplicationResult{}, err
 		}
 	}
 	if change.subscriberRole {
-		if err := grantSubscriberCreate(ctx, uri, change.next.SubscriberRole); err != nil {
+		if err := grantSubscriberCreate(ctx, uri, trust, change.next.SubscriberRole); err != nil {
 			return LogicalReplicationResult{}, err
 		}
 	}
@@ -264,12 +265,13 @@ func (s *Service) disableLogicalReplication(ctx context.Context, d *appv1alpha1.
 	if err != nil {
 		return LogicalReplicationResult{}, err
 	}
+	trust := s.serverTrust(d)
 	next := disabledHalves(lr, req)
 	if reflect.DeepEqual(lr, next) {
 		return s.readLogicalReplication(ctx, d, uri, lr, nil), nil
 	}
 	if lr.SubscriberRole != "" && (next == nil || next.SubscriberRole != lr.SubscriberRole) {
-		if err := refuseOwnedSubscriptions(ctx, uri, lr.SubscriberRole); err != nil {
+		if err := refuseOwnedSubscriptions(ctx, uri, trust, lr.SubscriberRole); err != nil {
 			return LogicalReplicationResult{}, err
 		}
 	}
@@ -281,7 +283,7 @@ func (s *Service) disableLogicalReplication(ctx context.Context, d *appv1alpha1.
 		publisherURI, err = s.roleURI(ctx, d, uri, lr.PublisherRole)
 		if err == nil {
 			dropCtx, cancel := context.WithTimeout(ctx, slotDropBudget)
-			dropped, err = dropLogicalSlots(dropCtx, publisherURI)
+			dropped, err = dropLogicalSlots(dropCtx, publisherURI, trust)
 			cancel()
 		}
 		if err != nil {
@@ -294,11 +296,11 @@ func (s *Service) disableLogicalReplication(ctx context.Context, d *appv1alpha1.
 	s.RecordDatabaseSystemEffect(ctx, d, AuditVerbDisableLogicalReplication, logicalReplicationAuditCaller)
 	res := s.awaitLogicalReplication(ctx, d, uri, next, lr)
 	if publisherURI != "" {
-		if err := terminateWalsenders(ctx, publisherURI); err != nil {
+		if err := terminateWalsenders(ctx, publisherURI, trust); err != nil {
 			problems = append(problems, "ending the walsenders: "+err.Error())
 		}
 		res.DroppedSlots = dropped
-		if res.RemainingSlots, err = logicalSlots(ctx, uri); err != nil {
+		if res.RemainingSlots, err = logicalSlots(ctx, uri, trust); err != nil {
 			problems = append(problems, "listing the slots left: "+err.Error())
 		}
 	}
@@ -587,7 +589,7 @@ func (s *Service) readLogicalReplication(ctx context.Context, d *appv1alpha1.Dat
 	if previous != nil {
 		publisher, subscriber = cmp.Or(publisher, previous.PublisherRole), cmp.Or(subscriber, previous.SubscriberRole)
 	}
-	state, err := readLogicalReplicationState(ctx, uri, publisher, subscriber)
+	state, err := readLogicalReplicationState(ctx, uri, s.serverTrust(d), publisher, subscriber)
 	if err != nil {
 		res.Message = "could not read the database: " + err.Error()
 		return res
@@ -682,13 +684,10 @@ const logicalReplicationConnectTimeout = 10 * time.Second
 
 // connectForLogicalReplication dials uri with the console's session rails,
 // read-write. The cause stays in the error: the caller is an operator.
-func connectForLogicalReplication(ctx context.Context, uri string) (*pgx.Conn, error) {
-	cfg, err := buildQueryConnConfig(uri, logicalReplicationLimits, false)
-	if err != nil {
-		return nil, err
-	}
-	cfg.ConnectTimeout = logicalReplicationConnectTimeout
-	conn, err := pgx.ConnectConfig(ctx, cfg)
+func connectForLogicalReplication(ctx context.Context, uri string, trust serverTrustSource) (*pgx.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, logicalReplicationConnectTimeout)
+	defer cancel()
+	conn, err := dialDatabase(ctx, uri, trust, logicalReplicationLimits, false)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errQueryConnClose, err)
 	}
@@ -740,8 +739,8 @@ func checkPublisherSQL(ctx context.Context, conn *pgx.Conn, schemas []string, al
 // tenant's tables. It runs as the database's default user, who belongs to
 // every such role, in one transaction. A table no such role owns is left to
 // its owner (PostgreSQL warns and grants nothing).
-func grantPublisherSchemas(ctx context.Context, uri string, lr *appv1alpha1.DatabaseLogicalReplication, owners []string) error {
-	conn, err := connectForLogicalReplication(ctx, uri)
+func grantPublisherSchemas(ctx context.Context, uri string, trust serverTrustSource, lr *appv1alpha1.DatabaseLogicalReplication, owners []string) error {
+	conn, err := connectForLogicalReplication(ctx, uri, trust)
 	if err != nil {
 		return err
 	}
@@ -791,8 +790,8 @@ func listLogicalSlots(ctx context.Context, conn *pgx.Conn) ([]string, error) {
 	return slots, mapPGError(err)
 }
 
-func logicalSlots(ctx context.Context, uri string) ([]string, error) {
-	conn, err := connectForLogicalReplication(ctx, uri)
+func logicalSlots(ctx context.Context, uri string, trust serverTrustSource) ([]string, error) {
+	conn, err := connectForLogicalReplication(ctx, uri, trust)
 	if err != nil {
 		return nil, err
 	}
@@ -806,8 +805,8 @@ func logicalSlots(ctx context.Context, uri string) ([]string, error) {
 // walsender ends, so each slot is taken in a tight loop: end the walsender
 // holding it, wait for the slot to be released, drop it at once, and start
 // over if a reconnect won the race.
-func dropLogicalSlots(ctx context.Context, publisherURI string) ([]string, error) {
-	conn, err := connectForLogicalReplication(ctx, publisherURI)
+func dropLogicalSlots(ctx context.Context, publisherURI string, trust serverTrustSource) ([]string, error) {
+	conn, err := connectForLogicalReplication(ctx, publisherURI, trust)
 	if err != nil {
 		return nil, err
 	}
@@ -887,8 +886,8 @@ func isUndefinedObject(err error) bool {
 // terminateWalsenders ends every walsender still connected as the publisher
 // after it lost REPLICATION, so a subscriber's next connection is refused
 // rather than a session from before the disable streaming on.
-func terminateWalsenders(ctx context.Context, publisherURI string) error {
-	conn, err := connectForLogicalReplication(ctx, publisherURI)
+func terminateWalsenders(ctx context.Context, publisherURI string, trust serverTrustSource) error {
+	conn, err := connectForLogicalReplication(ctx, publisherURI, trust)
 	if err != nil {
 		return err
 	}

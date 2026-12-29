@@ -17,10 +17,15 @@ limitations under the License.
 package testenv
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,4 +95,38 @@ func EmptyDatabase(t testing.TB) string {
 	})
 	u.Path = "/" + raw
 	return u.String()
+}
+
+// ServerCertificatePEM is the certificate chain the test Postgres at uri
+// presents, for a test to seed as the server CA the code under test verifies
+// it with. It skips t as Skip does when that server does not serve TLS.
+func ServerCertificatePEM(t testing.TB, uri string) []byte {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(uri)
+	if err != nil {
+		t.Fatalf("parse the test Postgres's URI: %v", err)
+	}
+	var chain bytes.Buffer
+	cfg.Fallbacks = nil
+	cfg.TLSConfig = &tls.Config{
+		InsecureSkipVerify: true, // read here, verified by the code under test
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			chain.Reset()
+			for _, der := range raw {
+				if err := pem.Encode(&chain, &pem.Block{Type: "CERTIFICATE", Bytes: der}); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+	conn, err := pgx.ConnectConfig(context.Background(), cfg)
+	if err != nil {
+		if strings.Contains(err.Error(), "server refused TLS connection") {
+			Skip(t, "the test Postgres does not serve TLS (backend-test.yml and scripts/backend-test-deps.sh start it with ssl=on)")
+		}
+		t.Fatalf("connect to the test Postgres over TLS: %v", err)
+	}
+	_ = conn.Close(context.Background())
+	return chain.Bytes()
 }

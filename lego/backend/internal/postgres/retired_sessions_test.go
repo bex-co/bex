@@ -129,6 +129,7 @@ func newRetiredSessionsFixture(t *testing.T, rotated bool) *retiredSessionsFixtu
 		ObjectMeta: metav1.ObjectMeta{Name: f.db.Status.SecretName, Namespace: "default"},
 		Data:       map[string][]byte{"uri": []byte(f.uri(f.defaultRole)), "password": []byte(f.passwords[f.defaultRole])},
 	}}
+	objs = append(objs, testDBCASecret(t, name))
 	for _, u := range f.db.Spec.Users {
 		objs = append(objs, newPostgresUserSecret("default", u.SecretName, u.Name, f.passwords[u.Name]))
 	}

@@ -18,6 +18,8 @@ package postgres
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"slices"
@@ -150,11 +152,12 @@ func TestSQLDialsNeverFallBackToPlaintext(t *testing.T) {
 				t.Errorf("ExecuteQuery with writes = %v, want errQueryConnClose", err)
 			}
 			// Insights.
-			if _, err := runReadOnlyQuery(ctx, uri, "SELECT 1", queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap, serverSettings: true}); !errors.Is(err, errQueryConnClose) {
-				t.Errorf("runReadOnlyQuery = %v, want errQueryConnClose", err)
+			if _, err := svc.ParameterOverrides(ctx, "plain-db"); !errors.Is(err, errQueryConnClose) {
+				t.Errorf("ParameterOverrides = %v, want errQueryConnClose", err)
 			}
 			// The logical-replication verb.
-			if conn, err := connectForLogicalReplication(ctx, uri); !errors.Is(err, errQueryConnClose) {
+			trust := fixedTrust(databaseServerTrust{privateRoots: x509.NewCertPool()})
+			if conn, err := connectForLogicalReplication(ctx, uri, trust); !errors.Is(err, errQueryConnClose) {
 				if conn != nil {
 					_ = conn.Close(ctx)
 				}
@@ -170,65 +173,48 @@ func TestSQLDialsNeverFallBackToPlaintext(t *testing.T) {
 	}
 }
 
-// TestRequireTLSKeepsOnlyEncryptedAttempts reads the connection attempts
-// buildQueryConnConfig leaves: one per host, each with a TLS config, and the
-// verification a connection string asks for kept.
-func TestRequireTLSKeepsOnlyEncryptedAttempts(t *testing.T) {
-	type attempt struct {
-		host       string
-		serverName string
-		unverified bool
-	}
+// TestRequireVerifiedTLSLeavesOnlyVerifiedAttempts reads the connection attempts
+// buildQueryConnConfig leaves: one per host, each encrypted and checking the
+// server's certificate, whatever mode the connection string or PGSSLMODE asks
+// for.
+func TestRequireVerifiedTLSLeavesOnlyVerifiedAttempts(t *testing.T) {
+	type attempt struct{ host, serverName string }
+	one := []attempt{{"db.example", "db.example"}}
+	two := []attempt{{"one.example", "one.example"}, {"two.example", "two.example"}}
 	for _, tc := range []struct {
 		name, connString, env string
 		want                  []attempt
 	}{
-		{name: "CloudNativePG's uri", connString: "postgresql://app:pw@dpg-x-rw.tea-y:5432/app",
-			want: []attempt{{host: "dpg-x-rw.tea-y", serverName: "dpg-x-rw.tea-y", unverified: true}}},
-		{name: "prefer", connString: "postgresql://app:pw@db.example/app?sslmode=prefer",
-			want: []attempt{{host: "db.example", serverName: "db.example", unverified: true}}},
-		{name: "allow", connString: "postgresql://app:pw@db.example/app?sslmode=allow",
-			want: []attempt{{host: "db.example", serverName: "db.example", unverified: true}}},
-		{name: "disable", connString: "postgresql://app:pw@db.example/app?sslmode=disable",
-			want: []attempt{{host: "db.example", serverName: "db.example", unverified: true}}},
-		{name: "disable to an address sends no SNI", connString: "postgresql://app:pw@10.0.0.7:5432/app?sslmode=disable",
-			want: []attempt{{host: "10.0.0.7", unverified: true}}},
-		{name: "disable in keyword form", connString: "host=db.example user=app password=pw dbname=app sslmode=disable",
-			want: []attempt{{host: "db.example", serverName: "db.example", unverified: true}}},
-		{name: "PGSSLMODE=disable", connString: "postgresql://app:pw@db.example/app", env: "disable",
-			want: []attempt{{host: "db.example", serverName: "db.example", unverified: true}}},
-		{name: "two hosts", connString: "postgresql://app:pw@one.example,two.example/app",
-			want: []attempt{{host: "one.example", serverName: "one.example", unverified: true}, {host: "two.example", serverName: "two.example", unverified: true}}},
-		{name: "two hosts, allow", connString: "postgresql://app:pw@one.example,two.example/app?sslmode=allow",
-			want: []attempt{{host: "one.example", serverName: "one.example", unverified: true}, {host: "two.example", serverName: "two.example", unverified: true}}},
-		{name: "two hosts, disable", connString: "postgresql://app:pw@one.example,two.example/app?sslmode=disable",
-			want: []attempt{{host: "one.example", serverName: "one.example", unverified: true}, {host: "two.example", serverName: "two.example", unverified: true}}},
-		{name: "verify-full stays verified", connString: "postgresql://app:pw@db.example/app?sslmode=verify-full",
-			want: []attempt{{host: "db.example", serverName: "db.example"}}},
+		{name: "CloudNativePG's uri", connString: "postgresql://app:pw@dpg-x-rw.tea-y:5432/app", want: []attempt{{"dpg-x-rw.tea-y", "dpg-x-rw.tea-y"}}},
+		{name: "prefer", connString: "postgresql://app:pw@db.example/app?sslmode=prefer", want: one},
+		{name: "allow", connString: "postgresql://app:pw@db.example/app?sslmode=allow", want: one},
+		{name: "disable", connString: "postgresql://app:pw@db.example/app?sslmode=disable", want: one},
+		{name: "disable to an address sends no SNI", connString: "postgresql://app:pw@10.0.0.7:5432/app?sslmode=disable", want: []attempt{{"10.0.0.7", ""}}},
+		{name: "disable in keyword form", connString: "host=db.example user=app password=pw dbname=app sslmode=disable", want: one},
+		{name: "PGSSLMODE=disable", connString: "postgresql://app:pw@db.example/app", env: "disable", want: one},
+		{name: "two hosts", connString: "postgresql://app:pw@one.example,two.example/app", want: two},
+		{name: "two hosts, allow", connString: "postgresql://app:pw@one.example,two.example/app?sslmode=allow", want: two},
+		{name: "two hosts, disable", connString: "postgresql://app:pw@one.example,two.example/app?sslmode=disable", want: two},
+		{name: "verify-ca", connString: "postgresql://app:pw@db.example/app?sslmode=verify-ca", want: one},
+		{name: "verify-full", connString: "postgresql://app:pw@db.example/app?sslmode=verify-full", want: one},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("PGSSLMODE", tc.env)
-			cfg, err := buildQueryConnConfig(tc.connString, consoleQueryLimits, true)
+			cfg, err := buildQueryConnConfig(tc.connString, databaseServerTrust{}, consoleQueryLimits, true)
 			if err != nil {
 				t.Fatalf("buildQueryConnConfig: %v", err)
 			}
 			var got []attempt
 			for _, a := range append([]*pgconn.FallbackConfig{{Host: cfg.Host, TLSConfig: cfg.TLSConfig}}, cfg.Fallbacks...) {
-				if a.TLSConfig == nil {
-					t.Fatalf("the attempt on %s has no TLS config: it would be dialed in plaintext", a.Host)
+				if a.TLSConfig == nil || a.TLSConfig.VerifyPeerCertificate == nil || a.TLSConfig.MinVersion < tls.VersionTLS12 {
+					t.Fatalf("the attempt on %s is not encrypted and verified: %+v", a.Host, a.TLSConfig)
 				}
-				got = append(got, attempt{host: a.Host, serverName: a.TLSConfig.ServerName, unverified: a.TLSConfig.InsecureSkipVerify})
+				got = append(got, attempt{a.Host, a.TLSConfig.ServerName})
 			}
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("attempts = %+v, want %+v", got, tc.want)
 			}
 		})
-	}
-
-	// verify-ca checks the chain itself, in VerifyPeerCertificate.
-	cfg, err := buildQueryConnConfig("postgresql://app:pw@db.example/app?sslmode=verify-ca", consoleQueryLimits, true)
-	if err != nil || cfg.TLSConfig == nil || cfg.TLSConfig.VerifyPeerCertificate == nil || len(cfg.Fallbacks) != 0 {
-		t.Fatalf("verify-ca => %+v, %v; want its chain check kept and no fallback", cfg, err)
 	}
 }
 
@@ -248,7 +234,7 @@ func TestSQLSessionsAreEncrypted(t *testing.T) {
 			return svc.ExecuteQuery(ctx, "tls-db", encrypted, true)
 		},
 		"an insight's pg_settings read": func() (QueryResult, error) {
-			return runReadOnlyQuery(ctx, uri, encrypted, queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap, serverSettings: true})
+			return runReadOnlyQuery(t, uri, encrypted, queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap, serverSettings: true})
 		},
 	} {
 		res, err := run()
@@ -257,7 +243,7 @@ func TestSQLSessionsAreEncrypted(t *testing.T) {
 		}
 	}
 
-	conn, err := connectForLogicalReplication(ctx, uri)
+	conn, err := connectForLogicalReplication(ctx, uri, testDBTrust(t))
 	if err != nil {
 		t.Fatalf("connectForLogicalReplication: %v", err)
 	}

@@ -57,7 +57,11 @@ func TestComposedMCPQueryKeepsExactNumbers(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "exact-db-app", Namespace: "default"},
 		Data:       map[string][]byte{"uri": []byte(uri)},
 	}
-	base := &core.Base{Client: fakeClient(db, secret), Namespace: "default", Workspace: &apiFakeResolver{store: workspaceStore}}
+	ca := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "exact-db-ca", Namespace: "default"},
+		Data:       map[string][]byte{"ca.crt": testenv.ServerCertificatePEM(t, uri)},
+	}
+	base := &core.Base{Client: fakeClient(db, secret, ca), Namespace: "default", Workspace: &apiFakeResolver{store: workspaceStore}}
 	handler := NewServer(base, Deps{WorkspaceStore: workspaceStore}).mcpHTTPHandler()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := core.WithIdentity(r.Context(), core.Identity{Subject: "client-1", Method: "session"})

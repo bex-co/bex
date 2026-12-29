@@ -291,7 +291,7 @@ func TestMCPQueryIntegrationUnderRendersLimits(t *testing.T) {
 	}
 	short := renderQueryLimits
 	short.statementTimeout = 500 * time.Millisecond
-	if _, err := runReadOnlyQuery(context.Background(), uri, "select pg_sleep(3)", short); !errors.Is(err, errQueryTimeout) {
+	if _, err := runReadOnlyQuery(t, uri, "select pg_sleep(3)", short); !errors.Is(err, errQueryTimeout) {
 		t.Errorf("pg_sleep under Render's limits => %v, want errQueryTimeout", err)
 	}
 }

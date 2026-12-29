@@ -19,7 +19,6 @@ package postgres
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"log"
@@ -29,7 +28,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -80,12 +78,6 @@ const (
 	cnpgStreamingReplicaUser  = "streaming_replica"
 	cnpgReplicationCertSuffix = "-replication"
 )
-
-// databaseServerCASuffixes name the Secrets whose ca.crt may anchor the
-// instances' server certificate: CloudNativePG's own CA, and the roots of a
-// public database's issued certificate, which the operator writes and the
-// Cluster serves once it is issued (database_public_tls.go in the operator).
-var databaseServerCASuffixes = []string{"-ca", "-public-ca"}
 
 // StandbySlotSweeper drops the logical slots an HA publisher's standby kept
 // from its time as the primary, so its slot synchronization runs again.
@@ -161,7 +153,11 @@ func (w *StandbySlotSweeper) sweepDatabase(ctx context.Context, d *appv1alpha1.D
 	if len(standbys) == 0 {
 		return nil
 	}
-	tlsConfig, err := w.Service.streamingReplicaTLS(ctx, d)
+	cert, err := w.Service.streamingReplicaCertificate(ctx, d)
+	if err != nil {
+		return err
+	}
+	trust, err := w.Service.databaseServerTrust(ctx, d)
 	if err != nil {
 		return err
 	}
@@ -171,7 +167,7 @@ func (w *StandbySlotSweeper) sweepDatabase(ctx context.Context, d *appv1alpha1.D
 	}
 	var errs []error
 	for _, pod := range standbys {
-		cfg, err := standbyConnConfig(pod.Status.PodIP, tlsConfig)
+		cfg, err := standbyConnConfig(pod.Status.PodIP, cert, trust)
 		if err != nil {
 			return err
 		}
@@ -186,78 +182,31 @@ func (w *StandbySlotSweeper) sweepDatabase(ctx context.Context, d *appv1alpha1.D
 	return errors.Join(errs...)
 }
 
-// streamingReplicaTLS is what a connection as streaming_replica presents and
-// trusts: CloudNativePG's replication client certificate, and the database's
-// server CAs, checked as CloudNativePG's own replication checks them
-// (verify-ca): an instance's Pod IP is on no certificate.
-func (s *Service) streamingReplicaTLS(ctx context.Context, d *appv1alpha1.Database) (*tls.Config, error) {
+// streamingReplicaCertificate is d's replication client certificate, which
+// CloudNativePG admits streaming_replica with.
+func (s *Service) streamingReplicaCertificate(ctx context.Context, d *appv1alpha1.Database) (tls.Certificate, error) {
 	var replication corev1.Secret
 	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: d.Namespace, Name: d.Name + cnpgReplicationCertSuffix}, &replication); err != nil {
-		return nil, fmt.Errorf("read the replication client certificate: %w", err)
+		return tls.Certificate{}, fmt.Errorf("read the replication client certificate: %w", err)
 	}
 	cert, err := tls.X509KeyPair(replication.Data[corev1.TLSCertKey], replication.Data[corev1.TLSPrivateKeyKey])
 	if err != nil {
-		return nil, fmt.Errorf("the replication client certificate is malformed: %w", err)
+		return tls.Certificate{}, fmt.Errorf("the replication client certificate is malformed: %w", err)
 	}
-	roots := x509.NewCertPool()
-	anchored := false
-	for _, suffix := range databaseServerCASuffixes {
-		var ca corev1.Secret
-		err := s.Client.Get(ctx, client.ObjectKey{Namespace: d.Namespace, Name: d.Name + suffix}, &ca)
-		if apierrors.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read the server CA %s: %w", d.Name+suffix, err)
-		}
-		anchored = roots.AppendCertsFromPEM(ca.Data["ca.crt"]) || anchored
-	}
-	if !anchored {
-		return nil, errors.New("no server CA to verify the instances with")
-	}
-	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
-		// The chain is checked in VerifyPeerCertificate, the host name not.
-		InsecureSkipVerify:    true,
-		VerifyPeerCertificate: verifyServerChain(roots),
-	}, nil
+	return cert, nil
 }
 
-// verifyServerChain checks the server's chain against roots, ignoring its
-// names: libpq's sslmode=verify-ca.
-func verifyServerChain(roots *x509.CertPool) func([][]byte, [][]*x509.Certificate) error {
-	return func(raw [][]byte, _ [][]*x509.Certificate) error {
-		if len(raw) == 0 {
-			return errors.New("the server sent no certificate")
-		}
-		certs := make([]*x509.Certificate, len(raw))
-		for i, der := range raw {
-			cert, err := x509.ParseCertificate(der)
-			if err != nil {
-				return fmt.Errorf("parse the server certificate: %w", err)
-			}
-			certs[i] = cert
-		}
-		intermediates := x509.NewCertPool()
-		for _, cert := range certs[1:] {
-			intermediates.AddCert(cert)
-		}
-		_, err := certs[0].Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates})
-		return err
-	}
-}
-
-// standbyConnConfig dials one instance as streaming_replica into the
-// postgres database, with the console's session rails.
-func standbyConnConfig(podIP string, tlsConfig *tls.Config) (*pgx.ConnConfig, error) {
+// standbyConnConfig dials one instance as streaming_replica, presenting its
+// client certificate, into the postgres database, with the console's session
+// rails. trust checks the server as it does on every other dial.
+func standbyConnConfig(podIP string, cert tls.Certificate, trust databaseServerTrust) (*pgx.ConnConfig, error) {
 	cfg, err := buildQueryConnConfig(fmt.Sprintf("host=%s port=5432 dbname=postgres user=%s sslmode=require application_name=bex-standby-slots",
-		podIP, cnpgStreamingReplicaUser), logicalReplicationLimits, false)
+		podIP, cnpgStreamingReplicaUser), trust, logicalReplicationLimits, false)
 	if err != nil {
 		return nil, err
 	}
 	cfg.ConnectTimeout = logicalReplicationConnectTimeout
-	cfg.TLSConfig, cfg.Fallbacks = tlsConfig, nil
+	cfg.TLSConfig.Certificates = []tls.Certificate{cert}
 	return cfg, nil
 }
 

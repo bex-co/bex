@@ -596,10 +596,9 @@ var typedValuesCases = []typedValuesCase{
 
 func TestQueryTypedValuesIntegration(t *testing.T) {
 	uri := testDBURI(t)
-	ctx := context.Background()
 	lim := queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap}
 	for _, c := range typedValuesCases {
-		res, err := runReadOnlyQuery(ctx, uri, c.sql, lim)
+		res, err := runReadOnlyQuery(t, uri, c.sql, lim)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -610,7 +609,7 @@ func TestQueryTypedValuesIntegration(t *testing.T) {
 
 	// Finite timestamps keep pgx's time.Time (and so their existing RFC3339
 	// rendering); only the infinity markers changed.
-	res, err := runReadOnlyQuery(ctx, uri, `SELECT '2024-01-02 03:04:05.5+00'::timestamptz, '2024-01-02 03:04:05'::timestamp`, lim)
+	res, err := runReadOnlyQuery(t, uri, `SELECT '2024-01-02 03:04:05.5+00'::timestamptz, '2024-01-02 03:04:05'::timestamp`, lim)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +625,7 @@ func TestQueryTypedValuesIntegration(t *testing.T) {
 	// timestamptz decodes in the process's zone, as year 0–9999 values always
 	// have. TestNormalizeQueryValue pins the formatter's strings; this checks
 	// the decoded instant and zone reach it.
-	res, err = runReadOnlyQuery(ctx, uri, `SELECT TIMESTAMPTZ '10000-01-01 12:34:56.123456+00'`, lim)
+	res, err = runReadOnlyQuery(t, uri, `SELECT TIMESTAMPTZ '10000-01-01 12:34:56.123456+00'`, lim)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,7 +636,7 @@ func TestQueryTypedValuesIntegration(t *testing.T) {
 
 	// tstzrange and tstzmultirange carry local-zone expanded-year bounds too
 	// (June dates stay in years 10000/10001 in every timezone on Earth).
-	res, err = runReadOnlyQuery(ctx, uri, `SELECT tstzrange('10000-06-01 00:00:00+00'::timestamptz, '10001-06-01 00:00:00+00'::timestamptz),
+	res, err = runReadOnlyQuery(t, uri, `SELECT tstzrange('10000-06-01 00:00:00+00'::timestamptz, '10001-06-01 00:00:00+00'::timestamptz),
 		tstzmultirange(tstzrange('10000-06-01 00:00:00+00'::timestamptz, '10001-06-01 00:00:00+00'::timestamptz))`, lim)
 	if err != nil {
 		t.Fatal(err)
@@ -653,7 +652,7 @@ func TestQueryTypedValuesIntegration(t *testing.T) {
 	// jsonb strings fit every raw cap, but each '<' encodes as the six bytes
 	// \u003c, so that result passes the encoded cap; the same bytes of 'x' do not.
 	for ch, wantErr := range map[string]bool{"<": true, "x": false} {
-		_, err := runReadOnlyQuery(ctx, uri, fmt.Sprintf(`SELECT to_jsonb(repeat('%s', 200000)) FROM generate_series(1, 20)`, ch), lim)
+		_, err := runReadOnlyQuery(t, uri, fmt.Sprintf(`SELECT to_jsonb(repeat('%s', 200000)) FROM generate_series(1, 20)`, ch), lim)
 		if gotErr := errors.Is(err, errQueryResultTooLarge); gotErr != wantErr || (!wantErr && err != nil) {
 			t.Errorf("jsonb of %q => %v, want too-large %v", ch, err, wantErr)
 		}
@@ -675,10 +674,11 @@ func TestQueryTypedValuesWritableReturning(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), `DROP TABLE IF EXISTS q_typed`) })
 
-	res, err := runSQLQuery(ctx, uri,
+	session := querySession{connString: uri, trust: testDBTrust(t), lim: queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap}}
+	defer session.close(ctx)
+	res, err := session.run(ctx,
 		`INSERT INTO q_typed VALUES ('-Infinity', 'NaN', 'infinity', '550e8400-e29b-41d4-a716-446655440000', '{{1,2},{3,4}}',
-			'{"n":9007199254740993}', '10000-01-01') RETURNING *`,
-		queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap}, false)
+			'{"n":9007199254740993}', '10000-01-01') RETURNING *`)
 	if err != nil {
 		t.Fatal(err)
 	}

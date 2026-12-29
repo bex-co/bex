@@ -284,7 +284,7 @@ func (s *Service) installedExtensions(ctx context.Context, d *appv1alpha1.Databa
 	for _, name := range names[1:] {
 		other, err := uriAtDatabase(session.connString, name)
 		if err == nil {
-			installed, err = s.runInsightAt(ctx, other, installedExtensionsSQL, false)
+			installed, err = s.runInsightAt(ctx, d, other, installedExtensionsSQL, false)
 		}
 		if err != nil {
 			log.Printf("postgres extensions %s: reading database %q: %v", d.Name, name, err)

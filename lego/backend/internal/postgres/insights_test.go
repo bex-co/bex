@@ -722,7 +722,7 @@ func TestParameterOverridesIntegration(t *testing.T) {
 // The pg_settings read dials without the session rails; every other insight
 // and the console keep them (TestInsightConnectionKeepsItsReadOnlyRails).
 func TestServerSettingsReadDialsWithoutSessionRails(t *testing.T) {
-	cfg, err := buildQueryConnConfig("postgres://u:p@localhost:5432/db?sslmode=disable",
+	cfg, err := buildQueryConnConfig("postgres://u:p@localhost:5432/db?sslmode=disable", databaseServerTrust{},
 		queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap, serverSettings: true}, true)
 	if err != nil {
 		t.Fatalf("buildQueryConnConfig => %v", err)
@@ -738,7 +738,7 @@ func TestServerSettingsReadDialsWithoutSessionRails(t *testing.T) {
 // to insight SQL (same infrastructure as Query but exercised separately).
 func TestInsightQueryTimeout(t *testing.T) {
 	uri := testDBURI(t)
-	_, err := runReadOnlyQuery(context.Background(), uri, "SELECT pg_sleep(5)",
+	_, err := runReadOnlyQuery(t, uri, "SELECT pg_sleep(5)",
 		queryLimits{statementTimeout: 200 * time.Millisecond, rowCap: 10})
 	if !errors.Is(err, errQueryTimeout) {
 		t.Errorf("insight timeout => %v, want errQueryTimeout", err)
@@ -943,7 +943,7 @@ func TestProcessAndTopQueryViewsCarryRendersColumns(t *testing.T) {
 // insights path can DO. The connection the insight verbs dial must still open
 // read-only with the insights statement timeout pinned at session startup.
 func TestInsightConnectionKeepsItsReadOnlyRails(t *testing.T) {
-	cfg, err := buildQueryConnConfig("postgres://u:p@localhost:5432/db?sslmode=disable",
+	cfg, err := buildQueryConnConfig("postgres://u:p@localhost:5432/db?sslmode=disable", databaseServerTrust{},
 		queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap}, true)
 	if err != nil {
 		t.Fatalf("buildQueryConnConfig => %v", err)

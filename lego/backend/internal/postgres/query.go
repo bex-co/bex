@@ -29,14 +29,12 @@ package postgres
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -260,7 +258,9 @@ func (s *Service) executeAuthorizedQuery(ctx context.Context, db *appv1alpha1.Da
 	if err != nil {
 		return QueryResult{}, err
 	}
-	return s.sqlExecutor()(ctx, uri, sql, lim, readOnly)
+	session := querySession{connString: uri, trust: s.serverTrust(db), lim: lim, readOnly: readOnly, executor: s.queryExecutor}
+	defer session.close(ctx)
+	return session.run(ctx, sql)
 }
 
 // dialURI is a connection Secret's uri as bex-api dials it. The Secret names
@@ -287,14 +287,6 @@ func withHost(uri, host string) string {
 	}
 	u.Host = host
 	return u.String()
-}
-
-// sqlExecutor is the SQL transport: the test seam when set, else pgx.
-func (s *Service) sqlExecutor() queryExecutor {
-	if s.queryExecutor != nil {
-		return s.queryExecutor
-	}
-	return runSQLQuery
 }
 
 // The two limit sets executeAuthorizedQuery runs under: the console's (REST,
@@ -334,7 +326,7 @@ func ConnectionSecret(ctx context.Context, c client.Reader, db *appv1alpha1.Data
 	return &sec, nil
 }
 
-// budget accumulates one of the result-size dimensions runSQLQuery meters
+// budget accumulates one of the result-size dimensions querySession meters
 // (column names, row bytes, raw total, encoded JSON total) and refuses the
 // whole query once its cap is passed — every dimension answers the same
 // errQueryResultTooLarge, so the check belongs in one place.
@@ -425,13 +417,13 @@ func queryRowValues(rows pgx.Rows, typeMap *pgtype.Map, fields []pgconn.FieldDes
 // itself — the read-only default and the server-side statement timeout — so they
 // apply from the first statement rather than depending on a later SET. Every
 // connection bex-api opens to a managed database is built here, and every one
-// is encrypted (requireTLS).
-func buildQueryConnConfig(connString string, lim queryLimits, readOnly bool) (*pgx.ConnConfig, error) {
+// is encrypted and checks the server's certificate (requireVerifiedTLS).
+func buildQueryConnConfig(connString string, trust databaseServerTrust, lim queryLimits, readOnly bool) (*pgx.ConnConfig, error) {
 	cfg, err := pgx.ParseConfig(connString)
 	if err != nil {
 		return nil, errQueryConnClose
 	}
-	requireTLS(cfg)
+	requireVerifiedTLS(cfg, trust)
 	if cfg.RuntimeParams == nil {
 		cfg.RuntimeParams = map[string]string{}
 	}
@@ -449,37 +441,6 @@ func buildQueryConnConfig(connString string, lim queryLimits, readOnly bool) (*p
 	return cfg, nil
 }
 
-// requireTLS leaves cfg with encrypted connection attempts only, as Render's
-// MCP server dials query_render_postgres (render-oss/render-mcp-server #280).
-// CloudNativePG's application Secret carries a uri with no sslmode, which pgx
-// reads as libpq's prefer: TLS first, then the same host again in plaintext,
-// password included, when the handshake fails. The attempts that carry a TLS
-// config are kept as parsed, so a mode that verifies the server (verify-ca,
-// verify-full) still does, and the plaintext ones are dropped. A string with
-// no encrypted attempt at all (sslmode=disable, written or from PGSSLMODE) is
-// dialed as sslmode=require would.
-func requireTLS(cfg *pgx.ConnConfig) {
-	attempts := append([]*pgconn.FallbackConfig{{Host: cfg.Host, Port: cfg.Port, TLSConfig: cfg.TLSConfig}}, cfg.Fallbacks...)
-	encrypted := func(a *pgconn.FallbackConfig) bool { return a.TLSConfig != nil }
-	if !slices.ContainsFunc(attempts, encrypted) {
-		for _, a := range attempts {
-			a.TLSConfig = requireModeTLS(a.Host)
-		}
-	}
-	attempts = slices.DeleteFunc(attempts, func(a *pgconn.FallbackConfig) bool { return !encrypted(a) })
-	cfg.Host, cfg.Port, cfg.TLSConfig, cfg.Fallbacks = attempts[0].Host, attempts[0].Port, attempts[0].TLSConfig, attempts[1:]
-}
-
-// requireModeTLS is the TLS config pgx builds for sslmode=require: the session
-// is encrypted and the server's certificate is not verified.
-func requireModeTLS(host string) *tls.Config {
-	cfg := &tls.Config{InsecureSkipVerify: true}
-	if net.ParseIP(host) == nil {
-		cfg.ServerName = host // SNI is for names only (RFC 6066)
-	}
-	return cfg
-}
-
 // queryFrontend builds the protocol reader that refuses any message body over
 // maxBodyLen before allocating it.
 func queryFrontend(maxBodyLen int) pgconn.BuildFrontendFunc {
@@ -495,7 +456,8 @@ func queryFrontend(maxBodyLen int) pgconn.BuildFrontendFunc {
 // connection details. These failures happened before any SQL ran.
 //
 // pgx tries every address the host resolves to and joins their errors, so what
-// PostgreSQL answered on one is read before another's refused socket.
+// PostgreSQL answered on one, or a certificate refused there, is read before
+// another's refused socket.
 func mapQueryConnectError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
@@ -511,22 +473,13 @@ func mapQueryConnectError(err error) error {
 			return core.Unavailable("the stored credential no longer signs in to the database: its password or login was changed outside bex; change it back or create a new default credential")
 		}
 	}
+	if refused := (*serverCertificateError)(nil); errors.As(err, &refused) {
+		return errQueryConnClose
+	}
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		return core.Unavailable("database connection was refused; retry the query")
 	}
 	return errQueryConnClose
-}
-
-// runSQLQuery dials connString and executes one statement (querySession). In
-// read-only mode the guarantee is layered: default_transaction_read_only=on at
-// session startup and BEGIN READ ONLY block SET transaction_read_write escapes.
-// Writable mode still gets the same statement_timeout, request deadline,
-// single-statement extended protocol, and row cap, but commits the transaction
-// on success.
-func runSQLQuery(ctx context.Context, connString, sql string, lim queryLimits, readOnly bool) (QueryResult, error) {
-	session := querySession{connString: connString, lim: lim, readOnly: readOnly}
-	defer session.close(ctx)
-	return session.run(ctx, sql)
 }
 
 // querySession runs one statement after another at connString over one
@@ -535,8 +488,13 @@ func runSQLQuery(ctx context.Context, connString, sql string, lim queryLimits, r
 // rails of its own (transaction, statement timeout, deadline, result caps), so
 // one that fails or runs long takes nothing from the next. The caller closes
 // it. It is not safe for concurrent use.
+//
+// Read-only is layered: default_transaction_read_only=on at session startup and
+// BEGIN READ ONLY block SET transaction_read_write escapes. A writable session
+// keeps every other rail and commits each statement that succeeds.
 type querySession struct {
 	connString string
+	trust      serverTrustSource // what connString's server may present
 	lim        queryLimits
 	readOnly   bool
 	executor   queryExecutor // Service.queryExecutor, the test seam; nil dials
@@ -548,11 +506,7 @@ func (q *querySession) connect(ctx context.Context) (*pgx.Conn, error) {
 	if q.conn != nil && !q.conn.IsClosed() {
 		return q.conn, nil
 	}
-	cfg, err := buildQueryConnConfig(q.connString, q.lim, q.readOnly)
-	if err != nil {
-		return nil, err
-	}
-	conn, err := pgx.ConnectConfig(ctx, cfg)
+	conn, err := dialDatabase(ctx, q.connString, q.trust, q.lim, q.readOnly)
 	if err != nil {
 		return nil, mapQueryConnectError(err)
 	}
