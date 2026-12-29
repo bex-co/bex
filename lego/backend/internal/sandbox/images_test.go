@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -830,8 +831,8 @@ func TestWithImageWorkingDir(t *testing.T) {
 
 // w3-routine/m828: ImportImage persists cfg.Config.WorkingDir on sandbox_builds
 // (without exposing it on the public Render Build response), and Create passes
-// it as a positional arg to `sh -c` (preserved through Broker.Inject, with zero
-// env vars added) while leaving no-WORKDIR, pre-migration nil, and snapshot
+// it as a positional arg to `sh -c` (preserved through Broker.Inject, with no
+// env var of its own) while leaving no-WORKDIR, pre-migration nil, and snapshot
 // restores unchanged.
 func TestImportImagePersistsWorkingDirAndPassesItToCreate(t *testing.T) {
 	f := newImageFixture(t)
@@ -897,14 +898,14 @@ func TestImportImagePersistsWorkingDirAndPassesItToCreate(t *testing.T) {
 				}
 			}
 
-			// Deny-all create (skips Broker.Inject): zero env vars added.
+			// Deny-all create: the same arguments, and no env var but Render's TLS ones.
 			code, body = f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,"buildId":%q,"networkPolicy":{"default":"deny-all"}}`, f.ws, f.group.ID, b.ID))
 			if err := json.Unmarshal([]byte(body), &sb); code != http.StatusCreated || err != nil {
 				t.Fatalf("create deny-all = %d %s", code, body)
 			}
 			box = f.os.boxes[f.os.idOf(sb.ID)]
-			if len(box.entrypoint) != wantLen || !slices.Equal(box.entrypoint[3:], tc.wantArgs) || len(box.env) != 0 {
-				t.Fatalf("deny-all entrypoint=%q env=%v, want trailing %q and empty env", box.entrypoint, box.env, tc.wantArgs)
+			if len(box.entrypoint) != wantLen || !slices.Equal(box.entrypoint[3:], tc.wantArgs) || !strings.HasSuffix(box.entrypoint[2], "\n"+script) || !maps.Equal(box.env, tlsEnv(false)) {
+				t.Fatalf("deny-all entrypoint=%q env=%v, want the base script last, trailing %q and only the TLS variables", box.entrypoint, box.env, tc.wantArgs)
 			}
 		})
 	}
