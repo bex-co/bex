@@ -107,9 +107,12 @@ func TestStaticSiteOnTheDeployedTraefik(t *testing.T) {
 			t.Errorf("icon offered %s: CE %q ETag %q, want %s under W/%s", offer, resp.Header.Get("Content-Encoding"), resp.Header.Get("ETag"), offer, strong)
 		}
 	}
-	resp, body = get("/app.js", "")
-	if !strings.HasPrefix(resp.Header.Get("ETag"), "W/") || resp.Header.Get("Content-Encoding") != "" || string(body) != string(js) {
-		t.Errorf("script with no Accept-Encoding: %v (%d bytes), want the decoded identity bytes under the weak tag", resp.Header, len(body))
+	// "*" names no coding, as on Render (w8-routine/557).
+	for _, offer := range []string{"", "*"} {
+		resp, body = get("/app.js", offer)
+		if !strings.HasPrefix(resp.Header.Get("ETag"), "W/") || resp.Header.Get("Content-Encoding") != "" || string(body) != string(js) {
+			t.Errorf("script with Accept-Encoding %q: %v (%d bytes), want the identity bytes under the weak tag", offer, resp.Header, len(body))
+		}
 	}
 
 	for i, tc := range []struct{ path, status string }{

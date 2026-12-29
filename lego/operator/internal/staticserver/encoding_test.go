@@ -180,10 +180,10 @@ func TestAutomaticBrotliForEligibleAssets(t *testing.T) {
 		h, _ := newTestHandler(t, Site{}, map[string]Object{
 			key(strings.TrimPrefix(tc.path, "/")): {Body: body, ContentType: tc.ctype},
 		})
-		for _, offer := range []string{"br", "gzip, deflate, br, zstd", "br;q=1, gzip;q=0.5", "BR", "*"} {
+		for _, offer := range []string{"br", "gzip, deflate, br, zstd", "br;q=1, gzip;q=0.5", "BR", "br, *"} {
 			assertBrotli(t, tc.name+" offered "+offer, doWith(h, http.MethodGet, tc.path, brHeader(offer)), body)
 		}
-		for _, offer := range []string{"", "identity", "deflate", "zstd", "br;q=0", "br;q=0, gzip;q=0", "*;q=0", "br;q=bogus", "br;q=2"} {
+		for _, offer := range []string{"", "identity", "deflate", "zstd", "br;q=0", "br;q=0, gzip;q=0", "*", "br;q=0, *", "*;q=0", "br;q=bogus", "br;q=2"} {
 			rec := doWith(h, http.MethodGet, tc.path, brHeader(offer))
 			assertIdentity(t, tc.name+" offered "+strconv.Quote(offer), rec, body)
 			if !hasVaryAcceptEncoding(rec.Header()) {
@@ -211,13 +211,13 @@ func assertGzip(t *testing.T, label string, rec *httptest.ResponseRecorder, want
 func TestGzipForGzipOnlyClients(t *testing.T) {
 	body := repeated("console.log('hello');\n")
 	h, _ := newTestHandler(t, Site{}, map[string]Object{key("big.js"): {Body: body, ContentType: "application/javascript"}})
-	for _, offer := range []string{"gzip", "gzip, deflate", "GZIP", "gzip;q=0.5, br;q=0.1", "br;q=0, gzip", "*;q=0.2, br;q=0"} {
+	for _, offer := range []string{"gzip", "gzip, deflate", "GZIP", "gzip;q=0.5, br;q=0.1", "br;q=0, gzip", "gzip, *"} {
 		assertGzip(t, "offered "+offer, doWith(h, http.MethodGet, "/big.js", brHeader(offer)), body)
 	}
-	for _, offer := range []string{"gzip, br", "br, gzip;q=0.5", "*"} {
+	for _, offer := range []string{"gzip, br", "br, gzip;q=0.5"} {
 		assertBrotli(t, "offered "+offer, doWith(h, http.MethodGet, "/big.js", brHeader(offer)), body)
 	}
-	for _, offer := range []string{"gzip;q=0", "deflate", "zstd", "identity"} {
+	for _, offer := range []string{"gzip;q=0", "deflate", "zstd", "identity", "*;q=0.2, br;q=0"} {
 		assertIdentity(t, "offered "+offer, doWith(h, http.MethodGet, "/big.js", brHeader(offer)), body)
 	}
 	for _, coding := range []string{codingBrotli, codingGzip} {
@@ -886,15 +886,18 @@ func TestBrotliFramingOverHTTP(t *testing.T) {
 	}
 }
 
+// TestNegotiateCoding pins the coding each Accept-Encoding gets. "*" names
+// none, as on Render (captured 2026-12-29, w8-routine/557).
 func TestNegotiateCoding(t *testing.T) {
 	for offer, want := range map[string]string{
 		"br": "br", " br ": "br", "Br": "br", "gzip, br": "br", "br;q=0.001": "br", "br; q=1.0": "br",
-		"br;level=1;q=0.5": "br", "*": "br", "gzip;q=0.5, br;q=0.4": "gzip", "gzip, br;q=0.9": "gzip",
+		"br;level=1;q=0.5": "br", "br, *": "br", "gzip;q=0.5, br;q=0.4": "gzip", "gzip, br;q=0.9": "gzip",
 		"gzip": "gzip", "GZIP": "gzip", "x-gzip": "gzip", "gzip, deflate": "gzip", "gzip;q=0.001": "gzip",
-		"br;q=0, gzip": "gzip", "br;q=0, *": "gzip", "gzip, *;q=0.1": "gzip", "deflate, gzip;q=0.8": "gzip",
+		"br;q=0, gzip": "gzip", "gzip, *;q=0.1": "gzip", "gzip;q=0.5, *": "gzip", "deflate, gzip;q=0.8": "gzip",
 		"": "", "identity": "", "deflate": "", "zstd": "", "br;q=0": "", "br;Q=0.000": "", "gzip;q=0": "",
+		"*": "", "*;q=0.5": "", "br;q=0, *": "", "gzip;q=0, *": "", "identity, *": "",
 		"*;q=0": "", "br;q=": "", "br;q=NaN": "", "br;q=-1": "", "gzip;q=NaN": "", "brotli": "",
-		"br;q=0, gzip;q=0": "", "gzip;q=0, *": "br", "gzip;q=0, deflate": "",
+		"br;q=0, gzip;q=0": "", "gzip;q=0, deflate": "",
 	} {
 		if got := negotiateCoding(http.Header{"Accept-Encoding": {offer}}); got != want {
 			t.Errorf("negotiateCoding(%q) = %q, want %q", offer, got, want)

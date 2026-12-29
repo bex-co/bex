@@ -168,11 +168,13 @@ func compressionOf(contentType string) compression {
 
 // negotiateCoding picks the content coding for the request's Accept-Encoding
 // (RFC 9110 §12.5.3): br or gzip, whichever the client weights higher, br at
-// equal weight; "" for identity. An explicit entry decides for its coding; else
-// a "*" entry does. An unparseable weight counts as zero, so a malformed offer
-// gets the always-acceptable identity representation.
+// equal weight; "" for identity. A "*" entry names no coding, as Render's edge
+// reads it: a client that names neither br nor gzip gets the identity body,
+// whatever it says of any coding (captured 2026-12-29 on vue and hugo
+// .onrender.com, w8-routine/557). An unparseable weight counts as zero, so a
+// malformed offer gets the always-acceptable identity representation.
 func negotiateCoding(header http.Header) string {
-	brQ, gzipQ, starQ := -1.0, -1.0, -1.0 // -1: not listed
+	var brQ, gzipQ float64
 	for _, line := range header.Values("Accept-Encoding") {
 		for member := range strings.SplitSeq(line, ",") {
 			coding, params, _ := strings.Cut(member, ";")
@@ -181,16 +183,8 @@ func negotiateCoding(header http.Header) string {
 				brQ = qvalue(params)
 			case codingGzip, "x-gzip":
 				gzipQ = qvalue(params)
-			case "*":
-				starQ = qvalue(params)
 			}
 		}
-	}
-	if brQ < 0 {
-		brQ = starQ
-	}
-	if gzipQ < 0 {
-		gzipQ = starQ
 	}
 	switch {
 	case brQ > 0 && brQ >= gzipQ:

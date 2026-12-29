@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 05:40:00 -0800
+Subject: [PATCH 20/20] middlewares/compress, proxy/httputil: read "*" as
+ naming no coding, as Render's edge does
+
+Cloudflare, in front of Render's proxy, reads only the codings a client
+names: to an Accept-Encoding of "*", alone, at a weight or beside other
+codings, it decodes an answer the app encoded in a coding the client does
+not name, and names no coding on a HEAD's (go-httpbin.onrender.com's /gzip,
+/deflate and /response-headers and httpbin-1.onrender.com's /brotli,
+2026-12-29 13:18-13:19 UTC, bex w8-routine/557,
+docs/render-artifacts/edge-headers.md). The proxy read "*" as RFC 9110
+does, as every coding not named, and passed the app's gzip or br on, and a
+body that is no deflate under that name; and the compress middleware named
+gzip on the HEAD of an answer the proxy decoded.
+
+The proxy's takesCoding now asks for the coding's name, as the
+middleware's does, and a HEAD's answer is given gzip only where the client
+names it, as the gzip handler gives a GET's.
+---
+ pkg/middlewares/compress/compress.go     |  5 +++--
+ pkg/middlewares/compress/decoded_test.go |  8 +++++++-
+ pkg/proxy/httputil/edgedecode.go         | 21 +++++++--------------
+ pkg/proxy/httputil/edgedecode_test.go    | 15 ++++++++++++---
+ 4 files changed, 29 insertions(+), 20 deletions(-)
+
+diff --git a/pkg/middlewares/compress/compress.go b/pkg/middlewares/compress/compress.go
+index 4a615fc9..547a04a0 100644
+--- a/pkg/middlewares/compress/compress.go
++++ b/pkg/middlewares/compress/compress.go
+@@ -145,9 +145,10 @@ func (c *compress) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 
+ 	if req.Method == http.MethodHead {
+ 		// bex: a HEAD's answer the proxy decoded names the gzip a GET's
+-		// would get (w8-routine/540).
++		// would get (w8-routine/540), which the gzip handler gives a client
++		// that names gzip, and none that names only "*" (w8-routine/557).
+ 		if acceptEncoding, ok := req.Header[acceptEncodingHeader]; ok {
+-			vw.headGzip = c.getCompressionEncoding(acceptEncoding) == gzipName
++			vw.headGzip = c.getCompressionEncoding(acceptEncoding) == gzipName && takesCoding(acceptEncoding, gzipName)
+ 		}
+ 		c.next.ServeHTTP(rw, req)
+ 		return
+diff --git a/pkg/middlewares/compress/decoded_test.go b/pkg/middlewares/compress/decoded_test.go
+index bcccedbb..b3013929 100644
+--- a/pkg/middlewares/compress/decoded_test.go
++++ b/pkg/middlewares/compress/decoded_test.go
+@@ -23,7 +23,8 @@ import (
+ // Cloudflare sends what it decodes, and the bytes of a body that did not
+ // decode keep their length when nothing encodes them again. A HEAD's answer
+ // it decoded names the gzip a GET's would get, with no length, and one it
+-// passed on keeps the app's coding and length. Every such answer keeps
++// passed on keeps the app's coding and length. "*" names no gzip (bex
++// w8-routine/557, 2026-12-29). Every such answer keeps
+ // Cloudflare's vary, and none is typed by its body.
+ func TestAnswerTheProxyDecoded(t *testing.T) {
+ 	text := strings.Repeat(`{"probe": "bex decoded"}`+"\n", 20)
+@@ -41,6 +42,8 @@ func TestAnswerTheProxyDecoded(t *testing.T) {
+ 		{desc: "decoded, to gzip", acceptEncoding: "gzip, deflate", wantGzip: true, wantFraming: framedChunked},
+ 		{desc: "decoded, to no encoding", wantFraming: framedChunked},
+ 		{desc: "decoded, to br", acceptEncoding: "br", wantFraming: framedChunked},
++		{desc: "decoded, to any coding", acceptEncoding: "*", wantFraming: framedChunked},
++		{desc: "decoded, to gzip and any coding", acceptEncoding: "gzip, *", wantGzip: true, wantFraming: framedChunked},
+ 		{desc: "decoded, a 500 to gzip", acceptEncoding: "gzip", status: http.StatusInternalServerError, wantFraming: framedChunked},
+ 		{desc: "decoded, an image to gzip", acceptEncoding: "gzip", contentType: "image/png", wantFraming: framedChunked},
+ 		{desc: "decoded, no type, to gzip", acceptEncoding: "gzip", contentType: "-", wantFraming: framedChunked},
+@@ -49,6 +52,9 @@ func TestAnswerTheProxyDecoded(t *testing.T) {
+ 		{desc: "deflate passed on, to gzip", acceptEncoding: "gzip", appEncoding: "deflate", sized: true, wantFraming: framedLength},
+ 		{desc: "HEAD, decoded, to gzip", method: http.MethodHead, acceptEncoding: "gzip", wantGzip: true, wantFraming: framedNone},
+ 		{desc: "HEAD, decoded, to gzip at no weight", method: http.MethodHead, acceptEncoding: "gzip;q=0, deflate", wantFraming: framedNone},
++		{desc: "HEAD, decoded, to any coding", method: http.MethodHead, acceptEncoding: "*", wantFraming: framedNone},
++		{desc: "HEAD, decoded, to any coding but gzip", method: http.MethodHead, acceptEncoding: "gzip;q=0, *", wantFraming: framedNone},
++		{desc: "HEAD, decoded, to gzip and any coding", method: http.MethodHead, acceptEncoding: "gzip, *", wantGzip: true, wantFraming: framedNone},
+ 		{desc: "HEAD, decoded, to no encoding", method: http.MethodHead, wantFraming: framedNone},
+ 		{desc: "HEAD, decoded, to br", method: http.MethodHead, acceptEncoding: "br", wantFraming: framedNone},
+ 		{desc: "HEAD, decoded, an image to gzip", method: http.MethodHead, acceptEncoding: "gzip", contentType: "image/png", wantFraming: framedNone},
+diff --git a/pkg/proxy/httputil/edgedecode.go b/pkg/proxy/httputil/edgedecode.go
+index 0e2fcb44..393a365a 100644
+--- a/pkg/proxy/httputil/edgedecode.go
++++ b/pkg/proxy/httputil/edgedecode.go
+@@ -250,27 +250,20 @@ func (b *edgeBody) Close() error {
+ }
+ 
+ // takesCoding reports whether a request's Accept-Encoding values take
+-// coding, as RFC 9110 reads them: named, in any case, with a weight above
+-// zero, or, when not named, "*" with one.
++// coding, as Render's edge reads them: named, in any case, with a weight
++// above zero. "*" names no coding, where RFC 9110 has it stand for every one
++// not named (go-httpbin.onrender.com's /gzip and httpbin-1.onrender.com's
++// /brotli, 2026-12-29, bex w8-routine/557).
+ func takesCoding(values []string, coding string) bool {
+-	named, takes, star := false, false, false
+ 	for _, v := range values {
+ 		for member := range strings.SplitSeq(v, ",") {
+ 			name, params, _ := strings.Cut(member, ";")
+-			name = textproto.TrimString(name)
+-			switch {
+-			case strings.EqualFold(name, coding):
+-				named = true
+-				takes = takes || weighted(params)
+-			case name == "*":
+-				star = star || weighted(params)
++			if strings.EqualFold(textproto.TrimString(name), coding) && weighted(params) {
++				return true
+ 			}
+ 		}
+ 	}
+-	if named {
+-		return takes
+-	}
+-	return star
++	return false
+ }
+ 
+ // weighted reports whether an Accept-Encoding member's parameters give it a
+diff --git a/pkg/proxy/httputil/edgedecode_test.go b/pkg/proxy/httputil/edgedecode_test.go
+index ef787ff2..82e5c258 100644
+--- a/pkg/proxy/httputil/edgedecode_test.go
++++ b/pkg/proxy/httputil/edgedecode_test.go
+@@ -130,21 +130,27 @@ func TestProxyDecodesAsRenderEdge(t *testing.T) {
+ 		{desc: "br at no weight", path: "/br", acceptEncoding: "br;q=0, gzip", wantBody: decoded},
+ 		{desc: "gzip, to gzip", path: "/gzip", acceptEncoding: "gzip", wantEncoding: "gzip", wantBody: raw, wantLength: true},
+ 		{desc: "gzip, to GZIP", path: "/gzip", acceptEncoding: "GZIP", wantEncoding: "gzip", wantBody: raw, wantLength: true},
+-		{desc: "gzip, to any coding", path: "/gzip", acceptEncoding: "*", wantEncoding: "gzip", wantBody: raw, wantLength: true},
++		{desc: "gzip, to any coding", path: "/gzip", acceptEncoding: "*", wantBody: decoded},
++		{desc: "gzip, to any coding but br", path: "/gzip", acceptEncoding: "br;q=0, *", wantBody: decoded},
++		{desc: "gzip, to gzip and any coding", path: "/gzip", acceptEncoding: "gzip, *", wantEncoding: "gzip", wantBody: raw, wantLength: true},
++		{desc: "br, to any coding", path: "/br", acceptEncoding: "*", wantBody: decoded},
+ 		{desc: "gzip, to deflate", path: "/gzip", acceptEncoding: "deflate", wantBody: decoded},
+ 		{desc: "gzip, to identity", path: "/gzip", acceptEncoding: "identity", wantBody: decoded},
+ 		{desc: "gzip at no weight", path: "/gzip", acceptEncoding: "gzip;q=0", wantBody: decoded},
+ 		{desc: "gzip at no weight beside any coding", path: "/gzip", acceptEncoding: "*, gzip; q=0.000", wantBody: decoded},
+ 		{desc: "HEAD of gzip, to no encoding", method: http.MethodHead, path: "/gzip"},
+ 		{desc: "HEAD of gzip, to gzip", method: http.MethodHead, path: "/gzip", acceptEncoding: "gzip", wantEncoding: "gzip", wantLength: true},
++		{desc: "HEAD of gzip, to any coding", method: http.MethodHead, path: "/gzip", acceptEncoding: "*"},
+ 		{desc: "HEAD of deflate, to gzip", method: http.MethodHead, path: "/deflate", acceptEncoding: "gzip"},
+ 		{desc: "deflate that does not decode, to no encoding", path: "/fake?ce=deflate", wantBody: raw, wantLength: true},
+ 		{desc: "deflate that does not decode, to deflate", path: "/fake?ce=deflate", acceptEncoding: "deflate", wantBody: raw, wantLength: true},
+ 		{desc: "deflate that does not decode, to gzip", path: "/fake?ce=deflate", acceptEncoding: "gzip", wantEncoding: "deflate", wantBody: raw, wantLength: true},
+ 		{desc: "deflate that does not decode, to a browser", path: "/fake?ce=deflate", acceptEncoding: "gzip, deflate, br, zstd", wantEncoding: "deflate", wantBody: raw, wantLength: true},
++		{desc: "deflate that does not decode, to any coding", path: "/fake?ce=deflate", acceptEncoding: "*", wantBody: raw, wantLength: true},
+ 		{desc: "gzip that does not decode, to no encoding", path: "/fake?ce=gzip", wantBody: raw, wantLength: true},
+ 		{desc: "gzip that does not decode, to deflate", path: "/fake?ce=gzip", acceptEncoding: "deflate", wantBody: raw, wantLength: true},
+ 		{desc: "br that does not decode, to gzip", path: "/fake?ce=br", acceptEncoding: "gzip", wantBody: raw, wantLength: true},
++		{desc: "gzip that does not decode, to any coding", path: "/fake?ce=gzip", acceptEncoding: "*", wantBody: raw, wantLength: true},
+ 		{desc: "gzip that does not decode, to gzip", path: "/fake?ce=gzip", acceptEncoding: "gzip", wantEncoding: "gzip", wantBody: raw, wantLength: true},
+ 		{desc: "gzip that does not decode, to a browser", path: "/fake?ce=gzip", acceptEncoding: "gzip, deflate, br, zstd", wantEncoding: "gzip", wantBody: raw, wantLength: true},
+ 		{desc: "br that does not decode, to br", path: "/fake?ce=br", acceptEncoding: "br", wantBody: raw, wantLength: true},
+@@ -262,7 +268,8 @@ func TestProxyDecodesAStreamAsItComes(t *testing.T) {
+ 	}
+ }
+ 
+-// TestTakesCoding reads Accept-Encoding as RFC 9110 does.
++// TestTakesCoding reads Accept-Encoding as Render's edge does: "*" names no
++// coding (bex w8-routine/557).
+ func TestTakesCoding(t *testing.T) {
+ 	for _, test := range []struct {
+ 		values []string
+@@ -278,8 +285,10 @@ func TestTakesCoding(t *testing.T) {
+ 		{[]string{"gzip; Q=0.0"}, "gzip", false},
+ 		{[]string{"gzip;level=1;q=0"}, "gzip", false},
+ 		{[]string{"gzip;q=x"}, "gzip", true},
+-		{[]string{"*"}, "br", true},
++		{[]string{"*"}, "br", false},
+ 		{[]string{"*;q=0"}, "br", false},
++		{[]string{"gzip;q=0, *"}, "br", false},
++		{[]string{"br, *;q=0"}, "br", true},
+ 		{[]string{"*, br;q=0"}, "br", false},
+ 		{[]string{"br;q=0, *"}, "br", false},
+ 		{[]string{"gzip, deflate, br, zstd"}, "br", true},

@@ -408,6 +408,12 @@
 # Range still read the gzip that stands for Render's proxy's coding, which does
 # not look at the field (w8-routine/555).
 #
+# traefik-patches/0020-middlewares-compress-proxy-httputil-read-any-coding-as-naming-none-as-render-s-edge-does.patch
+# has the proxy and the compress middleware read "*" in an Accept-Encoding as
+# naming no coding, as Render's edge does: an answer the app encoded is decoded
+# for a client that names none of its coding, "*" or not, and a HEAD's then
+# names no gzip (w8-routine/557).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #

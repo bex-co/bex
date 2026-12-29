@@ -455,7 +455,7 @@ A suspended web service's `503` read `content-length: 256` over HTTP/2 on 2026-1
 
 ## An answer the app encoded (w8-routine/540)
 
-**Captured:** 2026-12-27 10:36–10:42 UTC on `go-httpbin.onrender.com` and `httpbin-1.onrender.com` (gunicorn), `curl` 8.5.0 over HTTP/1.1, and HTTP/2 for three rows, each request once, with no `Accept-Encoding`, `gzip`, `gzip, deflate`, `deflate`, `br`, `identity`, `gzip;q=0` and a browser's `gzip, deflate, br, zstd`. The rows of a body that does not decode were read again, to `br`, `gzip, br` and `*` too, on 2026-12-29 03:25–03:46 UTC ([w8-routine/550](../../.pm/w8-routine/done/550.md)).
+**Captured:** 2026-12-27 10:36–10:42 UTC on `go-httpbin.onrender.com` and `httpbin-1.onrender.com` (gunicorn), `curl` 8.5.0 over HTTP/1.1, and HTTP/2 for three rows, each request once, with no `Accept-Encoding`, `gzip`, `gzip, deflate`, `deflate`, `br`, `identity`, `gzip;q=0` and a browser's `gzip, deflate, br, zstd`. The rows of a body that does not decode were read again, to `br`, `gzip, br` and `*` too, on 2026-12-29 03:25–03:46 UTC ([w8-routine/550](../../.pm/w8-routine/done/550.md)). The rows to `*` were read again on 2026-12-29 13:18–13:19 UTC, each shape twice, all agreeing ([w8-routine/557](../../.pm/w8-routine/557.md)).
 
 Render's edge, Cloudflare, asks the app for `gzip, br` whatever the client named (go-httpbin's `/deflate` echoed `Accept-Encoding: gzip, br` to a client that named none and to one that named `gzip, deflate`), as its [compression documentation](https://developers.cloudflare.com/speed/optimization/content/compression/) says. It passes an answer the app encoded on as it came only when its coding is `gzip` or `br` and the client takes it, and decodes every other answer in a coding it knows, a `deflate` or `zstd` one for every client:
 
@@ -479,7 +479,8 @@ Render's edge, Cloudflare, asks the app for `gzip, br` whatever the client named
 | `=br` or `=zstd` to `br`, `gzip, br` or a browser's | the bytes brotli-encoded, chunked, an `ETag` weak and no `Accept-Ranges`, over HTTP/2 and to a `Range` too; `=br` on `image/png` to `br` or a browser's: the bytes with their length and no `Content-Encoding` |
 | `=gzip` to `gzip`, `gzip, br` or a browser's | as it came, `Content-Encoding: gzip`, its length and its `ETag`: Cloudflare does not look at a gzip body the client takes |
 | `HEAD` of `=br` to `br` or a browser's | the app's `Content-Encoding: br` |
-| `/gzip` and gunicorn's `/brotli` to `*` | decoded, chunked: `*` names no coding |
+| `/gzip` and gunicorn's `/brotli` to `*`, `*;q=0`, `*;q=0.5`, `gzip;q=0, *`, `br;q=0, *`, `identity, *`, `deflate, *` and `zstd, *`, over HTTP/2 too, and `/gzip` to `*` with a `Range` | decoded, chunked: `*` names no coding, and every other row reads to `*` as to no `Accept-Encoding`, a `HEAD`'s and a body that does not decode too |
+| the same to `gzip, *` and `br, *` | as to `gzip` and to `br` |
 | the same under `Cache-Control: no-transform` | [§ An answer with `no-transform`](#an-answer-with-no-transform-w8-routine555): the app's coding still goes, and Cloudflare encodes nothing again |
 | `HEAD /html` to `gzip`, a type Render's proxy compresses that the app did not encode | no `Content-Encoding` |
 
