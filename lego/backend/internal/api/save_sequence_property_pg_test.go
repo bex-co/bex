@@ -45,6 +45,7 @@ const (
 	stepBuilding = "push, which still builds"
 	stepUnpicked = "deploy the operator has not adopted"
 	stepAdopt    = "adopt"
+	stepAgain    = "deploy_only"
 )
 
 // sequenceDeploy is a deploy of the model: its row, the step or save that
@@ -64,8 +65,8 @@ type sequenceDeploy struct {
 func (d *sequenceDeploy) shipsCode() bool { return d != nil && d.kind == stepDeploy }
 
 // saveSequenceModel is what a service runs, as w34-routine/649, w6/m1170,
-// w6/445, w7/m1097 and w7/127 say it should, after each step of a sequence of deploys, rollbacks,
-// cancels and saves. Build n is commit n, and a prebuilt image's digest n, pulled from
+// w6/445, w7/m1097, w7/127 and w7/130 say it should, after each step of a
+// sequence of deploys, rollbacks, cancels and saves. Build n is commit n, and a prebuilt image's digest n, pulled from
 // tag 1.n by a standard deploy or 2.n by an imageUrl deploy.
 type saveSequenceModel struct {
 	live    int               // the build that serves
@@ -91,13 +92,13 @@ func (m *saveSequenceModel) runs(save string) int {
 }
 
 // pinned is the commit a build checks out: the last standard deploy's, or the
-// newest canceled one's while it is the pin, unless a rollback since then
-// that neither failed nor was canceled brought back its target's.
+// newest canceled one's while it is the pin, unless a rollback or a deploy_only
+// since then that neither failed nor was canceled brought back its target's.
 func (m *saveSequenceModel) pinned() int {
 	canceled := 0
 	for i := len(m.history) - 1; i >= 0; i-- {
 		switch d := m.history[i]; {
-		case d.kind == stepRollback:
+		case d.kind == stepRollback || d.kind == stepAgain:
 			if d.ended != store.DeployUpdateFailed && d.ended != store.DeployCanceled {
 				return d.build
 			}
@@ -154,7 +155,8 @@ func sequenceBuild(s string) int {
 // each Overlapping Deploy Policy. Behind a rollback or an imageUrl deploy in
 // flight a save waits, and under Override it cancels that deploy: it runs the
 // build that was live, or the one the rollback was bringing back, which then
-// stands as if the rollback had gone live. It waits behind a push too, and runs what one
+// stands as if the rollback had gone live. A deploy_only there is like the
+// rollback. It waits behind a push too, and runs what one
 // made once the push has ended runs: not the push's code when it was canceled. A push can wait behind any deploy, adopted or
 // not, and a save that takes its place ships it. After every save the build the played operator runs and the
 // build its deploy names are the model's, after every step servingImage is,
@@ -250,7 +252,7 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 	// saveRan checks d, the deploy of save, which has its release: it runs and
 	// names the build the model says, and then goes live.
 	// ships is the build of the push whose place it took, 0 for none, and as is
-	// that deploy's kind: a push, or a rollback under Override.
+	// that deploy's kind: a push, or a rollback or a deploy_only under Override.
 	saveRan := func(save string, d store.Deploy, ships int, as string) {
 		t.Helper()
 		want, kind := m.runs(save), save
@@ -359,6 +361,9 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 			if len(targets) > 0 {
 				choices = append(choices, stepRollback)
 			}
+			if !image && !r.service.linked {
+				choices = append(choices, stepAgain)
+			}
 		default:
 			choices = []string{stepPush, stepPush, stepCancel, stepFail, stepLive}
 			unpicked := m.ahead.kind == stepDeploy && !m.ahead.rolls && c.app(t, c.id).Status.ReleaseGeneration < m.ahead.deploy.Generation
@@ -373,6 +378,9 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 			if m.waiting != nil && m.waiting.build == 0 && m.ahead.shipsCode() && !unpicked {
 				// The save's build depends on how the push ends: end it often.
 				choices = append(choices, stepCancel, stepCancel, stepCancel, stepFail, stepFail, stepLive)
+			}
+			if !image && !r.service.linked && policy == store.OverlapOverride {
+				choices = append(choices, stepAgain, stepAgain)
 			}
 		}
 		step := choices[rng.IntN(len(choices))]
@@ -390,6 +398,22 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 			if !image {
 				c.autoDeployOn(t)
 			}
+		case stepAgain:
+			// It runs the newest deploy's code, on a stored build of it or by
+			// building it, as a standard deploy does.
+			again := m.history[len(m.history)-1].build
+			if m.ahead != nil {
+				m.ahead.ended = store.DeployCanceled
+			}
+			callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id, "deployMode": "deploy_only"})
+			runs, kind := c.runs(c.app(t, c.id)), stepAgain
+			if got := sequenceBuild(runs); got != again {
+				fatal("deploy_only runs %s, want build %d", runs, again)
+			}
+			if strings.HasPrefix(runs, "builds ") {
+				kind = stepDeploy
+			}
+			start(kind, again)
 		case stepRestart:
 			callTool[any](t, r.session, "restart_service", map[string]any{"serviceId": c.id})
 			start(stepRestart, m.live)
@@ -474,8 +498,8 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 				ships = m.waiting.build
 			case m.ahead.shipsCode() && policy == store.OverlapOverride:
 				ships = m.ahead.build // under Wait, how the push ends decides
-			case m.ahead != nil && m.ahead.kind == stepRollback && policy == store.OverlapOverride:
-				ships, as = m.ahead.build, stepRollback
+			case m.ahead != nil && (m.ahead.kind == stepRollback || m.ahead.kind == stepAgain) && policy == store.OverlapOverride:
+				ships, as = m.ahead.build, m.ahead.kind
 			}
 			c.save, c.mutation = step, r.mutation(tableSaveNamed(step))
 			saved := r.save(t, &c)

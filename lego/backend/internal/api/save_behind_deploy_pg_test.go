@@ -844,10 +844,11 @@ func TestPGASaveAfterAStandardDeployThatNeverServed(t *testing.T) {
 // setting that has to build builds that build's commit, and nothing else
 // builds, whether or not the operator had adopted the rollback. A second save,
 // which cancels the first one's deploy, runs it too, and so does a setting that
-// builds once that is live. An image deploy in progress is canceled as well,
-// and the build that was live runs (w6/445).
+// builds once that is live. A deploy_only that had itself canceled the rollback
+// changes none of that (w7/130). An image deploy in progress is canceled as
+// well, and the build that was live runs (w6/445).
 func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
-	const rollback, imageURL = "a rollback", "an imageUrl deploy"
+	const rollback, deployOnly, imageURL = "a rollback", "a deploy_only that canceled a rollback", "an imageUrl deploy"
 	for _, service := range tableServices {
 		t.Run(service.name, func(t *testing.T) {
 			r := newSaveRig(t, service)
@@ -861,8 +862,11 @@ func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
 				adopted bool
 			}
 			behinds := []string{rollback}
-			if service.image {
+			switch {
+			case service.image:
 				behinds = append(behinds, imageURL)
+			case !service.linked: // whose deploy_only is a standard deploy
+				behinds = append(behinds, deployOnly)
 			}
 			r.build(t, 1)
 			var cells []cell
@@ -889,11 +893,18 @@ func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
 			for _, c := range cells {
 				t.Run(fmt.Sprintf("%s behind %s, adopted %v", c.save, c.behind, c.adopted), func(t *testing.T) {
 					runs := 1
-					if c.behind == rollback {
-						callTool[any](t, r.session, "rollback_deploy", map[string]any{"serviceId": c.id, "deployId": c.first.ID})
-					} else {
+					if c.behind == imageURL {
 						runs = 3
 						callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id, "imageUrl": "docker.io/library/nginx:1.29"})
+					} else {
+						callTool[any](t, r.session, "rollback_deploy", map[string]any{"serviceId": c.id, "deployId": c.first.ID})
+					}
+					if c.behind == deployOnly {
+						if c.adopted {
+							c.start(t)
+							c.adopt(t, r.image(c.name, runs))
+						}
+						callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id, "deployMode": "deploy_only"})
 					}
 					ahead := c.deploys(t)[0]
 					if c.adopted {
@@ -903,9 +914,9 @@ func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
 					if !service.image {
 						c.autoDeployOn(t)
 					}
-					n := 2
-					if c.behind == rollback {
-						n = 1
+					n := 1
+					if c.behind == imageURL {
+						n = 2
 					}
 					want := r.image(c.name, n)
 					if c.save == saveBuilds || (c.save == saveVar && !service.image && !service.linked) {
@@ -926,11 +937,59 @@ func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
 						ahead = saved
 					}
 					r.ran(t, c.saveCell, saved, n, want)
-					if building := r.mutation(tableSaveNamed(saveBuilds)); building != "" && c.behind == rollback {
+					if building := r.mutation(tableSaveNamed(saveBuilds)); building != "" && c.behind != imageURL {
 						c.adopt(t, r.image(c.name, n))
 						c.save, c.mutation = saveBuilds, building
 						r.ran(t, c.saveCell, r.save(t, &c.saveCell), n, "builds "+r.commit(n))
 					}
+				})
+			}
+		})
+	}
+}
+
+// w7/130: a deploy_only can select a build that never went live, the one a push
+// it canceled had made. A save that cancels the deploy_only ships that build,
+// or its commit when it has to build, over a live rollback too.
+func TestPGASaveBehindADeployOnlyOfAPushThatNeverServed(t *testing.T) {
+	for _, overRollback := range []bool{false, true} {
+		t.Run(fmt.Sprintf("over a live rollback: %v", overRollback), func(t *testing.T) {
+			r := newEarlierWork(t, "docker")
+			t.Parallel()
+			if err := r.st.SetOverlappingDeployPolicy(r.ctx, r.owner, store.OverlapOverride); err != nil {
+				t.Fatal(err)
+			}
+			for _, save := range tableSaves {
+				t.Run(save.name, func(t *testing.T) {
+					r.push(1)
+					c, _ := r.cell(t, save)
+					r.push(2)
+					callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id})
+					c.deployed(t, r.image(c.name, 2))
+					if overRollback {
+						callTool[any](t, r.session, "rollback_deploy", map[string]any{"serviceId": c.id, "deployId": c.first.ID})
+						c.deployed(t, r.image(c.name, 1))
+					}
+					c.autoDeployOn(t) // for this service alone
+					defer gql(t, r.h, fmt.Sprintf(`mutation { setAutoDeploy(id:%q, enabled:false) { id } }`, c.id))
+
+					n := r.ships(t, c)
+					want := r.image(c.name, n)
+					push := c.start(t)
+					a := c.app(t, c.id)
+					a.Status.ArtifactImage, a.Status.ArtifactFingerprint, a.Status.ReleaseArtifactFingerprint = want, "built", "built"
+					if err := r.cl.Update(r.ctx, a); err != nil {
+						t.Fatal(err)
+					}
+					c.adopt(t, want)
+					callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id, "deployMode": "deploy_only"})
+					if got := c.runs(c.app(t, c.id)); got != want || c.deploy(t, push.ID).Status != store.DeployCanceled {
+						t.Fatalf("deploy_only runs %s, want %s in place of the push", got, want)
+					}
+					if c.save == saveBuilds {
+						want = "builds " + r.commit(n)
+					}
+					r.ran(t, c, r.save(t, &c), n, want)
 				})
 			}
 		})

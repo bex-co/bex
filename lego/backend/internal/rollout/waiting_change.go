@@ -188,7 +188,8 @@ func runsImage(d *store.Deploy, image string) bool {
 // new deploy cancels the one in progress ("Immediately cancel the in-progress
 // deploy and start the new one", render.com/docs/deploys). A save that cancels a
 // rollback runs the build it was bringing back, as Render's API does (w7/127,
-// docs/render-artifacts/save-behind-a-push.md). The build an image deploy or a
+// docs/render-artifacts/save-behind-a-push.md), and one that cancels a
+// deploy_only runs its build (w7/130). The build an image deploy or a
 // Restart in progress selected never serves, so a save there runs the build
 // that was live (w6/445). rollingRelease tells them apart.
 func overrides(a *appv1alpha1.App) bool {

@@ -120,8 +120,8 @@ func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, be
 // selection that serves is left to it, and so is one that still rolls out when
 // the change did not wait for it (waitsForOutcome), which runs the live build
 // too. Under Override this release ends the one that rolls out: it selects the
-// build of a rollback it takes over, which the operator may not have adopted
-// yet, and the live build otherwise (rollingRelease).
+// build of a rollback or a deploy_only it takes over, which the operator may not
+// have adopted yet, and the live build otherwise (rollingRelease).
 //
 // A standard deploy in force selected nothing, and its build is the artifact
 // the operator has, or the commit spec.buildCommit pins: when it was canceled,
@@ -255,10 +255,12 @@ func rollbackStands(rows []store.Deploy, d store.Deploy, commit string) bool {
 }
 
 // carriesCode reports that d ran the code of the deploy before it: a Restart,
-// a rerun of a stored build (which records its image), or a saved change, but
-// not one that names the pinned commit, which "Save, rebuild, and deploy" does.
+// a rerun of a stored build (which records its image), or a saved change. One
+// of the last two that names the pinned commit brought it instead: "Save,
+// rebuild, and deploy" does, and so does a deploy_only of a push it canceled,
+// over a rollback that still serves (w7/130).
 func carriesCode(d store.Deploy, pin string) bool {
-	return d.Trigger == store.TriggerRestart || d.Image != "" || (isSavedChange(d) && d.Commit != pin)
+	return d.Trigger == store.TriggerRestart || (d.Commit != pin && (d.Image != "" || isSavedChange(d)))
 }
 
 // rollbackCommit is the commit rollback d of a service built from repo runs. A

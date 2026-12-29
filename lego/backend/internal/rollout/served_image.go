@@ -208,17 +208,28 @@ func (t *Tracker) selectedRelease(ctx context.Context, lister DeployLister, appI
 // rollingRelease is the open deploy among rows whose release selects ref, when
 // a release written to a now runs that deploy's build or waits for it, else
 // nil. Under Override the new release cancels it, and takes over only a
-// rollback in progress, or a saved change in progress, which can have taken one
-// over itself: the rollback is what the customer asked for last (w7/127). An
-// image deploy or a Restart it cancels leaves the live build (w6/445).
+// rollback or a deploy_only in progress, or a saved change in progress, which
+// can have taken one over itself: its code is what the customer asked for last
+// (w7/127, w7/130). An image deploy or a Restart it cancels leaves the live
+// build (w6/445).
 func rollingRelease(rows []store.Deploy, a *appv1alpha1.App, ref *appv1alpha1.ReleaseConfigReference) *store.Deploy {
 	i := slices.IndexFunc(rows, func(d store.Deploy) bool {
 		return d.Generation == ref.Generation && store.IsOpenDeployStatus(d.Status)
 	})
-	if i < 0 || (overrides(a) && (!inProgress(rows[i]) || (rows[i].RollbackOf == "" && !isSavedChange(rows[i])))) {
+	if i < 0 {
+		return nil
+	}
+	if d := rows[i]; overrides(a) && (!inProgress(d) || (d.RollbackOf == "" && !isSavedChange(d) && !redeploysBuild(d, a))) {
 		return nil
 	}
 	return &rows[i]
+}
+
+// redeploysBuild reports whether d, a deploy of a whose release selects its
+// image, is a deploy_only: on a service built from its own repository no other
+// deploy that someone triggers selects one, and an image deploy is refused.
+func redeploysBuild(d store.Deploy, a *appv1alpha1.App) bool {
+	return buildsOwnRepo(a) && slices.Contains([]string{store.TriggerAPI, store.TriggerManual, store.TriggerDeployHook}, d.Trigger)
 }
 
 // isSavedChange reports whether d deployed a saved setting, environment or
