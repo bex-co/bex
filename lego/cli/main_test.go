@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/cli/internal/bridge"
-	"github.com/bex-co/bex/lego/cli/internal/desktop"
 	"github.com/render-oss/cli/pkg/analytics"
 )
 
@@ -168,9 +167,9 @@ func TestBexBinarySendsAnAPIKeyAsTheBearer(t *testing.T) {
 
 // w8-routine/481: Render's docs have its users export their Render API key as
 // RENDER_API_KEY. bex never sends such a key: `login` starts the device flow
-// instead of answering "already authenticated", `whoami` and `logout` use the
-// login it stored, and the editor `bex edit` opens still reads the user's key.
-// With RENDER_HOST naming another host, the escape hatch, the key is sent.
+// instead of answering "already authenticated", and `whoami` and `logout` use
+// the login it stored. With RENDER_HOST naming another host, the escape hatch,
+// the key is sent.
 func TestBexBinaryNeverSendsARenderIssuedKeyToBex(t *testing.T) {
 	const renderKey = "rnd_DUMMYdummyDUMMYdummy0000"
 	var (
@@ -248,18 +247,6 @@ func TestBexBinaryNeverSendsARenderIssuedKeyToBex(t *testing.T) {
 	}
 	bearers = nil
 	mu.Unlock()
-
-	// The editor `bex edit` opens reads the key the user exported.
-	childKey := filepath.Join(t.TempDir(), "child-key")
-	editorDir := t.TempDir()
-	stub := "#!/bin/sh\nprintf '%s' \"$RENDER_API_KEY\" > '" + childKey + "'\n"
-	if err := os.WriteFile(filepath.Join(editorDir, desktop.LauncherName), []byte(stub), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	runOnTerminal(t, append(environment, "PATH="+editorDir+string(os.PathListSeparator)+os.Getenv("PATH")), "edit", home)
-	if got, err := os.ReadFile(childKey); err != nil || string(got) != renderKey {
-		t.Errorf("the editor bex edit opened read RENDER_API_KEY %q (err %v), want the user's", got, err)
-	}
 
 	// The escape hatch: RENDER_HOST names a host that is not bex's.
 	escape := append(withoutRenderEnv(os.Environ()), "HOME="+t.TempDir(), "BEX_NO_UPDATE_NOTIFIER=1",

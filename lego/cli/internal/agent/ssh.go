@@ -19,7 +19,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -93,7 +92,7 @@ func execSystemSSH(args []string, beforeExec func()) error {
 		return fmt.Errorf("ssh is not installed or not on PATH: %w", err)
 	}
 	beforeExec()
-	if err := syscall.Exec(path, append([]string{"ssh"}, args...), os.Environ()); err != nil {
+	if err := syscall.Exec(path, append([]string{"ssh"}, args...), bridge.Environ()); err != nil {
 		return fmt.Errorf("exec %s: %w", path, err)
 	}
 	return nil

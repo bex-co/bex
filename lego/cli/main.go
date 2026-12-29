@@ -43,7 +43,7 @@ var bexVersion = "dev"
 
 func main() {
 	if err := bridge.Apply(); err != nil {
-		fmt.Fprintf(os.Stderr, "bex: configure upstream CLI: %v\n", err)
+		fmt.Fprintf(os.Stderr, "bex: %v\n", err)
 		os.Exit(1)
 	}
 	// Bex owns the telemetry disclosure (ADR113 D5): until the Bex notice was

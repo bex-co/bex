@@ -94,53 +94,61 @@ func clearApplyEnv(t *testing.T) {
 	}
 }
 
-// w8-routine/481: Apply withholds a Render-issued key from this process only.
-// A program the launcher starts (the editor) gets the user's
-// RENDER_API_KEY back, once, and otherwise the variable as Apply left it.
-func TestEnvironGivesProgramsTheUsersKey(t *testing.T) {
+// Apply configures this process only: a program the launcher replaces itself
+// with gets the environment the user started bex with, item for item, whatever
+// Apply set or withheld here (w8-routine/481).
+func TestEnvironIsTheUsersOwn(t *testing.T) {
+	const bexCredential = "bex_id_secret"
 	for _, tc := range []struct {
 		name        string
 		env         map[string]string
 		wantProcess string // RENDER_API_KEY in this process, "" for unset
-		wantProgram string // RENDER_API_KEY in Environ, "" for absent
 	}{
 		{name: "nothing set"},
-		{name: "a Render-issued key", env: map[string]string{renderAPIKey: "rnd_x"}, wantProgram: "rnd_x"},
+		{name: "a Render-issued key", env: map[string]string{renderAPIKey: "rnd_x"}},
 		{
 			name:        "a Render-issued key beside BEX_API_KEY",
-			env:         map[string]string{renderAPIKey: "rnd_x", bexAPIKey: "bex_id_secret"},
-			wantProcess: "bex_id_secret", wantProgram: "rnd_x",
+			env:         map[string]string{renderAPIKey: "rnd_x", bexAPIKey: bexCredential},
+			wantProcess: bexCredential,
 		},
 		{
-			name:        "BEX_API_KEY alone, as before",
-			env:         map[string]string{bexAPIKey: "bex_id_secret"},
-			wantProcess: "bex_id_secret", wantProgram: "bex_id_secret",
+			name:        "a Render-issued key and Render's host beside BEX_API_KEY",
+			env:         map[string]string{renderAPIKey: "rnd_x", renderHost: "https://api.render.com/v1/", bexAPIKey: bexCredential},
+			wantProcess: "rnd_x",
 		},
+		{name: "BEX_API_KEY alone", env: map[string]string{bexAPIKey: bexCredential}, wantProcess: bexCredential},
+		{name: "a kept key", env: map[string]string{renderAPIKey: "bex_user_key"}, wantProcess: "bex_user_key"},
 		{
-			name:        "a kept key",
-			env:         map[string]string{renderAPIKey: "bex_user_key"},
-			wantProcess: "bex_user_key", wantProgram: "bex_user_key",
+			name: "every Bex input",
+			env: map[string]string{
+				bexConfigDir: "/tmp/bex", bexConfigPath: "/tmp/bex.yaml", bexHost: "http://127.0.0.1:8090/v1/",
+				bexWorkspace: "tea-demo", bexOutput: "json", bexAccess: "token", bexDisableAnalytics: "1",
+			},
+			wantProcess: "token",
 		},
+		{name: "blank variables", env: map[string]string{renderHost: "", renderAPIKey: "", renderDisableUpdateNotifier: "0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearApplyEnv(t)
 			for name, value := range tc.env {
 				t.Setenv(name, value)
 			}
+			users := os.Environ()
 			if err := Apply(); err != nil {
 				t.Fatal(err)
 			}
 			if got := os.Getenv(renderAPIKey); got != tc.wantProcess {
 				t.Errorf("this process reads %s = %q, want %q", renderAPIKey, got, tc.wantProcess)
 			}
-			var program []string
-			for _, item := range Environ() {
-				if name, value, _ := strings.Cut(item, "="); name == renderAPIKey {
-					program = append(program, value)
-				}
+			if slices.Equal(os.Environ(), users) {
+				t.Fatal("Apply changed nothing, so this case proves nothing")
 			}
-			if want := []string{tc.wantProgram}; tc.wantProgram == "" && len(program) != 0 || tc.wantProgram != "" && !slices.Equal(program, want) {
-				t.Errorf("Environ carries %s %q, want %q", renderAPIKey, program, tc.wantProgram)
+			// Name only what differs: the rest is the machine's own environment.
+			got := Environ()
+			missing := slices.DeleteFunc(slices.Clone(users), func(item string) bool { return slices.Contains(got, item) })
+			added := slices.DeleteFunc(slices.Clone(got), func(item string) bool { return slices.Contains(users, item) })
+			if len(missing) != 0 || len(added) != 0 {
+				t.Errorf("Environ lacks the user's %q and adds %q", missing, added)
 			}
 		})
 	}
@@ -398,7 +406,7 @@ func TestApplyReportsWhatItFilledFromBex(t *testing.T) {
 // w7/m426: an API key is one variable, as RENDER_API_KEY is for Render's CLI.
 // Highest first: the user's own RENDER_API_KEY, BEX_API_KEY, BEX_ACCESS_TOKEN.
 // A blank variable counts as unset at every level, and so does a key Render
-// issued (TestApplyWithholdsARenderIssuedKeyFromBex).
+// issued (TestApplyKeepsEachServicesKeyFromTheOther).
 func TestApplyCredentialPrecedence(t *testing.T) {
 	home := func() (string, error) { return "/home/alice", nil }
 	for _, tc := range []struct {
@@ -477,36 +485,77 @@ func TestApplyCredentialPrecedence(t *testing.T) {
 // whenever the user did not. Such a key cannot sign in to bex, so apply
 // withholds it, and BEX_API_KEY or the stored login applies as when it is
 // absent. A RENDER_HOST naming another host (the escape hatch for upstream CLI
-// developers) keeps it; one naming bex's host does not. Any other key is kept wherever it goes.
-func TestApplyWithholdsARenderIssuedKeyFromBex(t *testing.T) {
+// developers) keeps it; one naming bex's host, however it is spelled, does not.
+// A bex credential fills in for it on any host but Render's own, where apply
+// refuses to run. Any other key the user set is kept wherever it goes.
+func TestApplyKeepsEachServicesKeyFromTheOther(t *testing.T) {
 	const (
-		unset      = "<unset>"
-		renderKey  = "rnd_x"
-		bexKey     = "bex_x"
-		bexAPIVal  = "bex_id_secret"
-		localBex   = "http://127.0.0.1:8090/v1/"
-		renderAPI  = "https://api.render.com/v1/"
-		defaultBex = "https://api.bex.co/v1" // DefaultHost without its slash
+		unset     = "<unset>"
+		renderKey = "rnd_x"
+		bexKey    = "bex_x"
+		bexAPIVal = "bex_id_secret"
+		localBex  = "http://127.0.0.1:8090/v1/"
 	)
-	for _, key := range []string{unset, renderKey, bexKey} {
-		for _, host := range []string{unset, renderAPI, DefaultHost, defaultBex, localBex} {
-			for _, apiKey := range []string{unset, bexAPIVal} {
+	const (
+		isBex = iota
+		isRender
+		isOther
+	)
+	for _, host := range []struct {
+		value string
+		kind  int
+	}{
+		{unset, isBex},
+		{DefaultHost, isBex},
+		{"https://api.bex.co/v1", isBex},
+		{"https://API.BEX.CO:443/v1/", isBex},
+		{"HTTPS://api.bex.co./v1/", isBex},
+		{"http://api.bex.co", isBex},
+		{" https://api.bex.co/v1/", isBex},
+		{localBex, isBex},
+		{"https://127.0.0.1:8090", isBex},
+		{"https://api.render.com/v1/", isRender},
+		{"HTTPS://API.Render.com.:443", isRender},
+		{"http://render.com/v1/", isRender},
+		{"https://api.staging.render.com:8443/v1/", isRender},
+		// Self-hosted, named by RENDER_HOST alone.
+		{"https://bex.example.test/v1/", isOther},
+		{"https://my-bex.onrender.com/v1/", isOther},
+		{"https://notrender.com/v1/", isOther},
+		{"https://api.render.com.example.test/v1/", isOther},
+		// Another program on this machine is another host.
+		{"http://127.0.0.1:8091/v1/", isOther},
+		{"https://api.bex.co:8443/v1/", isOther},
+	} {
+		for _, key := range []string{unset, renderKey, bexKey} {
+			for _, credential := range []string{unset, bexAPIKey, bexAccess} {
 				env := map[string]string{bexHost: localBex}
-				for name, value := range map[string]string{renderAPIKey: key, renderHost: host, bexAPIKey: apiKey} {
-					if value != unset {
-						env[name] = value
-					}
+				if key != unset {
+					env[renderAPIKey] = key
 				}
-				withheld := key == renderKey && host != renderAPI
+				if host.value != unset {
+					env[renderHost] = host.value
+				}
+				if credential != unset {
+					env[credential] = bexAPIVal
+				}
 				wantBearer, wantFilled := key, ""
-				if key == unset || withheld {
-					wantBearer = apiKey
-					if apiKey != unset {
-						wantFilled = bexAPIKey
+				if key == unset || key == renderKey && host.kind == isBex {
+					wantBearer = unset
+					if credential != unset {
+						wantBearer, wantFilled = bexAPIVal, credential
 					}
 				}
-				t.Run(key+" to "+host+" beside BEX_API_KEY "+apiKey, func(t *testing.T) {
+				t.Run(key+" to "+host.value+" beside "+credential, func(t *testing.T) {
 					filled, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) { return "/home/alice", nil })
+					if host.kind == isRender && wantFilled != "" {
+						want := "RENDER_HOST points at Render's API, and the only key set is " + credential + ", which bex does not send to Render: " +
+							"unset RENDER_HOST to use bex, or set RENDER_API_KEY to use Render"
+						if err == nil || err.Error() != want {
+							t.Fatalf("apply: %v, want %q", err, want)
+						}
+						return
+					}
 					if err != nil {
 						t.Fatalf("apply: %v", err)
 					}
@@ -520,6 +569,20 @@ func TestApplyWithholdsARenderIssuedKeyFromBex(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// BEX_HOST names the host as RENDER_HOST does when that is unset, so the same
+// rules hold for Render's API there.
+func TestApplyReadsRendersHostFromBexHostToo(t *testing.T) {
+	home := func() (string, error) { return "/home/alice", nil }
+	env := map[string]string{bexHost: "https://api.render.com/v1/", bexAPIKey: "bex_id_secret"}
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), home); err == nil || !strings.Contains(err.Error(), "unset BEX_HOST to use bex") {
+		t.Errorf("with only a bex key: %v, want a refusal that names BEX_HOST", err)
+	}
+	env = map[string]string{bexHost: "https://api.render.com/v1/", bexAPIKey: "bex_id_secret", renderAPIKey: "rnd_x"}
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), home); err != nil || env[renderAPIKey] != "rnd_x" {
+		t.Errorf("with a Render key: %s = %q (err %v), want the user's", renderAPIKey, env[renderAPIKey], err)
 	}
 }
 

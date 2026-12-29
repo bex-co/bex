@@ -6,6 +6,7 @@ package bridge
 import (
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,8 +69,9 @@ const (
 
 // Apply installs Bex defaults only when their upstream equivalents are absent.
 // The one upstream input it takes away is a Render-issued RENDER_API_KEY bound
-// for bex (withholdsRenderKey); programs the launcher starts get it back
-// (Environ).
+// for bex (withholdsRenderKey), and it refuses to run when the only credential
+// is bex's and the host is Render's. Programs the launcher starts get none of
+// its changes (Environ).
 //
 // Config and persistent state (installation id, analytics notice marker) both
 // live under ConfigDir. Mapping a Bex directory onto RENDER_CLI_CONFIG_PATH
@@ -80,30 +82,22 @@ const (
 func Apply() error {
 	userUpdateNotifier, userUpdateNotifierSet = os.LookupEnv(renderDisableUpdateNotifier)
 	userDisabledUpdateNotifier = cfg.UpdateNotifierDisabled()
-	userAPIKey = os.Getenv(renderAPIKey)
+	userEnviron = os.Environ()
 	var err error
 	filledFromBex, err = apply(os.LookupEnv, os.Setenv, os.Unsetenv, os.UserHomeDir)
 	return err
 }
 
-// userAPIKey is RENDER_API_KEY as the user set it, before Apply withheld a
-// Render-issued key from this process.
-var userAPIKey string
+// userEnviron is the process environment as the user set it, before Apply.
+var userEnviron []string
 
-// Environ is the environment for a program the launcher starts (the editor
-// `bex edit` opens): this process's, with RENDER_API_KEY as the user set it. Apply withholds a
-// Render-issued key from bex's own requests only, so a `render` CLI or Render
-// SDK that program runs reads the key the user exported, and a bex it runs
-// withholds it again.
+// Environ is the environment for a program the launcher replaces itself with
+// (the editor `bex edit` opens, the ssh `bex agent ssh` runs): the user's own,
+// without anything Apply set or withheld. A `render` CLI or Render SDK there
+// reaches Render with the user's Render settings, and a bex applies its own
+// mapping again. Apply must have run.
 func Environ() []string {
-	environment := os.Environ()
-	if userAPIKey == "" {
-		return environment
-	}
-	environment = slices.DeleteFunc(environment, func(item string) bool {
-		return strings.HasPrefix(item, renderAPIKey+"=")
-	})
-	return append(environment, renderAPIKey+"="+userAPIKey)
+	return slices.Clone(userEnviron)
 }
 
 var filledFromBex map[string]string
@@ -174,6 +168,17 @@ func apply(lookup lookupEnv, set setEnv, unset unsetEnv, home userHomeDir) (map[
 		return (!withheld || key != renderAPIKey) && isSet(lookup, key)
 	}
 
+	// Nor does bex send Render a bex credential. Leaving it out would run the
+	// command with the stored login, against bex, so say what to change.
+	if variable, host := chosenHost(lookup); isRenderHost(host) && !userSet(renderAPIKey) {
+		for _, credential := range []string{bexAPIKey, bexAccess} {
+			if isSet(lookup, credential) {
+				return nil, fmt.Errorf("%s points at Render's API, and the only key set is %s, which bex does not send to Render: "+
+					"unset %s to use bex, or set %s to use Render", variable, credential, variable, renderAPIKey)
+			}
+		}
+	}
+
 	// In order: where two Bex inputs map to one upstream variable, the first
 	// one that is set fills it and the later one is skipped.
 	filled := map[string]string{}
@@ -219,29 +224,65 @@ func apply(lookup lookupEnv, set setEnv, unset unsetEnv, home userHomeDir) (map[
 	return filled, nil
 }
 
+// chosenHost is the API base the user chose and the variable that names it:
+// RENDER_HOST, else BEX_HOST. It is "" when neither is set, and the launcher
+// then uses DefaultHost.
+func chosenHost(lookup lookupEnv) (variable, host string) {
+	for _, variable := range []string{renderHost, bexHost} {
+		if host, _ := lookup(variable); host != "" {
+			return variable, host
+		}
+	}
+	return "", ""
+}
+
 // withholdsRenderKey reports whether RENDER_API_KEY holds a key Render issued
 // and this process would send it to bex: RENDER_HOST is unset, so the launcher
-// points it at bex, or names bex's host itself (BEX_HOST, or DefaultHost), as
-// in a program a bex launcher started. A RENDER_HOST naming any other host is
-// the escape hatch for upstream CLI developers and keeps every RENDER_* input
-// as given; any other key (a `bex_…` key, an OAuth token) is always kept.
+// points it at bex, or names bex's host itself (BEX_HOST, or DefaultHost). A
+// host of Render's keeps the key, and so does a RENDER_HOST naming any other
+// host, the escape hatch for upstream CLI developers. Any other key (a `bex_…`
+// key, an OAuth token) is always kept.
 func withholdsRenderKey(lookup lookupEnv) bool {
 	key, _ := lookup(renderAPIKey)
 	if !strings.HasPrefix(key, renderKeyPrefix) {
 		return false
 	}
-	host, _ := lookup(renderHost)
-	if host == "" {
-		return true
+	variable, host := chosenHost(lookup)
+	if isRenderHost(host) {
+		return false
 	}
 	bex, _ := lookup(bexHost)
-	return sameHost(host, DefaultHost) || bex != "" && sameHost(host, bex)
+	return variable != renderHost || sameHost(host, DefaultHost) || sameHost(host, bex)
 }
 
-// sameHost compares two API base URLs as upstream joins paths onto them, with
-// or without a trailing slash.
+// sameHost reports whether two API base URLs name one host and port. Neither
+// the scheme nor the path tells two hosts apart.
 func sameHost(a, b string) bool {
-	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
+	name, port := hostPort(a)
+	otherName, otherPort := hostPort(b)
+	return name != "" && name == otherName && port == otherPort
+}
+
+// isRenderHost reports whether an API base URL is on Render's own domain.
+// onrender.com is not: Render's customers run their services there.
+func isRenderHost(base string) bool {
+	name, _ := hostPort(base)
+	return name == "render.com" || strings.HasSuffix(name, ".render.com")
+}
+
+// hostPort is the host name and port of an API base URL in one spelling: the
+// name in lower case with no trailing dot, and no port for the default ones.
+// A URL with no host, to which nothing can be sent, has no name.
+func hostPort(base string) (name, port string) {
+	u, err := url.Parse(strings.TrimSpace(base))
+	if err != nil {
+		return "", ""
+	}
+	name = strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if port = u.Port(); port == "80" || port == "443" {
+		port = ""
+	}
+	return name, port
 }
 
 func applyConfigLocation(lookup lookupEnv, set setEnv, home userHomeDir) error {
