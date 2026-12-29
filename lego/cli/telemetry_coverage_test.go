@@ -38,11 +38,9 @@ import (
 
 // processReplacers is the reviewed list of the module's process-replacing call
 // sites, keyed by "<file> <enclosing function>", each with the binary-level
-// tests (telemetry_contract_test.go, main_test.go) that expect exactly one
-// stored event from the commands that reach it.
+// tests (telemetry_contract_test.go) that expect exactly one stored event from
+// the commands that reach it.
 var processReplacers = map[string][]string{
-	// bex code's provider launchers: bex glm, muse, kimi, deepseek.
-	"internal/code/launch.go execClaude": {"TestBexProviderLaunchEmitsExactlyOneEvent"},
 	// The desktop launcher, which bex edit, bex <path> and bex agent open reach.
 	"internal/desktop/desktop.go osSystem": {"TestBexEditLaunchEmitsExactlyOneEvent", "TestBexAgentOpenLaunchEmitsExactlyOneEvent"},
 	// bex agent ssh.

@@ -6,10 +6,9 @@
 // also bex's native `upgrade` — verified, not assumed. Two kinds of bex path
 // escape it:
 //
-//   - the commands that replace the process with syscall.Exec (`bex glm` and
-//     the other provider launchers, `bex edit`, `bex agent open` into bex
-//     desktop, `bex agent ssh`), so the execution never "finishes" and the hook
-//     never runs.
+//   - the commands that replace the process with syscall.Exec (`bex edit`,
+//     `bex agent open` into bex desktop, `bex agent ssh`), so the execution
+//     never "finishes" and the hook never runs.
 //     lego/cli/telemetry_coverage_test.go lists every such call site with the
 //     test proving it reports once (ADR113 D7);
 //   - root `--version` answers and exits before cmd.Execute() is reached.
@@ -22,7 +21,7 @@
 //
 // Both paths also pass the disclosure gate every imported command passes (ADR113
 // D5): nothing is sent until the Bex notice was shown on this machine, except
-// in CI. A machine whose very first bex invocation is `bex glm` or
+// in CI. A machine whose very first bex invocation is `bex edit` or
 // `bex --version` therefore reports nothing; neither path can show the notice
 // itself (one replaces the process, the other exits before Cobra runs), so it
 // waits for a later run that does.
@@ -54,7 +53,7 @@ var send = func(result command.ExecutionResult, stderr io.Writer) {
 	// file and — when a stored token is near expiry — spent up to five seconds
 	// on a synchronous OAuth refresh. Both of these paths run at a moment where
 	// that is not affordable: one is the last statement before the process is
-	// replaced by the launched agent, the other is `--version`. Checking first
+	// replaced by the launched program, the other is `--version`. Checking first
 	// (it reads only environment variables) means an opted-out user pays
 	// nothing at all.
 	if !consentGranted() {
@@ -77,8 +76,8 @@ var send = func(result command.ExecutionResult, stderr io.Writer) {
 	analytics.New(apiClient).Send(result, stderr)
 }
 
-// EmitLaunch reports one launch that replaces this process (`bex glm`,
-// `bex edit`, `bex agent ssh`, …).
+// EmitLaunch reports one launch that replaces this process (`bex edit`,
+// `bex agent open`, `bex agent ssh`).
 //
 // It must be called immediately before the exec that replaces this process, and
 // the sender outlives that exec: delivery itself is a detached subprocess, not
@@ -87,12 +86,11 @@ var send = func(result command.ExecutionResult, stderr io.Writer) {
 // Delivery is not free, though, and the cost lands on the launch. A consenting
 // user pays a config read here, and — on the day a stored token is within its
 // refresh window — upstream's client construction can spend up to five seconds
-// refreshing it before the agent starts. That is the price of attributing the
+// refreshing it before the program starts. That is the price of attributing the
 // launch at all; an opted-out user pays none of it (see send).
 //
-// The event describes bex's own work: did the launcher resolve a provider,
-// prepare an isolated config directory, and hand off. Whatever the launched
-// agent does afterwards is the provider's session, not a bex command, and is
+// The event describes bex's own work: did the launcher find the program and
+// hand off. Whatever that program does afterwards is not a bex command, and is
 // never observed here.
 func EmitLaunch(commandPath string, startedAt time.Time, stderr io.Writer) {
 	emit(commandPath, command.CompletionKindSuccess, startedAt, 0, stderr)
@@ -119,9 +117,8 @@ func emit(commandPath string, kind command.CompletionKind, startedAt time.Time, 
 		// definition did not run here; claiming eligibility would let a
 		// process that is about to be replaced try to draw it.
 		AnalyticsNoticeEligible: false,
-		// Matched command names only — never arguments. Everything after the
-		// provider name belongs to the launched agent and stays out of the
-		// event entirely.
+		// Matched command names only — never arguments. Those belong to the
+		// launched program and stay out of the event entirely.
 		CommandPath:    commandPath,
 		CompletionKind: kind,
 		Duration:       time.Since(startedAt),

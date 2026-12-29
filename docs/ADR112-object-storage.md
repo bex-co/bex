@@ -86,7 +86,7 @@ Facts that shape the design:
 - **The store, the sweep, lifecycle execution, purge, the shadow meters and objectgw (public buckets) are live** (w21/m415 to m417, § Not verified).
 - **Contract B was removed on 2026-11-19** (w21/m500). The Cloudflare-shaped routes under `/cloudflare/client/v4`, the recorded fixtures of wrangler 4.162.0 and the weekly `scripts/wrangler-r2-contract.sh` job are gone from the tree (D3 lists what went), and `objects.onbex.co` serves only S3.
 - **The S3 surface is on production since 2026-11-19** (w21/m498: `objects.onbex.co`, access keys, buckets, objects, listings and multipart, walked there with stock aws-cli), and `bex s3` shipped in `bex-cli` v0.8.0 (w21/m499) as a launcher over a separately installed tool, which the amendment of 2026-11-20 replaces with a native client (D3, w21/m540). Before it, a customer could not list a named bucket from any CLI: Contract A lists only `render-<region>`.
-- bex already ships bex-only surfaces beside Render's: ADR018 counts the `Extension` MCP tools, and the `bex` CLI registers its own `bex code`, `bex edit`, `bex agent` and `bex upgrade` ([bex-cli.md](bex-cli.md)). A surface Render lacks is an extension, not a parity break, as long as Render's own routes keep their contract.
+- bex already ships bex-only surfaces beside Render's: ADR018 counts the `Extension` MCP tools, and the `bex` CLI registers its own `bex code` (removed 2026-12-28), `bex edit`, `bex agent` and `bex upgrade` ([bex-cli.md](bex-cli.md)). A surface Render lacks is an extension, not a parity break, as long as Render's own routes keep their contract.
 
 ### What bex already has for Wasabi and for serving it
 

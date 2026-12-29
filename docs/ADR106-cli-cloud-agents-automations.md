@@ -4,6 +4,8 @@
 
 ![ADR106 architecture: the bex launcher gains new command groups that are thin clients of existing bex-api routes, the gateway's SSE attach stream, the sandbox SSH listener, and the developer's own git remote](assets/ADR106-cli-cloud-agents-automations.svg)
 
+**Amended 2026-12-28:** `bex code` and the provider launchers (`bex glm`, `bex muse`, `bex kimi`, `bex deepseek`), which this ADR names in four places, were removed from the CLI. bex now starts no local coding agent at all, so the difference from Devin's local agent stands.
+
 ## Context
 
 ### What a customer can do today

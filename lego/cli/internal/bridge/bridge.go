@@ -90,9 +90,8 @@ func Apply() error {
 // Render-issued key from this process.
 var userAPIKey string
 
-// Environ is the environment for a program the launcher starts (the coding
-// agent `bex glm` or `bex code` execs, the editor `bex edit` opens): this
-// process's, with RENDER_API_KEY as the user set it. Apply withholds a
+// Environ is the environment for a program the launcher starts (the editor
+// `bex edit` opens): this process's, with RENDER_API_KEY as the user set it. Apply withholds a
 // Render-issued key from bex's own requests only, so a `render` CLI or Render
 // SDK that program runs reads the key the user exported, and a bex it runs
 // withholds it again.
@@ -129,9 +128,8 @@ func UpdateNotifierDisabled() bool {
 // RestoreUpdateNotifier gives RENDER_CLI_DISABLE_UPDATE_NOTIFIER back the
 // value the user started with. Upstream reads it once, when cmd.Execute starts
 // its own check, so call this after that and before the command runs (a cobra
-// initializer): the processes a command starts, such as the agent `bex glm`
-// execs and every bex or render that agent runs, then read the user's setting
-// rather than the launcher's.
+// initializer): the processes a command starts, and every bex or render they
+// run, then read the user's setting rather than the launcher's.
 func RestoreUpdateNotifier() {
 	if userUpdateNotifierSet {
 		_ = os.Setenv(renderDisableUpdateNotifier, userUpdateNotifier)

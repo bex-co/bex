@@ -90,7 +90,7 @@ func TestEveryNativeGroupRefusesAnUnknownWord(t *testing.T) {
 			t.Errorf("bex %s qa-nosuchsub printed on stdout:\n%s", path, stdout)
 		}
 	}
-	for _, known := range []string{"agent", "agent secrets", "agent skills", "agent automations", "agent env", "code", "code keys", "s3", "s3 cors", "s3 lifecycle", "s3 keys"} {
+	for _, known := range []string{"agent", "agent secrets", "agent skills", "agent automations", "agent env", "s3", "s3 cors", "s3 lifecycle", "s3 keys"} {
 		if !slices.Contains(groups, known) {
 			t.Errorf("the walk did not reach the group %q (it found %v)", known, groups)
 		}

@@ -396,7 +396,8 @@ class CLIAnalyticsTest(unittest.TestCase):
     def test_command_family_mapping(self):
         # Every command group of the pinned upstream tree and every Bex-native
         # one (bex --help, `bex agent --help`, `bex ea --help`), plus the early
-        # access groups production has seen. Changing any row is a change to the
+        # access groups production has seen and the coding-agent launchers, which
+        # releases up to v0.11.0 still report. Changing any row is a change to the
         # board's history: update docs/runbooks/cli-analytics.md with it.
         families = {
             "bex services": "hosting", "bex services create": "hosting", "bex deploys list": "hosting",

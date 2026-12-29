@@ -77,6 +77,7 @@ SELECT
         WHEN c.verb = 'agent' AND c.sub = 'automations' THEN 'automation'
         WHEN c.verb = 'edit' OR (c.verb = 'agent' AND c.sub = 'open') THEN 'desktop'
         WHEN c.verb = 'agent' THEN 'agent'
+        -- Removed on 2026-12-28; launchers up to v0.11.0 still report them.
         WHEN c.verb IN ('code', 'glm', 'muse', 'kimi', 'deepseek') THEN 'coding-agent'
         WHEN c.verb IN ('sandboxes', 'sandbox-groups')
           OR (c.verb = 'ea' AND c.sub IN ('sandboxes', 'sandbox-groups')) THEN 'sandbox'

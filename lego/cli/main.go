@@ -16,7 +16,6 @@ import (
 	"github.com/bex-co/bex/lego/cli/internal/agent"
 	"github.com/bex-co/bex/lego/cli/internal/branding"
 	"github.com/bex-co/bex/lego/cli/internal/bridge"
-	"github.com/bex-co/bex/lego/cli/internal/code"
 	"github.com/bex-co/bex/lego/cli/internal/desktop"
 	"github.com/bex-co/bex/lego/cli/internal/disclosure"
 	"github.com/bex-co/bex/lego/cli/internal/pgtrust"
@@ -133,15 +132,14 @@ func main() {
 	os.Exit(exitCode)
 }
 
-// nativeCommands are bex's own commands: the coding-agent launchers and
-// `bex code`, self-update, `bex edit`, Cloud Agents and `bex s3`, a native
-// client of bex object storage (ADR112 D3) whose commands return through
-// Cobra, so upstream's post-run hook reports each of them. A wrong command
-// line of any of them exits 2 (w8/368). `skills`, which takes the place of
-// upstream's command, is not among them: it keeps the Render CLI's codes.
+// nativeCommands are bex's own commands: self-update, `bex edit`, Cloud Agents
+// and `bex s3`, a native client of bex object storage (ADR112 D3) whose
+// commands return through Cobra, so upstream's post-run hook reports each of
+// them. A wrong command line of any of them exits 2 (w8/368). `skills`, which
+// takes the place of upstream's command, is not among them: it keeps the
+// Render CLI's codes.
 func nativeCommands(bexVersion string) []*cobra.Command {
-	commands := append(code.Commands(), upgrade.Command(bexVersion), desktop.Command(), agent.Command())
-	commands = append(commands, s3.Commands()...)
+	commands := append(s3.Commands(), upgrade.Command(bexVersion), desktop.Command(), agent.Command())
 	for _, c := range commands {
 		usage.Guard(c)
 	}
@@ -269,23 +267,14 @@ func stderrIsTTY() bool {
 
 // workspaceIndependent lists paths that skip startup workspace resolution:
 // inventory, identity, an explicit selection, auth, shell completion (agent
-// suggestions resolve on demand), Bex's own self-update, local tooling (`skills`, `code`
-// and its provider launchers, `edit`, `docs`, `analytics notice`/`send`),
-// and local-only workflow scaffolding/dev server (`workflows init`, `workflows dev`).
-var workspaceIndependent = append([]string{
+// suggestions resolve on demand), Bex's own self-update, local tooling (`skills`,
+// `edit`, `docs`, `analytics notice`/`send`), and local-only workflow
+// scaffolding/dev server (`workflows init`, `workflows dev`).
+var workspaceIndependent = []string{
 	"workspaces", "workspace set", "whoami", "login", "logout", "help",
 	"completion", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd, "upgrade",
-	"skills", "code", "edit", "docs", "analytics notice", "analytics send",
+	"skills", "edit", "docs", "analytics notice", "analytics send",
 	"workflows init", "workflows dev",
-}, codeProviderNames()...)
-
-func codeProviderNames() []string {
-	catalog := code.Catalog()
-	names := make([]string, 0, len(catalog))
-	for _, p := range catalog {
-		names = append(names, p.Name)
-	}
-	return names
 }
 
 func boolFlagTrue(c *cobra.Command, name string) bool {

@@ -95,7 +95,7 @@ func clearApplyEnv(t *testing.T) {
 }
 
 // w8-routine/481: Apply withholds a Render-issued key from this process only.
-// A program the launcher starts (a coding agent, the editor) gets the user's
+// A program the launcher starts (the editor) gets the user's
 // RENDER_API_KEY back, once, and otherwise the variable as Apply left it.
 func TestEnvironGivesProgramsTheUsersKey(t *testing.T) {
 	for _, tc := range []struct {
@@ -477,8 +477,7 @@ func TestApplyCredentialPrecedence(t *testing.T) {
 // whenever the user did not. Such a key cannot sign in to bex, so apply
 // withholds it, and BEX_API_KEY or the stored login applies as when it is
 // absent. A RENDER_HOST naming another host (the escape hatch for upstream CLI
-// developers) keeps it; one naming bex's host, as a program `bex glm` starts
-// inherits, does not. Any other key is kept wherever it goes.
+// developers) keeps it; one naming bex's host does not. Any other key is kept wherever it goes.
 func TestApplyWithholdsARenderIssuedKeyFromBex(t *testing.T) {
 	const (
 		unset      = "<unset>"

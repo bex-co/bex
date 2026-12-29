@@ -27,17 +27,17 @@ func captureSend(t *testing.T) *[]command.ExecutionResult {
 // floor (nothing after the matched command names, such as prompts, paths or
 // flags, reaches an event) rests on each caller passing cobra's
 // c.CommandPath(), never os.Args.
-func TestEmitLaunchDescribesTheLauncherNotTheAgent(t *testing.T) {
+func TestEmitLaunchDescribesTheLauncherNotTheProgram(t *testing.T) {
 	sent := captureSend(t)
 	startedAt := time.Now().Add(-250 * time.Millisecond)
 
-	EmitLaunch("bex glm", startedAt, io.Discard)
+	EmitLaunch("bex edit", startedAt, io.Discard)
 
 	if len(*sent) != 1 {
 		t.Fatalf("sent %d events, want exactly one", len(*sent))
 	}
 	got := (*sent)[0]
-	if got.CommandPath != "bex glm" {
+	if got.CommandPath != "bex edit" {
 		t.Errorf("CommandPath = %q, want the matched command path", got.CommandPath)
 	}
 	if got.CompletionKind != command.CompletionKindSuccess {
@@ -81,7 +81,7 @@ func TestEmitVersionUsesTheVersionCompletionKind(t *testing.T) {
 // preference. Upstream's client constructor reads the CLI config and, when a
 // stored token is near expiry, performs a synchronous OAuth refresh with a
 // five-second timeout. Both callers of send run where that is unaffordable —
-// immediately before the process is replaced by the launched agent, and on
+// immediately before the process is replaced by the launched program, and on
 // `--version` — so an opted-out user must not reach it at all.
 func TestSendChecksConsentBeforeBuildingAClient(t *testing.T) {
 	originalConsent, originalGate, originalClient := consentGranted, gateOpen, newAPIClient
@@ -95,13 +95,13 @@ func TestSendChecksConsentBeforeBuildingAClient(t *testing.T) {
 	}
 
 	consentGranted = func() bool { return false }
-	send(command.ExecutionResult{CommandPath: "bex glm"}, io.Discard)
+	send(command.ExecutionResult{CommandPath: "bex edit"}, io.Discard)
 	if built != 0 {
 		t.Fatalf("built %d clients while opted out, want 0", built)
 	}
 
 	consentGranted = func() bool { return true }
-	send(command.ExecutionResult{CommandPath: "bex glm"}, io.Discard)
+	send(command.ExecutionResult{CommandPath: "bex edit"}, io.Discard)
 	if built != 1 {
 		t.Fatalf("built %d clients while opted in, want 1", built)
 	}
@@ -122,13 +122,13 @@ func TestSendWaitsForTheDisclosureGate(t *testing.T) {
 	consentGranted = func() bool { return true }
 
 	gateOpen = func() bool { return false }
-	send(command.ExecutionResult{CommandPath: "bex glm"}, io.Discard)
+	send(command.ExecutionResult{CommandPath: "bex edit"}, io.Discard)
 	if built != 0 {
 		t.Fatalf("built %d clients before the notice was shown, want 0", built)
 	}
 
 	gateOpen = func() bool { return true }
-	send(command.ExecutionResult{CommandPath: "bex glm"}, io.Discard)
+	send(command.ExecutionResult{CommandPath: "bex edit"}, io.Discard)
 	if built != 1 {
 		t.Fatalf("built %d clients once the notice was shown, want 1", built)
 	}

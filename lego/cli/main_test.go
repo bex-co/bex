@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/cli/internal/bridge"
-	"github.com/bex-co/bex/lego/cli/internal/code"
+	"github.com/bex-co/bex/lego/cli/internal/desktop"
 	"github.com/render-oss/cli/pkg/analytics"
 )
 
@@ -169,7 +169,7 @@ func TestBexBinarySendsAnAPIKeyAsTheBearer(t *testing.T) {
 // w8-routine/481: Render's docs have its users export their Render API key as
 // RENDER_API_KEY. bex never sends such a key: `login` starts the device flow
 // instead of answering "already authenticated", `whoami` and `logout` use the
-// login it stored, and a program `bex glm` starts still reads the user's key.
+// login it stored, and the editor `bex edit` opens still reads the user's key.
 // With RENDER_HOST naming another host, the escape hatch, the key is sent.
 func TestBexBinaryNeverSendsARenderIssuedKeyToBex(t *testing.T) {
 	const renderKey = "rnd_DUMMYdummyDUMMYdummy0000"
@@ -249,16 +249,16 @@ func TestBexBinaryNeverSendsARenderIssuedKeyToBex(t *testing.T) {
 	bearers = nil
 	mu.Unlock()
 
-	// A coding agent `bex glm` starts reads the key the user exported.
+	// The editor `bex edit` opens reads the key the user exported.
 	childKey := filepath.Join(t.TempDir(), "child-key")
-	claudeDir := t.TempDir()
+	editorDir := t.TempDir()
 	stub := "#!/bin/sh\nprintf '%s' \"$RENDER_API_KEY\" > '" + childKey + "'\n"
-	if err := os.WriteFile(filepath.Join(claudeDir, "claude"), []byte(stub), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(editorDir, desktop.LauncherName), []byte(stub), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	bex(append(environment, "PATH="+claudeDir+string(os.PathListSeparator)+os.Getenv("PATH"), "ZAI_API_KEY=test-provider-key"), "glm")
+	runOnTerminal(t, append(environment, "PATH="+editorDir+string(os.PathListSeparator)+os.Getenv("PATH")), "edit", home)
 	if got, err := os.ReadFile(childKey); err != nil || string(got) != renderKey {
-		t.Errorf("the agent bex glm started read RENDER_API_KEY %q (err %v), want the user's", got, err)
+		t.Errorf("the editor bex edit opened read RENDER_API_KEY %q (err %v), want the user's", got, err)
 	}
 
 	// The escape hatch: RENDER_HOST names a host that is not bex's.
@@ -595,17 +595,13 @@ func withoutRenderEnv(environment []string) []string {
 //     CI (the root reads it as "not a terminal" and never asks; GitHub Actions
 //     sets it), TERM (dumb reads the same way), and COLORTERM, NO_COLOR,
 //     CLICOLOR and CLICOLOR_FORCE (whether the output carries color escapes).
-//   - Every coding provider's key variables, read from the catalog so a new
-//     provider is covered: a developer's ZAI_API_KEY would otherwise turn
-//     `bex code`'s "no key" hint into "key from ZAI_API_KEY (environment)"
-//     (w4/727). A test that needs a key sets it after this.
 //   - The AI agent markers (agentMarkers): run from an agent's shell, every
 //     child would otherwise read as that agent and get the release notice.
-var droppedEnv = append(append([]string{
+var droppedEnv = append([]string{
 	"BEX_API_KEY", "BEX_ACCESS_TOKEN",
 	"BEX_S3_ACCESS_KEY_ID", "BEX_S3_SECRET_ACCESS_KEY",
 	"CI", "TERM", "COLORTERM", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE",
-}, providerKeyEnvs()...), slices.Collect(maps.Keys(agentMarkers))...)
+}, slices.Collect(maps.Keys(agentMarkers))...)
 
 // agentMarkers are the variables the pinned CLI reads as an AI coding agent
 // running it (render-oss/cli pkg/analytics/agentsignals.go), each with a value
@@ -635,15 +631,6 @@ func TestAgentMarkersAreUpstreams(t *testing.T) {
 	}
 }
 
-// providerKeyEnvs is every variable a coding provider reads its key from.
-func providerKeyEnvs() []string {
-	var names []string
-	for _, provider := range code.Catalog() {
-		names = append(names, provider.KeyEnvs...)
-	}
-	return names
-}
-
 // updateTestEnv strips everything that gates or targets the update check so
 // each test controls those inputs explicitly (CI, which silences the check, is
 // already gone: see withoutRenderEnv).
@@ -666,8 +653,6 @@ func updateTestEnv(home string) []string {
 // and on a CI runner (w21/115: bexAgainst inherited CI=true, the root saw no
 // terminal and never asked). The names are those the root command reads: CI and
 // TERM in pkg/command/outputresolver.go and pkg/cfg, the rest in termenv.
-// Every coding provider's key variable is ambient too, taken from the catalog,
-// so a provider whose key a helper would hand on fails here (w4/727).
 func TestChildEnvironmentsIgnoreTheRunnersOutputSettings(t *testing.T) {
 	ambient := map[string]string{
 		"CI": "true", "TERM": "dumb", "COLORTERM": "truecolor",
@@ -675,11 +660,6 @@ func TestChildEnvironmentsIgnoreTheRunnersOutputSettings(t *testing.T) {
 		"RENDER_OUTPUT": "json", "BEX_API_KEY": "ambient-key",
 	}
 	maps.Copy(ambient, agentMarkers)
-	for _, provider := range code.Catalog() {
-		for _, name := range provider.KeyEnvs {
-			ambient[name] = "ambient-" + provider.Name + "-key"
-		}
-	}
 	for name, value := range ambient {
 		t.Setenv(name, value)
 	}
@@ -841,7 +821,7 @@ func TestBexHelpChromeIsBranded(t *testing.T) {
 	if strings.Contains(text, "  render services") {
 		t.Errorf("help examples still use render:\n%s", text)
 	}
-	if !strings.Contains(text, "upgrade") || !strings.Contains(text, "code") {
+	if !strings.Contains(text, "\n  upgrade ") || !strings.Contains(text, "\n  edit ") {
 		t.Errorf("ungrouped Bex commands missing from help:\n%s", text)
 	}
 	// Upstream v2.29 points agents at `render skills install` and Render's
@@ -1043,18 +1023,6 @@ func telemetryEnv(t *testing.T, home, apiURL string, extra ...string) []string {
 	), extra...)
 }
 
-// stubClaudeOnPath installs a harmless `claude` so a provider launch reaches
-// its exec instead of failing on a missing binary, and returns the PATH entry.
-func stubClaudeOnPath(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	script := "#!/bin/sh\nexit 0\n"
-	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
 // TestBexStampsReleaseHeaderOnEveryControlPlaneRequest pins the mechanism the
 // whole release axis rests on (w5/m94): wrapping http.DefaultTransport reaches
 // both the command's own API call and the telemetry POST, which is sent by a
@@ -1120,55 +1088,26 @@ func TestBexVersionEmitsExactlyOneVersionEvent(t *testing.T) {
 	}
 }
 
-// TestBexProviderLaunchEmitsExactlyOneEvent covers the other invisible path: the
-// launcher replaces its own process, so upstream's post-run hook never fires.
-func TestBexProviderLaunchEmitsExactlyOneEvent(t *testing.T) {
-	stub := &telemetryStub{}
-	api := httptest.NewServer(stub.handler())
-	t.Cleanup(api.Close)
-
-	home := t.TempDir()
-	seedNoticeMarker(t, home)
-
-	command := exec.Command(buildBex(), "glm")
-	command.Env = telemetryEnv(t, home, api.URL,
-		"PATH="+stubClaudeOnPath(t)+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"ZAI_API_KEY=test-provider-key")
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("bex glm: %v\n%s", err, output)
-	}
-
-	event := awaitEvents(t, stub, 1)[0]
-	if event["command"] != "bex glm" {
-		t.Errorf("command = %v, want bex glm", event["command"])
-	}
-	// Only the matched command names may travel; the launched agent's
-	// arguments, prompts and paths never do.
-	if path, _ := event["command"].(string); strings.ContainsAny(path, "/-") {
-		t.Errorf("command %q looks like it carries an argument", path)
-	}
-}
-
 // TestBexFailedLaunchIsReportedOnceByUpstream is the no-double-count half. With
-// no claude to exec, the process is never replaced, so Cobra finishes normally
-// and upstream's hook reports it — the launcher must not add a second event.
+// no ssh to exec, the process is never replaced, so Cobra finishes normally and
+// upstream's hook reports it — the launcher must not add a second event.
 func TestBexFailedLaunchIsReportedOnceByUpstream(t *testing.T) {
-	stub := &telemetryStub{}
+	stub := &telemetryStub{routes: map[string]string{"/v1/agent-sessions/" + contractSession: sessionAnswer("working")}}
 	api := httptest.NewServer(stub.handler())
 	t.Cleanup(api.Close)
 
 	home := t.TempDir()
 	seedNoticeMarker(t, home)
 
-	command := exec.Command(buildBex(), "glm")
+	command := exec.Command(buildBex(), "agent", "ssh", contractSession)
 	command.Env = telemetryEnv(t, home, api.URL, "PATH="+t.TempDir())
-	if output, err := command.CombinedOutput(); err == nil {
-		t.Fatalf("bex glm succeeded with no claude on PATH:\n%s", output)
+	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "ssh is not installed or not on PATH") {
+		t.Fatalf("bex agent ssh with no ssh on PATH: %v\n%s", err, output)
 	}
 
 	event := awaitEvents(t, stub, 1)[0]
-	if event["command"] != "bex glm" {
-		t.Errorf("command = %v, want bex glm", event["command"])
+	if event["command"] != "bex agent ssh" {
+		t.Errorf("command = %v, want bex agent ssh", event["command"])
 	}
 	if event["completion_kind"] != "execution_error" {
 		t.Errorf("completion_kind = %v, want execution_error", event["completion_kind"])
@@ -1181,7 +1120,7 @@ func TestBexFailedLaunchIsReportedOnceByUpstream(t *testing.T) {
 func TestBexOptOutSuppressesLauncherNativeTelemetry(t *testing.T) {
 	for _, optOut := range []string{"BEX_CLI_DISABLE_ANALYTICS=1", "DO_NOT_TRACK=1", "RENDER_CLI_DISABLE_ANALYTICS=1"} {
 		t.Run(strings.SplitN(optOut, "=", 2)[0], func(t *testing.T) {
-			stub := &telemetryStub{}
+			stub := &telemetryStub{routes: map[string]string{"/v1/agent-sessions/" + contractSession: sessionAnswer("working")}}
 			api := httptest.NewServer(stub.handler())
 			t.Cleanup(api.Close)
 
@@ -1194,13 +1133,13 @@ func TestBexOptOutSuppressesLauncherNativeTelemetry(t *testing.T) {
 				t.Fatalf("bex --version: %v\n%s", err, output)
 			}
 
-			launch := exec.Command(buildBex(), "glm")
-			launch.Env = telemetryEnv(t, home, api.URL,
-				"PATH="+stubClaudeOnPath(t)+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"ZAI_API_KEY=test-provider-key", optOut)
+			bin, argsFile := recordingProgram(t, "ssh")
+			launch := exec.Command(buildBex(), "agent", "ssh", contractSession)
+			launch.Env = append(launchEnv(t, home, api.URL, bin), optOut)
 			if output, err := launch.CombinedOutput(); err != nil {
-				t.Fatalf("bex glm: %v\n%s", err, output)
+				t.Fatalf("bex agent ssh: %v\n%s", err, output)
 			}
+			launchedWith(t, argsFile)
 
 			time.Sleep(3 * time.Second)
 			if got := stub.count(); got != 0 {
@@ -1387,20 +1326,12 @@ var helpSubcommand = regexp.MustCompile(`(?m)^  ([a-z][a-z0-9-]*) `)
 
 // helpTree returns every command path the built launcher lists in its help,
 // below the root, with each page's text. It reads the pages the way a user
-// does, so commands upstream registers during Execute are included. The
-// provider launchers are left out: they hand --help to Claude Code.
+// does, so commands upstream registers during Execute are included.
 func helpTree(t *testing.T) map[string]string {
 	t.Helper()
-	passThrough := map[string]bool{}
-	for _, p := range code.Catalog() {
-		passThrough[p.Name] = true
-	}
 	pages := map[string]string{}
 	var walk func(path string)
 	walk = func(path string) {
-		if passThrough[path] {
-			return
-		}
 		stdout, _ := runBex(t, append(strings.Fields(path), "--help")...)
 		pages[path] = stdout
 		_, list, _ := strings.Cut(stdout, "\nSUBCOMMANDS\n")
@@ -1748,7 +1679,6 @@ func TestStaleWorkspaceNameBlocksOnlyConsumers(t *testing.T) {
 	if err := os.WriteFile(localFile, []byte("hi\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	claudeDir := stubClaudeOnPath(t)
 	s3KeyEnv := []string{
 		"BEX_S3_ACCESS_KEY_ID=s3k-12345678901234567890",
 		"BEX_S3_SECRET_ACCESS_KEY=test-s3-secret",
@@ -1768,7 +1698,6 @@ func TestStaleWorkspaceNameBlocksOnlyConsumers(t *testing.T) {
 			{"agent"}, {"agent", "secrets"}, {"s3"}, {"s3", "cors"}, {"s3", "lifecycle"}, {"s3", "keys"},
 			// local-only commands added after w8/064 (w32/116)
 			{"skills"}, {"skills", "list", "-o", "json"},
-			{"code"}, {"code", "keys"},
 			{"analytics", "notice"},
 		} {
 			if code, stderr := run(workspace, args...); code != 0 {
@@ -1776,20 +1705,6 @@ func TestStaleWorkspaceNameBlocksOnlyConsumers(t *testing.T) {
 			}
 			if n := lookups(); n != 0 {
 				t.Errorf("BEX_WORKSPACE=%s bex %v looked the name up %d times; it never reads the active workspace", workspace, args, n)
-			}
-		}
-
-		// Provider launchers from code.Catalog() are purely local.
-		for _, p := range code.Catalog() {
-			env := []string{"PATH=" + claudeDir + string(os.PathListSeparator) + os.Getenv("PATH")}
-			if len(p.KeyEnvs) > 0 {
-				env = append(env, p.KeyEnvs[0]+"=test-provider-key")
-			}
-			if code, stderr := runWithEnv(workspace, env, p.Name, "--version"); code != 0 {
-				t.Errorf("BEX_WORKSPACE=%s bex %s --version exited %d: %s", workspace, p.Name, code, stderr)
-			}
-			if n := lookups(); n != 0 {
-				t.Errorf("BEX_WORKSPACE=%s bex %s looked the name up %d times; provider launchers never read the active workspace", workspace, p.Name, n)
 			}
 		}
 

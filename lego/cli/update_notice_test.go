@@ -363,35 +363,21 @@ func TestBexNoticeOptOuts(t *testing.T) {
 	}
 }
 
-// TestLaunchedAgentReadsTheUsersUpdateNotifierSetting: the launcher sets
-// RENDER_CLI_DISABLE_UPDATE_NOTIFIER=1 for upstream's notice only. The agent
-// `bex glm` starts, and every bex or render it runs, read the user's own
-// setting, or they would all read as opted out.
-func TestLaunchedAgentReadsTheUsersUpdateNotifierSetting(t *testing.T) {
+// TestStartedProgramReadsTheUsersUpdateNotifierSetting: the launcher sets
+// RENDER_CLI_DISABLE_UPDATE_NOTIFIER=1 for upstream's notice only. The psql
+// `bex psql` starts inherits this process's environment, and it and every bex
+// or render it runs read the user's own setting, or they would all read as
+// opted out.
+func TestStartedProgramReadsTheUsersUpdateNotifierSetting(t *testing.T) {
+	const name = "RENDER_CLI_DISABLE_UPDATE_NOTIFIER"
 	for _, setting := range []string{"", "true", "0"} {
-		dir := t.TempDir()
-		seen := filepath.Join(dir, "seen")
-		script := "#!/bin/sh\necho \"${RENDER_CLI_DISABLE_UPDATE_NOTIFIER-unset}\" > " + seen + "\n"
-		if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		extra := []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), "ZAI_API_KEY=test-provider-key", "BEX_NO_UPDATE_NOTIFIER=1"}
+		var extra []string
 		want := "unset"
 		if setting != "" {
-			extra = append(extra, "RENDER_CLI_DISABLE_UPDATE_NOTIFIER="+setting)
-			want = setting
+			extra, want = []string{name + "=" + setting}, setting
 		}
-		command := exec.Command(buildBex(), "glm")
-		command.Env = telemetryEnv(t, t.TempDir(), "http://127.0.0.1:1", extra...)
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("bex glm: %v\n%s", err, output)
-		}
-		got, err := os.ReadFile(seen)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.TrimSpace(string(got)) != want {
-			t.Errorf("with the user's setting %q the launched agent saw %q, want %q", setting, strings.TrimSpace(string(got)), want)
+		if got := psqlReads(t, name, extra...); got != want {
+			t.Errorf("with the user's setting %q psql saw %q, want %q", setting, got, want)
 		}
 	}
 }

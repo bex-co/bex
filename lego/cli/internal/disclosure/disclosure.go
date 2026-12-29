@@ -232,8 +232,8 @@ func optOutVariable(filled map[string]string) string {
 // Release restores the consent environment the process started with. Call it
 // once the command is selected and before it runs (a cobra initializer):
 // upstream's sender was built by then, and an override left in place would
-// reach every process the command starts (the agent `bex glm` execs, an
-// editor, ssh) and read there as the user's own opt-out.
+// reach every process the command starts (an editor, ssh) and read there as the
+// user's own opt-out.
 func (g *Gate) Release() {
 	if g.restore != nil {
 		g.restore()

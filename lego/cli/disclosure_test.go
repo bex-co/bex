@@ -120,13 +120,15 @@ func tryOnTerminal(t *testing.T, env []string, args ...string) (stdout, stderr s
 
 // TestUndisclosedHeadlessRunSendsNothing: with no terminal and no CI the
 // notice cannot be shown, so nothing is ever sent, including by the
-// launcher's own reports (`--version`, a provider launch, `bex s3`), and no Bex marker
+// launcher's own reports (`--version`, `bex agent ssh`, `bex s3`), and no Bex marker
 // is written. Upstream's marker is, so Render's notice can never print.
 func TestUndisclosedHeadlessRunSendsNothing(t *testing.T) {
 	stub := &telemetryStub{routes: s3MintRoutes()}
+	stub.routes["/v1/agent-sessions/"+contractSession] = sessionAnswer("working")
 	api := httptest.NewServer(stub.handler())
 	t.Cleanup(api.Close)
 	home := t.TempDir()
+	sshDir, sshArgs := recordingProgram(t, "ssh")
 
 	for _, run := range []struct {
 		args  []string
@@ -134,9 +136,7 @@ func TestUndisclosedHeadlessRunSendsNothing(t *testing.T) {
 	}{
 		{[]string{"workspaces", "-o", "json"}, nil},
 		{[]string{"--version"}, []string{"BEX_NO_UPDATE_NOTIFIER=1"}},
-		{[]string{"glm"}, []string{
-			"PATH=" + stubClaudeOnPath(t) + string(os.PathListSeparator) + os.Getenv("PATH"),
-			"ZAI_API_KEY=test-provider-key"}},
+		{[]string{"agent", "ssh", contractSession}, []string{"PATH=" + sshDir + string(os.PathListSeparator) + os.Getenv("PATH")}},
 		{[]string{"s3", "ls"}, s3LaunchEnv(t)},
 	} {
 		command := exec.Command(buildBex(), run.args...)
@@ -150,6 +150,7 @@ func TestUndisclosedHeadlessRunSendsNothing(t *testing.T) {
 			t.Errorf("bex %v printed the notice without a terminal:\n%s", run.args, output)
 		}
 	}
+	launchedWith(t, sshArgs)
 
 	time.Sleep(3 * time.Second)
 	if got := stub.count(); got != 0 {
@@ -163,29 +164,13 @@ func TestUndisclosedHeadlessRunSendsNothing(t *testing.T) {
 	}
 }
 
-// TestGateDoesNotReachTheLaunchedAgent: the gate denies consent to the
-// sender upstream builds, not to the processes a command starts. An agent
-// `bex glm` hands the terminal to must not inherit an opt-out the user never
-// set, or every bex it runs would read as opted out.
-func TestGateDoesNotReachTheLaunchedAgent(t *testing.T) {
-	dir := t.TempDir()
-	seen := filepath.Join(dir, "seen")
-	script := "#!/bin/sh\necho \"${RENDER_CLI_DISABLE_ANALYTICS-unset}\" > " + seen + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(buildBex(), "glm")
-	command.Env = telemetryEnv(t, t.TempDir(), "http://127.0.0.1:1",
-		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "ZAI_API_KEY=test-provider-key")
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("bex glm: %v\n%s", err, output)
-	}
-	got, err := os.ReadFile(seen)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.TrimSpace(string(got)) != "unset" {
-		t.Errorf("the launched agent saw RENDER_CLI_DISABLE_ANALYTICS=%s, want it unset", got)
+// TestGateDoesNotReachAStartedProgram: the gate denies consent to the sender
+// upstream builds, not to the processes a command starts. The psql `bex psql`
+// starts inherits this process's environment, and must not find an opt-out in
+// it that the user never set, or every bex it runs would read as opted out.
+func TestGateDoesNotReachAStartedProgram(t *testing.T) {
+	if got := psqlReads(t, "RENDER_CLI_DISABLE_ANALYTICS", "BEX_CLI_DISABLE_ANALYTICS="); got != "unset" {
+		t.Errorf("psql saw RENDER_CLI_DISABLE_ANALYTICS=%s, want it unset", got)
 	}
 }
 

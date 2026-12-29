@@ -15,9 +15,9 @@ limitations under the License.
 */
 
 // Package desktop hands editing off to bex desktop: `bex edit` and the
-// path-shaped shorthand `bex <path>` exec the desktop's editor launcher, the
-// way `bex code` execs claude. The launcher's names and locations are the
-// contract in bex-desktop docs/adrs/ADR002-cli-command-bex-desktop.md.
+// path-shaped shorthand `bex <path>` exec the desktop's editor launcher. The
+// launcher's names and locations are the contract in bex-desktop
+// docs/adrs/ADR002-cli-command-bex-desktop.md.
 package desktop
 
 import (

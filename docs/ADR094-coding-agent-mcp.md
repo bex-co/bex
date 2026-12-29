@@ -60,7 +60,7 @@ Both mounts share the auth middleware, rate limiter, workspace binding (`workspa
 | Server name in connect snippets   | `bex-cloud-agents`  |
 | OAuth scope (D9)                  | `bex.cloud_agents`  |
 
-The internal resource keeps its name, `agent_session` / `ags-`. The CLI keeps the short `bex agent …` noun, because in a terminal the local launchers already have their own names (`bex code`, `bex edit`). Its help text names Cloud Agents.
+The internal resource keeps its name, `agent_session` / `ags-`. The CLI keeps the short `bex agent …` noun, because in a terminal the local launchers already have their own names (`bex edit`, and `bex code` until its removal on 2026-12-28). Its help text names Cloud Agents.
 
 Why this name:
 

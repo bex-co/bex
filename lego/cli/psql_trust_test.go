@@ -105,6 +105,28 @@ func runBexPSQL(t *testing.T, api *httptest.Server, stubDir, home string, extraE
 	return output.String(), err
 }
 
+// psqlReads is the environment variable name as the psql `bex psql` starts
+// reads it, "unset" when it is absent. That psql inherits bex's own process
+// environment, unlike the programs bex replaces itself with.
+func psqlReads(t *testing.T, name string, extraEnv ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "seen")
+	script := "#!/bin/sh\necho \"${" + name + "-unset}\" > " + seen + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "psql"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	api := psqlTrustStub(t, http.StatusOK, connectionInfoWithCA(t))
+	if output, err := runBexPSQL(t, api, dir, t.TempDir(), extraEnv...); err != nil {
+		t.Fatalf("bex psql: %v\n%s", err, output)
+	}
+	got, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(got))
+}
+
 // Without launcher-side provisioning this is the filed bug: psql is handed a
 // verify-full URL and no CA, and fails before any SQL runs.
 func TestBexPSQLProvisionsTheServerCAForTheChildProcess(t *testing.T) {

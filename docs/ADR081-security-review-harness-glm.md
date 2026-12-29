@@ -3,6 +3,7 @@
 - **Status**: Proposed (2026-08-21, revised 2026-08-22)
 - **Source study**: OpenAI `@openai/codex-security` v0.1.14, read from the local npx cache — the exact tool that produced every round in the ADR028 → ADR080 lineage. Package-relative paths below (`dist/…`, `_bundled_plugin/…`) refer to that copy.
 - **Lineage**: this is an architecture ADR **about** the review harness, not a round; triage rounds continue their own numbering (next round records as its own ADR).
+- **Amended 2026-12-28 — Option B has lost its base**: `bex glm` and the other provider launchers, whose seams Option B builds on, were removed from the CLI. Everything below that calls them shipped describes the CLI up to v0.11.0. Option B would now have to bring its own endpoint and model variables, per-provider `CLAUDE_CONFIG_DIR` and key handling. Option A and its gate do not depend on them and are unchanged.
 
 ## Context
 

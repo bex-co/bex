@@ -165,6 +165,8 @@ The full section is [Extended bex CLI](#extended-bex-cli). In short:
 
 `bex` adds commands Render's CLI does not have: Cloud Agents and their automations, coding-agent launchers, the desktop handoff, self-update and Bex's skills. Render's instrumentation knows nothing about them. This section is the contract for how they are measured.
 
+**Amended 2026-12-28: the coding-agent launchers are gone.** `bex glm`, `bex muse`, `bex kimi`, `bex deepseek` and `bex code` were removed from the CLI after v0.11.0. The text above and the rows below that name them describe the releases that have them. Those releases still report, so `command_family` keeps `coding-agent`. Two call sites replace the process now, `internal/agent/ssh.go` and `internal/desktop/desktop.go`, and the failed launch is tested with `bex agent ssh`.
+
 ### How each command reports
 
 | Commands | Reports through | Exit codes that carry an outcome |

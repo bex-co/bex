@@ -53,8 +53,8 @@ const (
 //
 // Not listed: a flag that takes a number or a duration, which cannot parse a
 // blank one; the commands that follow Render's CLI, `bex skills` included,
-// which do what Render's do; and `bex edit` and the coding-agent launchers,
-// which hand every argument to another program.
+// which do what Render's do; and `bex edit`, which hands every argument to
+// another program.
 var blankFlags = []struct{ does, why, flags string }{
 	{does: flagRefused, flags: `
 		agent automations apply: file

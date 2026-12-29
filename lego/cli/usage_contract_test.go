@@ -55,8 +55,6 @@ func TestBexNativeUsageErrorsExit2(t *testing.T) {
 		{"agent secrets frob", []string{`unknown command "frob" for "bex agent secrets"`}},
 		{"agent skills frob", []string{`unknown command "frob" for "bex agent skills"`}},
 		{"agent automations frob", []string{`unknown command "frob" for "bex agent automations"`}},
-		{"code frob", []string{`unknown command "frob" for "bex code"`}},
-		{"code keys frob", []string{`unknown command "frob" for "bex code keys"`}},
 		{"s3 keys frob", []string{`unknown command "frob" for "bex s3 keys"`}},
 		// cobra's own checks, which exit 1 by themselves
 		{"agent env frob", []string{`unknown command "frob" for "bex agent env"`}},
@@ -83,8 +81,28 @@ func TestBexNativeUsageErrorsExit2(t *testing.T) {
 	}
 }
 
+// The coding-agent launchers bex once had are gone without a stub: each name
+// gets the answer Render's CLI gives any word it does not know at the root,
+// exit 1, and the help lists none of them.
+func TestRemovedLaunchersAreUnknownCommands(t *testing.T) {
+	t.Parallel()
+	help, _ := runBex(t, "--help")
+	for _, name := range []string{"glm", "muse", "kimi", "deepseek", "code"} {
+		for _, args := range [][]string{{name}, {name, "--continue"}, {name, "keys"}} {
+			code, stdout, stderr := runBexCode(t, args...)
+			want := `Error: unknown command "` + name + `" for "bex"` + "\nRun 'bex --help' for usage.\n"
+			if code != 1 || stdout != "" || stderr != want {
+				t.Errorf("bex %v: exit %d, want 1\nstdout %q\nstderr %q, want %q", args, code, stdout, stderr, want)
+			}
+		}
+		if strings.Contains(help, "\n  "+name+" ") {
+			t.Errorf("bex --help still lists %s:\n%s", name, help)
+		}
+	}
+}
+
 // Without a word a group prints its help as before, still a group that
-// needs a subcommand; `bex code` still prints the providers' status.
+// needs a subcommand.
 func TestBexNativeGroupsWithoutAWordAreUnchanged(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -95,7 +113,6 @@ func TestBexNativeGroupsWithoutAWordAreUnchanged(t *testing.T) {
 		{"agents", []string{"bex agent <subcommand> [flags]"}},
 		{"agent secrets", []string{"bex agent secrets <subcommand> [flags]"}},
 		{"s3 keys", []string{"bex s3 keys <subcommand> [flags]"}},
-		{"code", []string{"bex glm", "bex code keys set glm"}},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			t.Parallel()
