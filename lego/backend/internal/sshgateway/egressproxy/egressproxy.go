@@ -158,6 +158,11 @@ type sessionUsage struct {
 	lastUsed                  atomic.Int64
 }
 
+// owner is the session as its relayed connections count for it.
+func (u *sessionUsage) owner() sshgateway.RelayOwner {
+	return sshgateway.RelayOwner{Workspace: u.workspace, Sandbox: u.sessionID}
+}
+
 // refusal is a request the proxy turns away: the HTTP status, the bounded
 // metric reason, and the short message the sandbox sees.
 type refusal struct {
@@ -377,17 +382,18 @@ func (b *Broker) serveConnect(w http.ResponseWriter, r *http.Request, usage *ses
 		b.fail(w, refused)
 		return
 	}
-	upstream, err := b.dial(r.Context(), addr)
+	upstream, err := b.dial(r.Context(), usage.owner(), addr)
 	if err != nil {
 		b.fail(w, refuse(http.StatusBadGateway, "dial", "bex egress proxy: could not connect to "+r.Host))
 		return
 	}
 	defer upstream.Close()
-	client, buffered, err := http.NewResponseController(w).Hijack()
+	hijacked, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		b.fail(w, refuse(http.StatusInternalServerError, "hijack", "bex egress proxy unavailable"))
 		return
 	}
+	client := sshgateway.Relay(hijacked, usage.owner())
 	defer client.Close()
 	_ = client.SetDeadline(time.Time{})
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
@@ -398,13 +404,14 @@ func (b *Broker) serveConnect(w http.ResponseWriter, r *http.Request, usage *ses
 	// (CONNECT an allowed name on a shared edge, then ask it for a provider)
 	// at the one layer the proxy can see. A literal IP has no name to match,
 	// and TLS sends none for one (RFC 6066).
-	prefix, refused := b.checkClientHello(client, buffered.Reader, name)
+	reader := bufio.NewReader(sshgateway.HijackedReader(client, buffered.Reader))
+	prefix, refused := b.checkClientHello(client, reader, name)
 	if refused != nil {
 		b.Metrics.EgressProxyConnection(refused.reason)
 		return
 	}
 	b.Metrics.EgressProxyConnection("allowed")
-	b.splice(client, io.MultiReader(bytes.NewReader(prefix), buffered.Reader), upstream, upstream, usage)
+	b.splice(client, io.MultiReader(bytes.NewReader(prefix), reader), upstream, upstream, usage)
 }
 
 // checkClientHello reads the first TLS record from the client and returns the
@@ -478,11 +485,12 @@ func (b *Broker) serveHTTP(w http.ResponseWriter, r *http.Request, usage *sessio
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			conn, err := b.dial(ctx, addr)
-			if err == nil {
-				dialed.Store(conn)
+			conn, err := b.dial(ctx, usage.owner(), addr)
+			if err != nil {
+				return nil, err
 			}
-			return conn, err
+			dialed.Store(conn)
+			return conn, nil
 		},
 		DisableKeepAlives:      true,
 		DisableCompression:     true,
@@ -500,7 +508,7 @@ func (b *Broker) serveHTTP(w http.ResponseWriter, r *http.Request, usage *sessio
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusSwitchingProtocols {
-		upstream, _ := dialed.Load().(net.Conn)
+		upstream, _ := dialed.Load().(*sshgateway.RelayConn)
 		b.relayUpgrade(w, upgrade, response, upstream, usage)
 		return
 	}
@@ -520,18 +528,19 @@ func (b *Broker) serveHTTP(w http.ResponseWriter, r *http.Request, usage *sessio
 // relays the stream both ways as a CONNECT tunnel is relayed: under the idle
 // timeout and the session byte budget. A 101 to a request
 // that asked for no upgrade, or for another protocol, is the proxy's 502.
-func (b *Broker) relayUpgrade(w http.ResponseWriter, requested string, response *http.Response, upstream net.Conn, usage *sessionUsage) {
+func (b *Broker) relayUpgrade(w http.ResponseWriter, requested string, response *http.Response, upstream *sshgateway.RelayConn, usage *sessionUsage) {
 	stream, ok := response.Body.(io.ReadWriteCloser)
 	switched := response.Header.Get("Upgrade")
 	if requested == "" || !strings.EqualFold(requested, switched) || !ok || upstream == nil {
 		b.fail(w, refuse(http.StatusBadGateway, "upgrade", "bex egress proxy: upstream switched to an unrequested protocol"))
 		return
 	}
-	client, buffered, err := http.NewResponseController(w).Hijack()
+	hijacked, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		b.fail(w, refuse(http.StatusInternalServerError, "hijack", "bex egress proxy unavailable"))
 		return
 	}
+	client := sshgateway.Relay(hijacked, usage.owner())
 	defer client.Close()
 	_ = client.SetDeadline(time.Time{})
 	if _, err := io.WriteString(client, sshgateway.SwitchingProtocolsHead(response.Header)); err != nil {
@@ -540,7 +549,7 @@ func (b *Broker) relayUpgrade(w http.ResponseWriter, requested string, response 
 	b.Metrics.EgressProxyConnection("allowed")
 	// Each side's reader first returns what was buffered with the handshake
 	// (a frame the client sent along, bytes the upstream sent after its 101).
-	b.splice(client, buffered.Reader, upstream, stream, usage)
+	b.splice(client, sshgateway.HijackedReader(client, buffered.Reader), upstream, stream, usage)
 }
 
 var errBudget = errors.New("egress byte budget exhausted")
@@ -548,7 +557,7 @@ var errBudget = errors.New("egress byte budget exhausted")
 // splice relays a tunnel both ways (sshgateway.Splice) under the idle
 // timeout and the session byte budget. upstreamReader is what the upstream
 // sends, read from upstream.
-func (b *Broker) splice(client net.Conn, clientReader io.Reader, upstream net.Conn, upstreamReader io.Reader, usage *sessionUsage) {
+func (b *Broker) splice(client *sshgateway.RelayConn, clientReader io.Reader, upstream *sshgateway.RelayConn, upstreamReader io.Reader, usage *sessionUsage) {
 	sshgateway.Splice(client, &countingReader{r: clientReader, usage: usage, broker: b, direction: "upstream"},
 		upstream, &countingReader{r: upstreamReader, usage: usage, broker: b, direction: "downstream"},
 		durationOr(b.IdleTimeout, defaultIdleTimeout))
@@ -568,14 +577,19 @@ func (b *Broker) chargeBytes(usage *sessionUsage, n int64, direction string) boo
 	return true
 }
 
-func (b *Broker) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+// dial connects to addr for owner.
+func (b *Broker) dial(ctx context.Context, owner sshgateway.RelayOwner, addr netip.AddrPort) (*sshgateway.RelayConn, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultDialTimeout)
 	defer cancel()
-	if b.Dial != nil {
-		return b.Dial(ctx, "tcp", addr.String())
+	dial := b.Dial
+	if dial == nil {
+		dial = new(net.Dialer).DialContext
 	}
-	var dialer net.Dialer
-	return dialer.DialContext(ctx, "tcp", addr.String())
+	conn, err := dial(ctx, "tcp", addr.String())
+	if err != nil {
+		return nil, err
+	}
+	return sshgateway.Relay(conn, owner), nil
 }
 
 func (b *Broker) fail(w http.ResponseWriter, r *refusal) {

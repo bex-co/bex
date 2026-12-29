@@ -17,12 +17,9 @@ limitations under the License.
 package sshgateway
 
 import (
-	"crypto/tls"
 	"io"
 	"net"
-	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -47,52 +44,6 @@ func tcpPair(t *testing.T) (near, far *net.TCPConn) {
 	t.Cleanup(func() { _, _ = near.Close(), far.Close() })
 	return near, far
 }
-
-func unsentBound(t *testing.T, conn *net.TCPConn) (bound int) {
-	t.Helper()
-	raw, err := conn.SyscallConn()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := raw.Control(func(fd uintptr) {
-		bound, err = syscall.GetsockoptInt(int(fd), syscall.IPPROTO_TCP, tcpNotsentLowat)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return bound
-}
-
-// A tunnel leaves the bytes a paused side has not taken with their sender, on
-// both of its sockets and through the layers over them.
-func TestSpliceBoundsWhatBothSocketsKeepUnsent(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("TCP_NOTSENT_LOWAT is set on Linux only")
-	}
-	client, clientPeer := tcpPair(t)
-	upstream, upstreamPeer := tcpPair(t)
-	layered := tls.Client(client, &tls.Config{ServerName: "unused.example.com"}) // read and written below TLS
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		Splice(struct {
-			net.Conn
-			netConner
-		}{client, layered}, client, upstream, upstream, time.Minute)
-	}()
-	go func() { _, _ = io.WriteString(upstreamPeer, "hello") }()
-	if _, err := io.ReadFull(clientPeer, make([]byte, 5)); err != nil {
-		t.Fatal(err)
-	}
-	for name, conn := range map[string]*net.TCPConn{"client": client, "upstream": upstream} {
-		if got := unsentBound(t, conn); got != maxUnsent {
-			t.Errorf("the %s socket keeps up to %d bytes unsent, want %d", name, got, maxUnsent)
-		}
-	}
-	_ = upstreamPeer.Close()
-	<-done
-}
-
-type netConner interface{ NetConn() net.Conn }
 
 // Bytes read through the watch, or a Touch, put the idle timeout off; it
 // expires one idle timeout after the last of them.

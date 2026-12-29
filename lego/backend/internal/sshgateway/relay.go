@@ -17,12 +17,12 @@ limitations under the License.
 package sshgateway
 
 import (
+	"bufio"
+	"bytes"
 	"io"
 	"net"
-	"runtime"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -33,10 +33,9 @@ import (
 // that finishes sending half-closes the upstream, so the response can still
 // drain. The tunnel has no lifetime of its own; a caller that wants one
 // closes the connections. A side that pauses holds back the other's sender
-// (BoundUnsent) and loses nothing.
-func Splice(client net.Conn, clientReader io.Reader, upstream net.Conn, upstreamReader io.Reader, idle time.Duration) {
-	BoundUnsent(client)
-	BoundUnsent(upstream)
+// (RelayConn) and loses nothing. clientReader and upstreamReader read client and
+// upstream, through whatever has read them so far.
+func Splice(client *RelayConn, clientReader io.Reader, upstream *RelayConn, upstreamReader io.Reader, idle time.Duration) {
 	closeBoth := func() {
 		_ = client.Close()
 		_ = upstream.Close()
@@ -47,8 +46,8 @@ func Splice(client net.Conn, clientReader io.Reader, upstream net.Conn, upstream
 	go func() {
 		defer close(sent)
 		_, err := io.Copy(upstream, watch.Reader(clientReader))
-		if closer, ok := upstream.(interface{ CloseWrite() error }); ok && err == nil {
-			_ = closer.CloseWrite()
+		if err == nil {
+			_ = upstream.CloseWrite()
 			return
 		}
 		closeBoth()
@@ -58,35 +57,14 @@ func Splice(client net.Conn, clientReader io.Reader, upstream net.Conn, upstream
 	<-sent
 }
 
-// maxUnsent is about how many bytes a relayed connection leaves waiting in the
-// gateway's kernel memory for a peer that has paused; the rest stays with its
-// sender. It is no cap on the send buffer, which still grows with what is in
-// flight, so a distant peer keeps its throughput. The database proxies do the
-// same (docs/ADR009-postgresql-management.md § Memory for what a proxy admits).
-const maxUnsent = 32 << 10
-
-// tcpNotsentLowat is Linux's TCP_NOTSENT_LOWAT, which package syscall lacks.
-const tcpNotsentLowat = 0x19
-
-// BoundUnsent applies maxUnsent to the TCP socket under conn, through the
-// layers over it that have a NetConn method. A conn with no TCP socket, such
-// as a test's pipe, is left as it is.
-func BoundUnsent(conn net.Conn) {
-	for runtime.GOOS == "linux" {
-		switch c := conn.(type) {
-		case *net.TCPConn:
-			if raw, err := c.SyscallConn(); err == nil {
-				_ = raw.Control(func(fd uintptr) {
-					_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, tcpNotsentLowat, maxUnsent)
-				})
-			}
-			return
-		case interface{ NetConn() net.Conn }:
-			conn = c.NetConn()
-		default:
-			return
-		}
-	}
+// HijackedReader returns what net/http had buffered on a hijacked connection
+// and then reads the connection itself. net/http's own reader underneath
+// cancels the CONNECT request's context on any read error, the hang-up
+// watch's deliberate timeout included, and every request on a terminated
+// connection derives its context from that one.
+func HijackedReader(conn net.Conn, buffered *bufio.Reader) io.Reader {
+	held, _ := buffered.Peek(buffered.Buffered())
+	return io.MultiReader(bytes.NewReader(bytes.Clone(held)), conn)
 }
 
 // IdleWatch ends a relayed byte stream once nothing has moved either way for

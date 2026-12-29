@@ -463,7 +463,7 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, l
 	if !originalDst.IsValid() && lookup.NetworkPolicy.Default != sandbox.NetworkPolicyAllowAll {
 		serverNames = &lookup.NetworkPolicy
 	}
-	b.servePassthrough(w, r, entry, checkedAddr, serverNames)
+	b.servePassthrough(w, r, entry, relayOwner(lookupReq), checkedAddr, serverNames)
 }
 
 // policyAllowsConnect is the sandbox's networkPolicy for a CONNECT, its port
@@ -484,6 +484,30 @@ func (b *Broker) policyAllowsConnect(policy sandbox.NetworkPolicy, host string, 
 	}
 }
 
+// relayOwner is the sandbox a verified lookup was made for.
+func relayOwner(req sandbox.BrokerLookupRequest) sshgateway.RelayOwner {
+	return sshgateway.RelayOwner{Workspace: req.WorkspaceID, Sandbox: req.PodUID}
+}
+
+// establish takes a CONNECT's connection over from net/http, to be relayed for
+// owner, and tells the client that its tunnel is open. The reader is the
+// client's side of the tunnel. The caller closes the connection.
+func (b *Broker) establish(w http.ResponseWriter, entry string, owner sshgateway.RelayOwner) (client *sshgateway.RelayConn, fromClient io.Reader, ok bool) {
+	conn, buffered, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
+		http.Error(w, "bex sandbox broker unavailable", http.StatusInternalServerError)
+		return nil, nil, false
+	}
+	client = sshgateway.Relay(conn, owner)
+	_ = client.SetDeadline(time.Time{})
+	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		_ = client.Close()
+		return nil, nil, false
+	}
+	return client, sshgateway.HijackedReader(client, buffered.Reader), true
+}
+
 // servePassthrough relays the connection to addr as the bytes it is. With
 // serverNames, nothing reaches addr until the client has sent a TLS
 // ClientHello whose server name that policy allows, and a client that sends
@@ -491,8 +515,8 @@ func (b *Broker) policyAllowsConnect(policy sandbox.NetworkPolicy, host string, 
 // sandbox's direct connection (sessionegress.RenderSandboxPolicy). Like it,
 // this takes any listed name, not only the CONNECT's, and sees nothing inside
 // the TLS session, a request's Host included.
-func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, entry string, addr netip.AddrPort, serverNames *sandbox.NetworkPolicy) {
-	upstream, err := b.dial(r.Context(), addr)
+func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, entry string, owner sshgateway.RelayOwner, addr netip.AddrPort, serverNames *sandbox.NetworkPolicy) {
+	upstream, err := b.dial(r.Context(), owner, addr)
 	if err != nil {
 		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 		http.Error(w, "bex sandbox broker: upstream connection failed", http.StatusBadGateway)
@@ -500,18 +524,11 @@ func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, entry 
 	}
 	defer upstream.Close()
 
-	client, buffered, err := http.NewResponseController(w).Hijack()
-	if err != nil {
-		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
-		http.Error(w, "bex sandbox broker unavailable", http.StatusInternalServerError)
+	client, clientStream, ok := b.establish(w, entry, owner)
+	if !ok {
 		return
 	}
 	defer client.Close()
-	_ = client.SetDeadline(time.Time{})
-	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-		return
-	}
-	clientStream := hijackedReader(client, buffered.Reader)
 	if serverNames != nil {
 		var host string
 		host, clientStream = readClientHello(client, clientStream, allowListHelloTimeout)
@@ -527,26 +544,19 @@ func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, entry 
 }
 
 func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, entry string, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddr netip.AddrPort) {
-	client, buffered, err := http.NewResponseController(w).Hijack()
-	if err != nil {
-		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
-		http.Error(w, "bex sandbox broker unavailable", http.StatusInternalServerError)
+	client, clientStream, ok := b.establish(w, entry, relayOwner(lookupReq))
+	if !ok {
 		return
 	}
 	defer client.Close()
-	_ = client.SetDeadline(time.Time{})
-	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-		return
-	}
-	b.terminate(r.Context(), client, hijackedReader(client, buffered.Reader), entry, lookupReq, connectHost, checkedAddr)
+	b.terminate(r.Context(), client, clientStream, entry, lookupReq, connectHost, checkedAddr)
 }
 
 // terminate ends a sandbox's TLS to connectHost with the Broker CA's leaf
 // and forwards its requests to checkedAddr, injecting the winning credential.
 // clientReader is the sandbox's side of the established tunnel, client the
 // connection it reads.
-func (b *Broker) terminate(ctx context.Context, client net.Conn, clientReader io.Reader, entry string, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddr netip.AddrPort) {
-	sshgateway.BoundUnsent(client)
+func (b *Broker) terminate(ctx context.Context, client *sshgateway.RelayConn, clientReader io.Reader, entry string, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddr netip.AddrPort) {
 	account := b.memory.account(lookupReq.WorkspaceID, lookupReq.PodUID)
 	var (
 		sniMismatch  bool
@@ -615,7 +625,7 @@ func (b *Broker) terminate(ctx context.Context, client net.Conn, clientReader io
 	}
 	respHeader, releaseH1 := account.takeH1()
 	releaseShare = releaseH1
-	m.transport = b.upstreamTransport(connectHost, checkedAddr, respHeader)
+	m.transport = b.upstreamTransport(account.owner(), connectHost, checkedAddr, respHeader)
 	defer m.transport.CloseIdleConnections()
 
 	headers := &headerReader{r: tlsConn, account: account}
@@ -666,24 +676,18 @@ func (b *Broker) terminate(ctx context.Context, client net.Conn, clientReader io
 // been silent for serverFirstGrace, so a server's greeting arrives then.
 func (b *Broker) serveUnnamed(w http.ResponseWriter, r *http.Request, entry string, lookupReq sandbox.BrokerLookupRequest, creds []sandbox.BrokerCredential, addr netip.AddrPort) {
 	if len(creds) == 0 {
-		b.servePassthrough(w, r, entry, addr, nil)
+		b.servePassthrough(w, r, entry, relayOwner(lookupReq), addr, nil)
 		return
 	}
-	client, buffered, err := http.NewResponseController(w).Hijack()
-	if err != nil {
-		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
-		http.Error(w, "bex sandbox broker unavailable", http.StatusInternalServerError)
+	client, clientStream, ok := b.establish(w, entry, relayOwner(lookupReq))
+	if !ok {
 		return
 	}
 	defer client.Close()
-	_ = client.SetDeadline(time.Time{})
-	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-		return
-	}
 	idle := b.idleTimeout()
-	fromClient := readFirst(hijackedReader(client, buffered.Reader))
+	fromClient := readFirst(clientStream)
 	var (
-		upstream     net.Conn
+		upstream     *sshgateway.RelayConn
 		fromUpstream *firstRead
 		upstreamDone <-chan struct{}
 	)
@@ -693,10 +697,12 @@ func (b *Broker) serveUnnamed(w http.ResponseWriter, r *http.Request, entry stri
 		}
 	}()
 	dial := func() bool {
-		if upstream, err = b.dial(r.Context(), addr); err != nil {
+		conn, err := b.dial(r.Context(), relayOwner(lookupReq), addr)
+		if err != nil {
 			b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 			return false
 		}
+		upstream = conn
 		fromUpstream = readFirst(upstream)
 		upstreamDone = fromUpstream.done
 		return true
@@ -723,7 +729,7 @@ func (b *Broker) serveUnnamed(w http.ResponseWriter, r *http.Request, entry stri
 		}
 	}
 
-	clientStream := io.Reader(fromClient)
+	clientStream = fromClient
 	if clientFirst && !fromUpstream.spoke() && fromClient.startsTLSHandshake() {
 		var host string
 		host, clientStream = readClientHello(client, fromClient, defaultTLSHandshakeTimeout)
@@ -865,11 +871,11 @@ var mitmNextProtos = []string{"h2", "http/1.1"}
 // the resolve-once checked address. It bounds the time to response headers by
 // nothing but the request's own life, which lasts until the sandbox ends it
 // (w8-routine/m970, w8-routine/445).
-func (b *Broker) upstreamTransport(connectHost string, checkedAddr netip.AddrPort, respHeader int64) *http.Transport {
+func (b *Broker) upstreamTransport(owner sshgateway.RelayOwner, connectHost string, checkedAddr netip.AddrPort, respHeader int64) *http.Transport {
 	return &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return b.dial(ctx, checkedAddr)
+			return b.dial(ctx, owner, checkedAddr)
 		},
 		TLSClientConfig: &tls.Config{
 			ServerName: connectHost,
@@ -890,7 +896,7 @@ func (b *Broker) upstreamTransport(connectHost string, checkedAddr netip.AddrPor
 // connections end with sandboxConn: a transport closes only the idle ones, and
 // a stream may still be ending when the sandbox's connection has.
 func (b *Broker) upstreamH2Transport(sandboxConn context.Context, connectHost string, checkedAddr netip.AddrPort, share h2Share, account memoryAccount) *http.Transport {
-	t := b.upstreamTransport(connectHost, checkedAddr, share.header)
+	t := b.upstreamTransport(account.owner(), connectHost, checkedAddr, share.header)
 	t.MaxConnsPerHost = share.upstreamConns
 	t.ForceAttemptHTTP2 = true
 	t.HTTP2 = &http.HTTP2Config{
@@ -901,7 +907,7 @@ func (b *Broker) upstreamH2Transport(sandboxConn context.Context, connectHost st
 	tlsCfg.NextProtos = mitmNextProtos
 	var first atomic.Bool
 	t.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
-		raw, err := b.dial(ctx, checkedAddr)
+		raw, err := b.dial(ctx, account.owner(), checkedAddr)
 		if err != nil {
 			return nil, err
 		}
@@ -1414,16 +1420,6 @@ func (w *hangupWatch) stop() {
 	_ = w.conn.SetReadDeadline(time.Time{})
 }
 
-// hijackedReader returns what net/http had buffered on a hijacked connection
-// and then reads the connection itself. net/http's own reader underneath
-// cancels the CONNECT request's context on any read error, the hang-up
-// watch's deliberate timeout included, and every request on a terminated
-// connection derives its context from that one.
-func hijackedReader(conn net.Conn, buffered *bufio.Reader) io.Reader {
-	held, _ := buffered.Peek(buffered.Buffered())
-	return io.MultiReader(bytes.NewReader(bytes.Clone(held)), conn)
-}
-
 // eofHook calls onEOF once its body has been read to the end.
 type eofHook struct {
 	io.ReadCloser
@@ -1553,7 +1549,8 @@ func scrubErrorCause(err error) string {
 	return "internal_error"
 }
 
-func (b *Broker) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+// dial connects to addr for owner.
+func (b *Broker) dial(ctx context.Context, owner sshgateway.RelayOwner, addr netip.AddrPort) (*sshgateway.RelayConn, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultDialTimeout)
 	defer cancel()
 	dial := b.Dial
@@ -1564,8 +1561,7 @@ func (b *Broker) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error
 	if err != nil {
 		return nil, err
 	}
-	sshgateway.BoundUnsent(conn)
-	return conn, nil
+	return sshgateway.Relay(conn, owner), nil
 }
 
 func (b *Broker) idleTimeout() time.Duration {

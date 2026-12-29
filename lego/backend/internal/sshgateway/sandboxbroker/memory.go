@@ -24,6 +24,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 )
 
 const (
@@ -113,6 +115,11 @@ type memoryAccount struct {
 
 func (l *memoryLedger) account(workspace, podUID string) memoryAccount {
 	return memoryAccount{ledger: l, workspace: workspace, sandbox: podUID}
+}
+
+// owner is the account's sandbox as its relayed connections name it.
+func (a memoryAccount) owner() sshgateway.RelayOwner {
+	return sshgateway.RelayOwner{Workspace: a.workspace, Sandbox: a.sandbox}
 }
 
 // add moves n bytes and the connection counts. The caller holds the lock.
