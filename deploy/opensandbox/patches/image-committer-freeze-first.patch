@@ -38,12 +38,13 @@
 #     the retry sent the same 4 GiB again and failed again. It is quiet: a
 #     failed push prints its output, and its progress bars were 31,000 lines.
 #   - Every nerdctl call but commit and push has a time limit.
+#   - Of what the sandbox's own sync prints, the first 4 KiB are kept.
 # Tracking: .pm/w3/m807, .pm/w38/m1064 (docs/ADR042-sandbox-cluster-substrate.md
 # § D5).
 #
 # git apply runs from the upstream repo root (paths are kubernetes/...).
 diff --git a/kubernetes/cmd/image-committer/main.go b/kubernetes/cmd/image-committer/main.go
-index 7717fdf..03ba418 100644
+index 7717fdf..bdff6c8 100644
 --- a/kubernetes/cmd/image-committer/main.go
 +++ b/kubernetes/cmd/image-committer/main.go
 @@ -15,6 +15,7 @@
@@ -54,7 +55,7 @@ index 7717fdf..03ba418 100644
  	"encoding/base64"
  	"encoding/json"
  	"errors"
-@@ -25,12 +26,56 @@ import (
+@@ -25,12 +26,79 @@ import (
  	"path/filepath"
  	"strconv"
  	"strings"
@@ -63,16 +64,21 @@ index 7717fdf..03ba418 100644
  	"time"
  )
  
++// nerdctlSubcommand is what args ask of nerdctl, "" when they ask nothing.
++func nerdctlSubcommand(args []string) string {
++	if n := len(nerdctlBaseArgs()); len(args) > n {
++		return args[n]
++	}
++	return ""
++}
++
 +// nerdctlTimeout bounds one nerdctl call, so a call that hangs on a busy
 +// containerd ends inside the Job Pod's 30-second grace period instead of using
 +// all of it. A commit and a push take as long as the image needs: the Job's
 +// activeDeadlineSeconds bounds them.
 +func nerdctlTimeout(args []string) time.Duration {
-+	if len(args) <= len(nerdctlBaseArgs()) {
-+		return 0
-+	}
-+	switch args[len(nerdctlBaseArgs())] {
-+	case "commit", "push":
++	switch nerdctlSubcommand(args) {
++	case "", "commit", "push":
 +		return 0
 +	case "exec": // the guest's sync
 +		return 2 * time.Minute
@@ -95,11 +101,29 @@ index 7717fdf..03ba418 100644
 +	return cmd, cancel
 +}
 +
++// guestOutputBytes is how much is kept of what a program in the sandbox prints,
++// in this process and in the Job's log.
++const guestOutputBytes = 4 << 10
++
++// guestOutput keeps the first guestOutputBytes written to it and drops the rest.
++type guestOutput struct{ kept []byte }
++
++func (o *guestOutput) Write(p []byte) (int, error) {
++	o.kept = append(o.kept, p[:min(len(p), guestOutputBytes-len(o.kept))]...)
++	return len(p), nil
++}
++
  var commandCombinedOutput = func(name string, args ...string) ([]byte, error) {
 -	return exec.Command(name, args...).CombinedOutput()
 +	cmd, cancel := nerdctlCommand(name, args)
 +	defer cancel()
-+	return cmd.CombinedOutput()
++	if nerdctlSubcommand(args) != "exec" {
++		return cmd.CombinedOutput()
++	}
++	var output guestOutput
++	cmd.Stdout, cmd.Stderr = &output, &output
++	err := cmd.Run()
++	return output.kept, err
 +}
 +
 +// commandStdout runs name with args and captures stdout only so nerdctl stderr
@@ -112,7 +136,7 @@ index 7717fdf..03ba418 100644
  }
  
  var terminationMessagePath = "/dev/termination-log"
-@@ -77,18 +122,221 @@ type snapshotContainerResult struct {
+@@ -77,18 +145,221 @@ type snapshotContainerResult struct {
  }
  
  // Global tracking of paused containers for cleanup
@@ -337,7 +361,7 @@ index 7717fdf..03ba418 100644
  		os.Exit(1)
  	}()
  
-@@ -96,13 +344,23 @@ func main() {
+@@ -96,13 +367,23 @@ func main() {
  	defer func() {
  		if r := recover(); r != nil {
  			fmt.Fprintf(os.Stderr, "Panic occurred: %v\n", r)
@@ -363,7 +387,7 @@ index 7717fdf..03ba418 100644
  		return
  	}
  
-@@ -146,6 +404,21 @@ func main() {
+@@ -146,6 +427,21 @@ func main() {
  		os.Exit(1)
  	}
  
@@ -385,7 +409,7 @@ index 7717fdf..03ba418 100644
  	fmt.Println("=== Commit Snapshot Go Program ===")
  	fmt.Printf("Pod: %s\n", podName)
  	fmt.Printf("Namespace: %s\n", namespace)
-@@ -159,9 +432,9 @@ func main() {
+@@ -159,9 +455,9 @@ func main() {
  	for _, spec := range containerSpecs {
  		container, err := getContainerByNerdctl(podName, namespace, spec.Name)
  		if err != nil {
@@ -398,7 +422,7 @@ index 7717fdf..03ba418 100644
  		}
  
  		fmt.Printf("Container '%s' -> ID: %s (running: %t)\n", spec.Name, container.ID, container.Running)
-@@ -178,16 +451,30 @@ func main() {
+@@ -178,16 +474,30 @@ func main() {
  
  	// Step 3: Pause all containers
  	fmt.Println("\n=== Step 3: Pause all containers ===")
@@ -432,7 +456,7 @@ index 7717fdf..03ba418 100644
  		}
  	}
  
-@@ -206,14 +493,20 @@ func main() {
+@@ -206,14 +516,20 @@ func main() {
  		}
  	}
  
@@ -458,7 +482,7 @@ index 7717fdf..03ba418 100644
  	}
  
  	// Step 6: Push all committed images
-@@ -231,8 +524,7 @@ func main() {
+@@ -231,8 +547,7 @@ func main() {
  	}
  
  	if pushErrors > 0 {
@@ -468,7 +492,7 @@ index 7717fdf..03ba418 100644
  	}
  
  	// Step 7: Extract digests and output results
-@@ -244,8 +536,7 @@ func main() {
+@@ -244,8 +559,7 @@ func main() {
  		if _, ok := committedImages[spec.Name]; ok {
  			digest, err := getImageDigest(spec.URI)
  			if err != nil {
@@ -478,7 +502,7 @@ index 7717fdf..03ba418 100644
  			}
  
  			digests[spec.Name] = digest
-@@ -269,12 +560,27 @@ func main() {
+@@ -269,12 +583,27 @@ func main() {
  		}
  	}
  
@@ -506,7 +530,7 @@ index 7717fdf..03ba418 100644
  }
  
  func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]string) error {
-@@ -299,34 +605,39 @@ func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]stri
+@@ -299,34 +628,39 @@ func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]stri
  	return os.WriteFile(terminationMessagePath, append(data, '\n'), 0644)
  }
  
@@ -559,7 +583,7 @@ index 7717fdf..03ba418 100644
  }
  
  // parseContainerSpec parses a "container:uri" string into ContainerSpec
-@@ -375,8 +686,9 @@ func getContainerByNerdctl(podName, podNamespace, containerName string) (discove
+@@ -375,8 +709,9 @@ func getContainerByNerdctl(podName, podNamespace, containerName string) (discove
  	}
  
  	return discoveredContainer{}, fmt.Errorf(
@@ -570,7 +594,7 @@ index 7717fdf..03ba418 100644
  		podNamespace,
  		podName,
  	)
-@@ -462,10 +774,11 @@ func syncContainerFilesystem(containerID string) error {
+@@ -462,10 +797,11 @@ func syncContainerFilesystem(containerID string) error {
  
  // pauseContainer uses nerdctl to pause a container
  func pauseContainer(containerID string) error {
@@ -584,7 +608,7 @@ index 7717fdf..03ba418 100644
  	if err != nil {
  		return fmt.Errorf("failed to pause container %s: %v, output: %s", containerID, err, string(output))
  	}
-@@ -477,8 +790,7 @@ func pauseContainer(containerID string) error {
+@@ -477,8 +813,7 @@ func pauseContainer(containerID string) error {
  func resumeContainer(containerID string) error {
  	fmt.Printf("Resuming container %s...\n", containerID)
  	args := append(nerdctlBaseArgs(), "unpause", containerID)
@@ -594,7 +618,7 @@ index 7717fdf..03ba418 100644
  	if err != nil {
  		return fmt.Errorf("failed to resume container %s: %v, output: %s", containerID, err, string(output))
  	}
-@@ -486,33 +798,94 @@ func resumeContainer(containerID string) error {
+@@ -486,33 +821,94 @@ func resumeContainer(containerID string) error {
  	return nil
  }
  
@@ -699,7 +723,7 @@ index 7717fdf..03ba418 100644
  	if err != nil {
  		return fmt.Errorf("failed to commit container %s to %s: %v, output: %s", containerID, targetImage, err, string(output))
  	}
-@@ -547,19 +920,26 @@ func pushImage(targetImage string) error {
+@@ -547,19 +943,26 @@ func pushImage(targetImage string) error {
  	}
  
  	// Build push options
@@ -733,7 +757,7 @@ index 7717fdf..03ba418 100644
  }
  
  // nerdctlLogin extracts credentials from a Docker config.json and runs nerdctl login.
-@@ -618,8 +998,7 @@ func nerdctlLogin(configPath, registryHost string, insecure bool) error {
+@@ -618,8 +1021,7 @@ func nerdctlLogin(configPath, registryHost string, insecure bool) error {
  	}
  	loginOpts = append(loginOpts, registryHost)
  
@@ -744,12 +768,17 @@ index 7717fdf..03ba418 100644
  		return fmt.Errorf("nerdctl login failed: %v, output: %s", err, string(output))
  	}
 diff --git a/kubernetes/cmd/image-committer/main_test.go b/kubernetes/cmd/image-committer/main_test.go
-index df9add3..869f978 100644
+index df9add3..af6970e 100644
 --- a/kubernetes/cmd/image-committer/main_test.go
 +++ b/kubernetes/cmd/image-committer/main_test.go
-@@ -20,7 +20,9 @@ import (
+@@ -17,10 +17,14 @@ package main
+ import (
+ 	"encoding/json"
+ 	"errors"
++	"fmt"
  	"os"
  	"path/filepath"
++	"runtime"
  	"strings"
 +	"sync"
  	"testing"
@@ -757,7 +786,7 @@ index df9add3..869f978 100644
  )
  
  func TestGetImageDigestReturnsErrorOnInspectFailure(t *testing.T) {
-@@ -256,3 +258,663 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
+@@ -256,3 +260,694 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
  		t.Fatalf("unexpected second result: %#v", result.Containers[1])
  	}
  }
@@ -1304,6 +1333,37 @@ index df9add3..869f978 100644
 +	started := time.Now()
 +	if _, err := commandCombinedOutput("nerdctl", append(nerdctlBaseArgs(), "unpause", "ctr-1")...); err == nil || time.Since(started) > 20*time.Second {
 +		t.Fatalf("a hung nerdctl returned %v after %s, want an error at its bound", err, time.Since(started))
++	}
++}
++
++// The sandbox decides what its sync prints. What nerdctl itself prints is kept
++// in full: a push that fails gives its reason last.
++func TestTheSandboxsOutputIsKeptUpToABound(t *testing.T) {
++	const printed = 64 << 20
++	binDir := t.TempDir()
++	script := fmt.Sprintf("#!/bin/sh\necho the start\nhead -c %d /dev/zero\necho the end >&2\nexit 1\n", printed)
++	if err := os.WriteFile(filepath.Join(binDir, "nerdctl"), []byte(script), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
++
++	var before, after runtime.MemStats
++	runtime.ReadMemStats(&before)
++	err := syncContainerFilesystem("ctr-1")
++	runtime.ReadMemStats(&after)
++	if err == nil || !strings.Contains(err.Error(), "exit status 1, output: the start\n") {
++		t.Fatalf("a failed sync says %.200q", fmt.Sprint(err))
++	}
++	if n := len(err.Error()); n > guestOutputBytes+200 {
++		t.Errorf("the error has %d bytes, want at most %d of the sandbox's", n, guestOutputBytes)
++	}
++	if used := after.TotalAlloc - before.TotalAlloc; used > printed/16 {
++		t.Errorf("%d bytes of output took %d bytes of memory", printed, used)
++	}
++
++	output, err := commandCombinedOutput("nerdctl", append(nerdctlBaseArgs(), "push", "image")...)
++	if err == nil || !strings.HasSuffix(string(output), "the end\n") {
++		t.Errorf("a failed push returned %v and %d bytes without its last line", err, len(output))
 +	}
 +}
 +

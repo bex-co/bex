@@ -28,6 +28,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -42,8 +43,9 @@ type fakeRegistry struct {
 	mediaType string
 	uploads   map[string][]byte
 	calls     []string
-	fail      map[string]int // how many of the next requests, "PUT manifests", fail
-	password  string         // asked for when set
+	fail      map[string]int    // how many of the next requests, "PUT manifests", fail
+	password  string            // asked for when set
+	elsewhere map[string]string // the origin a request, "PATCH blobs", is sent on to
 }
 
 func newFakeRegistry(t *testing.T, mediaType string) *fakeRegistry {
@@ -82,6 +84,8 @@ func (f *fakeRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	upload, isUpload := strings.CutPrefix(name, "uploads/")
 	switch {
+	case f.elsewhere[call] != "" && r.Method != http.MethodPost && r.Method != http.MethodPatch:
+		http.Redirect(w, r, f.elsewhere[call]+r.URL.RequestURI(), http.StatusTemporaryRedirect)
 	case kind == "manifests" && r.Method == http.MethodGet && f.manifests[name] != nil:
 		w.Header().Set("Content-Type", f.mediaType)
 		w.Write(f.manifests[name])
@@ -98,7 +102,7 @@ func (f *fakeRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case kind == "blobs" && isUpload && r.Method == http.MethodPost:
 		id := fmt.Sprint(len(f.uploads))
 		f.uploads[id] = []byte{}
-		w.Header().Set("Location", "/v2/"+fakeRepository+"/blobs/uploads/"+id+"?state=0")
+		w.Header().Set("Location", f.elsewhere[call]+"/v2/"+fakeRepository+"/blobs/uploads/"+id+"?state=0")
 		w.WriteHeader(http.StatusAccepted)
 	case kind == "blobs" && isUpload && r.Method == http.MethodPatch && f.uploads[upload] != nil:
 		if want := fmt.Sprintf("%d-%d", len(f.uploads[upload]), len(f.uploads[upload])+len(body)-1); r.Header.Get("Content-Range") != want {
@@ -106,7 +110,7 @@ func (f *fakeRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.uploads[upload] = append(f.uploads[upload], body...)
-		w.Header().Set("Location", fmt.Sprintf("/v2/%s/blobs/uploads/%s?state=%d", fakeRepository, upload, len(f.uploads[upload])))
+		w.Header().Set("Location", fmt.Sprintf("%s/v2/%s/blobs/uploads/%s?state=%d", f.elsewhere[call], fakeRepository, upload, len(f.uploads[upload])))
 		w.WriteHeader(http.StatusAccepted)
 	case kind == "blobs" && isUpload && r.Method == http.MethodPut && r.URL.Query().Get("state") == fmt.Sprint(len(f.uploads[upload])):
 		if digest := sha256Digest(f.uploads[upload]); digest != r.URL.Query().Get("digest") {
@@ -521,6 +525,32 @@ func TestDockerLayerIsSentOnceAndInChunks(t *testing.T) {
 	}
 	if got, _ := f.image(t, "new"); !reflect.DeepEqual(got, []string{"base", "files of new", "docker: image/db"}) {
 		t.Fatalf("the save holds %q", got)
+	}
+}
+
+// Every request carries the push credential, and the registry's answers name the
+// address of the next one.
+func TestDockerLayerGoesToTheRegistryAlone(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		elsewhere.Add(1)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(other.Close)
+	for _, call := range []string{"HEAD blobs", "POST blobs", "PATCH blobs", "PUT blobs"} {
+		f := newFakeRegistry(t, ociManifestType)
+		for _, origin := range []string{other.URL, "https://" + f.host} {
+			f.elsewhere = map[string]string{call: origin}
+			registry, _, err := registryFor(f.uri("new"))
+			must(t, err)
+			err = registry.pushBlob(strings.NewReader("layer"), 5, sha256Digest([]byte("layer")))
+			if err == nil || !strings.Contains(err.Error(), "status 307") && !strings.Contains(err.Error(), "not the registry's") {
+				t.Errorf("%s sent on to %s: %v", call, origin, err)
+			}
+		}
+	}
+	if n := elsewhere.Load(); n != 0 {
+		t.Errorf("another host got %d requests", n)
 	}
 }
 

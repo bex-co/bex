@@ -10,16 +10,17 @@
 # the sandbox can put the data back (patches/server-sandbox-docker.py), the
 # commit Job mounts that one directory of the node read-only, gains
 # DAC_READ_SEARCH and learns the path from SNAPSHOT_DOCKER_DATA
-# (image-committer-docker-data.patch). Every other Pod's Job, and the unpause and
-# stop Jobs, stay as they were.
+# (image-committer-docker-data.patch). Every commit Job, with the volume or
+# without, asks for no memory and may use 2 GiB. The unpause and stop Jobs stay as
+# they were.
 #
 # git apply runs from the upstream repo root (paths are kubernetes/...).
 diff --git a/kubernetes/internal/controller/sandboxsnapshot_docker_data.go b/kubernetes/internal/controller/sandboxsnapshot_docker_data.go
 new file mode 100644
-index 0000000..e7a5c2f
+index 0000000..5875ab8
 --- /dev/null
 +++ b/kubernetes/internal/controller/sandboxsnapshot_docker_data.go
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,73 @@
 +// Copyright 2026.
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -81,20 +82,24 @@ index 0000000..e7a5c2f
 +	// Docker's containers own their files, with any mode: uid 0 without a
 +	// capability cannot read them.
 +	committer.SecurityContext.Capabilities.Add = []corev1.Capability{"DAC_READ_SEARCH"}
-+	// The Job is bound to the sandbox's node, so the kubelet itself weighs its
-+	// requests, and refuses the Pod when the node has none left. It asks for
-+	// nothing, and the memory limit keeps its page cache from the sandboxes.
-+	committer.Resources = corev1.ResourceRequirements{
++}
++
++// commitJobResources are those of every commit Job, Docker's data or not. The
++// Job is bound to the sandbox's node, so the kubelet itself weighs its requests,
++// and refuses the Pod when the node has none left. It asks for nothing, and the
++// memory limit keeps what it reads and buffers from the sandboxes.
++func commitJobResources() corev1.ResourceRequirements {
++	return corev1.ResourceRequirements{
 +		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.Quantity{}, corev1.ResourceMemory: resource.Quantity{}},
 +		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("2Gi")},
 +	}
 +}
 diff --git a/kubernetes/internal/controller/sandboxsnapshot_docker_data_test.go b/kubernetes/internal/controller/sandboxsnapshot_docker_data_test.go
 new file mode 100644
-index 0000000..1ad5286
+index 0000000..f63cb8c
 --- /dev/null
 +++ b/kubernetes/internal/controller/sandboxsnapshot_docker_data_test.go
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,136 @@
 +// Copyright 2026.
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -179,11 +184,17 @@ index 0000000..1ad5286
 +	assert.Equal(t, want.Containers[0].VolumeMounts, spec.Containers[0].VolumeMounts)
 +	assert.Equal(t, want.Containers[0].Env, spec.Containers[0].Env)
 +	assert.Equal(t, want.Containers[0].SecurityContext, spec.Containers[0].SecurityContext)
-+	for name := range spec.Containers[0].Resources.Limits {
-+		request, ok := spec.Containers[0].Resources.Requests[name]
++	assertCommitJobMemory(t, job)
++}
++
++func assertCommitJobMemory(t *testing.T, job *batchv1.Job) {
++	t.Helper()
++	resources := job.Spec.Template.Spec.Containers[0].Resources
++	for name := range resources.Limits {
++		request, ok := resources.Requests[name]
 +		assert.True(t, ok && request.IsZero(), "%s: a limit without a request is a request, which a full node refuses", name)
 +	}
-+	assert.Equal(t, resource.MustParse("2Gi"), spec.Containers[0].Resources.Limits[corev1.ResourceMemory])
++	assert.Equal(t, resource.MustParse("2Gi"), resources.Limits[corev1.ResourceMemory])
 +}
 +
 +// A sandbox that could not put the data back is saved as it was before.
@@ -204,6 +215,9 @@ index 0000000..1ad5286
 +			r, snap, job := dockerCommitJob(t, change)
 +			plain, err := r.buildCommitJob(snap)
 +			require.NoError(t, err)
++			assertCommitJobMemory(t, job)
++			// A quantity that was stored equals one just built, in other fields.
++			plain.Spec.Template.Spec.Containers[0].Resources = job.Spec.Template.Spec.Containers[0].Resources
 +			assert.Equal(t, plain.Spec.Template.Spec, job.Spec.Template.Spec)
 +		})
 +	}
@@ -223,7 +237,7 @@ index 0000000..1ad5286
 +	}
 +}
 diff --git a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
-index 54ff8d7..f38af2e 100644
+index 54ff8d7..5bd687e 100644
 --- a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
 +++ b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
 @@ -101,6 +101,7 @@ func (r *SandboxSnapshotReconciler) handlePending(ctx context.Context, snapshot
@@ -234,3 +248,11 @@ index 54ff8d7..f38af2e 100644
  
  	existingJob := &batchv1.Job{}
  	if err := r.Get(ctx, types.NamespacedName{Namespace: job.Namespace, Name: job.Name}, existingJob); err == nil {
+@@ -656,6 +657,7 @@ func (r *SandboxSnapshotReconciler) buildCommitJob(snapshot *sandboxv1alpha1.San
+ 							Env:             env,
+ 							ReadinessProbe:  readinessProbe,
+ 							SecurityContext: commitJobSecurityContext(),
++							Resources:       commitJobResources(),
+ 						},
+ 					},
+ 					Volumes:  volumes,

@@ -18,10 +18,10 @@
 #
 # git apply runs from the upstream repo root (paths are kubernetes/...).
 diff --git a/kubernetes/cmd/image-committer/main.go b/kubernetes/cmd/image-committer/main.go
-index 03ba418..7d1e2c7 100644
+index bdff6c8..d301c2a 100644
 --- a/kubernetes/cmd/image-committer/main.go
 +++ b/kubernetes/cmd/image-committer/main.go
-@@ -119,6 +119,9 @@ type snapshotContainerResult struct {
+@@ -142,6 +142,9 @@ type snapshotContainerResult struct {
  	Name   string `json:"name"`
  	Image  string `json:"image"`
  	Digest string `json:"digest"`
@@ -31,7 +31,7 @@ index 03ba418..7d1e2c7 100644
  }
  
  // Global tracking of paused containers for cleanup
-@@ -482,14 +485,23 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
+@@ -505,14 +508,23 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
  	fmt.Println("\n=== Step 4: Commit all containers ===")
  	committedImages := make(map[string]string) // Maps container name to committed image URI
  	commitErrors := 0
@@ -59,7 +59,7 @@ index 03ba418..7d1e2c7 100644
  		}
  	}
  
-@@ -513,8 +525,12 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
+@@ -536,8 +548,12 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
  	fmt.Println("\n=== Step 6: Push all images ===")
  	pushErrors := 0
  	for _, spec := range containerSpecs {
@@ -74,7 +74,7 @@ index 03ba418..7d1e2c7 100644
  				fmt.Fprintf(os.Stderr, "ERROR: Failed to push image for container '%s': %v\n", spec.Name, err)
  				pushErrors++
  			} else {
-@@ -534,9 +550,12 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
+@@ -557,9 +573,12 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
  
  	for _, spec := range containerSpecs {
  		if _, ok := committedImages[spec.Name]; ok {
@@ -90,7 +90,7 @@ index 03ba418..7d1e2c7 100644
  			}
  
  			digests[spec.Name] = digest
-@@ -574,7 +593,7 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
+@@ -597,7 +616,7 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
  		}
  	}
  
@@ -99,7 +99,7 @@ index 03ba418..7d1e2c7 100644
  		fmt.Fprintf(os.Stderr, "WARNING: Failed to write snapshot result to termination message: %v\n", err)
  	}
  
-@@ -583,7 +602,7 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
+@@ -606,7 +625,7 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
  	return nil
  }
  
@@ -108,7 +108,7 @@ index 03ba418..7d1e2c7 100644
  	result := snapshotResult{
  		Containers: make([]snapshotContainerResult, 0, len(digests)),
  	}
-@@ -593,9 +612,10 @@ func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]stri
+@@ -616,9 +635,10 @@ func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]stri
  			continue
  		}
  		result.Containers = append(result.Containers, snapshotContainerResult{
@@ -122,7 +122,7 @@ index 03ba418..7d1e2c7 100644
  		})
  	}
  	data, err := json.Marshal(result)
-@@ -928,13 +948,20 @@ func pushImage(targetImage string) error {
+@@ -951,13 +971,20 @@ func pushImage(targetImage string) error {
  	}
  	pushOpts = append(pushOpts, targetImage)
  
@@ -148,7 +148,7 @@ index 03ba418..7d1e2c7 100644
  			return err
  		}
  		fmt.Fprintf(os.Stderr, "WARNING: %v; retrying in %s\n", err, pushRetryDelays[attempt])
-@@ -942,38 +969,37 @@ func pushImage(targetImage string) error {
+@@ -965,38 +992,37 @@ func pushImage(targetImage string) error {
  	}
  }
  
@@ -195,7 +195,7 @@ index 03ba418..7d1e2c7 100644
  		}
  		username = parts[0]
  		password = parts[1]
-@@ -987,7 +1013,17 @@ func nerdctlLogin(configPath, registryHost string, insecure bool) error {
+@@ -1010,7 +1036,17 @@ func nerdctlLogin(configPath, registryHost string, insecure bool) error {
  	}
  
  	if username == "" || password == "" {
@@ -215,10 +215,10 @@ index 03ba418..7d1e2c7 100644
  
  	fmt.Printf("Logging in to registry %s as %s\n", registryHost, username)
 diff --git a/kubernetes/cmd/image-committer/main_test.go b/kubernetes/cmd/image-committer/main_test.go
-index 869f978..fe2250f 100644
+index af6970e..a49b3cc 100644
 --- a/kubernetes/cmd/image-committer/main_test.go
 +++ b/kubernetes/cmd/image-committer/main_test.go
-@@ -234,6 +234,7 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
+@@ -236,6 +236,7 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
  			"main":    "sha256:main",
  			"sidecar": "sha256:sidecar",
  		},

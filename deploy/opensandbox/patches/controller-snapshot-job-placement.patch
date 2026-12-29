@@ -148,7 +148,7 @@ index 0000000..b35073d
 +	assert.False(t, *job.Spec.Template.Spec.AutomountServiceAccountToken)
 +}
 diff --git a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
-index f38af2e..15823ef 100644
+index 5bd687e..cf59961 100644
 --- a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
 +++ b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
 @@ -19,6 +19,7 @@ import (
@@ -159,8 +159,8 @@ index f38af2e..15823ef 100644
  	"strings"
  	"time"
  
-@@ -659,8 +660,10 @@ func (r *SandboxSnapshotReconciler) buildCommitJob(snapshot *sandboxv1alpha1.San
- 							SecurityContext: commitJobSecurityContext(),
+@@ -660,8 +661,10 @@ func (r *SandboxSnapshotReconciler) buildCommitJob(snapshot *sandboxv1alpha1.San
+ 							Resources:       commitJobResources(),
  						},
  					},
 -					Volumes:  volumes,
@@ -172,7 +172,7 @@ index f38af2e..15823ef 100644
  				},
  			},
  		},
-@@ -737,7 +740,9 @@ func (r *SandboxSnapshotReconciler) buildSettleJob(snapshot *sandboxv1alpha1.San
+@@ -738,7 +741,9 @@ func (r *SandboxSnapshotReconciler) buildSettleJob(snapshot *sandboxv1alpha1.San
  							},
  						},
  					},

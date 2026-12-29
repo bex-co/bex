@@ -74,6 +74,9 @@ func registryFor(uri string) (*registryRepository, string, error) {
 		// bounds the wait for an answer: the Job's deadline does.
 		DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext,
 		TLSHandshakeTimeout: 10 * time.Second,
+	}, CheckRedirect: func(*http.Request, []*http.Request) error {
+		// A redirect may name any address, and the credential would go with it.
+		return http.ErrUseLastResponse
 	}}}
 	if _, err := os.Stat(registryCredentialsPath); err == nil {
 		if r.user, r.password, err = registryCredentials(registryCredentialsPath, host); err != nil {
@@ -83,11 +86,16 @@ func registryFor(uri string) (*registryRepository, string, error) {
 	return r, rest[i+1:], nil
 }
 
-// do sends a request and returns the answer when its status is one of want.
+// do sends a request and returns the answer when its status is one of want. The
+// credential goes with it, so the target, which can be an address the registry
+// answered with, must be the registry's.
 func (r *registryRepository) do(method, target string, header map[string]string, body io.Reader, length int64, want ...int) (*http.Response, error) {
 	req, err := http.NewRequest(method, target, body)
 	if err != nil {
 		return nil, err
+	}
+	if origin := req.URL.Scheme + "://" + req.URL.Host; origin != r.base {
+		return nil, fmt.Errorf("%s %s: %s is not the registry's address", method, req.URL.Path, origin)
 	}
 	if body != nil {
 		req.ContentLength = length
