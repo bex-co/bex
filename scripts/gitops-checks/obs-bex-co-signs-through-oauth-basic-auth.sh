@@ -10,6 +10,12 @@ if ! yq -e '."grafana.ini"."auth.basic".enabled == false' \
   echo "FAIL: production Grafana must keep HTTP basic auth off (grafana.ini auth.basic.enabled: false)" >&2
   fail=1
 fi
+# The message is one ini line, where ; and # can start a comment.
+if ! yq -e '."grafana.ini".auth.oauth_login_error_message // "" | test("^[^;#`\n]+$")' \
+  deploy/gitops/overlays/prod/values/grafana.values.yaml >/dev/null; then
+  echo "FAIL: production Grafana's sign-in page must say what to do after a refusal, in one line without ; # or a backquote (grafana.ini auth.oauth_login_error_message)" >&2
+  fail=1
+fi
 obs_edge="$(kubectl kustomize deploy/gitops/charts/obs-sign-in-edge)"
 obs_refused="$(yq -N 'select(.kind == "Middleware" and .metadata.name == "grafana-local-login-refused") |
   [.metadata.namespace, (.spec | keys | join(",")), (.spec.ipAllowList | keys | join(",")),

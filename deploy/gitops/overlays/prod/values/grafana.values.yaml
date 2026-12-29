@@ -58,6 +58,14 @@ grafana.ini:
     # cost: a session ends every hour (a kiosk dashboard signs in again).
     login_maximum_lifetime_duration: 1h
     login_maximum_inactive_lifetime_duration: 1h
+    # What the sign-in page shows when bex refuses a sign-in. Grafana only logs
+    # the refusal's own error_description, so this one sentence covers every
+    # refusal (hydra-consent.ts OPS_REFUSAL_DESCRIPTION). The page is public:
+    # it never says what the ops workspace requires.
+    oauth_login_error_message: >-
+      bex refused this sign-in: ask an admin of the ops workspace for access,
+      turn on two-factor authentication in your bex account settings, or sign in
+      to bex the way the workspace requires, then try again.
   auth.basic:
     # No HTTP basic auth (w5/m384, ADR088 §3): an Authorization: Basic header
     # never signs anyone in, from the internet or in the cluster. Nothing uses
