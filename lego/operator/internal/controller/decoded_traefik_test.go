@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
@@ -50,11 +51,14 @@ import (
 // difference (3)). Under no-transform the edge decodes as ever and encodes
 // for no client, a browser among them (w8-routine/555). "*" names no coding,
 // so a client that sends it alone reads as one that names none
-// (w8-routine/557). Over HTTPS on HTTP/1.1 and HTTP/2. bex.28 fails it: the
-// edge decoded only the gzip its forwarder asked for itself and passed every
-// other coding on. So does bex.36, which passed every br body on to a client
-// that takes br, bex.43, which gzipped under no-transform, and bex.44, which
-// passed gzip and br on to "*". Opt-in: needs Docker.
+// (w8-routine/557). The header of an event stream the app encoded in br waits
+// for its first piece, as on Render (w8-routine/565, 2026-12-29); a gzip one's
+// comes at once to a client that takes gzip, whose body the edge passes on
+// unread. Over HTTPS on HTTP/1.1 and HTTP/2. bex.28 fails it: the edge decoded
+// only the gzip its forwarder asked for itself and passed every other coding
+// on. So does bex.36, which passed every br body on to a client that takes br,
+// bex.43, which gzipped under no-transform, and bex.44, which passed gzip and
+// br on to "*". Opt-in: needs Docker.
 func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read what the deployed Traefik build decodes")
@@ -171,12 +175,61 @@ func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 			}
 		}
 	}
+
+	for _, row := range []struct {
+		coding, acceptEncoding, wantEncoding string
+		held                                 bool
+	}{
+		{"br", "", "", true},
+		{"br", "gzip", "", true},
+		{"br", "br", "br", true},
+		{"br", browser, "br", true},
+		{"gzip", "gzip", "gzip", false},
+		{"gzip", browser, "gzip", false},
+	} {
+		for _, rt := range []*http.Transport{h1, h2} {
+			req, err := http.NewRequest(http.MethodGet, tlsBase+"/lagging?ce="+row.coding, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Host = "probe.onbex.co"
+			if row.acceptEncoding != "" {
+				req.Header.Set("Accept-Encoding", row.acceptEncoding)
+			}
+			start := time.Now()
+			resp, err := rt.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waited := time.Since(start)
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			what := "a lagging " + row.coding + " event stream, Accept-Encoding " + strconv.Quote(row.acceptEncoding) + ", " + resp.Proto
+			if held := waited >= decodedProbeLag; held != row.held {
+				t.Errorf("%s: the header came after %v, held for the first piece %t, want %t", what, waited, held, row.held)
+			}
+			if got := resp.Header.Get("Content-Encoding"); got != row.wantEncoding {
+				t.Errorf("%s: Content-Encoding %q, want %q", what, got, row.wantEncoding)
+			}
+			want := origin.doc
+			if row.wantEncoding != "" {
+				want = origin.encoded[row.coding]
+			}
+			if !bytes.Equal(body, want) {
+				t.Errorf("%s: %q, want the app's stream", what, body)
+			}
+		}
+	}
 }
+
+// decodedProbeLag is how long after its header /lagging sends its first piece.
+const decodedProbeLag = time.Second
 
 // decodedProbe is TestDecodedOnTheDeployedTraefik's app, which encodes
 // whatever the request named, as go-httpbin's /deflate and /gzip do, and
 // names a coding its body is not in, as its /response-headers does, with the
-// Cache-Control the query names in cc.
+// Cache-Control the query names in cc. Its /lagging flushes the header of an
+// event stream in the query's ce and sends the stream decodedProbeLag later.
 type decodedProbe struct {
 	http.HandlerFunc
 	doc, png []byte
@@ -212,6 +265,14 @@ func decodedProbeOrigin(t *testing.T, doc string, png []byte) *decodedProbe {
 			h.Set("Content-Length", "10")
 			rw.WriteHeader(http.StatusPartialContent)
 			_, _ = rw.Write(p.encoded["deflate"][:10])
+			return
+		case "lagging":
+			ce := req.URL.Query().Get("ce")
+			h.Set("Content-Type", "text/event-stream")
+			h.Set("Content-Encoding", ce)
+			_ = http.NewResponseController(rw).Flush()
+			time.Sleep(decodedProbeLag)
+			_, _ = rw.Write(p.encoded[ce])
 			return
 		case "png-deflate":
 			h.Set("Content-Type", "image/png")
