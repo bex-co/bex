@@ -43,11 +43,14 @@ import (
 // HEAD's with no Content-Encoding and no length, or gzip to a client that
 // takes it; a coding the edge does not know and a partial answer as they
 // came; and a body that does not decode as the bytes it came with and their
-// length, but a deflate one to a client that takes gzip as it came. A
-// browser, which takes Brotli, reads gzip where Render's edge writes br
-// (ADR018 § Deploys, difference (3)). Over HTTPS on HTTP/1.1 and HTTP/2.
-// bex.28 fails it: the edge decoded only the gzip its forwarder asked for
-// itself and passed every other coding on. Opt-in: needs Docker.
+// length, a br one to a client that takes br too (w8-routine/550,
+// 2026-12-29), but a gzip or deflate one to a client that takes gzip as it
+// came. A browser, which takes Brotli, reads gzip where Render's edge writes
+// br, and a client that takes br alone the bytes (ADR018 § Deploys,
+// difference (3)). Over HTTPS on HTTP/1.1 and HTTP/2. bex.28 fails it: the
+// edge decoded only the gzip its forwarder asked for itself and passed every
+// other coding on. So does bex.36, which passed every br body on to a client
+// that takes br. Opt-in: needs Docker.
 func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read what the deployed Traefik build decodes")
@@ -79,6 +82,7 @@ func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 		{"GET", "/zstd", "zstd", "", decoded, framedChunked},
 		{"GET", "/zstd", "gzip", "gzip", gzipped, framedChunked},
 		{"GET", "/br", "br", "br", asItCame, framedLength},
+		{"GET", "/br", browser, "br", asItCame, framedLength},
 		{"GET", "/br", "", "", decoded, framedChunked},
 		{"GET", "/br", "gzip", "gzip", gzipped, framedChunked},
 		{"GET", "/gzip", "", "", decoded, framedChunked},
@@ -88,6 +92,7 @@ func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 		{"GET", "/gzip", "gzip", "gzip", asItCame, framedLength},
 		{"HEAD", "/gzip", "", "", none, framedNone},
 		{"HEAD", "/gzip", "gzip", "gzip", none, framedLength},
+		{"HEAD", "/br", "br", "br", none, framedLength},
 		{"HEAD", "/deflate", "", "", none, framedNone},
 		{"HEAD", "/deflate", "gzip", "gzip", none, framedNone},
 		{"HEAD", "/png-deflate", "gzip", "", none, framedNone},
@@ -96,7 +101,11 @@ func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 		{"GET", "/fake?ce=deflate", "", "", asItCame, framedLength},
 		{"GET", "/fake?ce=deflate", "gzip", "deflate", asItCame, framedLength},
 		{"GET", "/fake?ce=gzip", "", "", asItCame, framedLength},
+		{"GET", "/fake?ce=gzip", "gzip", "gzip", asItCame, framedLength},
+		{"GET", "/fake?ce=gzip", browser, "gzip", asItCame, framedLength},
 		{"GET", "/fake?ce=br", "gzip", "gzip", gzipped, framedChunked},
+		{"GET", "/fake?ce=br", "br", "", asItCame, framedLength},
+		{"GET", "/fake?ce=br", browser, "gzip", gzipped, framedChunked},
 		{"GET", "/fake?ce=zstd", "", "", asItCame, framedLength},
 		{"GET", "/fake?ce=foo", "", "foo", asItCame, framedLength},
 		{"GET", "/fake?ce=identity", "gzip", "identity", asItCame, framedLength},

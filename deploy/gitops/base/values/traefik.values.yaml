@@ -243,14 +243,16 @@ image:
   # has been scraped reading it (w37/064), and an answer Render's edge
   # decodes reads its strong ETag weak and no Accept-Ranges, where one to a
   # Range keeps both, its length and no Vary the proxy does not give it
-  # (w8-routine/548), and the memory its codecs hold is bounded
+  # (w8-routine/548), and the memory its codecs hold is bounded, and an
+  # app's br body that is no Brotli reaches a client that takes br as its
+  # bytes, gzipped where it takes gzip (w8-routine/550)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.36-e1fc51ba4dec. The chart uses the version before
+  # traefik-3.7.17-bex.37-4087ffe1200f. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:7229e1af0c3ce6fc0887afd2c72fd47ae529e96776dcad15482dcaf3b841db20
+  tag: v3.7.17@sha256:01dde2ae56d050b89817967e6863b98df107a48f91475f668c00d09066ce32ad
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

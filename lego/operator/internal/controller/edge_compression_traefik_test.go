@@ -42,7 +42,7 @@ import (
 // edgeTraefikImage is the Traefik the deployed chart runs: the `image` pin in
 // deploy/gitops/base/values/traefik.values.yaml (w8/m145), bex's own build
 // since w8-routine/m993.
-const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:7229e1af0c3ce6fc0887afd2c72fd47ae529e96776dcad15482dcaf3b841db20"
+const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:01dde2ae56d050b89817967e6863b98df107a48f91475f668c00d09066ce32ad"
 
 // edgeTraefikRunImage is the image the actual-proxy gates run:
 // edgeTraefikImage, or BEX_TRAEFIK_IMAGE, as scripts/test_edge_websocket.py
