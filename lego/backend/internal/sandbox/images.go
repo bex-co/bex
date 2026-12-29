@@ -520,18 +520,16 @@ type resolvedSource struct {
 	failed *buildFailure
 }
 
-// resolveSource resolves ref to its digest and checks the image it names can
-// be copied, with every blob bex would hold. A source with no linux/amd64
-// image, whose config is not an image's, or larger compressed than an
-// import's temporary storage resolves too, to a build that fails with
-// Render's code (resolvedSource.failed).
-func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryCredential) (resolvedSource, error) {
+// parseSource is resolveSource's half that the reference alone decides, so an
+// import judges it before its billing gates and contacts no registry for it
+// (w22/160).
+func (im *Images) parseSource(ref string) (name.Reference, error) {
 	parsed, err := name.ParseReference(strings.TrimSpace(ref))
 	if err != nil {
 		// The parser's error quotes its input, which may be a secret pasted
 		// into the wrong field; the refusal states the rule instead (ADR006,
 		// w22/m1214).
-		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
+		return nil, core.NewBadRequestError(CodeSandboxImageInvalid,
 			"sourceImage is not an image reference; name one as REGISTRY/REPOSITORY[:TAG|@DIGEST], such as docker.io/library/python:3.12",
 			map[string]any{"field": "sourceImage"})
 	}
@@ -542,9 +540,22 @@ func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryC
 	// (Zot's dedupe linking a mounted digest across repositories is closed
 	// by uploadOnly, w5/192.)
 	if sink, _, err := im.registryHost(); err == nil && sameRegistryHost(parsed.Context().RegistryStr(), sink) {
-		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
+		return nil, core.NewBadRequestError(CodeSandboxImageInvalid,
 			"sourceImage is in the sandbox registry itself; import it from the registry it was published to",
 			map[string]any{"field": "sourceImage"})
+	}
+	return parsed, nil
+}
+
+// resolveSource resolves ref to its digest and checks the image it names can
+// be copied, with every blob bex would hold. A source with no linux/amd64
+// image, whose config is not an image's, or larger compressed than an
+// import's temporary storage resolves too, to a build that fails with
+// Render's code (resolvedSource.failed).
+func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryCredential) (resolvedSource, error) {
+	parsed, err := im.parseSource(ref)
+	if err != nil {
+		return resolvedSource{}, err
 	}
 	// A refusal names sourceImage and what failed by kind, never the
 	// reference or the registry client's text, which quotes its URL: the
@@ -719,6 +730,9 @@ func (s *Service) ImportImage(ctx context.Context, groupID string, req ImportIma
 	}
 	if strings.TrimSpace(req.SourceImage) == "" {
 		return Build{}, core.NewBadRequestError(CodeSandboxImageInvalid, "sourceImage is required", map[string]any{"field": "sourceImage"})
+	}
+	if _, err := s.Images.parseSource(req.SourceImage); err != nil {
+		return Build{}, err
 	}
 	// An import stores its image in the platform registry, so it takes the
 	// billing gates a sandbox create takes (round 24, S-3).

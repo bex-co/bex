@@ -191,6 +191,12 @@ type servicePatchOp struct {
 	// admission judges it before anything is written, and a dry-run answers
 	// with it (w5/m116).
 	check func(ctx context.Context, s *Service, probe *appv1alpha1.App, id string, p ServicePatch) error
+	// gate is the row's card and billing gate, nil for a row with none. The
+	// preflight judges every row's gate only once every present row's check
+	// and the finished spec have passed, so a bad field answers its own
+	// refusal, never a card or billing refusal it would meet again once that
+	// cleared (w22/160). read is the App as fetched, probe the finished one.
+	gate  func(ctx context.Context, s *Service, read, probe *appv1alpha1.App) error
 	apply func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error)
 }
 
@@ -285,8 +291,8 @@ var servicePatchTable = []servicePatchOp{
 	{
 		fields:  []string{"Plan"},
 		present: func(p ServicePatch) bool { return p.Plan != nil },
-		check: func(ctx context.Context, s *Service, probe *appv1alpha1.App, id string, p ServicePatch) error {
-			tier, err := s.checkPlan(ctx, probe, *p.Plan)
+		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
+			tier, err := checkPlanPolicy(probe, *p.Plan)
 			if err != nil {
 				return err
 			}
@@ -301,6 +307,11 @@ var servicePatchTable = []servicePatchOp{
 			// is moving to.
 			probe.Spec.Tier = tier
 			return nil
+		},
+		// No later row changes the tier, so the finished probe holds the
+		// one this row resolved.
+		gate: func(ctx context.Context, s *Service, read, probe *appv1alpha1.App) error {
+			return s.requirePlanGates(ctx, read, probe.Spec.Tier)
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {
 			return s.SetPlan(ctx, id, *p.Plan)
@@ -341,17 +352,16 @@ var servicePatchTable = []servicePatchOp{
 	{
 		fields:  []string{"CacheProfile", "CacheProfileKey"},
 		present: func(p ServicePatch) bool { return p.CacheProfile != nil },
-		check: func(ctx context.Context, s *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
+		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
 			profile, err := checkCacheProfile(probe, cmp.Or(p.CacheProfileKey, cacheProfileField), *p.CacheProfile)
 			if err != nil {
 				return err
 			}
-			// Judged with the rest of the patch, so a refusal saves no other field.
-			if err := s.requireCacheBilling(ctx, probe, profile); err != nil {
-				return err
-			}
 			probe.Spec.CacheProfile = profile
 			return nil
+		},
+		gate: func(ctx context.Context, s *Service, read, probe *appv1alpha1.App) error {
+			return s.requireCacheBilling(ctx, read, probe.Spec.CacheProfile)
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {
 			return s.SetCacheProfile(ctx, id, *p.CacheProfile)
@@ -744,7 +754,7 @@ func checkMaintenanceRow(ctx context.Context, s *Service, probe *appv1alpha1.App
 // failed command and a changed, redeployed service, which makes the PATCH
 // unusable for safe automation (RFC 5789 §2 asks for the opposite).
 //
-// Two passes, in table order:
+// Three passes, in table order:
 //
 //   - Authorization of can_create, once: every row is a service setting
 //     (w9/m619), so a caller refused one field is refused the patch before
@@ -757,6 +767,9 @@ func checkMaintenanceRow(ctx context.Context, s *Service, probe *appv1alpha1.App
 //     then downgrade to free; repoint the source then set a build filter)
 //     validate against the combined state the request asks for rather than
 //     against the state on disk.
+//   - Each row's card and billing gate (servicePatchOp.gate), once every
+//     check and the finished spec have passed (w22/160). The apply pass's
+//     verbs do not judge them again (patchJudged).
 //
 // This closes the deterministic refusals — validation, service kind, plan
 // policy, protected environment, permission. It is NOT a distributed
@@ -814,6 +827,14 @@ func (s *Service) preflightServicePatch(ctx context.Context, id string, p Servic
 	// the rows ahead of it have landed (w5/m116).
 	if err := s.PatchObject(ctx, probe.DeepCopy(), client.MergeFrom(a), true); err != nil {
 		return ctx, nil, nil, err
+	}
+	for _, row := range rows {
+		if row.gate == nil {
+			continue
+		}
+		if err := row.gate(ctx, s, a, probe); err != nil {
+			return ctx, nil, nil, err
+		}
 	}
 	// The source row's check folded the source it probed onto probe, so the
 	// probe now carries exactly what the apply pass will resolve to. Publishing
@@ -955,9 +976,10 @@ func (s *Service) publishServicePatch(ctx context.Context, id string, p ServiceP
 }
 
 // patchJudgedKey marks ApplyServicePatch's apply pass, whose preflight already
-// judged the finished service (checkNativeCommandsKept). Each row's verb sees
-// only the rows before it, so judging there would refuse a source switch the
-// patch's own commands, a row later, make buildable.
+// judged the finished service (checkNativeCommandsKept) and the rows' card and
+// billing gates. Each row's verb sees only the rows before it, so judging
+// there would refuse a source switch the patch's own commands, a row later,
+// make buildable; and a gate judged again would be consulted twice.
 type patchJudgedKey struct{}
 
 // patchJudged reports whether ctx is that apply pass.

@@ -288,7 +288,7 @@ func (v optionalText) ptr() *string {
 
 // optionalPlan is serviceDetails.plan on PATCH: Set tells an omitted plan
 // (leave unchanged) from an explicit one, null included, which reads as "" and
-// reaches checkPlan's refusal. A non-string is a field-named 400.
+// reaches checkPlanPolicy's refusal. A non-string is a field-named 400.
 type optionalPlan struct {
 	Value string
 	Set   bool

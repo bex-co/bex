@@ -1191,11 +1191,16 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if size, named := planResources[req.Plan]; named {
 		tmpl.CPU, tmpl.Memory = size.CPU, size.Memory
 	}
-	// The image selection's pure part (both names, a malformed build id) is
-	// judged here with the other pure validation; its lookup runs after the
-	// gates below.
+	// The image selection's pure part (both names, a malformed build id) and
+	// the form of the group id are judged here with the other pure
+	// validation; their lookups run after the gates below (w22/160).
 	if err := s.validateCreateImage(req.BuildID, req.BuildName); err != nil {
 		return Sandbox{}, err
+	}
+	if req.SandboxGroupID != "" {
+		if err := validateGroupID(req.SandboxGroupID); err != nil {
+			return Sandbox{}, err
+		}
 	}
 	// Every pure validation has passed; the payment and billing gates judge
 	// before the build lookup resolves its group, before group admission

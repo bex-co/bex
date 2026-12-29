@@ -54,11 +54,12 @@ var savedPlanReads = map[string]savedPlanRead{
 	"store.WithReleasePlan":             {1, "a release runs the saved plan; the deploy row records it beside App.RunningTier, the plan the instances ran (w5/m930)"},
 
 	// A plan change's starting plan and the plan it writes.
-	"apps.Service.SetPlan":     {2, "the plan a change starts from, for its event, and the write that saves the new one"},
-	"apps.Service.checkPlan":   {2, "a paused plan is refused only as a new selection, not as the plan already saved (w2/m250); the billing gate fires only when the tier moves off the saved one, so naming the plan already in effect meets no gate"},
-	"apps.planClearsPreDeploy": {1, "a paid-to-Free change clears the pre-deploy command in the same write (w4/762)"},
-	"apps.servicePatchTable":   {1, "the PATCH probe records the plan this patch saves, so later rows judge the plan it moves to"},
-	"apps.withCurrentSettings": {1, "a Blueprint re-apply refuses a paused plan only as a new selection, as checkPlan does"},
+	"apps.Service.SetPlan":          {2, "the plan a change starts from, for its event, and the write that saves the new one"},
+	"apps.checkPlanPolicy":          {1, "a paused plan is refused only as a new selection, not as the plan already saved (w2/m250)"},
+	"apps.Service.requirePlanGates": {1, "the billing gate fires only when the tier moves off the saved one, so naming the plan already in effect meets no gate"},
+	"apps.planClearsPreDeploy":      {1, "a paid-to-Free change clears the pre-deploy command in the same write (w4/762)"},
+	"apps.servicePatchTable":        {2, "the PATCH probe records the plan this patch saves, so later rows judge the plan it moves to, and the plan row's gate reads it back"},
+	"apps.withCurrentSettings":      {1, "a Blueprint re-apply refuses a paused plan only as a new selection, as checkPlanPolicy does"},
 
 	// Settings the next deploy applies.
 	"apps.Service.checkPreDeployCommand": {1, "the pre-deploy command runs in the next deploy, which applies the saved plan"},

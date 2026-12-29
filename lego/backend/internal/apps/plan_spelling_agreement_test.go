@@ -25,7 +25,7 @@ package apps
 // MCP, Blueprint) resolves them all through normalizeTierForType; a plan
 // update (REST PATCH, GraphQL updateService/updateServicePlan, MCP
 // update_service, settings PATCH) must resolve the same family through
-// checkPlan instead of refusing bex ids and space spellings as unknown and a
+// checkPlanPolicy instead of refusing bex ids and space spellings as unknown and a
 // paused tier's hyphenated id as unknown instead of INSTANCE_TYPE_UNAVAILABLE.
 // MCP create tools advertise the same family in their input-schema enums.
 

@@ -3071,7 +3071,7 @@ func stackShedsOnly(actions []BlueprintPlanAction) bool {
 // next makes a change its API refuses under dunning enforcement (w5/230). A
 // sync rolls the release a change makes at once, and every deploy meets the
 // gate, so a change that rolls holds, a plan change in either direction
-// included (the tier is release identity, and checkPlan holds both). So do
+// included (the tier is release identity, and requirePlanGates holds both). So do
 // more instances (Scale), a custom domain the service does not serve (the
 // domain add) and any disk change (AddDisk, UpdateDisk). The plan refuses
 // autoscaling turned on or changed before this (checkBlueprintServicePlanGates).

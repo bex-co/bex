@@ -87,7 +87,7 @@ func TestAddDiskRefusalsMeetNoBillingGate(t *testing.T) {
 	})
 }
 
-// TestSetPlanPureRefusalsMeetNoBillingGate pins the checkPlan half of the
+// TestSetPlanPureRefusalsMeetNoBillingGate pins the checkPlanPolicy half of the
 // same invariant, as keyvalue.SetPlan and postgres.SetPlan already order it:
 // the Free-plan maintenance-mode refusal and the instance-cap downgrade
 // refusal are pure functions of the fetched service and the requested tier,
@@ -149,7 +149,7 @@ func TestSetPlanPureRefusalsMeetNoBillingGate(t *testing.T) {
 		svc, gate := seed(t, func(a *appv1alpha1.App) {
 			a.Spec.MaintenanceMode = &appv1alpha1.MaintenanceModeSpec{Enabled: true}
 		})
-		// Same tier: checkPlan's pure refusals judge the *requested* tier
+		// Same tier: checkPlanPolicy's pure refusals judge the *requested* tier
 		// (starter), so maintenance mode — refused only on a move to free —
 		// does not block re-naming the plan already in effect.
 		v, err := svc.SetPlan(ctx, "web", "starter")

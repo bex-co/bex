@@ -117,8 +117,12 @@ func (s *Service) SetCacheProfile(ctx context.Context, name, profile string) (Ap
 	if profile == a.Spec.CacheProfile {
 		return s.view(a), nil
 	}
-	if err := s.requireCacheBilling(ctx, a, profile); err != nil {
-		return AppView{}, err
+	// A service patch's preflight judged the gate once, after every row
+	// (w22/160).
+	if !patchJudged(ctx) {
+		if err := s.requireCacheBilling(ctx, a, profile); err != nil {
+			return AppView{}, err
+		}
 	}
 	// On the plan the instances run (App.RunsEdgeCache): a plan saved for the
 	// next deploy moves the cache only with that deploy (w6/m609).

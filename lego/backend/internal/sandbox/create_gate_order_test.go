@@ -19,6 +19,9 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -48,7 +51,7 @@ func TestPaymentRefusedCreateMeetsNoGroupAdmission(t *testing.T) {
 	t.Run("named group without a group store", func(t *testing.T) {
 		svc, gate := gatedSandboxService(t)
 		_, err := svc.Create(callerCtx(), CreateRequest{
-			Template: "base", SandboxGroupID: "sbg-unknown",
+			Template: "base", SandboxGroupID: ids.New(ids.SandboxGroup),
 		})
 		if !errors.Is(err, core.ErrPaymentRequired) {
 			t.Fatalf("payment-refused create naming a group = %v, want the payment refusal, never the groups-unavailable refusal", err)
@@ -57,6 +60,29 @@ func TestPaymentRefusedCreateMeetsNoGroupAdmission(t *testing.T) {
 			t.Fatalf("payment gate calls = %v, want exactly one", gate.calls)
 		}
 	})
+
+	// The form of the id is what the request itself decides, so it answers
+	// before the gates (w22/160), with a group store or without one; which
+	// group a well-formed id names stays behind them.
+	for _, withStore := range []bool{true, false} {
+		t.Run(fmt.Sprintf("a malformed group id meets no gate, group store %v", withStore), func(t *testing.T) {
+			svc, gate := gatedSandboxService(t)
+			groups := &countingGroupStore{fakeGroupStore: &fakeGroupStore{}}
+			if withStore {
+				svc.Groups = groups
+			}
+			_, err := svc.Create(callerCtx(), CreateRequest{Template: "base", SandboxGroupID: "sbg-unknown"})
+			if core.ErrorStatus(err) != http.StatusBadRequest || codeOf(err) != CodeInvalidSandboxGroupID {
+				t.Fatalf("payment-refused create naming a malformed group id = %v, want %s, never the payment refusal", err, CodeInvalidSandboxGroupID)
+			}
+			if len(gate.calls) != 0 {
+				t.Fatalf("payment gate calls = %v, want none before pure validation", gate.calls)
+			}
+			if groups.ensureDefault != 0 {
+				t.Fatalf("pure validation ensured the default group %d times, want 0", groups.ensureDefault)
+			}
+		})
+	}
 
 	t.Run("default group is not created", func(t *testing.T) {
 		svc, gate := gatedSandboxService(t)
@@ -319,4 +345,57 @@ func TestSnapshotCreatePureValidationMeetsNoGroup(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An import's sourceImage that does not parse, or that names the sandbox
+// registry itself, is decided by the reference alone, so it answers before
+// the billing gates an import takes (w22/160). A reference that parses meets
+// the gate before any registry is asked for it.
+func TestUnparseableSourceImageMeetsNoGate(t *testing.T) {
+	wired := func(t *testing.T) (*Service, *sandboxRejectingPaymentGate, *gateOrderImageStore, string) {
+		t.Helper()
+		svc, gate := gatedSandboxService(t)
+		group := store.SandboxGroup{ID: ids.New(ids.SandboxGroup), WorkspaceID: "tea-a", Name: "images"}
+		svc.Groups = &fakeGroupStore{groups: map[string]store.SandboxGroup{group.ID: group}}
+		images := &gateOrderImageStore{}
+		// A registry that refuses every request: a gate-order cell that
+		// reached it would fail on the registry, never on the gate.
+		registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			t.Error("an import judged before its gate asked a registry")
+			w.WriteHeader(http.StatusTeapot)
+		}))
+		t.Cleanup(registry.Close)
+		svc.Images = &Images{Store: images, Registry: RegistryConfig{BaseURL: "https://sandbox-registry.example.com"}, SourceTransport: registry.Client().Transport}
+		return svc, gate, images, group.ID
+	}
+
+	for _, tc := range []struct{ name, ref, want string }{
+		{"a reference that does not parse", "Not An Image!", "is not an image reference"},
+		{"a reference on the sandbox registry", "sandbox-registry.example.com/library/python:3.12", "in the sandbox registry itself"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, gate, images, groupID := wired(t)
+			_, err := svc.ImportImage(callerCtx(), groupID, ImportImageRequest{Name: "py", SourceImage: tc.ref})
+			if core.ErrorStatus(err) != http.StatusBadRequest || codeOf(err) != CodeSandboxImageInvalid || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("payment-refused import of %q = %v, want the %q refusal, never the payment refusal", tc.ref, err, tc.want)
+			}
+			if len(gate.calls) != 0 {
+				t.Fatalf("payment gate calls = %v, want none before the reference is judged", gate.calls)
+			}
+			if images.lookups != 0 {
+				t.Fatalf("a refused import looked up builds %d times, want 0", images.lookups)
+			}
+		})
+	}
+
+	t.Run("a reference that parses meets the gate, once", func(t *testing.T) {
+		svc, gate, _, groupID := wired(t)
+		_, err := svc.ImportImage(callerCtx(), groupID, ImportImageRequest{Name: "py", SourceImage: "docker.io/library/python:3.12"})
+		if !errors.Is(err, core.ErrPaymentRequired) {
+			t.Fatalf("payment-refused import of a well-formed reference = %v, want the payment refusal", err)
+		}
+		if len(gate.calls) != 1 {
+			t.Fatalf("payment gate calls = %v, want exactly one", gate.calls)
+		}
+	})
 }

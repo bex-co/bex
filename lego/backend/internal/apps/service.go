@@ -6162,9 +6162,16 @@ func (s *Service) SetPlan(ctx context.Context, name, plan string) (AppView, erro
 	if err != nil {
 		return AppView{}, err
 	}
-	tier, err := s.checkPlan(ctx, a, plan)
+	tier, err := checkPlanPolicy(a, plan)
 	if err != nil {
 		return AppView{}, err
+	}
+	// A service patch's preflight judged these gates once, after every row
+	// (w22/160).
+	if !patchJudged(ctx) {
+		if err := s.requirePlanGates(ctx, a, tier); err != nil {
+			return AppView{}, err
+		}
 	}
 	fromTier := a.Spec.Tier
 	clearsPreDeploy := planClearsPreDeploy(a, tier)

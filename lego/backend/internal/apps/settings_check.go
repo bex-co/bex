@@ -888,11 +888,13 @@ func freePlanMaintenanceError(tier string, mode *appv1alpha1.MaintenanceModeSpec
 	return nil
 }
 
-// checkPlan resolves the requested Render plan to its tier and runs every
-// policy gate SetPlan owes — type, disk, billing, Free instance hours,
-// maintenance and downgrade.
-// It returns the resolved tier so the setter writes exactly what was checked.
-func (s *Service) checkPlan(ctx context.Context, a *appv1alpha1.App, plan string) (string, error) {
+// checkPlanPolicy resolves the requested Render plan to its tier and runs
+// every refusal the request and the fetched service decide — type, disk,
+// maintenance and downgrade. Its gates, billing and Free instance hours, are
+// requirePlanGates', which a service patch judges only once every row has
+// passed (w22/160). It returns the resolved tier so the setter writes exactly
+// what was checked.
+func checkPlanPolicy(a *appv1alpha1.App, plan string) (string, error) {
 	// Static sites run no compute instance and have no compute plan
 	// (w34-routine/057): refuse before tier/paused/billing checks so no
 	// misleading compute-plan hint, payment gate, or plan_changed event fires.
@@ -931,24 +933,26 @@ func (s *Service) checkPlan(ctx context.Context, a *appv1alpha1.App, plan string
 	if err := planDowngradeError(a, tier, plan); err != nil {
 		return "", err
 	}
-	// The billing gate fires on the tier change, judged on the resolved
-	// tier: naming the plan already in effect (any spelling) changes
-	// nothing — SetPlan records no plan_changed row on an equal pair — so
-	// it answers the current view under enforcement and with no card on
-	// file, as Scale's same-count gate and the datastore same-plan PATCH
-	// gates already do. The Free-hours lookup stays behind the gate: it
-	// reads the store, not only the fetched service.
+	return tier, nil
+}
+
+// requirePlanGates is the move of a to tier (checkPlanPolicy's) through the
+// billing gate and the Free instance hours. The billing gate fires on the
+// tier change: naming the plan already in effect (any spelling) changes
+// nothing — SetPlan records no plan_changed row on an equal pair — so it
+// answers the current view under enforcement and with no card on file, as
+// Scale's same-count gate and the datastore same-plan PATCH gates already do.
+// The Free-hours lookup stays behind the gate: it reads the store, not only
+// the fetched service.
+func (s *Service) requirePlanGates(ctx context.Context, a *appv1alpha1.App, tier string) error {
 	if tier != a.Spec.Tier {
 		if err := s.RequirePlanBilling(ctx, a.Labels[core.LabelTenant], tier); err != nil {
-			return "", err
+			return err
 		}
 	}
 	next := a.Spec
 	next.Tier = tier
-	if err := s.requireFreeHoursLeft(ctx, a.Labels[core.LabelTenant], next, a); err != nil {
-		return "", err
-	}
-	return tier, nil
+	return s.requireFreeHoursLeft(ctx, a.Labels[core.LabelTenant], next, a)
 }
 
 // checkMaintenanceMode validates the two-key object and returns it normalized.

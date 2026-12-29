@@ -24,7 +24,7 @@ import (
 )
 
 // TestCreateCeilingRefusalsMeetNoAdmissionGate pins the Create ordering the
-// sibling verb fixes carry (jobs.Create, apps checkPlan): parseSessionCeiling
+// sibling verb fixes carry (jobs.Create, apps SetPlan): parseSessionCeiling
 // is a pure function of the requested maxSpendUSD and the already-resolved
 // create environment (metered or not), so an invalid amount and a ceiling on
 // the unmetered route refuse on their own merits (400) before — and without
