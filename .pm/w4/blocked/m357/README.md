@@ -1,6 +1,6 @@
 # w4 · m357 — A new public Postgres keeps its private-CA certificate: the copied external URL carries `sslmode=verify-full` and fails on a stock client ("root certificate file … does not exist"), a regression of w2/m245's publicly trusted URL
 
-**Worker:** worker4 **Goal:** a new public Postgres serves a publicly trusted certificate within minutes of becoming Available, and its connection info is again Render's `postgresql://user:pass@<id>.db.bex.co:5432/db` with no `sslmode` and no CA, so a copied URL connects from any stock client. While issuance is pending, the user is told so. A new public Key Value gets its TLS listener (and so any external access) within the same window; round 254 showed it has none at all while issuance stalls. **Status:** todo (t001, t003–t006 done; t002 in progress, then t007). Reopened 2026-12-28: the park named no gate a worker cannot clear. The `onbex.co` token works and Let's Encrypt staging issued `*.db.bex.co` through the CNAME. The private-key boundary is **not proven**, so the operator's copy of the wildcard key ships switched off until the user decides (§ 验证记录 2026-12-28)
+**Worker:** worker4 **Goal:** a new public Postgres serves a publicly trusted certificate within minutes of becoming Available, and its connection info is again Render's `postgresql://user:pass@<id>.db.bex.co:5432/db` with no `sslmode` and no CA, so a copied URL connects from any stock client. While issuance is pending, the user is told so. A new public Key Value gets its TLS listener (and so any external access) within the same window; round 254 showed it has none at all while issuance stalls. **Status:** blocked on the user (t001, t003–t006 done; t002 is built and live except its switch, t007 follows). Both wildcards are issued on production. The operator's copy of them into tenant namespaces is off, because it is **not proven** that a tenant cannot read the key there; the user decides whether to turn it on (§ 决定 2026-12-29)
 
 ## Tasks (in order)
 
@@ -28,7 +28,7 @@ All on production, workspace `bex-canary`, on a Free Postgres created from New �
 ## Source + Goal linkage
 
 - **Source:** live `/qa-find-bugs w4` loop, round 253, 2026-11-13 02:23–02:42 UTC (`muse.env`, workspace `bex-canary`; pin `8acf1d116941`). The probes are under § Finding.
-- **Governing docs:** [ADR009](../../../docs/ADR009-postgresql-management.md) § Publicly trusted server certificates (w2/m245).
+- **Governing docs:** [ADR009](../../../../docs/ADR009-postgresql-management.md) § Publicly trusted server certificates (w2/m245).
   - "Production sets `letsencrypt-prod`", so "a copied external URL connects with no CA file", as Render's do (`frankfurt-postgres.render.com`, Let's Encrypt).
   - The private-CA contract is for local and dev clusters, or while `status.externalCertificate` is `Pending`.
   - The same section warns: "Let's Encrypt allows 50 new certificates per week per registered domain (`bex.co`) … A `*.db.bex.co` wildcard would lift the bound, but it needs a Cloudflare DNS-01 token … file it as a follow-up if the budget binds."
@@ -53,7 +53,7 @@ All on production, workspace `bex-canary`, on a Free Postgres created from New �
   - The copied URL as is → `root certificate file "/Users/tianpan/.postgresql/root.crt" does not exist / Either provide the file, use the system's trusted roots with sslrootcert=system, or change sslmode…`.
   - With `PGSSLROOTCERT` set to the downloaded CA: `qa_r253_owner|qa_r253|PostgreSQL 18.6 …`, `CREATE TABLE`, `INSERT 0 2`, `2`.
   - The same URL with `?sslmode=require` → `ok-require`.
-- **The regression window.** [w4/610](../done/610.md)'s round 210 (2026-11-12 16:56–17:10 UTC, pin `77531cc764d3`) recorded `psql "$(pbpaste)"` connecting straight from the copied External connection string, and a psql command of the Render form `PGPASSWORD=<pw> psql -h <id>.db.bex.co -U qa_r210_user2 qa_r210`. That is the `PubliclyTrusted` contract.
+- **The regression window.** [w4/610](../../done/610.md)'s round 210 (2026-11-12 16:56–17:10 UTC, pin `77531cc764d3`) recorded `psql "$(pbpaste)"` connecting straight from the copied External connection string, and a psql command of the Render form `PGPASSWORD=<pw> psql -h <id>.db.bex.co -U qa_r210_user2 qa_r210`. That is the `PubliclyTrusted` contract.
 - **The code path.** `externalURLQuery` (`lego/backend/internal/postgres/service.go:1185-1186`) returns the Render form only when `d.Status.ExternalCertificate == PubliclyTrusted`. Otherwise it appends `sslmode=verify-full` and the CA. The operator sets `PubliclyTrusted` once the `<db>-public-tls` Certificate is Ready, its chain verifies and CNPG serves it (`lego/operator/internal/controller/database_public_tls.go:154-210`, `:313-331`), and reports failures as the `PublicCertificateReady` condition (`:97-100`, `:210-217`). Neither the REST read nor GraphQL `Database` exposes that state (REST keys: `public` only; GraphQL: `Cannot query field "externalCertificate"`).
 - **No code change explains it.** `git log` shows no change to `database_public_tls.go` or `postgres/service.go` between the two pins. `BEX_DB_CLUSTER_ISSUER` is still set in `lego/operator/config/prod/kustomization.yaml:111`.
 
@@ -77,7 +77,7 @@ Two fixtures were created by REST at 02:47:04: Free Postgres `qa-20261113-r254-p
 
 - **The Key Value read `status: available`, `public: true`** with an `externalHost`, and its dashboard reads Public access Yes. Yet `redis-cli --tls --sni red-dbr7ka4hd5js73aueoag.kv.bex.co … PING` failed at every attempt with `SSL_connect failed: unexpected eof while reading`, the same bare close as a blocked allowlist.
   - Re-saving the allowlist from the dashboard (adding `::/0`, toast "Allowlist updated.") at 02:55:24 changed nothing over the next 66 s. The REST create path is not the cause.
-- **Why Key Value has no fallback.** [ADR021](../../../docs/ADR021-keyvalue-management.md) (lines 92–97): the external listener opens only once cert-manager has written the `<id>-kv-tls` Secret ("Once cert-manager has written the Secret, the operator … runs `CONFIG SET tls-cert-file …`"). With issuance stalled, a new public store's external access is simply off, while every surface says it is public. Postgres at least falls back to its private CA.
+- **Why Key Value has no fallback.** [ADR021](../../../../docs/ADR021-keyvalue-management.md) (lines 92–97): the external listener opens only once cert-manager has written the `<id>-kv-tls` Secret ("Once cert-manager has written the Secret, the operator … runs `CONFIG SET tls-cert-file …`"). With issuance stalled, a new public store's external access is simply off, while every surface says it is public. Postgres at least falls back to its private CA.
 - **Control: existing certificates still serve.** The workspace's older `qa-20261110-81b5-kv` (`red-dbpf5q5me2kc73f2l0og`, not created by this run; only its public endpoint's certificate was read) presents `issuer=C=US, O=Let's Encrypt, CN=YR2`, `notBefore=Nov 10 09:36:13 2026 GMT`. So serving works, and **new issuance** for `*.db.bex.co` and `*.kv.bex.co` is what broke. That happened between round 251's store (01:57, trusted within a minute) and round 253's database (02:23).
 - **What it does to the cause list.** Both datastore domains fail together, which points away from a Postgres-only operator fault (candidate 3) and toward the shared issuance path: the `bex.co` Let's Encrypt budget (candidate 1) or the cluster's ACME/HTTP-01 solver (candidate 2). t001 still has to read the Orders.
 - **Scope added to the tasks:** t002 covers Key Value issuance with the same fix, and t003 also shows the pending state on the Key Value Connections card, REST and GraphQL. A pending public store must not read as reachable.
@@ -221,9 +221,9 @@ Create a Cloudflare API token, **Zone → DNS → Edit** and **Zone → Zone →
 t002 的前置验证（§ 剩余步骤 2026-12-27 的第 1–3 步的 staging 部分）：② 和 ③ 通过，① 未证明。
 
 - **① 私钥边界：未证明（2026-12-28 更正，此前误记为“通过”）。** ADR092 D3 第 2 条的剩余风险未解决。通配符私钥会进入每个公网数据库和 Key Value 的租户命名空间，所以要确认租户读不到它。查过的部分：
-  - **Postgres（owner），只在本地 PG 16 镜像上实测，没有测生产镜像。** 在数据库 operand 镜像（`bex-pg16-operand:repro`，PG 16）里以 owner 身份实测：owner 不是 superuser，没有 `pg_read_server_files`/`pg_write_server_files`/`CREATEROLE`。`pg_read_file(<server key>)` → `permission denied for function pg_read_file`；`COPY (…) TO '<file>'` → `permission denied to COPY to a file`；`postgis.gdal_enabled_drivers` 是 `PGC_SUSET`，owner 的 `SET` 被拒。读文件的扩展按 ADR092 的记录也够不到，本次没有实测（[ADR092](../../../docs/ADR092-postgres-extension-supply.md)：`file_fdw` 要 `pg_read_server_files`，`dblink` 要口令，`pg_duckdb` 的 `LocalFileSystem` 对无 `pg_read_server_files` 的角色禁用）。
+  - **Postgres（owner），只在本地 PG 16 镜像上实测，没有测生产镜像。** 在数据库 operand 镜像（`bex-pg16-operand:repro`，PG 16）里以 owner 身份实测：owner 不是 superuser，没有 `pg_read_server_files`/`pg_write_server_files`/`CREATEROLE`。`pg_read_file(<server key>)` → `permission denied for function pg_read_file`；`COPY (…) TO '<file>'` → `permission denied to COPY to a file`；`postgis.gdal_enabled_drivers` 是 `PGC_SUSET`，owner 的 `SET` 被拒。读文件的扩展按 ADR092 的记录也够不到，本次没有实测（[ADR092](../../../../docs/ADR092-postgres-extension-supply.md)：`file_fdw` 要 `pg_read_server_files`，`dblink` 要口令，`pg_duckdb` 的 `LocalFileSystem` 对无 `pg_read_server_files` 的角色禁用）。
   - **Key Value（tenant），只读了代码，没有实测。** 租户用户的 ACL 是 `+@all -@admin` 加几个只读 introspection（`valkeyTenantUserRule`，`keyvalue_controller.go`）：`CONFIG SET`、`MODULE`、`DEBUG`、`REPLICAOF`、`ACL SETUSER` 全是 `@admin`、被拒；`CONFIG GET` 只回配置值、不回文件内容；Valkey 没有租户够得到的「读任意文件」命令（Lua/`FUNCTION` 沙箱无文件系统访问）。私钥只挂进数据存储 Pod。
-  - **同命名空间的 service/Shell/Job，只读了 ADR043，没有实测。** 租户 App Pod 以 `automountServiceAccountToken: false` 运行（[ADR043](../../../docs/ADR043-tenant-namespace-isolation.md) D8，w7/m2），拿不到读 Secret 的 API 权限；TLS Secret 只挂进数据存储 Pod，不挂进 App Pod；租户不写原始 Pod spec（operator 写、admission 约束），受管数据存储 Pod 没有提供给租户的 Shell，这一点是推断。
+  - **同命名空间的 service/Shell/Job，只读了 ADR043，没有实测。** 租户 App Pod 以 `automountServiceAccountToken: false` 运行（[ADR043](../../../../docs/ADR043-tenant-namespace-isolation.md) D8，w7/m2），拿不到读 Secret 的 API 权限；TLS Secret 只挂进数据存储 Pod，不挂进 App Pod；租户不写原始 Pod spec（operator 写、admission 约束），受管数据存储 Pod 没有提供给租户的 Shell，这一点是推断。
   - **结论：** 不能说租户读不到。没有解决的是 ADR092 D3 第 2 条：允许列表里的扩展，其安装脚本以 superuser 身份在 owner 能控制的 schema 里运行。这个风险当初被接受时，每个 Pod 里只有自己那个数据库的私钥；换成通配符后，一次泄露就能冒充所有客户的数据库地址。是否接受由用户决定。
 - **② 现有 token：有效、仍只限 `onbex.co`。** 从 `traefik/cloudflare-dns-token`（2026-12-19 轮换过的那把）取出 token，不打印其值：Cloudflare `/user/tokens/verify` 回 `active`；`zones?name=onbex.co` 可见、`zones?name=bex.co` 不可见。所以轮换后的 token 仍有 `onbex.co` 的 DNS 编辑权，`*.onbex.co` 的 2027-02 续期不会因 token 失效而失败。（已写入 ADR093 D2。）
 - **③ 签发路径：Let's Encrypt staging 实测签通。** 在生产集群 `traefik` 里临时建了一个 staging Issuer（`selector.dnsZones: [db.bex.co, kv.bex.co]`、`dns01.cnameStrategy: Follow`、用现有 `cloudflare-dns-token`）加一张 `*.db.bex.co` 的 Certificate：约 90 秒达到 Ready，签发者 `(STAGING) Let's Encrypt`、`subject=CN=*.db.bex.co`、SAN `DNS:*.db.bex.co`。cert-manager 跟随 CNAME 把 TXT 写到 `db._acme-challenge.onbex.co`（用 onbex token），校验后自动清掉。全部临时对象（Issuer、Certificate、两个 Secret）已删除、确认不存在。`kv.bex.co` 走完全相同的机制（其 CNAME `_acme-challenge.kv.bex.co` → `kv._acme-challenge.onbex.co` 已解析）。
@@ -245,4 +245,18 @@ t002 第 3–6 步的代码已写完，复制开关在生产上是关的：
 - **复制（默认关闭）。** `lego/operator/internal/controller/wildcard_tls.go`，由 `BEX_DB_WILDCARD_TLS_SECRET`、`BEX_KV_WILDCARD_TLS_SECRET` 分别打开。不设置时行为与今天相同，所以配置先于 operator 镜像同步也不会让任何数据存储丢证书。
 - **门禁。** 原检查允许新的 Issuer 使用该 token，其余引用仍然拒绝；新增 `datastore-wildcards-stay-in-traefik.sh`，生产上一旦打开任一开关就失败，直到用户决定。
 - **文档。** ADR009 写明打开和关闭的步骤、ADR021、ADR093 D2 与影响面。
-- **打开之前还缺：** 用户的决定（上面 ①）；给 operator 在 `traefik` 里读那个 Secret 的 Role，今天没有这个权限；Key Value 还要先修 [w4/882](../882.md)。
+- **打开之前还缺：** 用户的决定（上面 ①）；给 operator 在 `traefik` 里读那个 Secret 的 Role，今天没有这个权限；Key Value 还要先修 [w4/882](../../882.md)。
+
+## 决定 2026-12-29（用户：是否打开通配符复制）
+
+**已上线，`b7a4922d20`：** 生产上的 Let's Encrypt 正式环境在 02:45 UTC 签出两张证书（`traefik/db-wildcard`、`traefik/kv-wildcard`，签发者 `YR2`，到期 2027-03-29，自动续期从 2027-02-27 开始），从 Argo CD 同步到 Ready 约 90 秒。`*.kv.bex.co` 至此也实测通过。operator 对这两个 Secret 的 `get` 权限为 `no`，复制开关未设置。
+
+**现在的影响：** 每个公网数据存储照旧自己申请证书，仍受 `bex.co` 每周 50 张的限制。检查时生产上有 4 张这样的证书，全部 Ready，没有一张被限流；但限额再次用完时，新建的数据存储还会像 2026-11-13 那样等几个小时。
+
+**请选一个：**
+
+- **a. 打开。** 新建公网数据存储不再申请证书，几分钟内可用。代价：能冒充所有客户数据库地址的私钥会进入每个公网数据存储所在的租户命名空间，而“租户读不到它”没有被证明（§ 验证记录 2026-12-28 的 ①）。Key Value 还要先修 [w4/882](../../882.md)。
+- **b. 先补上证明，再决定（worker 建议）。** 同意一个 worker 在生产所用的镜像上检查这条边界，包括 ADR092 D3 第 2 条留下的扩展安装脚本风险，以及 Key Value 和同命名空间的工作负载；结论写回本节。
+- **c. 不打开。** 保留每个数据存储一张证书和每周 50 张的限制，本里程碑的完成标准需要相应修改。
+
+**决定之后：** 选 a 时按 ADR009 § Let's Encrypt budget 的 “To turn a copy on” 操作（环境变量、`traefik` 里只读那个 Secret 的 Role、同时修改 `datastore-wildcards-stay-in-traefik.sh`），然后由 t007 在生产上复核 DoD 1–6。
