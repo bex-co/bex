@@ -54,6 +54,12 @@ describe("dockerImageProblem", () => {
     "nginx:latest",
     "docker.io/library/nginx:1.27",
     "myregistry.example.com:5000/team/app:v2",
+    // A DNS name that starts with an IPv6 prefix's letters is still a
+    // public registry, not a private host.
+    "ff.example.com/team/app:v1",
+    "fc.example.com/team/app:v1",
+    "fd-registry.example.com/app:v1",
+    "fe8a.example.com/app:v1",
     `nginx@sha256:${"a".repeat(64)}`,
     `nginx:1.27@sha256:${"a".repeat(64)}`,
     `myregistry.example.com:5000/team/app:v2@sha256:${"a".repeat(64)}`,
