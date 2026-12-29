@@ -1,6 +1,7 @@
 import { buildLogQuery, buildTailQuery } from "./query";
 import { assertCurrentAccess } from "../../common/apollo/access-link";
-import { RequestTimeoutError, withinTimeLimit } from "../../common/time-limit";
+import { LostConnectionError, request } from "../../common/request";
+import { withinTimeLimit } from "../../common/time-limit";
 import { classifyLogError, SSEParser } from "./sse-parser";
 import type {
   LogFilters,
@@ -56,7 +57,7 @@ export class RestLogTransport implements LogTransport {
     private readonly apiOrigin: string,
     private readonly ownerId: string,
     private readonly credentials: LogCredentials,
-    private readonly fetchImpl: FetchLike = fetch,
+    private readonly fetchImpl: FetchLike = request,
     private readonly maxStreamBytes: number = defaultMaxStreamBytes,
   ) {}
 
@@ -70,7 +71,7 @@ export class RestLogTransport implements LogTransport {
         { signal, limitMs: HISTORY_LIMIT_MS },
       );
     } catch (error) {
-      if (error instanceof RequestTimeoutError)
+      if (error instanceof LostConnectionError)
         throw new LogApiError("network", error.message);
       throw error;
     }
@@ -105,7 +106,8 @@ export class RestLogTransport implements LogTransport {
     let body: unknown;
     try {
       body = await response.json();
-    } catch {
+    } catch (error) {
+      if (error instanceof LostConnectionError) throw error;
       body = undefined;
     }
     if (!response.ok) {

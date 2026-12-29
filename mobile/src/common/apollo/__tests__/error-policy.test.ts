@@ -1,4 +1,6 @@
 import { CombinedGraphQLErrors, ServerError } from "@apollo/client/errors";
+import { LostConnectionError } from "../../request";
+import { RequestTimeoutError } from "../../time-limit";
 import { isRetryableNetworkError, isUnauthorized } from "../error-policy";
 
 function serverError(status: number): ServerError {
@@ -53,8 +55,12 @@ describe("Apollo error policy", () => {
     for (const status of [400, 401, 403, 500]) {
       expect(isRetryableNetworkError(serverError(status))).toBe(false);
     }
-    expect(isRetryableNetworkError(new TypeError("network unavailable"))).toBe(
-      true,
-    );
+    for (const lost of [new LostConnectionError(), new RequestTimeoutError()])
+      expect(isRetryableNetworkError(lost)).toBe(true);
+    for (const own of [
+      new TypeError("undefined is not a function"),
+      Object.assign(new Error("request canceled"), { name: "AbortError" }),
+    ])
+      expect(isRetryableNetworkError(own)).toBe(false);
   });
 });

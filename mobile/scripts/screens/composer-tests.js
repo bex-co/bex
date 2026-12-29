@@ -158,12 +158,12 @@ test("the answer to a new session closes its confirmation and shows the result, 
     ],
     [
       "safeActions.feedback.failed",
-      (f) => refuse(f, create, new TypeError("Network request failed")),
+      (f) => refuse(f, create, new Error("Received status code 500")),
     ],
-    [
+    ...[timedOut, lost].map((unanswered) => [
       "safeActions.feedback.timeoutUnknown",
-      (f) => refuse(f, create, timedOut()),
-    ],
+      (f) => refuse(f, create, unanswered()),
+    ]),
   ]) {
     const app = await openApp(t);
     const { f } = app;
@@ -449,9 +449,8 @@ test("reading a session composer again asks for access first while it is unconfi
   const { f } = app;
   try {
     // The checks go on failing, as they do on a connection that is gone.
-    const unanswered = () => new TypeError("Network request failed");
-    app.answers.MobileViewerCapabilities = unanswered;
-    app.answers.MobileWorkspaceAccess = unanswered;
+    app.answers.MobileViewerCapabilities = lost;
+    app.answers.MobileWorkspaceAccess = lost;
     for (let i = 0; f.observed.access.allows("can_create"); i += 1) {
       assert.ok(i < 80, "access runs out");
       await app.run(1);

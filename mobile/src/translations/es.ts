@@ -774,7 +774,7 @@ export const es = {
       conflict:
         "El estado del recurso cambió, por lo que la acción no se envió. Actualiza y revísalo de nuevo.",
       timeoutUnknown:
-        "La respuesta agotó el tiempo de espera y es posible que se haya confirmado. Actualiza el estado del servidor antes de crear otra confirmación.",
+        "No llegó ninguna respuesta y es posible que la acción se haya realizado. Actualiza el estado del servidor antes de crear otra confirmación.",
       auditPending:
         "La acción se confirmó, pero su resultado de auditoría sigue pendiente.",
       auditUnavailable:

@@ -255,6 +255,16 @@ const queries = {
   unreadPushNotificationCount: () => 1,
 };
 
+const mutations = {
+  restartServer: ({ serviceId }) => ({
+    id: DEPLOY,
+    serviceId,
+    status: "created",
+    createdAt: ago(0),
+  }),
+};
+const roots = { Query: queries, Mutation: mutations };
+
 function agentSession() {
   return {
     id: "ags-fixture",
@@ -279,9 +289,10 @@ function agentSession() {
 }
 
 function resolveField(source, args, context, info) {
-  if (info.parentType === info.schema.getQueryType()) {
-    const answer = Object.hasOwn(queries, info.fieldName)
-      ? queries[info.fieldName]
+  const root = roots[info.parentType.name];
+  if (root) {
+    const answer = Object.hasOwn(root, info.fieldName)
+      ? root[info.fieldName]
       : null;
     if (answer) return answer(args);
   } else if (Object.hasOwn(source, info.fieldName)) {
@@ -428,6 +439,9 @@ async function readBody(request) {
 function createServer({ origin, onProblem = () => undefined }) {
   const api = createApi();
   const issuer = createIssuer(origin);
+  /** How often each operation was asked, and how often it is still to break. */
+  const asked = {};
+  const breaking = {};
 
   async function answer(request, response) {
     const url = new URL(request.url, origin);
@@ -485,7 +499,18 @@ function createServer({ origin, onProblem = () => undefined }) {
         const result = await api.execute(operation);
         for (const { message } of result.errors ?? [])
           onProblem(`${operation.operationName}: ${message}`);
-        return json(200, result);
+        const { operationName } = operation;
+        asked[operationName] = (asked[operationName] ?? 0) + 1;
+        if (!breaking[operationName]) return json(200, result);
+        breaking[operationName] -= 1;
+        const body = Buffer.from(JSON.stringify(result));
+        response.writeHead(200, {
+          "content-type": "application/json",
+          "content-length": body.length,
+        });
+        return response.write(body.subarray(0, body.length / 2), () =>
+          response.destroy(),
+        );
       }
       case "POST /v1/oauth/revoke":
         response.writeHead(204);
@@ -512,12 +537,20 @@ function createServer({ origin, onProblem = () => undefined }) {
     return json(404, { message: "not found" });
   }
 
-  return http.createServer((request, response) => {
+  const server = http.createServer((request, response) => {
     answer(request, response).catch((error) => {
       onProblem(`${request.method} ${request.url}: ${error.stack}`);
       if (!response.headersSent) response.writeHead(500);
       response.end();
     });
+  });
+  return Object.assign(server, {
+    asked: (operationName) => asked[operationName] ?? 0,
+    /**
+     * Carries the operation out, and ends the connection in the middle of the
+     * answer. Before an answer, Android's HTTP client would ask again by itself.
+     */
+    breakOff: (operationName, times) => (breaking[operationName] = times),
   });
 }
 

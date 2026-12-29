@@ -18,6 +18,7 @@ const {
   label,
   lifecycleRows,
   lines,
+  lost,
   minuteOf,
   mockPollClock,
   modals,
@@ -680,7 +681,7 @@ test("a page keeps its item and the result of an action when it cannot be read a
       const answered = { item: true, result: true, notice: false };
       assert.deepEqual(shown(), answered, page);
 
-      answers[name] = () => new TypeError("Network request failed");
+      answers[name] = lost;
       await app.run(31);
       const failed = { ...answered, notice: true };
       assert.deepEqual(shown(), failed, page);

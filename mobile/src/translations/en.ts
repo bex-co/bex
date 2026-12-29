@@ -754,7 +754,7 @@ export const en = {
       conflict:
         "The resource state changed, so the action was not sent. Refresh and review it again.",
       timeoutUnknown:
-        "The response timed out and may have committed. Refresh server state before creating another confirmation.",
+        "No answer came, and the action may have been carried out. Refresh server state before creating another confirmation.",
       auditPending:
         "The action committed, but its audit result is still pending.",
       auditUnavailable:

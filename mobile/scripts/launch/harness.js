@@ -11,6 +11,7 @@ const ts = require("typescript");
 const React = require("react");
 // Before `loadApp`, whose "./config" would also replace rxjs's own.
 require("@apollo/client/react");
+const { expoFetch } = require("../expo-fetch");
 const { focusEffect, nativeText } = require("../load-app");
 const {
   clearTimers,
@@ -487,8 +488,9 @@ const json = (body, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 const html = (status) => new Response("<html></html>", { status });
+/** What Android says of a connection that the server ended. */
 const lost = () => {
-  throw new TypeError("Network request failed");
+  throw new Error("java.io.IOException: unexpected end of stream");
 };
 const idToken = (changes) =>
   [
@@ -567,7 +569,7 @@ function newServer() {
       }),
   };
 }
-globalThis.fetch = (input, init = {}) => {
+globalThis.fetch = expoFetch((input, init) => {
   const url = new URL(input);
   // Expo's own server: the Expo token, and uploads of the phone's token. Its
   // answer comes after the event for the token that was sent.
@@ -599,12 +601,12 @@ globalThis.fetch = (input, init = {}) => {
       resolve,
       reject,
     });
-    // As fetch does: an aborted request answers nobody.
-    init.signal?.addEventListener("abort", () =>
-      reject(new DOMException("Aborted", "AbortError")),
+    // As the phone does: an aborted request answers nobody.
+    init.signal.addEventListener("abort", () =>
+      reject(new Error("Fetch request has been canceled")),
     );
   });
-};
+});
 const settle = () =>
   React.act(async () => {
     for (let i = 0; i < 12; i += 1)

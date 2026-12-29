@@ -313,6 +313,8 @@ const {
 } = require("../../src/features/capabilities/capabilities-provider");
 const { createBoundaryLink } = require("../../src/common/apollo/boundary-link");
 const { dataBoundary } = require("../../src/common/apollo/data-boundary");
+const { LostConnectionError } = require("../../src/common/request");
+const { RequestTimeoutError } = require("../../src/common/time-limit");
 const { createAccessLink } = require("../../src/common/apollo/access-link");
 const {
   createTimeLimitLink,
@@ -1362,7 +1364,7 @@ async function confirmSession(f) {
   assert.equal(creates.length, 1);
   return { confirm, variables: creates[0].operation.variables };
 }
-const timedOut = () => new TypeError("Network request timed out");
+const timedOut = () => new RequestTimeoutError();
 /** Passes the time to the next read of `name`, which has no answer yet. */
 async function untilRead(t, f, name) {
   for (let i = 0; !pendingReads(f, name).length; i += 1) {
@@ -1372,7 +1374,7 @@ async function untilRead(t, f, name) {
     await React.act(async () => t.mock.timers.tick(500));
   }
 }
-const lost = () => new TypeError("Network request failed");
+const lost = () => new LostConnectionError();
 /**
  * Passes the time to the next read of `name`, answers all others, and leaves
  * that one waiting for `app.answer()`.

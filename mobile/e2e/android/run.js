@@ -40,6 +40,22 @@ const journeys = {
     await reach("Serve the fixture page");
     await back();
   },
+  // On 2026-12-29 Android handed over the half that came as if it were whole.
+  "broken answers": async () => {
+    server.breakOff("MobileServiceSupervision", 2);
+    server.breakOff("MobileRestartService", 1);
+    const before = server.asked("MobileServiceSupervision");
+    await tapAt(await reach(SERVICE_ROW));
+    await see("Current state");
+    const reads = server.asked("MobileServiceSupervision") - before;
+    if (reads < 3) throw new Error(`the page was read ${reads} times`);
+    await tapAt(await reach("Restart service"));
+    await tap("Confirm");
+    await see(/^No answer came, and the action may have been carried out/);
+    const restarts = server.asked("MobileRestartService");
+    if (restarts !== 1) throw new Error(`restarted ${restarts} times`);
+    await back();
+  },
   logs: async () => {
     await tapAt(await reach(SERVICE_ROW));
     await tapAt(await reach("Inspect logs"));
@@ -134,6 +150,7 @@ const journeys = {
 };
 
 const problems = [];
+let server;
 
 /** Back to a known screen after a failure, whatever is open. */
 async function recover() {
@@ -171,7 +188,7 @@ async function main([apk, evidence = "tmp/android-evidence"]) {
   mkdirSync(evidence, { recursive: true });
 
   // The emulator reaches it through `adb reverse`, below.
-  const server = await startServer(PORT, {
+  server = await startServer(PORT, {
     origin: ORIGIN,
     onProblem: (problem) => problems.push(problem),
   });

@@ -79,7 +79,7 @@ async function withServer(run) {
     onProblem: (problem) => problems.push(problem),
   });
   try {
-    await run(`http://127.0.0.1:${server.address().port}`, problems);
+    await run(`http://127.0.0.1:${server.address().port}`, problems, server);
   } finally {
     server.closeAllConnections();
     server.close();
@@ -157,6 +157,28 @@ test("data needs a token of this issuer, and a missing answer is told", () =>
     assert.equal((await fetch(`${base}/v1/oauth/revoke`, revoke)).status, 204);
     assert.equal((await fetch(`${base}/v1/new`, { headers })).status, 404);
     assert.match(problems[1], /GET \/v1\/new is not in the fixture/);
+  }));
+
+test("an answer breaks off as often as it is told to, once it is carried out", () =>
+  withServer(async (base, problems, server) => {
+    const code = await codeFrom(base);
+    const { access_token } = await (await redeem(base, { code })).json();
+    const restart = () =>
+      fetch(`${base}/graphql`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${access_token}` },
+        body: JSON.stringify({
+          operationName: "Restart",
+          query:
+            'mutation Restart { restartServer(serviceId: "srv-fixture") { serviceId } }',
+        }),
+      }).then((response) => response.text());
+    server.breakOff("Restart", 1);
+    await assert.rejects(restart());
+    assert.match(await restart(), /srv-fixture/);
+    assert.equal(server.asked("Restart"), 2);
+    assert.equal(server.asked("Suspend"), 0);
+    assert.deepEqual(problems, []);
   }));
 
 test("an authorization that Hydra would refuse is refused", () =>

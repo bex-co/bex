@@ -776,7 +776,7 @@ export const de = {
       conflict:
         "Der Ressourcenzustand hat sich geändert, daher wurde die Aktion nicht gesendet. Aktualisiere und prüfe sie erneut.",
       timeoutUnknown:
-        "Die Antwort ist in ein Timeout gelaufen und wurde möglicherweise übernommen. Aktualisiere den Serverzustand, bevor du eine weitere Bestätigung erstellst.",
+        "Es kam keine Antwort, und die Aktion wurde möglicherweise ausgeführt. Aktualisiere den Serverzustand, bevor du eine weitere Bestätigung erstellst.",
       auditPending:
         "Die Aktion wurde übernommen, aber ihr Audit-Ergebnis steht noch aus.",
       auditUnavailable:

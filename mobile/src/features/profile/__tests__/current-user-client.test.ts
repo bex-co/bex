@@ -1,5 +1,6 @@
 import { mock } from "node:test";
 
+import { LostConnectionError } from "../../../common/request";
 import { CurrentUserClient, CurrentUserError } from "../current-user-client";
 
 // Fixtures deliberately carry no real personal data, tokens, or OAuth subjects.
@@ -65,14 +66,21 @@ describe("CurrentUserClient", () => {
   });
 
   it("classifies a transport failure as offline (network), not unavailable", async () => {
-    const { impl } = client([
+    const lost = new LostConnectionError();
+    for (const answer of [
       () => {
-        throw new Error("connection reset");
+        throw lost;
       },
-    ]);
-    const error = await capture(() => impl.fetch(new AbortController().signal));
-    expect(error instanceof CurrentUserError).toBe(true);
-    expect((error as CurrentUserError).code).toBe("network");
+      // It breaks off in the middle of the body.
+      Object.assign(new Response(), { json: () => Promise.reject(lost) }),
+    ]) {
+      const { impl } = client([answer]);
+      const error = await capture(() =>
+        impl.fetch(new AbortController().signal),
+      );
+      expect(error instanceof CurrentUserError).toBe(true);
+      expect((error as CurrentUserError).code).toBe("network");
+    }
   });
 
   it("gives up on an answer that never comes, as on a lost connection", async () => {

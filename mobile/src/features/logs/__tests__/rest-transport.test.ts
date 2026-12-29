@@ -4,6 +4,7 @@ import { mock } from "node:test";
 import { RestLogTransport } from "../rest-transport";
 import { LogApiError } from "../types";
 import { installAccessCheck } from "../../../common/apollo/access-link";
+import { LostConnectionError } from "../../../common/request";
 
 let removeAccessCheck: () => void;
 beforeEach(() => {
@@ -288,6 +289,14 @@ describe("RestLogTransport on a network that passes nothing", () => {
       expect(sent?.aborted).toBe(true);
       expect(getEventListeners(caller.signal, "abort").length).toBe(0);
     }
+  });
+
+  it("reads an answer that breaks off as a lost connection", async () => {
+    const answer = Object.assign(new Response(), {
+      json: () => Promise.reject(new LostConnectionError()),
+    });
+    const after = await read(async () => answer, new AbortController().signal);
+    expect(((await after(0)) as LogApiError).code).toBe("network");
   });
 
   it("counts a slow answer, and still ends with its caller", async () => {

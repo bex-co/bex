@@ -1,4 +1,5 @@
 import { combineAbortSignals } from "./apollo/boundary-link";
+import { LostConnectionError } from "./request";
 
 /**
  * How long a request may go without an answer; the platform itself never gives
@@ -8,11 +9,8 @@ import { combineAbortSignals } from "./apollo/boundary-link";
  */
 export const REQUEST_LIMIT_MS = 20_000;
 
-/**
- * No answer came in time. To a query this is a lost connection, a TypeError as
- * fetch throws; the name says that a mutation may have been committed.
- */
-export class RequestTimeoutError extends TypeError {
+/** No answer came in time. */
+export class RequestTimeoutError extends LostConnectionError {
   constructor() {
     super("Network request timed out");
     this.name = "TimeoutError";

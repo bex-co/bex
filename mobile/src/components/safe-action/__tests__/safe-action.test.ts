@@ -1,3 +1,4 @@
+import { LostConnectionError } from "../../../common/request";
 import { SafeActionExecutor, classifySafeActionFailure } from "../executor";
 import { confirmSafeAction, createSafeActionIntent } from "../model";
 import { defineSafeAction } from "../registry";
@@ -137,6 +138,14 @@ describe("safe actions", () => {
     expect(classifySafeActionFailure(new Error("resource conflict"))).toBe(
       "conflict",
     );
+  });
+
+  it("reads no refusal out of the phone's words for a lost connection", () => {
+    const lost = new LostConnectionError(undefined, {
+      cause: new Error("forbidden: state changed on audit.unavailable.test"),
+    });
+    for (const error of [lost, new Error("not sent", { cause: lost })])
+      expect(classifySafeActionFailure(error)).toBe("timeout-unknown");
   });
 
   // w2/m879: bex-api answers a coded error's HTTP status under `code` and the

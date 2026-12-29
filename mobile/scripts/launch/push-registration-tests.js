@@ -314,7 +314,7 @@ test("a phone that keeps Expo's own registration on is registered all the same",
 
     // A read turns it off as soon as it can, also one that fails.
     world.server.setting = undefined;
-    world.server.expoToken = Promise.reject(new TypeError("lost"));
+    world.server.expoToken = Promise.reject(new Error("lost"));
     world.server.expoToken.catch(() => undefined);
     await network("offline");
     await network("online");
@@ -520,7 +520,7 @@ test("a Disable that a lost connection meets half-way holds if bex-api took it",
       await React.act(async () =>
         taken
           ? unregister.resolve(world.server[UNREGISTER](unregister))
-          : unregister.reject(new TypeError("lost")),
+          : unregister.reject(new Error("lost")),
       );
       await settle();
       await a.finish();
@@ -546,7 +546,7 @@ test("a registration from before a reconnect that fails late changes nothing", a
     await network("online");
     await a.finish();
     assert.equal(world.alerts.state, "error");
-    await React.act(async () => late.reject(new TypeError("lost")));
+    await React.act(async () => late.reject(new Error("lost")));
     await settle();
     assert.equal(world.alerts.state, "error");
   });

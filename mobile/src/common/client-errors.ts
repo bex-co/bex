@@ -2,6 +2,7 @@ import Constants from "expo-constants";
 import { store } from "expo-router/build/global-state/store";
 import { Platform } from "react-native";
 import { mobileConfig } from "@/features/auth/config";
+import { request } from "./request";
 import { withinTimeLimit } from "./time-limit";
 
 /**
@@ -79,7 +80,7 @@ export async function reportCrash(
     sent.add(body);
     await withinTimeLimit(
       (signal) =>
-        fetch(`${mobileConfig.dashboardOrigin}/api/client-errors`, {
+        request(`${mobileConfig.dashboardOrigin}/api/client-errors`, {
           method: "POST",
           credentials: "omit",
           headers: { "Content-Type": "application/json" },

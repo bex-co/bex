@@ -1,3 +1,6 @@
+import { LostConnectionError } from "../../../common/request";
+import { RequestTimeoutError } from "../../../common/time-limit";
+import { AuthFailure } from "../../auth/errors";
 import {
   InviteFlowController,
   PREVIEW_LIMIT_MS,
@@ -348,19 +351,28 @@ describe("native invite flow", () => {
     }
   });
 
-  it("retains only transport and unavailable failures for explicit retry", async () => {
-    for (const error of [
-      Object.assign(new Error("timed out"), { name: "TimeoutError" }),
-      { networkError: { statusCode: 503 } },
-      new TypeError("network request failed"),
-    ]) {
+  it("keeps an invite that the server did not refuse, for an explicit retry", async () => {
+    for (const [error, failure] of [
+      [new RequestTimeoutError(), "transport"],
+      [new LostConnectionError(), "transport"],
+      // The token for it could not be refreshed.
+      [new AuthFailure("offline"), "transport"],
+      // Not the server's answer, but some page's.
+      [Object.assign(new Error("<html>"), { statusCode: 200 }), "transport"],
+      [new Error("an error nobody has met yet"), "transport"],
+      [{ networkError: { statusCode: 503 } }, "unavailable"],
+    ] as const) {
       const { controller, store, client } = setup();
       await controller.bootstrap("identity-a");
       await controller.capture(link, "identity-a");
       client.result = Promise.reject(error);
       await controller.accept("identity-a");
       expect(store.value?.token).toBe(token);
-      expect(controller.getState().status).toBe("retryable");
+      expect(controller.getState()).toEqual({
+        status: "retryable",
+        kind: "workspace",
+        failure,
+      });
       expect(client.calls).toBe(1);
     }
   });
@@ -737,7 +749,7 @@ describe("what an invite gives, read before it is accepted", () => {
       Promise.reject({ errors: [{ message: "no code" }] }),
       Promise.reject({ errors: [{ extensions: { code: "FORBIDDEN" } }] }),
       Promise.reject({ statusCode: 503 }),
-      Promise.reject(new TypeError("Network request failed")),
+      Promise.reject(new LostConnectionError()),
       new Promise<InvitePreview>(() => {}),
     ]) {
       const { controller, client } = await offered();
@@ -890,7 +902,7 @@ describe("an invite link opened while an earlier invite is being accepted", () =
   }
 
   it("is accepted at once, whatever becomes of the earlier one", async () => {
-    for (const outcome of [undefined, refused, new TypeError("offline")]) {
+    for (const outcome of [undefined, refused, new LostConnectionError()]) {
       const { controller, store, client, refreshes, answer, accepting } =
         await setupAccepting(new MemoryStore());
       expect(await controller.capture(newer, "identity-a")).toBe(true);
@@ -951,7 +963,7 @@ describe("an invite link opened while an earlier invite is being accepted", () =
   });
 
   it("stays ready when the earlier one is refused while it is being saved", async () => {
-    for (const outcome of [refused, new TypeError("offline")]) {
+    for (const outcome of [refused, new LostConnectionError()]) {
       const { controller, store, client, states, answer, accepting } =
         await setupAccepting(new LateStore());
       const capturing = controller.capture(newer, "identity-a");
@@ -983,7 +995,7 @@ describe("an invite link opened while an earlier invite is being accepted", () =
   it("offers nothing to accept until it is saved", async () => {
     const { controller, store, client, answer, accepting } =
       await setupAccepting(new LateStore());
-    await answer(new TypeError("offline"));
+    await answer(new LostConnectionError());
     await accepting;
     expect(controller.getState().status).toBe("retryable");
 

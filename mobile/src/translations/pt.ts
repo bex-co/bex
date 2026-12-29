@@ -764,7 +764,7 @@ export const pt = {
       conflict:
         "O estado do recurso mudou, então a ação não foi enviada. Atualize e revise novamente.",
       timeoutUnknown:
-        "A resposta expirou e a ação pode ter sido efetivada. Atualize o estado do servidor antes de criar outra confirmação.",
+        "Nenhuma resposta chegou, e a ação pode ter sido efetivada. Atualize o estado do servidor antes de criar outra confirmação.",
       auditPending:
         "A ação foi efetivada, mas o resultado da auditoria ainda está pendente.",
       auditUnavailable:

@@ -79,7 +79,8 @@ test fails after a minute. Run one file with
 
 **The app on a real Android, every night.** `.github/workflows/mobile-android.yml`
 builds the debug app, signs in through its own flow and opens the main screens
-against the fixture API in `e2e/fixtures/server.js`. It holds no release back. A
+against the fixture API in `e2e/fixtures/server.js`, which also breaks off some
+answers in the middle. It holds no release back. A
 failed run keeps a screenshot, the screen's text and the logs as an artifact. To
 run it against an emulator of your own, with a debug build of the app:
 

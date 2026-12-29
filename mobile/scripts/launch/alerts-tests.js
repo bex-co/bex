@@ -353,7 +353,7 @@ test("a sign-in during the cleanup registers after it and keeps its alerts", asy
     assert.equal(revoke.name, "MobileRevokeNotificationDeviceSession");
     await signInAs(a, "user");
     assert.deepEqual(world.native, [], "the new session waits its turn");
-    await React.act(async () => revoke.reject(new TypeError("lost")));
+    await React.act(async () => revoke.reject(new Error("lost")));
     await settle();
     await a.finish();
     assert.deepEqual(world.native, [

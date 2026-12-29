@@ -1,4 +1,5 @@
-import { RequestTimeoutError, withinTimeLimit } from "../../common/time-limit";
+import { LostConnectionError, request } from "../../common/request";
+import { withinTimeLimit } from "../../common/time-limit";
 import { parseCurrentUser, type CurrentUser } from "./current-user";
 
 /**
@@ -36,14 +37,14 @@ export class CurrentUserClient {
   constructor(
     private readonly apiOrigin: string,
     private readonly credentials: CurrentUserCredentials,
-    private readonly fetchImpl: FetchLike = fetch,
+    private readonly fetchImpl: FetchLike = request,
   ) {}
 
   async fetch(signal: AbortSignal): Promise<CurrentUser> {
     try {
       return await withinTimeLimit((limited) => this.read(limited), { signal });
     } catch (error) {
-      if (error instanceof RequestTimeoutError)
+      if (error instanceof LostConnectionError)
         throw new CurrentUserError("network", error.message);
       throw error;
     }
@@ -70,7 +71,8 @@ export class CurrentUserClient {
     let body: unknown;
     try {
       body = await response.json();
-    } catch {
+    } catch (error) {
+      if (error instanceof LostConnectionError) throw error;
       throw new CurrentUserError(
         "unavailable",
         "current user response was not JSON",

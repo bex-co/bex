@@ -399,7 +399,7 @@ test("the app closes on an uncaught error whatever becomes of the report", async
   assert.equal(closed.length, 1);
   assert.ok(requests[0].signal.aborted);
 
-  answer = () => Promise.reject(new TypeError("Network request failed"));
+  answer = () => Promise.reject(new Error("The network connection was lost."));
   const odd = [
     hermesError("offline", IOS_FRAMES, "OfflineError"),
     hermesError("hung", IOS_FRAMES), // reported already

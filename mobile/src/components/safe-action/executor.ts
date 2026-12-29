@@ -147,6 +147,9 @@ export function classifySafeActionFailure(
   "success" | "accepted-unverified" | "audit-pending" | "canceled"
 > {
   const facts = collectErrorFacts(error);
+  // The first question: what the phone says of a lost connection, in its own
+  // language, could match any of the words below.
+  if (facts.names.has("LostConnectionError")) return "timeout-unknown";
   if (
     facts.statuses.has(401) ||
     facts.statuses.has(403) ||

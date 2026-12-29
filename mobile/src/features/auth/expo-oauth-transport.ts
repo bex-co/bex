@@ -10,6 +10,7 @@ import {
   type TokenResponse,
 } from "expo-auth-session";
 import { getRandomBytes } from "expo-crypto";
+import { request } from "@/common/request";
 import { RequestTimeoutError, withinTimeLimit } from "@/common/time-limit";
 import authorizeRequest from "./authorize-request.json";
 import { AuthFailure, authFailureCode } from "./errors";
@@ -641,7 +642,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
   ): Promise<number> {
     try {
       const response = await withinTimeLimit(
-        (signal) => fetch(url, { ...init, method: "POST", signal }),
+        (signal) => request(url, { ...init, method: "POST", signal }),
         { limitMs: REVOKE_LIMIT_MS },
       );
       return response.status;

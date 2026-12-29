@@ -47,6 +47,12 @@ module.exports = defineConfig([
           message:
             'Put the header beside the scroll view, as the `header` of "@/components/dashboard-scroll-view" does: once the page is scrolled, a sticky header ignores a finger that moves.',
         },
+        {
+          selector:
+            "CallExpression > Identifier.callee[name='fetch'], AssignmentPattern > Identifier.right[name='fetch']",
+          message:
+            'Call `request` from "@/common/request": what `fetch` throws for a lost connection changes with Expo, and a body that breaks off on Android is no error at all.',
+        },
       ],
       "no-restricted-imports": [
         "error",

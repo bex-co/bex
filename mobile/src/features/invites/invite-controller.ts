@@ -401,16 +401,16 @@ export function classifyInviteAcceptanceError(
   ) {
     return "authorization";
   }
+  // Without an answer nobody refused, and the person may even have joined. That
+  // is asked of the server's answer, not of the many ways to get none.
   if (
-    facts.names.has("AbortError") ||
-    facts.names.has("TimeoutError") ||
+    !facts.answered ||
     facts.statuses.has(408) ||
     facts.codes.has("TIMEOUT")
   ) {
     return "transport";
   }
   if (
-    facts.names.has("TypeError") ||
     facts.statuses.has(404) ||
     facts.statuses.has(429) ||
     [...facts.statuses].some((status) => status >= 500) ||
@@ -465,12 +465,13 @@ function timeoutError(): Error {
 function errorFacts(error: unknown): {
   codes: Set<string>;
   statuses: Set<number>;
-  names: Set<string>;
+  /** The server answered with an error; a 2xx that says nothing is none. */
+  answered: boolean;
 } {
   const facts = {
     codes: new Set<string>(),
     statuses: new Set<number>(),
-    names: new Set<string>(),
+    answered: false,
   };
   const seen = new Set<unknown>();
   const visit = (value: unknown) => {
@@ -479,7 +480,6 @@ function errorFacts(error: unknown): {
     const record = value as Record<string, unknown>;
     const code = errorCodeOf(record);
     if (code !== null) facts.codes.add(code.toUpperCase());
-    if (typeof record.name === "string") facts.names.add(record.name);
     for (const key of ["status", "statusCode"] as const) {
       const raw = record[key];
       if (typeof raw === "number") facts.statuses.add(raw);
@@ -492,9 +492,13 @@ function errorFacts(error: unknown): {
     }
     for (const key of ["errors", "graphQLErrors"] as const) {
       const nested = record[key];
-      if (Array.isArray(nested)) nested.forEach(visit);
+      if (!Array.isArray(nested) || nested.length === 0) continue;
+      facts.answered = true;
+      nested.forEach(visit);
     }
   };
   visit(error);
+  if ([...facts.statuses].some((status) => status >= 400))
+    facts.answered = true;
   return facts;
 }

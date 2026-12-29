@@ -7,6 +7,7 @@ import {
 import { RetryLink } from "@apollo/client/link/retry";
 import { authManager } from "@/features/auth/auth-provider";
 import { mobileConfig } from "@/features/auth/config";
+import { request } from "../request";
 import { createBoundaryLink } from "./boundary-link";
 import { createAccessLink } from "./access-link";
 import { createAuthLinks } from "./auth-links";
@@ -41,7 +42,7 @@ export const apolloClient = new ApolloClient({
     retryLink,
     authLink,
     createAccessLink(),
-    new HttpLink({ uri: mobileConfig.graphqlUrl }),
+    new HttpLink({ uri: mobileConfig.graphqlUrl, fetch: request }),
   ]),
   defaultOptions: {
     watchQuery: { fetchPolicy: "cache-and-network" },

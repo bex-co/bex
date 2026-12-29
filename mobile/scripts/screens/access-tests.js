@@ -15,6 +15,7 @@ const {
   inboxData,
   inputs,
   leaveAndReturn,
+  lost,
   modals,
   notificationBadges,
   notificationReceived,
@@ -1125,7 +1126,7 @@ test("a refused access poll reads the membership, and a workspace that is gone l
 });
 test("an access poll that fails for another reason does not read the membership", async (t) => {
   for (const answer of [
-    new TypeError("Network request failed"),
+    lost(),
     new Error("Response not successful: Received status code 503"),
     ...[
       "NOT_FOUND",
@@ -1169,10 +1170,7 @@ test("a refused access poll of someone who is still a member takes nothing away,
   const member = { data: { ...workspaceData(), ...everyGrant() } };
   try {
     // The same refusal again, or no answer at all: not before the next poll.
-    for (const answer of [
-      accessRefused("FORBIDDEN", ["tea-a"]),
-      new TypeError("Network request failed"),
-    ]) {
+    for (const answer of [accessRefused("FORBIDDEN", ["tea-a"]), lost()]) {
       await refusedPoll();
       await app.say("MobileWorkspaceAccess", answer);
       assert.deepEqual(app.waiting(), []);

@@ -7,6 +7,7 @@ import {
 } from "expo-crypto";
 import * as Notifications from "expo-notifications";
 import { print } from "graphql";
+import { request } from "@/common/request";
 import { withinTimeLimit } from "@/common/time-limit";
 import { retainRepoFrequency } from "@/features/agent-sessions/composer/repo-frequency";
 import { mobileConfig } from "@/features/auth/config";
@@ -37,7 +38,7 @@ export const sessionAlerts = new SessionAlerts({
 });
 
 /**
- * Sent with fetch, not through Apollo: ending a session aborts every Apollo
+ * Sent with `request`, not through Apollo: ending a session aborts every Apollo
  * request, and this one has to outlive it.
  */
 async function revokeDeviceSession(
@@ -47,7 +48,7 @@ async function revokeDeviceSession(
 ): Promise<void> {
   const response = await withinTimeLimit(
     async (signal) => {
-      const answer = await fetch(mobileConfig.graphqlUrl, {
+      const answer = await request(mobileConfig.graphqlUrl, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,

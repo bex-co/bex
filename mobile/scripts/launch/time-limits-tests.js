@@ -40,10 +40,10 @@ const React = require("react");
 test("a query nobody answers ends as a lost connection, sent once, and can be tried again", async (t) => {
   mockClock(t);
   seed();
-  const {
-    isRetryableNetworkError,
-  } = require("../../src/common/apollo/error-policy");
   await launched(async (a) => {
+    const {
+      isRetryableNetworkError,
+    } = require("../../src/common/apollo/error-policy");
     for (let i = 0; i < 3; i += 1) await a.answer();
     const read = hold("MobileResourceStatus");
     await pass(t, LIMIT - 1);
@@ -94,7 +94,7 @@ test("the limit covers the retries of a lost connection, and leaves the caller's
     const retried = ask();
     await settle();
     await pass(t, LIMIT - 1_000);
-    hold("MobileWorkspaces").reject(new TypeError("Network request failed"));
+    hold("MobileWorkspaces").reject(new Error("the connection broke"));
     await settle();
     await pass(t, 999);
     hold("MobileWorkspaces");
