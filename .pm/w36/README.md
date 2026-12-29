@@ -110,3 +110,4 @@
 - [x] **065** — **DONE 2026-12-26** — [A Blueprint sync links an environment group and writes its variables in the order w36/063 gave its place](done/065.md) (~1h) ← found during w36/064, 2026-12-26
 - [x] **050** — **DONE 2026-12-28** — [Whether an app holding only `bex.read` keeps the reads w34-routine/229 opened to it](done/050.md) (~45m once answered) ← from `/recap-fix-by-the-way` of `/loopx w36` 2026-12-25 (item 1), independently verified — **decided 2026-12-28:** none of them, as before 2026-12-22
 - [x] **066** — **DONE 2026-12-28** — [A turn that answers feedback on a reopened pull request is not told the pull request is closed](done/066.md) (~1h) ← found by the w36/m1151/t006 live check, 2026-12-29
+- [ ] **067** — [The dashboard's entry chunk wins back room below its size ceiling](067.md) (~1h) ← found during a CI fix of `/loopx w36`, 2026-12-29
