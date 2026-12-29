@@ -75,7 +75,7 @@ kubectl -n bex-system logs deploy/bex-drain-guard --since=1h | grep -E 'API serv
 kubectl -n kube-system logs ds/bex-apiserver-handoff --all-containers --prefix --since=1h
 ```
 
-The hold releases at once when the Machine has no node or its node is gone or not Ready, and at the latest 2 minutes after the request (`--handoff-max-hold`). The agent acts only on a cordoned node carrying the request. If drain-guard is down, release the hook by hand so KCP can go on:
+The hold releases at once when the Machine has no node or its node is gone or not Ready, and at the latest 2 minutes after the request (`--handoff-max-hold`). If the request itself keeps failing, it releases 2 minutes after drain-guard first saw the Machine waiting for its pre-terminate hooks, and logs `releasing the pre-terminate hook: the API server could not be asked to stop within the bound: <error>`. The agent acts only on a cordoned node carrying the request. If drain-guard is down, release the hook by hand so KCP can go on:
 
 ```bash
 kubectl -n bex-capi annotate machine <machine> pre-terminate.delete.hook.machine.cluster.x-k8s.io/bex-apiserver-handoff-

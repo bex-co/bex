@@ -18,9 +18,12 @@ package drainguard
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,6 +33,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/apiserverhandoff"
 )
@@ -229,6 +234,92 @@ func TestHandoffReleases(t *testing.T) {
 	f.now = f.now.Add(DefaultHandoffMaxHold - time.Second)
 	if res := f.reconcile(t); res.RequeueAfter == 0 || !f.hooked(t) {
 		t.Fatalf("inside the bound: requeue=%v hooked=%v, want the hook held", res.RequeueAfter, f.hooked(t))
+	}
+}
+
+// A hand-off that cannot even make its request holds the Machine no longer than
+// MaxHold from when it began to wait, and the release names the error. A release
+// that fails is tried again at once, not after another MaxHold.
+func TestHandoffReleasesWhenTheRequestKeepsFailing(t *testing.T) {
+	refused := errors.New("refused by the test")
+	for name, fails := range map[string]interceptor.Funcs{
+		"the stop request": {Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+			return refused
+		}},
+		"reading the node": {Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Node); ok {
+				return refused
+			}
+			return c.Get(ctx, key, obj, opts...)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHandoffFixture(t, machine(cpNode, controlPlane, withHandoffHook, deletingStage("DrainingNode")))
+			f.r.Workload = fake.NewClientBuilder().WithScheme(testScheme(t)).
+				WithObjects(cpNodeObj(true, nil), apiEndpoints(cpIP)).WithInterceptorFuncs(fails).Build()
+			var logged strings.Builder
+			ctx := logf.IntoContext(context.Background(), funcr.New(func(_, args string) { logged.WriteString(args + "\n") }, funcr.Options{}))
+			reconcile := func() {
+				t.Helper()
+				if _, err := f.r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: capiNS, Name: machName}}); err != nil {
+					t.Fatalf("reconcile: %v", err)
+				}
+			}
+
+			// A drain longer than the bound uses none of it.
+			reconcile()
+			f.now = f.now.Add(2 * DefaultHandoffMaxHold)
+			m := machineFrom(t, f.r.Machines)
+			deletingStage(waitingForPreTerminateHook)(m)
+			if err := f.r.Machines.Update(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+			reconcile()
+			f.now = f.now.Add(DefaultHandoffMaxHold - time.Second)
+			reconcile()
+			if !f.hooked(t) {
+				t.Fatal("released inside the bound, want the request tried again")
+			}
+
+			f.now = f.now.Add(time.Second)
+			machines := f.r.Machines
+			f.r.Machines = interceptor.NewClient(machines.(client.WithWatch), interceptor.Funcs{
+				Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+					return errors.New("the release failed")
+				}})
+			reconcile()
+			f.r.Machines = machines
+			f.now = f.now.Add(recheck)
+			reconcile()
+			if f.hooked(t) {
+				t.Fatalf("still held %s after the Machine began to wait, want the hook released", DefaultHandoffMaxHold+recheck)
+			}
+			if _, released, ok := strings.Cut(logged.String(), "releasing the pre-terminate hook: "); !ok || !strings.Contains(released, refused.Error()) {
+				t.Fatalf("the release does not name the error:\n%s", logged.String())
+			}
+		})
+	}
+}
+
+// A request that succeeds late still gives the API server MaxHold to stop.
+func TestHandoffBoundRunsFromALateRequest(t *testing.T) {
+	f := newHandoffFixture(t, machine(cpNode, controlPlane, withHandoffHook, deletingStage(waitingForPreTerminateHook)))
+	works := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(cpNodeObj(true, nil), apiEndpoints(cpIP)).Build()
+	f.r.Workload = interceptor.NewClient(works, interceptor.Funcs{
+		Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+			return errors.New("refused by the test")
+		}})
+	f.reconcile(t)
+	f.r.Workload = works
+	f.now = f.now.Add(DefaultHandoffMaxHold - time.Second)
+	f.reconcile(t)
+	f.now = f.now.Add(DefaultHandoffMaxHold - time.Second)
+	if f.reconcile(t); !f.hooked(t) {
+		t.Fatal("released before the API server had MaxHold from the request")
+	}
+	f.now = f.now.Add(time.Second)
+	if f.reconcile(t); f.hooked(t) {
+		t.Fatal("still held MaxHold after the request")
 	}
 }
 

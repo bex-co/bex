@@ -50,8 +50,9 @@ const (
 	// DefaultHandoffMaxHold bounds the wait for a stopped API server from
 	// drain-guard's request: the kubelet notices the moved manifest within
 	// seconds and the API server drains in-flight requests for at most a
-	// minute. Past it the hook goes anyway, and the etcd member with it, as
-	// before drain-guard held it.
+	// minute. A request that keeps failing is tried for as long. Past it the
+	// hook goes anyway, and the etcd member with it, as before drain-guard
+	// held it.
 	DefaultHandoffMaxHold = 2 * time.Minute
 
 	// DefaultHandoffSettle is how long the hook stays after the API server
@@ -86,9 +87,13 @@ type HandoffReconciler struct {
 	Now      func() time.Time
 
 	mu sync.Mutex
-	// leftAt is when each node's API server was first seen out of the
-	// kubernetes Service. Memory only: a restart waits the settle again.
-	leftAt map[string]time.Time
+	// waitingSince is when each Machine was first seen waiting for its
+	// pre-terminate hooks, which Cluster API does not record: its Deleting
+	// condition keeps the time the deletion began. leftAt is when each
+	// Machine's API server was first seen out of the kubernetes Service.
+	// Memory only: a restart waits MaxHold, or the settle, again.
+	waitingSince map[types.UID]time.Time
+	leftAt       map[types.UID]time.Time
 }
 
 // SetupWithManager watches Machines through mgr, whose cache must be scoped to
@@ -105,6 +110,7 @@ func (r *HandoffReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	_, hooked := m.GetAnnotations()[HandoffHookAnnotation]
 	if m.GetDeletionTimestamp() != nil {
 		if !hooked {
+			r.forget(m.GetUID())
 			return ctrl.Result{}, nil
 		}
 		res, err := r.handOff(ctx, m)
@@ -122,13 +128,12 @@ func (r *HandoffReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 func (r *HandoffReconciler) handOff(ctx context.Context, m *unstructured.Unstructured) (ctrl.Result, error) {
 	log := logf.FromContext(ctx).WithValues("machine", m.GetName())
 	nodeName := capi.NodeOf(m)
-	release := func(reason string, keysAndValues ...any) (ctrl.Result, error) {
+	release := func(reason string, keysAndValues ...any) error {
 		log.Info("releasing the pre-terminate hook: "+reason, keysAndValues...)
-		r.forget(nodeName)
-		return ctrl.Result{}, setMachineHook(ctx, r.Machines, m, HandoffHookAnnotation, false)
+		return setMachineHook(ctx, r.Machines, m, HandoffHookAnnotation, false)
 	}
 	if nodeName == "" {
-		return release("the Machine has no node")
+		return ctrl.Result{}, release("the Machine has no node")
 	}
 	log = log.WithValues("node", nodeName)
 	if !waitingForPreTerminateHooks(m) {
@@ -136,24 +141,32 @@ func (r *HandoffReconciler) handOff(ctx context.Context, m *unstructured.Unstruc
 		// alone, and a drain needs it to confirm the evictions.
 		return ctrl.Result{RequeueAfter: recheck}, nil
 	}
+	waited := r.since(&r.waitingSince, m.GetUID())
+	// notAsked retries a request that could not be made, within the bound.
+	notAsked := func(err error) error {
+		if waited < r.MaxHold {
+			return err
+		}
+		return release("the API server could not be asked to stop within the bound: "+err.Error(), "held", waited.Round(time.Second).String())
+	}
 	var node corev1.Node
 	if err := r.Workload.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
 		if apierrors.IsNotFound(err) {
-			return release("the node is gone")
+			return ctrl.Result{}, release("the node is gone")
 		}
-		return ctrl.Result{}, err
+		return ctrl.Result{}, notAsked(fmt.Errorf("get node %s: %w", nodeName, err))
 	}
 	if !nodeReady(&node) {
 		// A remediation of a dead control-plane node: nothing on it can stop
 		// its API server, and its clients have already lost it.
-		return release("the node is not Ready")
+		return ctrl.Result{}, release("the node is not Ready")
 	}
 	asked, err := r.ask(ctx, &node)
 	if err != nil {
-		return ctrl.Result{}, err
+		return ctrl.Result{}, notAsked(err)
 	}
 	if held := r.now().Sub(asked); held >= r.MaxHold {
-		return release("the API server did not stop within the bound", "held", held.Round(time.Second).String())
+		return ctrl.Result{}, release("the API server did not stop within the bound", "held", held.Round(time.Second).String())
 	}
 	serving, err := r.serving(ctx, &node)
 	if err != nil {
@@ -162,10 +175,10 @@ func (r *HandoffReconciler) handOff(ctx context.Context, m *unstructured.Unstruc
 	if serving {
 		return ctrl.Result{RequeueAfter: recheck}, nil
 	}
-	if left := r.settled(nodeName); left > 0 {
+	if left := r.Settle - r.since(&r.leftAt, m.GetUID()); left > 0 {
 		return ctrl.Result{RequeueAfter: left}, nil
 	}
-	return release("the API server has stopped and its clients have moved")
+	return ctrl.Result{}, release("the API server has stopped and its clients have moved")
 }
 
 // ask records drain-guard's request on the node for its apiserver-handoff
@@ -205,26 +218,28 @@ func (r *HandoffReconciler) serving(ctx context.Context, node *corev1.Node) (boo
 	return false, nil
 }
 
-// settled returns how much of the settle is left for node's stopped API
-// server, starting the clock on the first call.
-func (r *HandoffReconciler) settled(node string) time.Duration {
+// since returns how long ago seen first held the Machine, adding it on the
+// first call.
+func (r *HandoffReconciler) since(seen *map[types.UID]time.Time, machine types.UID) time.Duration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.leftAt == nil {
-		r.leftAt = map[string]time.Time{}
+	now := r.now()
+	if *seen == nil {
+		*seen = map[types.UID]time.Time{}
 	}
-	at, ok := r.leftAt[node]
+	at, ok := (*seen)[machine]
 	if !ok {
-		at = r.now()
-		r.leftAt[node] = at
+		at = now
+		(*seen)[machine] = at
 	}
-	return r.Settle - r.now().Sub(at)
+	return now.Sub(at)
 }
 
-func (r *HandoffReconciler) forget(node string) {
+func (r *HandoffReconciler) forget(machine types.UID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.leftAt, node)
+	delete(r.waitingSince, machine)
+	delete(r.leftAt, machine)
 }
 
 func (r *HandoffReconciler) now() time.Time {
