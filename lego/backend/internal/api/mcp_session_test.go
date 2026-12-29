@@ -774,51 +774,71 @@ func TestMCPServedIDsAreMCPGos(t *testing.T) {
 // writes it back and, for an initialize, the session it opens (w37/m1153).
 // The go-sdk answered -32602 "handling '<method>': invalid params: …", or code
 // 0. A params object mcp-go reads is served as before.
+//
+// /mcp/cloud-agents reads a tools/call as Devin's MCP server does instead,
+// and answers its refusals (w37/083, w37/085): each of devinCallParams as
+// Devin answered it live, and params that are no object with the refusal of
+// params the request model does not hold, where Devin's transport answers 400
+// in pydantic's words (w37/086).
 func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	unparsable := func(method, id, words string) string {
 		return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32600,"message":"unparsable ` + method + ` request: json: cannot unmarshal ` + words + `"}}` + "\n"
 	}
+	devin := func(id, answer string) string {
+		switch answer {
+		case "refused":
+			return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}` + "\n"
+		case "requestState":
+			return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32602,"message":"Invalid or expired requestState","data":{"reason":"invalid_request_state"}}}` + "\n"
+		}
+		return `{"jsonrpc":"2.0","id":` + id + `,"result":{"content":[{"type":"text","text":"Unknown tool: '` + answer + `'"}],"isError":true}}` + "\n"
+	}
 	types := map[string]string{"initialize": "Go struct field InitializeRequest.params of type mcp.InitializeParams", "ping": "Go struct field PingRequest.params of type mcp.RequestParams",
 		"tools/list": "Go struct field ListToolsRequest.params of type mcp.PaginatedParams", "tools/call": "Go value of type mcp.params"}
 	for path, e := range mcpServedEndpoints(srv) {
-		type row struct{ method, params, id, words string }
+		// devin is the answer on /mcp/cloud-agents to a tools/call row.
+		type row struct{ method, params, id, words, devin string }
 		var rows []row
 		for method, into := range types {
 			for params, kind := range map[string]string{`[1]`: "array", `[]`: "array", `"x"`: "string", `1`: "number", `true`: "bool"} {
-				rows = append(rows, row{method, params, "1", kind + " into " + into})
+				rows = append(rows, row{method, params, "1", kind + " into " + into, "refused"})
 			}
 			if method != "initialize" {
-				rows = append(rows, row{method, `{"_meta":"x"}`, "1", "string into Go value of type map[string]interface {}"})
+				rows = append(rows, row{method, `{"_meta":"x"}`, "1", "string into Go value of type map[string]interface {}", "refused"})
 			}
 		}
 		rows = append(rows,
-			row{"tools/call", `{"name":1}`, `1.50`, "number into Go struct field params.name of type string"},
-			row{"tools/call", `{"NAME":true}`, `{}`, "bool into Go struct field params.NAME of type string"},
-			row{"tools/call", `{"name":1,"_meta":"x"}`, "1", "number into Go struct field params.name of type string"},
-			row{"tools/call", `{"_meta":"x","name":1}`, "1", "string into Go value of type map[string]interface {}"},
-			row{"tools/call", `{"name":"x","task":1}`, "1", "number into Go struct field params.task of type mcp.TaskParams"},
-			row{"tools/call", `{"name":"x","task":{"ttl":1.5}}`, "1", "number 1.5 into Go struct field params.task.ttl of type int64"},
-			row{"tools/call", `{"name":"x","task":{"ttl":"1"}}`, "1", "string into Go struct field params.task.ttl of type int64"},
-			row{"tools/call", `{"name":"x","inputResponses":[]}`, "1", "array into Go struct field params.inputResponses of type mcp.InputResponses"},
-			row{"tools/call", `{"name":"x","requestState":{}}`, "1", "object into Go struct field params.requestState of type string"},
-			row{"tools/list", `{"cursor":1}`, `"<"`, "number into Go struct field ListToolsRequest.params.cursor of type mcp.Cursor"},
-			row{"tools/list", `{"CURSOR":1,"cursor":"x"}`, "1", "number into Go struct field ListToolsRequest.params.CURSOR of type mcp.Cursor"},
-			row{"initialize", `{"protocolVersion":1}`, "1", "number into Go struct field InitializeRequest.params.protocolVersion of type string"},
-			row{"initialize", `{"CAPABILITIES":[]}`, "1", "array into Go struct field InitializeRequest.params.CAPABILITIES of type mcp.ClientCapabilities"},
-			row{"initialize", `{"capabilities":{"roots":1}}`, "1", `number into Go struct field InitializeRequest.params.capabilities.roots of type struct { ListChanged bool \"json:\\\"listChanged,omitempty\\\"\" }`},
-			row{"initialize", `{"capabilities":{"tasks":{"requests":{"tools":{"call":1}}}}}`, "1", "number into Go struct field InitializeRequest.params.capabilities.tasks.requests.tools.call of type struct {}"},
-			row{"initialize", `{"capabilities":{"experimental":[]}}`, "1", "array into Go struct field InitializeRequest.params.capabilities.experimental of type map[string]interface {}"},
-			row{"initialize", `{"clientInfo":{"icons":[1]}}`, "1", "number into InitializeRequest.params.clientInfo.icons.0 of type mcp.Icon"},
-			row{"initialize", `{"clientInfo":{"icons":[{"sizes":[1]}]}}`, "1", "number into InitializeRequest.params.clientInfo.icons.0.sizes.0 of type string"},
-			row{"initialize", `{"clientInfo":{"name":1},"protocolVersion":[]}`, "1", "number into Go struct field InitializeRequest.params.clientInfo.name of type string"},
+			row{"tools/call", `{"name":1}`, `1.50`, "number into Go struct field params.name of type string", "refused"},
+			row{"tools/call", `{"NAME":true}`, `{}`, "bool into Go struct field params.NAME of type string", "refused"},
+			row{"tools/call", `{"name":1,"_meta":"x"}`, "1", "number into Go struct field params.name of type string", "refused"},
+			row{"tools/call", `{"_meta":"x","name":1}`, "1", "string into Go value of type map[string]interface {}", "refused"},
+			row{"tools/call", `{"name":"x","task":1}`, "1", "number into Go struct field params.task of type mcp.TaskParams", "refused"},
+			row{"tools/call", `{"name":"x","task":{"ttl":1.5}}`, "1", "number 1.5 into Go struct field params.task.ttl of type int64", "refused"},
+			row{"tools/call", `{"name":"x","task":{"ttl":"1"}}`, "1", "string into Go struct field params.task.ttl of type int64", "x"},
+			row{"tools/call", `{"name":"x","inputResponses":[]}`, "1", "array into Go struct field params.inputResponses of type mcp.InputResponses", "refused"},
+			row{"tools/call", `{"name":"x","requestState":{}}`, "1", "object into Go struct field params.requestState of type string", "requestState"},
+			row{"tools/list", `{"cursor":1}`, `"<"`, "number into Go struct field ListToolsRequest.params.cursor of type mcp.Cursor", ""},
+			row{"tools/list", `{"CURSOR":1,"cursor":"x"}`, "1", "number into Go struct field ListToolsRequest.params.CURSOR of type mcp.Cursor", ""},
+			row{"initialize", `{"protocolVersion":1}`, "1", "number into Go struct field InitializeRequest.params.protocolVersion of type string", ""},
+			row{"initialize", `{"CAPABILITIES":[]}`, "1", "array into Go struct field InitializeRequest.params.CAPABILITIES of type mcp.ClientCapabilities", ""},
+			row{"initialize", `{"capabilities":{"roots":1}}`, "1", `number into Go struct field InitializeRequest.params.capabilities.roots of type struct { ListChanged bool \"json:\\\"listChanged,omitempty\\\"\" }`, ""},
+			row{"initialize", `{"capabilities":{"tasks":{"requests":{"tools":{"call":1}}}}}`, "1", "number into Go struct field InitializeRequest.params.capabilities.tasks.requests.tools.call of type struct {}", ""},
+			row{"initialize", `{"capabilities":{"experimental":[]}}`, "1", "array into Go struct field InitializeRequest.params.capabilities.experimental of type map[string]interface {}", ""},
+			row{"initialize", `{"clientInfo":{"icons":[1]}}`, "1", "number into InitializeRequest.params.clientInfo.icons.0 of type mcp.Icon", ""},
+			row{"initialize", `{"clientInfo":{"icons":[{"sizes":[1]}]}}`, "1", "number into InitializeRequest.params.clientInfo.icons.0.sizes.0 of type string", ""},
+			row{"initialize", `{"clientInfo":{"name":1},"protocolVersion":[]}`, "1", "number into Go struct field InitializeRequest.params.clientInfo.name of type string", ""},
 		)
 		for _, c := range rows {
 			body := `{"jsonrpc":"2.0","id":` + c.id + `,"method":"` + c.method + `","params":` + c.params + `}`
 			id := map[string]string{"1": "1", `1.50`: "1.5", `{}`: "{}", `"<"`: `"\u003c"`}[c.id]
 			rec := postMCP(t, e.h, body, nil)
-			if want := unparsable(c.method, id, c.words); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want {
-				t.Errorf("%s %s = %d %s %q, want mcp-go's 200 %q", path, body, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
+			want := unparsable(c.method, id, c.words)
+			if path == cloudAgentsMountPath && c.method == "tools/call" {
+				want = devin(id, c.devin)
+			}
+			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want {
+				t.Errorf("%s %s = %d %s %q, want %q", path, body, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
 			}
 			if issued := rec.Header().Get(mcpSessionHeader); validMCPSessionID(issued) != (c.method == "initialize") {
 				t.Errorf("%s %s issued session %q, want one only for an initialize", path, body, issued)
@@ -826,19 +846,86 @@ func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
 		}
 		// What mcp-go reads is served: a call of the tool, whatever its
 		// arguments, the tool answering them. /mcp/cloud-agents refuses
-		// arguments that are no object as Devin does (w37/083).
+		// arguments that are no object and a requestState, as Devin does.
 		for _, params := range []string{`{"name":"` + e.tool + `","arguments":"x"}`, `{"name":"` + e.tool + `","task":{"ttl":5},"requestState":"s","inputResponses":{"a":1}}`,
 			`{"name":"` + e.tool + `","_meta":null,"x":[]}`} {
 			rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`, nil)
 			want := `{"jsonrpc":"2.0","id":1,"result":{"content":`
 			if path == cloudAgentsMountPath && strings.Contains(params, `"arguments":"x"`) {
-				want = `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}` + "\n"
+				want = devin("1", "refused")
+			} else if path == cloudAgentsMountPath && strings.Contains(params, `"requestState":"s"`) {
+				want = devin("1", "requestState")
 			}
 			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), want) {
 				t.Errorf("%s tools/call %s = %d %.200q, want %q", path, params, rec.Code, rec.Body.String(), want)
 			}
 		}
 	}
+	h := mcpServedEndpoints(srv)[cloudAgentsMountPath].h
+	for answer, rows := range devinCallParams {
+		for _, params := range rows {
+			body := `{"jsonrpc":"2.0","id":1,"method":"tools/call"}`
+			if params != "" {
+				body = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":` + params + `}`
+			}
+			want := devin("1", answer)
+			if rec := postMCP(t, h, body, nil); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want {
+				t.Errorf("%s %s = %d %s %q, want Devin's %q", cloudAgentsMountPath, body, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
+			}
+		}
+	}
+}
+
+// devinCallParams are tools/call params, "" for none, by Devin's MCP server's
+// answer to each, read live on mcp.deepwiki.com (the server mcp.devin.ai
+// runs) with no token on 2026-12-29 (w37/085): refused as params its request
+// model does not hold, refused for their requestState, or read as a call of
+// the tool named, which it does not serve. Python's json keeps the last of
+// two members with one name; pydantic reads a member by its exact name,
+// ignores the rest, and reads an integer in lax mode.
+var devinCallParams = map[string][]string{
+	"refused": {"", `null`, `{}`, `{"name":null}`, `{"name":1}`, `{"name":1.5}`, `{"name":true}`, `{"name":[]}`, `{"name":{}}`,
+		`{"Name":"no_such"}`, `{"NAME":"list_agent_sessions"}`, `{"name":"no_such","name":1}`,
+		`{"name":"no_such","arguments":"x"}`, `{"name":"no_such","arguments":{},"arguments":"x"}`,
+		`{"name":"no_such","_meta":1}`, `{"name":"no_such","_meta":"x"}`, `{"name":"no_such","_meta":[]}`, `{"name":"no_such","_meta":true}`,
+		`{"name":"no_such","_meta":{"a":1},"_meta":"x"}`, `{"name":"no_such","_meta":{"progressToken":1.5}}`, `{"name":"no_such","_meta":{"progressToken":{"a":1}}}`,
+		`{"name":"no_such","_meta":{"progressToken":[]}}`, `{"name":"no_such","_meta":{"progressToken":null}}`, `{"name":"no_such","_meta":{"progressToken":1e20}}`,
+		`{"name":"no_such","_meta":{"progressToken":1E20}}`, `{"name":"no_such","_meta":{"progressToken":5E-1}}`, `{"name":"no_such","task":{"ttl":1E20}}`,
+		`{"name":"no_such","_meta":{"progressToken":"p","progressToken":null}}`,
+		`{"name":"no_such","task":1}`, `{"name":"no_such","task":"x"}`, `{"name":"no_such","task":[]}`, `{"name":"no_such","task":true}`,
+		`{"name":"no_such","task":{"ttl":1.5}}`, `{"name":"no_such","task":{"ttl":"x"}}`, `{"name":"no_such","task":{"ttl":[]}}`, `{"name":"no_such","task":{"ttl":{}}}`,
+		`{"name":"no_such","task":{"ttl":1e400}}`, `{"name":"no_such","task":{"ttl":1e20}}`, `{"name":"no_such","task":{"ttl":1e300}}`, `{"name":"no_such","task":{"ttl":5e-1}}`,
+		`{"name":"no_such","task":{"ttl":9223372036854775807.0}}`, `{"name":"no_such","task":{"ttl":-9223372036854775808.0}}`,
+		`{"name":"no_such","task":{"ttl":"1e3"}}`, `{"name":"no_such","task":{"ttl":""}}`, `{"name":"no_such","task":{"ttl":"5."}}`, `{"name":"no_such","task":{"ttl":".0"}}`,
+		`{"name":"no_such","task":{"ttl":"5.1"}}`, `{"name":"no_such","task":{"ttl":"\u0665"}}`, `{"name":"no_such","task":{"ttl":"0x10"}}`, `{"name":"no_such","task":{"ttl":"1__0"}}`,
+		`{"name":"no_such","task":{"ttl":"_1"}}`, `{"name":"no_such","task":{"ttl":"1_"}}`, `{"name":"no_such","task":{"ttl":"5.0_0"}}`, `{"name":"no_such","task":{"ttl":"+-5"}}`,
+		`{"name":"no_such","task":{"ttl":"+_5"}}`, `{"name":"no_such","task":{"ttl":"5.0.0"}}`, `{"name":"no_such","task":{"ttl":"-"}}`, `{"name":"no_such","task":{"ttl":"5_.0"}}`,
+		`{"name":"no_such","inputResponses":1}`, `{"name":"no_such","inputResponses":[]}`, `{"name":"no_such","inputResponses":{"a":1}}`,
+		`{"name":"no_such","inputResponses":{"a":null}}`, `{"name":"no_such","inputResponses":{"a":[]}}`, `{"name":"no_such","inputResponses":{"a":"x"}}`},
+	"requestState": {`{"name":"no_such","requestState":1}`, `{"name":"no_such","requestState":{}}`, `{"name":"no_such","requestState":"s"}`,
+		`{"name":"no_such","requestState":""}`, `{"name":1,"requestState":"s"}`, `{"requestState":"s"}`, `{"name":"no_such","arguments":"x","requestState":"s"}`,
+		`{"name":"no_such","_meta":1,"requestState":"s"}`, `{"name":"no_such","inputResponses":1,"requestState":"s"}`},
+	"":      {`{"name":""}`},
+	"other": {`{"name":"no_such","name":"other"}`},
+	"no_such": {`{"name":"no_such"}`, `{"name":"no_such","x":1}`, `{"name":"no_such","NAME":"list_agent_sessions"}`, `{"NAME":"list_agent_sessions","name":"no_such"}`,
+		`{"name":1,"name":"no_such"}`, `{"name":"no_such","arguments":null}`, `{"name":"no_such","arguments":{"NAME":"x"}}`, `{"name":"no_such","ARGUMENTS":"x"}`,
+		`{"name":"no_such","arguments":"x","arguments":{}}`, `{"name":"no_such","_meta":null}`, `{"name":"no_such","_meta":{}}`, `{"name":"no_such","_META":1}`,
+		`{"name":"no_such","_meta":"x","_meta":{}}`, `{"name":"no_such","_meta":{"progressToken":"p"},"_meta":null}`, `{"name":"no_such","_meta":{"progressToken":"p"}}`,
+		`{"name":"no_such","_meta":{"progressToken":""}}`, `{"name":"no_such","_meta":{"progressToken":7}}`, `{"name":"no_such","_meta":{"progressToken":-1}}`,
+		`{"name":"no_such","_meta":{"progressToken":1.0}}`, `{"name":"no_such","_meta":{"progressToken":1e3}}`, `{"name":"no_such","_meta":{"progressToken":true}}`,
+		`{"name":"no_such","_meta":{"progressToken":false}}`, `{"name":"no_such","_meta":{"progressToken":99999999999999999999999}}`,
+		`{"name":"no_such","_meta":{"PROGRESSTOKEN":"p"}}`, `{"name":"no_such","task":null}`, `{"name":"no_such","task":{}}`, `{"name":"no_such","task":{"x":1}}`,
+		`{"name":"no_such","task":{"ttl":null}}`, `{"name":"no_such","task":{"ttl":5}}`, `{"name":"no_such","task":{"ttl":-1}}`, `{"name":"no_such","task":{"ttl":-0}}`,
+		`{"name":"no_such","task":{"ttl":1.0}}`, `{"name":"no_such","task":{"ttl":1e3}}`, `{"name":"no_such","task":{"ttl":1E3}}`, `{"name":"no_such","task":{"ttl":0.5e1}}`,
+		`{"name":"no_such","task":{"ttl":1.0000000000000001}}`, `{"name":"no_such","task":{"ttl":9.2e18}}`, `{"name":"no_such","task":{"ttl":9223372036854775808}}`,
+		`{"name":"no_such","task":{"ttl":99999999999999999999999}}`, `{"name":"no_such","task":{"ttl":true}}`, `{"name":"no_such","task":{"ttl":false}}`,
+		`{"name":"no_such","task":{"ttl":"5"}}`, `{"name":"no_such","task":{"ttl":" 5 "}}`, `{"name":"no_such","task":{"ttl":"\t5\n"}}`,
+		`{"name":"no_such","task":{"ttl":"\u00a05"}}`, `{"name":"no_such","task":{"ttl":"+5"}}`, `{"name":"no_such","task":{"ttl":"-5"}}`,
+		`{"name":"no_such","task":{"ttl":"05"}}`, `{"name":"no_such","task":{"ttl":"1_000"}}`, `{"name":"no_such","task":{"ttl":"0_0"}}`,
+		`{"name":"no_such","task":{"ttl":"5.0"}}`, `{"name":"no_such","task":{"ttl":"5.00"}}`, `{"name":"no_such","task":{"ttl":"-0.0"}}`,
+		`{"name":"no_such","task":{"ttl":"1_0.0"}}`, `{"name":"no_such","task":{"ttl":"99999999999999999999999"}}`, `{"name":"no_such","inputResponses":null}`,
+		`{"name":"no_such","inputResponses":{}}`, `{"name":"no_such","inputResponses":{"a":{"action":"accept"}}}`, `{"name":"no_such","inputResponses":{"a":{"roots":[]}}}`,
+		`{"name":"no_such","requestState":null}`},
 }
 
 // echoServer has one tool, echo, that answers the arguments it was called
@@ -860,7 +947,8 @@ func echoServer() *mcp.Server {
 // arguments keep their own names, as render-mcp-server's tools read them by
 // their exact names. An initialize that names no protocol version is answered
 // in 2025-03-26, as mcp-go assumes, where the go-sdk answered its latest or
-// refused missing params.
+// refused missing params. /mcp/cloud-agents reads a tools/call's params as
+// Devin's MCP server does instead (w37/085).
 func TestMCPKeysInAnotherCaseAreReadAsMCPGos(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	for path, e := range mcpServedEndpoints(srv) {
@@ -872,15 +960,33 @@ func TestMCPKeysInAnotherCaseAreReadAsMCPGos(t *testing.T) {
 			}
 			return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32602,"message":"tool '` + name + `' not found: tool not found"}}`
 		}
+		// /mcp/cloud-agents reads a call's params as Devin's server does, by
+		// their exact names and the last of two (w37/085).
+		called := func(id string) string {
+			if path == cloudAgentsMountPath {
+				return refused(id, "no_such")
+			}
+			return `{"jsonrpc":"2.0","id":` + id + `,"result":{"content":`
+		}
+		noParams := func(id string) string {
+			if path == cloudAgentsMountPath {
+				return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}`
+			}
+			return refused(id, "")
+		}
+		inCapitals := `{"jsonrpc":"2.0","id":2,"result":{"content":`
+		if path == cloudAgentsMountPath {
+			inCapitals = noParams("2")
+		}
 		for _, c := range []struct{ name, body, want string }{
 			{"keys in capitals", `{"JSONRPC":"2.0","ID":1,"METHOD":"tools/list","PARAMS":{}}`, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{`},
 			{"a ping in capitals", `{"Jsonrpc":"2.0","Id":"p","Method":"ping"}`, `{"jsonrpc":"2.0","id":"p","result":{}}` + "\n"},
-			{"a call in capitals", `{"jsonrpc":"2.0","id":2,"method":"tools/call","Params":{"NAME":"` + e.tool + `","ARGUMENTS":{}}}`, `{"jsonrpc":"2.0","id":2,"result":{"content":`},
-			{"a name twice, the last in capitals", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"no_such","NAME":"` + e.tool + `"}}`, `{"jsonrpc":"2.0","id":3,"result":{"content":`},
+			{"a call in capitals", `{"jsonrpc":"2.0","id":2,"method":"tools/call","Params":{"NAME":"` + e.tool + `","ARGUMENTS":{}}}`, inCapitals},
+			{"a name twice, the last in capitals", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"no_such","NAME":"` + e.tool + `"}}`, called("3")},
 			{"a name twice, the last exact", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"NAME":"` + e.tool + `","name":"no_such"}}`, refused("4", "no_such")},
-			{"params twice", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"no_such"},"PARAMS":{"name":"` + e.tool + `"}}`, `{"jsonrpc":"2.0","id":5,"result":{"content":`},
+			{"params twice", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"no_such"},"PARAMS":{"name":"` + e.tool + `"}}`, called("5")},
 			{"a method twice", `{"jsonrpc":"2.0","id":6,"method":"tools/list","METHOD":"ping"}`, `{"jsonrpc":"2.0","id":6,"result":{}}` + "\n"},
-			{"no call params", `{"jsonrpc":"2.0","id":7,"method":"tools/call"}`, refused("7", "")},
+			{"no call params", `{"jsonrpc":"2.0","id":7,"method":"tools/call"}`, noParams("7")},
 			{"a version in capitals", `{"jsonrpc":"2.0","id":8,"method":"initialize","params":{"PROTOCOLVERSION":"2024-11-05"}}`, `{"jsonrpc":"2.0","id":8,"result":{"protocolVersion":"2024-11-05",`},
 			{"no version", `{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"capabilities":{}}}`, `{"jsonrpc":"2.0","id":9,"result":{"protocolVersion":"2025-03-26",`},
 			{"no params", `{"jsonrpc":"2.0","id":10,"method":"initialize"}`, `{"jsonrpc":"2.0","id":10,"result":{"protocolVersion":"2025-03-26",`},

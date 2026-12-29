@@ -131,7 +131,7 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 		return r, mcpServed{}, false
 	}
 	id := r.Header.Get(mcpSessionHeader)
-	initialize := message.Method == "initialize"
+	initialize, devin := message.Method == "initialize", at.path == cloudAgentsMountPath
 	switch {
 	case !initialize && mcpUnknownProtocolVersion(version):
 		http.Error(w, "Unsupported protocol version: "+version, http.StatusBadRequest)
@@ -150,7 +150,7 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 		if message.answerUnserved(w, issued) {
 			return r, mcpServed{}, false
 		}
-		served, ok := message.serveAsMCPGo(w, body, issued)
+		served, ok := message.serveAsMCPGo(w, body, issued, devin)
 		if !ok {
 			return r, mcpServed{}, false
 		}
@@ -171,7 +171,7 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 	if message.answerUnserved(w, "") {
 		return r, mcpServed{}, false
 	}
-	served, ok := message.serveAsMCPGo(w, body, "")
+	served, ok := message.serveAsMCPGo(w, body, "", devin)
 	if !ok {
 		return r, mcpServed{}, false
 	}
@@ -280,13 +280,23 @@ type mcpServed struct {
 //     read.
 //
 // A notification, which has no request type, is the go-sdk's as it was sent.
-func (m mcpMessage) serveAsMCPGo(w http.ResponseWriter, body []byte, session string) (mcpServed, bool) {
+//
+// With devin, on /mcp/cloud-agents, a tools/call is read as Devin's MCP
+// server reads it instead (readDevinCall), and one that server refuses is
+// answered with its refusal, the same way, before any tool is looked up.
+func (m mcpMessage) serveAsMCPGo(w http.ResponseWriter, body []byte, session string, devin bool) (mcpServed, bool) {
 	id, _ := m.dispatchedID()
 	if id == nil || !slices.Contains(mcpRequestMethods, m.Method) {
 		return mcpServed{}, true
 	}
-	read := readMCPGo(m.Method, body)
-	if read.fault != "" {
+	var read mcpGoRead
+	if devin && m.Method == "tools/call" {
+		var refusal *jsonrpc.Error
+		if read, refusal = readDevinCall(body); refusal != nil {
+			writeMCPGoError(w, http.StatusOK, id, refusal.Code, refusal.Message, refusal.Data)
+			return mcpServed{}, false
+		}
+	} else if read = readMCPGo(m.Method, body); read.fault != "" {
 		if session != "" {
 			w.Header().Set(mcpSessionHeader, session)
 		}

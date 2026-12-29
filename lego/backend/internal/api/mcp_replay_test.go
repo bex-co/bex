@@ -35,6 +35,7 @@ import (
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpgoserver "github.com/mark3labs/mcp-go/server"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -99,32 +100,35 @@ func mcpGoReplayServer(instructions string, tools []string, noWorkspace bool) ht
 		mcpgoserver.WithSessionIdleTTL(30*time.Minute))
 }
 
-// mcpGoAsDevin serves h, with two of mcp-go's answers given as Devin's MCP
-// server gives them, which /mcp/cloud-agents follows, on each line of an event
-// stream too. A tool it does not serve is a tool result with the refusal's id,
-// naming the tool mcp-go read (mcpUnknownCloudAgentsTool, w37/082). A
-// tools/call mcp-go reads whose arguments are no object is refused -32602
-// "Invalid request parameters" with data "", before the tool is looked up
-// (mcpUnreadArguments, w37/083). Devin's server has no no-workspace refusal,
-// so Render's is answered without the sentence that points at
-// select_workspace, which /mcp/cloud-agents does not serve
-// (errNoWorkspaceCloudAgents, w37/084).
+// mcpGoAsDevin serves h as /mcp/cloud-agents follows Devin's MCP server, on
+// each line of an event stream too. A tools/call is read as Devin's server
+// reads it, and one that server refuses is answered with its refusal in place
+// of mcp-go's answer, with the id mcp-go writes back (readDevinCall, whose
+// verdicts TestMCPUnparsableParamsAnswerMCPGos pins to Devin's own, w37/083,
+// w37/085). A tool it does not serve is a tool result with the refusal's id,
+// naming the tool mcp-go read (mcpUnknownCloudAgentsTool, w37/082). Devin's
+// server has no no-workspace refusal, so Render's is answered without the
+// sentence that points at select_workspace, which /mcp/cloud-agents does not
+// serve (errNoWorkspaceCloudAgents, w37/084).
 func mcpGoAsDevin(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		var sent struct {
-			Method string
-			Params struct{ Arguments json.RawMessage }
-		}
+		var sent mcpMessage
 		_ = json.Unmarshal(body, &sent)
-		args := bytes.TrimSpace(sent.Params.Arguments)
-		unread := sent.Method == "tools/call" && !mcpJSONNull(args) && args[0] != '{'
+		var refusal *jsonrpc.Error
+		if id, _ := sent.dispatchedID(); sent.Method == "tools/call" && id != nil && !sent.answerUnserved(httptest.NewRecorder(), "") {
+			var read mcpGoRead
+			if read, refusal = readDevinCall(body); refusal == nil {
+				body = withDevinParams(body, read.params)
+			}
+		}
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		r.Header.Del("Content-Length")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		answer := func(message []byte) []byte {
-			if unread {
-				return devinUnreadArgumentsAnswer(message)
+			if refusal != nil {
+				return devinRefusalAnswer(message, refusal)
 			}
 			return cloudAgentsNoWorkspaceAnswer(devinUnknownToolAnswer(message))
 		}
@@ -141,6 +145,14 @@ func mcpGoAsDevin(h http.Handler) http.Handler {
 		w.WriteHeader(rec.Code)
 		_, _ = w.Write(out)
 	})
+}
+
+// withDevinParams is message with params, the params Devin's server read, in
+// place of every member mcp-go reads as params.
+func withDevinParams(message, params json.RawMessage) json.RawMessage {
+	members, _ := mcpObjectMembers(message)
+	members = slices.DeleteFunc(members, func(m mcpGoMember) bool { return strings.EqualFold(m.key, "params") })
+	return mcpObject(append(members, mcpGoMember{"params", params}))
 }
 
 func devinUnknownToolAnswer(message []byte) []byte {
@@ -171,21 +183,18 @@ func cloudAgentsNoWorkspaceAnswer(message []byte) []byte {
 	return bytes.Replace(message, render, ours, 1)
 }
 
-// devinUnreadArgumentsAnswer is Devin's refusal of arguments that are no
-// object in place of mcp-go's answer to the call, which ran the tool or
-// refused an unknown one; mcp-go's refusal of a request it could not read
-// stays.
-func devinUnreadArgumentsAnswer(message []byte) []byte {
+// devinRefusalAnswer is refusal in place of mcp-go's answer to a call Devin's
+// server refuses, whether mcp-go ran it, refused its tool or could not read
+// it.
+func devinRefusalAnswer(message []byte, refusal *jsonrpc.Error) []byte {
 	var answer struct {
-		ID    json.RawMessage `json:"id"`
-		Error *struct {
-			Code int `json:"code"`
-		} `json:"error"`
+		ID json.RawMessage `json:"id"`
 	}
-	if json.Unmarshal(message, &answer) != nil || answer.ID == nil || answer.Error != nil && answer.Error.Code == mcpgo.INVALID_REQUEST {
+	if json.Unmarshal(message, &answer) != nil || answer.ID == nil {
 		return message
 	}
-	return []byte(`{"jsonrpc":"2.0","id":` + string(answer.ID) + `,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}` + "\n")
+	refused, _ := json.Marshal(refusal)
+	return []byte(`{"jsonrpc":"2.0","id":` + string(answer.ID) + `,"error":` + string(refused) + "}\n")
 }
 
 // mcpReplayRow is one POST of the replay, sent after the session's DELETE
@@ -433,6 +442,19 @@ func mcpReplayRows() []mcpReplayRow {
 		add("tools/call "+tool+" arguments \"x\" and an odd id", strings.Replace(call(`{"name":"`+tool+`","arguments":"x"}`), `"id":1`, `"id":{"x":[1.50]}`, 1))
 		for i := range rows[start:] {
 			rows[start+i].words = true
+		}
+	}
+	// The params Devin's server refuses or reads (devinCallParams, w37/085),
+	// to a tool neither endpoint serves and to one each serves: mcp-go reads
+	// them on /mcp, and Devin's server on /mcp/cloud-agents.
+	for _, params := range slices.Concat(slices.Collect(maps.Values(devinCallParams))...) {
+		for _, tool := range []string{"no_such", "list_workspaces"} {
+			params := strings.ReplaceAll(params, `"no_such"`, `"`+tool+`"`)
+			body := `{"jsonrpc":"2.0","id":1,"method":"tools/call"}`
+			if params != "" {
+				body = call(params)
+			}
+			add("tools/call Devin's "+params, body)
 		}
 	}
 	// A call that names no workspace from a caller with several, in words: the
