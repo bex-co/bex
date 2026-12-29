@@ -109,7 +109,7 @@ assert text.count(os.environ["KEPT"]) == 1, "update this test with the keep rule
 print(text.replace(os.environ["KEPT"], os.environ["LEFT"]), end="")' <"$prom" >"$tmp/dropped.yaml"
   expect_fail "dropping $1" "$3" OBS_PROMETHEUS_FILE="$tmp/dropped.yaml"
 }
-drop_kept '|requests_total)|process_start_time_seconds' '|requests_total)' \
+drop_kept '|traefik_open_connections|process_start_time_seconds' '|traefik_open_connections' \
   "process_start_time_seconds (named in lego/backend/internal/egressquery/query.go) is not stored"
 drop_kept '|requests_total|responses_bytes_total)|traefik_service' '|requests_total)|traefik_service' \
   "traefik_router_responses_bytes_total (named in lego/backend/internal/egressquery/query.go"
