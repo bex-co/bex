@@ -80,5 +80,5 @@ Every line of the definition of done holds:
 - **Each cause, on dev-6:** a hung node promoted the standby after 27.7 to 30.2 s, a node without network after 28.4 to 29.8 s, a PostgreSQL crash after 29.4 to 31.5 s (one more run took 35.3 s while a test suite loaded the host), and a crash that recovers at once caused no failover. The tables are in [ADR009 § A node that hangs or loses its network](../../../../docs/ADR009-postgresql-management.md#a-node-that-hangs-or-loses-its-network-w6m1094).
 - **A manual failover** took 5.1 to 7.0 s on dev-6 and 13.5 to 14.6 s on production (w6/m1094/t005).
 - **No `-ro` or `-r` Service,** and the projection test, stand as shipped on 2026-12-14.
-- **Production:** w6/m1094/t005 timed a deleted Pod and a manual failover there. The check is on in `config/prod` since `dfa4dc1795`, and [w6/509](../../blocked/509.md) repeats both timings once production's pin carries it. A node fault is not caused on production.
+- **Production:** w6/m1094/t005 timed a deleted Pod and a manual failover there. The check is on in `config/prod` since `dfa4dc1795`, and [w6/509](../509.md) repeats both timings once production's pin carries it. A node fault is not caused on production.
 - **ADR018's HA row** cites the timings.

@@ -1219,7 +1219,16 @@ CloudNativePG 1.30 starts no failover while the primary's Pod is Ready ("Primary
 
 **What the faster liveness check costs.** On the `1c-2g` instance one check takes about 5.6 ms of CPU, so 0.2 % of its CPU at one every 3 s. It needs no database connection. Measured on a saturated instance, the check answered within 0.5 s under `pgbench` with 64 to 90 clients. With 90 CPU-bound queries on the one CPU, half the answers took over 0.9 s and 2 of 40 over the 5 s timeout, and the instance was never restarted. A check that times out still takes its full 5 s, so load has to hold five in a row to stop a primary, 25 s as before.
 
-**Production should be about 5 s slower,** as the check above found for a deleted Pod: its standby restores the last WAL from the archive before it is promoted. Render's 30 s are when it triggers a failover, not when that ends.
+**Production check (2026-12-29 UTC, pin `e8d740059970`, w6/509).** CloudNativePG's own two paths, timed again with the check on, on a disposable `1c-2g` HA PostgreSQL 18 in `bex-canary`. Its Cluster carried `primaryLease.leaseDurationSeconds: 10` and `probes.liveness` 3 s × 5. Seconds from the fault, one figure per run:
+
+| fault | new primary named | standby promoted | on 2026-12-15, without the check |
+| --- | --- | --- | --- |
+| the primary's Pod is deleted | 26.4, 26.7, 26.2 | 30.8, 29.5, 30.3 | 32.2, 33.5, 33.9 |
+| manual failover, `POST /v1/postgres/{id}/failover` | 1.0, 1.1, 0.8 | 9.8, 12.0, 10.3 | 13.5, 14.6, 13.6 |
+
+- **The check started neither.** After the six failovers `bex_database_node_failovers_total` had no series, so no outcome, started or refused, was counted, and the Database had no event of it. CloudNativePG recorded a `FailingOver` event of its own for each deleted Pod.
+- **The Services follow** when CloudNativePG moves the `primary` label, which `<id>-a` selects: within 0.4 s of the promotion after a deleted Pod, and 3.5 to 5.6 s after it in a manual failover.
+- **A node fault is not caused on production,** so its time there is an estimate: a few seconds more than on dev-6, because the standby restores the last WAL from the archive before it is promoted. Render's 30 s are when it triggers a failover, not when that ends.
 
 #### A failover held by a WAL receiver (w1/m1202)
 
