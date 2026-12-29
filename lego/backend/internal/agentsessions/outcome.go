@@ -42,7 +42,7 @@ func outcomeOf(record store.AgentSession) *Outcome {
 // is a convenience, and the transcript, attachment list and turn rows stay the
 // source of truth.
 func (s *Service) fillOutcome(ctx context.Context, record store.AgentSession, out *Outcome) {
-	turn := s.outcomeTurns(ctx, record.ID, record.Turns)
+	turn := s.outcomeTurns(ctx, record, record.Turns)
 	if !turn.ok {
 		return
 	}
@@ -62,13 +62,15 @@ type outcomeTurns struct {
 	ok     bool
 }
 
-func (s *Service) outcomeTurns(ctx context.Context, id string, current int) outcomeTurns {
-	latest, result, err := s.Store.AgentSessionOutcomeTurns(ctx, id, current)
+// outcomeTurns reads them for record's session, whose row redacts a result
+// stored unredacted (storedResult).
+func (s *Service) outcomeTurns(ctx context.Context, record store.AgentSession, current int) outcomeTurns {
+	latest, result, redacted, err := s.Store.AgentSessionOutcomeTurns(ctx, record.ID, current)
 	if err != nil {
-		log.Printf("agent-session outcome: read turns session=%s: %v", id, err)
+		log.Printf("agent-session outcome: read turns session=%s: %v", record.ID, err)
 		return outcomeTurns{latest: -1}
 	}
-	return outcomeTurns{latest: latest, result: jsonValue(result), ok: true}
+	return outcomeTurns{latest: latest, result: s.storedResult(ctx, record, current, result, redacted), ok: true}
 }
 
 // outcomeCost is what the session has cost so far (ADR094 D7, w9/m178): its
@@ -215,8 +217,9 @@ func (r AutomationFinalResponses) AutomationFinalResponse(ctx context.Context, a
 	if err := s.authorizeSessionAs(ctx, "agentsessions.Get", core.RelCanOperate, sessionID); err != nil {
 		return "", err
 	}
-	// No current turn: only the latest completed one is read.
-	turn := s.outcomeTurns(ctx, sessionID, -1)
+	// No current turn: only the latest completed one is read, and no result,
+	// so nothing but the id of the row is needed.
+	turn := s.outcomeTurns(ctx, store.AgentSession{ID: sessionID}, -1)
 	if turn.latest < 0 {
 		return "", nil
 	}

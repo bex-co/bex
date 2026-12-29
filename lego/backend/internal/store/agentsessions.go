@@ -114,11 +114,14 @@ type AgentSessionTurn struct {
 	// OutputSchema is the JSON Schema this turn's result must satisfy (ADR094
 	// D5); nil for a free-form turn. OutputRequired makes a turn that ends
 	// without a final result fail. Result is the agent's last valid submission
-	// and ResultFinal says it declared that one final.
+	// and ResultFinal says it declared that one final. ResultRedacted says
+	// Result is stored with each session secret's value already replaced
+	// (ADR098 D6); a read redacts one stored without it.
 	OutputSchema   json.RawMessage
 	OutputRequired bool
 	Result         json.RawMessage
 	ResultFinal    bool
+	ResultRedacted bool
 	// Skills are the skills this turn invoked explicitly (ADR099 D4).
 	Skills []TurnSkill
 	// Interrupted says a person stopped the turn before it ended on its own
@@ -798,7 +801,7 @@ func enforceAgentSessionPromptQuota(ctx context.Context, tx pgx.Tx, sessionID, p
 const agentSessionTurnColumns = `session_id, turn, prompt, delivery_mode,
 		       transcript_complete, transcript_truncated, truncation_reason,
 		       created_at, started_at, completed_at, attachments,
-		       output_schema, output_required, result, result_final, skills, interrupted, interrupt_requested_at`
+		       output_schema, output_required, result, result_final, result_redacted, skills, interrupted, interrupt_requested_at`
 
 // agentSessionTurnsSQL reads agent_session_turns alone. A stopped turn's
 // retention reads as recorded, which is "" until its save has ended.
@@ -821,17 +824,18 @@ const agentSessionTurnsWithRetentionSQL = `SELECT ` + agentSessionTurnColumns + 
 		FROM agent_session_turns t WHERE session_id=$1 ORDER BY turn`
 
 // AgentSessionOutcomeTurns reads only the last completed turn number and the
-// current turn's final result. A detail poll never needs the prompt history.
-func (s *PGStore) AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (int, json.RawMessage, error) {
-	var latest int
-	var result json.RawMessage
-	err := s.Pool.QueryRow(ctx, `
+// current turn's final result, with whether it is stored redacted
+// (AgentSessionTurn.ResultRedacted). A detail poll never needs the prompt
+// history.
+func (s *PGStore) AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (latest int, result json.RawMessage, redacted bool, err error) {
+	err = s.Pool.QueryRow(ctx, `
         SELECT COALESCE((SELECT turn FROM agent_session_turns
                           WHERE session_id=$1 AND completed_at IS NOT NULL
                           ORDER BY turn DESC LIMIT 1), -1),
-               (SELECT result FROM agent_session_turns
-                WHERE session_id=$1 AND turn=$2 AND result_final)`, sessionID, current).Scan(&latest, &result)
-	return latest, result, err
+               r.result, COALESCE(r.result_redacted, false)
+        FROM (VALUES (1)) one
+        LEFT JOIN agent_session_turns r ON r.session_id=$1 AND r.turn=$2 AND r.result_final`, sessionID, current).Scan(&latest, &result, &redacted)
+	return latest, result, redacted, err
 }
 
 // AgentSessionTurns returns the durable user intents in chronological order.
@@ -864,7 +868,7 @@ func (s *PGStore) agentSessionTurns(ctx context.Context, query, sessionID string
 		if err := rows.Scan(&turn.SessionID, &turn.Turn, &turn.Prompt, &turn.DeliveryMode,
 			&turn.TranscriptComplete, &turn.TranscriptTruncated, &turn.TruncationReason,
 			&turn.CreatedAt, &turn.StartedAt, &turn.CompletedAt, &turn.Attachments,
-			&turn.OutputSchema, &turn.OutputRequired, &turn.Result, &turn.ResultFinal, &turn.Skills, &turn.Interrupted, &turn.InterruptRequestedAt,
+			&turn.OutputSchema, &turn.OutputRequired, &turn.Result, &turn.ResultFinal, &turn.ResultRedacted, &turn.Skills, &turn.Interrupted, &turn.InterruptRequestedAt,
 			&turn.Retention, &turn.RetainedUntil, &turn.StartNote, &turn.RetentionReason,
 			&turn.RetentionCause, &turn.CheckoutDirty, &turn.UnpushedCommits); err != nil {
 			return nil, err
@@ -929,10 +933,13 @@ func (s *PGStore) ClaimAgentSessionLiveHarvest(ctx context.Context, sessionID st
 // submission is accepted but never replaces one the agent already declared
 // final. It reports whether the turn took the submission, so a caller can tell
 // a turn that takes none (no schema, or no longer running) from an accepted one.
+// The caller has already redacted result of the session's secrets
+// (agentsessions.SubmitResult), and the row records that it is.
 func (s *PGStore) RecordAgentSessionResult(ctx context.Context, sessionID string, turn int, result json.RawMessage, final bool) (bool, error) {
 	tag, err := s.Pool.Exec(ctx, `
 		UPDATE agent_session_turns t
 		SET result = CASE WHEN t.result_final AND NOT $4 THEN t.result ELSE $3::jsonb END,
+		    result_redacted = CASE WHEN t.result_final AND NOT $4 THEN t.result_redacted ELSE true END,
 		    result_final = t.result_final OR $4
 		FROM agent_sessions s
 		WHERE t.session_id=$1 AND t.turn=$2 AND s.id=t.session_id AND s.turns=t.turn
@@ -942,6 +949,22 @@ func (s *PGStore) RecordAgentSessionResult(ctx context.Context, sessionID string
 		return false, classify("agent session result", err)
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// RedactAgentSessionResult replaces a turn's result that is not stored
+// redacted with its redacted copy, and records that it is redacted. It writes
+// only while the row still holds stored unredacted, so a submission since, or
+// another read's rewrite, wins; a second call changes nothing. redacted may
+// equal stored, which only records it.
+func (s *PGStore) RedactAgentSessionResult(ctx context.Context, sessionID string, turn int, stored, redacted json.RawMessage) error {
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE agent_session_turns SET result = $4::jsonb, result_redacted = true
+		WHERE session_id=$1 AND turn=$2 AND NOT result_redacted AND result = $3::jsonb`,
+		sessionID, turn, []byte(stored), []byte(storableJSON(redacted)))
+	if err != nil {
+		return classify("agent session result", err)
+	}
+	return nil
 }
 
 // Archived-membership selector for ListAgentSessions (ADR065 D3). The zero

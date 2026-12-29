@@ -36,7 +36,7 @@ type detailReads struct {
 	countErr                                                                                error
 }
 
-func (r *detailReads) AgentSessionOutcomeTurns(ctx context.Context, id string, current int) (int, json.RawMessage, error) {
+func (r *detailReads) AgentSessionOutcomeTurns(ctx context.Context, id string, current int) (int, json.RawMessage, bool, error) {
 	r.turns++
 	return r.Store.AgentSessionOutcomeTurns(ctx, id, current)
 }

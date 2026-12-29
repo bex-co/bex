@@ -102,20 +102,14 @@ func (s *Service) SubmitResult(ctx context.Context, envelope agentsession.Result
 // agent can then submit it without the value. When the values cannot be
 // read, nothing is stored.
 func (s *Service) redactResult(ctx context.Context, record store.AgentSession, schema, result json.RawMessage) (json.RawMessage, error) {
-	secrets, err := s.resultSecrets(ctx, record)
+	out, changed, err := s.withoutSecrets(ctx, record, result)
 	if err != nil {
 		log.Printf("agent-session result: secrets unreadable (session=%s): %v", record.ID, err)
 		return nil, agentsession.NewResultError(agentsession.ResultUnavailable, "the session's secrets could not be read")
 	}
-	redactor := newSecretRedactor(secrets)
-	if len(redactor) == 0 {
-		return result, nil
-	}
-	redacted, changed := redactor.redact(jsonValue(result))
 	if !changed {
 		return result, nil
 	}
-	out, _ := json.Marshal(redacted) // a value decoded from JSON always encodes
 	const replaced = "with each session secret's value replaced by [redacted:NAME], "
 	if len(out) > agentsession.MaxResultBytes {
 		return nil, agentsession.NewResultError(agentsession.ResultTooLarge, fmt.Sprintf(replaced+"the result is %d bytes", len(out)))
@@ -124,4 +118,49 @@ func (s *Service) redactResult(ctx context.Context, record store.AgentSession, s
 		return nil, agentsession.NewResultError(agentsession.ResultSchemaMismatch, replaced+"the result no longer matches the output schema: "+strings.Join(problems, "; "))
 	}
 	return out, nil
+}
+
+// storedResult is a turn's stored result as every read answers it: with
+// [redacted:NAME] where it holds a session secret's value (ADR098 D6).
+// SubmitResult stores a result redacted, and the row says so. A result the
+// row does not say so of is redacted here as SubmitResult redacts, then
+// written back redacted and marked, so only its first read reads a secret; a
+// session given no secret reads none. While the values cannot be read it
+// answers nil, never the stored copy. The redacted copy is answered and kept
+// even where it no longer matches the turn's outputSchema: it is what the
+// agent submitted, less the values.
+func (s *Service) storedResult(ctx context.Context, record store.AgentSession, turn int, result json.RawMessage, redacted bool) any {
+	if len(result) == 0 || redacted {
+		return jsonValue(result)
+	}
+	clean, _, err := s.withoutSecrets(ctx, record, result)
+	if err != nil {
+		log.Printf("agent-session result: secrets unreadable, result withheld (session=%s turn=%d): %v", record.ID, turn, err)
+		return nil
+	}
+	if err := s.Store.RedactAgentSessionResult(ctx, record.ID, turn, result, clean); err != nil {
+		// The read still answers the redacted copy; the next read tries again.
+		log.Printf("agent-session result: write back redacted failed (session=%s turn=%d): %v", record.ID, turn, err)
+	}
+	return jsonValue(clean)
+}
+
+// withoutSecrets is result with each value of the session's secrets
+// (resultSecrets) replaced by [redacted:NAME], and whether that changed it.
+// Unchanged, it is result itself.
+func (s *Service) withoutSecrets(ctx context.Context, record store.AgentSession, result json.RawMessage) (json.RawMessage, bool, error) {
+	secrets, err := s.resultSecrets(ctx, record)
+	if err != nil {
+		return nil, false, err
+	}
+	redactor := newSecretRedactor(secrets)
+	if len(redactor) == 0 {
+		return result, false, nil
+	}
+	redacted, changed := redactor.redact(jsonValue(result))
+	if !changed {
+		return result, false, nil
+	}
+	out, _ := json.Marshal(redacted) // a value decoded from JSON always encodes
+	return out, true, nil
 }

@@ -422,7 +422,7 @@ func (s *Service) getForGraphQL(ctx context.Context, id string) (View, error) {
 	v.countChildren = sync.OnceValues(func() (int, error) {
 		return s.Store.CountAgentSessionChildren(ctx, workspace, id)
 	})
-	turns := sync.OnceValue(func() outcomeTurns { return s.outcomeTurns(ctx, id, current) })
+	turns := sync.OnceValue(func() outcomeTurns { return s.outcomeTurns(ctx, record, current) })
 	v.Outcome.loadSummary = sync.OnceValue(func() string {
 		if turn := turns().latest; turn >= 0 {
 			return s.outcomeSummary(ctx, id, turn)

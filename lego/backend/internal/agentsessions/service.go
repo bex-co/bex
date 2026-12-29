@@ -84,6 +84,9 @@ type Store interface {
 	// RecordAgentSessionResult stores the structured result submitted for the
 	// session's current turn (ADR094 D5); false when the turn takes none.
 	RecordAgentSessionResult(ctx context.Context, sessionID string, turn int, result json.RawMessage, final bool) (bool, error)
+	// RedactAgentSessionResult writes back the redacted copy of a result a
+	// read found stored unredacted (storedResult), unless the row changed.
+	RedactAgentSessionResult(ctx context.Context, sessionID string, turn int, stored, redacted json.RawMessage) error
 	RecordAgentSessionDispatch(context.Context, string, string, string, string, string, int) (store.AgentSession, error)
 	FinalizeAgentSession(ctx context.Context, id, phase, headSHA, deliveryNote, failureReason string) (store.AgentSession, store.TerminalTurnFact, error)
 	// StampAgentSessionFailureCode sets the stable failureReasonCode, and its
@@ -132,7 +135,7 @@ type Store interface {
 	// session+turn+item index; a partial tee item is replaced by its complete copy).
 	MergeAgentSessionTranscriptItems(ctx context.Context, sessionID string, m store.TranscriptItemMerge) (store.TranscriptMergeResult, error)
 	AgentSessionTurns(ctx context.Context, sessionID string) ([]store.AgentSessionTurn, error)
-	AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (int, json.RawMessage, error)
+	AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (latest int, result json.RawMessage, redacted bool, err error)
 	// AgentSessionTurnsWithRetention is the turns as the API shows them: a
 	// stopped turn whose disk is being saved reads "saving" (ADR047 D12). The
 	// SSH gateway's database role cannot read what derives it, so it calls
@@ -1728,9 +1731,11 @@ func (s *Service) transcriptFetched(ctx context.Context, sessionID string, after
 		return TranscriptPage{}, err
 	}
 	// Both parts and turns reference the session. Only a completely empty
-	// answer needs the row to distinguish no transcript yet from a 404.
-	if len(parts) == 0 && len(turnRows) == 0 {
-		if _, err := s.Store.GetAgentSession(ctx, sessionID); err != nil {
+	// answer needs the row to distinguish no transcript yet from a 404, and
+	// only a result stored unredacted needs it to be redacted (storedResult).
+	var record store.AgentSession
+	if len(parts) == 0 && len(turnRows) == 0 || slices.ContainsFunc(turnRows, func(t store.AgentSessionTurn) bool { return len(t.Result) > 0 && !t.ResultRedacted }) {
+		if record, err = s.Store.GetAgentSession(ctx, sessionID); err != nil {
 			return TranscriptPage{}, mapStoreError(sessionID, err)
 		}
 	}
@@ -1749,7 +1754,7 @@ func (s *Service) transcriptFetched(ctx context.Context, sessionID string, after
 			TruncationReason:    turn.TruncationReason, CreatedAt: turn.CreatedAt,
 			CompletedAt: turn.CompletedAt, Attachments: turnAttachments(turn.Attachments),
 			OutputSchema: jsonValue(turn.OutputSchema), OutputRequired: turn.OutputRequired,
-			Result: jsonValue(turn.Result), ResultFinal: turn.ResultFinal,
+			Result: s.storedResult(ctx, record, turn.Turn, turn.Result, turn.ResultRedacted), ResultFinal: turn.ResultFinal,
 			Skills: turnSkills(turn.Skills), Interrupted: turn.Interrupted,
 			Retention: retention.State, RetainedUntil: retention.Until,
 			RetentionLostReason: retention.LostReason, RetentionCause: retention.Cause,

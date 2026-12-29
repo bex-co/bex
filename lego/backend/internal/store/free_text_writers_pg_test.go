@@ -293,6 +293,13 @@ var freeTextWriters = []struct {
 		id := f.session("running")
 		return by("session_id", id, "agent_session_turns"), rowsWritten(f.st.RecordAgentSessionResult(f.ctx, id, 1, unstorableJSON(), true))
 	}},
+	{"RedactAgentSessionResult", "agent_session_turns.result", func(f *freeTextRows) (wrote, error) {
+		id := f.session("completed")
+		if _, err := f.st.Pool.Exec(f.ctx, `UPDATE agent_session_turns SET result = '{}' WHERE session_id = $1`, id); err != nil {
+			return nil, err
+		}
+		return by("session_id", id, "agent_session_turns"), f.st.RedactAgentSessionResult(f.ctx, id, 1, json.RawMessage(`{}`), unstorableJSON())
+	}},
 	{"SetAgentSessionTurnStartNote", "agent_session_turns.start_note", func(f *freeTextRows) (wrote, error) {
 		id := f.session("running")
 		return by("session_id", id, "agent_session_turns"), f.st.SetAgentSessionTurnStartNote(f.ctx, id, 1, unstorable)

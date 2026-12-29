@@ -75,8 +75,8 @@ func (f *apiFakeAgentSessionStore) CountAgentSessionChildren(_ context.Context, 
 	return count, nil
 }
 
-func (f *apiFakeAgentSessionStore) AgentSessionOutcomeTurns(context.Context, string, int) (int, json.RawMessage, error) {
-	return -1, nil, nil
+func (f *apiFakeAgentSessionStore) AgentSessionOutcomeTurns(context.Context, string, int) (int, json.RawMessage, bool, error) {
+	return -1, nil, false, nil
 }
 
 func (f *apiFakeAgentSessionStore) AgentSessionTurns(context.Context, string) ([]store.AgentSessionTurn, error) {

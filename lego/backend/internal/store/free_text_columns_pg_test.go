@@ -56,7 +56,7 @@ var freeText = map[string]string{
 	"agent_session_tool_outputs.output":            "AppendAgentSessionTranscript",
 	"agent_session_transcripts.part":               "AppendAgentSessionTranscript MergeAgentSessionTranscriptItems",
 	"agent_session_turns.prompt":                   "CreateAgentSession BeginAgentSessionTurn",
-	"agent_session_turns.result":                   "RecordAgentSessionResult",
+	"agent_session_turns.result":                   "RecordAgentSessionResult RedactAgentSessionResult",
 	"agent_session_turns.start_note":               "SetAgentSessionTurnStartNote",
 	"agent_session_turns.truncation_reason":        "CompleteAgentSessionTurn MarkAgentSessionTurnHarvestFailed AbandonAgentDispatch HoldAgentSessionSandbox",
 	"agent_sessions.agent_config":                  "CreateAgentSession",

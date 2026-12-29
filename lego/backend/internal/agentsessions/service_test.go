@@ -448,18 +448,19 @@ func (f *fakeStore) AgentSessionTurns(_ context.Context, id string) ([]store.Age
 	return out, nil
 }
 
-func (f *fakeStore) AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (int, json.RawMessage, error) {
+func (f *fakeStore) AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (int, json.RawMessage, bool, error) {
 	latest := -1
 	var result json.RawMessage
+	redacted := false
 	for _, turn := range f.turns[sessionID] {
 		if turn.CompletedAt != nil {
 			latest = max(latest, turn.Turn)
 		}
 		if turn.Turn == current && turn.ResultFinal {
-			result = turn.Result
+			result, redacted = turn.Result, turn.ResultRedacted
 		}
 	}
-	return latest, result, nil
+	return latest, result, redacted, nil
 }
 
 func (f *fakeStore) AgentSessionTurnsWithRetention(ctx context.Context, id string) ([]store.AgentSessionTurn, error) {
@@ -562,11 +563,24 @@ func (f *fakeStore) RecordAgentSessionResult(_ context.Context, id string, turn 
 		return false, nil
 	}
 	if !row.ResultFinal || final {
-		row.Result = result
+		row.Result, row.ResultRedacted = result, true
 	}
 	row.ResultFinal = row.ResultFinal || final
 	f.turns[id][turn] = row
 	return true, nil
+}
+
+// RedactAgentSessionResult mirrors the store: it writes only while the row
+// still holds stored, not marked redacted.
+func (f *fakeStore) RedactAgentSessionResult(_ context.Context, id string, turn int, stored, redacted json.RawMessage) error {
+	f.rowMu.Lock()
+	defer f.rowMu.Unlock()
+	row, ok := f.turns[id][turn]
+	if ok && !row.ResultRedacted && string(row.Result) == string(stored) {
+		row.Result, row.ResultRedacted = redacted, true
+		f.turns[id][turn] = row
+	}
+	return nil
 }
 
 func (f *fakeStore) StampAgentSessionFailureCode(_ context.Context, id, reason, code, cause string) error {

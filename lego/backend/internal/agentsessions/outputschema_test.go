@@ -451,62 +451,160 @@ func TestResultReadsTheSameOnEverySurface(t *testing.T) {
 }
 
 // assertResultOnEverySurface reads a finished session's final result as want
-// on REST (the session and its transcript), GraphQL, MCP and wait.
+// on every surface that answers it.
 func assertResultOnEverySurface(t *testing.T, svc *Service, id, want string) {
 	t.Helper()
-	ctx := caller("alice")
+	for _, surface := range resultSurfaces {
+		if got := surface.read(t, svc, id); got != want {
+			t.Fatalf("%s: result = %s, want %s", surface.name, got, want)
+		}
+	}
+}
+
+// resultSurface reads a finished session's final result, the result of its
+// last turn, as compact JSON text: null when there is none.
+type resultSurface struct {
+	name string
+	read func(t *testing.T, svc *Service, id string) string
+}
+
+// resultSurfaces are every read that answers a turn's result: the session on
+// REST, GraphQL, MCP and wait, its transcript on REST, GraphQL and MCP, the
+// turn webhook's outcome and a parent session's agent reading its child.
+var resultSurfaces = []resultSurface{
+	{"REST session", func(t *testing.T, svc *Service, id string) string {
+		var rest struct {
+			Outcome struct {
+				Result json.RawMessage `json:"result"`
+			} `json:"outcome"`
+		}
+		body := restGet(t, svc, "/v1/agent-sessions/"+id)
+		if err := json.Unmarshal(body, &rest); err != nil {
+			t.Fatalf("REST session = %s (%v)", body, err)
+		}
+		return jsonText(rest.Outcome.Result)
+	}},
+	{"REST transcript", func(t *testing.T, svc *Service, id string) string {
+		var page struct {
+			Turns []struct {
+				Result      json.RawMessage `json:"result"`
+				ResultFinal bool            `json:"resultFinal"`
+			} `json:"turns"`
+		}
+		body := restGet(t, svc, "/v1/agent-sessions/"+id+"/transcript")
+		if err := json.Unmarshal(body, &page); err != nil || len(page.Turns) == 0 || !page.Turns[len(page.Turns)-1].ResultFinal {
+			t.Fatalf("REST transcript = %s (%v)", body, err)
+		}
+		return jsonText(page.Turns[len(page.Turns)-1].Result)
+	}},
+	{"GraphQL session", func(t *testing.T, svc *Service, id string) string {
+		data := graphQLDo(t, svc, `{ agentSession(id: "`+id+`") { outcome { result } } }`)
+		return textOrNull(data["agentSession"].(map[string]any)["outcome"].(map[string]any)["result"])
+	}},
+	{"GraphQL transcript", func(t *testing.T, svc *Service, id string) string {
+		data := graphQLDo(t, svc, `{ agentSessionTranscript(id: "`+id+`") { turns { result resultFinal outputRequired } } }`)
+		turns := data["agentSessionTranscript"].(map[string]any)["turns"].([]any)
+		turn := turns[len(turns)-1].(map[string]any)
+		if turn["resultFinal"] != true || turn["outputRequired"] != true {
+			t.Fatalf("GraphQL turn = %v", turn)
+		}
+		return textOrNull(turn["result"])
+	}},
+	{"MCP session", func(t *testing.T, svc *Service, id string) string {
+		out := mcpCall(t, svc, "get_agent_session", id)
+		return mustJSON(out["outcome"].(map[string]any)["result"])
+	}},
+	{"MCP transcript", func(t *testing.T, svc *Service, id string) string {
+		turns := mcpCall(t, svc, "get_agent_session_transcript", id)["turns"].([]any)
+		return mustJSON(turns[len(turns)-1].(map[string]any)["result"])
+	}},
+	{"wait", func(t *testing.T, svc *Service, id string) string {
+		waited, err := svc.Wait(caller("alice"), WaitRequest{IDs: []string{id}, TimeoutSeconds: intPtr(1)}, nil)
+		if err != nil {
+			t.Fatalf("wait: %v", err)
+		}
+		return mustJSON(waited.Sessions[0].Outcome.Result)
+	}},
+	{"turn webhook", func(t *testing.T, svc *Service, id string) string {
+		record, err := svc.Store.GetAgentSession(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, raw, err := (TurnOutcomes{svc}).AgentSessionTurnOutcome(context.Background(), id, record.Turns, record.Phase)
+		if err != nil {
+			t.Fatalf("webhook outcome: %v", err)
+		}
+		return outcomeResult(t, raw)
+	}},
+	{"child read", func(t *testing.T, svc *Service, id string) string {
+		child, err := svc.childView(context.Background(), id)
+		if err != nil {
+			t.Fatalf("child read: %v", err)
+		}
+		return outcomeResult(t, child.Outcome)
+	}},
+}
+
+func restGet(t *testing.T, svc *Service, path string) []byte {
+	t.Helper()
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/agent-sessions/"+id, nil).WithContext(ctx))
-	var rest struct {
-		Outcome struct {
-			Result json.RawMessage `json:"result"`
-		} `json:"outcome"`
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(caller("alice")))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d %s", path, rec.Code, rec.Body)
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil || string(rest.Outcome.Result) != want {
-		t.Fatalf("REST outcome.result = %s (%v)", rest.Outcome.Result, err)
-	}
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/agent-sessions/"+id+"/transcript", nil).WithContext(ctx))
-	var restPage struct {
-		Turns []struct {
-			Result      json.RawMessage `json:"result"`
-			ResultFinal bool            `json:"resultFinal"`
-		} `json:"turns"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &restPage); err != nil || len(restPage.Turns) != 1 || string(restPage.Turns[0].Result) != want || !restPage.Turns[0].ResultFinal {
-		t.Fatalf("REST transcript turn = %s (%v)", rec.Body.String(), err)
-	}
+	return rec.Body.Bytes()
+}
 
+func graphQLDo(t *testing.T, svc *Service, query string) map[string]any {
+	t.Helper()
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ agentSession(id: "` + id + `") { outcome { result } } agentSessionTranscript(id: "` + id + `") { turns { result resultFinal outputRequired } } }`})
+	r := graphql.Do(graphql.Params{Schema: schema, Context: caller("alice"), RequestString: query})
 	if len(r.Errors) != 0 {
 		t.Fatalf("GraphQL = %+v", r.Errors)
 	}
-	data := r.Data.(map[string]any)
-	if got := data["agentSession"].(map[string]any)["outcome"].(map[string]any)["result"]; got != want {
-		t.Fatalf("GraphQL outcome.result = %v, want %s", got, want)
-	}
-	if turn := data["agentSessionTranscript"].(map[string]any)["turns"].([]any)[0].(map[string]any); turn["result"] != want || turn["resultFinal"] != true || turn["outputRequired"] != true {
-		t.Fatalf("GraphQL turn = %v", turn)
-	}
+	return r.Data.(map[string]any)
+}
 
-	client := newMCPClient(t, ctx, svc)
-	res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "get_agent_session", Arguments: map[string]any{"id": id}})
+func mcpCall(t *testing.T, svc *Service, tool, id string) map[string]any {
+	t.Helper()
+	ctx := caller("alice")
+	res, err := newMCPClient(t, ctx, svc).CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"id": id}})
 	if err != nil || res.IsError {
-		t.Fatalf("MCP = %+v err=%v", res, err)
+		t.Fatalf("MCP %s = %+v err=%v", tool, res, err)
 	}
-	if got := mustJSON(res.StructuredContent.(map[string]any)["outcome"].(map[string]any)["result"]); got != want {
-		t.Fatalf("MCP outcome.result = %s, want %s", got, want)
+	return res.StructuredContent.(map[string]any)
+}
+
+// outcomeResult is the result in an outcome as JSON text.
+func outcomeResult(t *testing.T, outcome []byte) string {
+	t.Helper()
+	var out struct {
+		Result json.RawMessage `json:"result"`
 	}
-	waited, err := svc.Wait(ctx, WaitRequest{IDs: []string{id}, TimeoutSeconds: intPtr(1)}, nil)
-	if err != nil || mustJSON(waited.Sessions[0].Outcome.Result) != want {
-		t.Fatalf("wait outcome = %+v err=%v", waited.Sessions, err)
+	if err := json.Unmarshal(outcome, &out); err != nil {
+		t.Fatalf("outcome = %s (%v)", outcome, err)
 	}
+	return jsonText(out.Result)
+}
+
+func jsonText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return "null"
+	}
+	return string(raw)
+}
+
+// textOrNull is a GraphQL JSON text field as the other surfaces write it.
+func textOrNull(v any) string {
+	if v == nil {
+		return "null"
+	}
+	return v.(string)
 }
 
 // --- missing result ----------------------------------------------------------

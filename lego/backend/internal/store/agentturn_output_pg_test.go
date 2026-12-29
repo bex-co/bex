@@ -80,14 +80,14 @@ func TestPGAgentTurnStructuredOutput(t *testing.T) {
 		if !record(`{"n":1}`, false) || turn(t, row.ID, 1).ResultFinal {
 			t.Fatal("a partial result was refused or marked final")
 		}
-		if latest, result, err := s.AgentSessionOutcomeTurns(ctx, row.ID, 1); err != nil || latest != -1 || result != nil {
+		if latest, result, _, err := s.AgentSessionOutcomeTurns(ctx, row.ID, 1); err != nil || latest != -1 || result != nil {
 			t.Fatalf("draft outcome = %d %s %v", latest, result, err)
 		}
 		if !record(`{"n":2}`, true) || !turn(t, row.ID, 1).ResultFinal {
 			t.Fatal("the final result was refused")
 		}
-		if latest, result, err := s.AgentSessionOutcomeTurns(ctx, row.ID, 1); err != nil || latest != -1 || !json.Valid(result) {
-			t.Fatalf("live final outcome = %d %s %v", latest, result, err)
+		if latest, result, redacted, err := s.AgentSessionOutcomeTurns(ctx, row.ID, 1); err != nil || latest != -1 || !json.Valid(result) || !redacted {
+			t.Fatalf("live final outcome = %d %s redacted=%v %v", latest, result, redacted, err)
 		}
 		if !record(`{"n":3}`, false) {
 			t.Fatal("a late partial must be accepted (and ignored), not refused")
@@ -108,10 +108,78 @@ func TestPGAgentTurnStructuredOutput(t *testing.T) {
 		if err := s.CompleteAgentSessionTurn(ctx, row.ID, 1, true, false, ""); err != nil {
 			t.Fatal(err)
 		}
-		if latest, result, err := s.AgentSessionOutcomeTurns(ctx, row.ID, 2); err != nil || latest != 1 || result != nil {
+		if latest, result, _, err := s.AgentSessionOutcomeTurns(ctx, row.ID, 2); err != nil || latest != 1 || result != nil {
 			t.Fatalf("next turn outcome = %d %s %v", latest, result, err)
 		}
 
+	})
+
+	// A result stored before results were redacted is rewritten by the first
+	// read that redacts it (ADR098 D6), and only while the row still holds it.
+	t.Run("a result stored unredacted is rewritten once, and a submission is stored redacted", func(t *testing.T) {
+		row := live(t, AgentTurnOutput{Schema: schema, Required: true})
+		if ok, err := s.RecordAgentSessionResult(ctx, row.ID, 1, json.RawMessage(`{"n":1}`), true); err != nil || !ok {
+			t.Fatalf("record: ok=%v err=%v", ok, err)
+		}
+		if !turn(t, row.ID, 1).ResultRedacted {
+			t.Fatal("a submitted result is not marked redacted")
+		}
+		unredacted := func(t *testing.T, result string) json.RawMessage {
+			t.Helper()
+			if _, err := pool.Exec(ctx, `UPDATE agent_session_turns SET result=$2::jsonb, result_redacted=false WHERE session_id=$1`, row.ID, result); err != nil {
+				t.Fatal(err)
+			}
+			_, stored, redacted, err := s.AgentSessionOutcomeTurns(ctx, row.ID, 1)
+			if err != nil || redacted || turn(t, row.ID, 1).ResultRedacted {
+				t.Fatalf("outcome = %s redacted=%v err=%v, want it read unredacted", stored, redacted, err)
+			}
+			return stored
+		}
+		holds := func(t *testing.T, want string, redacted bool) {
+			t.Helper()
+			got := turn(t, row.ID, 1)
+			var value struct{ N any }
+			_ = json.Unmarshal(got.Result, &value)
+			if value.N != want || got.ResultRedacted != redacted {
+				t.Fatalf("row = %s redacted=%v, want n=%q redacted=%v", got.Result, got.ResultRedacted, want, redacted)
+			}
+		}
+
+		stored := unredacted(t, `{"n": "value"}`)
+		if err := s.RedactAgentSessionResult(ctx, row.ID, 1, json.RawMessage(`{"n":"other"}`), json.RawMessage(`{"n":"[redacted:A]"}`)); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, "value", false) // the row holds another result: unchanged
+		if err := s.RedactAgentSessionResult(ctx, row.ID, 1, stored, json.RawMessage(`{"n":"[redacted:A]"}`)); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, "[redacted:A]", true)
+		if _, _, redacted, _ := s.AgentSessionOutcomeTurns(ctx, row.ID, 1); !redacted {
+			t.Fatal("the outcome read does not say the rewritten result is redacted")
+		}
+		if err := s.RedactAgentSessionResult(ctx, row.ID, 1, json.RawMessage(`{"n":"[redacted:A]"}`), json.RawMessage(`{"n":"again"}`)); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, "[redacted:A]", true) // marked: a second rewrite changes nothing
+
+		// Unchanged by redaction, it is only marked.
+		stored = unredacted(t, `{"n": "plain"}`)
+		if err := s.RedactAgentSessionResult(ctx, row.ID, 1, stored, stored); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, "plain", true)
+
+		// A partial submission keeps the final result, unredacted as it is;
+		// a final one replaces it redacted.
+		unredacted(t, `{"n": "value"}`)
+		if ok, err := s.RecordAgentSessionResult(ctx, row.ID, 1, json.RawMessage(`{"n":"partial"}`), false); err != nil || !ok {
+			t.Fatalf("record partial: ok=%v err=%v", ok, err)
+		}
+		holds(t, "value", false)
+		if ok, err := s.RecordAgentSessionResult(ctx, row.ID, 1, json.RawMessage(`{"n":"final"}`), true); err != nil || !ok {
+			t.Fatalf("record final: ok=%v err=%v", ok, err)
+		}
+		holds(t, "final", true)
 	})
 
 	t.Run("refused for a free-form turn, a stale turn and a finished session", func(t *testing.T) {

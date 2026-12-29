@@ -66,37 +66,106 @@ func assertNoValue(t *testing.T, where, body string, values ...string) {
 	}
 }
 
-func TestAResultIsStoredReadAndSentWithEachSessionSecretRedacted(t *testing.T) {
-	svc, st, _, _, _ := scopedSessionFixture(t)
+// secretResultSessionInput names ONLY_NAMED and gives TEST_TOKEN inline,
+// beside the scoped ORG_TOKEN and REPO_TOKEN scopedSessionFixture applies.
+func secretResultSessionInput() CreateRequest {
 	in := createInput()
 	in.SecretNames = []string{"ONLY_NAMED"}
 	in.Secrets = []SecretInput{{Name: "TEST_TOKEN", Value: inlineValue}}
-	id := secretResultSession(t, svc, st, in)
+	return in
+}
 
-	result := map[string]any{
+// secretResult holds each value secretResultSessionInput's session is given,
+// two of them base64-encoded, and OTHER_REPO's, which is scoped to another
+// repository: the session never had it. redactedSecretResult is its stored
+// and read copy.
+var (
+	secretResult = map[string]any{
 		"notes": []any{"org-value", b64("repo-value"), "named: named-value", inlineValue + " and " + b64(inlineValue), "other-value"},
 		"by":    map[string]any{"org-value": "workspace"},
 	}
-	if _, err := svc.SubmitResult(context.Background(), resultEnvelope(id, result, true)); err != nil {
-		t.Fatal(err)
-	}
-	given := []string{"org-value", "repo-value", "named-value", inlineValue}
-	// OTHER_REPO is scoped to another repository: the session never had it.
-	want := `{"by":{"[redacted:ORG_TOKEN]":"workspace"},"notes":["[redacted:ORG_TOKEN]","[redacted:REPO_TOKEN]","named: [redacted:ONLY_NAMED]","[redacted:TEST_TOKEN] and [redacted:TEST_TOKEN]","other-value"]}`
-	if got := mustJSON(jsonValue(st.turns[id][1].Result)); got != want {
-		t.Fatalf("stored result = %s, want %s", got, want)
-	}
-	assertNoValue(t, "the stored row", string(st.turns[id][1].Result), given...)
+	secretResultValues   = []string{"org-value", "repo-value", "named-value", inlineValue}
+	redactedSecretResult = `{"by":{"[redacted:ORG_TOKEN]":"workspace"},"notes":["[redacted:ORG_TOKEN]","[redacted:REPO_TOKEN]","named: [redacted:ONLY_NAMED]","[redacted:TEST_TOKEN] and [redacted:TEST_TOKEN]","other-value"]}`
+)
 
+// unredactedResultSession is a finished session whose turn holds result as
+// stored before results were redacted: final, and not marked redacted.
+func unredactedResultSession(t *testing.T, svc *Service, st *fakeStore, in CreateRequest, result string) string {
+	t.Helper()
+	id := secretResultSession(t, svc, st, in)
 	setSession(st, id, func(r *store.AgentSession) { r.Phase = PhaseCompleted })
-	assertResultOnEverySurface(t, svc, id, want)
-	_, raw, err := (TurnOutcomes{svc}).AgentSessionTurnOutcome(context.Background(), id, 1, PhaseCompleted)
-	if err != nil {
-		t.Fatal(err)
+	row := st.turns[id][1]
+	row.Result, row.ResultFinal, row.ResultRedacted = json.RawMessage(result), true, false
+	st.turns[id][1] = row
+	return id
+}
+
+func TestAResultIsStoredReadAndSentWithEachSessionSecretRedacted(t *testing.T) {
+	t.Run("submitted", func(t *testing.T) {
+		svc, st, _, keys, _ := scopedSessionFixture(t)
+		id := secretResultSession(t, svc, st, secretResultSessionInput())
+		if _, err := svc.SubmitResult(context.Background(), resultEnvelope(id, secretResult, true)); err != nil {
+			t.Fatal(err)
+		}
+		row := st.turns[id][1]
+		if got := mustJSON(jsonValue(row.Result)); got != redactedSecretResult || !row.ResultRedacted {
+			t.Fatalf("stored result = %s redacted=%v, want %s marked redacted", got, row.ResultRedacted, redactedSecretResult)
+		}
+		assertNoValue(t, "the stored row", string(row.Result), secretResultValues...)
+
+		// Stored redacted, it is read without a secret read.
+		keys.err = errors.New("secret store down")
+		setSession(st, id, func(r *store.AgentSession) { r.Phase = PhaseCompleted })
+		assertResultOnEverySurface(t, svc, id, redactedSecretResult)
+	})
+
+	// A result stored before results were redacted reads redacted on each
+	// surface, the first to read it, which writes the redacted copy back: the
+	// next read reads no secret.
+	plain := mustJSON(secretResult)
+	for _, surface := range resultSurfaces {
+		t.Run("stored unredacted, read first by "+surface.name, func(t *testing.T) {
+			svc, st, _, keys, _ := scopedSessionFixture(t)
+			id := unredactedResultSession(t, svc, st, secretResultSessionInput(), plain)
+			if got := surface.read(t, svc, id); got != redactedSecretResult {
+				t.Fatalf("first read = %s, want %s", got, redactedSecretResult)
+			}
+			row := st.turns[id][1]
+			if got := mustJSON(jsonValue(row.Result)); got != redactedSecretResult || !row.ResultRedacted {
+				t.Fatalf("after the first read the row holds %s redacted=%v, want the redacted copy marked", got, row.ResultRedacted)
+			}
+			keys.err = errors.New("secret store down")
+			assertResultOnEverySurface(t, svc, id, redactedSecretResult)
+		})
 	}
-	assertNoValue(t, "the webhook outcome", string(raw), given...)
-	if !strings.Contains(string(raw), `"[redacted:TEST_TOKEN] and [redacted:TEST_TOKEN]"`) {
-		t.Fatalf("the webhook outcome lacks the redacted result: %s", raw)
+}
+
+// While the secrets cannot be read, a result stored unredacted reads null on
+// every surface and stays as stored, so a later read still redacts it.
+func TestAResultStoredUnredactedReadsNullWhileTheSecretsCannotBeRead(t *testing.T) {
+	svc, st, _, keys, _ := scopedSessionFixture(t)
+	plain := mustJSON(secretResult)
+	id := unredactedResultSession(t, svc, st, secretResultSessionInput(), plain)
+	keys.err = errors.New("secret store down")
+	assertResultOnEverySurface(t, svc, id, "null")
+	if row := st.turns[id][1]; string(row.Result) != plain || row.ResultRedacted {
+		t.Fatalf("the row holds %s redacted=%v, want it as stored", row.Result, row.ResultRedacted)
+	}
+	keys.err = nil
+	assertResultOnEverySurface(t, svc, id, redactedSecretResult)
+}
+
+// A session given no secret reads none for a result stored unredacted: with
+// the secret store failing, the result reads as stored, and the row is marked
+// so no later read looks again.
+func TestAResultStoredUnredactedOfASessionWithoutSecretsReadsNoSecret(t *testing.T) {
+	svc, st, _, keys := secretSessionFixture(t) // STRIPE_KEY exists but is explicit and not named
+	plain := `{"notes":["` + stripeValue + `"]}`
+	id := unredactedResultSession(t, svc, st, createInput(), plain)
+	keys.err = errors.New("secret store down")
+	assertResultOnEverySurface(t, svc, id, plain)
+	if row := st.turns[id][1]; string(row.Result) != plain || !row.ResultRedacted {
+		t.Fatalf("the row holds %s redacted=%v, want it as stored and marked", row.Result, row.ResultRedacted)
 	}
 }
 
