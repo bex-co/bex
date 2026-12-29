@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useCallback, useMemo, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
@@ -79,7 +80,11 @@ export function useDatabaseLifecycle(
       setPending({ id: database.id, action });
       try {
         await mutate[action](database.id, confirmation);
-        toast.success(t(SUCCESS_KEY[action], { name: database.name }));
+        toast.success(
+          t(SUCCESS_KEY[action], {
+            name: shownName(database.name, database.id),
+          }),
+        );
         refetch();
         return { status: "success" } as const;
       } catch (err) {
@@ -93,7 +98,9 @@ export function useDatabaseLifecycle(
         toast.error(
           adminOnlyErrorMessage(
             err,
-            t("databases.toastLifecycleError", { name: database.name }),
+            t("databases.toastLifecycleError", {
+              name: shownName(database.name, database.id),
+            }),
             t,
           ),
         );

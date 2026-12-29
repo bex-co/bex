@@ -1,5 +1,6 @@
 import { refusalSentence } from "@/common/lib/graphql-error";
 import { toDataCenterRef, type DataCenterRef } from "@/common/lib/data-center";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { protectedEnvironment } from "@/features/environments/lib/placement";
 import { isNativeRuntime } from "@/features/services/lib/runtime";
 import { isSuspended } from "@/features/services/lib/status";
@@ -251,7 +252,7 @@ export function classifyLinkableServices(
 
     const row: ClassifiedService = {
       id: svc.id,
-      name: svc.displayName?.trim() || svc.name || svc.id,
+      name: shownName(svc.displayName || svc.name, svc.id),
       type: svc.type,
       dataCenter: svc.dataCenter ?? null,
       runtime: serviceRuntime || null,

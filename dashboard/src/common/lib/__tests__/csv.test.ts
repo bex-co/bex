@@ -25,6 +25,7 @@ describe("csvTextField", () => {
   it("quotes after it prefixes", () => {
     expect(csvTextField('=F("a","b")')).toBe(`"'=F(""a"",""b"")"`);
     expect(csvTextField("\r1")).toBe(`"'\r1"`);
+    expect(csvTextField("\n=1")).toBe(`"'\n=1"`);
   });
 
   it("changes no other text", () => {

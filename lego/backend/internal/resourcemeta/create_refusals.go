@@ -17,6 +17,7 @@ limitations under the License.
 package resourcemeta
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -185,7 +186,22 @@ func ServiceCreateNameRequired() error { return core.BadRequestSentence("Name mu
 // service of the workspace has, judged before a secret file with no name (read
 // live 2026-12-29, w7/116).
 func ServiceCreateNameInUse(name string) error {
-	return core.BadRequestSentence("name: (" + name + ") already in use")
+	return core.BadRequestSentence(nameInUseSentence(name))
+}
+
+func nameInUseSentence(name string) string { return "name: (" + name + ") already in use" }
+
+// RESTNameInUse is err with the refusal of a name in use in Render's words, any
+// other err as it is: 409 `name: (<name>) already in use`, its answer to a
+// service's rename and to a Postgres's or Key Value's create under the exact
+// name another has (read live 2026-12-28, w6/465). A service's create answers
+// 400 instead (ServiceCreateNameInUse).
+func RESTNameInUse(err error) error {
+	var inUse *core.NameInUseError
+	if errors.As(err, &inUse) {
+		return core.ConflictSentence(nameInUseSentence(inUse.Name))
+	}
+	return err
 }
 
 // ServiceCreateInstancesOverLimit is Render's service create's answer to a

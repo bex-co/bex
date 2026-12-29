@@ -148,8 +148,9 @@ func (k K8sLister) Resources(ctx context.Context) (Directory, error) {
 		// to its lines and not to its Postgres's. Its slug is its Postgres's
 		// and its own key, which a rename of the replica keeps (w6/m1160).
 		for _, r := range d.Spec.ReadReplicas {
+			replica := core.ReadReplicaID(d.Name, r.IDKey())
 			add(ws, dirKey(kindDatabase, appv1alpha1.ReadReplicaClusterName(d.Name, r.IDKey())), Resource{
-				ID: core.ReadReplicaID(d.Name, r.IDKey()), Slug: slug + "-" + r.IDKey(), Type: "postgres", Parent: d.Name,
+				ID: replica, Slug: hostnameOr(slug+"-"+r.IDKey(), replica), Type: "postgres", Parent: d.Name,
 			})
 		}
 	}
@@ -164,13 +165,17 @@ func (k K8sLister) Resources(ctx context.Context) (Directory, error) {
 	return out, nil
 }
 
-// datastoreSlug is the slug of a Postgres or Key Value: its name, which is a
-// free-form label (core.CheckDatastoreName) where a service's is a slug
-// already, with a hyphen for each run of spaces. A name a syslog header cannot
-// hold whole ("données", or none) gives way to the id, since what header would
-// leave of it names nothing.
+// datastoreSlug is the slug of a Postgres or Key Value: its name, which is
+// whatever its owner typed (core.CheckTypedName) where a service's is a slug
+// already, with a hyphen for each run of spaces.
 func datastoreSlug(name, id string) string {
-	slug := strings.Join(strings.Fields(name), "-")
+	return hostnameOr(strings.Join(strings.Fields(name), "-"), id)
+}
+
+// hostnameOr is slug, or id for a slug a syslog header cannot hold whole
+// ("données", 300 characters, or none), since what header would leave of it
+// names nothing.
+func hostnameOr(slug, id string) string {
 	if header(slug, 255) != slug {
 		return id
 	}

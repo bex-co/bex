@@ -3005,8 +3005,8 @@ func (s *PGStore) SetAppIdleTTL(ctx context.Context, id string, seconds int32) e
 }
 
 // ShownServiceName is the name a service created as name is shown as once
-// displayName is written over it: displayName, or its creation name when the
-// value clears the label. That is the name the workspace's uniqueness rule
+// displayName is written over it: displayName, or its creation name when that is
+// empty. That is the name the workspace's uniqueness rule
 // holds (w8/367); the patch preflight asks for the same one.
 func ShownServiceName(displayName, name string) string {
 	return cmp.Or(displayName, name)

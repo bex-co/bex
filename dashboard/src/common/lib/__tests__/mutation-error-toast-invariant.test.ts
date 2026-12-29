@@ -53,8 +53,6 @@ const ALLOWED: Record<string, string> = {
     "message is the conflict's or an invalid name's own copy, else mutationErrorMessage(err, …), shared with a replica's inline error",
   'features/keyvalue/hooks/use-rename-key-value.ts: toast.error(t("keyvalue.nameConflict"))':
     DEDICATED,
-  'features/keyvalue/hooks/use-rename-key-value.ts: toast.error(t("keyvalue.nameInvalid"))':
-    DEDICATED,
   'features/logs/hooks/use-download-logs.ts: toast.error(t("logs.downloadFailed"))':
     READ,
   'features/services/components/env-groups-panel.tsx: toast.error(t("services.envExportError"))':

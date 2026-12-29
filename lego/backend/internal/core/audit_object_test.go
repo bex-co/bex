@@ -264,3 +264,27 @@ func TestAnAllowedGetAuthorizationRecordsNothingAndADeniedOneStillDoes(t *testin
 		t.Fatalf("the denied row is %+v", ev)
 	}
 }
+
+// TestPrintedNameIsOneReadableLine: any text is a name (w6/465), and a mail's
+// subject or an invoice's line says it without a line of its own, without end
+// and never as nothing.
+func TestPrintedNameIsOneReadableLine(t *testing.T) {
+	for name, want := range map[string]string{
+		"orders":                 "orders",
+		" parity-probe ":         " parity-probe ",
+		"données <b>":            "données <b>",
+		" ":                      `" "`,
+		"\u200b":                 `"\u200b"`,
+		"a\nBcc: x@example.com":  `a\u000aBcc: x@example.com`,
+		"a\tb\x1b[31m":           `a\u0009b\u001b[31m`,
+		"a\u2028b":               `a\u2028b`,
+		"a\u202egpj.exe":         `a\u202egpj.exe`,
+		"👩\u200d💻":               "👩\u200d💻",
+		strings.Repeat("a", 300): strings.Repeat("a", PrintedNameMaxBytes) + "…",
+		strings.Repeat("é", 101): strings.Repeat("é", 100) + "…",
+	} {
+		if got := PrintedName(name); got != want {
+			t.Errorf("PrintedName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

@@ -1,7 +1,7 @@
-// The free-form label rule bex-api applies to a service's name on create and
-// to a Postgres or Key Value name on create and rename (w5/m153), as Render
-// does: core.CheckLabel (lego/backend/internal/core/errors.go). A label shaped
-// like a resource id is accepted, as on Render (w5/m118 reversed w8/049).
+// The free-form label rule bex-api applies to a project, an environment, an
+// environment group and the like: core.CheckLabel
+// (lego/backend/internal/core/errors.go). A service's, a Postgres's and a Key
+// Value's name take any text but none (w6/465).
 
 /** The most Unicode code points a label may hold after trimming. */
 export const MAX_LABEL_LENGTH = 100;

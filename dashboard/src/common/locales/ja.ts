@@ -125,6 +125,7 @@ const jaCommon: Record<string, string> = {
   "common.navWebhooks": "Webhook",
   "common.labelInvalid":
     "100 文字以内で、改行や制御文字を含まない名前を入力してください。",
+  "common.nameRequired": "名前を入力してください。",
   "common.navNotifications": "通知",
   "common.navProjects": "プロジェクト",
   "common.navUsage": "請求",

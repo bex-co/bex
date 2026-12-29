@@ -24,29 +24,37 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w8-routine/475: a database a create leaves unnamed is named after the
-// instance, as Render's Blueprint spec defaults databaseName and user to a
-// "generated value based on name", with a four-character [a-z0-9] suffix, and
-// its owner is that name and _user. Whatever the instance's name, both are
-// identifiers PostgreSQL and CloudNativePG accept.
+// w6/465: a database a create leaves unnamed is named after the instance as
+// Render names it (read live 2026-12-28: ` parity-probe ` gives parity_probe,
+// 101 `a`s 40 of them, and a space a random name), and its owner is that name
+// and _user. A name PostgreSQL keeps for itself takes a random suffix. Whatever
+// the instance's name, both are identifiers PostgreSQL and CloudNativePG accept.
 func TestGeneratedDatabaseNameIsNamedAfterTheInstance(t *testing.T) {
-	long := strings.Repeat("abcdefghij", 10)
 	for _, tc := range []struct {
-		name string
-		want string // the name's stem: the generated name is it, `_` and four [a-z0-9]
+		name   string
+		want   string
+		random bool // `_` and four [a-z0-9] follow want
 	}{
+		{name: " ", want: "db", random: true},
+		{name: " parity-probe ", want: "parity_probe"},
+		{name: strings.Repeat("a", 101), want: strings.Repeat("a", 40)},
+		{name: "\tline one\nline two\x1b[31m", want: "line_one_line_two_31m"},
+		{name: "<b>bold</b> & co", want: "b_bold_b_co"},
+		{name: "postgres", want: "postgres", random: true},
 		{name: "qa-20261221-pg", want: "qa_20261221_pg"},
 		{name: "My App  DB", want: "my_app_db"},
 		{name: "--orders--", want: "orders"},
 		{name: "2024-reports", want: "db_2024_reports"},
 		{name: "Émile's café", want: "mile_s_caf"},
-		{name: "数据库", want: "db"},
+		{name: "数据库", want: "db", random: true},
 		{name: "pg-test", want: "pg_test"},
-		{name: long, want: long[:53]},
-		{name: strings.Repeat("a", 52) + "-b", want: strings.Repeat("a", 52)},
+		{name: strings.Repeat("a", 39) + "-b", want: strings.Repeat("a", 39)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pattern := regexp.MustCompile(`^` + regexp.QuoteMeta(tc.want) + `_[a-z0-9]{4}$`)
+			pattern := regexp.MustCompile(`^` + regexp.QuoteMeta(tc.want) + `$`)
+			if tc.random {
+				pattern = regexp.MustCompile(`^` + regexp.QuoteMeta(tc.want) + `_[a-z0-9]{4}$`)
+			}
 			databaseName := GeneratedDatabaseName(tc.name)
 			if !pattern.MatchString(databaseName) {
 				t.Fatalf("GeneratedDatabaseName(%q) = %q; want %s", tc.name, databaseName, pattern)
@@ -65,15 +73,15 @@ func TestGeneratedDatabaseNameIsNamedAfterTheInstance(t *testing.T) {
 	}
 }
 
-// The suffix is drawn per create: two creates of one name do not share a
-// database name, as Render's generated names differ.
-func TestGeneratedDatabaseNameSuffixIsDrawnPerCreate(t *testing.T) {
+// A name that leaves nothing to derive gets a random database name, drawn per
+// create.
+func TestGeneratedDatabaseNameOfABlankNameIsDrawnPerCreate(t *testing.T) {
 	seen := map[string]bool{}
 	for range 20 {
-		seen[GeneratedDatabaseName("orders")] = true
+		seen[GeneratedDatabaseName(" ")] = true
 	}
 	if len(seen) < 2 {
-		t.Fatalf("20 generated names for one instance name: %v; want a fresh suffix each", seen)
+		t.Fatalf("20 generated names for a blank instance name: %v; want a fresh one each", seen)
 	}
 }
 
@@ -109,7 +117,7 @@ func TestNameNewDatabaseKeepsSuppliedIdentifiers(t *testing.T) {
 	}
 	onlyUser := appv1alpha1.DatabaseSpec{Name: "orders", DatabaseUser: "reporter"}
 	NameNewDatabase(&onlyUser)
-	if !regexp.MustCompile(`^orders_[a-z0-9]{4}$`).MatchString(onlyUser.DatabaseName) || onlyUser.DatabaseUser != "reporter" {
+	if onlyUser.DatabaseName != "orders" || onlyUser.DatabaseUser != "reporter" {
 		t.Fatalf("user-only spec became %q/%q", onlyUser.DatabaseName, onlyUser.DatabaseUser)
 	}
 }

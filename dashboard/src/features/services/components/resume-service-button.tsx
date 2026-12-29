@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
@@ -139,7 +140,7 @@ export function ResumeServiceButton({
           protectedConfirm ? `open:${protectedConfirm.confirmation}` : "closed"
         }
         open={protectedConfirm !== null}
-        resourceName={service.name}
+        resourceName={shownName(service.name, service.id)}
         requiredConfirmation={protectedConfirm?.confirmation ?? ""}
         actionLabel={t("services.actionResume")}
         busy={busy}

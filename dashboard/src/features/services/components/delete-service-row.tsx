@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Loader2, Trash2 } from "lucide-react";
@@ -133,7 +134,9 @@ export function DeleteServiceRow({ service }: DeleteServiceRowProps) {
         notice={<BlueprintManagedWarning blueprintId={service.blueprintId} />}
         description={
           requiredConfirmation ? (
-            t("services.protectedConfirmationBody", { name: service.name })
+            t("services.protectedConfirmationBody", {
+              name: shownName(service.name, service.id),
+            })
           ) : (
             <>
               <span className="block">
@@ -141,7 +144,7 @@ export function DeleteServiceRow({ service }: DeleteServiceRowProps) {
                   text={t("services.deleteConfirmResources", {
                     name: PLACEHOLDER_SENTINEL,
                   })}
-                  name={service.name}
+                  name={shownName(service.name, service.id)}
                 />
               </span>
               <span className="mt-2 block">

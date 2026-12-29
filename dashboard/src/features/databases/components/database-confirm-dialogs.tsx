@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
@@ -56,7 +57,9 @@ export function DeleteDatabaseDialog({
     <ConfirmDialog
       open={open}
       onOpenChange={handleOpenChange}
-      title={t("databases.deleteConfirmTitle", { name: database.name })}
+      title={t("databases.deleteConfirmTitle", {
+        name: shownName(database.name, database.id),
+      })}
       notice={<BlueprintManagedWarning blueprintId={database.blueprintId} />}
       description={t("databases.deleteConfirmBody")}
       cancelLabel={t("databases.deleteCancel")}
@@ -105,8 +108,12 @@ export function DatabaseLifecycleConfirmDialog({
         <DialogHeader>
           <DialogTitle>
             {verb === "suspend"
-              ? t("databases.suspendConfirmTitle", { name: database.name })
-              : t("databases.restartConfirmTitle", { name: database.name })}
+              ? t("databases.suspendConfirmTitle", {
+                  name: shownName(database.name, database.id),
+                })
+              : t("databases.restartConfirmTitle", {
+                  name: shownName(database.name, database.id),
+                })}
           </DialogTitle>
           <DialogDescription>
             {verb === "suspend"

@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { Link, Navigate, useMatch, useRouter } from "@tanstack/react-router";
 import { useQuery } from "@apollo/client/react";
 import { Check, Copy, Download, ExternalLink } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { BlueprintGeneratePageSkeleton } from "@/common/components/route-skeletons";
@@ -85,7 +86,9 @@ function GenerateBlueprintReady({ handed }: { handed: BlueprintExport }) {
   });
   const title = generateBlueprintTitle(t, handed);
   useTitleFromHandedExport(title);
-  const names = resources.map((resource) => resource.name).filter(Boolean);
+  const names = resources
+    .map((resource) => shownName(resource.name, resource.id))
+    .filter(Boolean);
 
   const exportBody = generating ? (
     <GeneratingBox />

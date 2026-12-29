@@ -134,6 +134,7 @@ const ruCommon: Record<string, string> = {
   "common.navWebhooks": "Вебхуки",
   "common.labelInvalid":
     "Введите название длиной до 100 символов без переносов строк и управляющих символов.",
+  "common.nameRequired": "Введите название.",
   "common.navNotifications": "Уведомления",
   "common.navProjects": "Проекты",
   "common.navUsage": "Оплата",

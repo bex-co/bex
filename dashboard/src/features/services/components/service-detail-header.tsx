@@ -12,6 +12,7 @@ import {
   Terminal,
   type LucideIcon,
 } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { GithubIcon } from "@/common/components/github-icon";
 import { Badge } from "@/common/components/ui/badge.tsx";
 import {
@@ -220,7 +221,9 @@ export function ServiceDetailHeader({
           status items take the second, rather than the actions a third. */}
         <div className="flex flex-wrap items-center justify-between gap-3 md:max-lg:grid md:max-lg:grid-cols-[minmax(0,1fr)_auto] md:max-lg:gap-y-2 lg:flex-nowrap lg:items-start">
           <div className="flex min-w-0 flex-wrap items-center gap-2 md:max-lg:contents">
-            <h1 className="truncate text-xl font-semibold">{service.name}</h1>
+            <h1 className="truncate text-xl font-semibold">
+              {shownName(service.name, service.id)}
+            </h1>
             {/* From `sm` the status items wrap under the name as one group
               rather than one at a time; a phone has no room for the group
               and lets each wrap on its own. */}

@@ -130,12 +130,16 @@ function rankMatches<R extends SearchResource>(
   scores: ReadonlyMap<R, number>,
   query: string,
 ): R[] {
-  const exact = (r: R) => r.name.toLowerCase() === query;
-  const others = [...scores.keys()].filter((r) => !exact(r));
-  const allPrefixes = others.every((r) =>
-    r.name.toLowerCase().startsWith(query),
-  );
-  const rank = (r: R) => (allPrefixes && !exact(r) ? 0 : (scores.get(r) ?? 0));
+  const exact = new Set<R>();
+  let allPrefixes = true;
+  for (const r of scores.keys()) {
+    // The query is trimmed, and a name may be padded.
+    const name = r.name.trim().toLowerCase();
+    if (name === query) exact.add(r);
+    else allPrefixes &&= name.startsWith(query);
+  }
+  const rank = (r: R) =>
+    allPrefixes && !exact.has(r) ? 0 : (scores.get(r) ?? 0);
   return [...scores.keys()].sort(
     (a, b) => rank(b) - rank(a) || newestFirst(a, b),
   );

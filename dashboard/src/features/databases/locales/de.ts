@@ -25,8 +25,6 @@ const deDatabases: Record<string, string> = {
     "Stelle eine verwaltete PostgreSQL-Instanz bereit.",
   "databases.fieldName": "Name",
   "databases.fieldNamePlaceholder": "my-database",
-  "databases.fieldNameError":
-    "Gib einen Namen mit höchstens 100 Zeichen ein, ohne Zeilenumbrüche oder Steuerzeichen.",
   "databases.fieldDatabaseName": "Datenbank",
   "databases.fieldDatabaseNamePlaceholder": "orders_data",
   "databases.fieldDatabaseUser": "Benutzer",

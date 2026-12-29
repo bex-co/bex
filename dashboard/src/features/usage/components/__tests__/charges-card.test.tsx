@@ -343,6 +343,27 @@ describe("ChargesCard", () => {
   // w2/m96 t003: a charge outlives its resource. A deleted resource keeps the
   // name its charges accrued under, marked so nobody mistakes it for a live
   // one; the bare id survives only for pre-retention rows that have no name.
+  it("says the id once for a name that shows nothing (w6/465)", () => {
+    render(
+      <ChargesCard
+        estimatedCost={estimate([
+          resource({ serviceId: "srv-a", serviceName: " " }),
+          resource({ serviceId: "srv-b", serviceName: " " }),
+        ])}
+        invoicedUsd={null}
+        loading={false}
+        period=""
+        now={MID_JULY}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Services/ }));
+    for (const id of ["srv-a", "srv-b"]) {
+      const label = screen.getByText(id);
+      expect(label).toHaveAttribute("title", id);
+      expect(label.parentElement).toHaveTextContent(new RegExp(`^${id}$`));
+    }
+  });
+
   it("names a deleted resource and marks it, without touching a live one", () => {
     render(
       <ChargesCard

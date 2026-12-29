@@ -115,6 +115,7 @@ const zhCommon: Record<string, string> = {
   "common.navWebhooks": "Webhooks",
   "common.labelInvalid":
     "请输入最多 100 个字符的名称，不能包含换行或控制字符。",
+  "common.nameRequired": "请输入名称。",
   "common.navNotifications": "通知",
   "common.navProjects": "项目",
   "common.navUsage": "账单",

@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { createElement, useCallback, useState, type ReactNode } from "react";
 import { useMutation } from "@apollo/client/react";
 import { useNavigate } from "@tanstack/react-router";
@@ -154,7 +155,7 @@ export function useServiceLifecycle(
       setPending({ id: service.id, action });
       try {
         const deployId = await mutate[action](service.id, confirmation);
-        toast.success(succeeded[action](service.name));
+        toast.success(succeeded[action](shownName(service.name, service.id)));
         if (deployId) {
           // The service reads suspended until this deploy is live (w5/m773),
           // so its page is what follows the resume, not the list's poll.
@@ -179,7 +180,8 @@ export function useServiceLifecycle(
         toast.error(
           isAdminOnlyRefusal(err)
             ? t("capabilities.actionAdminOnly")
-            : relayableReason(err) || failed[action](service.name),
+            : relayableReason(err) ||
+                failed[action](shownName(service.name, service.id)),
         );
         return { status: "error" } as const;
       } finally {

@@ -14,6 +14,7 @@
 
 import { useMemo, useState } from "react";
 import { AlertTriangle, ChevronRight } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import {
   Card,
   CardContent,
@@ -143,8 +144,8 @@ function ResourceRow({
     isUnnamedWorkspaceResource(resource) && categoryKey
       ? t(categoryKey)
       : resource.serviceName;
-  const named = name !== "";
-  const label = named ? name : resource.serviceId;
+  const label = shownName(name, resource.serviceId);
+  const named = label !== resource.serviceId;
   return (
     <div className="border-t first:border-t-0">
       <button

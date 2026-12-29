@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { trackOwnDelete } from "@/common/lib/own-delete";
 import { useCallback, useState } from "react";
 import { useMutation } from "@apollo/client/react";
@@ -39,7 +40,9 @@ export function useDeleteKeyValue(): UseDeleteKeyValueResult {
         await trackOwnDelete(() =>
           mutate({ variables: { id, confirm: confirmation } }),
         );
-        toast.success(t("keyvalue.deleteSuccess", { name }));
+        toast.success(
+          t("keyvalue.deleteSuccess", { name: shownName(name, id) }),
+        );
         return { status: "success" } as const;
       } catch (err) {
         const requiredConfirmation = protectedConfirmationFromError(err);
@@ -50,7 +53,11 @@ export function useDeleteKeyValue(): UseDeleteKeyValueResult {
           } as const;
         }
         toast.error(
-          adminOnlyErrorMessage(err, t("keyvalue.deleteError", { name }), t),
+          adminOnlyErrorMessage(
+            err,
+            t("keyvalue.deleteError", { name: shownName(name, id) }),
+            t,
+          ),
         );
         return { status: "error" } as const;
       } finally {

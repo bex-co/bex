@@ -77,7 +77,7 @@ func TestPatchBadFieldAnswersBeforeTheGates(t *testing.T) {
 		patch ServicePatch
 		want  string
 	}{
-		"DisplayName": {patch: ServicePatch{DisplayName: ptr.To("bad\nname")}, want: "displayName must not contain control characters"},
+		"DisplayName": {patch: ServicePatch{DisplayName: ptr.To("")}, want: "displayName must not be empty"},
 		"Repo":        {patch: ServicePatch{Repo: ptr.To("not a repository")}, want: "repo must be an https URL"},
 		// The plan row's own bad value is its plan, which no gate judges.
 		"Plan":                    {patch: ServicePatch{Plan: ptr.To("gold")}, want: "plan must be one of"},

@@ -23,6 +23,7 @@ import {
   RestLogTransport,
 } from "@/features/logs";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { shownName } from "@/common/shown-name";
 import { fontSizes, space, useTheme } from "@/common/theme";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { useScreenRecovery } from "@/common/hooks/use-recovery";
@@ -116,7 +117,7 @@ function ServiceLogs({
     >
       <DetailHeader
         title={t("logs.title")}
-        subtitle={shown?.displayName || shown?.name || serviceId}
+        subtitle={shownName(shown?.displayName || shown?.name, serviceId)}
       />
       {owned ? (
         <KeyboardAvoidingView behavior="padding" style={styles.viewer}>

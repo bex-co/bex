@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { quotedName } from "@/common/lib/utils/shown-name";
 import {
   Alert,
   AlertDescription,
@@ -110,7 +111,7 @@ function PlanActionRow({
           </Badge>
         )}
         <span className="text-sm font-medium">
-          {action.displayName || action.name}
+          {quotedName(action.displayName || action.name)}
         </span>
         {kind && (
           <span className="text-xs text-muted-foreground">{t(kind)}</span>
@@ -279,7 +280,9 @@ export function BlueprintPlanSummary({
                 <li
                   key={`${resource.kind}:${resource.resourceId ?? resource.name}`}
                 >
-                  <span className="font-medium">{resource.name}</span>
+                  <span className="font-medium">
+                    {quotedName(resource.name)}
+                  </span>
                   {resource.resourceId && (
                     <>
                       {" "}

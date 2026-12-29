@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { serviceMatchesGroupScope } from "@/features/env-groups/lib/scope";
 import {
   AlertTriangle,
@@ -122,7 +123,7 @@ export function LinkedServicesCard({
               <SelectContent>
                 {available.map((service) => (
                   <SelectItem key={service.id} value={service.id}>
-                    {service.name}
+                    {shownName(service.name, service.id)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -153,6 +154,7 @@ export function LinkedServicesCard({
             {group.serviceLinks.map((serviceId) => {
               const service = byId.get(serviceId);
               const serviceRow = service ? toServiceRow(service) : null;
+              const label = shownName(service?.name, serviceId);
               return (
                 <li key={serviceId} className={LINKED_SERVICE_ROW_CLASS}>
                   <div className="min-w-0">
@@ -171,7 +173,7 @@ export function LinkedServicesCard({
                           params={{ serviceId }}
                           className="truncate font-medium hover:underline"
                         >
-                          {service?.name ?? serviceId}
+                          {label}
                         </Link>
                         {serviceRow?.runtime ? (
                           <Badge variant="outline" className="shrink-0">
@@ -183,7 +185,7 @@ export function LinkedServicesCard({
                         <LinkedServiceSource service={service} />
                       ) : null}
                     </div>
-                    {service?.name && service.name !== serviceId ? (
+                    {label !== serviceId ? (
                       <p className="truncate text-xs text-muted-foreground">
                         {serviceId}
                       </p>
@@ -208,7 +210,7 @@ export function LinkedServicesCard({
                       disabled={busy || linkReason != null}
                       onClick={() => void unlinkGroup(group.id, serviceId)}
                       aria-label={t("envGroups.unlinkServiceAria", {
-                        name: service?.name ?? serviceId,
+                        name: label,
                       })}
                     >
                       <Link2Off />

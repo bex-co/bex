@@ -94,7 +94,7 @@ describe("linkedServiceRows", () => {
       ),
       "srv-x",
     );
-    expect(row.name).toBe("API");
+    expect(row.name).toBe(" API ");
   });
 
   it("says who suspended a service, its owner before the platform", () => {

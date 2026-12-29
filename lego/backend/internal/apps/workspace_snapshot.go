@@ -345,17 +345,17 @@ func (snap *workspaceSnapshot) freeKeyValueSlots(ctx context.Context) ([]core.Fr
 }
 
 // aliasLegacyResourceNames lets a Blueprint keep finding a service created
-// before w4/385 changed the name mapping: it is labelled with the old name
-// ("resource" for a name with no Latin letters, accents dropped otherwise),
-// while its display name now maps to a different one. Without the alias the
-// plan would create a second service and orphan the first. An unlabelled
-// service is its own typed name: one kept unchanged before w8/230 ("my--app")
-// now maps elsewhere ("my-app"). A name the new mapping already owns is never
-// displaced.
+// before w4/385 or w6/465 changed the name mapping: it is labelled with the
+// old name ("resource" or "resource-<hash>" for a name with no Latin letters,
+// accents dropped otherwise), while its display name now maps to a different
+// one. Without the alias the plan would create a second service and orphan the
+// first. An unlabelled service is its own typed name: one kept unchanged before
+// w8/230 ("my--app") now maps elsewhere ("my-app"). A name the new mapping
+// already owns is never displaced.
 func aliasLegacyResourceNames(byName map[string]*appv1alpha1.App) {
 	for name, app := range maps.Clone(byName) {
 		label := cmp.Or(app.Spec.DisplayName, name)
-		if legacyBlueprintResourceSlug(label) != name {
+		if !slices.Contains(legacyBlueprintResourceSlugs(label), name) {
 			continue
 		}
 		if current := blueprintResourceSlug(label); current != name && byName[current] == nil {

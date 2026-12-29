@@ -133,6 +133,7 @@ const deCommon: Record<string, string> = {
   "common.navWebhooks": "Webhooks",
   "common.labelInvalid":
     "Gib einen Namen mit bis zu 100 Zeichen ein, ohne Zeilenumbrüche oder Steuerzeichen.",
+  "common.nameRequired": "Gib einen Namen ein.",
   "common.navNotifications": "Benachrichtigungen",
   "common.navProjects": "Projekte",
   "common.navUsage": "Abrechnung",

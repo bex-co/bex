@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -224,7 +225,9 @@ export function DatabaseUpgradeCloneBanner({
       <div className="min-w-0 flex-1 space-y-2">
         <div className="space-y-0.5">
           <p className="font-medium">
-            {t("databases.versionUpgradeCloneOf", { name: source.name })}
+            {t("databases.versionUpgradeCloneOf", {
+              name: shownName(source.name, source.id),
+            })}
           </p>
           <p>{t("databases.versionUpgradeCloneOfBody")}</p>
         </div>

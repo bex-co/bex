@@ -1,7 +1,6 @@
 import { useQuery } from "@apollo/client/react";
 import { ServiceNameAvailableDocument } from "@/graphql/definitions";
 import { useDebounce } from "@/common/hooks/use-debounce";
-import { isValidDnsLabel } from "@/common/lib/utils/dns-label";
 
 export interface UseServiceNameAvailabilityResult {
   /** True once a debounced check for `name` has come back taken. */
@@ -14,16 +13,14 @@ export interface UseServiceNameAvailabilityResult {
 
 /**
  * Debounced wrapper around `serviceNameAvailable` (w4/m19) — the create
- * form's live "Name is already in use" check. Skips the query entirely for
- * an empty or already-invalid name (nothing to ask the backend), so typing
- * never fires a request for a name that would fail client-side validation
- * anyway.
+ * form's live "Name is already in use" check, of the name as typed. An empty
+ * name asks nothing.
  */
 export function useServiceNameAvailability(
   name: string,
 ): UseServiceNameAvailabilityResult {
   const debounced = useDebounce(name, 400);
-  const queryable = debounced.length > 0 && isValidDnsLabel(debounced);
+  const queryable = debounced !== "";
 
   const { data, loading } = useQuery(ServiceNameAvailableDocument, {
     variables: { name: debounced },

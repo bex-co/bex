@@ -33,13 +33,9 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/id"
 )
 
-func TestDisplayNameValidationRefusesAcrossSurfacesWithoutMutation(t *testing.T) {
-	const control = "DISPLAY_NAME_CONTROL_CHARACTER"
-	const tooLong = "DISPLAY_NAME_TOO_LONG"
-	messages := map[string]string{
-		control: " must not contain control characters or line separators",
-		tooLong: " must be at most 100 Unicode code points",
-	}
+// An empty name is the one name a rename refuses, on every surface and without
+// changing anything (w6/465).
+func TestAnEmptyRenameIsRefusedAcrossSurfacesWithoutMutation(t *testing.T) {
 	for _, surface := range []string{"service", "REST name", "REST displayName", "GraphQL", "MCP"} {
 		t.Run(surface, func(t *testing.T) {
 			rec := &recordingStore{}
@@ -47,41 +43,20 @@ func TestDisplayNameValidationRefusesAcrossSurfacesWithoutMutation(t *testing.T)
 			svc, cl := newService(rec, manage(displayNameApp("web"), id.New(id.Service)), manage(displayNameApp("other"), id.New(id.Service)))
 			svc.Audit = sink
 			before := getApp(t, cl, "web")
-			call := displayNameRejectionCall(t, svc, surface)
-			// The label under the name the call sent (w34-routine/599).
+			// The name under the field the call sent (w34-routine/599).
 			field := "displayName"
 			if surface == "REST name" {
 				field = "name"
 			}
-			for _, tc := range []struct{ name, value, code string }{
-				{"interior newline", "first\nsecond", control},
-				{"edge newline", "\nlabel\n", control},
-				{"edge carriage return", "\rlabel\r", control},
-				{"edge tab", "\tlabel\t", control},
-				{"control only cannot clear", "\n\t\r", control},
-				{"nul", "label\x00", control},
-				{"escape", "\x1b[31mlabel", control},
-				{"delete", "label\x7f", control},
-				{"C1 control", "label\u0085", control},
-				{"line separator", "\u2028label", control},
-				{"paragraph separator", "label\u2029", control},
-				{"101 ASCII code points", strings.Repeat("a", 101), tooLong},
-				{"101 multibyte code points", strings.Repeat("界", 101), tooLong},
-				{"101 combining code points", strings.Repeat("e\u0301", 50) + "e", tooLong},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					code, message := call(t, tc.value)
-					want := field + messages[tc.code]
-					if code != tc.code || message != want {
-						t.Fatalf("error = %q/%q, want %q/%q", code, message, tc.code, want)
-					}
-					if !reflect.DeepEqual(before, getApp(t, cl, "web")) {
-						t.Fatal("refused display name changed the App")
-					}
-					if !reflect.DeepEqual(*rec, recordingStore{}) || len(sink.events) != 0 {
-						t.Fatalf("refused display name changed store, deploy history, or events: store=%+v events=%+v", rec, sink.events)
-					}
-				})
+			code, message := displayNameRejectionCall(t, svc, surface)(t, "")
+			if want := field + " must not be empty"; code != "RESOURCE_NAME_INVALID" || message != want {
+				t.Fatalf("error = %q/%q, want RESOURCE_NAME_INVALID/%q", code, message, want)
+			}
+			if !reflect.DeepEqual(before, getApp(t, cl, "web")) {
+				t.Fatal("a refused name changed the App")
+			}
+			if !reflect.DeepEqual(*rec, recordingStore{}) || len(sink.events) != 0 {
+				t.Fatalf("a refused name changed store, deploy history, or events: store=%+v events=%+v", rec, sink.events)
 			}
 		})
 	}
@@ -181,25 +156,21 @@ func displayNameMCPSession(t *testing.T, svc *Service) *mcp.ClientSession {
 	return session
 }
 
-func TestSetDisplayNameValidationAllowsUnicodeTrimClearAndOrdinaryNames(t *testing.T) {
-	for _, tc := range []struct{ name, value, want string }{
-		{"100 ASCII code points", strings.Repeat("a", 100), strings.Repeat("a", 100)},
-		{"100 multibyte code points", strings.Repeat("界", 100), strings.Repeat("界", 100)},
-		{"100 combining code points", strings.Repeat("e\u0301", 50), strings.Repeat("e\u0301", 50)},
-		{"trim before length limit", "  " + strings.Repeat("界", 100) + "  ", strings.Repeat("界", 100)},
-		{"Unicode name", "Café 東京 👩‍💻", "Café 東京 👩‍💻"},
-		{"trim spaces", "  Friendly API  ", "Friendly API"},
-		{"trim Unicode spaces", "\u00a0\u2003Friendly API\u2003\u00a0", "Friendly API"},
-		{"clear", "", ""},
-		{"spaces clear", "   ", ""},
-		{"unknown prefix", "zzz-" + strings.Repeat("a", 20), "zzz-" + strings.Repeat("a", 20)},
-		{"known prefix ordinary name", "srv-customer-api", "srv-customer-api"},
-		{"short suffix", "srv-" + strings.Repeat("a", 19), "srv-" + strings.Repeat("a", 19)},
-		{"long suffix", "srv-" + strings.Repeat("a", 21), "srv-" + strings.Repeat("a", 21)},
+// Every other name is stored as typed, and only the name changes (w6/465).
+func TestARenameStoresTheNameAsTyped(t *testing.T) {
+	for _, tc := range []struct{ name, value string }{
+		{"a space", " "},
+		{"padded", " parity-probe "},
+		{"101 characters", strings.Repeat("a", 101)},
+		{"300 multibyte characters", strings.Repeat("界", 300)},
+		{"a line break and a tab", "first\nsecond\tthird"},
+		{"an escape sequence", "\x1b[31mlabel\x1b[0m"},
+		{"markup", `<b onclick="x()">bold</b> & [link](https://example.com)`},
+		{"line separators", "\u2028label\u2029"},
+		{"Unicode name", "Café 東京 👩‍💻"},
 		// Accepted as on Render (w5/m118 reversed w8/049): a lookup matches an id
 		// before a name, so an ID-shaped label cannot shadow a resource.
-		{"ID-shaped", "srv-" + strings.Repeat("z", 20), "srv-" + strings.Repeat("z", 20)},
-		{"trimmed environment ID", "  env-" + strings.Repeat("z", 20) + "  ", "env-" + strings.Repeat("z", 20)},
+		{"ID-shaped", "srv-" + strings.Repeat("z", 20)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			appID := id.New(id.Service)
@@ -213,11 +184,11 @@ func TestSetDisplayNameValidationAllowsUnicodeTrimClearAndOrdinaryNames(t *testi
 			svc.Audit = sink
 			before := getApp(t, cl, "web")
 			view, err := svc.SetDisplayName(context.Background(), "web", tc.value)
-			if err != nil || view.DisplayName != tc.want || view.ID != appID {
+			if err != nil || view.DisplayName != tc.value || view.ID != appID {
 				t.Fatalf("rename = %+v, err=%v", view, err)
 			}
 			after := getApp(t, cl, "web")
-			if after.Spec.DisplayName != tc.want || len(rec.displayNameCalls) != 1 || rec.displayNameCalls[0].displayName != tc.want || rec.displayNameCalls[0].id != appID {
+			if after.Spec.DisplayName != tc.value || len(rec.displayNameCalls) != 1 || rec.displayNameCalls[0].displayName != tc.value || rec.displayNameCalls[0].id != appID {
 				t.Fatalf("stored display name = %q, row writes=%+v", after.Spec.DisplayName, rec.displayNameCalls)
 			}
 			after.Spec.DisplayName = before.Spec.DisplayName

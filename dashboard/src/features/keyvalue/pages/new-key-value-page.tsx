@@ -15,7 +15,6 @@ import {
   PlanSummary,
 } from "@/common/components/create-form";
 import { CreateTextField } from "@/common/components/create-text-field";
-import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { useKeyValueInstanceTypes } from "@/features/keyvalue/hooks/use-key-value-instance-types";
 import { useCreateKeyValue } from "@/features/keyvalue/hooks/use-create-key-value";
 import {
@@ -126,15 +125,14 @@ export function NewKeyValuePage({
     (plan === "" && catalogLoading);
   const effectivePersistence = freeChosen ? "off" : persistenceMode;
 
-  // A free-form label (w5/m153), sent trimmed.
-  const nameValid = isValidLabel(name);
-  const showNameError = name.length > 0 && !nameValid;
+  // Any name but an empty one, sent as typed (w6/465).
+  const nameValid = name !== "";
   const canSubmit = nameValid && plan !== "" && !busy;
 
   async function handleSubmit() {
     if (!canSubmit) return;
     const input = (environmentId?: string) => ({
-      name: name.trim(),
+      name,
       plan,
       public: isPublic,
       maxmemoryPolicy,
@@ -204,9 +202,6 @@ export function NewKeyValuePage({
                   value={name}
                   onChange={setName}
                   placeholder={t("keyvalue.fieldNamePlaceholder")}
-                  error={
-                    showNameError ? t("keyvalue.fieldNameError") : undefined
-                  }
                 />
               ),
               "project-environment": (

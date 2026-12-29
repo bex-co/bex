@@ -438,7 +438,6 @@ const ptServices: Record<string, string> = {
     "O ID do serviço continua sendo {id}; as URLs e a infraestrutura não mudam.",
   "services.displayNameEdit": "Editar nome do serviço",
   "services.displayNameSuccess": "Serviço renomeado para “{name}”.",
-  "services.displayNameCleared": "Nome personalizado do serviço removido.",
   "services.displayNameRefreshFailed":
     "Renomeado para “{name}”, mas esta página não conseguiu atualizar. Tente novamente ou recarregue para ver o nome salvo.",
   "services.displayNameUnpublished":
@@ -1381,8 +1380,6 @@ const ptServices: Record<string, string> = {
   "services.headerRegistryCredential": "Credencial de registro:",
   "services.createFieldName": "Nome",
   "services.createFieldNamePlaceholder": "my-service",
-  "services.createFieldNameError":
-    "Informe um nome de até 100 caracteres, sem quebras de linha nem caracteres de controle.",
   "services.createFieldNameResourceName": "Nome do recurso: {name}",
   "services.createFieldNameTaken": "O nome já está em uso",
   "services.createFieldNameUseSuggestion": "Usar {name}",

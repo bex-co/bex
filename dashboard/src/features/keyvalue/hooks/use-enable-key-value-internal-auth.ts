@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useCallback } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
@@ -17,7 +18,9 @@ export function useEnableKeyValueInternalAuth() {
     async (id: string, name: string): Promise<boolean> => {
       try {
         await mutate({ variables: { id } });
-        toast.success(t("keyvalue.internalAuthEnabled", { name }));
+        toast.success(
+          t("keyvalue.internalAuthEnabled", { name: shownName(name, id) }),
+        );
         return true;
       } catch (err) {
         toast.error(mutationErrorMessage(err, t("keyvalue.internalAuthError")));

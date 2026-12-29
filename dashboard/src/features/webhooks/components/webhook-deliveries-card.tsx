@@ -8,6 +8,7 @@ import {
   Loader2,
   RotateCw,
 } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { Button } from "@/common/components/ui/button";
 import { Badge } from "@/common/components/ui/badge";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
@@ -315,7 +316,8 @@ function DeliveryServiceCell({
   const service = delivery.serviceId
     ? serviceIndex.byID.get(delivery.serviceId)
     : undefined;
-  const name = delivery.serviceName || service?.name || "";
+  const recorded = delivery.serviceName || service?.name;
+  const name = recorded ? shownName(recorded, delivery.serviceId) : "";
   const deleted =
     serviceIndex.ready &&
     service === undefined &&

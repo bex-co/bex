@@ -701,7 +701,7 @@ var longName = strings.Repeat("x", 300)
 // genRows is the alias table: one line per stored field, naming the REST body
 // field, MCP argument and GraphQL argument that write it.
 var genRows = []genRow{
-	{writeField: writeField{name: "keyValue name", kind: kindKeyValue, valid: "sessions", other: "queue", unknown: longName,
+	{writeField: writeField{name: "keyValue name", kind: kindKeyValue, valid: "sessions", other: "queue", unknown: longName, accepts: []string{"unknown value"},
 		read: func(d map[string]any) string { return nested(d, "name") }},
 		alias: "REST PATCH /v1/key-value/{id} name | REST PATCH /v1/redis/{id} name | GQL renameKeyValue name | MCP update_key_value name"},
 	{writeField: writeField{name: "keyValue plan", kind: kindKeyValue, valid: "standard", other: "pro", unknown: "bogus_plan",
@@ -726,7 +726,7 @@ var genRows = []genRow{
 	{writeField: writeField{name: "postgres connectionPool", kind: kindPostgres, valid: "pgbouncer", other: "none", unknown: "bogus_pool",
 		read: func(d map[string]any) string { return nested(d, "connectionPool") }},
 		alias: "REST PATCH /v1/postgres/{id} connectionPool | GQL updateDatabaseConnectionPool connectionPool | MCP update_postgres connectionPool"},
-	{writeField: writeField{name: "postgres name", kind: kindPostgres, valid: "billing", other: "ledger", unknown: longName,
+	{writeField: writeField{name: "postgres name", kind: kindPostgres, valid: "billing", other: "ledger", unknown: longName, accepts: []string{"unknown value"},
 		read: func(d map[string]any) string { return nested(d, "name") }},
 		alias: "REST PATCH /v1/postgres/{id} name | GQL renameDatabase name | MCP update_postgres name"},
 	// A durable plan's upgrade needs a completed physical backup, which the

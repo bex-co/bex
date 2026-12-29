@@ -19,7 +19,6 @@ package apps
 import (
 	"context"
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -703,8 +702,8 @@ databases:
 		byName[d.Name] = d.ID
 	}
 	unnamed := getDB(t, cl, byName["qa-20261221-pg"])
-	if !regexp.MustCompile(`^qa_20261221_pg_[a-z0-9]{4}$`).MatchString(unnamed.Spec.DatabaseName) || unnamed.Spec.DatabaseUser != unnamed.Spec.DatabaseName+"_user" {
-		t.Fatalf("unnamed database = %q/%q; want qa_20261221_pg_<4> and <it>_user", unnamed.Spec.DatabaseName, unnamed.Spec.DatabaseUser)
+	if unnamed.Spec.DatabaseName != "qa_20261221_pg" || unnamed.Spec.DatabaseUser != unnamed.Spec.DatabaseName+"_user" {
+		t.Fatalf("unnamed database = %q/%q; want qa_20261221_pg and <it>_user", unnamed.Spec.DatabaseName, unnamed.Spec.DatabaseUser)
 	}
 	if named := getDB(t, cl, byName["orders"]); named.Spec.DatabaseName != "orders_data" || named.Spec.DatabaseUser != "orders_data_user" {
 		t.Fatalf("database-only identifiers = %q/%q; want orders_data/orders_data_user", named.Spec.DatabaseName, named.Spec.DatabaseUser)

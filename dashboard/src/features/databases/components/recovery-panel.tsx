@@ -187,7 +187,7 @@ export function RecoveryPanel({
     // denotes, not the same digits labelled UTC (w21/020).
     if (!target.ok) return;
     const recoveredDatabaseId = await recover({
-      name: newName.trim(),
+      name: newName,
       targetTime: target.iso,
       ...choice,
     });
@@ -413,7 +413,7 @@ export function RecoveryPanel({
                   onClick={() =>
                     copySettings ? void handleRestore() : setCustomizing(true)
                   }
-                  disabled={!newName.trim() || recovering || !target.ok}
+                  disabled={newName === "" || recovering || !target.ok}
                 >
                   {recovering ? <Loader2 className="animate-spin" /> : null}
                   {t(

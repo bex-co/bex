@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState } from "react";
 import { Loader2, Pause, Play, RotateCw, Trash2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
@@ -193,7 +194,7 @@ export function DatabaseDangerActions({
             ? !createDenied
             : !operateDenied)
         }
-        resourceName={database.name}
+        resourceName={shownName(database.name, database.id)}
         requiredConfirmation={protectedConfirm?.confirmation ?? ""}
         actionLabel={
           protectedConfirm?.action === "delete"

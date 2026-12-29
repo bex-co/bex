@@ -583,8 +583,7 @@ function ServiceNameField({
   clearNameConflict: () => void;
 }) {
   const { t } = useTranslations();
-  const showNameError = name.name.length > 0 && !name.nameValid;
-  const showChecking = name.checkingName && !showNameError && !showNameTaken;
+  const showChecking = name.checkingName && !showNameTaken;
   return (
     <CreateField
       label={t("services.createFieldName")}
@@ -605,10 +604,8 @@ function ServiceNameField({
           }}
           placeholder={t("services.createFieldNamePlaceholder")}
           autoComplete="off"
-          aria-invalid={showNameError || showNameTaken}
-          aria-describedby={
-            showNameError || showNameTaken ? "svc-name-error" : undefined
-          }
+          aria-invalid={showNameTaken}
+          aria-describedby={showNameTaken ? "svc-name-error" : undefined}
           className={`${CREATE_INPUT_CLASS} pr-9`}
         />
         {showChecking ? (
@@ -628,15 +625,7 @@ function ServiceNameField({
           })}
         </p>
       ) : null}
-      {showNameError ? (
-        <p
-          id="svc-name-error"
-          role="alert"
-          className="text-sm text-destructive"
-        >
-          {t("services.createFieldNameError")}
-        </p>
-      ) : showNameTaken ? (
+      {showNameTaken ? (
         <p
           id="svc-name-error"
           role="alert"

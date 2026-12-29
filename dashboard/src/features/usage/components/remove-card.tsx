@@ -14,6 +14,7 @@
 
 import { useId, useState } from "react";
 import { TriangleAlert } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { BalanceDueAlert } from "@/common/components/balance-due-alert";
 import { BillingSettlingAlert } from "@/common/components/billing-settling-alert";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
@@ -75,7 +76,7 @@ function CardInUseAlert({ resources }: { resources: BilledResource[] }) {
         <ul className="mt-1 max-h-48 w-full list-disc space-y-1 overflow-y-auto pl-4">
           {resources.map((r) => (
             <li key={`${r.kind}/${r.id}`} className="break-words">
-              <span className="font-medium">{r.name}</span>{" "}
+              <span className="font-medium">{shownName(r.name, r.id)}</span>{" "}
               <span className="text-muted-foreground">
                 {KIND_LABELS[r.kind] ? t(KIND_LABELS[r.kind]) : r.kind}
               </span>

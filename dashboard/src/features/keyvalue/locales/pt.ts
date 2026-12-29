@@ -62,8 +62,6 @@ const ptKeyValue: Record<string, string> = {
     "Provisione uma instância gerenciada do Valkey (compatível com Redis).",
   "keyvalue.fieldName": "Nome",
   "keyvalue.fieldNamePlaceholder": "example-key-value-name",
-  "keyvalue.fieldNameError":
-    "Informe um nome de até 100 caracteres, sem quebras de linha ou caracteres de controle.",
   "keyvalue.fieldPlan": "Plano de computação",
   "keyvalue.fieldMaxmemoryPolicy": "Política de maxmemory",
   "keyvalue.fieldMaxmemoryRecommended": "(recomendada para caches)",
@@ -234,8 +232,6 @@ const ptKeyValue: Record<string, string> = {
     "Não foi possível renomear o store Key Value. Tente novamente.",
   "keyvalue.nameConflict":
     "Já existe um store Key Value com esse nome neste workspace.",
-  "keyvalue.nameInvalid":
-    "Informe um nome de até 100 caracteres, sem quebras de linha ou caracteres de controle.",
   // --- Sidebar and page headings (w3/m649) ---
   "keyvalue.navInfo": "Informações",
   "keyvalue.navLogs": "Logs",

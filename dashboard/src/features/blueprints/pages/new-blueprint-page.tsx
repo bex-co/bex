@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
+import { quotedName } from "@/common/lib/utils/shown-name";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { LabelError } from "@/common/components/label-error";
@@ -554,7 +555,9 @@ function ReviewMatchNotice({
                 const kind = blueprintKindLabel(resource.kind);
                 return (
                   <li key={`${resource.kind}:${resource.name}`}>
-                    <span className="font-medium">{resource.name}</span>
+                    <span className="font-medium">
+                      {quotedName(resource.name)}
+                    </span>
                     {/* A real space, so the item reads "db Postgres", not "dbPostgres". */}
                     {kind ? (
                       <>
@@ -704,7 +707,7 @@ function ReviewPlan({
           </div>
           {unmatchedGroups.map(([serviceName, entries]) => (
             <div key={serviceName} className="space-y-1">
-              <p className="text-sm font-medium">{serviceName}</p>
+              <p className="text-sm font-medium">{quotedName(serviceName)}</p>
               {renderServicePromptFields(serviceName, entries)}
             </div>
           ))}

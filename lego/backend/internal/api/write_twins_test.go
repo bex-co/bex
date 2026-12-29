@@ -414,7 +414,7 @@ var writeFields = []writeField{
 			{name: "GraphQL setHealthCheckPath", ops: []string{"GQL Mutation.setHealthCheckPath"}, send: gqlMutation("setHealthCheckPath", "path", "String!")},
 			{name: "MCP update_service", ops: []string{"MCP update_service"}, send: mcpUpdateService("healthCheckPath")},
 		}},
-	{name: "displayName", valid: "Shop Web", other: "Shop Web Two", unknown: strings.Repeat("x", 300), accepts: []string{"empty"},
+	{name: "displayName", valid: "Shop Web", other: "Shop Web Two", unknown: strings.Repeat("x", 300), accepts: []string{"unknown value"},
 		read: func(d map[string]any) string { return nested(d, "name") },
 		surfaces: []writeSurface{
 			{name: "REST PATCH /v1/services/{id}", ops: []string{"REST PATCH /v1/services/{id}"}, send: restPatch("name")},

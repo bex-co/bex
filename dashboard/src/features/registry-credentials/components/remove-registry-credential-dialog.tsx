@@ -5,6 +5,7 @@ import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import { quotedName } from "@/common/lib/utils/shown-name";
 import { CredentialFieldError } from "@/features/registry-credentials/components/credential-field-error";
 import { MessageWithNodes } from "@/features/registry-credentials/components/registry-help";
 import { useRegistryCredentialReplacement } from "@/features/registry-credentials/hooks/use-registry-credential-replacement";
@@ -91,7 +92,9 @@ export function RemoveRegistryCredentialDialog({
             setValidated(true);
           } else {
             const services = (result?.invalidServices ?? [])
-              .flatMap((service) => (service?.name ? [service.name] : []))
+              .flatMap((service) =>
+                service?.name ? [quotedName(service.name)] : [],
+              )
               .join(", ");
             setError(
               services

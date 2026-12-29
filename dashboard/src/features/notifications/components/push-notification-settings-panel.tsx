@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { useBlocker } from "@tanstack/react-router";
 import { AlertTriangle, Plus, Trash2 } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import {
   Alert,
   AlertDescription,
@@ -160,7 +161,13 @@ function PushSettingsForm({
   });
 
   const serviceNames = useMemo(
-    () => new Map(services.map((service) => [service.id, service.name])),
+    () =>
+      new Map(
+        services.map((service) => [
+          service.id,
+          shownName(service.name, service.id),
+        ]),
+      ),
     [services],
   );
   const availableServices = services.filter(

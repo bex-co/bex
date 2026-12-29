@@ -52,6 +52,7 @@ import type { ProjectResourceFamily } from "@/features/projects/lib/resource-fil
 import type { SandboxGroupItem } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 import type { ServiceView } from "@/features/services/types";
 import { failureTitle } from "@/common/lib/graphql-error";
+import { shownName } from "@/common/lib/utils/shown-name";
 
 export interface MoveServicesDialogProps {
   environment: EnvironmentView;
@@ -314,7 +315,7 @@ function MoveServicesForm({
               refusals.map(({ key, row }) => (
                 <p key={key} className="break-words">
                   {t("environments.moveRefused", {
-                    name: row.name,
+                    name: shownName(row.name, row.id),
                     reason: refused.get(key) ?? "",
                   })}
                 </p>

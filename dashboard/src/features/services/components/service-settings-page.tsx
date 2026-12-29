@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useLocation } from "@tanstack/react-router";
 import {
@@ -175,7 +176,6 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
                   <DisplayNameRow
                     key={serviceId}
                     serviceId={serviceId}
-                    displayName={service?.displayName}
                     name={service?.name}
                   />
                   {/* Data center, where Render's General card has Region: where
@@ -446,7 +446,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
         return (
           <MaintenanceModeSection
             serviceId={serviceId}
-            serviceName={service.name}
+            serviceName={shownName(service.name, service.id)}
             plan={service.plan}
             runningPlan={service.runningPlan}
             deployApplying={deployAppliesSavedPlan(service)}

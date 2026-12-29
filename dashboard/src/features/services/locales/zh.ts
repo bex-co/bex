@@ -386,7 +386,6 @@ const zhServices: Record<string, string> = {
   "services.displayNameHint": "服务 ID 仍为 {id}；URL 和基础设施不会改变。",
   "services.displayNameEdit": "编辑服务名称",
   "services.displayNameSuccess": "服务已重命名为「{name}」。",
-  "services.displayNameCleared": "自定义服务名称已清除。",
   "services.displayNameRefreshFailed":
     "已重命名为「{name}」，但页面刷新失败。请重试或重新加载以查看已保存的名称。",
   "services.displayNameUnpublished":
@@ -1186,8 +1185,6 @@ const zhServices: Record<string, string> = {
   "services.headerRegistryCredential": "镜像仓库凭据：",
   "services.createFieldName": "名称",
   "services.createFieldNamePlaceholder": "my-service",
-  "services.createFieldNameError":
-    "请输入最多 100 个字符的名称，不能包含换行或控制字符。",
   "services.createFieldNameResourceName": "资源名称：{name}",
   "services.createFieldNameTaken": "该名称已被使用",
   "services.createFieldNameUseSuggestion": "使用 {name}",

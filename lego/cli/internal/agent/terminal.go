@@ -17,40 +17,16 @@ limitations under the License.
 package agent
 
 import (
-	"io"
-	"strings"
-
-	rstrings "github.com/render-oss/cli/pkg/strings"
 	"github.com/spf13/cobra"
+
+	"github.com/bex-co/bex/lego/cli/internal/terminal"
 )
 
-// terminalText is text as a terminal may show it: its colors stay, every
-// other control sequence is dropped, as Render's CLI prints a log line. Each
-// line is taken by itself, so a sequence left open ends with its line instead
-// of taking the lines after it along.
-func terminalText(text string) string {
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		lines[i] = rstrings.SanitizeTerminal(line)
-	}
-	return strings.Join(lines, "\n")
-}
-
-// terminalWriter writes terminalText to w.
-type terminalWriter struct{ w io.Writer }
-
-func (t terminalWriter) Write(p []byte) (int, error) {
-	if _, err := io.WriteString(t.w, terminalText(string(p))); err != nil {
-		return 0, err
-	}
-	return len(p), nil
-}
-
-// terminalError is an error whose message is terminalText; the exit code and
+// terminalError is an error whose message is terminal.Text; the exit code and
 // the cause stay the wrapped error's.
 type terminalError struct{ error }
 
-func (e terminalError) Error() string { return terminalText(e.error.Error()) }
+func (e terminalError) Error() string { return terminal.Text(e.error.Error()) }
 func (e terminalError) Unwrap() error { return e.error }
 
 // withTerminalErrors makes c and its subcommands return terminalErrors: the

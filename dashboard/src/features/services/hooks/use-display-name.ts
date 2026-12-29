@@ -3,6 +3,7 @@ import type { ApolloClient } from "@apollo/client";
 import { useApolloClient, useMutation } from "@apollo/client/react";
 import { useRouter } from "@tanstack/react-router";
 import { toast } from "sonner";
+import { shownName } from "@/common/lib/utils/shown-name";
 import {
   ServerDocument,
   ServicesDocument,
@@ -76,7 +77,7 @@ export function useDisplayName(): UseDisplayNameResult {
   // and its retry re-reads without renaming again. Until it succeeds the row
   // stays uneditable rather than offering edits over a stale label.
   const publish = useCallback(
-    (id: string, displayName: string, label: string): Promise<void> => {
+    (id: string, label: string): Promise<void> => {
       const attempt = async () => {
         try {
           await refreshRenamedService(client, id);
@@ -97,11 +98,7 @@ export function useDisplayName(): UseDisplayNameResult {
         if (!mounted.current) return;
         setUnpublished(false);
         await router.invalidate().catch(() => undefined);
-        toast.success(
-          displayName
-            ? t("services.displayNameSuccess", { name: displayName })
-            : t("services.displayNameCleared"),
-        );
+        toast.success(t("services.displayNameSuccess", { name: label }));
       };
       return attempt();
     },
@@ -112,18 +109,15 @@ export function useDisplayName(): UseDisplayNameResult {
     async (id: string, displayName: string) => {
       setBusy(true);
       try {
-        let saved: string | null | undefined;
         try {
-          const result = await mutate({ variables: { id, displayName } });
-          saved = result.data?.setDisplayName?.name;
+          await mutate({ variables: { id, displayName } });
         } catch (err) {
           toast.error(
             mutationErrorMessage(err, t("services.displayNameError")),
           );
           return false;
         }
-        // A cleared label falls back to the immutable name, never the id.
-        await publish(id, displayName, displayName || saved || id);
+        await publish(id, shownName(displayName, id));
         return true;
       } finally {
         setBusy(false);

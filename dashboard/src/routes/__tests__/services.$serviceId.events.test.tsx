@@ -1082,6 +1082,10 @@ describe("ServiceEventsPage — rename and custom-domain details (w4/m337)", () 
           row("evt-removed", "custom_domain_removed", 6, {
             domain: "app.example.com",
           }),
+          row("evt-rename-blank", "display_name_changed", 5, {
+            displayNameFrom: "Checkout API",
+            displayNameTo: " ",
+          }),
           row("evt-rename-legacy", "display_name_changed", 5, {}),
           row("evt-added-legacy", "custom_domain_added", 4, {}),
         ],
@@ -1102,9 +1106,10 @@ describe("ServiceEventsPage — rename and custom-domain details (w4/m337)", () 
     ]) {
       expect(screen.getByText(title)).toBeInTheDocument();
     }
-    expect(screen.getAllByText("Display name changed")).toHaveLength(2);
+    expect(screen.getByText('Name Checkout API → " "')).toBeInTheDocument();
+    expect(screen.getAllByText("Display name changed")).toHaveLength(3);
     expect(screen.getByText("Custom domain added")).toBeInTheDocument();
-    expect(screen.getAllByText(/^Name /)).toHaveLength(1);
+    expect(screen.getAllByText(/^Name /)).toHaveLength(2);
 
     await act(() => i18n.changeLanguage("zh"));
     try {

@@ -98,11 +98,7 @@ export async function loadServiceDetail(
     const canonical = serviceBaseForType(server.type);
     if (canonical !== base) redirectToBase(canonical, base, location);
   }
-  const resource =
-    server && (server.displayName?.trim() || server.name?.trim())
-      ? server
-      : null;
-  if (resource) return { state: "ready", resource };
+  if (server?.name) return { state: "ready", resource: server };
   return routeResourceFailure(result.error);
 }
 

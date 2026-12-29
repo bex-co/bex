@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useCallback, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
@@ -56,7 +57,9 @@ export function useRenameDatabase({
               }
             : {}),
         });
-        toast.success(t("databases.nameSuccess", { name }));
+        toast.success(
+          t("databases.nameSuccess", { name: shownName(name, id) }),
+        );
         return true;
       } catch (err) {
         const message = isNameConflictError(err)
@@ -65,7 +68,7 @@ export function useRenameDatabase({
                 ? "databases.replicaNameConflict"
                 : "databases.nameConflict",
             )
-          : hasGraphQLErrorCode(err, "RESOURCE_NAME_INVALID")
+          : primaryId && hasGraphQLErrorCode(err, "RESOURCE_NAME_INVALID")
             ? t("databases.nameInvalid")
             : mutationErrorMessage(err, t("databases.nameError"));
         if (primaryId) setError(message);

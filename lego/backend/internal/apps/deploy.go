@@ -5566,15 +5566,12 @@ const (
 	blueprintKeyValueDefaultPlan = "starter"
 )
 
-// parseDatabase maps one databases[] entry onto a DatabaseSpec. Names are
-// validated when applied (specFromCreate's sibling for DBs); plan/ipAllowList
-// are validated here against the bex catalog.
+// parseDatabase maps one databases[] entry onto a DatabaseSpec. Any name but an
+// empty one is taken (core.CheckTypedName); plan and ipAllowList are validated
+// against the bex catalog.
 func parseDatabase(d bexDatabase) (parsedDatabase, error) {
 	if d.Name == "" {
 		return parsedDatabase{}, fmt.Errorf("%w: a database entry is missing its name", core.ErrBadRequest)
-	}
-	if err := core.CheckDatastoreName(d.Name); err != nil {
-		return parsedDatabase{}, fmt.Errorf("database %q: %w", d.Name, err)
 	}
 	if d.EnvironmentID != "" {
 		return parsedDatabase{}, fmt.Errorf("%w: database %q uses environmentId, which is a create-API field, not a Render Blueprint field; nest the database under projects[].environments[].databases instead", core.ErrBadRequest, d.Name)
@@ -5658,11 +5655,6 @@ func parseDatabase(d bexDatabase) (parsedDatabase, error) {
 func parseKeyValue(k bexService) (parsedKeyValue, error) {
 	if k.Name == "" {
 		return parsedKeyValue{}, fmt.Errorf("%w: a key-value service entry is missing its name", core.ErrBadRequest)
-	}
-	// Checked here, as parseDatabase does, so a bad name is a validation
-	// error rather than the apiserver's refusal at apply: a 500 (w5/m118).
-	if err := core.CheckDatastoreName(k.Name); err != nil {
-		return parsedKeyValue{}, fmt.Errorf("key-value %q: %w", k.Name, err)
 	}
 	if k.EnvironmentID != "" {
 		return parsedKeyValue{}, fmt.Errorf("%w: key-value %q uses environmentId, which is a create-API field, not a Render Blueprint field; nest it under projects[].environments[].services instead", core.ErrBadRequest, k.Name)

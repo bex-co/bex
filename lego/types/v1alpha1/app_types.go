@@ -908,6 +908,8 @@ type AppSpec struct {
 	// changing this field relabels the service without changing its Kubernetes
 	// identity, platform hostname, or derived resource names. Empty falls back
 	// to Name in human-facing clients so existing Apps remain unchanged.
+	// Kept as typed, as on Render (w6/465): blank, padded, of any length and
+	// with control characters, so whatever prints it escapes or shortens it.
 	// +optional
 	DisplayName string `json:"displayName,omitempty"`
 

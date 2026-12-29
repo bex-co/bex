@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import {
   DATASTORE_LOG_STREAM_ANCHOR,
   LOG_STREAMS_DOCS,
@@ -240,7 +241,7 @@ export function LogStreamsPanel() {
                     <TableBody>
                       {pageRows.map((o) => (
                         <TableRow key={o.resourceId}>
-                          <TableCell className="truncate text-sm">
+                          <TableCell className="max-w-40 truncate text-sm sm:max-w-80">
                             <OverrideResource resource={o.resource} />
                           </TableCell>
                           <TableCell className="text-sm">
@@ -330,7 +331,7 @@ function resourceDisplay(
             hash="service-log-stream"
             className={RESOURCE_LINK_CLASS}
           >
-            {r.name}
+            {shownName(r.name, r.id)}
           </Link>
         ),
       };
@@ -348,7 +349,7 @@ function resourceDisplay(
             hash={DATASTORE_LOG_STREAM_ANCHOR}
             className={RESOURCE_LINK_CLASS}
           >
-            {r.name}
+            {shownName(r.name, r.id)}
           </Link>
         ),
       };
@@ -363,7 +364,7 @@ function resourceDisplay(
             hash={DATASTORE_LOG_STREAM_ANCHOR}
             className={RESOURCE_LINK_CLASS}
           >
-            {r.name}
+            {shownName(r.name, r.id)}
           </Link>
         ),
       };
@@ -376,7 +377,7 @@ function resourceDisplay(
 function OverrideResource({ resource }: { resource: LogStreamResourceView }) {
   const { t } = useTranslations();
   const shown = resourceDisplay(resource);
-  if (!shown) return <span>{resource.name}</span>;
+  if (!shown) return <span>{shownName(resource.name, resource.id)}</span>;
   const Icon = shown.icon;
   return (
     <span className="inline-flex max-w-full items-center gap-2">

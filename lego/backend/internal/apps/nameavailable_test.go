@@ -101,14 +101,23 @@ func TestNameAvailable_TruncatesAtMaxLength(t *testing.T) {
 	}
 }
 
-func TestNameAvailable_InvalidNameIsBadRequest(t *testing.T) {
-	svc, _ := newTenantService(fakeWorkspace{"identity-a": "tea-a"})
+// The check takes any name a create takes and compares it as typed (w6/465); an
+// empty one gets create's refusal (w5/093).
+func TestNameAvailable_ComparesTheNameAsTyped(t *testing.T) {
+	padded := tenantApp("padded", "tea-a")
+	padded.Spec.DisplayName = " My API "
+	svc, _ := newTenantService(fakeWorkspace{"identity-a": "tea-a"}, padded)
 	ctx := ctxAs("identity-a")
+	for name, want := range map[string]bool{" My API ": false, "My API": true, " ": true, "Not_Valid!": true, "a\nb": true} {
+		if got, err := svc.NameAvailable(ctx, name); err != nil || got.Available != want {
+			t.Errorf("NameAvailable(%q) = %+v, %v; want available %v", name, got, err, want)
+		}
+	}
 
-	_, err := svc.NameAvailable(ctx, "Not_Valid!")
+	_, err := svc.NameAvailable(ctx, "")
 	var coded *core.CodedError
 	if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != "RESOURCE_NAME_INVALID" || coded.Params["field"] != "name" {
-		t.Fatalf("invalid name: got %v, want 400 RESOURCE_NAME_INVALID, as create answers (w5/093)", err)
+		t.Fatalf("empty name: got %v, want 400 RESOURCE_NAME_INVALID, as create answers", err)
 	}
 }
 
@@ -130,14 +139,15 @@ func TestNameAvailable_NeverReflectsAnotherWorkspace(t *testing.T) {
 	}
 }
 
-// A hyphen-run name is answered for the resource name Create makes (w8/230).
-func TestNameAvailable_AnswersForTheCollapsedHyphenRun(t *testing.T) {
+// A hyphen run is a name of its own beside the one its resource name collapses
+// to (w8/230): Create takes it under a suffixed resource name (w6/465).
+func TestNameAvailable_TellsAHyphenRunFromTheCollapsedName(t *testing.T) {
 	svc, _ := newTenantService(fakeWorkspace{"identity-a": "tea-a"}, tenantApp("my-app", "tea-a"))
 	got, err := svc.NameAvailable(ctxAs("identity-a"), "my--app")
 	if err != nil {
 		t.Fatalf("NameAvailable: %v", err)
 	}
-	if got.Available || got.Suggestion != "my-app-1" {
-		t.Errorf("my--app = %+v, want unavailable with suggestion my-app-1", got)
+	if !got.Available {
+		t.Errorf("my--app = %+v, want available beside my-app", got)
 	}
 }

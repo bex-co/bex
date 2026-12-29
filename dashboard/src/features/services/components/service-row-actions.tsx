@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useRef, useState } from "react";
 import { Loader2, MoreHorizontal, Pause, Play } from "lucide-react";
 import { Button } from "@/common/components/ui/button.tsx";
@@ -143,7 +144,9 @@ export function ServiceRowActions({
             variant="ghost"
             size="icon-sm"
             disabled={busy}
-            aria-label={t("services.actionsMenu", { name: service.name })}
+            aria-label={t("services.actionsMenu", {
+              name: shownName(service.name, service.id),
+            })}
           >
             {busy ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
           </Button>
@@ -191,7 +194,7 @@ export function ServiceRowActions({
           protectedConfirm ? `open:${protectedConfirm.confirmation}` : "closed"
         }
         open={protectedConfirm !== null}
-        resourceName={service.name}
+        resourceName={shownName(service.name, service.id)}
         requiredConfirmation={protectedConfirm?.confirmation ?? ""}
         actionLabel={t(ACTION_LABEL.resume)}
         busy={busy}

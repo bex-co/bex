@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useCallback, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
@@ -60,7 +61,9 @@ export function useDeleteService(): UseDeleteServiceResult {
             cache.gc();
           },
         });
-        toast.success(t("services.deleteSuccess", { name }));
+        toast.success(
+          t("services.deleteSuccess", { name: shownName(name, id) }),
+        );
         return { status: "success" } as const;
       } catch (err) {
         markServiceDeleting(false);

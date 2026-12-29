@@ -571,8 +571,7 @@ func toDeliveryView(d store.WebhookAttempt, destURL string) DeliveryView {
 // in — or missing from — an old, truncated, or hand-written payload. An absent
 // body, a non-JSON body, a JSON body that is not an object, a payload from
 // before the field existed, and a wrongly typed data/serviceName all resolve to
-// "" rather than an error. Whitespace is trimmed so a blank recorded name is
-// indistinguishable from none.
+// "" rather than an error. A recorded name is answered as its owner typed it.
 func recordedServiceName(body string) string {
 	if body == "" {
 		return ""
@@ -585,7 +584,7 @@ func recordedServiceName(body string) string {
 	if err := json.Unmarshal([]byte(body), &recorded); err != nil {
 		return ""
 	}
-	return strings.TrimSpace(recorded.Data.ServiceName)
+	return recorded.Data.ServiceName
 }
 
 // CreateRequest is Create's input. Name and URL are required. An empty

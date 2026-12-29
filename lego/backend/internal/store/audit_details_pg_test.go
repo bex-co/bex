@@ -18,6 +18,8 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"reflect"
 	"testing"
 	"time"
@@ -505,5 +507,36 @@ func TestPGAuditShellRowsKeepTheirInstanceAndRecordOnce(t *testing.T) {
 	}
 	if nulls != 1 {
 		t.Errorf("rows with a NULL instance = %d, want 1", nulls)
+	}
+}
+
+// TestPGAuditRowKeepsTheStartOfALongName (w6/465): a service's, a Postgres's or
+// a Key Value's name has no limit, and the index on the target's name does.
+func TestPGAuditRowKeepsTheStartOfALongName(t *testing.T) {
+	ctx := t.Context()
+	st, pool := webhookPGStore(t, ctx)
+	t.Cleanup(pool.Close)
+	workspace := ids.New(ids.Workspace)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE workspace_id = $1`, workspace)
+	})
+	// Random text: Postgres compresses an index entry, and a repeated letter
+	// would fit.
+	raw := make([]byte, 6000)
+	_, _ = rand.Read(raw)
+	name := hex.EncodeToString(raw)
+	if err := st.Record(ctx, core.AuditEvent{
+		Caller: "fixture-owner", Verb: "databases.rename", Resource: core.WorkspaceObject(workspace),
+		Target: "database:dpg-long", TargetName: name, DisplayNameFrom: name, DisplayNameTo: name,
+		Outcome: core.AuditAllowed, At: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var stored, from, to string
+	if err := pool.QueryRow(ctx, `SELECT target_name, display_name_from, display_name_to FROM audit_events WHERE workspace_id = $1`, workspace).Scan(&stored, &from, &to); err != nil {
+		t.Fatal(err)
+	}
+	if want := core.BoundText(name, 1024); stored != want || from != want || to != want {
+		t.Fatalf("the target, the old and the new name = %d, %d and %d bytes, want the first %d", len(stored), len(from), len(to), len(want))
 	}
 }

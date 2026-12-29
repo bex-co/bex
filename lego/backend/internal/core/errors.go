@@ -553,14 +553,12 @@ func CheckResourceName(field, name string) error {
 // MaxLabelLength is how many code points CheckLabel lets a label keep.
 const MaxLabelLength = 100
 
-// CheckLabel is the one rule for a free-form, human-facing label — a service's
-// display name and a Postgres or Key Value name (Render leaves both free-form;
-// w5/m153): no control characters or line separators, at most 100 code
-// points once trimmed. It returns the trimmed label. A label shaped like a
-// resource ID is accepted, as on Render (w5/m118 reversed w8/049): a lookup
-// matches an id before a name, so the label cannot shadow one. field is the
-// name the caller sent the label as, which a refusal repeats (ADR006 § "A
-// refusal names the field").
+// CheckLabel is the one rule for a free-form, human-facing label other than a
+// service's, a Postgres's or a Key Value's name (CheckTypedName) — a project,
+// an environment, an environment group, a build source: no control characters
+// or line separators, at most 100 code points once trimmed. It returns the
+// trimmed label. field is the name the caller sent the label as, which a
+// refusal repeats (ADR006 § "A refusal names the field").
 func CheckLabel(field, value string) (string, error) {
 	for _, c := range value {
 		if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' {
@@ -591,24 +589,42 @@ func TrimmedLabelAs(field, value string) (string, error) {
 	return CheckLabel(field, value)
 }
 
-// CheckDatastoreName is the one check a Postgres or Key Value name passes on
-// every way in: create, rename, recovery and Blueprint parsing. The name is the
-// resource's mutable label (its dpg-/red- id is the identity): it follows
-// CheckLabel and must not be empty or padded.
-func CheckDatastoreName(name string) error {
-	label, err := CheckLabel("name", name)
-	if err != nil {
-		return err
-	}
-	if label == "" || label != name {
-		return NameRequiredError()
+// CheckTypedName is the rule of a service's, a Postgres's or a Key Value's
+// name on every way in; a recovery and a Blueprint's datastore refuse an empty
+// one in their own words. Render refuses an empty name alone and keeps every other as typed, one of
+// spaces, a padded one and a long one included (read live 2026-12-28, w6/465),
+// so nothing trims or bounds it here: whatever prints a name escapes or
+// shortens it for itself. Text no store can hold never arrives (ValidText, at
+// the API boundary and in a Blueprint's own check). field is the name the
+// caller sent it as.
+func CheckTypedName(field, name string) error {
+	if name == "" {
+		return nameRequiredAs(field)
 	}
 	return nil
 }
 
-// NameRequiredError refuses an empty, blank or padded free-form name.
-func NameRequiredError() error {
-	return NewBadRequestError("RESOURCE_NAME_INVALID", "name must be a non-empty label without leading or trailing spaces", map[string]any{"field": "name"})
+// NameRequiredError refuses an empty name.
+func NameRequiredError() error { return nameRequiredAs("name") }
+
+func nameRequiredAs(field string) error {
+	return NewBadRequestError("RESOURCE_NAME_INVALID", field+" must not be empty", map[string]any{"field": field})
+}
+
+// NameInUseError is the refusal of a name another service, Postgres or Key
+// Value of the workspace has, compared as typed: bex's CONFLICT on GraphQL and
+// MCP, carrying the name for the sentence REST answers in its place
+// (resourcemeta.RESTNameInUse).
+type NameInUseError struct {
+	*CodedError
+	Name string
+}
+
+func (e *NameInUseError) Unwrap() error { return e.CodedError }
+
+// NewNameInUseError is a NameInUseError for name, saying msg.
+func NewNameInUseError(name, msg string) error {
+	return &NameInUseError{CodedError: NewConflictError("CONFLICT", msg, nil), Name: name}
 }
 
 // NewForbiddenError returns a machine-readable 403 for a caller class or

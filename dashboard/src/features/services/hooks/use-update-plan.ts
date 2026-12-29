@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useCallback, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
@@ -68,7 +69,11 @@ export function useUpdatePlan(): UseUpdatePlanResult {
             },
           });
         } else {
-          toast.success(t("services.planPickerSuccess", { name: displayName }));
+          toast.success(
+            t("services.planPickerSuccess", {
+              name: shownName(displayName, id),
+            }),
+          );
         }
         return { ok: true, deployId: deployToOpen(saved) };
       } catch (error) {

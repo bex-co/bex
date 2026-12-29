@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { PageScroll } from "@/common/components/page-frame";
 import {
@@ -79,14 +80,17 @@ export const Route = createFileRoute("/keyvalue/$keyValueId")({
           fetchPolicy: titleLoaderFetchPolicy(cause),
           errorPolicy: titleLoaderErrorPolicy(cause),
         }),
-      (data) => (data?.keyValue?.name?.trim() ? data.keyValue : null),
+      (data) => (data?.keyValue?.name ? data.keyValue : null),
     ),
   // Each page leads this with its own name (keyValuePageHead).
   head: ({ loaderData, match }) =>
     titleHead(
       routeResourceTitle(
         loaderData,
-        (keyValue) => [keyValue.name, translatedText("keyvalue.resourceType")],
+        (keyValue) => [
+          shownName(keyValue.name, keyValue.id),
+          translatedText("keyvalue.resourceType"),
+        ],
         RESOURCE_STATE_TITLE_OPTIONS,
       ),
       match,

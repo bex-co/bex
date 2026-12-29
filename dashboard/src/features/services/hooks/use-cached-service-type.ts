@@ -171,7 +171,7 @@ export function useCachedSecretFilesAccess(
  */
 export function useCachedServiceName(serviceId: string): string | null {
   const service = useCachedService(serviceId);
-  return service?.displayName?.trim() || service?.name || null;
+  return service?.displayName || service?.name || null;
 }
 
 /** The source facts the service header draws beside its Service ID. */

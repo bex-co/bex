@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import {
   CREATE_INPUT_CLASS,
   CREATE_SELECT_CLASS,
@@ -175,10 +176,10 @@ export function CreateBuildSourcePage({
 
   const advancedInvalid = Boolean(
     envKeys.blocking ||
-      fieldErrors.buildFilter ||
-      fieldErrors.envVarsInvalid ||
-      fieldErrors.secretFilesInvalid ||
-      fieldErrors.secretFilesLimit,
+    fieldErrors.buildFilter ||
+    fieldErrors.envVarsInvalid ||
+    fieldErrors.secretFilesInvalid ||
+    fieldErrors.secretFilesLimit,
   );
 
   const linkableServices = useMemo(
@@ -186,7 +187,7 @@ export function CreateBuildSourcePage({
     [services],
   );
   const serviceNameById = useMemo(
-    () => new Map(services.map((svc) => [svc.id, svc.name])),
+    () => new Map(services.map((svc) => [svc.id, shownName(svc.name, svc.id)])),
     [services],
   );
   // Render only allows workspace-level env groups (not environment-scoped ones)
@@ -471,7 +472,9 @@ export function CreateBuildSourcePage({
                 autoComplete="off"
                 aria-invalid={showNameInvalid || showNameTaken}
                 aria-describedby={
-                  showNameInvalid || showNameTaken ? "bds-name-error" : undefined
+                  showNameInvalid || showNameTaken
+                    ? "bds-name-error"
+                    : undefined
                 }
                 className={CREATE_INPUT_CLASS}
               />
@@ -549,8 +552,7 @@ export function CreateBuildSourcePage({
                 value={form.branch}
                 onChange={(branch) => patch({ branch })}
                 placeholder={
-                  (form.tab === "github" &&
-                    form.selectedRepo?.defaultBranch) ||
+                  (form.tab === "github" && form.selectedRepo?.defaultBranch) ||
                   t("services.createFieldBranchPlaceholder")
                 }
                 description={t("buildSources.fieldBranchDescription")}
@@ -630,9 +632,7 @@ export function CreateBuildSourcePage({
                 onChange={(rootDir) => patch({ rootDir })}
                 placeholder={t("services.createFieldRootDirPlaceholder")}
                 description={t("services.createFieldRootDirHint")}
-                error={
-                  fieldErrors.rootDir ? t(fieldErrors.rootDir) : undefined
-                }
+                error={fieldErrors.rootDir ? t(fieldErrors.rootDir) : undefined}
               />
 
               <CreateAdvanced forceOpen={advancedInvalid}>
@@ -754,7 +754,7 @@ export function CreateBuildSourcePage({
                           className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center justify-between gap-2 font-normal"
                         >
                           <span className="truncate font-medium">
-                            {service.name}
+                            {shownName(service.name, service.id)}
                           </span>
                           <span className="flex shrink-0 items-center gap-1.5">
                             <Badge variant="outline">

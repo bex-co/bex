@@ -1,5 +1,6 @@
 import { useId, useMemo, useState, type ComponentProps } from "react";
 import { Check, ChevronDown, Loader2, Plus, Trash2 } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { Button } from "@/common/components/ui/button";
 import {
   Command,
@@ -413,12 +414,12 @@ function useValueChoices(
       ...services
         .filter((s) => members.has(s.id) && !isStaticSiteType(s.type))
         .filter((s) => !requestsOnly || isWebServiceType(s.type))
-        .map((s) => ({ value: s.id, label: s.name })),
+        .map((s) => ({ value: s.id, label: shownName(s.name, s.id) })),
       ...(requestsOnly
         ? []
         : [...databases, ...keyValues]
             .filter((d) => members.has(d.id))
-            .map((d) => ({ value: d.id, label: d.name }))),
+            .map((d) => ({ value: d.id, label: shownName(d.name, d.id) }))),
     ];
     const gone =
       storedEnvironment !== undefined &&

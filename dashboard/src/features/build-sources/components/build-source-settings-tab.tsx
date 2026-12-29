@@ -7,6 +7,7 @@ import {
   Loader2,
   Save,
 } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { CopyButton } from "@/common/components/copy-button";
 import { LabelError } from "@/common/components/label-error";
@@ -926,7 +927,7 @@ function BuildSourceDangerZone({
                       params={{ serviceId: svc.id }}
                       className="text-primary inline-flex items-center gap-1 font-medium hover:underline"
                     >
-                      {svc.name}
+                      {shownName(svc.name, svc.id)}
                       <ExternalLink className="size-3" aria-hidden="true" />
                     </Link>
                   </li>

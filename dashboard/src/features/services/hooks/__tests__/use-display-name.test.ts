@@ -53,21 +53,21 @@ describe("useDisplayName", () => {
     );
   });
 
-  // w4/225: clearing the label restores the service's original name, not its
-  // srv- ID, so the toast must not claim the name became the ID.
-  it("clears the label without claiming the name became the ID", async () => {
+  it("names a service whose name shows nothing by its id (w6/465)", async () => {
     const mutate = vi.fn().mockResolvedValue({});
     mockUseMutation.mockReturnValue([mutate]);
     const { result } = renderHook(() => useDisplayName());
 
     await act(async () => {
-      expect(await result.current.setDisplayName("stable-id", "")).toBe(true);
+      expect(await result.current.setDisplayName("stable-id", " ")).toBe(true);
     });
 
     expect(mutate).toHaveBeenCalledWith({
-      variables: { id: "stable-id", displayName: "" },
+      variables: { id: "stable-id", displayName: " " },
     });
-    expect(toastSuccess).toHaveBeenCalledWith("Custom service name cleared.");
+    expect(toastSuccess).toHaveBeenCalledWith(
+      'Service renamed to "stable-id".',
+    );
   });
 
   it("reports a forbidden rename and resolves false", async () => {

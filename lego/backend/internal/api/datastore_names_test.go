@@ -27,10 +27,10 @@ import (
 )
 
 // TestDatastoreNamesPassOneRule (w5/m118): Postgres and Key Value names pass
-// one check on create and on rename (core.CheckDatastoreName): a
-// free-form label, as on Render (w5/m153), including one shaped like a
-// resource ID (w5/m118 reversed w8/049). One table over both kinds replaces a
-// copy of this test per kind.
+// one check on create and on rename (core.CheckTypedName): any name but an empty
+// one, as on Render (w6/465), including one shaped like a resource ID (w5/m118
+// reversed w8/049). One table over both kinds replaces a copy of this test per
+// kind.
 func TestDatastoreNamesPassOneRule(t *testing.T) {
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "dana", Method: "session"})
 	f := newParityFixture(&fakeChecker{allow: true}, false)
@@ -69,7 +69,8 @@ func TestDatastoreNamesPassOneRule(t *testing.T) {
 				"Billing":                  "",
 				"cache_1":                  "",
 				"Prod DB":                  "",
-				" padded":                  "RESOURCE_NAME_INVALID",
+				" padded":                  "",
+				"":                         "RESOURCE_NAME_INVALID",
 			} {
 				err := call(name)
 				var coded *core.CodedError

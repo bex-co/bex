@@ -128,9 +128,11 @@ type DatabaseSpec struct {
 	// the immutable dpg-... resource id and the data-plane identity used for
 	// every CNPG/PVC/Secret/route name.
 	// +required
-	// A free-form label, as on Render (w5/m153); metadata.name is the identity.
+	// Free-form text kept as typed, as on Render (w5/m153, w6/465): blank,
+	// padded, of any length and with control characters, so nothing may build
+	// an object name, a label or a line of a protocol from it unescaped.
+	// metadata.name is the identity.
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=100
 	Name string `json:"name"`
 
 	// DatabaseName is the optional create-time physical PostgreSQL database.

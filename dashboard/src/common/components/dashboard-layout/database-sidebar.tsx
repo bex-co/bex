@@ -1,4 +1,5 @@
 import { useRouterState } from "@tanstack/react-router";
+import { shownName } from "@/common/lib/utils/shown-name";
 import {
   databaseNavGroups,
   isDatabaseNavItemActive,
@@ -31,7 +32,8 @@ export function DatabaseSidebar({ databaseId }: { databaseId: string }) {
   // the read loads, draw a skeleton title matching the header frame instead of
   // the raw dpg- id (w3/139).
   const showNav = loading || database !== null;
-  const name = database?.name ?? (loading ? null : databaseId);
+  const name =
+    database || !loading ? shownName(database?.name, databaseId) : null;
   const { denied } = useCapabilities();
 
   return (

@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import {
   RESOURCE_STATE_TITLE_OPTIONS,
   routeResourceTitle,
@@ -15,6 +16,7 @@ export const SERVICE_STATE_TITLE_OPTIONS: StateTitleOptions = {
 };
 
 interface TitledService {
+  id: string;
   displayName?: string | null;
   name: string;
   type?: string | null;
@@ -44,7 +46,7 @@ export function serviceTabHead(
         layout?.loaderData as RouteResource<TitledService> | undefined,
         (service) => [
           translatedText(labelKey),
-          service.displayName?.trim() || service.name,
+          shownName(service.displayName || service.name, service.id),
           translatedText(
             SERVICE_TYPE_LABEL[deriveServiceType(service.type ?? "")],
           ),

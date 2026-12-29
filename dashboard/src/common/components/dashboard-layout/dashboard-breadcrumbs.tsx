@@ -29,6 +29,7 @@ import {
   Webhook,
   type LucideIcon,
 } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { Button } from "@/common/components/ui/button";
 import { cn } from "@/common/lib/utils/utils";
 import {
@@ -228,7 +229,10 @@ function ServiceBreadcrumbs({
   // show, not the id (w3/119).
   const pending = loading && service === null;
   const cachedName = useCachedServiceName(serviceId);
-  const name = service?.name ?? (pending ? cachedName : null) ?? serviceId;
+  const name = shownName(
+    service?.name ?? (pending ? cachedName : null),
+    serviceId,
+  );
   const switcher = useSwitcherIntent(serviceId);
   const { services, loading: servicesLoading } = useServices({
     poll: false,
@@ -321,7 +325,9 @@ function ServiceBreadcrumbs({
                   className="min-w-0"
                 >
                   <Globe2 />
-                  <span className="truncate">{item.name}</span>
+                  <span className="truncate">
+                    {shownName(item.name, item.id)}
+                  </span>
                 </Link>
               </DropdownMenuItem>
             ))
@@ -570,7 +576,7 @@ function DatabaseBreadcrumbs({ id }: { id: string }) {
   const { database, loading } = useDatabase(id, { poll: false });
   return (
     <DatastoreBreadcrumbs
-      name={database?.name || id}
+      name={shownName(database?.name, id)}
       placement={placementOf(database, loading)}
       icon={Database}
       typeLabel={t("databases.resourceType")}
@@ -583,7 +589,7 @@ function KeyValueBreadcrumbs({ id }: { id: string }) {
   const { keyValue, loading } = useKeyValue(id, { poll: false });
   return (
     <DatastoreBreadcrumbs
-      name={keyValue?.name || id}
+      name={shownName(keyValue?.name, id)}
       placement={placementOf(keyValue, loading)}
       icon={KeyRound}
       typeLabel={t("keyvalue.resourceType")}
@@ -599,8 +605,7 @@ function KeyValueBreadcrumbs({ id }: { id: string }) {
  * hold it, and the trail must not wait for one to refresh (w3-routine/234).
  */
 type Placement =
-  | { projectId: string | null; environmentId: string | null }
-  | undefined;
+  { projectId: string | null; environmentId: string | null } | undefined;
 
 function placementOf(
   resource: { projectId?: string | null; environmentId?: string | null } | null,

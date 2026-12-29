@@ -14,6 +14,7 @@ import {
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { shownName } from "@/common/shown-name";
 import {
   MobileKeyValueLifecycleDocument,
   MobileKeyValuePlansDocument,
@@ -239,7 +240,9 @@ function KeyValueDetail({
   return (
     <DatastoreDetailLayout
       key={keyValueId}
-      title={resource?.name || t("datastores.keyValue")}
+      title={
+        shownName(resource?.name, resource?.id) || t("datastores.keyValue")
+      }
       subtitle={
         keyValue?.version
           ? `Valkey ${keyValue.version}`
@@ -280,7 +283,7 @@ function keyValueResource(resource: {
 }): KeyValueLifecycleResource {
   return {
     id: resource.id ?? "",
-    name: resource.name || resource.id || "Key Value",
+    name: shownName(resource.name, resource.id) || "Key Value",
     status: resource.status || "unknown",
     suspended: resource.suspended ?? null,
     updatedAt: resource.updatedAt,

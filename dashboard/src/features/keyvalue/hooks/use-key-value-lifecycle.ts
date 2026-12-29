@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useCallback, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
@@ -61,7 +62,7 @@ export function useKeyValueLifecycle(): UseKeyValueLifecycleResult {
         if (action === "suspend")
           await suspendMutate({ variables: { id, confirm: confirmation } });
         else await resumeMutate({ variables: { id } });
-        toast.success(t(SUCCESS_KEY[action], { name }));
+        toast.success(t(SUCCESS_KEY[action], { name: shownName(name, id) }));
         return { status: "success" } as const;
       } catch (err) {
         const requiredConfirmation = protectedConfirmationFromError(err);
@@ -72,7 +73,11 @@ export function useKeyValueLifecycle(): UseKeyValueLifecycleResult {
           } as const;
         }
         toast.error(
-          adminOnlyErrorMessage(err, t(ERROR_KEY[action], { name }), t),
+          adminOnlyErrorMessage(
+            err,
+            t(ERROR_KEY[action], { name: shownName(name, id) }),
+            t,
+          ),
         );
         return { status: "error" } as const;
       } finally {

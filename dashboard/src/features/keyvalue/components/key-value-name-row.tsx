@@ -1,7 +1,7 @@
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
-import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
+import { typedNameField } from "@/features/services/lib/typed-name-field";
 import { useRenameKeyValue } from "@/features/keyvalue/hooks/use-rename-key-value";
 import type { KeyValueView } from "@/features/keyvalue/types";
 
@@ -32,9 +32,7 @@ export function KeyValueNameRow({ keyValue, onRenamed }: KeyValueNameRowProps) {
       busy={busy}
       disabled={createDenied}
       disabledReason={createReason}
-      validate={(draft) =>
-        isValidLabel(draft) ? null : t("keyvalue.nameInvalid")
-      }
+      {...typedNameField(t)}
       onSave={async (value) => {
         const ok = await rename(keyValue.id, value);
         if (ok) onRenamed();

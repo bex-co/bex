@@ -1,4 +1,5 @@
 import { useRouterState } from "@tanstack/react-router";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { serviceNavGroups } from "@/features/services/components/service-nav";
 import { deriveServiceType } from "@/features/services/lib/service-type";
 import {
@@ -62,7 +63,10 @@ export function ServiceSidebar({ serviceId }: ServiceSidebarProps) {
   const pending = loading && service === null;
   const cachedName = useCachedServiceName(serviceId);
   const cachedType = useCachedServiceType(serviceId);
-  const name = service?.name ?? (pending ? cachedName : null) ?? serviceId;
+  const name = shownName(
+    service?.name ?? (pending ? cachedName : null),
+    serviceId,
+  );
   const type = service?.type ?? (pending ? cachedType : null);
   // A Billing member views no service events, deploys or metrics (w9/m621),
   // and neither a Viewer nor a Billing member views logs (w9/145).

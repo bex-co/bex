@@ -1,10 +1,10 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useCallback, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
 import { RenameKeyValueDocument } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
-  hasGraphQLErrorCode,
   isNameConflictError,
   mutationErrorMessage,
 } from "@/common/lib/graphql-error";
@@ -24,13 +24,11 @@ export function useRenameKeyValue(): UseRenameKeyValueResult {
       setBusy(true);
       try {
         await mutate({ variables: { id, name } });
-        toast.success(t("keyvalue.nameSuccess", { name }));
+        toast.success(t("keyvalue.nameSuccess", { name: shownName(name, id) }));
         return true;
       } catch (error) {
         if (isNameConflictError(error)) {
           toast.error(t("keyvalue.nameConflict"));
-        } else if (hasGraphQLErrorCode(error, "RESOURCE_NAME_INVALID")) {
-          toast.error(t("keyvalue.nameInvalid"));
         } else {
           toast.error(mutationErrorMessage(error, t("keyvalue.nameError")));
         }

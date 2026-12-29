@@ -50,7 +50,7 @@ describe("KeyValueNameRow", () => {
     expect(onRenamed).toHaveBeenCalledOnce();
   });
 
-  it("blocks an invalid name before it reaches the API", async () => {
+  it("refuses an empty name before it reaches the API", async () => {
     const user = userEvent.setup();
     render(<KeyValueNameRow keyValue={keyValue} onRenamed={vi.fn()} />);
 
@@ -59,15 +59,13 @@ describe("KeyValueNameRow", () => {
     );
     const input = screen.getByLabelText("Name");
     await user.clear(input);
-    await user.click(input);
-    await user.paste("x".repeat(101));
 
-    expect(screen.getByText(/up to 100 characters/i)).toBeInTheDocument();
+    expect(screen.getByText("Enter a name.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     expect(rename).not.toHaveBeenCalled();
   });
 
-  it("renames to a free-form label, as on Render (w5/m153)", async () => {
+  it("saves the name as typed, as Render does (w6/465)", async () => {
     const user = userEvent.setup();
     render(<KeyValueNameRow keyValue={keyValue} onRenamed={vi.fn()} />);
 
@@ -79,6 +77,6 @@ describe("KeyValueNameRow", () => {
     await user.type(input, " Orders DB_2 ");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-    expect(rename).toHaveBeenCalledWith("red-stable", "Orders DB_2");
+    expect(rename).toHaveBeenCalledWith("red-stable", " Orders DB_2 ");
   });
 });

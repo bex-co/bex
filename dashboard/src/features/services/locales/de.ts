@@ -447,7 +447,6 @@ const deServices: Record<string, string> = {
     "Die Service-ID bleibt {id}; URLs und Infrastruktur ändern sich nicht.",
   "services.displayNameEdit": "Service-Namen bearbeiten",
   "services.displayNameSuccess": "Service in „{name}“ umbenannt.",
-  "services.displayNameCleared": "Benutzerdefinierter Service-Name entfernt.",
   "services.displayNameRefreshFailed":
     "In „{name}“ umbenannt, aber diese Seite konnte nicht aktualisiert werden. Versuche es erneut oder lade neu, um den gespeicherten Namen zu sehen.",
   "services.displayNameUnpublished":
@@ -1384,8 +1383,6 @@ const deServices: Record<string, string> = {
   "services.headerRegistryCredential": "Registry-Zugangsdaten:",
   "services.createFieldName": "Name",
   "services.createFieldNamePlaceholder": "my-service",
-  "services.createFieldNameError":
-    "Gib einen Namen mit höchstens 100 Zeichen ohne Zeilenumbrüche oder Steuerzeichen ein.",
   "services.createFieldNameResourceName": "Ressourcenname: {name}",
   "services.createFieldNameTaken": "Name wird bereits verwendet",
   "services.createFieldNameUseSuggestion": "{name} verwenden",

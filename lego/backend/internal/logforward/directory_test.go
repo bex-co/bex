@@ -106,7 +106,8 @@ func TestADatastoresSlugIsANameAHeaderHoldsWhole(t *testing.T) {
 	for name, want := range map[string]string{
 		"orders-db": "orders-db", "Orders DB": "Orders-DB", "Orders  (EU) v2": "Orders-(EU)-v2",
 		"données": "dpg-1", "заказы 2": "dpg-1", "": "dpg-1",
-		strings.Repeat("a", core.MaxLabelLength): strings.Repeat("a", core.MaxLabelLength),
+		" ": "dpg-1", " orders ": "orders", "a\nb": "a-b", "a\x1b[31m": "dpg-1",
+		strings.Repeat("a", 255): strings.Repeat("a", 255), strings.Repeat("a", 300): "dpg-1",
 	} {
 		if got := datastoreSlug(name, "dpg-1"); got != want {
 			t.Errorf("datastoreSlug(%q) = %q, want %q", name, got, want)
@@ -234,5 +235,27 @@ func TestInstanceIsThePodsSuffix(t *testing.T) {
 		if got := instanceOf(pod); got != want {
 			t.Errorf("instanceOf(%q) = %q, want %q", pod, got, want)
 		}
+	}
+}
+
+// TestAReplicasSlugFitsAHeaderToo: its Postgres's name may fill a hostname by
+// itself, and then the replica's id names it (w6/465).
+func TestAReplicasSlugFitsAHeaderToo(t *testing.T) {
+	dir, err := K8sLister{Client: kubeWith(&appv1alpha1.Database{
+		ObjectMeta: objectIn("tea-a", "dpg-1", nil),
+		Spec: appv1alpha1.DatabaseSpec{
+			Name: strings.Repeat("a", 255), ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "Reports", Key: "analytics"}},
+		},
+	})}.Resources(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slugs []string
+	for _, r := range dir["tea-a"] {
+		slugs = append(slugs, r.Slug)
+	}
+	slices.Sort(slugs)
+	if want := []string{strings.Repeat("a", 255), core.ReadReplicaID("dpg-1", "analytics")}; !slices.Equal(slugs, want) {
+		t.Errorf("slugs = %q, want %q", slugs, want)
 	}
 }

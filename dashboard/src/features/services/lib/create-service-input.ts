@@ -402,8 +402,8 @@ export function buildCreateServiceInput(
 
   return {
     ...source,
-    // A free-form label (w5/m153); bex-api derives the resource name from it.
-    name: form.name.trim(),
+    // Sent as typed (w6/465); bex-api derives the resource name from it.
+    name: form.name,
     type: form.serviceType,
     environmentId: form.environmentId || undefined,
     registryCredentialId: shape.usesRegistryCredential

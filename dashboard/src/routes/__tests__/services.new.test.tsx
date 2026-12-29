@@ -754,18 +754,21 @@ describe("NewServicePage", () => {
       );
     });
 
-    it("keeps Deploy disabled when name is over 100 characters", async () => {
+    it("keeps Deploy disabled only while there is no name (w6/465)", async () => {
       const user = userEvent.setup();
       renderPage();
       await user.click(
         await screen.findByRole("button", { name: /acme-corp\/web-frontend/ }),
       );
       const nameInput = screen.getByLabelText("Name");
+      const deploy = () => screen.getByRole("button", { name: /^Deploy / });
       await user.clear(nameInput);
+      expect(deploy()).toBeDisabled();
       await user.click(nameInput);
+      await user.paste(" ");
+      expect(deploy()).toBeEnabled();
       await user.paste("x".repeat(101));
-      expect(screen.getByText(/up to 100 characters/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /^Deploy / })).toBeDisabled();
+      expect(deploy()).toBeEnabled();
     });
 
     // w5/m153: the name is a free-form label, as on Render; bex derives the
@@ -952,7 +955,7 @@ describe("NewServicePage", () => {
   });
 
   describe("create flow", () => {
-    it("sends a free-form name trimmed, for bex-api to derive the resource name (w5/m153)", async () => {
+    it("sends the name as typed, for bex-api to derive the resource name (w6/465)", async () => {
       const user = userEvent.setup();
       renderPage();
       await user.click(
@@ -964,7 +967,7 @@ describe("NewServicePage", () => {
       expect(screen.getByText("Resource name: my-api")).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: /^Deploy / }));
       expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "My API" }),
+        expect.objectContaining({ name: " My API " }),
       );
     });
 

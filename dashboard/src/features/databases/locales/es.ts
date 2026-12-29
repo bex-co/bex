@@ -25,8 +25,6 @@ const esDatabases: Record<string, string> = {
     "Aprovisiona una instancia administrada de PostgreSQL.",
   "databases.fieldName": "Nombre",
   "databases.fieldNamePlaceholder": "my-database",
-  "databases.fieldNameError":
-    "Introduce un nombre de hasta 100 caracteres, sin saltos de línea ni caracteres de control.",
   "databases.fieldDatabaseName": "Base de datos",
   "databases.fieldDatabaseNamePlaceholder": "orders_data",
   "databases.fieldDatabaseUser": "Usuario",

@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState } from "react";
 import { Loader2, Pause, Play, Trash2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
@@ -179,7 +180,7 @@ export function KeyValueDangerActions({
             ? !createDenied
             : !operateDenied)
         }
-        resourceName={keyValue.name}
+        resourceName={shownName(keyValue.name, keyValue.id)}
         requiredConfirmation={protectedConfirm?.confirmation ?? ""}
         actionLabel={
           protectedConfirm?.action === "delete"

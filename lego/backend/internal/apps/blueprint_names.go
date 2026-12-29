@@ -28,18 +28,39 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// blueprintResourceSlug is the resource name a Blueprint `name` maps onto.
-// Render puts no rule on a Blueprint name beyond uniqueness, while a bex
-// resource name is ADR020's slug (lowercase letters, digits and hyphens, at
-// most 30 characters). A name that already is one is kept unchanged; any other
-// is lowercased, every other character becomes a hyphen, and a name still too
-// long keeps its start plus a short hash of the whole, so the mapping is
-// stable across syncs and distinct long names stay distinct (w5/m150).
+// blueprintResourceSlug is the resource name a create's or a Blueprint's
+// `name` maps onto. Render refuses an empty name alone, while a bex resource
+// name is ADR020's slug (lowercase letters, digits and hyphens, at most 30
+// characters). A name that already is one is kept unchanged; any other is
+// lowercased, every other character becomes a hyphen, none at either end, and
+// a name still too long keeps its start plus a short hash of the whole, so the
+// mapping is stable across syncs and distinct long names stay distinct
+// (w5/m150). A name with nothing in a–z or 0–9, one of spaces included, takes
+// anonymousSlug.
 func blueprintResourceSlug(name string) string {
 	if slugKeepsName(name) {
 		return name
 	}
-	return capResourceSlug(name, foldedSlug(name), true)
+	slug := foldedSlug(name)
+	if slug == "" {
+		return anonymousSlug(name)
+	}
+	return capResourceSlug(name, slug)
+}
+
+// anonymousSlug is the slug of a name that leaves none: ten characters that
+// read as random, as Render gives a service named with one space (read live
+// 2026-12-28, w6/465). They come from the name's hash, so a Blueprint finds
+// its service again and two such names stay distinct; the first is a letter,
+// which a Kubernetes Service name must start with.
+func anonymousSlug(name string) string {
+	const letters, alphabet = "abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz0123456789"
+	sum := sha256.Sum256([]byte(name))
+	slug := []byte{letters[int(sum[0])%len(letters)]}
+	for _, b := range sum[1:10] {
+		slug = append(slug, alphabet[int(b)%len(alphabet)])
+	}
+	return string(slug)
 }
 
 // slugKeepsName reports whether a service name is kept unchanged as its
@@ -51,19 +72,23 @@ func slugKeepsName(name string) bool {
 	return appv1alpha1.ValidResourceName(name) && !strings.Contains(name, "--")
 }
 
-// legacyBlueprintResourceSlug is the mapping before w4/385, which dropped
-// accented letters and gave every name with no a–z or 0–9 the one name
-// "resource". A service created under it keeps that name; the Blueprint plan
-// still finds it (workspaceSnapshot.services).
-func legacyBlueprintResourceSlug(name string) string {
+// legacyBlueprintResourceSlugs are the names earlier mappings gave name: the
+// one before w4/385, which dropped accented letters and gave every name with
+// no a–z or 0–9 the one name "resource", and the one before w6/465, which gave
+// such a name "resource-<hash>". A service created under either keeps its
+// name; the Blueprint plan still finds it (workspaceSnapshot.services).
+func legacyBlueprintResourceSlugs(name string) []string {
 	if appv1alpha1.ValidResourceName(name) {
-		return name
+		return []string{name}
 	}
-	slug := asciiSlug(strings.ToLower(name))
-	if slug == "" {
-		slug = "resource"
+	if slug := asciiSlug(strings.ToLower(name)); slug != "" {
+		return []string{capResourceSlug(name, slug)}
 	}
-	return capResourceSlug(name, slug, false)
+	slugs := []string{"resource"}
+	if foldedSlug(name) == "" {
+		slugs = append(slugs, "resource-"+slugHash(name))
+	}
+	return slugs
 }
 
 // foldedSlug is name's slug with accents folded onto their base letters
@@ -94,42 +119,32 @@ func asciiSlug(lower string) string {
 	return strings.TrimRight(b.String(), "-")
 }
 
-// capResourceSlug applies the name-specific fallbacks: a name with nothing
-// left takes "resource-<hash of the name>" so two different non-Latin names
-// stay distinct and one name stays stable, and a slug past the cap keeps its
-// start plus that hash.
-func capResourceSlug(name, slug string, hashEmpty bool) string {
-	sum := func() string { return fmt.Sprintf("%x", sha256.Sum256([]byte(name)))[:6] }
-	if slug == "" && hashEmpty {
-		return "resource-" + sum()
-	}
-	if len(slug) > appv1alpha1.MaxResourceNameLength {
-		hash := sum()
-		slug = strings.TrimRight(slug[:appv1alpha1.MaxResourceNameLength-len(hash)-1], "-") + "-" + hash
-	}
-	return slug
+// slugHash tells apart two names whose slugs are cut to one.
+func slugHash(name string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(name)))[:6]
 }
 
-// serviceNameLabel is the label a service keeps when its free-form name,
-// trimmed, is not itself its resource name, "" when it is. A name that is no
-// valid label is refused with the label rule's own error, and an empty or blank
-// one as a missing name, never with the resource-name rule it was never held to
-// (w4/417).
-func serviceNameLabel(name string) (string, error) {
-	if slugKeepsName(name) {
-		return "", nil
+// capResourceSlug is slug, or, past the resource-name cap, its start plus
+// name's hash.
+func capResourceSlug(name, slug string) string {
+	if len(slug) <= appv1alpha1.MaxResourceNameLength {
+		return slug
 	}
-	label, err := core.CheckLabel("name", name)
-	if err != nil {
+	hash := slugHash(name)
+	return strings.TrimRight(slug[:appv1alpha1.MaxResourceNameLength-len(hash)-1], "-") + "-" + hash
+}
+
+// serviceNameLabel is the label a new service keeps, name as typed, when name
+// is not itself its resource name, "" when it is. Only an empty name is refused
+// (core.CheckTypedName).
+func serviceNameLabel(name string) (string, error) {
+	if err := core.CheckTypedName("name", name); err != nil {
 		return "", err
 	}
-	if label == "" {
-		return "", core.NameRequiredError()
-	}
-	if label == blueprintResourceSlug(name) {
+	if name == blueprintResourceSlug(name) {
 		return "", nil
 	}
-	return label, nil
+	return name, nil
 }
 
 // slugRefNames maps a reference to a service onto the resource name its

@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ExternalLink, Link2, Plus, Server } from "lucide-react";
 import { useApolloClient } from "@apollo/client/react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
@@ -133,7 +134,7 @@ export function BuildSourceServicesTab() {
                         params={{ serviceId: link.id }}
                         className="truncate font-medium hover:underline"
                       >
-                        {svc?.name ?? link.name}
+                        {shownName(svc?.name ?? link.name, link.id)}
                       </Link>
                       {typeKey ? (
                         <Badge variant="outline">
@@ -180,7 +181,7 @@ export function BuildSourceServicesTab() {
                     <BuildSourceServiceDeployRowMenu
                       buildSource={buildSource}
                       serviceId={link.id}
-                      serviceName={svc?.name ?? link.name}
+                      serviceName={shownName(svc?.name ?? link.name, link.id)}
                       service={svc}
                       busy={deploy.busy}
                       onDeployLatest={deploy.deployLatest}

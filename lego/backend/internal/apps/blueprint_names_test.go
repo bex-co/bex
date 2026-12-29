@@ -66,13 +66,11 @@ func TestBlueprintResourceSlugIsStableValidAndKeepsResourceNames(t *testing.T) {
 	if label, _ := serviceNameLabel("pgAdmin"); label != "pgAdmin" {
 		t.Error("only a name that is not already a resource name keeps a display name")
 	}
-	// The label is stored trimmed, so a name that differs from its resource
-	// name by edge spaces alone has none.
-	if label, _ := serviceNameLabel(" My API "); label != "My API" {
-		t.Errorf("label of a padded free-form name = %q, want My API", label)
-	}
-	if label, _ := serviceNameLabel(" api "); label != "" {
-		t.Errorf("label of a padded resource name = %q, want none", label)
+	// The label is the name as typed, edge spaces included (w6/465).
+	for _, name := range []string{" My API ", " api ", " "} {
+		if label, err := serviceNameLabel(name); label != name || err != nil {
+			t.Errorf("serviceNameLabel(%q) = %q, %v; want the name as typed", name, label, err)
+		}
 	}
 }
 
@@ -211,15 +209,16 @@ func TestCreateCollapsesAHyphenRunAndKeepsTheTypedName(t *testing.T) {
 	}
 }
 
-// w4/385: a name with nothing in a–z or 0–9 no longer collapses onto one fixed
-// resource name, so a workspace can hold several.
+// A name with nothing in a–z or 0–9 maps onto ten characters drawn from it, as
+// Render gives such a name a random slug of ten (read live 2026-12-28, w6/465),
+// so a workspace can hold several (w4/385) and a Blueprint finds its own again.
 func TestBlueprintResourceSlugGivesNonLatinNamesDistinctStableNames(t *testing.T) {
-	names := []string{"日本語のみ", "中文名", "🚀🚀", "__"}
+	names := []string{"日本語のみ", "中文名", "🚀🚀", "__", " ", "\t", strings.Repeat(" ", 300)}
 	seen := map[string]string{}
 	for _, name := range names {
 		slug := blueprintResourceSlug(name)
-		if !appv1alpha1.ValidResourceName(slug) || !strings.HasPrefix(slug, "resource-") {
-			t.Errorf("blueprintResourceSlug(%q) = %q, want a valid resource-<hash> name", name, slug)
+		if !appv1alpha1.ValidResourceName(slug) || len(slug) != 10 {
+			t.Errorf("blueprintResourceSlug(%q) = %q, want a valid name of ten characters", name, slug)
 		}
 		if other, dup := seen[slug]; dup {
 			t.Errorf("%q and %q both map to %q", name, other, slug)
@@ -229,8 +228,14 @@ func TestBlueprintResourceSlugGivesNonLatinNamesDistinctStableNames(t *testing.T
 			t.Errorf("blueprintResourceSlug(%q) is not stable", name)
 		}
 	}
-	if got := legacyBlueprintResourceSlug("中文名"); got != "resource" {
-		t.Errorf("legacy mapping = %q, want resource", got)
+	// The dashboard's preview derives the same (resource-slug.test.ts).
+	for name, want := range map[string]string{" ": "czpzvtwdfh", "日本語のみ": "y2u9b78g9b", "🚀🚀": "zi8m4jtfk8"} {
+		if slug := blueprintResourceSlug(name); slug != want {
+			t.Errorf("blueprintResourceSlug(%q) = %q, want %q", name, slug, want)
+		}
+	}
+	if got := legacyBlueprintResourceSlugs("中文名"); len(got) != 2 || got[0] != "resource" || !strings.HasPrefix(got[1], "resource-") {
+		t.Errorf("legacy mappings = %q, want resource and resource-<hash>", got)
 	}
 }
 
@@ -265,53 +270,89 @@ func TestCreateKeepsSeveralNonLatinNamesAndNamesTheTypedNameOnAConflict(t *testi
 		}
 	}
 	_, err := svc.Create(ctx, CreateRequest{Name: "中文名", Image: "nginx:1"})
-	if err == nil || !strings.Contains(err.Error(), `"中文名"`) || !strings.Contains(err.Error(), "maps to resource name") {
-		t.Fatalf("duplicate create error = %v, want one naming the typed name and its resource name", err)
+	if err == nil || err.Error() != errServiceNameInUse("中文名").Error() {
+		t.Fatalf("duplicate create error = %v, want one naming the typed name", err)
 	}
 }
 
-// A free-form service name is held to the label rule, never the resource-name
-// rule it is mapped onto: an over-long or control-character name gets the
-// label's own refusal, and an empty or blank one a missing-name refusal
-// (w4/417).
-func TestCreateRefusesAServiceNameWithTheLabelRule(t *testing.T) {
+// A service is created under any name but an empty one, kept as typed beside a
+// resource name derived from it (w4/417, w6/465).
+func TestCreateKeepsAnyNameButAnEmptyOne(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
-		name, code string
+		name, resource string // resource "" is any valid resource name
 	}{
-		{strings.Repeat("é", 100), ""},
-		{strings.Repeat("x ", 50), ""},
-		{"café ☕ api", ""},
-		{strings.Repeat("é", 101), "DISPLAY_NAME_TOO_LONG"},
-		{strings.Repeat("x ", 51), "DISPLAY_NAME_TOO_LONG"},
-		{"line1\nline2", "DISPLAY_NAME_CONTROL_CHARACTER"},
-		{"", "RESOURCE_NAME_INVALID"},
-		{" ", "RESOURCE_NAME_INVALID"},
+		{"café ☕ api", "cafe-api"},
+		{" parity-probe ", "parity-probe"},
+		{"line1\nline2", "line1-line2"},
+		{"\x1b[31mred\tapi", "31mred-api"},
+		{"<img src=x>", "img-src-x"},
+		{" ", ""},
+		{strings.Repeat("a", 101), ""},
+		{strings.Repeat("x ", 150), ""},
 	} {
 		svc, _ := newService(nil)
 		v, err := svc.Create(ctx, CreateRequest{Name: tc.name, Image: "nginx:1", DryRun: true})
-		var coded *core.CodedError
-		switch {
-		case tc.code == "" && err != nil:
-			t.Errorf("Create(%q) = %v, want accepted", tc.name, err)
-		case tc.code != "" && (!errors.As(err, &coded) || coded.Code != tc.code):
-			t.Errorf("Create(%q) = %v, want %s", tc.name, err, tc.code)
-		case tc.code != "" && strings.Contains(err.Error(), "at most 30"):
-			t.Errorf("Create(%q) refused with the resource-name rule: %v", tc.name, err)
+		if err != nil || renderServiceName(v) != tc.name || !appv1alpha1.ValidResourceName(v.Name) || (tc.resource != "" && v.Name != tc.resource) {
+			t.Errorf("Create(%q) = %q under resource name %q, %v; want the name as typed under %q", tc.name, renderServiceName(v), v.Name, err, tc.resource)
 		}
-		if tc.name == "café ☕ api" && v.Name != "cafe-api" {
-			t.Errorf("Create(café ☕ api) name = %q, want the slug cafe-api", v.Name)
-		}
+	}
+	svc, _ := newService(nil)
+	var coded *core.CodedError
+	if _, err := svc.Create(ctx, CreateRequest{Image: "nginx:1", DryRun: true}); !errors.As(err, &coded) || coded.Code != "RESOURCE_NAME_INVALID" {
+		t.Errorf("Create with an empty name = %v, want RESOURCE_NAME_INVALID", err)
 	}
 }
 
-// A Blueprint service name passes the same label rule.
-func TestBlueprintRefusesAnOverlongServiceNameWithTheLabelRule(t *testing.T) {
+// A Blueprint takes the same names, for all three kinds, and a second sync finds
+// what the first made (w6/465).
+func TestBlueprintKeepsNamesAsTyped(t *testing.T) {
+	long := strings.Repeat("a", 101)
+	manifest := `services:
+  - {name: " ", type: web, runtime: image, image: {url: nginx:alpine}}
+  - {name: " web ", type: web, runtime: image, image: {url: nginx:alpine}}
+  - {name: "tab\there", type: web, runtime: image, image: {url: nginx:alpine}}
+  - {name: ` + long + `, type: web, runtime: image, image: {url: nginx:alpine}}
+  - {name: " ", type: keyvalue, ipAllowList: []}
+  - {name: " cache ", type: keyvalue, ipAllowList: []}
+databases:
+  - {name: " "}
+  - {name: " orders "}
+`
 	svc, _ := newService(nil)
-	manifest := "services:\n  - name: " + strings.Repeat("a", 101) + "\n    type: web\n    runtime: image\n    image: {url: nginx:alpine}\n"
-	validation, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
-	if err != nil || validation.Valid || len(validation.Errors) != 1 || !strings.Contains(validation.Errors[0].Error, "at most 100") {
-		t.Fatalf("validation = %+v, %v; want the label rule's refusal", validation, err)
+	ctx := context.Background()
+	first, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest})
+	if err != nil {
+		t.Fatalf("DeployStack: %v", err)
+	}
+	names := func(res StackResult) (services, databases, keyValues []string) {
+		for _, v := range res.Services {
+			services = append(services, renderServiceName(v))
+		}
+		for _, d := range res.Databases {
+			databases = append(databases, d.Name+"="+d.ID)
+		}
+		for _, kv := range res.KeyValues {
+			keyValues = append(keyValues, kv.Name+"="+kv.ID)
+		}
+		slices.Sort(services)
+		return services, databases, keyValues
+	}
+	services, databases, keyValues := names(first)
+	if want := []string{" ", " web ", long, "tab\there"}; !slices.Equal(services, want) {
+		t.Fatalf("services = %q, want %q", services, want)
+	}
+	if len(databases) != 2 || len(keyValues) != 2 || !strings.HasPrefix(databases[0], " =dpg-") || !strings.HasPrefix(databases[1], " orders =dpg-") ||
+		!strings.HasPrefix(keyValues[0], " =red-") || !strings.HasPrefix(keyValues[1], " cache =red-") {
+		t.Fatalf("datastores = %q, %q; want the names as typed", databases, keyValues)
+	}
+	second, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest})
+	if err != nil {
+		t.Fatalf("second DeployStack: %v", err)
+	}
+	s2, d2, k2 := names(second)
+	if !slices.Equal(s2, services) || !slices.Equal(d2, databases) || !slices.Equal(k2, keyValues) {
+		t.Fatalf("a second sync answers %q %q %q, want %q %q %q", s2, d2, k2, services, databases, keyValues)
 	}
 }
 

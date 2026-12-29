@@ -107,8 +107,8 @@ func TestRenderMCPDatastoreCreateToolsRelayABlankName(t *testing.T) {
 	// GraphQL, whose creates share the tools' service methods, keeps bex's
 	// sentence.
 	checkGraphQLRefusals(t, h, map[string]string{
-		`createDatabase(name: "", version: "16", region: "mars")`: "name must be a non-empty label without leading or trailing spaces",
-		`createKeyValue(name: "", region: "mars")`:                "name must be a non-empty label without leading or trailing spaces",
+		`createDatabase(name: "", version: "16", region: "mars")`: "name must not be empty",
+		`createKeyValue(name: "", region: "mars")`:                "name must not be empty",
 	})
 }
 
@@ -123,7 +123,7 @@ func TestRenderMCPDatastoreCreateToolsRelayABlankName(t *testing.T) {
 // environment (TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords
 // has one that names nothing) and the instance count, and before the secret
 // files. A name left out answers the handler's `required parameter not
-// present: name`, and one of spaces keeps bex's words.
+// present: name`.
 func TestRenderMCPServiceCreateToolsRelayAnEmptyName(t *testing.T) {
 	base := &core.Base{Client: fakeClient(), Namespace: "default"}
 	srv := NewServer(base, Deps{})
@@ -133,7 +133,6 @@ func TestRenderMCPServiceCreateToolsRelayAnEmptyName(t *testing.T) {
 		leftOut  = "required parameter not present: name"
 		mistyped = "parameter name is not of expected type: string"
 		blankEnv = "bad request: environmentId must name an environment; leave it out to create it in none"
-		spaces   = "RESOURCE_NAME_INVALID: name must be a non-empty label without leading or trailing spaces"
 	)
 	const repo = "https://github.com/acme/app"
 	for tool, creates := range map[string]map[string]any{
@@ -152,7 +151,6 @@ func TestRenderMCPServiceCreateToolsRelayAnEmptyName(t *testing.T) {
 			{"after a blank environment", map[string]any{"name": "", "environmentId": ""}, blankEnv},
 			{"left out", nil, leftOut},
 			{"mistyped", map[string]any{"name": 7}, mistyped},
-			{"spaces", map[string]any{"name": " "}, spaces},
 		} {
 			args := maps.Clone(creates)
 			maps.Copy(args, call.more)

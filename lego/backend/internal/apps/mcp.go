@@ -136,7 +136,7 @@ type scaleArgs struct {
 // internal/api/mcp_parity_ledger_test.go.
 type updateServiceArgs struct {
 	ServiceID   string  `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
-	DisplayName *string `json:"displayName,omitempty" jsonschema:"the human-facing service label; empty clears it and falls back to the immutable service name"`
+	DisplayName *string `json:"displayName,omitempty" jsonschema:"the service's name, kept exactly as sent and never empty; its id, slug and URL stay as they are"`
 	// Plan is a BILLING change: the next deploy resizes the instances, and the
 	// workspace is charged at the new rate from then (w6/m609). Folded from
 	// update_service_plan (w1/m74) because REST carries it in the same PATCH
@@ -256,7 +256,7 @@ func (a *maintenanceModeArg) toView() *MaintenanceModeView {
 // (w8/152, ADR128).
 type createWebServiceArgs struct {
 	EnvironmentID        *string         `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project; an empty value is refused"`
-	Name                 string          `json:"name" jsonschema:"A unique name for your service, at most 100 characters. This will be used to generate the service's URL if it is public."`
+	Name                 string          `json:"name" jsonschema:"A unique name for your service. This will be used to generate the service's URL if it is public."`
 	Type                 string          `json:"type,omitempty" jsonschema:"service type: web_service (default), private_service, or background_worker. Use create_cron_job for a cron_job"`
 	Repo                 *string         `json:"repo,omitempty" jsonschema:"git repository URL to build from (build-from-git); omit if using image or buildSourceId"`
 	Image                string          `json:"image,omitempty" jsonschema:"a prebuilt OCI image to run directly; omit if using repo or buildSourceId"`
@@ -825,7 +825,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 // (a cron runs its command to completion on the schedule, not as a server).
 type createCronJobArgs struct {
 	EnvironmentID        *string `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project; an empty value is refused"`
-	Name                 string  `json:"name" jsonschema:"A unique name for your cron job, at most 100 characters."`
+	Name                 string  `json:"name" jsonschema:"A unique name for your cron job."`
 	Schedule             string  `json:"schedule" jsonschema:"the cron schedule (standard 5-field crontab, e.g. '0 * * * *')"`
 	Command              string  `json:"command,omitempty" jsonschema:"overrides the image's default entrypoint for each run under /bin/sh, e.g. 'npm run report'; omit to run the image's own command. A native runtime takes startCommand instead and runs it in Bash. Do not combine with dockerCommand, or with startCommand except with runtime docker, which ignores startCommand"`
 	Repo                 *string `json:"repo,omitempty" jsonschema:"git repository URL to build from (build-from-git); omit if using image or buildSourceId"`
@@ -1096,7 +1096,7 @@ type staticHeaderArg struct {
 // upstream args (w2/m91).
 type createStaticSiteArgs struct {
 	EnvironmentID      *string                 `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project; an empty value is refused"`
-	Name               string                  `json:"name" jsonschema:"A unique name for your service, at most 100 characters. This will be used to generate the service's URL if it is public."`
+	Name               string                  `json:"name" jsonschema:"A unique name for your service. This will be used to generate the service's URL if it is public."`
 	Repo               *string                 `json:"repo,omitempty" jsonschema:"git repository URL to build from"`
 	Branch             string                  `json:"branch,omitempty" jsonschema:"branch to track; omitted or empty, the repository's default branch"`
 	RootDir            *string                 `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos, relative to the repository root and not starting with / (omit for the repo root)"`

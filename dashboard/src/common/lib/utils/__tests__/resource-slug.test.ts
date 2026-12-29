@@ -37,17 +37,19 @@ describe("resourceSlug (w5/m153, blueprintResourceSlug's rule)", () => {
     await expect(resourceSlug(name)).resolves.toBe(want);
   });
 
-  it("gives a name with no Latin letters or digits its own stable resource name (w4/385)", async () => {
-    const names = ["日本語のみ", "中文名", "🚀🚀", "!!!"];
-    const slugs = new Set<string>();
-    for (const name of names) {
+  // Ten characters drawn from the name (w6/465), as blueprint_names_test.go
+  // pins them.
+  it.each([
+    [" ", "czpzvtwdfh"],
+    ["日本語のみ", "y2u9b78g9b"],
+    ["🚀🚀", "zi8m4jtfk8"],
+  ])(
+    "gives %j, with no Latin letter or digit, its own resource name",
+    async (name, want) => {
       expect(shortResourceSlug(name)).toBeNull();
-      const slug = await resourceSlug(name);
-      expect(slug).toBe(`resource-${sum(name)}`);
-      slugs.add(slug);
-    }
-    expect(slugs.size).toBe(names.length);
-  });
+      await expect(resourceSlug(name)).resolves.toBe(want);
+    },
+  );
 
   it("caps a slug over 30 characters at 23 plus a sha256 suffix of the original", async () => {
     const name = "Customer Billing Reconciliation Worker";

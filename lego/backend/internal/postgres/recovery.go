@@ -530,9 +530,6 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	if req.Name == "" {
 		return PostgresView{}, fmt.Errorf("%w: name (the new instance) is required", core.ErrBadRequest)
 	}
-	if err := core.CheckDatastoreName(req.Name); err != nil {
-		return PostgresView{}, err
-	}
 	if req.Name == src.Spec.Name {
 		return PostgresView{}, fmt.Errorf("%w: recover creates a NEW instance; name must differ from the source", core.ErrBadRequest)
 	}

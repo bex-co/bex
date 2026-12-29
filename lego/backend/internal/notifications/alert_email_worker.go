@@ -521,7 +521,8 @@ func (w *AlertEmailWorker) dashboardURL(st store.AlertEmailStream) string {
 // naming how many failures occurred and when.
 func alertEmail(st store.AlertEmailStream, url string) (string, email.Message) {
 	var title, lead, cta string
-	name := st.ResourceName
+	// The leads quote the name, which escapes it; a subject line is short.
+	name, printed := core.BoundText(st.ResourceName, core.PrintedNameMaxBytes), core.PrintedName(st.ResourceName)
 	switch st.Event {
 	case store.AlertEmailServerFailed:
 		title, cta = "Service unavailable", "View events"
@@ -551,13 +552,13 @@ func alertEmail(st store.AlertEmailStream, url string) (string, email.Message) {
 		title, cta = "Blueprint sync failed", "View Blueprint"
 		lead = fmt.Sprintf("A sync of the Blueprint %q failed. Its resources may not match the Blueprint file.", name)
 	}
-	subject := fmt.Sprintf("%s: %s", title, name)
+	subject := fmt.Sprintf("%s: %s", title, printed)
 	msg := email.Message{Paragraphs: []string{lead}}
 	if detail := strings.TrimSpace(st.Detail); detail != "" {
 		msg.Paragraphs = append(msg.Paragraphs, detail)
 	}
 	if st.PendingCount > 1 {
-		subject = fmt.Sprintf("%s: %s (%d times)", title, name, st.PendingCount)
+		subject = fmt.Sprintf("%s: %s (%d times)", title, printed, st.PendingCount)
 		times := slices.SortedFunc(slices.Values(st.Occurrences), func(a, b time.Time) int { return a.Compare(b) })
 		if len(times) > store.AlertEmailOccurrenceCap {
 			times = times[len(times)-store.AlertEmailOccurrenceCap:]

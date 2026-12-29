@@ -197,11 +197,6 @@ const enKeyValue: Record<string, TranslationEntry> = {
     message: "example-key-value-name",
     description: "Create-Key-Value name input placeholder",
   },
-  "keyvalue.fieldNameError": {
-    message:
-      "Enter a name of up to 100 characters, without line breaks or control characters.",
-    description: "Create-Key-Value name validation message",
-  },
   "keyvalue.fieldPlan": {
     message: "Compute Plan",
     description: "Create-Key-Value form field label (plan / tier)",
@@ -751,11 +746,6 @@ const enKeyValue: Record<string, TranslationEntry> = {
     message:
       "A Key Value store with that name already exists in this workspace.",
     description: "Toast when a Key Value rename collides with another name",
-  },
-  "keyvalue.nameInvalid": {
-    message:
-      "Enter a name of up to 100 characters, without line breaks or control characters.",
-    description: "Key Value rename validation message",
   },
   // --- Sidebar and page headings (w3/m649) ---
   "keyvalue.navInfo": {

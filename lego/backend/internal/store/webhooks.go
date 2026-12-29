@@ -1020,7 +1020,9 @@ WITH feed AS (
     FROM agent_session_turn_events e
     WHERE e.workspace_id = ANY($5)
 )
-SELECT cursor_at, key, at, tenant_id, service_id, service_name, source, phase, deploy_id, status, verb, fact_type, reason_code, auto_deploy_enabled, edge_cache_enabled_to, app_id, agent_turn
+-- All workspaces share these pages, and each endpoint and member gets a copy of
+-- the name, which itself has no limit: a whole one could stop every feed.
+SELECT cursor_at, key, at, tenant_id, service_id, left(service_name, 1024), source, phase, deploy_id, status, verb, fact_type, reason_code, auto_deploy_enabled, edge_cache_enabled_to, app_id, agent_turn
 FROM feed
 WHERE (cursor_at, key) > ($1, $2) AND cursor_at <= $3
 ORDER BY cursor_at, key

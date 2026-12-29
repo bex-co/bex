@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { PageScroll } from "@/common/components/page-frame";
 import {
@@ -92,14 +93,17 @@ export const Route = createFileRoute("/databases/$databaseId")({
           fetchPolicy: titleLoaderFetchPolicy(cause),
           errorPolicy: titleLoaderErrorPolicy(cause),
         }),
-      (data) => (data?.database?.name?.trim() ? data.database : null),
+      (data) => (data?.database?.name ? data.database : null),
     ),
   // Each page leads this with its own name (databasePageHead).
   head: ({ loaderData, match }) =>
     titleHead(
       routeResourceTitle(
         loaderData,
-        (database) => [database.name, translatedText("databases.resourceType")],
+        (database) => [
+          shownName(database.name, database.id),
+          translatedText("databases.resourceType"),
+        ],
         RESOURCE_STATE_TITLE_OPTIONS,
       ),
       match,

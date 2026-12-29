@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"time"
@@ -62,6 +63,19 @@ func (c BlueprintResourceClaim) Key() BlueprintResourceKey {
 	return BlueprintResourceKey{Kind: c.Kind, Name: c.Name}
 }
 
+// claimKeyName is the name a claim's row is keyed by, and the full name the row
+// keeps beside a key that is a hash of it ("" beside any other): the primary key
+// is an index (indexedNameMaxBytes).
+func claimKeyName(name string) (key, fullName string) {
+	if len(name) <= indexedNameMaxBytes {
+		return name, ""
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(name))), name
+}
+
+// claimedName reads a row's name back.
+const claimedName = "COALESCE(NULLIF(full_name, ''), name)"
+
 // ErrBlueprintResourceConflict wraps ErrConflict when another Blueprint already
 // owns the (tenant, kind, name) claim. Callers map it to BLUEPRINT_RESOURCE_CONFLICT.
 var ErrBlueprintResourceConflict = fmt.Errorf("blueprint resource claim conflict: %w", ErrConflict)
@@ -75,10 +89,11 @@ func (s *PGStore) ClaimBlueprintResource(ctx context.Context, tenantID string, k
 	if tenantID == "" || kind == "" || name == "" || blueprintID == "" {
 		return fmt.Errorf("claim blueprint resource: missing identity")
 	}
+	key, fullName := claimKeyName(name)
 	var got string
 	err := s.Pool.QueryRow(ctx, `
-		INSERT INTO blueprint_resource_claims (tenant_id, kind, name, blueprint_id)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO blueprint_resource_claims (tenant_id, kind, name, blueprint_id, full_name)
+		VALUES ($1, $2, $3, $4, $6)
 		ON CONFLICT (tenant_id, kind, name) DO UPDATE
 		SET blueprint_id = EXCLUDED.blueprint_id, claimed_at = now(),
 		    resource_id = CASE WHEN blueprint_resource_claims.blueprint_id = EXCLUDED.blueprint_id
@@ -86,7 +101,7 @@ func (s *PGStore) ClaimBlueprintResource(ctx context.Context, tenantID string, k
 		WHERE blueprint_resource_claims.blueprint_id = EXCLUDED.blueprint_id
 		   OR ($5 <> '' AND blueprint_resource_claims.blueprint_id = $5)
 		RETURNING blueprint_id`,
-		tenantID, kind, name, blueprintID, expectedOwner,
+		tenantID, kind, key, blueprintID, expectedOwner, fullName,
 	).Scan(&got)
 	if err == nil {
 		if got != blueprintID {
@@ -181,17 +196,18 @@ func (s *PGStore) RecordBlueprintResourceID(ctx context.Context, tenantID string
 	if tenantID == "" || kind == "" || name == "" || blueprintID == "" || resourceID == "" {
 		return fmt.Errorf("record blueprint resource id: missing identity")
 	}
+	key, _ := claimKeyName(name)
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE blueprint_resource_claims SET resource_id = $5
 		WHERE tenant_id = $1 AND kind = $2 AND name = $3 AND blueprint_id = $4 AND resource_id <> $5`,
-		tenantID, kind, name, blueprintID, resourceID)
+		tenantID, kind, key, blueprintID, resourceID)
 	return err
 }
 
 // ListBlueprintResourceClaims returns claims owned by blueprintID.
 func (s *PGStore) ListBlueprintResourceClaims(ctx context.Context, tenantID, blueprintID string) ([]BlueprintResourceClaim, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT tenant_id, kind, name, blueprint_id, resource_id, claimed_at
+		SELECT tenant_id, kind, `+claimedName+`, blueprint_id, resource_id, claimed_at
 		FROM blueprint_resource_claims
 		WHERE tenant_id = $1 AND blueprint_id = $2
 		ORDER BY kind, name`, tenantID, blueprintID)
@@ -221,7 +237,7 @@ type BlueprintResourceKey struct {
 // query rather than one per declared resource (w5/114).
 func (s *PGStore) BlueprintResourceOwners(ctx context.Context, tenantID string) (map[BlueprintResourceKey]string, error) {
 	rows, err := s.Pool.Query(ctx,
-		`SELECT kind, name, blueprint_id FROM blueprint_resource_claims WHERE tenant_id = $1`, tenantID)
+		`SELECT kind, `+claimedName+`, blueprint_id FROM blueprint_resource_claims WHERE tenant_id = $1`, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -240,10 +256,11 @@ func (s *PGStore) BlueprintResourceOwners(ctx context.Context, tenantID string) 
 
 // GetBlueprintResourceOwner returns the owning blueprint id, or "" if unclaimed.
 func (s *PGStore) GetBlueprintResourceOwner(ctx context.Context, tenantID string, kind BlueprintClaimKind, name string) (string, error) {
+	key, _ := claimKeyName(name)
 	var owner string
 	err := s.Pool.QueryRow(ctx,
 		`SELECT blueprint_id FROM blueprint_resource_claims WHERE tenant_id = $1 AND kind = $2 AND name = $3`,
-		tenantID, kind, name,
+		tenantID, kind, key,
 	).Scan(&owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
@@ -260,9 +277,10 @@ func (s *PGStore) GetBlueprintResourceOwner(ctx context.Context, tenantID string
 // undo that takeover. A row already owned by someone else is a no-op, which is
 // the correct outcome — this blueprint no longer manages it either way.
 func (s *PGStore) ReleaseBlueprintResourceClaim(ctx context.Context, tenantID string, kind BlueprintClaimKind, name, blueprintID string) error {
+	key, _ := claimKeyName(name)
 	_, err := s.Pool.Exec(ctx,
 		`DELETE FROM blueprint_resource_claims
 		 WHERE tenant_id = $1 AND kind = $2 AND name = $3 AND blueprint_id = $4`,
-		tenantID, kind, name, blueprintID)
+		tenantID, kind, key, blueprintID)
 	return err
 }

@@ -3,6 +3,7 @@ import { useApolloClient } from "@apollo/client/react";
 import type { DocumentNode } from "graphql";
 import { Check, Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -237,8 +238,11 @@ export function BulkLifecycleDialog({
             >
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate font-medium" title={target.name}>
-                    {target.name}
+                  <span
+                    className="truncate font-medium"
+                    title={shownName(target.name, target.id)}
+                  >
+                    {shownName(target.name, target.id)}
                   </span>
                   <ResourceTypeBadge kind={target.kind} />
                 </div>
@@ -267,7 +271,7 @@ export function BulkLifecycleDialog({
                   size="sm"
                   disabled={running}
                   aria-label={t("projects.bulkRetryRow", {
-                    name: target.name,
+                    name: shownName(target.name, target.id),
                   })}
                   onClick={() => void run([target])}
                 >

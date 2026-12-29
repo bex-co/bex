@@ -48,7 +48,7 @@ var deliveryPayloadCases = []struct {
 	{"JSON but not an object", `["deploy_ended"]`, ""},
 	{"data is the wrong JSON type", `{"data":"srv-api"}`, ""},
 	{"serviceName is the wrong JSON type", `{"data":{"serviceName":42}}`, ""},
-	{"blank recorded name", `{"data":{"serviceName":"   "}}`, ""},
+	{"blank recorded name", `{"data":{"serviceName":"   "}}`, "   "}, // as typed (w6/465)
 }
 
 // TestDeliveryReadsAgreeOnRecordedServiceName is w2/m96/t004's contract: the

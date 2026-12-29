@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState } from "react";
 import { Loader2, ShieldCheck } from "lucide-react";
 import { useMutation } from "@apollo/client/react";
@@ -124,21 +125,27 @@ export function HAPanel({ database, refetch }: HAPanelProps) {
   async function handleFailover() {
     try {
       await failover({ variables: { id: database.id } });
-      toast.success(t("databases.haFailoverSuccess", { name: database.name }));
+      toast.success(
+        t("databases.haFailoverSuccess", {
+          name: shownName(database.name, database.id),
+        }),
+      );
       setConfirmOpen(false);
       refetch();
     } catch (err) {
       toast.error(
         mutationErrorMessage(
           err,
-          t("databases.haFailoverError", { name: database.name }),
+          t("databases.haFailoverError", {
+            name: shownName(database.name, database.id),
+          }),
         ),
       );
     }
   }
 
   async function handleSetHighAvailability(enabled: boolean) {
-    const params = { name: database.name };
+    const params = { name: shownName(database.name, database.id) };
     try {
       await setHighAvailability({ variables: { id: database.id, enabled } });
       toast.success(
@@ -229,7 +236,9 @@ export function HAPanel({ database, refetch }: HAPanelProps) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {t("databases.haFailoverConfirmTitle", { name: database.name })}
+              {t("databases.haFailoverConfirmTitle", {
+                name: shownName(database.name, database.id),
+              })}
             </DialogTitle>
             <DialogDescription>
               {t("databases.haFailoverConfirmBody")}
@@ -255,7 +264,7 @@ export function HAPanel({ database, refetch }: HAPanelProps) {
         }}
         title={t(
           haTarget ? "databases.haEnableTitle" : "databases.haDisableTitle",
-          { name: database.name },
+          { name: shownName(database.name, database.id) },
         )}
         description={
           haTarget

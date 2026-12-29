@@ -2,6 +2,7 @@ import { AlertTriangle, Loader2 } from "lucide-react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { ResourceRow } from "@/features/projects/types";
+import { shownName } from "@/common/lib/utils/shown-name";
 
 export interface BuildSourceProtectedMoveDialogProps {
   open: boolean;
@@ -58,11 +59,14 @@ export function BuildSourceProtectedMoveDialog({
       onConfirm={() => void onConfirm()}
     >
       <ul className="max-h-40 list-disc space-y-1 overflow-y-auto pl-5 text-sm font-medium text-foreground">
-        {services.map((service) => (
-          <li key={service.id} className="truncate" title={service.name}>
-            {service.name}
-          </li>
-        ))}
+        {services.map((service) => {
+          const label = shownName(service.name, service.id);
+          return (
+            <li key={service.id} className="truncate" title={label}>
+              {label}
+            </li>
+          );
+        })}
       </ul>
 
       <div

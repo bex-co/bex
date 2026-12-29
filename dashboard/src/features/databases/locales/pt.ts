@@ -24,8 +24,6 @@ const ptDatabases: Record<string, string> = {
     "Provisione uma instância gerenciada do PostgreSQL.",
   "databases.fieldName": "Nome",
   "databases.fieldNamePlaceholder": "my-database",
-  "databases.fieldNameError":
-    "Informe um nome de até 100 caracteres, sem quebras de linha ou caracteres de controle.",
   "databases.fieldDatabaseName": "Banco de dados",
   "databases.fieldDatabaseNamePlaceholder": "orders_data",
   "databases.fieldDatabaseUser": "Usuário",

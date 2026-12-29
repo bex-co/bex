@@ -24,22 +24,21 @@ import (
 )
 
 // TestBlueprintDatastoreNameAcceptsResourceIDShape: databases[].name and a
-// keyvalue service name are free-form labels, as on Render, even when shaped
-// like a resource ID (w5/m118 reversed w8/049). A padded name is still refused
-// at parse, with the code the direct APIs return.
+// keyvalue service name are kept as typed, as on Render, one shaped like a
+// resource ID (w5/m118 reversed w8/049), padded or blank included. An empty one
+// is refused at parse.
 func TestBlueprintDatastoreNameAcceptsResourceIDShape(t *testing.T) {
-	for _, name := range []string{"orders", "dpg-zzzzzzzzzzzzzzzzzzzz"} {
+	for _, name := range []string{"orders", "dpg-zzzzzzzzzzzzzzzzzzzz", " orders", " "} {
 		if _, err := parseDatabase(bexDatabase{Name: name}); err != nil {
 			t.Errorf("parseDatabase(%q) = %v, want accepted", name, err)
 		}
 	}
-	for _, name := range []string{"cache", "srv-zzzzzzzzzzzzzzzzzzzz"} {
+	for _, name := range []string{"cache", "srv-zzzzzzzzzzzzzzzzzzzz", " cache", " "} {
 		if _, err := parseKeyValue(bexService{Name: name, Type: "keyvalue"}); err != nil {
 			t.Errorf("parseKeyValue(%q) = %v, want accepted", name, err)
 		}
 	}
-	var coded *core.CodedError
-	if _, err := parseDatabase(bexDatabase{Name: " orders"}); !errors.As(err, &coded) || coded.Code != "RESOURCE_NAME_INVALID" {
-		t.Errorf("parseDatabase(padded) = %v, want RESOURCE_NAME_INVALID", err)
+	if _, err := parseDatabase(bexDatabase{}); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("parseDatabase(empty) = %v, want a bad request", err)
 	}
 }

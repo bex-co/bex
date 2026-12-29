@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { PlanCatalogUnavailable } from "@/common/components/plan-catalog-unavailable";
@@ -501,7 +502,9 @@ function StorageRow({
           >
             <DialogHeader>
               <DialogTitle>
-                {t("databases.storageEditTitle", { name: database.name })}
+                {t("databases.storageEditTitle", {
+                  name: shownName(database.name, database.id),
+                })}
               </DialogTitle>
               <DialogDescription>
                 {t("databases.storageEditBody", {

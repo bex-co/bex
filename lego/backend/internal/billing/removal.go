@@ -144,7 +144,7 @@ func newPaymentMethodInUseError(resources []BilledResource) *core.CodedError {
 			names = append(names, fmt.Sprintf("and %d more", len(resources)-namedInRefusal))
 			break
 		}
-		names = append(names, fmt.Sprintf("%s (%s)", r.Name, strings.ReplaceAll(r.Kind, "_", " ")))
+		names = append(names, fmt.Sprintf("%s (%s)", core.PrintedName(r.Name), strings.ReplaceAll(r.Kind, "_", " ")))
 	}
 	return core.NewConflictError(CodePaymentMethodInUse,
 		message+note+" Still billed: "+strings.Join(names, ", ")+".",

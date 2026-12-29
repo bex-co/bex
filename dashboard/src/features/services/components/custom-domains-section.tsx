@@ -1,5 +1,6 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { SupportLink } from "@/common/components/support-link";
 import { withSupport } from "@/common/lib/with-support";
@@ -1574,7 +1575,7 @@ function DomainHeldBy({ holder }: { holder: DomainHolder }) {
         params={{ serviceId: holder.serviceId }}
         className="font-medium underline underline-offset-2"
       >
-        {holder.serviceName}
+        {shownName(holder.serviceName, holder.serviceId)}
       </Link>
       {after}
     </>

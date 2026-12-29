@@ -294,12 +294,11 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"secretFiles":[{"name":"a/b","content":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: "secretFiles[0].name: invalid secret file name: use " + core.SecretFileNameRule, source: bexRuleW7116},
 		{body: `{"type":"static_site","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{` + badDisk + `}}`, want: "bad request: a static_site cannot have a disk; disks are supported on web services, private services and background workers", source: bexRuleW7M1100},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","plan":"free",` + badDisk + `}}`, want: freeDisk, source: bexRuleW7M1100},
-		// The name, left out or empty; a name of spaces passes it, and bex
-		// refuses it as no label.
+		// The name, left out or empty; any other passes
+		// (TestRenderCreatesPassAnyNameButAnEmptyOne).
 		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"node",` + native + `}}`, want: "Name must not be empty", source: readW6M1169},
 		{body: `{"type":"web_service","name":"","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker"}}`, want: "Name must not be empty", source: readW6M1169},
 		{body: `{"type":"static_site","ownerId":"tea-cli",` + repo + `}`, want: "Name must not be empty", source: readW6M1169},
-		{body: `{"type":"web_service","name":" ","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker"}}`, want: "name must be a non-empty label without leading or trailing spaces", source: bexRuleW6439},
 	})
 
 	// GraphQL keeps bex's words for the repo, the env var's key, its replicas
@@ -346,8 +345,8 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 // w7/116) through the composed server: 400 `name: (<name>) already in use`,
 // before a secret file with no name. The MCP create tools relay it, and
 // GraphQL keeps bex's CONFLICT. A name no service is shown as, which only
-// maps onto another's resource name, is one Render takes, so bex's own refusal
-// of it stays.
+// maps onto another's resource name, is one Render takes, and so does bex
+// (w6/465).
 func TestRenderServiceCreatesAnswerANameInUseInRendersWords(t *testing.T) {
 	inWorkspace := func(name, shown string) *appv1alpha1.App {
 		a := sampleApp(core.CRName("tea-cli", name))
@@ -373,8 +372,10 @@ func TestRenderServiceCreatesAnswerANameInUseInRendersWords(t *testing.T) {
 		{body: body("My API", ""), want: "name: (My API) already in use", source: inferredW7116},
 		{body: body("My API", badFile), want: "name: (My API) already in use", source: inferredW7116},
 		{body: body("free", badFile), want: "empty environment variable key", source: readW7116},
-		{body: body("Web", ""), want: `name "Web" maps to resource name "web", which is already in use`, status: http.StatusConflict, source: bexRuleW7123},
 	})
+	if w := do(t, h, http.MethodPost, "/v1/services", testToken, body("Web", `"dryRun":true,`)); w.Code != http.StatusOK {
+		t.Errorf("a create of Web beside web = %d %s, want it taken", w.Code, w.Body.String())
+	}
 
 	cs := mcpSessionAs(t, srv, "client-1")
 	for tool, args := range map[string]map[string]any{
@@ -389,7 +390,7 @@ func TestRenderServiceCreatesAnswerANameInUseInRendersWords(t *testing.T) {
 	}
 	checkGraphQLRefusals(t, h, map[string]string{
 		`createService(name: "web", image: "nginx:1")`:    `name \"web\" is already in use`,
-		`createService(name: "My API", image: "nginx:1")`: `name \"My API\" maps to resource name \"my-api\", which is already in use`,
+		`createService(name: "My API", image: "nginx:1")`: `name \"My API\" is already in use`,
 	})
 
 	var services appv1alpha1.AppList

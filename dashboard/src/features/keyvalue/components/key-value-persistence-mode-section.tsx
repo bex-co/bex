@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useMemo, useRef, useState } from "react";
 import {
   Card,
@@ -134,7 +135,9 @@ export function KeyValuePersistenceModeSection({
           if (!open && !saving) setPending(null);
         }}
         title={t("keyvalue.persistenceConfirmTitle")}
-        description={t("keyvalue.persistenceConfirmDescription", { name })}
+        description={t("keyvalue.persistenceConfirmDescription", {
+          name: shownName(name, id),
+        })}
         confirmLabel={t("keyvalue.persistenceConfirmAction")}
         phrase={keyValueClearPhrase(name)}
         pending={saving}

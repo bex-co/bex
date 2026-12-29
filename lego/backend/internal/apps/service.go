@@ -2821,8 +2821,8 @@ type CreateRequest struct {
 	unnamedFileAfterWrite bool
 	// noFirstDeploy creates the service with no deploy; Create sets it.
 	noFirstDeploy bool
-	// nameRefusal is bex's own refusal of the name a caller typed
-	// (serviceNameLabel), which create answers after every other argument's.
+	// nameRefusal is the refusal of an empty name (serviceNameLabel), which
+	// create answers after every other argument's.
 	nameRefusal error
 	// adminApp links the new service to the database whose admin app it is
 	// (DeployPostgresAdminApp, w4/m551); never decoded from public input.
@@ -3157,31 +3157,28 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error
 			return AppView{}, core.ErrSecretsUnavailable
 		}
 	}
-	// Render's create takes a free-form name and derives the resource's slug;
-	// a name that is not a resource name becomes the service's label, mapped
-	// onto one as a Blueprint name is (w5/m153).
+	// Render's create takes any name but an empty one, keeps it as typed and
+	// derives the resource's slug; a name that is not a resource name becomes
+	// the service's label, mapped onto one as a Blueprint name is (w5/m153,
+	// w6/465).
 	var label string
 	label, req.nameRefusal = serviceNameLabel(req.Name)
 	req.Name = blueprintResourceSlug(req.Name)
-	// Uniqueness holds the names services are shown as (w8/367): a renamed
-	// service's creation name is free, as on Render, though it stays that
-	// service's resource name. A create under it takes a suffixed resource
-	// name and is labelled with the name typed, as a free-form name is.
+	// Uniqueness holds the names services are shown as (w8/367), compared as
+	// typed: beside `parity-probe`, Render creates ` parity-probe ` (read live
+	// 2026-12-28, w6/465), and a renamed service's creation name is free. A
+	// create whose resource name another service keeps takes a suffixed one and
+	// is labelled with the name typed, as a free-form name is.
 	shown := cmp.Or(label, req.Name)
-	if hidden, err := s.resourceNameHidden(ctx, req.Name, shown); err != nil {
+	if held, err := s.resourceNameHeld(ctx, req.Name, shown); err != nil {
 		return AppView{}, err
-	} else if hidden {
+	} else if held {
 		label, req.Name = shown, suffixedResourceName(req.Name)
 	}
 	req.label = label
 	v, err := s.create(ctx, req)
 	if label != "" && refusesServiceName(err, req.Name) {
-		// Name what the user typed as well as the resource name it maps to.
-		inUse := core.NewConflictError("CONFLICT", fmt.Sprintf("name %q maps to resource name %q, which is already in use", label, req.Name), nil)
-		if names, readErr := s.tenantNames(ctx); readErr == nil && names[label] {
-			return v, &serviceNameInUseError{CodedError: inUse, name: label}
-		}
-		return v, inUse
+		return v, errServiceNameInUse(label) // the name typed, not the resource name it maps to
 	}
 	if err != nil {
 		return v, err
@@ -3292,10 +3289,8 @@ func (s *Service) create(ctx context.Context, req CreateRequest) (AppView, error
 	if err := checkSpecEnv(desired.Env); err != nil {
 		return AppView{}, err
 	}
-	// Last of the arguments: Render's create passes any name but an empty one,
-	// so what it refuses beside a name of spaces, one over 100 characters or
-	// one with a control character answers first (read live 2026-12-25 and
-	// 2026-12-27, w6/439).
+	// Last of the arguments, for GraphQL: a REST or MCP create has refused an
+	// empty name in Render's words and order by now (judgeName, w6/439).
 	if req.nameRefusal != nil {
 		return AppView{}, req.nameRefusal
 	}
@@ -3700,18 +3695,18 @@ func (s *Service) nameHolder(ctx context.Context, tenantID, name string) (*appv1
 	return s.LiveSuccessor(ctx, tenantID, name, holder)
 }
 
-// resourceNameHidden reports whether resource name name is a live service's
-// creation name, hidden since a rename (w8/367): that service is shown as
-// neither name nor shown (the name the create is to show), and no live
-// service is shown as shown. A deleted holder's name is free at once anyway
+// resourceNameHeld reports whether a live service keeps resource name name
+// while none is shown as shown, the name the create is to show: it was renamed
+// (w8/367), or its own name only maps onto the same one, as `parity-probe` and
+// ` parity-probe ` do (w6/465). A deleted holder's name is free at once anyway
 // (w2/m365).
-func (s *Service) resourceNameHidden(ctx context.Context, name, shown string) (bool, error) {
+func (s *Service) resourceNameHeld(ctx context.Context, name, shown string) (bool, error) {
 	tenantID, _ := s.Tenant(ctx)
 	holder, err := s.nameHolder(ctx, tenantID, name)
 	if err != nil || holder == nil || !holder.DeletionTimestamp.IsZero() {
 		return false, err
 	}
-	if displayed := core.DisplayedAppName(holder); displayed == name || displayed == shown {
+	if core.DisplayedAppName(holder) == shown {
 		return false, nil
 	}
 	// Under a suffixed resource name the create meets no holder, so a name
@@ -4283,38 +4278,25 @@ func (s *Service) stampManagedOIDC(ctx context.Context, a *appv1alpha1.App, tena
 // workspace was created as or is displayed as — one wording for a create's
 // plan, its store write and a rename, so a dry-run answers what the call does.
 func errServiceNameInUse(name string) error {
-	return &serviceNameInUseError{
-		CodedError: core.NewConflictError("CONFLICT", fmt.Sprintf("name %q is already in use", name), nil),
-		name:       name,
-	}
+	return core.NewNameInUseError(name, fmt.Sprintf("name %q is already in use", name))
 }
-
-// serviceNameInUseError is bex's CONFLICT for a name another service of the
-// workspace is shown as, carrying that name for renderNameInUse. A free-form
-// name that only maps onto another service's resource name is no such name:
-// Render takes it, so its refusal stays bex's own on every surface.
-type serviceNameInUseError struct {
-	*core.CodedError
-	name string
-}
-
-func (e *serviceNameInUseError) Unwrap() error { return e.CodedError }
 
 // renderNameInUse is Render's service create's answer to a name in use, 400
 // `name: (<name>) already in use`, when that is what err refuses, else nil.
 // REST answers it and the MCP create tools relay it; GraphQL keeps CONFLICT.
 func renderNameInUse(err error) error {
-	var inUse *serviceNameInUseError
+	var inUse *core.NameInUseError
 	if !errors.As(err, &inUse) {
 		return nil
 	}
-	return resourcemeta.ServiceCreateNameInUse(inUse.name)
+	return resourcemeta.ServiceCreateNameInUse(inUse.Name)
 }
 
 // refusesServiceName reports whether err is errServiceNameInUse for name: a
 // create is refused for its resource name or for its label.
 func refusesServiceName(err error, name string) bool {
-	return err != nil && err.Error() == errServiceNameInUse(name).Error()
+	var inUse *core.NameInUseError
+	return errors.As(err, &inUse) && inUse.Name == name
 }
 
 // errClaimServiceDomains wraps a failure to claim a new service's hosts; a
@@ -5867,7 +5849,7 @@ func (s *Service) TriggerCronRun(ctx context.Context, name string, cancelActive 
 	// has landed, so a failure here costs only that run's canceledBy.
 	if replaced != nil {
 		if err := s.recordCronRunCancel(ctx, appID, replaced.ID); err != nil {
-			log.Printf("apps: cron %s: record preempting cancel of %s: %v", name, replaced.ID, err)
+			log.Printf("apps: cron %s: record preempting cancel of %s: %v", a.Name, replaced.ID, err)
 		}
 	}
 	run = CronRunView{ID: runID, Name: jobName, Status: cronRunPending}
@@ -7746,9 +7728,9 @@ func (s *Service) setMaintenanceMode(ctx context.Context, name string, in Mainte
 
 // SetDisplayName changes the human-facing label for an App without changing
 // its immutable Kubernetes object name or any identity derived from that name
-// (including platform hostnames and TLS secret names). Ordinary edge whitespace
-// is trimmed; an empty value clears the label so clients fall back to the
-// immutable Name. Labels must stay single-line and distinct from resource IDs.
+// (including platform hostnames and TLS secret names). The label is kept as
+// typed, as Render's rename keeps a name, and only an empty one is refused
+// (core.CheckTypedName, w6/465).
 //
 // The CR remains the writer of truth — displayName is not projector-owned, so
 // unlike suspend/scale/plan a resync will never revert the patch. The row write
@@ -7761,7 +7743,7 @@ func (s *Service) SetDisplayName(ctx context.Context, name, displayName string) 
 	if err != nil {
 		return AppView{}, err
 	}
-	trimmed, err := checkDisplayName(a, displayNameField, displayName)
+	label, err := checkDisplayName(a, displayNameField, displayName)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -7770,15 +7752,15 @@ func (s *Service) SetDisplayName(ctx context.Context, name, displayName string) 
 		func(ctx context.Context, id string) error {
 			// The store refuses a name another service in the workspace is
 			// shown as (w8/m47, w8/367) — create's rule and answer, naming the
-			// name the service would show (its own for a cleared label).
-			if err := s.Store.SetAppDisplayName(ctx, id, trimmed); errors.Is(err, store.ErrConflict) {
-				return errServiceNameInUse(store.ShownServiceName(trimmed, core.AppPublicName(a)))
+			// name the service would show.
+			if err := s.Store.SetAppDisplayName(ctx, id, label); errors.Is(err, store.ErrConflict) {
+				return errServiceNameInUse(store.ShownServiceName(label, core.AppPublicName(a)))
 			} else if err != nil {
 				return err
 			}
 			return nil
 		},
-		func(a *appv1alpha1.App) { a.Spec.DisplayName = trimmed })
+		func(a *appv1alpha1.App) { a.Spec.DisplayName = label })
 	if err != nil {
 		return AppView{}, err
 	}
@@ -7792,19 +7774,21 @@ func (s *Service) SetDisplayName(ctx context.Context, name, displayName string) 
 // (ServicePatch.DisplayNameKey).
 const displayNameField = "displayName"
 
-// checkDisplayName is the label a stores for value. A value that shows the
-// name a already shows is no rename and keeps a's own label, "" included: a
-// PATCH may repeat the name it read of a service that has none.
-// field is the name the write sent it as, for the refusal.
+// checkDisplayName is the label a stores for value, which may not be empty. A
+// value that shows the name a already shows is no rename and keeps a's own
+// label, "" included: a PATCH may repeat the name it read of a service that has
+// none. field is the name the write sent it as, for the refusal.
 func checkDisplayName(a *appv1alpha1.App, field, value string) (string, error) {
 	if err := core.NotFoundIfDeleting(a); err != nil {
 		return "", err
 	}
-	label, err := core.CheckLabel(field, value)
-	if err == nil && store.ShownServiceName(label, core.AppPublicName(a)) == core.DisplayedAppName(a) {
-		label = a.Spec.DisplayName
+	if err := core.CheckTypedName(field, value); err != nil {
+		return "", err
 	}
-	return label, err
+	if value == core.DisplayedAppName(a) {
+		return a.Spec.DisplayName, nil
+	}
+	return value, nil
 }
 
 // The REST resume's refusals (w5/m776). Render's API resumes a service only
@@ -7894,7 +7878,7 @@ func (s *Service) suspend(ctx context.Context, name string, anySuspendedNoOp boo
 	// crash loop's the ended Resume logged lifted is logged back (w5/203).
 	if appID := managedAppID(a); kept != "" && s.EventFacts != nil && appID != "" {
 		if _, err := s.EventFacts.InsertServiceEventFact(ctx, store.ResumeKeptHoldFact(appID, resume, kept, now)); err != nil {
-			log.Printf("apps: %s: log the suspender a resume keeps: %v", name, err)
+			log.Printf("apps: %s: log the suspender a resume keeps: %v", a.Name, err)
 		}
 	}
 	// A service that was running stops: logged after the audit row, so the
@@ -8118,7 +8102,7 @@ func (s *Service) logSuspensionChange(ctx context.Context, name string, a *appv1
 	}
 	if appID := managedAppID(a); appID != "" {
 		if err := marker.RecordServiceSuspensionChange(ctx, appID, suspended, s.Now()); err != nil {
-			log.Printf("apps: %s: %v", name, err)
+			log.Printf("apps: %s: %v", a.Name, err)
 		}
 	}
 }

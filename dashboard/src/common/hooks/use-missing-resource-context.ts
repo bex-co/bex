@@ -1,4 +1,5 @@
 import { useFragment } from "@apollo/client/react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import {
   EnvironmentFieldsFragmentDoc,
   MissingServiceContextFragmentDoc,
@@ -49,7 +50,7 @@ export function useMissingServiceContext(
   });
   const environmentProject = useCachedEnvironmentProject(data?.environmentId);
   return {
-    name: data?.name?.trim() || null,
+    name: data?.name ? shownName(data.name, serviceId) : null,
     projectId: data?.projectId || environmentProject,
     type: data?.type ?? null,
   };

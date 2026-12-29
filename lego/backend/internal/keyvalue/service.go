@@ -659,8 +659,7 @@ func (s *Service) ensureKeyValueNameAvailable(ctx context.Context, tenantID, nam
 			continue
 		}
 		if kv.Spec.Name == name {
-			return core.NewConflictError("CONFLICT",
-				fmt.Sprintf("a key-value store named %q already exists in this workspace", name), nil)
+			return core.NewNameInUseError(name, fmt.Sprintf("a key-value store named %q already exists in this workspace", name))
 		}
 	}
 	return nil
@@ -894,12 +893,6 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	}
 	// Newborn members inherit the environment's inbound-IP layer (w4/m28).
 	kv.Spec.EnvironmentIPAllowList = core.ApplyGrouping(kv, environment)
-	// Last of the arguments: Render's create passes a name of spaces, a padded
-	// one, one over 100 characters and one with a control character, up to the
-	// environment at least (read live 2026-12-26 and 2026-12-27, w6/439).
-	if err := core.CheckDatastoreName(req.Name); err != nil {
-		return KeyValueView{}, err
-	}
 	// The billing gate is read-only, so it runs before the dry-run return: a
 	// preview refuses (402) exactly what the real create would (w8/045).
 	if err := s.RequirePlanBilling(ctx, tenantID, req.Plan); err != nil {
@@ -1410,7 +1403,7 @@ type KeyValuePatch struct {
 // update and its dry-run alike (mirrors PostgresPatch.validate).
 func (patch KeyValuePatch) validate() error {
 	if patch.Name != nil {
-		if err := core.CheckDatastoreName(*patch.Name); err != nil {
+		if err := core.CheckTypedName("name", *patch.Name); err != nil {
 			return err
 		}
 	}

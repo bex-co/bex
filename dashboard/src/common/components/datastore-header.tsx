@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { ArrowRight, type LucideIcon } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { DatastoreHeaderActionsSkeleton } from "@/common/components/datastore-connect-menu";
 import { ReservedText } from "@/common/components/reserved-skeleton";
@@ -114,7 +115,9 @@ export function DatastoreHeader({
             </div>
           ) : (
             <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-              <h1 className="truncate text-xl font-semibold">{name}</h1>
+              <h1 className="truncate text-xl font-semibold">
+                {shownName(name, id)}
+              </h1>
               {plan}
             </div>
           )}

@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { blueprintResourceHref } from "@/features/blueprints/lib/resource-href";
 import type { LogResource } from "../types";
 
@@ -20,7 +21,7 @@ export function resourceLabels(
   for (const r of resources ?? []) {
     out.set(r.id, {
       id: r.id,
-      name: r.name || r.id,
+      name: shownName(r.name, r.id),
       // An empty service type is a web service from before types were stored.
       href: blueprintResourceHref(r.type || "web_service", r.id),
     });

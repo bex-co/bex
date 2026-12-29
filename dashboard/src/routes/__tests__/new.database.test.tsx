@@ -219,7 +219,7 @@ describe("NewDatabasePage", () => {
     }
   });
 
-  it("validates the name and keeps submit disabled until it's valid", async () => {
+  it("keeps submit disabled until there is a name, whatever it is", async () => {
     const user = userEvent.setup();
     renderPage();
     const submit = await screen.findByRole("button", {
@@ -230,17 +230,14 @@ describe("NewDatabasePage", () => {
       screen.getByText(i18n.t("common.createBlockedName")),
     ).toBeInTheDocument();
 
-    // Invalid: over 100 characters — the inline error shows, submit stays off.
-    await user.click(screen.getByLabelText("Name"));
-    await user.paste("x".repeat(101));
-    expect(screen.getByText(/up to 100 characters/i)).toBeInTheDocument();
-    expect(submit).toBeDisabled();
-
-    // A free-form label is accepted, as on Render (w5/m153), even one shaped
-    // like a resource ID (w5/m118 reversed w8/049).
-    for (const name of ["Shop DB_1", "dpg-abcdefghij0123456789"]) {
-      await user.clear(screen.getByLabelText("Name"));
-      await user.type(screen.getByLabelText("Name"), name);
+    // Any other name is accepted, as on Render (w6/465), even one shaped like
+    // a resource ID (w5/m118 reversed w8/049).
+    const input = screen.getByLabelText("Name");
+    for (const name of [" ", "x".repeat(101), "dpg-abcdefghij0123456789"]) {
+      await user.clear(input);
+      expect(submit).toBeDisabled();
+      await user.click(input);
+      await user.paste(name);
       expect(submit).toBeEnabled();
     }
     expect(screen.queryByText(i18n.t("common.createBlockedName"))).toBeNull();
@@ -585,14 +582,14 @@ describe("NewDatabasePage", () => {
     );
   });
 
-  it("submits a free-form name trimmed, as bex-api takes it (w5/m153)", async () => {
+  it("submits the name as typed (w6/465)", async () => {
     const user = userEvent.setup();
     renderPage();
     await user.type(await screen.findByLabelText("Name"), " Shop DB ");
     await user.click(submitButton());
 
     expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "Shop DB" }),
+      expect.objectContaining({ name: " Shop DB " }),
     );
   });
 

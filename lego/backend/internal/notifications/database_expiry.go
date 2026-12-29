@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/email"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 )
@@ -41,6 +42,7 @@ func (n DatabaseExpiryNotifier) NotifyFreeDatabaseExpiry(ctx context.Context, wo
 // databaseExpiryEmail is the message for one stage: warned, expired,
 // final-warned or deleted.
 func databaseExpiryEmail(databaseID, name, stage string, expiresAt, deleteAt time.Time, dashboardBaseURL string) (string, email.Message, error) {
+	name = core.PrintedName(name)
 	expires, deletes := expiresAt.UTC().Format(time.RFC3339), deleteAt.UTC().Format(time.RFC3339)
 	var title, paragraph string
 	switch stage {

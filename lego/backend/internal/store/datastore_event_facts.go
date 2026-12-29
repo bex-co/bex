@@ -27,6 +27,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/eventvocab"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -335,7 +336,7 @@ func observedDatastoreFacts(obs ObservedDatastoreState, previousAvailability str
 	lifecycle, nextExtras := observedDatastoreLifecycleFacts(obs, previousExtras)
 	facts = append(facts, lifecycle...)
 	for i := range facts {
-		facts[i].DisplayName = obs.DisplayName
+		facts[i].DisplayName = core.BoundText(obs.DisplayName, indexedNameMaxBytes)
 	}
 	return facts, nextExtras
 }

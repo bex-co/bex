@@ -55,8 +55,6 @@ const zhKeyValue: Record<string, string> = {
   "keyvalue.createDescription": "创建一个托管的 Valkey（兼容 Redis）实例。",
   "keyvalue.fieldName": "名称",
   "keyvalue.fieldNamePlaceholder": "example-key-value-name",
-  "keyvalue.fieldNameError":
-    "请输入最多 100 个字符的名称，不能包含换行或控制字符。",
   "keyvalue.fieldPlan": "计算套餐",
   "keyvalue.fieldMaxmemoryPolicy": "内存淘汰策略",
   "keyvalue.fieldMaxmemoryRecommended": "（缓存推荐）",
@@ -210,8 +208,6 @@ const zhKeyValue: Record<string, string> = {
   "keyvalue.nameSuccess": "Key Value 存储已重命名为 {name}。",
   "keyvalue.nameError": "无法重命名 Key Value 存储，请重试。",
   "keyvalue.nameConflict": "此工作区中已存在同名的 Key Value 存储。",
-  "keyvalue.nameInvalid":
-    "请输入最多 100 个字符的名称，不能包含换行或控制字符。",
   // --- Sidebar and page headings (w3/m649) ---
   "keyvalue.navInfo": "信息",
   "keyvalue.navLogs": "日志",

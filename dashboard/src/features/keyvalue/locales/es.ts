@@ -63,8 +63,6 @@ const esKeyValue: Record<string, string> = {
     "Aprovisiona una instancia administrada de Valkey (compatible con Redis).",
   "keyvalue.fieldName": "Nombre",
   "keyvalue.fieldNamePlaceholder": "example-key-value-name",
-  "keyvalue.fieldNameError":
-    "Introduce un nombre de hasta 100 caracteres, sin saltos de línea ni caracteres de control.",
   "keyvalue.fieldPlan": "Plan de cómputo",
   "keyvalue.fieldMaxmemoryPolicy": "Política de maxmemory",
   "keyvalue.fieldMaxmemoryRecommended": "(recomendada para cachés)",
@@ -237,8 +235,6 @@ const esKeyValue: Record<string, string> = {
     "No se pudo renombrar el almacén Key Value. Inténtalo de nuevo.",
   "keyvalue.nameConflict":
     "Ya existe un almacén Key Value con ese nombre en este espacio de trabajo.",
-  "keyvalue.nameInvalid":
-    "Introduce un nombre de hasta 100 caracteres, sin saltos de línea ni caracteres de control.",
   // --- Sidebar and page headings (w3/m649) ---
   "keyvalue.navInfo": "Información",
   "keyvalue.navLogs": "Logs",

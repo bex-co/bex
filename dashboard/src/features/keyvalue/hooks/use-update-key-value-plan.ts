@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useCallback, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
@@ -32,7 +33,9 @@ export function useUpdateKeyValuePlan(): UseUpdateKeyValuePlanResult {
       setBusy(true);
       try {
         await paymentGate.run(() => mutate({ variables: { id, plan } }));
-        toast.success(t("keyvalue.planPickerSuccess", { name: displayName }));
+        toast.success(
+          t("keyvalue.planPickerSuccess", { name: shownName(displayName, id) }),
+        );
         return { ok: true };
       } catch (error) {
         if (isPaymentOnboardingCancelled(error)) return { ok: false };

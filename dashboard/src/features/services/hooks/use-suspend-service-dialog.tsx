@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
@@ -163,13 +164,15 @@ export function useSuspendServiceDialog({
         title={label}
         description={
           requiredConfirmation ? (
-            t("services.protectedConfirmationBody", { name: service.name })
+            t("services.protectedConfirmationBody", {
+              name: shownName(service.name, service.id),
+            })
           ) : (
             <NamedToast
               text={t("services.suspendConfirmBody", {
                 name: PLACEHOLDER_SENTINEL,
               })}
-              name={service.name}
+              name={shownName(service.name, service.id)}
             />
           )
         }

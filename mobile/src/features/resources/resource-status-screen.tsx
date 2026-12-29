@@ -30,6 +30,7 @@ import {
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { formatTimestamp } from "@/common/format-util";
+import { shownName } from "@/common/shown-name";
 import { tokenLabel } from "@/common/vocabulary";
 import {
   fontSizes,
@@ -160,8 +161,10 @@ export function ResourceStatusScreen({
           ? [
               {
                 id: service.id,
-                // "||" not "??": the API returns empty strings for unset names.
-                name: service.displayName || service.name || service.id,
+                name: shownName(
+                  service.displayName || service.name,
+                  service.id,
+                ),
                 kind: "service" as const,
                 type: service.type || service.runtime || t("resources.service"),
                 status: serviceStatus(service, t("resources.unknownStatus")),
@@ -177,7 +180,7 @@ export function ResourceStatusScreen({
           ? [
               {
                 id: database.id,
-                name: database.name || database.id,
+                name: shownName(database.name, database.id),
                 kind: "database" as const,
                 type: database.version
                   ? `PostgreSQL ${database.version}`
@@ -198,7 +201,7 @@ export function ResourceStatusScreen({
           ? [
               {
                 id: keyValue.id,
-                name: keyValue.name || keyValue.id,
+                name: shownName(keyValue.name, keyValue.id),
                 kind: "keyValue" as const,
                 type: keyValue.version
                   ? `Valkey ${keyValue.version}`

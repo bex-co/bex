@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import type { ResourceRow } from "@/features/projects/types";
 
@@ -11,7 +12,7 @@ export function ResourceLink({
   className: string;
   title?: string;
 }) {
-  const label = { ...props, children: row.name };
+  const label = { ...props, children: shownName(row.name, row.id) };
   switch (row.kind) {
     case "service":
       // Link straight to the type's canonical base: a static_site sent through

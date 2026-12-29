@@ -234,9 +234,7 @@ async function open(path: string) {
         createRoute({
           getParentRoute: () => service,
           path: "/settings",
-          component: () => (
-            <DisplayNameRow serviceId="srv-1" displayName={null} name="docs" />
-          ),
+          component: () => <DisplayNameRow serviceId="srv-1" name="docs" />,
         }),
       ]),
     ]),

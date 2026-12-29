@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Loader2, Plus } from "lucide-react";
@@ -305,7 +306,7 @@ export function DatabasePrimaryField({
         params={{ databaseId: id }}
         className="inline-flex min-w-0 items-center gap-1 text-sm font-medium underline-offset-2 hover:underline"
       >
-        <span className="truncate">{name || id}</span>
+        <span className="truncate">{shownName(name, id)}</span>
         <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
       </Link>
     </div>

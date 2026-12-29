@@ -140,7 +140,7 @@ describe("useCachedServiceName (w3/m555)", () => {
     );
     expect(read("srv-a")).toBe("block-eden-mono");
     expect(read("srv-b")).toBe("eden-dash-v3");
-    expect(read("srv-c")).toBe("plain");
+    expect(read("srv-c")).toBe("  "); // any name is kept as typed (w6/465)
   });
 });
 

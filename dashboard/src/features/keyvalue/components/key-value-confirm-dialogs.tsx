@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
@@ -103,7 +104,9 @@ export function SuspendKeyValueDialog({
         <>
           <span className="block">{t("keyvalue.confirmSuspendBody")}</span>
           <span className="mt-2 block">
-            {t("keyvalue.confirmSuspendDetail", { name: keyValue.name })}
+            {t("keyvalue.confirmSuspendDetail", {
+              name: shownName(keyValue.name, keyValue.id),
+            })}
           </span>
         </>
       }

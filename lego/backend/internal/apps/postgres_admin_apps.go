@@ -362,7 +362,7 @@ func (s *Service) DeployPostgresAdminApp(ctx context.Context, req DeployPostgres
 	}
 	if svc, ok := deployed[app.id]; ok {
 		return AppView{}, core.NewConflictError(postgresAdminAppConflictCode,
-			fmt.Sprintf("%s is already deployed for this database as %s", app.name, renderServiceName(svc)),
+			fmt.Sprintf("%s is already deployed for this database as %s", app.name, core.PrintedName(renderServiceName(svc))),
 			map[string]any{"app": app.id, "serviceId": svc.ID})
 	}
 	conn, err := s.postgresAdminAppConnection(ctx, target)

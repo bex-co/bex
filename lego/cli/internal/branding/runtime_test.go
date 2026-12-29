@@ -486,3 +486,47 @@ func TestRuntimeStdoutCoversBothBlueprintPaths(t *testing.T) {
 		}
 	}
 }
+
+// w6/465: a name is whatever its owner typed, and the text formatters print it
+// as it is, so an escape sequence in one never reaches the terminal. A script's
+// JSON and another program's output keep every byte.
+func TestANameNeverDrivesTheTerminal(t *testing.T) {
+	const name = " a\x1b]0;owned\x07\x1b[2Jb\r "
+	root := &cobra.Command{Use: "bex"}
+	print := func(c *cobra.Command, _ []string) error {
+		_, err := io.WriteString(c.OutOrStdout(), "\x1b[1mName\x1b[0m: "+name+"\n")
+		return err
+	}
+	for _, path := range []string{"services list", "postgres get", "keyvalues get", "blueprints plan", "ea blueprints", "logs tail"} {
+		group, leaf, _ := strings.Cut(path, " ")
+		parent := &cobra.Command{Use: group}
+		parent.AddCommand(&cobra.Command{Use: leaf, RunE: print})
+		root.AddCommand(parent)
+	}
+	brandRuntimeOutput(root)
+	const raw, plain = "\x1b[1mName\x1b[0m: " + name + "\n", "\x1b[1mName\x1b[0m:  ab \x1b[0m\n"
+	for _, tc := range []struct {
+		path   string
+		format command.Output
+		want   string
+	}{
+		{"services list", command.TEXT, plain},
+		{"postgres get", command.TEXT, plain},
+		{"keyvalues get", command.TEXT, plain},
+		{"blueprints plan", command.TEXT, plain},
+		{"ea blueprints", command.TEXT, plain},
+		{"services list", command.JSON, raw},
+		{"logs tail", command.TEXT, raw},
+	} {
+		c, _, err := root.Find(strings.Fields(tc.path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetContext(command.SetFormatInContext(context.Background(), &tc.format))
+		var out bytes.Buffer
+		c.SetOut(&out)
+		if err := c.RunE(c, nil); err != nil || out.String() != tc.want {
+			t.Errorf("%s as %s = %q, %v; want %q", tc.path, tc.format, out.String(), err, tc.want)
+		}
+	}
+}

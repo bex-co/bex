@@ -24,6 +24,26 @@ describe("sudoCommandMatches", () => {
       sudoCommandMatches("sudo delete my db", "sudo delete my   db "),
     ).toBe(true);
   });
+
+  // Any text is a name (w6/465), and nobody can type an escape sequence.
+  it.each([
+    ["spaces alone", "sudo delete database  ", "sudo delete database"],
+    ["a line break", "sudo delete database a\nb", "sudo delete database a b"],
+    [
+      "a control character",
+      "sudo delete database a\u0007b\u001b[0m",
+      "sudo delete database ab[0m",
+    ],
+    [
+      "a zero-width space",
+      "sudo delete database a\u200bb",
+      "sudo delete database ab",
+    ],
+  ])("can be typed for a name with %s", (_, phrase, typed) => {
+    expect(sudoCommandMatches(typed, phrase)).toBe(true);
+    expect(sudoCommandMatches(phrase, phrase)).toBe(true);
+    expect(sudoCommandMatches(`${typed}x`, phrase)).toBe(false);
+  });
 });
 
 describe("sudoCommandMatchesAnyCase", () => {

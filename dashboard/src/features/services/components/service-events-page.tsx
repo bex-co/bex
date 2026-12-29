@@ -60,6 +60,7 @@ import {
 } from "@/common/lib/format";
 import { useNow } from "@/common/hooks/use-now";
 import { cn } from "@/common/lib/utils/utils";
+import { quotedName } from "@/common/lib/utils/shown-name";
 import {
   EVENT_ACTIONS_CELL,
   EVENT_BODY_CELL,
@@ -1104,8 +1105,8 @@ function ConfigChangeLines({
       {type === "display_name_changed" && details?.displayNameTo ? (
         <p>
           {t("services.eventsDisplayNameChange", {
-            from: details.displayNameFrom ?? "",
-            to: details.displayNameTo,
+            from: quotedName(details.displayNameFrom ?? ""),
+            to: quotedName(details.displayNameTo),
           })}
         </p>
       ) : null}

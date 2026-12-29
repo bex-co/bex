@@ -132,6 +132,7 @@ const ptCommon: Record<string, string> = {
   "common.navWebhooks": "Webhooks",
   "common.labelInvalid":
     "Insira um nome de até 100 caracteres, sem quebras de linha nem caracteres de controle.",
+  "common.nameRequired": "Insira um nome.",
   "common.navNotifications": "Notificações",
   "common.navProjects": "Projetos",
   "common.navUsage": "Faturamento",

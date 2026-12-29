@@ -63,8 +63,6 @@ const koKeyValue: Record<string, string> = {
     "관리형 Valkey(Redis 호환) 인스턴스를 프로비저닝합니다.",
   "keyvalue.fieldName": "이름",
   "keyvalue.fieldNamePlaceholder": "example-key-value-name",
-  "keyvalue.fieldNameError":
-    "줄 바꿈이나 제어 문자 없이 100자 이하의 이름을 입력하세요.",
   "keyvalue.fieldPlan": "컴퓨팅 플랜",
   "keyvalue.fieldMaxmemoryPolicy": "Maxmemory 정책",
   "keyvalue.fieldMaxmemoryRecommended": "(캐시에 권장)",
@@ -232,8 +230,6 @@ const koKeyValue: Record<string, string> = {
     "Key Value 스토어 이름을 변경하지 못했습니다. 다시 시도하세요.",
   "keyvalue.nameConflict":
     "이 워크스페이스에 같은 이름의 Key Value 스토어가 이미 있습니다.",
-  "keyvalue.nameInvalid":
-    "줄 바꿈이나 제어 문자 없이 100자 이하의 이름을 입력하세요.",
   // --- Sidebar and page headings (w3/m649) ---
   "keyvalue.navInfo": "정보",
   "keyvalue.navLogs": "로그",

@@ -23,8 +23,6 @@ const ruDatabases: Record<string, string> = {
   "databases.createDescription": "Создайте управляемый инстанс PostgreSQL.",
   "databases.fieldName": "Название",
   "databases.fieldNamePlaceholder": "my-database",
-  "databases.fieldNameError":
-    "Введите название длиной до 100 символов без переводов строк и управляющих символов.",
   "databases.fieldDatabaseName": "База данных",
   "databases.fieldDatabaseNamePlaceholder": "orders_data",
   "databases.fieldDatabaseUser": "Пользователь",

@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { repoNameSlug, gitUrlSlug, imageSlug } from "@/common/lib/utils/slug";
 import { useServiceNameAvailability } from "@/features/services/hooks/use-service-name-availability";
 import { useResourceSlug } from "@/features/services/hooks/use-resource-slug";
@@ -78,16 +77,15 @@ export function useServiceNameDraft({
     }
   }
 
-  // The name is a free-form label (w5/m153): bex-api derives the resource
-  // name from it, and availability is a property of that resource name.
-  const nameValid = isValidLabel(name);
-  const trimmedName = name.trim();
-  const resourceName = useResourceSlug(nameValid ? trimmedName : "");
+  // Any name but an empty one, sent as typed (w6/465): bex-api derives the
+  // resource name from it, and compares the name itself for availability.
+  const nameValid = name !== "";
+  const resourceName = useResourceSlug(name);
   const {
     taken: nameTaken,
     suggestion: nameSuggestion,
     checking: checkingName,
-  } = useServiceNameAvailability(resourceName ?? "");
+  } = useServiceNameAvailability(name);
 
   // Same repo connected twice (or any other auto-filled slug that's already
   // taken): prefill the suggested free name instead of leaving the user to
@@ -120,12 +118,10 @@ export function useServiceNameDraft({
     nameValid,
     /** The resource name bex-api derives from the name; `null` while unknown. */
     resourceName,
-    /** The resource name, when it differs from the name as it will be sent —
+    /** The resource name, when it differs from the name —
      *  the form's "Resource name: …" preview; `null` otherwise. */
     resourceNamePreview:
-      resourceName !== null && resourceName !== trimmedName
-        ? resourceName
-        : null,
+      resourceName !== null && resourceName !== name ? resourceName : null,
     nameTaken,
     nameSuggestion,
     checkingName,

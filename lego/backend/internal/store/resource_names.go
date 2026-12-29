@@ -41,6 +41,7 @@ func ResourceDisplayNameKey(kind, id string) string { return kind + "/" + id }
 // It is called at service create and rename, before datastore collection,
 // and during usage reads to refresh known names. Blank kinds, ids and names
 // are skipped, so a resource bex never knew leaves no misleading name record.
+// A name is kept as its owner typed it, one of spaces included.
 //
 // Upsert, not insert: a rename must move the retained name forward, which is
 // what makes a live renamed resource bill under its current name.
@@ -53,7 +54,7 @@ func (s *PGStore) RecordResourceDisplayNames(ctx context.Context, tenantID strin
 	names := make([]string, 0, len(records))
 	seen := make(map[string]struct{}, len(records))
 	for _, r := range records {
-		kind, id, name := strings.TrimSpace(r.Kind), strings.TrimSpace(r.ID), strings.TrimSpace(r.Name)
+		kind, id, name := strings.TrimSpace(r.Kind), strings.TrimSpace(r.ID), r.Name
 		if kind == "" || id == "" || name == "" {
 			continue
 		}

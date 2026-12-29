@@ -1,5 +1,5 @@
 import { isValidDnsLabel } from "@/common/lib/utils/dns-label";
-import { sha256Hex } from "@/common/lib/utils/sha256";
+import { hex, sha256Bytes } from "@/common/lib/utils/sha256";
 
 // The resource name bex-api derives from a free-form service name on create
 // (w5/m153), the same mapping a Blueprint name gets: blueprintResourceSlug in
@@ -7,6 +7,9 @@ import { sha256Hex } from "@/common/lib/utils/sha256";
 
 const MAX_RESOURCE_NAME_LENGTH = 30;
 const HASH_LENGTH = 6;
+
+const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+const ALPHABET = `${LETTERS}0123456789`;
 
 /** Lowercases one code point the way Go's unicode.ToLower does — JS's full
  *  case mapping turns U+0130 into "i" plus a combining dot. */
@@ -39,8 +42,8 @@ export function uncappedSlug(name: string): string {
 
 /**
  * The derived resource name when it needs no hash, synchronously; `null` when
- * the slug is empty or longer than 30 characters and so takes a sha256 suffix
- * (use {@link resourceSlug}).
+ * the slug is empty or longer than 30 characters and so takes one from the
+ * name's sha256 (use {@link resourceSlug}).
  *
  * A valid label is kept only when it has no hyphen run: the resource name is
  * the platform hostname's label, and a label with `--` never routed in
@@ -57,13 +60,21 @@ export function shortResourceSlug(name: string): string | null {
 export async function resourceSlug(name: string): Promise<string> {
   const short = shortResourceSlug(name);
   if (short !== null) return short;
-  const sum = (await sha256Hex(name)).slice(0, HASH_LENGTH);
+  const bytes = await sha256Bytes(name);
   const slug = uncappedSlug(name);
-  // Nothing in a-z or 0-9 left: a name-specific fallback, so two different
-  // non-Latin names stay distinct (w4/385).
-  if (slug === "") return `resource-${sum}`;
+  // Nothing in a-z or 0-9 left: ten characters drawn from the name, so two
+  // different ones stay distinct (anonymousSlug, w6/465).
+  if (slug === "") {
+    return (
+      LETTERS[bytes[0] % LETTERS.length] +
+      bytes
+        .slice(1, 10)
+        .map((b) => ALPHABET[b % ALPHABET.length])
+        .join("")
+    );
+  }
   const head = slug
     .slice(0, MAX_RESOURCE_NAME_LENGTH - HASH_LENGTH - 1)
     .replace(/-+$/, "");
-  return `${head}-${sum}`;
+  return `${head}-${hex(bytes).slice(0, HASH_LENGTH)}`;
 }

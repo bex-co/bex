@@ -14,6 +14,7 @@ import {
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { shownName } from "@/common/shown-name";
 import {
   MobilePostgresLifecycleDocument,
   MobilePostgresPlansDocument,
@@ -248,7 +249,9 @@ function PostgresDetail({
   return (
     <DatastoreDetailLayout
       key={databaseId}
-      title={resource?.name || t("datastores.postgres")}
+      title={
+        shownName(resource?.name, resource?.id) || t("datastores.postgres")
+      }
       subtitle={
         database?.version
           ? `PostgreSQL ${database.version}`
@@ -288,7 +291,7 @@ function postgresResource(resource: {
 }): PostgresLifecycleResource {
   return {
     id: resource.id ?? "",
-    name: resource.name || resource.id || "Postgres",
+    name: shownName(resource.name, resource.id) || "Postgres",
     status: resource.status || "unknown",
     suspended: resource.suspended ?? null,
     updatedAt: resource.updatedAt,

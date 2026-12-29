@@ -114,20 +114,20 @@ func TestCreateRefusedForItsLabelLeavesNoService(t *testing.T) {
 	}
 }
 
-// Clearing a label shows the creation name again, which a newcomer may now
-// be shown as: the refusal names that name, never "", on the patch preflight
-// and on the store's own refusal alike.
-func TestClearingALabelWhoseNameIsShownElsewhereNamesIt(t *testing.T) {
-	blank, want := "", errServiceNameInUse("immutable-id").Error()
+// A name given back to the creation name is refused by that name when a
+// newcomer is shown as it, on the patch preflight and on the store's own refusal
+// alike.
+func TestRenamingBackToANameShownElsewhereNamesIt(t *testing.T) {
+	back, want := "immutable-id", errServiceNameInUse("immutable-id").Error()
 	rec := &recordingStore{takenDisplayNames: map[string]bool{"immutable-id": true}}
 	svc, _ := newService(rec, manage(displayNameApp("immutable-id"), "srv-1"))
-	if _, err := svc.ApplyServicePatch(context.Background(), "immutable-id", ServicePatch{DisplayName: &blank}); err == nil || err.Error() != want {
-		t.Errorf("patch clearing the label = %v, want %s", err, want)
+	if _, err := svc.ApplyServicePatch(context.Background(), "immutable-id", ServicePatch{DisplayName: &back}); err == nil || err.Error() != want {
+		t.Errorf("patch back to the creation name = %v, want %s", err, want)
 	}
 	rec = &recordingStore{err: fmt.Errorf("service name %q: %w", "immutable-id", store.ErrConflict)}
 	svc, _ = newService(rec, manage(displayNameApp("immutable-id"), "srv-1"))
-	if _, err := svc.SetDisplayName(context.Background(), "immutable-id", blank); err == nil || err.Error() != want {
-		t.Errorf("SetDisplayName clearing the label = %v, want %s", err, want)
+	if _, err := svc.SetDisplayName(context.Background(), "immutable-id", back); err == nil || err.Error() != want {
+		t.Errorf("SetDisplayName back to the creation name = %v, want %s", err, want)
 	}
 }
 

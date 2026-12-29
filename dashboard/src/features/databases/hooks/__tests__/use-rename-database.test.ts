@@ -64,7 +64,7 @@ describe("useRenameDatabase", () => {
     );
   });
 
-  it("words an invalid name by its code, not the server's wording", async () => {
+  it("words a replica's invalid name by its code, not the server's wording", async () => {
     const refused = (extensions: Record<string, unknown>) =>
       new CombinedGraphQLErrors({
         data: null,
@@ -77,26 +77,25 @@ describe("useRenameDatabase", () => {
           refused({
             code: "RESOURCE_NAME_INVALID",
             field: "name",
-            maxLength: 30,
           }),
         )
         .mockRejectedValueOnce(refused({ code: "BAD_REQUEST" })),
     ]);
-    const { result } = renderHook(() => useRenameDatabase());
+    const { result } = renderHook(() =>
+      useRenameDatabase({ primaryId: "dpg-stable" }),
+    );
 
     await act(async () => {
-      await result.current.rename("dpg-stable", "Bad_Name");
+      await result.current.rename("dpg-stable-ro-a", " ");
     });
-    expect(toastError).toHaveBeenLastCalledWith(
+    expect(result.current.error).toBe(
       "Enter a name of up to 100 characters, without line breaks or control characters.",
     );
 
     await act(async () => {
-      await result.current.rename("dpg-stable", "Bad_Name");
+      await result.current.rename("dpg-stable-ro-a", "Bad_Name");
     });
-    expect(toastError).toHaveBeenLastCalledWith(
-      "Name must use lowercase letters",
-    );
+    expect(result.current.error).toBe("Name must use lowercase letters");
   });
 });
 

@@ -47,11 +47,11 @@ func (s *Service) NameAvailable(ctx context.Context, name string) (NameAvailabil
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return NameAvailability{}, err
 	}
-	if err := core.CheckResourceName("name", name); err != nil {
+	// Every name but an empty one is a service's name, compared as typed: a
+	// name whose resource name another service keeps is free (Create).
+	if err := core.CheckTypedName("name", name); err != nil {
 		return NameAvailability{}, err
 	}
-	// Answer for the resource name Create would make, not the one typed.
-	name = blueprintResourceSlug(name)
 	taken, err := s.tenantNames(ctx)
 	if err != nil {
 		return NameAvailability{}, err
@@ -111,11 +111,15 @@ func nextFreeName(base string, taken map[string]bool) string {
 	}
 }
 
-// suffixedName joins base and "-N", truncating base so the result never
-// exceeds ValidResourceName's length cap — a suggestion must itself be a valid
-// name, never just the taken one with a tail bolted on regardless of length.
+// suffixedName joins base and "-N". A base that is a resource name is
+// truncated so the suggestion is one too, never just the taken name with a
+// tail bolted on regardless of length; any other name takes the tail as it is.
 func suffixedName(base string, n int) string {
-	return withNameSuffix(base, "-"+strconv.Itoa(n))
+	suffix := "-" + strconv.Itoa(n)
+	if slugKeepsName(base) {
+		return withNameSuffix(base, suffix)
+	}
+	return base + suffix
 }
 
 // suffixedResourceName is the resource name a create takes when name is kept

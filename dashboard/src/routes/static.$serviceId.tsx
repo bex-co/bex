@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
 import {
@@ -54,7 +55,7 @@ export const Route = createFileRoute("/static/$serviceId")({
       routeResourceTitle(
         loaderData,
         (service) => [
-          service.displayName?.trim() || service.name,
+          shownName(service.displayName || service.name, service.id),
           translatedText(
             SERVICE_TYPE_LABEL[deriveServiceType(service.type ?? "")],
           ),

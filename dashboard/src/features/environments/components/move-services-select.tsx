@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { FolderKanban, FolderMinus } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   Tooltip,
@@ -213,11 +214,11 @@ export function MoveServicesSelect({
                       refused.has(candidate.key) && "border-destructive",
                     )}
                     removeLabel={t("environments.moveServicesRemove", {
-                      name: candidate.row.name,
+                      name: shownName(candidate.row.name, candidate.row.id),
                     })}
                     onRemove={() => remove(candidate)}
                   >
-                    {candidate.row.name}
+                    {shownName(candidate.row.name, candidate.row.id)}
                   </RemovableChip>
                 </span>
               </TooltipTrigger>
@@ -308,7 +309,7 @@ export function MoveServicesSelect({
                       // A chosen resource leaves the list, so none here is.
                       aria-selected={false}
                       tabIndex={-1}
-                      title={candidate.row.name}
+                      title={shownName(candidate.row.name, candidate.row.id)}
                       className={cn(
                         "flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-sm px-2 py-2.5 text-left text-sm [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
                         isActive && "bg-accent text-accent-foreground",
@@ -326,7 +327,7 @@ export function MoveServicesSelect({
                     >
                       <Icon aria-hidden />
                       <span className="min-w-0 flex-1 truncate">
-                        {candidate.row.name}
+                        {shownName(candidate.row.name, candidate.row.id)}
                       </span>
                       <span className="max-w-[10em] shrink-0 truncate text-xs text-muted-foreground">
                         {candidate.environment?.name}

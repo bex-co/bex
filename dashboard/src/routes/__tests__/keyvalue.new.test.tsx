@@ -152,7 +152,7 @@ describe("NewKeyValuePage", () => {
     }
   });
 
-  it("validates the name and keeps submit disabled until it's valid", async () => {
+  it("keeps submit disabled until there is a name, whatever it is", async () => {
     const user = userEvent.setup();
     renderPage();
 
@@ -161,17 +161,14 @@ describe("NewKeyValuePage", () => {
     });
     expect(submit).toBeDisabled(); // empty name
 
-    // Invalid: over 100 characters — the inline error shows, submit stays off.
-    await user.click(screen.getByLabelText("Name"));
-    await user.paste("x".repeat(101));
-    expect(screen.getByText(/up to 100 characters/i)).toBeInTheDocument();
-    expect(submit).toBeDisabled();
-
-    // A free-form label is accepted, as on Render (w5/m153), even one shaped
-    // like a resource ID (w5/m118 reversed w8/049).
-    for (const name of ["My Cache_1", "red-abcdefghij0123456789"]) {
-      await user.clear(screen.getByLabelText("Name"));
-      await user.type(screen.getByLabelText("Name"), name);
+    // Any other name is accepted, as on Render (w6/465), even one shaped like
+    // a resource ID (w5/m118 reversed w8/049).
+    const input = screen.getByLabelText("Name");
+    for (const name of [" ", "x".repeat(101), "red-abcdefghij0123456789"]) {
+      await user.clear(input);
+      expect(submit).toBeDisabled();
+      await user.click(input);
+      await user.paste(name);
       expect(submit).toBeEnabled();
     }
   });
@@ -210,7 +207,7 @@ describe("NewKeyValuePage", () => {
     });
   });
 
-  it("submits a free-form name trimmed, as bex-api takes it (w5/m153)", async () => {
+  it("submits the name as typed (w6/465)", async () => {
     const user = userEvent.setup();
     renderPage();
 
@@ -220,7 +217,7 @@ describe("NewKeyValuePage", () => {
     );
 
     expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "Session Cache" }),
+      expect.objectContaining({ name: "  Session Cache  " }),
     );
   });
 

@@ -21,6 +21,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w8/m126: each free-expiry stage mails every workspace owner with an address
@@ -51,6 +53,30 @@ func TestFreeDatabaseExpiryMailsEveryOwner(t *testing.T) {
 		}
 		if link := strings.Contains(body, "https://dashboard.example.com/d/dpg-a"); link == (stage == "deleted") {
 			t.Errorf("%s mail database link present = %v", stage, link)
+		}
+	}
+}
+
+// TestMailsAndPushesPrintAnyNameOnOneLine: a name is whatever its owner typed
+// (w6/465), so a subject line holds neither its line breaks nor all of a long
+// one, and a name of spaces is quoted.
+func TestMailsAndPushesPrintAnyNameOnOneLine(t *testing.T) {
+	for name, printed := range map[string]string{
+		"db\r\nBcc: x@example.com": `db\u000d\u000aBcc: x@example.com`,
+		" ":                        `" "`,
+		strings.Repeat("a", 3000):  strings.Repeat("a", 200) + "…",
+	} {
+		expiry, _, err := databaseExpiryEmail("dpg-a", name, "warned", time.Now(), time.Now(), "https://dashboard.example.com")
+		if err != nil || !strings.Contains(expiry, printed) {
+			t.Errorf("expiry subject of %.40q = %q (%v), want it to print %s", name, expiry, err, printed)
+		}
+		alert, msg := alertEmail(store.AlertEmailStream{Event: store.AlertEmailServerFailed, ResourceName: name, PendingCount: 1}, "https://dashboard.example.com")
+		if !strings.HasSuffix(alert, printed) || len(msg.Paragraphs[0]) > 400 || strings.ContainsAny(msg.Paragraphs[0], "\r\n") {
+			t.Errorf("alert of %.40q = %q, %.400q", name, alert, msg.Paragraphs)
+		}
+		push, ok := projectPushEvent(store.WebhookEventRow{Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, Status: store.DeployLive, ServiceName: name}, "")
+		if !ok || push.text.Name != printed {
+			t.Errorf("push of %.40q names %q (%v), want %s", name, push.text.Name, ok, printed)
 		}
 	}
 }

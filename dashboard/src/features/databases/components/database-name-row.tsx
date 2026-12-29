@@ -2,6 +2,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
+import { typedNameField } from "@/features/services/lib/typed-name-field";
 import { useRenameDatabase } from "@/features/databases/hooks/use-rename-database";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
@@ -42,9 +43,13 @@ export function DatabaseNameRow({ database, onRenamed }: DatabaseNameRowProps) {
       busy={busy}
       disabled={createDenied}
       disabledReason={createReason}
-      validate={(draft) =>
-        isValidLabel(draft) ? null : t("databases.nameInvalid")
-      }
+      // A read replica's name keeps the label rule.
+      {...(primaryId
+        ? {
+            validate: (draft: string) =>
+              isValidLabel(draft) ? null : t("databases.nameInvalid"),
+          }
+        : typedNameField(t))}
       saveError={error}
       // Typing, or closing the field, clears a refusal.
       onDraftChange={clearError}

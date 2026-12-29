@@ -89,7 +89,10 @@ func (t *controlPlaneTransport) RoundTrip(req *http.Request) (*http.Response, er
 	if err != nil {
 		return nil, err
 	}
-	return t.checked(asked, resp)
+	if resp, err = t.checked(asked, resp); err != nil {
+		return nil, err
+	}
+	return printableNames(asked, resp)
 }
 
 // originalRequest is the request the caller made: req, or the one whose

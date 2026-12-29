@@ -235,7 +235,8 @@ func TestMCPDescriptionsNameNoBexInternals(t *testing.T) {
 
 // w34-routine/600: a service keeps the name the user gave it, and only its
 // hostname and resource name are slugged from it. The create tools said "a DNS
-// label, 1-30 chars", so an agent changed the user's name before sending it.
+// label, 1-30 chars", so an agent changed the user's name before sending it. Any
+// name but an empty one is taken (w6/465).
 func TestMCPCreateToolsTakeTheServiceNameTheyDescribe(t *testing.T) {
 	nameTexts := map[string]string{}
 	walkBexToolTexts(t, func(tool, where, text string) {
@@ -250,19 +251,14 @@ func TestMCPCreateToolsTakeTheServiceNameTheyDescribe(t *testing.T) {
 		"create_cron_job":    {"image": "busybox:1.36", "schedule": "0 * * * *"},
 		"create_static_site": {"repo": "https://github.com/acme/app", "buildCommand": ""},
 	} {
-		limit := fmt.Sprintf("at most %d characters", core.MaxLabelLength)
-		if text := nameTexts[tool]; strings.Contains(text, "DNS label") || !strings.Contains(text, limit) {
-			t.Errorf("%s says of name: %q, want %q and no DNS label", tool, text, limit)
+		if text := nameTexts[tool]; text == "" || strings.Contains(text, "DNS label") || strings.Contains(text, "at most") {
+			t.Errorf("%s says of name: %q, want no DNS label and no limit", tool, text)
 		}
-		for name, taken := range map[string]bool{
-			"Bad_Name qa":                              true,
-			strings.Repeat("n", core.MaxLabelLength):   true,
-			strings.Repeat("n", core.MaxLabelLength+1): false,
-		} {
+		for _, name := range []string{"Bad_Name qa", " ", strings.Repeat("n", 300)} {
 			call := maps.Clone(args)
 			call["name"], call["dryRun"] = name, true
-			if refused, text := callResult(t, cs, tool, call); refused == taken {
-				t.Errorf("%s with name %q: refused = %v, want %v: %s", tool, name, refused, !taken, text)
+			if refused, text := callResult(t, cs, tool, call); refused {
+				t.Errorf("%s refused name %q: %s", tool, name, text)
 			}
 		}
 	}

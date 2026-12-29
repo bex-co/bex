@@ -431,7 +431,6 @@ const ruServices: Record<string, string> = {
     "ID сервиса остаётся {id}; URL и инфраструктура не меняются.",
   "services.displayNameEdit": "Изменить название сервиса",
   "services.displayNameSuccess": "Сервис переименован в «{name}».",
-  "services.displayNameCleared": "Пользовательское название сервиса сброшено.",
   "services.displayNameRefreshFailed":
     "Сервис переименован в «{name}», но эту страницу не удалось обновить. Повторите попытку или перезагрузите страницу, чтобы увидеть сохранённое название.",
   "services.displayNameUnpublished":
@@ -1351,8 +1350,6 @@ const ruServices: Record<string, string> = {
   "services.headerRegistryCredential": "Учётные данные реестра:",
   "services.createFieldName": "Название",
   "services.createFieldNamePlaceholder": "my-service",
-  "services.createFieldNameError":
-    "Введите название не длиннее 100 символов, без переводов строки и управляющих символов.",
   "services.createFieldNameResourceName": "Имя ресурса: {name}",
   "services.createFieldNameTaken": "Название уже используется",
   "services.createFieldNameUseSuggestion": "Использовать {name}",

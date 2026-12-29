@@ -11,6 +11,7 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { Button } from "@/common/components/ui/button";
 import {
   Command,
@@ -220,7 +221,7 @@ function DatastoreRow({
           aria-hidden="true"
           className={reading ? "animate-spin" : undefined}
         />
-        <span className="truncate">{option.name}</span>
+        <span className="truncate">{shownName(option.name, option.id)}</span>
       </span>
       <span className="flex w-1/2 min-w-0 items-center gap-1.5 text-muted-foreground">
         {option.environmentName != null ? (

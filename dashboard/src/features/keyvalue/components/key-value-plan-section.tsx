@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState } from "react";
 import { PlanCatalogUnavailable } from "@/common/components/plan-catalog-unavailable";
 import {
@@ -68,7 +69,7 @@ export function KeyValuePlanSection({
           persistenceMode === "off"
             ? "keyvalue.restartConfirmDataLoss"
             : "keyvalue.restartConfirmDataLossUnknown",
-          { name: keyValue.name },
+          { name: shownName(keyValue.name, keyValue.id) },
         )
       : "";
   const currentPlan = keyValue.plan ?? "free";

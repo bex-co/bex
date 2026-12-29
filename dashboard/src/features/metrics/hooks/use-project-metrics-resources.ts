@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useMemo } from "react";
 import { useProject } from "@/features/projects/hooks/use-project";
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
@@ -64,7 +65,7 @@ export function useProjectMetricsResources(
       if (!members.has(r.id)) return;
       out.push({
         id: r.id,
-        name: r.name,
+        name: shownName(r.name, r.id),
         type,
         environmentId: environmentOf.get(r.id) ?? environmentId ?? null,
       });

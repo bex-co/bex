@@ -4,7 +4,7 @@ export function quoteCsvField(value: string): string {
 }
 
 /** A spreadsheet treats a cell starting with one of these as a formula. */
-const FORMULA_LEAD = /^[=+\-@\t\r]/;
+const FORMULA_LEAD = /^[=+\-@\t\r\n]/;
 
 /**
  * quoteCsvField for text a tenant wrote: a value a spreadsheet would read as a

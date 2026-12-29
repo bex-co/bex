@@ -424,7 +424,6 @@ const koServices: Record<string, string> = {
     "서비스 ID는 그대로 유지됩니다({id}). URL과 인프라는 바뀌지 않습니다.",
   "services.displayNameEdit": "서비스 이름 편집",
   "services.displayNameSuccess": '서비스 이름을 변경했습니다: "{name}"',
-  "services.displayNameCleared": "사용자 지정 서비스 이름을 지웠습니다.",
   "services.displayNameRefreshFailed":
     '이름을 "{name}" 이름으로 변경했지만 이 페이지를 새로 고치지 못했습니다. 다시 시도하거나 페이지를 새로고침하여 저장된 이름을 확인하세요.',
   "services.displayNameUnpublished":
@@ -1331,8 +1330,6 @@ const koServices: Record<string, string> = {
   "services.headerRegistryCredential": "레지스트리 자격 증명:",
   "services.createFieldName": "이름",
   "services.createFieldNamePlaceholder": "my-service",
-  "services.createFieldNameError":
-    "줄 바꿈이나 제어 문자 없이 100자 이내의 이름을 입력하세요.",
   "services.createFieldNameResourceName": "리소스 이름: {name}",
   "services.createFieldNameTaken": "이미 사용 중인 이름입니다",
   "services.createFieldNameUseSuggestion": "{name} 사용",

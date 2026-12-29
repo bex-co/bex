@@ -17,6 +17,7 @@ import {
   resourceJoinHint,
   resourceReadState,
 } from "@/common/lib/resource-read-state";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { useServiceBase } from "@/features/services/lib/service-base";
 import { displaysLogInstanceId } from "@/features/services/lib/service-type";
@@ -158,7 +159,10 @@ function DeployDetail({
         id={deployId}
         links={notFoundLinks}
         body={(id) => (
-          <NotFoundForParentBody id={id} parent={service?.name ?? serviceId} />
+          <NotFoundForParentBody
+            id={id}
+            parent={shownName(service?.name, serviceId)}
+          />
         )}
       />
     );

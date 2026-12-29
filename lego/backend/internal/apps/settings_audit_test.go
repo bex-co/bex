@@ -86,7 +86,7 @@ func TestSetIdleTTLRecordsOnlyAClearedWindow(t *testing.T) {
 }
 
 // The feed projects these allowed rows into past-tense changes. A no-op
-// (including the display name's normalized spelling) must not manufacture one.
+// must not manufacture one.
 func TestOperationalSettingsAuditOnlySuccessfulChanges(t *testing.T) {
 	for _, managed := range []bool{false, true} {
 		mode := "bare CR"
@@ -100,9 +100,9 @@ func TestOperationalSettingsAuditOnlySuccessfulChanges(t *testing.T) {
 				call func(*Service, bool) (AppView, error)
 			}{
 				{"display name", core.AuditVerbSetDisplayName, func(s *Service, change bool) (AppView, error) {
-					name := "  Original label  "
+					name := "Original label"
 					if change {
-						name = "  Renamed label  "
+						name = "Renamed label"
 					}
 					return s.SetDisplayName(context.Background(), "web", name)
 				}},
@@ -139,7 +139,7 @@ func TestOperationalSettingsAuditOnlySuccessfulChanges(t *testing.T) {
 					}
 					got := getApp(t, cl, "web")
 					if tc.verb == core.AuditVerbSetDisplayName && got.Spec.DisplayName != "Renamed label" {
-						t.Fatalf("changed save label = %q, want trimmed label", got.Spec.DisplayName)
+						t.Fatalf("changed save label = %q, want Renamed label", got.Spec.DisplayName)
 					}
 					if _, err := tc.call(svc, true); err != nil {
 						t.Fatalf("repeated save: %v", err)

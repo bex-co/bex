@@ -121,9 +121,9 @@ describe("useServiceNameDraft", () => {
     expect(result.current.nameSuggestion).toBe("web-frontend-2");
   });
 
-  // w5/m153: a typed name is a free-form label; availability is checked for
-  // the resource name bex-api derives from it.
-  it("checks a free-form name's availability by its derived resource name", () => {
+  // w6/465: two names are one only when typed the same, so availability is
+  // checked for the name itself, not the resource name bex-api derives.
+  it("checks the availability of the name as typed", () => {
     takenNames.set("my-api", "my-api-1");
     const { result } = renderDraft();
 
@@ -131,10 +131,11 @@ describe("useServiceNameDraft", () => {
     expect(result.current.nameValid).toBe(true);
     expect(result.current.resourceName).toBe("my-api");
     expect(result.current.resourceNamePreview).toBe("my-api");
-    expect(result.current.nameTaken).toBe(true);
-    expect(result.current.nameSuggestion).toBe("my-api-1");
+    expect(result.current.nameTaken).toBe(false);
 
     act(() => result.current.editName("my-api"));
+    expect(result.current.nameTaken).toBe(true);
+    expect(result.current.nameSuggestion).toBe("my-api-1");
     expect(result.current.resourceName).toBe("my-api");
     expect(result.current.resourceNamePreview).toBeNull();
   });

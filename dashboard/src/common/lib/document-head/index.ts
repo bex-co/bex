@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import type { TOptions } from "i18next";
 import { getActiveI18n } from "@/i18n/request-scope";
 import { LANGUAGE_TAGS, type SupportedLanguage } from "@/i18n/config";
@@ -210,10 +211,11 @@ export function resourcePageHead(
     const layout = matches.find((match) => match.routeId === layoutRouteId);
     return titleHead(
       routeResourceTitle(
-        layout?.loaderData as RouteResource<{ name: string }> | undefined,
+        layout?.loaderData as
+          RouteResource<{ id?: string | null; name: string }> | undefined,
         (resource) => [
           translatedText(labelKey),
-          resource.name,
+          shownName(resource.name, resource.id),
           translatedText(typeKey),
         ],
         options,

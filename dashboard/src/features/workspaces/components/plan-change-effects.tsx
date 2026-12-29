@@ -5,6 +5,7 @@ import {
   type Translate,
 } from "@/common/hooks/use-translations";
 import type { PlanChangeEffect } from "@/features/workspaces/hooks/use-plan-change-effects";
+import { quotedName } from "@/common/lib/utils/shown-name";
 
 /** How many resource names an effect lists inline before folding the rest
  *  into "and N others", matching Render's warning builder (`j([...list], 3)`). */
@@ -12,7 +13,8 @@ const MAX_NAMED_ITEMS = 3;
 
 /** Formats a list of affected resource names as Render's warning builder does:
  *  up to three inline, then ", and 1 other" or ", and N others". */
-function formatEffectItems(items: readonly string[], t: Translate): string {
+function formatEffectItems(names: readonly string[], t: Translate): string {
+  const items = names.map(quotedName);
   if (items.length <= MAX_NAMED_ITEMS) return items.join(", ");
   const head = items.slice(0, MAX_NAMED_ITEMS).join(", ");
   const rest = items.length - MAX_NAMED_ITEMS;

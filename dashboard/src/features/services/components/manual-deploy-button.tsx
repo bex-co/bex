@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState } from "react";
 import { useApolloClient } from "@apollo/client/react";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -378,8 +379,12 @@ export function ManualDeployButton({
       <ConfirmDialog
         open={dialog?.kind === "restart"}
         onOpenChange={(open) => !open && closeDialog()}
-        title={t("services.confirmRestartTitle", { name: service.name })}
-        description={t("services.confirmRestartBody", { name: service.name })}
+        title={t("services.confirmRestartTitle", {
+          name: shownName(service.name, service.id),
+        })}
+        description={t("services.confirmRestartBody", {
+          name: shownName(service.name, service.id),
+        })}
         cancelLabel={t("services.confirmCancel")}
         confirmLabel={t("services.actionRestart")}
         destructive={false}

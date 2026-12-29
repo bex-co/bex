@@ -1,5 +1,6 @@
 import type { LinkedServicesQuery } from "@/graphql/definitions";
 import type { Translate } from "@/common/hooks/use-translations";
+import { shownName } from "@/common/lib/utils/shown-name";
 import type { en } from "@/i18n";
 import { isCronType } from "@/features/services/lib/service-type";
 import { isSuspended } from "@/features/services/lib/status";
@@ -133,8 +134,10 @@ export function linkedServiceRows(
       : null;
     const row: LinkedServiceRow = {
       id: link.id,
-      name:
-        service?.displayName?.trim() || service?.name || link.name || link.id,
+      name: shownName(
+        service?.displayName || service?.name || link.name,
+        link.id,
+      ),
       known: service !== undefined,
       type: service?.type ?? "",
       plan: service?.plan ?? null,

@@ -102,7 +102,7 @@ func (s *Service) fetchPrimaryOnlyDatabase(ctx context.Context, relation, name s
 // history stay, no instance restarts, and only its name changes. It is
 // authorized and protected as a primary's rename is (fetchTargetToChange, the
 // "rename" verb), and its dry run previews it without writing. The name is a
-// free-form label, as a primary's is: it is no part of a hostname, and only
+// free-form label (checkReplicaLabel): it is no part of a hostname, and only
 // has to be unique among its Postgres's replicas ("A unique name for your
 // database.").
 func (s *Service) renameReadReplica(ctx context.Context, id, name string, dryRun bool) (PostgresView, error) {
@@ -114,7 +114,7 @@ func (s *Service) renameReadReplica(ctx context.Context, id, name string, dryRun
 	if err := RefuseRecoveryFailed(d); err != nil {
 		return PostgresView{}, err
 	}
-	if err := core.CheckDatastoreName(name); err != nil {
+	if err := checkReplicaLabel(name); err != nil {
 		return PostgresView{}, err
 	}
 	if err := s.requireUnprotected(ctx, d, protectedDatabasePatchVerb(PostgresPatch{Name: &name})); err != nil {
@@ -154,6 +154,20 @@ func (s *Service) renameReadReplica(ctx context.Context, id, name string, dryRun
 		s.RecordDatabaseEffect(ctx, d, core.DatabaseUpdated)
 	}
 	return s.viewReplica(d, replica), nil
+}
+
+// checkReplicaLabel is the rule for a read replica's new name. Render's own was
+// not read (w6/465), so it stays bex's label rule, never blank or padded, where
+// a primary's name is kept as typed (core.CheckTypedName).
+func checkReplicaLabel(name string) error {
+	label, err := core.CheckLabel("name", name)
+	if err != nil {
+		return err
+	}
+	if label == "" || label != name {
+		return core.NewBadRequestError("RESOURCE_NAME_INVALID", "name must be a non-empty label without leading or trailing spaces", map[string]any{"field": "name"})
+	}
+	return nil
 }
 
 // checkReadReplicaRename refuses renaming d's replica keyed key to a name

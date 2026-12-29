@@ -26,8 +26,6 @@ const koDatabases: Record<string, string> = {
     "관리형 PostgreSQL 인스턴스를 프로비저닝합니다.",
   "databases.fieldName": "이름",
   "databases.fieldNamePlaceholder": "my-database",
-  "databases.fieldNameError":
-    "줄 바꿈이나 제어 문자 없이 100자 이하의 이름을 입력하세요.",
   "databases.fieldDatabaseName": "데이터베이스",
   "databases.fieldDatabaseNamePlaceholder": "orders_data",
   "databases.fieldDatabaseUser": "사용자",

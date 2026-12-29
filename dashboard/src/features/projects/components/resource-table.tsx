@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import { Layers } from "lucide-react";
@@ -357,7 +358,9 @@ function ResourceTableRow({
       {onCheckedChange ? (
         <TableCell className="w-10">
           <Checkbox
-            aria-label={t("projects.selectResource", { name: row.name })}
+            aria-label={t("projects.selectResource", {
+              name: shownName(row.name, row.id),
+            })}
             checked={checked}
             onCheckedChange={(value) => onCheckedChange(value === true)}
           />

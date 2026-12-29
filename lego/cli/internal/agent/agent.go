@@ -48,6 +48,7 @@ import (
 
 	"github.com/bex-co/bex/lego/cli/internal/desktop"
 	"github.com/bex-co/bex/lego/cli/internal/telemetry"
+	"github.com/bex-co/bex/lego/cli/internal/terminal"
 	"github.com/bex-co/bex/lego/cli/internal/usage"
 )
 
@@ -299,9 +300,9 @@ func (d deps) start(c *cobra.Command) (*invocation, context.CancelFunc, error) {
 	}
 	ctx, cancel := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	// JSON and YAML keep the API's answer exact; stderr is text in every format.
-	out, errOut := c.OutOrStdout(), io.Writer(terminalWriter{c.ErrOrStderr()})
+	out, errOut := c.OutOrStdout(), io.Writer(terminal.Writer{W: c.ErrOrStderr()})
 	if f == formatText {
-		out = terminalWriter{out}
+		out = terminal.Writer{W: out}
 	}
 	a.waiting = &waitingNotice{w: errOut, now: time.Now}
 	return &invocation{ctx: ctx, api: a, format: f, out: out, errOut: errOut}, cancel, nil

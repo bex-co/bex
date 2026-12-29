@@ -135,8 +135,8 @@ func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testi
 	}
 
 	// The MCP service create tools keep bex's words for an environment that
-	// names nothing, before an empty name (w6/438) and one of spaces (w6/439),
-	// which answer once the environment is found.
+	// names nothing, before an empty name (w6/438), which answers once the
+	// environment is found.
 	cs := mcpSessionAs(t, srv, "client-1")
 	for tool, args := range map[string]map[string]any{
 		"create_web_service": {"runtime": "docker"},
@@ -145,8 +145,7 @@ func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testi
 	} {
 		maps.Copy(args, map[string]any{"workspaceId": own.ID, "repo": "https://github.com/acme/app"})
 		for name, refusal := range map[string]string{
-			"":  "received response code 400: Name must not be empty",
-			" ": "RESOURCE_NAME_INVALID: name must be a non-empty label without leading or trailing spaces",
+			"": "received response code 400: Name must not be empty",
 		} {
 			args["name"] = name
 			for environmentID, want := range map[string]string{

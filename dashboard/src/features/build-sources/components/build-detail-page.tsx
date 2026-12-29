@@ -33,6 +33,7 @@ import {
   resourceJoinHint,
   resourceReadState,
 } from "@/common/lib/resource-read-state";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { CommitSha } from "@/features/deploys/components/commit-sha";
 import type { EventSourceFactory } from "@/features/logs/hooks/use-live-logs";
 import { useServices } from "@/features/services/hooks/use-services";
@@ -88,8 +89,8 @@ export function BuildDetailPage({
 
   const serviceNameById = useMemo(() => {
     const map = new Map<string, string>();
-    for (const s of services) map.set(s.id, s.name);
-    for (const s of buildSource.serviceLinks) map.set(s.id, s.name);
+    for (const s of [...services, ...buildSource.serviceLinks])
+      map.set(s.id, shownName(s.name, s.id));
     return map;
   }, [buildSource.serviceLinks, services]);
 

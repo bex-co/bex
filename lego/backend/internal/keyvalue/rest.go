@@ -224,7 +224,7 @@ func writeBadRequestBody(w http.ResponseWriter, err error) {
 // (mirrors postgres.respondPostgres).
 func (s *Service) respondKeyValue(w http.ResponseWriter, r *http.Request, status int, kv KeyValueView, err error) {
 	if err != nil {
-		core.WriteErr(w, err)
+		core.WriteErr(w, resourcemeta.RESTNameInUse(err))
 		return
 	}
 	core.WriteJSON(w, status, s.renderOneKeyValue(r.Context(), kv))

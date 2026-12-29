@@ -64,8 +64,6 @@ const jaKeyValue: Record<string, string> = {
     "マネージド Valkey (Redis 互換) インスタンスをプロビジョニングします。",
   "keyvalue.fieldName": "名前",
   "keyvalue.fieldNamePlaceholder": "example-key-value-name",
-  "keyvalue.fieldNameError":
-    "改行や制御文字を含まない、100 文字以内の名前を入力してください。",
   "keyvalue.fieldPlan": "コンピュートプラン",
   "keyvalue.fieldMaxmemoryPolicy": "Maxmemory ポリシー",
   "keyvalue.fieldMaxmemoryRecommended": "（キャッシュ向けに推奨）",
@@ -235,8 +233,6 @@ const jaKeyValue: Record<string, string> = {
     "Key Value ストアの名前を変更できませんでした。もう一度お試しください。",
   "keyvalue.nameConflict":
     "この名前の Key Value ストアは、このワークスペースにすでに存在します。",
-  "keyvalue.nameInvalid":
-    "改行や制御文字を含まない、100 文字以内の名前を入力してください。",
   // --- Sidebar and page headings (w3/m649) ---
   "keyvalue.navInfo": "情報",
   "keyvalue.navLogs": "ログ",

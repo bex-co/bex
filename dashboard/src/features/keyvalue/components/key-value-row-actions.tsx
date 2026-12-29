@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState } from "react";
 import { Loader2, MoreHorizontal, Pause, Play } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
@@ -90,7 +91,9 @@ export function KeyValueRowActions({
             variant="ghost"
             size="icon-sm"
             disabled={busy}
-            aria-label={t("keyvalue.actionsMenu", { name: keyValue.name })}
+            aria-label={t("keyvalue.actionsMenu", {
+              name: shownName(keyValue.name, keyValue.id),
+            })}
           >
             {busy ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
           </Button>
@@ -148,7 +151,7 @@ export function KeyValueRowActions({
           protectedConfirm ? `open:${protectedConfirm.confirmation}` : "closed"
         }
         open={protectedConfirm !== null}
-        resourceName={keyValue.name}
+        resourceName={shownName(keyValue.name, keyValue.id)}
         requiredConfirmation={protectedConfirm?.confirmation ?? ""}
         actionLabel={
           protectedConfirm?.action === "resume"

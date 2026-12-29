@@ -18,6 +18,8 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"maps"
 	"testing"
@@ -125,5 +127,55 @@ func TestPGBlueprintResourceClaimRecordsItsResourceID(t *testing.T) {
 	}
 	if err := st.RecordBlueprintResourceID(ctx, tenant.ID, BlueprintClaimDatabase, "db", b.ID, ""); err == nil {
 		t.Fatal("recording an empty id succeeded, want missing identity")
+	}
+}
+
+// TestPGBlueprintClaimsANameOfAnyLength (w6/465): a Postgres's or a Key Value's
+// name has no limit and the claim's primary key does, so a longer name is keyed
+// by its hash and read back whole.
+func TestPGBlueprintClaimsANameOfAnyLength(t *testing.T) {
+	st := openLifecyclePG(t)
+	tenant := lifecycleTenant(t, st, "claim-long")
+	a := lifecycleBlueprint(t, st, tenant, "claim-long-a")
+	b := lifecycleBlueprint(t, st, tenant, "claim-long-b")
+	ctx := t.Context()
+	// Random text: Postgres compresses an index entry, and a repeated letter
+	// would fit.
+	raw := make([]byte, 6000)
+	_, _ = rand.Read(raw)
+	long := hex.EncodeToString(raw)
+	for _, name := range []string{long, long + "x", " "} {
+		if err := st.ClaimBlueprintResource(ctx, tenant.ID, BlueprintClaimDatabase, name, a.ID, ""); err != nil {
+			t.Fatalf("claim of %d bytes: %v", len(name), err)
+		}
+		if err := st.ClaimBlueprintResource(ctx, tenant.ID, BlueprintClaimDatabase, name, b.ID, ""); !errors.Is(err, ErrBlueprintResourceConflict) {
+			t.Fatalf("second claim of %d bytes = %v, want ErrBlueprintResourceConflict", len(name), err)
+		}
+		if err := st.RecordBlueprintResourceID(ctx, tenant.ID, BlueprintClaimDatabase, name, a.ID, "dpg-"+name[len(name)-1:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claims, err := st.ListBlueprintResourceClaims(ctx, tenant.ID, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, c := range claims {
+		ids[c.Name] = c.ResourceID
+	}
+	if want := map[string]string{long: "dpg-" + long[len(long)-1:], long + "x": "dpg-x", " ": "dpg- "}; !maps.Equal(ids, want) {
+		t.Fatalf("claims hold %d names, want the %d typed", len(ids), len(want))
+	}
+	owners, err := st.BlueprintResourceOwners(ctx, tenant.ID)
+	if err != nil || owners[BlueprintResourceKey{Kind: BlueprintClaimDatabase, Name: long}] != a.ID {
+		t.Fatalf("workspace owners miss the long name (%v)", err)
+	}
+	if err := st.ReleaseBlueprintResourceClaim(ctx, tenant.ID, BlueprintClaimDatabase, long, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{long: "", long + "x": a.ID} {
+		if owner, err := st.GetBlueprintResourceOwner(ctx, tenant.ID, BlueprintClaimDatabase, name); err != nil || owner != want {
+			t.Fatalf("after the release the owner = %q (%v), want %q", owner, err, want)
+		}
 	}
 }

@@ -18,13 +18,7 @@ beforeEach(() => {
 
 describe("DisplayNameRow", () => {
   it("falls back to the service name, never the id, when no display name is set (w5/m48)", () => {
-    render(
-      <DisplayNameRow
-        serviceId="srv-stable-id"
-        displayName={null}
-        name="docs-site"
-      />,
-    );
+    render(<DisplayNameRow serviceId="srv-stable-id" name="docs-site" />);
 
     // Render prefills its Name field with the service name (in a disabled
     // input); the opaque id stays in the hint only.
@@ -40,7 +34,7 @@ describe("DisplayNameRow", () => {
   });
 
   it("falls back to the immutable id only while the name is unknown", () => {
-    render(<DisplayNameRow serviceId="stable-id" displayName={null} />);
+    render(<DisplayNameRow serviceId="stable-id" />);
 
     expect(screen.getByRole("textbox", { name: "Service Name" })).toHaveValue(
       "stable-id",
@@ -52,50 +46,27 @@ describe("DisplayNameRow", () => {
     ).toBeInTheDocument();
   });
 
-  it("refuses a label over 100 characters in the row, before the server does (w34-routine/599)", async () => {
+  it("refuses an empty name in the row, before the server does (w34-routine/599), and no other", async () => {
     const user = userEvent.setup();
-    render(
-      <DisplayNameRow serviceId="srv-1" displayName={null} name="docs-site" />,
-    );
+    render(<DisplayNameRow serviceId="srv-1" name="docs-site" />);
     await user.click(screen.getByRole("button", { name: "Edit service name" }));
     const input = screen.getByRole("textbox", { name: "Service Name" });
     await user.clear(input);
-    await user.click(input);
-    await user.paste("a".repeat(101));
 
-    expect(
-      screen.getByText(
-        "Enter a name of up to 100 characters, without line breaks or control characters.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Enter a name.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     await user.keyboard("{Enter}");
     expect(setDisplayName).not.toHaveBeenCalled();
 
-    await user.clear(input);
-    await user.paste("a".repeat(100));
+    await user.click(input);
+    await user.paste("a".repeat(101));
     await user.keyboard("{Enter}");
-    expect(setDisplayName).toHaveBeenCalledWith("srv-1", "a".repeat(100));
+    expect(setDisplayName).toHaveBeenCalledWith("srv-1", "a".repeat(101));
   });
 
-  it("clearing an already-empty label back to the id fallback is not a change", async () => {
+  it("saves the name as typed without changing the service id (w6/465)", async () => {
     const user = userEvent.setup();
-    render(
-      <DisplayNameRow
-        serviceId="stable-id"
-        displayName={null}
-        name="docs-site"
-      />,
-    );
-
-    await user.click(screen.getByRole("button", { name: "Edit service name" }));
-    await user.clear(screen.getByRole("textbox", { name: "Service Name" }));
-    // Emptying the prefilled fallback isn't a rename, so Save stays disabled.
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-  });
-
-  it("sets a trimmed human label without changing the service id", async () => {
-    const user = userEvent.setup();
-    render(<DisplayNameRow serviceId="stable-id" displayName={null} />);
+    render(<DisplayNameRow serviceId="stable-id" />);
 
     await user.click(screen.getByRole("button", { name: "Edit service name" }));
     const input = screen.getByRole("textbox", { name: "Service Name" });
@@ -103,18 +74,22 @@ describe("DisplayNameRow", () => {
     await user.type(input, "  Customer API  ");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-    expect(setDisplayName).toHaveBeenCalledWith("stable-id", "Customer API");
+    expect(setDisplayName).toHaveBeenCalledWith(
+      "stable-id",
+      "  Customer API  ",
+    );
   });
 
-  it("clears a custom label so the immutable-id fallback can return", async () => {
+  it("edits a name of spaces as it is stored (w6/465)", async () => {
     const user = userEvent.setup();
-    render(<DisplayNameRow serviceId="stable-id" displayName="Customer API" />);
-
+    render(<DisplayNameRow serviceId="stable-id" name=" " />);
+    const input = screen.getByRole("textbox", { name: "Service Name" });
+    expect(input).toHaveValue(" ");
     await user.click(screen.getByRole("button", { name: "Edit service name" }));
-    await user.clear(screen.getByRole("textbox", { name: "Service Name" }));
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    await user.type(input, "x");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-
-    expect(setDisplayName).toHaveBeenCalledWith("stable-id", "");
+    expect(setDisplayName).toHaveBeenCalledWith("stable-id", " x");
   });
 });
 
@@ -129,7 +104,7 @@ describe("DisplayNameRow role gating (w9/m619)", () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
     );
-    render(<DisplayNameRow serviceId="srv-1" displayName="API" name="api" />);
+    render(<DisplayNameRow serviceId="srv-1" name="API" />);
     expect(
       screen.queryByRole("button", { name: "Edit service name" }),
     ).not.toBeInTheDocument();
@@ -140,7 +115,7 @@ describe("DisplayNameRow role gating (w9/m619)", () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ role: "DEVELOPER", canManage: false }),
     );
-    render(<DisplayNameRow serviceId="srv-1" displayName="API" name="api" />);
+    render(<DisplayNameRow serviceId="srv-1" name="API" />);
     expect(
       screen.getByRole("button", { name: "Edit service name" }),
     ).toBeInTheDocument();
@@ -151,7 +126,7 @@ describe("DisplayNameRow role gating (w9/m619)", () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ canCreate: false, loading: true, loaded: false }),
     );
-    render(<DisplayNameRow serviceId="srv-1" displayName="API" name="api" />);
+    render(<DisplayNameRow serviceId="srv-1" name="API" />);
     expect(
       screen.queryByRole("button", { name: "Edit service name" }),
     ).not.toBeInTheDocument();

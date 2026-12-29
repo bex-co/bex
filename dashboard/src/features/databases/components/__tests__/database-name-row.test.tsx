@@ -59,7 +59,7 @@ describe("DatabaseNameRow", () => {
     expect(onRenamed).toHaveBeenCalledOnce();
   });
 
-  it("blocks an invalid name before it reaches the API", async () => {
+  it("refuses an empty name before it reaches the API", async () => {
     const user = userEvent.setup();
     render(<DatabaseNameRow database={database} onRenamed={vi.fn()} />);
 
@@ -68,15 +68,13 @@ describe("DatabaseNameRow", () => {
     );
     const input = screen.getByLabelText("Name");
     await user.clear(input);
-    await user.click(input);
-    await user.paste("x".repeat(101));
 
-    expect(screen.getByText(/up to 100 characters/i)).toBeInTheDocument();
+    expect(screen.getByText("Enter a name.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     expect(rename).not.toHaveBeenCalled();
   });
 
-  it("renames to a free-form label, as on Render (w5/m153)", async () => {
+  it("saves the name as typed, as Render does (w6/465)", async () => {
     const user = userEvent.setup();
     render(<DatabaseNameRow database={database} onRenamed={vi.fn()} />);
 
@@ -88,6 +86,6 @@ describe("DatabaseNameRow", () => {
     await user.type(input, " Orders DB_2 ");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-    expect(rename).toHaveBeenCalledWith("dpg-stable", "Orders DB_2");
+    expect(rename).toHaveBeenCalledWith("dpg-stable", " Orders DB_2 ");
   });
 });

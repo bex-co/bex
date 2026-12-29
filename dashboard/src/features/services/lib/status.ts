@@ -187,7 +187,7 @@ export function platformLocked(
 // eslint-disable-next-line complexity -- a flat field-by-field projection with no control flow: the score is its ?? defaults and ternaries, and a split would only extract single-use helpers
 export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
   const name = s.name ?? s.id ?? "";
-  const displayName = s.displayName?.trim() || null;
+  const displayName = s.displayName || null;
   return {
     id: s.id ?? "",
     name: displayName ?? name,

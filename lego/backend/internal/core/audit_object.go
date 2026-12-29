@@ -23,6 +23,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -196,4 +197,37 @@ func escapeRune(r rune) string {
 		return fmt.Sprintf(`\u%04x`, r)
 	}
 	return fmt.Sprintf(`\U%08x`, r)
+}
+
+// PrintedNameMaxBytes is how much of a service's, a Postgres's or a Key Value's
+// name a line of text carries.
+const PrintedNameMaxBytes = 200
+
+// PrintedName is a service's, a Postgres's or a Key Value's name as a line of
+// text says it: a mail's subject, a push, an invoice line. The stored name is
+// whatever its owner typed (CheckTypedName), so a control character, a line
+// break or a bidirectional control, which could forge or reorder a line, is
+// escaped (no other format character: joined emoji need them); a name past
+// PrintedNameMaxBytes is cut and ends in "…"; and one that shows nothing is
+// quoted.
+func PrintedName(name string) string {
+	var out strings.Builder
+	visible := false
+	for _, r := range name {
+		piece := string(r)
+		if unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp, unicode.Bidi_Control) {
+			piece = escapeRune(r)
+			visible = true
+		}
+		if out.Len()+len(piece) > PrintedNameMaxBytes {
+			out.WriteString("…")
+			break
+		}
+		visible = visible || (unicode.IsGraphic(r) && !unicode.IsSpace(r))
+		out.WriteString(piece)
+	}
+	if !visible {
+		return strconv.Quote(out.String())
+	}
+	return out.String()
 }

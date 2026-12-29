@@ -20,6 +20,7 @@ import {
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { formatTimestamp } from "@/common/format-util";
+import { shownName } from "@/common/shown-name";
 import { tokenLabel, type Translate } from "@/common/vocabulary";
 import { fonts, fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import {
@@ -124,7 +125,10 @@ function ServiceDetail({
     },
   });
   const { timeline } = activity;
-  const serviceName = service?.displayName || service?.name;
+  const serviceName = shownName(
+    service?.displayName || service?.name,
+    service?.id,
+  );
   const anyError = serviceError || activity.error;
   const initialLoading =
     (serviceQuery.loading || activity.loading) &&
@@ -204,7 +208,7 @@ function ServiceDetail({
                 key={service.id}
                 ref={cronRunsRef}
                 serviceId={service.id}
-                serviceLabel={serviceName || service.id}
+                serviceLabel={serviceName}
                 suspended={service.suspended}
                 serviceEvidenceCurrent={
                   serviceQuery.networkStatus === NetworkStatus.ready &&
@@ -278,7 +282,8 @@ function serviceLifecycleResource(
 ): ServiceLifecycleResource {
   return {
     id: service.id ?? "",
-    name: service.displayName || service.name || service.id || "Service",
+    name:
+      shownName(service.displayName || service.name, service.id) || "Service",
     type: service.type || service.runtime || "unknown",
     phase: service.phase || "unknown",
     suspended: service.suspended,

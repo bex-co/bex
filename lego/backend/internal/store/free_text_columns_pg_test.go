@@ -138,7 +138,7 @@ var checkedText = map[string]string{
 	"audit_events":                      "display_name_from display_name_to env_group_name env_var_keys environment_from environment_to maintenance_uri_from maintenance_uri_to project_from project_to secret_file_names target target_name",
 	"billing_enforcements":              "resource_name",
 	"blueprint_env_group_claims":        "name",
-	"blueprint_resource_claims":         "name",
+	"blueprint_resource_claims":         "full_name name",
 	"blueprint_syncs":                   "required_manual_env_vars",
 	"blueprints":                        "manifest name",
 	"cli_telemetry_events":              "agent_signals ci_signals command",

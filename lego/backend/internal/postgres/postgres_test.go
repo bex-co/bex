@@ -32,7 +32,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -176,8 +175,8 @@ func TestRESTPostgresCRUD(t *testing.T) {
 	var pg PostgresView
 	_ = json.Unmarshal(w.Body.Bytes(), &pg)
 	// The database is named after the instance, as on Render (w8-routine/475);
-	// its owner pg_test_…_user would be a reserved pg_ role, so it is prefixed.
-	if !strings.HasPrefix(pg.ID, "dpg-") || pg.Name != "pg-test" || !regexp.MustCompile(`^pg_test_[a-z0-9]{4}$`).MatchString(pg.DatabaseName) || pg.DatabaseUser != "db_"+pg.DatabaseName+"_user" || pg.Plan != "free" || !pg.Public || pg.ProjectID != "prj-platform" || pg.EnvironmentID != "env-staging" {
+	// its owner pg_test_user would be a reserved pg_ role, so it is prefixed.
+	if !strings.HasPrefix(pg.ID, "dpg-") || pg.Name != "pg-test" || pg.DatabaseName != "pg_test" || pg.DatabaseUser != "db_"+pg.DatabaseName+"_user" || pg.Plan != "free" || !pg.Public || pg.ProjectID != "prj-platform" || pg.EnvironmentID != "env-staging" {
 		t.Fatalf("normalized names/spec wrong: %+v", pg)
 	}
 	var got appv1alpha1.Database
@@ -521,14 +520,12 @@ func TestCreatePostgresPhysicalIdentifierDefaults(t *testing.T) {
 		}
 		return d.Spec
 	}
-	generated := regexp.MustCompile(`^qa_20261221_pg_[a-z0-9]{4}$`)
-
 	neither, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "qa-20261221-pg", Plan: "basic-256mb"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !generated.MatchString(neither.DatabaseName) || neither.DatabaseUser != neither.DatabaseName+"_user" {
-		t.Fatalf("omitted name and user = %q/%q; want qa_20261221_pg_<4> and <it>_user", neither.DatabaseName, neither.DatabaseUser)
+	if neither.DatabaseName != "qa_20261221_pg" || neither.DatabaseUser != neither.DatabaseName+"_user" {
+		t.Fatalf("omitted name and user = %q/%q; want qa_20261221_pg and <it>_user", neither.DatabaseName, neither.DatabaseUser)
 	}
 	if spec := persisted(neither.ID); spec.DatabaseName != neither.DatabaseName || spec.DatabaseUser != neither.DatabaseUser {
 		t.Fatalf("persisted %q/%q, answered %q/%q", spec.DatabaseName, spec.DatabaseUser, neither.DatabaseName, neither.DatabaseUser)
@@ -549,7 +546,7 @@ func TestCreatePostgresPhysicalIdentifierDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`^only_user_[a-z0-9]{4}$`).MatchString(onlyUser.DatabaseName) || onlyUser.DatabaseUser != "reporter" {
+	if onlyUser.DatabaseName != "only_user" || onlyUser.DatabaseUser != "reporter" {
 		t.Fatalf("user-only defaults = %q/%q", onlyUser.DatabaseName, onlyUser.DatabaseUser)
 	}
 
@@ -1236,16 +1233,15 @@ func TestRESTUpdatePostgresPartial(t *testing.T) {
 		t.Errorf("same-name PATCH => 200, got %d: %s", w.Code, w.Body.String())
 	}
 
-	// Invalid and colliding names fail specifically and leave the object alone.
-	// A free-form label is fine (w5/m153); a padded one is not.
-	if w = serveREST(svc, "PATCH", "/v1/postgres/upd-db", `{"name":" padded"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "label") {
-		t.Errorf("invalid rename => descriptive 400, got %d: %s", w.Code, w.Body.String())
+	// An empty name and one in use fail specifically and leave the object alone.
+	if w = serveREST(svc, "PATCH", "/v1/postgres/upd-db", `{"name":""}`); w.Code != 400 || !strings.Contains(w.Body.String(), "name must not be empty") {
+		t.Errorf("empty rename => descriptive 400, got %d: %s", w.Code, w.Body.String())
 	}
 	other := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "other-db", Namespace: "default"}, Spec: appv1alpha1.DatabaseSpec{Name: "taken", Plan: "free"}}
 	if err := cl.Create(ctx, other); err != nil {
 		t.Fatal(err)
 	}
-	if w = serveREST(svc, "PATCH", "/v1/postgres/upd-db", `{"name":"taken"}`); w.Code != 409 || !strings.Contains(w.Body.String(), "already exists") {
+	if w = serveREST(svc, "PATCH", "/v1/postgres/upd-db", `{"name":"taken"}`); w.Code != 409 || !strings.Contains(w.Body.String(), "name: (taken) already in use") {
 		t.Errorf("colliding rename => descriptive 409, got %d: %s", w.Code, w.Body.String())
 	}
 

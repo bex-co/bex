@@ -121,9 +121,8 @@ func (e *renderRefusal) Unwrap() error { return e.error }
 // checkCreateName refuses a name left out or empty, the one name Render's
 // create refuses. A REST or MCP create (renderCreate) answers it as Render's
 // REST create does, `name is required` (read live through Render's MCP
-// create_postgres 2026-12-26, w6/426); GraphQL keeps bex's sentence. A name
-// bex's own rule refuses (core.CheckDatastoreName) answers after every other
-// argument (w6/439).
+// create_postgres 2026-12-26, w6/426); GraphQL keeps bex's sentence. Every
+// other name is kept as typed (core.CheckTypedName).
 func checkCreateName(name string, renderCreate bool) error {
 	switch {
 	case name != "":
@@ -695,10 +694,9 @@ func (req CreatePostgresRequest) validatePhysicalIdentifiers() error {
 }
 
 // NameNewDatabase writes the physical database and owner a create omitted into
-// spec, as Render names them after the instance (w8-routine/475): Render's
-// Blueprint spec defaults databaseName and user to a "generated value based on
-// name", and its Terraform provider expects the name it answers to carry a
-// suffix. The database is GeneratedDatabaseName(spec.Name) and the owner
+// spec, as Render names them after the instance (w8-routine/475, w6/465):
+// Render's Blueprint spec defaults databaseName and user to a "generated value
+// based on name". The database is GeneratedDatabaseName(spec.Name) and the owner
 // DefaultDatabaseUser of the database, so a create that names only its
 // database gets `<it>_user`. A supplied value is kept as written. Every create
 // path calls it once, before the first write: REST, GraphQL, MCP and the
@@ -721,6 +719,9 @@ const (
 	ownerSuffix = "_user"
 	// postgresIdentifierMaxBytes is PostgreSQL's NAMEDATALEN-1.
 	postgresIdentifierMaxBytes = 63
+	// generatedDatabaseNameMaxBytes is where Render cuts the database name it
+	// derives: 101 `a`s give 40 (read live 2026-12-28, w6/465).
+	generatedDatabaseNameMaxBytes = 40
 	// identifierPrefix starts a name that could not start as it is: an empty
 	// one, one that would begin with a digit, and an owner whose name
 	// PostgreSQL or CloudNativePG reserves (pg_…, cnpg_…).
@@ -728,13 +729,21 @@ const (
 )
 
 // GeneratedDatabaseName is the database a create that omits databaseName
-// gets: the instance's name lowercased, each run of characters outside
-// [a-z0-9] one `_`, then `_` and four random [a-z0-9], the `<word>_<four
-// characters>` of Render's public connection strings. The name is cut so its
-// DefaultDatabaseUser still fits 63 bytes. It is a valid PostgreSQL database
-// identifier whatever the name.
+// gets, as Render derives it (read live 2026-12-28, w6/465): the instance's
+// name lowercased, each run of characters outside [a-z0-9] one `_`, none at
+// either end, cut to 40 characters (` parity-probe ` gives `parity_probe`). A
+// name with nothing left, one of spaces, gets a random one, and so does a name
+// that is a database PostgreSQL or CloudNativePG keeps for itself
+// (`postgres`): `_` and four random [a-z0-9] after it. It is a valid PostgreSQL
+// database identifier whatever the name.
 func GeneratedDatabaseName(name string) string {
-	return joinIdentifier(identifierStem(name), "_"+store.NewNameSuffix(), postgresIdentifierMaxBytes-len(ownerSuffix), false)
+	stem := identifierStem(name)
+	if stem != "" {
+		if generated := joinIdentifier(stem, "", generatedDatabaseNameMaxBytes, false); ValidateDatabaseIdentifier("databaseName", generated) == nil {
+			return generated
+		}
+	}
+	return joinIdentifier(stem, "_"+store.NewNameSuffix(), generatedDatabaseNameMaxBytes, false)
 }
 
 // DefaultDatabaseUser is the owner a create that omits databaseUser gets:
@@ -1202,8 +1211,7 @@ func (s *Service) ensureDatabaseNameAvailable(ctx context.Context, tenantID, nam
 			continue
 		}
 		if d.Spec.Name == name {
-			return core.NewConflictError("CONFLICT",
-				fmt.Sprintf("a Postgres database named %q already exists in this workspace", name), nil)
+			return core.NewNameInUseError(name, fmt.Sprintf("a Postgres database named %q already exists in this workspace", name))
 		}
 	}
 	return nil
@@ -1429,12 +1437,6 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	}
 	// Newborn members inherit the environment's inbound-IP layer (w4/m28).
 	d.Spec.EnvironmentIPAllowList = core.ApplyGrouping(d, environment)
-	// Last of the arguments: Render's create passes a name of spaces, a padded
-	// one, one over 100 characters and one with a control character, up to the
-	// environment at least (read live 2026-12-26 and 2026-12-27, w6/439).
-	if err := core.CheckDatastoreName(req.Name); err != nil {
-		return PostgresView{}, err
-	}
 	// The billing gate is read-only, so it runs before the dry-run return: a
 	// preview refuses (402) exactly what the real create would (w8/045).
 	if err := s.RequirePlanBilling(ctx, tenantID, req.Plan); err != nil {
@@ -2030,7 +2032,7 @@ type PostgresPatch struct {
 // before any write, for an update and its dry-run alike (checkUpdate).
 func (patch PostgresPatch) validate() error {
 	if patch.Name != nil {
-		if err := core.CheckDatastoreName(*patch.Name); err != nil {
+		if err := core.CheckTypedName("name", *patch.Name); err != nil {
 			return err
 		}
 	}

@@ -47,7 +47,6 @@ func refusalNameApps() []*appv1alpha1.App {
 // argument as that surface spells it (w34-routine/599, ADR006 § "A refusal names
 // the field"). The whole sentence is compared, so none repeats the value sent.
 func TestSettingRefusalNamesTheArgumentTheCallSent(t *testing.T) {
-	long := strings.Repeat("a", 101)
 	env := func(field, value string) string {
 		return `{"serviceDetails":{"envSpecificDetails":{"` + field + `":"` + value + `"}}}`
 	}
@@ -107,10 +106,10 @@ func TestSettingRefusalNamesTheArgumentTheCallSent(t *testing.T) {
 		{name: "renderSubdomainPolicy with no custom domain", service: "web", args: map[string]any{"renderSubdomainPolicy": "disabled"},
 			body: `{"serviceDetails":{"renderSubdomainPolicy":"disabled"}}`,
 			want: "renderSubdomainPolicy cannot be disabled yet: add a custom domain before disabling the platform subdomain"},
-		{name: "displayName too long", service: "web", args: map[string]any{"displayName": long},
-			body: `{"displayName":"` + long + `"}`, want: "displayName must be at most 100 Unicode code points"},
-		{name: "Render's name for the label", service: "web", args: map[string]any{"displayName": long},
-			body: `{"name":"` + long + `"}`, want: "displayName must be at most 100 Unicode code points", restWant: "name must be at most 100 Unicode code points"},
+		{name: "an empty displayName", service: "web", args: map[string]any{"displayName": ""},
+			body: `{"displayName":""}`, want: "displayName must not be empty"},
+		{name: "Render's name for the label", service: "web", args: map[string]any{"displayName": ""},
+			body: `{"name":""}`, want: "displayName must not be empty", restWant: "name must not be empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, cl := newService(nil, refusalNameApps()...)
@@ -126,7 +125,7 @@ func TestSettingRefusalNamesTheArgumentTheCallSent(t *testing.T) {
 				for k, v := range tc.args {
 					args[k] = v
 				}
-				if res, text := call("update_service", args); !res.IsError || !strings.HasSuffix(text, ": "+tc.want) || strings.Contains(text, long) {
+				if res, text := call("update_service", args); !res.IsError || !strings.HasSuffix(text, ": "+tc.want) {
 					t.Errorf("update_service(dryRun=%v) = %s, want %q", dryRun, text, tc.want)
 				}
 				path := "/v1/services/" + tc.service
@@ -175,7 +174,6 @@ func TestSettingRefusalNamesTheSettingOnGraphQLAndCreate(t *testing.T) {
 	}
 
 	for body, want := range map[string]string{
-		`{"name":"` + strings.Repeat("a b", 40) + `","type":"web_service","image":{"imagePath":"nginx:1.27"}}`:                                                                                                                  "name must be at most 100 Unicode code points",
 		`{"name":"new","type":"static_site","repo":"https://github.com/acme/site","serviceDetails":{"runtime":"docker","publishPath":"dist","envSpecificDetails":{"dockerCommand":"npm start","dockerfilePath":"Dockerfile"}}}`: "dockerCommand is not applicable to a static_site",
 	} {
 		if status, message := restRefusal(t, svc, http.MethodPost, "/v1/services", body); status != http.StatusBadRequest || strings.TrimPrefix(message, "bad request: ") != want {

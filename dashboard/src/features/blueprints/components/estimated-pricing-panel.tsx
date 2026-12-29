@@ -1,3 +1,4 @@
+import { quotedName } from "@/common/lib/utils/shown-name";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Badge } from "@/common/components/ui/badge";
 import type { BlueprintEstimatedPricing } from "../types";
@@ -60,7 +61,9 @@ export function EstimatedPricingPanel({
             key={`${line.name}-${i}`}
             className="flex items-baseline justify-between gap-3 py-1.5"
           >
-            <span className="min-w-0 truncate text-sm">{line.name}</span>
+            <span className="min-w-0 truncate text-sm">
+              {quotedName(line.name)}
+            </span>
             <span className="shrink-0 text-right">
               <span className="text-sm tabular-nums">
                 {t("blueprints.pricingLineAmount", {

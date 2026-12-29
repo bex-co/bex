@@ -1,6 +1,7 @@
 import { Fragment, useId, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { CircleHelp, Plus } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { withSupport } from "@/common/lib/with-support";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -250,7 +251,7 @@ function ServicesWithDomains({ ownerId }: { ownerId: string }) {
               params={{ serviceId: s.id }}
               className="underline underline-offset-2"
             >
-              {s.name}
+              {shownName(s.name, s.id)}
             </Link>{" "}
             <span className="text-muted-foreground">
               {t("services.domainLimitServiceCount", { count: s.count })}

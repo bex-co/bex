@@ -17,7 +17,6 @@ limitations under the License.
 package agent
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -173,20 +172,6 @@ func TestStructuredOutputKeepsTheAnswerExact(t *testing.T) {
 	}
 	if !slices.Contains(texts, controlled("Text")) {
 		t.Errorf("logs -o json texts = %q", texts)
-	}
-}
-
-func TestTerminalText(t *testing.T) {
-	for _, tc := range []struct{ name, in, want string }{
-		{"plain", "a\tb\nc\n", "a\tb\nc\n"},
-		{"colors stay and are reset", "\x1b[31mred\nnext\n", "\x1b[31mred\x1b[0m\nnext\n"},
-		{"an open sequence ends with its line", "a\x1b]52;c;QQ==\nb\n", "a\nb\n"},
-	} {
-		var out bytes.Buffer
-		n, err := terminalWriter{&out}.Write([]byte(tc.in))
-		if out.String() != tc.want || n != len(tc.in) || err != nil {
-			t.Errorf("%s: wrote %q (%d, %v), want %q", tc.name, out.String(), n, err, tc.want)
-		}
 	}
 }
 

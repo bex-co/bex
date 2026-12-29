@@ -62,8 +62,6 @@ const ruKeyValue: Record<string, string> = {
     "Создайте управляемый инстанс Valkey (совместимый с Redis).",
   "keyvalue.fieldName": "Название",
   "keyvalue.fieldNamePlaceholder": "example-key-value-name",
-  "keyvalue.fieldNameError":
-    "Введите название длиной до 100 символов без переводов строк и управляющих символов.",
   "keyvalue.fieldPlan": "Тариф вычислений",
   "keyvalue.fieldMaxmemoryPolicy": "Политика maxmemory",
   "keyvalue.fieldMaxmemoryRecommended": "(рекомендуется для кэшей)",
@@ -233,8 +231,6 @@ const ruKeyValue: Record<string, string> = {
     "Не удалось переименовать хранилище Key Value. Попробуйте ещё раз.",
   "keyvalue.nameConflict":
     "Хранилище Key Value с таким названием уже существует в этом рабочем пространстве.",
-  "keyvalue.nameInvalid":
-    "Введите название длиной до 100 символов без переводов строк и управляющих символов.",
   // --- Sidebar and page headings (w3/m649) ---
   "keyvalue.navInfo": "Информация",
   "keyvalue.navLogs": "Логи",

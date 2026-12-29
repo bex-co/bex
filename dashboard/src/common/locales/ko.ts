@@ -122,6 +122,7 @@ const koCommon: Record<string, string> = {
   "common.navWebhooks": "웹훅",
   "common.labelInvalid":
     "줄바꿈이나 제어 문자 없이 100자 이내의 이름을 입력하세요.",
+  "common.nameRequired": "이름을 입력하세요.",
   "common.navNotifications": "알림",
   "common.navProjects": "프로젝트",
   "common.navUsage": "결제",

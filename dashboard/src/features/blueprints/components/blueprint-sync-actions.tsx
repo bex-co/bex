@@ -8,6 +8,7 @@ import {
   Clock,
   LoaderCircle,
 } from "lucide-react";
+import { quotedName } from "@/common/lib/utils/shown-name";
 import type { en } from "@/i18n";
 import { withSupport } from "@/common/lib/with-support";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -101,11 +102,11 @@ function ResourceName({ name, href }: { name: string; href: string | null }) {
         to={href as never}
         className="font-semibold underline underline-offset-2 hover:text-primary"
       >
-        {name}
+        {quotedName(name)}
       </Link>
     );
   }
-  return <strong className="font-semibold">{name}</strong>;
+  return <strong className="font-semibold">{quotedName(name)}</strong>;
 }
 
 const TOGGLE_SETTING_KEY: Record<string, TranslationKey> = {

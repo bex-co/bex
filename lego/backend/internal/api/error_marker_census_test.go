@@ -86,12 +86,16 @@ var writeMarkerUnreached = func() map[string]string {
 		"REST PATCH /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}", "GraphQL updateSandboxGroupCredential", "MCP update_sandbox_group_credential")
 	markerKeys(out, "a pre-deploy command is any shell command", "preDeployCommand",
 		"REST PATCH /v1/services/{id}", "GraphQL setPreDeployCommand", "MCP update_service")
+	const anyName = "a name is any string but an empty one (w6/465)"
+	markerKeys(out, anyName, "displayName", "REST PATCH /v1/services/{id}", "GraphQL setDisplayName", "MCP update_service")
+	markerKeys(out, anyName, "postgres name", "REST PATCH /v1/postgres/{id}", "GraphQL renameDatabase", "MCP update_postgres")
+	markerKeys(out, anyName, "keyValue name", "REST PATCH /v1/key-value/{id}", "REST PATCH /v1/redis/{id}", "GraphQL renameKeyValue", "MCP update_key_value")
 	return out
 }()
 
 // TestWriteRefusalsNeverRepeatTheValue sends each write census row the marker
 // in front of the value the row's field refuses, so a field any short string
-// passes (a name) is refused too, and looks for it in the refusal.
+// passes is refused too, and looks for it in the refusal.
 func TestWriteRefusalsNeverRepeatTheValue(t *testing.T) {
 	var mu sync.Mutex
 	echoed, unreached := map[string]bool{}, map[string]bool{}

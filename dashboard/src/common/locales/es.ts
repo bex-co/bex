@@ -133,6 +133,7 @@ const esCommon: Record<string, string> = {
   "common.navWebhooks": "Webhooks",
   "common.labelInvalid":
     "Escribe un nombre de hasta 100 caracteres, sin saltos de línea ni caracteres de control.",
+  "common.nameRequired": "Escribe un nombre.",
   "common.navNotifications": "Notificaciones",
   "common.navProjects": "Proyectos",
   "common.navUsage": "Facturación",

@@ -210,19 +210,18 @@ var servicePatchTable = []servicePatchOp{
 		fields:  []string{"DisplayName", "DisplayNameKey"},
 		present: func(p ServicePatch) bool { return p.DisplayName != nil },
 		check: func(ctx context.Context, s *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
-			trimmed, err := checkDisplayName(probe, cmp.Or(p.DisplayNameKey, displayNameField), *p.DisplayName)
+			label, err := checkDisplayName(probe, cmp.Or(p.DisplayNameKey, displayNameField), *p.DisplayName)
 			if err != nil {
 				return err
 			}
 			// The store refuses a name another service in the workspace is
 			// shown as (w8/m47, w8/367) only as it writes, so the preflight
 			// reads that refusal ahead of it, for the same name: the one the
-			// service is shown as afterwards, its creation name for a blank
-			// value (which clears the label). Probing "" matched every service
-			// with no display name, refusing a clear as "already in use"
-			// (w4/359).
+			// service is shown as afterwards, its creation name when it keeps
+			// having no label. Probing "" matched every service with no display
+			// name, refusing it as "already in use" (w4/359).
 			if id := managedAppID(probe); id != "" && s.Store != nil {
-				shown := store.ShownServiceName(trimmed, core.AppPublicName(probe))
+				shown := store.ShownServiceName(label, core.AppPublicName(probe))
 				taken, err := s.Store.ServiceNameTaken(ctx, probe.Labels[core.LabelTenant], id, shown)
 				if err != nil {
 					return err
@@ -231,7 +230,7 @@ var servicePatchTable = []servicePatchOp{
 					return errServiceNameInUse(shown)
 				}
 			}
-			probe.Spec.DisplayName = trimmed
+			probe.Spec.DisplayName = label
 			return nil
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {

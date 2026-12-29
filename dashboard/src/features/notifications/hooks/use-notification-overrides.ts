@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { NotificationOverridesDocument } from "@/graphql/definitions";
 
 export interface NotificationOverride {
@@ -41,7 +42,10 @@ export function useNotificationOverrides(
             ? [
                 {
                   id: service.id,
-                  name: service.displayName || service.name || service.id,
+                  name: shownName(
+                    service.displayName || service.name,
+                    service.id,
+                  ),
                   type: service.type ?? "",
                   notificationsToSend: service.notificationsToSend,
                 },

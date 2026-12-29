@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { shownName } from "@/common/lib/utils/shown-name";
 import { csvTextField, quoteCsvField } from "@/common/lib/csv";
 import { ENGLISH_MONTHS } from "@/common/lib/format/format-date-time";
 import type { BillingInvoice, ChargeLine } from "../hooks/use-usage";
@@ -151,7 +152,7 @@ export function buildInvoiceCsv(
     for (const resource of category.resources) {
       const resourceName = isUnnamedWorkspaceResource(resource)
         ? chargeType
-        : resource.serviceName || resource.serviceId;
+        : shownName(resource.serviceName, resource.serviceId);
       for (const line of resource.charges) {
         const chargeLabel = line.tier
           ? `${labels.charge(line)} (${line.tier})`

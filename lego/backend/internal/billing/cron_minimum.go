@@ -23,6 +23,7 @@ import (
 
 	stripe "github.com/stripe/stripe-go/v86"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -64,7 +65,7 @@ func (c *StripeClient) cronMinimumDescription(ctx context.Context, e Event) stri
 		ref := store.ResourceDisplayName{Kind: store.ResourceKindService, ID: service}
 		if got, err := names.ResourceDisplayNames(ctx, e.CustomerID, []store.ResourceDisplayName{ref}); err == nil {
 			if name := got[store.ResourceDisplayNameKey(ref.Kind, ref.ID)]; name != "" {
-				service = name
+				service = core.PrintedName(name)
 			}
 		}
 	}

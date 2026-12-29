@@ -50,15 +50,15 @@ func displayNameApp(name string) *appv1alpha1.App {
 	}
 }
 
-func TestSetDisplayNameSetClearAndIdentityInvariant(t *testing.T) {
+func TestSetDisplayNameKeepsTheNameAsTypedAndTheIdentity(t *testing.T) {
 	svc, cl := newService(nil, displayNameApp("immutable-id"))
 
 	got, err := svc.SetDisplayName(context.Background(), "immutable-id", "  Friendly API  ")
 	if err != nil {
 		t.Fatalf("SetDisplayName: %v", err)
 	}
-	if got.DisplayName != "Friendly API" {
-		t.Fatalf("displayName = %q, want trimmed Friendly API", got.DisplayName)
+	if got.DisplayName != "  Friendly API  " {
+		t.Fatalf("displayName = %q, want it as typed", got.DisplayName)
 	}
 	a := getApp(t, cl, "immutable-id")
 	if a.Name != "immutable-id" || a.Spec.Subdomain != "stable-route" || a.Spec.Host != "custom.example.com" {
@@ -68,12 +68,11 @@ func TestSetDisplayNameSetClearAndIdentityInvariant(t *testing.T) {
 		t.Fatalf("display-name change triggered or rewrote runtime state: restartedAt=%q url=%q", a.Spec.RestartedAt, a.Status.URL)
 	}
 
-	got, err = svc.SetDisplayName(context.Background(), "immutable-id", "")
-	if err != nil {
-		t.Fatalf("clear SetDisplayName: %v", err)
+	if _, err := svc.SetDisplayName(context.Background(), "immutable-id", ""); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("an empty name = %v, want a bad request", err)
 	}
-	if got.DisplayName != "" || getApp(t, cl, "immutable-id").Spec.DisplayName != "" {
-		t.Fatalf("clear did not persist: view=%q spec=%q", got.DisplayName, getApp(t, cl, "immutable-id").Spec.DisplayName)
+	if kept := getApp(t, cl, "immutable-id").Spec.DisplayName; kept != "  Friendly API  " {
+		t.Fatalf("a refused empty name changed the label to %q", kept)
 	}
 }
 
@@ -88,23 +87,22 @@ func TestSetDisplayNameManagedAppWritesRowThenCR(t *testing.T) {
 	if _, err := svc.SetDisplayName(context.Background(), "immutable-id", "  Friendly API  "); err != nil {
 		t.Fatalf("SetDisplayName: %v", err)
 	}
-	if len(rec.displayNameCalls) != 1 || rec.displayNameCalls[0].id != "srv-1" || rec.displayNameCalls[0].displayName != "Friendly API" {
-		t.Fatalf("row write = %v, want [srv-1 \"Friendly API\"] (trimmed, same as the CR)", rec.displayNameCalls)
+	if len(rec.displayNameCalls) != 1 || rec.displayNameCalls[0].id != "srv-1" || rec.displayNameCalls[0].displayName != "  Friendly API  " {
+		t.Fatalf("row write = %v, want [srv-1 \"  Friendly API  \"] (as typed, same as the CR)", rec.displayNameCalls)
 	}
-	if got := getApp(t, cl, "immutable-id").Spec.DisplayName; got != "Friendly API" {
-		t.Errorf("CR spec.displayName = %q, want the trimmed label", got)
+	if got := getApp(t, cl, "immutable-id").Spec.DisplayName; got != "  Friendly API  " {
+		t.Errorf("CR spec.displayName = %q, want the name as typed", got)
 	}
 
-	// A whitespace-only value IS a clear: the trim happens before either write,
-	// so the row never holds a value the feed's fallback would fail to catch.
+	// A name of spaces is a name (w6/465).
 	if _, err := svc.SetDisplayName(context.Background(), "immutable-id", "   "); err != nil {
-		t.Fatalf("clear SetDisplayName: %v", err)
+		t.Fatalf("SetDisplayName to spaces: %v", err)
 	}
-	if len(rec.displayNameCalls) != 2 || rec.displayNameCalls[1].displayName != "" {
-		t.Fatalf("clear row write = %v, want a trailing empty write", rec.displayNameCalls)
+	if len(rec.displayNameCalls) != 2 || rec.displayNameCalls[1].displayName != "   " {
+		t.Fatalf("row write = %v, want a trailing one of three spaces", rec.displayNameCalls)
 	}
-	if got := getApp(t, cl, "immutable-id").Spec.DisplayName; got != "" {
-		t.Errorf("CR spec.displayName = %q, want cleared", got)
+	if got := getApp(t, cl, "immutable-id").Spec.DisplayName; got != "   " {
+		t.Errorf("CR spec.displayName = %q, want three spaces", got)
 	}
 }
 
@@ -196,15 +194,15 @@ func TestRESTDisplayNamePatchRoundTripAndOmission(t *testing.T) {
 	if out := patch(`{}`); out["displayName"] != "Customer API" {
 		t.Fatalf("omitted displayName changed value: %#v", out)
 	}
-	if out := patch(`{"displayName":""}`); out["displayName"] != "" || out["name"] != "web" {
-		t.Fatalf("clear response = %#v", out)
+	if out := patch(`{"name":" "}`); out["displayName"] != " " || out["name"] != " " {
+		t.Fatalf("rename to a space = %#v", out)
 	}
 
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/web", nil))
 	var out map[string]any
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out["displayName"] != "" {
-		t.Fatalf("GET after clear => %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out["name"] != " " {
+		t.Fatalf("GET after the rename => %d %s", rec.Code, rec.Body.String())
 	}
 	if a := getApp(t, cl, "web"); a.Name != "web" || a.Spec.Subdomain != "stable-route" {
 		t.Fatalf("REST rename altered identity: %+v", a)
@@ -241,9 +239,9 @@ func TestGraphQLDisplayNameRoundTrip(t *testing.T) {
 	if read["name"] != "Customer API" || read["immutableName"] != "web" || read["displayName"] != "Customer API" {
 		t.Fatalf("server read = %#v", read)
 	}
-	clear := run(`mutation { setDisplayName(id:"web", displayName:"") { name displayName } }`)["setDisplayName"].(map[string]any)
-	if clear["name"] != "web" || clear["displayName"] != "" {
-		t.Fatalf("clear = %#v", clear)
+	padded := run(`mutation { setDisplayName(id:"web", displayName:" Customer API ") { name displayName } }`)["setDisplayName"].(map[string]any)
+	if padded["name"] != " Customer API " || padded["displayName"] != " Customer API " {
+		t.Fatalf("a padded name = %#v", padded)
 	}
 }
 
@@ -273,11 +271,9 @@ func TestMCPDisplayNameRoundTrip(t *testing.T) {
 	if read["id"] != "web" || read["displayName"] != "Customer API" {
 		t.Fatalf("get_service after rename = %#v", read)
 	}
-	// The empty string still CLEARS, which is the whole reason the folded
-	// arguments are pointers: absent and empty must not mean the same thing.
-	clear := call("update_service", map[string]any{"serviceId": "web", "displayName": ""})
-	if clear["name"] != "web" || clear["displayName"] != "" {
-		t.Fatalf("update_service displayName=\"\" = %#v", clear)
+	blank := call("update_service", map[string]any{"serviceId": "web", "displayName": " "})
+	if blank["name"] != " " || blank["displayName"] != " " {
+		t.Fatalf("update_service displayName=\" \" = %#v", blank)
 	}
 	// An update_service call carrying no settable field is a read-only no-op,
 	// not a clear-everything: the label survives.
@@ -337,39 +333,38 @@ func TestLifecycleWritesOnADeletingServiceAre404(t *testing.T) {
 	}
 }
 
-// TestRESTBlankRenameClearsLikeGraphQL is w4/359: the REST/MCP patch table's
-// preflight probed ServiceNameTaken with "", which the store's query matches
-// for every service with no display name, so a blank rename answered "409 name
-// \"\" is already in use" while GraphQL cleared. The preflight now probes the
-// name the write checks, the creation name a clear shows
-// (store.ShownServiceName). A real collision still conflicts.
-func TestRESTBlankRenameClearsLikeGraphQL(t *testing.T) {
-	// Mirrors the store's probe: "" matches every default-named service.
-	rec := &recordingStore{takenDisplayNames: map[string]bool{"": true, "hello-go": true}}
+// REST answers a name in use as Render does, 409 `name: (<name>) already in
+// use`, and refuses an empty one; one of spaces is a name like any other
+// (w6/465, w4/359).
+func TestRESTRenameRefusesAnEmptyNameAndOneInUse(t *testing.T) {
+	rec := &recordingStore{takenDisplayNames: map[string]bool{"hello-go": true}}
 	svc, _ := newService(rec, manage(displayNameApp("immutable-id"), "srv-1"))
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
-	patch := func(body string) (int, map[string]any) {
-		t.Helper()
+	for _, tc := range []struct {
+		body   string
+		status int
+		field  string
+		want   string
+	}{
+		{`{"name":""}`, http.StatusBadRequest, "message", "name must not be empty"},
+		{`{"displayName":""}`, http.StatusBadRequest, "message", "displayName must not be empty"},
+		{`{"name":"hello-go"}`, http.StatusConflict, "message", "name: (hello-go) already in use"},
+		{`{"name":" hello-go "}`, http.StatusOK, "name", " hello-go "},
+		{`{"name":"   "}`, http.StatusOK, "name", "   "},
+	} {
 		w := httptest.NewRecorder()
-		validated(t, mux).ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/v1/services/immutable-id", strings.NewReader(body)))
+		validated(t, mux).ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/v1/services/immutable-id", strings.NewReader(tc.body)))
 		var out map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &out)
-		return w.Code, out
-	}
-	for _, body := range []string{`{"name":""}`, `{"name":"   "}`} {
-		if code, out := patch(body); code != http.StatusOK || out["name"] != "immutable-id" {
-			t.Errorf("PATCH %s = %d %v, want 200 with the creation name", body, code, out)
+		if w.Code != tc.status || out[tc.field] != tc.want {
+			t.Errorf("PATCH %s = %d %v, want %d %s %q", tc.body, w.Code, out, tc.status, tc.field, tc.want)
 		}
-	}
-	if code, out := patch(`{"name":"hello-go"}`); code != http.StatusConflict || out["code"] != "CONFLICT" {
-		t.Errorf("PATCH to a taken name = %d %v, want 409 CONFLICT", code, out)
 	}
 }
 
-// w4/m337: a rename's row names the label on each side, and a cleared label
-// reads as the service's own name, the store's name for a managed service. A
-// label that shows the name already shown is no rename.
+// w4/m337: a rename's row names the label on each side. A label that shows the
+// name already shown is no rename.
 func TestRenameEventNamesBothNames(t *testing.T) {
 	app := manage(displayNameApp("immutable-id"), "srv-1")
 	app.Labels[core.LabelServiceName] = "checkout"
@@ -377,7 +372,7 @@ func TestRenameEventNamesBothNames(t *testing.T) {
 	sink := &captureAuditSink{}
 	svc.Audit = sink
 	ctx := context.Background()
-	for _, label := range []string{"Renamed", "Renamed", "", "checkout", ""} {
+	for _, label := range []string{"Renamed", "Renamed", "checkout", "checkout", " checkout "} {
 		if _, err := svc.SetDisplayName(ctx, "immutable-id", label); err != nil {
 			t.Fatalf("SetDisplayName(%q): %v", label, err)
 		}
@@ -388,7 +383,7 @@ func TestRenameEventNamesBothNames(t *testing.T) {
 			got = append(got, ev.DisplayNameFrom+" → "+ev.DisplayNameTo)
 		}
 	}
-	if want := []string{"Original label → Renamed", "Renamed → checkout"}; !slices.Equal(got, want) {
+	if want := []string{"Original label → Renamed", "Renamed → checkout", "checkout →  checkout "}; !slices.Equal(got, want) {
 		t.Fatalf("rename rows %q, want %q", got, want)
 	}
 }

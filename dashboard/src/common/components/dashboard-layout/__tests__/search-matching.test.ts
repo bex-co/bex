@@ -38,6 +38,11 @@ describe("searchResources names", () => {
     expect(found([resource(name)], query)).toEqual([name]);
   });
 
+  it("puts a padded name the query spells out first, as any exact one (w6/465)", () => {
+    const listed = [resource("api-web"), resource(" api "), resource("my-api")];
+    expect(found(listed, "api")[0]).toBe(" api ");
+  });
+
   it("does not find a name by letters scattered over it", () => {
     expect(
       found([resource("production-customer-notifications-worker")], "cat"),

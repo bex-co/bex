@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,8 +151,19 @@ func TestPGWebhookFeedReportsDisplayNameAfterRename(t *testing.T) {
 		t.Errorf("datastore arm followed the app rename: %q", after["datastore_audit"])
 	}
 
-	// Clearing the label restores the fallback — SetDisplayName("") is how a
-	// service goes back to being shown under its immutable name.
+	// A label has no limit (w6/465), and every workspace's webhooks and alerts
+	// read these pages: each arm carries its start alone.
+	if err := st.SetAppDisplayName(ctx, app.ID, strings.Repeat("界", 3000)); err != nil {
+		t.Fatalf("set a long display name: %v", err)
+	}
+	long := names()
+	for _, arm := range appArms {
+		if want := strings.Repeat("界", 1024); long[arm] != want {
+			t.Errorf("under a long label, arm %s reported %d characters, want the first 1,024", arm, len([]rune(long[arm])))
+		}
+	}
+
+	// A row with no label falls back again.
 	if err := st.SetAppDisplayName(ctx, app.ID, ""); err != nil {
 		t.Fatalf("clear display name: %v", err)
 	}

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import {
   Dialog,
   DialogClose,
@@ -90,8 +91,10 @@ export function OverrideDialog({
       : eligibility.canRedirect &&
         endpoint.trim() !== "" &&
         endpointReason === null);
-  const name =
-    target?.name ?? targets.find((s) => s.id === resourceId)?.name ?? "";
+  const name = shownName(
+    target?.name ?? targets.find((s) => s.id === resourceId)?.name,
+    resourceId,
+  );
 
   async function submit() {
     if (!canSave || busy) return;
@@ -132,7 +135,7 @@ export function OverrideDialog({
                 <SelectContent>
                   {targets.map((s) => (
                     <SelectItem key={s.id} value={s.id}>
-                      {s.name}
+                      {shownName(s.name, s.id)}
                     </SelectItem>
                   ))}
                 </SelectContent>

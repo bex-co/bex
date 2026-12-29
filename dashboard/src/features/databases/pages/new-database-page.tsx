@@ -39,7 +39,6 @@ import {
   DATASTORE_DOCS_HREF,
   isFreeDatastorePlan,
 } from "@/common/lib/datastore-plan";
-import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import { useCreateDatabase } from "@/features/databases/hooks/use-create-database";
 import {
@@ -172,9 +171,8 @@ export function NewDatabasePage({
   const haSupported = selectedPlan?.supportsHighAvailability === true;
   const enableHighAvailability = highAvailability && haSupported;
 
-  // A free-form label (w5/m153), sent trimmed.
-  const nameValid = isValidLabel(name);
-  const showNameError = name.length > 0 && !nameValid;
+  // Any name but an empty one, sent as typed (w6/465).
+  const nameValid = name !== "";
   const databaseNameReserved = isReservedPostgresDatabaseName(databaseName);
   const databaseUserReservedBy = reservedRoleOwner(databaseUser, "owner");
   const databaseNameValid =
@@ -217,7 +215,7 @@ export function NewDatabasePage({
   async function handleSubmit() {
     if (!canSubmit) return;
     const input = (environmentId?: string) => ({
-      name: name.trim(),
+      name,
       databaseName,
       databaseUser,
       plan,
@@ -299,9 +297,6 @@ export function NewDatabasePage({
                   value={name}
                   onChange={setName}
                   placeholder={t("databases.fieldNamePlaceholder")}
-                  error={
-                    showNameError ? t("databases.fieldNameError") : undefined
-                  }
                 />
               ),
               "project-environment": (

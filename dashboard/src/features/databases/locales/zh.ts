@@ -26,8 +26,6 @@ const zhDatabases: Record<string, string> = {
   "databases.createDescription": "创建一个托管的 PostgreSQL 实例。",
   "databases.fieldName": "名称",
   "databases.fieldNamePlaceholder": "my-database",
-  "databases.fieldNameError":
-    "请输入最多 100 个字符的名称，不能包含换行或控制字符。",
   "databases.fieldDatabaseName": "数据库",
   "databases.fieldDatabaseNamePlaceholder": "orders_data",
   "databases.fieldDatabaseUser": "用户",

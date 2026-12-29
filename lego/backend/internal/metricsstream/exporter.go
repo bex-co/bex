@@ -34,6 +34,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -362,6 +363,7 @@ func (e *Exporter) collectService(ctx context.Context, svc Workload, g store.Ser
 // instances' resources. routerHost resolves the HTTP series' host and
 // replicaID the lag series' replication_host.
 func (e *Exporter) collect(ctx context.Context, svcID, svcName string, g store.ServiceGrouping, queries []metrics.StreamQuery, routerHost, replicaID map[string]string) ([]Resource, error) {
+	svcName = core.BoundText(svcName, core.PrintedNameMaxBytes)
 	byInstance := map[string]*Resource{}
 	var order []string
 	instance := func(id string) *Resource {

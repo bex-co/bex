@@ -5,6 +5,7 @@ import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-l
 import { LocalDateTime } from "@/common/components/local-time";
 import { EmailText } from "@/common/components/email-address";
 import type { AuditEvent } from "@/features/audit/types";
+import { quotedName, shownName } from "@/common/lib/utils/shown-name";
 import { shortUserAgent } from "@/features/audit/lib/short-user-agent";
 import { deletedUserLabel } from "@/features/audit/lib/audit-csv";
 
@@ -51,8 +52,8 @@ export function AuditEventRow({ event }: AuditEventRowProps) {
   // instance a shell session ran on (w9/m451).
   const change = event.displayNameTo
     ? t("audit.changeRename", {
-        from: event.displayNameFrom,
-        to: event.displayNameTo,
+        from: quotedName(event.displayNameFrom),
+        to: quotedName(event.displayNameTo),
       })
     : event.domain
       ? t("audit.changeDomain", { domain: event.domain })
@@ -141,7 +142,7 @@ export function AuditEventRow({ event }: AuditEventRowProps) {
       <TableCell className="text-muted-foreground max-w-[16rem] truncate text-sm">
         {event.targetName ? (
           <>
-            {event.targetName}
+            {shownName(event.targetName, event.resource)}
             <span
               className="block truncate text-xs"
               title={change ? `${event.resource} · ${change}` : event.resource}

@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { SearchX, Server } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { InstantTooltip } from "@/common/components/instant-tooltip";
 import { PanelCenteredState } from "@/common/components/panel-states";
 import { Button } from "@/common/components/ui/button";
@@ -63,10 +64,10 @@ export function BuildLinkedServices({
     () =>
       deploys.map((deploy) => ({
         ...deploy,
-        name:
-          deploy.serviceName ??
-          serviceNames.get(deploy.serviceId) ??
+        name: shownName(
+          deploy.serviceName ?? serviceNames.get(deploy.serviceId),
           deploy.serviceId,
+        ),
         trigger: linkedDeployTriggerLabel(deploy, t),
       })),
     [deploys, serviceNames, t],

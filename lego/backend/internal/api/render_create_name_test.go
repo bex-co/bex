@@ -18,9 +18,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -28,113 +30,90 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// TestRenderCreatesJudgeANameOnlyBexRefusesLast is Render's live read of its
-// creates' names (2026-12-25 to 2026-12-27, w6/m1169, w6/426, w6/439, on
-// bodies it refuses before it writes) through the composed server. Render
-// refuses an empty name alone: one of spaces, a padded one, one of 300
-// characters and one with a tab each pass, and the refusal beside them
-// answers, a datastore's region or environment and a service's disk. bex
-// refuses such a name in its own words, after every other argument, on REST,
-// GraphQL and MCP. A padded service name is no refusal: bex trims it.
+// TestRenderCreatesPassAnyNameButAnEmptyOne is Render's live read of its
+// creates' names (2026-12-25 to 2026-12-28, w6/m1169, w6/426, w6/439, w6/465)
+// through the composed server. Render refuses an empty name alone: one of
+// spaces, a padded one, one of 300 characters and one with a tab each pass, and
+// the refusal beside them answers, a datastore's region or environment and a
+// service's disk. TestPGRenderNamesAreKeptAsTyped creates under such names, and
 // TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords has the
 // environment.
-func TestRenderCreatesJudgeANameOnlyBexRefusesLast(t *testing.T) {
+func TestRenderCreatesPassAnyNameButAnEmptyOne(t *testing.T) {
 	base := &core.Base{Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"}}
 	h, srv := serverWith(t, base, Deps{APIKeys: newFakeKeyStore(), Region: "fsn1"})
 	cs := mcpSessionAs(t, srv, "client-1")
-	checkMCP := func(tool, name string, args, beside map[string]any, want string) {
-		t.Helper()
-		args = maps.Clone(args)
-		maps.Copy(args, beside)
-		args["name"] = name
-		if isError, got := callResult(t, cs, tool, args); !isError || got != want {
-			t.Errorf("%s %v = %q (isError %v), want %q", tool, args, got, isError, want)
-		}
-	}
 	const (
-		spaces   = "name must be a non-empty label without leading or trailing spaces"
 		mars     = "mars must be one of [frankfurt, ohio, oregon, singapore, virginia]"
 		relayed  = "received response code 400: "
 		database = "databaseName must start with a lowercase letter or underscore, contain only lowercase letters, digits, and underscores, and be at most 63 bytes"
 		badFile  = "secretFiles[0].name: invalid secret file name: use letters, digits, '-', '_' and '.', at most 253 characters"
 	)
-	for _, refused := range []struct {
-		name, want, code string
-		datastoresOnly   bool
-	}{
-		{name: " ", want: spaces, code: "RESOURCE_NAME_INVALID"},
-		{name: " padded ", want: spaces, code: "RESOURCE_NAME_INVALID", datastoresOnly: true},
-		{name: strings.Repeat("a", 101), want: "name must be at most 100 Unicode code points", code: "DISPLAY_NAME_TOO_LONG"},
-		{name: "a\tb", want: "name must not contain control characters or line separators", code: "DISPLAY_NAME_CONTROL_CHARACTER"},
-	} {
-		mcpWant := refused.code + ": " + refused.want
+	for _, name := range []string{" ", " padded ", strings.Repeat("a", 300), "a\tb\nc", "\x1b[31mred", "<b>bold</b>"} {
 		create := func(fields string) string {
-			return fmt.Sprintf(`{"name":%q,"ownerId":"tea-cli",%s}`, refused.name, fields)
+			quoted, _ := json.Marshal(name)
+			return fmt.Sprintf(`{"name":%s,"ownerId":"tea-cli",%s}`, quoted, fields)
 		}
+		checkMCP := func(tool string, args, beside map[string]any, want string) {
+			t.Helper()
+			args = maps.Clone(args)
+			maps.Copy(args, beside)
+			args["name"] = name
+			if isError, got := callResult(t, cs, tool, args); isError != (want != "") || (want != "" && got != want) {
+				t.Errorf("%s %v = %q (isError %v), want %q", tool, args, got, isError, want)
+			}
+		}
+		dryRun := map[string]any{"dryRun": true}
+
 		checkRenderCreateRefusals(t, h, "/v1/postgres", []renderCreateRefusal{
-			{body: create(`"plan":"free","version":"16"`), want: refused.want, source: bexRuleW6439},
-			{body: create(`"plan":"free","version":"16","dryRun":true`), want: refused.want, source: bexRuleW6439},
 			{body: create(`"plan":"free","version":"16","region":"mars"`), want: mars, source: readW6439},
 			{body: create(`"plan":"free","version":"16","databaseName":"bad name!"`), want: database, source: bexRuleW6439},
 		})
 		for _, path := range []string{"/v1/key-value", "/v1/redis"} {
 			checkRenderCreateRefusals(t, h, path, []renderCreateRefusal{
-				{body: create(`"plan":"free"`), want: refused.want, source: bexRuleW6439},
-				{body: create(`"plan":"free","dryRun":true`), want: refused.want, source: bexRuleW6439},
 				{body: create(`"plan":"free","region":"mars"`), want: mars, source: readW6439},
 			})
 		}
 		// The region, which the tools relay.
-		postgres := map[string]any{"version": 16}
-		checkMCP("create_postgres", refused.name, postgres, nil, mcpWant)
-		checkMCP("create_postgres", refused.name, postgres, map[string]any{"region": "mars"}, relayed+mars)
-		checkMCP("create_postgres", refused.name, postgres, map[string]any{"databaseName": "bad name!"}, "POSTGRES_IDENTIFIER_INVALID: "+database)
-		checkMCP("create_key_value", refused.name, map[string]any{}, nil, mcpWant)
-		checkMCP("create_key_value", refused.name, map[string]any{}, map[string]any{"region": "mars"}, relayed+mars)
-		if refused.datastoresOnly {
-			continue
-		}
+		checkMCP("create_postgres", map[string]any{"version": 16}, dryRun, "")
+		checkMCP("create_postgres", map[string]any{"version": 16}, map[string]any{"region": "mars"}, relayed+mars)
+		checkMCP("create_postgres", map[string]any{"version": 16}, map[string]any{"databaseName": "bad name!"}, "POSTGRES_IDENTIFIER_INVALID: "+database)
+		checkMCP("create_key_value", map[string]any{}, dryRun, "")
+		checkMCP("create_key_value", map[string]any{}, map[string]any{"region": "mars"}, relayed+mars)
 
 		const service = `"type":"web_service","repo":"https://github.com/acme/app","serviceDetails":{"runtime":"docker","plan":"starter"`
-		checkRenderCreateRefusals(t, h, "/v1/services", []renderCreateRefusal{
-			{body: create(service + `}`), want: refused.want, source: bexRuleW6439},
-			{body: create(service + `},"dryRun":true`), want: refused.want, source: bexRuleW6439},
-			{body: create(service + `,"disk":{"name":"data","mountPath":"nope","sizeGB":10}}`), want: "MountPath must have leading slash: nope", source: readW6439},
-			// A secret file with no name answers once the service is written
-			// (w7/125), which bex does not do under this name.
-			{body: create(service + `},"secretFiles":[{"name":"","content":"x"}]`), want: refused.want, source: bexRuleW7125},
-		})
-		// Render's service tools take no argument judged after the name; bex's
-		// take secret files.
-		file := func(name string) map[string]any {
-			return map[string]any{"secretFiles": []any{map[string]any{"name": name, "content": "x"}}}
+		if w := do(t, h, http.MethodPost, "/v1/services", testToken, create(service+`},"dryRun":true`)); w.Code != http.StatusOK {
+			t.Errorf("a dry run of a service named %q = %d %s, want 200", name, w.Code, strings.TrimSpace(w.Body.String()))
 		}
+		checkRenderCreateRefusals(t, h, "/v1/services", []renderCreateRefusal{
+			{body: create(service + `,"disk":{"name":"data","mountPath":"nope","sizeGB":10}}`), want: "MountPath must have leading slash: nope", source: readW6439},
+		})
 		for tool, creates := range map[string]map[string]any{
 			"create_web_service": {"runtime": "docker"},
 			"create_cron_job":    {"runtime": "docker", "schedule": "0 * * * *"},
 			"create_static_site": {"buildCommand": ""},
 		} {
 			creates["repo"] = "https://github.com/acme/app"
-			checkMCP(tool, refused.name, creates, nil, mcpWant)
-			checkMCP(tool, refused.name, creates, file("a/b"), "SECRET_FILE_INVALID: "+badFile)
-			checkMCP(tool, refused.name, creates, file(""), mcpWant)
+			checkMCP(tool, creates, dryRun, "")
+			checkMCP(tool, creates, map[string]any{"secretFiles": []any{map[string]any{"name": "a/b", "content": "x"}}}, "SECRET_FILE_INVALID: "+badFile)
 		}
 	}
 
-	// GraphQL judges in the same order, an empty name still first, all in
-	// bex's words.
-	const region = "region must be one of: frankfurt, ohio, oregon, singapore, virginia"
+	// GraphQL judges an empty name first, in bex's words, and passes the same
+	// ones.
+	const (
+		region = "region must be one of: frankfurt, ohio, oregon, singapore, virginia"
+		empty  = "name must not be empty"
+	)
 	checkGraphQLRefusals(t, h, map[string]string{
 		`createDatabase(name: " ", version: "16", region: "mars")`:  region,
-		`createDatabase(name: " ", version: "16")`:                  spaces,
-		`createDatabase(name: "", version: "16", region: "mars")`:   spaces,
+		`createDatabase(name: "", version: "16", region: "mars")`:   empty,
 		`createKeyValue(name: " kv ", region: "mars")`:              region,
-		`createKeyValue(name: " kv ")`:                              spaces,
+		`createKeyValue(name: "", region: "mars")`:                  empty,
 		`createService(name: " ", image: "nginx:1", replicas: 101)`: "replicas must be 1-100",
-		`createService(name: " ", image: "nginx:1")`:                spaces,
+		`createService(name: "", image: "nginx:1")`:                 empty,
 	})
 
-	// The refused calls created nothing.
+	// The refused calls and the dry runs created nothing.
 	var databases appv1alpha1.DatabaseList
 	var stores appv1alpha1.KeyValueList
 	var services appv1alpha1.AppList

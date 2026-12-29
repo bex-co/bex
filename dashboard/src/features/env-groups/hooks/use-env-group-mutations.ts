@@ -27,6 +27,7 @@ import {
   failureTitle,
 } from "@/common/lib/graphql-error";
 import { UNTIL_DISMISSED } from "@/common/lib/outcome-unknown-toast";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import type { CreateEnvGroupInput } from "@/features/env-groups/types";
@@ -331,7 +332,7 @@ export function useEnvGroupMutations(
             failureTitle(
               t(linked ? "envGroups.linkRefused" : "envGroups.unlinkRefused", {
                 name: choice.groupName,
-                service: choice.target.name || serviceId,
+                service: shownName(choice.target.name, serviceId),
               }),
               reason,
             ),

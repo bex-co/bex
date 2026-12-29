@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { useState } from "react";
 import { Loader2, MoreHorizontal, Pause, Play } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
@@ -90,7 +91,9 @@ export function DatabaseRowActions({
             variant="ghost"
             size="icon-sm"
             disabled={busy}
-            aria-label={t("databases.actionsMenu", { name: database.name })}
+            aria-label={t("databases.actionsMenu", {
+              name: shownName(database.name, database.id),
+            })}
           >
             {busy ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
           </Button>
@@ -148,7 +151,7 @@ export function DatabaseRowActions({
           protectedConfirm ? `open:${protectedConfirm.confirmation}` : "closed"
         }
         open={protectedConfirm !== null}
-        resourceName={database.name}
+        resourceName={shownName(database.name, database.id)}
         requiredConfirmation={protectedConfirm?.confirmation ?? ""}
         actionLabel={
           protectedConfirm?.action === "resume"

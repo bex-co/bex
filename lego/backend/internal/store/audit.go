@@ -173,6 +173,11 @@ func (s *PGStore) RecordAll(ctx context.Context, evs []core.AuditEvent) error {
 
 var _ core.AuditBatchSink = (*PGStore)(nil)
 
+// indexedNameMaxBytes bounds a service's, a Postgres's or a Key Value's name,
+// which itself has no limit, in a row written or read once per event. A btree
+// index takes no value over about 2,700 bytes and would lose the row.
+const indexedNameMaxBytes = 1024
+
 // insertAuditEvent writes one audit row through the pool or a transaction.
 func insertAuditEvent(ctx context.Context, q interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
@@ -195,7 +200,7 @@ func insertAuditEvent(ctx context.Context, q interface {
 		    suspender_actor)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71, $72, $73, $74, $75, $76, $77)
 		ON CONFLICT DO NOTHING`,
-		auditID(ev), workspaceOf(ev.Resource), ev.Caller, ev.CallerMethod, ev.Verb, ev.Resource, ev.Target, ev.TargetName, string(ev.Outcome), ev.At,
+		auditID(ev), workspaceOf(ev.Resource), ev.Caller, ev.CallerMethod, ev.Verb, ev.Resource, ev.Target, core.BoundText(ev.TargetName, indexedNameMaxBytes), string(ev.Outcome), ev.At,
 		ev.MaintenanceModeTo,
 		ev.PlanFrom, ev.PlanTo,
 		ev.InstanceCountFrom, ev.InstanceCountTo,
@@ -208,7 +213,7 @@ func insertAuditEvent(ctx context.Context, q interface {
 		nullIfEmpty(ev.DiskID), ev.DiskSizeFromGB, ev.MaintenanceURIFrom, ev.MaintenanceURITo, ev.AutoDeployReason, ev.AutoDeployTrigger,
 		nullIfEmpty(ev.EnvGroupID), nullIfEmpty(ev.EnvGroupName),
 		ev.AutoscalingCPUFrom, ev.AutoscalingCPUTo, ev.AutoscalingMemoryFrom, ev.AutoscalingMemoryTo,
-		nullIfEmpty(ev.DisplayNameFrom), nullIfEmpty(ev.DisplayNameTo), nullIfEmpty(ev.Domain), ev.AutoscalingEnabledFrom, ev.EdgeCacheEnabledTo,
+		nullIfEmpty(core.BoundText(ev.DisplayNameFrom, indexedNameMaxBytes)), nullIfEmpty(core.BoundText(ev.DisplayNameTo, indexedNameMaxBytes)), nullIfEmpty(ev.Domain), ev.AutoscalingEnabledFrom, ev.EdgeCacheEnabledTo,
 		ev.TwoFactorRequiredTo, ev.ReadReplicasFrom, ev.ReadReplicasTo, nullIfEmpty(ev.SourceIP), nullIfEmpty(storable(ev.UserAgent)),
 		nullIfEmptyScopes(ev.EnvVarKeys), ev.FeedOnly, nullIfEmptyScopes(ev.OAuthGrantScopes), nullIfEmpty(ev.InstanceID), ev.GoogleLoginRequiredTo,
 		nullIfEmpty(ev.RepoFrom), nullIfEmpty(ev.RepoTo),

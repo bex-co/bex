@@ -1,3 +1,4 @@
+import { shownName } from "@/common/lib/utils/shown-name";
 import { trackOwnDelete } from "@/common/lib/own-delete";
 import { useCallback, useState } from "react";
 import { useMutation } from "@apollo/client/react";
@@ -38,7 +39,9 @@ export function useDeleteDatabase(): UseDeleteDatabaseResult {
         await trackOwnDelete(() =>
           mutate({ variables: { id, confirm: confirmation } }),
         );
-        toast.success(t("databases.deleteSuccess", { name }));
+        toast.success(
+          t("databases.deleteSuccess", { name: shownName(name, id) }),
+        );
         return { status: "success" } as const;
       } catch (err) {
         const requiredConfirmation = protectedConfirmationFromError(err);
@@ -49,7 +52,11 @@ export function useDeleteDatabase(): UseDeleteDatabaseResult {
           } as const;
         }
         toast.error(
-          adminOnlyErrorMessage(err, t("databases.deleteError", { name }), t),
+          adminOnlyErrorMessage(
+            err,
+            t("databases.deleteError", { name: shownName(name, id) }),
+            t,
+          ),
         );
         return { status: "error" } as const;
       } finally {

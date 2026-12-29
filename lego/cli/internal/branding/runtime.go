@@ -27,6 +27,8 @@ import (
 	"github.com/render-oss/cli/pkg/command"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
+
+	"github.com/bex-co/bex/lego/cli/internal/terminal"
 )
 
 // Run-time copy (w2/m263 D4=A, user decision 2026-11-07): upstream output
@@ -187,9 +189,15 @@ func brandRuntimeOutput(root *cobra.Command) {
 		if c.RunE == nil || !markOnce(c, runtimeWrapped) {
 			return
 		}
-		mode := runtimeStdout[strings.TrimPrefix(c.CommandPath(), root.CommandPath()+" ")]
+		path := strings.TrimPrefix(c.CommandPath(), root.CommandPath()+" ")
+		mode, names := runtimeStdout[path], printsNames(path)
 		run := c.RunE
 		c.RunE = func(c *cobra.Command, args []string) error {
+			if names && outputFormat(c) == command.TEXT {
+				out := c.OutOrStdout()
+				c.SetOut(terminal.Writer{W: out})
+				defer c.SetOut(out)
+			}
 			if mode != 0 {
 				out := c.OutOrStdout()
 				c.SetOut(keepTerminal(&runtimeOutput{Writer: out, cmd: c, root: root, mode: mode}, out))
@@ -198,6 +206,20 @@ func brandRuntimeOutput(root *cobra.Command) {
 			return brandError(root, run(c, args))
 		}
 	})
+}
+
+// printsNames reports whether a command's text output prints a service's, a
+// Postgres's or a Key Value's name, which is any text its owner typed (w6/465),
+// an escape sequence included: upstream's text formatters print it as it is,
+// where JSON and YAML escape one themselves. None of these commands passes
+// another program's output through.
+func printsNames(path string) bool {
+	group, _, _ := strings.Cut(strings.TrimPrefix(path, "ea "), " ")
+	switch group {
+	case "services", "postgres", "keyvalues", "blueprints":
+		return true
+	}
+	return false
 }
 
 // markOnce records key on c and reports whether this call was the first, so

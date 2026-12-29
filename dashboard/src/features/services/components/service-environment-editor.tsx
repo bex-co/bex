@@ -32,6 +32,7 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { cn } from "@/common/lib/utils/utils";
 import { PanelCenteredState } from "@/common/components/panel-states";
 import { SectionErrorNotice } from "@/features/services/components/section-error-notice";
@@ -1384,7 +1385,7 @@ export function EnvironmentEditor({
       } else {
         // Render's download ends with a newline; its copy does not. Its file
         // is named after the resource, and the toast names the file (w4/771).
-        const file = `${resourceName || resourceId}.env`;
+        const file = `${shownName(resourceName, resourceId)}.env`;
         downloadEnvFile(file, `${formatted}\n`);
         toast.success(t("services.envExportSuccess", { file }));
       }

@@ -103,11 +103,6 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "my-database",
     description: "Create-database name input placeholder",
   },
-  "databases.fieldNameError": {
-    message:
-      "Enter a name of up to 100 characters, without line breaks or control characters.",
-    description: "Create-database name validation message",
-  },
   "databases.fieldDatabaseName": {
     message: "Database",
     description: "Create-database physical PostgreSQL database label",

@@ -196,7 +196,7 @@ var restPostgresPlanFamily = regexp.MustCompile(`^(basic|pro|accelerated)-\d+(mb
 // the mapped error — the shared tail of every verb that answers a PostgresView.
 func (s *Service) respondPostgres(w http.ResponseWriter, r *http.Request, status int, pg PostgresView, err error) {
 	if err != nil {
-		core.WriteErr(w, err)
+		core.WriteErr(w, resourcemeta.RESTNameInUse(err))
 		return
 	}
 	core.WriteJSON(w, status, s.renderOnePostgres(r.Context(), pg))

@@ -63,8 +63,6 @@ const deKeyValue: Record<string, string> = {
     "Stelle eine verwaltete Valkey-Instanz (Redis-kompatibel) bereit.",
   "keyvalue.fieldName": "Name",
   "keyvalue.fieldNamePlaceholder": "example-key-value-name",
-  "keyvalue.fieldNameError":
-    "Gib einen Namen mit höchstens 100 Zeichen ein, ohne Zeilenumbrüche oder Steuerzeichen.",
   "keyvalue.fieldPlan": "Compute-Plan",
   "keyvalue.fieldMaxmemoryPolicy": "Maxmemory-Policy",
   "keyvalue.fieldMaxmemoryRecommended": "(empfohlen für Caches)",
@@ -235,8 +233,6 @@ const deKeyValue: Record<string, string> = {
     "Der Key-Value-Store konnte nicht umbenannt werden. Bitte versuche es erneut.",
   "keyvalue.nameConflict":
     "In diesem Workspace gibt es bereits einen Key-Value-Store mit diesem Namen.",
-  "keyvalue.nameInvalid":
-    "Gib einen Namen mit höchstens 100 Zeichen ein, ohne Zeilenumbrüche oder Steuerzeichen.",
   // --- Sidebar and page headings (w3/m649) ---
   "keyvalue.navInfo": "Info",
   "keyvalue.navLogs": "Logs",

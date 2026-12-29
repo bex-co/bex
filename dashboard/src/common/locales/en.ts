@@ -528,6 +528,11 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Inline validation under a free-form name field (project, environment, group, webhook, credential, Blueprint)",
   },
+  "common.nameRequired": {
+    message: "Enter a name.",
+    description:
+      "Inline validation when a service, Postgres or Key Value name is empty",
+  },
   "common.navNotifications": {
     message: "Notifications",
     description: "Sidebar nav link to the notification settings page",

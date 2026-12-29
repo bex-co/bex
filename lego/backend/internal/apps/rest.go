@@ -1486,7 +1486,7 @@ func (s *Service) patchService(w http.ResponseWriter, r *http.Request) {
 	}
 	app, err := apply(ctx, id, patch)
 	if err != nil {
-		core.WriteErr(w, err)
+		core.WriteErr(w, resourcemeta.RESTNameInUse(err))
 		return
 	}
 	core.WriteJSON(w, http.StatusOK, s.restService(r.Context(), app))

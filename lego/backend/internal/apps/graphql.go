@@ -204,7 +204,7 @@ func blueprintEnvVarValues(raw any) (map[string]string, error) {
 		if !ok {
 			return nil, fmt.Errorf("%w: envVarValues entries must contain key and value", core.ErrBadRequest)
 		}
-		serviceName := strings.TrimSpace(gqlutil.Str(entry, "serviceName"))
+		serviceName := gqlutil.Str(entry, "serviceName")
 		key, _ := entry["key"].(string)
 		value, _ := entry["value"].(string)
 		if key == "" {
@@ -2226,7 +2226,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"updateServicePlan": gqlutil.PlanMutation(serviceGQLType, s.SetPlan, s.SetPlanDryRun),
 		// setDisplayName relabels a service for humans while leaving its immutable
 		// App name/id, platform hostname, and derived Kubernetes resources alone.
-		// An empty displayName clears the label and restores the name fallback.
+		// An empty displayName is refused (core.CheckTypedName).
 		"setDisplayName": gqlutil.ArgMutation(serviceGQLType, "displayName", s.SetDisplayName),
 		// setRegistryCredential binds an image-backed service or Dockerfile build
 		// to one stored workspace credential. Empty clears the binding; the

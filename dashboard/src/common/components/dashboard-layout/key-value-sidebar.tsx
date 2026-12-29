@@ -1,4 +1,5 @@
 import { useRouterState } from "@tanstack/react-router";
+import { shownName } from "@/common/lib/utils/shown-name";
 import {
   isKeyValueNavItemActive,
   keyValueNavGroups,
@@ -28,7 +29,8 @@ export function KeyValueSidebar({ keyValueId }: { keyValueId: string }) {
   // the read loads, draw a skeleton title matching the header frame instead of
   // the raw red- id (w3/139).
   const showNav = loading || keyValue !== null;
-  const name = keyValue?.name ?? (loading ? null : keyValueId);
+  const name =
+    keyValue || !loading ? shownName(keyValue?.name, keyValueId) : null;
   const { denied } = useCapabilities();
 
   return (

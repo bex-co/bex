@@ -10,6 +10,7 @@ import {
   SquareStack,
   Webhook,
 } from "lucide-react";
+import { shownName } from "@/common/lib/utils/shown-name";
 import { Badge } from "@/common/components/ui/badge";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isTransientReadError } from "@/common/lib/resource-read-state";
@@ -207,7 +208,7 @@ export function useSearchResources() {
         group: "services",
         type: typeKey === "cron" ? "cronJob" : "server",
         id: service.id,
-        name: service.name,
+        name: shownName(service.name, service.id),
         // What a rename keeps: its host and a Blueprint's `name:` (w4/147).
         otherNames: [service.immutableName, service.slug],
         kindKeywords: [
@@ -236,7 +237,7 @@ export function useSearchResources() {
       group: "services",
       type: "database",
       id: database.id,
-      name: database.name,
+      name: shownName(database.name, database.id),
       kindKeywords: [
         "postgres",
         "postgresql",
@@ -258,7 +259,7 @@ export function useSearchResources() {
       group: "services",
       type: "keyValue",
       id: keyValue.id,
-      name: keyValue.name,
+      name: shownName(keyValue.name, keyValue.id),
       kindKeywords: [
         "key value",
         "redis",

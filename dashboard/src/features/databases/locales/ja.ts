@@ -26,8 +26,6 @@ const jaDatabases: Record<string, string> = {
     "マネージド PostgreSQL インスタンスをプロビジョニングします。",
   "databases.fieldName": "名前",
   "databases.fieldNamePlaceholder": "my-database",
-  "databases.fieldNameError":
-    "改行や制御文字を含まない、100 文字以内の名前を入力してください。",
   "databases.fieldDatabaseName": "データベース",
   "databases.fieldDatabaseNamePlaceholder": "orders_data",
   "databases.fieldDatabaseUser": "ユーザー",

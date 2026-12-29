@@ -1,3 +1,5 @@
+import { shownName } from "@/common/lib/utils/shown-name";
+
 /** A resource a delete confirmation names: its id and display name. */
 interface NamedResource {
   id: string;
@@ -23,7 +25,9 @@ export function doomedResourceNames(
   lists: readonly (readonly NamedResource[])[],
 ): string[] {
   const names = new Map<string, string>(
-    lists.flatMap((list) => list.map((r): [string, string] => [r.id, r.name])),
+    lists.flatMap((list) =>
+      list.map((r): [string, string] => [r.id, shownName(r.name, r.id)]),
+    ),
   );
   return [...ids.serviceIds, ...ids.databaseIds, ...ids.keyValueIds].map(
     (id) => names.get(id) ?? id,

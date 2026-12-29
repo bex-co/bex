@@ -200,16 +200,18 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 			status: http.StatusConflict, code: "CONFLICT",
 			msg: `a Postgres database named "orders" already exists in this workspace`,
 		},
-		query: `mutation { createDatabase(name: "orders", plan: "free") { id } }`,
-		tool:  "create_postgres", args: map[string]any{"name": "orders", "plan": "free", "version": 16},
+		restMsg: "name: (orders) already in use", // Render's own words
+		query:   `mutation { createDatabase(name: "orders", plan: "free") { id } }`,
+		tool:    "create_postgres", args: map[string]any{"name": "orders", "plan": "free", "version": 16},
 	}, {
 		name: "Key Value name taken", method: http.MethodPost, path: "/v1/key-value", body: `{"name":"cache","ownerId":"default","plan":"free"}`,
 		want: codedRefusal{
 			status: http.StatusConflict, code: "CONFLICT",
 			msg: `a key-value store named "cache" already exists in this workspace`,
 		},
-		query: `mutation { createKeyValue(name: "cache", plan: "free") { id } }`,
-		tool:  "create_key_value", args: map[string]any{"name": "cache", "plan": "free"},
+		restMsg: "name: (cache) already in use", // Render's own words
+		query:   `mutation { createKeyValue(name: "cache", plan: "free") { id } }`,
+		tool:    "create_key_value", args: map[string]any{"name": "cache", "plan": "free"},
 	}, {
 		name: "workspace at its service cap", overQuota: true,
 		method: http.MethodPost, path: "/v1/services", body: `{"type":"web_service","name":"web2","ownerId":"default","image":{"ownerId":"default","imagePath":"nginx"}}`,

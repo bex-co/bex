@@ -862,7 +862,7 @@ func deliveryWorkspaceRole(role string) (DeliveryWorkspaceRole, bool) {
 // keeps beyond the feed (failureReasons), if it has one.
 func projectPushEvent(row store.WebhookEventRow, detail string) (projectedPush, bool) {
 	pushText := func(event DeliveryEvent, key string) (projectedPush, bool) {
-		return newProjectedPush(event, store.AlertText{Key: key, Name: cmp.Or(row.ServiceName, row.AppID), Detail: detail}), true
+		return newProjectedPush(event, store.AlertText{Key: key, Name: core.PrintedName(cmp.Or(row.ServiceName, row.AppID)), Detail: detail}), true
 	}
 	// Most events have one text, under their own name.
 	push := func(event DeliveryEvent) (projectedPush, bool) { return pushText(event, string(event)) }

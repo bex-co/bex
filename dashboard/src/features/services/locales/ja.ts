@@ -431,7 +431,6 @@ const jaServices: Record<string, string> = {
     "サービス ID は {id} のままで、URL やインフラは変わりません。",
   "services.displayNameEdit": "サービス名を編集",
   "services.displayNameSuccess": "サービス名を「{name}」に変更しました。",
-  "services.displayNameCleared": "カスタムのサービス名をクリアしました。",
   "services.displayNameRefreshFailed":
     "名前を「{name}」に変更しましたが、このページを更新できませんでした。もう一度試すか、再読み込みして保存された名前を確認してください。",
   "services.displayNameUnpublished":
@@ -1353,8 +1352,6 @@ const jaServices: Record<string, string> = {
   "services.headerRegistryCredential": "レジストリ認証情報:",
   "services.createFieldName": "名前",
   "services.createFieldNamePlaceholder": "my-service",
-  "services.createFieldNameError":
-    "改行や制御文字を含まない、100 文字以内の名前を入力してください。",
   "services.createFieldNameResourceName": "リソース名: {name}",
   "services.createFieldNameTaken": "この名前はすでに使用されています",
   "services.createFieldNameUseSuggestion": "{name} を使用",

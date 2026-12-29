@@ -139,6 +139,20 @@ describe("LinkedServicesCard — w6/m48 workspace-scope compatibility", () => {
 
 // w4/150: each row's Unlink (which redeploys that service) names the service.
 describe("LinkedServicesCard — row control names (w4/150)", () => {
+  it("shows the id, once, of a service whose name shows nothing (w6/465)", async () => {
+    renderCard({
+      group: { ...WORKSPACE_GROUP, serviceLinks: ["srv-web"] },
+      services: [service("srv-web", " ")],
+      serviceEnvironmentById: new Map(),
+    });
+
+    await screen.findByRole("link", { name: "srv-web" });
+    expect(screen.getAllByText("srv-web")).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: "Unlink srv-web" }),
+    ).toBeInTheDocument();
+  });
+
   it("names each Unlink control after its service", async () => {
     renderCard({
       group: { ...WORKSPACE_GROUP, serviceLinks: ["srv-web", "srv-api"] },
