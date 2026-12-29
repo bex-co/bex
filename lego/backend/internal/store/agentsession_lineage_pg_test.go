@@ -248,7 +248,7 @@ func TestPGAgentSessionTreeQueries(t *testing.T) {
 }
 
 // Deleting a parent never deletes its children; they become top-level rows
-// that keep their root and depth.
+// that keep their root and depth, so a cancel of the root still reaches them.
 func TestPGAgentSessionDeleteParentKeepsChildren(t *testing.T) {
 	s, _, tenant := agentSessionPGStore(t, "lineage-delete")
 	ctx := context.Background()
@@ -268,6 +268,80 @@ func TestPGAgentSessionDeleteParentKeepsChildren(t *testing.T) {
 	tree, err := s.AgentSessionSubtree(ctx, tenant.ID, root.ID)
 	if err != nil || len(tree) != 2 {
 		t.Fatalf("the tree after deleting a middle session = %d / %v, want root and leaf", len(tree), err)
+	}
+	// A cancel of the root walks the same tree, deepest first; a cancel of the
+	// child walks only what is below it.
+	tip := lineageSession(t, s, tenant.ID, leaf.ID, nil)
+	for from, want := range map[string][]string{root.ID: {tip.ID, leaf.ID}, leaf.ID: {tip.ID}, tip.ID: nil} {
+		below, err := s.ListUnfinishedAgentSessionDescendants(ctx, tenant.ID, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range below {
+			got = append(got, r.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("unfinished below %s = %v, want %v", from, got, want)
+		}
+	}
+	if err := s.DeleteTenant(ctx, tenant.ID); err != nil {
+		t.Fatalf("delete a workspace holding a tree: %v", err)
+	}
+	if _, err := s.GetAgentSession(ctx, tip.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a session outlived its workspace: %v", err)
+	}
+}
+
+// A child whose insert is still open when its parent is deleted takes the
+// parent's `gh` binding like every other child: the delete waits for it.
+func TestPGAgentSessionDeleteParentWaitsForAChildInsert(t *testing.T) {
+	s, _, tenant := agentSessionPGStore(t, "lineage-delete-insert")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	off := false
+	parent := lineageSession(t, s, tenant.ID, "", nil)
+	if _, err := s.SetAgentSessionGitHubCLI(ctx, parent.ID, &off); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := lockParentLineage(ctx, tx, tenant.ID, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	childID := ids.New(ids.AgentSession)
+	if _, err := tx.Exec(ctx, `INSERT INTO agent_sessions (id, workspace_id, repo, branch, phase, parent_session_id, root_session_id, depth)
+		VALUES ($1, $2, '', '', 'creating', $3, $3, 1)`, childID, tenant.ID, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- s.DeleteAgentSession(ctx, parent.ID) }()
+	for waiting := false; !waiting; {
+		select {
+		case err := <-deleted:
+			t.Fatalf("the delete did not wait for the open insert: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))`, tx.Conn().PgConn().PID()).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.GetAgentSession(ctx, childID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(child.AgentConfig) != `{"githubCli": false}` || child.ParentSessionID != "" {
+		t.Fatalf("the child after its parent's delete = parent %q config %s, want gh bound off", child.ParentSessionID, child.AgentConfig)
 	}
 }
 

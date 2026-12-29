@@ -32,7 +32,7 @@ A child is an ordinary session with a parent. `agent_sessions` (migration 0213) 
 | `root_session_id` | `text NULL`, no foreign key | The top of the tree. NULL for a root; a child's root is its parent's root, or the parent itself. |
 | `depth` | `integer NOT NULL DEFAULT 0 CHECK (depth BETWEEN 0 AND 3)` | Distance from the root. 0 for a root. |
 
-- **Deleting a parent never deletes a child.** The foreign key is `ON DELETE SET NULL`: a parent can only be deleted once finished (ADR065 D4), and its children are independent work. They become top-level rows in the list and keep `root_session_id` and `depth`, so the subtree query by root still returns the tree minus the deleted session. `root_session_id` has no foreign key for the same reason: deleting a root must not touch the tree.
+- **Deleting a parent never deletes a child.** The foreign key is `ON DELETE SET NULL`: a parent can only be deleted once finished (ADR065 D4), and its children are independent work. They become top-level rows in the list and keep `root_session_id` and `depth`, so the subtree query by root still returns the tree minus the deleted session. `root_session_id` has no foreign key for the same reason: deleting a root must not touch the tree. What the delete does write is each direct child's `gh` binding, so that a child whose `gh` was off stays off ([ADR047](ADR047-cloud-coding-agent-sessions.md) D2).
 - **The lineage is never client input to the row.** The store derives `root_session_id` and `depth` from the locked parent row (D2). A forged value in the request is ignored.
 - Indexes: `(parent_session_id, created_at, id)` for the children list, the live-children count and the cancel walk; `(root_session_id, depth, created_at, id)` for a tree. Both are partial (`WHERE … IS NOT NULL`), so top-level sessions pay nothing.
 - The session view gains `parentSessionId`, `rootSessionId` and `depth`, each omitted for a top-level session. The session list gains a parent filter.
@@ -90,7 +90,7 @@ There is no approval step. The child starts unattended like every cloud session.
 Cancelling a parent cancels its **unfinished descendants**, children and their children, deepest first:
 
 1. The parent moves to `canceling`. From that moment no child can be inserted under it (D2).
-2. The store lists every descendant (a recursive query on `parent_session_id`) in an active phase **or `canceling`**, ordered by depth descending. Each is moved to `canceling`, its sandbox is torn down, and it is terminalized `canceled`, the same steps as a direct cancel.
+2. The store lists every descendant (a recursive query on `parent_session_id`, and for the root of a tree also every session whose `root_session_id` it is, so that a deleted middle session hides none; below any other session the walk follows the rows that exist) in an active phase **or `canceling`**, ordered by depth descending. Each is moved to `canceling`, its sandbox is torn down, and it is terminalized `canceled`, the same steps as a direct cancel.
 3. Each cascaded session records why: `failureReason` "canceled because its parent session `ags-…` was canceled" and `failureReasonCode` `AGENT_SESSION_PARENT_CANCELED`. A user's own cancel records no cause. A session canceled because its creator left the workspace or was removed records `AGENT_SESSION_CREATOR_REMOVED` (w5/186, ADR024).
 4. The parent's sandbox is torn down and it becomes `canceled`.
 
@@ -160,7 +160,7 @@ An agent ends an MCP tool call after a time of its own, and an ACP `mcpServers` 
 - **A run-time cost for children and ceiling-bearing sessions only.** Every model request of such a session now runs one recursive query (an ancestor walk of at most four rows plus a subtree sum over indexed usage events) instead of one indexed sum. Sessions with neither a parent nor a ceiling do no read at all, as before.
 - **The cascade is best-effort across sandboxes.** A teardown failure leaves the parent `canceling` until a retry, which is the existing cancel behaviour extended down the tree.
 - **A shared ceiling can surprise.** One greedy child can use the allowance its siblings expected. That is the point of one number per tree, and a per-child ceiling is how a parent reserves a share.
-- **Deleting a parent loosens its children's ceilings.** After the parent is deleted its children are top-level sessions bounded only by their own ceiling. Delete requires a finished parent, so this is bounded to children still running after their parent finished (D6); the workspace's monthly cap still applies.
+- **Deleting a parent loosens its children's ceilings.** After the parent is deleted its children are top-level sessions bounded only by their own ceiling. Delete requires a finished parent, so this is bounded to children still running after their parent finished (D6); the workspace's monthly cap still applies. Any Developer may set a ceiling or omit it, so it stays this way. A `gh` turned off above a child is an Admin's choice and outlives the delete (D1).
 - **`failureReason` on a canceled session** is now sometimes set (the cascade cause), where it was always empty. Clients that treat a non-empty `failureReason` as failure must key on `state`, which they already should (ADR094 D7).
 
 ## Parity

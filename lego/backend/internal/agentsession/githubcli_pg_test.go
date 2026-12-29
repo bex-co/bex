@@ -30,12 +30,10 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
-// w10/m561 against the real store: the `gh` mints resolve the binding chain
-// live, so an automation edited to turn gh off refuses its running session's
-// next mint naming the automation, a mandatory flag saved while a session
-// that turned gh on runs refuses its next mint naming the workspace, and a
-// child of a session with gh off is refused naming the session.
-func TestPGMintFollowsLiveBindingEdits(t *testing.T) {
+// bindingStore is the real store with a workspace of its own, removed with
+// the test.
+func bindingStore(t *testing.T, name string) (*store.PGStore, store.Tenant) {
+	t.Helper()
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -48,13 +46,24 @@ func TestPGMintFollowsLiveBindingEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	pg := store.NewPGStore(pool)
-	tenant, err := pg.CreateTenant(ctx, "gh-bindings-"+time.Now().Format("150405.000000000"), store.PlanPro)
+	tenant, err := pg.CreateTenant(ctx, name+"-"+time.Now().Format("150405.000000000"), store.PlanPro)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = pg.DeleteTenant(ctx, tenant.ID) }()
+	t.Cleanup(func() { _ = pg.DeleteTenant(ctx, tenant.ID) })
+	return pg, tenant
+}
+
+// w10/m561 against the real store: the `gh` mints resolve the binding chain
+// live, so an automation edited to turn gh off refuses its running session's
+// next mint naming the automation, a mandatory flag saved while a session
+// that turned gh on runs refuses its next mint naming the workspace, and a
+// child of a session with gh off is refused naming the session.
+func TestPGMintFollowsLiveBindingEdits(t *testing.T) {
+	ctx := context.Background()
+	pg, tenant := bindingStore(t, "gh-bindings")
 
 	running := func(t *testing.T, in store.AgentSession, sandbox string) store.AgentSession {
 		t.Helper()
@@ -149,25 +158,8 @@ func TestPGMintFollowsLiveBindingEdits(t *testing.T) {
 // naming the session level, and its child's; a child's own on stays refused
 // under its root's off; inherit gives both `gh` back at the next mint.
 func TestPGMintFollowsAChangedSessionBinding(t *testing.T) {
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	if err := store.Migrate(uri); err != nil {
-		t.Fatal(err)
-	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	pg := store.NewPGStore(pool)
-	tenant, err := pg.CreateTenant(ctx, "gh-session-change-"+time.Now().Format("150405.000000000"), store.PlanPro)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = pg.DeleteTenant(ctx, tenant.ID) }()
+	pg, tenant := bindingStore(t, "gh-session-change")
 
 	running := func(t *testing.T, in store.AgentSession, sandbox string) store.AgentSession {
 		t.Helper()
@@ -220,4 +212,175 @@ func TestPGMintFollowsAChangedSessionBinding(t *testing.T) {
 	if err := mint(child, "sbx-child"); err != nil {
 		t.Fatalf("its child after the root returned to inherit: %v", err)
 	}
+}
+
+// Deleting a session leaves `gh` off for every child that had it off, however
+// the workspace's setting changes later, and turns it off for none that had it
+// under a workspace whose `gh` is on. It holds the store's reading of the
+// chain to Resolve over every binding above and on the child.
+func TestPGDeletingASessionKeepsItsChildrensGitHubCLIOff(t *testing.T) {
+	ctx := context.Background()
+	pg, tenant := bindingStore(t, "gh-delete")
+
+	create := func(parentID, automationID string, binding *bool) string {
+		t.Helper()
+		row, err := pg.CreateAgentSession(ctx, store.AgentSession{WorkspaceID: tenant.ID, InitialPrompt: "t",
+			AgentConfig: sessionConfig(binding), ParentSessionID: parentID, AutomationID: automationID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.ID
+	}
+	level := func(id string, env store.AgentEnvironment) GitHubCLILevel {
+		t.Helper()
+		row, err := pg.GetAgentSession(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ResolveGitHubCLI(ctx, pg, pg, env, row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	bindings := []*bool{nil, on, off}
+	name := func(b *bool) string {
+		if b == nil {
+			return "inherit"
+		}
+		return map[bool]string{true: "on", false: "off"}[*b]
+	}
+
+	// "" is a tree a person started; the others one an automation did.
+	automations := map[string]string{"none": ""}
+	for _, binding := range bindings {
+		row, err := pg.CreateAgentAutomation(ctx, store.AgentAutomation{
+			ID: ids.New(ids.AgentAutomation), WorkspaceID: tenant.ID, Name: "gh-" + name(binding), Enabled: true, CreatedBy: "alice",
+			Triggers: json.RawMessage(`[{"type":"schedule","cron":"*/5 * * * *"}]`), Template: automationTemplate(binding),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		automations[name(binding)] = row.ID
+	}
+	// The bindings of the sessions above the children, root first; the last is
+	// the session deleted.
+	var above [][]*bool
+	for _, a := range bindings {
+		above = append(above, []*bool{a})
+		for _, b := range bindings {
+			above = append(above, []*bool{a, b})
+			for _, c := range bindings {
+				above = append(above, []*bool{a, b, c})
+			}
+		}
+	}
+
+	for _, automationsDefault := range bindings {
+		if _, err := pg.UpsertAgentEnvironment(ctx, tenant.ID, store.AgentEnvironmentPatch{SetAutomationsGitHubCLI: true, AutomationsGitHubCLI: automationsDefault}); err != nil {
+			t.Fatal(err)
+		}
+		environments := map[string]store.AgentEnvironment{
+			"on":            {AutomationsGitHubCLI: automationsDefault},
+			"off":           {AutomationsGitHubCLI: automationsDefault, GitHubCLIDisabled: true},
+			"mandatory off": {AutomationsGitHubCLI: automationsDefault, GitHubCLIDisabled: true, GitHubCLIMandatory: true},
+		}
+		for automation, automationID := range automations {
+			for _, chain := range above {
+				// The longest chains once: they add only a second step up.
+				if len(chain) == 3 && (automationID != "" || automationsDefault != nil) {
+					continue
+				}
+				what := "automations default " + name(automationsDefault) + ", automation " + automation + ", above"
+				parent := ""
+				for i, binding := range chain {
+					if i == 0 {
+						parent = create("", automationID, binding)
+					} else {
+						parent = create(parent, "", binding)
+					}
+					what += " " + name(binding)
+				}
+				type key struct{ child, env string }
+				children, before := map[string]string{}, map[key]GitHubCLILevel{}
+				for _, own := range bindings {
+					children[name(own)] = create(parent, "", own)
+					for env, row := range environments {
+						before[key{name(own), env}] = level(children[name(own)], row)
+					}
+				}
+				if err := pg.DeleteAgentSession(ctx, parent); err != nil {
+					t.Fatal(err)
+				}
+				for at, was := range before {
+					got := level(children[at.child], environments[at.env])
+					// An on from above, under a workspace off, goes with the
+					// session that gave it: a delete never writes an on.
+					wantOn := was == "" && (at.env == "on" || at.child == "on")
+					if (got == "") != wantOn {
+						t.Errorf("%s, child %s, workspace %s: gh off at %q before the delete and at %q after, want on=%t",
+							what, at.child, at.env, was, got, wantOn)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A child keeps the off of the automation above its deleted parent while it
+// works, after it finished and a message woke it, and for the sessions it then
+// starts; the rest of its settings stay.
+func TestPGAChildWokenAfterItsParentsDeleteKeepsGitHubCLIOff(t *testing.T) {
+	ctx := context.Background()
+	pg, tenant := bindingStore(t, "gh-woken")
+	automation, err := pg.CreateAgentAutomation(ctx, store.AgentAutomation{
+		ID: ids.New(ids.AgentAutomation), WorkspaceID: tenant.ID, Name: "nightly", Enabled: true, CreatedBy: "alice",
+		Triggers: json.RawMessage(`[{"type":"schedule","cron":"*/5 * * * *"}]`), Template: automationTemplate(off),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(in store.AgentSession) store.AgentSession {
+		t.Helper()
+		in.WorkspaceID, in.InitialPrompt, in.AgentConfig = tenant.ID, "t", sessionConfig(nil)
+		row, err := pg.CreateAgentSession(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	expectOff := func(when, id string) {
+		t.Helper()
+		row, err := pg.GetAgentSession(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if level, err := ResolveGitHubCLI(ctx, pg, pg, store.AgentEnvironment{}, row); err != nil || level == "" {
+			t.Fatalf("%s: gh off at %q / %v, want off", when, level, err)
+		}
+		var config struct{ Agent, Task string }
+		if err := json.Unmarshal(row.AgentConfig, &config); err != nil || config.Agent != "claude" || config.Task != "t" {
+			t.Fatalf("%s: agent config = %s / %v", when, row.AgentConfig, err)
+		}
+	}
+
+	parent := create(store.AgentSession{AutomationID: automation.ID})
+	child := create(store.AgentSession{ParentSessionID: parent.ID})
+	expectOff("before the delete", child.ID)
+	if _, _, err := pg.FinalizeAgentSession(ctx, parent.ID, "completed", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.DeleteAgentSession(ctx, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	expectOff("while it works", child.ID)
+	if _, _, err := pg.FinalizeAgentSession(ctx, child.ID, "completed", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.BeginAgentSessionTurn(ctx, child.ID, "go on", "redispatch", "redispatching", "redispatching",
+		store.AgentAttachmentBinding{}, store.AgentTurnOutput{}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	expectOff("woken by a message", child.ID)
+	expectOff("the session it starts", create(store.AgentSession{ParentSessionID: child.ID}).ID)
 }

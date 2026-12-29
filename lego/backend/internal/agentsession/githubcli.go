@@ -140,7 +140,8 @@ const maxTreeWalk = 3
 // automation's current template. Both are read live, so an automation edit
 // applies from a running session's next `gh` call. A deleted automation binds
 // nothing, and a deleted ancestor ends the walk, as ADR102 makes the child of
-// a deleted parent a top-level session. automations nil reads every
+// a deleted parent a top-level session: the delete wrote an off from above
+// onto that child (store.DeleteAgentSession). automations nil reads every
 // automation as binding nothing.
 func LoadGitHubCLIChain(ctx context.Context, sessions SessionStore, automations AutomationStore, env store.AgentEnvironment, session store.AgentSession) (GitHubCLIChain, error) {
 	chain := GitHubCLIChain{

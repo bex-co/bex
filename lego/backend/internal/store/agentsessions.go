@@ -1883,9 +1883,13 @@ func (s *PGStore) AgentSessionTranscriptTurnMaxIndex(ctx context.Context, sessio
 // tuple could not be established) and the ADR065 D4 public delete verb — the
 // service layer owns the D4 guardrails (fresh authorization, no-live-sandbox
 // phase gate). Cancel still preserves the
-// audit/history row.
+// audit/history row. The session's children stay, as top-level sessions whose
+// `gh` is no freer than it was under it (keepChildrenGitHubCLI).
 func (s *PGStore) DeleteAgentSession(ctx context.Context, id string) error {
 	return s.withTx(ctx, func(tx pgx.Tx) error {
+		if err := keepChildrenGitHubCLI(ctx, tx, id); err != nil {
+			return err
+		}
 		// The session's files go with it: retired here, purged by the sweep.
 		if err := retireSessionAttachments(ctx, tx, id); err != nil {
 			return err

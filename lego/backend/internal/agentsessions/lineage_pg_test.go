@@ -462,6 +462,37 @@ func TestCancelParentCancelsUnfinishedDescendants(t *testing.T) {
 	}
 }
 
+// A finished session deleted from the middle of a tree hides nothing below it
+// from a cancel of the root, and the session it started keeps `gh` off.
+func TestCancelRootReachesTheChildOfADeletedSession(t *testing.T) {
+	e := newLineageEnv(t)
+	ctx := context.Background()
+	root := e.create(t, "")
+	middle := e.create(t, root.ID)
+	leaf := e.create(t, middle.ID)
+	off := false
+	if _, err := e.pg.SetAgentSessionGitHubCLI(ctx, middle.ID, &off); err != nil {
+		t.Fatal(err)
+	}
+	e.setPhase(t, middle.ID, PhaseCompleted)
+	if err := e.svc.Delete(caller("alice"), middle.ID); err != nil {
+		t.Fatal(err)
+	}
+	row, err := e.pg.GetAgentSession(ctx, leaf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if level, err := e.svc.githubCLIOffLevel(ctx, row, store.AgentEnvironment{}); err != nil || level != agentsession.GitHubCLISession {
+		t.Fatalf("the child of the deleted session has gh off at %q / %v, want off at the session", level, err)
+	}
+	if view, err := e.svc.Cancel(caller("alice"), root.ID); err != nil || view.Phase != PhaseCanceled {
+		t.Fatalf("cancel of the root = %+v / %v", view, err)
+	}
+	if row, err = e.pg.GetAgentSession(ctx, leaf.ID); err != nil || row.Phase != PhaseCanceled || row.FailureReasonCode != ParentCanceledCode {
+		t.Fatalf("the child of the deleted session = phase %s code %q / %v, want canceled with the root", row.Phase, row.FailureReasonCode, err)
+	}
+}
+
 // w5/186: when a member leaves or is removed, the sessions they started,
 // directly or through an API key they created, are canceled with their
 // descendants and the cause recorded; their finished sessions and everyone

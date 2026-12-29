@@ -140,14 +140,16 @@ func (s *PGStore) AgentSessionSubtree(ctx context.Context, workspaceID, rootID s
 // ListUnfinishedAgentSessionDescendants returns every descendant of sessionID
 // (children, their children, and so on) that is still active or canceling,
 // deepest first: the sessions a cancel of sessionID must cancel. A canceling
-// one is included so a retry converges a cascade that failed half way.
+// one is included so a retry converges a cascade that failed half way. Below
+// the root of a tree it follows root_session_id too, as AgentSessionSubtree
+// does, so a deleted middle session hides none.
 func (s *PGStore) ListUnfinishedAgentSessionDescendants(ctx context.Context, workspaceID, sessionID string) ([]AgentSession, error) {
 	if !textBindable(sessionID) {
 		return []AgentSession{}, nil
 	}
 	return s.queryAgentSessions(ctx, `
 		WITH RECURSIVE below AS (
-			SELECT id FROM agent_sessions WHERE workspace_id = $1 AND parent_session_id = $2
+			SELECT id FROM agent_sessions WHERE workspace_id = $1 AND (parent_session_id = $2 OR root_session_id = $2)
 			UNION
 			SELECT c.id FROM agent_sessions c JOIN below b ON c.parent_session_id = b.id WHERE c.workspace_id = $1
 		)
@@ -156,6 +158,49 @@ func (s *PGStore) ListUnfinishedAgentSessionDescendants(ctx context.Context, wor
 		  AND (`+activeAgentSessionPhasesSQL+` OR phase = 'canceling')
 		ORDER BY depth DESC, created_at, id`, workspaceID, sessionID)
 }
+
+// keepChildrenGitHubCLI prepares the direct children of a session about to be
+// deleted in tx for resolving `gh` on their own: a child's chain loses every
+// binding above it with its parent (ADR047 D2). It locks the session first, so
+// a child insert (lockParentLineage) is either seen here or finds no parent.
+func keepChildrenGitHubCLI(ctx context.Context, tx pgx.Tx, sessionID string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM agent_sessions WHERE id = $1 FOR UPDATE`, sessionID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, keepChildrenGitHubCLISQL, sessionID)
+	return err
+}
+
+// keepChildrenGitHubCLISQL reads above.gh, what the sessions from sessionID up
+// to its root and that root's automation bind, by the precedence of
+// agentsession.GitHubCLIChain.Resolve (a test there holds the two together).
+// The workspace's own setting is left out, because it goes on applying to the
+// children. An off is written onto each child. When nothing above is bound, a
+// child's own on is removed: it counted for nothing below a parent, and would
+// now override the workspace's off. An on from above is never written down.
+const keepChildrenGitHubCLISQL = `
+		WITH RECURSIVE up AS (
+			SELECT id, parent_session_id FROM agent_sessions WHERE id = $1
+			UNION
+			SELECT p.id, p.parent_session_id FROM agent_sessions p JOIN up c ON p.id = c.parent_session_id
+		), bindings AS (
+			SELECT s.parent_session_id IS NULL AS is_root, (s.agent_config->>'githubCli')::boolean AS own,
+			       (a.template->'agentConfig'->>'githubCli')::boolean AS automation,
+			       e.automations_github_cli_enabled AS automations_default
+			FROM up JOIN agent_sessions s ON s.id = up.id
+			LEFT JOIN agent_automations a ON a.id = s.automation_id AND a.workspace_id = s.workspace_id
+			LEFT JOIN agent_environments e ON e.workspace_id = s.workspace_id AND s.automation_id IS NOT NULL
+		), above AS (
+			SELECT CASE WHEN bool_or(NOT is_root AND own IS FALSE) THEN false
+			            ELSE bool_or(COALESCE(own, automation, automations_default)) FILTER (WHERE is_root) END AS gh
+			FROM bindings
+		)
+		UPDATE agent_sessions child
+		SET agent_config = CASE WHEN above.gh IS FALSE THEN jsonb_set(child.agent_config, '{githubCli}', 'false')
+		                        ELSE child.agent_config - 'githubCli' END
+		FROM above
+		WHERE child.parent_session_id = $1
+		  AND (above.gh IS FALSE OR (above.gh IS NULL AND (child.agent_config->>'githubCli')::boolean))`
 
 // SetAgentSessionCancelCause records why a canceled session was canceled, in
 // failure_reason and its code, once: a user's cancel leaves both empty, and a
