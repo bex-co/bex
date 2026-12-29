@@ -14,7 +14,8 @@
 #
 # Optional:
 #   BUILD_NS=bex-build APPS_NS=default REGISTRY_HOST=zot.bex-registry.svc
-#   REGISTRY_PORT=5000 PROBE_IMAGE=<netshoot, pinned below>
+#   REGISTRY_PORT=5000
+#   PROBE_IMAGE=<netshoot, pinned below>  an override needs a digest too
 #   METADATA_FIXTURE=0      set to 1 only on a disposable cluster; temporarily
 #                           maps 169.254.169.254 to a live Service so the
 #                           metadata denial is provably non-vacuous
@@ -37,6 +38,8 @@ REGISTRY_PORT="${REGISTRY_PORT:-5000}"
 PLATFORM_HOST="${PLATFORM_HOST:-bex-api.bex-system.svc}"
 PLATFORM_PORT="${PLATFORM_PORT:-8090}"
 PROBE_IMAGE="${PROBE_IMAGE:-nicolaka/netshoot:v0.14@sha256:7f08c4aff13ff61a35d30e30c5c1ea8396eac6ab4ce19fd02d5a4b3b5d0d09a2}"
+[[ "$PROBE_IMAGE" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] \
+  || { echo "ERROR: PROBE_IMAGE must be pinned by an @sha256 digest, got $PROBE_IMAGE" >&2; exit 2; }
 METADATA_FIXTURE="${METADATA_FIXTURE:-0}"
 SUFFIX="${RANDOM}${RANDOM}"
 TARGET_NS="bex-m59-probe-${SUFFIX}"

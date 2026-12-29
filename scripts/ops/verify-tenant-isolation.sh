@@ -64,8 +64,8 @@
 # an operator to-do, not an isolation breach.
 #
 # Requires: kubectl (cluster-admin), curl and jq; a PROBE_IMAGE override needs
-# sh, nc, timeout and curl. Creates two disposable hobby workspaces and deletes
-# them again on every exit path.
+# a digest and sh, nc, timeout and curl that work without a capability. Creates
+# two disposable hobby workspaces and deletes them again on every exit path.
 
 set -euo pipefail
 
@@ -207,6 +207,8 @@ probe_allow_tcp() {
 for tool in kubectl curl jq base64; do
   command -v "$tool" >/dev/null || unusable "missing required command: $tool"
 done
+[[ "$PROBE_IMAGE" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] \
+  || unusable "PROBE_IMAGE must be pinned by an @sha256 digest, got $PROBE_IMAGE"
 
 work_dir="$(mktemp -d)"
 chmod 700 "$work_dir"
@@ -455,10 +457,16 @@ kubectl get nodes -o json \
 log "launching probe pods..."
 
 # probe_pod <name> <labels> — a pod in workspace A's namespace that waits to be
-# exec'd into, without that namespace's API token.
+# exec'd into, with what a tenant's pod gets (HardenPod and
+# RestrictedContainerSecurityContext, lego/operator/internal/execution/security.go).
+# Like a tenant's, it may run as root and write to its own disk. The strategic
+# merge adds to the container kubectl names after the pod; the default one would
+# replace it.
 probe_pod() {
   kubectl run "$1" -n "$SRC_NS" --image="$PROBE_IMAGE" --restart=Never --labels="$2" \
-    --overrides='{"spec":{"automountServiceAccountToken":false}}' \
+    --override-type=strategic --overrides='{"spec":{"automountServiceAccountToken":false,"hostUsers":false,
+      "containers":[{"name":"'"$1"'","securityContext":{"allowPrivilegeEscalation":false,
+        "capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}}]}}' \
     --command -- sleep 300 &>/dev/null || true
 }
 

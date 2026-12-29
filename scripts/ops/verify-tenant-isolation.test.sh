@@ -97,7 +97,7 @@ case "$args" in
       exit 1
     fi
     ;;
-  *" run "*) printf '%s\n' "$*" >>"$STATE/run.log" ;;
+  *" run "*) jq -nc '$ARGS.positional' --args -- "$@" >>"$STATE/run.log" ;;
   *" get nodes "*) cat "$NODES" ;;
   *" get service "* | *" get endpointslices "*)
     name="$(sed -nE 's/.* (get service |kubernetes\.io\/service-name=)([^ ]+) .*/\2/p' <<<"$args")"
@@ -205,12 +205,13 @@ start() {
   cp "$tmp/$2" "$STATE/open"
 }
 
-# matrix <case> <want exit>: runs the harness on $STATE; its output goes to $out.
+# matrix <case> <want exit> [<PROBE_IMAGE>]: runs the harness on $STATE; its
+# output goes to $out.
 matrix() {
   local rc=0
   out="$STATE/out"
   env PATH="$tmp/bin:$PATH" PODBIN="$tmp/pod" NODES="$tmp/nodes.json" STATE="$STATE" ID_A="$WS_A" ID_B="$WS_B" \
-    KUBECONFIG=/dev/null bash "$SCRIPT" >"$out" 2>&1 || rc=$?
+    PROBE_IMAGE="${3:-}" KUBECONFIG=/dev/null bash "$SCRIPT" >"$out" 2>&1 || rc=$?
   [ "$rc" = "$2" ] || problem "$1: exit $rc, want $2" "$(tail -15 "$out")"
 }
 problem() {
@@ -240,9 +241,17 @@ start isolated isolated
 matrix isolated 0
 want isolated PASS "$(printf '%s\n' "$DENY" "$OTHER" | LC_ALL=C sort)"
 [ "$(grep -c SKIP "$out")" = 1 ] || problem "isolated: a cell was skipped" "$(grep SKIP "$out")"
-# Each probe pod runs a pinned image without the namespace's API token.
-[ "$(grep -cE -- '--image=[^ ]+@sha256:[0-9a-f]{64} .*"automountServiceAccountToken":false' "$STATE/run.log")" = 2 ] \
-  || problem "isolated: a probe pod has a floating image or an API token" "$(cat "$STATE/run.log")"
+# Each probe pod runs a pinned image with what a tenant's pod gets, merged into
+# the container kubectl names after the pod.
+for pod in probe-a probe-cnpg; do
+  jq -se --arg pod "$pod" '
+    {automountServiceAccountToken: false, hostUsers: false, containers: [{name: $pod, securityContext: {
+      allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}, seccompProfile: {type: "RuntimeDefault"}}}]} as $spec
+    | map(select(.[1] == $pod)) | length == 1 and (.[0]
+      | any(test("^--image=[^ ]+@sha256:[0-9a-f]{64}$")) and any(. == "--override-type=strategic")
+        and any(startswith("--overrides=") and (ltrimstr("--overrides=") | fromjson) == {spec: $spec}))
+  ' "$STATE/run.log" >/dev/null || problem "isolated: $pod is not a tenant's pod on a pinned image" "$(cat "$STATE/run.log")"
+done
 grep -q "'$WS_A','$WS_B'" "$STATE/sql.log" || problem "isolated: the disposable workspaces were not deleted"
 
 # A target that is not there is red, on a cluster that isolates: a Service that
@@ -277,6 +286,12 @@ says no-nc tenant-to-openbao "NOT TESTED — the probe itself failed with exit 1
 start exec-drops-once isolated
 echo 1 >"$STATE/exec-drops"
 matrix exec-drops-once 0
+
+# A probe image without a digest is refused before anything is created.
+start floating-image isolated
+matrix floating-image 2 registry.example/probe:1.0
+grep -q 'PROBE_IMAGE must be pinned' "$out" || problem "floating-image: the reason is missing" "$(cat "$out")"
+[ ! -e "$STATE/run.log" ] && [ ! -e "$STATE/sql.log" ] || problem "floating-image: the run created something"
 
 if [ "$fails" -ne 0 ]; then
   echo "verify-tenant-isolation self-test: $fails failure(s)" >&2
