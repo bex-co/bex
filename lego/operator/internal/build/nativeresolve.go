@@ -760,6 +760,7 @@ func nativeVersionResolver(o Options) corev1.Container {
 		{Name: "BEX_NATIVE_RUNTIME", Value: nativeRuntime(o)},
 		{Name: "BEX_NATIVE_SOURCE_DIR", Value: execution.KubernetesLiteral(boundedSourceDir(o.RootDir))},
 		{Name: NativeProjectDirEnv, Value: execution.KubernetesLiteral(nativeSourceDir(o))},
+		{Name: NativeSourceEnv, Value: execution.KubernetesLiteral(nativeContextDir(o))},
 	}
 	if !o.ServiceCreatedAt.IsZero() {
 		env = append(env, corev1.EnvVar{Name: NativeServiceCreatedEnv, Value: o.ServiceCreatedAt.UTC().Format(time.RFC3339)})
@@ -800,9 +801,10 @@ func nativeVersionResolver(o Options) corev1.Container {
 				corev1.ResourceCPU:    resource.MustParse("10m"),
 				corev1.ResourceMemory: resource.MustParse("32Mi"),
 			},
+			// For packing the source (PackNativeSource), as sourceStepResources.
 			Limits: corev1.ResourceList{
-				corev1.ResourceCPU:    resource.MustParse("100m"),
-				corev1.ResourceMemory: resource.MustParse("128Mi"),
+				corev1.ResourceCPU:    resource.MustParse(buildCPULimit),
+				corev1.ResourceMemory: resource.MustParse(sourceMemoryLimit),
 			},
 		},
 	}

@@ -218,7 +218,7 @@ func withoutCachePhasesBesideBuildKit(t *testing.T, spec, off *corev1.PodSpec) {
 func buildkitScriptWithoutCache(off Options) string {
 	script := buildctlWrapperSetup(off) + revisionStamp + `bex_run buildctl-daemonless.sh "$@"`
 	if off.Builder == BuilderNative {
-		script = nativeLogDisplay + nativeBaseAnnotationsStamp + script + nativeExportReport
+		script = nativeSourceContext + nativeLogDisplay + nativeBaseAnnotationsStamp + script + nativeExportReport
 	} else {
 		script = dockerfileLogDisplay + script
 	}

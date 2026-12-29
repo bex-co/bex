@@ -345,10 +345,11 @@ COPY --from=bex-xdg-save /bex-xdg-out/ /
 // architecture changes it. A Dockerfile that cannot be hashed gives no key,
 // and no dependency directories cross into or out of the build. The key is
 // read without the static carrier's stage name, so a static site's carrier
-// (w37/m1138) restores the dependencies its builds saved before it.
+// (w37/m1138) restores the dependencies its builds saved before it, and the
+// same whether the source is copied or added (nativeSourceAddLine).
 var xdgSeed = `bex_base=$(sed -n 's/^FROM \([^ ]*\)` + nativeStaticBuildAlias + `$/\1/p' /native/Dockerfile | tail -n 1)
 [ -n "$bex_base" ] || bex_base=$(sed -n 's/^FROM \([^ ]*\)$/\1/p' /native/Dockerfile | tail -n 1)
-bex_deps_key=$(sed -e 's/^\(FROM [^ ]*\)` + nativeStaticBuildAlias + `$/\1/' -e '/^COPY \. \.$/q' /native/Dockerfile | sha256sum | cut -c1-64)
+bex_deps_key=$(sed -e 's/^\(FROM [^ ]*\)` + nativeStaticBuildAlias + `$/\1/' -e 's/^` + nativeSourceAddLine + `$/` + nativeSourceCopyLine + `/' -e '/^COPY \. \.$/q' /native/Dockerfile | sha256sum | cut -c1-64)
 case $bex_deps_key in *[!0-9a-f]*) bex_deps_key= ;; esac
 [ "${#bex_deps_key}" = 64 ] && bex_deps_key=$bex_deps_key-$(uname -m) || bex_deps_key=
 bex_xdg() {

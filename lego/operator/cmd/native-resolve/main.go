@@ -28,7 +28,10 @@ limitations under the License.
 // image, which the log names a version file under; NativeWorkdir when unset).
 // It reads /native/render-env and rewrites /native/Dockerfile, both written by
 // the preparer. With BEX_NATIVE_INIT set it also stages the image's
-// /native-init there for the build (w8/m88). With BEX_NATIVE_CACHE_TRANSFER
+// /native-init there for the build (w8/m88). With BEX_NATIVE_SOURCE_CONTEXT set
+// it packs that checkout directory into one archive, which the Dockerfile then
+// adds in place of copying the source (build.PackNativeSource, w33/m984). With
+// BEX_NATIVE_CACHE_TRANSFER
 // naming a file cache-restore left, it leaves its narration in
 // /native/narration for the buildkit phase to print after the cache's line
 // (w8/429, build.SayNativeNarration). With BEX_NATIVE_INSTALL_NARRATION naming
@@ -61,9 +64,14 @@ func main() {
 	projectDir := cmp.Or(os.Getenv(build.NativeProjectDirEnv), build.NativeWorkdir)
 	quietDefaultNode := os.Getenv(build.NativeQuietDefaultNodeEnv) == "1"
 	var narration, pip strings.Builder
+	packed := packSource(os.Getenv(build.NativeSourceEnv), build.NativeSourceArchive)
 	code := run(created, time.Now(), os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
 		"/native/render-env", "/native/Dockerfile", os.Getenv(build.NativeBuildCommandEnv), quietDefaultNode,
 		&narration, &pip, os.Stderr)
+	// Last, on the Dockerfile the resolver rewrote.
+	if code == 0 && <-packed == nil {
+		_ = build.AddNativeSource("/native/Dockerfile")
+	}
 	var staged error
 	if dest := os.Getenv(build.NativeInitEnv); code == 0 && dest != "" {
 		if staged = build.StageNativeInit(build.NativeInitBinary, dest); staged != nil {
@@ -76,6 +84,15 @@ func main() {
 		_, _ = fmt.Fprintf(os.Stderr, "native-resolve: %v\n", staged)
 	}
 	os.Exit(code)
+}
+
+// packSource packs the checkout at dir while the resolver waits for registries.
+// A build without the archive copies its source file by file, so a failure is
+// the build's time alone and nothing the tenant is told.
+func packSource(dir, archive string) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- build.PackNativeSource(dir, archive) }()
+	return done
 }
 
 // exactImages resolves a service's exact pinned version to an official image

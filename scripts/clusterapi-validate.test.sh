@@ -273,6 +273,15 @@ d="$(fixture ready-copy-serving-pool)"
 yq -i "(select(.kind==\"MachineDeployment\" and .metadata.name==\"bex-tenant-0\") | $MD_LABEL) = \"true\"" "$d/cluster.yaml"
 assert "a serving pool with the ready copy" 1 "$d" "They must be one set"
 
+# ── RED (w33/m984): the labels builds prefer are on the build pools ──────────
+MD_LARGE='.spec.template.metadata.labels."node.cluster.x-k8s.io/build-large"'
+d="$(fixture no-large-build-pool)"
+yq -i "del(select(.kind==\"MachineDeployment\") | $MD_LARGE)" "$d/cluster.yaml"
+assert "no pool with the label builds prefer first" 1 "$d" "the pools that carry it are []"
+d="$(fixture large-serving-pool)"
+yq -i "(select(.kind==\"MachineDeployment\" and .metadata.name==\"bex-tenant-0\") | $MD_LARGE) = \"true\"" "$d/cluster.yaml"
+assert "a serving pool builds would prefer" 1 "$d" "all of them build pools"
+
 # ── RED (t003): a drifted prewarm image warms the wrong bytes ────────────────
 d="$(fixture drifted-image)"
 yq -i '(.spec.template.spec.containers[] | select(.name == "buildkit") | .image) = "moby/buildkit:v0.29.0"' \

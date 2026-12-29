@@ -1728,6 +1728,10 @@ spec:
         nodepool: bex-tenant-lg
         # The build pools' label on the Node (see bex-tenant-burst).
         node.cluster.x-k8s.io/build: "true"
+        # A cx43 has memory for a build at its 8G limit, a cx33 has not: builds
+        # prefer this pool, then the rest of the build nodes (w33/m984). A
+        # `nodepool` label stays on the Machine and never reaches the Node.
+        node.cluster.x-k8s.io/build-large: "true"
     spec:
       bootstrap:
         configRef:

@@ -388,7 +388,7 @@ func identifyByBottomLayers(target registry.ImageDetail, knownBaseDetails map[st
 
 func populateLayerIndices(id *IdentifiedNativeBase, history []registry.HistoryEntry) {
 	if copyIdx := findHistoryLayerIndex(history, id.BaseHistoryLen, func(createdBy string) bool {
-		return strings.Contains(createdBy, "COPY . .")
+		return strings.Contains(createdBy, nativeSourceCopyLine) || strings.Contains(createdBy, nativeSourceAddLine)
 	}); copyIdx >= id.BaseLayerCount {
 		id.AppLayerStart = copyIdx
 	} else {
@@ -491,7 +491,8 @@ func isNativePostBaseInstruction(createdBy string, commonBase bool) bool {
 		"ENV RAILS_ENV=production",
 		"ENV MIX_ENV=prod",
 		"ENV GO111MODULE=on",
-		"COPY . .",
+		nativeSourceCopyLine,
+		nativeSourceAddLine,
 	} {
 		if strings.Contains(createdBy, marker) {
 			return true

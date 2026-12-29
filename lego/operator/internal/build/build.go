@@ -804,6 +804,20 @@ const (
 	buildCPULimit      = "2"
 	buildMemoryLimit   = "8G"
 
+	// sourceMemoryLimit bounds the steps that write a checkout or its archive.
+	// What they use is page cache. Under the 256Mi they had, a checkout as
+	// large as bex's was dropped from it as it was written, and the next step
+	// waited 7 seconds to read 39,000 small files back from the disk
+	// (w33/m984). It is a limit below BuildKit's, so no pod asks for more.
+	sourceMemoryLimit = "2Gi"
+
+	// buildNodeLabel is on the nodes of the build pools, which hold the ready
+	// copy (native-ready selects it), and buildLargeNodeLabel on those of them
+	// with memory for a build at its limit. scripts/clusterapi-validate.sh
+	// holds the pools to both.
+	buildNodeLabel      = "node.cluster.x-k8s.io/build"
+	buildLargeNodeLabel = "node.cluster.x-k8s.io/build-large"
+
 	// Ephemeral-storage bounds (codex-security #3): tenant-controlled build output
 	// fills disk-backed emptyDirs that had no SizeLimit, and the containers carried
 	// only CPU/memory limits — a malicious repo/Dockerfile/image could fill the
@@ -2291,7 +2305,7 @@ fi
 		// A native build's log reads like Render's: the command, its output,
 		// and the verdict (w4/m324). What its export cost goes to the operator
 		// (w33/m571).
-		buildkitScript = nativeLogDisplay + nativeBaseAnnotationsStamp + buildkitScript + nativeExportReport
+		buildkitScript = nativeSourceContext + nativeLogDisplay + nativeBaseAnnotationsStamp + buildkitScript + nativeExportReport
 	}
 
 	// Keep BuildKit's default OCI process sandbox enabled; the Pod user namespace
@@ -2456,13 +2470,17 @@ fi
 	placeBuildkit(&podSpec, o, buildkit, pusher)
 	execution.HardenPod(&podSpec)
 	execution.TolerateBuildPool(&podSpec)
+	// A toleration lets a build onto the build nodes and does not send it
+	// there: the scheduler packs, so with room on a serving node it chose that
+	// one, whose missing ready copy the pod then waited 90 seconds for
+	// (w33/m984). The weights put a large build node first, then any build
+	// node, over the packing scores. Neither is required: with every build
+	// node full or gone, and on a cluster without the labels, a build runs on
+	// another tenant node.
 	podSpec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
-		PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{{
-			Weight: 100,
-			Preference: corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{
-				Key: "nodepool", Operator: corev1.NodeSelectorOpIn, Values: []string{"bex-tenant-lg"},
-			}}},
-		}},
+		PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{
+			preferNodes(100, buildNodeLabel), preferNodes(50, buildLargeNodeLabel),
+		},
 	}}
 
 	podSpec.SecurityContext.FSGroup = new(int64(0))
@@ -2557,6 +2575,13 @@ fi
 			},
 		},
 	}
+}
+
+// preferNodes is a preference for the nodes label is "true" on.
+func preferNodes(weight int32, label string) corev1.PreferredSchedulingTerm {
+	return corev1.PreferredSchedulingTerm{Weight: weight, Preference: corev1.NodeSelectorTerm{
+		MatchExpressions: []corev1.NodeSelectorRequirement{{Key: label, Operator: corev1.NodeSelectorOpIn, Values: []string{"true"}}},
+	}}
 }
 
 // buildInitContainers assembles a build pod's sequential init phases in order,
@@ -2669,6 +2694,7 @@ func skopeoDeleteArgs(o Options, ref string) []string {
 // Both are init steps ahead of BuildKit in a pod that already reserves the
 // build's CPUs, so their limit is the build's: under 500m the clone was
 // throttled in 75% of its periods on every deploy's critical path (w22/092).
+// Their memory is sourceMemoryLimit for the page cache.
 func sourceStepResources() corev1.ResourceRequirements {
 	return corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{
@@ -2678,7 +2704,7 @@ func sourceStepResources() corev1.ResourceRequirements {
 		},
 		Limits: corev1.ResourceList{
 			corev1.ResourceCPU:              resource.MustParse(buildCPULimit),
-			corev1.ResourceMemory:           resource.MustParse("256Mi"),
+			corev1.ResourceMemory:           resource.MustParse(sourceMemoryLimit),
 			corev1.ResourceEphemeralStorage: resource.MustParse(buildEphemeralLimit),
 		},
 	}

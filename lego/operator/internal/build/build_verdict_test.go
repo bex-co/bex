@@ -19,6 +19,7 @@ package build
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -82,18 +83,31 @@ func observe(t *testing.T, o Options, objs ...client.Object) Observation {
 	return obs
 }
 
-func TestBuildJobPrefersLargerNodesWithoutRequiringThem(t *testing.T) {
+// The build nodes hold the ready copy and nothing else runs there, so a build
+// goes to them first, the large ones ahead, and still runs elsewhere without
+// them (w33/m984). Their labels are the ones Cluster API gives a Node.
+func TestBuildJobPrefersTheBuildNodesWithoutRequiringThem(t *testing.T) {
 	spec := BuildJob(cacheOpts(), "example.test/build:1").Spec.Template.Spec
 	if spec.Affinity == nil || spec.Affinity.NodeAffinity == nil || spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
 		t.Fatalf("expected soft node affinity, got %+v", spec.Affinity)
 	}
-	terms := spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution
-	if len(terms) != 1 || terms[0].Weight != 100 || len(terms[0].Preference.MatchExpressions) != 1 {
-		t.Fatalf("unexpected node preference %+v", terms)
+	score := func(labels map[string]string) (sum int32) {
+		for _, term := range spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution {
+			matches := len(term.Preference.MatchExpressions) > 0
+			for _, e := range term.Preference.MatchExpressions {
+				matches = matches && e.Operator == corev1.NodeSelectorOpIn && slices.Contains(e.Values, labels[e.Key])
+			}
+			if matches {
+				sum += term.Weight
+			}
+		}
+		return sum
 	}
-	expr := terms[0].Preference.MatchExpressions[0]
-	if expr.Key != "nodepool" || expr.Operator != corev1.NodeSelectorOpIn || len(expr.Values) != 1 || expr.Values[0] != "bex-tenant-lg" {
-		t.Fatalf("unexpected node pool %+v", expr)
+	serving := map[string]string{"bex.co/pool": "tenant"}
+	burst := map[string]string{"bex.co/pool": "tenant", "node.cluster.x-k8s.io/build": "true"}
+	large := map[string]string{"bex.co/pool": "tenant", "node.cluster.x-k8s.io/build": "true", "node.cluster.x-k8s.io/build-large": "true"}
+	if s, b, l := score(serving), score(burst), score(large); s != 0 || b < 100 || l <= b {
+		t.Errorf("a serving node scores %d, a build node %d and a large build node %d; want 0, then at least 100, then more", s, b, l)
 	}
 }
 

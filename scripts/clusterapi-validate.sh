@@ -792,6 +792,21 @@ else
   fi
 fi
 
+# Builds find those nodes by the labels build.go prefers. A preference that
+# matches no node is silent: from w33/014 to w33/m984 it named `nodepool`, a
+# Machine label no Node has, and builds went to the serving nodes.
+build_label="$(go_const buildNodeLabel "$BUILD_SOURCE")"
+large_label="$(go_const buildLargeNodeLabel "$BUILD_SOURCE")"
+if [ -z "$build_label" ] || [ "${ready_key:-}" != "$build_label" ]; then
+  echo "FAIL: builds prefer nodes labelled '${build_label:-nothing}', and native-ready puts the ready copy on nodes labelled '${ready_key:-nothing}' (w33/m984)" >&2
+  fail=1
+fi
+large_pools="$(yq -N "select(.kind==\"MachineDeployment\") | select(.spec.template.metadata.labels.\"$large_label\" == \"true\") | .metadata.name" "$OVERLAY" | sort)"
+if [ -z "$large_label" ] || [[ "$large_label" != node.cluster.x-k8s.io/* ]] || [ -z "$large_pools" ] || [ -n "$(comm -23 <(echo "$large_pools") <(echo "${build_pools:-}"))" ]; then
+  echo "FAIL: builds prefer nodes labelled '${large_label:-nothing}' first; the pools that carry it are [${large_pools//$'\n'/ }], want at least one, all of them build pools, and a node.cluster.x-k8s.io label, which Cluster API copies to the Node (w33/m984)" >&2
+  fail=1
+fi
+
 build_request="$(go_const buildMemoryRequest "$BUILD_SOURCE")"
 if [ -z "$build_request" ] || ! build_req_bytes="$(mem_bytes "$build_request")"; then
   echo "FAIL: could not read buildMemoryRequest from $BUILD_SOURCE — the floor must be computed from the real request, never a copied literal" >&2
