@@ -80,8 +80,11 @@ export TF_STATE_ACCESS_KEY=root-id TF_STATE_SECRET_KEY=root-secret-value
 export AGE_BACKUP_PRIVATE_KEY=AGE-SECRET-KEY-FIXTURE
 READER=(BEX_BACKUP_READER_LOKI_ACCESS_KEY_ID=reader-id BEX_BACKUP_READER_LOKI_SECRET_ACCESS_KEY=reader-secret-value)
 
-NOW="$(date +%s)"
 DAY=86400
+# Noon UTC yesterday, whatever the time is now. The backup packs a chunk with
+# its hour and an index file with the last hour of its day, so in a run at
+# 23:xx UTC they would share an object, and the counts below would not hold.
+NOW="$(($(date +%s) / DAY * DAY - DAY / 2))"
 # store <days...>: a chunk and an index file, both that many days old.
 store() {
   python3 - "$TMP/store" "$NOW" "$@" <<'PY'
