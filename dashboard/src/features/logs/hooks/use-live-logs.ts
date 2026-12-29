@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { skipPollWhenHidden } from "@/common/lib/polling";
 import { config } from "@/config/config";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { readTailRefusal, type TailRefusal } from "../lib/tail-refusal";
@@ -196,6 +197,13 @@ export interface UseLiveLogsOptions {
   /** Reopen an ended stream after this many ms every time, like a build tail
    *  opened before the build pod exists. Omitted = a growing delay. */
   retryDelayMs?: number;
+  /**
+   * For a tail whose source ends by itself, as a build does (w3-routine/314):
+   * how long the page has to read that it is over before a stream that opened
+   * and then ended counts as disconnected. A reopen that fails counts at once.
+   * Omitted = every end counts at once.
+   */
+  endGraceMs?: number;
   /** Injectable stream factory (tests). Defaults to a credentialed EventSource. */
   createEventSource?: EventSourceFactory;
 }
@@ -275,7 +283,9 @@ function handleStreamEnd(
     streak: { failures: number };
     retryDelayMs?: number;
     onOpen?: () => void;
-    onDown?: () => void;
+    /** `openFor` is how long the connection that ended had been open (ms),
+     *  undefined when it never opened. */
+    onDown?: (openFor: number | undefined) => void;
     onRefusal: (refusal: TailRefusal) => void;
     reopen: () => void;
   },
@@ -290,8 +300,6 @@ function handleStreamEnd(
   };
 
   const reopenLater = () => {
-    if (openedAt !== undefined && Date.now() - openedAt >= RETRY_MAX_MS)
-      streak.failures = 0;
     const delay =
       retryDelayMs ??
       Math.min(RETRY_MIN_MS * 2 ** streak.failures, RETRY_MAX_MS);
@@ -300,7 +308,10 @@ function handleStreamEnd(
   };
 
   es.onerror = (ev) => {
-    onDown?.();
+    const openFor = openedAt === undefined ? undefined : Date.now() - openedAt;
+    openedAt = undefined;
+    if (openFor !== undefined && openFor >= RETRY_MAX_MS) streak.failures = 0;
+    onDown?.(openFor);
     // bex-api ends an open stream with an `event: error` frame carrying
     // `data`. It names no code, but its cause may have passed, and a lasting
     // one refuses the next stream before it opens, which is read below.
@@ -382,13 +393,17 @@ export function useLiveLogs({
   startTime = "",
   maxLines = DEFAULT_MAX_LINES,
   retryDelayMs,
+  endGraceMs,
   createEventSource = defaultCreateEventSource,
 }: UseLiveLogsOptions): UseLiveLogsResult {
   const { currentWorkspaceId } = useWorkspace();
   // Status while the stream should be live but hasn't opened yet vs. paused.
   const pendingStatus: LiveStatus =
     enabled && currentWorkspaceId ? "connecting" : "idle";
-  const [status, setStatus] = useState<LiveStatus>(pendingStatus);
+  // "ended" is a stream that opened before it ended: callers read it as
+  // "connecting" while the grace that began at `graceFrom` lasts, then "error".
+  const [status, setStatus] = useState<LiveStatus | "ended">(pendingStatus);
+  const [graceFrom, setGraceFrom] = useState<number>();
   const [refusal, setRefusal] = useState<TailRefusal>();
   // Bumped to reopen a terminated stream; deliberately NOT part
   // of subKey below — a retry continues the same subscription, so the buffer
@@ -442,8 +457,27 @@ export function useLiveLogs({
     if (buffer.key !== subKey) setBuffer(emptyBuffer);
     setPrevEnabled(enabled);
     setStatus(pendingStatus);
+    setGraceFrom(undefined);
     setRefusal(undefined);
   }
+
+  // The page's polls skip a hidden tab, so the grace starts over when the tab
+  // is shown again.
+  useEffect(() => {
+    if (graceFrom === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(timer);
+      if (skipPollWhenHidden()) return;
+      timer = setTimeout(() => setGraceFrom(undefined), endGraceMs);
+    };
+    arm();
+    document.addEventListener("visibilitychange", arm);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", arm);
+    };
+  }, [graceFrom, endGraceMs]);
 
   // O(1) dedupe index for the merge — the keys of every line currently in the
   // buffer, replacing a per-frame linear scan of up to maxLines entries. The
@@ -457,13 +491,15 @@ export function useLiveLogs({
   // the newest request line its streams have sent (ms): a reopened stream asks
   // for request lines from the latter, whose stamp is bex-api's clock, or from
   // the former while none has come. `failures` counts the streams that ended
-  // in a row, which the retry delay grows with.
+  // in a row, which the retry delay grows with, and `ended` says that one had
+  // opened first.
   const readerRef = useRef<{
     epoch: number;
     set: LogIdentity;
     openedAt?: number;
     newestRequest?: number;
     failures: number;
+    ended?: boolean;
   }>({ epoch: 0, set: new LogIdentity(), failures: 0 });
   // Bumped after every reader-identity change (a retry bumps `attempt` and a
   // pause flips `enabled`, neither touches subKey, so both keep the set).
@@ -529,8 +565,18 @@ export function useLiveLogs({
       streak: reader,
       retryDelayMs,
       onOpen: () => setStatus("open"),
-      onDown: () => setStatus("error"),
-      onRefusal: setRefusal,
+      onDown: (openFor) => {
+        setStatus(openFor === undefined ? "error" : "ended");
+        if (openFor === undefined || endGraceMs === undefined) return;
+        // One grace per run of short streams: a tail that opens only to end
+        // again is down, however often it opens.
+        if (!reader.ended || openFor >= endGraceMs) setGraceFrom(Date.now());
+        reader.ended = true;
+      },
+      onRefusal: (lasting) => {
+        setStatus("error");
+        setRefusal(lasting);
+      },
       reopen: () => setAttempt((a) => a + 1),
     });
 
@@ -610,11 +656,17 @@ export function useLiveLogs({
     subKey,
     maxLines,
     retryDelayMs,
+    endGraceMs,
     createEventSource,
     attempt,
   ]);
 
-  return { lines: buffer.lines, status, refusal };
+  const endedStatus = graceFrom === undefined ? "error" : "connecting";
+  return {
+    lines: buffer.lines,
+    status: status === "ended" ? endedStatus : status,
+    refusal,
+  };
 }
 
 /** What a tail follows: the resource or project scope, type, text and

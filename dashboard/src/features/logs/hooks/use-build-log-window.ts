@@ -15,6 +15,10 @@ import { useOlderLogPages } from "./use-older-log-pages";
 // Continue polling a closed window briefly to pick up late ingestion.
 const POLL_INTERVAL_MS = 5000;
 const SETTLE_MS = 15000;
+// bex-api ends a build's tail when the build is over, and the page learns that
+// from its next poll: every 3 s on a deploy's, 5 s on a Build Source build's.
+// Two of the slower, so one refused poll does not read as a lost connection.
+const BUILD_END_GRACE_MS = 10_000;
 
 export function useBuildLogPolling(endTime: string | undefined) {
   const [settled, setSettled] = useState(false);
@@ -88,6 +92,7 @@ export function useBuildLogTail(
     requestFilters: filters,
     // An early subscription can race the build pod into existence.
     retryDelayMs: 5000,
+    endGraceMs: BUILD_END_GRACE_MS,
     createEventSource,
   });
 }

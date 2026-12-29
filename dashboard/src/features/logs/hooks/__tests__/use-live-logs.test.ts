@@ -404,6 +404,19 @@ describe("useLiveLogs", () => {
       });
     });
 
+    it("says a refusal at once, in the grace for the source's end too", async () => {
+      answer.mockResolvedValue(Response.json({}, { status: 403 }));
+      const { result } = renderHook(() =>
+        useLiveLogs(baseOpts({ endGraceMs: 10_000 })),
+      );
+      act(() => last!.open());
+      await refuse();
+      expect(result.current).toMatchObject({
+        status: "error",
+        refusal: { status: 403 },
+      });
+    });
+
     it("drops the answer when the reader has moved on", async () => {
       let settle: (response: Response) => void = () => undefined;
       answer.mockReturnValue(new Promise((resolve) => (settle = resolve)));
@@ -414,6 +427,105 @@ describe("useLiveLogs", () => {
       rerender(baseOpts({ text: "error" }));
       await act(async () => settle(new Response("{}", { status: 403 })));
       expect(result.current.refusal).toBeUndefined();
+    });
+  });
+
+  // w3-routine/314: a build's tail ends with its build.
+  describe("a tail with a grace for its source's own end", () => {
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    const follow = (over: Partial<UseLiveLogsOptions> = {}) => {
+      const { result } = renderHook(() =>
+        useLiveLogs(baseOpts({ endGraceMs: 10_000, ...over })),
+      );
+      return () => result.current.status;
+    };
+    /** One stream that opens and ends `openFor` ms later. */
+    const cycle = (openFor: number) => {
+      act(() => last!.open());
+      wait(openFor);
+      act(() => last!.drop());
+    };
+
+    it("keeps connecting until the grace is over", () => {
+      const status = follow();
+      cycle(500);
+      expect(status()).toBe("connecting");
+      wait(9_999);
+      expect(status()).toBe("connecting");
+      wait(1);
+      expect(status()).toBe("error");
+      act(() => last!.open());
+      expect(status()).toBe("open");
+    });
+
+    it("has failed as soon as one does not open", () => {
+      const status = follow();
+      cycle(500);
+      act(() => last!.drop());
+      expect(status()).toBe("error");
+    });
+
+    it("has failed when the next stream does not open either", () => {
+      const status = follow({ retryDelayMs: 5000 });
+      act(() => last!.open());
+      act(() => last!.terminate("internal error"));
+      wait(5000);
+      expect(status()).toBe("connecting");
+      act(() => last!.drop());
+      expect(status()).toBe("error");
+    });
+
+    it("has one grace while streams only open to end again", () => {
+      const status = follow();
+      cycle(500);
+      for (let i = 0; i < 3; i++) {
+        wait(2_900);
+        cycle(0);
+        expect(status()).toBe("connecting");
+      }
+      wait(2_900);
+      cycle(0);
+      expect(status()).toBe("error");
+      wait(2_900);
+      cycle(0);
+      expect(status()).toBe("error");
+      // One that lasts is a working tail again, and may end as one.
+      cycle(10_000);
+      expect(status()).toBe("connecting");
+    });
+
+    it("starts the grace over when a hidden tab is shown again", () => {
+      let hidden = false;
+      const spy = vi
+        .spyOn(document, "hidden", "get")
+        .mockImplementation(() => hidden);
+      const show = (shown: boolean) =>
+        act(() => {
+          hidden = !shown;
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+      try {
+        const status = follow();
+        cycle(500);
+        wait(9_000);
+        show(false);
+        wait(60_000);
+        cycle(0);
+        expect(status()).toBe("connecting");
+        show(true);
+        wait(9_999);
+        expect(status()).toBe("connecting");
+        wait(1);
+        expect(status()).toBe("error");
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("is not given to a tail that asks for none", () => {
+      const status = follow({ endGraceMs: undefined });
+      cycle(60_000);
+      expect(status()).toBe("error");
     });
   });
 

@@ -630,9 +630,13 @@ describe("useDeployLogs", () => {
         "streamed build step",
       ]);
 
+      // The build's own end closes the tail like this, so it is an error only
+      // once the page has had time to read that (w3-routine/314).
       act(() => stream?.onerror?.({ data: "no running build" }));
-      expect(result.current.buildLiveStatus).toBe("error");
       expect(stream?.closed).toBe(true);
+      expect(result.current.buildLiveStatus).toBe("connecting");
+      act(() => vi.advanceTimersByTime(10_000));
+      expect(result.current.buildLiveStatus).toBe("error");
     } finally {
       vi.useRealTimers();
     }
