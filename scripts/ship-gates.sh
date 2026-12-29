@@ -274,7 +274,12 @@
 # the run to leave state=running. It prints what --status prints then and exits
 # the same way, so exit 2 means still running: wait again. With no live run it
 # returns at once. Bad usage also exits 2, with the usage on stderr and no
-# state= line.
+# state= line. The callers' instructions say --wait 270, one to a request: a
+# subagent's prompt cache lasts 5 minutes. From 2026-12-20 to 2026-12-28, 701 of
+# the 706 requests of /loopx workers that followed a tool wait of over 5 minutes
+# wrote the whole context again, 334,000 tokens at the mean, and 682 of those
+# waits were several calls chained in one request; of the 4,781 that followed a
+# wait of 2 to 4.8 minutes, 5 did.
 # --stop ends the recorded run, detached or not, with every suite it started,
 # waits up to two minutes for that and prints the status: exit 0 when no run is
 # left, also when none was running, and 2 while one still is. The run is then

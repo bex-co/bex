@@ -272,8 +272,7 @@ EXIT_WORK, EXIT_GAVE_UP, EXIT_FETCH, EXIT_ROUTINE, EXIT_CI, EXIT_CHUNK, EXIT_BUS
 # (a gate, a Monitor) is still running is never woken again, and its completion
 # notification reads like an interim one: one loop waited 41 h on an item whose
 # commit sat unpushed (2026-12-21). A worker's transcript changes at least
-# every 10 minutes while it runs (Bash caps a foreground command there, and
-# `ship-gates.sh --wait 540` returns inside it).
+# every 10 minutes while it runs (Bash caps a foreground command there).
 EXIT_SETTLED, EXIT_IDLE, EXIT_LOST = 0, 7, 9
 WATCH_IDLE = 90 * 60.0
 # Once its item has shipped, a worker has only its cleanup and its result block
@@ -2716,7 +2715,7 @@ def pushcheck_refusal(local: str, remote: str) -> str | None:
     facts = gate_status()
     state = facts.get("state", "none")
     how = (
-        "run `bash scripts/ship-gates.sh --detach origin/main`, then `bash scripts/ship-gates.sh --wait 540` "
+        "run `bash scripts/ship-gates.sh --detach origin/main`, then `bash scripts/ship-gates.sh --wait 270` "
         "(exit 2 is still running: wait again) until it exits 0, then push again (a foreground "
         "`bash scripts/ship-gates.sh origin/main` records the same verdict, in seconds when only board, docs or markdown changed)"
     )
@@ -2727,7 +2726,7 @@ def pushcheck_refusal(local: str, remote: str) -> str | None:
     if state == "passed":
         return f"the recorded pass is for tree {facts.get('tree')}, but the push is tree {tree} (HEAD moved or was rebased since): {how}"
     if state == "running":
-        return "a gate run is still in progress: run `bash scripts/ship-gates.sh --wait 540`, again while it exits 2, then push again"
+        return "a gate run is still in progress: run `bash scripts/ship-gates.sh --wait 270`, again while it exits 2, then push again"
     if state == "failed":
         return f"the last gate run failed (exit={facts.get('exit', '?')}; log {facts.get('log') or 'on the terminal'}): fix what it names, then {how}"
     return f"no gate run is recorded for this repository: {how}"
