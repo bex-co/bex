@@ -287,6 +287,13 @@
 # answer whose Vary lists Accept-Encoding read as one, an image whose app sends
 # that Vary itself among them (w8-routine/562).
 #
+# patches/0037-net-http-write-cf-cache-status-and-vary-where-render-s-edge-does-in-an-answer-the-app-encoded.patch
+# writes the vary Render's edge adds to an answer the app encoded ahead of its
+# cf-cache-status where both follow the app's fields, over HTTP/2 to a GET, and
+# gives a HEAD's cf-cache-status, and the vary of an answer the app chunked, the
+# places they read there, by whether the app named a length, which
+# traefik-patches/0023 marks (w8-routine/563).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -451,6 +458,11 @@
 # has the compress middleware mark an answer whose body Render's edge decodes,
 # by its type and what the request named, under a key no server writes, for
 # Go's server (patches/0036, w8-routine/562).
+#
+# traefik-patches/0023-proxy-httputil-mark-an-answer-the-app-encoded-that-came-with-no-length.patch
+# has the proxy mark an answer the app encoded that came with no
+# Content-Length, chunked or to a HEAD, under a key no server writes, for Go's
+# server (patches/0037, w8-routine/563).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.

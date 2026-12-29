@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 12:24:21 -0800
+Subject: [PATCH 23/23] proxy/httputil: mark an answer the app encoded that
+ came with no length
+
+Render's edge, Cloudflare, writes the cf-cache-status of a HEAD's answer it
+decodes, and its own vary, in places that depend on whether the app named a
+Content-Length (go-httpbin.onrender.com's /response-headers with a
+Content-Encoding, with and without one, 2026-12-29 20:16-20:20 UTC, bex
+w8-routine/563, docs/render-artifacts/edge-headers.md). Go's server, which
+writes the order (patches/0037), cannot tell: the proxy takes the length out
+of an answer it decodes.
+
+The proxy, which reads the app's header first, now marks an answer the app
+encoded and named no length for under "Edge Unsized", a key with a space,
+which no app's answer can carry and no server writes.
+---
+ pkg/proxy/httputil/edgeencoded_test.go | 60 ++++++++++++++++++++++++++
+ pkg/proxy/httputil/proxy.go            | 16 ++++++-
+ 2 files changed, 75 insertions(+), 1 deletion(-)
+
+diff --git a/pkg/proxy/httputil/edgeencoded_test.go b/pkg/proxy/httputil/edgeencoded_test.go
+index 8ae4ceb..67adbf7 100644
+--- a/pkg/proxy/httputil/edgeencoded_test.go
++++ b/pkg/proxy/httputil/edgeencoded_test.go
+@@ -6,6 +6,7 @@ import (
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"net/url"
++	"strconv"
+ 	"strings"
+ 	"testing"
+ 
+@@ -13,6 +14,65 @@ import (
+ 	"github.com/stretchr/testify/require"
+ )
+ 
++// TestProxyMarksAnEncodedAnswerWithNoLength: the proxy marks an answer the
++// app encoded under edgeUnsizedKey when the app named no length, chunked or to
++// a HEAD, decoded for the client or passed on, and none that named one, for Go's
++// server's header order (patches/0037, bex w8-routine/563).
++func TestProxyMarksAnEncodedAnswerWithNoLength(t *testing.T) {
++	backend := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		var body strings.Builder
++		gz := gzip.NewWriter(&body)
++		_, _ = io.WriteString(gz, `{"gzipped": true}`)
++		_ = gz.Close()
++		if req.URL.Query().Has("encoded") {
++			rw.Header().Set("Content-Encoding", "gzip")
++		}
++		if req.URL.Query().Has("sized") {
++			rw.Header().Set("Content-Length", strconv.Itoa(body.Len()))
++		}
++		if req.Method == http.MethodHead {
++			// As go-httpbin answers it: with no body Go's server could give
++			// a length to.
++			return
++		}
++		// The header goes out before the body, chunked where it names no
++		// length.
++		rw.(http.Flusher).Flush()
++		_, _ = io.WriteString(rw, body.String())
++	}))
++	t.Cleanup(backend.Close)
++	backendURL, err := url.Parse(backend.URL)
++	require.NoError(t, err)
++	proxy := buildSingleHostProxy(backendURL, true, false, 0, http.DefaultTransport, newBufferPool())
++
++	testCases := []struct {
++		desc, method, query, acceptEncoding string
++		wantMark                            bool
++	}{
++		{desc: "chunked, decoded", method: http.MethodGet, query: "encoded", wantMark: true},
++		{desc: "chunked, passed on", method: http.MethodGet, query: "encoded", acceptEncoding: "gzip", wantMark: true},
++		{desc: "sized, decoded", method: http.MethodGet, query: "encoded&sized"},
++		{desc: "sized, passed on", method: http.MethodGet, query: "encoded&sized", acceptEncoding: "gzip"},
++		{desc: "chunked, not encoded", method: http.MethodGet, acceptEncoding: "gzip"},
++		{desc: "a HEAD with no length", method: http.MethodHead, query: "encoded", wantMark: true},
++		{desc: "a HEAD with a length", method: http.MethodHead, query: "encoded&sized"},
++		{desc: "a HEAD with no length, not encoded", method: http.MethodHead},
++	}
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			req := httptest.NewRequest(test.method, "http://probe.onbex.co/?"+test.query, http.NoBody)
++			if test.acceptEncoding != "" {
++				req.Header.Set("Accept-Encoding", test.acceptEncoding)
++			}
++			rec := httptest.NewRecorder()
++			proxy.ServeHTTP(rec, req)
++
++			require.Equal(t, http.StatusOK, rec.Code)
++			assert.Equal(t, test.wantMark, len(rec.Result().Header[edgeUnsizedKey]) > 0)
++		})
++	}
++}
++
+ // TestProxyMarksAnAnswerTheAppEncoded: the proxy marks an app's answer that
+ // came with a content coding under edgeEncodedKey, for the compress
+ // middleware's Vary and Go's server's header order (bex w8-routine/528): the
+diff --git a/pkg/proxy/httputil/proxy.go b/pkg/proxy/httputil/proxy.go
+index ff25c68..a5ae164 100644
+--- a/pkg/proxy/httputil/proxy.go
++++ b/pkg/proxy/httputil/proxy.go
+@@ -79,13 +79,24 @@ func buildSingleHostProxy(target *url.URL, passHostHeader bool, preservePath boo
+ // key, and Go's writers drop it.
+ const edgeEncodedKey = "Edge Encoded"
+ 
++// edgeUnsizedKey is the Header key under which the proxy marks an answer the
++// app encoded that came with no Content-Length, one the app chunked or a
++// HEAD's that names none: Go's server writes Cloudflare's fields in other
++// places then, where Cloudflare does (patches/0037, bex w8-routine/563), and
++// cannot tell it by the header, whose length decodeEncoded and the compress
++// middleware take out. As with edgeEncodedKey, no app's answer can carry the
++// key, and Go's writers drop it.
++const edgeUnsizedKey = "Edge Unsized"
++
+ // markEncoded marks an answer the app encoded: one that carries its
+ // Content-Encoding, and one the transport decoded after it asked the app
+ // for gzip itself, for a request that named no encoding, as Render's edge,
+ // Cloudflare, asks every app for its encodings and decodes an answer for a
+ // client that does not take them. It decodes the others Render's edge
+ // decodes (bex w8-routine/540, decodeEncoded); the mark keeps the app's
+-// coding, so an answer that no longer carries it reads as decoded.
++// coding, so an answer that no longer carries it reads as decoded. A second
++// mark says that the app named no length (edgeUnsizedKey), which nothing tells
++// of an answer the transport decoded: it took the length out.
+ func markEncoded(res *http.Response) error {
+ 	coding := res.Header.Get("Content-Encoding")
+ 	if res.Uncompressed {
+@@ -95,6 +106,9 @@ func markEncoded(res *http.Response) error {
+ 		res.Header[edgeEncodedKey] = []string{coding}
+ 	}
+ 	if !res.Uncompressed && coding != "" {
++		if _, sized := res.Header["Content-Length"]; !sized {
++			res.Header[edgeUnsizedKey] = []string{"1"}
++		}
+ 		decodeEncoded(res, coding)
+ 	}
+ 	return nil
