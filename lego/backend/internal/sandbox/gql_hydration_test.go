@@ -186,8 +186,8 @@ func (s *mutableMemGroupStore) SandboxGroupMembers(context.Context, string) (map
 	defer s.mu.Unlock()
 	return maps.Clone(s.members), nil
 }
-func (s *mutableMemGroupStore) WithSandboxAdmission(_ context.Context, _ string, fn func(store.SandboxAdmission) error) error {
-	return fn(&mutableMemAdmission{s: s})
+func (s *mutableMemGroupStore) WithSandboxAdmission(_ context.Context, workspace string, fn func(store.SandboxAdmission) error) error {
+	return fn(&mutableMemAdmission{s: s, workspace: workspace})
 }
 func (s *mutableMemGroupStore) SetSandboxSlotLease(context.Context, string, string, *time.Time) error {
 	return nil
@@ -197,7 +197,14 @@ func (s *mutableMemGroupStore) PruneSandboxGroupMembers(context.Context, string,
 	return nil
 }
 
-type mutableMemAdmission struct{ s *mutableMemGroupStore }
+type mutableMemAdmission struct {
+	s         *mutableMemGroupStore
+	workspace string
+}
+
+func (a *mutableMemAdmission) EnsureDefault(ctx context.Context, concurrencyLimit int) (store.SandboxGroup, error) {
+	return a.s.EnsureDefaultSandboxGroup(ctx, a.workspace, concurrencyLimit)
+}
 
 func (a *mutableMemAdmission) Members(context.Context) (map[string]store.SandboxGroupMember, error) {
 	a.s.mu.Lock()

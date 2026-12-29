@@ -424,7 +424,19 @@ func (s *conformSandboxStore) SandboxGroupMembers(context.Context, string) (map[
 }
 
 type conformSandboxAdmission struct {
-	s *conformSandboxStore
+	s         *conformSandboxStore
+	workspace string
+}
+
+func (a conformSandboxAdmission) EnsureDefault(context.Context, int) (store.SandboxGroup, error) {
+	// The store lock is held across the admission callback, so this reads
+	// the marked default directly, as Bind and Members read the members.
+	for _, g := range a.s.groups {
+		if g.WorkspaceID == a.workspace && g.IsDefault {
+			return g, nil
+		}
+	}
+	return store.SandboxGroup{}, store.ErrNotFound
 }
 
 func (a conformSandboxAdmission) Members(context.Context) (map[string]store.SandboxGroupMember, error) {
@@ -437,10 +449,10 @@ func (a conformSandboxAdmission) Bind(_ context.Context, sandboxID, groupID stri
 	return nil
 }
 
-func (s *conformSandboxStore) WithSandboxAdmission(_ context.Context, _ string, fn func(store.SandboxAdmission) error) error {
+func (s *conformSandboxStore) WithSandboxAdmission(_ context.Context, workspace string, fn func(store.SandboxAdmission) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return fn(conformSandboxAdmission{s: s})
+	return fn(conformSandboxAdmission{s: s, workspace: workspace})
 }
 func (s *conformSandboxStore) SetSandboxSlotLease(context.Context, string, string, *time.Time) error {
 	return nil

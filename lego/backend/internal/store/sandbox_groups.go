@@ -178,38 +178,59 @@ func (s *PGStore) EnsureDefaultSandboxGroup(ctx context.Context, workspaceID str
 	}
 	var out SandboxGroup
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if err := lockSandboxGroups(ctx, tx, workspaceID); err != nil {
-			return err
-		}
-		g, err := scanSandboxGroup(tx.QueryRow(ctx,
-			`SELECT `+sandboxGroupColumns+` FROM sandbox_groups WHERE workspace_id = $1 AND is_default`, workspaceID))
-		if err == nil {
-			out = g
-			return nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		var count int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM sandbox_groups WHERE workspace_id = $1 AND deleting_at IS NULL`, workspaceID).Scan(&count); err != nil {
-			return err
-		}
-		if count > 0 {
-			// The first group created in an environment leaves the workspace with
-			// none (a default cannot be in an environment): the oldest group
-			// outside one takes the role, and with none the default is created.
-			out, err = scanSandboxGroup(tx.QueryRow(ctx, `
-				UPDATE sandbox_groups SET is_default = true, updated_at = now()
-				WHERE id = (SELECT id FROM sandbox_groups WHERE workspace_id = $1 AND deleting_at IS NULL AND environment_id IS NULL ORDER BY created_at, id LIMIT 1)
-				RETURNING `+sandboxGroupColumns, workspaceID))
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-		}
-		out, err = insertSandboxGroup(ctx, tx, workspaceID, DefaultSandboxGroupName, SandboxGroupRegion, "", concurrencyLimit, true)
+		var err error
+		out, err = ensureDefaultSandboxGroup(ctx, tx, workspaceID, concurrencyLimit)
 		return err
 	})
 	return out, err
+}
+
+// ensureDefaultSandboxGroup is EnsureDefaultSandboxGroup's write half inside
+// an existing transaction: the marked default if there is one, else the
+// oldest group outside an environment promoted to it, else a new Default
+// group. Admission runs it on its own transaction after the limit checks
+// pass, so a refused admission has written nothing when its transaction
+// rolls back. It takes the sandbox-groups lock (a different lock domain
+// from the admission lock its caller may already hold; no path takes them
+// in the other order).
+func ensureDefaultSandboxGroup(ctx context.Context, tx pgx.Tx, workspaceID string, concurrencyLimit int) (SandboxGroup, error) {
+	if g, err := scanSandboxGroup(tx.QueryRow(ctx,
+		`SELECT `+sandboxGroupColumns+` FROM sandbox_groups WHERE workspace_id = $1 AND is_default`, workspaceID)); err == nil {
+		return g, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return SandboxGroup{}, err
+	}
+	if err := lockSandboxGroups(ctx, tx, workspaceID); err != nil {
+		return SandboxGroup{}, err
+	}
+	g, err := scanSandboxGroup(tx.QueryRow(ctx,
+		`SELECT `+sandboxGroupColumns+` FROM sandbox_groups WHERE workspace_id = $1 AND is_default`, workspaceID))
+	if err == nil {
+		return g, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return SandboxGroup{}, err
+	}
+	var count int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM sandbox_groups WHERE workspace_id = $1 AND deleting_at IS NULL`, workspaceID).Scan(&count); err != nil {
+		return SandboxGroup{}, err
+	}
+	if count > 0 {
+		// The first group created in an environment leaves the workspace with
+		// none (a default cannot be in an environment): the oldest group
+		// outside one takes the role, and with none the default is created.
+		g, err = scanSandboxGroup(tx.QueryRow(ctx, `
+			UPDATE sandbox_groups SET is_default = true, updated_at = now()
+			WHERE id = (SELECT id FROM sandbox_groups WHERE workspace_id = $1 AND deleting_at IS NULL AND environment_id IS NULL ORDER BY created_at, id LIMIT 1)
+			RETURNING `+sandboxGroupColumns, workspaceID))
+		if err == nil {
+			return g, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return SandboxGroup{}, err
+		}
+	}
+	return insertSandboxGroup(ctx, tx, workspaceID, DefaultSandboxGroupName, SandboxGroupRegion, "", concurrencyLimit, true)
 }
 
 // DefaultSandboxGroup returns the group EnsureDefaultSandboxGroup would answer,
@@ -604,6 +625,12 @@ type SandboxAdmission interface {
 	// Bind binds sandboxID to groupID (an existing binding keeps its group) and
 	// reserves its slot until lease.
 	Bind(ctx context.Context, sandboxID, groupID string, lease time.Time) error
+	// EnsureDefault returns the workspace's default group, creating or
+	// promoting it as EnsureDefaultSandboxGroup would, inside the admission
+	// transaction: a caller runs it only after its limit checks pass, so a
+	// refused admission leaves no default group behind when the transaction
+	// rolls back.
+	EnsureDefault(ctx context.Context, concurrencyLimit int) (SandboxGroup, error)
 }
 
 // WithSandboxAdmission runs fn while holding the workspace's sandbox admission
@@ -643,6 +670,10 @@ type admissionTx struct {
 
 func (a admissionTx) Members(ctx context.Context) (map[string]SandboxGroupMember, error) {
 	return sandboxGroupMembers(ctx, a.tx, a.workspaceID)
+}
+
+func (a admissionTx) EnsureDefault(ctx context.Context, concurrencyLimit int) (SandboxGroup, error) {
+	return ensureDefaultSandboxGroup(ctx, a.tx, a.workspaceID, concurrencyLimit)
 }
 
 func (a admissionTx) Bind(ctx context.Context, sandboxID, groupID string, lease time.Time) error {

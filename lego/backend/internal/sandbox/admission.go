@@ -115,8 +115,14 @@ func countSlots(live []osSandbox, workspace string, members map[string]store.San
 }
 
 func (s *Service) groupConcurrencyError(group store.SandboxGroup, limit, active int) error {
+	// A prospective default group has no ID or PATCH route yet; its name
+	// still tells the caller which implicit group refused it.
+	hint := "suspend or terminate one, or use another group"
+	if group.ID != "" {
+		hint = fmt.Sprintf("suspend or terminate one, raise the limit with PATCH /v1/sandbox-groups/%s, or use another group", group.ID)
+	}
 	return core.NewTooManyRequestsError(CodeSandboxGroupConcurrencyLimit,
-		fmt.Sprintf("sandbox group %q is at its concurrency limit of %d active sandboxes (%d active); suspend or terminate one, raise the limit with PATCH /v1/sandbox-groups/%s, or use another group", group.Name, limit, active, group.ID),
+		fmt.Sprintf("sandbox group %q is at its concurrency limit of %d active sandboxes (%d active); %s", group.Name, limit, active, hint),
 		map[string]any{"sandboxGroupId": group.ID, "concurrencyLimit": limit, "active": active})
 }
 
@@ -146,12 +152,17 @@ const (
 // A sandbox that already holds a slot (a repeated resume while the first still
 // reads suspended) is admitted without counting itself twice. acquired is true
 // when this call took a new slot, which the caller must give back if the work
-// that slot was for then fails.
-func (s *Service) admit(ctx context.Context, key, workspace string, group, defaultGroup store.SandboxGroup, sandboxID, op string, lease time.Duration) (acquired bool, err error) {
+// that slot was for then fails. bound is the group the slot was bound to.
+// Only after the limit checks pass — inside the same transaction, so a
+// refusal writes nothing — admission ensures the workspace's default group
+// (creating or promoting it when the target group is the implicit default),
+// so a refused create or resume leaves no Default group behind.
+func (s *Service) admit(ctx context.Context, key, workspace string, group, defaultGroup store.SandboxGroup, groupIsDefault bool, sandboxID, op string, lease time.Duration) (bound store.SandboxGroup, acquired bool, err error) {
+	bound = group
 	// Read before the lock, so the lock never waits on a plan read.
 	groupCap, err := s.groupCap(ctx, workspace)
 	if err != nil {
-		return false, err
+		return group, false, err
 	}
 	err = s.Groups.WithSandboxAdmission(ctx, workspace, func(adm store.SandboxAdmission) error {
 		members, err := adm.Members(ctx)
@@ -179,42 +190,40 @@ func (s *Service) admit(ctx context.Context, key, workspace string, group, defau
 			}
 			acquired = true
 		}
+		ensured, err := adm.EnsureDefault(ctx, s.newGroupLimit())
+		if err != nil {
+			return err
+		}
+		if groupIsDefault {
+			group = ensured
+		}
+		bound = group
 		return adm.Bind(ctx, sandboxID, group.ID, now.Add(lease))
 	})
 	if errors.Is(err, store.ErrSandboxAdmissionBusy) {
-		return false, core.NewUnavailableError(CodeSandboxAdmissionBusy,
+		return group, false, core.NewUnavailableError(CodeSandboxAdmissionBusy,
 			"this workspace's sandbox creates and resumes are queued behind a slow request; retry in a few seconds", nil)
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		return false, core.SandboxGroupNotFound(group.ID) // the group's delete started meanwhile (Bind)
+		return group, false, core.SandboxGroupNotFound(bound.ID) // the group's delete started meanwhile (Bind)
 	}
 	if err != nil {
-		return false, err
+		return group, false, err
 	}
-	return acquired, nil
+	return bound, acquired, nil
 }
 
 // CodeSandboxAdmissionBusy is the retryable 503 of an admission that waited too
 // long for its workspace's lock.
 const CodeSandboxAdmissionBusy = "SANDBOX_ADMISSION_BUSY"
 
-// resolveGroup is the group a create names, or the workspace's default one when
-// it names none: created on first use, as Render does for a sandbox create
-// before any group exists.
-func (s *Service) resolveGroup(ctx context.Context, workspace, groupID string) (store.SandboxGroup, error) {
-	if groupID == "" {
-		return s.defaultGroup(ctx, workspace)
-	}
-	return s.loadGroup(ctx, workspace, groupID)
-}
-
-// lookupGroup is resolveGroup's read-only half, for the snapshot and build
-// lookups a create runs on its way to admission: it resolves the group the
-// lookup runs in without ensuring the default one, so a create the lookup
-// refuses (an unknown snapshot or build) changes nothing — the default
-// group is ensured only by admission, on the path that creates. found is
-// false when admission would have to add the default group, so nothing can be
-// in it yet. A named group loads as resolveGroup loads it.
+// lookupGroup resolves the group a create names, or the workspace's
+// default one read-only when it names none, for the snapshot and build
+// lookups a create runs on its way to admission and for admission's own
+// resolution: it never ensures the default one, so a create the lookup or
+// admission refuses changes nothing — the default group is ensured only
+// by admission, on the path that creates. found is false when admission
+// would have to add the default group, so nothing can be in it yet.
 func (s *Service) lookupGroup(ctx context.Context, workspace, groupID string) (store.SandboxGroup, bool, error) {
 	if groupID != "" {
 		g, err := s.loadGroup(ctx, workspace, groupID)
@@ -231,6 +240,18 @@ func (s *Service) lookupGroup(ctx context.Context, workspace, groupID string) (s
 		return store.SandboxGroup{}, false, store.MapError(err)
 	}
 	return g, true, nil
+}
+
+// prospectiveDefaultGroup is the default group an ensure would add, before
+// admission has taken a slot: it carries the limit a new group starts with
+// so admission can judge the implicit default against the caps, and its
+// empty ID marks it not-yet-created — admission's EnsureDefault replaces
+// it inside the admission transaction only after the checks pass.
+func (s *Service) prospectiveDefaultGroup(workspace string) store.SandboxGroup {
+	return store.SandboxGroup{
+		WorkspaceID: workspace, Name: store.DefaultSandboxGroupName,
+		ConcurrencyLimit: s.newGroupLimit(), IsDefault: true,
+	}
 }
 
 func (s *Service) defaultGroup(ctx context.Context, workspace string) (store.SandboxGroup, error) {
@@ -251,14 +272,34 @@ func (s *Service) admitCreate(ctx context.Context, workspace, groupID, sandboxID
 		}
 		return store.SandboxGroup{}, nil
 	}
-	group, err := s.resolveGroup(ctx, workspace, groupID)
+	// Resolve read-only: ensuring the default group here would write on a
+	// create admission is about to refuse. Where no default group exists
+	// yet the prospective one stands in for the count; admission ensures
+	// the real one inside its transaction only after the checks pass.
+	groupIsDefault := groupID == ""
+	var group store.SandboxGroup
+	var err error
+	if groupID != "" {
+		group, err = s.loadGroup(ctx, workspace, groupID)
+	} else {
+		var found bool
+		group, found, err = s.lookupGroup(ctx, workspace, "")
+		if err == nil && !found {
+			group = s.prospectiveDefaultGroup(workspace)
+		}
+	}
 	if err != nil {
 		return store.SandboxGroup{}, err
 	}
 	defaultGroup := group
-	if !group.IsDefault {
-		if defaultGroup, err = s.defaultGroup(ctx, workspace); err != nil {
+	if !groupIsDefault {
+		var found bool
+		defaultGroup, found, err = s.lookupGroup(ctx, workspace, "")
+		if err != nil {
 			return store.SandboxGroup{}, err
+		}
+		if !found {
+			defaultGroup = s.prospectiveDefaultGroup(workspace)
 		}
 	}
 	// The workspace's OpenSandbox tenant key (agentSessionKey is the shared,
@@ -267,10 +308,11 @@ func (s *Service) admitCreate(ctx context.Context, workspace, groupID, sandboxID
 	if err != nil {
 		return store.SandboxGroup{}, err
 	}
-	if _, err := s.admit(ctx, key, workspace, group, defaultGroup, sandboxID, "create", createLease); err != nil {
+	bound, _, err := s.admit(ctx, key, workspace, group, defaultGroup, groupIsDefault, sandboxID, "create", createLease)
+	if err != nil {
 		return store.SandboxGroup{}, err
 	}
-	return group, nil
+	return bound, nil
 }
 
 // admitResume takes a slot for a suspended sandbox about to be resumed, by any
@@ -284,28 +326,35 @@ func (s *Service) admitResume(ctx context.Context, key, workspace string, raw os
 		return "", release, nil
 	}
 	id := canonicalID(raw)
-	defaultGroup, err := s.defaultGroup(ctx, workspace)
+	// Resolve the default read-only, as admitCreate does: ensuring it here
+	// wrote a Default group on a resume admission then refused.
+	defaultGroup, found, err := s.lookupGroup(ctx, workspace, "")
 	if err != nil {
 		return "", release, err
+	}
+	if !found {
+		defaultGroup = s.prospectiveDefaultGroup(workspace)
 	}
 	members, err := s.Groups.SandboxGroupMembers(ctx, workspace)
 	if err != nil {
 		return "", release, store.MapError(err)
 	}
 	group := defaultGroup
+	groupIsDefault := true
 	if m, bound := members[id]; bound && m.GroupID != defaultGroup.ID {
 		if group, err = s.Groups.SandboxGroup(ctx, workspace, m.GroupID); err != nil {
 			return "", release, store.MapError(err)
 		}
+		groupIsDefault = false
 	}
-	acquired, err := s.admit(ctx, key, workspace, group, defaultGroup, id, "resume", settleLease)
+	boundGroup, acquired, err := s.admit(ctx, key, workspace, group, defaultGroup, groupIsDefault, id, "resume", settleLease)
 	if err != nil {
 		return "", release, err
 	}
 	if acquired {
 		release = func() { s.clearSlotLease(ctx, workspace, id) }
 	}
-	return group.ID, release, nil
+	return boundGroup.ID, release, nil
 }
 
 // slotWrite runs one slot bookkeeping write on a context that survives the

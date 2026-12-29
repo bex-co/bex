@@ -48,6 +48,24 @@ func (c *countingGroupStore) EnsureDefaultSandboxGroup(ctx context.Context, work
 	return c.fakeGroupStore.EnsureDefaultSandboxGroup(ctx, workspace, limit)
 }
 
+// countingAdmission counts admission's in-transaction ensure through the
+// same counter, so a cell sees an ensure whichever path ran it.
+type countingAdmission struct {
+	store.SandboxAdmission
+	c *countingGroupStore
+}
+
+func (a countingAdmission) EnsureDefault(ctx context.Context, limit int) (store.SandboxGroup, error) {
+	a.c.ensureDefault++
+	return a.SandboxAdmission.EnsureDefault(ctx, limit)
+}
+
+func (c *countingGroupStore) WithSandboxAdmission(ctx context.Context, workspace string, fn func(store.SandboxAdmission) error) error {
+	return c.fakeGroupStore.WithSandboxAdmission(ctx, workspace, func(adm store.SandboxAdmission) error {
+		return fn(countingAdmission{adm, c})
+	})
+}
+
 func TestPaymentRefusedCreateMeetsNoGroupAdmission(t *testing.T) {
 	t.Run("named group without a group store", func(t *testing.T) {
 		svc, gate := gatedSandboxService(t)
@@ -519,6 +537,124 @@ func TestUnparseableSourceImageMeetsNoGate(t *testing.T) {
 		}
 		if len(gate.calls) != 1 {
 			t.Fatalf("payment gate calls = %v, want exactly one", gate.calls)
+		}
+	})
+}
+
+// admissionGateService is a sandbox service whose OpenSandbox list is empty
+// (slots are held through member leases, as countSlots counts them) and whose
+// create answers a minimal echo, for cells that must reach admission through
+// the real Create verb.
+func admissionGateService(t *testing.T, groups *countingGroupStore) *Service {
+	t.Helper()
+	svc := stubServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sandboxes":
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sandboxes":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"os-1","metadata":{"bex.co/owner":"id-a"},"status":{"state":"Creating"}}`))
+		default:
+			t.Errorf("admission cell reached unexpected OpenSandbox %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusTeapot)
+		}
+	})
+	svc.Templates = map[string]Template{"base": {Image: "alpine:3", CPU: "500m", Memory: "512Mi"}}
+	svc.DefaultTemplate = "base"
+	svc.DefaultPlan = PlanStarter
+	svc.Groups = groups
+	return svc
+}
+
+// The admission refusals the cells above leave behind (#709's still-open
+// class): admission ensured the default group before it could refuse, so a
+// create naming a group at its concurrency limit — or a resume held by the
+// same limit, or a create at the workspace cap — answered 429 and left a new
+// Default group behind in a workspace that had none. The default group is
+// resolved read-only for the count and ensured only once admission has
+// taken the slot, on the path that creates or resumes. Each refusal cell
+// asserts its 429 code, so admission provably ran.
+func TestRefusedAdmissionEnsuresNoDefaultGroup(t *testing.T) {
+	leased := time.Now().Add(time.Hour)
+	namedGroup := func(limit int) store.SandboxGroup {
+		return store.SandboxGroup{
+			ID: ids.New(ids.SandboxGroup), WorkspaceID: "tea-a",
+			Name: "limited", ConcurrencyLimit: limit,
+		}
+	}
+
+	t.Run("a create naming a group at its limit ensures no default group", func(t *testing.T) {
+		named := namedGroup(1)
+		groups := &countingGroupStore{fakeGroupStore: &fakeGroupStore{
+			groups:  map[string]store.SandboxGroup{named.ID: named},
+			members: map[string]store.SandboxGroupMember{"sbx-existing": {GroupID: named.ID, LeaseUntil: &leased}},
+		}}
+		svc := admissionGateService(t, groups)
+		_, err := svc.Create(callerCtx(), CreateRequest{Template: "base", SandboxGroupID: named.ID})
+		if core.ErrorStatus(err) != http.StatusTooManyRequests || codeOf(err) != CodeSandboxGroupConcurrencyLimit {
+			t.Fatalf("create naming a group at its limit = %v, want 429 %s", err, CodeSandboxGroupConcurrencyLimit)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("refused create ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
+
+	t.Run("a create at the workspace cap ensures no default group", func(t *testing.T) {
+		named := namedGroup(100)
+		groups := &countingGroupStore{fakeGroupStore: &fakeGroupStore{
+			groups:  map[string]store.SandboxGroup{named.ID: named},
+			members: map[string]store.SandboxGroupMember{"sbx-existing": {GroupID: named.ID, LeaseUntil: &leased}},
+		}}
+		svc := admissionGateService(t, groups)
+		svc.MaxActive = 1
+		_, err := svc.Create(callerCtx(), CreateRequest{Template: "base"})
+		if core.ErrorStatus(err) != http.StatusTooManyRequests || codeOf(err) != CodeSandboxWorkspaceConcurrencyLimit {
+			t.Fatalf("create at the workspace cap = %v, want 429 %s", err, CodeSandboxWorkspaceConcurrencyLimit)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("refused create ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
+
+	t.Run("a resume held by a group's limit ensures no default group", func(t *testing.T) {
+		named := namedGroup(1)
+		groups := &countingGroupStore{fakeGroupStore: &fakeGroupStore{
+			groups: map[string]store.SandboxGroup{named.ID: named},
+			members: map[string]store.SandboxGroupMember{
+				"os-paused":    {GroupID: named.ID},
+				"sbx-existing": {GroupID: named.ID, LeaseUntil: &leased},
+			},
+		}}
+		svc := admissionGateService(t, groups)
+		_, _, err := svc.admitResume(callerCtx(), "", "tea-a", osSandbox{ID: "os-paused"})
+		if core.ErrorStatus(err) != http.StatusTooManyRequests || codeOf(err) != CodeSandboxGroupConcurrencyLimit {
+			t.Fatalf("resume held by a group's limit = %v, want 429 %s", err, CodeSandboxGroupConcurrencyLimit)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("refused resume ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
+
+	// The admitted sibling: with room, admission still ensures the default
+	// group exactly once, and the create binds to the named group.
+	t.Run("an admitted create in a named group ensures the default once and binds there", func(t *testing.T) {
+		named := namedGroup(100)
+		def := store.SandboxGroup{ID: ids.New(ids.SandboxGroup), WorkspaceID: "tea-a", Name: "Default", IsDefault: true, ConcurrencyLimit: 100}
+		groups := &countingGroupStore{fakeGroupStore: &fakeGroupStore{
+			defaultGroup: def,
+			groups:       map[string]store.SandboxGroup{named.ID: named, def.ID: def},
+			members:      map[string]store.SandboxGroupMember{},
+		}}
+		svc := admissionGateService(t, groups)
+		sb, err := svc.Create(callerCtx(), CreateRequest{Template: "base", SandboxGroupID: named.ID})
+		if err != nil {
+			t.Fatalf("create in a named group with room = %v, want admitted", err)
+		}
+		if groups.ensureDefault != 1 {
+			t.Fatalf("admitted create ensured the default group %d times, want 1", groups.ensureDefault)
+		}
+		if got := groups.fakeGroupStore.members[sb.ID].GroupID; got != named.ID {
+			t.Fatalf("admitted create bound to group %q, want the named group %q", got, named.ID)
 		}
 	})
 }

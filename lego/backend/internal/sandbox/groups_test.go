@@ -1037,7 +1037,7 @@ func (busyGroups) WithSandboxAdmission(context.Context, string, func(store.Sandb
 // not a 500 and not a 429.
 func TestBusyAdmissionIsARetryable503(t *testing.T) {
 	svc := &Service{Groups: busyGroups{}}
-	_, err := svc.admit(context.Background(), "", "tea-a", store.SandboxGroup{}, store.SandboxGroup{}, "sbx-1", "create", createLease)
+	_, _, err := svc.admit(context.Background(), "", "tea-a", store.SandboxGroup{}, store.SandboxGroup{}, true, "sbx-1", "create", createLease)
 	if !errors.Is(err, core.ErrUnavailable) || !hasCode(err, CodeSandboxAdmissionBusy) || errors.Is(err, core.ErrTooManyRequests) {
 		t.Fatalf("admit = %v, want a 503 %s", err, CodeSandboxAdmissionBusy)
 	}

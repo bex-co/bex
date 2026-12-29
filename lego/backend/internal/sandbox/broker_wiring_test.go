@@ -807,6 +807,10 @@ type fakeAdmission struct{ f *fakeGroupStore }
 func (a *fakeAdmission) Members(context.Context) (map[string]store.SandboxGroupMember, error) {
 	return a.f.members, nil
 }
+func (a *fakeAdmission) EnsureDefault(ctx context.Context, concurrencyLimit int) (store.SandboxGroup, error) {
+	return a.f.EnsureDefaultSandboxGroup(ctx, "", concurrencyLimit)
+}
+
 func (a *fakeAdmission) Bind(_ context.Context, sandboxID, groupID string, _ time.Time) error {
 	if a.f.members == nil {
 		a.f.members = map[string]store.SandboxGroupMember{}

@@ -538,6 +538,48 @@ func TestSandboxAdmissionNeverExceedsTheLimitPG(t *testing.T) {
 	}
 }
 
+// EnsureDefault inside an admission transaction is the deferred ensure: a
+// refused admission (its callback returns an error after ensuring) leaves
+// no default group behind, and an admitted one binds to the group it
+// ensured.
+func TestSandboxAdmissionEnsureDefaultPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-admit-ensure").ID
+	refused := errors.New("refused")
+	err := st.WithSandboxAdmission(ctx, ws, func(adm SandboxAdmission) error {
+		if _, err := adm.EnsureDefault(ctx, 10); err != nil {
+			return err
+		}
+		return refused
+	})
+	if !errors.Is(err, refused) {
+		t.Fatalf("refused admission = %v, want %v", err, refused)
+	}
+	if _, err := st.DefaultSandboxGroup(ctx, ws); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a refused admission left a default group behind: %v", err)
+	}
+	var ensured SandboxGroup
+	if err := st.WithSandboxAdmission(ctx, ws, func(adm SandboxAdmission) error {
+		var err error
+		ensured, err = adm.EnsureDefault(ctx, 10)
+		if err != nil {
+			return err
+		}
+		return adm.Bind(ctx, "sbx-ensured", ensured.ID, time.Now().Add(time.Hour))
+	}); err != nil {
+		t.Fatalf("admitted admission ensuring the default: %v", err)
+	}
+	got, err := st.DefaultSandboxGroup(ctx, ws)
+	if err != nil || got.ID != ensured.ID {
+		t.Fatalf("default group after the admitted admission = %+v, %v; want the ensured %+v", got, err, ensured)
+	}
+	members, err := st.SandboxGroupMembers(ctx, ws)
+	if err != nil || members["sbx-ensured"].GroupID != ensured.ID {
+		t.Fatalf("binding after the admitted admission = %v, %v; want group %q", members, err, ensured.ID)
+	}
+}
+
 // Admission locks are per workspace: one workspace's slow admission does not
 // hold another's.
 func TestSandboxAdmissionLockIsPerWorkspacePG(t *testing.T) {
