@@ -96,8 +96,9 @@ kratos:
         - https://oauth.bex.co
         # Local dashboard dev against this prod Kratos (dashboard/README.md
         # "Local dev against prod" — the Vite /kratos proxy). Only a return-URL
-        # allowlist entry: redirecting a user to their own localhost is
-        # harmless, and CORS/cookies stay locked down (the proxy is same-origin).
+        # allowlist entry: CORS and cookies stay locked down (the proxy is
+        # same-origin), and the exchange endpoint of Kratos's native flows is
+        # closed at the edge (charts/kratos-submit-limits, docs/ADR012-auth.md §8h).
         - http://localhost:5173
       # Second-factor MFA (w4/m11, docs/ADR012-auth.md § MFA). password stays the sole
       # first factor; totp/webauthn/lookup_secret are second factors that only
