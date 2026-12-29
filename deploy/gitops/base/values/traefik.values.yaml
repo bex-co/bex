@@ -19,7 +19,7 @@ deployment:
     - name: bex-client-ip-headers-plugin
       configMap:
         # Content-hashed like the egress plugin above (w8/m123).
-        name: bex-client-ip-headers-plugin-m5gkkhh25d
+        name: bex-client-ip-headers-plugin-dbdbk2ggdg
     - name: bex-s3-metadata-case-plugin
       configMap:
         # Content-hashed like the two above (w21/113): the S3 gateway's route
@@ -235,7 +235,8 @@ image:
   # (w8-routine/543), and a request that repeats a field Cloudflare's front
   # reads once gets its 400 page, over HTTP/2 too (w8-routine/544), and the
   # refusals that wait for a body read it to its end, past 8 MiB too
-  # (w8-routine/545), and a weakened ETag, an answer to a Range
+  # (w8-routine/545), and over HTTP/2, where no tenant's client reads a 100
+  # Continue (w8-routine/553), and a weakened ETag, an answer to a Range
   # (w8-routine/548) and a stream the edge typed by its first piece
   # (w8-routine/552) read in Cloudflare's order;
   # and with Traefik's proxy patched, so an app's answer the edge cannot pass
@@ -263,11 +264,11 @@ image:
   # ServersTransport's responseGapTimeout, as Render's edge does (w37/071)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.40-8b38cef3a47f. The chart uses the version before
+  # traefik-3.7.17-bex.41-a60b8a052de4. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:289200489b4ea369d7e291964ae8adc77305604a5b845fada8f352188a451142
+  tag: v3.7.17@sha256:600cd851ce4cdedb2c254a0298efbd9e50a1bdd0a4fac1d780983a5d2af3acc0
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

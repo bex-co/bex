@@ -244,10 +244,11 @@ class H2:
         self.buf = b""
         self.sock.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + h2_frame(4, 0, 0))
 
-    def post(self, stream, path, length=None):
-        fields = h2_field(":method", "POST") + h2_field(":scheme", "https") + h2_field(":authority", "edge.test") + h2_field(":path", path)
+    def post(self, stream, path, length=None, method="POST", header=()):
+        fields = h2_field(":method", method) + h2_field(":scheme", "https") + h2_field(":authority", "edge.test") + h2_field(":path", path)
         if length is not None:
             fields += h2_field("content-length", str(length))
+        fields += b"".join(h2_field(name, value) for name, value in header)
         self.sock.sendall(h2_frame(1, 0x4, stream, fields))
 
     def data(self, stream, payload, end=False):
@@ -513,6 +514,32 @@ class EdgeUploadTest(unittest.TestCase):
             h2.sock.close()
         self.assertEqual(self.uploads("/h2-silent"), [])
         self.assertEqual(len(self.uploads("/h2-next")), 1)
+
+    def test_a_refusal_whose_http2_body_never_comes_is_reset_as_an_upload_is(self):
+        # The plugin's refusals and the server's read the body over HTTP/2 too,
+        # and a client that asks for 100 Continue reads none (w8-routine/553).
+        loop = ("cdn-loop", "cloudflare; loops=16")
+        h2 = H2(self.ports["8443"])
+        try:
+            for i, (method, path, header) in enumerate([
+                ("POST", "/h2-loop", [loop]),
+                ("FOO", "/h2-foo", [("expect", "100-continue")]),
+                ("POST", "/%e", [loop, ("expect", "100-continue")]),
+            ]):
+                with self.subTest(method=method, path=path):
+                    stream = 4 * i + 1
+                    h2.post(stream, path, 3, method, header)
+                    h2.data(stream, b"a")
+                    frames = h2.frames(GAP + 3, stream)
+                    self.assertEqual([f[1] for f in frames if f[1] != 8], [3], "want RST_STREAM alone")
+                    self.assertEqual(struct.unpack(">I", frames[-1][3])[0], 1, "want PROTOCOL_ERROR")
+                    self.assertGreater(frames[-1][0], GAP - 0.5)
+                    h2.post(stream + 2, "/h2-after-refusal", 2)
+                    h2.data(stream + 2, b"ok", end=True)
+                    self.assertIn(1, [f[1] for f in h2.frames(10, stream + 2)], "the connection's next stream got no answer")
+        finally:
+            h2.sock.close()
+        self.assertEqual(self.uploads("/h2-loop") + self.uploads("/h2-foo"), [])
 
     def test_the_hold_reports_its_room(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.ports['9102']}/metrics", timeout=5) as response:

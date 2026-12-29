@@ -184,6 +184,24 @@ func TestHoldHandsTheAppAWholeBody(t *testing.T) {
 	}
 }
 
+// Render's edge writes no "100 Continue" over HTTP/2, so the hold has bex's
+// Traefik build write none before it reads the body (w8-routine/553).
+func TestHoldHasNo100WrittenOverHTTP2(t *testing.T) {
+	var events []string
+	r := edgeRequest(http.MethodPost, "https://web.onbex.co/", "web.onbex.co", 2, http.Header{})
+	r.Body = &orderBody{r: strings.NewReader("abc"), events: &events}
+	r.ContentLength = 3
+	r = r.WithContext(context.WithValue(r.Context(), noContinueKey, func() { events = append(events, "no-100") }))
+	release, ok := holdBody(httptest.NewRecorder(), r, "tea-test")
+	if !ok {
+		t.Fatal("the hold answered the request")
+	}
+	release()
+	if len(events) < 2 || events[0] != "no-100" || events[1] != "read" {
+		t.Errorf("the hold did %q, want no-100 ahead of its first read", events)
+	}
+}
+
 // A client that stops before its body is whole never reaches the app, from
 // memory or from disk.
 func TestHoldKeepsAnUnfinishedBodyFromTheApp(t *testing.T) {

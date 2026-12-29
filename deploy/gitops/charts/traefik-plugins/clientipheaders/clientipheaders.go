@@ -475,7 +475,7 @@ func keepAlive(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// readBody reads and discards an HTTP/1 request's body (discardBody) before
+// readBody reads and discards a request's body (discardBody) before
 // an answer Render's edge gives only once the body has arrived:
 // error 1000, too many header fields and the 405 to a method Cloudflare
 // does not pass each came once the body had, and kept the connection,
@@ -484,10 +484,30 @@ func keepAlive(w http.ResponseWriter, r *http.Request) {
 // w8-routine/533). bex's Traefik build sends an answer keepAlive marks at
 // once, and ends the connection after it unless the body has been read; a
 // client that waits for "100 Continue" has read it before either, as on
-// Render (w8-routine/534).
+// Render (w8-routine/534). Over HTTP/2 each comes once the body has too,
+// PURGE's at once, and the connection's other streams are served (captured
+// 2026-12-29, w8-routine/553). When the body stops coming, the build ends
+// the connection or resets the stream, and the answer goes nowhere.
 func readBody(r *http.Request) {
-	if r.ProtoMajor == 1 && r.Body != nil {
+	if r.Body != nil {
+		noHTTP2Continue(r)
 		discardBody(r.Body)
+	}
+}
+
+// noContinueKey is the context key under which bex's Traefik build gives an
+// HTTP/2 request that asks for "100 Continue" a function that has none
+// written (its patch 0031). It must equal the build's EdgeNoContinueKey.
+const noContinueKey = "Edge No Continue"
+
+// noHTTP2Continue has bex's Traefik build write no "100 Continue" as r's body
+// is first read over HTTP/2: Render's edge writes none there, ahead of its
+// own answers or of an app's, where over HTTP/1.1 it writes one at once
+// (captured 2026-12-29, w8-routine/553). Go's server writes it on that read,
+// which stays so on a host of bex's own, the S3 API's among them.
+func noHTTP2Continue(r *http.Request) {
+	if none, ok := r.Context().Value(noContinueKey).(func()); ok {
+		none()
 	}
 }
 
@@ -867,14 +887,12 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // on https://host.
 //
 // Render's edge reads the request's body to its end before it redirects
-// (discardBody), a "100 Continue" first to a client that waits for it to
+// (readBody), a "100 Continue" first to a client that waits for it to
 // send the body (Expect: 100-continue), which bex's Traefik build writes as
 // soon as the request has been read (w8-routine/534) and Go's server on
 // this first read (captured 2026-12-25, w8-routine/m997).
 func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host string) {
-	if r.Body != nil {
-		discardBody(r.Body)
-	}
+	readBody(r)
 	uri := r.RequestURI
 	if !strings.HasPrefix(uri, "/") { // absolute-form: keep its path and query
 		if uri = r.URL.RequestURI(); !strings.HasPrefix(uri, "/") {

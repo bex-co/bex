@@ -22,6 +22,7 @@ import (
 	"compress/zlib"
 	"crypto/tls"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -316,43 +317,18 @@ func h2HeaderNames(t *testing.T, tlsBase, method, path string, header ...string)
 // name a field more than once, each pair a field line of its own.
 func h2AnswerFields(t *testing.T, tlsBase, method, path string, header ...string) []hpack.HeaderField {
 	t.Helper()
-	conn, err := tls.Dial("tcp", strings.TrimPrefix(tlsBase, "https://"),
-		&tls.Config{InsecureSkipVerify: true, ServerName: "probe.onbex.co", NextProtos: []string{"h2"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	if p := conn.ConnectionState().NegotiatedProtocol; p != "h2" {
-		t.Fatalf("negotiated %q, want h2", p)
-	}
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
-		t.Fatal(err)
-	}
-	fr := http2.NewFramer(conn, conn)
-	fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
-	fr.MaxHeaderListSize = 1 << 20
-	var block bytes.Buffer
-	enc := hpack.NewEncoder(&block)
-	pairs := slices.Concat([]string{":method", method, ":scheme", "https", ":authority", "probe.onbex.co", ":path", path}, header)
-	for i := 0; i+1 < len(pairs); i += 2 {
-		_ = enc.WriteField(hpack.HeaderField{Name: pairs[i], Value: pairs[i+1]})
-	}
-	if err := fr.WriteSettings(); err != nil {
-		t.Fatal(err)
-	}
-	if err := fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: block.Bytes(), EndStream: true, EndHeaders: true}); err != nil {
-		t.Fatal(err)
-	}
+	c := h2Dial(t, tlsBase)
+	defer func() { _ = c.conn.Close() }()
+	c.request(t, 1, true, method, path, header...)
 	for {
-		f, err := fr.ReadFrame()
+		f, err := c.fr.ReadFrame()
 		if err != nil {
 			t.Fatalf("%s %s: %v", method, path, err)
 		}
 		switch f := f.(type) {
 		case *http2.SettingsFrame:
 			if !f.IsAck() {
-				_ = fr.WriteSettingsAck()
+				_ = c.fr.WriteSettingsAck()
 			}
 		case *http2.MetaHeadersFrame:
 			if f.StreamID == 1 {
@@ -363,6 +339,55 @@ func h2AnswerFields(t *testing.T, tlsBase, method, path string, header ...string
 		case *http2.GoAwayFrame:
 			t.Fatalf("%s %s: GOAWAY %v", method, path, f.ErrCode)
 		}
+	}
+}
+
+// h2Conn is an HTTP/2 connection to the edge whose frames the test writes
+// and reads itself.
+type h2Conn struct {
+	conn net.Conn
+	fr   *http2.Framer
+}
+
+// h2Dial opens an HTTP/2 connection to tlsBase for probe.onbex.co, its
+// preface and settings written.
+func h2Dial(t *testing.T, tlsBase string) h2Conn {
+	t.Helper()
+	conn, err := tls.Dial("tcp", strings.TrimPrefix(tlsBase, "https://"),
+		&tls.Config{InsecureSkipVerify: true, ServerName: "probe.onbex.co", NextProtos: []string{"h2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := conn.ConnectionState().NegotiatedProtocol; p != "h2" {
+		_ = conn.Close()
+		t.Fatalf("negotiated %q, want h2", p)
+	}
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	fr := http2.NewFramer(conn, conn)
+	fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
+	fr.MaxHeaderListSize = 1 << 20
+	if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
+		t.Fatal(err)
+	}
+	if err := fr.WriteSettings(); err != nil {
+		t.Fatal(err)
+	}
+	return h2Conn{conn, fr}
+}
+
+// request writes a request's HEADERS on stream, its last frame when end is
+// set. header is name and value pairs.
+func (c h2Conn) request(t *testing.T, stream uint32, end bool, method, path string, header ...string) {
+	t.Helper()
+	var block bytes.Buffer
+	enc := hpack.NewEncoder(&block)
+	enc.SetMaxDynamicTableSize(0) // each block stands alone on its connection
+	pairs := slices.Concat([]string{":method", method, ":scheme", "https", ":authority", "probe.onbex.co", ":path", path}, header)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		_ = enc.WriteField(hpack.HeaderField{Name: pairs[i], Value: pairs[i+1]})
+	}
+	if err := c.fr.WriteHeaders(http2.HeadersFrameParam{StreamID: stream, BlockFragment: block.Bytes(), EndStream: end, EndHeaders: true}); err != nil {
+		t.Fatal(err)
 	}
 }
 

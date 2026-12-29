@@ -730,10 +730,11 @@ func (w *orderWriter) WriteHeader(code int) {
 // w8-routine/533: Render's edge answers error 1000, too many header fields
 // and a method it does not pass only once the request's body has arrived,
 // and PURGE's 400 at once, over HTTP/1.1 as over HTTP/1.0 (captured
-// 2026-12-27 from httpbin.onrender.com and wc3v.onrender.com). bex's
-// Traefik build sends an answer the edge marks at once, so the edge reads
-// the body itself before the answers that wait for it; over HTTP/2 none
-// is read, as before.
+// 2026-12-27 from httpbin.onrender.com and wc3v.onrender.com), and over
+// HTTP/2 (captured 2026-12-29 from the same hosts, w8-routine/553). bex's
+// Traefik build sends an answer the edge marks at once, and an HTTP/2 one
+// whatever is left of the body, so the edge reads the body itself before
+// the answers that wait for it.
 func TestRefusalsThatWaitForTheBodyReadItFirst(t *testing.T) {
 	loop := http.Header{"Cdn-Loop": {"cloudflare; loops=16"}}
 	staticSite := []*Config{{HTTPSRedirect: true, StaticSite: true}, {StaticSite: true}}
@@ -751,14 +752,23 @@ func TestRefusalsThatWaitForTheBodyReadItFirst(t *testing.T) {
 		{"PURGE", "PURGE", "https://web.onbex.co/", http.Header{}, nil, 1, http.StatusBadRequest, false},
 		{"PURGE with a loop", "PURGE", "https://web.onbex.co/", loop, nil, 1, http.StatusBadRequest, false},
 		{"TRACE", http.MethodTrace, "https://web.onbex.co/", http.Header{}, nil, 1, http.StatusMethodNotAllowed, false},
-		{"error 1000 over HTTP/2", http.MethodPost, "https://web.onbex.co/", loop, nil, 2, http.StatusForbidden, false},
-		{"FOO over HTTP/2", "FOO", "https://web.onbex.co/", http.Header{}, nil, 2, http.StatusMethodNotAllowed, false},
+		{"error 1000", http.MethodPost, "https://web.onbex.co/", loop, nil, 2, http.StatusForbidden, true},
+		{"257 fields", http.MethodPost, "https://web.onbex.co/", headerFields(256), nil, 2, http.StatusBadRequest, true},
+		{"FOO", "FOO", "https://web.onbex.co/", http.Header{}, nil, 2, http.StatusMethodNotAllowed, true},
+		{"256 fields to a static site", http.MethodPost, "https://site.onbex.co/", headerFields(255), staticSite, 2, http.StatusBadRequest, true},
+		{"PURGE", "PURGE", "https://web.onbex.co/", http.Header{}, nil, 2, http.StatusBadRequest, false},
+		{"TRACE", http.MethodTrace, "https://web.onbex.co/", http.Header{}, nil, 2, http.StatusMethodNotAllowed, false},
 	} {
 		label := tc.name + " over HTTP/" + strconv.Itoa(tc.proto)
 		var events []string
 		host := strings.TrimSuffix(strings.TrimPrefix(tc.target, "https://"), "/")
 		r := edgeRequest(tc.method, tc.target, host, tc.proto, tc.header)
 		r.Body = &orderBody{r: strings.NewReader("abc"), events: &events}
+		if tc.proto == 2 {
+			// The build gives an HTTP/2 request that asks for "100 Continue"
+			// this function.
+			r = r.WithContext(context.WithValue(r.Context(), noContinueKey, func() { events = append(events, "no-100") }))
+		}
 		var next http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			t.Errorf("%s reached the app", label)
 		})
@@ -779,6 +789,9 @@ func TestRefusalsThatWaitForTheBodyReadItFirst(t *testing.T) {
 		want := "answer"
 		if tc.reads {
 			want = "read read answer" // the body, then its end
+			if tc.proto == 2 {
+				want = "no-100 " + want // Render's edge writes none over HTTP/2
+			}
 		}
 		if w.Code != tc.code || got != want {
 			t.Errorf("%s: %d after %q, want %d after %q", label, w.Code, got, tc.code, want)

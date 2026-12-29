@@ -26,6 +26,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/http2"
 )
 
 // TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik is w8-routine/533's
@@ -145,6 +147,158 @@ func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik is
+// w8-routine/553's actual-proxy gate. On bex's Traefik build, behind the
+// entrypoint sanitizer and a web service's redirect as in production,
+// Cloudflare's own refusals answer an HTTP/2 stream whose body is still on
+// its way as Render's hosts do: error 1000, the 405 to a method Cloudflare
+// does not pass, the empty 400 to too many header fields and the 520 of a
+// cut-short escape only once the body has arrived, past 8 MiB too, and
+// PURGE's 400 at once, each with the connection serving its next stream.
+// None of them, and no app's answer, comes after a "100 Continue" to a client
+// that asks for one. The edge plugin before it answered each at once, as did
+// bex.40 its own, and wrote an app's answer a 100. Opt-in: needs Docker.
+func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
+	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
+		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send refused HTTP/2 requests with a body on its way to the deployed Traefik build")
+	}
+	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(io.Discard, req.Body)
+		_, _ = io.WriteString(rw, "app")
+	})
+	dockerArgs, traefikArgs := tenantEdgeArgs(t)
+	_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
+		label: "refusal-h2", chain: []string{"probe-https"}, tls: true,
+		middlewares: tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec}),
+		readyPath:   "/ready?wait=1", readyStatus: http.StatusMovedPermanently,
+		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
+	})
+	loop := []string{"cdn-loop", "cloudflare; loops=16"}
+	fields := make([]string, 0, 2*257)
+	for i := range 257 {
+		fields = append(fields, "x-f"+strconv.Itoa(i), "v")
+	}
+	const size = 9 << 20
+	for _, row := range []struct {
+		what, method, path string
+		header             []string
+		status             string
+		waits              bool
+	}{
+		{"PURGE", "PURGE", "/x", nil, "400", false},
+		{"a PURGE the server answers", "PURGE", "/%e", nil, "400", false},
+		{"a CDN-Loop past 16", "POST", "/x", loop, "403", true},
+		{"a CDN-Loop past 16 the server answers", "POST", "/%e", loop, "403", true},
+		{"FOO", "FOO", "/x", nil, "405", true},
+		{"257 header fields", "POST", "/x", fields, "400", true},
+		{"257 header fields the server answers", "POST", "/%e", fields, "400", true},
+		{"a cut-short escape", "POST", "/%e", nil, "520", true},
+		{"an app's answer", "POST", "/x", nil, "200", true},
+	} {
+		expect := append([]string{"expect", "100-continue"}, row.header...)
+		early := ""
+		if !row.waits {
+			early = row.status
+		}
+		if at, after := h2BodyExchange(t, tlsBase, row.method, row.path, row.header, 3); at != early || after != row.status {
+			t.Errorf("%s: %q before its body's end and %q after it, want %q and %q", row.what, at, after, early, row.status)
+		}
+		if at, after := h2BodyExchange(t, tlsBase, row.method, row.path, expect, 3); at != early || after != row.status {
+			t.Errorf("%s, 100-continue: %q before its body's end and %q after it, want %q and %q", row.what, at, after, early, row.status)
+		}
+		if !row.waits {
+			continue
+		}
+		if at, after := h2BodyExchange(t, tlsBase, row.method, row.path, row.header, size); at != "" || after != row.status {
+			t.Errorf("%s, 9 MiB: %q before its body's end and %q after it, want none and %q", row.what, at, after, row.status)
+		}
+	}
+}
+
+// h2BodyExchange sends a request with a body of size bytes to tlsBase over
+// HTTP/2, all but the last byte at once, that byte half a second later, and
+// then a PURGE on the next stream, which must be answered. It returns the
+// statuses that came before the last byte was sent, joined by a space, a 100
+// among them, and every status of the request.
+func h2BodyExchange(t *testing.T, tlsBase, method, path string, header []string, size int) (early, all string) {
+	t.Helper()
+	c := h2Dial(t, tlsBase)
+	defer func() { _ = c.conn.Close() }()
+	type event struct {
+		stream uint32
+		status string // of a HEADERS frame
+		window uint32 // of a WINDOW_UPDATE frame
+		err    error
+	}
+	events := make(chan event, 64)
+	go func() {
+		for {
+			f, err := c.fr.ReadFrame()
+			if err != nil {
+				events <- event{err: err}
+				return
+			}
+			switch f := f.(type) {
+			case *http2.MetaHeadersFrame:
+				events <- event{stream: f.StreamID, status: f.PseudoValue("status")}
+			case *http2.WindowUpdateFrame:
+				events <- event{stream: f.StreamID, window: f.Increment}
+			}
+		}
+	}()
+	var statuses []string
+	next := false
+	// The windows an HTTP/2 connection and a stream start with.
+	windows := map[uint32]int{0: 65535, 1: 65535}
+	read := func(timeout time.Duration) bool {
+		select {
+		case e := <-events:
+			switch {
+			case e.err != nil:
+				t.Fatalf("%s %s: %v", method, path, e.err)
+			case e.window > 0:
+				windows[e.stream] += int(e.window)
+			case e.stream == 1:
+				statuses = append(statuses, e.status)
+			case e.stream == 3:
+				next = true
+			}
+			return true
+		case <-time.After(timeout):
+			return false
+		}
+	}
+	send := func(n int, end bool) {
+		for n > 0 {
+			chunk := min(n, 16384, windows[0], windows[1])
+			if chunk == 0 {
+				if len(statuses) > 0 || !read(5*time.Second) {
+					return // answered, or stalled, with the body unread
+				}
+				continue
+			}
+			n -= chunk
+			windows[0], windows[1] = windows[0]-chunk, windows[1]-chunk
+			if err := c.fr.WriteData(1, end && n == 0, make([]byte, chunk)); err != nil {
+				t.Fatalf("%s %s: sending the body: %v", method, path, err)
+			}
+		}
+	}
+	c.request(t, 1, false, method, path, append([]string{"content-length", strconv.Itoa(size)}, header...)...)
+	send(size-1, false)
+	for deadline := time.Now().Add(500 * time.Millisecond); read(time.Until(deadline)); {
+	}
+	early = strings.Join(statuses, " ")
+	send(1, true)
+	c.request(t, 3, true, "PURGE", "/x")
+	for (len(statuses) == 0 || statuses[len(statuses)-1] == "100" || !next) && read(5*time.Second) {
+	}
+	if !next {
+		t.Errorf("%s %s: the connection's next stream got no answer", method, path)
+	}
+	return early, strings.Join(statuses, " ")
 }
 
 // refusalBodyAnswer is what refusalBodyExchange read.
