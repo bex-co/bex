@@ -3,8 +3,9 @@
 # bex writes the kpack Image (lego/operator/internal/build/kpack.go) and kpack
 # v0.18.0 turns each of its Builds into one Pod (pkg/apis/build/v1alpha2
 # build_pod.go: BuildPod, or rebasePod for a rebase). Whatever the controller's
-# ClusterRole (deploy/gitops/charts/kpack/upstream/release-0.18.0.yaml) grows
-# into, a Pod the identity creates or updates must be that Pod:
+# roles (deploy/gitops/charts/kpack/controller-cluster-role.yaml and
+# controller-roles.yaml) grow into, a Pod the identity creates or updates must
+# be that Pod:
 #
 #   - in bex-build, labelled kpack.io/build (on an update, already so labelled),
 #     never through a subresource;
