@@ -42,15 +42,21 @@
 # detection.
 HELM_ISOLATED_CONFIG='{"auths":{"bex-anonymous.invalid":{}}}'
 
-# isolated_config_dir DIR CONFIG — create DIR owner-only, refuse one another
-# user owns (its config.json would decide which credentials are sent), write
-# CONFIG to DIR/config.json when it differs, and print DIR. One fixed per-user
-# path rather than a mktemp per call: the scripts call helm many times, and
-# nothing would clean a dir per call up.
+# own_dir DIR — DIR is a real directory of the caller's, not a link to one. One
+# look decides both ([ -O ] follows a link).
+own_dir() {
+  [ -n "$(find "$1" -prune -type d -user "$(id -u)" 2>/dev/null)" ]
+}
+
+# isolated_config_dir DIR CONFIG — create DIR owner-only, refuse a symlink or
+# one another user owns (its config.json would decide which credentials are
+# sent), write CONFIG to DIR/config.json when it differs, and print DIR. One
+# fixed per-user path rather than a mktemp per call: the scripts call helm many
+# times, and nothing would clean a dir per call up.
 isolated_config_dir() {
   local dir="${1%/}" config=$2
   mkdir -p "$dir" || return 1
-  [ -O "$dir" ] || { echo "error: $dir is not owned by $(id -un); refusing it as a registry config" >&2; return 1; }
+  own_dir "$dir" || { echo "error: $dir is a symlink or is not owned by $(id -un); refusing it as a registry config" >&2; return 1; }
   chmod 700 "$dir" || return 1
   if [ "$(cat "$dir/config.json" 2>/dev/null)" != "$config" ]; then
     printf '%s\n' "$config" >"$dir/config.json.$$" && mv "$dir/config.json.$$" "$dir/config.json" || return 1

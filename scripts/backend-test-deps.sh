@@ -55,7 +55,8 @@ isolate_docker
 workflow="$root/.github/workflows/backend-test.yml"
 key=$(printf '%s' "$root" | shasum | cut -c1-8)
 prefix="bex-test-$key"
-shim_dir="${TMPDIR:-/tmp}/$prefix/bin"
+own="${TMPDIR:-/tmp}/$prefix"
+shim_dir="$own/bin"
 owner_pid=${BEX_TEST_OWNER_PID:-$$}
 bao_token=backend-test-only
 # The Prometheus server, and promtool when the host has none: CI's 3.13.5 LTS
@@ -161,6 +162,17 @@ check_postgres_disk() {
   fi
 }
 
+# fresh_own_dir — make $own anew, a directory only the caller can write. Only a
+# real directory of the caller's is removed, and mkdir without -p fails on
+# anything else there, a symlink included.
+fresh_own_dir() {
+  if own_dir "$own"; then rm -rf "$own"; fi
+  mkdir -m 700 "$own" && mkdir "$shim_dir" || {
+    echo "backend-test-deps: refusing $own: it is a symlink, is not owned by $(id -un) or cannot be made. Remove it, or set TMPDIR to a directory of your own" >&2
+    return 1
+  }
+}
+
 up() {
   local pg_image fga_image bao_image loki_image
   pg_image=${BEX_TEST_PG_IMAGE:-$(pin 'postgres:17')}
@@ -171,6 +183,7 @@ up() {
     ensure_image "$pg_image" # the check runs in it
     check_postgres_disk "$pg_image"
   fi
+  fresh_own_dir
   # wal_level=logical (w34/m541) and TLS on the image's own self-signed
   # certificate (w3/178), as in CI and on CloudNativePG. 400 connections: a
   # suite's parts each open pools of their own (BEX_TEST_DB_PARTS). No fsync:
@@ -193,7 +206,6 @@ up() {
     --storage.tsdb.path=/prometheus --web.enable-remote-write-receiver
 
   # Built while the services warm up.
-  mkdir -p "$shim_dir"
   (cd "$root/lego/backend" && GOWORK=off go build -o "$shim_dir/testdb" ./internal/testenv/cmd/testdb)
 
   # Over TCP: the image's init-time server listens only on its unix socket.
@@ -249,6 +261,10 @@ print_env() {
     echo "backend-test-deps: not up; run: bash scripts/backend-test-deps.sh up" >&2
     exit 1
   }
+  own_dir "$own" || {
+    echo "backend-test-deps: refusing $own: it is missing, a symlink or not owned by $(id -un); run: bash scripts/backend-test-deps.sh up" >&2
+    exit 1
+  }
   cat <<EOF
 export BEX_TEST_DB_URI='$(db_uri)'
 export BEX_TEST_DB_EXEC='$shim_dir/testdb'
@@ -269,7 +285,7 @@ EOF
 
 down() {
   docker rm -f -v "$prefix-postgres" "$prefix-openfga" "$prefix-openbao" "$prefix-loki" "$prefix-prometheus" >/dev/null 2>&1 || true
-  rm -rf "${TMPDIR:-/tmp}/$prefix"
+  rm -rf "$own"
 }
 
 gc_summary() { # dry_run count kept

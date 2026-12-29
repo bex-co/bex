@@ -135,6 +135,17 @@ first_calls() { # prints how many of 60 failed
   echo "$failed"
 }
 check "scripts that start together all find it" "$(first_calls)" 0
+# A link at the path is refused, though it leads to a directory of the caller's.
+mkdir -m 755 "$tmp/target" "$tmp/planted"
+ln -s "$tmp/target" "$tmp/planted/helm"
+ln -s "$tmp/target" "$tmp/planted/${iso##*/}"
+check "a link where helm's directory goes is refused" \
+  "$(BEX_HELM_ISOLATED_DIR="$tmp/planted/helm" bash -c '. scripts/lib/helm-isolated.sh; helm_isolated echo ran' 2>"$tmp/err" || echo refused)" refused
+check "  and the message says so" "$(grep -c "planted/helm is a symlink or is not owned by" "$tmp/err")" 1
+check "a link where docker's directory goes is refused" \
+  "$(TMPDIR="$tmp/planted" isolated "$real" echo ran 2>/dev/null || echo refused)" refused
+check "  and what the links lead to is left alone" \
+  "$(ls -A "$tmp/target")$(stat -c '%a' "$tmp/target" 2>/dev/null || stat -f '%Lp' "$tmp/target")" 755
 mkdir -p "$tmp/broken"
 printf 'not json' >"$tmp/broken/config.json"
 check "an unreadable config stops the script" "$(isolated "$tmp/broken" echo ran 2>/dev/null || echo stopped)" stopped

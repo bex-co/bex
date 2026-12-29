@@ -723,7 +723,11 @@ printf '#!/bin/sh\necho "testdb \$*" "\$BEX_TEST_DB_URI" >>"$tmp/disk.log"\n' >"
 chmod +x "\$3"
 STUB
 chmod +x "$tmp/diskstub/docker" "$tmp/diskstub/curl" "$tmp/diskstub/promtool" "$tmp/diskstub/go"
-if PATH="$tmp/diskstub:$PATH" bash "$root/scripts/backend-test-deps.sh" up --check-space 2>"$tmp/disk.err"; then
+# A HOME and TMPDIR of the test's own: up replaces the checkout's directory
+# there, which a gate running in this checkout may be using.
+mkdir -p "$tmp/diskhome/tmp"
+deps_disk() { HOME="$tmp/diskhome" TMPDIR="$tmp/diskhome/tmp" PATH="$tmp/diskstub:$PATH" bash "$root/scripts/backend-test-deps.sh" "$@"; }
+if deps_disk up --check-space 2>"$tmp/disk.err"; then
   fail "the backend dependencies started without enough Docker storage"
 fi
 grep -q 'Docker PGDATA has 1 MiB free, needs 6144 MiB' "$tmp/disk.err" || fail "low disk error is missing: $(cat "$tmp/disk.err")"
@@ -738,8 +742,6 @@ grep -q '^run -d ' "$tmp/disk.log" && fail "Docker started a test service despit
 # container started by backend-test-deps.sh carries the required labels.
 rm -f "$tmp/disk.log" "$tmp/df.count"
 touch "$tmp/disk-heals"
-mkdir -p "$tmp/diskhome/tmp"
-deps_disk() { HOME="$tmp/diskhome" TMPDIR="$tmp/diskhome/tmp" PATH="$tmp/diskstub:$PATH" bash "$root/scripts/backend-test-deps.sh" "$@"; }
 BEX_TEST_OWNER_PID=42424 deps_disk up --check-space 2>"$tmp/disk-heal.err" \
   || fail "check_postgres_disk did not recover after gc freed space: $(cat "$tmp/disk-heal.err")"
 grep -q 'rm -f -v bex-test-dead0001-postgres' "$tmp/disk.log" || fail "low-disk gc did not reap the dead container: $(cat "$tmp/disk.log")"
@@ -757,6 +759,27 @@ grep -qxF "testdb --template postgres://postgres:pw@127.0.0.1:54321/postgres?ssl
 deps_disk env >"$tmp/disk-env" 2>&1 || fail "env failed after up: $(cat "$tmp/disk-env")"
 grep -qE "^export BEX_TEST_DB_EXEC='$tmp/diskhome/tmp/bex-test-[0-9a-f]+/bin/testdb'\$" "$tmp/disk-env" \
   || fail "env does not hand testdb to go test: $(cat "$tmp/disk-env")"
+# up starts from an empty directory only the caller can write, and neither up
+# nor env takes a link in its place.
+deps_own=$(sed -n "s|^export BEX_TEST_DB_EXEC='\(.*\)/bin/testdb'\$|\1|p" "$tmp/disk-env")
+touch "$deps_own/bin/left-behind"
+chmod 777 "$deps_own"
+deps_disk up 2>"$tmp/err" || fail "up did not replace its own directory: $(cat "$tmp/err")"
+[ "$(ls "$deps_own/bin")" = testdb ] || fail "up kept what its directory held: $(ls "$deps_own/bin")"
+[ "$(stat -c '%a' "$deps_own" 2>/dev/null || stat -f '%Lp' "$deps_own")" = 700 ] || fail "up's directory is not the caller's alone"
+mv "$deps_own" "$tmp/deps-moved"
+if deps_disk env >"$tmp/disk-env" 2>&1; then fail "env named a directory that is gone: $(cat "$tmp/disk-env")"; fi
+mkdir "$tmp/deps-target"
+ln -s "$tmp/deps-target" "$deps_own"
+rm -f "$tmp/disk.log"
+if deps_disk up 2>"$tmp/err"; then fail "up took a link for its directory"; fi
+grep -q "refusing $deps_own: it is a symlink" "$tmp/err" || fail "up did not say why it refused: $(cat "$tmp/err")"
+[ ! -e "$tmp/disk.log" ] || fail "up reached Docker before it refused: $(cat "$tmp/disk.log")"
+if deps_disk env >"$tmp/disk-env" 2>"$tmp/err"; then fail "env took a link for up's directory"; fi
+[ ! -s "$tmp/disk-env" ] || fail "env printed exports before it refused: $(cat "$tmp/disk-env")"
+grep -q "refusing $deps_own: it is missing, a symlink" "$tmp/err" || fail "env did not say why it refused: $(cat "$tmp/err")"
+[ -L "$deps_own" ] && [ -z "$(ls -A "$tmp/deps-target")" ] || fail "up or env followed the link: $(ls -A "$tmp/deps-target")"
+rm "$deps_own"
 # Postgres is pulled before the disk check, which runs in it, and the other
 # images before their containers start.
 deps_run() { PATH="$tmp/nosleep:$PATH" deps_disk up --check-space 2>"$tmp/err"; }
