@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -960,6 +961,9 @@ type DatabaseReconciler struct {
 	// (BEX_TENANT_BACKUP_KEYS=workspace): the shared key is never projected,
 	// and a datastore's backups wait for this minter instead.
 	WorkspaceBackupKeys *TenantBackupCredentials
+	// s3HTTP replaces the transport of the archive listing in tests; nil is the
+	// SDK's own.
+	s3HTTP s3.HTTPClient
 	// StorageClass is BEX_DATASTORE_STORAGE_CLASS (empty is
 	// datastoreStorageClass's default): production's whole-volume LUKS class,
 	// whose passphrases DatastoreVolumeKeyReconciler mints (w4/m714). A
@@ -1144,12 +1148,13 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 	backups, reason, err := r.prepareBackups(ctx, &db, plan, cluster)
 	if err != nil {
-		return r.dbFail(ctx, &db, reason, err)
+		return r.failBackups(ctx, &db, reason, err)
 	}
-	if backups.keyPending {
-		// No Cluster archives through a credential with no key in it: a new
-		// paid Database, or one turning paid, waits the few seconds the
-		// minter takes. The condition records the wait.
+	if backups.pending {
+		// No Cluster archives through a credential with no key in it, nor into
+		// an archive nobody could look at: a new paid Database, or one turning
+		// paid, waits the few seconds the minter takes and the store takes to
+		// accept a new key. The condition records the wait.
 		if err := updateStatusIfChanged(ctx, r.Client, &db); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -1311,9 +1316,10 @@ type databaseBackupIntent struct {
 	enabled           bool
 	currentServerName string
 	targetServerName  string
-	// keyPending holds the Database until its workspace's backup key exists
-	// (projectBackupCredentialScope).
-	keyPending bool
+	// pending holds the Database until its workspace's backup key exists
+	// (projectBackupCredentialScope) and the archive it would start on has been
+	// read (archiveHoldsWAL).
+	pending bool
 	// storeRetry paces the next projection of a store that could not be
 	// projected again while the Cluster archives through the copy projected
 	// before (conditionBackupStore); 0 otherwise.
@@ -1324,7 +1330,8 @@ type databaseBackupIntent struct {
 // cannot be projected again. The Cluster keeps archiving through the copy
 // already in its namespace, so Ready keeps following the Cluster, as Render's
 // status follows the instance (w6/304). WALArchiving reports whether that
-// copy still archives.
+// copy still archives. It is False too while the archive a Database would
+// start on cannot be read or holds WAL already.
 const conditionBackupStore = "BackupStore"
 
 // backupStoreRetryRequeue paces the next projection attempt of a Database
@@ -1339,6 +1346,11 @@ const backupStoreRetryRequeue = time.Minute
 // this cluster gets its OWN backups additionally needs the plan to opt in.
 // Restoring to a new instance without a store is a hard error (nothing to
 // restore from) — fail loudly rather than silently init an empty db.
+//
+// An archive the Cluster does not own yet is listed first, before the Cluster
+// is created, starts to archive or moves to a major upgrade's: one that holds
+// WAL is refused, which for an upgrade is a failed one, and one that cannot be
+// read is tried again.
 func (r *DatabaseReconciler) prepareBackups(ctx context.Context, db *appv1alpha1.Database, plan tiers.PostgresTier, cluster *unstructured.Unstructured) (databaseBackupIntent, string, error) {
 	intent := databaseBackupIntent{storeConfigured: r.Backup.Configured()}
 	if intent.storeConfigured {
@@ -1349,49 +1361,46 @@ func (r *DatabaseReconciler) prepareBackups(ctx context.Context, db *appv1alpha1
 	if db.Spec.Recovery != nil && !intent.storeConfigured {
 		return intent, appv1alpha1.ReasonRecoveryUnavailable, fmt.Errorf("recovery requested but no backup store is configured")
 	}
-	meta.RemoveStatusCondition(&db.Status.Conditions, conditionBackupStore)
+	if !intent.enabled {
+		meta.RemoveStatusCondition(&db.Status.Conditions, conditionBackupStore)
+		return intent, "", nil
+	}
 	// The Barman ObjectStore and its S3 credential are namespaced, and GitOps
 	// installs exactly one of each in the shared apps namespace. A Database in a
 	// tenant namespace (ADR043 D8.4) therefore needs both projected there before
 	// the Cluster below can reference them by name. Failing loudly beats a
 	// Cluster that comes up with a dangling barmanObjectName and silently
 	// archives nothing.
-	if intent.enabled {
-		key, err := r.reconcileTenantBackupStore(ctx, db)
-		if err != nil {
-			// A Cluster that already archives names the copy an earlier
-			// pass projected, so it is not dangling: the database serves
-			// and archives on, and is not failed for a refresh.
-			if transientAPIError(err) || !clusterArchives(cluster) {
-				return intent, appv1alpha1.ReasonBackupStoreUnavailable, err
-			}
-			logf.FromContext(ctx).Error(err, "projecting the backup store; the Cluster archives through its earlier copy", "name", db.Name)
-			meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
-				Type: conditionBackupStore, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonBackupStoreUnavailable,
-				Message: err.Error(), ObservedGeneration: db.Generation,
-			})
-			intent.storeRetry = backupStoreRetryRequeue
-			return intent, "", nil
-		}
-		intent.keyPending = key == backupKeyPending
+	key, storeErr := r.reconcileTenantBackupStore(ctx, db)
+	// A Cluster that already archives names the copy an earlier pass projected,
+	// so it is not dangling: the database serves and archives on, and is not
+	// failed for a refresh.
+	if storeErr != nil && (transientAPIError(storeErr) || clusterArchive(cluster) == "") {
+		return intent, appv1alpha1.ReasonBackupStoreUnavailable, storeErr
 	}
+	intent.pending = key == backupKeyPending
+	reason := ""
+	if !intent.pending {
+		if refusal, err := r.testArchive(ctx, db, cluster, intent); err != nil {
+			reason, storeErr, intent.pending = refusal, err, refusal == ""
+		}
+	}
+	if storeErr == nil {
+		meta.RemoveStatusCondition(&db.Status.Conditions, conditionBackupStore)
+		return intent, "", nil
+	}
+	if told := meta.FindStatusCondition(db.Status.Conditions, conditionBackupStore); told == nil || told.Message != storeErr.Error() {
+		logf.FromContext(ctx).Error(storeErr, "the backup store is not ready", "name", db.Name, "archivesTo", clusterArchive(cluster))
+	}
+	meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
+		Type: conditionBackupStore, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonBackupStoreUnavailable,
+		Message: storeErr.Error(), ObservedGeneration: db.Generation,
+	})
+	if reason != "" {
+		return intent, reason, storeErr
+	}
+	intent.storeRetry = backupStoreRetryRequeue
 	return intent, "", nil
-}
-
-// clusterArchives reports whether the live Cluster already archives its WAL
-// through the Barman Cloud plugin, so the ObjectStore it names was projected
-// into its namespace before.
-func clusterArchives(cluster *unstructured.Unstructured) bool {
-	if cluster.GetResourceVersion() == "" {
-		return false
-	}
-	plugins, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "plugins")
-	for _, plugin := range plugins {
-		if p, ok := plugin.(map[string]any); ok && p["name"] == barmanCloudPluginName && p["isWALArchiver"] == true {
-			return true
-		}
-	}
-	return false
 }
 
 // reconcileCluster projects the Database onto its CNPG Cluster (same name, same
@@ -1480,9 +1489,11 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 			inherited["annotations"] = annotations
 		}
 		spec["inheritedMetadata"] = inherited
+		archive := clusterArchive(cluster)
 		if err := projectUnstructuredSpec(cluster, spec); err != nil {
 			return err
 		}
+		settleArchiveCheck(cluster, archive)
 		setLifecycleAnnotations(cluster, db.Spec.Suspended, db.Spec.RestartedAt)
 		return controllerutil.SetControllerReference(db, cluster, r.Scheme)
 	})
@@ -2754,28 +2765,16 @@ func stampPrimaryStatus(db *appv1alpha1.Database, cluster *unstructured.Unstruct
 // advancing without reading CNPG itself. Removed when backups are off or CNPG
 // has not reported, so a stale False can never outlive its cause.
 func stampWALArchivingCondition(db *appv1alpha1.Database, cluster *unstructured.Unstructured, backupEnabled bool) {
-	if backupEnabled {
-		conditions, _, _ := unstructured.NestedSlice(cluster.Object, "status", "conditions")
-		for _, raw := range conditions {
-			c, ok := raw.(map[string]any)
-			if !ok || c["type"] != "ContinuousArchiving" {
-				continue
-			}
-			status, _ := c["status"].(string)
-			if status != string(metav1.ConditionTrue) && status != string(metav1.ConditionFalse) {
-				break
-			}
-			reason, _ := c["reason"].(string)
-			if reason == "" {
-				reason = "ContinuousArchiving" + status
-			}
-			message, _ := c["message"].(string)
-			meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
-				Type: appv1alpha1.ConditionWALArchiving, Status: metav1.ConditionStatus(status),
-				Reason: reason, Message: message, ObservedGeneration: db.Generation,
-			})
-			return
-		}
+	c := continuousArchiving(cluster)
+	status, _ := c["status"].(string)
+	if backupEnabled && (status == string(metav1.ConditionTrue) || status == string(metav1.ConditionFalse)) {
+		reason, _ := c["reason"].(string)
+		message, _ := c["message"].(string)
+		meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
+			Type: appv1alpha1.ConditionWALArchiving, Status: metav1.ConditionStatus(status),
+			Reason: cmp.Or(reason, "ContinuousArchiving"+status), Message: message, ObservedGeneration: db.Generation,
+		})
+		return
 	}
 	meta.RemoveStatusCondition(&db.Status.Conditions, appv1alpha1.ConditionWALArchiving)
 }

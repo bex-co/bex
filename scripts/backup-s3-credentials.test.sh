@@ -20,12 +20,17 @@ cp scripts/lib/toolchains-path.sh "$STUBS/repo/scripts/lib/"
 cp -R infra/wasabi "$STUBS/repo/infra/"
 
 # Every writer Secret exists and holds the key STUB_INSTALLED names; unset, none
-# exists.
+# exists. STUB_CLUSTERS is the CloudNativePG Cluster list, by default none, and
+# "refused" when it cannot be read.
 cat >"$STUBS/bin/kubectl" <<'EOF_STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$STUB_CALLS"
 case "$*" in
   "get secrets -A "*) echo '{"items":[]}' ;;
+  "config current-context") echo stub-context ;;
+  "get clusters.postgresql.cnpg.io -A -o json")
+    [ "${STUB_CLUSTERS:-}" != refused ] || { echo 'Error from server (Forbidden)' >&2; exit 1; }
+    cat "${STUB_CLUSTERS:-/dev/stdin}" <<<'{"items":[]}' ;;
   *" get secret "*" -o name") [ -z "${STUB_INSTALLED:-}" ] || echo "secret/$5" ;;
   *" get secret "*" -o json") [ -z "${STUB_INSTALLED:-}" ] ||
     jq -cn --arg id "$STUB_INSTALLED" '{data:{AWS_ACCESS_KEY_ID:($id|@base64),AWS_SECRET_ACCESS_KEY:("kept"|@base64)}}' ;;
@@ -38,7 +43,7 @@ EOF_STUB
 # Wasabi, for a scoped writer: it puts, lists and deletes, and reads nothing.
 # STUB_POLICY is the document of the installed tenant policy, version v7, and
 # STUB_VERSIONS the versions it has. The key "workspace" is the created user's
-# own: it reaches that user's objects, or with STUB_WIDE every object.
+# own: it reaches that user's objects and listings, or with STUB_WIDE everything.
 cat >"$STUBS/bin/docker" <<'EOF_STUB'
 #!/usr/bin/env bash
 all="$*"
@@ -61,9 +66,11 @@ case "$AWS_ACCESS_KEY_ID $all" in
   "root "*" create-access-key --user-name tea-"*) echo '{"AccessKey":{"AccessKeyId":"workspace","SecretAccessKey":"stub-value"}}' ;;
   "workspace "*)
     user="$(cat "$STUB_STATE/user")"
-    if [ -n "${STUB_WIDE:-}" ]; then exit 0; fi
+    if [ -n "${STUB_WIDE:-}" ] && [[ "$all" == *$STUB_WIDE* ]]; then exit 0; fi
     case "$all" in
-      *"s3://bex-disk-snapshots/disks/$user/"* | *"s3://bex-tfstate/postgres/$user-"* | *" --prefix disks/$user/"*) exit 0 ;;
+      *"s3://bex-disk-snapshots/disks/$user/"* | *"s3://bex-tfstate/postgres/$user-"* | *" --prefix disks/$user/"* | \
+      *" --bucket bex-tfstate --prefix postgres/$user-"* | *" --bucket bex-tfstate --prefix postgres/logical-exports/$user-"* | \
+      *" --bucket bex-tfstate --prefix keyvalue/$user-"*) exit 0 ;;
       *) echo 'An error occurred (AccessDenied)' >&2; exit 254 ;;
     esac ;;
   "root "*" list-access-keys "*) echo '{"AccessKeyMetadata":[{"AccessKeyId":"active","Status":"Active"}]}' ;;
@@ -163,6 +170,15 @@ reviewed="$(sed 's|__BUCKET__|bex-tfstate|g' infra/wasabi/tenant-backup-policy.j
 jq 'del(.Statement[] | select(.Sid | test("Disk")))' <<<"$reviewed" >"$STUBS/earlier.json"
 jq . <<<"$reviewed" >"$STUBS/current.json"
 published() { jq -cS . "$STUBS/state/published" 2>/dev/null || true; }
+# Every listing it grants is of the workspace's own names: a bucket-wide one
+# would be the only statement without a condition, or with another one.
+if jq -e '[.Statement[] | select(.Effect == "Allow" and any(.Action | if type == "array" then .[] else . end; test("^s3:(ListBucket|List\\*|\\*)$")))]
+    | length == 2 and all(.[]; (.Condition // {} | keys) == ["StringLike"] and (.Condition.StringLike | keys) == ["s3:prefix"]
+        and all(.Condition.StringLike["s3:prefix"][]; test("^[a-z/-]+/\\$\\{aws:username\\}[-/]\\*$")))' <<<"$reviewed" >/dev/null; then
+  pass "the workspace policy lists a workspace's own prefixes only"
+else
+  fail "the workspace policy grants a listing that is not held to the workspace's own prefixes: $(jq -c '.Statement[] | select(any(.Action[]; . == "s3:ListBucket"))' <<<"$reviewed")"
+fi
 run provision tenant-policy
 if [ "$rc" = 0 ] && [ "$(published)" = "$reviewed" ]; then
   pass "a missing workspace policy is created as reviewed"
@@ -208,6 +224,45 @@ else
   fail "provision tenant-policy with nothing to change (exit $rc): $out"
 fi
 
+# A Cluster that still leaves the empty-archive test to Barman needs the whole
+# bucket, so the policy waits for the operator that marks it.
+cluster() { # NAMESPACE/NAME OBJECT_STORE [ANNOTATIONS]
+  jq -cn --arg id "$1" --arg store "$2" --argjson annotations "${3:-null}" '($id / "/") as [$ns, $name]
+    | {metadata: {namespace: $ns, name: $name, annotations: $annotations},
+       spec: {plugins: [{name: "barman-cloud.cloudnative-pg.io", isWALArchiver: true, parameters: {barmanObjectName: $store}}]}}'
+}
+marked='{"cnpg.io/skipEmptyWalArchiveCheck":"enabled"}'
+{ cluster tea-a/dpg-marked bex-tenant-postgres "$marked"
+  cluster bex-system/bex-db bex-db
+  echo '{"metadata":{"namespace":"tea-a","name":"dpg-free"},"spec":{}}'; } | jq -s '{items: .}' >"$STUBS/marked.json"
+{ jq -c '.items[]' "$STUBS/marked.json"
+  cluster tea-b/dpg-unmarked bex-tenant-postgres
+  cluster tea-c/dpg-off bex-tenant-postgres '{"cnpg.io/skipEmptyWalArchiveCheck":"disabled"}'; } | jq -s '{items: .}' >"$STUBS/unmarked.json"
+run provision tenant-policy STUB_POLICY="$STUBS/earlier.json" STUB_VERSIONS="v7" STUB_CLUSTERS="$STUBS/marked.json"
+if [ "$rc" = 0 ] && [ "$(published)" = "$reviewed" ] && grep -q '^the 1 archiving Postgres Clusters of stub-context ' <<<"$out"; then
+  pass "the policy is published once every archiving tenant Cluster is marked; the platform's own and a Free one do not count"
+else
+  fail "provision tenant-policy with every Cluster marked (exit $rc): $out"
+fi
+for case in "a changed policy|STUB_POLICY=$STUBS/earlier.json" "a changed policy, DRY_RUN|STUB_POLICY=$STUBS/earlier.json DRY_RUN=1" "a first policy|" "a first policy, DRY_RUN|DRY_RUN=1"; do
+  read -ra settings <<<"${case#*|}"
+  for target in tenant-policy tenant-minter; do
+    run provision "$target" STUB_VERSIONS="v7 v10 v2 v11 v3" STUB_CLUSTERS="$STUBS/unmarked.json" ${settings[@]+"${settings[@]}"}
+    if [ "$rc" != 0 ] && [ -z "$(published)" ] && ! grep -Eq 'create-policy|delete-policy-version' <<<"$calls" &&
+       [ "$(grep -E '^  [^ ]+/[^ ]+$' <<<"$out" | tr -d '\n')" = "  tea-b/dpg-unmarked  tea-c/dpg-off" ]; then
+      pass "provision $target refuses ${case%%|*} while a Cluster is unmarked, and names it"
+    else
+      fail "provision $target of ${case%%|*} with unmarked Clusters (exit $rc): $out"
+    fi
+  done
+done
+run provision tenant-policy STUB_POLICY="$STUBS/earlier.json" STUB_VERSIONS="v7" STUB_CLUSTERS=refused
+if [ "$rc" != 0 ] && [ -z "$(published)" ] && grep -q 'could not list the Postgres Clusters' <<<"$out"; then
+  pass "Clusters that cannot be listed do not count as marked"
+else
+  fail "provision tenant-policy without a Cluster list (exit $rc): $out"
+fi
+
 run verify tenant-policy STUB_POLICY="$STUBS/current.json"
 if [ "$rc" = 0 ] && ! grep -q FAIL <<<"$out" && grep -q 'deny   workspace key overwrites another workspace.s disk snapshot' <<<"$out" &&
    grep -q "^root .*delete-user --user-name $(cat "$STUBS/state/user")\$" <<<"$calls" && ! grep -q stub-value <<<"$out"; then
@@ -215,7 +270,21 @@ if [ "$rc" = 0 ] && ! grep -q FAIL <<<"$out" && grep -q 'deny   workspace key ov
 else
   fail "verify tenant-policy (exit $rc): $out"
 fi
-run verify tenant-policy STUB_POLICY="$STUBS/current.json" STUB_WIDE=1
+for listing in "its own postgres/" "its own postgres/logical-exports/" "its own keyvalue/"; do
+  grep -qxF "PASS  allow  workspace key lists $listing" <<<"$out" || fail "verify tenant-policy did not try listing $listing: $out"
+done
+# Each wider listing fails the verification by itself.
+for wide in "--bucket bex-tfstate --max-keys|lists the backup bucket" "head-bucket|asks for the backup bucket (HeadBucket)" \
+  "--prefix postgres/ |lists every workspace's postgres/" "--prefix keyvalue/ |lists every workspace's keyvalue/" \
+  "--prefix postgres/tea-|lists another workspace's postgres/"; do
+  run verify tenant-policy STUB_POLICY="$STUBS/current.json" STUB_WIDE="${wide%%|*}"
+  if [ "$rc" != 0 ] && grep -qF "FAIL  deny   workspace key ${wide#*|}" <<<"$out" && grep -q ' delete-user ' <<<"$calls"; then
+    pass "verify tenant-policy fails on a key that ${wide#*|}"
+  else
+    fail "verify tenant-policy with a key that ${wide#*|} (exit $rc): $out"
+  fi
+done
+run verify tenant-policy STUB_POLICY="$STUBS/current.json" STUB_WIDE=s3
 if [ "$rc" != 0 ] && grep -q "FAIL  deny   workspace key reads another workspace's disk snapshot" <<<"$out" && grep -q ' delete-user ' <<<"$calls"; then
   pass "verify tenant-policy fails on a key that reaches another workspace's snapshots"
 else

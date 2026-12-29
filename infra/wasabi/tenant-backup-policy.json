@@ -2,10 +2,19 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "BackupListBucket",
+      "Sid": "ListOwnBackups",
       "Effect": "Allow",
       "Action": ["s3:ListBucket"],
-      "Resource": "arn:aws:s3:::__BUCKET__"
+      "Resource": "arn:aws:s3:::__BUCKET__",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "postgres/${aws:username}-*",
+            "postgres/logical-exports/${aws:username}-*",
+            "keyvalue/${aws:username}-*"
+          ]
+        }
+      }
     },
     {
       "Sid": "WorkspaceBackupObjects",

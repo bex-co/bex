@@ -400,7 +400,7 @@ func assertOwnReplicaObjects(t *testing.T, cl client.Client, db *appv1alpha1.Dat
 		t.Fatalf("replica %s has no cluster", name)
 	}
 	if !metav1.IsControlledBy(cluster, db) || cluster.GetLabels()[labelReadReplicaOf] != db.Name ||
-		cluster.GetAnnotations()[annotationReplicaMajor] != "18" {
+		cluster.GetAnnotations()[annotationReplicaMajor] != "18" || cluster.GetAnnotations()[annotationSkipArchiveCheck] != skipArchiveCheckEnabled {
 		t.Errorf("replica %s cluster metadata = %v %v %v", name, cluster.GetOwnerReferences(), cluster.GetLabels(), cluster.GetAnnotations())
 	}
 	service, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "managed", "services", "additional")

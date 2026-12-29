@@ -139,17 +139,8 @@ func (c *datastoreCollector) clusterArchiving(ctx context.Context) (map[string]b
 	archiving := make(map[string]bool, len(clusters.Items))
 	for i := range clusters.Items {
 		cluster := &clusters.Items[i]
-		conditions, found, err := unstructured.NestedSlice(cluster.Object, "status", "conditions")
-		if err != nil || !found {
-			continue
-		}
-		for _, raw := range conditions {
-			condition, ok := raw.(map[string]any)
-			if !ok || condition["type"] != "ContinuousArchiving" {
-				continue
-			}
-			archiving[cluster.GetNamespace()+"/"+cluster.GetName()] = condition["status"] == "True"
-			break
+		if condition := continuousArchiving(cluster); condition != nil {
+			archiving[cluster.GetNamespace()+"/"+cluster.GetName()] = condition["status"] == string(metav1.ConditionTrue)
 		}
 	}
 	return archiving, true

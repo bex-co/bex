@@ -131,6 +131,7 @@ var _ = Describe("The manager client's unstructured reads (w22/m1132)", func() {
 			Backup: BackupStore{
 				DestinationPath: "s3://bex-test/postgres", EndpointURL: "https://s3.example.test", S3Secret: backupSecret,
 			},
+			s3HTTP: &archiveStore{},
 		}).SetupWithManager(mgr)).To(Succeed())
 		managerCtx, stop := context.WithCancel(ctx)
 		done := make(chan error, 1)

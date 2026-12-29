@@ -592,7 +592,7 @@ func TestDatabaseWaitsForItsWorkspaceBackupKey(t *testing.T) {
 	minter := &TenantBackupCredentials{}
 	r := &DatabaseReconciler{Client: cl, Scheme: scheme, SecretClient: cl, BackupSourceNamespace: src,
 		Backup:              BackupStore{DestinationPath: "s3://x/postgres", EndpointURL: "https://e", S3Secret: name},
-		WorkspaceBackupKeys: minter}
+		WorkspaceBackupKeys: minter, s3HTTP: &archiveStore{}}
 	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(db)}
 	cluster := &unstructured.Unstructured{}
 	cluster.SetGroupVersionKind(cnpgClusterGVK)
@@ -671,7 +671,8 @@ func TestServingDatabaseStaysAvailableWhenItsBackupStoreCannotBeProjected(t *tes
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(objs, db, credential)...).
 			WithStatusSubresource(&appv1alpha1.Database{}).Build()
 		r := &DatabaseReconciler{Client: cl, Scheme: scheme, SecretClient: cl, BackupSourceNamespace: src,
-			Backup: BackupStore{DestinationPath: "s3://x/postgres", EndpointURL: "https://e", S3Secret: name}}
+			Backup: BackupStore{DestinationPath: "s3://x/postgres", EndpointURL: "https://e", S3Secret: name},
+			s3HTTP: &archiveStore{}}
 		return r, cl, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(db)}
 	}
 
@@ -714,7 +715,7 @@ func TestServingDatabaseStaysAvailableWhenItsBackupStoreCannotBeProjected(t *tes
 		if err := cl.Get(ctx, req.NamespacedName, cluster); err != nil {
 			t.Fatal(err)
 		}
-		if !clusterArchives(cluster) {
+		if clusterArchive(cluster) == "" {
 			t.Fatal("the Cluster stopped archiving because its store could not be projected again")
 		}
 

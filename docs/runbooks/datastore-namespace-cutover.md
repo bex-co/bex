@@ -123,6 +123,9 @@ Create the `Database`/`KeyValue` with the **identical** `metadata.name` in `<ws>
       `serverName` from the CR name alone. barman fails closed with
       `WAL archive check failed … Expected empty archive`, so the migrated database serves
       normally while backing up **nothing** and accumulating WAL until its volume fills.
+      Since 2026-12-29 the operator tests the archive first and creates no Cluster on an
+      occupied one: the new CR fails with `BackupStoreUnavailable`, and the message names the
+      archive ([ADR050 §3](../ADR050-encrypted-platform-backups.md)).
       On a build that predates the fix, repoint it explicitly:
 
       ```

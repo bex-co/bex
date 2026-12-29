@@ -244,6 +244,7 @@ func TestRecoveredRotatedDatabaseHoldsReadyUntilDefaultCredentialReconciled(t *t
 		Scheme:       scheme,
 		Backup:       testStore,
 	}
+	serveArchives(t, r)
 	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(db)}
 
 	// Pass 1: primary is up, but CNPG has not reconciled cred2 yet.

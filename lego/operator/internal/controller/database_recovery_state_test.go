@@ -52,6 +52,7 @@ func recoveringDatabase(t *testing.T, now *time.Time) (*DatabaseReconciler, clie
 	}
 	r, cl, req := newDatabaseReconciler(t, db)
 	r.Backup = testStore
+	serveArchives(t, r)
 	r.Now = func() time.Time { return *now }
 	return r, cl, req
 }

@@ -458,6 +458,7 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 		withdrawReplicaPublicTLS(db, spec, src.spec, readReplicaPublicNames(db, r.DBDomain, replica.IDKey()))
 	}
 	setLifecycleAnnotations(cluster, db.Spec.Suspended, restartedAt)
+	settleArchiveCheck(cluster, "")
 	cluster.SetLabels(withEntry(cluster.GetLabels(), labelReadReplicaOf, db.Name))
 	if err := controllerutil.SetControllerReference(db, cluster, r.Scheme); err != nil {
 		return cluster, false, false, err

@@ -321,11 +321,38 @@ print(json.dumps(document, sort_keys=True, indent=2))
 '
 }
 
+# require_archives_tested refuses while a tenant Postgres Cluster that archives
+# still has Barman test that its archive is empty. Barman asks for the whole
+# bucket first (HeadBucket), which the reviewed policy does not allow, so that
+# Cluster would never archive its first WAL and a restore would fail at its end.
+# The operator makes the test itself and marks each Cluster it writes.
+require_archives_tested() {
+  local clusters untested context
+  context="$(kubectl config current-context)" || return
+  clusters="$(kubectl get clusters.postgresql.cnpg.io -A -o json | jq -c '[.items[]
+    | select(any(.spec.plugins[]?; .name == "barman-cloud.cloudnative-pg.io" and .isWALArchiver == true
+        and .parameters.barmanObjectName == "bex-tenant-postgres"))
+    | {name: "\(.metadata.namespace)/\(.metadata.name)",
+       tested: (.metadata.annotations["cnpg.io/skipEmptyWalArchiveCheck"] == "enabled")}]')" || {
+    echo "error: could not list the Postgres Clusters of $context, so $TENANT_POLICY stays as it is" >&2
+    return 1
+  }
+  untested="$(jq -r '.[] | select(.tested | not) | "  " + .name' <<<"$clusters")" || return
+  if [ -n "$untested" ]; then
+    echo "error: refusing to publish $TENANT_POLICY: these Clusters of $context archive without cnpg.io/skipEmptyWalArchiveCheck, so Barman still needs the whole bucket for them:" >&2
+    printf '%s\n' "$untested" >&2
+    echo "Roll out the operator that sets it first. A Cluster that has never archived gets it once it does." >&2
+    return 1
+  fi
+  echo "the $(jq length <<<"$clusters") archiving Postgres Clusters of $context need no whole-bucket listing" >&2
+}
+
 # ensure_tenant_backup_policy makes the managed policy of every workspace's key
 # the reviewed one and prints its ARN. A changed policy is published as a new
 # default version, which every key already minted follows at once; the difference
-# goes to stderr. IAM keeps five versions, so the oldest one makes room. Every
-# step checks itself: errexit is off in the command substitution it runs in.
+# goes to stderr, and require_archives_tested has to pass first. IAM keeps five
+# versions, so the oldest one makes room. Every step checks itself: errexit is
+# off in the command substitution it runs in.
 ensure_tenant_backup_policy() (
   local tmp policy arn version versions oldest
   tmp="$(mktemp -d)" || return
@@ -333,6 +360,9 @@ ensure_tenant_backup_policy() (
   render_policy infra/wasabi/tenant-backup-policy.json "" >"$tmp/policy.json" || return
   policy="$(root_iam_nofile list-policies --scope Local |
     jq -c --arg name "$TENANT_POLICY" '.Policies[] | select(.PolicyName == $name)')" || return
+  if [ -z "$policy" ]; then
+    require_archives_tested || return
+  fi
   if [ -z "$policy" ] && [ "${DRY_RUN:-}" = "1" ]; then
     echo "DRY_RUN: would create $TENANT_POLICY" >&2
     return
@@ -349,6 +379,7 @@ ensure_tenant_backup_policy() (
   if [ "$(jq -cS . "$tmp/installed")" != "$(jq -cS . "$tmp/reviewed")" ]; then
     echo "publishing a new version of $TENANT_POLICY in place of $version:" >&2
     diff -u -L "installed ($version)" -L "infra/wasabi/tenant-backup-policy.json" "$tmp/installed" "$tmp/reviewed" >&2 || true
+    require_archives_tested || return
     if [ "${DRY_RUN:-}" = "1" ]; then
       echo "DRY_RUN: published nothing" >&2
       printf '%s\n' "$arn"
@@ -377,7 +408,7 @@ ensure_tenant_backup_policy() (
 # is tea-zprobe*, outside the operator's ^tea-[0-9a-v]{20}$, so a running
 # operator neither adopts nor sweeps it.
 verify_tenant_policy() (
-  local arn mine other key_json access="" secret="" name bucket own theirs
+  local arn mine other key_json access="" secret="" name bucket own theirs prefix
   arn="$(root_iam_nofile list-policies --scope Local |
     jq -er --arg name "$TENANT_POLICY" '.Policies[] | select(.PolicyName == $name) | .Arn')" || {
     echo "error: there is no $TENANT_POLICY policy; run provision tenant-policy" >&2
@@ -433,6 +464,18 @@ verify_tenant_policy() (
     s3api list-objects-v2 --bucket "$DISK_BUCKET" --prefix "$DISK_PREFIX/" --max-keys 1 || return
   expect_denied "workspace key lists the disk snapshot bucket" credential_s3 "$access" "$secret" \
     s3api list-objects-v2 --bucket "$DISK_BUCKET" --max-keys 1 || return
+  for prefix in postgres postgres/logical-exports keyvalue; do
+    expect_allowed "workspace key lists its own $prefix/" credential_s3 "$access" "$secret" \
+      s3api list-objects-v2 --bucket "$BUCKET" --prefix "$prefix/$mine-probe/" --max-keys 1 || return
+    expect_denied "workspace key lists another workspace's $prefix/" credential_s3 "$access" "$secret" \
+      s3api list-objects-v2 --bucket "$BUCKET" --prefix "$prefix/$other-" --max-keys 1 || return
+    expect_denied "workspace key lists every workspace's $prefix/" credential_s3 "$access" "$secret" \
+      s3api list-objects-v2 --bucket "$BUCKET" --prefix "$prefix/" --max-keys 1 || return
+  done
+  expect_denied "workspace key lists the backup bucket" credential_s3 "$access" "$secret" \
+    s3api list-objects-v2 --bucket "$BUCKET" --max-keys 1 || return
+  expect_denied "workspace key asks for the backup bucket (HeadBucket)" credential_s3 "$access" "$secret" \
+    s3api head-bucket --bucket "$BUCKET" || return
   expect_denied "workspace key administers IAM" credential_aws "$access" "$secret" "$IAM_ENDPOINT" us-east-1 \
     iam list-users --max-items 1 || return
   expect_allowed "workspace key deletes its own disk snapshot" credential_s3 "$access" "$secret" \

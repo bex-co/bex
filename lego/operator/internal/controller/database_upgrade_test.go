@@ -127,7 +127,9 @@ func newMajorUpgradeReconciler(t *testing.T, phase string, extra ...client.Objec
 	cluster.SetGroupVersionKind(cnpgClusterGVK)
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append([]client.Object{db, cluster}, extra...)...).
 		WithStatusSubresource(&appv1alpha1.Database{}).Build()
-	return &DatabaseReconciler{Client: cl, Scheme: scheme, Backup: testStore}, cl, reconcile.Request{
+	r := &DatabaseReconciler{Client: cl, Scheme: scheme, Backup: testStore}
+	serveArchives(t, r)
+	return r, cl, reconcile.Request{
 		NamespacedName: types.NamespacedName{Name: db.Name, Namespace: db.Namespace},
 	}
 }
@@ -783,6 +785,7 @@ func TestPostUpgradeBackupFailureRetriesWithoutRevertingBarmanPrefixOrAdvancingV
 		}).Build()
 
 	r := &DatabaseReconciler{Client: cl, Scheme: scheme, Backup: testStore}
+	serveArchives(t, r)
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: db.Name, Namespace: db.Namespace}}
 
 	// First pass: post-upgrade backup fails. CurrentVersion must remain "16",
