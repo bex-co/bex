@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -197,12 +196,6 @@ func TestAnErroredSandboxReadCarriesHowItsContainerEnded(t *testing.T) {
 // error, is out of reach for now, not an unconfigured runtime; one that
 // refuses bex-api's ticket is forbidden.
 func TestAnUnreachableGatewayIsTransient(t *testing.T) {
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	gone := "http://" + closed.Addr().String()
-	_ = closed.Close()
 	answering := func(status int) string {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, http.StatusText(status), status)
@@ -210,9 +203,12 @@ func TestAnUnreachableGatewayIsTransient(t *testing.T) {
 		t.Cleanup(srv.Close)
 		return srv.URL
 	}
-	for name, url := range map[string]string{"refused": gone, "5xx": answering(http.StatusBadGateway)} {
+	for name, gateway := range map[string]func(*ExecConfig){
+		"refused": func(exec *ExecConfig) { refuseEveryDial(t, exec.Client) },
+		"5xx":     func(exec *ExecConfig) { exec.GatewayURL = answering(http.StatusBadGateway) },
+	} {
 		lifecycle := sessionReadFixture(t, "Running", &podExecutor{})
-		lifecycle.service.Exec.GatewayURL = url
+		gateway(lifecycle.service.Exec)
 		_, err := lifecycle.ReadSessionStatus(context.Background(), "tea-a", "ags-one", "os-agent")
 		if !Transient(err) || errors.Is(err, core.ErrSandboxesUnavailable) {
 			t.Fatalf("%s gateway = %v, want transient", name, err)

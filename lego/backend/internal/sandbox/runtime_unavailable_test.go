@@ -22,8 +22,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -62,18 +65,47 @@ func wantRuntimeUnavailable(t *testing.T, what string, err error) {
 	}
 }
 
-// refusingRuntime is a Service whose runtime address accepts no connection:
-// a listener that was closed, as a Service with no ready pod behind it is.
-func refusingRuntime(t *testing.T) *Service {
+// refuseEveryDial makes every connection client opens be refused, as one to a
+// Service with no ready pod behind it is: a real refused connect, the dial
+// error a refused TCP connect gives, to a socket file nothing listens on. A
+// TCP port whose listener was closed can be given to another test's server
+// before the dial, and macOS drops a connect to a port held by a socket that
+// never listens instead of refusing it.
+func refuseEveryDial(t *testing.T, client *http.Client) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	// A socket path is at most 104 bytes on macOS, which t.TempDir's
+	// directory, named for the test, can pass.
+	dir, err := os.MkdirTemp("", "refused")
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "socket")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
 	_ = ln.Close()
+	var dialer net.Dialer
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, "unix", path)
+	}
+	var op *net.OpError
+	if conn, err := dial(context.Background(), "", ""); !errors.Is(err, syscall.ECONNREFUSED) || !errors.As(err, &op) || op.Op != "dial" {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		t.Fatalf("dial %s = %v, want a refused dial", path, err)
+	}
+	client.Transport.(*http.Transport).DialContext = dial
+}
+
+// refusingRuntime is a Service whose runtime accepts no connection.
+func refusingRuntime(t *testing.T) *Service {
+	t.Helper()
 	svc := stubServer(t, func(http.ResponseWriter, *http.Request) {})
-	svc.Client = NewClient("http://" + addr)
+	refuseEveryDial(t, svc.Client.HTTP)
 	return svc
 }
 

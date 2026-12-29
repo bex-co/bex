@@ -19,7 +19,6 @@ package sandbox
 import (
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -90,13 +89,7 @@ func TestFileConnectTruncatesADownloadTheGatewayAbortsMidStream(t *testing.T) {
 // A gateway that cannot be reached is still "unavailable".
 func TestFileConnectNamesAnUnreachableGateway(t *testing.T) {
 	f := newFileConnectFixture(t, "id-a", nil, nil)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closed := "http://" + listener.Addr().String() + "/sandbox-files"
-	_ = listener.Close()
-	f.svc.Exec.FileGatewayURL = closed
+	refuseEveryDial(t, f.svc.Exec.Client)
 	status, message := readFileError(t, redeemFile(t, f.mint(t, "download", "/workspace/out.txt"), nil))
 	if status != http.StatusServiceUnavailable || message != "sandbox file gateway unavailable" {
 		t.Fatalf("unreachable gateway = %d %q", status, message)
