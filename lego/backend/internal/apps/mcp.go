@@ -681,7 +681,9 @@ func checkMCPForwarded(rootDir, autoDeploy, region, runtime *string, source crea
 // pin's source, w6/438): one in use (renderNameInUse), and one sent empty,
 // `Name must not be empty`. The empty one answers once the environment is
 // found, as on REST (judgeAfterEnvironment); an environmentId that names
-// nothing keeps bex's words, being a bex argument here.
+// nothing keeps bex's words, being a bex argument here. A secret file with no
+// name, bex's argument too, is answered as on REST: the service stays, with no
+// deploy (w7/125).
 func (s *Service) createFromMCP(ctx context.Context, req CreateRequest) (AppView, error) {
 	if req.Name == "" {
 		tenantID, _ := s.Tenant(ctx)
@@ -690,9 +692,13 @@ func (s *Service) createFromMCP(ctx context.Context, req CreateRequest) (AppView
 		}
 		return AppView{}, mcputil.RelayedRefusal(resourcemeta.ServiceCreateNameRequired())
 	}
+	req.unnamedFileAfterWrite = true
 	v, err := s.Create(ctx, req)
 	if inUse := renderNameInUse(err); inUse != nil {
 		return AppView{}, mcputil.RelayedRefusal(inUse)
+	}
+	if errors.Is(err, errUnnamedSecretFile) {
+		return AppView{}, mcputil.RelayedRefusal(err)
 	}
 	return v, err
 }

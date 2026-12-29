@@ -40,8 +40,9 @@ type CronJobMonth struct {
 
 func monthDate(month time.Time) string { return MonthStartUTC(month).Format(time.DateOnly) }
 
-// RecordActiveCronJobs records every cron job that is active now, created and
-// not suspended, as active in month. A cron job deleted later in the month
+// RecordActiveCronJobs records every cron job that is active now, deployed at
+// least once and not suspended, as active in month: one that never had a
+// deploy has nothing to run (w7/125). A cron job deleted later in the month
 // keeps its record, so its month still owes the minimum.
 func (s *PGStore) RecordActiveCronJobs(ctx context.Context, month time.Time) error {
 	_, err := s.Pool.Exec(ctx, `
@@ -49,6 +50,7 @@ func (s *PGStore) RecordActiveCronJobs(ctx context.Context, month time.Time) err
 		SELECT a.id, a.tenant_id, $2::date
 		FROM apps a
 		WHERE a.type = $1 AND `+serviceAppsOnly+` AND NOT a.suspended AND NOT a.creation_pending
+		  AND EXISTS (SELECT 1 FROM deploys p WHERE p.app_id = a.id)
 		ON CONFLICT DO NOTHING`, appv1alpha1.TypeCronJob, monthDate(month))
 	return err
 }

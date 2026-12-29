@@ -62,6 +62,7 @@ const (
 	bexRuleW7M1100 = "bex's rule w7/m1100 2026-12-28"
 	bexRuleW7116   = "bex's rule w7/116 2026-12-29"
 	bexRuleW7123   = "bex's rule w7/123 2026-12-29"
+	bexRuleW7125   = "bex's rule w7/125 2026-12-29"
 )
 
 var refusalSource = regexp.MustCompile(`^(read|inferred|bex's rule) w\d+/m?\d+ \d{4}-\d{2}-\d{2}$`)
@@ -125,7 +126,8 @@ func checkGraphQLRefusals(t *testing.T, h http.Handler, refusals map[string]stri
 // bex takes.
 func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.T) {
 	base := &core.Base{Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"}}
-	h, _ := serverWith(t, base, Deps{APIKeys: newFakeKeyStore(), Region: "fsn1"})
+	h, srv := serverWith(t, base, Deps{APIKeys: newFakeKeyStore(), Region: "fsn1"})
+	srv.Apps.GitHub = nil // no test repository is read over the network
 	const (
 		plans    = ". valid PaidPlans are [starter, standard, pro, pro_plus, pro_max, 0.5c-512mb, 1c-2g, 2c-4g, 4c-8g, 4c-16g]"
 		types    = ". valid service types are: [static_site, web_service, private_service, background_worker, cron_job]"
@@ -139,7 +141,7 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		badKey    = "environment variable keys must consist of alphabetic characters, digits, '_', '-', or '.', must not start with a digit, and must not be a single '.'"
 		overLimit = "Limit exceeded: Please contact Support to unlock the full scaling capabilities for your workspace."
 		badRepo   = "passed in repository URL is invalid or unfetchable"
-		formats   = ". Accepted formats are: https://github.com/{namespace}/{repository}, https://gitlab.com/{namespace}/{repository}, https://bitbucket.org/{namespace}/{repository}, any other https URL of a Git repository, or a GitHub SSH URL (git@github.com:{namespace}/{repository}.git). You may pass in a branch in the branch field."
+		formats   = ". Accepted formats are: https://github.com/{namespace}/{repository}, https://gitlab.com/{namespace}/{repository}, https://bitbucket.org/{namespace}/{repository}, or https://cursor.com/codebase/{namespace}/{repository}. You may pass in a branch in the branch field."
 
 		notScalable = "Scalable disk-backed services early access feature must be enabled to enable scaling for services with a disk."
 		freeDisk    = "bad request: disks require a paid compute plan"
@@ -196,9 +198,9 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"static_site","ownerId":"tea-cli","serviceDetails":{}}`, want: "repo is required when using service type: static_site", source: readW6M1169},
 		// A repo sent empty, which is not one left out, or one that is no URL,
 		// in the same place. The value is repeated only when it is made of an
-		// id's characters, and the formats are the ones bex takes. Any other
-		// repo bex does not take, and a Git host's page that is no
-		// repository, answers the same.
+		// id's characters. Another host's URL, an SSH URL, and a Git host's
+		// page that is no repository answer the same, beside a builder with no
+		// runtime too.
 		{body: `{"type":"web_service","ownerId":"tea-cli","repo":"","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + ": " + formats, source: readW6436},
 		{body: `{"type":"web_service","name":"","ownerId":"tea-cli","repo":"not-a-url","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + ": https://not-a-url" + formats, source: readW6436},
 		{body: `{"type":"static_site","ownerId":"tea-cli","repo":"","envVars":[{"key":"","value":"x"}]}`, want: badRepo + ": " + formats, source: readW6436},
@@ -214,6 +216,13 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"git@github.com:acme","serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: inferredW7116},
 		{body: `{"type":"static_site","name":"web","ownerId":"tea-cli","repo":"https://gitlab.com/acme/app/-/tree/main"}`, want: badRepo + formats, source: inferredW7116},
 		{body: `{"type":"static_site","name":"web","ownerId":"tea-cli","repo":"https://bitbucket.org/acme/app/src/main"}`, want: badRepo + formats, source: inferredW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"https://example.com/acme/app","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: readW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"git@github.com:acme/app.git","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: readW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"ssh://git@github.com/acme/app.git","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: inferredW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"https://codeberg.org/acme/app","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: inferredW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"https://github.com.example.com/acme/app","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: inferredW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"https://cursor.com/acme/app","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: inferredW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"https://codeberg.org/acme/app","builder":"dockerfile"}`, want: badRepo + formats, source: bexRuleW7125},
 		// A native runtime with no envSpecificDetails, after the repo and before
 		// the env vars.
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"node"}}`, want: noNative, source: readW7116},
@@ -275,9 +284,11 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 0) + `}}`, want: "Size (0) must but between 1 and 1000", source: inferredW6M1169},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 1001) + `}}`, want: "bad request: disk size cannot exceed 1TB (1000GB)", source: bexRuleW7M1100},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("/etc", 1) + `}}`, want: `bad request: mountPath "/etc" is reserved by the platform; mount a subdirectory of it instead`, source: bexRuleW7M1100},
-		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 1) + `}}`, want: emptyKey, source: readW7116},
-		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"secretFiles":[{"content":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: emptyKey, source: readW7116},
-		// A secret file with no name, after a missing name. One only bex
+		{body: `{"type":"web_service","name":"left-disk","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 1) + `}}`, want: emptyKey, source: readW7116},
+		{body: `{"type":"web_service","name":"left","ownerId":"tea-cli",` + repo + `,"secretFiles":[{"content":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: emptyKey, source: readW7116},
+		// A secret file with no name, after a missing name, and once the
+		// service is written
+		// (TestPGAnUnnamedSecretFileLeavesAServiceWithNoDeploy). One only bex
 		// refuses keeps bex's words.
 		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker"}}`, want: "Name must not be empty", source: inferredW7116},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"secretFiles":[{"name":"a/b","content":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: "secretFiles[0].name: invalid secret file name: use " + core.SecretFileNameRule, source: bexRuleW7116},
@@ -313,6 +324,8 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 	// beside one reading as left out, and a key Render takes creates.
 	for _, body := range []string{
 		`{"type":"web_service","name":"img","ownerId":"tea-cli","repo":"","image":{"imagePath":"nginx:alpine","ownerId":""},"dryRun":true}`,
+		`{"type":"static_site","name":"cur","ownerId":"tea-cli","repo":"https://cursor.com/codebase/acme/app","dryRun":true}`,
+		`{"type":"static_site","name":"lab","ownerId":"tea-cli","repo":"https://gitlab.com/acme/team/app.git","dryRun":true}`,
 		`{"type":"web_service","name":"key","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"_a.B-1","value":"x"},{"key":"-","value":""},{"key":"__","value":""}],"serviceDetails":{"runtime":"docker"},"dryRun":true}`,
 		`{"type":"web_service","name":"dsk","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 1) + `},"dryRun":true}`,
 		`{"type":"web_service","name":"img","ownerId":"tea-cli","image":{"imagePath":"nginx:alpine","ownerId":""},"dryRun":true}`,
@@ -380,8 +393,8 @@ func TestRenderServiceCreatesAnswerANameInUseInRendersWords(t *testing.T) {
 	})
 
 	var services appv1alpha1.AppList
-	if err := base.Client.List(context.Background(), &services); err != nil || len(services.Items) != 2 {
-		t.Fatalf("the refused calls left %d services (%v), want the two there were", len(services.Items), err)
+	if err := base.Client.List(context.Background(), &services); err != nil || len(services.Items) != 3 {
+		t.Fatalf("the refused calls left %d services (%v), want the two there were and the one the secret file's refusal leaves", len(services.Items), err)
 	}
 }
 

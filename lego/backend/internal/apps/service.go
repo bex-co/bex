@@ -2815,6 +2815,12 @@ type CreateRequest struct {
 	// (w8/367). The create's plan refuses it as it refuses Name, and its first
 	// App and row carry it.
 	label string
+	// unnamedFileAfterWrite answers a secret file with no name as Render's
+	// service create does, once the service is written (w7/125): the REST and
+	// MCP creates set it, and GraphQL refuses such a file before any write.
+	unnamedFileAfterWrite bool
+	// noFirstDeploy creates the service with no deploy; Create sets it.
+	noFirstDeploy bool
 	// nameRefusal is bex's own refusal of the name a caller typed
 	// (serviceNameLabel), which create answers after every other argument's.
 	nameRefusal error
@@ -3133,6 +3139,13 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error
 	if err := resourcemeta.CheckRequestedRegion(req.Region); err != nil {
 		return AppView{}, err
 	}
+	// Render's create writes the service before it judges a secret file with
+	// no name, so the refusal leaves a service with no deploy, which keeps the
+	// name (read live 2026-12-29, w7/116). None of the call's files are kept.
+	unnamedFile := req.unnamedFileAfterWrite && slices.ContainsFunc(req.SecretFiles, func(f core.SecretFile) bool { return f.Name == "" })
+	if unnamedFile {
+		req.SecretFiles, req.noFirstDeploy = nil, true
+	}
 	if len(req.SecretFiles) > 0 {
 		for i := range req.SecretFiles {
 			req.SecretFiles[i].Name = strings.TrimSpace(req.SecretFiles[i].Name)
@@ -3177,8 +3190,15 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error
 		s.RecordAllowedWrite(ctx, createVerb(v.Type), core.RelCanCreate, s.WorkspaceOrDefault(ctx),
 			core.ServiceTarget(cmp.Or(v.ID, v.Name)), cmp.Or(label, req.Name))
 	}
+	if unnamedFile {
+		return AppView{}, errUnnamedSecretFile
+	}
 	return v, nil
 }
+
+// errUnnamedSecretFile is Render's service create's answer to a secret file
+// with no name (CreateRequest.unnamedFileAfterWrite).
+var errUnnamedSecretFile = resourcemeta.ServiceCreateEnvKeyRequired()
 
 // requireCreateKeyGrants enforces scoped API-key grants for composite create
 // inputs ahead of validation, lookup, or mutation (w34-routine/061): plain
@@ -3899,7 +3919,7 @@ func (s *Service) provisionAppIdentity(ctx context.Context, req CreateRequest, a
 			EnvironmentID:        environment.ID,
 			// Provenance for the first deploy row CreateApp opens (w9/001).
 			FirstDeployCommit: firstCommit,
-			SkipFirstDeploy:   repoEmpty,
+			SkipFirstDeploy:   repoEmpty || req.noFirstDeploy,
 			// Withheld from the projector until this create's own App exists
 			// (writeInitialApp completes it). A pass in between would create
 			// the App from the row's narrower projection, and this create's
@@ -4195,6 +4215,9 @@ func (s *Service) materializeNewAppLocked(ctx context.Context, req CreateRequest
 	// release the deploy row had never heard of, which reads as a supersede and
 	// closed brand-new deploys canceled (w6/m46 t004).
 	resourcemeta.StampRelease(a, store.FirstDeployGeneration, s.Now())
+	if req.noFirstDeploy {
+		metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationAwaitingFirstDeploy, "true")
+	}
 	labelNewBlueprintResource(ctx, a)
 	if err := s.writeInitialApp(ctx, req, a, seed, createdRowID, func(cause error) (error, bool) {
 		cause = rollbackStoreRow(cause)

@@ -107,7 +107,7 @@ func ServiceCreateRepoRequired(using string) error {
 // live 2026-12-27 and 2026-12-29, w6/436, w7/116). An empty one, one that is
 // no URL, an SSH URL, another host's, and a page of a Git host that is no
 // repository all answer it. Render reads a value with no scheme as an https
-// URL. The formats are the ones bex takes, so not Render's cursor.com one.
+// URL.
 func ServiceCreateRepoInvalid(repo string) error {
 	refusal := "passed in repository URL is invalid or unfetchable"
 	switch {
@@ -116,7 +116,7 @@ func ServiceCreateRepoInvalid(repo string) error {
 	case core.IDCharacters.MatchString(repo):
 		refusal += ": https://" + repo
 	}
-	return core.BadRequestSentence(refusal + ". Accepted formats are: https://github.com/{namespace}/{repository}, https://gitlab.com/{namespace}/{repository}, https://bitbucket.org/{namespace}/{repository}, any other https URL of a Git repository, or a GitHub SSH URL (git@github.com:{namespace}/{repository}.git). You may pass in a branch in the branch field.")
+	return core.BadRequestSentence(refusal + ". Accepted formats are: https://github.com/{namespace}/{repository}, https://gitlab.com/{namespace}/{repository}, https://bitbucket.org/{namespace}/{repository}, or https://cursor.com/codebase/{namespace}/{repository}. You may pass in a branch in the branch field.")
 }
 
 // ServiceCreateImageRequired is Render's service create's answer to the image
@@ -135,8 +135,9 @@ func ServiceCreateEnvSpecificDetailsRequired() error {
 // ServiceCreateEnvKeyRequired is Render's service create's answer to an env
 // var with an empty key, judged after a missing repo or image and before the
 // environment (read live 2026-12-26, w6/425), and, in the same words, to a
-// secret file with an empty name or none, judged after the disk (read live
-// 2026-12-29, w7/116).
+// secret file with an empty name or none, judged after the disk and once the
+// service is written, which stays with no deploy (read live 2026-12-29,
+// w7/116).
 func ServiceCreateEnvKeyRequired() error {
 	return core.BadRequestSentence("empty environment variable key")
 }

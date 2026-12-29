@@ -61,7 +61,7 @@ func TestRenderMCPServiceCreateToolsRelayAMissingSource(t *testing.T) {
 		noImage    = relay + "image is required when using the image runtime"
 		badKey     = relay + "environment variable keys must consist of alphabetic characters, digits, '_', '-', or '.', must not start with a digit, and must not be a single '.'"
 		badRepo    = relay + "passed in repository URL is invalid or unfetchable"
-		formats    = ". Accepted formats are: https://github.com/{namespace}/{repository}, https://gitlab.com/{namespace}/{repository}, https://bitbucket.org/{namespace}/{repository}, any other https URL of a Git repository, or a GitHub SSH URL (git@github.com:{namespace}/{repository}.git). You may pass in a branch in the branch field. If the repository is private, the workspace's GitHub connection may not have access to it. Before retrying, confirm the repository, branch and file exist, then ask the user to connect the repository's owner under the workspace's GitHub connection and grant the bex GitHub app access to this repository."
+		formats    = ". Accepted formats are: https://github.com/{namespace}/{repository}, https://gitlab.com/{namespace}/{repository}, https://bitbucket.org/{namespace}/{repository}, or https://cursor.com/codebase/{namespace}/{repository}. You may pass in a branch in the branch field. If the repository is private, the workspace's GitHub connection may not have access to it. Before retrying, confirm the repository, branch and file exist, then ask the user to connect the repository's owner under the workspace's GitHub connection and grant the bex GitHub app access to this repository."
 		unreadable = "parameter envVars is not of expected type"
 		noKey      = relay + "empty environment variable key"
 		neither    = "bad request: one of repo or image is required"
@@ -155,6 +155,10 @@ func TestRenderMCPServiceCreateToolsRelayAMissingSource(t *testing.T) {
 		{"repo empty after the region", "create_web_service", with(native, "repo", "", "region", "mars"), mars, readW6436},
 		{"repo empty after the runtime", "create_web_service", with(native, "repo", "", "runtime", "cobol"), cobol, readW6436},
 		{"a URL bex does not take", "create_web_service", with(docker, "repo", "git@gitlab.com:acme/app.git"), badRepo + formats, inferredW7116},
+		{"another Git host", "create_web_service", with(docker, "repo", "https://codeberg.org/acme/app"), badRepo + formats, inferredW7116},
+		{"another Git host beside a builder", "create_web_service", map[string]any{"name": "w", "builder": "dockerfile", "repo": "https://codeberg.org/acme/app"}, badRepo + formats, bexRuleW7125},
+		{"cron GitHub SSH URL", "create_cron_job", with(cron, "repo", "git@github.com:acme/app.git"), badRepo + formats, inferredW7116},
+		{"static site on another Git host", "create_static_site", with(static, "repo", "https://example.com/acme/app"), badRepo + formats, inferredW7116},
 		{"a folder page", "create_static_site", with(static, "repo", repo+"/tree/main"), badRepo + formats, inferredW7116},
 		{"a key of one underscore", "create_web_service", with(docker, "repo", repo, "envVars", keyed("_")), badKey, inferredW7116},
 		{"builder beside an empty repo", "create_web_service", map[string]any{"name": "w", "builder": "dockerfile", "repo": ""}, neither, bexRuleW7M1100},

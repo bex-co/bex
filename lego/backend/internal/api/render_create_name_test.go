@@ -56,7 +56,7 @@ func TestRenderCreatesJudgeANameOnlyBexRefusesLast(t *testing.T) {
 		mars     = "mars must be one of [frankfurt, ohio, oregon, singapore, virginia]"
 		relayed  = "received response code 400: "
 		database = "databaseName must start with a lowercase letter or underscore, contain only lowercase letters, digits, and underscores, and be at most 63 bytes"
-		file     = "secretFiles[0].name: invalid secret file name: use letters, digits, '-', '_' and '.', at most 253 characters"
+		badFile  = "secretFiles[0].name: invalid secret file name: use letters, digits, '-', '_' and '.', at most 253 characters"
 	)
 	for _, refused := range []struct {
 		name, want, code string
@@ -100,11 +100,15 @@ func TestRenderCreatesJudgeANameOnlyBexRefusesLast(t *testing.T) {
 			{body: create(service + `}`), want: refused.want, source: bexRuleW6439},
 			{body: create(service + `},"dryRun":true`), want: refused.want, source: bexRuleW6439},
 			{body: create(service + `,"disk":{"name":"data","mountPath":"nope","sizeGB":10}}`), want: "MountPath must have leading slash: nope", source: readW6439},
-			{body: create(service + `},"secretFiles":[{"name":"","content":"x"}]`), want: "empty environment variable key", source: readW7116},
+			// A secret file with no name answers once the service is written
+			// (w7/125), which bex does not do under this name.
+			{body: create(service + `},"secretFiles":[{"name":"","content":"x"}]`), want: refused.want, source: bexRuleW7125},
 		})
 		// Render's service tools take no argument judged after the name; bex's
 		// take secret files.
-		badFile := map[string]any{"secretFiles": []any{map[string]any{"name": "", "content": "x"}}}
+		file := func(name string) map[string]any {
+			return map[string]any{"secretFiles": []any{map[string]any{"name": name, "content": "x"}}}
+		}
 		for tool, creates := range map[string]map[string]any{
 			"create_web_service": {"runtime": "docker"},
 			"create_cron_job":    {"runtime": "docker", "schedule": "0 * * * *"},
@@ -112,7 +116,8 @@ func TestRenderCreatesJudgeANameOnlyBexRefusesLast(t *testing.T) {
 		} {
 			creates["repo"] = "https://github.com/acme/app"
 			checkMCP(tool, refused.name, creates, nil, mcpWant)
-			checkMCP(tool, refused.name, creates, badFile, "SECRET_FILE_INVALID: "+file)
+			checkMCP(tool, refused.name, creates, file("a/b"), "SECRET_FILE_INVALID: "+badFile)
+			checkMCP(tool, refused.name, creates, file(""), mcpWant)
 		}
 	}
 

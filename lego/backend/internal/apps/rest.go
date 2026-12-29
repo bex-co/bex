@@ -1589,6 +1589,7 @@ func (s *Service) createService(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
+	req.unnamedFileAfterWrite = true
 	app, err := s.Create(r.Context(), req)
 	if err != nil {
 		err = cmp.Or(renderNameInUse(err), err)
@@ -1720,7 +1721,8 @@ type createSource struct {
 // runtime or docker, no image for the image runtime (read live 2026-12-25,
 // w6/m1169, and through Render's MCP server 2026-12-26 and 2026-12-27,
 // w6/436). bex's stand-ins pass: a build source is one, and Create judges a
-// call with no runtime, where an empty repo reads as one left out.
+// call with no runtime, where an empty repo reads as one left out; the repo a
+// builder builds is judged like any other.
 func (c createSource) refusal() error {
 	runtime := strings.ToLower(strings.TrimSpace(c.runtime))
 	var builds string
@@ -1733,6 +1735,8 @@ func (c createSource) refusal() error {
 		builds = "runtime: " + runtime
 	case runtime == "image" && strings.TrimSpace(c.image) == "":
 		return resourcemeta.ServiceCreateImageRequired()
+	case strings.TrimSpace(c.image) == "" && strings.TrimSpace(ptr.Deref(c.repo, "")) != "" && c.repoIsRefused():
+		return resourcemeta.ServiceCreateRepoInvalid(*c.repo)
 	default:
 		return nil
 	}
@@ -1745,20 +1749,23 @@ func (c createSource) refusal() error {
 	return nil
 }
 
-// repoIsRefused reports whether the repo sent is one bex cannot clone
-// (store.ValidRepo), an empty one included, or a page of a Git host that is no
-// repository. Render answers them all alike (read live 2026-12-29, w7/116).
+// repoIsRefused reports whether the repo sent is anything but the https URL of
+// a repository on one of repoHosts: an empty one, an SSH URL, another host's,
+// or a page of a Git host that is no repository. Render answers them all alike
+// (read live 2026-12-29, w7/116). Only a new service is judged so (w7/125):
+// one already built from another host keeps deploying, and an update, GraphQL
+// and Blueprints keep taking what bex can clone.
 func (c createSource) repoIsRefused() bool {
 	if c.repo == nil {
 		return false
 	}
 	repo := withRepoScheme(*c.repo)
-	return !store.ValidRepo(repo) || namesNoRepository(repo)
+	return !store.ValidRepo(repo) || !namesRepository(repo)
 }
 
 // repoHosts are the Git hosts whose repository URLs Render's service create
-// takes.
-var repoHosts = []string{"github.com", "gitlab.com", "bitbucket.org"}
+// takes. bex can clone cursor.com's only where they are public.
+var repoHosts = []string{"github.com", "gitlab.com", "bitbucket.org", "cursor.com"}
 
 // withRepoScheme is repo with the https:// that Render's service create reads
 // into a URL of one of repoHosts sent without a scheme (read live 2026-12-29,
@@ -1770,21 +1777,23 @@ func withRepoScheme(repo string) string {
 	return repo
 }
 
-// namesNoRepository reports whether repo is a URL of one of repoHosts that is
-// no repository's: an account's page, or a folder or file page, which would
-// fail the first build at checkout. A GitLab project may sit in subgroups,
-// and "-" starts GitLab's own pages. Other hosts have no known shape.
-func namesNoRepository(repo string) bool {
-	u, err := url.Parse(appv1alpha1.GitHubHTTPSRepo(repo))
-	if err != nil {
+// namesRepository reports whether repo is the https URL of a repository on one
+// of repoHosts, and not an account's page, or a folder or file page, which
+// would fail the first build at checkout. A GitLab project may sit in
+// subgroups, and "-" starts GitLab's own pages.
+func namesRepository(repo string) bool {
+	u, err := url.Parse(repo)
+	if err != nil || u.Scheme != "https" {
 		return false
 	}
 	path := strings.Split(strings.Trim(u.Path, "/"), "/")
 	switch strings.ToLower(u.Hostname()) {
 	case "github.com", "bitbucket.org":
-		return len(path) != 2
+		return len(path) == 2
 	case "gitlab.com":
-		return len(path) < 2 || slices.Contains(path, "-")
+		return len(path) >= 2 && !slices.Contains(path, "-")
+	case "cursor.com":
+		return len(path) == 3 && path[0] == "codebase"
 	}
 	return false
 }
@@ -1832,32 +1841,18 @@ func (r createServiceRequest) judgeRegion() error {
 }
 
 // judgeAfterEnvironment is Render's service create's answer to a numInstances
-// it does not take, to a name left out or sent empty, to a bad disk, and to a
-// name in use before a secret file with no name, which it judges in that order
-// after the environment (a name in use beside a bad disk is unread):
-// an environment that names nothing answers first, in Render's words, on a
-// create that names itself too (read live 2026-12-25 to 2026-12-27, w6/m1169,
-// w6/425, w6/437). Any other name passes it, and one bex does not take, a name
-// of spaces included, Create refuses in bex's words after every other argument
-// (w6/439).
+// it does not take, to a name left out or sent empty, and to a bad disk, which
+// it judges in that order after the environment: an environment that names
+// nothing answers first, in Render's words, on a create that names itself too
+// (read live 2026-12-25 to 2026-12-27, w6/m1169, w6/425, w6/437). Any other
+// name passes it, and one bex does not take, a name of spaces included, Create
+// refuses in bex's words after every other argument (w6/439). A name in use,
+// and then a secret file with no name, are Create's to answer
+// (CreateRequest.unnamedFileAfterWrite).
 func (s *Service) judgeAfterEnvironment(ctx context.Context, r createServiceRequest) error {
 	refusal := r.countOrNameRefusal()
 	if refusal == nil {
 		refusal = r.diskRefusal()
-	}
-	if refusal == nil && slices.ContainsFunc(r.SecretFiles, func(f secretFileInput) bool { return f.Name == "" }) {
-		// Create answers a name in use on every other body.
-		shown, err := s.tenantNames(ctx)
-		if err != nil {
-			return err
-		}
-		if name := strings.TrimSpace(r.Name); shown[name] {
-			refusal = resourcemeta.ServiceCreateNameInUse(name)
-		} else {
-			// Render's words for one, though it leaves the service it began
-			// (read live 2026-12-29, w7/116); bex writes nothing.
-			refusal = resourcemeta.ServiceCreateEnvKeyRequired()
-		}
 	}
 	if refusal == nil {
 		return nil

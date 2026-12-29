@@ -23,8 +23,10 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -112,6 +114,51 @@ var _ = Describe("Build minutes exhausted (w6/m308)", func() {
 		Expect(k8sClient.Update(ctx, a)).To(Succeed())
 		reconcileN(r(), "empty-repo", 3)
 		Expect(jobExists("empty-repo")).To(BeTrue(), "the first deploy builds as any other")
+	})
+
+	// w7/125: a create Render refuses after it wrote the service leaves one with
+	// no deploy, whatever its source: nothing runs until the first one.
+	It("runs nothing for an App that waits for its first deploy, and starts it once the wait is removed", func() {
+		static := appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/bex-co/hello", Branch: "main", PublishPath: "public"}
+		for name, spec := range map[string]appv1alpha1.AppSpec{
+			"waits-repo":   {Repo: "https://github.com/bex-co/hello", Branch: "main", Builder: "dockerfile", Port: 3000},
+			"waits-image":  {Image: "nginx:1", Port: 3000, Replicas: 1},
+			"waits-cron":   {Type: appv1alpha1.TypeCronJob, Image: "nginx:1", Schedule: "0 * * * *"},
+			"waits-static": static,
+		} {
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: map[string]string{labelWorkspace: ns}, Annotations: map[string]string{
+					appv1alpha1.AnnotationReleaseGeneration:   "1",
+					appv1alpha1.AnnotationAwaitingFirstDeploy: "true",
+				}},
+				Spec: spec,
+			}
+			Expect(k8sClient.Create(ctx, app)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, app) })
+			reconcileN(r(), name, 3)
+			a := envtestApp(nn(name))
+			Expect(a.Status.Phase).To(Equal(appv1alpha1.PhasePending), name)
+			Expect(meta.FindStatusCondition(a.Status.Conditions, appv1alpha1.ConditionReady).Reason).To(Equal(appv1alpha1.ReasonAwaitingFirstDeploy), name)
+			Expect(a.Status.ReleaseGeneration).To(BeZero(), "%s adopts no release", name)
+			var jobs batchv1.JobList
+			Expect(k8sClient.List(ctx, &jobs, client.InNamespace(buildNS))).To(Succeed())
+			Expect(jobs.Items).To(BeEmpty(), name)
+			for _, child := range []client.Object{&appsv1.Deployment{}, &batchv1.CronJob{}} {
+				Expect(apierrors.IsNotFound(k8sClient.Get(ctx, nn(name), child))).To(BeTrue(), "%s has a %T", name, child)
+			}
+		}
+
+		for name, starts := range map[string]func() bool{
+			"waits-repo":  func() bool { return jobExists("waits-repo") },
+			"waits-image": func() bool { return k8sClient.Get(ctx, nn("waits-image"), &appsv1.Deployment{}) == nil },
+		} {
+			a := envtestApp(nn(name))
+			delete(a.Annotations, appv1alpha1.AnnotationAwaitingFirstDeploy)
+			a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "2"
+			Expect(k8sClient.Update(ctx, a)).To(Succeed())
+			reconcileN(r(), name, 3)
+			Expect(starts()).To(BeTrue(), "%s starts with its first deploy", name)
+		}
 	})
 
 	It("ignores a mark from an earlier month", func() {

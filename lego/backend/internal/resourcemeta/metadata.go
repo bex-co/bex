@@ -594,10 +594,12 @@ func Touch(obj metav1.Object, now time.Time) {
 // annotation: every write that opens a deploy goes through it.
 //
 // The same write moves updatedAt, as Render moves a service's when its deploy
-// is created (w34-routine/592), so no deploy trigger can leave it behind.
+// is created (w34-routine/592), so no deploy trigger can leave it behind. It
+// also ends the wait of a service created with no deploy (w7/125).
 func StampRelease(a *appv1alpha1.App, generation int64, now time.Time) {
 	metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration,
 		strconv.FormatInt(generation, 10))
+	delete(a.Annotations, appv1alpha1.AnnotationAwaitingFirstDeploy)
 	Touch(a, now)
 }
 

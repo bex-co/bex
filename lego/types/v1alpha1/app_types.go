@@ -530,6 +530,20 @@ const RepoEmptyMessage = "The Git repository is empty. Make a commit to deploy."
 // ReasonRepoEmpty is the Ready reason of an App held on an empty repository.
 const ReasonRepoEmpty = "RepoEmpty"
 
+// AnnotationAwaitingFirstDeploy marks an App whose create was refused after it
+// wrote the service, as Render's is over a secret file with no name (w7/125):
+// the service keeps its name and has no deploy, and the operator runs nothing
+// for it, whatever its source, until a release is stamped
+// (resourcemeta.StampRelease removes it).
+const AnnotationAwaitingFirstDeploy = "app.bex.co/awaiting-first-deploy"
+
+// AwaitingFirstDeployMessage is what the held App's Ready condition reads.
+const AwaitingFirstDeployMessage = "The service has no deploy yet. Deploy it to start it."
+
+// ReasonAwaitingFirstDeploy is the Ready reason of an App held by
+// AnnotationAwaitingFirstDeploy.
+const ReasonAwaitingFirstDeploy = "AwaitingFirstDeploy"
+
 // AnnotationBuildMinutesExhausted marks an App whose workspace has used its
 // plan's included pipeline minutes this month and cannot buy more: no payment
 // method, or its pipeline spend limit is reached (w6/m308, w6/m309,

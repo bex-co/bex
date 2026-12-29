@@ -2852,6 +2852,9 @@ func (s *PGStore) DeleteDisk(ctx context.Context, id string) error {
 // deletion. Because it reads committed control-plane rows, the same window
 // recomputed later yields the same number — which is what lets the invoice be
 // re-derived, and what makes the meter independent of the app cluster.
+//
+// The disk of a service that has never had a deploy has no volume yet, so it
+// counts nothing until the first one (w7/125).
 func (s *PGStore) DiskUsageForWindow(ctx context.Context, from, to time.Time) ([]DiskUsageRow, error) {
 	rows, err := s.Pool.Query(ctx,
 		`SELECT d.tenant_id, d.app_id,
@@ -2861,6 +2864,9 @@ func (s *PGStore) DiskUsageForWindow(ctx context.Context, from, to time.Time) ([
 		   FROM service_disk_sizes s
 		   JOIN service_disks d ON d.id = s.disk_id
 		  WHERE s.from_ts < $2 AND (s.to_ts IS NULL OR s.to_ts > $1)
+		    AND NOT EXISTS (
+		        SELECT 1 FROM apps a
+		         WHERE a.id = d.app_id AND NOT EXISTS (SELECT 1 FROM deploys p WHERE p.app_id = a.id))
 		  GROUP BY d.tenant_id, d.app_id`, from.UTC(), to.UTC())
 	if err != nil {
 		return nil, err

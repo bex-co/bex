@@ -840,6 +840,18 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	// pass waits on it; its end is read here, on every pass, live or not.
 	r.observeInitialDeployHook(ctx, &app)
 
+	// A service whose create left it with no deploy runs nothing until one is
+	// asked for (w7/125): no release is adopted, so nothing is built, pulled,
+	// published or scheduled. Its host answers as any other's before its first
+	// deploy.
+	if _, held := app.Annotations[appv1alpha1.AnnotationAwaitingFirstDeploy]; held {
+		if !app.Spec.Suspended {
+			r.routeFirstDeploy(ctx, &app)
+		}
+		r.setPhaseWith(ctx, &app, appv1alpha1.PhasePending, appv1alpha1.ReasonAwaitingFirstDeploy, appv1alpha1.AwaitingFirstDeployMessage, false)
+		return ctrl.Result{}, nil
+	}
+
 	// Decide the release identity before any validation/convergence gate can fail.
 	// Those gates write a Ready=False condition against this metadata generation;
 	// the control-plane deploy projector must also see the matching release
