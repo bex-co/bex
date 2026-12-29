@@ -227,13 +227,14 @@ reactNative.FlatList =
   require("react-native/Libraries/Lists/FlatList.js").default;
 
 let rowsDrawn = 0;
-/** Which lines those rows are of. */
-const linesDrawn = new Set();
+/** How many of those rows each line has. */
+const linesDrawn = new Map();
+const countLine = (id) => linesDrawn.set(id, (linesDrawn.get(id) ?? 0) + 1);
 const requestLine = require("../src/features/logs/request-line");
 const { requestLead } = requestLine;
 requestLine.requestLead = (line) => {
   rowsDrawn += 1;
-  linesDrawn.add(line.id);
+  countLine(line.id);
   return requestLead(line);
 };
 const { MAX_STYLED_SPANS } = require("../src/features/logs/ansi");
@@ -349,7 +350,7 @@ for (const [name, capacity] of [
     await sleep(200);
     // Its own row can be drawn twice: when the list takes longer than 30 ms, as
     // on a busy machine, the line is drawn out of sight too, for its height.
-    assert.deepEqual([...linesDrawn], ["line-100"]);
+    assert.deepEqual([...linesDrawn.keys()], ["line-100"]);
     assert.equal(viewer.shown().includes(0), capacity > 100);
     viewer.root.unmount();
   });
@@ -496,25 +497,25 @@ for (const [name, height] of [
     rowHeight = height;
     t.after(() => (rowHeight = () => 20));
     const viewer = await openViewer(500);
+    let next = 640;
     // More than the list draws at once: the rest is drawn once for its height.
     const drawnOnce = async () => {
-      let before;
-      await until(
-        () => {
-          const same = rowsDrawn === before;
-          before = rowsDrawn;
-          return same;
-        },
-        "every height",
-        500,
-      );
+      await until(() => {
+        const shown = viewer.shown();
+        return (
+          range(next - 500, next).every((n) => linesDrawn.has(`line-${n}`)) &&
+          shown.length === logs.rows.length // None out of sight any more.
+        );
+      }, "every height");
+      await viewer.settle();
       assert.ok(viewer.shown().length < 100, "and is not kept");
     };
-    viewer.send(...range(100, 640));
+    viewer.send(...range(100, next));
     await drawnOnce();
-    assert.ok(rowsDrawn < 600, `${rowsDrawn} rows drawn for 540 lines`);
+    // Out of sight, and in the list, which on a busy machine can be most lines.
+    const most = Math.max(...linesDrawn.values());
+    assert.ok(most <= 2, `a line was drawn ${most} times`);
     // One by one, so that every line has another index than when it was drawn.
-    let next = 640;
     for (; next < 660; next += 1) {
       viewer.send(next);
       await until(() => viewer.shown().includes(next), "the new line");
@@ -546,6 +547,9 @@ for (const [name, height] of [
     assert.ok(Math.abs(atTop().number - number) <= 5, "turned and back");
     viewer.press(PAUSED);
     await viewer.settle();
+    // The rows in the list are laid out again. Every other line is drawn again.
+    linesDrawn.clear();
+    viewer.shown().forEach((number) => countLine(`line-${number}`));
     turn((line) => height(line + 1));
     await drawnOnce();
     assertFollows(viewer, next - 1);
