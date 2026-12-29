@@ -37,7 +37,8 @@ on:
       - "dashboard/src/features/services/lib/event-reason.ts"
       # src/features/logs/__tests__/search-operators.test.ts reads this.
       - "dashboard/src/features/logs/lib/__tests__/log-search-operator-vectors.json"
-      # The codegen and scripts/check-production-schema-tests.js read this.
+      # The codegen, scripts/check-production-schema-tests.js and
+      # scripts/check-released-schema-tests.js read this.
       - "lego/backend/internal/api/testdata/schema.graphql"
       - ".github/workflows/mobile-test.yml"
   pull_request:
@@ -75,7 +76,8 @@ on:
       - "dashboard/src/features/services/lib/event-reason.ts"
       # src/features/logs/__tests__/search-operators.test.ts reads this.
       - "dashboard/src/features/logs/lib/__tests__/log-search-operator-vectors.json"
-      # The codegen and scripts/check-production-schema-tests.js read this.
+      # The codegen, scripts/check-production-schema-tests.js and
+      # scripts/check-released-schema-tests.js read this.
       - "lego/backend/internal/api/testdata/schema.graphql"
       - ".github/workflows/mobile-test.yml"
 

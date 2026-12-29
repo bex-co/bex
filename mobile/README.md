@@ -11,6 +11,13 @@ logs and metrics, cloud agent sessions, push notifications, and invites.
   schema (`lego/backend/internal/api/testdata/schema.graphql`). Run it after
   changing a `.graphql` file here or that schema; the ship gate and CI fail on
   a stale result.
+- `scripts/check-released-schema.js` holds that schema to the documents of the
+  newest `bex-mobile/vX.Y.Z` tag, which installed apps keep sending until their
+  users update. `yarn test:unit` runs it, so the ship gate and CI fail on a
+  schema change that breaks one, unless `scripts/released-schema-breaks.json`
+  names the break and the board item whose mobile release fixes it. An entry
+  the newest tag no longer fails is an error too: delete it once that release
+  is tagged.
 - `src/__tests__/backend-vocabulary.test.ts` reads the server's event types,
   statuses, service types, preconditions, session phases, push events, and usage
   meters from the Go source. It fails when the app does not know one; add the

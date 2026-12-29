@@ -1,0 +1,20 @@
+[
+  {
+    "tag": "bex-mobile/v0.3.1",
+    "document": "MobileMetricSnapshot",
+    "error": "Cannot query field \"unit\" on type \"MetricsResult\".",
+    "item": "w22/151"
+  },
+  {
+    "tag": "bex-mobile/v0.3.1",
+    "document": "MobileMetricSnapshot",
+    "error": "Cannot query field \"labels\" on type \"MetricsResult\".",
+    "item": "w22/151"
+  },
+  {
+    "tag": "bex-mobile/v0.3.1",
+    "document": "MobileMetricSnapshot",
+    "error": "Cannot query field \"values\" on type \"MetricsResult\".",
+    "item": "w22/151"
+  }
+]

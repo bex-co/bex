@@ -211,4 +211,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { newChecks };
+module.exports = { RELEASE, TAGS, newChecks };

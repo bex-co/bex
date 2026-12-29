@@ -28,8 +28,11 @@ function run(command, ...args) {
 
 const git = (...args) => run("git", ...args);
 
-/** What the schema refuses in the documents, one line each. */
-function schemaErrors(sdl, documents) {
+/**
+ * What the schema refuses in the documents: the file and place, the operation
+ * or fragment (the file for an anonymous one), and the message.
+ */
+function schemaViolations(sdl, documents) {
   // Merged, because a query and the fragments it uses can be in two files.
   const merged = concatAST(
     documents.map(({ name, text }) => parse(new Source(text, name))),
@@ -38,9 +41,30 @@ function schemaErrors(sdl, documents) {
     maxErrors: Infinity,
   }).map((error) => {
     const at = error.locations?.[0];
-    const file = error.nodes?.[0]?.loc?.source.name;
-    return `${file}:${at?.line}:${at?.column} ${error.message}`;
+    const loc = error.nodes?.[0]?.loc;
+    const definition =
+      loc &&
+      merged.definitions.find(
+        ({ loc: outer }) =>
+          outer.source === loc.source &&
+          outer.start <= loc.start &&
+          loc.end <= outer.end,
+      );
+    return {
+      file: loc?.source.name,
+      line: at?.line,
+      column: at?.column,
+      document: definition?.name?.value ?? loc?.source.name,
+      message: error.message,
+    };
   });
+}
+
+/** What the schema refuses in the documents, one line each. */
+function schemaErrors(sdl, documents) {
+  return schemaViolations(sdl, documents).map(
+    ({ file, line, column, message }) => `${file}:${line}:${column} ${message}`,
+  );
 }
 
 function mobileDocuments(commit) {
@@ -115,4 +139,10 @@ if (require.main === module) {
   }
 }
 
-module.exports = { SCHEMA, schemaErrors };
+module.exports = {
+  SCHEMA,
+  git,
+  mobileDocuments,
+  schemaErrors,
+  schemaViolations,
+};
