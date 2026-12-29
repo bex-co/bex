@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const pullsTestHead = "0123456789abcdef0123456789abcdef01234567"
@@ -86,12 +87,13 @@ func (f *fakePullsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"Draft pull requests are not supported in this repository."}],"status":"422"}`)
 			return
 		}
-		pr := map[string]any{"number": 7, "html_url": "https://github.com/octo/repo/pull/7", "state": "open", "draft": body["draft"]}
+		pr := map[string]any{"number": 7, "html_url": "https://github.com/octo/repo/pull/7", "state": "open", "draft": body["draft"], "updated_at": "2026-10-22T12:00:00Z"}
 		f.open = append(f.open, pr)
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(pr)
 	case r.Method == http.MethodPatch && r.URL.Path == "/repos/octo/repo/pulls/7":
 		f.patched = append(f.patched, decode())
+		f.open[0]["updated_at"] = "2026-10-22T12:30:00Z"
 		_ = json.NewEncoder(w).Encode(f.open[0])
 	default:
 		http.Error(w, "unexpected "+r.Method+" "+r.URL.String(), http.StatusTeapot)
@@ -143,6 +145,10 @@ func TestSyncPullRequestOpensReadyForReviewThenUpdatesWithoutChangingDraftState(
 	}
 	if len(api.patched) != 1 {
 		t.Fatalf("patches = %d, want 1", len(api.patched))
+	}
+	// The update's own answer dates the state it carries (w36/066).
+	if want := time.Date(2026, 10, 22, 12, 30, 0, 0, time.UTC); second.State != "open" || !second.UpdatedAt.Equal(want) {
+		t.Fatalf("update = %q at %v, want open at %v", second.State, second.UpdatedAt, want)
 	}
 	patch := api.patched[0]
 	if patch["title"] != "Add retries v2" || patch["body"] != "body two" || len(patch) != 2 {

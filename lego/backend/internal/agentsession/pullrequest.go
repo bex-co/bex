@@ -239,15 +239,15 @@ type PullRequestGitHub interface {
 }
 
 // PullRequestSessionStore reads the durable session and records the PR on it
-// mid-turn, and a merge's state at once, on the session or on every session
-// of the workspace that recorded the merged pull request, as it does the
-// pull request's auto-merge and merge queue. It also claims a review session's
+// mid-turn, and the state an update or a merge leaves it in at once, on the
+// session or on every session of the workspace that recorded the pull
+// request, as it does the pull request's auto-merge and merge queue. It also claims a review session's
 // one review a turn (*store.PGStore).
 type PullRequestSessionStore interface {
 	GetAgentSession(context.Context, string) (store.AgentSession, error)
 	RecordAgentSessionPullRequest(ctx context.Context, id, prURL string, prNumber int, headSHA string) error
-	RecordAgentSessionPRState(ctx context.Context, sessionID, state string, at time.Time, next *time.Time) (bool, error)
-	RecordPullRequestState(ctx context.Context, workspaceIDs []string, repo string, number int, state string, at time.Time, next *time.Time) (int, error)
+	RecordAgentSessionPRState(ctx context.Context, check store.AgentSessionPRCheck, read store.PRStateRead, at time.Time, next *time.Time) (bool, error)
+	RecordPullRequestState(ctx context.Context, workspaceIDs []string, repo string, number int, read store.PRStateRead, at time.Time, next *time.Time) (int, error)
 	RecordPullRequestMergeMarks(ctx context.Context, workspaceIDs []string, repo string, number int, autoMerge *store.PRAutoMerge, queued bool) (int, error)
 	ClaimAgentSessionReview(ctx context.Context, id string) (turn int, claimed bool, err error)
 	ReleaseAgentSessionReview(ctx context.Context, id string, turn int) error
@@ -304,11 +304,7 @@ func (p *PullRequester) Sync(ctx context.Context, req PullRequestRequest) (respo
 	case err != nil:
 		return PullRequestResponse{}, NewPullRequestError(PullRequestUpstreamError, "GitHub refused or failed the pull request request")
 	}
-	// Persist immediately so REST/GraphQL/MCP show the PR mid-turn. The PR
-	// exists on GitHub either way; a failed write is only logged.
-	if recErr := p.Sessions.RecordAgentSessionPullRequest(ctx, session.ID, result.HTMLURL, result.Number, result.HeadSHA); recErr != nil {
-		log.Printf("agent-session pull request: record on session failed (session=%s pr=%s): %v", session.ID, result.HTMLURL, recErr)
-	}
+	p.recordDelivered(ctx, target, result.PullRequest, result.HeadSHA)
 	return PullRequestResponse{URL: result.HTMLURL, Number: result.Number, Created: result.Created, Draft: result.Draft, HeadSHA: result.HeadSHA}, nil
 }
 
@@ -364,10 +360,26 @@ func (p *PullRequester) fastForwardTakenOver(ctx context.Context, target pullReq
 	case err != nil:
 		return PullRequestResponse{}, NewPullRequestError(PullRequestUpstreamError, "GitHub refused or failed the pull request branch update")
 	}
-	if recErr := p.Sessions.RecordAgentSessionPullRequest(ctx, session.ID, pr.HTMLURL, pr.Number, sha); recErr != nil {
-		log.Printf("agent-session pull request: record taken-over head failed (session=%s pr=%s): %v", session.ID, pr.HTMLURL, recErr)
-	}
+	p.recordDelivered(ctx, target, pr.PullRequest, sha)
 	return PullRequestResponse{URL: pr.HTMLURL, Number: pr.Number, Draft: pr.Draft, HeadSHA: sha, TakenOver: true}, nil
+}
+
+// recordDelivered persists the pull request the verb opened or updated at
+// once, so REST/GraphQL/MCP show it mid-turn, and that it is open: bex may
+// have read it as closed before someone reopened it, and tells later turns
+// what it recorded (w36/066). A state this corrects is due a read at once. The
+// pull request exists on GitHub either way; a failed write is only logged.
+func (p *PullRequester) recordDelivered(ctx context.Context, target pullRequestTarget, pr github.PullRequest, headSHA string) {
+	session := target.session
+	err := p.Sessions.RecordAgentSessionPullRequest(ctx, session.ID, pr.HTMLURL, pr.Number, headSHA)
+	if err == nil && pr.State == store.PRStateOpen {
+		now := p.now()
+		_, err = p.Sessions.RecordPullRequestState(ctx, []string{session.WorkspaceID}, target.repository, pr.Number,
+			store.PRStateRead{State: store.PRStateOpen, UpdatedAt: pr.UpdatedAt}, now, &now)
+	}
+	if err != nil {
+		log.Printf("agent-session pull request: record on session failed (session=%s pr=%s): %v", session.ID, pr.HTMLURL, err)
+	}
 }
 
 // pullRequestTarget is what both PR-side verbs act on, all of it read from the

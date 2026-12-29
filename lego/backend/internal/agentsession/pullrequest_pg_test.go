@@ -92,6 +92,13 @@ func TestPGPullRequestVerbRecordsThePRMidTurn(t *testing.T) {
 	if row.Phase != "running" || row.PRURL != created.URL || row.PRNumber != created.Number || row.HeadSHA != created.HeadSHA {
 		t.Fatalf("mid-turn session row = %+v, want the PR %+v while running", row, created)
 	}
+	// w36/066: bex read the pull request as closed and never reads it again;
+	// someone reopened it. The update the verb makes says it is open, and the
+	// reconciler is due to read it at once.
+	closed := store.PRStateRead{State: store.PRStateClosed, UpdatedAt: forge.prs["bex-agent/task-1"].UpdatedAt.Add(-120 * time.Hour)}
+	if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET pr_state='closed', pr_updated_at=$2, pr_next_check_at=NULL WHERE id=$1`, session.ID, closed.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
 	for _, body := range []string{"## Summary\nsecond", forge.bodies[created.Number] + "\nthird"} {
 		updated, err := p.Sync(ctx, request("Add retries", body))
 		if err != nil {
@@ -100,6 +107,17 @@ func TestPGPullRequestVerbRecordsThePRMidTurn(t *testing.T) {
 		if updated.Created || updated.Number != created.Number {
 			t.Fatalf("update = %+v, want PR #%d reused", updated, created.Number)
 		}
+	}
+	var dueNow bool
+	if err := pool.QueryRow(ctx, `SELECT pr_next_check_at <= now() + interval '1 minute' FROM agent_sessions WHERE id=$1`, session.ID).Scan(&dueNow); err != nil || !dueNow {
+		t.Fatalf("the reopened pull request is not due a read: %v %v", dueNow, err)
+	}
+	if row, err = pg.GetAgentSession(ctx, session.ID); err != nil || row.PRState != store.PRStateOpen || row.PRStateAt == nil {
+		t.Fatalf("after updating a reopened pull request = %q %v, %v; want open", row.PRState, row.PRStateAt, err)
+	}
+	// The close, delivered late, is older than that answer.
+	if n, err := pg.RecordPullRequestState(ctx, []string{tenant.ID}, "octo/repo", created.Number, closed, time.Now(), nil); err != nil || n != 0 {
+		t.Fatalf("a late close took %d, %v", n, err)
 	}
 	final := forge.bodies[created.Number]
 	if strings.Count(final, PullRequestFooterMarker) != 1 || !strings.HasSuffix(final, "[view session](https://dashboard.bex.co/agents/"+session.ID+")") {

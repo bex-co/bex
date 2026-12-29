@@ -55,11 +55,11 @@ func (credentialSessions) RecordAgentSessionPullRequest(context.Context, string,
 	return nil
 }
 
-func (credentialSessions) RecordPullRequestState(context.Context, []string, string, int, string, time.Time, *time.Time) (int, error) {
+func (credentialSessions) RecordPullRequestState(context.Context, []string, string, int, store.PRStateRead, time.Time, *time.Time) (int, error) {
 	return 0, nil
 }
 
-func (credentialSessions) RecordAgentSessionPRState(context.Context, string, string, time.Time, *time.Time) (bool, error) {
+func (credentialSessions) RecordAgentSessionPRState(context.Context, store.AgentSessionPRCheck, store.PRStateRead, time.Time, *time.Time) (bool, error) {
 	return true, nil
 }
 

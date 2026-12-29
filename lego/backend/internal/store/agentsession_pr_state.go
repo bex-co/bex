@@ -79,20 +79,43 @@ func scanAgentSessionPRCheck(row pgx.Row) (AgentSessionPRCheck, error) {
 	return out, err
 }
 
-// RecordAgentSessionPRState sets a session's pull request state as read at
-// at, and when to read it next (nil: never). pr_state_at moves only when the
-// state changes, and a merged or closed one drops its auto-merge and merge
-// queue marks, as GitHub does. It reports a change.
-func (s *PGStore) RecordAgentSessionPRState(ctx context.Context, sessionID, state string, at time.Time, next *time.Time) (bool, error) {
+// PRStateRead is a pull request's state in one answer or delivery of GitHub's.
+type PRStateRead struct {
+	State string
+	// UpdatedAt is the pull request's updated_at there. Closing, reopening and
+	// merging all move it, so of two reads the one with the later UpdatedAt is
+	// newer, in whichever order they reach bex (w36/066).
+	UpdatedAt time.Time
+}
+
+// RecordAgentSessionPRState records what a read of a session's pull request
+// answered, at at, and when to read it next (nil: never). check is the session
+// as it was before the read; one that records another pull request by now is
+// left alone. pr_state_at moves only when the state changes, and a merged or
+// closed one drops its auto-merge and merge queue marks, as GitHub does. It
+// reports a change.
+//
+// Merged is final. Any other state gives way only to a newer one: a read from
+// before it changes nothing, and one of the same second (GitHub's times have
+// no finer unit) counts unless the state changed while GitHub was asked.
+func (s *PGStore) RecordAgentSessionPRState(ctx context.Context, check AgentSessionPRCheck, read PRStateRead, at time.Time, next *time.Time) (bool, error) {
 	var changed bool
 	err := s.Pool.QueryRow(ctx, `
-		WITH prior AS (SELECT pr_state FROM agent_sessions WHERE id = $1 AND pr_number > 0 FOR UPDATE)
-		UPDATE agent_sessions a SET pr_state = $2, pr_next_check_at = $4,
-		       pr_state_at = CASE WHEN prior.pr_state <> $2 THEN $3 ELSE a.pr_state_at END,
-		       pr_auto_merge = CASE WHEN $2 = 'open' THEN a.pr_auto_merge END,
-		       pr_merge_queued = a.pr_merge_queued AND $2 = 'open'
+		WITH prior AS (
+			SELECT pr_state, pr_updated_at FROM agent_sessions
+			WHERE id = $1 AND pr_number = $2 AND pr_number > 0 FOR UPDATE)
+		UPDATE agent_sessions a SET pr_state = $3, pr_next_check_at = $6,
+		       pr_updated_at = greatest(prior.pr_updated_at, $4),
+		       pr_state_at = CASE WHEN prior.pr_state <> $3 THEN $5 ELSE a.pr_state_at END,
+		       pr_auto_merge = CASE WHEN $3 = 'open' THEN a.pr_auto_merge END,
+		       pr_merge_queued = a.pr_merge_queued AND $3 = 'open'
 		FROM prior WHERE a.id = $1
-		RETURNING prior.pr_state <> $2`, sessionID, state, at, next).Scan(&changed)
+		  AND ($3 = 'merged' OR prior.pr_state = $3
+		       OR prior.pr_state <> 'merged'
+		          AND (prior.pr_updated_at IS NULL OR prior.pr_updated_at < $4
+		               OR prior.pr_updated_at = $4 AND prior.pr_state = $7))
+		RETURNING prior.pr_state <> $3`,
+		check.SessionID, check.PRNumber, read.State, read.UpdatedAt, at, next, check.PRState).Scan(&changed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -102,19 +125,31 @@ func (s *PGStore) RecordAgentSessionPRState(ctx context.Context, sessionID, stat
 	return changed, nil
 }
 
-// RecordPullRequestState applies a GitHub pull_request delivery: every session
-// in workspaceIDs whose pull request is repo#number and whose state differs
-// takes state, changed at at, next read at next (nil: never), dropping its
-// auto-merge and merge queue marks when it is merged or closed. It returns how
-// many changed.
-func (s *PGStore) RecordPullRequestState(ctx context.Context, workspaceIDs []string, repo string, number int, state string, at time.Time, next *time.Time) (int, error) {
-	tag, err := s.Pool.Exec(ctx, `UPDATE agent_sessions SET pr_state = $4, pr_state_at = $5, pr_next_check_at = $6,
+// RecordPullRequestState records a pull request's state from a GitHub delivery
+// or a write's answer: every session in workspaceIDs whose pull request is
+// repo#number takes it, changed at at, next read at next (nil: never),
+// dropping its auto-merge and merge queue marks when it is merged or closed.
+// It returns how many took it.
+//
+// As in RecordAgentSessionPRState, merged is final and an older read changes
+// nothing. A delivery does not say which of two states of the same second came
+// last, so that one keeps the state and has GitHub asked at once.
+func (s *PGStore) RecordPullRequestState(ctx context.Context, workspaceIDs []string, repo string, number int, read PRStateRead, at time.Time, next *time.Time) (int, error) {
+	const recorded = ` WHERE workspace_id = ANY($1) AND repo = lower($2) AND pr_number = $3 AND pr_number > 0 AND pr_state <> 'merged'`
+	tag, err := s.Pool.Exec(ctx, `UPDATE agent_sessions SET pr_state = $4,
+		       pr_updated_at = greatest(pr_updated_at, $5),
+		       pr_state_at = CASE WHEN pr_state <> $4 THEN $6 ELSE pr_state_at END,
+		       pr_next_check_at = CASE WHEN pr_state <> $4 THEN $7 ELSE pr_next_check_at END,
 		       pr_auto_merge = CASE WHEN $4 = 'open' THEN pr_auto_merge END,
-		       pr_merge_queued = pr_merge_queued AND $4 = 'open'
-		WHERE workspace_id = ANY($1) AND repo = $2 AND pr_number = $3 AND pr_number > 0 AND pr_state <> $4`,
-		workspaceIDs, repo, number, state, at, next)
+		       pr_merge_queued = pr_merge_queued AND $4 = 'open'`+recorded+`
+		  AND ($4 = 'merged' OR pr_updated_at IS NULL OR pr_updated_at < $5)`,
+		workspaceIDs, repo, number, read.State, read.UpdatedAt, at, next)
 	if err != nil {
 		return 0, fmt.Errorf("record pull request state: %w", err)
+	}
+	if _, err := s.Pool.Exec(ctx, `UPDATE agent_sessions SET pr_next_check_at = $6`+recorded+` AND pr_state <> $4 AND pr_updated_at = $5`,
+		workspaceIDs, repo, number, read.State, read.UpdatedAt, at); err != nil {
+		return 0, fmt.Errorf("recheck pull request state: %w", err)
 	}
 	return int(tag.RowsAffected()), nil
 }

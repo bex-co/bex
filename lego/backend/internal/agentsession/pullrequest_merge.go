@@ -634,13 +634,14 @@ func (p *PullRequester) actedOnPullRequest(ctx context.Context, req MintRequest,
 // so a failed write is only logged.
 func (p *PullRequester) recordMerged(ctx context.Context, target stateTarget) {
 	session, number, now := target.session, target.number, p.now()
+	merged := store.PRStateRead{State: store.PRStateMerged}
 	if !target.other() {
-		if _, err := p.Sessions.RecordAgentSessionPRState(ctx, session.ID, store.PRStateMerged, now, nil); err != nil {
+		if _, err := p.Sessions.RecordAgentSessionPRState(ctx, store.AgentSessionPRCheck{SessionID: session.ID, PRNumber: number}, merged, now, nil); err != nil {
 			log.Printf("agent-session pull request merge: record merged state failed (session=%s): %v", session.ID, err)
 		}
 		return
 	}
-	if _, err := p.Sessions.RecordPullRequestState(ctx, []string{session.WorkspaceID}, target.repository, number, store.PRStateMerged, now, nil); err != nil {
+	if _, err := p.Sessions.RecordPullRequestState(ctx, []string{session.WorkspaceID}, target.repository, number, merged, now, nil); err != nil {
 		log.Printf("agent-session pull request merge: record merged state of %s#%d failed (session=%s): %v", target.repository, number, session.ID, err)
 	}
 }

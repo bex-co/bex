@@ -64,4 +64,4 @@ Each definition-of-done item, checked at `afe1d80f44`:
 2. `agent-context-budget.py` (root `AGENTS.md` 2,530 B, descriptions 6,135 B, both under the baseline), `skill-layout-validate.sh` and `docs-links-validate.sh` pass here. The driver's `npm test` and the backend's and CLI's `go test ./...` pass in CI at `268d09432d`. This machine's own `npm test` did not finish within 500 s; the one failure until then was a test that reads git's message in English, and its file passes under `LC_ALL=C.UTF-8`.
 3. No upstream-bound text was changed by hand ([t006](done/t006.md), step 1).
 4. The measured settings went to w36/039, w36/040, w36/043 and w36/044.
-5. The live session answered a review comment as turn 3 ([t006](done/t006.md#the-review-comment-2026-12-29-utc)). That walk filed [w36/066](../../066.md).
+5. The live session answered a review comment as turn 3 ([t006](done/t006.md#the-review-comment-2026-12-29-utc)). That walk filed [w36/066](../066.md).

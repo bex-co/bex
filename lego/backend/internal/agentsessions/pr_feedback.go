@@ -17,6 +17,7 @@ limitations under the License.
 package agentsessions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -136,6 +137,7 @@ type PRSessions interface {
 
 // PRFeedbackStore is the durable seam (*store.PGStore).
 type PRFeedbackStore interface {
+	pullRequestStates
 	FindAgentSessionForPullRequest(ctx context.Context, workspaceIDs []string, repo string, prNumber int) (store.AgentSession, error)
 	HasPullRequestReviewFrom(ctx context.Context, workspaceIDs []string, repo string, prNumber int, sourceKey string) (bool, error)
 	FindAgentSessionsForHead(ctx context.Context, workspaceIDs []string, repo, sha string) ([]store.AgentSession, error)
@@ -213,6 +215,7 @@ type feedbackEvent struct {
 	Issue struct {
 		Number      int             `json:"number"`
 		State       string          `json:"state"`
+		UpdatedAt   time.Time       `json:"updated_at"`
 		PullRequest json.RawMessage `json:"pull_request"`
 	} `json:"issue"`
 	// issue_comment and pull_request_review_comment
@@ -236,9 +239,10 @@ type feedbackEvent struct {
 		User  ghUser `json:"user"`
 	} `json:"review"`
 	PullRequest struct {
-		Number int    `json:"number"`
-		State  string `json:"state"`
-		Merged bool   `json:"merged"`
+		Number    int       `json:"number"`
+		State     string    `json:"state"`
+		Merged    bool      `json:"merged"`
+		UpdatedAt time.Time `json:"updated_at"`
 	} `json:"pull_request"`
 	// check_suite
 	CheckSuite struct {
@@ -383,6 +387,10 @@ func inlineLocation(path string, line int, url string) string {
 // that works on the pull request, else a `/bex` comment starts a session that
 // takes it over. A session that is archived, canceled or canceling no longer
 // works on it.
+//
+// The delivery says the pull request is open, which is recorded before the
+// feedback is queued: the turn that answers it must not be told that a
+// pull request reopened since bex last read it is closed (w36/066).
 func (f *PRFeedback) handleHuman(ctx context.Context, ev feedbackEvent, workspaceIDs []string, in humanInput) (int, error) {
 	if in.author.Type != "User" || in.author.Login == "" || in.author.ID == 0 {
 		return 0, nil // a Bot, the agent's own replies included, never steers or starts a session
@@ -393,6 +401,10 @@ func (f *PRFeedback) handleHuman(ctx context.Context, ev feedbackEvent, workspac
 	session, err := f.Store.FindAgentSessionForPullRequest(ctx, workspaceIDs, ev.Repository.FullName, in.number)
 	switch {
 	case err == nil && sessionTakesFeedback(session):
+		open := store.PRStateRead{State: store.PRStateOpen, UpdatedAt: cmp.Or(ev.Issue.UpdatedAt, ev.PullRequest.UpdatedAt)}
+		if err := recordPullRequestState(ctx, f.Store, workspaceIDs, ev.Repository.FullName, in.number, open, f.now()); err != nil {
+			return 0, err
+		}
 		return f.queueHuman(ctx, ev, session, in)
 	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return 0, err
@@ -538,6 +550,9 @@ func (f *PRFeedback) queueCIFailure(ctx context.Context, ev feedbackEvent, works
 	onBase := map[string]map[string]string{} // base branch → failing check → its commit there
 	queued := 0
 	for _, s := range sessions {
+		if s.PRState == store.PRStateClosed {
+			f.rereadClosed(ctx, ev.Installation.ID, owner, repo, s)
+		}
 		base := suiteBaseRef(ev.CheckSuite.PullRequests, s.PRNumber)
 		failing, read := onBase[base]
 		if !read {
@@ -563,6 +578,20 @@ func (f *PRFeedback) queueCIFailure(ctx context.Context, ev feedbackEvent, works
 		queued += n
 	}
 	return queued, nil
+}
+
+// rereadClosed asks GitHub whether a pull request bex last read as closed was
+// reopened, which a check suite does not say, before a CI failure on it starts
+// a turn (w36/066). One it cannot read keeps its last known state.
+func (f *PRFeedback) rereadClosed(ctx context.Context, installationID int64, owner, repo string, s store.AgentSession) {
+	pr, err := f.GitHub.GetPullRequest(ctx, installationID, owner, repo, s.PRNumber)
+	if err == nil {
+		err = recordPullRequestState(ctx, f.Store, []string{s.WorkspaceID}, s.Repo, s.PRNumber,
+			store.PRStateRead{State: prStateOf(pr.State, pr.Merged), UpdatedAt: pr.UpdatedAt}, f.now())
+	}
+	if err != nil {
+		log.Printf("agent-session CI feedback: %s %s/%s#%d left as closed: %v", s.ID, owner, repo, s.PRNumber, err)
+	}
 }
 
 // baseReadBudget bounds failingOnBase: the comparison runs inside a GitHub

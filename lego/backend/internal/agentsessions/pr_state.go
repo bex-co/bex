@@ -34,9 +34,9 @@ import (
 // A session's pull request state (Devin's pr_state) is read from GitHub by a
 // reconciler on every replica, so it needs no webhook event the App may not be
 // subscribed to; a pull_request delivery, when the App sends one, updates it
-// at once (ADR094 D7). An open one's auto-merge (who armed it, when, and its
-// method) and merge queue are read with it, as Devin Review's merge bar shows
-// them (w10/047).
+// at once (ADR094 D7), and so does the feedback a reopened one gets (w36/066).
+// An open one's auto-merge (who armed it, when, and its method) and merge
+// queue are read with it, as Devin Review's merge bar shows them (w10/047).
 const (
 	prStateTick        = time.Minute
 	prStateBatch       = 50
@@ -72,11 +72,25 @@ func nextPRCheck(state string, changedAt, now time.Time) *time.Time {
 	return &next
 }
 
+// pullRequestStates records a pull request's state on every session of the
+// workspaces that recorded it (*store.PGStore).
+type pullRequestStates interface {
+	RecordPullRequestState(ctx context.Context, workspaceIDs []string, repo string, number int, read store.PRStateRead, at time.Time, next *time.Time) (int, error)
+}
+
+// recordPullRequestState records read, made now, on the sessions in
+// workspaceIDs whose pull request is repo#number, with their next check.
+func recordPullRequestState(ctx context.Context, st pullRequestStates, workspaceIDs []string, repo string, number int, read store.PRStateRead, now time.Time) error {
+	now = now.UTC()
+	_, err := st.RecordPullRequestState(ctx, workspaceIDs, repo, number, read, now, nextPRCheck(read.State, now, now))
+	return err
+}
+
 // PRStateStore is the durable seam (*store.PGStore).
 type PRStateStore interface {
+	pullRequestStates
 	ClaimAgentSessionPRChecks(ctx context.Context, now time.Time, retry time.Duration, limit int) ([]store.AgentSessionPRCheck, error)
-	RecordAgentSessionPRState(ctx context.Context, sessionID, state string, at time.Time, next *time.Time) (bool, error)
-	RecordPullRequestState(ctx context.Context, workspaceIDs []string, repo string, number int, state string, at time.Time, next *time.Time) (int, error)
+	RecordAgentSessionPRState(ctx context.Context, check store.AgentSessionPRCheck, read store.PRStateRead, at time.Time, next *time.Time) (bool, error)
 	RecordPullRequestMergeMarks(ctx context.Context, workspaceIDs []string, repo string, number int, autoMerge *store.PRAutoMerge, queued bool) (int, error)
 	GetGitConnectionByOwner(ctx context.Context, workspaceID, accountLogin string) (store.GitConnection, error)
 }
@@ -182,7 +196,7 @@ func (p *PRStates) read(ctx context.Context, read prRead) error {
 	if state == read.check.PRState && read.check.PRStateAt != nil {
 		changedAt = *read.check.PRStateAt
 	}
-	if _, err := p.Store.RecordAgentSessionPRState(ctx, read.check.SessionID, state, now, nextPRCheck(state, changedAt, now)); err != nil || state != store.PRStateOpen {
+	if _, err := p.Store.RecordAgentSessionPRState(ctx, read.check, store.PRStateRead{State: state, UpdatedAt: pr.UpdatedAt}, now, nextPRCheck(state, changedAt, now)); err != nil || state != store.PRStateOpen {
 		return err
 	}
 	p.readMergeMarks(ctx, read, pr)
@@ -224,8 +238,6 @@ func (p *PRStates) HandlePullRequestEvent(ctx context.Context, body []byte, work
 	if err != nil {
 		return nil
 	}
-	now := p.now().UTC()
-	state := prStateOf(ev.PullRequest.State, ev.PullRequest.Merged)
-	_, err = p.Store.RecordPullRequestState(ctx, workspaceIDs, repo, ev.PullRequest.Number, state, now, nextPRCheck(state, now, now))
-	return err
+	return recordPullRequestState(ctx, p.Store, workspaceIDs, repo, ev.PullRequest.Number,
+		store.PRStateRead{State: prStateOf(ev.PullRequest.State, ev.PullRequest.Merged), UpdatedAt: ev.PullRequest.UpdatedAt}, p.now())
 }

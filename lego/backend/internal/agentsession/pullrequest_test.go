@@ -25,6 +25,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -325,7 +326,7 @@ func (f *fakeForge) SyncPullRequest(_ context.Context, _ int64, owner, repo, hea
 		if draft && f.noDrafts {
 			return github.PullRequestSyncResult{}, github.ErrDraftNotSupported
 		}
-		pr = &github.PullRequest{Number: 40 + len(f.prs) + 1, State: "open", Draft: draft}
+		pr = &github.PullRequest{Number: 40 + len(f.prs) + 1, State: "open", Draft: draft, UpdatedAt: time.Date(2026, 12, 29, 4, 9, 47, 0, time.UTC)}
 		pr.HTMLURL = "https://github.com/" + owner + "/" + repo + "/pull/" + strconv.Itoa(pr.Number)
 		f.prs[head] = pr
 		created = true
@@ -339,11 +340,13 @@ type prSessions struct {
 	session  store.AgentSession
 	recorded int
 	// states records each pull request state written, and stateErr fails it;
-	// repoStates records each state written on every session of a workspace
-	// that recorded a pull request ("<workspace> <repo>#<n> <state>").
+	// repoStates records each merge written on every session of a workspace
+	// that recorded a pull request ("<workspace> <repo>#<n> <state>"), and
+	// opened each pull request the verb found open, with GitHub's updated_at.
 	states     []string
 	stateErr   error
 	repoStates []string
+	opened     []string
 	// marks records each auto-merge and merge queue written on every session
 	// of a workspace that recorded a pull request ("<workspace> <repo>#<n>
 	// <marks>", w10/047), and marksErr fails it.
@@ -397,31 +400,39 @@ func (s *prSessions) RecordPullRequestMergeMarks(_ context.Context, workspaceIDs
 	return 1, nil
 }
 
-func (s *prSessions) RecordPullRequestState(_ context.Context, workspaceIDs []string, repo string, number int, state string, _ time.Time, next *time.Time) (int, error) {
+func (s *prSessions) RecordPullRequestState(_ context.Context, workspaceIDs []string, repo string, number int, read store.PRStateRead, at time.Time, next *time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stateErr != nil {
 		return 0, s.stateErr
 	}
+	entry := fmt.Sprintf("%s %s#%d %s", strings.Join(workspaceIDs, ","), repo, number, read.State)
+	if read.State == store.PRStateOpen {
+		if next == nil || !next.Equal(at) {
+			return 0, errors.New("a pull request that turns out open is read again at once")
+		}
+		s.opened = append(s.opened, entry+" "+read.UpdatedAt.Format(time.RFC3339))
+		return 1, nil
+	}
 	if next != nil {
 		return 0, errors.New("a merged pull request is never read again")
 	}
-	s.repoStates = append(s.repoStates, fmt.Sprintf("%s %s#%d %s", strings.Join(workspaceIDs, ","), repo, number, state))
+	s.repoStates = append(s.repoStates, entry)
 	return 1, nil
 }
 
-func (s *prSessions) RecordAgentSessionPRState(_ context.Context, id, state string, _ time.Time, next *time.Time) (bool, error) {
+func (s *prSessions) RecordAgentSessionPRState(_ context.Context, check store.AgentSessionPRCheck, read store.PRStateRead, _ time.Time, next *time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stateErr != nil {
 		return false, s.stateErr
 	}
-	if id != s.session.ID || next != nil {
+	if check.SessionID != s.session.ID || check.PRNumber != s.session.PRNumber || next != nil {
 		return false, store.ErrNotFound
 	}
-	s.states = append(s.states, state)
-	changed := s.session.PRState != state
-	s.session.PRState = state
+	s.states = append(s.states, read.State)
+	changed := s.session.PRState != read.State
+	s.session.PRState = read.State
 	return changed, nil
 }
 
@@ -515,6 +526,10 @@ func TestPullRequesterCreatesThenUpdatesTheSamePullRequestWithOneFooter(t *testi
 	}
 	if !strings.HasPrefix(final, "## Summary\nfirst") || !strings.Contains(final, "third edit") {
 		t.Fatalf("agent body lost: %s", final)
+	}
+	// Each answer says the pull request is open, dated by GitHub (w36/066).
+	if open := "tea-a octo/repo#41 open 2026-12-29T04:09:47Z"; !slices.Equal(sessions.opened, []string{open, open, open}) {
+		t.Fatalf("recorded open %q, want each answer as %q", sessions.opened, open)
 	}
 	if sessions.recorded != 3 || sessions.session.PRNumber != first.Number || sessions.session.PRURL != first.URL || sessions.session.Phase != "running" {
 		t.Fatalf("session record = %+v (recorded %d)", sessions.session, sessions.recorded)

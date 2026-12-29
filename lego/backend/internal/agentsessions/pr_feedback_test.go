@@ -50,6 +50,19 @@ type fakeFeedbackStore struct {
 	// reviews are the comments that started a review session, as
 	// "<repo>#<n> <source key>" (ADR047 D11).
 	reviews []string
+	// prStates records each RecordPullRequestState call and how much was
+	// queued before it; prStateErr fails it.
+	prStates   []string
+	prStateErr error
+}
+
+func (f *fakeFeedbackStore) RecordPullRequestState(_ context.Context, ws []string, repo string, n int, read store.PRStateRead, at time.Time, next *time.Time) (int, error) {
+	nextIn := "never"
+	if next != nil {
+		nextIn = next.Sub(at).String()
+	}
+	f.prStates = append(f.prStates, fmt.Sprintf("%v %s#%d=%s at %s, next in %s, %d queued", ws, repo, n, read.State, read.UpdatedAt.Format(time.RFC3339), nextIn, len(f.queued)))
+	return 1, f.prStateErr
 }
 
 func (f *fakeFeedbackStore) HasPullRequestReviewFrom(_ context.Context, _ []string, repo string, n int, sourceKey string) (bool, error) {
@@ -729,5 +742,107 @@ func TestStoredClipDropsNulAndInvalidUTF8(t *testing.T) {
 	got := truncateFeedback(long)
 	if !core.ValidText(got) || !strings.HasSuffix(got, "[truncated]") {
 		t.Fatalf("long clipped body is not storable text with its marker: %q", got[:20])
+	}
+}
+
+// w36/066: a comment or review on an open pull request a session works on
+// records it as open, dated by GitHub, before the feedback is queued, so the
+// turn it starts is told so whatever bex had read last. A person who may not
+// steer still shows the state; a delivery nothing takes records nothing.
+func TestPRFeedbackRecordsThePullRequestOpenBeforeQueuing(t *testing.T) {
+	const updatedAt = "2026-11-12T11:59:50Z"
+	const open = "[tea-a tea-b] bex-co/app#7=open at " + updatedAt + ", next in 5m0s, 0 queued"
+	dated := func(body []byte, object string) []byte {
+		var ev map[string]any
+		_ = json.Unmarshal(body, &ev)
+		ev[object].(map[string]any)["updated_at"] = updatedAt
+		raw, _ := json.Marshal(ev)
+		return raw
+	}
+	review, _ := json.Marshal(map[string]any{
+		"action": "submitted", "installation": map[string]any{"id": 42},
+		"repository":   map[string]any{"full_name": "bex-co/app"},
+		"pull_request": map[string]any{"number": 7, "state": "open"},
+		"review": map[string]any{"id": 55, "body": "two nits", "state": "commented", "html_url": "https://github.com/r/55",
+			"user": map[string]any{"login": "alice-gh", "id": 101, "type": "User"}},
+	})
+	for _, tc := range []struct {
+		name, event string
+		body        []byte
+		change      func(*store.AgentSession)
+		want        []string
+		queued      int
+	}{
+		{name: "a comment", event: "issue_comment", body: dated(commentEvent("alice-gh", 101, "User", "one more thing"), "issue"), want: []string{open}, queued: 1},
+		{name: "a review", event: "pull_request_review", body: dated(review, "pull_request"), want: []string{open}, queued: 1},
+		{name: "a comment by someone who may not steer", event: "issue_comment", body: dated(commentEvent("rita", 303, "User", "hm"), "issue"), want: []string{open}},
+		{name: "a bot's comment", event: "issue_comment", body: dated(commentEvent("ci[bot]", 999, "Bot", "hm"), "issue")},
+		{name: "a canceled session", event: "issue_comment", body: dated(commentEvent("alice-gh", 101, "User", "x"), "issue"),
+			change: func(s *store.AgentSession) { s.Phase = PhaseCanceled }},
+		{name: "another workspace's session", event: "issue_comment", body: dated(commentEvent("alice-gh", 101, "User", "x"), "issue"),
+			change: func(s *store.AgentSession) { s.WorkspaceID = "tea-c" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, st, _, _ := feedbackFixture()
+			st.session.PRState = store.PRStateClosed
+			if tc.change != nil {
+				tc.change(&st.session)
+			}
+			n, err := f.HandlePRFeedback(context.Background(), tc.event, tc.body, []string{"tea-a", "tea-b"})
+			if err != nil || n != tc.queued {
+				t.Fatalf("queued %d, err %v; want %d", n, err, tc.queued)
+			}
+			if !slices.Equal(st.prStates, tc.want) {
+				t.Fatalf("recorded %q, want %q", st.prStates, tc.want)
+			}
+		})
+	}
+
+	// A state that cannot be stored queues nothing: the delivery is retried.
+	f, st, _, _ := feedbackFixture()
+	st.prStateErr = errors.New("db down")
+	if n, err := f.HandlePRFeedback(context.Background(), "issue_comment", commentEvent("alice-gh", 101, "User", "x"), []string{"tea-a"}); err == nil || n != 0 || len(st.queued) != 0 {
+		t.Fatalf("queued %d (%v), err %v; want the store's failure", n, st.queued, err)
+	}
+}
+
+// w36/066: a check suite does not say whether its pull request is open, so a
+// CI failure on one bex last read as closed asks GitHub before the turn is
+// queued. One read as open is not asked, and a failed read keeps the state
+// and still queues the failure.
+func TestPRFeedbackCIFailureRereadsAClosedPullRequest(t *testing.T) {
+	ev, _ := json.Marshal(map[string]any{
+		"action": "completed", "installation": map[string]any{"id": 42},
+		"repository":  map[string]any{"full_name": "Bex-Co/App"},
+		"check_suite": map[string]any{"id": 77, "head_sha": "0123456789abcdef0123", "conclusion": "failure", "pull_requests": []any{map[string]any{"number": 7}}},
+	})
+	reopened := prDetail("open", false)
+	reopened.UpdatedAt = feedbackNow.Add(-time.Minute)
+	merged := prDetail("closed", true)
+	merged.UpdatedAt = reopened.UpdatedAt
+	for _, tc := range []struct {
+		name, stored string
+		pr           github.PullRequestDetail
+		readErr      error
+		want         []string
+	}{
+		{name: "reopened", stored: store.PRStateClosed, pr: reopened, want: []string{"[tea-a] bex-co/app#7=open at 2026-11-12T11:59:00Z, next in 5m0s, 0 queued"}},
+		{name: "merged since", stored: store.PRStateClosed, pr: merged, want: []string{"[tea-a] bex-co/app#7=merged at 2026-11-12T11:59:00Z, next in never, 0 queued"}},
+		{name: "unreadable", stored: store.PRStateClosed, readErr: errors.New("github: 404")},
+		{name: "read as open", stored: store.PRStateOpen, pr: reopened},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, st, gh, _ := feedbackFixture()
+			st.session.PRState = tc.stored
+			st.headHits = []store.AgentSession{st.session}
+			gh.runs = []github.CheckRun{{Name: "lint", Conclusion: "failure"}}
+			gh.pr, gh.prErr = tc.pr, tc.readErr
+			if n, err := f.HandlePRFeedback(context.Background(), "check_suite", ev, []string{"tea-a", "tea-b"}); n != 1 || err != nil {
+				t.Fatalf("queued %d, err %v", n, err)
+			}
+			if !slices.Equal(st.prStates, tc.want) {
+				t.Fatalf("recorded %q, want %q", st.prStates, tc.want)
+			}
+		})
 	}
 }

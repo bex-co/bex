@@ -43,8 +43,9 @@ type fakePRStateStore struct {
 	next        map[string]*time.Time
 	connections map[string]int64 // workspace/owner -> installation
 	lookups     int
-	byPR        []string // RecordPullRequestState calls
-	marks       []string // RecordPullRequestMergeMarks calls
+	reads       map[string]store.PRStateRead // RecordAgentSessionPRState calls
+	byPR        []string                     // RecordPullRequestState calls
+	marks       []string                     // RecordPullRequestMergeMarks calls
 }
 
 func (f *fakePRStateStore) ClaimAgentSessionPRChecks(_ context.Context, _ time.Time, retry time.Duration, limit int) ([]store.AgentSessionPRCheck, error) {
@@ -57,11 +58,16 @@ func (f *fakePRStateStore) ClaimAgentSessionPRChecks(_ context.Context, _ time.T
 	return out, nil
 }
 
-func (f *fakePRStateStore) RecordAgentSessionPRState(_ context.Context, id, state string, _ time.Time, next *time.Time) (bool, error) {
+func (f *fakePRStateStore) RecordAgentSessionPRState(_ context.Context, check store.AgentSessionPRCheck, read store.PRStateRead, _ time.Time, next *time.Time) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	changed := f.states[id] != state
-	f.states[id] = state
+	id := check.SessionID
+	changed := f.states[id] != read.State
+	f.states[id] = read.State
+	if f.reads == nil {
+		f.reads = map[string]store.PRStateRead{}
+	}
+	f.reads[id] = read
 	if f.next == nil {
 		f.next = map[string]*time.Time{}
 	}
@@ -69,8 +75,8 @@ func (f *fakePRStateStore) RecordAgentSessionPRState(_ context.Context, id, stat
 	return changed, nil
 }
 
-func (f *fakePRStateStore) RecordPullRequestState(_ context.Context, ws []string, repo string, number int, state string, _ time.Time, _ *time.Time) (int, error) {
-	f.byPR = append(f.byPR, fmt.Sprintf("%v %s#%d=%s", ws, repo, number, state))
+func (f *fakePRStateStore) RecordPullRequestState(_ context.Context, ws []string, repo string, number int, read store.PRStateRead, _ time.Time, _ *time.Time) (int, error) {
+	f.byPR = append(f.byPR, fmt.Sprintf("%v %s#%d=%s at %s", ws, repo, number, read.State, read.UpdatedAt.Format(time.RFC3339)))
 	return 1, nil
 }
 
@@ -153,9 +159,11 @@ func TestPRStatesReadEachDuePullRequest(t *testing.T) {
 			{SessionID: "ags-unconnected", WorkspaceID: "tea-b", Repo: "acme/x", PRNumber: 5},
 		},
 	}
+	closed, closedAt := prDetail("closed", false), time.Date(2026, 11, 13, 11, 30, 0, 0, time.UTC)
+	closed.UpdatedAt = closedAt
 	gh := &fakePRReader{prs: map[string]github.PullRequestDetail{
 		"7/bex-co/app#1": prDetail("closed", true),
-		"7/bex-co/app#2": prDetail("closed", false),
+		"7/bex-co/app#2": closed,
 		"7/bex-co/web#3": prDetail("open", false), // a draft reads open, as on Devin
 	}}
 	p := &PRStates{Store: st, GitHub: gh, Now: func() time.Time { return time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC) }}
@@ -167,6 +175,9 @@ func TestPRStatesReadEachDuePullRequest(t *testing.T) {
 		if st.states[id] != state {
 			t.Errorf("%s = %q, want %q", id, st.states[id], state)
 		}
+	}
+	if got := st.reads["ags-closed"].UpdatedAt; !got.Equal(closedAt) {
+		t.Errorf("the closed read is dated %v, want GitHub's updated_at %v", got, closedAt)
 	}
 	if _, ok := st.states["ags-unconnected"]; ok {
 		t.Error("a session whose workspace has no installation for the owner got a state")
@@ -257,9 +268,9 @@ func TestPullRequestEventsUpdateStatesInTheirWorkspaces(t *testing.T) {
 		body string
 		want string
 	}{
-		{`{"action":"closed","pull_request":{"number":8,"state":"closed","merged":true},"repository":{"full_name":"Bex-Co/App"}}`, "[tea-a tea-b] bex-co/app#8=merged"},
-		{`{"action":"closed","pull_request":{"number":9,"state":"closed","merged":false},"repository":{"full_name":"bex-co/app"}}`, "[tea-a tea-b] bex-co/app#9=closed"},
-		{`{"action":"reopened","pull_request":{"number":9,"state":"open"},"repository":{"full_name":"bex-co/app"}}`, "[tea-a tea-b] bex-co/app#9=open"},
+		{`{"action":"closed","pull_request":{"number":8,"state":"closed","merged":true,"updated_at":"2026-11-13T10:00:00Z"},"repository":{"full_name":"Bex-Co/App"}}`, "[tea-a tea-b] bex-co/app#8=merged at 2026-11-13T10:00:00Z"},
+		{`{"action":"closed","pull_request":{"number":9,"state":"closed","merged":false,"updated_at":"2026-11-13T10:00:00Z"},"repository":{"full_name":"bex-co/app"}}`, "[tea-a tea-b] bex-co/app#9=closed at 2026-11-13T10:00:00Z"},
+		{`{"action":"reopened","pull_request":{"number":9,"state":"open","updated_at":"2026-11-13T11:00:00Z"},"repository":{"full_name":"bex-co/app"}}`, "[tea-a tea-b] bex-co/app#9=open at 2026-11-13T11:00:00Z"},
 		{`{"action":"closed","pull_request":{"number":0,"state":"closed"},"repository":{"full_name":"bex-co/app"}}`, ""},
 		{`{"action":"closed","pull_request":{"number":3,"state":"closed"},"repository":{"full_name":"not-a-repo"}}`, ""},
 	} {

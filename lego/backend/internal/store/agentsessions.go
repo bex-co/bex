@@ -1560,6 +1560,7 @@ func (s *PGStore) RecordAgentSessionPullRequest(ctx context.Context, id, prURL s
 		    -- A new pull request starts unread and is read at once (w9/m386).
 		    pr_state = CASE WHEN pr_number IS DISTINCT FROM $3 THEN '' ELSE pr_state END,
 		    pr_state_at = CASE WHEN pr_number IS DISTINCT FROM $3 THEN NULL ELSE pr_state_at END,
+		    pr_updated_at = CASE WHEN pr_number IS DISTINCT FROM $3 THEN NULL ELSE pr_updated_at END,
 		    pr_auto_merge = CASE WHEN pr_number IS DISTINCT FROM $3 THEN NULL ELSE pr_auto_merge END,
 		    pr_merge_queued = pr_merge_queued AND pr_number IS NOT DISTINCT FROM $3,
 		    pr_next_check_at = CASE WHEN pr_number IS DISTINCT FROM $3 AND $3 > 0 THEN now() ELSE pr_next_check_at END

@@ -60,17 +60,17 @@ func (mergeSessions) RecordAgentSessionPullRequest(context.Context, string, stri
 
 // RecordPullRequestState records "<repo>#<n> <state>" for a merged pull
 // request that is not the session's own (w10/041).
-func (s mergeSessions) RecordPullRequestState(_ context.Context, _ []string, repo string, number int, state string, _ time.Time, _ *time.Time) (int, error) {
+func (s mergeSessions) RecordPullRequestState(_ context.Context, _ []string, repo string, number int, read store.PRStateRead, _ time.Time, _ *time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	*s.states = append(*s.states, fmt.Sprintf("%s#%d %s", repo, number, state))
+	*s.states = append(*s.states, fmt.Sprintf("%s#%d %s", repo, number, read.State))
 	return 1, nil
 }
 
-func (s mergeSessions) RecordAgentSessionPRState(_ context.Context, _, state string, _ time.Time, _ *time.Time) (bool, error) {
+func (s mergeSessions) RecordAgentSessionPRState(_ context.Context, _ store.AgentSessionPRCheck, read store.PRStateRead, _ time.Time, _ *time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	*s.states = append(*s.states, state)
+	*s.states = append(*s.states, read.State)
 	return true, nil
 }
 

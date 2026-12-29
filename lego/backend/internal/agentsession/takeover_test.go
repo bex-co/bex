@@ -19,8 +19,10 @@ package agentsession
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/github"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -44,7 +46,7 @@ func takeoverSession() store.AgentSession {
 }
 
 func takenOverPR() github.PullRequestDetail {
-	return github.PullRequestDetail{PullRequest: github.PullRequest{Number: 7, HTMLURL: "https://github.com/octo/repo/pull/7", State: "open"},
+	return github.PullRequestDetail{PullRequest: github.PullRequest{Number: 7, HTMLURL: "https://github.com/octo/repo/pull/7", State: "open", UpdatedAt: time.Date(2026, 12, 29, 4, 9, 47, 0, time.UTC)},
 		HeadRef: prHead, HeadRepo: "octo/repo", BaseRepo: "octo/repo", DefaultBranch: "main"}
 }
 
@@ -69,6 +71,9 @@ func TestPullRequesterFastForwardsATakenOverPRAndTouchesNothingElse(t *testing.T
 	// was opened or edited, so its title, body and draft state are the author's.
 	if len(forge.moved) != 1 || forge.moved[0] != prHead+"<-bex-agent/task-1@"+sessionHead || forge.calls != 0 || len(forge.prs) != 0 {
 		t.Fatalf("moved=%v sync calls=%d prs=%d", forge.moved, forge.calls, len(forge.prs))
+	}
+	if !slices.Equal(sessions.opened, []string{"tea-a octo/repo#7 open 2026-12-29T04:09:47Z"}) {
+		t.Fatalf("recorded open %q, want the pull request as GitHub read it (w36/066)", sessions.opened)
 	}
 	if sessions.recorded != 1 || sessions.session.HeadSHA != sessionHead || sessions.session.PRNumber != 7 {
 		t.Fatalf("session record = %+v (recorded %d)", sessions.session, sessions.recorded)

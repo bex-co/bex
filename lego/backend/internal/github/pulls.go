@@ -27,6 +27,7 @@ import (
 	neturl "net/url"
 	"strings"
 	"sync"
+	"time"
 )
 
 // PullRequest is the subset of a GitHub pull request the agent-session PR verb
@@ -37,18 +38,22 @@ type PullRequest struct {
 	HTMLURL string `json:"htmlUrl"`
 	State   string `json:"state"`
 	Draft   bool   `json:"draft"`
+	// UpdatedAt is when GitHub last changed the pull request, its state
+	// included.
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // ghPull is GitHub's wire shape.
 type ghPull struct {
-	Number  int    `json:"number"`
-	HTMLURL string `json:"html_url"`
-	State   string `json:"state"`
-	Draft   bool   `json:"draft"`
+	Number    int       `json:"number"`
+	HTMLURL   string    `json:"html_url"`
+	State     string    `json:"state"`
+	Draft     bool      `json:"draft"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (p ghPull) export() PullRequest {
-	return PullRequest{Number: p.Number, HTMLURL: p.HTMLURL, State: p.State, Draft: p.Draft}
+	return PullRequest{Number: p.Number, HTMLURL: p.HTMLURL, State: p.State, Draft: p.Draft, UpdatedAt: p.UpdatedAt}
 }
 
 // Typed refusals of SyncPullRequest: the agent's PR request is refused, not
