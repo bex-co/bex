@@ -62,6 +62,8 @@ const deDatabases: Record<string, string> = {
     "Betreibe einen Standby auf einem anderen Node, der übernimmt, wenn der Primary ausfällt. Der Standby wird wie der Primary abgerechnet.",
   "databases.fieldHighAvailabilityPlanUnsupported":
     "{name} bietet keine Hochverfügbarkeit. Wähle einen Tarif mit mindestens 1 CPU.",
+  "databases.fieldDiskAutoscalingPlanUnsupported":
+    "{name} unterstützt kein Disk-Autoscaling. Wähle einen kostenpflichtigen Tarif.",
   "databases.createCancel": "Abbrechen",
   "databases.createSubmit": "Datenbank erstellen",
   "databases.createSuccess": "{name} wird erstellt…",

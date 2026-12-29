@@ -69,6 +69,10 @@ export const DATASTORE_CREATE = {
         label: "databases.fieldDisk",
         description: "databases.fieldDiskDescription",
       },
+      "disk-autoscaling": {
+        label: "databases.diskAutoscalingLabel",
+        description: "databases.diskAutoscalingHint",
+      },
       "high-availability": {
         label: "databases.fieldHighAvailability",
         description: "databases.fieldHighAvailabilityHint",

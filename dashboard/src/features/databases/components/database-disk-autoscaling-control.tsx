@@ -4,6 +4,7 @@ import { PermissionTooltip } from "@/features/capabilities/components/permission
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useUpdateDatabaseDiskAutoscaling } from "@/features/databases/hooks/use-update-database-disk-autoscaling";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
+import { DiskAutoscalingHint } from "@/features/databases/components/disk-autoscaling-hint";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
 export interface DatabaseDiskAutoscalingControlProps {
@@ -52,9 +53,12 @@ export function DatabaseDiskAutoscalingControl({
                 current: database.diskSizeGB ?? 0,
               })}
         </span>
+        <p className="max-w-prose text-sm text-muted-foreground">
+          <DiskAutoscalingHint id="database-disk-autoscaling-hint" />
+        </p>
         {planBlocked ? (
           <span
-            id="database-disk-autoscaling-hint"
+            id="database-disk-autoscaling-note"
             className="block text-sm text-muted-foreground"
           >
             {t("databases.diskAutoscalingPlanUnsupported")}
@@ -70,17 +74,14 @@ export function DatabaseDiskAutoscalingControl({
             createDenied ||
             (enableBlocked && !database.diskAutoscalingEnabled)
           }
-          aria-describedby="database-disk-autoscaling-hint"
+          aria-describedby={
+            planBlocked
+              ? "database-disk-autoscaling-hint database-disk-autoscaling-note"
+              : "database-disk-autoscaling-hint"
+          }
           onCheckedChange={(enabled) => void handleChange(enabled)}
         />
       </PermissionTooltip>
-      {/* When blocked, the visible note above is the description; repeating
-          it here made screen readers announce it twice. */}
-      {planBlocked ? null : (
-        <span id="database-disk-autoscaling-hint" className="sr-only">
-          {t("databases.diskAutoscalingHint")}
-        </span>
-      )}
     </div>
   );
 }

@@ -421,6 +421,7 @@ mutation CreateDatabase(
   $plan: String
   $version: String
   $diskSizeGB: Int
+  $enableDiskAutoscaling: Boolean
   $public: Boolean
   $enableHighAvailability: Boolean
   $datadogAPIKey: String
@@ -436,6 +437,7 @@ mutation CreateDatabase(
     plan: $plan
     version: $version
     diskSizeGB: $diskSizeGB
+    enableDiskAutoscaling: $enableDiskAutoscaling
     public: $public
     enableHighAvailability: $enableHighAvailability
     datadogAPIKey: $datadogAPIKey

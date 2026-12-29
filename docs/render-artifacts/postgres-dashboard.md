@@ -218,6 +218,19 @@ Read 2026-12-28 from Render's public dashboard bundle, without sign-in: `NewData
 - The bar's CPU and RAM are text on bex; Render's scroll to the plan list.
 - Public Access, which Render's form does not have, stands between High Availability and the Monthly Total.
 
+## New Postgres form: Storage Autoscaling (w3-routine/305)
+
+Read 2026-12-29 from Render's public dashboard bundle, without sign-in: `PlanPickerAddOns__Repricing-Bg5bnBvU.js` (sha256 `bb9ad9f3390c…`) holds the form's rows and `index-D8BgFBVb.js` (`398a1a5dfc6b…`) the Plan page's card. Find both by "When your database is 90% full".
+
+- **New Postgres.** Between Storage and High Availability, off by default: "When your database is 90% full, automatically increase its storage by 50% (rounded up to the nearest 5 GB). Max one increase per 6 hours. Learn more", the link going to its adding-storage docs. The switch has no price. Every paid plan offers it; on Free it is disabled, with no reason given.
+- **Plan page.** The same words beside the switch on every plan, Free included.
+
+### What bex does (w3-routine/305)
+
+- Both pages draw one component, `DiskAutoscalingHint`: "At 90% full, storage grows by 50%, rounded up to 5 GB. Increases are permanent and limited to once every 6 hours.", then Learn more, to the storage section of bex's Postgres docs.
+- On Free the form's switch is off and disabled and says "Free does not support disk autoscaling. Choose a paid plan.", as High Availability does under 1 CPU. The choice comes back with a paid plan, and a create on Free never sends it.
+- The loading frames of both pages reserve the words.
+
 ## Info cards (w6/m1096)
 
 Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-CyDLP_q0.js` (sha256 `1837e4b2a707…`), which the page's import map serves for `index-C1TLYQNg.js`, holds the Info page and its General, Connections, credentials and Networking cards. `VariablesActionButtons-D-pbiaMI.js` (`bb28d43bc4b6…`) holds General's Created, Status, Region, Storage, Datadog API Key and Connection Pool fields, and `ConfirmDeleteModal-DyA-o-sg.js` (`5cbd1cf73f9e…`) Connection Pool's confirmation. Find the Info page by ``title:`Info` `` beside ``title:`Credentials` ``, and the field by ``label:`Connection Pool` ``.

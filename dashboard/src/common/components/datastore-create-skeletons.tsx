@@ -43,7 +43,9 @@ import {
   DatabaseMonthlyTotal,
   PricedControl,
 } from "@/features/databases/components/database-create-price";
+import { DiskAutoscalingHint } from "@/features/databases/components/disk-autoscaling-hint";
 import { FixedDiskNote } from "@/features/databases/components/fixed-disk-note";
+import { PlanSwitchNote } from "@/features/databases/components/plan-switch-note";
 import { databaseCreatePricing } from "@/features/databases/lib/plan-review";
 import { planStorageFixed } from "@/features/databases/lib/storage";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
@@ -78,8 +80,8 @@ function DatastoreCreateSkeleton<Kind extends DatastoreCreateKind>({
    *  loader's catalog read lands. */
   summary: ReactNode;
   controls: { [Field in DatastoreCreateField<Kind>]?: ReactNode };
-  /** A row whose description the plan decides. */
-  descriptions?: { [Field in DatastoreCreateField<Kind>]?: string };
+  /** A row whose description the plan decides, or a link ends. */
+  descriptions?: { [Field in DatastoreCreateField<Kind>]?: ReactNode };
 }) {
   const { t } = useTranslations();
   const first = useFirstResource();
@@ -188,6 +190,7 @@ export function DatabaseCreatePageSkeleton({ environmentChosen }: FrameProps) {
       kind="database"
       summary={<DatabaseCreateSummary pricing={pricing} loading reserved />}
       environmentChosen={environmentChosen}
+      descriptions={{ "disk-autoscaling": <DiskAutoscalingHint /> }}
       controls={{
         "plan-picker": (
           <>
@@ -218,26 +221,30 @@ export function DatabaseCreatePageSkeleton({ environmentChosen }: FrameProps) {
             )}
           </PricedControl>
         ),
+        "disk-autoscaling": (
+          <>
+            <SwitchSkeleton />
+            <PlanSwitchNote pending={plan == null} reserved>
+              {plan && !plan.supportsDiskAutoscaling
+                ? t("databases.fieldDiskAutoscalingPlanUnsupported", {
+                    name: plan.name,
+                  })
+                : null}
+            </PlanSwitchNote>
+          </>
+        ),
         "high-availability": (
           <>
             <PricedControl cents={pricing?.standbyCents} reserved>
               <SwitchSkeleton />
             </PricedControl>
-            {plan == null ? (
-              // The plan decides whether a reason follows: hold its line, as
-              // the form does until the catalog loads.
-              <span aria-hidden className="flex h-5 items-center">
-                <Skeleton className="h-3.5 w-3/4" />
-              </span>
-            ) : plan.supportsHighAvailability ? null : (
-              <p className="relative text-sm">
-                <ReservedText>
-                  {t("databases.fieldHighAvailabilityPlanUnsupported", {
+            <PlanSwitchNote pending={plan == null} reserved>
+              {plan && !plan.supportsHighAvailability
+                ? t("databases.fieldHighAvailabilityPlanUnsupported", {
                     name: plan.name,
-                  })}
-                </ReservedText>
-              </p>
-            )}
+                  })
+                : null}
+            </PlanSwitchNote>
           </>
         ),
         "monthly-total": <DatabaseMonthlyTotal pricing={pricing} reserved />,

@@ -59,6 +59,8 @@ const ruDatabases: Record<string, string> = {
     "Запускает резервный инстанс на другом узле, который берёт нагрузку на себя при сбое основного. Резервный инстанс оплачивается так же, как основной.",
   "databases.fieldHighAvailabilityPlanUnsupported":
     "{name} не поддерживает высокую доступность. Выберите тариф минимум с 1 CPU.",
+  "databases.fieldDiskAutoscalingPlanUnsupported":
+    "{name} не поддерживает автомасштабирование диска. Выберите платный тариф.",
   "databases.createCancel": "Отмена",
   "databases.createSubmit": "Создать базу данных",
   "databases.createSuccess": "Создание {name}…",

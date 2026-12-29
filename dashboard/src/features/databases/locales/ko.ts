@@ -62,6 +62,8 @@ const koDatabases: Record<string, string> = {
     "다른 노드에서 대기 인스턴스를 실행하며, 프라이머리에 장애가 발생하면 대신 역할을 이어받습니다. 대기 인스턴스는 프라이머리와 동일하게 과금됩니다.",
   "databases.fieldHighAvailabilityPlanUnsupported":
     "{name} 요금제는 고가용성을 지원하지 않습니다. CPU가 1개 이상인 요금제를 선택하세요.",
+  "databases.fieldDiskAutoscalingPlanUnsupported":
+    "{name} 요금제는 디스크 자동 확장을 지원하지 않습니다. 유료 요금제를 선택하세요.",
   "databases.createCancel": "취소",
   "databases.createSubmit": "데이터베이스 생성",
   "databases.createSuccess": "{name} 생성 중…",

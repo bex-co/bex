@@ -62,6 +62,8 @@ const jaDatabases: Record<string, string> = {
     "プライマリに障害が発生した場合に引き継ぐスタンバイを別のノードで実行します。スタンバイはプライマリと同様に課金されます。",
   "databases.fieldHighAvailabilityPlanUnsupported":
     "{name} は高可用性に対応していません。1 CPU 以上のプランを選択してください。",
+  "databases.fieldDiskAutoscalingPlanUnsupported":
+    "{name} はディスクのオートスケーリングに対応していません。有料プランを選択してください。",
   "databases.createCancel": "キャンセル",
   "databases.createSubmit": "データベースを作成",
   "databases.createSuccess": "{name} を作成しています…",

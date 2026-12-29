@@ -705,36 +705,51 @@ describe("DatabasePlanSection storage", () => {
 
   // Render's Plan page puts Storage Autoscaling under Storage (w3/m641): the
   // ready card ends in its switch row, and the pending card ends in the same
-  // row, its label real and its size line and switch slots.
-  it("ends in the Storage Autoscaling row, previewed by the pending card", () => {
-    const lastRow = (card: Element) =>
-      card.querySelector('[data-slot="card-content"]')!.lastElementChild!;
-    const pending = lastRow(
-      render(<DatastorePlanPreview kind="postgres" />).container
-        .firstElementChild!,
-    );
-    const ready = lastRow(
-      render(<DatabasePlanSection database={STARTER} onChanged={vi.fn()} />)
-        .container.firstElementChild!,
-    );
-    expect(
-      within(ready as HTMLElement).getByRole("switch"),
-    ).toHaveAccessibleName("Disk autoscaling");
-    expect(pending.className).toBe(ready.className);
-    const [pendingText, pendingSwitch] = [...pending.children];
-    const [readyText, readySwitch] = [...ready.children];
-    expect(pendingText.className).toBe(readyText.className);
-    expect(pendingText.firstElementChild!.textContent).toBe(
-      readyText.firstElementChild!.textContent,
-    );
-    expect(pendingText.children[1].className).toContain("h-5");
-    // The switch's 20 × 36 box.
-    expect(pendingSwitch.className).toContain("h-5 w-9");
-    expect(
-      readySwitch.querySelector('[role="switch"]') ?? readySwitch,
-    ).toHaveClass("h-5", "w-9");
-    expect(pending.textContent).not.toContain("GB");
-  });
+  // row, its label real, its size line and switch slots, and the words under
+  // them, which wrap, reserved (w3-routine/305).
+  it.each([
+    ["a paid database", false],
+    ["a Free one", true],
+  ])(
+    "ends in %s's Storage Autoscaling row, previewed by the pending card",
+    (_, free) => {
+      const lastRow = (card: Element) =>
+        card.querySelector('[data-slot="card-content"]')!.lastElementChild!;
+      const pending = lastRow(
+        render(<DatastorePlanPreview kind="postgres" free={free} />).container
+          .firstElementChild!,
+      );
+      const ready = lastRow(
+        render(
+          <DatabasePlanSection
+            database={free ? { ...STARTER, plan: "free" } : STARTER}
+            onChanged={vi.fn()}
+          />,
+        ).container.firstElementChild!,
+      );
+      expect(
+        within(ready as HTMLElement).getByRole("switch"),
+      ).toHaveAccessibleName("Disk autoscaling");
+      expect(pending.className).toBe(ready.className);
+      const [pendingText, pendingSwitch] = [...pending.children];
+      const [readyText, readySwitch] = [...ready.children];
+      expect(pendingText.className).toBe(readyText.className);
+      expect(pendingText.firstElementChild!.textContent).toBe(
+        readyText.firstElementChild!.textContent,
+      );
+      expect(pendingText.children[1].className).toContain("h-5");
+      // The switch's 20 × 36 box.
+      expect(pendingSwitch.className).toContain("h-5 w-9");
+      expect(
+        readySwitch.querySelector('[role="switch"]') ?? readySwitch,
+      ).toHaveClass("h-5", "w-9");
+      expect(pendingText.children[1].textContent).toBe("");
+      const words = (text: Element) =>
+        [...text.children].slice(2).map((line) => line.textContent);
+      expect(words(pendingText)).toEqual(words(readyText));
+      expect(words(readyText)).toHaveLength(free ? 2 : 1);
+    },
+  );
 
   it("shows the server's refusal in the review and keeps it open", async () => {
     mutate.mockRejectedValueOnce(

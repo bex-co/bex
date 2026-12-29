@@ -62,6 +62,8 @@ const esDatabases: Record<string, string> = {
     "Ejecuta una réplica en espera en otro nodo que toma el relevo si el primario falla. La réplica en espera se factura igual que el primario.",
   "databases.fieldHighAvailabilityPlanUnsupported":
     "{name} no ofrece alta disponibilidad. Elige un plan con al menos 1 CPU.",
+  "databases.fieldDiskAutoscalingPlanUnsupported":
+    "{name} no admite el escalado automático del disco. Elige un plan de pago.",
   "databases.createCancel": "Cancelar",
   "databases.createSubmit": "Crear base de datos",
   "databases.createSuccess": "Creando {name}…",

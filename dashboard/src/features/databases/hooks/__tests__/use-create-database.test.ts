@@ -118,6 +118,27 @@ describe("useCreateDatabase", () => {
     expect(mutate.mock.calls[0][0].variables.environmentId).toBe("env-1");
   });
 
+  // w3-routine/305: like enableHighAvailability below, it travels only when
+  // asked for.
+  it("sends enableDiskAutoscaling only when it is switched on", async () => {
+    const mutate = vi
+      .fn()
+      .mockResolvedValue({ data: { createDatabase: { id: "dpg-1" } } });
+    mockUseMutation.mockReturnValue([mutate]);
+
+    const { result } = renderHook(() => useCreateDatabase());
+    await act(async () => {
+      await result.current.create({ ...input, diskAutoscaling: true });
+      await result.current.create({ ...input, diskAutoscaling: false });
+      await result.current.create(input);
+    });
+
+    const sent = mutate.mock.calls.map(
+      (call) => call[0].variables.enableDiskAutoscaling,
+    );
+    expect(sent).toStrictEqual([true, undefined, undefined]);
+  });
+
   // w2/m171: like Render's create body, enableHighAvailability travels only
   // when asked for; false or absent leaves it off the wire entirely.
   it("sends enableHighAvailability only when HA is requested", async () => {

@@ -490,7 +490,7 @@ export function CreateFieldSkeleton({
 }: {
   descriptionLines?: number;
   label?: string;
-  description?: string;
+  description?: ReactNode;
   optional?: boolean;
   required?: boolean;
   children?: ReactNode;

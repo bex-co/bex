@@ -65,20 +65,22 @@ import {
   PricedControl,
 } from "@/features/databases/components/database-create-price";
 import { DatadogSiteItems } from "@/features/databases/components/datadog-fields";
+import { DiskAutoscalingHint } from "@/features/databases/components/disk-autoscaling-hint";
 import { FixedDiskNote } from "@/features/databases/components/fixed-disk-note";
+import { PlanSwitchNote } from "@/features/databases/components/plan-switch-note";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import { useFirstProject } from "@/features/projects/hooks/use-first-project";
 
 /**
  * Render's "New Postgres" form, bex's subset: name, project, the optional
  * physical database and user, version, plan (from the shared tiers catalog —
- * never a hardcoded ladder), storage, high availability, offered on the plans
- * the catalog marks as supporting it (w2/m171), and the public (external
- * endpoint) toggle. In place of Render's Region it states the data center the
- * database will run in (ADR128, w10/m1021). Render's optional Datadog API
- * Key and Datadog Region follow the version, as on Render's form, and send
- * the new database's metrics to that account (w6/m1098); storage autoscaling
- * at create is omitted, not faked.
+ * never a hardcoded ladder), storage, disk autoscaling (w3-routine/305) and
+ * high availability (w2/m171), each offered on the plans the catalog marks as
+ * supporting it, and the public (external endpoint) toggle. In place of
+ * Render's Region it states the data center the database will run in (ADR128,
+ * w10/m1021). Render's optional Datadog API Key and Datadog Region follow the
+ * version, as on Render's form, and send the new database's metrics to that
+ * account (w6/m1098).
  */
 // eslint-disable-next-line complexity -- one create form: the score counts each field's validation and loading states (name, user, disk, HA), which share the form's state
 export function NewDatabasePage({
@@ -120,6 +122,7 @@ export function NewDatabasePage({
   // A new database accepts connections from any address until restricted, as
   // on Render (w4/553); switching this off creates it private.
   const [isPublic, setIsPublic] = useState(true);
+  const [diskAutoscaling, setDiskAutoscaling] = useState(false);
   const [highAvailability, setHighAvailability] = useState(false);
   // Render's optional Datadog monitoring (w6/m1098): a key sends the
   // database's metrics to that account. The region is sent only with a key.
@@ -139,6 +142,8 @@ export function NewDatabasePage({
   });
   const busy = creating || firstProject.busy;
   const diskDescriptionId = useId();
+  const autoscalingHintId = useId();
+  const autoscalingNoteId = useId();
   const haDescriptionId = useId();
   const haNoteId = useId();
   const haPriceId = useId();
@@ -156,9 +161,14 @@ export function NewDatabasePage({
   const freeChosen =
     isFreeDatastorePlan(plan, selectedPlan?.name) ||
     (plan === "" && catalogLoading);
-  // HA is offered only where the catalog says the plan supports it (bex-api's
-  // rule, Render's "at least 1 CPU"). The switch keeps the user's choice, but
-  // a plan without HA shows it off and disabled and never sends it.
+  // Until the catalog's first answer, no plan says what it offers.
+  const planPending = selectedPlan == null && catalogLoading;
+  // Autoscaling and HA are offered only where the catalog says the plan
+  // supports them (bex-api's rules: a paid plan, and Render's "at least 1
+  // CPU"). Each switch keeps the user's choice, but a plan without it shows it
+  // off and disabled and never sends it.
+  const autoscalingSupported = selectedPlan?.supportsDiskAutoscaling === true;
+  const enableDiskAutoscaling = diskAutoscaling && autoscalingSupported;
   const haSupported = selectedPlan?.supportsHighAvailability === true;
   const enableHighAvailability = highAvailability && haSupported;
 
@@ -213,6 +223,7 @@ export function NewDatabasePage({
       plan,
       version,
       diskSizeGB: diskFixed ? 0 : Number(diskSizeGB) || 0,
+      diskAutoscaling: enableDiskAutoscaling,
       public: isPublic,
       highAvailability: enableHighAvailability,
       environmentId,
@@ -408,7 +419,7 @@ export function NewDatabasePage({
                   htmlFor={diskFixed ? undefined : "db-disk"}
                   descriptionId={diskDescriptionId}
                 >
-                  {selectedPlan == null && catalogLoading ? (
+                  {planPending ? (
                     // Until the catalog says whether the plan's disk is fixed, the
                     // field's own height, so nothing below moves when it does.
                     <Skeleton
@@ -473,6 +484,32 @@ export function NewDatabasePage({
                   )}
                 </CreateField>
               ),
+              "disk-autoscaling": (
+                <CreateField
+                  {...copy("disk-autoscaling")}
+                  htmlFor="db-disk-autoscaling"
+                  description={<DiskAutoscalingHint id={autoscalingHintId} />}
+                >
+                  <CreateSwitch
+                    id="db-disk-autoscaling"
+                    checked={enableDiskAutoscaling}
+                    disabled={!autoscalingSupported}
+                    aria-describedby={
+                      selectedPlan == null || autoscalingSupported
+                        ? autoscalingHintId
+                        : `${autoscalingHintId} ${autoscalingNoteId}`
+                    }
+                    onCheckedChange={setDiskAutoscaling}
+                  />
+                  <PlanSwitchNote id={autoscalingNoteId} pending={planPending}>
+                    {selectedPlan && !autoscalingSupported
+                      ? t("databases.fieldDiskAutoscalingPlanUnsupported", {
+                          name: selectedPlan.name,
+                        })
+                      : null}
+                  </PlanSwitchNote>
+                </CreateField>
+              ),
               "high-availability": (
                 <CreateField
                   {...copy("high-availability")}
@@ -496,19 +533,13 @@ export function NewDatabasePage({
                       onCheckedChange={setHighAvailability}
                     />
                   </PricedControl>
-                  {selectedPlan == null && catalogLoading ? (
-                    // The plan decides whether a reason follows: hold its line.
-                    <span aria-hidden className="flex h-5 items-center">
-                      <Skeleton className="h-3.5 w-3/4" />
-                    </span>
-                  ) : null}
-                  {!haSupported && selectedPlan != null ? (
-                    <p id={haNoteId} className="text-sm text-muted-foreground">
-                      {t("databases.fieldHighAvailabilityPlanUnsupported", {
-                        name: selectedPlan.name,
-                      })}
-                    </p>
-                  ) : null}
+                  <PlanSwitchNote id={haNoteId} pending={planPending}>
+                    {selectedPlan && !haSupported
+                      ? t("databases.fieldHighAvailabilityPlanUnsupported", {
+                          name: selectedPlan.name,
+                        })
+                      : null}
+                  </PlanSwitchNote>
                 </CreateField>
               ),
               "public-access": (

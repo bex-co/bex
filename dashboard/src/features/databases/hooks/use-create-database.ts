@@ -28,6 +28,8 @@ export interface CreateDatabaseInput {
   /** PostgreSQL major version, or "" to let the operator pick its default. */
   version: string;
   diskSizeGB: number;
+  /** Render's enableDiskAutoscaling, on the plans that support it. */
+  diskAutoscaling?: boolean;
   public: boolean;
   /**
    * Render's enableHighAvailability: a standby on another node. Only a plan
@@ -72,6 +74,7 @@ function wireVariables(input: CreateDatabaseInput, ownerId: string) {
     diskSizeGB: input.diskSizeGB > 0 ? input.diskSizeGB : undefined,
     public: input.public,
     // Omitted unless asked for, like Render's create body.
+    enableDiskAutoscaling: input.diskAutoscaling || undefined,
     enableHighAvailability: input.highAvailability || undefined,
     // The site means nothing without a key, so neither is sent without one.
     datadogAPIKey: input.datadogApiKey || undefined,

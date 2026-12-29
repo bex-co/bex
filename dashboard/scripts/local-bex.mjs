@@ -3611,6 +3611,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         plan: variables.plan ?? "free",
         version: variables.version ?? "",
         diskSizeGB: variables.diskSizeGB ?? 0,
+        diskAutoscalingEnabled: Boolean(variables.enableDiskAutoscaling),
         public: Boolean(variables.public),
         status: "creating", // converges to available on the next list poll
         externalHost: variables.public ? `${variables.name}.db.bex.co` : "",

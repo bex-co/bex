@@ -61,6 +61,8 @@ const zhDatabases: Record<string, string> = {
     "在另一节点上运行备用实例，主实例故障时自动接管。备用实例按主实例同等价格计费。",
   "databases.fieldHighAvailabilityPlanUnsupported":
     "{name} 不支持高可用。请选择至少 1 个 CPU 的规格。",
+  "databases.fieldDiskAutoscalingPlanUnsupported":
+    "{name} 不支持磁盘自动扩容。请选择付费规格。",
   "databases.createCancel": "取消",
   "databases.createSubmit": "创建数据库",
   "databases.createSuccess": "正在创建 {name}…",

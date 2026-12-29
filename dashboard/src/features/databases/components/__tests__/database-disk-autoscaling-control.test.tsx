@@ -67,6 +67,35 @@ describe("DatabaseDiskAutoscalingControl", () => {
     ).toHaveAttribute("aria-checked", "true");
   });
 
+  // w3-routine/305: one click starts billed growth that cannot be undone. The
+  // sentence saying so was `sr-only`, which `toBeVisible` cannot tell, since
+  // no stylesheet runs here.
+  it.each(["basic-1gb", "free"])(
+    "says on screen what the switch does on %s, and links the storage docs",
+    (plan) => {
+      render(
+        <DatabaseDiskAutoscalingControl
+          database={{ ...database, plan }}
+          onChanged={vi.fn()}
+        />,
+      );
+      const sentence =
+        "At 90% full, storage grows by 50%, rounded up to 5 GB. Increases are permanent and limited to once every 6 hours.";
+      const hint = screen.getByText(sentence);
+      expect(hint).toBeVisible();
+      expect(hint.closest(".sr-only")).toBeNull();
+      expect(
+        screen.getByRole("switch", { name: "Disk autoscaling" }),
+      ).toHaveAccessibleDescription(
+        plan === "free" ? new RegExp(`^${sentence} This plan`) : sentence,
+      );
+      expect(screen.getByRole("link", { name: "Learn more" })).toHaveAttribute(
+        "href",
+        "https://bex.co/docs/platform/postgres#storage",
+      );
+    },
+  );
+
   it("round-trips a toggle through the shared mutation and refetches", async () => {
     const user = userEvent.setup();
     const onChanged = vi.fn();
@@ -102,8 +131,8 @@ describe("DatabaseDiskAutoscalingControl", () => {
     expect(toggle).toHaveAccessibleDescription(
       /does not support disk autoscaling/,
     );
-    // The visible note IS the description — one copy, so a screen reader
-    // does not hear it twice (w4/184).
+    // One copy, on screen and in the description, so a screen reader does not
+    // hear it twice (w4/184).
     expect(
       screen.getAllByText(/does not support disk autoscaling/),
     ).toHaveLength(1);

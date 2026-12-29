@@ -224,6 +224,11 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "Create-database HA toggle helper text when the selected plan is below 1 CPU (Render's rule)",
   },
+  "databases.fieldDiskAutoscalingPlanUnsupported": {
+    message: "{name} does not support disk autoscaling. Choose a paid plan.",
+    description:
+      "Create-database disk autoscaling toggle helper text when the selected plan's storage is fixed",
+  },
   "databases.createCancel": {
     message: "Cancel",
     description: "Create-database dialog cancel button",
@@ -640,7 +645,8 @@ const enDatabases: Record<string, TranslationEntry> = {
   "databases.diskAutoscalingHint": {
     message:
       "At 90% full, storage grows by 50%, rounded up to 5 GB. Increases are permanent and limited to once every 6 hours.",
-    description: "Accessible explanation of Postgres disk autoscaling",
+    description:
+      "What disk autoscaling does, under its row on the Plan page and in New Postgres; a Learn more link follows",
   },
   "databases.diskAutoscalingCurrentSize": {
     message: "{current} GB current",

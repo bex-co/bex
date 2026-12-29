@@ -313,6 +313,7 @@ describe("NewDatabasePage", () => {
       plan: "free",
       version: "18",
       diskSizeGB: 0,
+      diskAutoscaling: false,
       public: true,
       highAvailability: false,
       environmentId: undefined,
@@ -441,6 +442,74 @@ describe("NewDatabasePage", () => {
     await user.click(submitButton());
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ name: "private-db", public: false }),
+    );
+  });
+
+  // w3-routine/305: Render's form offers storage autoscaling between Storage
+  // and High Availability, off, with what it does beside the switch.
+  it("creates with disk autoscaling only when it is switched on", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(await screen.findByLabelText("Name"), "shop-db");
+    await pickPlan(user, /Basic 1GB/);
+    const autoscaling = screen.getByRole("switch", {
+      name: "Disk autoscaling",
+    });
+    expect(autoscaling).not.toBeChecked();
+    expect(autoscaling).toHaveAccessibleDescription(
+      "At 90% full, storage grows by 50%, rounded up to 5 GB. Increases are permanent and limited to once every 6 hours.",
+    );
+    expect(screen.getByRole("link", { name: "Learn more" })).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/postgres#storage",
+    );
+    expect(
+      screen
+        .getByRole("spinbutton", { name: "Storage" })
+        .compareDocumentPosition(autoscaling) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      autoscaling.compareDocumentPosition(
+        screen.getByRole("switch", { name: "High Availability" }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Off, it is not asked for. (The create fails, so the form stays.)
+    create.mockResolvedValueOnce(null);
+    await user.click(submitButton());
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ plan: "basic-1gb", diskAutoscaling: false }),
+    );
+    await user.click(autoscaling);
+    expect(autoscaling).toBeChecked();
+    await user.click(submitButton());
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ plan: "basic-1gb", diskAutoscaling: true }),
+    );
+  });
+
+  it("drops disk autoscaling on Free, whose storage is fixed, and says why", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(await screen.findByLabelText("Name"), "shop-db");
+    const autoscaling = () =>
+      screen.getByRole("switch", { name: "Disk autoscaling" });
+    // Free is preselected.
+    expect(autoscaling()).toBeDisabled();
+    expect(autoscaling()).toHaveAccessibleDescription(
+      /Free does not support disk autoscaling\. Choose a paid plan\.$/,
+    );
+
+    await pickPlan(user, /Basic 1GB/);
+    expect(screen.queryByText(/does not support disk autoscaling/)).toBeNull();
+    await user.click(autoscaling());
+    await pickPlan(user, /^Free/);
+    expect(autoscaling()).not.toBeChecked();
+    expect(autoscaling()).toBeDisabled();
+    await user.click(submitButton());
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ plan: "free", diskAutoscaling: false }),
     );
   });
 
@@ -954,6 +1023,7 @@ describe("the New Postgres page and its loading frame", () => {
     "datadog-region",
     "plan-picker",
     "storage",
+    "disk-autoscaling",
     "high-availability",
     "public-access",
     "monthly-total",

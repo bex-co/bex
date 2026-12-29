@@ -61,6 +61,8 @@ const ptDatabases: Record<string, string> = {
     "Execute um standby em outro nó que assume se o primário falhar. O standby é cobrado como o primário.",
   "databases.fieldHighAvailabilityPlanUnsupported":
     "{name} não oferece alta disponibilidade. Escolha um plano com pelo menos 1 CPU.",
+  "databases.fieldDiskAutoscalingPlanUnsupported":
+    "{name} não oferece escalonamento automático de disco. Escolha um plano pago.",
   "databases.createCancel": "Cancelar",
   "databases.createSubmit": "Criar banco de dados",
   "databases.createSuccess": "Criando {name}…",

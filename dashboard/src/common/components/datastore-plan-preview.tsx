@@ -23,6 +23,7 @@ import {
 } from "@/common/lib/plan-list";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { FreePlanNote } from "@/common/components/free-plan-note";
+import { DiskAutoscalingHint } from "@/features/databases/components/disk-autoscaling-hint";
 
 /**
  * Inert tier rows with a ready plan row's anatomy (ComputePlanList): the list
@@ -159,6 +160,7 @@ const PLAN_COPY = {
       title: "databases.storageTitle",
       edit: "databases.storageEdit",
       autoscaling: "databases.diskAutoscalingLabel",
+      autoscalingUnsupported: "databases.diskAutoscalingPlanUnsupported",
     },
   },
   keyvalue: {
@@ -228,6 +230,18 @@ export function DatastorePlanPreview({
                 </p>
                 {/* The size and cap line, a slot like the Storage size. */}
                 <Skeleton className="h-5 w-40" />
+                <p className="relative max-w-prose text-sm">
+                  <ReservedText>
+                    <DiskAutoscalingHint />
+                  </ReservedText>
+                </p>
+                {free ? (
+                  <p className="relative text-sm">
+                    <ReservedText>
+                      {t(copy.storage.autoscalingUnsupported)}
+                    </ReservedText>
+                  </p>
+                ) : null}
               </div>
               {/* The switch; its position is data. */}
               <Skeleton className="h-5 w-9 shrink-0 rounded-full" />
