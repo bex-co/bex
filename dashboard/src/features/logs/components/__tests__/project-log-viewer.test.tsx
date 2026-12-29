@@ -260,6 +260,32 @@ describe("ProjectLogViewer", () => {
     );
   });
 
+  // w6/362: bex-api refuses a wildcard typed as `instance:`, and still reads one
+  // a view was saved with, which it knows by the filter document it comes in.
+  it("sends a saved wildcard Instance in the view's document, never as a typed filter", () => {
+    const scope: ProjectLogScope = {
+      project: "prj-observed",
+      filterDocument: {
+        filters: [{ field: "INSTANCE", operator: "IS", values: ["srv-web-*"] }],
+        version: 1,
+      },
+    };
+    render(
+      <ProjectLogViewer
+        scope={scope}
+        logType={LOG_TYPE_APP}
+        range={LIVE_TAIL}
+        onRangeChange={vi.fn()}
+      />,
+    );
+    const [, filters, , , , read] = useHistorySpy.mock.calls.at(-1)!;
+    expect(read).toBe(scope);
+    expect(filters.instance).toBe("");
+    expect(useLiveLogsSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ project: scope, instance: "", enabled: true }),
+    );
+  });
+
   it("names each line's resource and bounds the range by the project's plan", () => {
     historyState.resources = resources;
     historyState.lines = [

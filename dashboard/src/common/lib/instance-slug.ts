@@ -46,8 +46,8 @@ export function instanceSlugId(instance: string): string {
  * `crn-…-<slug>`, and answer the bare slug a line shows with
  * `invalid instance ID`, so a typed slug is sent as the id it names: the one
  * known instance it is the slug of, else the slug on `resource`, the service
- * the explorer reads. Anything else (an id, a `*` wildcard, a `/regex/`) is
- * sent as typed.
+ * the explorer reads. Anything else is sent as typed: an id, or a `*` wildcard
+ * or a `/regex/`, which the read refuses (w6/362).
  */
 export function instanceIdForSlug(
   typed: string,

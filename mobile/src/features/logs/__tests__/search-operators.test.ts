@@ -70,6 +70,7 @@ describe("log search operators", () => {
     const sent = (value: string) =>
       searchFilters(`instance:${value}`, "srv-1", all).instance;
     expect(sent("18cfc")).toEqual(["srv-1-18cfc"]);
+    // An id goes as typed, and so does a pattern, which bex-api refuses.
     for (const value of ["srv-1-18cfc", "18*", "/18/"])
       expect(sent(value)).toEqual([value]);
   });
@@ -83,6 +84,7 @@ describe("log search operators", () => {
       ),
     ).toBe(true);
     expect(refused("invalid instance ID srv-1")).toBe(true);
+    expect(refused("invalid instance ID")).toBe(true);
     expect(
       refused(
         "bad request: type: HTTP request logs require the Pro plan or higher; this workspace is on Hobby",

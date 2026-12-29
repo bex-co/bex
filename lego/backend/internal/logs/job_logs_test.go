@@ -484,17 +484,17 @@ func TestServiceLogsExcludeComponentJobPods(t *testing.T) {
 		queries = nil
 		if _, err := svc.LogLabelValues(ctx, LabelType, LogQuery{
 			App:      jobLogSrvID,
-			Instance: []string{"*"},
+			Instance: []string{ids.ServiceInstanceID(jobLogSrvID, instPod.Name)},
 			Since:    created,
 		}); err != nil {
-			t.Fatalf("LogLabelValues(*): %v", err)
+			t.Fatalf("LogLabelValues(service instance): %v", err)
 		}
 		if len(queries) == 0 {
-			t.Fatal("LabelValues(*) queries = 0, want a read of each day")
+			t.Fatal("LabelValues(service instance) queries = 0, want a read of each day")
 		}
 		for _, q := range queries {
 			if !slices.Equal(q.Instance, []string{instPod.Name}) {
-				t.Fatalf("resolved wildcard instance filter = %v, want [%s]", q.Instance, instPod.Name)
+				t.Fatalf("resolved service instance filter = %v, want [%s]", q.Instance, instPod.Name)
 			}
 		}
 	})
@@ -871,9 +871,9 @@ func TestJobTailBoundedWindowWithPGStore(t *testing.T) {
 // and the SSE and WebSocket tails, and `label=instance` lists none. An
 // instance filter reads none of them: an empty page with the window's
 // cursors, no value, no store read and an idle tail, for a well-formed id of
-// another resource, a wildcard, a pattern of the id bex named the job's pod
-// by and an empty value. That id itself is refused, as Render refuses a job-
-// id, and a negated filter excludes none of the job's lines.
+// another resource, bare or in slashes, and an empty value. The id bex named
+// the job's pod by is refused, as Render refuses a job- id, and a negated
+// filter excludes none of the job's lines.
 func TestAJobsLinesNameNoInstance(t *testing.T) {
 	const start, end = "2026-12-11T09:00:00Z", "2026-12-11T11:00:00Z"
 	const pod = "job-x-abcde" // the pod jobLogsService's store names
@@ -963,7 +963,7 @@ func TestAJobsLinesNameNoInstance(t *testing.T) {
 	noInstance("WS", l)
 
 	named := ids.ServiceInstanceID(jobLogID, pod)
-	for _, instance := range []string{jobLogSrvID + "-abcde", "*", "/" + named + "/", ""} {
+	for _, instance := range []string{jobLogSrvID + "-abcde", "/" + jobLogSrvID + "-abcde/", ""} {
 		name := "instance=" + instance
 		reads = nil
 		filtered := url.Values{"resource": {jobLogID}, "instance": {instance}, "startTime": {start}, "endTime": {end}}

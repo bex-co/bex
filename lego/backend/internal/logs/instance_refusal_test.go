@@ -38,6 +38,10 @@ import (
 // database alike (read live, read-only, 2026-12-23). The first malformed value
 // is named, and one beside a well-formed value refuses the whole read. The
 // MCP tools relay it as Render's handler relays its read's refusals (w6/381).
+//
+// A `*` wildcard and a `/…/` regex are no ids either, though every other log
+// filter takes them. Render spells a wildcard as the regex it makes of it
+// (`invalid instance ID .*`), which bex does not repeat (w6/362).
 func TestALogReadRefusesAMalformedInstance(t *testing.T) {
 	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
 	svc, _ := newMixedResourceService()
@@ -151,6 +155,15 @@ func TestALogReadRefusesAMalformedInstance(t *testing.T) {
 			// A value of other characters is not repeated (ADR006).
 			{[]string{"SRV-x-abcde"}, "invalid instance ID"},
 			{[]string{"srv-x-ab.cd"}, "invalid instance ID"},
+			// A wildcard, and a regex, which reads as what its slashes hold.
+			{[]string{"*"}, "invalid instance ID"},
+			{[]string{"srv-*"}, "invalid instance ID"},
+			{[]string{"srv-x-*"}, "invalid instance ID"},
+			{[]string{"srv-x-abcde", "*"}, "invalid instance ID"},
+			{[]string{"/bogus/"}, "invalid instance ID bogus"},
+			{[]string{"/srv-.*/"}, "invalid instance ID"},
+			{[]string{"/^srv-x-abcde$/"}, "invalid instance ID"},
+			{[]string{"/[unclosed/"}, "invalid instance ID"},
 		} {
 			if wrong := refusals(resource, tc.values, tc.want); len(wrong) > 0 {
 				t.Errorf("%s instance=%q:\n  %s", resource, tc.values, strings.Join(wrong, "\n  "))
@@ -159,10 +172,9 @@ func TestALogReadRefusesAMalformedInstance(t *testing.T) {
 	}
 
 	// Render's 200s: a service's or cron job's instance id of any slug length
-	// or case, an empty value, and bex's wildcard and regex (w32/114, until
-	// the user decides, w6/362).
+	// or case, one in slashes, and an empty value.
 	for _, resource := range []string{"web", postgresID} {
-		for _, v := range []string{"srv-x-abcde", "srv-c185th5c2rvvnhbfiltg-abcd", "srv-c185th5c2rvvnhbfiltg-abcdef", "srv-c185th5c2rvvnhbfiltg-ABCDE", "crn-c185th5c2rvvnhbfiltg-abcde", "srv--", "srv-x_y-a_b", "", "*", "srv-*", "/bogus/"} {
+		for _, v := range []string{"srv-x-abcde", "srv-c185th5c2rvvnhbfiltg-abcd", "srv-c185th5c2rvvnhbfiltg-abcdef", "srv-c185th5c2rvvnhbfiltg-ABCDE", "crn-c185th5c2rvvnhbfiltg-abcde", "srv--", "srv-x_y-a_b", "/srv-x-abcde/", ""} {
 			q := url.Values{"resource": {resource}, "instance": {v}, "startTime": {start}, "endTime": {end}}
 			if rec := serveREST(svc, http.MethodGet, "/v1/logs?"+q.Encode()); rec.Code != http.StatusOK {
 				t.Errorf("%s instance=%q => %d %s, want 200", resource, v, rec.Code, rec.Body.String())

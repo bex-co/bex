@@ -827,6 +827,11 @@ func TestRenderLogReadsRefuseAMalformedInstance(t *testing.T) {
 		{"/v1/logs", "dpg-c185th5c2rvvnhbfiltg-a", "invalid instance ID dpg-c185th5c2rvvnhbfiltg-a"},
 		{"/v1/logs/values?label=level", "bogus", "invalid instance ID bogus"},
 		{"/v1/logs/subscribe", "bogus", "invalid instance ID bogus"},
+		// A wildcard and a regex too (w6/362).
+		{"/v1/logs", "*", "invalid instance ID"},
+		{"/v1/logs/values?label=level", "*", "invalid instance ID"},
+		{"/v1/logs/subscribe", "*", "invalid instance ID"},
+		{"/v1/logs", "/bogus/", "invalid instance ID bogus"},
 	} {
 		sep := "?"
 		if strings.Contains(tc.path, "?") {
@@ -841,7 +846,7 @@ func TestRenderLogReadsRefuseAMalformedInstance(t *testing.T) {
 			t.Errorf("GET %s instance=%s = %d %s, want 400 %q", tc.path, tc.instance, rec.Code, rec.Body, tc.want)
 		}
 	}
-	for _, instance := range []string{"srv-x-abcde", resource + "-ABCDEF"} {
+	for _, instance := range []string{"srv-x-abcde", "/srv-x-abcde/", resource + "-ABCDEF"} {
 		if rec := do(t, h, http.MethodGet, "/v1/logs?ownerId=tea-a&resource="+resource+"&instance="+instance, testToken, ""); rec.Code != http.StatusOK {
 			t.Errorf("GET /v1/logs instance=%s = %d %s, want 200", instance, rec.Code, rec.Body)
 		}

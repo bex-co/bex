@@ -83,12 +83,13 @@ var renderInstanceID = regexp.MustCompile(`^(?:srv|crn)-\w*-\w*$`)
 // checkInstanceIDs refuses an `instance` value no instance id could be, as
 // Render's reads do: `invalid instance ID <value>`, the first such value,
 // repeated only when it is made of an id's characters (core.IDCharacters,
-// ADR006). An empty value is no id and passes, as on Render. A `*` wildcard
-// or `/…/` regex passes too: Render refuses both, and they stay a bex
-// extension (w32/114) until the user decides (w6/362).
+// ADR006). An empty value is no id and passes, as on Render. Unlike the other
+// line filters it takes no pattern: a `*` wildcard is refused, and a `/…/`
+// value is judged by what it holds (unslashedInstanceID, w6/362).
 func checkInstanceIDs(values []string) error {
 	for _, v := range values {
-		if v == "" || isInstancePattern(v) || renderInstanceID.MatchString(v) {
+		v = unslashedInstanceID(v)
+		if v == "" || renderInstanceID.MatchString(v) {
 			continue
 		}
 		if core.IDCharacters.MatchString(v) {
@@ -97,6 +98,17 @@ func checkInstanceIDs(values []string) error {
 		return core.BadRequestSentence("invalid instance ID")
 	}
 	return nil
+}
+
+// unslashedInstanceID is the id a caller's `instance` value names: the value
+// itself, or what a `/…/` one holds. Render reads `/srv-…-<slug>/` as that id
+// exactly, never as an expression: the same value less the slug's last
+// character reads no line (read live 2026-12-29, w6/362).
+func unslashedInstanceID(v string) string {
+	if body, ok := regexFilterBody(v); ok {
+		return body
+	}
+	return v
 }
 
 // regexRefusal is the 400 for a `/…/` filter value that does not compile. It
@@ -152,7 +164,9 @@ func labelValueAlternativeWith(v string, normalizeLiteral func(string) string) s
 }
 
 // isInstancePattern reports whether selector uses wildcard (`*`) or `/RE2/`
-// regex syntax rather than an exact instance identifier.
+// regex syntax rather than an exact instance identifier. Only a project
+// view's saved `INSTANCE` can: a caller's `instance` names ids alone
+// (checkInstanceIDs).
 func isInstancePattern(selector string) bool {
 	if _, ok := regexFilterBody(selector); ok {
 		return true
@@ -200,20 +214,21 @@ func matchInstancePattern(re *regexp.Regexp, resourceID string, c ids.InstanceCa
 	return false
 }
 
-// resolveInstanceSelectors translates public, legacy, raw-name, bare-slug,
-// wildcard (`*`), and `/RE2/` regex instance selectors into the internal pod
+// resolveInstanceSelectors translates instance selectors into the internal pod
 // names Loki and live tails match on, bounded strictly to the authorized
-// candidate set (w32/114). Exact selectors keep
-// ids.ResolveInstanceSelector's uniqueness check; wildcard and regex selectors
-// return every matching candidate name (deduplicated, preserving candidate
-// order per selector).
+// candidate set (w32/114). An exact selector, a public or legacy id or a raw
+// pod name, keeps ids.ResolveInstanceSelector's uniqueness check.
 //
-// A bare slug, the `18cfc` every log line shows in brackets, is read as
-// `<resourceID>-<slug>` (w3-routine/240). Since w6/353 only a project view
-// saved with one sends it: the caller's `instance` refuses it, as Render's
-// does (checkInstanceIDs), and the dashboard sends the id a typed slug names.
-// Public and legacy ids, deploy ids and the pod names bex runs all have a
-// hyphen, so none is read this way.
+// Two forms reach it only from a project view that was saved with one, which
+// keeps reading as it did: the caller's `instance` refuses both, as Render's
+// does (checkInstanceIDs).
+//
+//   - A `*` wildcard or `/RE2/` regex selects every candidate it matches
+//     (deduplicated, preserving candidate order per selector).
+//   - A bare slug, the `18cfc` every log line shows in brackets, is read as
+//     `<resourceID>-<slug>` (w3-routine/240). The dashboard sends the id a
+//     typed slug names. Public and legacy ids, deploy ids and the pod names
+//     bex runs all have a hyphen, so none is read this way.
 func resolveInstanceSelectors(selectors []string, resourceID string, candidates []ids.InstanceCandidate) []string {
 	if len(selectors) == 0 {
 		return nil

@@ -24,7 +24,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -39,9 +38,10 @@ import (
 )
 
 // w32/115: LogLabelValues (REST /v1/logs/values, GraphQL logLabelValues, MCP
-// list_log_label_values) must translate public instance IDs (and w32/114
-// wildcard/regex selectors) to internal pod/deploy names before querying Loki,
-// progressLabelValues, and the datastore pod-list fallback.
+// list_log_label_values) must translate public instance IDs to internal pod
+// names before querying Loki, progressLabelValues, and the datastore pod-list
+// fallback. A wildcard or a regex is refused
+// (TestALogReadRefusesAMalformedInstance).
 
 func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T) {
 	base := time.Date(2026, 11, 24, 11, 0, 0, 0, time.UTC)
@@ -124,12 +124,7 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 	pubHist := ids.ServiceInstanceID(svcRes, histPodName)
 	pubBuildPod := ids.ServiceInstanceID(svcRes, buildPodName)
 	pubDep1 := ids.ServiceInstanceID(svcRes, dep1)
-	pubPG2 := ids.ServiceInstanceID(pgRes, pgPod2.Name)
-	pubKV1 := ids.ServiceInstanceID(kvRes, kvPod1.Name)
-	pubKV2 := ids.ServiceInstanceID(kvRes, kvPod2.Name)
 
-	// The first 4 characters of a 5-character id (w4/m736).
-	prefix := func(res, pub string) string { return pub[:len(res)+5] }
 	sorted := func(vs ...string) []string {
 		out := slices.Clone(vs)
 		slices.Sort(out)
@@ -265,24 +260,14 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			want: []string{pubHist},
 		},
 		{
-			name:     "service prefix wildcard filters instance",
-			resource: svcRes, label: LabelInstance, inst: []string{prefix(svcRes, pubPod2) + "*"},
+			name:     "service id in slashes filters instance",
+			resource: svcRes, label: LabelInstance, inst: []string{"/" + pubPod2 + "/"},
 			want: []string{pubPod2},
 		},
 		{
-			name:     "service regex filters instance",
-			resource: svcRes, label: LabelInstance, inst: []string{"/" + prefix(svcRes, pubPod2) + "/"},
-			want: []string{pubPod2},
-		},
-		{
-			name:     "service star wildcard returns all pods",
-			resource: svcRes, label: LabelInstance, inst: []string{"*"},
-			want: sorted(pubPod1, pubPod2, pubHist),
-		},
-		{
-			name:     "service star wildcard leaves out the podless request line",
-			resource: svcRes, label: LabelType, inst: []string{"*"},
-			want: []string{LogTypeApp},
+			name:     "service several instances filter instance",
+			resource: svcRes, label: LabelInstance, inst: []string{pubPod1, "/" + pubHist + "/"},
+			want: sorted(pubPod1, pubHist),
 		},
 		{
 			name:     "service unknown public instance returns empty type",
@@ -300,7 +285,7 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			want: []string{},
 		},
 		// A build line names no instance (w6/m1163): an instance filter on a
-		// build read selects none, whichever id or pattern it names, as
+		// build read selects none, whichever id it names, as
 		// Render's `label=instance&type=build` answers [].
 		{
 			name:     "service build deploy instance lists no instance",
@@ -315,11 +300,6 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 		{
 			name:     "service build buildkit pod instance lists no instance",
 			resource: svcRes, label: LabelInstance, logType: LogTypeBuild, inst: []string{pubBuildPod},
-			want: []string{},
-		},
-		{
-			name:     "service build star wildcard lists no instance",
-			resource: svcRes, label: LabelInstance, logType: LogTypeBuild, inst: []string{"*"},
 			want: []string{},
 		},
 		{
@@ -351,41 +331,24 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			want: []string{},
 		},
 		{
-			name:     "postgres star wildcard lists no instance",
-			resource: pgRes, label: LabelInstance, inst: []string{"*"},
-			want: []string{},
-		},
-		{
 			name:     "postgres type under a service's instance id is empty",
 			resource: pgRes, label: LabelType, inst: []string{"srv-x-abcde"},
 			want: []string{},
 		},
 		{
-			name:     "postgres type under a regex is empty",
-			resource: pgRes, label: LabelType, inst: []string{"/" + prefix(pgRes, pubPG2) + "/"},
-			want: []string{},
-		},
-		{
-			// w6/353: a Key Value's own instance id is none Render takes.
-			name:     "keyvalue method under a regex is Render's list",
-			resource: kvRes, label: LabelMethod, inst: []string{"/" + pubKV1 + "/"},
+			name:     "keyvalue method under a service's instance id is Render's list",
+			resource: kvRes, label: LabelMethod, inst: []string{"srv-x-abcde"},
 			want: renderMethods,
 		},
 		{
-			// w6/365: a Key Value's lines carry no instance either, so it
-			// lists none whatever the pattern.
+			// w6/365: a Key Value's lines carry no instance either.
 			name:     "keyvalue lists no instance",
 			resource: kvRes, label: LabelInstance,
 			want: []string{},
 		},
 		{
-			name:     "keyvalue regex lists no instance",
-			resource: kvRes, label: LabelInstance, inst: []string{"/" + pubKV1 + "/"},
-			want: []string{},
-		},
-		{
-			name:     "keyvalue wildcard lists no instance",
-			resource: kvRes, label: LabelInstance, inst: []string{prefix(kvRes, pubKV2) + "*"},
+			name:     "keyvalue lists no instance under a service's instance id in slashes",
+			resource: kvRes, label: LabelInstance, inst: []string{"/srv-x-abcde/"},
 			want: []string{},
 		},
 	} {
@@ -400,18 +363,6 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			}
 		})
 	}
-
-	// Control: malformed regex on instance still returns 400 naming instance.
-	t.Run("malformed regex still rejected with 400", func(t *testing.T) {
-		_, err := svc.LogLabelValues(ctx, LabelLevel, LogQuery{App: svcRes, Instance: []string{"/[unclosed/"}, Since: start, End: end})
-		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "instance") {
-			t.Fatalf("LogLabelValues malformed regex err = %v, want 400 naming instance", err)
-		}
-		rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+svcRes+"&label=level&instance="+url.QueryEscape("/[unclosed/")+"&startTime="+startStr+"&endTime="+endStr)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid instance filter") {
-			t.Fatalf("REST malformed regex = %d %s, want 400 invalid instance filter", rec.Code, rec.Body.String())
-		}
-	})
 }
 
 func TestDatastoreLogLabelValuesFallbackFiltersInstance(t *testing.T) {
@@ -441,7 +392,7 @@ func TestDatastoreLogLabelValuesFallbackFiltersInstance(t *testing.T) {
 			{"unfiltered", LogQuery{App: ds.res}},
 			{"under a service's instance id", LogQuery{App: ds.res, Instance: []string{"srv-x-abcde"}}},
 			{"under its pod's public id from a view", LogQuery{App: ds.res, Instance: []string{ids.ServiceInstanceID(ds.res, ds.pod)}, viewInstance: true}},
-			{"under a star", LogQuery{App: ds.res, Instance: []string{"*"}}},
+			{"under a star from a view", LogQuery{App: ds.res, Instance: []string{"*"}, viewInstance: true}},
 			{"under a negated star", LogQuery{App: ds.res, Instance: []string{"*"}, negated: []string{LabelInstance}, viewInstance: true}},
 		} {
 			if got, err := svc.LogLabelValues(ctx, LabelInstance, tc.q); err != nil || !slices.Equal(got, []string{}) {
@@ -455,7 +406,7 @@ func TestDatastoreLogLabelValuesFallbackFiltersInstance(t *testing.T) {
 		q     LogQuery
 		want  []string
 	}{
-		{"postgres type under an instance is empty", LabelType, LogQuery{App: pgRes, Instance: []string{"*"}}, []string{}},
+		{"postgres type under an instance is empty", LabelType, LogQuery{App: pgRes, Instance: []string{"srv-x-abcde"}}, []string{}},
 		{"postgres type under a negated instance is app", LabelType, LogQuery{App: pgRes, Instance: []string{"*"}, negated: []string{LabelInstance}, viewInstance: true}, []string{LogTypeApp}},
 		{"keyvalue type is empty", LabelType, LogQuery{App: kvRes}, []string{}},
 	} {

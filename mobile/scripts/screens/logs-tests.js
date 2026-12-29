@@ -474,6 +474,11 @@ test("a log search reads operators where lines have them, and an empty one says 
     await searchLogs(f, "path:/[/");
     assert.ok(shows("invalidSearch"));
     assert.ok(!shows("unavailable"));
+    // An instance is one id: bex-api refuses a pattern of them.
+    refusal = "invalid instance ID";
+    await searchLogs(f, "instance:18*");
+    assert.deepEqual(asked(reads), { instance: ["18*"] });
+    assert.ok(shows("invalidSearch"));
     refusal = undefined;
 
     // A service or a plan without request lines is not sent to look there.
@@ -537,13 +542,17 @@ test("a service's log search takes the operators of its type and its workspace's
   };
   try {
     for (const [type, plan, sent] of [
-      ["web_service", "pro", { level: "error", path: "/x", instance: "18*" }],
+      [
+        "web_service",
+        "pro",
+        { level: "error", path: "/x", instance: "srv-a-18cfc" },
+      ],
       [
         "web_service",
         "hobby",
-        { level: "error", text: "path:/x", instance: "18*" },
+        { level: "error", text: "path:/x", instance: "srv-a-18cfc" },
       ],
-      ["cron_job", "pro", { level: "error", text: "path:/x instance:18*" }],
+      ["cron_job", "pro", { level: "error", text: "path:/x instance:18cfc" }],
     ]) {
       const layout = await openLayout({
         ...healthyAnswers(),
@@ -557,7 +566,7 @@ test("a service's log search takes the operators of its type and its workspace's
         await layout.link("/services/srv-a/logs");
         await layout.answer();
         await press(layout, translate("logs.type.all"));
-        await searchLogs(layout, "level:error path:/x instance:18*");
+        await searchLogs(layout, "level:error path:/x instance:18cfc");
         assert.deepEqual(
           Object.fromEntries(
             ["level", "text", "path", "instance"]

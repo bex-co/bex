@@ -532,7 +532,7 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 	// An instance filter selects none of its lines, as one selects none of a
 	// database's: an empty page, no value and an idle tail; a negated one, a
 	// project view's IS_NOT, excludes none.
-	for _, instance := range []string{"srv-c185th5c2rvvnhbfiltg-abcde", "*", "/bds-/", ""} {
+	for _, instance := range []string{"srv-c185th5c2rvvnhbfiltg-abcde", "/srv-c185th5c2rvvnhbfiltg-abcde/", ""} {
 		q := url.Values{"resource": {bdsID}, "instance": {instance}, "startTime": {startStr}, "endTime": {endStr}}
 		if rec := serveREST(svc, http.MethodGet, "/v1/logs?"+q.Encode()); rec.Code != http.StatusOK || len(decodeLogList(t, rec).Logs) != 0 {
 			t.Errorf("bds instance=%s = %d %s, want an empty page", instance, rec.Code, rec.Body)
@@ -804,7 +804,7 @@ func TestBuildSourceLiveTailSSEWebSocketAndWatchdog(t *testing.T) {
 
 	// An instance filter follows none of its lines: the tail stays open on
 	// its keepalives.
-	for _, instance := range []string{"*", ""} {
+	for _, instance := range []string{"srv-c185th5c2rvvnhbfiltg-abcde", ""} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+url.Values{"resource": {bdsID}, "instance": {instance}}.Encode(), nil)
 		req.Header.Set("Accept", "text/event-stream")

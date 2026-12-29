@@ -73,8 +73,9 @@ export function searchFields(
 
 // A `name:value` term filters on that field instead of matching text, with
 // the value's literal, `*` wildcard or `/RE2/` semantics the server already
-// implements (w8/176). Typed into the search box they used to be sent as
-// literal text and matched nothing (w4/538).
+// implements (w8/176); `instance:` takes an instance alone (w6/362). Typed into
+// the search box they used to be sent as literal text and matched nothing
+// (w4/538).
 const SEARCH_OPERATORS = new Map(
   SEARCH_FIELDS.map((key) => [SEARCH_FIELD_NAMES[key], key]),
 );

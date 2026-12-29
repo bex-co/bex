@@ -30,9 +30,12 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w6/345: Render labels a database's lines resource, level and type alone
@@ -184,13 +187,31 @@ func TestADatastoreLineNamesNoInstanceOnEverySurface(t *testing.T) {
 // An instance filter selects none of a Postgres's or a Key Value's lines, as
 // Render's database answers one it accepts: an empty page with the window's
 // cursors, no label value and an idle tail, on REST, MCP, GraphQL and the
-// tail alike. That holds for a well-formed id of another resource, a wildcard,
-// a pattern of the id bex named its pod by and an empty value; that id itself
-// is refused, as Render's own id is (w6/353). In a read beside a service the
-// service's instance reads its lines alone.
+// tail alike. That holds for a well-formed id of another resource, bare or in
+// slashes, and an empty value; the id bex named its pod by is refused, as
+// Render's own id is (w6/353). In a read beside a service the service's
+// instance reads its lines alone.
 func TestADatastoreInstanceFilterReadsNoLine(t *testing.T) {
 	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
+	const service = "srv-c185th5c2rvvnhbfiltg"
 	svc, _ := newMixedResourceService()
+	// The service has a public id, so its instance has one Render's filter takes.
+	var app appv1alpha1.App
+	if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, &app); err != nil {
+		t.Fatal(err)
+	}
+	app.Labels[core.LabelAppID] = service
+	if err := svc.Client.Update(context.Background(), &app); err != nil {
+		t.Fatal(err)
+	}
+	history := svc.History
+	var webPods []string // the pods the last read of the service's lines selected
+	svc.History = func(ctx context.Context, namespace string, q LogQuery) ([]LogEntry, error) {
+		if q.App == "web" {
+			webPods = q.Instance
+		}
+		return history(ctx, namespace, q)
+	}
 	schema, err := gqlSchema(svc)
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +222,7 @@ func TestADatastoreInstanceFilterReadsNoLine(t *testing.T) {
 		keyValueID: ids.ServiceInstanceID(keyValueID, keyValueID+"-0"),
 	}
 	for _, ds := range datastores {
-		for _, instance := range []string{"srv-c185th5c2rvvnhbfiltg-abcde", "*", "/" + pods[ds.id] + "/", ""} {
+		for _, instance := range []string{service + "-abcde", "/" + service + "-abcde/", ""} {
 			name := ds.id + " instance=" + instance
 			rest := url.Values{"resource": {ds.id}, "instance": {instance}, "startTime": {start}, "endTime": {end}}
 			rec := serveREST(svc, http.MethodGet, "/v1/logs?"+rest.Encode())
@@ -253,10 +274,10 @@ func TestADatastoreInstanceFilterReadsNoLine(t *testing.T) {
 			t.Errorf("REST instance=%s => %d %s, want 400 invalid instance ID", pod, rec.Code, rec.Body.String())
 		}
 
-		web := ids.ServiceInstanceID("web", "web-1")
-		mixed := url.Values{"resource": {"web", ds.id}, "instance": {"/^" + web + "$/"}, "startTime": {start}, "endTime": {end}}
-		if got := renderLogMessages(decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?"+mixed.Encode()))); !slices.Contains(got, "web app line") || slices.Contains(got, ds.line) {
-			t.Errorf("REST web+%s instance=%s = %q, want the web service's lines alone", ds.id, web, got)
+		web := ids.ServiceInstanceID(service, "web-1")
+		mixed := url.Values{"resource": {"web", ds.id}, "instance": {web}, "startTime": {start}, "endTime": {end}}
+		if got := renderLogMessages(decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?"+mixed.Encode()))); !slices.Contains(got, "web app line") || slices.Contains(got, ds.line) || !slices.Equal(webPods, []string{"web-1"}) {
+			t.Errorf("REST web+%s instance=%s = %q of pods %q, want the web service's lines of web-1 alone", ds.id, web, got, webPods)
 		}
 		mixed.Del("instance")
 		mixed.Set("label", LabelInstance)

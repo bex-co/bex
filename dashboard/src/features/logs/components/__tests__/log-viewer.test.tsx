@@ -603,7 +603,8 @@ describe("LogViewer URL-backed filter state (w7/m42)", () => {
 
 // w6/353: Render's log reads refuse the bare slug a line shows, so a link that
 // names an instance by its slug reads the id it names on the service, and
-// writes that id back to the URL; an id, a wildcard or a regex stays as linked.
+// writes that id back to the URL. An id stays as linked, and so does a wildcard
+// or a regex, which bex-api refuses as Render does (w6/362).
 describe("LogViewer linked instance slug (w6/353)", () => {
   it.each([
     ["ohopl", "srv-c185th5c2rvvnhbfiltg-ohopl"],

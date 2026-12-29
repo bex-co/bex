@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -41,10 +43,11 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w32/114: `*` wildcards and `/RE2/` regular expressions on the `instance`
-// filter must evaluate against authorized candidate public/legacy/raw IDs
-// across history, pre-deploy, datastores, project views (IS & IS_NOT), and
-// live tails (including newly arriving pods and deploys).
+// w32/114: a `*` wildcard or `/RE2/` regular expression that a project view
+// was saved with evaluates against authorized candidate public/legacy/raw IDs,
+// in its history and its live tail (IS & IS_NOT, newly arriving pods
+// included). A caller's own `instance` names ids alone: Render refuses both
+// patterns (w6/362, TestALogReadRefusesAMalformedInstance).
 
 func TestResolveInstanceSelectorsPatterns(t *testing.T) {
 	resource := "srv-c185th5c2rvvnhbfiltg"
@@ -177,7 +180,7 @@ func TestResolveInstanceSelectorsReadsABareSlug(t *testing.T) {
 	}
 }
 
-func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
+func TestInstanceFiltersAcrossSurfaces(t *testing.T) {
 	base := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
 	start, end := base, base.Add(time.Minute)
 	startStr, endStr := start.Format(time.RFC3339), end.Format(time.RFC3339)
@@ -273,15 +276,11 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 	pubPod1 := ids.ServiceInstanceID(svcRes, pod1.Name)
 	pubPod2 := ids.ServiceInstanceID(svcRes, pod2.Name)
 	pubDep1 := ids.ServiceInstanceID(svcRes, dep1)
-	pubDep2 := ids.ServiceInstanceID(svcRes, dep2)
 	pubPre1 := ids.ServiceInstanceID(svcRes, pre1.Name)
 	pubPre2 := ids.ServiceInstanceID(svcRes, pre2.Name)
 	pubPG1 := ids.ServiceInstanceID(pgRes, pgPod1.Name)
 	pubKV1 := ids.ServiceInstanceID(kvRes, kvPod1.Name)
 
-	// The first 4 characters of a 5-character id: a pattern on them matches
-	// the id and the 20-character id bex issued before w4/m736 alike.
-	prefix := func(res, pub string) string { return pub[:len(res)+5] }
 	// The slug a log line shows in brackets.
 	slugOf := func(res, pub string) string { return strings.TrimPrefix(pub, res+"-") }
 
@@ -376,24 +375,27 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 		wantZero bool
 	}{
 		{
-			name:     "service app star matches both pods",
-			resource: svcRes, logType: LogTypeApp, inst: []string{"*"},
+			name:     "service app two ids match both pods",
+			resource: svcRes, logType: LogTypeApp, inst: []string{pubPod1, pubPod2},
 			wantOnly: []string{"app line from pod1", "app line from pod2"},
 		},
 		{
-			name:     "service app prefix wildcard matches pod1 only",
-			resource: svcRes, logType: LogTypeApp, inst: []string{prefix(svcRes, pubPod1) + "*"},
-			wantOnly: []string{"app line from pod1"},
-		},
-		{
-			name:     "service app regex matches pod2 only",
-			resource: svcRes, logType: LogTypeApp, inst: []string{"/" + prefix(svcRes, pubPod2) + "/"},
+			// Render reads `/<id>/` as the id it holds, not as an expression
+			// (w6/362): less its last character, or with no slug, it names
+			// no instance.
+			name:     "service app id in slashes matches its pod",
+			resource: svcRes, logType: LogTypeApp, inst: []string{"/" + pubPod2 + "/"},
 			wantOnly: []string{"app line from pod2"},
 		},
 		{
-			name:     "service app mixed exact and wildcard",
-			resource: svcRes, logType: LogTypeApp, inst: []string{pubPod1, prefix(svcRes, pubPod2) + "*"},
-			wantOnly: []string{"app line from pod1", "app line from pod2"},
+			name:     "service app part of an id in slashes returns empty",
+			resource: svcRes, logType: LogTypeApp, inst: []string{"/" + pubPod2[:len(pubPod2)-1] + "/"},
+			wantZero: true,
+		},
+		{
+			name:     "service app id with no slug in slashes returns empty",
+			resource: svcRes, logType: LogTypeApp, inst: []string{"/" + svcRes + "-/"},
+			wantZero: true,
 		},
 		{
 			name:     "service app exact control",
@@ -421,60 +423,20 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 			wantZero: true,
 		},
 		{
-			name:     "service app unmatched wildcard returns empty",
-			resource: svcRes, logType: LogTypeApp, inst: []string{"srv-nomatch*"},
+			// A build line names no instance (w6/m1163), so no id selects one.
+			name:     "service build deploy instance reads no line",
+			resource: svcRes, logType: LogTypeBuild, inst: []string{pubDep1},
 			wantZero: true,
 		},
 		{
-			name:     "service app unmatched regex returns empty",
-			resource: svcRes, logType: LogTypeApp, inst: []string{"/does-not-match/"},
-			wantZero: true,
-		},
-		{
-			// A build line names no instance (w6/m1163), so no pattern
-			// selects one.
-			name:     "service build star reads no line",
-			resource: svcRes, logType: LogTypeBuild, inst: []string{"*"},
-			wantZero: true,
-		},
-		{
-			name:     "service build regex reads no line",
-			resource: svcRes, logType: LogTypeBuild, inst: []string{"/(" + prefix(svcRes, pubDep1) + "|" + prefix(svcRes, pubDep2) + ")/"},
-			wantZero: true,
-		},
-		{
-			name:     "predeploy star matches both pods",
-			resource: svcRes, logType: LogTypePreDeploy, inst: []string{"*"},
-			wantOnly: []string{"predeploy one", "predeploy two"},
-		},
-		{
-			name:     "predeploy regex matches single pod",
-			resource: svcRes, logType: LogTypePreDeploy, inst: []string{"/" + prefix(svcRes, pubPre2) + "/"},
+			name:     "predeploy id in slashes matches single pod",
+			resource: svcRes, logType: LogTypePreDeploy, inst: []string{"/" + pubPre2 + "/"},
 			wantOnly: []string{"predeploy two"},
 		},
 		{
-			name:     "predeploy wildcard matches single pod",
-			resource: svcRes, logType: LogTypePreDeploy, inst: []string{prefix(svcRes, pubPre1) + "*"},
-			wantOnly: []string{"predeploy one"},
-		},
-		{
-			name:     "postgres star reads no line",
-			resource: pgRes, inst: []string{"*"},
-			wantZero: true,
-		},
-		{
-			name:     "postgres prefix wildcard reads no line",
-			resource: pgRes, inst: []string{prefix(pgRes, pubPG1) + "*"},
-			wantZero: true,
-		},
-		{
-			name:     "keyvalue star reads no line",
-			resource: kvRes, inst: []string{"*"},
-			wantZero: true,
-		},
-		{
-			name:     "keyvalue regex reads no line",
-			resource: kvRes, inst: []string{"/" + prefix(kvRes, pubKV1) + "/"},
+			// w6/365: a Key Value's lines carry no instance either.
+			name:     "keyvalue service-shaped id reads no line",
+			resource: kvRes, inst: []string{svcRes + "-" + slugOf(kvRes, pubKV1)},
 			wantZero: true,
 		},
 	} {
@@ -500,21 +462,12 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 			}
 		})
 	}
-
-	// Malformed regex still returns 400 naming instance across surfaces.
-	t.Run("malformed regex still rejected with 400", func(t *testing.T) {
-		_, err := svc.QueryLogs(ctx, LogQuery{App: svcRes, Instance: []string{"/[unclosed/"}, Since: start, End: end})
-		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "instance") {
-			t.Fatalf("QueryLogs malformed regex err = %v, want 400 naming instance", err)
-		}
-		rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+svcRes+"&instance="+url.QueryEscape("/[unclosed/")+"&startTime="+startStr+"&endTime="+endStr)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid instance filter") {
-			t.Fatalf("REST malformed regex = %d %s, want 400 invalid instance filter", rec.Code, rec.Body.String())
-		}
-	})
 }
 
-func TestNegatedInstancePatternFiltersInProjectView(t *testing.T) {
+// A project view keeps reading the `INSTANCE` it was saved with, a wildcard
+// or a regex included, on its page and its live tail alike. The same value
+// typed over a view is the caller's own, and is refused (w6/362).
+func TestSavedInstancePatternFiltersInProjectView(t *testing.T) {
 	svc := negationProject(t)
 	const start, end = fixtureDay, "2026-07-05T00:01:00Z"
 	all := corpusKeys(func(negationLine) bool { return true })
@@ -543,6 +496,12 @@ func TestNegatedInstancePatternFiltersInProjectView(t *testing.T) {
 			want:    corpusKeys(func(l negationLine) bool { return l.pod != "web-1" }),
 		},
 		{
+			// Never read as an id, as the caller's `/…/` is.
+			name:    "regex on part of an id excludes the pod it matches",
+			pattern: "/" + pubWeb1[:len(pubWeb1)-1] + "/",
+			want:    corpusKeys(func(l negationLine) bool { return l.pod != "web-1" }),
+		},
+		{
 			// w3-routine/240: the slug a line shows names web-1 on its own
 			// service and nothing on the project's other resources.
 			name:    "slug of one pod excludes only that pod",
@@ -568,9 +527,30 @@ func TestNegatedInstancePatternFiltersInProjectView(t *testing.T) {
 				all, tc.want)
 		})
 	}
+
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for value, want := range map[string]string{"*": "invalid instance ID", projectWeb + "-*": "invalid instance ID", "/bogus/": "invalid instance ID bogus"} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(`{ logs(project:"prj-observed", type:"app", instance:[%q], startTime:%q, endTime:%q) { logs { message } } }`, value, start, end)})
+		if len(res.Errors) != 1 || res.Errors[0].Message != want {
+			t.Errorf("GraphQL instance=%s typed over a view = %v, want %q", value, res.Errors, want)
+		}
+		q := url.Values{"project": {"prj-observed"}, "type": {LogTypeApp}, "instance": {value}}
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+q.Encode(), nil)
+		req.Header.Set("Accept", "text/event-stream")
+		serveSubscribe(t, mux, rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("tail instance=%s typed over a view = %d %s, want 400 %q", value, rec.Code, rec.Body, want)
+		}
+	}
 }
 
-func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
+func TestLiveTailInstancesFollowNewPodsAndDeploys(t *testing.T) {
 	t.Run("followPods relist attaches new matching pod and skips non-matching pod", func(t *testing.T) {
 		resource := "srv-tailpat000000000001"
 		app := logTenantNSApp("web", logTestWS, resource)
@@ -583,18 +563,19 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 		podSkip.Namespace = app.Namespace
 
 		pubMatch := ids.ServiceInstanceID(resource, podMatch.Name)
-		matchPrefix := pubMatch
 		late := []string{"line from late-match"}
 
 		for _, tc := range []struct {
 			name          string
 			selector      string
+			view          bool     // a project view's saved INSTANCE
 			initial, want []string // before the late pods, and once they run
 		}{
-			{"wildcard prefix matching late pod only", matchPrefix + "*", nil, late},
-			{"regex matching late pod only", "/" + matchPrefix + "/", nil, late},
-			{"star matching initial and late pods", "*", []string{"line from initial"}, []string{"line from initial", "line from late-match", "line from late-skip"}},
-			{"exact id of the late pod only", pubMatch, nil, late},
+			{"view's wildcard prefix matching late pod only", pubMatch + "*", true, nil, late},
+			{"view's regex matching late pod only", "/" + pubMatch[:len(pubMatch)-1] + "/", true, nil, late},
+			{"view's star matching initial and late pods", "*", true, []string{"line from initial"}, []string{"line from initial", "line from late-match", "line from late-skip"}},
+			{"exact id of the late pod only", pubMatch, false, nil, late},
+			{"id in slashes of the late pod only", "/" + pubMatch + "/", false, nil, late},
 		} {
 			// In a bubble the clock moves only once the tail has nothing left to
 			// do but wait, so ten relists attach every pod they are going to,
@@ -616,10 +597,11 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 					done := make(chan error, 1)
 					go func() {
 						done <- svc.FollowLogs(ctx, LogQuery{
-							App:      resource,
-							Types:    []string{LogTypeApp},
-							Instance: []string{tc.selector},
-							Since:    opened,
+							App:          resource,
+							Types:        []string{LogTypeApp},
+							Instance:     []string{tc.selector},
+							viewInstance: tc.view,
+							Since:        opened,
 						}, func(e LogEntry) error {
 							got = append(got, e.Message)
 							return nil
@@ -652,10 +634,12 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 	})
 
 	// A deploy's lines, its build's and its rollout's, name no instance
-	// (w6/m1163, w6/m1166): a star follows the App's pods, and a deploy created
-	// after subscribe narrates nothing onto it.
-	t.Run("typeless WebSocket tail with star follows the pods, not a newly created deploy", func(t *testing.T) {
+	// (w6/m1163, w6/m1166): an instance's tail follows its pod, and a deploy
+	// created after subscribe narrates nothing onto it.
+	t.Run("typeless WebSocket tail of an instance follows its pod, not a newly created deploy", func(t *testing.T) {
+		resource := "srv-tailpat000000000002"
 		app := sampleApp("web")
+		app.Labels = map[string]string{core.LabelAppID: resource}
 		app.Spec.Repo = rolloutRepo
 		opened := time.Now().UTC().Truncate(time.Second)
 		soon := func(d time.Duration) string { return opened.Add(d).Format(time.RFC3339Nano) }
@@ -677,7 +661,7 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 		srv := revalidationTestServer(svc)
 		defer srv.Close()
 
-		query := "resource=web&instance=*&startTime=" + url.QueryEscape(opened.Format(time.RFC3339))
+		query := "resource=web&instance=" + ids.ServiceInstanceID(resource, "web-1") + "&startTime=" + url.QueryEscape(opened.Format(time.RFC3339))
 		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?"+query, nil)
 		if err != nil {
 			t.Fatalf("WS dial: %v", err)
@@ -718,49 +702,43 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 			}
 		}
 		if !sawApp || sawLive {
-			t.Errorf("instance=* tail read the app line %v and the deploy's live line %v, want only the app line", sawApp, sawLive)
+			t.Errorf("instance tail read the app line %v and the deploy's live line %v, want only the app line", sawApp, sawLive)
 		}
 	})
 }
 
-func TestMCPListLogsSchemaDocumentsInstancePatterns(t *testing.T) {
-	svc := newService(nil, sampleApp("web"))
-	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
-	svc.RegisterMCP(mcpSrv)
-	st, ct := mcp.NewInMemoryTransports()
-	ctx := context.Background()
-	if _, err := mcpSrv.Connect(ctx, st, nil); err != nil {
-		t.Fatal(err)
-	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, ct, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cs.Close()
-
-	tools, err := cs.ListTools(ctx, nil)
+// The MCP tools offer `instance` no pattern, which it refuses (w6/362), and
+// keep offering one on a filter that takes it.
+func TestMCPLogToolsOfferNoInstancePattern(t *testing.T) {
+	cs := connectTestMCP(t, newService(nil, sampleApp("web")))
+	tools, err := cs.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
+	seen := 0
 	for _, tool := range tools.Tools {
-		if tool.Name != "list_logs" {
+		if tool.Name != "list_logs" && tool.Name != "list_log_label_values" {
 			continue
 		}
+		seen++
 		raw, err := json.Marshal(tool.InputSchema)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var schema map[string]any
+		var schema struct {
+			Properties map[string]struct{ Description string }
+		}
 		if err := json.Unmarshal(raw, &schema); err != nil {
 			t.Fatal(err)
 		}
-		props := schema["properties"].(map[string]any)
-		inst := props["instance"].(map[string]any)
-		desc, _ := inst["description"].(string)
-		if !strings.Contains(desc, "* wildcards") || !strings.Contains(desc, "/regex/") {
-			t.Fatalf("list_logs instance description = %q, want mention of * wildcards and /regex/", desc)
+		for arg, takes := range map[string]bool{LabelInstance: false, LabelPath: true} {
+			desc := schema.Properties[arg].Description
+			if desc == "" || strings.Contains(desc, "wildcards") != takes || strings.Contains(desc, "/regex/") != takes {
+				t.Errorf("%s %s description = %q, want patterns offered: %v", tool.Name, arg, desc, takes)
+			}
 		}
-		return
 	}
-	t.Fatal("list_logs tool not found")
+	if seen != 2 {
+		t.Fatalf("read %d of the two log tools", seen)
+	}
 }

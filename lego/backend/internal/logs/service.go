@@ -409,7 +409,8 @@ type LogQuery struct {
 	Resolve func(*LogQuery) error
 
 	// Structured filters. Each is a value set (OR within a filter, AND across
-	// filters — Render's semantics); a `*` wildcard is supported per value.
+	// filters — Render's semantics); a `*` wildcard is supported per value,
+	// except in a caller's Instance, which names ids alone (checkInstanceIDs).
 	// Level applies to app and datastore logs; Host/StatusCode/Method/Path to request logs;
 	// Instance to app and datastore logs (request logs originate at the edge).
 	Level      []string
@@ -632,8 +633,8 @@ func (q LogQuery) validate() error {
 }
 
 // normalized clamps Limit to the read's paging range (maxLimit), defaults the
-// direction, and normalizes the text terms without mutating caller-owned
-// slices.
+// direction, and normalizes the text terms and the caller's instance ids
+// (unslashedInstanceID) without mutating caller-owned slices.
 func (q LogQuery) normalized() LogQuery {
 	if q.Limit <= 0 {
 		q.Limit = defaultLogLimit
@@ -650,6 +651,12 @@ func (q LogQuery) normalized() LogQuery {
 	}
 	q.Search = normalizeLogText(q.Search)
 	q.textMatchers = compileTextMatchers(q.Search)
+	if !q.viewInstance {
+		q.Instance = slices.Clone(q.Instance)
+		for i, v := range q.Instance {
+			q.Instance[i] = unslashedInstanceID(v)
+		}
+	}
 	return q
 }
 
