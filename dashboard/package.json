@@ -162,5 +162,10 @@
     "zod": "^4.6.6",
     "tar": "^8.1.10",
     "graphql-config/minimatch": "^11.0.8"
+  },
+  "dependenciesMeta": {
+    "@swc/core": {
+      "built": false
+    }
   }
 }
