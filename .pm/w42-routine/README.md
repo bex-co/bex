@@ -114,3 +114,4 @@
 - [ ] [102](102.md) — Dashboard: a sign-up that an app opened forgets the emailed code step when the browser loads the page again (~45m, minor) ← from 098's worker, 2026-12-29
 - [ ] [103](103.md) — Mobile, Android: a tapped alert can open the alert before it (~40m, minor while phone push is off) ← from 098's worker, 2026-12-29
 - [ ] [104](104.md) — Dashboard: a sign-up that an app opened, whose emailed code is entered after half an hour, ends on the dashboard in the browser's page (~40m, minor) ← from 101's worker, 2026-12-29
+- [ ] [105](105.md) — Mobile, Android: one sign-in of ten ended on "Sign-in did not complete" after the server had given the tokens (~1h, minor) ← from w42-routine/101, 2026-12-29
