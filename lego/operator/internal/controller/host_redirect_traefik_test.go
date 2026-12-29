@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -172,7 +173,9 @@ func TestHostRedirectOnTheDeployedTraefik(t *testing.T) {
 // staticPairHopOrder reads the order of the hop from source, a static site's
 // redirecting host, and from probe.onbex.co, on to the canonical host over
 // HTTPS: location in lower case, and ahead of vary to a HEAD and over HTTP/2,
-// as 12 static pairs' read on Render on 2026-12-29 (w8-routine/549).
+// as 12 static pairs' read on Render on 2026-12-29 (w8-routine/549). A path's
+// first HEAD names the length of its GET's body, and the next none, as 52
+// pairs' did that day (w8-routine/556).
 func staticPairHopOrder(t *testing.T, tlsBase, source string) {
 	t.Helper()
 	for method, want := range map[string][]string{
@@ -190,6 +193,22 @@ func staticPairHopOrder(t *testing.T, tlsBase, source string) {
 	} {
 		if got := h2HeaderNames(t, tlsBase, method, "/stored"); !slices.Equal(got, want) {
 			t.Errorf("%s over HTTP/2:\n got %q\nwant %q", method, got, want)
+		}
+	}
+	const body = `<a href="https://example.com/first-556">Moved Permanently</a>.` + "\n\n"
+	for i, want := range []string{strconv.Itoa(len(body)), ""} {
+		answers, _ := keepAliveExchange(t, tlsBase, "HEAD /first-556 HTTP/1.1\r\nHost: "+source+"\r\nConnection: close\r\n\r\n")
+		if len(answers) != 1 || answers[0].header.Get("Content-Length") != want {
+			t.Errorf("HEAD #%d of a path over HTTPS: %+v; want one answer with Content-Length %q", i+1, answers, want)
+		}
+		length := ""
+		for _, hf := range h2AnswerFields(t, tlsBase, http.MethodHead, "/first-556") { // to probe.onbex.co
+			if hf.Name == "content-length" {
+				length = hf.Value
+			}
+		}
+		if length != want {
+			t.Errorf("HEAD #%d of a path over HTTP/2: content-length %q, want %q", i+1, length, want)
 		}
 	}
 }

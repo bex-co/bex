@@ -234,6 +234,90 @@ func TestStaticSiteRedirectReadsBYPASSEveryTime(t *testing.T) {
 	}
 }
 
+// w8-routine/556: a static site's 301 names its body's Content-Length to the
+// first HEAD of a path the edge has redirected neither a GET nor a HEAD of,
+// and none after either, whatever the query and the spelling of the host, as
+// Render's static sites read on 2026-12-29. The HTTP-to-HTTPS hop and a
+// pair's hop on to its canonical host remember apart, and another method's 307
+// leaves no mark. A web service's and the unknown host's name none.
+func TestStaticSiteRedirectNamesItsLengthToAPathsFirstHead(t *testing.T) {
+	staticRedirects = newRedirectMarks()
+	site := &Config{HTTPSRedirect: true, StaticSite: true, RedirectHosts: map[string]string{"www.len.example.com": "len.example.com"}}
+	const http80, https = "http://len.example.com", "https://www.len.example.com"
+	length := func(location string) string { // Go's http.Redirect body, HTML-escaped
+		r := httptest.NewRequest(http.MethodGet, location, nil)
+		rec := httptest.NewRecorder()
+		http.Redirect(rec, r, location, http.StatusMovedPermanently)
+		return strconv.Itoa(rec.Body.Len())
+	}
+	for i, tc := range []struct {
+		config         *Config
+		method, target string
+		want           string // the location whose body the answer's length is; "" for none
+	}{
+		{site, http.MethodHead, http80 + "/a", "https://len.example.com/a"},
+		{site, http.MethodHead, http80 + "/a", ""},
+		{site, http.MethodHead, http80 + "/a?q=1", ""},
+		{site, http.MethodHead, "http://LEN.example.com:80/a", ""},
+		{site, http.MethodGet, http80 + "/b", ""},
+		{site, http.MethodHead, http80 + "/b", ""},
+		{site, http.MethodHead, http80 + "/c?a=1&b='<2>'", "https://len.example.com/c?a=1&b='<2>'"},
+		{site, http.MethodHead, http80 + "/c", ""},
+		{site, http.MethodPost, http80 + "/d", ""},
+		{site, http.MethodPut, http80 + "/d", ""},
+		{site, http.MethodHead, http80 + "/d", "https://len.example.com/d"},
+		{site, http.MethodHead, http80 + "/e%2Ff", "https://len.example.com/e%2Ff"},
+		{site, http.MethodHead, http80 + "/e/f", "https://len.example.com/e/f"},
+		{site, http.MethodHead, "http://other.example.com/a", "https://other.example.com/a"},
+		{site, http.MethodHead, "http://www.len.example.com/a", "https://www.len.example.com/a"},
+		{site, http.MethodHead, https + "/a", "https://len.example.com/a"},
+		{site, http.MethodHead, https + "/a", ""},
+		{site, http.MethodGet, https + "/g", ""},
+		{site, http.MethodHead, https + "/g", ""},
+		{site, http.MethodHead, http80 + "/g", "https://len.example.com/g"},
+		{&Config{HTTPSRedirect: true}, http.MethodHead, http80 + "/web", ""},
+		{&Config{HTTPSRedirect: true, PlatformFallback: true}, http.MethodHead, http80 + "/none", ""},
+	} {
+		rec, passed := serveRedirectWith(t, tc.config, httptest.NewRequest(tc.method, tc.target, nil))
+		want := tc.want
+		if want != "" {
+			want = length(want)
+		}
+		if got := rec.Header().Get("Content-Length"); passed || rec.Code/100 != 3 || got != want || tc.method == http.MethodHead && rec.Body.Len() != 0 {
+			t.Errorf("#%d %s %s: passed %v, %d with Content-Length %q and %d bytes; want a redirect with %q",
+				i, tc.method, tc.target, passed, rec.Code, got, rec.Body.Len(), want)
+		}
+	}
+}
+
+// w8-routine/556: the marks are bounded: a flood of new paths forgets the
+// oldest, never the newest, and a path asked for again outlives those that are
+// not.
+func TestRedirectMarksForgetTheOldest(t *testing.T) {
+	m := newRedirectMarks()
+	flood := func(name string, n int) {
+		for i := 0; i < n; i++ { // Yaegi v0.16.1 has no range over an int
+			m.mark(name + strconv.Itoa(i))
+		}
+		if len(m.newer) > maxRedirectMarks || len(m.older) > maxRedirectMarks {
+			t.Fatalf("%d and %d paths marked, want at most %d in each set", len(m.newer), len(m.older), maxRedirectMarks)
+		}
+	}
+	m.mark("kept")
+	m.mark("idle")
+	flood("a", maxRedirectMarks)
+	if !m.mark("kept") {
+		t.Error("a path was forgotten before as many new ones came as a set holds")
+	}
+	flood("b", maxRedirectMarks)
+	if !m.mark("kept") || !m.mark("b"+strconv.Itoa(maxRedirectMarks-1)) {
+		t.Error("a path asked for again, or the newest, was forgotten")
+	}
+	if m.mark("idle") {
+		t.Error("the oldest path was never forgotten")
+	}
+}
+
 // w4/m703: the unknown host's 404 reads DYNAMIC and carries no rndr-id, as
 // Render's no-such-service answer does, while a tenant route's passed-through
 // answer keeps its rndr-id and gets no status from the redirect.

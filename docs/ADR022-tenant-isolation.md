@@ -298,7 +298,7 @@ Underscore spellings (`True_Client_IP`, `CF_Connecting_IP`) are stripped too, be
 | --- | --- | --- | --- |
 | A web service's own answer | `DYNAMIC`, or its edge cache's status | yes | the plugin's `originServer` instance |
 | The HTTP-to-HTTPS `301` of a web service, the unknown host or a `pub-` bucket host; every `307` | `DYNAMIC` | no | the plugin's `httpsRedirect` instance |
-| A static site's `301` | `BYPASS` every time, with no `Age` (since w8-routine/539, 2026-12-27: Render's CDN stores none); `vary: accept-encoding` | no | `httpsRedirect` with `staticSite` |
+| A static site's `301` | `BYPASS` every time, with no `Age` (since w8-routine/539, 2026-12-27: Render's CDN stores none); `vary: accept-encoding`; the body's `Content-Length` to the first `HEAD` of a path ([w8-routine/556](render-artifacts/edge-headers.md#a-redirects-content-length-to-a-head-w8-routine556)) | no | `httpsRedirect` with `staticSite` |
 | The unknown host's `404` over HTTPS | `DYNAMIC` | no | `httpsRedirect` with `platformFallback` |
 | A sandbox port URL bex serves nothing at: `404` over HTTPS | `DYNAMIC` | no | the sandbox-ports edge (`notFound`), behind `httpsRedirect` with `dropRndrID` ([ADR104](ADR104-sandbox-render-parity.md#ports-and-public-urls-w22m937), w9-routine/163) |
 | A live sandbox port's answer, and the edge's own `502` and `503` | the app's own, if any (what Render sends is not measured) | yes | the sandbox-ports edge, from the request's `Rndr-Id` |

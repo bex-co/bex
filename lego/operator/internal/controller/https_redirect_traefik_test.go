@@ -169,6 +169,10 @@ func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passed
 			}
 		}
 	}
+	testRedirectLengthToAHead(t, status301 != "DYNAMIC", func(path string) string {
+		resp, _ := send(t, http.MethodHead, base+path, nil)
+		return resp.Header.Get("Content-Length")
+	})
 
 	// w8-routine/m997: a client that waits to send its body reads 100
 	// Continue first, and the 307 once the body is sent, on a connection
@@ -215,6 +219,23 @@ func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passed
 			}
 			edge(t, resp, passedStatus, passedRndrID)
 		})
+	}
+}
+
+// testRedirectLengthToAHead is w8-routine/556's row of a route's redirect: a
+// static site's 301 names its body's Content-Length to a path's first HEAD and
+// none to the next, and every other names none. headLength is the
+// Content-Length a plain-HTTP HEAD of a path reads.
+func testRedirectLengthToAHead(t *testing.T, staticSite bool, headLength func(path string) string) {
+	t.Helper()
+	first := ""
+	if staticSite {
+		first = strconv.Itoa(len(`<a href="https://probe.onbex.co/first-556">Moved Permanently</a>.` + "\n\n"))
+	}
+	for i, want := range []string{first, ""} {
+		if got := headLength("/first-556"); got != want {
+			t.Errorf("HEAD #%d of /first-556: Content-Length %q, want %q", i+1, got, want)
+		}
 	}
 }
 

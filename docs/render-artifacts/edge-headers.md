@@ -727,9 +727,30 @@ Render's `cf-cache-status` read among the app's fields by its name in lower case
 
 Port 80's hop spells the field `Location` and a pair's hop on, over HTTPS, `location`, a web service's too. A web service's redirect and a `POST`'s carry no `Vary` and read one order for every method and protocol.
 
-A static site's `HEAD` `301` names the `Content-Length` of its `GET`'s body when the path is new to Cloudflare, and none once a `GET` or a `HEAD` of it has been answered, whatever the query and at either of Render's two addresses; 240 seconds later it still named none. A web service's names none.
+A static site's `301` names a `Content-Length` to the first `HEAD` of a path ([§ A redirect's `Content-Length` to a `HEAD`](#a-redirects-content-length-to-a-head-w8-routine556)).
 
-**bex answered** every redirect in the first row's order, `Location` spelled so on both hops. **bex answers** in Render's order since the edge plugin's `redirectOrder` lists it by method, protocol and scheme, a `PUT`'s over HTTP/1.1 with `Vary` first. `TestStaticSiteHeaderOrderOnTheDeployedTraefik` pins port 80's on bex's build and `TestHostRedirectOnTheDeployedTraefik` the hop on. **Walked on production** on 2026-12-29 at 03:23 UTC ([w8-routine/549](../../.pm/w8-routine/done/549.md)): port 80 of a disposable Free static site read Render's order on 10 of 10 shapes beside `vue.onrender.com`, where 5 of 10 did before `f53222b868` rolled. No app on production has a www/apex pair, so the hop on was not read there. A static site's `HEAD` `301` names no length on bex ([w8-routine/556](../../.pm/w8-routine/556.md)).
+**bex answered** every redirect in the first row's order, `Location` spelled so on both hops. **bex answers** in Render's order since the edge plugin's `redirectOrder` lists it by method, protocol and scheme, a `PUT`'s over HTTP/1.1 with `Vary` first. `TestStaticSiteHeaderOrderOnTheDeployedTraefik` pins port 80's on bex's build and `TestHostRedirectOnTheDeployedTraefik` the hop on. **Walked on production** on 2026-12-29 at 03:23 UTC ([w8-routine/549](../../.pm/w8-routine/done/549.md)): port 80 of a disposable Free static site read Render's order on 10 of 10 shapes beside `vue.onrender.com`, where 5 of 10 did before `f53222b868` rolled. No app on production has a www/apex pair, so the hop on was not read there.
+
+### A redirect's `Content-Length` to a `HEAD` (w8-routine/556)
+
+**Captured:** 2026-12-29 11:33–12:04 UTC, a new connection per request, all through `SJC`: port 80 of the static sites `vue`, `hugo`, `gatsby` and `jekyll` (`.onrender.com`), and the hop on to the canonical host of 52 static sites' www/apex pairs, found through their public `render.yaml`s (their names are left out), over HTTPS on HTTP/1.1, and on HTTP/2 for 3 of them.
+
+A static site's `301` names its body's `Content-Length` to the first `HEAD` of a path, the length a `GET` of the same URL reads (70 for `/p556-a-vue` on `vue`), and none to a `HEAD` after it. What leaves a path's next `HEAD` with none:
+
+| Answered before, on the same host and path | The `HEAD` after it |
+| --- | --- |
+| a `GET` or a `HEAD`, over HTTP/1.1 or HTTP/1.0, with or without an `Accept-Encoding` or a query | none |
+| the path spelled another way: `%78` for `x`, `%2f` for `%2F`, `//x` for `/x`, `/a/../x` for `/x`, the host in upper case | none |
+| a `POST` or a `PUT` (their `307`), an `OPTIONS` | the length |
+| `/a%2Fb` before `/a/b`, `/x/` before `/x`, `/X` before `/x` | the length |
+| port 80's redirect before the hop on, over HTTPS, of the same host and path, or the hop on before port 80's (52 of 52 pairs each way) | the length |
+| the site's own answer over HTTPS before port 80's | the length |
+
+Render keeps a path for 30 minutes at least, but not every one: of 132 paths redirected once and then asked for with a `HEAD` once, 1 to 30 minutes later, 131 read none, all six at 1,805 s among them, and one named its length again, after 1,207 s. So did `vue`'s root within 24 minutes on the same day ([w8-routine/549](../../.pm/w8-routine/done/549.md)).
+
+A web service's `301` names none.
+
+**bex answered** every `HEAD` with none, as Go's `http.Redirect` writes none. **bex answers** as Render does since the edge plugin remembers the paths whose static-site `301` it has answered to a `GET` or a `HEAD` (`redirectMarks`), by scheme, host and path. `TestStaticSiteRedirectNamesItsLengthToAPathsFirstHead` pins the rows, and `TestStaticSiteHeaderOrderOnTheDeployedTraefik` (port 80), `TestHostRedirectOnTheDeployedTraefik` (the hop on, over HTTP/1.1 and HTTP/2) and `TestHTTPSRedirectOnTheDeployedTraefik` read the answer on bex's build. Two differences stay: each of the edge's Traefik pods remembers its own, where Render's two addresses share one memory, so a path's `HEAD`s name the length once per pod; and a pod forgets a path only after 16,384 others, or when it restarts.
 
 ### Over HTTP/2 (w8-routine/536)
 

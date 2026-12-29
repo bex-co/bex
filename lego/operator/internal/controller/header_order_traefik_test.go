@@ -523,7 +523,9 @@ func (orderSite) Resolve(string) (staticserver.Site, bool) {
 // fails, but not a fetched one, as 62 of 62 MISS answers of five static sites
 // read on 2026-12-29 (w8-routine/551), which bex.37 fails. Port 80's redirect
 // lists Vary ahead of Location, and to a HEAD after cf-cache-status, as eight
-// static sites' did on 2026-12-29 (w8-routine/549). Opt-in: needs Docker.
+// static sites' did on 2026-12-29 (w8-routine/549); to the first HEAD of a
+// path it names its body's Content-Length too, and to the next none
+// (w8-routine/556). Opt-in: needs Docker.
 func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of a static site's answers on the deployed Traefik build")
@@ -578,7 +580,11 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		// Port 80's redirect.
 		{"port 80's 301", base, request("GET / HTTP/1.1", ""),
 			slices.Concat(sized, []string{"Vary", "Location", "cf-cache-status", "Server", "CF-RAY"})},
-		{"port 80's 301 to a HEAD", base, request("HEAD / HTTP/1.1", ""),
+		{"port 80's 301 to a HEAD after a GET", base, request("HEAD / HTTP/1.1", ""),
+			[]string{"Date", "Content-Type", "Connection", "Location", "cf-cache-status", "Vary", "Server", "CF-RAY"}},
+		{"port 80's 301 to a path's first HEAD", base, request("HEAD /first-556 HTTP/1.1", ""),
+			slices.Concat(sized, []string{"Location", "cf-cache-status", "Vary", "Server", "CF-RAY"})},
+		{"port 80's 301 to its next HEAD", base, request("HEAD /first-556?q=1 HTTP/1.1", ""),
 			[]string{"Date", "Content-Type", "Connection", "Location", "cf-cache-status", "Vary", "Server", "CF-RAY"}},
 	} {
 		answers, _ := keepAliveExchange(t, row.base, row.request)

@@ -56,10 +56,10 @@ Read-only `curl` from outside both edges, with the probe path `/m966-probe/path?
 | Request to the redirecting half | Web service (apex canonical) | Static site (www canonical) |
 | --- | --- | --- |
 | `GET http://` | `301` to `https://` on the **same host**; Go's `http.Redirect` HTML body; `Content-Type: text/html; charset=utf-8`; `cf-cache-status: DYNAMIC` | the same `301` and body, `vary: accept-encoding`, and the static-site redirect's stored copy: `MISS`, then `HIT` with an `Age`, `BYPASS` with a query; since 2026-12-26 every static site's plain-HTTP `301` reads `BYPASS` with no `Age` ([edge-headers.md](edge-headers.md#every-answers-cf-cache-status-w4m703), w8-routine/539) |
-| `HEAD http://` | `301` to the same host, the same `Content-Type`, no body | the same, as the `GET` |
+| `HEAD http://` | `301` to the same host, the same `Content-Type`, no body | the same, as the `GET`; the first of a path names the body's `Content-Length` ([edge-headers.md](edge-headers.md#a-redirects-content-length-to-a-head-w8-routine556), 2026-12-29) |
 | `POST`/`PUT http://` | `307` to the same host, `Content-Length: 0`, no `Content-Type`, `DYNAMIC` | the same (`PUT` adds `vary: accept-encoding`) |
 | `GET https://` | `301` to the **canonical host**, Go's body, `DYNAMIC` | the same `301` and body, `cf-cache-status: BYPASS` with or without a query, `vary: accept-encoding` |
-| `HEAD https://` | `301`, the `Content-Type`, no body, `DYNAMIC` | `301`, `BYPASS`, `vary: accept-encoding` |
+| `HEAD https://` | `301`, the `Content-Type`, no body, `DYNAMIC` | `301`, `BYPASS`, `vary: accept-encoding`; the first of a path names the body's `Content-Length`, as over `http://` |
 | `POST`/`PUT`/`OPTIONS`/`DELETE https://` | `307`, no body, `DYNAMIC` | `307`, no body, `DYNAMIC` (`PUT` adds `vary: accept-encoding`) |
 | `Host: WWW.AutoCentriRomanord.COM` | `http`: `301` to `https://www.autocentriromanord.com/…`, in lower case; `https`: `301` to the canonical host | `https`: `301` to the canonical host |
 | `Host: …:443` (https), `Host: …:80` (http) | the port is dropped; the same hops | — |

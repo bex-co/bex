@@ -90,6 +90,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"hash/maphash"
+	"html"
 	"io"
 	"mime"
 	"net"
@@ -848,7 +850,7 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host = strings.ToLower(host)
 	if !plainHTTP(r) && (port == "" || port == "443") {
 		if target, ok := h.canonical[host]; ok {
-			h.redirect(w, r, target)
+			h.redirect(w, r, host, target)
 			return
 		}
 		if h.fallback {
@@ -880,18 +882,18 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.next.ServeHTTP(answer, r)
 		return
 	}
-	h.redirect(w, r, host)
+	h.redirect(w, r, host, host)
 }
 
-// redirect answers r with Render's redirect to the same path and raw query
-// on https://host.
+// redirect answers r, a request to the host from, with Render's redirect to
+// the same path and raw query on https://to.
 //
 // Render's edge reads the request's body to its end before it redirects
 // (readBody), a "100 Continue" first to a client that waits for it to
 // send the body (Expect: 100-continue), which bex's Traefik build writes as
 // soon as the request has been read (w8-routine/534) and Go's server on
 // this first read (captured 2026-12-25, w8-routine/m997).
-func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host string) {
+func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, from, to string) {
 	readBody(r)
 	uri := r.RequestURI
 	if !strings.HasPrefix(uri, "/") { // absolute-form: keep its path and query
@@ -899,7 +901,7 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host st
 			uri = "/" // a target with no path
 		}
 	}
-	target := "https://" + host + uri
+	target := "https://" + to + uri
 	if u, err := url.Parse(target); err == nil {
 		target = u.String()
 	}
@@ -923,6 +925,11 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host st
 		// case; a web service's 301 does not.
 		status = "BYPASS"
 		hdr["Vary"] = []string{"accept-encoding"}
+		if !staticRedirects.mark(redirectKey(r, from)) && r.Method == http.MethodHead {
+			// The length of the body http.Redirect writes to a GET.
+			body := "<a href=\"" + html.EscapeString(target) + "\">" + http.StatusText(code) + "</a>.\n\n"
+			hdr["Content-Length"] = []string{strconv.Itoa(len(body))}
+		}
 	}
 	if h.staticSite && r.Method == http.MethodPut {
 		// A static site's PUT 307 alone varies by encoding, with or without
@@ -936,6 +943,59 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host st
 	// after its redirect (captured 2026-12-26, w8-routine/524).
 	keepAlive(w, r)
 	http.Redirect(w, r, target, code)
+}
+
+// redirectMarks are the paths whose static-site 301 this edge pod has answered
+// to a GET or a HEAD. Render's names its body's Content-Length to the first
+// HEAD of a path, and none to a HEAD after it or after a GET, whatever the
+// query (captured 2026-12-29 on port 80 of 4 static sites and on 52 pairs'
+// hop on, w8-routine/556).
+//
+// They are bounded by two sets, of which the older goes when the newer is
+// full: a flood of paths forgets the oldest only, and nothing walks a set in
+// the interpreter. A path that is forgotten names its length once more.
+type redirectMarks struct {
+	mu           sync.Mutex
+	seed         maphash.Seed
+	newer, older map[uint64]bool
+}
+
+// maxRedirectMarks bounds each of the two sets.
+const maxRedirectMarks = 1 << 14
+
+func newRedirectMarks() *redirectMarks {
+	return &redirectMarks{seed: maphash.MakeSeed(), newer: map[uint64]bool{}, older: map[uint64]bool{}}
+}
+
+// staticRedirects is shared by every static site's redirect instance: Traefik
+// interprets the plugin once and builds each instance from it, again on every
+// configuration change, which would empty an instance's own.
+var staticRedirects = newRedirectMarks()
+
+// mark marks key, and reports whether it was marked.
+func (m *redirectMarks) mark(key string) bool {
+	k := maphash.String(m.seed, key)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.newer[k] {
+		return true
+	}
+	marked := m.older[k]
+	if len(m.newer) >= maxRedirectMarks {
+		m.newer, m.older = map[uint64]bool{}, m.newer
+	}
+	m.newer[k] = true
+	return marked
+}
+
+// redirectKey is the key of r's redirect from host: its scheme, host and
+// path, as in Cloudflare's cache key, which here leaves out the query.
+func redirectKey(r *http.Request, host string) string {
+	scheme := "https://"
+	if plainHTTP(r) {
+		scheme = "http://"
+	}
+	return scheme + host + r.URL.EscapedPath()
 }
 
 func plainHTTP(r *http.Request) bool {
