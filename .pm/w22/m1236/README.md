@@ -1,0 +1,60 @@
+# w22 · m1236 — A web image release with a Health Check Path is checked on the port discovery would choose, so it goes live within seconds with one instance
+
+**Worker:** worker22 **Goal:** while a `web-image-v1` release's HTTP port is being discovered, its Health Check Path is checked on the port discovery would choose, not on the provisional primary. The candidate then turns Ready on its real port, the look at Ready chooses that port, and the pod template does not change, so no second instance starts. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | The health-probe helper checks a path on the port HTTP discovery would choose | 1h | — |
+| [t002](t002.md) | A web image release whose port is being discovered runs that check, with one pod template for the release | 1h45m | t001 |
+| [t003](t003.md) | The look at Ready logs why it declined | 30m | — |
+| [t004](t004.md) | Production: a `bex-canary` fixture and `metrics-grafana`'s next deploys | 45m | t002, t003 |
+| [t005](t005.md) | Render parity | 30m | t004 |
+| [t006](t006.md) | Simplify | 15m | t005 |
+| [t007](t007.md) | Test coverage | 40m | t005 |
+| [t008](t008.md) | Closeout | 10m | t006, t007 |
+
+Total: **8 tasks, ~5h35m**.
+
+## Definition of done
+
+1. Tests show what the check does while a `web-image-v1` release's HTTP port is being discovered. Its Health Check Path is checked on the port discovery would choose: the lowest declared port that answers HTTP, else the lowest listener that does, with Render's reserved ports left out.
+   - These ports are passed over: a declared port nothing listens on, a lower listener that answers something other than HTTP (RabbitMQ's epmd and AMQP), and the declared 3000 of an image that listens on `$PORT`.
+   - A lower listener that is not declared and answers HTTP (a debug port) does not take the check from a declared HTTP port.
+   - The pod template is the same before and after the port is chosen, on a first release, a rolling one and a `Recreate` one, whether the chosen port was declared or not.
+   - A later release whose port is known keeps `check --port N`. A release with no path keeps the open-port check.
+   - RabbitMQ's case of [w8-routine/m141](../../w8-routine/done/m141/README.md) still waits the grace and picks 15672.
+2. When the look at Ready declines a candidate, it writes one operator log line for it that says why: no listener reader, the reader's error, no listener outside the reserved ports, the probe's error, no listener answering HTTP yet, a lower listener (naming both ports), or a port that has not answered yet.
+3. On production, a `bex-canary` web service has a Health Check Path and an image that declares a lower port than the one it listens on. It goes live within about 5 s of its app answering, on its first deploy and on a rolling one, with one ReplicaSet and one instance per deploy.
+4. `metrics-grafana`'s next deploys after the pin go live under 10 s after their app starts, with one ReplicaSet each.
+
+## Triage findings (2026-12-29, `/loopx w22`, `main` at `0974338fa7`)
+
+**The premise holds on `main`, by the code.**
+
+- `checksAnyOpenPort` (`lego/operator/internal/controller/deployment_projection.go`) returns false for any release with a Health Check Path. So `projectContainer` builds `healthProbeExecHandler(httpPath, p.port, …)`, where `p.port` is the network's provisional primary: 10000 when the image declares it (`preferredPort`), else the lowest declared port. It also lists `network.Ports` as container ports.
+- `httpPortAtReady` (`web_image_http.go`) returns 0 for a pod that is not Ready. A candidate checked on a port nothing listens on is therefore first looked at after `portDetectGrace` (20 s).
+- `chooseWebHTTPPort` then moves `PrimaryPort`, and appends a port that was not declared to `Ports`. That changes the probe's `--port` and the container ports, so the Deployment rolls a second ReplicaSet.
+- Under `Recreate` (a service with a disk) the same thing happens, with downtime: `detectsAtReady` needs a Ready pod too, so the release rolls twice.
+- `httpPortAtReady` returns 0 on seven paths, and none of them writes a log line.
+
+**Notes for t001 and t002.** These come from triage and do not bind the implementation.
+
+- **Declared ports come first.** Checking only "the lowest listener answering HTTP", the note's sketch, would break a service that deploys today. Take an image that declares 8080 and also opens a lower debug or metrics port, such as pprof's 6060. Its `/healthz` answers 404 on 6060, so the check would never pass, where today it passes on 8080. So the helper takes the declared ports as an argument and tries them first, as discovery's `httpport.Probe(…, network.Ports)` does. It falls back to the pod's own listeners (`healthprobe.Listening()`) only when no declared port answers HTTP.
+- **One template for the release.** The ports passed to the helper must not change when the port is chosen. But `chooseWebHTTPPort` appends a port that was not declared to `network.Ports`. That happens for an image with `EXPOSE 3000` that listens on `$PORT`, and for an image with no `EXPOSE`, whose `Ports` is `[10000]` and becomes the port found. So a release keeps the ports its stored template carries (same `labelRevision`), as `checksAnyOpenPort` keeps the open-port check and `retainedProbeHost` keeps its Host. The mode pins no container port, as the open-port check does not.
+- **One request per port.** The helper finds the HTTP port with the check's own `GET <path>`. A `GET /` first would hit the app's root, often server-rendered, every 5 s for as long as the release runs.
+- **The probe's readers.** The check names no port, so `healthProbeExecArgs` reads port 0, and its readers must handle that:
+  - `probeGET` and `probeStallText` must not print "port 0". A stall only shows once the port is chosen: `reportWebHTTPSelection` hides health-check stalls while the port is pending.
+  - `healthCheckKind` must stay HTTP.
+  - `retainedProbeHost` and `probedHealthCheckPath` must keep reading the Host and the path.
+  - The drain (`healthProbeCheckArgs`) passes the arguments through, so `drain … check …` must accept the new form.
+- **The customer's Free deploy of 2026-12-19.** Its image declares only 10000; it was Ready at 15 s and its port was chosen at 20.5 s. The likeliest decline is `found.Unanswered`: a first `GET /` that ran past `httpport`'s 3 s `portTimeout` on 0.1 CPU. The look runs once per pod (`httpReadyScanned`), so it never looks again. t003's log line will show the reason. If it confirms this, retrying a look that met an unanswered port is a follow-up note, not part of this milestone.
+
+## Source + Goal linkage
+
+- **Source:** promoted from [w22/174](../done/174.md) on 2026-12-29. [w22/m1175](../blocked/m1175/README.md)'s t003 found it in the 14-day reading, and t004 found the same thing in the Render parity walk.
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). Render health-checks the port its scan detects, so a deploy goes live once that port answers its health check. This milestone also unblocks w22/m1175's definition of done point 3.
+- **Expected outcome:** a `web-image-v1` service with a Health Check Path, whose image declares a port it does not listen on, goes live within seconds of its app answering, with one instance per deploy. Today it takes about 30 s and two instances. `metrics-grafana` deploys go live in under 10 s, and a disk service in the same shape no longer goes through `Recreate` twice.
+- **Why now:** w22/m1175 is parked on point 3. 7 of the 8 deploys that missed that point had this shape, and t004's reading here is the one the point needs.
+- **Render parity included:** a deploy's timing, its deploy log and the wording of a failing check's stall all change on the deploy surfaces (t005).

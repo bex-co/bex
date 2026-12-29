@@ -1,6 +1,6 @@
 # w22 · m1175 — A web deploy goes live within seconds of its app listening: a 1 s startup check for every web service, and port detection at Ready
 
-**Worker:** worker22 **Goal:** a web deploy goes live within a few seconds of its app answering, as disk services already do, without the 10 s startup check period or the fixed 20 s wait before an image's port is detected. **Status:** blocked (t001, t002, t005, t006 done in `fe9168f6a6`; t003 and t004 done 2026-12-29: the 14-day reading misses definition of done 2 and 3, the README names why, and [w22/174](../../174.md) and [w22/175](../../175.md) follow; t007 waits for w22/174 and a user decision on point 2)
+**Worker:** worker22 **Goal:** a web deploy goes live within a few seconds of its app answering, as disk services already do, without the 10 s startup check period or the fixed 20 s wait before an image's port is detected. **Status:** blocked (t001, t002, t005, t006 done in `fe9168f6a6`; t003 and t004 done 2026-12-29: the 14-day reading misses definition of done 2 and 3, the README names why, and [w22/174](../../done/174.md) and [w22/175](../../175.md) follow; t007 waits for w22/174 and a user decision on point 2)
 
 ## Tasks (in order)
 
@@ -109,13 +109,13 @@ Total: **7 tasks, ~5h35m**.
   - Render's health check waits for that path too, so no platform item follows from it.
   - Without its 20 deploys since 2026-12-28 the group's p50 is 3.0 s (67 deploys); 34 of the 87 took at most 3 s.
 - **Point 3 (image, lowest listener the HTTP port, at most 5 s) does not hold: 30.6 s.** The 10 image deploys whose port was detected:
-  - `metrics-grafana` (`bex`, Starter), 7 deploys, 30.3 to 32.3 s. Its image declares 3000 and 3030 and listens on 3030 alone (its node's listener reader, 2026-12-29). With its health check path `/healthz`, each release's first instance is checked on 3000, never turns Ready, and so is never looked at when it is Ready. The scan after the 20 s grace chooses 3030 (22.5 to 23.6 s after the start), and a second instance, checked on 3030, goes live 5 to 7 s after it starts. Filed as [w22/174](../../174.md).
+  - `metrics-grafana` (`bex`, Starter), 7 deploys, 30.3 to 32.3 s. Its image declares 3000 and 3030 and listens on 3030 alone (its node's listener reader, 2026-12-29). With its health check path `/healthz`, each release's first instance is checked on 3000, never turns Ready, and so is never looked at when it is Ready. The scan after the 20 s grace chooses 3030 (22.5 to 23.6 s after the start), and a second instance, checked on 3030, goes live 5 to 7 s after it starts. Filed as [w22/174](../../done/174.md).
   - `tenant-view-canary` (`bex-canary`, Free), 1 deploy, 4.3 s: port 10000 chosen at Ready, 3.9 s after its start.
   - Two Free deploys in one customer workspace. One opened a lower listener, 8000, beside 10000, so the grace applies by design (40.6 s). The other declares only 10000: it was Ready 15 s after its start, but its port was chosen at the grace (20.5 s) and it went live at 21.0 s. The operator logs nothing when the look at Ready declines, so why it declined is not recorded; w22/174 asks for that line.
 - **No deploy went live on the wrong port.** Every image service's `detected_http_port` in the window is the one its earlier deploys had. The only image service whose port ever changed, `bex`'s `metrics-loki-gateway` (80, then 10000), changed when a settings change of 2026-11-03 configured 10000. The t004 fixture's URL answered 200.
 - **For the next reading.** Since w27/m1135 (2026-12-21), kube-state-metrics exports no pod start or Ready times, so start → Ready can no longer be told apart from Ready → live in Prometheus. The deploy rows, the operator's `Detected HTTP on port N; serving it` lines in Loki and the pod events of the hour remain.
 - **What follows.**
-  - Point 3: [w22/174](../../174.md), a release with a health check path checked on the port discovery would choose. Then read the image deploys again over 14 days.
+  - Point 3: [w22/174](../../done/174.md), a release with a health check path checked on the port discovery would choose. Then read the image deploys again over 14 days.
   - Point 2: a user decision. Either point 2 keeps counting each service's own health-check wait, and holds only when the services deploying happen to answer at once, or it is read per service or from the first passing check.
 
 ## Render parity (t004, 2026-12-29)
@@ -138,7 +138,7 @@ Total: **7 tasks, ~5h35m**.
 - **Status on every surface.** REST `GET /v1/services/{id}/deploys/{id}`, GraphQL `deploy(serviceId, deployId)` (the query of the dashboard's deploy page) and MCP `get_deploy` were read in turn, about every 0.4 s. Every read that began after `finishedAt` answered `live` with the same `finishedAt`, and every read before it `update_in_progress`. On the first deploy MCP saw `live` 0.1 s after `finishedAt`, REST 0.8 s and GraphQL 1.2 s after; on the rolling deploy REST 0.1 s, GraphQL 0.5 s and MCP 1.0 s after. All three read the same deploy row, so the dashboard shows `live` at the same moment.
 - **Differences, each filed.**
   - The flagged side effect holds: a web service not yet listening now gets its first `==> No open ports detected, continuing to scan...` line about 6 s after its start. In the one timed public Render log the first line came 54 s after its process started. Filed as [w22/175](../../175.md).
-  - A release with a health check path on a declared port it does not listen on waits the grace and starts a second instance (point 3 above). Render checks the port its scan detects. Filed as [w22/174](../../174.md).
+  - A release with a health check path on a declared port it does not listen on waits the grace and starts a second instance (point 3 above). Render checks the port its scan detects. Filed as [w22/174](../../done/174.md).
 - **Fixture cleanup.** Free, so $0 at list price; it lived 22:59:46 to 23:05:51 (6 min). `DELETE` answered 204 and `GET` 404, and its last pod had drained and was gone by 23:10. The key was revoked and the QA session logged out. `bex-canary` also lists `qa-20261226-tailwalk2`, a fixture of another run, left in place.
 
 ## Source + Goal linkage
