@@ -29,7 +29,9 @@
 #      `vitest list` with the setup files left out, w22/163; the full
 #      `yarn test` when it changes config, dependencies or src/test/),
 #      then, unless it changes only tests, `yarn build` and the built server's
-#      check (`yarn test:built-server`), which the dashboard image runs too.
+#      check (`yarn test:built-server`), which the dashboard image runs too. It
+#      builds with the VITE_* settings deploy.yml builds the image with
+#      (scripts/dashboard_image_env.py), and a push that changes one runs this.
 #      dashboard-test.yml runs the full suite on main. Blocks: four red
 #      mains in two days were dashboard pushes nothing checked before CI (w6/m159),
 #      and d7d5a8029f failed the built server's check, which stopped every
@@ -695,6 +697,14 @@ dashboard_changed=$(git diff --name-only "$base"...HEAD -- dashboard "$graphql_s
 # fixtures, the shared test setup and the schema, whose types lint checks.
 dashboard_built=$(grep -vE '\.(test|spec)\.[cm]?[jt]sx?$|/__tests__/|^dashboard/src/test/|^lego/' <<<"$dashboard_changed" || true)
 all_changed=$(git diff --name-only "$base"...HEAD)
+# The settings deploy.yml builds the image with are in the built server too.
+if grep -qxF .github/workflows/deploy.yml <<<"$all_changed"; then
+  image_env=$(python3 -B scripts/dashboard_image_env.py --rev HEAD)
+  if [ "$image_env" != "$(python3 -B scripts/dashboard_image_env.py --rev "$(git merge-base "$base" HEAD)" 2>/dev/null)" ]; then
+    dashboard_changed+=$'\n'.github/workflows/deploy.yml
+    dashboard_built+=$'\n'.github/workflows/deploy.yml
+  fi
+fi
 # The suite definitions and the native source list come from their modules (no
 # copy to drift), captured first so a broken module fails the gate closed.
 suite_inputs_changed=$(python3 -B scripts/ci_test_inputs.py --affected <<<"$all_changed")
@@ -1465,7 +1475,7 @@ run_backend_checks() (
 )
 
 run_dashboard_checks() (
-  echo "ship-gates: dashboard or its GraphQL schema changed — running its lint (typecheck, eslint, knip) and tests${dashboard_built:+, then the built server}" >&2
+  echo "ship-gates: dashboard, its GraphQL schema or its image's settings changed — running its lint (typecheck, eslint, knip) and tests${dashboard_built:+, then the built server}" >&2
   install_log=$(mktemp)
   (cd dashboard && yarn install --immutable >"$install_log" 2>&1) || {
     cat "$install_log" >&2
@@ -1502,7 +1512,7 @@ run_dashboard_checks() (
   fi
   # Last: the build rewrites src/routeTree.gen.ts, which lint and the tests read.
   if [ -n "$dashboard_built" ]; then
-    (cd dashboard && yarn build && yarn test:built-server)
+    (cd dashboard && python3 -B ../scripts/dashboard_image_env.py yarn build && yarn test:built-server)
   fi
   suite_cache_write dashboard "$1"
 )
@@ -1746,7 +1756,9 @@ if [ -n "$backend_changed" ]; then
   backend_pid=$!
 fi
 if [ -n "$dashboard_changed" ]; then
-  dashboard_key=$(suite_cache_key dashboard "${dashboard_built:+built}")
+  dashboard_settings=""
+  [ -z "$dashboard_built" ] || dashboard_settings=$(python3 -B scripts/dashboard_image_env.py)
+  dashboard_key=$(suite_cache_key dashboard "${dashboard_built:+built }$dashboard_settings")
   if ! suite_cache_hit dashboard "$dashboard_key"; then
     require_disk_space
     run_dashboard_checks "$dashboard_key" &

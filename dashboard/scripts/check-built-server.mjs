@@ -2,7 +2,9 @@
 // built server itself rather than a header map: run `yarn build`, then
 // `yarn test:built-server`. The ship gate runs both for a push that changes
 // more than tests, CI runs it after its production build step, and the image
-// build after its own (Dockerfile), since that context differs.
+// build after its own (Dockerfile), since that context differs. The sizes it
+// measures are the image's only when the build had the image's settings, as
+// theirs do: `python3 -B ../scripts/dashboard_image_env.py yarn build`.
 //
 // A miss under an asset directory must answer 404 `no-store` and never the
 // HTML shell, or Cloudflare and the browser keep HTML under a script URL for a

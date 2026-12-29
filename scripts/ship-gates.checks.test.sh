@@ -331,7 +331,40 @@ grep -q "ship-gates: ok" "$tmp/err" && fail "a failing built-server check still 
 rm -f "$tmp/yarn.log"
 if YARN_FAIL="build" gate HEAD~1; then fail "a failing dashboard build did not block the push"; fi
 grep -qx "dashboard test:built-server" "$tmp/yarn.log" && fail "the built-server check ran after a failed build"
+
+# That build takes the settings deploy.yml gives the image, whatever the
+# caller's environment and the checkout's own .env hold.
+echo 'VITE_API_URL=http://localhost:8090/graphql' >"$repo/dashboard/.env"
+VITE_API_URL=http://localhost:1 VITE_SHELL_WS_URL=ws://localhost:2 gate HEAD~1 || fail "a dashboard push failed the gate: $(cat "$tmp/err")"
+rm "$repo/dashboard/.env"
+[ "$(cat "$tmp/build.env")" = "VITE_API_URL=https://api.example.test/graphql" ] \
+  || fail "the dashboard gate did not build with exactly the image's settings: $(cat "$tmp/build.env")"
+[ ! -e "$tmp/tree/dashboard/.env" ] || fail "the gate's worktree holds the checkout's dashboard/.env"
 git -C "$repo" reset -q --hard HEAD~1
+
+# A push that only changes or adds one of those settings builds with it, since
+# it changes the sizes the image build is held to. Another edit of deploy.yml
+# runs no dashboard check, and a setting nothing can read before the deploy blocks.
+deploy_yml="$repo/.github/workflows/deploy.yml"
+sed -i.bak 's|^\( *\)VITE_API_URL=.*|\1VITE_API_URL=https://changed.example.test/graphql\
+\1VITE_ADDED=1|' "$deploy_yml" && rm "$deploy_yml.bak"
+commit "a changed and an added image setting"
+rm -f "$tmp/yarn.log" "$tmp/build.env"
+gate HEAD~1 || fail "a changed image setting failed the gate: $(cat "$tmp/err")"
+[ "$(cat "$tmp/build.env" 2>/dev/null)" = "VITE_ADDED=1
+VITE_API_URL=https://changed.example.test/graphql" ] || fail "a changed image setting did not reach the gate's build: $(cat "$tmp/build.env" 2>/dev/null)"
+grep -qx "dashboard test:built-server" "$tmp/yarn.log" || fail "a changed image setting was built and not checked: $(cat "$tmp/yarn.log")"
+echo '# a comment' >>"$deploy_yml"
+commit "another edit of deploy.yml"
+rm -f "$tmp/yarn.log"
+gate HEAD~1 || fail "an edit of deploy.yml failed the gate: $(cat "$tmp/err")"
+[ ! -e "$tmp/yarn.log" ] || fail "an edit of deploy.yml that changes no image setting ran yarn: $(cat "$tmp/yarn.log")"
+# shellcheck disable=SC2016 # GitHub's expression, not the shell's
+sed -i.bak 's|VITE_ADDED=1|VITE_ADDED=${{ vars.ADDED }}|' "$deploy_yml" && rm "$deploy_yml.bak"
+commit "an image setting from an expression"
+if gate HEAD~1; then fail "an image setting the gate cannot read passed"; fi
+grep -q "must give the dashboard's VITE_ADDED as a literal value" "$tmp/err" || fail "the unreadable setting was not named: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard HEAD~3
 
 # Tests, their fixtures, the shared test setup and markdown never reach the
 # built server, so a push of only those is linted and tested but not built. This

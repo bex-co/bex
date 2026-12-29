@@ -369,6 +369,8 @@ jobs:
       # VITE_* are Vite build-time values baked into the JS bundle — the SSR
       # ones use in-cluster Service DNS (the dashboard's own pod reaches
       # Kratos/bex-api directly, not back out through the public ingress).
+      # The ship gate and dashboard-test.yml build with the values written here
+      # (scripts/dashboard_image_env.py), so each is a literal.
       - id: build_dashboard
         timeout-minutes: 45
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

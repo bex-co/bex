@@ -46,6 +46,9 @@ on:
       - "lego/types/v1alpha1/database_types.go"
       - "lego/types/v1alpha1/testdata/postgres-identifiers.json"
       - "lego/types/v1alpha1/testdata/resource-names.json"
+      # Not deploy.yml, whose settings it reads: the ship gate builds with a
+      # changed one, and every deploy runs this suite.
+      - "scripts/dashboard_image_env.py"
       - ".github/workflows/dashboard-test.yml"
   push:
     branches: [main]
@@ -88,6 +91,9 @@ on:
       - "lego/types/v1alpha1/database_types.go"
       - "lego/types/v1alpha1/testdata/postgres-identifiers.json"
       - "lego/types/v1alpha1/testdata/resource-names.json"
+      # Not deploy.yml, whose settings it reads: the ship gate builds with a
+      # changed one, and every deploy runs this suite.
+      - "scripts/dashboard_image_env.py"
       - ".github/workflows/dashboard-test.yml"
   workflow_call: {}
 
@@ -198,10 +204,11 @@ jobs:
       # production bundle, so an SSR-only break (e.g. the @ory/elements-react
       # extensionless-import gotcha, the SSR gotcha, now an ESLint rule in eslint.config.js) used to
       # pass PR CI and only surface post-merge in deploy.yml's image build. One
-      # step closes the gap pre-merge.
+      # step closes the gap pre-merge. It builds with the VITE_* settings
+      # deploy.yml gives the image, which are part of the sizes checked below.
       - name: production build
         working-directory: dashboard
-        run: yarn build
+        run: python3 -B ../scripts/dashboard_image_env.py yarn build
       # The built server's cache contract (w4/m348): a missing asset answers
       # 404 no-store, never the HTML shell under an immutable header.
       - name: built server serving contract

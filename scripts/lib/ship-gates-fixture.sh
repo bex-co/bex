@@ -92,7 +92,7 @@ r() {
 # and a push without dashboard changes runs nothing.
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
-cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/ci_fix_overlap.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
+cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/dashboard_image_env.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/ci_fix_overlap.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
 cp "$root/scripts/docs-links-validate.sh" "$root/scripts/adr018-owners.py" "$root/scripts/render-ledger-owners.py" "$root/scripts/kind-kubeconfig-validate.sh" "$repo/scripts/"
 cp "$root/scripts/go_lint_gate.py" "$root/scripts/heavy_lock.py" "$root/scripts/envtest_procs.py" "$repo/scripts/"
 # The gate sources its ~/.local/toolchains lookup, docker isolation and image pulls from scripts/lib/.
@@ -147,6 +147,18 @@ PY
 git -C "$repo" init -q -b main
 commit() { git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -qm "$1"; }
 echo '{}' >"$repo/dashboard/package.json"
+# Where the dashboard gate reads the settings its build takes.
+cat >"$repo/.github/workflows/deploy.yml" <<'YML'
+jobs:
+  build:
+    steps:
+      - id: build_dashboard
+        with:
+          build-args: |
+            VITE_API_URL=https://api.example.test/graphql
+            BEX_MOBILE_APPLE_TEAM_ID=${{ vars.BEX_MOBILE_APPLE_TEAM_ID }}
+      - id: next
+YML
 # What the CLI and analytics gates read from the tree they test: cli-test.yml's
 # own trigger paths, gitops.yml's Postgres pin, the CLI pin check and the two
 # analytics suites, as stubs that log what ran and fail on demand, and the
@@ -402,6 +414,7 @@ stub "[$(r success completed 10)]"
 cat >"$tmp/yarn" <<YARN
 #!/bin/sh
 echo "\$(basename "\$PWD") \$*" >>"$tmp/yarn.log"
+if [ "\$1" = build ]; then env | grep ^VITE_ | sort >"$tmp/build.env"; fi
 if [ "\$1" = test ] && [ -e "$tmp/check-overlap" ]; then
   [ -z "\${BEX_TEST_DB_URI:-}" ] || exit 1
   "$tmp/overlap" dashboard backend || exit 1
