@@ -110,6 +110,7 @@ const (
 type GroupStore interface {
 	CreateSandboxGroup(ctx context.Context, workspaceID, name, region, environmentID string, concurrencyLimit, maxGroups int) (store.SandboxGroup, error)
 	EnsureDefaultSandboxGroup(ctx context.Context, workspaceID string, concurrencyLimit int) (store.SandboxGroup, error)
+	DefaultSandboxGroup(ctx context.Context, workspaceID string) (store.SandboxGroup, error)
 	SandboxGroups(ctx context.Context, workspaceID string) ([]store.SandboxGroup, error)
 	SandboxGroup(ctx context.Context, workspaceID, id string) (store.SandboxGroup, error)
 	SandboxGroupWorkspace(ctx context.Context, id string) (string, error)

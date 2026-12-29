@@ -1076,7 +1076,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Sandbox, error
 }
 
 // validateSentCreate judges what the caller sent, as sent, before
-// restoreSource resolves (and, unnamed, ensures) the group: pure
+// restoreSource resolves the group and looks the snapshot up: pure
 // validation answers ahead of lookups and writes, so a refused create
 // changes nothing. A snapshot can fill the plan, the timeouts and the
 // policy, so create judges only those again after it fills them.

@@ -335,6 +335,10 @@ func (s *conformSandboxStore) CreateSandboxGroup(_ context.Context, ws, name, re
 }
 
 func (s *conformSandboxStore) EnsureDefaultSandboxGroup(_ context.Context, ws string, _ int) (store.SandboxGroup, error) {
+	return s.DefaultSandboxGroup(context.Background(), ws)
+}
+
+func (s *conformSandboxStore) DefaultSandboxGroup(_ context.Context, ws string) (store.SandboxGroup, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, g := range s.groups {

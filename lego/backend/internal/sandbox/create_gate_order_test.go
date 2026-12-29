@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -345,6 +346,128 @@ func TestSnapshotCreatePureValidationMeetsNoGroup(t *testing.T) {
 			}
 		})
 	}
+}
+
+// missingSnapshotStore is a snapshot store holding nothing: every read
+// answers not-found, so a gate-order cell can prove a refused lookup ensured
+// no group on its way to the refusal.
+type missingSnapshotStore struct{ *stubSnapshotStore }
+
+func (*missingSnapshotStore) SandboxSnapshot(context.Context, string, string, string, time.Time) (store.SandboxSnapshot, error) {
+	return store.SandboxSnapshot{}, store.ErrNotFound
+}
+
+func (*missingSnapshotStore) NewestAvailableSandboxSnapshot(context.Context, string, string, string, time.Time) (store.SandboxSnapshot, error) {
+	return store.SandboxSnapshot{}, store.ErrNotFound
+}
+
+func (*missingSnapshotStore) SandboxSnapshots(context.Context, string, string, string, []string, time.Time) ([]store.SandboxSnapshot, error) {
+	return nil, nil
+}
+
+// The lookup refusals the gate cells above leave behind: a create naming a
+// snapshot or a build in the unnamed group resolves that group to look the
+// name up, and resolving ensured the default group — so a create refused by
+// the lookup itself (unknown snapshot, unknown build) changed something on
+// its way out, exactly what #688 and #569 refused for the malformed and
+// payment-refused spellings. The lookups resolve the group read-only; the
+// default group is ensured only by admission, on the path that creates.
+func TestRefusedSnapshotLookupEnsuresNoGroup(t *testing.T) {
+	digest := "sha256:abc"
+	snap := store.SandboxSnapshot{
+		ID: ids.New(ids.SandboxSnapshot), WorkspaceID: "tea-a", SandboxGroupID: "grp-1",
+		SourceSandboxID: "sbx-1", Status: store.SandboxSnapshotAvailable,
+		Plan: string(PlanStarter), ImageDigest: &digest,
+	}
+	wired := func(t *testing.T, snapshots SnapshotStore) (*Service, *sandboxRejectingPaymentGate, *countingGroupStore) {
+		t.Helper()
+		svc, gate := gatedSandboxService(t)
+		groups := &countingGroupStore{fakeGroupStore: &fakeGroupStore{
+			defaultGroup: store.SandboxGroup{ID: ids.New(ids.SandboxGroup), WorkspaceID: "tea-a", Name: "Default", IsDefault: true},
+		}}
+		svc.Groups = groups
+		svc.Images = &Images{Store: &gateOrderImageStore{}, Registry: RegistryConfig{BaseURL: "https://registry.example.com"}}
+		svc.Snapshots = &Snapshots{Store: snapshots}
+		return svc, gate, groups
+	}
+
+	t.Run("an unknown snapshot id ensures no group", func(t *testing.T) {
+		svc, _, groups := wired(t, &missingSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}})
+		_, err := svc.Create(callerCtx(), CreateRequest{Template: "base", SnapshotID: ids.New(ids.SandboxSnapshot)})
+		if core.ErrorStatus(err) != http.StatusNotFound || codeOf(err) != CodeSnapshotNotFound {
+			t.Fatalf("create naming an unknown snapshot = %v, want %s", err, CodeSnapshotNotFound)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("refused create ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
+
+	t.Run("an unknown snapshot name ensures no group", func(t *testing.T) {
+		svc, _, groups := wired(t, &missingSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}})
+		_, err := svc.Create(callerCtx(), CreateRequest{Template: "base", SnapshotName: "nope"})
+		if core.ErrorStatus(err) != http.StatusNotFound || codeOf(err) != CodeSnapshotNotFound {
+			t.Fatalf("create naming an unknown snapshot name = %v, want %s", err, CodeSnapshotNotFound)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("refused create ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
+
+	// The snapshot path keeps its order (capture authorization ahead of the
+	// gates, above), but resolving its group to look the snapshot up is a
+	// read: a payment-refused create from an available snapshot still
+	// answers the payment refusal and ensures nothing.
+	t.Run("a payment-refused snapshot create ensures no group", func(t *testing.T) {
+		svc, gate, groups := wired(t, &availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: snap})
+		_, err := svc.Create(callerCtx(), CreateRequest{Template: "base", SnapshotID: snap.ID})
+		if !errors.Is(err, core.ErrPaymentRequired) {
+			t.Fatalf("payment-refused snapshot create = %v, want the payment refusal", err)
+		}
+		if len(gate.calls) != 1 {
+			t.Fatalf("payment gate calls = %v, want exactly one", gate.calls)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("refused create ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
+}
+
+func TestRefusedBuildLookupEnsuresNoGroup(t *testing.T) {
+	wired := func(t *testing.T) (*Service, *countingGroupStore) {
+		t.Helper()
+		svc := stubServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			t.Error("refused create reached OpenSandbox")
+			w.WriteHeader(http.StatusTeapot)
+		})
+		groups := &countingGroupStore{fakeGroupStore: &fakeGroupStore{}}
+		svc.Groups = groups
+		svc.Images = &Images{Store: &gateOrderImageStore{}}
+		return svc, groups
+	}
+
+	t.Run("an unknown build id ensures no group", func(t *testing.T) {
+		svc, groups := wired(t)
+		_, err := svc.Create(callerCtx(), CreateRequest{
+			Template: "node", BuildID: "sbb-00000000000000000000",
+		})
+		if core.ErrorStatus(err) != http.StatusNotFound || codeOf(err) != CodeBuildNotFound {
+			t.Fatalf("create naming an unknown build = %v, want %s", err, CodeBuildNotFound)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("refused create ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
+
+	t.Run("an unknown build name ensures no group", func(t *testing.T) {
+		svc, groups := wired(t)
+		_, err := svc.Create(callerCtx(), CreateRequest{Template: "node", BuildName: "nope"})
+		if core.ErrorStatus(err) != http.StatusNotFound || codeOf(err) != CodeBuildNotFound {
+			t.Fatalf("create naming an unknown build name = %v, want %s", err, CodeBuildNotFound)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("refused create ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
 }
 
 // An import's sourceImage that does not parse, or that names the sandbox

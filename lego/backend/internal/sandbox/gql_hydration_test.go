@@ -80,6 +80,10 @@ func (s *mutableMemGroupStore) CreateSandboxGroup(_ context.Context, workspaceID
 }
 
 func (s *mutableMemGroupStore) EnsureDefaultSandboxGroup(_ context.Context, workspaceID string, _ int) (store.SandboxGroup, error) {
+	return s.DefaultSandboxGroup(context.Background(), workspaceID)
+}
+
+func (s *mutableMemGroupStore) DefaultSandboxGroup(_ context.Context, workspaceID string) (store.SandboxGroup, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, id := range s.order {

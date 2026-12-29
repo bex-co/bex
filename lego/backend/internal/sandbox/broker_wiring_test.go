@@ -748,6 +748,12 @@ func (f *fakeGroupStore) CreateSandboxGroup(context.Context, string, string, str
 func (f *fakeGroupStore) EnsureDefaultSandboxGroup(context.Context, string, int) (store.SandboxGroup, error) {
 	return f.defaultGroup, nil
 }
+func (f *fakeGroupStore) DefaultSandboxGroup(context.Context, string) (store.SandboxGroup, error) {
+	if f.defaultGroup.ID == "" {
+		return store.SandboxGroup{}, store.ErrNotFound
+	}
+	return f.defaultGroup, nil
+}
 func (f *fakeGroupStore) SandboxGroups(context.Context, string) ([]store.SandboxGroup, error) {
 	out := make([]store.SandboxGroup, 0, len(f.groups))
 	for _, g := range f.groups {

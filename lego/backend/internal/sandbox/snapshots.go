@@ -769,9 +769,8 @@ func (s *Service) restoreSource(ctx context.Context, workspace string, req Creat
 			map[string]any{"fields": []string{"snapshotId", "snapshotName", "buildId", "buildName"}})
 	}
 	// The reference's own form is pure validation, judged before the group
-	// is resolved: resolveGroup ensures the workspace's default group on the
-	// unnamed path, and a refused create changes nothing — as a malformed
-	// build id already answers before any group is ensured (#569).
+	// is resolved: a refused create changes nothing — as a malformed build
+	// id already answers before any group is ensured (#569).
 	if req.SnapshotID != "" {
 		if err := validateSnapshotID(req.SnapshotID); err != nil {
 			return nil, "", err
@@ -779,9 +778,20 @@ func (s *Service) restoreSource(ctx context.Context, workspace string, req Creat
 	} else if err := validateSnapshotName(req.SnapshotName, "snapshotName"); err != nil {
 		return nil, "", err
 	}
-	group, err := s.resolveGroup(ctx, workspace, req.SandboxGroupID)
+	// The lookup resolves the group read-only: ensuring the default group
+	// here created it on the way to refusing an unknown snapshot, and a
+	// workspace with no default group yet holds no snapshot to name.
+	group, found, err := s.lookupGroup(ctx, workspace, req.SandboxGroupID)
 	if err != nil {
 		return nil, "", err
+	}
+	if !found {
+		if req.SnapshotID != "" {
+			return nil, "", snapshotNotFound(req.SnapshotID)
+		}
+		return nil, "", core.NewNotFoundError(CodeSnapshotNotFound,
+			"the default sandbox group has no snapshot with that snapshotName",
+			map[string]any{"field": "snapshotName"})
 	}
 	now := s.Now()
 	var snap store.SandboxSnapshot

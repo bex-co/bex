@@ -319,6 +319,53 @@ func TestEnsureDefaultPromotesTheOldestGroupWhenNoneIsDefaultPG(t *testing.T) {
 	}
 }
 
+// DefaultSandboxGroup answers the group EnsureDefaultSandboxGroup would, and
+// writes nothing: the marked default, else the oldest group outside an
+// environment (a group taken out of its environment is not marked), else
+// ErrNotFound where ensure would add a group.
+func TestDefaultSandboxGroupReadsWhatEnsureWouldAnswerPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-default-read").ID
+	env := sandboxGroupEnvironment(t, st, ws, "staging")
+
+	if got, err := st.DefaultSandboxGroup(ctx, ws); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("default of a workspace with no group = %+v, %v, want ErrNotFound", got, err)
+	}
+	placed, err := st.CreateSandboxGroup(ctx, ws, "Placed", SandboxGroupRegion, env.ID, 7, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.DefaultSandboxGroup(ctx, ws); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("default with every group in an environment = %+v, %v, want ErrNotFound", got, err)
+	}
+	if _, err := st.SetSandboxGroupEnvironment(ctx, ws, placed.ID, env.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.DefaultSandboxGroup(ctx, ws); err != nil || got.ID != placed.ID {
+		t.Fatalf("default once the group left its environment = %+v, %v, want %s", got, err, placed.ID)
+	}
+	if list := mustSandboxGroups(t, st, ws); len(list) != 1 || list[0].IsDefault {
+		t.Fatalf("groups after the reads = %+v, want the one group, still not marked the default", list)
+	}
+	ensured, err := st.EnsureDefaultSandboxGroup(ctx, ws, 1000)
+	if err != nil || ensured.ID != placed.ID || !ensured.IsDefault {
+		t.Fatalf("ensure = %+v, %v, want %s promoted", ensured, err, placed.ID)
+	}
+
+	// The marked default wins over an older group outside an environment.
+	newer, err := st.CreateSandboxGroup(ctx, ws, "Newer", SandboxGroupRegion, "", 7, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.SetDefaultSandboxGroup(ctx, ws, newer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.DefaultSandboxGroup(ctx, ws); err != nil || got.ID != newer.ID {
+		t.Fatalf("default after set-default = %+v, %v, want %s", got, err, newer.ID)
+	}
+}
+
 // Bindings carry the lease, refuse a group of another workspace, are pruned only
 // once old and unleased and absent from the live list, and die with the workspace.
 func TestSandboxGroupMembersPG(t *testing.T) {
