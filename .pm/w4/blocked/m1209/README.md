@@ -18,13 +18,26 @@
 
 Total: **9 tasks, ~5h15m**, plus two waits for a production deploy (t004 and t005).
 
-## Parked 2026-12-29
+## Parked 2026-12-29T15:23Z, after the second attempt
 
-- **Gate:** `date gate: 2026-12-29T14:05Z`. Hetzner had no cx53 in fsn1 for the new sandbox node: 170 creates were refused in a row between 06:04 and 08:24 UTC ([t003](t003.md), "Attempt 1"). 14:05Z is after w4/m714's hour, in one of the pool's two quietest. Nobody has to do anything.
+- **Gate:** `date gate: 2026-12-30T03:00Z`. Hetzner still has no cx53 in fsn1: 112 creates refused between 14:07 and 15:22 UTC, after 170 that morning ([t003](t003.md), "Attempt 2"). 03Z is one of the pool's three quietest hours, and the pool's last cx53 was created at 04:40Z, on 2026-12-28. Nobody has to do anything.
 - **Done:** the fork release (t001), and the pin, the key, the checks and the entrypoint (t002). Production runs that entrypoint since the 06:43Z pin.
-- **Production is as it was:** one sandbox node on `bex.1`, the old bootstrap template, one server.
-- **Next step:** t003 again, about an hour once a server comes. Then t004 is a `git stash pop` away: its code is in the stash `loopx/w4/m1209`, tested. t005 to t009 are about two hours.
-- **If a second attempt is refused as long as this one,** set the next gate to a quiet hour of the next day. A different server type or location is a change to the pool, which needs the user.
+- **Production is as it was:** one sandbox node on `bex.1`, the old bootstrap template, one server. No session was touched and nothing was spent.
+- **Next step:** t003 again, about an hour once a server comes. Then t004, whose tested code is in the stash `loopx/w4/m1209`; one test file has to be merged by hand (t004). t005 to t009 are about two hours.
+- **If a third attempt gets no server either,** park with the choice below as the gate. More tries of the same kind have then shown nothing new.
+
+### What else would work: a choice for the user, through `/unblock w4`
+
+Without an answer, the work waits for a cx53, which costs nothing extra. Prices are Hetzner's net monthly ones, read 2026-12-29; the cx53 is $34.99. "In stock" is what Hetzner's list says, which is no guarantee (ADR053 § Context).
+
+| Option | Price difference | What it changes |
+| --- | --- | --- |
+| **cpx42 in fsn1**, the fallback [ADR053](../../../../docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out) already names for this pool (`cx_return.py fallback bex-sandbox`). In stock. | +$47.00 a month, about $1.81 a day while it lasts | 8 vCPU and 16 GB instead of 16 and 32, the same 320 GB disk. The pool ran on it from 2026-11-12 to 2026-12-28, gVisor `bex.1` included. **It means a second node replacement:** the cx-return CronJob moves the pool back as soon as a cx53 can be created. |
+| **cpx62 in fsn1.** In stock. | +$118.00 a month, about $4.54 a day | The cx53's 16 vCPU and 32 GB, with 640 GB of disk. It needs a new template in git, and a second replacement to go back. |
+| **cx53 in nbg1 or hel1.** Listed as out of stock there too. | none | The pool's location in git, and a sandbox node away from the registry and the other nodes. All three locations are in one network zone, so it could join; nobody has tried it. |
+
+- **Why no worker takes the cpx42 by itself.** The approval is for one replacement, and this makes two. ADR053's fallback is for a pool that must replace its node, and this one works as it is.
+- **What a yes has to cover:** the second replacement, and the price until then. The CronJob does not wait for sandboxes, so the worker leaves a pre-drain hook on the cpx42's Machine, which holds that second drain until no session runs there.
 
 ## Definition of done
 
@@ -41,7 +54,7 @@ Total: **9 tasks, ~5h15m**, plus two waits for a production deploy (t004 and t00
 
 ## Limits on when production may change
 
-- **Not into 13:00–14:00 UTC while [w4/m714](../m714/README.md) t004 is open.** That hour is the registry's cutover. Leave no image build and no node replacement running into it: a new sandbox node pulls about 2.5 GB from that registry, and every suspension and snapshot pushes to it. Do not touch that cutover's objects in `bex-registry`.
+- **No hour is closed any more.** 13:00–14:00 UTC was, for the registry's cutover, until [w4/m714](../m714/README.md) t004 was done on 2026-12-29. Still leave the objects in `bex-registry` and the registry's old volume alone, and remember that a new sandbox node pulls about 2.5 GB from that registry.
 - **The quietest hours** for the sandbox node were 03Z and 14Z over the seven days to 2026-12-28 ([w22/m1232/t001](../../../w22/done/m1232/done/t001.md)). Read them again before t003.
 
 ## Triage (2026-12-29, `/loopx w4`, `main` at `1d73bc81ed`)
