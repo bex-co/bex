@@ -380,10 +380,12 @@
 # traefik-patches/0017-server-service-end-an-answer-that-sends-nothing-for-the-gap-as-render-s-edge-does.patch
 # gives the forwarding timeouts responseGapTimeout: each read of a response's
 # body, once its header has come, waits that long for the app, and when one
-# runs out the answer ends where it is and the app's connection closes, as
-# Render's edge ends an answer that sends nothing for 6,000 s; an answer that
-# keeps sending is not cut, the time spent passing bytes on to a slow client
-# does not count, and an upgraded connection keeps no bound (w37/071).
+# runs out the answer ends there as if whole and the app's connection closes,
+# as Render's edge ends an answer that sends nothing for 6,000 s; an upgraded
+# connection whose app sends nothing that long closes, the client's with it,
+# as Render's edge ends such a WebSocket; one that keeps sending is not cut,
+# and the time spent passing bytes on to a slow client does not count
+# (w37/071).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.

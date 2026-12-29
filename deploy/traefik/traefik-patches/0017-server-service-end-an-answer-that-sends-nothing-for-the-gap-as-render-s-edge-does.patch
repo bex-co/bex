@@ -5,58 +5,63 @@ Subject: [PATCH 17/17] server/service: end an answer that sends nothing for
  the gap, as Render's edge does
 
 Render's edge, Cloudflare, waits 6,000 s, Render's 100 minutes, between
-two reads from the origin: an answer whose header came and that then
-sends nothing that long ends there, its chunked body unfinished, and
-the app's connection closes, while one that keeps sending is not cut,
-however long it lasts (bex w37/063 and w37/071,
-docs/render-artifacts/slow-uploads.md). bex's
-tenant edge kept such an answer open as long as the app did:
-responseHeaderTimeout stops at the header, and the forwarding timeouts'
-ReadTimeout, which only the NGINX provider sets, bounds every read of
-the backend connection, the wait for a header and an idle pooled
-connection's too.
+two reads from the origin. An answer whose header came and that then
+sends nothing that long ends there as if whole, its chunked body ended
+with its last chunk and an HTTP/2 stream with END_STREAM, the connection
+kept, and the app's connection closes; a WebSocket whose app sends
+nothing that long closes with a TLS close and no close frame, whatever
+the client sends; an answer or a WebSocket that keeps sending is not
+cut, however long it lasts (bex w37/063 and w37/071,
+docs/render-artifacts/slow-uploads.md). bex's tenant edge kept both open
+as long as the app did: responseHeaderTimeout stops at the header, and
+the forwarding timeouts' ReadTimeout, which only the NGINX provider
+sets, bounds every read of the backend connection, the wait for a header
+and an idle pooled connection's too.
 
 The forwarding timeouts gain responseGapTimeout, in the static
-configuration's default ServersTransport and the dynamic one: each read
-of a response's body, once its header has come, waits that long for
-the server, and when one runs out the request's context ends with
+configuration's default ServersTransport and the dynamic one. Each read
+of a response's body, once its header has come, waits that long for the
+server; when one runs out the request's context ends with
 errResponseGap, the transport closes the server's connection, and the
-proxy's copy ends where it is. Only a read's wait counts, so the time
-the proxy spends passing bytes on to a slow client does not, and an
-upgraded connection, whose body the proxy owns as a connection, keeps
-no bound. Unset, the round tripper is the one it was.
+read gets io.EOF, so the proxy ends the answer as it ends a whole one.
+An upgraded connection's reads from the server wait that long too, and
+when one runs out the connection closes, which ends the proxy's copies
+and the client's connection. Only a read's wait counts, so the time the
+proxy spends passing bytes on to a slow client does not, nor what a
+client sends on an upgraded connection. Unset, the round tripper is the
+one it was.
 ---
  pkg/config/dynamic/http_config.go      |   1 +
  pkg/config/static/static_config.go     |   1 +
  pkg/provider/traefik/internal.go       |   1 +
- pkg/server/service/responsegap.go      |  78 +++++++++
- pkg/server/service/responsegap_test.go | 233 +++++++++++++++++++++++++
+ pkg/server/service/responsegap.go      | 121 +++++++++++
+ pkg/server/service/responsegap_test.go | 271 +++++++++++++++++++++++++
  pkg/server/service/transport.go        |  10 +-
- 6 files changed, 320 insertions(+), 4 deletions(-)
+ 6 files changed, 401 insertions(+), 4 deletions(-)
  create mode 100644 pkg/server/service/responsegap.go
  create mode 100644 pkg/server/service/responsegap_test.go
 
 diff --git a/pkg/config/dynamic/http_config.go b/pkg/config/dynamic/http_config.go
-index d761be7..89b8dd9 100644
+index d761be7..f113d17 100644
 --- a/pkg/config/dynamic/http_config.go
 +++ b/pkg/config/dynamic/http_config.go
 @@ -605,6 +605,7 @@ type ForwardingTimeouts struct {
  	IdleConnTimeout       ptypes.Duration `description:"The maximum period for which an idle HTTP keep-alive connection will remain open before closing itself." json:"idleConnTimeout,omitempty" toml:"idleConnTimeout,omitempty" yaml:"idleConnTimeout,omitempty" export:"true"`
  	ReadIdleTimeout       ptypes.Duration `description:"The timeout after which a health check using ping frame will be carried out if no frame is received on the HTTP/2 connection. If zero, no health check is performed." json:"readIdleTimeout,omitempty" toml:"readIdleTimeout,omitempty" yaml:"readIdleTimeout,omitempty" export:"true"`
  	PingTimeout           ptypes.Duration `description:"The timeout after which the HTTP/2 connection will be closed if a response to ping is not received." json:"pingTimeout,omitempty" toml:"pingTimeout,omitempty" yaml:"pingTimeout,omitempty" export:"true"`
-+	ResponseGapTimeout    ptypes.Duration `description:"The amount of time each read of a server's response waits for its next bytes once the response headers have come; when it runs out the response ends where it is. An upgraded connection keeps no bound. If zero, no timeout exists." json:"responseGapTimeout,omitempty" toml:"responseGapTimeout,omitempty" yaml:"responseGapTimeout,omitempty" export:"true"`
++	ResponseGapTimeout    ptypes.Duration `description:"The amount of time each read of a server's response waits for its next bytes once the response headers have come; when it runs out the response ends where it is, as if whole, and the connection to the server closes, an upgraded one with the client's. If zero, no timeout exists." json:"responseGapTimeout,omitempty" toml:"responseGapTimeout,omitempty" yaml:"responseGapTimeout,omitempty" export:"true"`
  
  	// related to NGINX provider
  	ReadTimeout  ptypes.Duration `description:"Defines a timeout for reading a response from the proxied server. The timeout between two successive read operations. The connection is closed if nothing is transmitted within this time." json:"-" toml:"-" yaml:"-" export:"true"`
 diff --git a/pkg/config/static/static_config.go b/pkg/config/static/static_config.go
-index 2438ad7..555f6ff 100644
+index 2438ad7..e0eafe9 100644
 --- a/pkg/config/static/static_config.go
 +++ b/pkg/config/static/static_config.go
 @@ -220,6 +220,7 @@ type ForwardingTimeouts struct {
  	DialTimeout           ptypes.Duration `description:"The amount of time to wait until a connection to a backend server can be established. If zero, no timeout exists." json:"dialTimeout,omitempty" toml:"dialTimeout,omitempty" yaml:"dialTimeout,omitempty" export:"true"`
  	ResponseHeaderTimeout ptypes.Duration `description:"The amount of time to wait for a server's response headers after fully writing the request (including its body, if any). If zero, no timeout exists." json:"responseHeaderTimeout,omitempty" toml:"responseHeaderTimeout,omitempty" yaml:"responseHeaderTimeout,omitempty" export:"true"`
  	IdleConnTimeout       ptypes.Duration `description:"The maximum period for which an idle HTTP keep-alive connection will remain open before closing itself" json:"idleConnTimeout,omitempty" toml:"idleConnTimeout,omitempty" yaml:"idleConnTimeout,omitempty" export:"true"`
-+	ResponseGapTimeout    ptypes.Duration `description:"The amount of time each read of a server's response waits for its next bytes once the response headers have come; when it runs out the response ends where it is. An upgraded connection keeps no bound. If zero, no timeout exists." json:"responseGapTimeout,omitempty" toml:"responseGapTimeout,omitempty" yaml:"responseGapTimeout,omitempty" export:"true"`
++	ResponseGapTimeout    ptypes.Duration `description:"The amount of time each read of a server's response waits for its next bytes once the response headers have come; when it runs out the response ends where it is, as if whole, and the connection to the server closes, an upgraded one with the client's. If zero, no timeout exists." json:"responseGapTimeout,omitempty" toml:"responseGapTimeout,omitempty" yaml:"responseGapTimeout,omitempty" export:"true"`
  }
  
  // SetDefaults sets the default values.
@@ -74,10 +79,10 @@ index 45614f6..b64ef5a 100644
  
 diff --git a/pkg/server/service/responsegap.go b/pkg/server/service/responsegap.go
 new file mode 100644
-index 0000000..ca51ada
+index 0000000..a5bbf49
 --- /dev/null
 +++ b/pkg/server/service/responsegap.go
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,121 @@
 +package service
 +
 +import (
@@ -90,19 +95,20 @@ index 0000000..ca51ada
 +	"github.com/traefik/traefik/v3/pkg/config/dynamic"
 +)
 +
-+// errResponseGap is why a response ResponseGapTimeout cut ends: the read
-+// error the proxy's copy gets, and the cause of the request's context.
++// errResponseGap is the cause the request's context ends with when
++// ResponseGapTimeout runs out.
 +var errResponseGap = errors.New("the server sent nothing more of its response within responseGapTimeout")
 +
 +// withResponseGap bounds each wait for the next bytes of a server's
 +// response once its header has come, when the forwarding timeouts name
 +// ResponseGapTimeout, as Render's edge, Cloudflare, waits 6,000 s at most
-+// between two reads from the origin: an answer that then sends nothing
-+// that long ends where it is, its connection to the server closed, while
-+// one that keeps sending is not cut, however long it lasts (bex w37/071,
-+// docs/render-artifacts/slow-uploads.md). The
-+// wait for the header is ResponseHeaderTimeout's, and an upgraded
-+// connection keeps no bound.
++// between two reads from the origin (bex w37/071,
++// docs/render-artifacts/slow-uploads.md). An answer that then sends nothing
++// that long ends there as if whole, its chunked body ended and an HTTP/2
++// stream ended, while the server's connection closes; an upgraded
++// connection whose server sends nothing that long closes, the client's
++// with it; one that keeps sending is not cut, however long it lasts. The
++// wait for the header is ResponseHeaderTimeout's.
 +func withResponseGap(rt http.RoundTripper, timeouts *dynamic.ForwardingTimeouts) http.RoundTripper {
 +	if timeouts == nil || timeouts.ResponseGapTimeout <= 0 {
 +		return rt
@@ -117,36 +123,58 @@ index 0000000..ca51ada
 +
 +// RoundTrip sends req with a context of its own, which ends the response
 +// when one of its reads waits past the gap: the transport closes the
-+// server's connection, and the read gets errResponseGap.
++// server's connection, and the read gets io.EOF. An upgraded connection's
++// read closes the connection instead, which ends the proxy's copies and
++// the client's connection.
 +func (r *responseGapRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 +	ctx, cancel := context.WithCancelCause(req.Context())
 +	res, err := r.RoundTripper.RoundTrip(req.WithContext(ctx))
-+	if err != nil || res.Body == nil || res.Body == http.NoBody || res.StatusCode == http.StatusSwitchingProtocols {
-+		// The transport is done with the context, or, for an upgraded
-+		// connection, handed the connection over: the proxy closes it.
++	if err != nil || res.Body == nil || res.Body == http.NoBody {
 +		cancel(nil)
 +		return res, err
 +	}
-+	body := &responseGapBody{ReadCloser: res.Body, gap: r.gap, cancel: cancel}
-+	body.timer = time.AfterFunc(r.gap, func() { cancel(errResponseGap) })
-+	body.timer.Stop()
-+	res.Body = body
++	if res.StatusCode == http.StatusSwitchingProtocols {
++		// The transport has handed the connection over and is done with
++		// the context.
++		cancel(nil)
++		if conn, ok := res.Body.(io.ReadWriteCloser); ok {
++			res.Body = &upgradedGapConn{ReadWriteCloser: conn, gap: r.gap, timer: stoppedTimer(r.gap, func() { _ = conn.Close() })}
++		}
++		return res, nil
++	}
++	res.Body = &responseGapBody{
++		ReadCloser: res.Body, ctx: ctx, cancel: cancel, gap: r.gap,
++		timer: stoppedTimer(r.gap, func() { cancel(errResponseGap) }),
++	}
 +	return res, nil
 +}
 +
++// stoppedTimer is a timer that runs f once armed with Reset and left to
++// run out.
++func stoppedTimer(d time.Duration, f func()) *time.Timer {
++	t := time.AfterFunc(d, f)
++	t.Stop()
++	return t
++}
++
 +// responseGapBody arms its timer only while a read waits for the server,
-+// so the time the proxy spends writing to a slow client is not counted.
++// so the time the proxy spends passing bytes on to a slow client is not
++// counted.
 +type responseGapBody struct {
 +	io.ReadCloser
++	ctx    context.Context
++	cancel context.CancelCauseFunc
 +	gap    time.Duration
 +	timer  *time.Timer
-+	cancel context.CancelCauseFunc
 +}
 +
 +func (b *responseGapBody) Read(p []byte) (int, error) {
 +	b.timer.Reset(b.gap)
 +	n, err := b.ReadCloser.Read(p)
 +	b.timer.Stop()
++	if err != nil && (errors.Is(err, errResponseGap) || context.Cause(b.ctx) == errResponseGap) {
++		return n, io.EOF
++	}
 +	return n, err
 +}
 +
@@ -156,17 +184,36 @@ index 0000000..ca51ada
 +	b.cancel(nil)
 +	return err
 +}
++
++// upgradedGapConn is an upgraded connection's server side: a read that
++// waits past the gap closes it. What the client sends does not count.
++type upgradedGapConn struct {
++	io.ReadWriteCloser
++	gap   time.Duration
++	timer *time.Timer
++}
++
++func (c *upgradedGapConn) Read(p []byte) (int, error) {
++	c.timer.Reset(c.gap)
++	n, err := c.ReadWriteCloser.Read(p)
++	c.timer.Stop()
++	return n, err
++}
++
++func (c *upgradedGapConn) Close() error {
++	c.timer.Stop()
++	return c.ReadWriteCloser.Close()
++}
 diff --git a/pkg/server/service/responsegap_test.go b/pkg/server/service/responsegap_test.go
 new file mode 100644
-index 0000000..e0009b6
+index 0000000..fd91a5f
 --- /dev/null
 +++ b/pkg/server/service/responsegap_test.go
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,271 @@
 +package service
 +
 +import (
 +	"bufio"
-+	"errors"
 +	"io"
 +	"net"
 +	"net/http"
@@ -273,18 +320,15 @@ index 0000000..e0009b6
 +}
 +
 +// An answer whose header and first bytes came and that then sends nothing
-+// ends a gap after its last byte, with errResponseGap and what came before
-+// it, and the server's connection closes then too.
++// ends a gap after its last byte as if whole, with what came before it, as
++// Render's edge ends it, and the server's connection closes then too.
 +func TestResponseGapTimeoutEndsAnAnswerThatGoesSilent(t *testing.T) {
 +	url, ended := gapBackend(t, chunks([]time.Duration{0}, false))
 +	res, start := gapGet(t, gapRoundTripper(t, responseGap), url)
 +	body, err := io.ReadAll(res.Body)
 +	near(t, "the answer ended", time.Since(start), responseGap)
-+	if !errors.Is(err, errResponseGap) {
-+		t.Errorf("read error %v, want errResponseGap", err)
-+	}
-+	if string(body) != "a\n" {
-+		t.Errorf("body %q, want the bytes that came first", body)
++	if err != nil || string(body) != "a\n" {
++		t.Errorf("got %q and %v, want the bytes that came first and its end", body, err)
 +	}
 +	select {
 +	case at := <-ended:
@@ -302,8 +346,8 @@ index 0000000..e0009b6
 +	res, start := gapGet(t, gapRoundTripper(t, responseGap), url)
 +	body, err := io.ReadAll(res.Body)
 +	near(t, "the answer ended", time.Since(start), 4*pause+responseGap)
-+	if !errors.Is(err, errResponseGap) || string(body) != "a\nb\nc\nd\n" {
-+		t.Errorf("got %q and %v, want every chunk, then errResponseGap", body, err)
++	if err != nil || string(body) != "a\nb\nc\nd\n" {
++		t.Errorf("got %q and %v, want every chunk, then its end", body, err)
 +	}
 +}
 +
@@ -351,33 +395,75 @@ index 0000000..e0009b6
 +	}
 +}
 +
-+// An upgraded connection keeps no bound: a WebSocket silent past the gap
-+// still carries what comes after, and its body is still the connection.
-+func TestResponseGapTimeoutLeavesAnUpgradedConnection(t *testing.T) {
-+	url, _ := gapBackend(t, func(w *bufio.Writer) {
-+		w.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
-+		w.Flush()
-+		time.Sleep(3 * responseGap)
-+		w.WriteString("late")
-+	})
++// upgrade sends an upgrade request through the gap round tripper and
++// returns the connection its 101 hands over.
++func upgrade(t *testing.T, url string) (io.ReadWriteCloser, time.Time) {
++	t.Helper()
 +	req, err := http.NewRequest(http.MethodGet, url, nil)
 +	if err != nil {
 +		t.Fatal(err)
 +	}
 +	req.Header.Set("Connection", "Upgrade")
 +	req.Header.Set("Upgrade", "websocket")
++	start := time.Now()
 +	res, err := gapRoundTripper(t, responseGap).RoundTrip(req)
 +	if err != nil {
 +		t.Fatal(err)
 +	}
-+	defer res.Body.Close()
++	t.Cleanup(func() { res.Body.Close() })
 +	conn, ok := res.Body.(io.ReadWriteCloser)
 +	if res.StatusCode != http.StatusSwitchingProtocols || !ok {
 +		t.Fatalf("got %d, a ReadWriteCloser %v, want 101 and the connection", res.StatusCode, ok)
 +	}
-+	got := make([]byte, 4)
-+	if _, err := io.ReadFull(conn, got); err != nil || string(got) != "late" {
-+		t.Errorf("got %q and %v, want what came after the silence", got, err)
++	return conn, start
++}
++
++const switched = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
++
++// An upgraded connection whose server sends nothing for the gap closes, as
++// Render's edge ends a WebSocket whose app is silent for 6,000 s, however
++// often the client sends, and the server's connection closes with it.
++func TestResponseGapTimeoutEndsAnUpgradedConnectionItsServerLeavesSilent(t *testing.T) {
++	url, ended := gapBackend(t, func(w *bufio.Writer) {
++		w.WriteString(switched)
++	})
++	conn, start := upgrade(t, url)
++	go func() {
++		for range 6 {
++			if _, err := conn.Write([]byte("client")); err != nil {
++				return
++			}
++			time.Sleep(responseGap / 3)
++		}
++	}()
++	_, err := io.ReadAll(conn)
++	near(t, "the connection closed", time.Since(start), responseGap)
++	if err == nil {
++		t.Error("the read ended with no error, want the connection closed")
++	}
++	select {
++	case at := <-ended:
++		near(t, "the server's connection closed", at.Sub(start), responseGap)
++	case <-time.After(5 * time.Second):
++		t.Error("the server's connection stayed open")
++	}
++}
++
++// An upgraded connection whose server keeps sending is not cut.
++func TestResponseGapTimeoutKeepsAnUpgradedConnectionItsServerKeepsSending(t *testing.T) {
++	url, _ := gapBackend(t, func(w *bufio.Writer) {
++		w.WriteString(switched)
++		w.Flush()
++		for range 6 {
++			time.Sleep(responseGap / 2)
++			w.WriteString("s")
++			w.Flush()
++		}
++	})
++	conn, _ := upgrade(t, url)
++	got := make([]byte, 6)
++	if _, err := io.ReadFull(conn, got); err != nil || string(got) != "ssssss" {
++		t.Errorf("got %q and %v, want every byte the server sent", got, err)
 +	}
 +}
 +
