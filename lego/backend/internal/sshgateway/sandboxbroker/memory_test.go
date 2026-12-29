@@ -390,7 +390,9 @@ func TestH2UnreadResponsesStayWithTheUpstream(t *testing.T) {
 	})
 	conn := h.terminated(t, "h2")
 	tr := oneConnTransport(conn)
-	tr.HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: 1024}
+	// Small next to what is bounded below, and large enough that reading 192 MiB
+	// through it takes a loaded machine well under send's 20 seconds.
+	tr.HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: 16 << 10}
 	bodies := make([]io.ReadCloser, streams)
 	for i := range bodies {
 		bodies[i] = get(t, tr, "/").Body
