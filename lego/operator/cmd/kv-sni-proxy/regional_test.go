@@ -34,6 +34,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -781,6 +782,9 @@ func TestAWorkspaceAtItsCapReadsValkeysRefusal(t *testing.T) {
 // waits for a client that has stopped reading reaches the TCP socket under the
 // TLS that ends here (sniproxy.CopyBidirectional).
 func TestARegionalStreamBoundsWhatWaitsForItsClient(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("sockbuf sets Linux's socket options only")
+	}
 	t.Parallel()
 	f := newRegionalFixture(t)
 	client := f.dialTLS(admittedSrc, "oregon-keyvalue.kv.bex.co", false)

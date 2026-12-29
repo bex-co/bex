@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -235,6 +236,9 @@ func TestAwaitFinalScrapeReturnsJustAfterAScrapeReadTheLastBytes(t *testing.T) {
 // TestARelayBoundsWhatWaitsForAPeer: while a stream runs, both of its sockets
 // leave at most sockbuf.MaxUnsent waiting for a peer that has stopped reading.
 func TestARelayBoundsWhatWaitsForAPeer(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("sockbuf sets Linux's socket options only")
+	}
 	client, proxyClient := tcpPair(t)
 	proxyBackend, backend := tcpPair(t)
 	relay(proxyClient, proxyBackend, 0, 0)
@@ -249,6 +253,9 @@ func TestARelayBoundsWhatWaitsForAPeer(t *testing.T) {
 // TestARelayCountsItsStoreSideBuffer: a stream's receive buffer towards its
 // store grows only within storeBuffers, and every byte arrives without it.
 func TestARelayCountsItsStoreSideBuffer(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("sockbuf sets Linux's socket options only")
+	}
 	before := storeBuffers
 	t.Cleanup(func() { storeBuffers = before })
 	storeBuffers = sockbuf.NewBudget(0, 0)
