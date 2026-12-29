@@ -374,6 +374,16 @@ for binding in bex-tenant-pods bex-tenant-pods-shared bex-build-pods; do
   refuses $tenant_pods "< $binding Audit" "del($tenant_binding)" prod-apps
   refuses $tenant_pods "> $binding Audit null" "del($tenant_binding | .spec.matchResources.namespaceSelector)" prod-apps
 done
+platform_hosts=operator-serves-no-platform-host
+for policy_name in bex-operator-platform-hosts bex-operator-service-exposure; do
+  refuses $platform_hosts "missing: $policy_name Audit" \
+    "del(select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"$policy_name\"))" prod-apps
+done
+platform_host='(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-operator-platform-hosts") | .spec.variables[] | select(.name == "platformHost").expression)'
+refuses $platform_hosts 'objects.onbex.co' "$platform_host |= sub(\"objects\|\", \"\")" prod-apps
+refuses $platform_hosts '^pub-[0-9a-v]{20}\.onbex\.co$' "$platform_host |= sub(\"pub-\", \"pab-\")" prod-apps
+refuses $platform_hosts 'status.onbex.co' \
+  '(select(.kind == "Ingress" and .metadata.name == "bex-platform-host-fallback") | .spec.rules[0].host) = "status.onbex.co"'
 backup_key=platform-backups-share-operator-age-key
 for ns in kube-system secrets monitoring; do
   key_map="select(.kind == \"ConfigMap\" and .metadata.name == \"bex-backup-age\" and .metadata.namespace == \"$ns\")"

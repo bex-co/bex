@@ -15,6 +15,7 @@ resources:
   - grafana-product-analytics.sealedsecret.yaml
   - analytics-datasource-probe.yaml
   - backup-age-key.yaml # bex-backup-age: the key the etcd, OpenBao and Prometheus backups encrypt to (ADR050 §1)
+  - operator-platform-hosts-admission.yaml # API-server CEL guard: the operator routes and certifies customers' hosts, none of the platform's own (ADR022)
   - render-v1-user-namespace-admission.yaml # API-server CEL guard: every render-v1 workload runs in a pod user namespace; remove before BEX_RENDER_V1_USER_NAMESPACES (ADR089 D2)
   - sandbox-snapshot-job-admission.yaml # API-server CEL guard: the OpenSandbox controller's Jobs run the image committer on a sandbox node and nothing else (ADR042 D5)
 patches:
@@ -191,6 +192,23 @@ patches:
       version: v1
       kind: ValidatingAdmissionPolicyBinding
       name: bex-(tenant|build)-pods.*
+    patch: |-
+      - op: replace
+        path: /spec/validationActions
+        value: [Audit]
+  # bex-operator-platform-hosts (this overlay) and bex-operator-service-exposure
+  # (base) only record on production, without refusing, until they have met every
+  # Ingress, Certificate and Service its operator writes. By 2027-01-15, after a
+  # new custom domain, a public Postgres and a public Key Value, and after at
+  # least a day of ordinary deploys in which no API server counted a failed check
+  # of either (apiserver_validating_admission_policy_check_total, which each
+  # server keeps for itself and loses on a restart), delete this patch, and change
+  # what scripts/gitops-checks/operator-serves-no-platform-host.sh expects.
+  - target:
+      group: admissionregistration.k8s.io
+      version: v1
+      kind: ValidatingAdmissionPolicyBinding
+      name: bex-operator-(platform-hosts|service-exposure)
     patch: |-
       - op: replace
         path: /spec/validationActions

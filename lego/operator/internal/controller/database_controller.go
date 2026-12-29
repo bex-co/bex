@@ -1018,7 +1018,6 @@ func (r *DatabaseReconciler) secretClient() client.Client {
 // the named tenant store, which is shared by every Database in the namespace.
 // +kubebuilder:rbac:groups=barmancloud.cnpg.io,resources=objectstores,verbs=get;create;update;patch
 // +kubebuilder:rbac:groups=barmancloud.cnpg.io,resources=objectstores,resourceNames=bex-tenant-postgres,verbs=delete
-// +kubebuilder:rbac:groups=traefik.io,resources=ingressroutetcps;middlewaretcps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch;update

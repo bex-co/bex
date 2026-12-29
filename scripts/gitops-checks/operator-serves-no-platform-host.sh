@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Runs on its own (scripts/lib/gitops-check.sh): bash scripts/gitops-checks/operator-serves-no-platform-host.sh
+cd "$(dirname "$0")/../.."
+. scripts/lib/gitops-check.sh
+apps="$(gitops_render prod-apps)"
+
+# Production keeps the operator to customers' hosts and to Services inside the
+# cluster (deploy/gitops/overlays/prod/operator-platform-hosts-admission.yaml and
+# bex-operator-service-exposure in base/operator-workload-admission.yaml). Both
+# record only, until the patch in overlays/prod/kustomization.yaml goes; then
+# "Audit" becomes "Deny,Audit" here.
+echo "==> production's operator serves none of the hosts GitOps routes"
+binding='select(.kind == "ValidatingAdmissionPolicyBinding" and (.metadata.name | test("^bex-operator-(platform-hosts|service-exposure)$")))'
+same "bex-operator-platform-hosts Audit
+bex-operator-service-exposure Audit" \
+  "$(yq -N "$binding | .spec.policyName + \" \" + (.spec.validationActions | join(\",\"))" "$apps" | sort)" \
+  "production must bind bex-operator-platform-hosts and bex-operator-service-exposure, both with Audit"
+
+# A host GitOps adds is the platform's, so the policy's platformHost names it.
+platform="$(yq -N 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-operator-platform-hosts") | .spec.variables[] | select(.name == "platformHost").expression' "$apps")"
+platform="${platform#\'}" platform="${platform%\'}"
+yq -o=json -I=0 'select(.kind == "Ingress" or .kind == "IngressRoute" or .kind == "Certificate" or .kind == "ArgoChartValues")' \
+  "$apps" "$(gitops_render argo-sources)" "$(gitops_render bex-operator-prod)" | jq -r '
+  .. | strings | ., scan("Host(?:Regexp)?\\(`([^`]+)`\\)")[0]
+  | select(test("^\\^?([^ /@:]*\\.)?(on)?bex\\\\?\\.co\\$?$"))' | sort -u >"$check_tmp/hosts"
+[ -s "$check_tmp/hosts" ] || { echo "FAIL: found no host that GitOps routes" >&2; fail=1; }
+# A HostRegexp is compared as text: its label is one of platformHost's.
+missing="$(jq -Rr --arg platform "$platform" '
+  . as $host | if startswith("^") then select($platform | contains($host | ltrimstr("^") | rtrimstr("\\.onbex\\.co$")) | not)
+  else select(test($platform) | not) end' "$check_tmp/hosts")"
+if [ -n "$missing" ]; then
+  echo "FAIL: GitOps routes hosts that bex-operator-platform-hosts leaves to the operator; add them to its platformHost:" >&2
+  printf '%s\n' "$missing" >&2
+  fail=1
+fi

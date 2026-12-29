@@ -290,9 +290,7 @@ rules:
 - apiGroups:
   - traefik.io
   resources:
-  - ingressroutetcps
   - middlewares
-  - middlewaretcps
   verbs:
   - create
   - delete

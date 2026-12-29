@@ -256,6 +256,18 @@ NetworkPolicy does not constrain what Traefik itself may route. Traefik's global
 
 This closes the control-plane bypass adjacent to network isolation. It does not add an arbitrary upstream proxy to static sites: their rewrites remain object-key rewrites inside the fixed S3 origin ([ADR029](ADR029-static-sites.md)). `scripts/verify-static-site-security.sh live` enumerates real ServiceAccounts/RoleBinding subjects, checks every write verb by impersonation, and submits both admitted and hostile server-side dry-run aliases.
 
+### The operator routes customers' hosts, GitOps the platform's (2026-12-29)
+
+The operator writes every App's Ingress and every datastore's Certificate. Admission holds what it writes to customers' hosts and to Services inside the cluster:
+
+- **Hosts, on production** ([`operator-platform-hosts-admission.yaml`](../deploy/gitops/overlays/prod/operator-platform-hosts-admission.yaml)). An Ingress names every host it serves, and none at or under `bex.co`, nor a name under `onbex.co` that GitOps routes. It sets no Traefik or cert-manager annotation but the three the operator writes. A Certificate names DNS names alone, and under `bex.co` only a public datastore's own. An update may keep what the stored object already names.
+- **Services, everywhere** (`bex-operator-service-exposure`, [`operator-workload-admission.yaml`](../deploy/gitops/base/operator-workload-admission.yaml)). A Service, or one CloudNativePG makes from a Cluster's or a Pooler's template, has the type ClusterIP or ExternalName and no external IPs.
+- **TCP routes.** The operator's ClusterRole grants no Traefik kind but Middlewares.
+
+Production records both policies' verdicts without refusing until the patch in `deploy/gitops/overlays/prod/kustomization.yaml` is deleted. `scripts/gitops-checks/operator-serves-no-platform-host.sh` fails when GitOps routes a host the policy does not name.
+
+Residual: an Ingress may name a Secret, and CEL cannot read the certificate in it. One made out to a platform host could interrupt that host's HTTPS at most, since no browser trusts a certificate its CA did not issue.
+
 ### Client-identity headers a tenant app receives (w8-routine/m123)
 
 Render puts every web service behind Cloudflare, which overwrites `CF-Connecting-IP` and `True-Client-IP` with the real client, and Render tells apps to trust those headers for rate limits, allowlists and audit logs. Traefik rewrites only its own `X-Forwarded-*`/`X-Real-IP` set. Without more, a migrated app would trust caller-controlled values.

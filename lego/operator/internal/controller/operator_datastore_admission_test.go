@@ -34,6 +34,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -47,6 +48,7 @@ const (
 	pooledSliceRule      = "a PgBouncer EndpointSlice may list only Pods of its own namespace on port 5432"
 	poolerTemplateRule   = "a Pooler may choose no ServiceAccount, and its Pod template may set only the PgBouncer container's command and resources and the priority class bex-datastore"
 	clusterPodRule       = "a Cluster may not patch its Pods, place them on chosen nodes, change their security context, identity or volumes, or name a priority class but bex-datastore"
+	serviceExposureRule  = "a Service the bex operator writes, or asks CloudNativePG for, has the type ClusterIP or ExternalName and no external IPs"
 	imagePlacementRule   = "a kpack Image may place its builds only on the tenant pool, tolerating only the build-only pool's taint, with no affinity, runtime class, scheduler, service binding or volume cache"
 )
 
@@ -118,8 +120,7 @@ var _ = Describe("Operator datastore and build object admission", func() {
 		}
 		meta := metav1.ObjectMeta{Name: "extra", Namespace: "bex-build"}
 		for kind, o := range map[string]client.Object{
-			"an Ingress": &networkingv1.Ingress{ObjectMeta: meta, Spec: networkingv1.IngressSpec{
-				DefaultBackend: &networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{Name: "svc", Port: networkingv1.ServiceBackendPort{Number: 80}}}}},
+			"an Ingress":            &networkingv1.Ingress{ObjectMeta: meta, Spec: networkingv1.IngressSpec{DefaultBackend: ingressBackend("svc")}},
 			"a PodDisruptionBudget": &policyv1.PodDisruptionBudget{ObjectMeta: meta},
 			"a PersistentVolumeClaim": &corev1.PersistentVolumeClaim{ObjectMeta: meta, Spec: corev1.PersistentVolumeClaimSpec{
 				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
@@ -312,6 +313,47 @@ var _ = Describe("Operator datastore and build object admission", func() {
 			unstructured.RemoveNestedField(o.Object, "spec", "template")
 			set("other", "spec", "serviceAccountName")(o)
 		})
+
+		By("reaching every Service inside the cluster alone")
+		second := func(spec map[string]any) func(*unstructured.Unstructured) {
+			return func(o *unstructured.Unstructured) {
+				GinkgoHelper()
+				live, _, err := unstructured.NestedSlice(o.Object, "spec", "managed", "services", "additional")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(live).To(HaveLen(1), "the private host")
+				set(append(live, map[string]any{"selectorType": cnpgReadWrite, "serviceTemplate": map[string]any{
+					"metadata": map[string]any{"name": "second"}, "spec": spec}}), "spec", "managed", "services", "additional")(o)
+			}
+		}
+		inside := service(workspace, clusterIP)
+		Expect(operator.Create(ctx, inside)).To(Succeed())
+		for name, outside := range map[string]corev1.ServiceSpec{
+			"a load balancer": {Type: corev1.ServiceTypeLoadBalancer}, "a node port": {Type: corev1.ServiceTypeNodePort}, "an external IP": {ExternalIPs: []string{"192.0.2.1"}},
+		} {
+			outside.Ports = clusterIP.Ports
+			fresh := service(workspace, outside)
+			fresh.Name = "outside"
+			refused["a Service with "+name+", created"] = refusal{create(fresh), serviceExposureRule}
+			changed := inside.DeepCopy()
+			changed.Spec.Type, changed.Spec.ExternalIPs = cmp.Or(outside.Type, changed.Spec.Type), outside.ExternalIPs
+			refused["a Service with "+name+", updated"] = refusal{operator.Update(ctx, changed, client.DryRunAll), serviceExposureRule}
+
+			spec, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&outside)
+			Expect(err).NotTo(HaveOccurred())
+			forge(pooler, "a Pooler's Service with "+name, serviceExposureRule, set(spec, "spec", "serviceTemplate", "spec"))
+			forge(cluster, "a Cluster's second Service with "+name, serviceExposureRule, second(spec))
+
+			// One an administrator stored may change in every other way.
+			exposed := object(cnpgClusterGVK, workspace, "exposed", cluster.DeepCopy().Object["spec"].(map[string]any))
+			second(spec)(exposed)
+			Expect(admin.Create(ctx, fresh)).To(Succeed(), name)
+			Expect(admin.Create(ctx, exposed)).To(Succeed(), name)
+			for _, stored := range []client.Object{fresh, exposed} {
+				stored.SetLabels(map[string]string{"admission-test": "update"})
+				Expect(operator.Update(ctx, stored)).To(Succeed(), "%T with %s", stored, name)
+				Expect(operator.Delete(ctx, stored)).To(Succeed(), "%T with %s", stored, name)
+			}
+		}
 
 		// A stored object is deleted whatever it holds.
 		forged := object(cnpgClusterGVK, workspace, "forged", map[string]any{"env": []any{}})

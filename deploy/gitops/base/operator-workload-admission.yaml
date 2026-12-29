@@ -452,6 +452,58 @@ spec:
   policyName: bex-operator-service-namespaces
   validationActions: [Deny, Audit]
 ---
+# A Service the operator asks for is reached inside the cluster alone. The edge's
+# load balancer and the SNI proxies, which are GitOps', carry what is public.
+# CloudNativePG makes Services from the templates of a Cluster and a Pooler
+# under its own identity, so those are held here too.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-operator-service-exposure
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+      - apiGroups: ["postgresql.cnpg.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["clusters", "poolers"]
+  matchConditions:
+    - name: bex-operator-service-account
+      expression: request.userInfo.username == 'system:serviceaccount:bex-system:bex-controller-manager'
+  variables:
+    # The specs of the Services the object, and the stored one, lead to.
+    - name: services
+      expression: >-
+        [dyn(object), dyn(oldObject)].map(o,
+          o == null ? [] :
+          request.resource.resource == 'services' ? [o.spec] :
+          request.resource.resource == 'poolers' ? [o.spec.?serviceTemplate.?spec.orValue({})] :
+          o.spec.?managed.?services.?additional.orValue([]).map(s, s.?serviceTemplate.?spec.orValue({})))
+  validations:
+    - expression: >-
+        variables.services[0].all(s,
+          (s.?type.orValue('ClusterIP') in ['ClusterIP', 'ExternalName'] && size(s.?externalIPs.orValue([])) == 0) ||
+          s in variables.services[1])
+      reason: Forbidden
+      message: a Service the bex operator writes, or asks CloudNativePG for, has the type ClusterIP or ExternalName and no external IPs
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-operator-service-exposure
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-operator-service-exposure
+  validationActions: [Deny, Audit]
+---
 # The operator also authors routing, certificate, kpack, CNPG, and bex CRs.
 # Several of those controllers can materialize workloads on its behalf, so the
 # namespace boundary must cover the declarative objects as well as direct Pod

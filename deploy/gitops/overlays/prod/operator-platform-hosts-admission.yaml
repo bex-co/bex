@@ -1,0 +1,88 @@
+# API-server CEL guard: the operator routes and certifies customers' hosts, never
+# the platform's own. Those are GitOps', which writes their Ingresses,
+# IngressRoutes and Certificates under Argo CD's identity.
+#
+# An update may keep what the stored object already names, and adds nothing the
+# rules refuse, so an older object never stops its service from deploying.
+#
+# Production only: the names are production's. A new host GitOps serves under
+# onbex.co is added to platformHost in the same commit
+# (scripts/gitops-checks/operator-serves-no-platform-host.sh), and so is a new
+# Traefik or cert-manager annotation the operator writes to its rule.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-operator-platform-hosts
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["ingresses"]
+      - apiGroups: ["cert-manager.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["certificates"]
+  matchConditions:
+    - name: bex-operator-service-account
+      expression: request.userInfo.username == 'system:serviceaccount:bex-system:bex-controller-manager'
+  variables:
+    # bex.co and every name under it, onbex.co and the names under it that GitOps
+    # routes, and a wildcard over a top-level domain, which covers bex.co.
+    - name: platformHost
+      expression: >-
+        '^(.+[.])?bex[.]co$|^(([*]|objects|pub-[0-9a-v]{20}|sbx-[0-9a-v]{20}--[1-9][0-9]{0,4})[.])?onbex[.]co$|^[*][.][^.]+$'
+    - name: spec
+      expression: dyn(object).spec
+    - name: stored
+      expression: "oldObject == null ? dyn({}) : dyn(oldObject).spec"
+  validations:
+    - expression: >-
+        request.resource.resource != 'ingresses' ||
+        ((!has(variables.spec.defaultBackend) || variables.stored[?'defaultBackend'] == optional.of(variables.spec.defaultBackend)) &&
+         variables.spec.?rules.orValue([]).map(r, r.?host.orValue('')).all(h,
+           (h != '' && !h.matches(variables.platformHost)) ||
+           variables.stored.?rules.orValue([]).exists(r, r.?host.orValue('') == h)) &&
+         variables.spec.?tls.orValue([]).all(t, t.?hosts.orValue([]).all(h,
+           !h.matches(variables.platformHost) ||
+           variables.stored.?tls.orValue([]).exists(s, h in s.?hosts.orValue([])))))
+      reason: Forbidden
+      message: an Ingress the bex operator writes names every host it serves, and none of the platform's own
+    # Traefik reads its annotations in any letter case.
+    - expression: >-
+        request.resource.resource != 'ingresses' ||
+        object.metadata.?annotations.orValue({}).all(k,
+          !k.lowerAscii().matches('^(traefik[.]ingress[.]kubernetes[.]io|(acme[.])?cert-manager[.]io)/') ||
+          k in ['traefik.ingress.kubernetes.io/router.middlewares', 'cert-manager.io/cluster-issuer'] ||
+          (k == 'traefik.ingress.kubernetes.io/router.priority' && object.metadata.annotations[k] == '1') ||
+          (oldObject != null && oldObject.metadata.?annotations[?k] == optional.of(object.metadata.annotations[k])))
+      reason: Forbidden
+      message: an Ingress the bex operator writes sets no Traefik or cert-manager annotation but its middlewares, its ClusterIssuer and a wildcard's lowest router priority
+    # Under bex.co a public datastore has its own name, <id>.db.bex.co or
+    # <id>.kv.bex.co. The regional Key Value hosts beside them are GitOps'.
+    - expression: >-
+        request.resource.resource != 'certificates' ||
+        ((size(variables.spec.?dnsNames.orValue([])) > 0 || (oldObject != null && size(variables.stored.?dnsNames.orValue([])) == 0)) &&
+         variables.spec.?dnsNames.orValue([]).all(h,
+           (h.matches('^([*][.])?([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z0-9]([a-z0-9-]*[a-z0-9])?$') &&
+            (!h.matches(variables.platformHost) ||
+             (h.matches('^[a-z0-9-]+[.](db|kv)[.]bex[.]co$') && !h.endsWith('-keyvalue.kv.bex.co')))) ||
+           h in variables.stored.?dnsNames.orValue([])) &&
+         ['commonName', 'literalSubject', 'ipAddresses', 'uris', 'emailAddresses', 'otherNames'].all(k,
+           !(k in variables.spec) || variables.stored[?k] == optional.of(variables.spec[k])))
+      reason: Forbidden
+      message: a Certificate the bex operator writes names DNS names alone, and none of the platform's own but a public datastore's
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-operator-platform-hosts
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-operator-platform-hosts
+  validationActions: [Deny, Audit]
