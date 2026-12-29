@@ -630,6 +630,53 @@ func TestSpecRollsReleaseIgnoresNoOpChanges(t *testing.T) {
 	}
 }
 
+// TestSpecRollsReleaseIgnoresDefaultSpellings pins the spellings the release
+// fingerprint normalizes but a raw field comparison does not: a repository
+// service's branch left empty and set to the default branch name the same
+// (artifactIdentityOf), a port left unset and set to the default port the
+// same (EffectivePort), and a type left empty and set to web_service the
+// same (releaseFingerprintOf). Writers store the caller's spelling (a
+// create that omits the branch, a sync that names it), so comparing raw
+// minted a phantom deploy row for a patch that changed no fingerprint.
+func TestSpecRollsReleaseIgnoresDefaultSpellings(t *testing.T) {
+	repo := "https://github.com/bex-co/bex.git"
+	noRoll := []struct {
+		name   string
+		before appv1alpha1.AppSpec
+		after  appv1alpha1.AppSpec
+	}{
+		{"branch omitted then named", appv1alpha1.AppSpec{Repo: repo}, appv1alpha1.AppSpec{Repo: repo, Branch: appv1alpha1.DefaultBranch}},
+		{"branch named then omitted", appv1alpha1.AppSpec{Repo: repo, Branch: appv1alpha1.DefaultBranch}, appv1alpha1.AppSpec{Repo: repo}},
+		{"port unset then default", appv1alpha1.AppSpec{Repo: repo}, appv1alpha1.AppSpec{Repo: repo, Port: appv1alpha1.DefaultPort}},
+		{"type omitted then web_service", appv1alpha1.AppSpec{Repo: repo}, appv1alpha1.AppSpec{Repo: repo, Type: appv1alpha1.TypeWebService}},
+	}
+	for _, tc := range noRoll {
+		if appv1alpha1.SpecRollsRelease(tc.before, tc.after) {
+			t.Errorf("%s: SpecRollsRelease = true, want false", tc.name)
+		}
+		if desiredAppReleaseIdentity(tc.before) != desiredAppReleaseIdentity(tc.after) {
+			t.Errorf("%s: release identities differ, so this case does not pin a no-op", tc.name)
+		}
+	}
+	// The normalizations are gated exactly as the fingerprint gates them:
+	// without a repository the branch is fingerprinted verbatim, and a
+	// non-default port or type is a real change.
+	rolls := []struct {
+		name   string
+		before appv1alpha1.AppSpec
+		after  appv1alpha1.AppSpec
+	}{
+		{"branch named on a repo-less spec", appv1alpha1.AppSpec{}, appv1alpha1.AppSpec{Branch: appv1alpha1.DefaultBranch}},
+		{"port unset then non-default", appv1alpha1.AppSpec{Repo: repo}, appv1alpha1.AppSpec{Repo: repo, Port: 3000}},
+		{"type omitted then static site", appv1alpha1.AppSpec{Repo: repo}, appv1alpha1.AppSpec{Repo: repo, Type: appv1alpha1.TypeStaticSite}},
+	}
+	for _, tc := range rolls {
+		if !appv1alpha1.SpecRollsRelease(tc.before, tc.after) {
+			t.Errorf("%s: SpecRollsRelease = false, want true", tc.name)
+		}
+	}
+}
+
 func TestClearCacheAppliesOnlyMatchingRelease(t *testing.T) {
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{

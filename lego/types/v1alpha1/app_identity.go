@@ -136,6 +136,12 @@ var AppSpecIdentityClasses = map[string]SpecIdentityClass{
 //
 // A native cron's command is compared the same way the fingerprint reads it:
 // not at all (CronCommandOperational), so a command edit opens no deploy.
+//
+// Branch, Port and Type are compared through the normalizations the
+// fingerprint applies (artifactIdentityOf defaults a repository service's
+// branch, releaseFingerprintOf reads the effective port and defaults an
+// empty type to a web service): writers store the caller's spelling, so
+// naming a default a caller omitted is not a rollout.
 func SpecRollsRelease(before, after AppSpec) bool {
 	beforeValue := reflect.ValueOf(before)
 	afterValue := reflect.ValueOf(after)
@@ -144,6 +150,23 @@ func SpecRollsRelease(before, after AppSpec) bool {
 	for i := range specType.NumField() {
 		name := specType.Field(i).Name
 		if AppSpecIdentityClasses[name] == IdentityOperational || (name == "Command" && commandOperational) {
+			continue
+		}
+		switch name {
+		case "Branch":
+			if effectiveBranch(before) != effectiveBranch(after) {
+				return true
+			}
+			continue
+		case "Port":
+			if before.EffectivePort() != after.EffectivePort() {
+				return true
+			}
+			continue
+		case "Type":
+			if effectiveType(before) != effectiveType(after) {
+				return true
+			}
 			continue
 		}
 		if name == "Disk" {
@@ -251,6 +274,24 @@ func EffectiveBuilder(spec AppSpec) string {
 		return BuilderNative
 	}
 	return spec.Builder
+}
+
+// effectiveBranch is the branch artifactIdentityOf fingerprints: the default
+// branch when a repository service names none, the spelling itself otherwise.
+func effectiveBranch(spec AppSpec) string {
+	if spec.Repo != "" {
+		return cmp.Or(spec.Branch, DefaultBranch)
+	}
+	return spec.Branch
+}
+
+// effectiveType is the type releaseFingerprintOf fingerprints: an empty type
+// is a web service.
+func effectiveType(spec AppSpec) string {
+	if spec.Type == "" {
+		return TypeWebService
+	}
+	return spec.Type
 }
 
 // DiskRollsRelease compares only what a disk contributes to the pod template:
