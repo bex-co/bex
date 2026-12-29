@@ -1,0 +1,363 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 09:35:16 -0800
+Subject: [PATCH 35/35] net/http: let the body of a request it has answered
+ finish over HTTP/2, as Render's edge does
+
+Render's edge, Cloudflare, gives PURGE's 400 and its front's pages at once,
+and over HTTP/2 lets the body that is still on its way finish: after the
+END_STREAM it opens the stream's window to 2^31-1 and is done with the
+stream. 1 MiB sent then, 3 bytes sent 75 s later and DATA past the body's end
+drew no frame, 266 such streams were answered on a connection that allows
+256, and the next stream was served. DATA on a stream that ended or was reset
+in any other way drew none either, and on one whose request had ended and
+whose answer was still to come STREAM_CLOSED. A connection that got 1 KiB of
+such a body every 10 s was served past 440 s, where one that got nothing
+ended after 400 s (httpbin.onrender.com and wc3v.onrender.com, 2026-12-29, bex
+w8-routine/561, docs/render-artifacts/edge-headers.md).
+
+The server reset such a stream with NO_ERROR, which a client may report as a
+failed request, and with STREAM_CLOSED for each DATA sent after that, and
+ended the connection once the idle timeout had passed since the answer, with
+the body still coming.
+
+An answer of Cloudflare's own that lists its order (EdgeOrderKey), the
+server's or bex's edge plugin's, now closes its stream with a WINDOW_UPDATE
+that opens its window in place of the reset. DATA on any closed stream is
+discarded, its bytes given back to the connection's window, with no reset,
+and moves the idle timeout on. Any other answer that comes before the body has
+ended, an app's and the 413 to a body past the largest the edge passes on
+among them, still has its stream reset with NO_ERROR, so that its client
+stops.
+---
+ src/net/http/internal/http2/edgebody.go    |  54 ++++++
+ src/net/http/internal/http2/server.go      |  12 +-
+ src/net/http/internal/http2/server_test.go | 186 +++++++++++++++++++--
+ 3 files changed, 236 insertions(+), 16 deletions(-)
+ create mode 100644 src/net/http/internal/http2/edgebody.go
+
+diff --git a/src/net/http/internal/http2/edgebody.go b/src/net/http/internal/http2/edgebody.go
+new file mode 100644
+index 0000000..c295ce7
+--- /dev/null
++++ b/src/net/http/internal/http2/edgebody.go
+@@ -0,0 +1,54 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2
++
++import "net/http/internal/httpcommon"
++
++// bex: Render's edge, Cloudflare, gives PURGE's 400 and its front's pages at
++// once, and over HTTP/2 lets a request's body that is still on its way finish:
++// after the answer's END_STREAM it opens the stream's window as wide as it
++// goes and is done with the stream, which no longer counts against the
++// connection's limit. What the client sends on it later draws no frame,
++// whether 1 MiB at once or 3 bytes 75 seconds on, and neither does DATA on any
++// other stream that has ended or been reset. While such DATA comes the
++// connection is not idle: 1 KiB every 10 seconds kept one past 440 seconds,
++// where one that got nothing ended after 400. Go's server reset the stream
++// with NO_ERROR, which a client may report as a failed request, and again for
++// each DATA sent later (bex w8-routine/561,
++// docs/render-artifacts/edge-headers.md).
++
++// edgeAnswers reports whether w heads an answer of Cloudflare's own that
++// lists its order (httpcommon.EdgeOrderKey), as bex's edge marks each one it
++// gives before the body has ended. An app's answer cannot carry the key, and
++// the 413 to a body past the largest the edge passes on does not, so that its
++// client is still told to stop.
++func edgeAnswers(w *writeResHeaders) bool {
++	_, ok := w.h[httpcommon.EdgeOrderKey]
++	return ok
++}
++
++// edgeLetBodyFinish closes st, whose answer has been written, in place of
++// the reset with NO_ERROR, and lets the client send the rest of the request's
++// body without waiting for a window: processData discards it. The frame names
++// no stream to the scheduler, which drops those of a closed one.
++func (sc *serverConn) edgeLetBodyFinish(st *stream) {
++	sc.serveG.check()
++	sc.closeStream(st, errHandlerComplete)
++	if n := maxFlowWindow - st.inflow.avail; n > 0 {
++		sc.writeFrame(FrameWriteRequest{write: writeWindowUpdate{streamID: st.id, n: uint32(n)}})
++	}
++}
++
++// edgeDiscarded notes DATA that came on a closed stream, whose bytes
++// processData has given back to the connection's window: a client still
++// sending the body of a request that has its answer does not leave the
++// connection idle.
++func (sc *serverConn) edgeDiscarded() {
++	sc.serveG.check()
++	// The timer runs only while no stream is open.
++	if idle := sc.hs.IdleTimeout(); idle > 0 && sc.idleTimer != nil && len(sc.streams) == 0 {
++		sc.idleTimer.Reset(idle)
++	}
++}
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index 3f09425..9f599da 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -532,6 +532,7 @@ type stream struct {
+ 	writeDeadline    *time.Timer // nil if unused
+ 	gapTimer         *time.Timer // bex: nil if unused (edgegap.go)
+ 	gapDeadline      time.Time   // bex: when the body's next DATA is due
++	edgeAnswered     bool        // bex: answered by Render's edge's rules (edgebody.go)
+ 	closeErr         error       // set before cw is closed
+ 
+ 	trailer    Header // accumulated trailers
+@@ -1101,9 +1102,10 @@ func (sc *serverConn) writeFrame(wr FrameWriteRequest) {
+ 
+ 	// Don't send a 100-continue response if we've already sent headers.
+ 	// See golang.org/issue/14030.
+-	switch wr.write.(type) {
++	switch w := wr.write.(type) {
+ 	case *writeResHeaders:
+ 		wr.stream.wroteHeaders = true
++		wr.stream.edgeAnswered = edgeAnswers(w) // bex
+ 	case write100ContinueHeadersFrame:
+ 		if wr.stream.wroteHeaders {
+ 			// We do not need to notify wr.done because this frame is
+@@ -1231,6 +1233,10 @@ func (sc *serverConn) wroteFrame(res frameWriteResult) {
+ 			// stateClosed after the RST_STREAM frame is
+ 			// written.
+ 			st.state = stateHalfClosedLocal
++			if st.edgeAnswered {
++				sc.edgeLetBodyFinish(st) // bex: no reset
++				break
++			}
+ 			// Section 8.1: a server MAY request that the client abort
+ 			// transmission of a request without error by sending a
+ 			// RST_STREAM with an error code of NO_ERROR after sending
+@@ -1744,6 +1750,10 @@ func (sc *serverConn) processData(f *DataFrame) error {
+ 			// Already have a stream error in flight. Don't send another.
+ 			return nil
+ 		}
++		if state == stateClosed {
++			sc.edgeDiscarded() // bex: no reset
++			return nil
++		}
+ 		return sc.countError("closed", streamError(id, ErrCodeStreamClosed))
+ 	}
+ 	if st.body == nil {
+diff --git a/src/net/http/internal/http2/server_test.go b/src/net/http/internal/http2/server_test.go
+index d8b2254..ea003c2 100644
+--- a/src/net/http/internal/http2/server_test.go
++++ b/src/net/http/internal/http2/server_test.go
+@@ -2640,11 +2640,11 @@ func testServer_NoCrash_HandlerClose_Then_ClientClose(t *testing.T) {
+ 		// it did before.
+ 		st.writeData(1, true, []byte("foo"))
+ 
+-		// Sent after a peer sends data anyway (admittedly the
+-		// previous RST_STREAM might've still been in-flight),
+-		// but they'll get the more friendly 'cancel' code
+-		// first.
+-		st.wantRSTStream(1, ErrCodeStreamClosed)
++		// A peer that sends data anyway (admittedly the
++		// previous RST_STREAM might've still been in-flight)
++		// gets no other: bex's edge answers DATA on a closed
++		// stream with nothing (w8-routine/561).
++		st.wantIdle()
+ 
+ 		// We should have our flow control bytes back,
+ 		// since the handler didn't get them.
+@@ -4294,16 +4294,13 @@ func testServerWindowUpdateOnBodyClose(t *testing.T) {
+ 		endStream: true,
+ 	})
+ 
+-	// Writing data after the stream is reset immediately returns flow control credit.
++	st.wantRSTStream(1, ErrCodeNo)
++
++	// Writing data after the stream is reset immediately returns flow control credit,
++	// and draws no other frame (bex w8-routine/561).
+ 	st.writeData(1, false, content[windowSize/2:])
+-	st.wantUnorderedFrames(
+-		func(f *WindowUpdateFrame) bool {
+-			return f.StreamID == 0 && f.Increment == windowSize/2
+-		},
+-		func(f *RSTStreamFrame) bool {
+-			return f.StreamID == 1 && f.ErrCode == ErrCodeStreamClosed
+-		},
+-	)
++	st.wantWindowUpdate(0, windowSize/2)
++	st.wantIdle()
+ }
+ 
+ func TestNoErrorLoggedOnPostAfterGOAWAY(t *testing.T) {
+@@ -5411,7 +5408,7 @@ func testServerRefusalsWaitForTheBody(t *testing.T) {
+ 			if !tt.waits {
+ 				request(tt.method, tt.path, false, header...)
+ 				answer()
+-				st.wantRSTStream(id, ErrCodeNo)
++				st.wantWindowUpdate(id, 1<<31-1-1<<20)
+ 				next()
+ 				continue
+ 			}
+@@ -5442,6 +5439,165 @@ func testServerRefusalsWaitForTheBody(t *testing.T) {
+ 	}
+ }
+ 
++// Render's edge, Cloudflare, lets the body of a request it answers at once
++// finish: it opens the stream's window as wide as it goes in place of a reset,
++// says nothing to what the client sends on it, however much or late, and no
++// longer counts it against the connection's limit (bex, w8-routine/561). The
++// answers are the server's own and those a Handler marks with "Edge Order", as
++// bex's edge plugin does. Any other that comes before the body has ended, an
++// app's or the 413 to a body too large, still has its stream reset with
++// NO_ERROR, and DATA sent after that draws nothing either.
++func TestServerLetsTheBodyOfARefusedRequestFinish(t *testing.T) {
++	synctest.Test(t, testServerLetsTheBodyOfARefusedRequestFinish)
++}
++func testServerLetsTheBodyOfARefusedRequestFinish(t *testing.T) {
++	const window, connWindow = 100_000, 1 << 20
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path == "/marked" {
++			w.Header()["Edge Order"] = []string{"Date", "Content-Length"}
++		}
++		w.WriteHeader(400)
++	}, func(s *http.Server) { s.ReadGapTimeout = 15 * time.Second }, func(h2 *http.HTTP2Config) {
++		h2.MaxConcurrentStreams = 3
++		h2.MaxReceiveBufferPerStream = window
++		h2.MaxReceiveBufferPerConnection = connWindow
++	})
++	defer st.Close()
++	st.greet()
++	id := uint32(1)
++	request := func(method, path string) {
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeader(":method", method, ":path", path),
++			EndHeaders:    true,
++		})
++	}
++	for _, tt := range []struct {
++		method, path string
++		page, reset  bool
++	}{
++		{"PURGE", "/%e", true, false},
++		{"POST", "/%zz", true, false},
++		{"POST", "/marked", false, false},
++		{"POST", "/app", false, true},
++	} {
++		// More unended streams than the connection may have open.
++		for range 5 {
++			request(tt.method, tt.path)
++			st.wantHeaders(wantHeader{streamID: id, endStream: !tt.page, header: http.Header{":status": {"400"}}})
++			if tt.page {
++				st.wantData(wantData{streamID: id, endStream: true, size: 155})
++			}
++			if tt.reset {
++				st.wantRSTStream(id, ErrCodeNo)
++			} else {
++				st.wantWindowUpdate(id, 1<<31-1-window)
++			}
++			st.wantIdle()
++			id += 2
++		}
++		last := id - 2
++		// Past the window the stream began with, and later than the gap
++		// that ends a body the server waits for.
++		for range 20 {
++			st.writeData(last, false, make([]byte, 16384))
++			st.wantWindowUpdate(0, 16384)
++		}
++		st.advance(75 * time.Second)
++		st.wantIdle()
++		for range 2 { // the end of the body, and more past it
++			st.writeData(last, true, make([]byte, 4096))
++			st.wantWindowUpdate(0, 4096)
++		}
++		st.wantIdle()
++		st.wantConnFlowControlConsumed(0)
++	}
++}
++
++// A connection whose client still sends the body of a request that has its
++// answer is not idle, and one that gets nothing for the idle timeout ends, as
++// on Render's edge. DATA on a closed stream starts no idle timer while another
++// stream is open (bex, w8-routine/561).
++func TestServerIdleTimeoutWaitsForTheBodyOfARefusedRequest(t *testing.T) {
++	synctest.Test(t, testServerIdleTimeoutWaitsForTheBodyOfARefusedRequest)
++}
++func testServerIdleTimeoutWaitsForTheBodyOfARefusedRequest(t *testing.T) {
++	const idle = 180 * time.Second
++	leave := make(chan bool)
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		<-leave
++	}, func(s *http.Server) { s.IdleTimeout = idle })
++	defer st.Close()
++	st.greet()
++	st.writeHeaders(HeadersFrameParam{
++		StreamID:      1,
++		BlockFragment: st.encodeHeader(":method", "POST", ":path", "/%zz"),
++		EndHeaders:    true,
++	})
++	st.wantHeaders(wantHeader{streamID: 1, header: http.Header{":status": {"400"}}})
++	st.wantData(wantData{streamID: 1, endStream: true, size: 155})
++	st.wantWindowUpdate(1, 1<<31-1-1<<20)
++	trickle := func() {
++		t.Helper()
++		for range 4 {
++			st.advance(idle - time.Second)
++			st.writeData(1, false, make([]byte, 4096))
++			st.wantWindowUpdate(0, 4096)
++			st.wantIdle()
++		}
++	}
++	trickle()
++	// Another stream, open for longer than the idle timeout.
++	st.writeHeaders(HeadersFrameParam{
++		StreamID:      3,
++		BlockFragment: st.encodeHeader(),
++		EndStream:     true,
++		EndHeaders:    true,
++	})
++	trickle()
++	st.advance(2 * idle)
++	st.wantIdle()
++	leave <- true
++	st.wantHeaders(wantHeader{streamID: 3, endStream: true})
++	st.advance(idle - time.Second)
++	st.wantIdle()
++	st.advance(time.Second)
++	st.wantGoAway(3, ErrCodeNo)
++}
++
++// DATA past the end of a body whose answer is still to come draws
++// STREAM_CLOSED, as on Render's edge, where on a stream that is done it draws
++// nothing (bex, w8-routine/561).
++func TestServerResetsDataPastTheBody(t *testing.T) {
++	synctest.Test(t, testServerResetsDataPastTheBody)
++}
++func testServerResetsDataPastTheBody(t *testing.T) {
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path == "/waits" {
++			<-r.Context().Done()
++		}
++	})
++	defer st.Close()
++	st.greet()
++	for i, path := range []string{"/", "/waits"} {
++		id := uint32(2*i + 1)
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeader(":method", "POST", ":path", path),
++			EndStream:     true,
++			EndHeaders:    true,
++		})
++		if path == "/" {
++			st.wantHeaders(wantHeader{streamID: id, endStream: true, header: http.Header{":status": {"200"}}})
++		}
++		st.writeData(id, true, []byte("abc"))
++		if path == "/waits" {
++			st.wantRSTStream(id, ErrCodeStreamClosed)
++		}
++		st.wantIdle()
++	}
++}
++
+ // Render's edge writes no 100 Continue over HTTP/2, ahead of an app's answer
+ // either. A Handler that calls the function the server gives a request that
+ // asks for one, under "Edge No Continue" in its context, reads the body with

@@ -273,6 +273,14 @@
 # has revalidated, and Cache-Control on the copy it stored until then, which
 # read HIT alike, where patch 0023 lowered it on both (w8-routine/559).
 #
+# patches/0035-net-http-let-the-body-of-a-request-it-has-answered-finish-over-http-2-as-render-s-edge-does.patch
+# lets the rest of a request's body come over HTTP/2 after an answer of
+# Cloudflare's own that does not wait for it, PURGE's 400 and the front's
+# pages, as Render's edge does: it opens the stream's window and closes the
+# stream, where Go's server reset it with NO_ERROR, and discards DATA on any
+# closed stream with no frame, the connection not idle while it comes. An
+# app's early answer and the 413 keep the reset (w8-routine/561).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
