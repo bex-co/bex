@@ -25,10 +25,11 @@ The sentence is the create's:
 
 **A rename to a name in use** was read on 2026-12-28 ([w6/465](../../.pm/w6/done/465.md)): 409 `name: (<name>) already in use`.
 
-**Not read:** a repo beside an image, a private repository the account cannot reach, and the dashboard's Update Source dialog.
+**Not read:** a bad `autoDeploy` alone, a missing repository beside another refusal, the create's answer to a missing repository, a static site's plan, a repo beside an image, a private repository the account cannot reach, and the dashboard's Update Source dialog.
 
 ## bex
 
-- `PATCH /v1/services/{id}` answers every row but the missing repository's and the plan's in Render's words, and the repo before the name and the branch. The sentence leaves out a URL, since a refusal repeats a value only when it is made of an id's characters ([ADR006](../ADR006-bex-api.md)).
+- `PATCH /v1/services/{id}` answers every row in Render's words, the plan before the repo and the repo before the name and the branch. Its plan list leaves out the plans bex does not sell. The sentence leaves out a URL, since a refusal repeats a value only when it is made of an id's characters ([ADR006](../ADR006-bex-api.md)).
 - **A service built from another host** still takes the repo it already has ([w7/125](../../.pm/w7/done/125.md)), so it can be edited. Moving to another host is refused, as on Render.
-- **Left:** a missing repository, an unknown plan and an off-enum `autoDeploy` keep bex's words ([w7/129](../../.pm/w7/129.md)).
+- **A missing repository** answers the sentence and then says that the workspace's GitHub connection may lack a private one, since GitHub answers both alike ([w7/129](../../.pm/w7/done/129.md)).
+- **A bad `autoDeploy` alone** answers the create's `invalid autoDeploy: <v>. Valid values are: [yes, no]`. That is inferred from Render's create, not read on its update.

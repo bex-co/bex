@@ -200,7 +200,7 @@ func TestValidateRepoRefusesNonPublicGitHost(t *testing.T) {
 		"https://zot.bex-registry.svc/group/repo",
 		"https://git/group/repo",
 	} {
-		if got, _, err := svc.DeployTokenSource().ValidateRepo(context.Background(), "default", repo); got != "" || !errors.Is(err, errNotPublicGit) {
+		if got, _, err := svc.DeployTokenSource().ValidateRepo(context.Background(), "default", repo); got != "" || !errors.Is(err, ErrNotPublicGit) {
 			t.Errorf("ValidateRepo(%s) = %q, %v; want the public Git refusal", repo, got, err)
 		}
 	}

@@ -18,7 +18,6 @@ package apps
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -29,6 +28,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/github"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -222,7 +222,7 @@ func TestSourceValidationFailurePreservesAppAndCredentials(t *testing.T) {
 			app.Spec.CloneSecret = "web-clone"
 			st := &recordingStore{}
 			svc, cl := newService(st, app)
-			gh := &fakeCloneTokens{validateErr: errors.Join(core.ErrBadRequest, errors.New("repository is not accessible through this workspace's GitHub connections or as public Git"))}
+			gh := &fakeCloneTokens{validateErr: github.ErrRepoNotGranted}
 			svc.GitHub = gh
 			if err := svc.writeCloneSecret(context.Background(), "default", "web-clone", "web", "old-token", "", false); err != nil {
 				t.Fatal(err)
@@ -233,7 +233,7 @@ func TestSourceValidationFailurePreservesAppAndCredentials(t *testing.T) {
 				svc.RegisterREST(mux)
 				rec := httptest.NewRecorder()
 				validated(t, mux).ServeHTTP(rec, httptest.NewRequest("PATCH", "/v1/services/web", strings.NewReader(`{"repo":"https://github.com/stranger/private","branch":"release"}`)))
-				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "GitHub connections") {
+				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid or unfetchable") {
 					t.Fatalf("response %d: %s", rec.Code, rec.Body.String())
 				}
 			} else if surface == "GraphQL" {

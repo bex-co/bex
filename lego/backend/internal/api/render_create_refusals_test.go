@@ -29,7 +29,9 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/github"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -57,6 +59,7 @@ const (
 	inferredW6436   = "inferred w6/436 2026-12-27"
 	inferredW6437   = "inferred w6/437 2026-12-27"
 	inferredW7116   = "inferred w7/116 2026-12-29"
+	inferredW7129   = "inferred w7/129 2026-12-29"
 
 	bexRuleW6M1169 = "bex's rule w6/m1169 2026-12-25"
 	bexRuleW6436   = "bex's rule w6/436 2026-12-27"
@@ -67,6 +70,7 @@ const (
 	bexRuleW7123   = "bex's rule w7/123 2026-12-29"
 	bexRuleW7125   = "bex's rule w7/125 2026-12-29"
 	bexRuleW7126   = "bex's rule w7/126 2026-12-29"
+	bexRuleW7129   = "bex's rule w7/129 2026-12-29"
 )
 
 var refusalSource = regexp.MustCompile(`^(read|inferred|bex's rule) w\d+/m?\d+ \d{4}-\d{2}-\d{2}$`)
@@ -409,12 +413,23 @@ func TestRenderServiceCreatesAnswerANameInUseInRendersWords(t *testing.T) {
 	}
 }
 
+// unreadableRepos is a Git source that finds no repository: err for each one.
+type unreadableRepos struct {
+	apps.CloneTokenSource
+	err error
+}
+
+func (u unreadableRepos) ValidateRepo(context.Context, string, string) (string, int64, error) {
+	return "", 0, u.err
+}
+
 // TestRenderServiceUpdateAnswersItsRefusalsInRendersWords is Render's live
-// read of `PATCH /v1/services/{id}` with a repo it does not take (2026-12-29,
-// w7/126) through the composed server: the create's sentence, before the name
-// and the branch, with nothing saved. A service already built from another host
-// still takes its own repo, and GraphQL keeps bex's words. A rename to a name
-// in use is TestPGRenderNamesAreKeptAsTyped's.
+// read of `PATCH /v1/services/{id}` with a plan it does not know and with a
+// repo it does not take or cannot find (2026-12-29, w7/126) through the
+// composed server: the create's sentences, the plan, the repo and autoDeploy
+// in that order, before the name and the branch, with nothing saved. A service
+// already built from another host still takes its own repo, and GraphQL keeps
+// bex's words. A rename to a name in use is TestPGRenderNamesAreKeptAsTyped's.
 func TestRenderServiceUpdateAnswersItsRefusalsInRendersWords(t *testing.T) {
 	const (
 		stored  = "https://github.com/acme/app"
@@ -422,6 +437,10 @@ func TestRenderServiceUpdateAnswersItsRefusalsInRendersWords(t *testing.T) {
 		formats = ". Accepted formats are: https://github.com/{namespace}/{repository}, https://gitlab.com/{namespace}/{repository}, https://bitbucket.org/{namespace}/{repository}, or https://cursor.com/codebase/{namespace}/{repository}. You may pass in a branch in the branch field."
 		badRepo = "passed in repository URL is invalid or unfetchable"
 		page    = `"repo":"https://github.com/acme"`
+
+		badPlan       = "invalid plan: nope. valid PaidPlans are [starter, standard, pro, pro_plus, pro_max, 0.5c-512mb, 1c-2g, 2c-4g, 4c-8g, 4c-16g]"
+		badAutoDeploy = "invalid autoDeploy: maybe. Valid values are: [yes, no]"
+		grantAccess   = " If the repository is private, the workspace's GitHub connection may not have access to it. Connect the repository's owner under the workspace's GitHub connection and grant the bex GitHub app access to it."
 	)
 	service := func(name, repo string) *appv1alpha1.App {
 		a := sampleApp(core.CRName("tea-cli", name))
@@ -446,11 +465,36 @@ func TestRenderServiceUpdateAnswersItsRefusalsInRendersWords(t *testing.T) {
 		{body: `{` + page + `,"name":""}`, want: badRepo + formats, source: readW7126},
 		{body: `{` + page + `,"branch":"no-such-branch"}`, want: badRepo + formats, source: readW7126},
 		{body: `{` + page + `,"dryRun":true}`, want: badRepo + formats, source: bexRuleW7126},
+		{body: `{` + page + `,"autoDeploy":"maybe"}`, want: badRepo + formats, source: readW7126},
+		// The update's own words for autoDeploy alone are unread: the create's.
+		{body: `{"autoDeploy":"maybe"}`, want: badAutoDeploy, source: inferredW7129},
+		{body: `{"autoDeploy":"maybe","name":""}`, want: badAutoDeploy, source: inferredW7129},
+		{body: `{"autoDeploy":"maybe","repo":"` + stored + `"}`, want: badAutoDeploy, source: inferredW7129},
+		{body: `{"autoDeploy":""}`, want: "invalid autoDeploy: . Valid values are: [yes, no]", source: inferredW7129},
+		// Render's PaidPlans, less the ones bex does not sell.
+		{body: `{"serviceDetails":{"plan":"nope"}}`, want: badPlan, source: readW7126},
+		{body: `{` + page + `,"serviceDetails":{"plan":"nope"}}`, want: badPlan, source: readW7126},
+		{body: `{"name":"","autoDeploy":"maybe","serviceDetails":{"plan":"nope"}}`, want: badPlan, source: inferredW7129},
 	})
-	// Render judges the plan first, so its refusal is not the repo's.
-	if w := do(t, h, http.MethodPatch, "/v1/services/"+web.Name, testToken, `{`+page+`,"serviceDetails":{"plan":"nope"}}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "plan") || strings.Contains(w.Body.String(), badRepo) {
-		t.Errorf("PATCH of a page beside an unknown plan = %d %s, want the plan's refusal", w.Code, strings.TrimSpace(w.Body.String()))
+	// A repository that is not there, or that the workspace cannot read, which
+	// GitHub answers alike: Render's sentence, then how to grant a private one.
+	for _, tc := range []struct {
+		err                error
+		repo, want, source string
+	}{
+		{github.ErrRepoNotGranted, "https://github.com/acme/missing", badRepo + formats + grantAccess, readW7126},
+		{github.ErrNotPublicGit, "https://gitlab.com/acme/missing", badRepo + formats, inferredW7129},
+	} {
+		srv.Apps.GitHub = unreadableRepos{err: tc.err}
+		checkRenderRefusals(t, h, http.MethodPatch, "/v1/services/"+web.Name, []renderCreateRefusal{
+			{body: `{"repo":"` + tc.repo + `"}`, want: tc.want, source: tc.source},
+			{body: `{"repo":"` + tc.repo + `","dryRun":true}`, want: tc.want, source: bexRuleW7129},
+		})
+		checkGraphQLRefusals(t, h, map[string]string{
+			`setRepo(id: "` + web.Name + `", repo: "` + tc.repo + `")`: strings.TrimPrefix(tc.err.Error(), "bad request: "),
+		})
 	}
+	srv.Apps.GitHub = nil
 	if w := do(t, h, http.MethodPatch, "/v1/services/srv-absent", testToken, `{`+page+`}`); w.Code != http.StatusNotFound {
 		t.Errorf("PATCH of a page on a service that is not there = %d %s, want 404", w.Code, strings.TrimSpace(w.Body.String()))
 	}

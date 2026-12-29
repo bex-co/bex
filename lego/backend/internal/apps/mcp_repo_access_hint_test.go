@@ -52,14 +52,13 @@ func assertRepoAccessHint(t *testing.T, label, got string) {
 }
 
 func TestMCPServiceCreatesNameTheFixForARepositoryTheWorkspaceCannotRead(t *testing.T) {
-	notGranted := fmt.Errorf("%w: %s or as public Git; connect its owner and grant repository access, or use a public repository", core.ErrBadRequest, github.RepoNotGrantedMessage)
 	for tool, args := range map[string]map[string]any{
 		"create_web_service": {"name": "web", "repo": "https://github.com/acme/private", "runtime": "node", "buildCommand": "", "startCommand": "node index.js"},
 		"create_cron_job":    {"name": "cron", "repo": "https://github.com/acme/private", "runtime": "node", "buildCommand": "", "startCommand": "node job.js", "schedule": "* * * * *"},
 		"create_static_site": {"name": "site", "repo": "https://github.com/acme/private", "buildCommand": "npm run build"},
 	} {
 		for name, validateErr := range map[string]error{
-			"a repository no connection grants": notGranted,
+			"a repository no connection grants": github.ErrRepoNotGranted,
 			"an installation GitHub refused":    core.NewBadRequestError(github.CodeGitHubAccessDenied, "bex's GitHub app is not authorized to read this repository. Re-check the installation and its repository access.", nil),
 		} {
 			svc, cl := newService(nil)

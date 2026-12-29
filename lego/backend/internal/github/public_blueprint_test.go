@@ -349,7 +349,7 @@ func TestOnlyAGitHubRepositoryURLIsReadThroughTheGitHubClient(t *testing.T) {
 			})}
 
 			branch, id, err := svc.DeployTokenSource().ValidateRepo(ctx, "ws-1", repo)
-			if refused := errors.Is(err, errNotPublicGit); branch != "" || id != 0 || refused != wantRefused {
+			if refused := errors.Is(err, ErrNotPublicGit); branch != "" || id != 0 || refused != wantRefused {
 				t.Errorf("ValidateRepo = %q, %d, %v; want its own host's answer", branch, id, err)
 			}
 			if commit, ok, err := svc.DeployCommitSource().ResolveCommit(ctx, "ws-1", repo, "main"); ok || err != nil || commit.Hash != "" {

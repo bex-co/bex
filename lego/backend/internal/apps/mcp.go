@@ -496,13 +496,17 @@ func (a createWebServiceArgs) checkType() error {
 	return nil
 }
 
+// privateRepoHint is what a refusal of a repository bex cannot read adds, on MCP
+// and on the REST service update (restRepoRefusal).
+const privateRepoHint = "If the repository is private, the workspace's GitHub connection may not have access to it."
+
 // mcpRepoAccessHint is what an agent is told after a create failed because bex
 // cannot read the repository, branch or Blueprint file. Render's server
 // (render-mcp-server 1ffa7b3, #317) appends the same advice, naming the
 // member's Git Deployment Credentials; bex's Git access belongs to the
 // workspace (.pm/DO_NOT_DO.md #GIT-WORKSPACE-OWNED), so this names the
 // workspace's GitHub connection and the bex GitHub app instead.
-const mcpRepoAccessHint = "If the repository is private, the workspace's GitHub connection may not have access to it. Before retrying, confirm the repository, branch and file exist, then ask the user to connect the repository's owner under the workspace's GitHub connection and grant the bex GitHub app access to this repository."
+const mcpRepoAccessHint = privateRepoHint + " Before retrying, confirm the repository, branch and file exist, then ask the user to connect the repository's owner under the workspace's GitHub connection and grant the bex GitHub app access to this repository."
 
 // repoAccessCodes are the codes of a coded refusal that says bex could not
 // read the repository, branch or Blueprint file.
@@ -518,7 +522,7 @@ func withRepoAccessHint(err error) error {
 	var coded *core.CodedError
 	switch {
 	case errors.As(err, &coded) && slices.Contains(repoAccessCodes, coded.Code):
-	case errors.Is(err, core.ErrBadRequest) && strings.Contains(err.Error(), github.RepoNotGrantedMessage):
+	case errors.Is(err, github.ErrRepoNotGranted):
 	default:
 		return err
 	}

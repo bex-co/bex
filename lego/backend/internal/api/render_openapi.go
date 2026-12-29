@@ -1476,10 +1476,11 @@ func applyRenderSchemaCompatibility(operationID string, schema *openapi3.Schema)
 		extendSchemaEnum(schema.Properties["plan"], tiers.Postgres.IDs())
 	}
 	// Render's creates judge these fields in their own order and words (read
-	// live 2026-12-25, w6/400 and w6/m1169), so the handlers judge them
+	// live 2026-12-25, w6/400 and w6/m1169), and its service update judges
+	// autoDeploy after the repo (read live 2026-12-29, w7/126), so the handlers judge them
 	// (resourcemeta), where the document's enum would refuse them in
 	// alphabetical turn and in its words.
-	openEnums(schema, renderCreateOpenEnums[operationID]...)
+	openEnums(schema, renderOpenEnums[operationID]...)
 	if operationID == "update-key-value" {
 		// Render's pinned keyValuePlan has no 3g, pro_max, pro_ultra or 50g.
 		// GraphQL and MCP accept every tier, so REST does too, and the Service
@@ -1677,10 +1678,11 @@ func withExtendedEnum(ref *openapi3.SchemaRef, values []string) *openapi3.Schema
 	return clone
 }
 
-// renderCreateOpenEnums are the enum fields a create's handler judges in
+// renderOpenEnums are the enum fields an operation's handler judges in
 // Render's turn and words (applyRenderSchemaCompatibility).
-var renderCreateOpenEnums = map[string][]string{
+var renderOpenEnums = map[string][]string{
 	"create-service":   {"type", "autoDeploy"},
+	"update-service":   {"autoDeploy"},
 	"create-postgres":  {"region", "plan", "version"},
 	"create-key-value": {"region", "plan", "maxmemoryPolicy", "persistenceMode"},
 }
@@ -2323,7 +2325,7 @@ type renderOperationRefusal struct {
 // outside it, which the Service answers with the plans to choose from
 // (w32/121), and a deploy's deployMode or clearCache outside theirs
 // (w37/m978). The creates' handlers judge those fields in Render's turn and
-// words (renderCreateOpenEnums, w6/m1169).
+// words (renderOpenEnums, w6/m1169).
 var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 	"create-sandbox": {
 		"name":         {constraint: "maxLength", refuse: func(string, any) error { return sandbox.InvalidSandboxNameError() }},

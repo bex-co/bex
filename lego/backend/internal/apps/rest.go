@@ -35,6 +35,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/github"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -129,10 +130,10 @@ type patchServiceRequest struct {
 	// distinct from an explicit object (set, or clear when both arrays are empty)
 	// — the Settings → Build & Deploy save flow (w1/m34).
 	BuildFilter *BuildFilterView `json:"buildFilter"`
-	// AutoDeploy is Render's "yes"/"no" (or bool-ish) toggle for push-to-deploy
-	// (spec.autoDeploy). "" => absent (leave unchanged); parseYesNo maps the rest
-	// to a tri-state so the Settings → Build & Deploy toggle can flip it (w2/m9).
-	AutoDeploy string `json:"autoDeploy"`
+	// AutoDeploy is Render's "yes"/"no" toggle for push-to-deploy
+	// (spec.autoDeploy, w2/m9). nil => absent (leave unchanged); any other
+	// value, "" included, is refused (judgePatchInRendersOrder).
+	AutoDeploy *string `json:"autoDeploy"`
 	// AutoDeployTrigger is Render's newer autoDeployTrigger enum for the same
 	// toggle (off|commit|checksPass, w5/m53). A request carrying it and
 	// autoDeploy is refused, as Render's is (errAutoDeployBoth, w8/347);
@@ -1430,7 +1431,7 @@ func (req patchServiceRequest) resolveFields(ctx context.Context) (patchFields, 
 	// Auto-Deploy: autoDeployTrigger (off|commit|checksPass) or the legacy
 	// autoDeploy enum, never both (w8/347); refused before any op runs, so
 	// the service keeps what it held.
-	autoDeploy, checksPass, autoDeployErr := parseAutoDeploy(req.AutoDeploy, req.AutoDeployTrigger)
+	autoDeploy, checksPass, autoDeployErr := parseAutoDeploy(ptr.Deref(req.AutoDeploy, ""), req.AutoDeployTrigger)
 	if autoDeployErr != nil {
 		return patchFields{}, autoDeployErr
 	}
@@ -1464,7 +1465,7 @@ func (s *Service) patchService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, dryRun := r.PathValue("id"), core.DryRunRequested(r, req.DryRun)
-	if err := s.judgePatchRepo(r.Context(), id, dryRun, req); err != nil {
+	if err := s.judgePatchInRendersOrder(r.Context(), id, dryRun, req); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -1490,7 +1491,7 @@ func (s *Service) patchService(w http.ResponseWriter, r *http.Request) {
 	}
 	app, err := apply(ctx, id, patch)
 	if err != nil {
-		core.WriteErr(w, resourcemeta.RESTNameInUse(err))
+		core.WriteErr(w, resourcemeta.RESTNameInUse(restRepoRefusal(err, req.repo())))
 		return
 	}
 	core.WriteJSON(w, http.StatusOK, s.restService(r.Context(), app))
@@ -1505,30 +1506,61 @@ func (req patchServiceRequest) repo() *string {
 	return ptr.To(withRepoScheme(strings.TrimSpace(*req.Repo)))
 }
 
-// judgePatchRepo is Render's service update's answer to a repo its create does
-// not take (createSource.repoIsRefused), in the create's words: judged after a
-// plan it does not know, and before the name and the branch (read live
-// 2026-12-29, w7/126). The repo a read of the service answers is no change,
-// so one built from another host can still be edited (w7/125). Beside an image
-// the patch keeps bex's refusal of the two together.
-func (s *Service) judgePatchRepo(ctx context.Context, id string, dryRun bool, req patchServiceRequest) error {
-	repo := req.repo()
-	if req.Image != nil || !(createSource{repo: repo}).repoIsRefused() {
-		return nil
+// judgePatchInRendersOrder judges the fields Render's service update refuses
+// first, in its order (read live 2026-12-29, w7/126) and in the create's words:
+// a plan it does not know, a repo the create does not take
+// (createSource.repoIsRefused), then autoDeploy, all before the name and the
+// branch. Render's own words for autoDeploy are unread on an update (w7/129).
+//
+// The repo a read of the service answers is no change, so one built from
+// another host can still be edited (w7/125). An empty plan, a static site's
+// plan and a repo beside an image keep bex's refusals. A repository that is not
+// there is known only once the patch looks it up (restRepoRefusal).
+func (s *Service) judgePatchInRendersOrder(ctx context.Context, id string, dryRun bool, req patchServiceRequest) error {
+	var plan string
+	if req.ServiceDetails != nil {
+		plan = req.ServiceDetails.Plan.Value
 	}
-	if req.ServiceDetails != nil && req.ServiceDetails.Plan.Set {
-		if _, err := normalizeTierOrPlan(req.ServiceDetails.Plan.Value); err != nil {
-			return nil // the plan's own refusal answers
-		}
+	_, planErr := normalizeTierOrPlan(plan)
+	repo := req.repo()
+	badRepo := req.Image == nil && (createSource{repo: repo}).repoIsRefused()
+	badAutoDeploy := req.AutoDeploy != nil && !takesAutoDeploy(*req.AutoDeploy)
+	if planErr == nil && !badRepo && !badAutoDeploy {
+		return nil
 	}
 	a, err := s.authorizeRefusedPatch(ctx, id, dryRun)
 	if err != nil {
 		return err
 	}
-	if *repo != "" && *repo == store.RedactRepoURL(a.Spec.Repo) {
-		return nil
+	switch {
+	case planErr != nil && a.Spec.Type == appv1alpha1.TypeStaticSite:
+		return errStaticSitePlanNotApplicable
+	case planErr != nil:
+		return resourcemeta.ServiceCreatePlanError(plan, takesPaidPlan)
+	case badRepo && (*repo == "" || *repo != store.RedactRepoURL(a.Spec.Repo)):
+		return resourcemeta.ServiceCreateRepoInvalid(*repo)
+	case badAutoDeploy:
+		return resourcemeta.ServiceCreateAutoDeployError(*req.AutoDeploy)
 	}
-	return resourcemeta.ServiceCreateRepoInvalid(*repo)
+	return nil
+}
+
+// restRepoRefusal is err with the refusal of a repository bex looked up and
+// could not read in the words Render's service update gives one that does not
+// exist (read live 2026-12-29, w7/126), any other err as it is. GitHub answers
+// a missing repository and a private one alike, so a GitHub repository's
+// refusal goes on to say how to grant one, as Render's MCP server adds to this
+// sentence.
+func restRepoRefusal(err error, repo *string) error {
+	notGranted := errors.Is(err, github.ErrRepoNotGranted)
+	if repo == nil || !notGranted && !errors.Is(err, github.ErrNotPublicGit) {
+		return err
+	}
+	refusal := resourcemeta.ServiceCreateRepoInvalid(*repo)
+	if !notGranted {
+		return refusal
+	}
+	return core.BadRequestSentence(refusal.Error() + " " + privateRepoHint + " Connect the repository's owner under the workspace's GitHub connection and grant the bex GitHub app access to it.")
 }
 
 // servicePatch is the body's whole wire-to-ServicePatch step: its refusals,
@@ -1720,7 +1752,7 @@ func (r createServiceRequest) judgeInRendersOrder() error {
 			return resourcemeta.ServiceCreatePlanError(plan, takesPaidPlan)
 		}
 	}
-	if r.AutoDeploy != "" && r.AutoDeploy != "yes" && r.AutoDeploy != "no" {
+	if r.AutoDeploy != "" && !takesAutoDeploy(r.AutoDeploy) {
 		return resourcemeta.ServiceCreateAutoDeployError(r.AutoDeploy)
 	}
 	if !takesServiceType(r.Type) {
@@ -1791,9 +1823,9 @@ func (c createSource) refusal() error {
 // repoIsRefused reports whether the repo sent is anything but the https URL of
 // a repository on one of repoHosts: an empty one, an SSH URL, another host's,
 // or a page of a Git host that is no repository. Render answers them all alike
-// (read live 2026-12-29, w7/116), on an update too (judgePatchRepo). A service
-// already built from another host keeps deploying (w7/125), and GraphQL, MCP's
-// update_service and Blueprints keep taking what bex can clone.
+// (read live 2026-12-29, w7/116), on an update too (judgePatchInRendersOrder).
+// A service already built from another host keeps deploying (w7/125), and
+// GraphQL, MCP's update_service and Blueprints keep taking what bex can clone.
 func (c createSource) repoIsRefused() bool {
 	if c.repo == nil {
 		return false
@@ -1980,6 +2012,9 @@ func takesPaidPlan(plan string) bool {
 	tier, ok := tiers.Compute.ByRenderPlan(plan)
 	return ok && !tier.Paused && core.PaidPlan(tier.ID)
 }
+
+// takesAutoDeploy reports whether value is one of Render's autoDeploy values.
+func takesAutoDeploy(value string) bool { return value == "yes" || value == "no" }
 
 // takesServiceType reports whether a create takes serviceType, one left out
 // not included.

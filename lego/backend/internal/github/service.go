@@ -1302,11 +1302,9 @@ func (t tokenSource) RepoGranted(ctx context.Context, workspaceID, repoURL strin
 	return granted, err
 }
 
-// RepoNotGrantedMessage is the start of the refusal of a GitHub repository the
-// workspace's connections do not grant and no anonymous read can see.
-const RepoNotGrantedMessage = "repository is not accessible through this workspace's GitHub connections"
-
-var errRepoNotGranted = fmt.Errorf("%w: %s or as public Git; connect its owner and grant repository access, or use a public repository", core.ErrBadRequest, RepoNotGrantedMessage)
+// ErrRepoNotGranted refuses a GitHub repository the workspace's connections do
+// not grant and no anonymous read can see: one that is missing, or private.
+var ErrRepoNotGranted = fmt.Errorf("%w: repository is not accessible through this workspace's GitHub connections or as public Git; connect its owner and grant repository access, or use a public repository", core.ErrBadRequest)
 
 // ValidateRepo checks a source before any App or clone Secret is changed, and
 // returns the default branch GitHub reported in that same read (w8/m76), as
@@ -1348,14 +1346,14 @@ func (t tokenSource) ValidateRepo(ctx context.Context, workspaceID, repoURL stri
 	case head.ok:
 		return head.branch, 0, nil
 	case head.notFound:
-		return "", 0, errRepoNotGranted
+		return "", 0, ErrRepoNotGranted
 	}
 	meta, public, err := t.s.GitHub.LookupRepo(ctx, "", owner, repo)
 	if err != nil {
 		return "", 0, classifyRepoCheckError(err, false)
 	}
 	if !public {
-		return "", 0, errRepoNotGranted
+		return "", 0, ErrRepoNotGranted
 	}
 	return meta.DefaultBranch, 0, nil
 }
