@@ -364,9 +364,10 @@ const CodeSandboxExecutionStopped = "SANDBOX_EXECUTION_STOPPED"
 // the command logged, with the exit status it reported. A sandbox that is
 // not running has no command to reach, so the record closes with no exit
 // code, and the stop never resumes a suspended sandbox. The same holds for a
-// record the registry does not know: a command that has not started
-// (stoppedBeforeStart then refuses its start) or one that died with its
-// wrapper.
+// record whose connect token has not been redeemed (stoppedBeforeStart then
+// refuses the start) and for one the registry does not know, whose command
+// died with its wrapper. A command that was handed to the gateway moments ago
+// may not be registered yet, so the stop waits for it (w3-routine/309).
 func (s *Service) StopExecution(ctx context.Context, sandboxID, executionID string) error {
 	origDefer := core.DefersAllowedWriteAudit(ctx)
 	h, err := s.executionsTargetAs(core.WithDeferredAllowedWriteAudit(ctx), sandboxID, core.RelCanCreate, "sandbox.StopExecution")
@@ -418,7 +419,27 @@ func (s *Service) StopExecution(ctx context.Context, sandboxID, executionID stri
 	if !s.execEnabled() {
 		return core.ErrSandboxesUnavailable
 	}
-	report, err := s.stopCommand(ctx, h.workspace, h.live.ID, row.ID)
+	if row.SeenAt == nil {
+		// The start refreshes the record before it reads whether it was
+		// stopped (openGateway), and a closed record is not refreshed: still
+		// unseen once closed, its command never starts and there is nothing to
+		// look for. One seen by then was starting, and is stopped below.
+		s.stopExecution(ctx, h.workspace, row.ID, nil)
+		if row, err = s.executionRecord(ctx, h, executionID); err != nil {
+			return err
+		}
+		if row.SeenAt == nil {
+			recordAllowed()
+			return nil
+		}
+	}
+	// With its stream up, or gone for less than a heartbeat, a command the
+	// registry does not know may be about to start. Later it never will.
+	var wait time.Duration
+	if s.Now().Sub(*row.SeenAt) <= executionHeartbeat {
+		wait = entryWait
+	}
+	report, err := s.stopCommand(ctx, h.workspace, h.live.ID, row.ID, wait)
 	if _, gone := TerminationOf(err); gone {
 		// The sandbox's container ended under the stop, and its commands with it.
 		s.stopExecution(ctx, h.workspace, row.ID, nil)

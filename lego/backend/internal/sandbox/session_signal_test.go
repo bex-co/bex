@@ -48,7 +48,7 @@ func sessionRegisteredCommand(t *testing.T, registry, command string) *exec.Cmd 
 // signalRegistry runs the signal script for one execution.
 func signalRegistry(t *testing.T, dir, signal, id string) {
 	t.Helper()
-	if out, err := exec.Command("/bin/sh", "-c", commandSignal, "bex-signal", dir, strings.TrimPrefix(signal, "SIG"), id).CombinedOutput(); err != nil {
+	if out, err := exec.Command("/bin/sh", "-c", commandSignal, "bex-signal", dir, strings.TrimPrefix(signal, "SIG"), "5", id).CombinedOutput(); err != nil {
 		t.Fatalf("signal: %v %s", err, out)
 	}
 }

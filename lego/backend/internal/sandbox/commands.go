@@ -87,39 +87,45 @@ const commandEnd = `{ d=${reg%/*}
   [ "$size" -lt 1048576 ] || mv -f "$d/exits" "$d/exits.1"
   rm -f "$reg.run"; } 2>/dev/null`
 
-// probeFuncs are the functions the probe and the stop share: f20, and alive,
-// which says whether process $1 still has the start time $2.
+// probeFuncs are the functions the probe and the stop share. They run in the
+// registry directory, but for f20 and alive, which says whether process $1
+// still has the start time $2.
+//
+// ended prints `exited <id> <exit code> <unix seconds>` for each execution id
+// in "$@" whose end is logged, in one pass over the log. An image without awk
+// (Render requires none, w3-routine/m765) has the shell read the log, a line
+// at a time.
 const probeFuncs = f20 + `alive() {
   line=
   read -r line 2>/dev/null </proc/$1/stat || return 1
   f20 ${line##*") "}
   [ -n "$2" ] && [ "$f" = "$2" ]
 }
+ended() {
+  logs=
+  for log in exits.1 exits; do [ -f "$log" ] && logs="$logs $log"; done
+  if [ -z "$logs" ]; then return 0; fi
+  if command -v awk >/dev/null 2>&1; then
+    awk -v ids=" $* " 'index(ids, " " $1 " ") { last[$1] = $0 } END { for (id in last) print "exited " last[id] }' $logs
+    return 0
+  fi
+  ids=" $* "
+  for log in $logs; do
+    while read -r id rest; do
+      case $ids in *" $id "*) echo "exited $id $rest" ;; esac
+    done <"$log"
+  done
+}
 `
 
 // probeReport answers `running <id>` for each execution id in "$@" whose
-// command or wrapper is alive, and `exited <id> <exit code> <unix seconds>`
-// for each one whose end is logged, in one pass over the log. It runs in the
-// registry directory. An image without awk (Render requires none,
-// w3-routine/m765) has the shell read the log, a line at a time.
+// command or wrapper is alive, then what ended prints.
 const probeReport = `for id; do
   pid= start= ppid= pstart=
   read -r pid start ppid pstart 2>/dev/null <"$id.run" || continue
   if alive "$pid" "$start" || alive "$ppid" "$pstart"; then echo "running $id"; fi
 done
-logs=
-for log in exits.1 exits; do [ -f "$log" ] && logs="$logs $log"; done
-if [ -z "$logs" ]; then exit 0; fi
-if command -v awk >/dev/null 2>&1; then
-  awk -v ids=" $* " 'index(ids, " " $1 " ") { last[$1] = $0 } END { for (id in last) print "exited " last[id] }' $logs
-else
-  ids=" $* "
-  for log in $logs; do
-    while read -r id end; do
-      case $ids in *" $id "*) echo "exited $id $end" ;; esac
-    done <"$log"
-  done
-fi
+ended "$@"
 exit 0`
 
 // clockFuncs are what the stop and the signal wait with. clock sets t to the
@@ -140,6 +146,30 @@ const clockFuncs = `clock() {
   t=$((t + ${up%%.*}))
 }
 nap() { sleep 0.1 2>/dev/null || sleep 1 2>/dev/null; }
+`
+
+// awaitFunc is how a stop and a signal find a command. bex-api tells a client
+// its command started once the gateway took it, which is before the command's
+// wrapper has started in the sandbox. await enters the registry ($1) and
+// waits up to $3 seconds for execution $2's entry there. The first command of
+// a sandbox makes the registry too, so there may be no directory yet, and the
+// shell creates an entry empty and then fills it. A command may also have
+// ended meanwhile, which is looked up once a second. It fails where there is
+// no registry.
+const awaitFunc = `await() {
+  limit= looked=
+  while ! { cd "$1" 2>/dev/null && [ -s "$2.run" ]; }; do
+    clock
+    [ -n "$limit" ] || limit=$((t + $3))
+    [ "$t" -lt "$limit" ] || break
+    if [ "$t" != "$looked" ]; then
+      looked=$t
+      if cd "$1" 2>/dev/null && [ -n "$(ended "$2")" ]; then break; fi
+    fi
+    nap
+  done
+  cd "$1" 2>/dev/null
+}
 `
 
 // commandProbe reports on the execution ids after the registry ($1).
@@ -215,8 +245,9 @@ send() {
 }
 `
 
-// commandStop ends the command of one execution ($3) in the registry ($1)
-// and then reports on it as the probe does (w3/m749, Render's
+// commandStop ends the command of one execution ($4) in the registry ($1),
+// waiting up to $3 seconds for it to be registered (awaitFunc), and then
+// reports on it as the probe does (w3/m749, Render's
 // stop-sandbox-execution). Render publishes neither the signal nor what it
 // reaches, so both are bex's: SIGTERM to the command's process group, then
 // SIGKILL after $2 seconds to whatever is left of it (groupFuncs). The
@@ -228,10 +259,10 @@ send() {
 // it lasts up to a second longer, never less. Last, the wrapper gets up to
 // two seconds to log the end, so the report reads the exit, not a command
 // that looks alive because its wrapper still is.
-const commandStop = `cd "$1" 2>/dev/null || exit 0
-grace=$2
-shift 2
-` + probeFuncs + groupFuncs + clockFuncs + `if target "$1"; then
+const commandStop = `registry=$1 grace=$2 wait=$3
+shift 3
+` + probeFuncs + groupFuncs + clockFuncs + awaitFunc + `await "$registry" "$1" "$wait" || exit 0
+if target "$1"; then
   send TERM
   clock
   end=$((t + grace + 1))
@@ -252,20 +283,13 @@ fi
 ` + probeReport
 
 // commandSignal sends one signal ($2, its name without SIG, such as TERM) to
-// the command of one execution ($3) in the registry ($1), reaching what a
-// stop's SIGTERM reaches (groupFuncs), and returns at once: a sandbox run
-// session's `signal` frame (w22/m1208). A session's command is handed to the
-// sandbox when its client is told it started, so a signal sent at once may
-// come before the wrapper registered the command: it waits up to five
-// seconds for the entry, which the shell creates empty and then fills.
-const commandSignal = `cd "$1" 2>/dev/null || exit 0
-sig=$2
-shift 2
-` + probeFuncs + groupFuncs + clockFuncs + `if [ ! -s "$1.run" ]; then
-  clock
-  end=$((t + 5))
-  while [ ! -s "$1.run" ] && [ "$t" -lt "$end" ]; do nap; clock; done
-fi
+// the command of one execution ($4) in the registry ($1), waiting up to $3
+// seconds for it to be registered (awaitFunc). It reaches what a stop's
+// SIGTERM reaches (groupFuncs), and returns at once: a sandbox run session's
+// `signal` frame (w22/m1208).
+const commandSignal = `registry=$1 sig=$2 wait=$3
+shift 3
+` + probeFuncs + groupFuncs + clockFuncs + awaitFunc + `await "$registry" "$1" "$wait" || exit 0
 if target "$1"; then send "$sig"; fi
 exit 0`
 
@@ -317,10 +341,14 @@ type commandReport struct {
 // keeps the call well inside the API's 30 s response deadline.
 const stopGrace = 5 * time.Second
 
-// stopTimeout bounds one stop: the grace (up to a second more), the script's
-// 3 s for SIGKILL to land and its 2 s for the wrapper to log the end, and the
-// round trip.
-const stopTimeout = stopGrace + 10*time.Second
+// entryWait is how long a stop or a signal waits for a command that was just
+// handed to the gateway to be registered (awaitFunc).
+const entryWait = 5 * time.Second
+
+// stopTimeout bounds one stop: the wait for the command's entry, the grace (up
+// to a second more), the script's 3 s for SIGKILL to land and its 2 s for the
+// wrapper to log the end, and the round trip.
+const stopTimeout = entryWait + stopGrace + 10*time.Second
 
 // probeCommands asks the sandbox's registry about ids. sandboxID is the
 // sandbox's OpenSandbox id (osSandbox.ID), as for every registry script.
@@ -329,22 +357,24 @@ func (s *Service) probeCommands(ctx context.Context, ws, sandboxID string, ids [
 }
 
 // stopCommand ends the command of one execution through the sandbox's
-// registry and reports on it (commandStop). It is not cancelled with the
-// request: a caller that hangs up has still asked for the stop, and the
-// record should read what came of it.
-func (s *Service) stopCommand(ctx context.Context, ws, sandboxID, id string) (commandReport, error) {
-	grace := strconv.Itoa(int(stopGrace / time.Second))
-	return s.askRegistry(context.WithoutCancel(ctx), ws, sandboxID, stopTimeout, []string{commandStop, "bex-stop", commandRegistry, grace}, []string{id})
+// registry, waiting up to wait for it to be registered, and reports on it
+// (commandStop). It is not cancelled with the request: a caller that hangs up
+// has still asked for the stop, and the record should read what came of it.
+func (s *Service) stopCommand(ctx context.Context, ws, sandboxID, id string, wait time.Duration) (commandReport, error) {
+	return s.askRegistry(context.WithoutCancel(ctx), ws, sandboxID, stopTimeout, []string{commandStop, "bex-stop", commandRegistry, seconds(stopGrace), seconds(wait)}, []string{id})
 }
 
-// signalTimeout bounds one signal: the script's five-second wait for the
-// command's entry, and the round trip.
-const signalTimeout = probeTimeout + 5*time.Second
+// seconds is d as the registry's scripts count time.
+func seconds(d time.Duration) string { return strconv.Itoa(int(d / time.Second)) }
+
+// signalTimeout bounds one signal: the wait for the command's entry, and the
+// round trip.
+const signalTimeout = entryWait + 5*time.Second
 
 // signalCommand sends signal (one of sandboxexec.SessionSignals) to the
 // command of one execution through the sandbox's registry (commandSignal).
 func (s *Service) signalCommand(ctx context.Context, ws, sandboxID, id, signal string) error {
-	_, err := s.askRegistry(ctx, ws, sandboxID, signalTimeout, []string{commandSignal, "bex-signal", commandRegistry, strings.TrimPrefix(signal, "SIG")}, []string{id})
+	_, err := s.askRegistry(ctx, ws, sandboxID, signalTimeout, []string{commandSignal, "bex-signal", commandRegistry, strings.TrimPrefix(signal, "SIG"), seconds(entryWait)}, []string{id})
 	return err
 }
 

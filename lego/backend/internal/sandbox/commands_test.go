@@ -345,7 +345,7 @@ func TestTheRegistryWorksWithOnlyRendersUtilities(t *testing.T) {
 		if _, err := fmt.Sscanf(got, "running exe-m2\nexited exe-m1 7 %d\n", &at); err != nil || at < before || at > time.Now().Unix() || strings.Count(got, "\n") != 2 {
 			t.Fatalf("probe = %q, want exe-m2 running and exe-m1 exited 7 between %d and now", got, before)
 		}
-		onMinimalPath(t, path, 20*time.Second, commandSignal, dir, "TERM", "exe-m2")
+		onMinimalPath(t, path, 20*time.Second, commandSignal, dir, "TERM", "0", "exe-m2")
 		_ = cmd.Wait()
 		if got := onMinimalPath(t, path, 20*time.Second, commandProbe, dir, "exe-m2"); !strings.HasPrefix(got, "exited exe-m2 143 ") {
 			t.Fatalf("after its SIGTERM, probe = %q; want exe-m2 exited 143", got)
@@ -364,7 +364,7 @@ func TestTheRegistryWorksWithOnlyRendersUtilities(t *testing.T) {
 		waited := make(chan struct{})
 		go func() { _ = cmd.Wait(); close(waited) }()
 		started := time.Now()
-		if got := onMinimalPath(t, path, 30*time.Second, commandStop, dir, "1", "exe-m3"); !strings.HasPrefix(got, "exited exe-m3 137 ") {
+		if got := onMinimalPath(t, path, 30*time.Second, commandStop, dir, "1", "0", "exe-m3"); !strings.HasPrefix(got, "exited exe-m3 137 ") {
 			t.Fatalf("stop = %q, want exe-m3 exited 137", got)
 		}
 		if took := time.Since(started); took < time.Second {
@@ -372,34 +372,6 @@ func TestTheRegistryWorksWithOnlyRendersUtilities(t *testing.T) {
 		}
 		<-waited
 		waitGone(t, "stop", pid)
-	})
-
-	// A session's signal may come before its command is registered, and waits
-	// for it.
-	t.Run("signal sent before the command is registered", func(t *testing.T) {
-		dir := t.TempDir()
-		signalled := make(chan string, 1)
-		script := exec.Command("/bin/sh", "-c", commandSignal, "bex-signal", dir, "TERM", "exe-m4")
-		script.Env = []string{"PATH=" + path}
-		go func() {
-			out, err := script.CombinedOutput()
-			signalled <- fmt.Sprintf("%s%v", out, err)
-		}()
-		time.Sleep(300 * time.Millisecond)
-		cmd := start(t, dir, "exe-m4", holdOpen)
-		if got := <-signalled; got != "<nil>" {
-			t.Fatalf("signal = %q, want it to end quietly", got)
-		}
-		waited := make(chan error, 1)
-		go func() { waited <- cmd.Wait() }()
-		select {
-		case err := <-waited:
-			if code := commandExitCode(t, err); code != 143 {
-				t.Fatalf("exit %d, want 143", code)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatal("the command still runs: its signal did not wait for it to be registered")
-		}
 	})
 }
 
@@ -477,9 +449,10 @@ func commandsFixture(t *testing.T) (*idleFixture, *fakeExecutions) {
 	t.Helper()
 	f := newIdleFixture(t)
 	f.os.add("os-1", "Running", f.now.Add(-time.Hour), "300", nil)
+	at := f.now.Add(-(executionStaleAfter + 5*time.Minute))
 	execs := &fakeExecutions{rows: []store.SandboxExecution{{
 		ID: "exe-1", WorkspaceID: "tea-a", SandboxID: "os-1", Type: ExecutionTypeRuns,
-		Operation: ConnectOperationStream, Command: "sleep 480", StartedAt: f.now.Add(-(executionStaleAfter + 5*time.Minute)),
+		Operation: ConnectOperationStream, Command: "sleep 480", StartedAt: at, SeenAt: &at,
 	}}}
 	f.svc.Executions = execs
 	return f, execs
@@ -511,8 +484,8 @@ func TestADisconnectedCommandKeepsItsSandboxAwakeUntilItEnds(t *testing.T) {
 	if f.activity.claimed("os-1") {
 		t.Fatal("the claim outlived the decision to keep the sandbox up")
 	}
-	if rows := execs.snapshot(); rows[0].StoppedAt != nil || !execs.seen["exe-1"].Equal(f.now) {
-		t.Fatalf("record = %+v seen %v, want open and refreshed now", rows[0], execs.seen["exe-1"])
+	if rows := execs.snapshot(); rows[0].StoppedAt != nil || !rows[0].SeenAt.Equal(f.now) {
+		t.Fatalf("record = %+v, want open and refreshed now", rows[0])
 	}
 
 	// It ends 2 minutes before the next look: the sandbox stays up for the

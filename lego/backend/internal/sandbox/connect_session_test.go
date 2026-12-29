@@ -80,7 +80,7 @@ func (b *sessionBox) Execute(ctx context.Context, _ apps.SSHInstanceTarget, argv
 		_, _ = io.WriteString(stdout, report)
 		return 0, nil
 	case commandSignal:
-		id, signal := argv[6], argv[5]
+		id, signal := argv[7], argv[5]
 		b.signals = append(b.signals, id+" SIG"+signal)
 		if ch := b.running[id]; ch != nil {
 			select {
@@ -92,7 +92,7 @@ func (b *sessionBox) Execute(ctx context.Context, _ apps.SSHInstanceTarget, argv
 		return 0, nil
 	case commandStop:
 		// SIGTERM, then the probe's report once the command ended.
-		id := argv[6]
+		id := argv[7]
 		if ch := b.running[id]; ch != nil {
 			select {
 			case ch <- 15:
@@ -207,10 +207,18 @@ type sessionFixture struct {
 
 func newSessionFixture(t *testing.T) *sessionFixture {
 	t.Helper()
-	secret := []byte("exec-secret")
 	box := newSessionBox()
+	f := sessionFixtureOver(t, box)
+	f.box = box
+	return f
+}
+
+// sessionFixtureOver is the fixture with executor as its sandbox.
+func sessionFixtureOver(t *testing.T, executor sshgateway.Executor) *sessionFixture {
+	t.Helper()
+	secret := []byte("exec-secret")
 	gw := &sandboxsse.Server{
-		Executor: box, Secret: secret,
+		Executor: executor, Secret: secret,
 		Metrics:           sshgateway.NewMetrics(prometheus.NewRegistry()),
 		SessionTimeout:    time.Minute,
 		SessionStdinGrace: 200 * time.Millisecond,
@@ -255,7 +263,7 @@ func newSessionFixture(t *testing.T) *sessionFixture {
 	root.Handle(ConnectSessionPattern, svc.ConnectSessionHandler())
 	api := httptest.NewServer(root)
 	t.Cleanup(api.Close)
-	return &sessionFixture{svc: svc, api: api, box: box, execs: execs}
+	return &sessionFixture{svc: svc, api: api, execs: execs}
 }
 
 type mintedRun struct {

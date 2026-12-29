@@ -170,6 +170,20 @@ func TestSandboxExecutionHeartbeatPG(t *testing.T) {
 	if err := st.TouchSandboxExecution(ctx, ws, seen, start.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	// A read says when each was last seen, and that one never was.
+	direct := fmt.Sprintf("exe-%d-direct", stamp)
+	if err := st.RecordSandboxExecution(ctx, SandboxExecution{ID: direct, WorkspaceID: ws, SandboxID: box, Type: "runs", Operation: "sync", Subject: "s", StartedAt: now, SeenAt: &now}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]*time.Time{live: ptrTime(now.Add(-time.Minute)), never: nil, direct: &now} {
+		e, err := st.SandboxExecution(ctx, ws, box, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (e.SeenAt == nil) != (want == nil) || (want != nil && !e.SeenAt.Equal(*want)) {
+			t.Errorf("%s: seen at %v, want %v", id, e.SeenAt, want)
+		}
+	}
 	if err := st.StopStaleSandboxExecutions(ctx, ws, box, now.Add(-5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}

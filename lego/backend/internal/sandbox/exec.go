@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -374,6 +375,11 @@ func (s *Service) openGateway(ctx context.Context, req ExecRequest, argv func(co
 		return nil, execTarget{}, err
 	}
 	// A connect token's record a stop already closed never starts (w3/m749).
+	// The record is refreshed before it is read, so either this sees the stop
+	// or the stop sees that the command is on its way (StopExecution).
+	if req.ExecutionID != "" && s.Executions != nil {
+		s.touchExecution(ctx, ws, req.ExecutionID)
+	}
 	if err := s.stoppedBeforeStart(ctx, ws, canonicalID(raw), req.ExecutionID); err != nil {
 		return nil, execTarget{}, err
 	}
@@ -408,14 +414,20 @@ func (s *Service) openGateway(ctx context.Context, req ExecRequest, argv func(co
 		release()
 		return nil, execTarget{}, err
 	}
-	// A stop that landed after the pre-dial check closed the record without
-	// reaching a command (the registry never knew it): starting the command
-	// now would run what the stop refused. Refuse instead, before the first
-	// byte streams; the record the stop closed stays standing. Direct execs
-	// carry no execution id, so this re-check is a no-op for them.
+	// A stop that found no command for as long as it waits (entryWait)
+	// closed the record while this dial was in flight: refuse the start before
+	// the first byte streams, and leave the stop's record standing. The gateway
+	// has the command by now and runs it to its end whoever reads it, so it is
+	// ended here. Direct execs carry no execution id, so this re-check is a
+	// no-op for them.
 	if err := s.stoppedBeforeStart(ctx, ws, canonicalID(raw), req.ExecutionID); err != nil {
-		release()
 		closeConn()
+		if target.registered {
+			if _, stopErr := s.stopCommand(ctx, ws, raw.ID, req.ExecutionID, entryWait); stopErr != nil {
+				log.Printf("sandbox: end the command of stopped execution %s: %v", req.ExecutionID, stopErr)
+			}
+		}
+		release()
 		return nil, execTarget{}, err
 	}
 	return release, target, nil
@@ -428,10 +440,11 @@ func (s *Service) openExecution(ctx context.Context, req ExecRequest, target exe
 	if req.ExecutionID != "" {
 		return executionID
 	}
+	now := s.Now()
 	s.recordExecution(ctx, store.SandboxExecution{
 		ID: executionID, WorkspaceID: target.workspace, SandboxID: target.sandboxID,
 		Type: ExecutionTypeRuns, Operation: operation, Command: req.Command,
-		Subject: s.actingSubject(ctx), StartedAt: s.Now(),
+		Subject: s.actingSubject(ctx), StartedAt: now, SeenAt: &now,
 	})
 	return executionID
 }

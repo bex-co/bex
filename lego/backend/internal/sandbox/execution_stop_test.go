@@ -64,7 +64,7 @@ func sessionCommand(t *testing.T, registry, command string) *exec.Cmd {
 // seconds and returns its report.
 func stopRegistry(t *testing.T, dir string, grace int, id string) string {
 	t.Helper()
-	out, err := exec.Command("/bin/sh", "-c", commandStop, "bex-stop", dir, strconv.Itoa(grace), id).Output()
+	out, err := exec.Command("/bin/sh", "-c", commandStop, "bex-stop", dir, strconv.Itoa(grace), "0", id).Output()
 	if err != nil {
 		t.Fatalf("stop: %v", err)
 	}
@@ -243,7 +243,7 @@ func testStopLeavesOtherCommandsRunning(t *testing.T) {
 		// exe-6 runs in a session of its own (w22/m790), so signalling the
 		// wrapper's group alone leaves sleep 300 holding the pipe open for
 		// 300 s inside kept.Wait(). Stop exe-6 through the registry first.
-		_, _ = exec.Command("/bin/sh", "-c", commandStop, "bex-stop", dir, "0", "exe-6").Output()
+		_, _ = exec.Command("/bin/sh", "-c", commandStop, "bex-stop", dir, "0", "0", "exe-6").Output()
 		_ = syscall.Kill(-kept.Process.Pid, syscall.SIGKILL)
 		_ = kept.Wait()
 	})
@@ -401,8 +401,8 @@ func TestStopExecutionEndsARunningCommandAndLeavesTheSandboxRunning(t *testing.T
 	if err := f.svc.StopExecution(callerCtx(), "os-1", "exe-1"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.stops(); len(got) != 1 || !slices.Equal(got[0], []string{"5", "exe-1"}) {
-		t.Fatalf("stops = %v, want one of exe-1 with a 5 s grace", got)
+	if got := f.stops(); len(got) != 1 || !slices.Equal(got[0], []string{"5", "0", "exe-1"}) {
+		t.Fatalf("stops = %v, want one of exe-1 with a 5 s grace and no wait for a command that started long ago", got)
 	}
 	rows := execs.snapshot()
 	if rows[0].StoppedAt == nil || !rows[0].StoppedAt.Equal(ended) || rows[0].ExitCode == nil || *rows[0].ExitCode != 143 {

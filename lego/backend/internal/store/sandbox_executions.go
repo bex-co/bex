@@ -36,24 +36,27 @@ type SandboxExecution struct {
 	// Subject is the identity the execution was minted for.
 	Subject   string
 	StartedAt time.Time
+	// SeenAt is when the execution's stream last refreshed it, nil until the
+	// first time: a connect token's record nobody redeemed yet.
+	SeenAt    *time.Time
 	StoppedAt *time.Time
 	ExitCode  *int
 }
 
-const sandboxExecutionColumns = `id, workspace_id, sandbox_id, type, operation, command, subject, started_at, stopped_at, exit_code`
+const sandboxExecutionColumns = `id, workspace_id, sandbox_id, type, operation, command, subject, started_at, seen_at, stopped_at, exit_code`
 
 func scanSandboxExecution(row pgx.Row) (SandboxExecution, error) {
 	var e SandboxExecution
-	err := row.Scan(&e.ID, &e.WorkspaceID, &e.SandboxID, &e.Type, &e.Operation, &e.Command, &e.Subject, &e.StartedAt, &e.StoppedAt, &e.ExitCode)
+	err := row.Scan(&e.ID, &e.WorkspaceID, &e.SandboxID, &e.Type, &e.Operation, &e.Command, &e.Subject, &e.StartedAt, &e.SeenAt, &e.StoppedAt, &e.ExitCode)
 	return e, err
 }
 
 // RecordSandboxExecution writes a started execution.
 func (s *PGStore) RecordSandboxExecution(ctx context.Context, e SandboxExecution) error {
 	_, err := s.Pool.Exec(ctx, `
-		INSERT INTO sandbox_executions (id, workspace_id, sandbox_id, type, operation, command, subject, started_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		e.ID, e.WorkspaceID, e.SandboxID, e.Type, e.Operation, storable(e.Command), e.Subject, e.StartedAt)
+		INSERT INTO sandbox_executions (id, workspace_id, sandbox_id, type, operation, command, subject, started_at, seen_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		e.ID, e.WorkspaceID, e.SandboxID, e.Type, e.Operation, storable(e.Command), e.Subject, e.StartedAt, e.SeenAt)
 	return classify("sandbox execution", err)
 }
 

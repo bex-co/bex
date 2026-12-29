@@ -42,28 +42,24 @@ type fakeExecutions struct {
 	mu        sync.Mutex
 	rows      []store.SandboxExecution
 	recordErr error
-	seen      map[string]time.Time
 }
 
 func (f *fakeExecutions) TouchSandboxExecution(_ context.Context, ws, id string, at time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, r := range f.rows {
-		if r.WorkspaceID == ws && r.ID == id && r.StoppedAt == nil {
-			if f.seen == nil {
-				f.seen = map[string]time.Time{}
-			}
-			f.seen[id] = at
+	for i := range f.rows {
+		if r := &f.rows[i]; r.WorkspaceID == ws && r.ID == id && r.StoppedAt == nil {
+			r.SeenAt = &at
 		}
 	}
 	return nil
 }
 
 // lastSeen is a record's last refresh, or its start if it was never
-// refreshed; f.mu is held.
-func (f *fakeExecutions) lastSeen(r store.SandboxExecution) time.Time {
-	if last, seen := f.seen[r.ID]; seen {
-		return last
+// refreshed.
+func lastSeen(r store.SandboxExecution) time.Time {
+	if r.SeenAt != nil {
+		return *r.SeenAt
 	}
 	return r.StartedAt
 }
@@ -73,7 +69,7 @@ func (f *fakeExecutions) StopStaleSandboxExecutions(_ context.Context, ws, box s
 	defer f.mu.Unlock()
 	for i := range f.rows {
 		r := &f.rows[i]
-		last := f.lastSeen(*r)
+		last := lastSeen(*r)
 		if r.WorkspaceID == ws && r.SandboxID == box && r.StoppedAt == nil && last.Before(before) {
 			r.StoppedAt = &last
 		}
@@ -86,7 +82,7 @@ func (f *fakeExecutions) OpenSandboxExecutions(_ context.Context, ws, box string
 	defer f.mu.Unlock()
 	var open []store.OpenSandboxExecution
 	for _, r := range slices.Backward(f.rows) {
-		last := f.lastSeen(r)
+		last := lastSeen(r)
 		if r.WorkspaceID == ws && r.SandboxID == box && r.Type == ExecutionTypeRuns && r.StoppedAt == nil && last.Before(before) && len(open) < limit {
 			open = append(open, store.OpenSandboxExecution{ID: r.ID, SeenAt: last})
 		}
@@ -312,7 +308,7 @@ func TestAnAbandonedExecutionRecordReadsStopped(t *testing.T) {
 	stop := svc.keepExecutionAlive(context.Background(), "tea-a", "exe-live")
 	stop()
 	live := svc.Executions.(*fakeExecutions)
-	if _, seen := live.seen["exe-live"]; !seen {
+	if live.snapshot()[0].SeenAt == nil {
 		t.Fatal("keepExecutionAlive never refreshed the record")
 	}
 }

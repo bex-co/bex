@@ -636,8 +636,8 @@ type idleFixture struct {
 	probeAsked   [][]string
 	probeSubject string
 	// The command stop's answer (execution_stop_test.go): its stdout and exit
-	// code, or stopRaw as the gateway's whole event stream; each stop's grace
-	// and execution id, and the subject it ran under.
+	// code, or stopRaw as the gateway's whole event stream; each stop's
+	// grace, wait and execution id, and the subject it ran under.
 	stopOut     string
 	stopExit    int
 	stopRaw     string
@@ -675,7 +675,7 @@ func newIdleFixture(t *testing.T) *idleFixture {
 			_, _ = fmt.Fprintf(w, "event: output\ndata: %s\n\nevent: exit\ndata: {\"exit_code\":%d}\n\n", data, code)
 			return
 		}
-		if len(claims.Command) > 6 && claims.Command[2] == commandStop {
+		if len(claims.Command) > 7 && claims.Command[2] == commandStop {
 			f.stopAsked = append(f.stopAsked, slices.Clone(claims.Command[5:]))
 			f.stopSubject = claims.Subject
 			out, code, raw := f.stopOut, f.stopExit, f.stopRaw
