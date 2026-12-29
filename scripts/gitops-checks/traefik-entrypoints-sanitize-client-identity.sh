@@ -18,6 +18,12 @@ for render in base prod; do
       echo "FAIL: $render Traefik entrypoint $ep must allow 10800s to read a request whole, as Render passed on a 3 h upload (w8/207, w37/m1148)" >&2
       fail=1
     fi
+    # Render's edge keeps a connection with no request on it for 400 s
+    # (w8-routine/567), where Traefik's default is 180 s.
+    if ! grep -qxF -- "--entryPoints.$ep.transport.respondingTimeouts.idleTimeout=400s" <<<"$traefik_args"; then
+      echo "FAIL: $render Traefik entrypoint $ep must keep an idle connection 400s (respondingTimeouts.idleTimeout), as Render's edge does (w8-routine/567)" >&2
+      fail=1
+    fi
     # Render's edge gives the headers 15 s in all and cuts a body silent for
     # 15 s, with no answer (w37/m1148); bex's Traefik build reads both flags.
     for timeout in readHeaderTimeout readGapTimeout; do

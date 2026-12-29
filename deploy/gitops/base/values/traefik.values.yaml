@@ -146,10 +146,13 @@ ports:
     # Bounded long uploads (w8/207): the upstream 60s default truncates slow
     # bodies. Render passed on a steady upload of 6,235 s and one of
     # 10,800 s (w37/m1148), so the whole request gets 3 h; readGapTimeout
-    # above cuts a client that stops sending.
+    # above cuts a client that stops sending. A connection with no request on
+    # it stays open 400 s, as on Render, over TLS and on port 80 alike
+    # (w8-routine/567); Traefik's default is 180 s.
     transport:
       respondingTimeouts:
         readTimeout: 10800s
+        idleTimeout: 400s
     port: 80 # host :80 (HTTP + ACME HTTP-01 challenge)
     forwardedHeaders:
       insecure: true
@@ -159,6 +162,7 @@ ports:
     transport:
       respondingTimeouts:
         readTimeout: 10800s
+        idleTimeout: 400s
     port: 443 # host :443 (HTTPS)
     forwardedHeaders:
       insecure: true

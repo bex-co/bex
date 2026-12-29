@@ -250,3 +250,18 @@ So once an answer has started, Render's edge waits 6,000 s at most between two r
 ### bex on production (2026-12-29)
 
 Walked twice for [w37/071](../../.pm/w37/blocked/071.md) with a Free web service in `bex-canary` (`srv-dcpmj7jl746c738q447g`, (disposable), deleted afterwards, `404`), the same image, Docker Command and script, straight to one edge pod over `kubectl port-forward` with the host's SNI and through the edge load balancer, with `GET /status` every 60 s, which read `200` and one process start throughout. An edge roll cut each walk before its 6,000 s: the first, on `bex.40` from 08:23:51Z, at 2,894 s, when another change's pin rolled the edge at 09:10:30Z; the second, on `bex.42` from 09:40:08Z, at 2,494–2,507 s, when another change to the edge's values rolled it at 10:20:31Z. Until each roll nothing ended early: every silent answer and WebSocket was still open, and every answer and WebSocket that kept sending had passed each piece. The edge runs `bex.42` with the 6,000 s gap, and the walk waits for a stretch of 110 minutes with no edge roll ([w37/m1149](../../.pm/w37/blocked/m1149/README.md) lets a roll finish what is in flight). Through the load balancer its 3,600 s idle close comes first, as [§ The wait for an answer](#bex-on-production-2026-12-28) found for an answer that has not started.
+
+## A connection with no request on it (w8-routine/567)
+
+**Captured:** 2026-12-29 23:11–23:19 UTC on `httpbin.onrender.com` (a web service), `wc3v.onrender.com` (a static site), `api.render.com` and `dashboard.render.com`, each connection its own, left alone after one answer. The clients are written by hand: HTTP/1.1 and HTTP/2 frames over TLS, with Python's `ssl` told to report an end with no TLS close, and HTTP/1.1 and HTTP/1.0 with `Connection: keep-alive` to port 80, whose answer is the `301` to HTTPS.
+
+| Connection | Render's edge |
+| --- | --- |
+| HTTP/1.1 over TLS, to all four hosts | a TLS close 399.9–400.1 s after the answer |
+| HTTP/2, to `httpbin.onrender.com` and `api.render.com` | `GOAWAY` (`NO_ERROR`) at 400.0–400.1 s, and the end with it, with no TLS close |
+| HTTP/2 that sent its preface and `SETTINGS` and no request | the same at 400.4 s |
+| HTTP/1.1 and HTTP/1.0 on port 80, to a web service and a static site | the end at 399.99–400.02 s |
+| a second request 300 s after the first, over HTTP/1.1, HTTP/2 and on port 80, and one after 390 s over HTTP/1.1 | served on the same connection |
+| nothing sent after the handshake, or to port 80 | the end at 15.0 s ([§ How a cut ends](#how-a-cut-ends-w8-routine543)) |
+
+**bex ended** each of those at 180 s on production (`sbx-00000000000000000000--8080.onbex.co`, the same minutes): HTTP/1.1 over TLS and on port 80 at 179.96–180.00 s, and HTTP/2, with no request too, with the same `GOAWAY` at 180.0–180.3 s. That was Traefik's default. `api.bex.co` and `dashboard.bex.co`, which are behind Cloudflare, read 400.1–400.4 s, as Render's own do. **bex's edge** now waits 400 s too: `respondingTimeouts.idleTimeout` on both entrypoints ([ADR022 § An idle connection](../ADR022-tenant-isolation.md#an-idle-connection-w8-routine567-2026-12-29)). After an HTTP/2 connection's `GOAWAY` bex ends it a second later, with a TLS close, where Render ends it at once with none; the client has been told by then not to use it.
