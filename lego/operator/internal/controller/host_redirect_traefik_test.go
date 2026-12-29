@@ -22,6 +22,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -123,7 +124,8 @@ func TestHostRedirectOnTheDeployedTraefik(t *testing.T) {
 	// host both read BYPASS every time, as Render's CDN stores neither
 	// (w4/m966, w8-routine/539), both varying by encoding with no Age.
 	t.Run("a static site's pair", func(t *testing.T) {
-		static := map[string]any{"probe-pair": hostRedirectsSpec(map[string]string{source: canonical}, true)}
+		// h2HeaderNames asks for probe.onbex.co.
+		static := map[string]any{"probe-pair": hostRedirectsSpec(map[string]string{source: canonical, "probe.onbex.co": canonical}, true)}
 		base, tlsBase := run(t, "host-redirect-static", []string{"probe-pair"}, static, http.StatusMovedPermanently)
 		for i, tc := range []struct {
 			url, location, status string
@@ -139,6 +141,7 @@ func TestHostRedirectOnTheDeployedTraefik(t *testing.T) {
 				t.Errorf("#%d %s: %d %v; want 301 to %q reading %s, varying by encoding, with no rndr-id and no Age", i, tc.url, resp.StatusCode, h, tc.location, tc.status)
 			}
 		}
+		staticPairHopOrder(t, tlsBase, source)
 	})
 
 	// BEX_HTTPS_REDIRECT=false: the RedirectRegex alone sends either scheme
@@ -164,4 +167,29 @@ func TestHostRedirectOnTheDeployedTraefik(t *testing.T) {
 			}
 		}
 	})
+}
+
+// staticPairHopOrder reads the order of the hop from source, a static site's
+// redirecting host, and from probe.onbex.co, on to the canonical host over
+// HTTPS: location in lower case, and ahead of vary to a HEAD and over HTTP/2,
+// as 12 static pairs' read on Render on 2026-12-29 (w8-routine/549).
+func staticPairHopOrder(t *testing.T, tlsBase, source string) {
+	t.Helper()
+	for method, want := range map[string][]string{
+		http.MethodGet:  {"Date", "Content-Type", "Content-Length", "Connection", "Vary", "location", "cf-cache-status", "Server", "CF-RAY"},
+		http.MethodHead: {"Date", "Content-Type", "Connection", "location", "cf-cache-status", "Vary", "Server", "CF-RAY"},
+	} {
+		answers, _ := keepAliveExchange(t, tlsBase, method+" /stored HTTP/1.1\r\nHost: "+source+"\r\nConnection: close\r\n\r\n")
+		if len(answers) != 1 || !slices.Equal(answers[0].names, want) {
+			t.Errorf("%s over HTTPS: %+v; want one answer with the fields %q", method, answers, want)
+		}
+	}
+	for method, want := range map[string][]string{
+		http.MethodGet:  {":status", "date", "content-type", "content-length", "location", "cf-cache-status", "vary", "server", "cf-ray"},
+		http.MethodHead: {":status", "date", "content-type", "location", "cf-cache-status", "vary", "server", "cf-ray"},
+	} {
+		if got := h2HeaderNames(t, tlsBase, method, "/stored"); !slices.Equal(got, want) {
+			t.Errorf("%s over HTTP/2:\n got %q\nwant %q", method, got, want)
+		}
+	}
 }

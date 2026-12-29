@@ -434,15 +434,30 @@ const edgeOrderKey = "Edge Order"
 const edgeWorkspaceKey = "Edge Workspace"
 
 // The orders of Cloudflare's own answers that read otherwise, as Render's
-// hosts wrote them (captured 2026-12-26): its front's pages, PURGE's 400, the
-// empty 400 to too many header fields and the HTTP-to-HTTPS redirect. A field
-// an answer does not carry is skipped.
+// hosts wrote them (captured 2026-12-26): its front's pages, PURGE's 400 and
+// the empty 400 to too many header fields; redirectOrder gives a redirect's.
+// A field an answer does not carry is skipped.
 var (
-	frontOrder    = []string{"Server", "Date", "Content-Type", "Content-Length", "Connection", "CF-RAY"}
-	purgeOrder    = []string{"Date", "Content-Type", "Content-Length", "Connection", "X-Frame-Options", "Cache-Control", "Expires", "Referrer-Policy", "Server", "CF-RAY"}
-	fieldsOrder   = []string{"Date", "Content-Length", "Connection", "Server", "Cache-Control", "Vary", "CF-RAY"}
-	redirectOrder = []string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "Location", "cf-cache-status", "Server", "CF-RAY"}
+	frontOrder  = []string{"Server", "Date", "Content-Type", "Content-Length", "Connection", "CF-RAY"}
+	purgeOrder  = []string{"Date", "Content-Type", "Content-Length", "Connection", "X-Frame-Options", "Cache-Control", "Expires", "Referrer-Policy", "Server", "CF-RAY"}
+	fieldsOrder = []string{"Date", "Content-Length", "Connection", "Server", "Cache-Control", "Vary", "CF-RAY"}
 )
+
+// redirectOrder is the order of a redirect's fields (captured 2026-12-29,
+// w8-routine/549). A static site's Vary, the one a redirect carries, comes
+// ahead of its location, but after cf-cache-status in the answer to a HEAD
+// and in every one over HTTP/2. The HTTP-to-HTTPS hop spells Location so, and
+// a pair's hop on to its canonical host, over HTTPS, location.
+func redirectOrder(r *http.Request) []string {
+	location := "location"
+	if plainHTTP(r) {
+		location = "Location"
+	}
+	if r.Method == http.MethodHead || r.ProtoMajor == 2 {
+		return []string{"Date", "Content-Type", "Content-Length", "Connection", location, "cf-cache-status", "Vary", "Server", "CF-RAY"}
+	}
+	return []string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", location, "cf-cache-status", "Server", "CF-RAY"}
+}
 
 // keepAlive marks an answer over HTTP/1 with the Connection header bex's
 // Traefik build keeps an HTTP/1.0 connection on: Render's edge keeps one
@@ -898,7 +913,7 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host st
 		hdr["Vary"] = []string{"accept-encoding"}
 	}
 	hdr["Cf-Cache-Status"] = []string{status}
-	hdr[edgeOrderKey] = redirectOrder
+	hdr[edgeOrderKey] = redirectOrder(r)
 	// Render's edge keeps an HTTP/1.0 connection that asks for keep-alive
 	// after its redirect (captured 2026-12-26, w8-routine/524).
 	keepAlive(w, r)

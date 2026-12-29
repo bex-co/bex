@@ -445,7 +445,9 @@ func (orderSite) Resolve(string) (staticserver.Site, bool) {
 // Accept-Ranges first and Server among the fields. Over HTTP/1.1 the
 // origin's field names read in lower case but for those Cloudflare spells
 // itself, a copy Cloudflare's cache holds or fetched its Cache-Control too
-// (w8-routine/538), which bex.27 fails. Opt-in: needs Docker.
+// (w8-routine/538), which bex.27 fails. Port 80's redirect lists Vary ahead
+// of Location, and to a HEAD after cf-cache-status, as eight static sites'
+// did on 2026-12-29 (w8-routine/549). Opt-in: needs Docker.
 func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of a static site's answers on the deployed Traefik build")
@@ -459,7 +461,7 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		"h2.css":      {Body: css, ContentType: "text/css; charset=utf-8", LastModified: published},
 	}}
 	dockerArgs, traefikArgs := tenantEdgeArgs(t)
-	_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, staticserver.New(site, site, 1<<20)), edgeTraefikConfig{
+	base, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, staticserver.New(site, site, 1<<20)), edgeTraefikConfig{
 		label: "static-order", chain: []string{"probe-https", "probe-static-site"}, tls: true,
 		middlewares: tenantEdgeMiddlewares(map[string]any{"probe-https": staticSiteRedirectSpec, "probe-static-site": staticSiteSpec}),
 		readyPath:   "/index.html", readyStatus: http.StatusMovedPermanently,
@@ -475,30 +477,35 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	sized := []string{"Date", "Content-Type", "Content-Length", "Connection"}
 	chunked := []string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}
 	for _, row := range []struct {
-		what, request string
-		want          []string
+		what, base, request string
+		want                []string
 	}{
 		// vue.onrender.com's /favicon.ico, fetched, then stored.
-		{"an icon, fetched", request("GET /favicon.ico HTTP/1.1", ""),
+		{"an icon, fetched", tlsBase, request("GET /favicon.ico HTTP/1.1", ""),
 			slices.Concat(sized, []string{"cache-control", "Accept-Ranges"}, file, []string{"cf-cache-status", "CF-RAY"})},
-		{"an icon, stored", request("GET /favicon.ico HTTP/1.1", ""),
+		{"an icon, stored", tlsBase, request("GET /favicon.ico HTTP/1.1", ""),
 			slices.Concat(sized, []string{"cache-control"}, file, []string{"Accept-Ranges", "cf-cache-status", "CF-RAY"})},
 		// create-react-app.onrender.com's stylesheet, fetched for a gzip
 		// client: cf-cache-status among the fields and Cloudflare's gzip
 		// last; then stored, decoded for a client that names no coding.
-		{"a stylesheet, fetched, gzipped", request("GET /app.css HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+		{"a stylesheet, fetched, gzipped", tlsBase, request("GET /app.css HTTP/1.1", "Accept-Encoding: gzip\r\n"),
 			slices.Concat(chunked, []string{"cache-control", "cf-cache-status"}, compressed, []string{"Content-Encoding", "CF-RAY"})},
-		{"a stylesheet, stored, decoded", request("GET /app.css HTTP/1.1", ""),
+		{"a stylesheet, stored, decoded", tlsBase, request("GET /app.css HTTP/1.1", ""),
 			slices.Concat(chunked, []string{"cache-control"}, compressed, []string{"cf-cache-status", "CF-RAY"})},
 		// The site's own answers, with no Server of its origin's.
-		{"a route redirect", request("GET /old/page HTTP/1.1", ""),
+		{"a route redirect", tlsBase, request("GET /old/page HTTP/1.1", ""),
 			slices.Concat(sized, []string{"location", "rndr-id", "vary", "cf-cache-status", "Server", "CF-RAY"})},
-		{"a bare 404", request("GET /missing.js HTTP/1.1", ""),
+		{"a bare 404", tlsBase, request("GET /missing.js HTTP/1.1", ""),
 			slices.Concat(chunked, []string{"rndr-id", "vary", "x-content-type-options", "cf-cache-status", "Server", "CF-RAY"})},
-		{"POST", request("POST / HTTP/1.1", "Content-Length: 0\r\n"),
+		{"POST", tlsBase, request("POST / HTTP/1.1", "Content-Length: 0\r\n"),
 			[]string{"Date", "Content-Length", "Connection", "rndr-id", "cf-cache-status", "Server", "CF-RAY"}},
+		// Port 80's redirect.
+		{"port 80's 301", base, request("GET / HTTP/1.1", ""),
+			slices.Concat(sized, []string{"Vary", "Location", "cf-cache-status", "Server", "CF-RAY"})},
+		{"port 80's 301 to a HEAD", base, request("HEAD / HTTP/1.1", ""),
+			[]string{"Date", "Content-Type", "Connection", "Location", "cf-cache-status", "Vary", "Server", "CF-RAY"}},
 	} {
-		answers, _ := keepAliveExchange(t, tlsBase, row.request)
+		answers, _ := keepAliveExchange(t, row.base, row.request)
 		if len(answers) != 1 {
 			t.Errorf("%s: %d answers, want one", row.what, len(answers))
 			continue

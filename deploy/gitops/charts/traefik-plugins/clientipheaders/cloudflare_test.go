@@ -654,17 +654,24 @@ func TestTooManyHeaderFieldsAreRefused(t *testing.T) {
 // go-httpbin.onrender.com and vue.onrender.com): its front's pages lead with
 // Server, PURGE's 400 lists X-Frame-Options ahead of its cache headers, the
 // empty 400 to too many header fields Server ahead of Cache-Control, and the
-// HTTP-to-HTTPS redirect Vary ahead of Location. Each lists its fields under
-// the key bex's Traefik build writes them in order from; error 1000, the 405
-// to a method Cloudflare does not pass and an app's answer read in the order
-// the build gives an answer it passes on, and list none.
+// HTTP-to-HTTPS redirect Vary ahead of Location. A redirect's answer to a
+// HEAD, and every one over HTTP/2, lists Vary after cf-cache-status, and a
+// pair's hop on to its canonical host spells location in lower case
+// (captured 2026-12-29, w8-routine/549). Each lists its fields under the key
+// bex's Traefik build writes them in order from; error 1000, the 405 to a
+// method Cloudflare does not pass and an app's answer read in the order the
+// build gives an answer it passes on, and list none.
 func TestCloudflaresOwnAnswersListTheirOrder(t *testing.T) {
 	front := "Server Date Content-Type Content-Length Connection CF-RAY"
 	purge := "Date Content-Type Content-Length Connection X-Frame-Options Cache-Control Expires Referrer-Policy Server CF-RAY"
 	fields := "Date Content-Length Connection Server Cache-Control Vary CF-RAY"
 	redirect := "Date Content-Type Content-Length Connection Vary Location cf-cache-status Server CF-RAY"
+	headRedirect := "Date Content-Type Content-Length Connection Location cf-cache-status Vary Server CF-RAY"
+	onward := "Date Content-Type Content-Length Connection Vary location cf-cache-status Server CF-RAY"
+	lateVaryOnward := "Date Content-Type Content-Length Connection location cf-cache-status Vary Server CF-RAY"
 	loop := http.Header{"Cdn-Loop": {"cloudflare; loops=16"}}
 	staticSite := []*Config{{HTTPSRedirect: true, StaticSite: true}, {StaticSite: true}}
+	pair := []*Config{{HTTPSRedirect: true, StaticSite: true, RedirectHosts: map[string]string{"www.example.com": "example.com"}}}
 	for _, tc := range []struct {
 		name  string
 		r     *http.Request
@@ -678,6 +685,12 @@ func TestCloudflaresOwnAnswersListTheirOrder(t *testing.T) {
 		{"256 fields to a static site", edgeRequest(http.MethodGet, "https://site.onbex.co/", "site.onbex.co", 1, headerFields(255)), staticSite, fields},
 		{"a web service's redirect", edgeRequest(http.MethodGet, "http://web.onbex.co/", "web.onbex.co", 1, http.Header{}), []*Config{{HTTPSRedirect: true}}, redirect},
 		{"a static site's redirect", edgeRequest(http.MethodGet, "http://site.onbex.co/", "site.onbex.co", 1, http.Header{}), staticSite, redirect},
+		{"a static site's redirect to a HEAD", edgeRequest(http.MethodHead, "http://site.onbex.co/", "site.onbex.co", 1, http.Header{}), staticSite, headRedirect},
+		{"a static site's redirect to a PUT", edgeRequest(http.MethodPut, "http://site.onbex.co/", "site.onbex.co", 1, http.Header{}), staticSite, redirect},
+		{"a pair's redirect", edgeRequest(http.MethodGet, "https://www.example.com/", "www.example.com", 1, http.Header{}), pair, onward},
+		{"a pair's redirect to a HEAD", edgeRequest(http.MethodHead, "https://www.example.com/", "www.example.com", 1, http.Header{}), pair, lateVaryOnward},
+		{"a pair's redirect over HTTP/2", edgeRequest(http.MethodGet, "https://www.example.com/", "www.example.com", 2, http.Header{}), pair, lateVaryOnward},
+		{"a pair's redirect over plain HTTP", edgeRequest(http.MethodGet, "http://www.example.com/", "www.example.com", 1, http.Header{}), pair, redirect},
 		{"a POST's redirect", edgeRequest(http.MethodPost, "http://web.onbex.co/", "web.onbex.co", 1, http.Header{}), []*Config{{HTTPSRedirect: true}}, redirect},
 		{"error 1000", edgeRequest(http.MethodGet, "/", "web.onbex.co", 1, loop), nil, ""},
 		{"FOO", edgeRequest("FOO", "/", "web.onbex.co", 1, http.Header{}), nil, ""},

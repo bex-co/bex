@@ -65,7 +65,7 @@ Read-only `curl` from outside both edges, with the probe path `/m966-probe/path?
 | `Host: …:443` (https), `Host: …:80` (http) | the port is dropped; the same hops | — |
 | `/a%2Fb/c;d?x=%zz&y=1+2&&z` | kept byte for byte | — |
 
-Every redirect carries `server: cloudflare` and a `cf-ray`, and none carries `rndr-id`. Render's unpaired HTTP→HTTPS redirect also names the host in lower case: `Host: HTTPBIN.OnRender.COM` on `http://httpbin.onrender.com/headers?Q=1` answered `301` to `https://httpbin.onrender.com/headers?Q=1`.
+Every redirect carries `server: cloudflare` and a `cf-ray`, and none carries `rndr-id`. The order of its fields, and the lower-case `location` of the `https://` hop, are in [edge-headers.md § A redirect's `Vary`](edge-headers.md#a-redirects-vary-w8-routine549). Render's unpaired HTTP→HTTPS redirect also names the host in lower case: `Host: HTTPBIN.OnRender.COM` on `http://httpbin.onrender.com/headers?Q=1` answered `301` to `https://httpbin.onrender.com/headers?Q=1`.
 
 ### bex
 

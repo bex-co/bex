@@ -634,7 +634,7 @@ Every answer Cloudflare passes on starts with `Date`, `Content-Type`, `Content-L
 | the same to a client that takes Brotli (`Accept-Encoding: br`, a browser's `gzip, deflate, br, zstd`) | the app's fields, its `Content-Encoding: br` among them, then `cf-cache-status`, `CF-RAY` |
 | an app's answer with nothing to decode: `HEAD`, a `204`, a `304`, a `302`, an image, a byte stream, `OPTIONS` | the app's fields, `Server` among them, then `cf-cache-status`, `CF-RAY` |
 | Render's own answer, with no `rndr-id` or no `server` of its proxy's: the unknown host's `404`, a static site's route redirect, bare `404` and `POST` | its fields, then `cf-cache-status`, `Server`, `CF-RAY` |
-| port 80's `301` and `307`, a web service's, a static site's and the unknown host's | `Vary` (a static site's), `Location`, `cf-cache-status`, `Server`, `CF-RAY` |
+| port 80's `301` and `307`, a web service's, a static site's and the unknown host's | `Vary` (a static site's), `Location`, `cf-cache-status`, `Server`, `CF-RAY`; a static site's to a `HEAD` otherwise ([§ A redirect's `Vary`](#a-redirects-vary-w8-routine549)) |
 | `FOO`'s empty `405` | `cf-cache-status`, `Server`, `CF-RAY` |
 | error `1000` and the `520` of a cut-short escape | `Cache-Control`, `Expires`, `Referrer-Policy`, `X-Frame-Options`, `Server`, `CF-RAY` |
 | `PURGE`'s `400` | `X-Frame-Options`, `Cache-Control`, `Expires`, `Referrer-Policy`, `Server`, `CF-RAY` |
@@ -653,6 +653,24 @@ Render's `cf-cache-status` read among the app's fields by its name in lower case
 - ~~HTTP/2, whose fields are in lower case: Render writes `date`, `content-type`, `content-length` first and `cf-cache-status`, `cf-ray`, `alt-svc` last, and bex Go's sorted order with `content-length` last~~ closed by [w8-routine/536](../../.pm/w8-routine/done/536.md) ([§ Over HTTP/2](#over-http2-w8-routine536)).
 - ~~The framing an app's answer reads, `Transfer-Encoding: chunked` on Render where bex keeps the app's `Content-Length` or gzips a small body whole~~ closed by [w8-routine/531](../../.pm/w8-routine/done/531.md) ([§ An answer's framing](#an-answers-framing-w8-routine531)): an answer Cloudflare decodes leads with `Transfer-Encoding`, and a `HEAD`'s with no framing field.
 - `alt-svc` ([ADR018 deploys](../ADR018/deploys.md), w8-routine/211).
+
+### A redirect's `Vary` (w8-routine/549)
+
+**Captured:** 2026-12-29 02:35–02:46 UTC, all through `SJC`: port 80 of the static sites `vue`, `hugo`, `gatsby`, `jekyll`, `create-react-app`, `sveltekit-static`, `gridsome` and `wc3v` (`.onrender.com`), 64 reads of each method over HTTP/1.1 and of `GET` and `HEAD` over HTTP/1.0; and the hop on to the canonical host of 12 static sites' www/apex pairs and 5 web services', found through their public `render.yaml`s (their names are left out), over HTTPS on HTTP/1.1 and HTTP/2. Each order follows `Date`, `Content-Type`, `Content-Length` and `Connection`, the ones the answer has, and `Server`, `CF-RAY` and `alt-svc` end it.
+
+| A static site's redirect | Render's order |
+| --- | --- |
+| `301` to a `GET` over HTTP/1.1 and HTTP/1.0, on both hops | `Vary`, `Location`, `cf-cache-status` |
+| `301` to a `HEAD`, on both hops, with or without an `Accept-Encoding` or a query | `Location`, `cf-cache-status`, `Vary` |
+| `301` over HTTP/2, a `GET`'s and a `HEAD`'s | `location`, `cf-cache-status`, `vary` |
+| `307` to a `PUT` over HTTP/1.1 | moves between the two: `Vary` first in 87 of 96 reads of `vue` and `hugo`, in every read of `jekyll` and `sveltekit-static` and in none of `wc3v`; on `gatsby` first for `/` and last for a new path |
+| `307` to a `PUT` over HTTP/2 | `location`, `cf-cache-status`, `vary` on 4 of 6 pairs, and `vary` ahead of `cf-cache-status` on 2 |
+
+Port 80's hop spells the field `Location` and a pair's hop on, over HTTPS, `location`, a web service's too. A web service's redirect and a `POST`'s carry no `Vary` and read one order for every method and protocol.
+
+A static site's `HEAD` `301` names the `Content-Length` of its `GET`'s body when the path is new to Cloudflare, and none once a `GET` or a `HEAD` of it has been answered, whatever the query and at either of Render's two addresses; 240 seconds later it still named none. A web service's names none.
+
+**bex answered** every redirect in the first row's order, `Location` spelled so on both hops. **bex answers** in Render's order since the edge plugin's `redirectOrder` lists it by method, protocol and scheme, a `PUT`'s over HTTP/1.1 with `Vary` first. `TestStaticSiteHeaderOrderOnTheDeployedTraefik` pins port 80's on bex's build and `TestHostRedirectOnTheDeployedTraefik` the hop on. A static site's `HEAD` `301` names no length on bex ([w8-routine/556](../../.pm/w8-routine/556.md)).
 
 ### Over HTTP/2 (w8-routine/536)
 
