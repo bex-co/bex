@@ -4,7 +4,7 @@
 
 A registry installed today starts encrypted: `deploy/gitops/base/zot.yaml` names the LUKS class, and the deploy mints the passphrase first ([ADR130 D6](../ADR130-registry-storage-ownership-and-capacity.md)). This runbook is for a registry whose claim `zot-pvc-zot-0` is still on a plain class. A claim's class is immutable and the CSI driver encrypts only a new volume, so the images are copied onto a new one, and the claim is made again on it under the same name.
 
-**What it costs:** Zot is down for the cutover, about a minute and a half. Running services keep running. An instance that starts in that time waits for its image, and a build that pushes in it retries. Everything before the cutover runs with Zot serving.
+**What it costs:** Zot is down for the cutover, about a minute (measured below). Running services keep running. An instance that starts in that time waits for its image, and a build that pushes in it retries. Everything before the cutover runs with Zot serving.
 
 **What it keeps:** the old volume, whole, until you delete it in step 6.
 
@@ -103,7 +103,7 @@ kubectl -n bex-registry exec zot-volume-copy -- sh -c \
 
 ## 3. Settle the volume's class
 
-Once, after the first copy. It takes the volume off the throwaway class, and it rehearses the rebind that the cutover repeats. Delete the copy pod first.
+Once, after the first copy (done on production on 2026-12-29: `zot-volume-copy` is on `hcloud-volumes-luks`, so start at step 4). It takes the volume off the throwaway class, and it rehearses the rebind that the cutover repeats. Delete the copy pod first.
 
 ```bash
 kubectl -n bex-registry delete pod zot-volume-copy --wait
@@ -148,6 +148,8 @@ kubectl -n bex-system exec "$primary" -c postgres -- psql -U postgres -d bex -At
   SELECT (SELECT count(*) FROM deploys WHERE finished_at IS NULL),
          (SELECT count(*) FROM agent_repo_environment_builds WHERE finished_at IS NULL),
          (SELECT count(*) FROM sandbox_builds WHERE finished_at IS NULL AND deleted_at IS NULL)"
+# No platform deploy is running: prints nothing.
+gh run list --workflow deploy.yml --limit 20 --json status,databaseId --jq '.[] | select(.status != "completed")'
 # Zot is healthy and nobody has pushed in the last minute.
 kubectl -n bex-registry get pod zot-0
 kubectl -n bex-registry logs zot-0 --since=60s | grep -cE '"method":"(PUT|PATCH|POST)"'
@@ -194,9 +196,11 @@ spec:
 EOF
 kubectl -n $ns wait pvc/zot-pvc-zot-0 --for=jsonpath='{.status.phase}'=Bound --timeout=60s
 kubectl -n $ns scale statefulset zot --replicas=1
-until kubectl -n $ns wait pod/zot-0 --for=condition=Ready --timeout=120s; do sleep 1; done
+kubectl -n $ns rollout status statefulset/zot --timeout=180s
 date -u
 ```
+
+Production's parts, measured on 2026-12-29 at 03:28–03:49 UTC with 56.7 GiB in 5,903 files: the first copy took 974 s at 60 MiB/s, with Zot serving; a last `rsync` with 34 MB to move took 1 s and the comparison 3 s; the rebind (step 3) 14 s; attaching the volume 17 s. Zot's own last start took 25 s from pod to ready, its attach included. That makes about a minute.
 
 **If the pause passes five minutes,** roll back: the approval covers a short one, and `ZotRegistryNotReady` pages at five.
 
