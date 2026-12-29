@@ -27,6 +27,9 @@ limitations under the License.
 //     301, 302, 303, 404, 410) or an explicit positive freshness directive on
 //     an RFC-cacheable non-5xx status (203, 204, 300, 307, 308, 405, 414; or
 //     another non-5xx status excluding 304/401 with explicit public).
+//   - Key: the host, the path and query and, when the request has them, the
+//     fields Cloudflare keys by (keyFields). A request with a body reads the
+//     cache and never fills it.
 //   - Byte ranges (w2/m768): GET requests with Range (and optional If-Range)
 //     slice cached 200 entries directly into 206 Partial Content (single or
 //     multipart/byteranges) or 416 Range Not Satisfiable using the Render-
@@ -778,6 +781,12 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, resource, key st
 			return
 		}
 	}
+	// The key names no body, so an answer the app may have drawn from one is
+	// its sender's alone: such a request neither starts nor joins a fill.
+	if r.ContentLength != 0 {
+		h.proxyWithStatus(w, r, statusDynamic)
+		return
+	}
 	fetched := statusMiss
 	if state == lookupExpired || state == lookupStale {
 		fetched = statusExpired
@@ -922,11 +931,49 @@ func (h *Handler) requestEligible(r *http.Request) bool {
 	return true
 }
 
-// resourceKey names what r asks for, whatever encodings it takes. The tier
-// routes by it (peers.go), so all encoding variants of a resource live on its
-// owner.
+// keyFields are the request fields a cache key holds beside the host, path
+// and query: those of Cloudflare's default key
+// (developers.cloudflare.com/cache/how-to/cache-keys, read 2026-12-28), less
+// X-Forwarded-Host and Forwarded, which reach the app as the edge set them
+// (setForwarded). Cloudflare leaves out an X-Forwarded-Scheme of http or
+// https; here every value counts, since an app may answer by any.
+var keyFields = map[string]bool{
+	"Origin":                 true,
+	"X-Forwarded-Scheme":     true,
+	"X-Host":                 true,
+	"X-Http-Method":          true,
+	"X-Http-Method-Override": true,
+	"X-Method-Override":      true,
+	"X-Original-Url":         true,
+	"X-Rewrite-Url":          true,
+}
+
+// keyFieldNames is the names of the keyFields header has, sorted. A name
+// spelled with "_" for "-" counts too: CGI-style frameworks (Rack, PHP, WSGI)
+// read both as one variable.
+func keyFieldNames(header http.Header) []string {
+	var names []string
+	for name := range header {
+		if keyFields[http.CanonicalHeaderKey(strings.ReplaceAll(name, "_", "-"))] {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// resourceKey names what r asks for, whatever encodings it takes: its host,
+// path and query, then each of the keyFields it has. The tier routes by it
+// (peers.go), so all encoding variants of a resource live on its owner. No
+// part can hold the byte that ends it: net/http refuses a NUL in a target and
+// a NUL or newline in a field.
 func resourceKey(r *http.Request) string {
-	return r.Host + "\x00" + r.URL.RequestURI()
+	var key strings.Builder
+	key.WriteString(r.Host + "\x00" + r.URL.RequestURI())
+	for _, name := range keyFieldNames(r.Header) {
+		key.WriteString("\x00" + name + ":" + strings.Join(r.Header[name], "\n"))
+	}
+	return key.String()
 }
 
 func variantKey(resource string, bucket encodingMask) string {

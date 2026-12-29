@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -270,7 +271,8 @@ func (h *Handler) answersPeek(e *entry, resource, key string, acceptValues []str
 
 // peek asks peer for the page it holds for r, returning it as an entry not
 // yet stored, its size held in the fill budget (receive), or nil. The peer is
-// asked for r's path and query, and nothing else of r's target is used.
+// asked by what r's key is made of (resourceKey) and the encodings r accepts,
+// and nothing else of r's target is used.
 func (h *Handler) peek(r *http.Request, peer string) *entry {
 	ctx, cancel := context.WithTimeout(r.Context(), peekTimeout)
 	defer cancel()
@@ -283,6 +285,9 @@ func (h *Handler) peek(r *http.Request, peer string) *entry {
 	req.Host = r.Host
 	for _, v := range r.Header.Values("Accept-Encoding") {
 		req.Header.Add("Accept-Encoding", v)
+	}
+	for _, name := range keyFieldNames(r.Header) {
+		req.Header[name] = slices.Clone(r.Header[name])
 	}
 	req.Header.Set(HopHeader, "1")
 	req.Header.Set(TransferHeader, transferPeek)
