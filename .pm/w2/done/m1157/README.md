@@ -32,7 +32,7 @@ Total: **8 tasks, ~4h**.
 - **Expected outcome:** an agent following Render's tool descriptions gets the same refusal from bex for the same bad argument, and the retry advice it is given works on bex.
 - **Why now:** #318 adds argument names, so the scheduled `render-mcp` job fails from its next run; and Render now refuses an empty `healthCheckPath` that bex silently turns into a TCP check.
 - **Render parity task included** (t005): MCP changes; REST, GraphQL and the dashboard do not.
-- **Not here:** the REST OpenAPI (w2/m1156); `query_render_postgres` certificate verification ([w3-routine/192](../../../w3-routine/blocked/192.md)); stable egress (w21/m616).
+- **Not here:** the REST OpenAPI (w2/m1156); `query_render_postgres` certificate verification ([w3-routine/192](../../../w3-routine/done/192.md)); stable egress (w21/m616).
 
 ## Results (2026-12-15)
 
