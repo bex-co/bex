@@ -62,7 +62,14 @@
 #      (scripts/manifest_flag_guard.py). Blocks: Argo applies the manifest at
 #      the push while the image moves only at the next pin, so the running
 #      binary exits on the unknown flag (f114fdd9f crash-looped the manager for
-#      about 35 minutes, w8/331).
+#      about 35 minutes, w8/331). Or a manifest the push changes there or
+#      under deploy/gitops newly references a Secret that a scripts/ops step
+#      or deploy.yml names and the pin's commit does not
+#      (scripts/manifest_secret_guard.py). Blocks: Argo applies the reference
+#      at the push while the Secret comes only with the next deploy, up to 6
+#      hours later (a64ac7af7d's Issuer went live without its token and took
+#      sandbox URLs down, w22/059). Ship the installer, dispatch deploy.yml,
+#      then the reference.
 #  10. The push adds a backend migration numbered at or below the highest one
 #      on the base (scripts/migration_order_guard.py). Blocks: a database
 #      already past that number, production included, skips it for good while
@@ -636,6 +643,7 @@ if grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]' <<<"$messag
 fi
 python3 -B scripts/board_ref_guard.py "$base" HEAD
 python3 -B scripts/manifest_flag_guard.py "$base" HEAD
+python3 -B scripts/manifest_secret_guard.py "$base" HEAD
 python3 -B scripts/migration_order_guard.py "$base" HEAD
 if [ -n "$(git diff --name-only "$base"...HEAD -- .pm lego/backend/cmd/api/startup_passes.go)" ]; then
   python3 -B scripts/pm-board-validate.py --base "$base" --head HEAD >&2

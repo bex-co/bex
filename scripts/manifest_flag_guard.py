@@ -141,12 +141,12 @@ def defined_at(commit: str, name: str) -> bool:
     return any(definition.search(line) for line in result.stdout.splitlines())
 
 
-def changed_manifests(base: str, head: str) -> tuple[str, list[str]]:
-    """The merge base of <base> and <head>, and the manifests <head>'s own commits change."""
+def changed_manifests(base: str, head: str, roots: tuple[str, ...] = (MANIFEST_ROOT,)) -> tuple[str, list[str]]:
+    """The merge base of <base> and <head>, and the manifests under <roots> <head>'s own commits change."""
     fork = git("merge-base", base, head).strip()
     changed = [
         path
-        for path in git("diff", "--name-only", f"{fork}..{head}", "--", MANIFEST_ROOT).splitlines()
+        for path in git("diff", "--name-only", f"{fork}..{head}", "--", *roots).splitlines()
         if path.endswith((".yaml", ".yml"))
     ]
     return fork, changed
