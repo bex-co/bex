@@ -1,7 +1,8 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { Pencil } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { SkeletonText } from "@/common/components/ui/skeleton";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
@@ -58,6 +59,8 @@ export function ComputePlanSection({
 }: ComputePlanSectionProps) {
   const { t } = useTranslations();
   const [editing, setEditing] = useState(false);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useFocusNext();
   const noticeId = useId();
   const hasNotice = legacyFreeNotice(serviceType, currentPlan) !== null;
 
@@ -87,11 +90,16 @@ export function ComputePlanSection({
           instances={instances}
           autoscalingEnabled={autoscalingEnabled}
           preDeployCommand={preDeployCommand}
-          onDone={() => setEditing(false)}
+          onDone={() => {
+            setEditing(false);
+            focusNext(() => editRef.current);
+          }}
+          focusOnOpen
           describedBy={hasNotice ? noticeId : undefined}
         />
       ) : (
         <CurrentComputePlan
+          editRef={editRef}
           plan={currentPlan}
           onEdit={() => setEditing(true)}
         />
@@ -150,9 +158,11 @@ function PendingComputePlan({
 
 /** The collapsed section: the plan row and its Edit button, Render's layout. */
 function CurrentComputePlan({
+  editRef,
   plan,
   onEdit,
 }: {
+  editRef: RefObject<HTMLButtonElement | null>;
   plan: string | null;
   onEdit: () => void;
 }) {
@@ -164,6 +174,7 @@ function CurrentComputePlan({
       action={
         <PermissionTooltip reason={reason}>
           <Button
+            ref={editRef}
             variant="outline"
             size="sm"
             disabled={denied}

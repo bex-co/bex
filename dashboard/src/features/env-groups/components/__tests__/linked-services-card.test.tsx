@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -14,6 +21,7 @@ import type { EnvGroupView } from "@/features/env-groups/types";
 import type { ServiceView } from "@/features/services/types";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { ADMIN_ONLY_REASON, adminOnlyAs } from "@/test/mocks/admin-only";
+import { press } from "@/test/press";
 import userEvent from "@testing-library/user-event";
 
 function service(
@@ -42,7 +50,7 @@ function renderCard(initial: CardProps) {
       <LinkedServicesCard
         group={props.group}
         services={props.services}
-        linkGroup={vi.fn()}
+        linkGroup={linkGroup}
         unlinkGroup={unlinkGroup}
         // The page's busy covers its reads as well as a link in flight.
         busy={!(props.scopeReady ?? true) || (props.servicesLoading ?? false)}
@@ -71,6 +79,7 @@ function renderCard(initial: CardProps) {
   };
 }
 
+const linkGroup = vi.fn(async () => true);
 const unlinkGroup = vi.fn(async () => true);
 
 const WORKSPACE_GROUP: EnvGroupView = {
@@ -485,5 +494,76 @@ describe("LinkedServicesCard — service metadata rows (w35/m1086)", () => {
     expect(within(row).getByText("local/repo")).toBeInTheDocument();
     expect(within(row).getByText("release")).toBeInTheDocument();
     expect(within(row).getAllByRole("link")).toHaveLength(1);
+  });
+});
+
+// A linked or unlinked service leaves the list its button was on, and the next
+// Tab starts from the control that follows, not from the top of the page.
+describe("LinkedServicesCard — where the keyboard goes (w3-routine/327)", () => {
+  const SERVICES = ["api", "db", "web"].map((id) => service(id, id));
+
+  function renderLinks(serviceLinks: string[]) {
+    const { update } = renderCard({
+      group: { ...WORKSPACE_GROUP, serviceLinks },
+      services: SERVICES,
+      serviceEnvironmentById: new Map(),
+    });
+    return (links: string[]) =>
+      update({ group: { ...WORKSPACE_GROUP, serviceLinks: links } });
+  }
+
+  it.each([
+    ["a middle row", ["api", "db", "web"], "db", "Unlink web"],
+    ["the last row", ["api", "web"], "web", "Unlink api"],
+  ])(
+    "Unlink on %s goes to the row now in its place, or to the last",
+    async (_name, links, unlinked, next) => {
+      const show = renderLinks(links);
+      unlinkGroup.mockImplementationOnce(async () => {
+        show(links.filter((id) => id !== unlinked));
+        return true;
+      });
+      await press(
+        userEvent.setup(),
+        await screen.findByRole("button", { name: `Unlink ${unlinked}` }),
+      );
+      expect(screen.getByRole("button", { name: next })).toHaveFocus();
+    },
+  );
+
+  it("Unlink on the only row goes to the service list", async () => {
+    const show = renderLinks(["web"]);
+    unlinkGroup.mockImplementationOnce(async () => {
+      show([]);
+      return true;
+    });
+    await press(
+      userEvent.setup(),
+      await screen.findByRole("button", { name: "Unlink web" }),
+    );
+    expect(screen.getByRole("combobox")).toHaveFocus();
+  });
+
+  it("Link Service goes back to the service list, or to the row it added when none is left to link", async () => {
+    const user = userEvent.setup();
+    const show = renderLinks(["web"]);
+    async function link(id: string, links: string[]) {
+      const picker = await screen.findByRole("combobox");
+      fireEvent.keyDown(picker, { key: "ArrowDown" });
+      fireEvent.click(await screen.findByRole("option", { name: id }));
+      // The closing list gives the focus back to its picker first.
+      await waitFor(() => expect(picker).toHaveFocus());
+      linkGroup.mockImplementationOnce(async () => {
+        show(links);
+        return true;
+      });
+      await press(user, screen.getByRole("button", { name: "Link Service" }));
+    }
+
+    await link("db", ["web", "db"]);
+    expect(screen.getByRole("combobox")).toHaveFocus();
+    await link("api", ["web", "db", "api"]);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByRole("button", { name: "Unlink api" })).toHaveFocus();
   });
 });

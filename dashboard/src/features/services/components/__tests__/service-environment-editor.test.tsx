@@ -11,6 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
 import { menuItemIcons } from "@/test/menu-icons";
+import { press } from "@/test/press";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
@@ -4690,5 +4691,60 @@ describe("ServiceEnvironmentEditor empty cards start in edit mode (w35/006)", ()
       ).toBeEnabled(),
     );
     expect(within(vars).queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+});
+
+// Each press replaces the button it was made on, and the next Tab starts from
+// the control that follows, not from the top of the page. Edit goes to the
+// first control it opens, the add button: a Key would load its row's value.
+describe("ServiceEnvironmentEditor: where the keyboard goes (w3-routine/327)", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    fileNames = ["app.env", "token.txt"].map((name) => ({ id: name, name }));
+  });
+
+  it.each([
+    ["Environment Variables", varsCard, "Add variable", "Delete BETA"],
+    [
+      "Secret Files",
+      filesCard,
+      "Add secret file",
+      "Delete secret file token.txt",
+    ],
+  ])(
+    "%s: Edit goes to its add button, and Cancel and a finished save back to Edit",
+    async (_name, findCard, add, remove) => {
+      const user = userEvent.setup();
+      renderEditor({ service: null });
+      const card = within(await findCard());
+      const button = (name: string) => card.getByRole("button", { name });
+
+      await press(user, button("Edit"));
+      expect(button(add)).toHaveFocus();
+      expect(revealEnv).not.toHaveBeenCalled();
+      await press(user, button("Cancel"));
+      expect(button("Edit")).toHaveFocus();
+
+      await press(user, button("Edit"));
+      await press(user, button(remove));
+      expect(button("Undo")).toHaveFocus();
+      await press(user, button("Undo"));
+      expect(button(remove)).toHaveFocus();
+
+      await press(user, button(remove));
+      await press(user, button("Save"));
+      await waitFor(() => expect(button("Edit")).toHaveFocus());
+      expect(save).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("a new variable dropped with its row goes to the row now in its place, or to the last", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    const card = within(await varsCard());
+    await press(user, card.getByRole("button", { name: "Edit" }));
+    await press(user, card.getByRole("button", { name: "Add variable" }));
+    await press(user, card.getByRole("button", { name: "Delete" }));
+    expect(card.getByRole("button", { name: "Delete BETA" })).toHaveFocus();
   });
 });

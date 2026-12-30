@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type RefObject,
 } from "react";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -87,6 +88,7 @@ import {
   environmentCardCopy,
   type EnvironmentEditorCopy,
 } from "@/features/services/lib/env-lists";
+import { rowButton, useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useStableHandler } from "@/common/hooks/use-stable-handler";
 import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
@@ -985,6 +987,35 @@ export function EnvironmentEditor({
     );
   }, [editUnavailable, envKeys.length, secretFileNames.length, revision]);
 
+  // Each card's Edit, its add button, which stands there while it is edited,
+  // and its Save: the keyboard goes from one to the next.
+  const envEditRef = useRef<HTMLButtonElement>(null);
+  const envAddRef = useRef<HTMLButtonElement>(null);
+  const envSaveRef = useRef<HTMLButtonElement>(null);
+  const filesEditRef = useRef<HTMLButtonElement>(null);
+  const filesAddRef = useRef<HTMLButtonElement>(null);
+  const filesSaveRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useFocusNext();
+  function focusCard(card: EnvListKind) {
+    focusNext(() =>
+      card === "env"
+        ? (envEditRef.current ?? envAddRef.current)
+        : (filesEditRef.current ?? filesAddRef.current),
+    );
+  }
+  // A row's Delete gives way to its Undo, or leaves with a new row that held
+  // nothing.
+  function focusRow(card: EnvListKind, rowID: string) {
+    const [draft, list, add] =
+      card === "env"
+        ? [envDraft, envList, envAddRef]
+        : [filesDraft, filesList, filesAddRef];
+    const index = (draft?.rows ?? []).findIndex((row) => row.id === rowID);
+    focusNext(
+      () => rowButton(document.getElementById(list.id), index) ?? add.current,
+    );
+  }
+
   function setCardFlag(
     setter: React.Dispatch<React.SetStateAction<Record<EnvListKind, boolean>>>,
     card: EnvListKind,
@@ -1012,6 +1043,7 @@ export function EnvironmentEditor({
     );
     setCardFlag(setSaveError, "env", false);
     setCardFlag(setRestored, "env", false);
+    focusCard("env");
   }
 
   function beginFilesEdit() {
@@ -1028,6 +1060,7 @@ export function EnvironmentEditor({
     );
     setCardFlag(setSaveError, "files", false);
     setCardFlag(setRestored, "files", false);
+    focusCard("files");
   }
 
   // Render's `Ct` reset helper (`A`): when Cancel or Save leaves 0 rows on an
@@ -1430,6 +1463,7 @@ export function EnvironmentEditor({
       // The draft and its base survive a refusal. A revision conflict is never
       // retried with a fresher token: the user decides what to keep.
       setCardFlag(setSaveError, card, true);
+      focusNext(() => (card === "env" ? envSaveRef : filesSaveRef).current);
       toast.error(
         hasGraphQLErrorCode(err, "ENV_GROUP_REVISION_CONFLICT")
           ? t("services.environmentDraftStale")
@@ -1483,6 +1517,7 @@ export function EnvironmentEditor({
         );
       }
     }
+    focusCard(card);
     if (result.refreshFailed) {
       toast.warning(t("services.environmentSavedRefreshFailed"));
     }
@@ -1526,10 +1561,20 @@ export function EnvironmentEditor({
   // Each row's handlers keep one identity across renders and take the row
   // (or its id) back, so the memoized rows a keystroke leaves alone do not
   // re-render: only the row typed into does (w36/m1150).
-  const changeEnvRow = useStableHandler(updateEnvRow);
+  const changeEnvRow = useStableHandler(
+    (rowID: string, update: Partial<EnvDraftRow>) => {
+      updateEnvRow(rowID, update);
+      if ("deleted" in update) focusRow("env", rowID);
+    },
+  );
   const loadEnvValue = useStableHandler(loadValue);
   const pasteEnvRow = useStableHandler(pasteVariables);
-  const changeFileRow = useStableHandler(updateFileRow);
+  const changeFileRow = useStableHandler(
+    (rowID: string, update: Partial<SecretFileDraftRow>) => {
+      updateFileRow(rowID, update);
+      if ("deleted" in update) focusRow("files", rowID);
+    },
+  );
   const pasteFileRow = useStableHandler(pasteFiles);
   const loadFileContent = useStableHandler((row: SecretFileDraftRow) => {
     void loadContent(row, (err) => revealFailed("file", err));
@@ -1556,6 +1601,7 @@ export function EnvironmentEditor({
               onClick={() => {
                 if (restored.env) cancelEnvEdit();
                 if (restored.files) cancelFilesEdit();
+                focusCard(restored.env ? "env" : "files");
               }}
             >
               {t("services.environmentRestoredDiscard")}
@@ -1652,6 +1698,7 @@ export function EnvironmentEditor({
             {!envDraft ? (
               <PermissionTooltip reason={createReason}>
                 <Button
+                  ref={envEditRef}
                   size="sm"
                   // Neutral, as Render's is: the header's Manual Deploy is the
                   // screen's filled action, and while editing Save is.
@@ -1664,6 +1711,7 @@ export function EnvironmentEditor({
               </PermissionTooltip>
             ) : (
               <AddVariableMenu
+                addRef={envAddRef}
                 disabled={createDenied || cardsLoading}
                 reason={createReason}
                 onAdd={() => addVariable(false)}
@@ -1683,6 +1731,7 @@ export function EnvironmentEditor({
           envDraft && envDraft.rows.length > 0 ? (
             <CardSaveFooter
               card="env"
+              saveRef={envSaveRef}
               changeCount={envPatch.length}
               valid={isValidationClear(envValidation)}
               saving={savingCard === "env"}
@@ -1693,7 +1742,10 @@ export function EnvironmentEditor({
               choices={choices}
               mainChoice={mainChoiceFor("env")}
               minutesReason={minutesReason}
-              onCancel={cancelEnvEdit}
+              onCancel={() => {
+                cancelEnvEdit();
+                focusCard("env");
+              }}
               onCommit={(mode) => void commit("env", mode)}
               onPick={(mode) => setPicked((state) => ({ ...state, env: mode }))}
             />
@@ -1780,6 +1832,7 @@ export function EnvironmentEditor({
           !filesDraft && readRows.files > 0 && !errorKind ? (
             <PermissionTooltip reason={createReason}>
               <Button
+                ref={filesEditRef}
                 size="sm"
                 variant="outline"
                 disabled={editUnavailable || cardsLoading}
@@ -1792,6 +1845,7 @@ export function EnvironmentEditor({
             <>
               <PermissionTooltip reason={createReason}>
                 <Button
+                  ref={filesAddRef}
                   size="sm"
                   variant="outline"
                   disabled={createDenied || cardsLoading}
@@ -1830,6 +1884,7 @@ export function EnvironmentEditor({
           filesDraft && filesDraft.rows.length > 0 ? (
             <CardSaveFooter
               card="files"
+              saveRef={filesSaveRef}
               changeCount={filesPatch.length}
               valid={isValidationClear(filesValidation)}
               saving={savingCard === "files"}
@@ -1840,7 +1895,10 @@ export function EnvironmentEditor({
               choices={choices}
               mainChoice={mainChoiceFor("files")}
               minutesReason={minutesReason}
-              onCancel={cancelFilesEdit}
+              onCancel={() => {
+                cancelFilesEdit();
+                focusCard("files");
+              }}
               onCommit={(mode) => void commit("files", mode)}
               onPick={(mode) =>
                 setPicked((state) => ({ ...state, files: mode }))
@@ -2049,6 +2107,7 @@ const CARD_FOOTER_COPY: Record<
  */
 function CardSaveFooter({
   card,
+  saveRef,
   changeCount,
   valid,
   saving,
@@ -2064,6 +2123,7 @@ function CardSaveFooter({
   onPick,
 }: {
   card: EnvListKind;
+  saveRef: RefObject<HTMLButtonElement | null>;
   changeCount: number;
   valid: boolean;
   saving: boolean;
@@ -2121,6 +2181,7 @@ function CardSaveFooter({
                 {/* A choice's words wrap on a phone rather than
                     widen the bar or lose their end (w1/m700). */}
                 <Button
+                  ref={saveRef}
                   className="h-auto min-h-9 min-w-0 flex-1 rounded-r-none py-1.5 whitespace-normal @2xl/page:flex-none"
                   disabled={saveDisabled || mainBlocked != null}
                   onClick={() => onCommit(mainChoice.id)}
@@ -2166,6 +2227,7 @@ function CardSaveFooter({
           // saves only, as Render's (w1/m700).
           <PermissionTooltip reason={createReason}>
             <Button
+              ref={saveRef}
               className="flex-1 @2xl/page:flex-none"
               disabled={saveDisabled}
               onClick={() => onCommit(DeployMode.NoDeploy)}
@@ -2512,6 +2574,7 @@ function StagedDeleteRow({
       <div className="flex items-center gap-2">
         <Badge variant="outline">{t("services.environmentStagedDelete")}</Badge>
         <Button
+          data-row-button
           size="sm"
           variant="ghost"
           disabled={disabled}
@@ -2839,6 +2902,7 @@ const EnvDraftItem = memo(function EnvDraftItem({
         ) : null}
       </div>
       <Button
+        data-row-button
         size="icon"
         variant="ghost"
         className="col-start-2 row-start-1 @2xl/page:col-start-auto @2xl/page:row-start-auto"
@@ -2994,6 +3058,7 @@ const FileDraftItem = memo(function FileDraftItem({
           : t("services.secretFileViewContent")}
       </Button>
       <Button
+        data-row-button
         size="icon"
         variant="ghost"
         className="col-start-2 row-start-1 @2xl/page:col-start-auto @2xl/page:row-start-auto"
@@ -3029,6 +3094,7 @@ const FileDraftItem = memo(function FileDraftItem({
  * losing it (t004, 2026-12-20).
  */
 function AddVariableMenu({
+  addRef,
   disabled,
   reason,
   onAdd,
@@ -3037,6 +3103,7 @@ function AddVariableMenu({
   datastoreUrlScope,
   onAddDatastoreUrl,
 }: {
+  addRef: RefObject<HTMLButtonElement | null>;
   disabled: boolean;
   reason?: string;
   onAdd: () => void;
@@ -3055,6 +3122,7 @@ function AddVariableMenu({
         <div className="flex">
           <PermissionTooltip reason={reason}>
             <Button
+              ref={addRef}
               size="sm"
               variant="outline"
               className="rounded-r-none"

@@ -10,6 +10,7 @@ import {
   viewerCapabilities,
 } from "@/test/mocks/capabilities";
 import { UnsavedChangesProvider } from "@/common/providers/unsaved-changes-provider";
+import { press } from "@/test/press";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => {
   const actual =
@@ -1689,5 +1690,74 @@ describe("DiskSection", () => {
       expect(alert).toHaveTextContent(formatDateTime(completedAt) ?? "");
       expect(screen.getByRole("button", { name: /^restore$/i })).toBeEnabled();
     });
+  });
+});
+
+// Each press replaces the button it was made on, and the next Tab starts from
+// the control that follows, not from the top of the page.
+describe("DiskSection: where the keyboard goes (w3-routine/327)", () => {
+  const button = (name: string) => screen.getByRole("button", { name });
+  const renderDisk = () =>
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
+
+  it("Edit goes to Size, Cancel and a finished save back to Edit", async () => {
+    const user = userEvent.setup();
+    mockUseDisk.mockReturnValue(attached);
+    mockGrowDisk.mockResolvedValue(true);
+    renderDisk();
+
+    await press(user, button("Edit"));
+    expect(screen.getByRole("spinbutton")).toHaveFocus();
+    await user.tab();
+    expect(button("Cancel")).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(button("Edit")).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await user.clear(screen.getByRole("spinbutton"));
+    await user.type(screen.getByRole("spinbutton"), "30{Enter}");
+    expect(mockGrowDisk).toHaveBeenCalledWith("dsk-1", 30);
+    expect(button("Edit")).toHaveFocus();
+  });
+
+  it("Add Disk goes to Mount path, Cancel back to Add Disk, and an added disk to its Edit", async () => {
+    const user = userEvent.setup();
+    mockAddDisk.mockImplementation(async () => {
+      mockUseDisk.mockReturnValue(attached);
+      return true;
+    });
+    renderDisk();
+
+    await press(user, button("Add Disk"));
+    expect(screen.getByLabelText("Mount path")).toHaveFocus();
+    await press(user, button("Cancel"));
+    expect(button("Add Disk")).toHaveFocus();
+
+    await user.keyboard("{Enter}/var/data");
+    await press(user, button("Add Disk"));
+    expect(mockAddDisk).toHaveBeenCalled();
+    expect(button("Edit")).toHaveFocus();
+  });
+
+  it("a deleted disk goes to Add Disk", async () => {
+    const user = userEvent.setup();
+    mockUseDisk.mockReturnValue(attached);
+    mockDeleteDisk.mockImplementation(async () => {
+      mockUseDisk.mockReturnValue(noDisk);
+      return true;
+    });
+    renderDisk();
+
+    await press(user, screen.getByRole("button", { name: /delete disk/i }));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    await user.type(dialog.getByRole("textbox"), "sudo delete disk /var/data");
+    await press(user, dialog.getByRole("button", { name: /delete disk/i }));
+    await waitFor(() => expect(button("Add Disk")).toHaveFocus());
   });
 });

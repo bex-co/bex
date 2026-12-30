@@ -1,5 +1,5 @@
 import { RadioDot } from "@/common/components/radio-dot";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -7,6 +7,7 @@ import {
   type ReviewLineItem,
 } from "@/common/components/review-changes-dialog";
 import { useComputePlanFigures } from "@/common/hooks/use-compute-plan-figures";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   useCardRadioGroup,
@@ -58,6 +59,9 @@ export interface InstanceTypePickerProps {
   /** Leaves edit mode: Cancel, or a change the server accepted. True when the
    *  picker opens the deploy that change started, as on Render (w7/m1098). */
   onDone: (openingDeploy: boolean) => void;
+  /** An Edit button opened the picker: the chosen card gets the focus once the
+   *  plans are read, or Cancel when they cannot be. */
+  focusOnOpen?: boolean;
   /** The id of the legacy-Free notice above the picker, when one is shown. */
   describedBy?: string;
 }
@@ -80,6 +84,7 @@ export function InstanceTypePicker({
   autoscalingEnabled = false,
   preDeployCommand = null,
   onDone,
+  focusOnOpen = false,
   describedBy,
 }: InstanceTypePickerProps) {
   const { t } = useTranslations();
@@ -91,6 +96,13 @@ export function InstanceTypePicker({
   const [selected, setSelected] = useState<string | null>(currentPlan);
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  // The plan cards or, without them, the error and its Cancel.
+  const choicesRef = useRef<HTMLDivElement>(null);
+  useFocusNext(
+    focusOnOpen
+      ? () => choicesRef.current?.querySelector('button:not([tabindex="-1"])')
+      : undefined,
+  );
   const offered = offeredInstanceTypes(serviceType, instanceTypes);
   // A cron job is billed per second only while a run executes (w4/546).
   const runTimePricing = serviceType !== null && isCronType(serviceType);
@@ -106,7 +118,7 @@ export function InstanceTypePicker({
 
   if (error) {
     return (
-      <div className="space-y-4">
+      <div ref={choicesRef} className="space-y-4">
         <div className="py-6 text-center">
           <p className="mb-1 font-medium">
             {t("services.planPickerErrorTitle")}
@@ -230,6 +242,7 @@ export function InstanceTypePicker({
         <InstanceTypeGroupsSkeleton serviceType={serviceType} />
       ) : (
         <div
+          ref={choicesRef}
           role="radiogroup"
           aria-label={t("services.planPickerTitle")}
           aria-describedby={describedBy}

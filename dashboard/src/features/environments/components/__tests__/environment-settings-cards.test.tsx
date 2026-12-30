@@ -13,6 +13,7 @@ import {
   isolationGated,
   protectionGated,
 } from "@/features/environments/lib/settings";
+import { press } from "@/test/press";
 
 const navigate = vi.fn();
 const invalidate = vi.fn();
@@ -460,5 +461,62 @@ describe("EnvironmentDeleteCard (w1/m683)", () => {
     expect(
       screen.queryByRole("button", { name: "Delete environment" }),
     ).toBeNull();
+  });
+});
+
+// The button pressed goes, or turns off, and the next Tab starts from the
+// control that follows it, not from the top of the page.
+describe("where the keyboard goes in an edited card (w3-routine/327)", () => {
+  const button = (name: string) => screen.getByRole("button", { name });
+
+  it.each([
+    [
+      "Permissions",
+      <EnvironmentPermissionsCard environment={staging} gated={false} />,
+      /Default/,
+    ],
+    [
+      "Permissions of a protected one",
+      <EnvironmentPermissionsCard
+        environment={{ ...staging, protectedStatus: "protected" }}
+        gated={false}
+      />,
+      /Protected/,
+    ],
+    [
+      "Cross-Environment Connections",
+      <EnvironmentConnectionsCard
+        environment={staging}
+        projectName="shop"
+        gated={false}
+      />,
+      /Allowed/,
+    ],
+  ])(
+    "%s: Edit goes to the chosen option, Cancel back to Edit",
+    async (_name, card, chosen) => {
+      const user = userEvent.setup();
+      render(card);
+      await press(user, button("Edit"));
+      expect(screen.getByRole("radio", { name: chosen })).toHaveFocus();
+      await press(user, button("Cancel"));
+      expect(button("Edit")).toHaveFocus();
+    },
+  );
+
+  it("Name: Edit goes to the field, Cancel and a finished save back to Edit", async () => {
+    const user = userEvent.setup();
+    render(<EnvironmentNameCard environment={staging} />);
+    const field = screen.getByRole("textbox", { name: "Environment name" });
+    await press(user, button("Edit"));
+    expect(field).toHaveFocus();
+    await press(user, button("Cancel"));
+    expect(button("Edit")).toHaveFocus();
+
+    await press(user, button("Edit"));
+    await user.type(field, "-2");
+    await press(user, button("Save"));
+    expect(update).toHaveBeenCalledWith("evm-staging", { name: "staging-2" });
+    expect(button("Edit")).toHaveFocus();
   });
 });

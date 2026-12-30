@@ -82,14 +82,14 @@ export function EnvironmentSettingsPage() {
     ),
     permissions: (
       <EnvironmentPermissionsCard
-        key={environment.protectedStatus}
+        key={environment.id}
         environment={environment}
         gated={permissionsGated}
       />
     ),
     "cross-environment-connections": (
       <EnvironmentConnectionsCard
-        key={String(environment.networkIsolationEnabled)}
+        key={environment.id}
         environment={environment}
         projectName={loaded.projectName}
         gated={connectionsGated}

@@ -7,7 +7,7 @@ import {
   Pencil,
   TriangleAlert,
 } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type RefObject } from "react";
 
 import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import {
@@ -49,6 +49,7 @@ import { DiskRecentMetrics } from "@/features/services/components/disk-recent-me
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
 import { withNodes } from "@/common/lib/i18n-placeholder";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { LocalDateTime } from "@/common/components/local-time";
 import { useLocalDateTime } from "@/common/hooks/use-local-date";
@@ -170,6 +171,10 @@ export function DiskSection({
   const updateReason = diskActions("update_disk");
   const deleteReason = diskActions("delete_disk");
   const restoreReason = diskActions("restore_disk_snapshot");
+  // Adding or deleting the disk replaces the card its button was on.
+  const editRef = useRef<HTMLButtonElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useFocusNext();
 
   if (upgrade) {
     return (
@@ -225,6 +230,7 @@ export function DiskSection({
               />
             ) : (
               <AddDiskForm
+                addRef={addRef}
                 eligible={eligible}
                 ineligibleReason={ineligibleReason}
                 canCreate={canCreate}
@@ -232,7 +238,11 @@ export function DiskSection({
                 busy={mutations.busy}
                 addError={mutations.addError}
                 clearAddError={mutations.clearAddError}
-                onAdd={mutations.addDisk}
+                onAdd={async (input) => {
+                  const added = await mutations.addDisk(input);
+                  if (added) focusNext(() => editRef.current);
+                  return added;
+                }}
               />
             )}
           </CardContent>
@@ -267,6 +277,7 @@ export function DiskSection({
             <CardContent>
               <AttachedDisk
                 key={disk.id}
+                editRef={editRef}
                 disk={disk}
                 mutations={mutations}
                 canCreate={canCreate}
@@ -284,7 +295,11 @@ export function DiskSection({
           {canCreate ? (
             <DeleteDiskCard
               disk={disk}
-              onDelete={mutations.deleteDisk}
+              onDelete={async (id) => {
+                const deleted = await mutations.deleteDisk(id);
+                if (deleted) focusNext(() => addRef.current);
+                return deleted;
+              }}
               busy={mutations.busy}
               deleteReason={deleteReason}
             />
@@ -296,6 +311,7 @@ export function DiskSection({
 }
 
 function AddDiskForm({
+  addRef,
   eligible,
   ineligibleReason,
   canCreate,
@@ -305,6 +321,7 @@ function AddDiskForm({
   clearAddError,
   onAdd,
 }: {
+  addRef: RefObject<HTMLButtonElement | null>;
   eligible: boolean;
   /** Why the form is unavailable — shown in place of the invitation copy. */
   ineligibleReason: string;
@@ -320,6 +337,8 @@ function AddDiskForm({
   const [mountPath, setMountPath] = useState("");
   const [sizeGB, setSizeGB] = useState<number>(DISK_DEFAULT_SIZE_GB);
   const [invalid, setInvalid] = useState<string | null>(null);
+  const mountPathRef = useRef<HTMLInputElement>(null);
+  const focusNext = useFocusNext();
   // Checked as the size changes, as Render's form does: past 1 TB the field
   // sends the user to support before anything is sent.
   const sizeProblem = diskSizeError(sizeGB);
@@ -337,8 +356,11 @@ function AddDiskForm({
           canCreate ? (
             <PermissionTooltip reason={addReason}>
               <Button
+                ref={addRef}
                 onClick={() => {
-                  if (!addReason) setOpen(true);
+                  if (addReason) return;
+                  setOpen(true);
+                  focusNext(() => mountPathRef.current);
                 }}
                 disabled={!eligible || busy || !!addReason}
               >
@@ -368,6 +390,9 @@ function AddDiskForm({
       setOpen(false);
       setMountPath("");
       setSizeGB(DISK_DEFAULT_SIZE_GB);
+    } else {
+      // The reason stands under this field.
+      focusNext(() => mountPathRef.current);
     }
   };
 
@@ -382,6 +407,7 @@ function AddDiskForm({
           {t("services.diskMountPathHint")}
         </p>
         <Input
+          ref={mountPathRef}
           id="disk-mount-path"
           placeholder="/var/data"
           value={mountPath}
@@ -439,7 +465,10 @@ function AddDiskForm({
       <div className="flex gap-2">
         <Button
           variant="outline"
-          onClick={() => setOpen(false)}
+          onClick={() => {
+            setOpen(false);
+            focusNext(() => addRef.current);
+          }}
           disabled={busy}
         >
           {t("common.cancel")}
@@ -455,11 +484,13 @@ function AddDiskForm({
 }
 
 function AttachedDisk({
+  editRef,
   disk,
   mutations,
   canCreate,
   updateReason,
 }: {
+  editRef: RefObject<HTMLButtonElement | null>;
   disk: DiskView;
   mutations: ReturnType<typeof useDiskMutations>;
   canCreate: boolean;
@@ -484,6 +515,8 @@ function AttachedDisk({
 
   const sizeInputRef = useRef<HTMLInputElement>(null);
   const sizeControl = useCallback(() => sizeInputRef.current, []);
+  const growRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useFocusNext();
   useUnsavedChangesWarning(
     isDirty && !mutations.busy,
     t("services.diskSizeLabel"),
@@ -493,11 +526,13 @@ function AttachedDisk({
   const stopEditing = () => {
     setDraftSize(null);
     setEditing(false);
+    focusNext(() => editRef.current);
   };
 
   const grow = async () => {
     if (!canGrow) return;
     if (await mutations.growDisk(disk.id, Number(sizeText))) stopEditing();
+    else focusNext(() => growRef.current);
   };
 
   return (
@@ -582,7 +617,12 @@ function AttachedDisk({
                   {t("common.cancel")}
                 </Button>
                 <PermissionTooltip reason={updateReason}>
-                  <Button type="submit" size="sm" disabled={!canGrow}>
+                  <Button
+                    ref={growRef}
+                    type="submit"
+                    size="sm"
+                    disabled={!canGrow}
+                  >
                     {t("services.diskGrowAction")}
                   </Button>
                 </PermissionTooltip>
@@ -590,12 +630,15 @@ function AttachedDisk({
             ) : (
               <PermissionTooltip reason={updateReason}>
                 <Button
+                  ref={editRef}
                   type="button"
                   variant="ghost"
                   size="sm"
                   disabled={!!updateReason}
                   onClick={() => {
-                    if (!updateReason) setEditing(true);
+                    if (updateReason) return;
+                    setEditing(true);
+                    focusNext(() => sizeInputRef.current);
                   }}
                 >
                   <Pencil className="size-3.5" />

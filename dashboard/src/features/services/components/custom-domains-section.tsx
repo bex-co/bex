@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { shownName } from "@/common/lib/utils/shown-name";
 import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
@@ -65,6 +65,7 @@ import { CopyButton } from "@/common/components/copy-button";
 import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { PlanBillingLink } from "@/common/components/plan-billing-link";
 import { useDebounce } from "@/common/hooks/use-debounce";
+import { rowButton, useFocusNext } from "@/common/hooks/use-focus-next";
 import { usePagination } from "@/common/hooks/use-pagination";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SLOT } from "@/common/lib/translation-slot";
@@ -245,6 +246,29 @@ export function CustomDomainsSection({
   const sortDirection = (key: DomainSortKey) =>
     sort.key === key ? sort.direction : null;
 
+  // The row that opened the dialog goes with its domain.
+  const listRef = useRef<HTMLDivElement>(null);
+  const addRef = useRef<HTMLDivElement>(null);
+  const focusNext = useFocusNext();
+  const removeDomain = async (name: string, sibling?: string) => {
+    const before = pageRows.slice(
+      0,
+      pageRows.findIndex((row) => row.name === name),
+    );
+    const index = before.filter((row) => row.name !== sibling).length;
+    const removed = await deleteDomain(name, sibling);
+    if (removed) {
+      focusNext(
+        () =>
+          rowButton(listRef.current, index) ??
+          // None left, or none that the search matches.
+          listRef.current?.querySelector("input") ??
+          addRef.current?.querySelector("button, a"),
+      );
+    }
+    return removed;
+  };
+
   return (
     <Card>
       <CardHeader>
@@ -270,7 +294,7 @@ export function CustomDomainsSection({
           // Render's list: no domains, no list, and the Add button alone. The
           // first read draws none either, as in the page's loading frame, so
           // the sections below move at most once, when a list arrives (w1/288).
-          <div className="space-y-4">
+          <div ref={listRef} className="space-y-4">
             <DomainSearch value={query} onChange={search} />
             {rows.length === 0 ? (
               <div className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 rounded-md border px-4 py-6 text-sm">
@@ -325,7 +349,7 @@ export function CustomDomainsSection({
                         verifying={verifying === domain.name}
                         onVerify={(d) => verify([d])}
                         onViewDnsDetails={setDnsDetailsName}
-                        onDelete={deleteDomain}
+                        onDelete={removeDomain}
                         busy={busy}
                       />
                     ))}
@@ -349,7 +373,7 @@ export function CustomDomainsSection({
         ) : null}
         {/* Render puts "Add Custom Domain", or what replaces it, under the
             list and above the usage line (w4/849). */}
-        <div>
+        <div ref={addRef}>
           {ownerId && owner.refusal ? (
             <AddDomainRefused
               ownerId={ownerId}
@@ -529,6 +553,7 @@ function CustomDomainRow({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
+              data-row-button
               variant="ghost"
               size="icon-sm"
               disabled={busy}

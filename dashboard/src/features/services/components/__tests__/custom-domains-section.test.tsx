@@ -18,6 +18,7 @@ import type {
   AddedDomain,
 } from "@/features/services/hooks/use-custom-domains";
 import { PlainLink } from "@/test/mocks/router-link";
+import { press } from "@/test/press";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 import { CustomDomainCreateEligibilityReason } from "@/graphql/definitions";
@@ -2646,4 +2647,66 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
       }
     },
   );
+});
+
+// The row whose menu opened the dialog goes with its domain, and the next Tab
+// starts from the control that follows, not from the top of the page.
+describe("where the keyboard goes when a domain is removed (w3-routine/327)", () => {
+  const domain = (name: string): CustomDomainView => ({
+    ...verifiedDomain,
+    name,
+  });
+
+  it.each([
+    [
+      "a middle one, to the next row",
+      ["a.example.com", "b.example.com", "c.example.com"].map(domain),
+      "b.example.com",
+      ["a.example.com", "c.example.com"],
+      "Actions for c.example.com",
+    ],
+    [
+      "the last row, to the one above it",
+      ["a.example.com", "b.example.com"].map(domain),
+      "b.example.com",
+      ["a.example.com"],
+      "Actions for a.example.com",
+    ],
+    [
+      "one of a pair, to the row after both",
+      [apexDomain, wwwSiblingDomain, domain("zoo.example.com")],
+      "foo.com",
+      ["zoo.example.com"],
+      "Actions for zoo.example.com",
+    ],
+    [
+      "the only one, to Add Custom Domain",
+      [domain("a.example.com")],
+      "a.example.com",
+      [],
+      "Add Custom Domain",
+    ],
+  ])("%s", async (_name, domains, removed, left, next) => {
+    mockUseCustomDomains.mockReturnValue(domainsResult(domains));
+    mockDeleteDomain.mockImplementation(async () => {
+      mockUseCustomDomains.mockReturnValue(
+        domainsResult(domains.filter(({ name }) => left.includes(name))),
+      );
+      return true;
+    });
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+    const dialog = within(await openRemoval(user, removed));
+    await user.type(
+      dialog.getByLabelText("Sudo Command"),
+      `sudo remove ${removed}`,
+    );
+    await press(
+      user,
+      dialog.getByRole("button", { name: /^Remove Custom Domains?$/ }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: next })).toHaveFocus(),
+    );
+  });
 });

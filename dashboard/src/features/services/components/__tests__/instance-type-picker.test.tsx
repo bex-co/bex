@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -10,6 +16,7 @@ import {
 } from "@tanstack/react-router";
 import { ComputePlanSection } from "@/features/services/components/compute-plan-section";
 import type { InstanceTypeView } from "@/features/services/hooks/use-instance-types";
+import { press } from "@/test/press";
 
 const instanceTypesState: {
   instanceTypes: InstanceTypeView[];
@@ -709,5 +716,41 @@ describe("InstanceTypePicker group notes", () => {
     expect(skeleton).not.toBeNull();
     expect(skeleton).toHaveTextContent(FREE_NOTE);
     expect(skeleton).toHaveTextContent(PAID_NOTE);
+  });
+});
+
+// Each press replaces the button it was made on, and the next Tab starts from
+// the control that follows, not from the top of the page.
+describe("where the keyboard goes in Edit (w3-routine/327)", () => {
+  const edit = () => screen.getByRole("button", { name: "Edit" });
+
+  it("goes to the current plan, and back to Edit on Cancel and a finished save", async () => {
+    const user = userEvent.setup();
+    await renderPicker("standard");
+    await press(user, await screen.findByRole("button", { name: "Cancel" }));
+    expect(edit()).toHaveFocus();
+
+    await press(user, edit());
+    expect(screen.getByRole("radio", { name: /Standard/ })).toHaveFocus();
+
+    await user.keyboard("{ArrowRight}");
+    await press(user, screen.getByRole("button", { name: "Save" }));
+    await press(
+      user,
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Update compute",
+      }),
+    );
+    expect(updatePlan).toHaveBeenCalled();
+    await waitFor(() => expect(edit()).toHaveFocus());
+  });
+
+  it("goes to Cancel when the plans cannot be read", async () => {
+    instanceTypesState.error = new Error("no plans");
+    const user = userEvent.setup();
+    await renderPicker("standard");
+    await press(user, screen.getByRole("button", { name: "Cancel" }));
+    await press(user, edit());
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
   });
 });

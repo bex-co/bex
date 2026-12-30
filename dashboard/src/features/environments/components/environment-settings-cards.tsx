@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { Loader2, Pencil, Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
@@ -23,6 +23,7 @@ import {
   mutationErrorMessage,
 } from "@/common/lib/graphql-error";
 import { isInvalidLabel } from "@/common/lib/utils/resource-label";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -79,10 +80,12 @@ function EditActions({
 }
 
 function EditButton({
+  ref,
   reason,
   onClick,
   variant = "outline",
 }: {
+  ref: RefObject<HTMLButtonElement | null>;
   reason?: string;
   onClick: () => void;
   variant?: "outline" | "ghost";
@@ -91,6 +94,7 @@ function EditButton({
   return (
     <PermissionTooltip reason={reason}>
       <Button
+        ref={ref}
         type="button"
         variant={variant}
         size="sm"
@@ -122,6 +126,8 @@ export function EnvironmentNameCard({
   const fieldId = useId();
   const errorId = `${fieldId}-error`;
   const inputRef = useRef<HTMLInputElement>(null);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useFocusNext();
   const router = useRouter();
   const { update, saving } = useUpdateEnvironment();
   const [editing, setEditing] = useState(false);
@@ -141,6 +147,7 @@ export function EnvironmentNameCard({
     setEditing(false);
     setFieldError(null);
     setCardError(null);
+    focusNext(() => editRef.current);
   }
 
   async function save() {
@@ -153,6 +160,7 @@ export function EnvironmentNameCard({
     if (isInvalidLabel(draft)) return;
     setFieldError(null);
     const result = await update(environment.id, { name });
+    focusNext(() => (result.ok ? editRef.current : inputRef.current));
     if (result.ok) {
       setEditing(false);
       // The document title (`<project> / <env> / Settings`) is the loader's.
@@ -188,7 +196,7 @@ export function EnvironmentNameCard({
           </CardDescription>
           {editing ? null : (
             <CardAction>
-              <EditButton reason={reason} onClick={startEdit} />
+              <EditButton ref={editRef} reason={reason} onClick={startEdit} />
             </CardAction>
           )}
         </CardHeader>
@@ -308,6 +316,8 @@ function useChoiceEdit<T extends string>(
   environmentId: string,
   current: T,
   patch: (value: T) => EnvironmentPatch,
+  formRef: RefObject<HTMLFormElement | null>,
+  editRef: RefObject<HTMLButtonElement | null>,
 ) {
   const { t } = useTranslations();
   const { update, saving } = useUpdateEnvironment();
@@ -315,6 +325,7 @@ function useChoiceEdit<T extends string>(
   const [choice, setChoice] = useState<T>(current);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const focusNext = useFocusNext();
 
   return {
     editing,
@@ -329,17 +340,24 @@ function useChoiceEdit<T extends string>(
       setChoice(current);
       setError(null);
       setEditing(true);
+      focusNext(() => formRef.current?.querySelector("input:checked"));
     },
     cancel() {
       setEditing(false);
       setConfirming(false);
       setChoice(current);
       setError(null);
+      focusNext(() => editRef.current);
     },
     async save() {
       setConfirming(false);
       setError(null);
       const result = await update(environmentId, patch(choice));
+      focusNext(() =>
+        result.ok
+          ? editRef.current
+          : formRef.current?.querySelector('[type="submit"]'),
+      );
       if (result.ok) setEditing(false);
       else
         setError(
@@ -371,9 +389,11 @@ function ProPlanGate({ text }: { text: string }) {
 
 /** A choice card's Cancel · Save while editing, else its Edit. */
 function ChoiceActions({
+  editRef,
   edit,
   unchanged,
 }: {
+  editRef: RefObject<HTMLButtonElement | null>;
   edit: {
     editing: boolean;
     saving: boolean;
@@ -389,7 +409,7 @@ function ChoiceActions({
       onCancel={edit.cancel}
     />
   ) : (
-    <EditButton variant="ghost" onClick={edit.startEdit} />
+    <EditButton ref={editRef} variant="ghost" onClick={edit.startEdit} />
   );
 }
 
@@ -411,9 +431,15 @@ export function EnvironmentPermissionsCard({
   const { t } = useTranslations();
   const current: Protection =
     environment.protectedStatus === "protected" ? "protected" : "unprotected";
-  const edit = useChoiceEdit(environment.id, current, (protectedStatus) => ({
-    protectedStatus,
-  }));
+  const formRef = useRef<HTMLFormElement>(null);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const edit = useChoiceEdit(
+    environment.id,
+    current,
+    (protectedStatus) => ({ protectedStatus }),
+    formRef,
+    editRef,
+  );
   const [before, after] = aroundPlaceholder(
     t("environments.permissionsProtectedBody", {
       protectedEnvironment: PLACEHOLDER_SENTINEL,
@@ -427,6 +453,7 @@ export function EnvironmentPermissionsCard({
       </CardHeader>
       <CardContent className="space-y-4">
         <form
+          ref={formRef}
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
@@ -464,6 +491,7 @@ export function EnvironmentPermissionsCard({
             actions={
               gated ? null : (
                 <ChoiceActions
+                  editRef={editRef}
                   edit={edit}
                   unchanged={edit.choice === current}
                 />
@@ -492,6 +520,7 @@ export function EnvironmentPermissionsCard({
         cancelLabel={t("environments.cancel")}
         confirmLabel={t("environments.removeRestrictionsConfirm")}
         onConfirm={() => void edit.save()}
+        returnFocusRef={editRef}
       />
     </Card>
   );
@@ -517,9 +546,15 @@ export function EnvironmentConnectionsCard({
   const current: Connections = environment.networkIsolationEnabled
     ? "blocked"
     : "allowed";
-  const edit = useChoiceEdit(environment.id, current, (choice) => ({
-    networkIsolationEnabled: choice === "blocked",
-  }));
+  const formRef = useRef<HTMLFormElement>(null);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const edit = useChoiceEdit(
+    environment.id,
+    current,
+    (choice) => ({ networkIsolationEnabled: choice === "blocked" }),
+    formRef,
+    editRef,
+  );
 
   return (
     <Card>
@@ -528,6 +563,7 @@ export function EnvironmentConnectionsCard({
       </CardHeader>
       <CardContent className="space-y-4">
         <form
+          ref={formRef}
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
@@ -553,6 +589,7 @@ export function EnvironmentConnectionsCard({
             actions={
               gated ? null : (
                 <ChoiceActions
+                  editRef={editRef}
                   edit={edit}
                   unchanged={edit.choice === current}
                 />
@@ -580,6 +617,7 @@ export function EnvironmentConnectionsCard({
         pending={edit.saving}
         error={null}
         onConfirm={() => void edit.save()}
+        returnFocusRef={editRef}
       />
     </Card>
   );

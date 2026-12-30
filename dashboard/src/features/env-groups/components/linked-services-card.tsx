@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { shownName } from "@/common/lib/utils/shown-name";
 import { serviceMatchesGroupScope } from "@/features/env-groups/lib/scope";
 import {
@@ -27,6 +27,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
+import { rowButton, useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import {
@@ -87,9 +88,27 @@ export function LinkedServicesCard({
   // (w1/214).
   const pending = !error && (servicesLoading || !scopeReady);
 
+  // Link and Unlink turn off while they work, and an unlinked row leaves.
+  const pickerRef = useRef<HTMLButtonElement>(null);
+  const linkRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const focusNext = useFocusNext();
+
   async function handleLink() {
     if (!selected) return;
-    if (await linkGroup(group.id, selected)) setSelected("");
+    const linked = await linkGroup(group.id, selected);
+    if (linked) setSelected("");
+    focusNext(() =>
+      linked
+        ? // No picker is left once every service is linked.
+          (pickerRef.current ?? rowButton(listRef.current, Infinity))
+        : linkRef.current,
+    );
+  }
+
+  async function handleUnlink(serviceId: string, index: number) {
+    await unlinkGroup(group.id, serviceId);
+    focusNext(() => rowButton(listRef.current, index) ?? pickerRef.current);
   }
 
   return (
@@ -115,6 +134,7 @@ export function LinkedServicesCard({
               disabled={busy || pending || linkReason != null}
             >
               <SelectTrigger
+                ref={pickerRef}
                 aria-label={t("envGroups.selectService")}
                 className="min-w-56"
               >
@@ -130,6 +150,7 @@ export function LinkedServicesCard({
             </Select>
             <PermissionTooltip reason={linkReason}>
               <Button
+                ref={linkRef}
                 size="sm"
                 disabled={!selected || busy || linkReason != null}
                 onClick={() => void handleLink()}
@@ -150,8 +171,8 @@ export function LinkedServicesCard({
             {t("envGroups.noLinkedServices")}
           </div>
         ) : (
-          <ul className={LINKED_SERVICES_LIST_CLASS}>
-            {group.serviceLinks.map((serviceId) => {
+          <ul ref={listRef} className={LINKED_SERVICES_LIST_CLASS}>
+            {group.serviceLinks.map((serviceId, index) => {
               const service = byId.get(serviceId);
               const serviceRow = service ? toServiceRow(service) : null;
               const label = shownName(service?.name, serviceId);
@@ -205,10 +226,11 @@ export function LinkedServicesCard({
                   </div>
                   <PermissionTooltip reason={linkReason}>
                     <Button
+                      data-row-button
                       variant="ghost"
                       size="sm"
                       disabled={busy || linkReason != null}
-                      onClick={() => void unlinkGroup(group.id, serviceId)}
+                      onClick={() => void handleUnlink(serviceId, index)}
                       aria-label={t("envGroups.unlinkServiceAria", {
                         name: label,
                       })}

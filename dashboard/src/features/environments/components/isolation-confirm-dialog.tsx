@@ -1,5 +1,8 @@
 import { Loader2 } from "lucide-react";
-import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import {
+  ConfirmDialog,
+  type ConfirmDialogProps,
+} from "@/common/components/confirm-dialog";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { useTranslations } from "@/common/hooks/use-translations";
 
@@ -21,6 +24,7 @@ export function IsolationConfirmDialog({
   pending,
   error,
   onConfirm,
+  returnFocusRef,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -32,6 +36,7 @@ export function IsolationConfirmDialog({
   /** The refusal of the last attempt, shown in the dialog. */
   error: string | null;
   onConfirm: () => void;
+  returnFocusRef?: ConfirmDialogProps["returnFocusRef"];
 }) {
   const { t } = useTranslations();
   return (
@@ -60,6 +65,7 @@ export function IsolationConfirmDialog({
       pending={pending}
       closeOnConfirm={false}
       onConfirm={onConfirm}
+      returnFocusRef={returnFocusRef}
     >
       <div className="space-y-3 text-sm">
         {restrict ? (
