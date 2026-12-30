@@ -193,16 +193,19 @@ func ServiceListRefusal(found, arguments error, sep, id string) error {
 	return found
 }
 
-// RelayedPageLimit is zero's OptionalPageLimit on a tool whose Render handler
+// RelayedPageLimit is zero's PageLimitOrDefault on a tool whose Render handler
 // forwards `limit` to a REST list: one outside 0-100 answers that list's
 // refusal, relayed, `received response code 400: invalid limit: negative` or
-// `… too large` (read live 2026-12-28, w6/453, w6/476).
-func RelayedPageLimit(zero core.ZeroLimit, limit *int) (int, bool, error) {
-	n, set, err := zero.OptionalPageLimit(limit)
+// `… too large` (read live 2026-12-28, w6/453, w6/476). An omitted one is not
+// forwarded, so the REST list's 20 stands whatever default the tool's schema
+// declares: `list_deploys` declares 10 and lists 20 (read live 2026-12-28 and
+// 2026-12-30, w6/499).
+func RelayedPageLimit(zero core.ZeroLimit, limit *int) (int, error) {
+	n, err := zero.PageLimitOrDefault(limit)
 	if err != nil {
-		return 0, set, RelayedRefusal(core.BadRequestSentence(core.LimitRangeSentence(int64(*limit), core.MaxPageLimit, core.ZeroLimitSentence)))
+		return 0, RelayedRefusal(core.BadRequestSentence(core.LimitRangeSentence(int64(*limit), core.MaxPageLimit, core.ZeroLimitSentence)))
 	}
-	return n, set, nil
+	return n, nil
 }
 
 // TruncatedNumber is a JSON number as the Render handlers that read one with

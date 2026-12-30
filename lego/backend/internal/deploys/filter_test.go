@@ -553,14 +553,15 @@ func mcpResultText(res *mcp.CallToolResult) string {
 	return text
 }
 
-// TestMCPListDeploysPagination covers t004's intentional behavior change: the
-// tool now defaults to a 10-deploy page (Render's own MCP tool's default)
-// instead of the full history, and pages via the result's cursor. A limit
+// TestMCPListDeploysPagination: with no limit, or a blank cursor alone, the
+// tool lists 20 deploys, as Render's does: its schema declares 10, but its
+// handler forwards no limit and the REST list's 20 stands (read live
+// 2026-12-28, w6/499). The rest is paged by the result's cursor. A limit
 // outside Render's 1-100 is refused, as REST refuses it (w37/m978).
 func TestMCPListDeploysPagination(t *testing.T) {
 	ds := newFakeStore()
 	base := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-	for i := 1; i <= 12; i++ {
+	for i := 1; i <= 22; i++ {
 		d := store.Deploy{
 			ID: fmt.Sprintf("dep-%02d", i), AppID: "srv-1", Trigger: store.TriggerAPI,
 			Status: store.DeployLive, CreatedAt: base.Add(time.Duration(i) * time.Minute),
@@ -570,10 +571,13 @@ func TestMCPListDeploysPagination(t *testing.T) {
 	svc, _ := newService(ds, sampleApp("web", "srv-1"))
 	cs := newMCPSession(t, svc)
 
-	// No limit ⇒ Render's default page of 10, newest first, cursor = last item.
-	page := callListDeploys(t, cs, map[string]any{"serviceId": "web"})
-	if len(page.Deploys) != 10 || page.Deploys[0].ID != "dep-12" || page.Cursor != "dep-03" {
-		t.Fatalf("default page = %d deploys, cursor %q; want 10 ending at cursor dep-03", len(page.Deploys), page.Cursor)
+	// No limit ⇒ Render's page of 20, newest first, cursor = last item.
+	var page listDeploysPage
+	for _, args := range []map[string]any{{"serviceId": "web", "cursor": ""}, {"serviceId": "web"}} {
+		page = callListDeploys(t, cs, args)
+		if len(page.Deploys) != 20 || page.Deploys[0].ID != "dep-22" || page.Cursor != "dep-03" {
+			t.Fatalf("page of %v = %d deploys, cursor %q; want 20 ending at cursor dep-03", args, len(page.Deploys), page.Cursor)
+		}
 	}
 
 	// The cursor fetches the remainder; its own cursor then ends the walk with
@@ -594,8 +598,8 @@ func TestMCPListDeploysPagination(t *testing.T) {
 	if page = callListDeploys(t, cs, map[string]any{"serviceId": "web", "limit": 1}); len(page.Deploys) != 1 {
 		t.Errorf("limit 1 = %d deploys", len(page.Deploys))
 	}
-	if page = callListDeploys(t, cs, map[string]any{"serviceId": "web", "limit": 100}); len(page.Deploys) != 12 {
-		t.Errorf("limit 100 = %d deploys, want all 12", len(page.Deploys))
+	if page = callListDeploys(t, cs, map[string]any{"serviceId": "web", "limit": 100}); len(page.Deploys) != 22 {
+		t.Errorf("limit 100 = %d deploys, want all 22", len(page.Deploys))
 	}
 	// One outside it answers REST's refusal, relayed as Render's tool relays it
 	// (w6/476), never the default page or one clamped to the cap.

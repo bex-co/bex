@@ -41,11 +41,11 @@ import (
 // listDeploysArgs is list_deploys' input — Render keys deploy tools on
 // serviceId, like every other single-service tool. Limit/Cursor (w2/m31)
 // match Render's own MCP tool's pagination knobs (render-oss/render-mcp-server
-// pkg/deploy/tools.go: limit default 10, declared mcp.Min(1), mcp.Max(100) and
-// forwarded to its REST API, which refuses one outside 0-100; cursor from the
-// previous result). Limit is a pointer so an explicit 0 is told from an
-// omitted one (w37/m978), and a number, not an integer, since Render's handler
-// drops a fraction (w6/476).
+// pkg/deploy/tools.go: limit declared mcp.Min(1), mcp.Max(100) and forwarded to
+// its REST API, which refuses one outside 0-100; cursor from the previous
+// result). Limit is a pointer so an explicit 0 is told from an omitted one
+// (w37/m978), and a number, not an integer, since Render's handler drops a
+// fraction (w6/476).
 type listDeploysArgs struct {
 	ServiceID      string   `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	Statuses       []string `json:"status,omitempty" jsonschema:"include deploys in any of these Render lifecycle statuses"`
@@ -55,7 +55,7 @@ type listDeploysArgs struct {
 	UpdatedAfter   *string  `json:"updatedAfter,omitempty" jsonschema:"include deploys updated after this RFC3339 timestamp"`
 	FinishedBefore *string  `json:"finishedBefore,omitempty" jsonschema:"include deploys finished before this RFC3339 timestamp"`
 	FinishedAfter  *string  `json:"finishedAfter,omitempty" jsonschema:"include deploys finished after this RFC3339 timestamp"`
-	Limit          *float64 `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 10)"`
+	Limit          *float64 `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the previous list_deploys result); omit for the first page"`
 }
 
@@ -121,7 +121,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_deploys",
 		Title:       "List deploys",
-		Description: "List a service's deploy history, newest first, with Render lifecycle status and created/updated/finished timestamp filters. Returns Render's text: a JSON array of up to `limit` deploys (default 10), then `cursor: <id>` — pass it back as cursor to fetch the next page; an empty page (`[]`, cursor \"\") means the end.",
+		Description: "List a service's deploy history, newest first, with Render lifecycle status and created/updated/finished timestamp filters. Returns Render's text: a JSON array of up to `limit` deploys (default 20), then `cursor: <id>` — pass it back as cursor to fetch the next page; an empty page (`[]`, cursor \"\") means the end.",
 		InputSchema: mcputil.InputSchema[listDeploysArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeploysArgs) (*mcp.CallToolResult, any, error) {
 		// Authorize first, so a denied caller leaves its row; the As seam names
@@ -131,19 +131,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// The two arguments Render's tool forwards to its REST list answer that
 		// list's refusal, relayed, the cursor's first, and both before the
 		// service (read live 2026-12-28, w6/476, w6/477).
-		limit, set, refusal := mcputil.RelayedPageLimit(core.ZeroFirstThousand, mcputil.TruncatedNumber(in.Limit))
+		limit, refusal := mcputil.RelayedPageLimit(core.ZeroFirstThousand, mcputil.TruncatedNumber(in.Limit))
 		if err := core.CheckBareCursor(in.Cursor, nil, ids.Deploy); err != nil {
 			refusal = mcputil.RelayedRefusal(err)
 		}
 		if err := mcputil.ServiceListRefusal(found, refusal, " ", in.ServiceID); err != nil {
 			return nil, nil, err
-		}
-		// Render's own tool's default page of 10 when unset (w2/m31: an agent
-		// polling a long-lived service should not re-fetch hundreds of deploys
-		// per call; page with cursor), and REST's first 1000 for a zero
-		// (w6/m1164).
-		if !set {
-			limit = 10
 		}
 		// The status and the times are bex's own: they keep FilterOf's words
 		// and wait for the service.

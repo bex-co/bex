@@ -161,7 +161,7 @@ func (in listEventsArgs) filter(since, until time.Time) (Filter, error) {
 	if _, err := core.DecodeKeysetCursor(in.Cursor); err != nil {
 		return Filter{}, mcputil.RelayedRefusal(err)
 	}
-	limit, _, err := mcputil.RelayedPageLimit(core.ZeroFirstThousand, mcputil.TruncatedNumber(in.Limit))
+	limit, err := mcputil.RelayedPageLimit(core.ZeroFirstThousand, mcputil.TruncatedNumber(in.Limit))
 	if err != nil {
 		return Filter{}, err
 	}
