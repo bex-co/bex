@@ -18,8 +18,9 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"maps"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -80,7 +81,7 @@ func (s *Server) runGraphQLOn(ctx context.Context, schema graphql.Schema, body g
 // admits and a resolver would misread, one check at a time.
 func graphqlArgumentErrors(schema graphql.Schema, doc *ast.Document, body graphqlRequestBody) []gqlerrors.FormattedError {
 	op := selectGraphQLOperation(operationDefinitions(doc), body.OperationName)
-	if errs := booleanVariableErrors(schema, op, body.Variables); len(errs) > 0 {
+	if errs := scalarVariableErrors(schema, op, body.Variables); len(errs) > 0 {
 		return errs
 	}
 	if errs := nullPartialUpdateErrors(doc, op, body.Variables); len(errs) > 0 {
@@ -221,15 +222,25 @@ func nullInputFields(arg *ast.Argument, fields []string, vars map[string]any) []
 	return out
 }
 
-// booleanVariableErrors refuses a variable that reaches a Boolean with a value
-// that is not a JSON boolean or null. graphql-go's Boolean reads a variable
-// with its coerceBool, which takes any string but "", "0" and "false" (and any
-// number but 0) as true, so {enabled: "bogus"} enabled maintenance mode where
-// REST and MCP refuse it (w2/118). A Boolean literal in the document is
-// already strict; this makes variables the same, for every Boolean argument
-// and input field, through lists and input objects, without changing the
-// schema.
-func booleanVariableErrors(schema graphql.Schema, op *ast.OperationDefinition, vars map[string]any) []gqlerrors.FormattedError {
+// strictScalars holds the scalars whose variables bex reads more strictly than
+// graphql-go does, each with the decoded JSON it takes. A literal in the
+// document is already held to its type, but a variable is coerced: Boolean
+// takes any string but "", "0" and "false" (and any number but 0) as true, so
+// {enabled: "bogus"} enabled maintenance mode (w2/118), and Int cuts a
+// fraction off, so a disk grown to 1.5 GB answered success at 1 (w3-routine/326).
+// REST and MCP refuse both.
+var strictScalars = map[*graphql.Scalar]func(any) bool{
+	graphql.Boolean: func(v any) bool { _, ok := v.(bool); return ok },
+	// 2.0 and 1e2 are whole. graphql-go refuses one outside 32 bits.
+	graphql.Int: func(v any) bool { n, ok := v.(float64); return ok && n == math.Trunc(n) },
+}
+
+// scalarVariableErrors refuses a variable that reaches one of strictScalars
+// with a value it does not take, in every argument and input field, through
+// lists and input objects, without changing the schema. Null and a variable
+// left out pass. As every refusal does, it names the place and what that
+// takes, never the value (docs/ADR006-bex-api.md).
+func scalarVariableErrors(schema graphql.Schema, op *ast.OperationDefinition, vars map[string]any) []gqlerrors.FormattedError {
 	if op == nil {
 		return nil
 	}
@@ -239,79 +250,47 @@ func booleanVariableErrors(schema graphql.Schema, op *ast.OperationDefinition, v
 			continue
 		}
 		name := def.Variable.Name.Value
-		value, given := vars[name]
-		if !given {
-			continue
-		}
-		if bad, found := nonBooleanIn(schema, def.Type, value); found {
-			shown, _ := json.Marshal(bad)
+		if reason := misreadScalar(graphqlInputType(&schema, def.Type), vars[name]); reason != "" {
 			errs = append(errs, gqlerrors.FormatError(validationError(
-				fmt.Sprintf(`Variable "$%s" got invalid value %s; Expected type Boolean.`, name, shown), def)))
+				fmt.Sprintf("Variable \"$%s\" has an invalid value.\n%s", name, reason), def)))
 		}
 	}
 	return errs
 }
 
-// nonBooleanIn finds a value of value, read as the variable type t, that a
-// Boolean position would take and is neither a boolean nor null.
-func nonBooleanIn(schema graphql.Schema, t ast.Type, value any) (any, bool) {
-	switch t := t.(type) {
-	case *ast.NonNull:
-		return nonBooleanIn(schema, t.Type, value)
-	case *ast.List:
-		if items, ok := value.([]any); ok {
-			for _, item := range items {
-				if bad, found := nonBooleanIn(schema, t.Type, item); found {
-					return bad, true
-				}
-			}
-			return nil, false
-		}
-		return nonBooleanIn(schema, t.Type, value)
-	case *ast.Named:
-		if t.Name != nil {
-			if typ := schema.Type(t.Name.Value); typ != nil {
-				return nonBooleanInType(typ, value)
-			}
-		}
+// misreadScalar is why v, a decoded JSON value of type t, holds a value one of
+// strictScalars does not take, in graphql-go's words for a value it refuses
+// itself (`In field "sizeGB": Expected type "Int".`); "" when it holds none.
+func misreadScalar(t graphql.Input, v any) string {
+	if v == nil {
+		return ""
 	}
-	return nil, false
-}
-
-// nonBooleanInType is nonBooleanIn for a type already resolved.
-func nonBooleanInType(t graphql.Type, value any) (any, bool) {
-	switch t := t.(type) {
-	case *graphql.NonNull:
-		return nonBooleanInType(t.OfType, value)
+	switch t := graphql.GetNullable(t).(type) {
 	case *graphql.List:
-		if items, ok := value.([]any); ok {
-			for _, item := range items {
-				if bad, found := nonBooleanInType(t.OfType, item); found {
-					return bad, true
-				}
-			}
-			return nil, false
-		}
-		return nonBooleanInType(t.OfType, value)
-	case *graphql.Scalar:
-		if _, ok := value.(bool); ok || value == nil || t != graphql.Boolean {
-			return nil, false
-		}
-		return value, true
-	case *graphql.InputObject:
-		fields, ok := value.(map[string]any)
+		items, ok := v.([]any)
 		if !ok {
-			return nil, false
+			return misreadScalar(t.OfType, v)
 		}
-		for fieldName, field := range t.Fields() {
-			if fv, given := fields[fieldName]; given {
-				if bad, found := nonBooleanInType(field.Type, fv); found {
-					return bad, true
+		for i, item := range items {
+			if reason := misreadScalar(t.OfType, item); reason != "" {
+				return fmt.Sprintf("In element #%d: %s", i+1, reason)
+			}
+		}
+	case *graphql.Scalar:
+		if takes := strictScalars[t]; takes != nil && !takes(v) {
+			return fmt.Sprintf("Expected type %q.", t.Name())
+		}
+	case *graphql.InputObject:
+		given, _ := v.(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(given)) {
+			if field := t.Fields()[name]; field != nil {
+				if reason := misreadScalar(field.Type, given[name]); reason != "" {
+					return fmt.Sprintf("In field %q: %s", name, reason)
 				}
 			}
 		}
 	}
-	return nil, false
+	return ""
 }
 
 // graphqlValidationRules is graphql-go's specified rule set with its two

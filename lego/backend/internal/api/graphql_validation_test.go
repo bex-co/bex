@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,6 +38,7 @@ import (
 	"github.com/graphql-go/graphql/language/printer"
 	"github.com/graphql-go/graphql/language/visitor"
 	"github.com/graphql-go/graphql/testutil"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // TestGraphQLValidationIsBounded: graphql-go validates a document after every
@@ -453,77 +455,197 @@ func spreadFragments(sel *ast.SelectionSet, fragments map[string]*ast.FragmentDe
 	return names
 }
 
-// bogusAtBooleans is a value of t with a string at every Boolean position it
-// reaches (through lists and input objects), or false when it reaches none.
-func bogusAtBooleans(t graphql.Type) (any, bool) {
+// valueAt is a value of t with v at every position it reaches (through lists
+// and input objects) that takes a scalar, or false when it reaches none.
+func valueAt(t graphql.Type, scalar *graphql.Scalar, v any) (any, bool) {
 	switch t := t.(type) {
 	case *graphql.NonNull:
-		return bogusAtBooleans(t.OfType)
+		return valueAt(t.OfType, scalar, v)
 	case *graphql.List:
-		v, ok := bogusAtBooleans(t.OfType)
-		return []any{v}, ok
+		item, ok := valueAt(t.OfType, scalar, v)
+		return []any{item}, ok
 	case *graphql.Scalar:
-		return "bogus", t == graphql.Boolean
+		return v, t == scalar
 	case *graphql.InputObject:
-		out, any := map[string]any{}, false
+		out, reaches := map[string]any{}, false
 		for name, f := range t.Fields() {
-			if v, ok := bogusAtBooleans(f.Type); ok {
-				out[name], any = v, true
+			if fv, ok := valueAt(f.Type, scalar, v); ok {
+				out[name], reaches = fv, true
 			}
 		}
-		return out, any
+		return out, reaches
 	}
 	return nil, false
 }
 
-// TestGraphQLRefusesANonBooleanForEveryBooleanVariable is w2/118: graphql-go
-// reads a string variable for a Boolean as true, so setMaintenanceMode took
-// {enabled: "bogus"} as "on". Every argument of every query and mutation that
-// reaches a Boolean refuses a string, a number and an object, and takes true,
-// false and null.
-func TestGraphQLRefusesANonBooleanForEveryBooleanVariable(t *testing.T) {
+// decodedJSON is raw as a request's variables hold it.
+func decodedJSON(t *testing.T, raw string) any {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	return v
+}
+
+// strictScalarValues is what a request may send for each of strictScalars,
+// and what it is refused for.
+var strictScalarValues = map[*graphql.Scalar]struct{ taken, refused []string }{
+	graphql.Boolean: {taken: []string{`true`, `false`, `null`}, refused: []string{`"bogus"`, `"false"`, `"0"`, `1`, `{}`}},
+	graphql.Int: {taken: []string{`2`, `0`, `-3`, `2.0`, `1e2`, `null`},
+		refused: []string{`1.5`, `-0.5`, `1e-9`, `true`, `false`, `"2"`, `""`, `{}`, `[1]`}},
+}
+
+// TestGraphQLRefusesAWrongValueForEveryStrictVariable is w2/118 and
+// w3-routine/326: graphql-go reads a string variable for a Boolean as true, so
+// setMaintenanceMode took {enabled: "bogus"} as "on", and cuts the fraction
+// off one for an Int. Every argument of every query and mutation that reaches
+// one of strictScalars refuses what that scalar does not take.
+func TestGraphQLRefusesAWrongValueForEveryStrictVariable(t *testing.T) {
 	srv, _ := scopedKeyServer(t)
-	checked := 0
-	for _, root := range []*graphql.Object{srv.schema.QueryType(), srv.schema.MutationType()} {
-		if root == nil {
-			continue
+	errorsFor := func(typ string, v any) []string {
+		doc := mustParseGraphQL(t, fmt.Sprintf("query($v: %s) { __typename }", typ))
+		var out []string
+		for _, err := range scalarVariableErrors(srv.schema, selectGraphQLOperation(operationDefinitions(doc), ""), map[string]any{"v": v}) {
+			out = append(out, err.Message)
 		}
-		for field, def := range root.Fields() {
-			for _, arg := range def.Args {
-				bogus, reaches := bogusAtBooleans(arg.Type)
-				if !reaches {
-					continue
-				}
-				checked++
-				doc := fmt.Sprintf("query($v: %s) { __typename }", arg.Type)
-				parsed, err := parseGraphQL(doc)
-				if err != nil {
-					t.Fatal(err)
-				}
-				op := selectGraphQLOperation(operationDefinitions(parsed), "")
-				if errs := booleanVariableErrors(srv.schema, op, map[string]any{"v": bogus}); len(errs) == 0 {
-					t.Errorf("%s(%s: %s) took %v", field, arg.Name(), arg.Type, bogus)
-				}
-				if errs := booleanVariableErrors(srv.schema, op, map[string]any{"v": nil}); len(errs) != 0 {
-					t.Errorf("%s(%s) refused null: %v", field, arg.Name(), errs)
+		return out
+	}
+	if len(strictScalars) != len(strictScalarValues) {
+		t.Errorf("%d strict scalars, values for %d", len(strictScalars), len(strictScalarValues))
+	}
+	for scalar, values := range strictScalarValues {
+		t.Run(scalar.Name(), func(t *testing.T) {
+			wantReason := fmt.Sprintf("Expected type %q.", scalar.Name())
+			checked := 0
+			for _, root := range []*graphql.Object{srv.schema.QueryType(), srv.schema.MutationType()} {
+				for field, def := range root.Fields() {
+					for _, arg := range def.Args {
+						if _, reaches := valueAt(arg.Type, scalar, nil); !reaches {
+							continue
+						}
+						checked++
+						typ := arg.Type.String()
+						for _, raw := range values.refused {
+							v, _ := valueAt(arg.Type, scalar, decodedJSON(t, raw))
+							if errs := errorsFor(typ, v); len(errs) != 1 || !strings.HasSuffix(errs[0], wantReason) {
+								t.Errorf("%s(%s: %s) with %s = %q, want one ending in %s", field, arg.Name(), typ, raw, errs, wantReason)
+							}
+						}
+						for _, raw := range values.taken {
+							v, _ := valueAt(arg.Type, scalar, decodedJSON(t, raw))
+							if errs := errorsFor(typ, v); len(errs) != 0 {
+								t.Errorf("%s(%s: %s) refused %s: %q", field, arg.Name(), typ, raw, errs)
+							}
+						}
+						if errs := errorsFor(typ, nil); len(errs) != 0 {
+							t.Errorf("%s(%s) refused null: %q", field, arg.Name(), errs)
+						}
+					}
 				}
 			}
+			if checked < 5 {
+				t.Fatalf("only %d arguments found: the walk checked nothing", checked)
+			}
+		})
+	}
+}
+
+// TestGraphQLNamesTheMisreadVariable is what the caller reads: the variable,
+// the field or item in it, and the type, never the value. The place is named
+// as graphql-go names it in a value it refuses itself.
+func TestGraphQLNamesTheMisreadVariable(t *testing.T) {
+	srv, _ := scopedKeyServer(t)
+	const (
+		disk       = `mutation($v: Int) { updateDisk(id: "d", sizeGB: $v) { id } }`
+		service    = `mutation($v: ServiceDiskInput) { createService(name: "w", disk: $v) { id } }`
+		automation = `mutation($v: AgentAutomationInput!) { createAgentAutomation(ownerId: "tea-a", input: $v) { __typename } }`
+		schedule   = `{"triggers": [{"type": "schedule", "schedule": {"frequency": "hour", "timezone": "UTC", "minute": %s}}]}`
+	)
+	minute := func(raw string) string { return fmt.Sprintf(schedule, raw) }
+	intIn := func(place string) string {
+		return `Variable "$v" has an invalid value.` + "\n" + place + `Expected type "Int".`
+	}
+	inMinute := intIn(`In field "triggers": In element #1: In field "schedule": In field "minute": `)
+	for _, c := range []struct{ name, doc, vars, want string }{
+		{"argument", disk, `{"v": 1.5}`, intIn("")},
+		{"argument, a boolean", disk, `{"v": true}`, intIn("")},
+		{"argument, a numeric string", disk, `{"v": "2"}`, intIn("")},
+		{"argument, whole", disk, `{"v": 2.0}`, ""},
+		{"argument, null", `query($v: Int) { deploys(serviceId: "web", limit: $v) { id } }`, `{"v": null}`, ""},
+		{"argument, left out", disk, `{}`, ""},
+		{"a default", `mutation($v: Int = 2) { updateDisk(id: "d", sizeGB: $v) { id } }`, `{}`, ""},
+		{"required", `mutation($v: Int!) { scaleService(id: "web", numInstances: $v) { id } }`, `{"v": 1.9}`, intIn("")},
+		{"written into an object", `mutation($v: Int!) { createService(name: "w", disk: {name: "d", mountPath: "/d", sizeGB: $v}) { id } }`, `{"v": 1.5}`, intIn("")},
+		{"list", `query($v: [Int!]) { __typename }`, `{"v": [1, 2.0, 1.5]}`, intIn("In element #3: ")},
+		{"list, whole", `query($v: [Int!]) { __typename }`, `{"v": [1, 2.0]}`, ""},
+		{"list, one value", `query($v: [Int!]) { __typename }`, `{"v": 1.5}`, intIn("")},
+		{"list of lists", `query($v: [[Int]]) { __typename }`, `{"v": [[1], [null, true]]}`, intIn("In element #2: In element #2: ")},
+		{"input field", service, `{"v": {"name": "d", "mountPath": "/d", "sizeGB": 1.5}}`, intIn(`In field "sizeGB": `)},
+		{"input field, a boolean", service, `{"v": {"name": "d", "mountPath": "/d", "sizeGB": true}}`, intIn(`In field "sizeGB": `)},
+		{"input field, whole", service, `{"v": {"name": "d", "mountPath": "/d", "sizeGB": 2.0}}`, ""},
+		{"input field, null", service, `{"v": {"name": "d", "mountPath": "/d", "sizeGB": null}}`, ""},
+		{"input field, left out", service, `{"v": {"name": "d", "mountPath": "/d"}}`, ""},
+		{"nested", automation, `{"v": ` + minute(`1.5`) + `}`, inMinute},
+		{"nested, a boolean", automation, `{"v": ` + minute(`true`) + `}`, inMinute},
+		{"nested, whole", automation, `{"v": ` + minute(`2.0`) + `}`, ""},
+		{"nested, null", automation, `{"v": ` + minute(`null`) + `}`, ""},
+		{"boolean", `mutation($v: MaintenanceModeInput!) { setMaintenanceMode(id: "web", maintenanceMode: $v) { id } }`, `{"v": {"enabled": "bogus"}}`,
+			`Variable "$v" has an invalid value.` + "\n" + `In field "enabled": Expected type "Boolean".`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			vars, _ := decodedJSON(t, c.vars).(map[string]any)
+			got := ""
+			for _, err := range sanitizeGraphQLErrors(t.Context(),
+				graphqlArgumentErrors(srv.schema, mustParseGraphQL(t, c.doc), graphqlRequestBody{Variables: vars}), false) {
+				got += err.Message
+			}
+			if got != c.want {
+				t.Errorf("refusal %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestAFractionalDiskSizeIsRefusedOnEverySurface runs w3-routine/326's
+// request: growing a 1 GB disk to 1.5 GB answered success at 1 on GraphQL
+// alone.
+func TestAFractionalDiskSizeIsRefusedOnEverySurface(t *testing.T) {
+	c := newContractHarness(t)
+	id := c.fixtureID(kindDisk)
+	grow := func(size string) (sizeGB any, refusal string) {
+		t.Helper()
+		rec := do(t, c.h, http.MethodPost, "/graphql", testToken,
+			fmt.Sprintf(`{"query":"mutation($id: String!, $n: Int) { updateDisk(id: $id, sizeGB: $n) { sizeGB } }","variables":{"id":%q,"n":%s}}`, id, size))
+		var out struct {
+			Data struct {
+				UpdateDisk map[string]any `json:"updateDisk"`
+			} `json:"data"`
+			Errors []struct{ Message string } `json:"errors"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%d %s: %v", rec.Code, rec.Body, err)
+		}
+		for _, e := range out.Errors {
+			refusal += e.Message
+		}
+		return out.Data.UpdateDisk["sizeGB"], refusal
+	}
+	for _, size := range []string{`1.5`, `true`, `"2"`, `3000000000`} {
+		if got, refusal := grow(size); refusal != "Variable \"$n\" has an invalid value.\nExpected type \"Int\"." {
+			t.Errorf("GraphQL sizeGB %s = %v, refusal %q", size, got, refusal)
+		}
+		if rec := do(t, c.h, http.MethodPatch, "/v1/disks/"+id, testToken, `{"sizeGB":`+size+`}`); rec.Code != http.StatusBadRequest {
+			t.Errorf("REST sizeGB %s = %d %s", size, rec.Code, rec.Body)
+		}
+		res, err := c.mcp.CallTool(t.Context(), &mcp.CallToolParams{Name: "update_disk",
+			Arguments: map[string]any{"diskId": id, "sizeGB": json.RawMessage(size)}})
+		if err != nil || !res.IsError {
+			t.Errorf("MCP sizeGB %s = %+v (%v)", size, res, err)
 		}
 	}
-	if checked < 5 {
-		t.Fatalf("only %d Boolean arguments found: the walk checked nothing", checked)
-	}
-	for _, v := range []any{"false", float64(1), map[string]any{}, "0"} {
-		op := selectGraphQLOperation(operationDefinitions(mustParseGraphQL(t, "query($v: [Boolean!]) { __typename }")), "")
-		if len(booleanVariableErrors(srv.schema, op, map[string]any{"v": []any{true, v}})) == 0 {
-			t.Errorf("a list holding %v was taken", v)
-		}
-	}
-	op := selectGraphQLOperation(operationDefinitions(mustParseGraphQL(t, "query($v: Boolean!) { __typename }")), "")
-	for _, v := range []any{true, false} {
-		if errs := booleanVariableErrors(srv.schema, op, map[string]any{"v": v}); len(errs) != 0 {
-			t.Errorf("%v refused: %v", v, errs)
-		}
+	if got, refusal := grow(`2.0`); got != 2.0 || refusal != "" {
+		t.Errorf("GraphQL sizeGB 2.0 = %v, refusal %q", got, refusal)
 	}
 }
 
@@ -534,19 +656,6 @@ func mustParseGraphQL(t *testing.T, doc string) *ast.Document {
 		t.Fatal(err)
 	}
 	return parsed
-}
-
-// TestSetMaintenanceModeRefusesAStringEnabled runs the request that enabled
-// maintenance mode, over the wire.
-func TestSetMaintenanceModeRefusesAStringEnabled(t *testing.T) {
-	srv, _ := scopedKeyServer(t)
-	doc := `mutation($v: MaintenanceModeInput!) { setMaintenanceMode(id:"web", maintenanceMode:$v) { id } }`
-	parsed := mustParseGraphQL(t, doc)
-	got := srv.runGraphQL(context.Background(), graphqlRequestBody{Query: doc,
-		Variables: map[string]any{"v": map[string]any{"enabled": "bogus"}}}, parsed, nil)
-	if len(got.Errors) != 1 || !strings.Contains(got.Errors[0].Message, `Variable "$v" got invalid value "bogus"; Expected type Boolean`) {
-		t.Errorf("errors = %+v", got.Errors)
-	}
 }
 
 // TestGraphQLPartialUpdateArgsAreSchemaArguments holds graphqlPartialUpdateArgs
