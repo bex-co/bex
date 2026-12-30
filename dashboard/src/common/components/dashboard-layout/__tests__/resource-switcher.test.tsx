@@ -261,26 +261,17 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
   });
 
   it.each([
-    [
-      "/databases/dpg-1",
-      "orders",
-      "database",
-      { Database: { database: { id: "dpg-1", name: "orders" } } },
-    ],
-    [
-      "/keyvalue/red-1",
-      "sessions",
-      "key-round",
-      { KeyValue: { keyValue: { id: "red-1", name: "sessions" } } },
-    ],
-  ])("opens the same menu from %s", async (path, name, icon, read) => {
+    ["/databases/dpg-1", "dpg-1", "orders", "database"],
+    ["/keyvalue/red-1", "red-1", "sessions", "key-round"],
+  ])("opens the same menu from %s", async (path, id, name, icon) => {
     const user = userEvent.setup();
-    const [operation, answer] = Object.entries(read)[0];
-    const [field, resource] = Object.entries(answer)[0];
     await renderAt(path, {
       ...answers(),
-      [operation]: {
-        [field]: { __typename: operation, ...resource, ...IN_PRODUCTION },
+      Database: {
+        database: { __typename: "Database", id, name, ...IN_PRODUCTION },
+      },
+      KeyValue: {
+        keyValue: { __typename: "KeyValue", id, name, ...IN_PRODUCTION },
       },
     });
     const button = await crumb(name);
