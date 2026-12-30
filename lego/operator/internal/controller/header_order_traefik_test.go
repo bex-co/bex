@@ -78,7 +78,9 @@ import (
 // which bex.49 fails. In an answer the app encoded and named no length for, a
 // HEAD's cf-cache-status reads in the place of the Accept-Ranges Cloudflare
 // dropped, and a chunked one's vary in the place after cf-cache-status's
-// (w8-routine/563), which bex.50 fails.
+// (w8-routine/563), which bex.50 fails. An answer of a type only Cloudflare
+// encodes, and a HEAD's, reads as such a stream (w8-routine/568), which bex.52
+// fails.
 // Opt-in: needs Docker.
 func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -196,6 +198,16 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		// Cloudflare encodes itself too (w8-routine/558).
 		{"an ETag Cloudflare weakens on a stream with no type of the app's", tlsBase, request("GET /untyped-stream?tagged HTTP/1.1", "Accept-Encoding: gzip\r\n"),
 			slices.Concat(chunked, []string{"etag"}, acao, []string{"content-disposition", "content-language", "cf-cache-status", "expires", "rndr-id", "Server", "x-render-origin-server", "Content-Encoding", "CF-RAY"})},
+		// /response-headers on font/ttf itself, and to a HEAD, with a length of
+		// the app's and with none (w8-routine/568).
+		{"a font", tlsBase, request("GET /tagged?font HTTP/1.1", ""),
+			slices.Concat(sized, []string{"Accept-Ranges"}, acao, []string{"content-disposition", "content-language", "etag", "expires", "rndr-id", "Server", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
+		{"a font, gzipped", tlsBase, request("GET /tagged?font HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat(chunked, []string{"etag"}, acao, []string{"content-disposition", "content-language", "cf-cache-status", "expires", "rndr-id", "Server", "x-render-origin-server", "Content-Encoding", "CF-RAY"})},
+		{"HEAD of a font", tlsBase, request("HEAD /tagged?font HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat([]string{"Date", "Content-Type", "Connection", "cf-cache-status"}, acao, []string{"content-disposition", "content-language", "expires", "rndr-id", "Server", "x-render-origin-server", "etag", "Content-Encoding", "CF-RAY"})},
+		{"HEAD of a font with no length", tlsBase, request("HEAD /tagged?font&unsized HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat([]string{"Date", "Content-Type", "Connection", "etag"}, acao, []string{"content-disposition", "content-language", "expires", "rndr-id", "Server", "x-render-origin-server", "cf-cache-status", "Content-Encoding", "CF-RAY"})},
 		// go-httpbin.onrender.com's /gzip (w8-routine/528): passed on as it
 		// came to a client that takes gzip, Cloudflare's vary after the
 		// app's fields; decoded for one that names no encoding; and the
@@ -275,7 +287,9 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 // to an answer the app encoded comes ahead of cf-cache-status where both follow
 // the app's fields, and a HEAD's cf-cache-status reads in the place of the
 // Accept-Ranges Cloudflare dropped where the app named a length
-// (w8-routine/563), which bex.50 fails.
+// (w8-routine/563), which bex.50 fails. An answer of a type only Cloudflare
+// encodes, and a HEAD's, reads as over HTTP/1.1 but for where its
+// cf-cache-status goes (w8-routine/568), which bex.52 fails.
 // Opt-in: needs Docker.
 func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -379,6 +393,13 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		// Cloudflare encodes itself too (w8-routine/558).
 		{"an ETag Cloudflare weakens on a stream with no type of the app's", "GET", "/untyped-stream?tagged", []string{"accept-encoding", "gzip"},
 			slices.Concat([]string{":status"}, typed, []string{"etag"}, acao, []string{"content-disposition", "content-language", "expires", "rndr-id", "server", "x-render-origin-server", "cf-cache-status", "content-encoding", "cf-ray"})},
+		// /response-headers on font/ttf itself, and to a HEAD (w8-routine/568).
+		{"a font, gzipped", "GET", "/tagged?font", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, typed, []string{"etag"}, acao, []string{"content-disposition", "content-language", "expires", "rndr-id", "server", "x-render-origin-server", "cf-cache-status", "content-encoding", "cf-ray"})},
+		{"a POST of a font, gzipped", "POST", "/tagged?font", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, typed, []string{"etag"}, acao, []string{"content-disposition", "content-language", "cf-cache-status", "expires", "rndr-id", "server", "x-render-origin-server", "content-encoding", "cf-ray"})},
+		{"HEAD of a font", "HEAD", "/tagged?font", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, typed, acao, []string{"content-disposition", "content-language", "expires", "rndr-id", "server", "x-render-origin-server", "etag", "cf-cache-status", "content-encoding", "cf-ray"})},
 		// go-httpbin.onrender.com's /gzip: passed on as it came to a client
 		// that takes gzip and decoded for one that names no encoding, each
 		// with Cloudflare's vary after the app's fields and cf-cache-status
@@ -559,6 +580,9 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 			h["x-API-key"] = []string{"v"}
 		case "/tagged", "/tagged-weak", "/tagged-unquoted":
 			h.Set("Content-Type", "application/json; charset=utf-8")
+			if req.URL.Query().Has("font") {
+				h.Set("Content-Type", "font/ttf")
+			}
 			if req.URL.Query().Has("unsized") {
 				// The header goes out first: chunked, and with no length to
 				// a HEAD.

@@ -45,7 +45,10 @@ import (
 // empty 204 of a listed type Render's proxy's Content-Encoding: br
 // (w8-routine/528), which bex.16 fails. An app's gzip reaches a client
 // that does not take gzip decoded, its HEAD's with no Content-Encoding
-// (w8-routine/540), which bex.28 fails. Opt-in: needs Docker.
+// (w8-routine/540), which bex.28 fails. A type only Cloudflare encodes reads
+// no Vary, its HEAD naming the gzip a GET's gets, and one only Render's proxy
+// encodes reads that Vary and, to gzip, no coding (w8-routine/568), which
+// bex.52 fails. Opt-in: needs Docker.
 func TestVaryOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the Vary of the deployed Traefik build's answers")
@@ -71,6 +74,11 @@ func TestVaryOnTheDeployedTraefik(t *testing.T) {
 	rows := []varyRow{
 		{http.MethodGet, "/html", edge, true, false, false},
 		{http.MethodGet, "/svg", edge, true, false, false},
+		{http.MethodGet, "/font", nil, true, false, false},
+		{http.MethodHead, "/font", nil, true, false, false},
+		{http.MethodGet, "/jsonapi", nil, true, false, false},
+		{http.MethodGet, "/csv", edge, false, false, false},
+		{http.MethodGet, "/vtt", edge, false, false, false},
 		{http.MethodGet, "/204", edge, false, false, true},
 		{http.MethodHead, "/204", edge, false, false, true},
 		{http.MethodGet, "/app-gzip", cloudflare, false, true, false},
@@ -123,6 +131,14 @@ func varyProbeOrigin(text string) http.HandlerFunc {
 			h.Set("Content-Type", "text/html; charset=utf-8")
 		case "/svg":
 			h.Set("Content-Type", "image/svg+xml")
+		case "/font":
+			h.Set("Content-Type", "font/ttf")
+		case "/jsonapi":
+			h.Set("Content-Type", "application/vnd.api+json")
+		case "/csv":
+			h.Set("Content-Type", "text/csv; charset=utf-8")
+		case "/vtt":
+			h.Set("Content-Type", "text/vtt")
 		case "/204":
 			h.Set("Content-Type", "text/html; charset=utf-8")
 			status, body = http.StatusNoContent, ""
@@ -181,7 +197,7 @@ func varyProbeOrigin(text string) http.HandlerFunc {
 }
 
 // A varyRow is a request of TestVaryOnTheDeployedTraefik and the Vary its
-// answer reads. gzipped: the edge gzips the answer to a GET or POST naming
+// answer reads. gzipped: the edge gzips the answer to a request naming
 // gzip; appEncoded: the app gzips it whatever the request named, and the
 // edge decodes it for a request that does not take gzip, as Cloudflare
 // does; br: Render's proxy's Content-Encoding on a 204, whatever the request

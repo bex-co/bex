@@ -17,7 +17,9 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
+	"mime"
 	"os"
 	"slices"
 	"strings"
@@ -35,7 +37,8 @@ import (
 
 // A public web service's route compresses its responses at the edge, as
 // Render's load balancer does (w8/m83): one App-owned Traefik compress
-// Middleware (gzip from 48 bytes, compressible types only, no event stream)
+// Middleware (gzip from 48 bytes, compressible types only, no event stream,
+// each on the list of the server of Render's edge that encodes it, w8-routine/568)
 // sits after the access layers and before the WebSocket meter. Unexposing the
 // service removes it with its Ingress.
 func TestWebServiceEdgeCompressionProjection(t *testing.T) {
@@ -61,9 +64,30 @@ func TestWebServiceEdgeCompressionProjection(t *testing.T) {
 	}
 	encodings, _, _ := unstructured.NestedStringSlice(mw.Object, "spec", "compress", "encodings")
 	contentTypes, _, _ := unstructured.NestedStringSlice(mw.Object, "spec", "compress", "includedContentTypes")
-	if !slices.Equal(encodings, []string{"gzip"}) || !slices.Contains(contentTypes, "text/html") || !slices.Contains(contentTypes, "application/json") ||
-		slices.Contains(contentTypes, "text/event-stream") || slices.ContainsFunc(contentTypes, func(t string) bool { return strings.HasPrefix(t, "image/") && t != "image/svg+xml" }) {
-		t.Errorf("compress spec = encodings %v, types %v", encodings, contentTypes)
+	if !slices.Equal(encodings, []string{"gzip"}) {
+		t.Errorf("compress encodings = %v, want gzip alone", encodings)
+	}
+	encoders := map[string]string{}
+	for _, contentType := range contentTypes {
+		mediaType, params, err := mime.ParseMediaType(contentType)
+		if err != nil || mediaType != strings.ToLower(mediaType) {
+			t.Fatalf("compress type %q: %v", contentType, err)
+		}
+		if _, listed := encoders[mediaType]; listed {
+			t.Errorf("compress lists %s twice", mediaType)
+		}
+		encoders[mediaType] = cmp.Or(params["encoder"], "both")
+	}
+	for mediaType, want := range map[string]string{
+		"text/html": "both", "application/json": "both", "image/svg+xml": "both", "text/markdown": "both", "application/x-ndjson": "both",
+		"text/csv": "proxy", "text/vtt": "proxy", "application/atom+xml": "proxy",
+		"font/ttf": "cloudflare", "image/x-icon": "cloudflare", "application/vnd.api+json": "cloudflare", "application/xhtml+xml": "cloudflare",
+		"application/ld+json": "cloudflare", "application/wasm": "cloudflare", "text/x-component": "cloudflare",
+		"image/png": "", "font/woff": "", "font/woff2": "", "text/event-stream": "", "application/octet-stream": "",
+	} {
+		if got := encoders[mediaType]; got != want {
+			t.Errorf("compress has %s encoded by %q, want %q", mediaType, got, want)
+		}
 	}
 	// w8/403: Render's 48-byte gzip floor, not Traefik's 1 KiB default.
 	if floor, found, _ := unstructured.NestedInt64(mw.Object, "spec", "compress", "minResponseBodyBytes"); !found || floor != 48 {

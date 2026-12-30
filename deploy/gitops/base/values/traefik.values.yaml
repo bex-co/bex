@@ -284,14 +284,16 @@ image:
   # (w8-routine/562), and an answer the app encoded reads cf-cache-status and
   # the edge's vary where Render's does, to a HEAD and chunked too
   # (w8-routine/563), and over HTTP/2 a control byte in a header's value gets
-  # the empty 400 and a bad header ends no connection (w8-routine/566)
+  # the empty 400 and a bad header ends no connection (w8-routine/566), and an
+  # answer is gzipped by the list of the server of Render's edge that encodes
+  # its type, which the operator's list names (w8-routine/568)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.52-4d2382465854. The chart uses the version before
+  # traefik-3.7.17-bex.53-43ff30de412e. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:4233471221f7e2ceee915b9a3e071aa542957fa55d982a7904e1b7df38ff0e05
+  tag: v3.7.17@sha256:8107097bd4263f155097805e39b8402df9934b7528f97440b5458669d30289b6
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

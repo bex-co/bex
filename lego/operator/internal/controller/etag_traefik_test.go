@@ -38,8 +38,10 @@ import (
 // takes or any answer to a GET with a Range, reads both as the app sent them,
 // the last with the app's length and a Vary only when the client takes a
 // coding Render's proxy encodes in. bex.35 fails it: every ETag strong,
-// Accept-Ranges on all but what the edge gzipped, and a 206 varied. Opt-in:
-// needs Docker.
+// Accept-Ranges on all but what the edge gzipped, and a 206 varied. An answer
+// of a type only Cloudflare encodes reads both as the app sent them where it is
+// not encoded, and with no Vary either way (w8-routine/568), which bex.52
+// fails. Opt-in: needs Docker.
 func TestETagOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the ETag of the deployed Traefik build's answers")
@@ -73,6 +75,13 @@ func TestETagOnTheDeployedTraefik(t *testing.T) {
 		{"GET", "/weak", "gzip", "", "", 200, weak, false, "Accept-Encoding", framedChunked},
 		{"GET", "/unquoted", "", "", "", 200, "", false, "Accept-Encoding", framedChunked},
 		{"GET", "/png", "gzip", "", "", 200, strong, true, "", framedLength},
+		{"GET", "/font", "", "", "", 200, strong, true, "", framedLength},
+		{"GET", "/font", "br", "", "", 200, strong, true, "", framedLength},
+		{"GET", "/font", "gzip", "", "", 200, weak, false, "", framedChunked},
+		{"GET", "/font", browser, "", "", 200, weak, false, "", framedChunked},
+		{"GET", "/font", "gzip", "Range", "bytes=0-9", 206, strong, true, "", framedLength},
+		{"HEAD", "/font", "gzip", "", "", 200, weak, false, "", framedNone},
+		{"HEAD", "/font", "", "", "", 200, strong, true, "", framedLength},
 		// Cloudflare decodes under no-transform too, and gzips nothing again.
 		{"GET", "/no-transform", "gzip", "", "", 200, weak, false, "Accept-Encoding", framedChunked},
 		// A client sends the weak tag back, and the app answers by it.
@@ -144,6 +153,8 @@ func etagProbeOrigin(t *testing.T) http.HandlerFunc {
 			h.Set("Cache-Control", "no-transform")
 		case "/png":
 			h.Set("Content-Type", "image/png")
+		case "/font":
+			h.Set("Content-Type", "font/ttf")
 		case "/no-ranges":
 			// An app that names ranges and serves none.
 			h.Set("Accept-Ranges", "bytes")

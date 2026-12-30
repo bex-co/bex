@@ -42,7 +42,7 @@ import (
 // edgeTraefikImage is the Traefik the deployed chart runs: the `image` pin in
 // deploy/gitops/base/values/traefik.values.yaml (w8/m145), bex's own build
 // since w8-routine/m993.
-const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:4233471221f7e2ceee915b9a3e071aa542957fa55d982a7904e1b7df38ff0e05"
+const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:8107097bd4263f155097805e39b8402df9934b7528f97440b5458669d30289b6"
 
 // edgeTraefikRunImage is the image the actual-proxy gates run:
 // edgeTraefikImage, or BEX_TRAEFIK_IMAGE, as scripts/test_edge_websocket.py
@@ -62,7 +62,8 @@ func edgeTraefikRunImage() string {
 // other (w8-routine/529), which bex.17 fails. The no-transform rows pin an
 // answer Cloudflare does not gzip and Render's proxy still encodes for a
 // client that takes Brotli and for a Range (w8-routine/555), which bex.43
-// fails. Opt-in: needs Docker.
+// fails. The type rows pin the types each server of Render's edge encodes
+// (w8-routine/568), which bex.52 fails. Opt-in: needs Docker.
 func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the chain on the deployed Traefik release")
@@ -88,9 +89,14 @@ func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 			return
 		case "/small":
 			h.Set("Content-Type", "application/json")
+			if mediaType := req.URL.Query().Get("type"); mediaType != "" {
+				h.Set("Content-Type", mediaType)
+			}
 			n, _ := strconv.Atoi(req.URL.Query().Get("n"))
 			_, _ = rw.Write(edgeSmallBody(n))
 			return
+		case "/typed":
+			h.Set("Content-Type", req.URL.Query().Get("type"))
 		case "/stream", "/short-stream":
 			h.Set("Content-Type", "application/x-ndjson")
 			// /short-stream's 31-byte events are each under the 48-byte floor.
@@ -154,6 +160,18 @@ func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 		// w8/403: Render's edge gzips small API answers; the floor is 48 bytes.
 		{name: "a 48-byte body is gzip", path: "/small?n=48", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", want: edgeSmallBody(48)},
 		{name: "a 47-byte body is identity", path: "/small?n=47", acceptEncoding: "gzip", wantStatus: 200, want: edgeSmallBody(47)},
+		// w8-routine/568: Cloudflare, which gzips from 50 bytes, encodes a
+		// type Render's proxy leaves alone, and decodes one only the proxy
+		// encodes for a client that takes gzip and no Brotli.
+		{name: "a font is gzip", path: "/typed?type=font/ttf", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", want: text},
+		{name: "a font to a browser offer is gzip", path: "/typed?type=font/ttf", acceptEncoding: "gzip, deflate, br, zstd", wantStatus: 200, wantEncoding: "gzip", want: text},
+		{name: "JSON:API is gzip", path: "/typed?type=application/vnd.api%2Bjson", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", want: text},
+		{name: "a 50-byte font is gzip", path: "/small?n=50&type=font/ttf", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", want: edgeSmallBody(50)},
+		{name: "a 49-byte font is identity", path: "/small?n=49&type=font/ttf", acceptEncoding: "gzip", wantStatus: 200, want: edgeSmallBody(49)},
+		{name: "CSV is identity", path: "/typed?type=text/csv", acceptEncoding: "gzip", wantStatus: 200, want: text},
+		{name: "CSV to a browser offer is gzip, for Render's proxy's Brotli", path: "/typed?type=text/csv", acceptEncoding: "gzip, deflate, br, zstd", wantStatus: 200, wantEncoding: "gzip", want: text},
+		{name: "CSV to a Range the app ignores is gzip, as Render's proxy's", path: "/typed?type=text/csv", acceptEncoding: "gzip", rangeHeader: "bytes=0-9", wantStatus: 200, wantEncoding: "gzip", want: text},
+		{name: "a type in another case is identity", path: "/typed?type=application/x-mpegURL", acceptEncoding: "gzip", wantStatus: 200, want: text},
 		// w8-routine/529: Render's edge gzips a 200, a 403 and a 404 alone, and
 		// passes a redirect's or an error page's body on as the app wrote it.
 		{name: "a 403 is gzip", path: "/status?code=403", acceptEncoding: "gzip", wantStatus: 403, wantEncoding: "gzip", want: text},

@@ -18,22 +18,55 @@ package controller
 
 import (
 	"context"
+	"slices"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// edgeCompressedTypes are the response media types the edge compresses, as
-// Render's load balancer compresses app responses (w8/m83): text,
-// script, style and structured-data types. Images, media, archives and fonts
-// are already compressed, and text/event-stream stays untouched so an event
-// stream is exactly what the service wrote. Traefik matches the media type
-// with its parameters ignored.
-var edgeCompressedTypes = []any{
-	"text/html", "text/plain", "text/css", "text/javascript", "text/xml", "text/csv", "text/markdown",
-	"application/javascript", "application/x-javascript", "application/json", "application/ld+json",
-	"application/manifest+json", "application/problem+json", "application/graphql-response+json",
-	"application/x-ndjson", "application/xml", "application/xhtml+xml", "application/rss+xml",
-	"application/atom+xml", "application/wasm", "image/svg+xml",
+// edgeCompressedTypes are the response media types the edge compresses, each
+// as Render's edge does (w8/m83, w8-routine/568). Two servers encode a web
+// service's answers there, each by a list of its own: Render's proxy, which
+// names Accept-Encoding in their Vary, and Cloudflare in front of it, which
+// decodes the proxy's Brotli for a client that does not take it. bex's Traefik
+// build reads whose list a type is on from the encoder parameter; one without
+// it is on both (deploy/traefik/traefik-patches/0024). Read on
+// go-httpbin.onrender.com on 2026-12-29, 330 types
+// (docs/render-artifacts/edge-headers.md § Which types are encoded). An
+// answer's type is matched in its own case, whatever parameters it carries.
+var edgeCompressedTypes = slices.Concat(
+	[]any{
+		"text/html", "text/plain", "text/css", "text/javascript", "text/xml", "text/markdown",
+		"application/javascript", "application/x-javascript", "application/json", "application/xml",
+		"application/rss+xml", "image/svg+xml",
+		// Render's edge encodes none of these three (w8-routine/571).
+		"application/problem+json", "application/graphql-response+json", "application/x-ndjson",
+	},
+	// A client that takes gzip and no Brotli reads these in no coding.
+	encodedBy("proxy", "text/csv", "text/vtt", "application/atom+xml"),
+	// These carry no Vary of the edge's, and read as the app wrote them to a
+	// client that takes no coding. The last three are not on the list
+	// Cloudflare documents.
+	encodedBy("cloudflare",
+		"application/vnd.api+json", "application/ld+json", "application/geo+json", "application/graphql+json",
+		"application/manifest+json", "application/xhtml+xml", "application/x-protobuf", "application/wasm",
+		"application/javascript-binast", "application/x-perl", "application/x-httpd-cgi",
+		"font/ttf", "font/otf", "font/x-woff", "application/vnd.ms-fontobject", "application/eot",
+		"application/font", "application/font-sfnt", "application/font-woff", "application/ttf", "application/x-ttf",
+		"application/otf", "application/x-otf", "application/truetype", "application/opentype", "application/x-opentype",
+		"image/x-icon", "image/vnd.microsoft.icon",
+		"text/x-component", "text/x-markdown", "text/x-script", "text/x-java-source", "text/js", "text/richtext",
+		"multipart/bag", "multipart/mixed",
+		"text/vnd.turbo-stream.html", "application/vnd.apple.mpegurl", "application/x-mpegurl"),
+)
+
+// encodedBy lists types only encoder, one of the two servers of Render's edge,
+// encodes.
+func encodedBy(encoder string, mediaTypes ...string) []any {
+	listed := make([]any, len(mediaTypes))
+	for i, mediaType := range mediaTypes {
+		listed[i] = mediaType + "; encoder=" + encoder
+	}
+	return listed
 }
 
 // edgeMinGzipBytes is the smallest response the edge gzips, the 48-byte floor
@@ -51,15 +84,15 @@ const edgeMinGzipBytes = 48
 // still counts identity bytes; its gzip writer passes a partial response
 // through untouched. zstd is never sent: from v3.7.9 the gzip writer no
 // longer negotiates it itself (w8/m145). bex's Traefik build lists
-// Accept-Encoding in the Vary of every answer of an edgeCompressedTypes type,
-// whatever the request named, and of no other answer, as Render's proxy does
-// (deploy/traefik/traefik-patches/0003, w8-routine/522), and gzips only an
+// Accept-Encoding in the Vary of every answer of a type Render's proxy
+// encodes, whatever the request named, and of no other answer, as that proxy
+// does (deploy/traefik/traefik-patches/0003, w8-routine/522), and gzips only an
 // answer whose status is 200, 403 or 404, as Render's edge, Cloudflare, does
 // (deploy/traefik/traefik-patches/0006, w8-routine/529), and gives an answer
 // with a body and no type the type Go's server sniffs, as Render's proxy, a
 // Go server, does, before the gzip handler and the Vary read it
 // (deploy/traefik/traefik-patches/0007, w8-routine/530), and passes an
-// answer of an edgeCompressedTypes type on with no length, chunked over
+// answer of a type that proxy encodes on with no length, chunked over
 // HTTP/1.1, to a client that does not take Brotli, as Render's edge does
 // once it decodes its proxy's Brotli, and an app's answer of no length on
 // chunked (deploy/traefik/traefik-patches/0008, w8-routine/531), and gzips
@@ -72,7 +105,10 @@ const edgeMinGzipBytes = 48
 // edge decodes for the client, as it does
 // (deploy/traefik/traefik-patches/0014, w8-routine/548), and leaves an answer
 // whose Cache-Control lists no-transform uncompressed where Cloudflare would
-// encode it, as it does (deploy/traefik/traefik-patches/0019, w8-routine/555).
+// encode it, as it does (deploy/traefik/traefik-patches/0019, w8-routine/555),
+// and gzips an answer of a type only Cloudflare encodes from 50 bytes, with no
+// Vary, and one of a type only Render's proxy encodes only for a client that
+// takes Brotli too (deploy/traefik/traefik-patches/0024, w8-routine/568).
 // One difference from Render remains, signed off by the user in ADR018: a
 // client that takes Brotli reads this gzip where Render's proxy gives it
 // Brotli, whatever the Cache-Control (w8/m83).
