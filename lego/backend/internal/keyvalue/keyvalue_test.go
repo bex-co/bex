@@ -2067,6 +2067,13 @@ func TestConnectionInfoAnswersTheExternalURLBeforeTheTLSListener(t *testing.T) {
 		t.Fatalf("rate-limited: connection-info = %+v, read = %q / %q", ci, v.ExternalCertificate, v.ExternalCertificateReason)
 	}
 	kv.Status.TLSListener = true
+	// The operator's pass that opens the listener writes the Issued condition
+	// with it (setKeyValuePublicCertificate); a listener left serving an
+	// expired certificate keeps a False condition instead.
+	apimeta.SetStatusCondition(&kv.Status.Conditions, metav1.Condition{
+		Type: appv1alpha1.ConditionPublicCertificateReady, Status: metav1.ConditionTrue,
+		Reason: appv1alpha1.ReasonPublicCertificateIssued,
+	})
 	if err := cl.Update(context.Background(), &kv); err != nil {
 		t.Fatal(err)
 	}

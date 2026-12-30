@@ -54,7 +54,8 @@ var keyValueGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"externalUrlHost": gqlutil.OptionalStrField(func(v KeyValueView) any { return v.ExternalURLHost }),
 		"public":          gqlutil.BoolField(func(v KeyValueView) any { return v.Public }),
 		// externalCertificate: publiclyTrusted once the external endpoint is
-		// open, pending or failed before, null for a private store (w4/m357).
+		// open, pending or failed before that and once its certificate has
+		// expired, null for a private store (w4/m357).
 		"externalCertificate":       gqlutil.OptionalStrField(func(v KeyValueView) any { return v.ExternalCertificate }),
 		"externalCertificateReason": gqlutil.OptionalStrField(func(v KeyValueView) any { return v.ExternalCertificateReason }),
 		"internalAuth":              gqlutil.BoolField(func(v KeyValueView) any { return v.InternalAuth }),

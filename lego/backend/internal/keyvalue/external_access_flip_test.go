@@ -168,3 +168,35 @@ func TestConnectionInfoRefusesAPublicStoreWithNoPossibleHost(t *testing.T) {
 		})
 	}
 }
+
+// An open TLS listener is proof of trust only while the operator's
+// PublicCertificateReady condition does not refuse the certificate: a
+// listener left serving an expired certificate while renewal fails reads
+// pending or failed, never publiclyTrusted.
+func TestExternalCertificateStateExpiredServedCertificate(t *testing.T) {
+	condition := func(status metav1.ConditionStatus, reason string) func(*appv1alpha1.KeyValue) {
+		return func(kv *appv1alpha1.KeyValue) {
+			kv.Status.TLSListener = true
+			kv.Status.Conditions = []metav1.Condition{{
+				Type: appv1alpha1.ConditionPublicCertificateReady, Status: status, Reason: reason, ObservedGeneration: 2,
+			}}
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*appv1alpha1.KeyValue)
+		want   string
+	}{
+		{"listening, renewal rate limited", condition(metav1.ConditionFalse, appv1alpha1.ReasonPublicCertificateRateLimited), core.ExternalCertificateFailed},
+		{"listening, renewal still issuing", condition(metav1.ConditionFalse, appv1alpha1.ReasonPublicCertificateIssuing), core.ExternalCertificatePending},
+		{"listening, issued", condition(metav1.ConditionTrue, appv1alpha1.ReasonPublicCertificateIssued), core.ExternalCertificatePubliclyTrusted},
+		{"listening, no condition", func(kv *appv1alpha1.KeyValue) { kv.Status.TLSListener = true }, core.ExternalCertificatePubliclyTrusted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kv, _ := flippedKeyValue(tc.mutate)
+			if state, _ := externalCertificateState(kv); state != tc.want {
+				t.Errorf("externalCertificate = %q, want %q", state, tc.want)
+			}
+		})
+	}
+}

@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -138,6 +139,50 @@ func TestKeyValuePublicCertificateCondition(t *testing.T) {
 	r.setKeyValuePublicCertificate(context.Background(), kv, false, false)
 	if got := reason(); got != "" {
 		t.Fatalf("private store kept the condition (%q)", got)
+	}
+}
+
+// A listening store whose certificate has expired while renewal keeps
+// failing does not read Issued: cert-manager leaves the old certificate in
+// the Secret and can call the Certificate Ready for hours past its end
+// date, as a domain's expired certificate reads not issued (2a0306fdea).
+// The condition carries cert-manager's renewal words instead.
+func TestKeyValuePublicCertificateConditionExpiredCertificate(t *testing.T) {
+	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-cache", Namespace: "tea-ws", Generation: 1}}
+	cert := &unstructured.Unstructured{}
+	cert.SetGroupVersionKind(certManagerCertificateGVK)
+	cert.SetName("red-cache-kv-tls")
+	cert.SetNamespace("tea-ws")
+	cert.SetGeneration(1)
+	setIssuing(cert, "False", "Failed", rateLimitedIssuing, 1)
+	_, expiredCrt := issuedChain(t, []string{"red-cache.kv.bex.co"}, publicTLSNow.Add(-time.Minute))
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "red-cache-kv-tls", Namespace: "tea-ws"},
+		Data:       map[string][]byte{corev1.TLSCertKey: expiredCrt, corev1.TLSPrivateKeyKey: []byte("key")},
+	}
+	r := &KeyValueReconciler{
+		Client: fake.NewClientBuilder().WithScheme(publicTLSScheme(t)).WithObjects(cert, secret).Build(),
+		Now:    func() time.Time { return publicTLSNow },
+	}
+	r.setKeyValuePublicCertificate(context.Background(), kv, true, true)
+	c := apimeta.FindStatusCondition(kv.Status.Conditions, appv1alpha1.ConditionPublicCertificateReady)
+	if c.Status != metav1.ConditionFalse || c.Reason != appv1alpha1.ReasonPublicCertificateRateLimited {
+		t.Fatalf("expired served certificate condition = %s/%q, want False/%q", c.Status, c.Reason, appv1alpha1.ReasonPublicCertificateRateLimited)
+	}
+
+	_, validCrt := issuedChain(t, []string{"red-cache.kv.bex.co"}, publicTLSNow.Add(90*24*time.Hour))
+	valid := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "red-cache-kv-tls", Namespace: "tea-ws"},
+		Data:       map[string][]byte{corev1.TLSCertKey: validCrt, corev1.TLSPrivateKeyKey: []byte("key")},
+	}
+	r = &KeyValueReconciler{
+		Client: fake.NewClientBuilder().WithScheme(publicTLSScheme(t)).WithObjects(cert, valid).Build(),
+		Now:    func() time.Time { return publicTLSNow },
+	}
+	r.setKeyValuePublicCertificate(context.Background(), kv, true, true)
+	c = apimeta.FindStatusCondition(kv.Status.Conditions, appv1alpha1.ConditionPublicCertificateReady)
+	if c.Status != metav1.ConditionTrue || c.Reason != appv1alpha1.ReasonPublicCertificateIssued {
+		t.Fatalf("valid served certificate condition = %s/%q, want True/%q", c.Status, c.Reason, appv1alpha1.ReasonPublicCertificateIssued)
 	}
 }
 

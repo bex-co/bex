@@ -19,7 +19,9 @@ package controller
 import (
 	"context"
 	"strings"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -107,6 +109,38 @@ func (r *KeyValueReconciler) setKeyValuePublicCertificate(ctx context.Context, k
 		} else {
 			cond.Reason, cond.Message = certificateIssuance(cert)
 		}
+	} else if r.keyValueServedCertificateExpired(ctx, kv) {
+		// The listener stays open on the certificate it loaded, so a renewal
+		// that keeps failing leaves it serving an expired one while
+		// cert-manager can still call the Certificate Ready. What visitors
+		// accept is the certificate's end date, as a domain's is
+		// (appv1alpha1.CertificateIssued): the condition carries the renewal's
+		// own words, pending while it is still in flight.
+		cond.Status = metav1.ConditionFalse
+		cert := &unstructured.Unstructured{}
+		cert.SetGroupVersionKind(certManagerCertificateGVK)
+		_ = r.Get(ctx, client.ObjectKey{Namespace: kv.Namespace, Name: keyValueTLSName(kv)}, cert)
+		cond.Reason, cond.Message = certificateIssuance(cert)
 	}
 	meta.SetStatusCondition(&kv.Status.Conditions, cond)
+}
+
+// keyValueServedCertificateExpired reports whether the TLS Secret the
+// listener serves from holds a certificate past its end date. A Secret that
+// cannot be read, or holds no certificate to parse an end date from, is not
+// proved expired: the listener keeps the standing it had.
+func (r *KeyValueReconciler) keyValueServedCertificateExpired(ctx context.Context, kv *appv1alpha1.KeyValue) bool {
+	secret := &corev1.Secret{}
+	if err := r.secretClient().Get(ctx, client.ObjectKey{Namespace: kv.Namespace, Name: keyValueTLSName(kv)}, secret); err != nil {
+		return false
+	}
+	crt := secret.Data[corev1.TLSCertKey]
+	if len(crt) == 0 {
+		return false
+	}
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	return !appv1alpha1.CertificateIssued(crt, now())
 }
