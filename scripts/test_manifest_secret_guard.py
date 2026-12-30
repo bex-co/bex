@@ -22,6 +22,9 @@ DEPLOY = ".github/workflows/deploy.yml"
 REGISTRY_INSTALLER = "scripts/ops/registry-secret.sh"
 DNS_INSTALLER = "scripts/ops/onbex-run-dns01-token-secret.sh"
 ISSUER = "deploy/gitops/charts/onbex-default-tls/issuer.yaml"
+# Not the real token Secret's name: ADR093 D3 lets only the DNS-01 renewal path
+# name it (scripts/gitops-checks/production-onbex-co-wildcard-default-tls.sh).
+DNS_TOKEN = "onbex-run-dns-token"
 TLS = "deploy/gitops/charts/onbex-default-tls/tls.yaml"
 MANAGER = "lego/operator/config/manager/manager.yaml"
 
@@ -107,23 +110,23 @@ class ManifestSecretGuardTest(unittest.TestCase):
     def test_installer_and_reference_in_one_push_are_refused(self):
         # a64ac7af7d's shape: the token's installer and the Issuer that needs it in one commit.
         # The installer's test names the Secret too, and installs nothing.
-        self.write(DNS_INSTALLER, installer("cloudflare-sandbox-dns-token"))
-        self.write("scripts/ops/dns01-token-secret.test.sh", "expect cloudflare-sandbox-dns-token\n")
-        self.write(ISSUER, dump(issuer("cloudflare-sandbox-dns-token")))
+        self.write(DNS_INSTALLER, installer(DNS_TOKEN))
+        self.write("scripts/ops/dns01-token-secret.test.sh", f"expect {DNS_TOKEN}\n")
+        self.write(ISSUER, dump(issuer(DNS_TOKEN)))
         head = self.commit("onbex.run")
-        self.assertEqual(self.refused(self.base, head), [(ISSUER, "cloudflare-sandbox-dns-token", [DNS_INSTALLER])])
+        self.assertEqual(self.refused(self.base, head), [(ISSUER, DNS_TOKEN, [DNS_INSTALLER])])
 
     def test_installer_shipped_first_but_not_yet_deployed_is_refused(self):
-        self.write(DNS_INSTALLER, installer("cloudflare-sandbox-dns-token"))
+        self.write(DNS_INSTALLER, installer(DNS_TOKEN))
         base = self.commit("installer first")
-        self.write(ISSUER, dump(issuer("cloudflare-sandbox-dns-token")))
+        self.write(ISSUER, dump(issuer(DNS_TOKEN)))
         head = self.commit("issuer, no pin between")
-        self.assertEqual(self.refused(base, head), [(ISSUER, "cloudflare-sandbox-dns-token", [DNS_INSTALLER])])
+        self.assertEqual(self.refused(base, head), [(ISSUER, DNS_TOKEN, [DNS_INSTALLER])])
 
     def test_reference_once_a_pin_carries_its_installer_passes(self):
-        self.write(DNS_INSTALLER, installer("cloudflare-sandbox-dns-token"))
+        self.write(DNS_INSTALLER, installer(DNS_TOKEN))
         base = self.pin(self.commit("installer first"))
-        self.write(ISSUER, dump(issuer("cloudflare-sandbox-dns-token")))
+        self.write(ISSUER, dump(issuer(DNS_TOKEN)))
         self.assertEqual(self.refused(base, self.commit("issuer")), [])
 
     def test_secret_no_deploy_step_names_passes(self):
@@ -134,7 +137,7 @@ class ManifestSecretGuardTest(unittest.TestCase):
     def test_secret_a_certificate_produces_passes(self):
         # The TLSStore lists the wildcard's Secret, which its Certificate writes,
         # even while a new deploy step waits for it.
-        self.write(DNS_INSTALLER, installer("cloudflare-sandbox-dns-token") + "kubectl -n traefik wait secret/onbex-run-wildcard\n")
+        self.write(DNS_INSTALLER, installer(DNS_TOKEN) + "kubectl -n traefik wait secret/onbex-run-wildcard\n")
         certificate = {
             "apiVersion": "cert-manager.io/v1",
             "kind": "Certificate",
@@ -203,14 +206,14 @@ class ManifestSecretGuardTest(unittest.TestCase):
         self.assertIn("no pin commit", stderr.getvalue())
 
     def test_main_names_the_secret_and_its_installer_and_fails(self):
-        self.write(DNS_INSTALLER, installer("cloudflare-sandbox-dns-token"))
-        self.write(ISSUER, dump(issuer("cloudflare-sandbox-dns-token")))
+        self.write(DNS_INSTALLER, installer(DNS_TOKEN))
+        self.write(ISSUER, dump(issuer(DNS_TOKEN)))
         head = self.commit("onbex.run")
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             self.assertEqual(guard.main(["guard", self.base, head]), 1)
         message = stderr.getvalue()
-        self.assertIn(f"needs Secret cloudflare-sandbox-dns-token, which {DNS_INSTALLER} installs", message)
+        self.assertIn(f"needs Secret {DNS_TOKEN}, which {DNS_INSTALLER} installs", message)
         self.assertIn("dispatch deploy.yml", message)
 
 

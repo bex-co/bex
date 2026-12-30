@@ -5,8 +5,8 @@ Argo CD applies lego/operator/config and deploy/gitops from main as soon as a
 push lands, but a platform Secret that Git does not hold is installed only by a
 deploy.yml step (scripts/ops/*), and deploy.yml deploys at most every 6 hours.
 A push that adds a reference together with its installer therefore runs without
-the Secret until the next deploy: a64ac7af7d's Issuer needed
-traefik/cloudflare-sandbox-dns-token, which a script the same commit added
+the Secret until the next deploy: a64ac7af7d's Issuer needed the onbex.run
+DNS-01 token's Secret in traefik, which a script the same commit added
 installs, and sandbox URLs were down for over an hour (w22/059).
 
 For every manifest under those paths that the push changes, each Secret it newly
