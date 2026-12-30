@@ -68,7 +68,7 @@ func TestUnknownHostOnTheDeployedTraefik(t *testing.T) {
 	route("app", "Host(`probe.onbex.co`)", 0, "service", web, secure)
 	route("static", "Host(`static.onbex.co`)", 0, "static", web, secure)
 	route("custom", "Host(`custom.example`)", 0, "service", web, secure)
-	route("fallback", "HostRegexp(`^[a-zA-Z0-9-]+\\.onbex\\.co\\.?$`)", 1, "unknown", web, secure)
+	route("fallback", "Host(`*.onbex.co`)", 1, "unknown", web, secure) // as Traefik reads the fallback Ingress's host
 	route("names", manifestMatch(t, "activator", "platform-host-names-http.yaml", web), 1, "unknown", web)
 	route("sandboxes", manifestMatch(t, "sandbox-ports", "ingressroute.yaml", web), 10000, "unknown", web)
 	route("sandboxes", manifestMatch(t, "sandbox-ports", "ingressroute.yaml", secure), 10000, "service", secure)
@@ -137,6 +137,8 @@ func TestUnknownHostOnTheDeployedTraefik(t *testing.T) {
 		{plain, "", "/", "127.0.0.1", address},
 		{plain, "", "/", "[::1]", address},
 		{plain, "", "/", "localhost", address},
+		{plain, "", "/", ".onbex.co", address},
+		{plain, "", "/", ".onbex.co:8080", address},
 		{plain, "", "/", "www." + app, to("https://www." + app + "/")},
 		{plain, "", "/", "a.b.c.onbex.co.:8080", to("https://a.b.c.onbex.co.:8080/")},
 
@@ -225,6 +227,8 @@ func testNoServerOrder(t *testing.T, tlsBase string) {
 	const typed = "Date Content-Type Content-Length Connection "
 	const named = "x-content-type-options x-render-routing cf-cache-status "
 	const last = "Server CF-RAY"
+	const upgrade = "\r\nConnection: Upgrade\r\nUpgrade: websocket"
+	const upgraded = typed + "X-Content-Type-Options X-Render-Routing cf-cache-status " + last
 	for _, row := range []struct{ method, host, status, order string }{
 		{"GET", "probe.onbex.co.", "DYNAMIC", typed + named + last},
 		{"POST", "probe.onbex.co.", "DYNAMIC", typed + named + last},
@@ -232,6 +236,10 @@ func testNoServerOrder(t *testing.T, tlsBase string) {
 		{"HEAD", "static.onbex.co.", "BYPASS", typed + named + "Vary " + last},
 		{"PUT", "static.onbex.co.", "DYNAMIC", typed + named + "Vary " + last},
 		{"POST", "static.onbex.co.", "DYNAMIC", typed + named + last},
+		// To an Upgrade, in the spelling of Render's proxy (w8-routine/581).
+		{"GET", "probe.onbex.co." + upgrade, "DYNAMIC", upgraded},
+		{"GET", "static.onbex.co." + upgrade, "BYPASS", upgraded},
+		{"PUT", "static.onbex.co." + upgrade, "DYNAMIC", upgraded},
 	} {
 		conn := unknownHostDial(t, "", tlsBase, true, "probe.onbex.co")
 		_, _ = io.WriteString(conn, row.method+" /a.js HTTP/1.1\r\nHost: "+row.host+"\r\nContent-Length: 0\r\n\r\nGET / HTTP/1.1\r\nHost: probe.onbex.co\r\nConnection: close\r\n\r\n")

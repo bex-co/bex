@@ -458,10 +458,14 @@ var (
 
 // noServerOrder is the order of noServer's fields, whose Vary a GET over HTTP/1
 // reads ahead of the rest (noServerGetOrder), as on a static site's redirect
-// (captured 2026-12-30, w8-routine/577).
+// (captured 2026-12-30, w8-routine/577). To an Upgrade Render's proxy's own
+// spelling reaches the client (noServerUpgradeOrder, captured the same day,
+// w8-routine/581).
 var (
 	noServerOrder    = []string{"Date", "Content-Type", "Content-Length", "Connection", "x-content-type-options", "x-render-routing", "cf-cache-status", "Vary", "Server", "CF-RAY"}
 	noServerGetOrder = []string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "x-content-type-options", "x-render-routing", "cf-cache-status", "Server", "CF-RAY"}
+
+	noServerUpgradeOrder = []string{"Date", "Content-Type", "Content-Length", "Connection", "X-Content-Type-Options", "X-Render-Routing", "cf-cache-status", "Server", "CF-RAY"}
 )
 
 // redirectOrder is the order of a redirect's fields (captured 2026-12-29,
@@ -624,13 +628,18 @@ func tooManyFields(w http.ResponseWriter, varies bool) {
 }
 
 // refusalBody is Cloudflare's answer to a request it refuses as a loop,
-// error 1000, byte for byte as Render's edge sent it (captured 2026-11-27).
-const refusalBody = "error code: 1000\n"
+// error 1000, byte for byte as Render's edge sent it (captured 2026-11-27),
+// and noNameBody its answer over plain HTTP to a host that is no name of a
+// zone's, error 1003 (captured 2026-12-30, w8-routine/577).
+const (
+	refusalBody = "error code: 1000\n"
+	noNameBody  = "error code: 1003\n"
+)
 
 // refuse answers as Render's edge answered a CDN-Loop past maxCDNLoops (and a
-// forged CF-Connecting-IP) with a 403, and PURGE with a 400: contentType and
-// body, never cached. Traefik's entrypoint pre-sets a nil Content-Type to stop
-// net/http's sniffing, which Set replaces.
+// forged CF-Connecting-IP) and a host with a dot ahead with a 403, and PURGE
+// with a 400: contentType and body, never cached. Traefik's entrypoint pre-sets
+// a nil Content-Type to stop net/http's sniffing, which Set replaces.
 func refuse(w http.ResponseWriter, code int, contentType, body string) {
 	h := w.Header()
 	h.Set("Content-Type", contentType)
@@ -816,7 +825,9 @@ func peerIP(remoteAddr string) net.IP {
 // A host with a dot at its end names no service on Render, though Traefik's
 // Host rule takes it for the one without: HTTPS gets the unknown host's 404
 // (noServer, captured 2026-12-30, w8-routine/577), and plain HTTP the redirect
-// to the same name.
+// to the same name. One with a dot ahead (.onbex.co), which Traefik's rule for
+// the platform's wildcard takes too, is no name: plain HTTP gets error 1003, and
+// over HTTPS no certificate names it, so bex's Traefik build answers it.
 //
 // On the redirecting half of a www/apex pair (canonical), an HTTPS request
 // goes on to the canonical host the same way: Render answers http://www.x/p
@@ -916,6 +927,13 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.next.ServeHTTP(answer, r)
 		return
 	}
+	if strings.HasPrefix(host, ".") {
+		delete(w.Header(), "Rndr-Id")
+		r.Header.Set(edgeRefusalHeader, "1")
+		keepAlive(w, r)
+		refuse(w, http.StatusForbidden, "text/plain; charset=UTF-8", noNameBody)
+		return
+	}
 	h.redirect(w, r, host, named)
 }
 
@@ -925,8 +943,8 @@ const noServerBody = "Not Found\n"
 // noServer answers r as Render's proxy answers a host that names no service,
 // once its body has arrived, as the activator answers one no route of the
 // platform's names. A static site's edge has its cache read the answer to a GET
-// or a HEAD, and varies those and a PUT's by encoding, as on its redirect
-// (captured 2026-12-30). No service's request log lists it.
+// or a HEAD, and varies those and a PUT's by encoding, as on its redirect, but
+// none to an Upgrade (captured 2026-12-30). No service's request log lists it.
 func (h *httpsRedirect) noServer(w http.ResponseWriter, r *http.Request) {
 	readBody(r)
 	r.Header.Set(edgeRefusalHeader, "1")
@@ -941,11 +959,14 @@ func (h *httpsRedirect) noServer(w http.ResponseWriter, r *http.Request) {
 	if h.staticSite && read {
 		hdr["Cf-Cache-Status"] = []string{"BYPASS"}
 	}
-	if h.staticSite && (read || r.Method == http.MethodPut) {
+	upgrade := r.Header.Get("Upgrade") != ""
+	if h.staticSite && !upgrade && (read || r.Method == http.MethodPut) {
 		hdr["Vary"] = []string{"accept-encoding"}
 	}
 	hdr[edgeOrderKey] = noServerOrder
-	if r.ProtoMajor == 1 && r.Method == http.MethodGet {
+	if upgrade {
+		hdr[edgeOrderKey] = noServerUpgradeOrder
+	} else if r.ProtoMajor == 1 && r.Method == http.MethodGet {
 		hdr[edgeOrderKey] = noServerGetOrder
 	}
 	keepAlive(w, r)

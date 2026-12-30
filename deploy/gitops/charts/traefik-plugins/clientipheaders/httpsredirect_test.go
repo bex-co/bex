@@ -447,9 +447,11 @@ func TestRedirectMarksReachTheOtherPods(t *testing.T) {
 // its port, and plain HTTP the redirect to the same name (captured 2026-12-30
 // on go-httpbin.onrender.com, wc3v.onrender.com and a custom domain). A static
 // site's reads BYPASS and varies by encoding to a GET or a HEAD, and varies to
-// a PUT.
+// a PUT. An Upgrade's never varies, and reads its fields in the spelling of
+// Render's proxy (w8-routine/581).
 func TestHTTPSAnswersAHostWithADotAsNoServer(t *testing.T) {
 	const varies, after = "Connection Vary x-content-type-options", "cf-cache-status Vary Server"
+	const upgraded = "Connection X-Content-Type-Options X-Render-Routing cf-cache-status Server"
 	pair := map[string]string{"probe.onbex.co": "other.onbex.co"}
 	for _, tc := range []struct {
 		name, method, status, vary, order string
@@ -467,7 +469,15 @@ func TestHTTPSAnswersAHostWithADotAsNoServer(t *testing.T) {
 		for _, host := range []string{"probe.onbex.co.", "Probe.onbex.co.:443", "probe.onbex.co.:8080"} {
 			r := httptest.NewRequest(tc.method, "https://probe.onbex.co/a.js", strings.NewReader("abc"))
 			r.Host = host
-			rec, passed := serveRedirectWith(t, tc.config, r)
+			asked := r.Clone(r.Context())
+			asked.Header.Set("Upgrade", "websocket")
+			rec, passed := serveRedirectWith(t, tc.config, asked)
+			if h := rec.Header(); passed || rec.Code != http.StatusNotFound || h.Get("Cf-Cache-Status") != tc.status || h["Vary"] != nil ||
+				!strings.Contains(strings.Join(h[edgeOrderKey], " "), upgraded) {
+				t.Errorf("%s, %s to %s with an Upgrade: passed %v, %d %v; want the unknown host's 404 with status %s, no Vary and %s", tc.name, tc.method, host, passed, rec.Code, h, tc.status, upgraded)
+			}
+			r.Body = io.NopCloser(strings.NewReader("abc"))
+			rec, passed = serveRedirectWith(t, tc.config, r)
 			h := rec.Header()
 			if passed || rec.Code != http.StatusNotFound || rec.Body.String() != "Not Found\n" || h.Get("Content-Length") != "10" ||
 				h.Get("Content-Type") != "text/plain; charset=utf-8" || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("X-Render-Routing") != "no-server" ||
@@ -489,6 +499,26 @@ func TestHTTPSAnswersAHostWithADotAsNoServer(t *testing.T) {
 	r.Host, r.ProtoMajor = "probe.onbex.co.", 2
 	if rec, _ := serveRedirectWith(t, &Config{HTTPSRedirect: true, StaticSite: true}, r); !strings.Contains(strings.Join(rec.Header()[edgeOrderKey], " "), after) || rec.Header().Get("Connection") != "" {
 		t.Errorf("over HTTP/2: %v; want Vary after cf-cache-status and no Connection", rec.Header())
+	}
+}
+
+// w8-routine/581: plain HTTP for a host with a dot ahead, which Traefik's rule
+// for *.onbex.co takes, reads error 1003 as an address does, whatever its port
+// and the method (captured 2026-12-30 on .onrender.com).
+func TestPlainHTTPRefusesAHostWithADotAhead(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+		for _, host := range []string{".onbex.co", ".Onbex.co:8080"} {
+			r := httptest.NewRequest(method, "/a.js", nil)
+			r.Host = host
+			rec, passed := serveRedirectWith(t, &Config{HTTPSRedirect: true, PlatformFallback: true}, r)
+			h := rec.Header()
+			if passed || rec.Code != http.StatusForbidden || rec.Body.String() != "error code: 1003\n" || h.Get("Content-Length") != "17" ||
+				h.Get("Content-Type") != "text/plain; charset=UTF-8" || h.Get("X-Frame-Options") != "SAMEORIGIN" || h.Get("Location") != "" ||
+				h.Get("Cf-Cache-Status") != "" || h.Get("Cf-Ray") == "" || h.Get("Rndr-Id") != "" || h.Get("Connection") != "keep-alive" ||
+				r.Header.Get(edgeRefusalHeader) != "1" {
+				t.Errorf("%s of Host %s: passed %v, %d %v %q; want error 1003", method, host, passed, rec.Code, h, rec.Body)
+			}
+		}
 	}
 }
 
