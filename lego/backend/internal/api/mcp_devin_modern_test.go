@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -313,16 +314,17 @@ func TestMCPDevinModernStream(t *testing.T) {
 		}
 	})
 	t.Run("quiet", func(t *testing.T) {
-		rec, w := start(20 * time.Millisecond)
-		time.Sleep(70 * time.Millisecond)
-		goSDKWrite(t, w, answer)
-		w.finish()
-		stream(t, rec)
-		body := rec.Body.String()
-		pings, rest, _ := strings.Cut(body, "event: message")
-		if rest == "" || pings == "" || strings.ReplaceAll(pings, ": ping\r\n\r\n", "") != "" || "event: message"+rest != "event: message\r\ndata: "+devinAnswer+"\r\n\r\n" {
-			t.Errorf("stream after quiet = %q, want bare pings, then Devin's answer", body)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			rec, w := start(15 * time.Second)
+			time.Sleep(50 * time.Second)
+			goSDKWrite(t, w, answer)
+			w.finish()
+			stream(t, rec)
+			ping := ": ping\r\n\r\n"
+			if want := ping + ping + ping + "event: message\r\ndata: " + devinAnswer + "\r\n\r\n"; rec.Body.String() != want {
+				t.Errorf("stream after 50 quiet seconds = %q,\n want a bare ping each 15 s, then Devin's answer %q", rec.Body.String(), want)
+			}
+		})
 	})
 }
 
