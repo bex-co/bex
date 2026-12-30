@@ -71,6 +71,9 @@ const annotWakeStarted = appv1alpha1.AnnotationWakeStarted
 // that wake: the hold bound plus the slack the per-process waking entry keeps.
 const wakeWindow = holdBound + 30*time.Second
 
+// wakeTimeout bounds the reads and patches that start a wake.
+const wakeTimeout = 10 * time.Second
+
 const (
 	customPageTimeout = 5 * time.Second
 	customPageMaxSize = 1 << 20 // 1 MiB
@@ -267,8 +270,11 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 			}
 		}
 		// Coalesce concurrent wake requests per App so a retry flood issues one
-		// last-active patch + scale-up instead of N.
+		// last-active patch + scale-up instead of N. The wake is for all of them,
+		// so it goes on when the request that started it leaves.
 		woke, _, _ := wakeGroup.Do(key, func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wakeTimeout)
+			defer cancel()
 			started := wakeApp(logf.IntoContext(ctx, log), c, app, host)
 			if started && hold != nil {
 				hold.markWaking(key) // a real cold start, not the readiness hold of an awake App
@@ -539,6 +545,10 @@ func (c *customPageCache) fetcher(
 				return customPageEntry{}, errCustomPageFetchBusy
 			}
 			defer func() { <-c.fetchSem }()
+			// The fetch is for every visitor who waits for it, so it goes on when
+			// the one who started it leaves. The bound covers reading the body.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), customPageTimeout)
+			defer cancel()
 			resp, err := c.origin(ctx, app, u, platformHost)
 			if err != nil {
 				return customPageEntry{}, err

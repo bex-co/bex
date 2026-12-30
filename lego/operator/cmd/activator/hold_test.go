@@ -116,16 +116,8 @@ func TestConcurrentHeldRequestsShareOneWake(t *testing.T) {
 	const n = 5
 	// The first request's patch waits until all have asked for the wake: run
 	// one after another, each starts a wake of its own (w6/442).
-	cl.beforePatch = sync.OnceFunc(func() {
-		deadline := time.Now().Add(30 * time.Second)
-		for goroutinesIn("singleflight.(*Group).Do(") < n {
-			if time.Now().After(deadline) {
-				t.Errorf("not all of %d requests asked for the wake within 30 s", n)
-				return
-			}
-			time.Sleep(time.Millisecond)
-		}
-	})
+	var once sync.Once
+	cl.beforePatch = func(context.Context) { once.Do(func() { awaitSharing(t, n) }) }
 	done := make(chan *httptest.ResponseRecorder, n)
 	for range n {
 		go func() {
@@ -149,10 +141,61 @@ func TestConcurrentHeldRequestsShareOneWake(t *testing.T) {
 	}
 }
 
+// awaitSharing returns once n requests share a call: the one that runs it and
+// those that wait for it.
+func awaitSharing(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for goroutinesIn("singleflight.(*Group).Do(") < n {
+		if time.Now().After(deadline) {
+			t.Errorf("not all of %d requests shared the call within 30 s", n)
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // goroutinesIn counts the goroutines with call on their stack.
 func goroutinesIn(call string) int {
 	stacks := make([]byte, 1<<20)
 	return strings.Count(string(stacks[:runtime.Stack(stacks, true)]), call)
+}
+
+// A wake is for every request that waits for it: when the request that started
+// it leaves, the service still wakes and serves the others.
+func TestAWakeGoesOnWhenTheRequestThatStartedItLeaves(t *testing.T) {
+	app, dep := sleepingApp()
+	cache, base := primedHostCache(t, app, dep)
+	startInstance(t, base, app.Name, 0)
+	cl := &countingClient{Client: base}
+	h := newHolder(cl)
+	h.bound, h.pollInterval = 2*time.Second, 10*time.Millisecond
+	handler := newHoldingHandler(cl, cache, logr.Discard(), h)
+
+	first, leave := context.WithCancel(t.Context())
+	defer leave()
+	started := make(chan struct{})
+	var once sync.Once
+	cl.beforePatch = func(ctx context.Context) {
+		once.Do(func() {
+			if _, bounded := ctx.Deadline(); !bounded {
+				t.Error("the wake has no deadline")
+			}
+			close(started)
+			awaitSharing(t, 2)
+			leave()
+		})
+	}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(func() { handler.ServeHTTP(httptest.NewRecorder(), jsonGet("/").WithContext(first)) })
+	<-started
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, jsonGet("/"))
+	if rr.Code != http.StatusOK || rr.Body.String() != "app:" {
+		t.Fatalf("the request that stayed = %d %q, want it served by the woken app", rr.Code, rr.Body.String())
+	}
 }
 
 func TestBrowsersKeepTheLoadingPage(t *testing.T) {

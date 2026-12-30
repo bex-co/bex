@@ -837,6 +837,57 @@ func TestCustomPageCacheBoundsConcurrentOriginFetches(t *testing.T) {
 	}
 }
 
+// contextBody is a response body that, like net/http's, cannot be read once the
+// context of its request has ended.
+type contextBody struct {
+	io.Reader
+	ctx context.Context
+}
+
+func (b contextBody) Read(p []byte) (int, error) {
+	if err := b.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return b.Reader.Read(p)
+}
+
+// A page fetch is for every visitor who waits for it: when the visitor who
+// started it leaves, the others still get the page.
+func TestAMaintenancePageFetchGoesOnWhenTheVisitorWhoStartedItLeaves(t *testing.T) {
+	app := maintenanceApp("https://status.example.com/page")
+	c := newCustomPageCache()
+	first, leave := context.WithCancel(t.Context())
+	defer leave()
+	started := make(chan struct{})
+	c.origin = func(ctx context.Context, _ *appv1alpha1.App, _ *url.URL, _ func(string) bool) (*http.Response, error) {
+		if _, bounded := ctx.Deadline(); !bounded {
+			t.Error("the fetch has no deadline")
+		}
+		close(started)
+		awaitSharing(t, 2)
+		leave()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/html"}},
+			Body:       io.NopCloser(contextBody{strings.NewReader("custom page"), ctx}),
+		}, nil
+	}
+	visit := func(ctx context.Context) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "https://web.onbex.co/", nil).WithContext(ctx)
+		serveMaintenanceWithFetcher(rr, req, app, c.fetcher(nil))
+		return rr
+	}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(func() { visit(first) })
+	<-started
+
+	if rr := visit(t.Context()); rr.Code != http.StatusServiceUnavailable || rr.Body.String() != "custom page" {
+		t.Fatalf("the visitor who stayed got %d %q, want the owner's page", rr.Code, rr.Body.String())
+	}
+}
+
 // suspendedApp is a manually suspended web App parked at zero replicas, keeping
 // its public host and certificate — the w2/m98 shape.
 func suspendedApp() (*appv1alpha1.App, *appsv1.Deployment) {
@@ -854,11 +905,12 @@ func suspendedApp() (*appv1alpha1.App, *appsv1.Deployment) {
 }
 
 // countingClient records every Patch without blocking, so a test can assert an
-// exact count of zero.
+// exact count of zero. As a real client does, and the fake one does not, it
+// refuses a Patch whose context has ended.
 type countingClient struct {
 	client.Client
 	patches     atomic.Int64
-	beforePatch func() // when set, runs before each Patch
+	beforePatch func(context.Context) // when set, runs before each Patch
 }
 
 func (c *countingClient) Patch(
@@ -866,7 +918,10 @@ func (c *countingClient) Patch(
 ) error {
 	c.patches.Add(1)
 	if c.beforePatch != nil {
-		c.beforePatch()
+		c.beforePatch(ctx)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return c.Client.Patch(ctx, obj, patch, opts...)
 }
