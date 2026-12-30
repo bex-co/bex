@@ -105,7 +105,12 @@ spec:
         # SYS_ADMIN for project quotas, and CHOWN, DAC_OVERRIDE and FOWNER for
         # files that sandboxes own; nothing else.
         - name: agent
-          image: controller:latest # overridden by kustomize; same image as the manager, different entrypoint
+          # Its own placeholder, not controller:latest: deploy/gitops/base/bex.yaml
+          # pins sfs-agent= separately and the deploy holds it while /sfs-agent is
+          # byte-identical, so a deploy that leaves the agent's code alone does not
+          # replace this pod, the only NFS server (ADR104 § Shared filesystems).
+          # Same image as the manager, different entrypoint.
+          image: sfs-agent:latest
           # No args: the defaults are this pod's layout (--root=/srv/sfs/data,
           # --listen=:8080, --metrics-listen=:9100, 100Gi / 200Gi /
           # 26214400 files, --quota=xfs).

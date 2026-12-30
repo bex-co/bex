@@ -26,6 +26,12 @@
 # that leaves the static server's code alone rolls neither replica and keeps their
 # caches.
 #
+# SHARED FILESYSTEMS' AGENT PIN (docs/ADR104-sandbox-render-parity.md § Shared
+# filesystems): the agent runs beside the NFS server in the one sfs-store pod,
+# and its pin moves the same way, only when the image's /sfs-agent differs. A
+# deploy that leaves the agent's code alone then does not replace that pod, which
+# serves every workspace's shared filesystems.
+#
 # AGENT IMAGE PIN (w33/m1199): the image bex-api starts agent sessions from, and
 # bex-agent-image-prewarm pulls onto the sandbox nodes first. It is another image
 # than the operator's, pinned here so one Argo sync carries both digests: pinned in

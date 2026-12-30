@@ -13,8 +13,8 @@ kind: Kustomization
 # Production only, once config/prod includes it: the nfs image's digest is
 # pinned by the commit after .github/workflows/sfs-store-image.yml publishes.
 # No namePrefix or namespace transformer reaches this tree, so names are
-# written in full, and the agent's `controller` image takes the operator
-# digest from the Application's kustomize images, as node-fence does.
+# written in full, and the agent's `sfs-agent` image takes its operator digest
+# from the Application's kustomize images, as apiserver-handoff does.
 resources:
   - statefulset.yaml
   - services.yaml
