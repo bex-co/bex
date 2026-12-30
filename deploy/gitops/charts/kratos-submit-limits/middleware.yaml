@@ -84,7 +84,8 @@ spec:
 # runs ahead of each limiter, so its 429 carries the same CORS headers Kratos
 # sends (and Kratos's own answers keep theirs). The origins must equal
 # kratos.values.yaml's serve.public.cors.allowed_origins; preflights (OPTIONS)
-# never reach these routes and stay Kratos's.
+# never reach these routes and stay Kratos's. A submit on the dashboard's own
+# host under /kratos/ is same-origin, and its 429 is readable without them.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -127,3 +128,17 @@ metadata:
 spec:
   ipAllowList:
     sourceRange: ["127.0.0.1/32"]
+---
+# The dashboard's host serves Kratos's public API under /kratos/
+# (ingressroute.yaml, kratos-dashboard); Kratos serves it at the root. Traefik's
+# stock stripPrefix removes the prefix, and leaves a path without it (a
+# submit on auth.bex.co) as it is.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: kratos-dashboard-prefix
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  stripPrefix:
+    prefixes: [/kratos]

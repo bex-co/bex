@@ -6,9 +6,16 @@
 # a preflight, an OIDC callback, settings and whoami still take the chart's
 # own `/` Ingress (kratos.values.yaml, ingress.public) unlimited.
 #
+# The dashboard's host serves the same API under /kratos/ (kratos-dashboard,
+# below). Each websecure rule names the submit on both hosts, so one router,
+# and so one bucket, counts a client's submits wherever it sends them; the
+# prefix is stripped after the budget (a path on auth.bex.co has none to
+# strip).
+#
 # Traefik prefers these rules over that Ingress's shorter
 # Host(`auth.bex.co`) && PathPrefix(`/`) because its default priority is the
-# rule's length. Two IngressRoutes, because Kratos's Ingress serves both
+# rule's length, and over kratos-dashboard's for the same reason; no route
+# here sets a priority. Two IngressRoutes, because Kratos's Ingress serves both
 # entrypoints: websecure on Kratos's certificate counts the submits, and web
 # answers the same four with a 307 to https and never forwards them (w7/107).
 # Traefik keeps a RateLimit's buckets per router and copies a router per
@@ -23,39 +30,45 @@ spec:
   entryPoints: [websecure]
   routes:
     - kind: Rule
-      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/login`)
+      match: (Host(`auth.bex.co`) && Path(`/self-service/login`) || Host(`dashboard.bex.co`) && Path(`/kratos/self-service/login`)) && Method(`POST`)
       middlewares:
         - name: kratos-submit-cors
         - name: kratos-login-submits
+        - name: kratos-dashboard-prefix
       services:
         - name: kratos-public
           port: http
     - kind: Rule
-      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/registration`)
+      match: (Host(`auth.bex.co`) && Path(`/self-service/registration`) || Host(`dashboard.bex.co`) && Path(`/kratos/self-service/registration`)) && Method(`POST`)
       middlewares:
         - name: kratos-submit-cors
         - name: kratos-registration-submits
+        - name: kratos-dashboard-prefix
       services:
         - name: kratos-public
           port: http
     - kind: Rule
-      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/recovery`)
+      match: (Host(`auth.bex.co`) && Path(`/self-service/recovery`) || Host(`dashboard.bex.co`) && Path(`/kratos/self-service/recovery`)) && Method(`POST`)
       middlewares:
         - name: kratos-submit-cors
         - name: kratos-recovery-submits
+        - name: kratos-dashboard-prefix
       services:
         - name: kratos-public
           port: http
     - kind: Rule
-      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/verification`)
+      match: (Host(`auth.bex.co`) && Path(`/self-service/verification`) || Host(`dashboard.bex.co`) && Path(`/kratos/self-service/verification`)) && Method(`POST`)
       middlewares:
         - name: kratos-submit-cors
         - name: kratos-verification-submits
+        - name: kratos-dashboard-prefix
       services:
         - name: kratos-public
           port: http
   tls:
     # cert-manager issues it for the chart's Ingress; this route only uses it.
+    # Traefik picks the certificate by SNI, so a submit on the dashboard's
+    # host is served the dashboard's own (bex-dashboard-tls).
     secretName: kratos-public-tls
 ---
 apiVersion: traefik.io/v1alpha1
@@ -100,7 +113,9 @@ spec:
 # //, . and .. segments and decodes an escaped letter before it matches a rule,
 # but keeps %2F, so the regexp takes that for a slash too. It has no end
 # anchor: a trailing slash or a longer path matches as well. The service is
-# noop@internal, so no request that matches is forwarded to Kratos.
+# noop@internal, so no request that matches is forwarded to Kratos. The
+# dashboard's host refuses it under /kratos/ too; on web that host's paths
+# reach the dashboard, never Kratos, so only websecure needs the rule.
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -110,6 +125,13 @@ spec:
   routes:
     - kind: Rule
       match: Host(`auth.bex.co`) && PathRegexp(`(?i)^(/|%2f)+sessions(/|%2f)+token-exchange`)
+      middlewares:
+        - name: kratos-token-exchange-refused
+      services:
+        - name: noop@internal
+          kind: TraefikService
+    - kind: Rule
+      match: Host(`dashboard.bex.co`) && PathRegexp(`(?i)^(/|%2f)+kratos(/|%2f)+sessions(/|%2f)+token-exchange`)
       middlewares:
         - name: kratos-token-exchange-refused
       services:
@@ -132,3 +154,29 @@ spec:
       services:
         - name: noop@internal
           kind: TraefikService
+---
+# Kratos's public API on the dashboard's own host: https://dashboard.bex.co/kratos/<path>
+# reaches Kratos as /<path>, with Traefik's stock stripPrefix
+# (kratos-dashboard-prefix), so the browser can reach Kratos on the
+# dashboard's origin. Its rule is longer than the dashboard's own `/` Ingress
+# and shorter than the submits' and the refusal's above, so each of those
+# wins over it by default priority. websecure only: on web the dashboard's
+# host keeps reaching the dashboard (and cert-manager's HTTP-01 solver), so
+# nothing on :80 there reaches Kratos, budgeted or not. `tls: {}` names no
+# Secret: Traefik picks the dashboard's own certificate by SNI, and none is
+# ordered for this route.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kratos-dashboard
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`dashboard.bex.co`) && PathPrefix(`/kratos/`)
+      middlewares:
+        - name: kratos-dashboard-prefix
+      services:
+        - name: kratos-public
+          port: http
+  tls: {}

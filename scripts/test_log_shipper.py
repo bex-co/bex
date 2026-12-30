@@ -248,11 +248,28 @@ class RequestLogAttributionTest(unittest.TestCase):
             ("unknown-namespace", dict(blocked, KubernetesIngressNamespace=tenant + "-evil"), "", "", ""),
             ("missing-ingress", {"KubernetesIngressNamespace": tenant, "DownstreamStatus": 403}, "", "", ""),
             ("platform", {"ServiceName": "bex-system-bex-api-8090@kubernetes", "KubernetesIngressName": "bex-api", "KubernetesIngressNamespace": "bex-system", "RequestHost": "api.bex.co", "DownstreamStatus": 503}, "bex-system", "", "bex-api"),
+            # The dashboard's host serves Kratos under /kratos/ and bex-api at
+            # /graphql and under /v1/: those lines are Kratos's and bex-api's.
+            ("dashboard-kratos", {"RequestHost": "dashboard.bex.co", "RequestPath": "/kratos/self-service/login?flow=1",
+                                  "ServiceName": "auth-kratos-public-http@kubernetescrd", "DownstreamStatus": 429}, "auth", "", "kratos"),
+            ("dashboard-graphql", {"RequestHost": "dashboard.bex.co", "RequestPath": "/graphql",
+                                   "ServiceName": "bex-system-bex-api-80@kubernetescrd", "DownstreamStatus": 200}, "bex-system", "", "bex-api"),
+            ("dashboard-graphql-query", {"RequestHost": "dashboard.bex.co", "RequestPath": "/graphql?op=Me", "DownstreamStatus": 200},
+             "bex-system", "", "bex-api"),
+            ("dashboard-v1", {"RequestHost": "dashboard.bex.co", "RequestPath": "/v1/logs/subscribe?resource=srv-1", "DownstreamStatus": 200},
+             "bex-system", "", "bex-api"),
+            ("dashboard-page", {"RequestHost": "dashboard.bex.co", "RequestPath": "/settings", "DownstreamStatus": 200}, "dashboard", "", "dashboard"),
+            ("dashboard-kratos-lookalike", {"RequestHost": "dashboard.bex.co", "RequestPath": "/kratosx/a", "DownstreamStatus": 307},
+             "dashboard", "", "dashboard"),
+            ("dashboard-graphql-lookalike", {"RequestHost": "dashboard.bex.co", "RequestPath": "/graphql-docs", "DownstreamStatus": 404},
+             "dashboard", "", "dashboard"),
+            ("dashboard-v1-bare", {"RequestHost": "dashboard.bex.co", "RequestPath": "/v1", "DownstreamStatus": 404}, "dashboard", "", "dashboard"),
+            ("auth-prefixed", {"RequestHost": "auth.bex.co", "RequestPath": "/graphql", "DownstreamStatus": 404}, "auth", "", "kratos"),
         ]
         expected = {}
         lines = []
         for name, fields, namespace, app_name, service in cases:
-            line = json.dumps(dict(base, RequestPath="/" + name, **fields))
+            line = json.dumps({**base, "RequestPath": "/" + name, **fields})
             lines.append(line)
             if namespace:
                 status = str(fields["DownstreamStatus"])

@@ -9,6 +9,11 @@ resources:
   - ingress.yaml
   # oidc.<root domain>: the Managed OIDC issuer host (docs/ADR116-managed-oidc.md).
   - ingress-oidc.yaml
+  # /graphql and /v1/ on the dashboard's own host.
+  - ingressroute-dashboard.yaml
   # Pulls bex-api's agent image onto every sandbox node before a session
   # needs it (w22/m1173), and carries that image's pin for both (../agent-image).
   - agent-image-prewarm.yaml
+
+configurations:
+  - kustomizeconfig.yaml

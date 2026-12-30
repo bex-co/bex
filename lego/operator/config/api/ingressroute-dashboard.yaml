@@ -1,0 +1,27 @@
+# bex-api's browser routes on the dashboard's own host: GraphQL at /graphql
+# and the REST paths under /v1/ (log and sync streams, agent attachments, the
+# audit export, avatars), the shape the dashboard's dev proxy already gives
+# them (dashboard/server/dev-proxy.ts), so the browser can reach bex-api on
+# the dashboard's origin. api.bex.co keeps serving everything as before.
+#
+# The rule is longer than the dashboard's own `/` Ingress
+# (dashboard/deploy/ingress.yaml), so it wins by Traefik's default priority.
+# websecure only: on web the dashboard's host keeps reaching the dashboard,
+# and cert-manager's HTTP-01 solver. `tls: {}` names no Secret: Traefik picks
+# the dashboard's own certificate (bex-dashboard-tls) by SNI, and none is
+# ordered for this route.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: api-dashboard
+  namespace: system
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`dashboard.bex.co`) && (Path(`/graphql`) || PathPrefix(`/v1/`))
+      services:
+        - name: api # kustomize rewrites to bex-api (namePrefix)
+          port: 80
+  tls: {}

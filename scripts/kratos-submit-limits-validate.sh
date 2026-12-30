@@ -4,8 +4,10 @@
 # deploy/gitops/charts/kratos-submit-limits must:
 #
 #   1. route exactly the four submits, POST /self-service/{login,registration,
-#      recovery,verification} on Kratos's public host, through the CORS
-#      headers and that flow's own RateLimit, to Kratos's public Service, on
+#      recovery,verification} on Kratos's public host and under /kratos/ on
+#      the dashboard's host, each flow's two in one rule (one router, so one
+#      bucket per client), through the CORS headers, that flow's own
+#      RateLimit and the prefix's stripPrefix, to Kratos's public Service, on
 #      websecure with Kratos's certificate; and answer the same four on web,
 #      which Kratos's own Ingress also serves, with the stock redirectScheme's
 #      307 to https and noop@internal, never Kratos (w7/107: a budgeted web
@@ -20,7 +22,12 @@
 #   4. be delivered by the kratos Application;
 #   5. refuse /sessions/token-exchange, in every spelling of the path, on both
 #      entrypoints: bex signs in through browser flows and Hydra, so the
-#      public host does not serve where Kratos's native flows end.
+#      public host does not serve where Kratos's native flows end; and under
+#      /kratos/ on the dashboard's host;
+#   6. serve Kratos's public API on the dashboard's host under /kratos/, on
+#      websecure alone (on web that host's paths reach the dashboard, never
+#      Kratos), stripping the prefix, with no route of the chart setting a
+#      priority, so each submit and refusal rule, being longer, wins over it.
 #
 # A budget on any other route, a forged-header key, a missing entrypoint, a
 # web route that forwards to Kratos or a route left unbudgeted is silent
@@ -28,7 +35,8 @@
 # is gone, so each fails here.
 # Called by scripts/gitops-validate.sh;
 # scripts/kratos-submit-limits-validate.test.sh drives it against mutated
-# copies via CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES / KRATOS_APP.
+# copies via CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES / KRATOS_APP /
+# DASHBOARD_INGRESS.
 # Requires: kubectl (kustomize), yq v4.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -37,7 +45,11 @@ CHART_DIR="${CHART_DIR:-deploy/gitops/charts/kratos-submit-limits}"
 KRATOS_VALUES="${KRATOS_VALUES:-deploy/gitops/base/values/kratos.values.yaml}"
 TRAEFIK_VALUES="${TRAEFIK_VALUES:-deploy/gitops/base/values/traefik.values.yaml}"
 KRATOS_APP="${KRATOS_APP:-deploy/gitops/base/kratos.yaml}"
+DASHBOARD_INGRESS="${DASHBOARD_INGRESS:-dashboard/deploy/ingress.yaml}"
 FLOWS=(login registration recovery verification)
+# Where the dashboard's host serves Kratos's public API (the dashboard's dev
+# proxy, dashboard/server/dev-proxy.ts, uses the same prefix).
+PREFIX=/kratos
 
 fail=0
 bad() {
@@ -48,12 +60,14 @@ bad() {
 render="$(kubectl kustomize "$CHART_DIR")"
 host="$(yq -N '.ingress.public.hosts[0].host' "$KRATOS_VALUES")"
 cert="$(yq -N '.ingress.public.tls[0].secretName' "$KRATOS_VALUES")"
+dashboard="$(yq -N 'select(.metadata.name == "dashboard") | .spec.rules[0].host' "$DASHBOARD_INGRESS")"
 
 # --- 1. the routes ----------------------------------------------------------
 want_routes="" want_http_routes=""
 for flow in "${FLOWS[@]}"; do
+  match="(Host(\`$host\`) && Path(\`/self-service/$flow\`) || Host(\`$dashboard\`) && Path(\`$PREFIX/self-service/$flow\`)) && Method(\`POST\`)"
+  want_routes+="$match|kratos-submit-cors,kratos-$flow-submits,kratos-dashboard-prefix|kratos-public:http"$'\n'
   match="Host(\`$host\`) && Method(\`POST\`) && Path(\`/self-service/$flow\`)"
-  want_routes+="$match|kratos-submit-cors,kratos-$flow-submits|kratos-public:http"$'\n'
   want_http_routes+="$match|kratos-submit-https|noop@internal:TraefikService"$'\n'
 done
 want_routes="${want_routes%$'\n'}"
@@ -67,10 +81,11 @@ routes_of() {
     .match + "|" + ([.middlewares[].name] | join(",")) + "|" + ([.services[] | .name + ":" + ((.port // .kind) | tostring)] | join(","))'
 }
 
-ingressroutes="$(yq -N 'select(.kind == "IngressRoute") | .metadata.name + "|" + (.spec.entryPoints | join(",")) + "|" + (.spec.tls.secretName // "no-tls")' <<<"$render" | sort)"
-want_ingressroutes="kratos-submits-http|web|no-tls"$'\n'"kratos-submits|websecure|$cert"$'\n'"kratos-token-exchange-http|web|no-tls"$'\n'"kratos-token-exchange|websecure|$cert"
+# has() before any read of .spec.tls: yq creates a key a path reads.
+ingressroutes="$(yq -N 'select(.kind == "IngressRoute") | .metadata.name + "|" + (.spec.entryPoints | join(",")) + "|" + (if (.spec | has("tls")) then (.spec.tls.secretName // "by-sni") else "no-tls" end)' <<<"$render" | sort)"
+want_ingressroutes="kratos-dashboard|websecure|by-sni"$'\n'"kratos-submits-http|web|no-tls"$'\n'"kratos-submits|websecure|$cert"$'\n'"kratos-token-exchange-http|web|no-tls"$'\n'"kratos-token-exchange|websecure|$cert"
 [ "$ingressroutes" = "$want_ingressroutes" ] \
-  || bad "the chart's IngressRoutes are '$(tr '\n' ' ' <<<"$ingressroutes")' (want '$(tr '\n' ' ' <<<"$want_ingressroutes")': websecure on Kratos's certificate and web, which Kratos's own Ingress also serves)"
+  || bad "the chart's IngressRoutes are '$(tr '\n' ' ' <<<"$ingressroutes")' (want '$(tr '\n' ' ' <<<"$want_ingressroutes")': websecure on Kratos's certificate and web, which Kratos's own Ingress also serves; the dashboard's host on websecure alone, on its own certificate by SNI)"
 
 got="$(routes_of kratos-submits)"
 [ "$got" = "$want_routes" ] \
@@ -126,10 +141,13 @@ grep -qx "$CHART_DIR" <<<"$kratos_paths" \
 
 # --- 5. the path the public host does not serve -----------------------------
 want_exchange="Host(\`$host\`) && PathRegexp(\`(?i)^(/|%2f)+sessions(/|%2f)+token-exchange\`)|kratos-token-exchange-refused|noop@internal:TraefikService"
+want_dashboard_exchange="Host(\`$dashboard\`) && PathRegexp(\`(?i)^(/|%2f)+${PREFIX#/}(/|%2f)+sessions(/|%2f)+token-exchange\`)|kratos-token-exchange-refused|noop@internal:TraefikService"
 for route in kratos-token-exchange kratos-token-exchange-http; do
+  want="$want_exchange"
+  [ "$route" = kratos-token-exchange ] && want+=$'\n'"$want_dashboard_exchange"
   got="$(routes_of "$route")"
-  [ "$got" = "$want_exchange" ] \
-    || bad "$route routes are:"$'\n'"$got"$'\n'"want every method and every spelling of /sessions/token-exchange refused, and never forwarded to Kratos:"$'\n'"$want_exchange"
+  [ "$got" = "$want" ] \
+    || bad "$route routes are:"$'\n'"$got"$'\n'"want every method and every spelling of /sessions/token-exchange refused, and never forwarded to Kratos:"$'\n'"$want"
 done
 refused="$(object Middleware kratos-token-exchange-refused | yq -N '[((.spec // {}) | keys | join(",")),
    ((.spec.ipAllowList // {}) | keys | join(",")), ((.spec.ipAllowList.sourceRange // []) | join(",")),
@@ -137,8 +155,25 @@ refused="$(object Middleware kratos-token-exchange-refused | yq -N '[((.spec // 
 [ "$refused" = "ipAllowList|sourceRange|127.0.0.1/32|-1" ] \
   || bad "kratos-token-exchange-refused is '$refused' (want an ipAllowList of 127.0.0.1/32 alone, which no edge client connects from, at sync wave -1)"
 
+# --- 6. Kratos on the dashboard's host --------------------------------------
+want_dashboard="Host(\`$dashboard\`) && PathPrefix(\`$PREFIX/\`)|kratos-dashboard-prefix|kratos-public:http"
+got="$(routes_of kratos-dashboard)"
+[ "$got" = "$want_dashboard" ] \
+  || bad "kratos-dashboard routes are:"$'\n'"$got"$'\n'"want Kratos's public API under $PREFIX/ on the dashboard's host, the prefix stripped:"$'\n'"$want_dashboard"
+strip="$(object Middleware kratos-dashboard-prefix | yq -N '[((.spec // {}) | keys | join(",")),
+   ((.spec.stripPrefix // {}) | keys | join(",")), ((.spec.stripPrefix.prefixes // []) | join(",")),
+   .metadata.annotations."argocd.argoproj.io/sync-wave"] | join("|")')"
+[ "$strip" = "stripPrefix|prefixes|$PREFIX|-1" ] \
+  || bad "kratos-dashboard-prefix is '$strip' (want a stripPrefix of $PREFIX alone, at sync wave -1)"
+# The submits and the refusal outrank kratos-dashboard by their longer rules,
+# Traefik's default priority; a priority set on any route could reverse that.
+prioritized="$(yq -N 'select(.kind == "IngressRoute") | select([.spec.routes[] | select(has("priority"))] | length > 0) | .metadata.name' <<<"$render")"
+[ -z "$prioritized" ] \
+  || bad "routes of $(tr '\n' ' ' <<<"$prioritized")set a priority (want none, so each submit and refusal rule outranks kratos-dashboard's shorter one)"
+
 if [ "$fail" -eq 0 ]; then
   echo "  /sessions/token-exchange: refused"
+  echo "  $dashboard$PREFIX/: Kratos's public API"
   for flow in "${FLOWS[@]}"; do
     object Middleware "kratos-$flow-submits" | yq -N ".spec.rateLimit |
       \"  $flow: \" + (.burst | tostring) + \" at once, then \" + (.average | tostring) + \" per \" + .period"

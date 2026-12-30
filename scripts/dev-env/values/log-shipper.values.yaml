@@ -244,6 +244,7 @@ alloy:
             status            = "DownstreamStatus",
             host              = "RequestHost",
             cache_status      = "\"downstream_Cf-Cache-Status\"",
+            path              = "RequestPath",
             edge_refusal      = "\"request_X-Bex-Edge-Refusal\"",
           }
         }
@@ -315,6 +316,15 @@ alloy:
           source              = "should_drop"
           expression          = "^yes$"
           drop_counter_reason = "not_a_tenant_app"
+        }
+        // The dashboard's host also serves Kratos under /kratos/ and bex-api at
+        // /graphql and under /v1/ (deploy/gitops/charts/kratos-submit-limits,
+        // lego/operator/config/api/ingressroute-dashboard.yaml): such a line
+        // counts as the host that serves the same API, so it is Kratos's or
+        // bex-api's below. RequestPath is the raw URI, query included.
+        stage.template {
+          source   = "host"
+          template = "{{ "{{" }} if and (eq .Value \"dashboard.bex.co\") (regexMatch \"^/kratos/\" (printf \"%v\" .path)) {{ "}}" }}auth.bex.co{{ "{{" }} else if and (eq .Value \"dashboard.bex.co\") (regexMatch \"^/(graphql([?]|$)|v1/)\" (printf \"%v\" .path)) {{ "}}" }}api.bex.co{{ "{{" }} else {{ "}}" }}{{ "{{" }} .Value {{ "}}" }}{{ "{{" }} end {{ "}}" }}"
         }
         // Platform hosts retain fixed bounded namespace/service pairs.
         // Tenant ingress attribution takes priority over this allowlist;

@@ -1,0 +1,7 @@
+# Teach Kustomize that Traefik's IngressRoute names a Service, so the
+# namePrefix rewrite reaches ingressroute-dashboard.yaml's.
+nameReference:
+  - kind: Service
+    fieldSpecs:
+      - kind: IngressRoute
+        path: spec/routes/services/name

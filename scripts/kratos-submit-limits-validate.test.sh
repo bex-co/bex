@@ -8,7 +8,8 @@
 #
 # Method: copy the chart and the values it is checked against into a fixture,
 # point the validator at them with CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES /
-# KRATOS_APP, mutate one fact per case, and assert the exit code and the message.
+# KRATOS_APP / DASHBOARD_INGRESS, mutate one fact per case, and assert the exit
+# code and the message.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -27,6 +28,7 @@ fixture() {
   cp "$root/$CHART"/*.yaml "$dir/chart/"
   cp "$root/deploy/gitops/base/values/kratos.values.yaml" "$dir/kratos.values.yaml"
   cp "$root/deploy/gitops/base/values/traefik.values.yaml" "$dir/traefik.values.yaml"
+  cp "$root/dashboard/deploy/ingress.yaml" "$dir/dashboard-ingress.yaml"
   yq ".spec.sources[2].path = \"$dir/chart\"" "$root/deploy/gitops/base/kratos.yaml" >"$dir/kratos.yaml"
   echo "$dir"
 }
@@ -40,7 +42,7 @@ assert() {
   set +e
   err="$(CHART_DIR="$dir/chart" KRATOS_VALUES="$dir/kratos.values.yaml" \
     TRAEFIK_VALUES="$dir/traefik.values.yaml" KRATOS_APP="$dir/kratos.yaml" \
-    bash "$SCRIPT" 2>&1 >/dev/null)"
+    DASHBOARD_INGRESS="$dir/dashboard-ingress.yaml" bash "$SCRIPT" 2>&1 >/dev/null)"
   got=$?
   set -e
   if [ "$got" -ne "$want" ]; then
@@ -89,6 +91,28 @@ for route in kratos-submits kratos-submits-http; do
 done
 
 sel='select(.metadata.name == "kratos-submits")'
+
+# The dashboard's host left out of a submit's rule: its submits under /kratos/
+# take kratos-dashboard's route to Kratos unbudgeted.
+d="$(fixture dashboard-unbudgeted)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) = \"Host(\`auth.bex.co\`) && Method(\`POST\`) && Path(\`/self-service/login\`)\""
+assert "login budgeted on auth.bex.co alone" 1 "$d" "kratos-submits routes are"
+
+# A route of its own on the dashboard's host is a router of its own, and so a
+# second budget for each client.
+d="$(fixture dashboard-second-budget)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes) += [(.spec.routes[0] | .match = \"Host(\`dashboard.bex.co\`) && Method(\`POST\`) && Path(\`/kratos/self-service/login\`)\")]"
+assert "login budgeted again on the dashboard's host" 1 "$d" "kratos-submits routes are"
+
+# Without the stripPrefix Kratos answers a submit under /kratos/ 404.
+d="$(fixture submit-unstripped)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[1].middlewares) |= .[:2]"
+assert "registration without the prefix stripped" 1 "$d" "kratos-submits routes are"
+
+# The dashboard's host renamed in its Ingress and not here.
+d="$(fixture dashboard-host)"
+edit "$d" dashboard-ingress.yaml '(select(.metadata.name == "dashboard") | .spec.rules[0].host) = "app.bex.co"'
+assert "the dashboard on another host" 1 "$d" "kratos-submits routes are"
 
 # Its budget swapped for another flow's: the two would share nothing, but
 # recovery's mail budget would then be login's.
@@ -270,6 +294,66 @@ assert "a refusal keyed on X-Forwarded-For" 1 "$d" "kratos-token-exchange-refuse
 d="$(fixture refusal-no-wave)"
 edit "$d" chart/middleware.yaml "del($sel | .metadata.annotations)"
 assert "the refusal without its sync wave" 1 "$d" "kratos-token-exchange-refused is"
+
+sel='select(.metadata.name == "kratos-token-exchange")'
+
+# The dashboard's host forwarding it to Kratos under /kratos/.
+d="$(fixture exchange-dashboard-gone)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes) |= .[:1]"
+assert "token-exchange refused on auth.bex.co alone" 1 "$d" "kratos-token-exchange routes are"
+
+d="$(fixture exchange-dashboard-exact)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[1].match) = \"Host(\`dashboard.bex.co\`) && Path(\`/kratos/sessions/token-exchange\`)\""
+assert "token-exchange on the dashboard's host on the exact path" 1 "$d" "kratos-token-exchange routes are"
+
+# A priority above the refusal's default lets the prefix route take it.
+d="$(fixture exchange-outranked)"
+edit "$d" chart/ingressroute.yaml '(select(.metadata.name == "kratos-dashboard") | .spec.routes[0].priority) = 1000'
+assert "the prefix route above the refusal" 1 "$d" "set a priority"
+
+# ── RED: Kratos on the dashboard's host ──────────────────────────────────────
+sel='select(.metadata.name == "kratos-dashboard")'
+
+# On web it would serve Kratos, submits unbudgeted, on :80.
+d="$(fixture dashboard-web)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.entryPoints) = [\"web\", \"websecure\"]"
+assert "Kratos on the dashboard's host over plain HTTP" 1 "$d" "the chart's IngressRoutes are"
+
+# A Secret named here would be the wrong certificate, or a new order.
+d="$(fixture dashboard-cert)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.tls.secretName) = \"kratos-public-tls\""
+assert "the dashboard's host on Kratos's certificate" 1 "$d" "the chart's IngressRoutes are"
+
+d="$(fixture dashboard-no-tls)"
+edit "$d" chart/ingressroute.yaml "del($sel | .spec.tls)"
+assert "the dashboard's host without TLS" 1 "$d" "the chart's IngressRoutes are"
+
+d="$(fixture dashboard-unstripped)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) = []"
+assert "Kratos's API without the prefix stripped" 1 "$d" "kratos-dashboard routes are"
+
+# A prefix without its slash would also take /kratosanything from the dashboard.
+d="$(fixture dashboard-prefix)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= sub(\"/kratos/\"; \"/kratos\")"
+assert "the prefix without its slash" 1 "$d" "kratos-dashboard routes are"
+
+d="$(fixture dashboard-admin)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].services[0].name) = \"kratos-admin\""
+assert "the admin API on the dashboard's host" 1 "$d" "kratos-dashboard routes are"
+
+sel='select(.metadata.name == "kratos-dashboard-prefix")'
+
+d="$(fixture strip-other)"
+edit "$d" chart/middleware.yaml "($sel | .spec.stripPrefix.prefixes) = [\"/auth\"]"
+assert "another prefix stripped" 1 "$d" "kratos-dashboard-prefix is"
+
+d="$(fixture strip-regex)"
+edit "$d" chart/middleware.yaml "$sel |= (.spec = {\"stripPrefixRegex\": {\"regex\": [\"^/[^/]+\"]}})"
+assert "a regexp strip" 1 "$d" "kratos-dashboard-prefix is"
+
+d="$(fixture strip-no-wave)"
+edit "$d" chart/middleware.yaml "del($sel | .metadata.annotations)"
+assert "the strip without its sync wave" 1 "$d" "kratos-dashboard-prefix is"
 
 # ── RED: delivery ────────────────────────────────────────────────────────────
 d="$(fixture undelivered)"
