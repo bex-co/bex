@@ -365,7 +365,7 @@ export function LogSearchBox({
             }
           }}
           onKeyDown={onTextKeyDown}
-          className="placeholder:text-muted-foreground h-6 min-w-24 flex-1 bg-transparent text-base outline-none md:text-sm"
+          className="placeholder:text-muted-foreground h-6 min-w-[min(6rem,100%)] flex-1 bg-transparent text-base text-ellipsis outline-none md:text-sm"
         />
       </div>
       {showMenu ? (

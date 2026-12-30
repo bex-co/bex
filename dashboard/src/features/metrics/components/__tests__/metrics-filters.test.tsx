@@ -16,7 +16,11 @@ import {
 } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
 import { MetricsFilters } from "../metrics-filters";
-import { DEFAULT_RANGE_PRESET } from "../../lib/range";
+import {
+  DEFAULT_RANGE_PRESET,
+  type CustomRange,
+  type RangeSelection,
+} from "../../lib/range";
 import {
   DEFAULT_SERVICE_METRICS_EVENT_TYPES,
   SERVICE_METRICS_EVENT_TYPE_IDS,
@@ -42,6 +46,13 @@ beforeAll(() => {
 
 afterEach(cleanup);
 
+const CUSTOM_RANGE: CustomRange = {
+  id: "custom",
+  startTime: "2026-12-10T10:10:20Z",
+  endTime: "2026-12-28T22:50:40Z",
+  resolutionSeconds: 3600,
+};
+
 type Upgrade = { plan: string; days: number };
 type Retention = { plan: string; days: number; upgrades: Upgrade[] } | null;
 
@@ -51,12 +62,14 @@ const SCALE: Upgrade = { plan: "scale", days: 30 };
 function mount(
   retention: Retention,
   {
+    range = DEFAULT_RANGE_PRESET,
     events = true,
     pickedTypes = DEFAULT_SERVICE_METRICS_EVENT_TYPES,
     onPickedTypesChange = vi.fn(),
     timelineShown = false,
     logsPath,
   }: {
+    range?: RangeSelection;
     events?: boolean;
     pickedTypes?: readonly string[];
     onPickedTypesChange?: (picked: string[]) => void;
@@ -92,7 +105,7 @@ function mount(
     <ApolloProvider client={client}>
       <MetricsFilters
         resource="srv-1"
-        range={DEFAULT_RANGE_PRESET}
+        range={range}
         onRangeChange={onRangeChange}
         events={
           events
@@ -247,6 +260,31 @@ describe("MetricsFilters without event controls", () => {
       }),
     ).toBeInTheDocument();
   });
+});
+
+// w3-routine/320: at 390 px a custom window was squeezed to "De…" or nothing
+// between its Edit button and the event controls.
+describe("MetricsFilters row on a phone", () => {
+  it.each([
+    [{ range: DEFAULT_RANGE_PRESET }, "max-sm:flex-1"],
+    [{ range: CUSTOM_RANGE }, "max-sm:flex-none"],
+    [{ range: DEFAULT_RANGE_PRESET, events: false }, null],
+    [{ range: CUSTOM_RANGE, events: false }, "max-sm:flex-none"],
+  ])(
+    "fills the row with a preset and wraps under a custom window: %o",
+    async (options, flex) => {
+      const { reads } = mount(null, options);
+      await waitFor(() => expect(reads).toHaveLength(1));
+      const trigger = screen.getByLabelText("Time range");
+      expect(trigger.parentElement).toHaveClass("flex-wrap");
+      expect(trigger.parentElement).not.toHaveClass("max-sm:flex-nowrap");
+      expect(
+        [...trigger.classList].filter((name) =>
+          name.startsWith("max-sm:flex-"),
+        ),
+      ).toEqual(flex ? [flex] : []);
+    },
+  );
 });
 
 // w37/020: Render's service Metrics events picker lists its six groups, three

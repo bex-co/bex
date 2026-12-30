@@ -25,9 +25,8 @@ import {
   LOG_FILTER_BAR_CLASS,
   LOG_FILTERS_BUTTON_CLASS,
   LOG_RANGE_ROW_CLASS,
-  LOG_RANGE_WIDTH_CLASS,
-  LOG_SEARCH_ALONE_CLASS,
-  LOG_TYPE_WIDTH_CLASS,
+  LOG_SEARCH_WIDTH_CLASS,
+  LOG_SELECT_WIDTH_CLASS,
 } from "./log-toolbar-layout";
 import {
   Tooltip,
@@ -42,7 +41,6 @@ import {
 } from "@/common/components/ui/popover";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
-import type { en } from "@/i18n";
 import { Button } from "@/common/components/ui/button";
 import {
   DEFAULT_LOG_RANGE,
@@ -69,8 +67,9 @@ import {
   LOG_LABEL_METHOD,
   LOG_LABEL_STATUS_CODE,
   LOG_TYPE_ALL,
-  LOG_TYPE_APP,
+  LOG_TYPE_BUILD,
   LOG_TYPE_FILTERS,
+  LOG_TYPE_LABEL_KEYS,
   LOG_TYPE_REQUEST,
   STRUCTURED_FILTER_KEYS,
   type LogFilters,
@@ -90,16 +89,6 @@ import {
 // Render, which also offers them from the box ("Add a filter", w4/m887).
 // Every value bex-api honors (w3/m8); the dropdowns discover real observed
 // values rather than guessing.
-// LOG_TYPE_BUILD is not a user-selectable filter in the Logs tab — it is only
-// used by the deploy detail page's build pane — so it is excluded from this map.
-const TYPE_LABEL_KEYS: Record<
-  Exclude<LogTypeFilter, "build">,
-  keyof typeof en
-> = {
-  [LOG_TYPE_ALL]: "logs.typeAll",
-  [LOG_TYPE_APP]: "logs.typeApplication",
-  [LOG_TYPE_REQUEST]: "logs.typeRequest",
-};
 
 // The Radix Select "no filter" sentinel — it can't represent an empty-string
 // value, so "" (all) maps to this and back at the boundary.
@@ -191,7 +180,7 @@ interface LogFilterBarProps {
   searchVersion?: number;
   searchRef?: (input: HTMLInputElement | null) => void;
   /** The explorer's Maximize and Options buttons (w3/m509), at the bar's
-   *  end, in `LOG_FILTER_ACTIONS_CLASS`'s wrapper. */
+   *  end, in `LOG_ACTIONS_CLASS`'s wrapper. */
   actions?: ReactNode;
 }
 
@@ -369,15 +358,14 @@ export function LogFilterBar({
     </>
   );
 
-  // A phone gets two even rows in reading order, [type | search | Options]
+  // A phone gets two rows in reading order, [type | search | Options]
   // then [range | Filters], instead of four ragged ones that pushed
   // the first log line past the middle of the screen. It docks under the top bar
   // as whatever sits above it scrolls away, and the log fills the screen below
   // it (see useLogPanelHeight).
   // Render's type dropdown (w3/122): a web service lists All logs over its
   // Application and Request logs, and a private service, worker or cron job,
-  // whose one type is its application logs, has no dropdown. Its search
-  // takes the type's column on a phone.
+  // whose one type is its application logs, has no dropdown.
   return (
     <div data-log-dock="" className={LOG_FILTER_BAR_CLASS}>
       {servesRequests ? (
@@ -387,10 +375,18 @@ export function LogFilterBar({
         >
           <SelectTrigger
             size="sm"
-            className={LOG_TYPE_WIDTH_CLASS}
+            className={LOG_SELECT_WIDTH_CLASS}
             aria-label={t("logs.typeLabel")}
           >
-            <SelectValue />
+            {/* Its own text, not the copy Radix makes of the picked item one
+                render later: the trigger is as wide as its label, so it would
+                draw narrow and then grow (w3-routine/306). The deploy page's
+                build type never reaches this bar. */}
+            <SelectValue>
+              {filters.type === LOG_TYPE_BUILD
+                ? null
+                : t(LOG_TYPE_LABEL_KEYS[filters.type])}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             {LOG_TYPE_FILTERS.map((f) =>
@@ -398,7 +394,7 @@ export function LogFilterBar({
                 <LockedRequestLogsItem key={f} />
               ) : (
                 <SelectItem key={f} value={f}>
-                  {t(TYPE_LABEL_KEYS[f])}
+                  {t(LOG_TYPE_LABEL_KEYS[f])}
                 </SelectItem>
               ),
             )}
@@ -431,7 +427,7 @@ export function LogFilterBar({
         // is wiped by hydration (w4/m219).
         disabled={!hydrated}
         placeholder={t("logs.searchPlaceholder")}
-        className={servesRequests ? undefined : LOG_SEARCH_ALONE_CLASS}
+        className={LOG_SEARCH_WIDTH_CLASS}
       />
 
       <div className={LOG_RANGE_ROW_CLASS}>
@@ -441,7 +437,7 @@ export function LogFilterBar({
           ariaLabel={t("logs.rangeLabel")}
           bound={rangeBound}
           triggerClassName={cn(
-            LOG_RANGE_WIDTH_CLASS,
+            LOG_SELECT_WIDTH_CLASS,
             isCustomLogRange(range) && LOG_CUSTOM_RANGE_CLASS,
           )}
           liveTailDisabled={liveTailDisabled}
@@ -542,7 +538,7 @@ function LockedRequestLogsItem() {
             disabled
             aria-describedby={reasonId}
           >
-            {t(TYPE_LABEL_KEYS[LOG_TYPE_REQUEST])}
+            {t(LOG_TYPE_LABEL_KEYS[LOG_TYPE_REQUEST])}
           </SelectItem>
           <span id={reasonId} className="sr-only">
             {t("logs.typeRequestPlanRequired")}

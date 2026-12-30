@@ -93,6 +93,16 @@ export const LOG_TYPE_FILTERS = [
   LOG_TYPE_REQUEST,
 ] as const satisfies LogTypeFilter[];
 
+/** Each type's name, in the bar's dropdown and its loading frame. */
+export const LOG_TYPE_LABEL_KEYS: Record<
+  (typeof LOG_TYPE_FILTERS)[number],
+  keyof typeof en
+> = {
+  [LOG_TYPE_ALL]: "logs.typeAll",
+  [LOG_TYPE_APP]: "logs.typeApplication",
+  [LOG_TYPE_REQUEST]: "logs.typeRequest",
+};
+
 // The discoverable log labels the filter dropdowns query values for
 // (`logLabelValues`) — Render's filter vocabulary. `host` is read from request
 // lines; the rest are stream labels the shipper attaches

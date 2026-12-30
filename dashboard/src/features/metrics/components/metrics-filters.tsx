@@ -55,60 +55,49 @@ export function MetricsFilters({
     ? { label: t("metrics.openInLogs"), path: logsPath }
     : undefined;
 
-  if (!events) {
-    return (
-      <div className="flex items-center">
-        <RangeSelect
-          range={range}
-          onRangeChange={onRangeChange}
-          bound={rangeBound}
-          presets={presets}
-          customLink={customLink}
-        />
-      </div>
-    );
-  }
-
   const timelineToggleLabel = t(
-    events.timelineShown
+    events?.timelineShown
       ? "metrics.eventTimelineHide"
       : "metrics.eventTimelineShow",
   );
 
   return (
-    // One row on a phone too: the range picker takes the left and Render's
-    // events picker (icon-only on phones) and timeline toggle sit at the right.
-    <div className="flex flex-wrap items-center gap-3 max-sm:flex-nowrap max-sm:gap-2">
+    // A preset keeps one row on a phone too: the range picker takes the left
+    // and Render's events picker (icon-only on phones) and timeline toggle sit
+    // at the right. A custom window has its own row there, the rest under it.
+    <div className="flex flex-wrap items-center gap-3 max-sm:gap-2">
       <RangeSelect
         range={range}
         onRangeChange={onRangeChange}
         bound={rangeBound}
         presets={presets}
         customLink={customLink}
-        triggerClassName="max-sm:min-w-0 max-sm:flex-1"
+        triggerClassName={events && "max-sm:min-w-0 max-sm:flex-1"}
       />
 
-      <div className="ml-auto flex shrink-0 items-center gap-3 max-sm:gap-2">
-        <EventsPicker
-          items={SERVICE_METRICS_EVENT_TYPES}
-          picked={events.pickedTypes}
-          onChange={events.onPickedTypesChange}
-          groupLabel={(group) => t(`metrics.serviceEventGroup.${group}`)}
-          label={t("metrics.eventsFilterLabel")}
-        />
+      {events ? (
+        <div className="ml-auto flex shrink-0 items-center gap-3 max-sm:gap-2">
+          <EventsPicker
+            items={SERVICE_METRICS_EVENT_TYPES}
+            picked={events.pickedTypes}
+            onChange={events.onPickedTypesChange}
+            groupLabel={(group) => t(`metrics.serviceEventGroup.${group}`)}
+            label={t("metrics.eventsFilterLabel")}
+          />
 
-        <Button
-          size="sm"
-          variant={events.timelineShown ? "default" : "outline"}
-          className="max-lg:min-w-11 pointer-coarse:min-w-11"
-          aria-pressed={events.timelineShown}
-          aria-label={timelineToggleLabel}
-          title={timelineToggleLabel}
-          onClick={() => events.onTimelineShownChange(!events.timelineShown)}
-        >
-          <PanelRight aria-hidden="true" />
-        </Button>
-      </div>
+          <Button
+            size="sm"
+            variant={events.timelineShown ? "default" : "outline"}
+            className="max-lg:min-w-11 pointer-coarse:min-w-11"
+            aria-pressed={events.timelineShown}
+            aria-label={timelineToggleLabel}
+            title={timelineToggleLabel}
+            onClick={() => events.onTimelineShownChange(!events.timelineShown)}
+          >
+            <PanelRight aria-hidden="true" />
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

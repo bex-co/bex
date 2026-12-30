@@ -602,11 +602,6 @@ describe("LogFilterBar without request logs", () => {
     // Render's dropdown is not drawn for a resource with one log type.
     expect(screen.queryByRole("combobox", { name: "Log type" })).toBeNull();
     expect(screen.queryByText("Application logs")).toBeNull();
-    // Its search takes the type's column on a phone.
-    expect(
-      screen.getByLabelText("Search logs").closest("[data-log-search]")!
-        .className,
-    ).toContain("max-sm:col-span-2");
     await userEvent.click(screen.getByRole("button", { name: /filters/i }));
     expect(screen.getByText("Level")).toBeInTheDocument();
     expect(screen.getByText("Instance")).toBeInTheDocument();
@@ -644,10 +639,6 @@ describe("LogFilterBar on a plan without request logs", () => {
     const user = userEvent.setup();
     const { onChange } = renderBar({ requestLogsLocked: true });
     const picker = screen.getByRole("combobox", { name: "Log type" });
-    expect(
-      screen.getByLabelText("Search logs").closest("[data-log-search]")!
-        .className,
-    ).not.toContain("max-sm:col-span-2");
     await user.click(picker);
     expect(
       screen

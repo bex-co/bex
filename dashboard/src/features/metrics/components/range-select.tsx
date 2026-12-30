@@ -20,7 +20,9 @@ import {
 import { Button } from "@/common/components/ui/button.tsx";
 import { Input } from "@/common/components/ui/input.tsx";
 import { Label } from "@/common/components/ui/label.tsx";
+import { useCustomWindow } from "@/features/metrics/hooks/use-custom-window";
 import {
+  CUSTOM_RANGE_CLASS,
   RANGE_LABEL_KEYS,
   RANGE_PRESETS,
   RANGE_SELECT_WIDTH_CLASS,
@@ -34,9 +36,8 @@ import {
   type RangePreset,
   type RangeSelection,
 } from "@/features/metrics/lib/range";
-import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { formatMediumDateTime, formatTimeWindow } from "@/common/lib/format";
+import { formatMediumDateTime } from "@/common/lib/format";
 import { searchHref } from "@/features/logs/lib/log-search";
 
 // The "Custom" dropdown value — a sentinel that opens the date-time picker
@@ -118,15 +119,9 @@ export function RangeSelect({
   presets = RANGE_PRESETS,
   customLink,
 }: RangeSelectProps) {
-  const { t, i18n } = useTranslations();
-  // The window reads the viewer's clock, which the SSR pass doesn't have, so
-  // it replaces "Custom…" only after hydration (w6/m107's rule).
-  const hydrated = useIsHydrated();
+  const { t } = useTranslations();
   const custom = !liveTail?.selected && isCustomRange(range);
-  const customWindow =
-    hydrated && custom
-      ? formatTimeWindow(range.startTime, range.endTime, i18n.language)
-      : null;
+  const customWindow = useCustomWindow(custom ? range : null);
   // The trigger's label. Its own children, not the text Radix copies from the
   // picked item one render later: the trigger is as wide as its label, so it
   // would draw narrow and then grow (w3-routine/306).
@@ -182,14 +177,20 @@ export function RangeSelect({
           size="sm"
           className={cn(
             RANGE_SELECT_WIDTH_CLASS,
-            customWindow && "max-w-80",
             triggerClassName,
+            custom && CUSTOM_RANGE_CLASS,
           )}
           aria-label={ariaLabel ?? t("metrics.rangeLabel")}
           title={customWindow ?? undefined}
         >
           <SelectValue>
-            <span className={cn("truncate", customWindow && "tabular-nums")}>
+            <span
+              className={cn(
+                "truncate",
+                custom &&
+                  "max-sm:text-left max-sm:leading-tight max-sm:text-balance max-sm:whitespace-normal",
+              )}
+            >
               {label}
             </span>
           </SelectValue>

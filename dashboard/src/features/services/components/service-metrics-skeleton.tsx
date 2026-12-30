@@ -239,22 +239,20 @@ function NetworkMetricsCardSkeleton({
  *  Render's events picker (icon-only on phones) and timeline toggle on the
  *  right, each 44 px tall below lg or on a coarse pointer. */
 function MetricsFiltersSkeleton({ events }: { events: boolean }) {
-  if (!events) {
-    return (
-      <div className="flex items-center">
-        <RangeSelectFrame className={TOUCH_TARGET_HEIGHT} />
-      </div>
-    );
-  }
   return (
-    <div className="flex flex-wrap items-center gap-3 max-sm:flex-nowrap max-sm:gap-2">
+    <div className="flex flex-wrap items-center gap-3 max-sm:gap-2">
       <RangeSelectFrame
-        className={cn(TOUCH_TARGET_HEIGHT, "max-sm:min-w-0 max-sm:flex-1")}
+        className={cn(
+          TOUCH_TARGET_HEIGHT,
+          events && "max-sm:min-w-0 max-sm:flex-1",
+        )}
       />
-      <div className="ml-auto flex shrink-0 items-center gap-3 max-sm:gap-2">
-        <Skeleton className="h-8 w-36 max-lg:h-11 pointer-coarse:h-11 max-sm:size-11" />
-        <Skeleton className="h-8 w-[38px] max-lg:size-11 pointer-coarse:size-11" />
-      </div>
+      {events ? (
+        <div className="ml-auto flex shrink-0 items-center gap-3 max-sm:gap-2">
+          <Skeleton className="h-8 w-36 max-lg:h-11 pointer-coarse:h-11 max-sm:size-11" />
+          <Skeleton className="h-8 w-[38px] max-lg:size-11 pointer-coarse:size-11" />
+        </div>
+      ) : null}
     </div>
   );
 }

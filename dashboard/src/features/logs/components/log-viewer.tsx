@@ -61,7 +61,7 @@ import { LogFilterBar } from "./log-filter-bar";
 import { LogLineList } from "./log-line-list";
 import type { LogLineShellTarget, LogRowMenuItems } from "./log-row-menu";
 import {
-  LOG_FILTER_ACTIONS_CLASS,
+  LOG_ACTIONS_CLASS,
   LOG_MAXIMIZED_BODY_CLASS,
   LOG_MAXIMIZED_LIST_CLASS,
 } from "./log-toolbar-layout";
@@ -572,7 +572,7 @@ export function LogViewer({
             explorer={explorer}
             canCopy={isListBody}
             phoneMaximize
-            className={LOG_FILTER_ACTIONS_CLASS}
+            className={LOG_ACTIONS_CLASS}
           />
         }
       />

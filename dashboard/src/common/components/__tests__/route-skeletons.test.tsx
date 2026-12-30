@@ -1158,7 +1158,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     const toolbar = container.querySelector(
       '[data-skeleton-region="metrics-filters"] > *',
     )!;
-    expect(toolbar).toHaveClass("max-sm:flex-nowrap", "max-sm:gap-2");
+    expect(toolbar).toHaveClass("flex-wrap", "max-sm:gap-2");
     const [range, events, toggle] = toolbar.querySelectorAll(
       '[data-slot="skeleton"]',
     );

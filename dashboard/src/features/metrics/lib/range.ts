@@ -48,6 +48,13 @@ export const RANGE_LABEL_KEYS: Record<RangePreset["id"], keyof typeof en> = {
  *  label, which German and Russian write longer (w3-routine/306). */
 export const RANGE_SELECT_WIDTH_CLASS = "w-auto min-w-40";
 
+/** What the picker adds on a custom window, whose text is twice a preset's: it
+ *  keeps that width up to its row's, so on a phone the row's other controls
+ *  wrap under it instead of squeezing it to nothing, and a window wider than
+ *  the phone takes a second line (w3-routine/320). */
+export const CUSTOM_RANGE_CLASS =
+  "max-w-full tabular-nums max-sm:min-h-8 max-sm:flex-none max-sm:py-0.5 max-sm:data-[size=sm]:h-auto";
+
 export const DEFAULT_RANGE_PRESET = RANGE_PRESETS[3]; // "12h" — Render's own default
 
 // Render's "Recent Metrics" cards, the Scaling page's and the Disk tab's, read

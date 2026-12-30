@@ -23,6 +23,14 @@ import {
   LOG_READ_FAILURES,
 } from "@/test/log-read-failures";
 import userEvent from "@testing-library/user-event";
+import {
+  RouterContextProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+} from "@tanstack/react-router";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import { parseRangePreset } from "@/features/metrics/lib/range";
 import { LogViewer } from "../log-viewer";
 import { useMostRecentLog } from "../../hooks/use-most-recent-log";
@@ -35,7 +43,12 @@ import {
   type RangeBound,
 } from "@/features/metrics/lib/range";
 import { parseServiceMetricsSearch } from "@/features/metrics/lib/metrics-search";
-import { EMPTY_LOG_FILTERS, type LogFilters, type LogLine } from "../../types";
+import {
+  EMPTY_LOG_FILTERS,
+  LOG_TYPE_LABEL_KEYS,
+  type LogFilters,
+  type LogLine,
+} from "../../types";
 import { logFiltersFromSearch, logFiltersToSearch } from "../../lib/log-search";
 import {
   DEFAULT_LOG_RANGE,
@@ -1618,13 +1631,17 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
     const row = (root: HTMLElement) =>
       root.querySelector<HTMLElement>("[data-log-dock] > .contents")!;
     expect(row(pending).className).toBe(row(ready).className);
-    expect(row(ready)).toHaveClass("max-sm:col-span-3", "max-sm:flex");
+    expect(row(ready)).toHaveClass(
+      "max-sm:order-last",
+      "max-sm:flex",
+      "max-sm:w-full",
+    );
     const [range, filters] = row(ready).children;
     const [rangeSlot, filtersSlot] = row(pending).children;
     expect(range).toHaveAttribute("role", "combobox");
     expect(rangeSlot.textContent).toBe(range.textContent);
     for (const el of [range, rangeSlot]) {
-      expect(el).toHaveClass("w-auto", "max-sm:min-w-[calc(50%-30px)]");
+      expect(el).toHaveClass("w-auto", "min-w-40", "sm:min-w-32");
     }
     expect(filters).toHaveTextContent("Filters");
     // The slot's fixed desktop width gives way to the row on a phone.
@@ -1652,12 +1669,70 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
         endTime: "2026-12-03T12:30:00Z",
         resolutionSeconds: 60,
       }),
-    ).toHaveClass("max-w-80", "sm:max-w-40");
+    ).toHaveClass("max-w-full", "sm:max-w-40");
   });
 
-  // w3/122: a one-type service's bar has no type dropdown, and its search
-  // takes the type's column on a phone, in the frame as in the ready bar.
-  it("holds no type slot for a service with one log type, its search spanning the type's column", async () => {
+  // w3-routine/320: the type was a fixed 128 or 160 px, or half a phone's row,
+  // which cut "Application logs" in seven of eight languages.
+  it.each(SUPPORTED_LANGUAGES)(
+    "is as wide as each %s type name, and the frame holds the one the URL opens on",
+    async (language) => {
+      const { ServiceLogsBodySkeleton } =
+        await import("@/common/components/route-skeletons");
+      const i18n = (await import("@/i18n/init")).default;
+      await i18n.changeLanguage(language);
+      try {
+        for (const [url, type] of [
+          ["/", "app"],
+          ["/?type=request", "request"],
+        ] as const) {
+          cleanup();
+          const ready = render(
+            <LogViewer
+              resource="web"
+              urlFilters={{ ...EMPTY_LOG_FILTERS, type }}
+            />,
+          ).container.querySelector("[data-log-dock] > [role=combobox]")!;
+          const router = createRouter({
+            routeTree: createRootRoute(),
+            history: createMemoryHistory({ initialEntries: [url] }),
+          });
+          const slot = render(
+            <RouterContextProvider router={router}>
+              <ServiceLogsBodySkeleton />
+            </RouterContextProvider>,
+          ).container.querySelector("[data-log-dock]")!.firstElementChild!;
+          expect(ready.textContent).toBe(i18n.t(LOG_TYPE_LABEL_KEYS[type]));
+          expect(slot.textContent).toBe(ready.textContent);
+          for (const el of [ready, slot]) {
+            const widths = [...el.classList].filter((name) =>
+              /(^|:)(min-|max-)?w-/.test(name),
+            );
+            expect(widths).toEqual([
+              "w-fit",
+              "min-w-40",
+              "sm:min-w-32",
+              "xl:min-w-40",
+            ]);
+          }
+        }
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    },
+  );
+
+  // Radix copies the picked item's text one render late, so the server's
+  // trigger would be empty, then grow.
+  it("has the type's name in the server's markup", () => {
+    expect(renderToStaticMarkup(<LogViewer resource="web" />)).toContain(
+      "Application logs",
+    );
+  });
+
+  // w3/122: a one-type service's bar has no type dropdown, in the frame as in
+  // the ready bar.
+  it("holds no type slot for a service with one log type", async () => {
     const { ServiceLogsBodySkeleton } =
       await import("@/common/components/route-skeletons");
     const ready = render(
@@ -1680,12 +1755,10 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
       .closest<HTMLElement>("[data-log-search]")!;
     expect(dock(ready)[0]).toBe(search);
     for (const slot of [dock(ready)[0], dock(pending)[0]]) {
-      expect(slot.className).toContain("max-sm:col-span-2");
-      expect(slot.className).toContain("flex-1");
+      expect(slot).toHaveClass("flex-1", "max-sm:min-w-16");
     }
     const withType = render(<ServiceLogsBodySkeleton />).container;
     expect(dock(withType)).toHaveLength(4);
-    expect(dock(withType)[1].className).not.toContain("max-sm:col-span-2");
   });
 });
 

@@ -9,6 +9,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { renderToStaticMarkup } from "react-dom/server";
+import { formatTimeWindow } from "@/common/lib/format";
 import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import { RangeSelect } from "../range-select";
 import { RangeSelectFrame } from "../range-select-frame";
@@ -449,6 +450,17 @@ describe("RangeSelect names the custom window it covers", () => {
 describe("RangeSelect is as wide as its label (w3-routine/306)", () => {
   const widths = (el: Element | null) =>
     [...el!.classList].filter((name) => /(^|:)(min-|max-)?w-/.test(name));
+  const frameAt = (url: string, logs: boolean, className?: string) => {
+    const router = createRouter({
+      routeTree: createRootRoute(),
+      history: createMemoryHistory({ initialEntries: [url] }),
+    });
+    return render(
+      <RouterContextProvider router={router}>
+        <RangeSelectFrame logs={logs} className={className} />
+      </RouterContextProvider>,
+    ).container;
+  };
 
   it.each(SUPPORTED_LANGUAGES)(
     "grows from 160 px with the %s label, and its frame holds the same",
@@ -488,23 +500,46 @@ describe("RangeSelect is as wide as its label (w3-routine/306)", () => {
     ["/", true, "Last hour"],
     ["/?range=live", true, "Live tail"],
     ["/?r=24h", true, "Last 24 hours"],
-    [
-      "/?range=custom&rangeStart=2026-11-12T15:39:00Z&rangeEnd=2026-11-12T16:39:00Z",
-      true,
-      "Last hour",
-    ],
   ])("frames the range %s opens on (logs: %s)", (url, logs, label) => {
-    const router = createRouter({
-      routeTree: createRootRoute(),
-      history: createMemoryHistory({ initialEntries: [url] }),
-    });
-    const { container } = render(
-      <RouterContextProvider router={router}>
-        <RangeSelectFrame logs={logs} />
-      </RouterContextProvider>,
-    );
-    expect(container).toHaveTextContent(label);
+    expect(frameAt(url, logs)).toHaveTextContent(label);
   });
+
+  // w3-routine/320: on a phone's Metrics page a custom window shared one row
+  // with everything beside it, which left "De…" of it or nothing.
+  it.each([true, false])(
+    "keeps a custom window's width beside a row's other controls, and its frame holds both parts (logs: %s)",
+    (logs) => {
+      const window = {
+        startTime: "2026-12-10T10:10:20.000Z",
+        endTime: "2026-12-28T22:50:40.000Z",
+      };
+      const { container } = render(
+        <RangeSelect
+          range={{ id: "custom", resolutionSeconds: 3600, ...window }}
+          onRangeChange={() => {}}
+          triggerClassName="max-sm:min-w-0 max-sm:flex-1"
+        />,
+      );
+      const frame = frameAt(
+        `/?range=custom&rangeStart=${window.startTime}&rangeEnd=${window.endTime}`,
+        logs,
+        "max-sm:min-w-0 max-sm:flex-1",
+      );
+      for (const root of [container, frame]) {
+        const [range, edit] = root.children;
+        expect(range.textContent).toBe(
+          formatTimeWindow(window.startTime, window.endTime, "en"),
+        );
+        expect(range).toHaveClass("w-auto", "max-w-full", "max-sm:flex-none");
+        expect(range).not.toHaveClass("max-sm:flex-1");
+        expect(edit).toHaveTextContent("Edit custom range");
+      }
+      // A window wider than the phone takes a second line.
+      expect(
+        screen.getByRole("combobox").querySelector(".truncate"),
+      ).toHaveClass("max-sm:whitespace-normal");
+    },
+  );
 });
 
 // w9/m389: a log viewer bounds the picker by its workspace plan's retention

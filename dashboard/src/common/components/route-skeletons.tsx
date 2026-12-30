@@ -76,6 +76,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
+import { usePendingSearch } from "@/common/hooks/use-pending-search";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PanelCenteredStateSkeleton } from "@/common/components/panel-states";
 import { useWorkspace } from "@/features/workspaces/context";
@@ -108,6 +109,7 @@ import {
   ReservedBadge,
   ReservedButton,
   ReservedOryButton,
+  ReservedSelect,
   ReservedText,
 } from "@/common/components/reserved-skeleton";
 import {
@@ -158,6 +160,8 @@ import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton"
 import { DEFAULT_DATASTORE_LOG_RANGE } from "@/features/logs/lib/datastore-log-range";
 import { parseDatastoreLogSearch } from "@/features/logs/lib/datastore-log-search";
 import { isLiveTail, logRangeFromSearch } from "@/features/logs/lib/log-range";
+import { parseLogSearch } from "@/features/logs/lib/log-search";
+import { LOG_TYPE_APP, LOG_TYPE_LABEL_KEYS } from "@/features/logs/types";
 import { CronRunsFrameSkeleton } from "@/features/services/components/cron-runs-frame";
 import { AdminAppsPanelSkeleton } from "@/features/databases/components/admin-apps-panel-skeleton";
 import { RecoveryPanelSkeleton } from "@/features/databases/components/recovery-panel-skeleton";
@@ -177,14 +181,13 @@ import {
 import {
   DATASTORE_LOG_ACTIONS_CLASS,
   LOG_ACTIONS_CLASS,
-  LOG_FILTER_ACTIONS_CLASS,
+  LOG_CUSTOM_RANGE_CLASS,
   LOG_FILTER_BAR_CLASS,
   LOG_FILTERS_BUTTON_CLASS,
   LOG_ICON_BUTTON_CLASS,
   LOG_RANGE_ROW_CLASS,
-  LOG_RANGE_WIDTH_CLASS,
-  LOG_SEARCH_ALONE_CLASS,
-  LOG_TYPE_WIDTH_CLASS,
+  LOG_SEARCH_WIDTH_CLASS,
+  LOG_SELECT_WIDTH_CLASS,
 } from "@/features/logs/components/log-toolbar-layout";
 import { useOpenDocked } from "@/features/logs/hooks/use-open-docked";
 import { SourcePickerFrame } from "@/features/services/components/source-picker-frame";
@@ -2612,16 +2615,18 @@ const LOG_CONTROL = "h-8 max-lg:h-11 pointer-coarse:h-11";
  * screen-filling height. The route's pending frame and the tab's
  * own hold (while it checks the service is not a static site) both show it,
  * so the bar never appears late above a panel that then drops. A service
- * with one log type has no type dropdown, and its search takes that column
- * on a phone (w3/122).
+ * with one log type has no type dropdown (w3/122).
  */
 export function ServiceLogsBodySkeleton({
   servesRequests = true,
 }: {
   servesRequests?: boolean;
 }) {
+  const { t } = useTranslations();
   const frameRef = useRef<HTMLDivElement>(null);
   useOpenDocked(frameRef);
+  // The type the bar opens on (withOpeningLogType).
+  const type = parseLogSearch(usePendingSearch()).type ?? LOG_TYPE_APP;
   return (
     <div ref={frameRef} data-log-frame="" className="space-y-4">
       <Region
@@ -2630,26 +2635,24 @@ export function ServiceLogsBodySkeleton({
         className={LOG_FILTER_BAR_CLASS}
       >
         {servesRequests ? (
-          <Skeleton className={cn(LOG_TYPE_WIDTH_CLASS, LOG_CONTROL)} />
+          <ReservedSelect
+            value={t(LOG_TYPE_LABEL_KEYS[type])}
+            className={cn(LOG_SELECT_WIDTH_CLASS, LOG_CONTROL)}
+          />
         ) : null}
-        <Skeleton
-          className={cn(
-            "min-w-48 flex-1 max-sm:min-w-0",
-            !servesRequests && LOG_SEARCH_ALONE_CLASS,
-            LOG_CONTROL,
-          )}
-        />
+        <Skeleton className={cn(LOG_SEARCH_WIDTH_CLASS, LOG_CONTROL)} />
         <div className={LOG_RANGE_ROW_CLASS}>
           <RangeSelectFrame
             logs
-            className={cn(LOG_RANGE_WIDTH_CLASS, LOG_CONTROL)}
+            className={cn(LOG_SELECT_WIDTH_CLASS, LOG_CONTROL)}
+            customClassName={LOG_CUSTOM_RANGE_CLASS}
           />
           <Skeleton
             className={cn("w-[5.25rem]", LOG_FILTERS_BUTTON_CLASS, LOG_CONTROL)}
           />
         </div>
         {/* Maximize (inside Options on a phone), then Options. */}
-        <div className={LOG_FILTER_ACTIONS_CLASS}>
+        <div className={LOG_ACTIONS_CLASS}>
           <Skeleton className={cn(LOG_ICON_BUTTON_CLASS, "max-sm:hidden")} />
           <Skeleton className={LOG_ICON_BUTTON_CLASS} />
         </div>

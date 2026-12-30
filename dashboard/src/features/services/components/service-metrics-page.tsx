@@ -9,6 +9,7 @@ import { ApplicationMetricsCard } from "@/features/metrics/components/applicatio
 import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
 import { NetworkMetricsCard } from "@/features/metrics/components/network-metrics-card";
 import { MetricsFilters } from "@/features/metrics/components/metrics-filters";
+import { useCustomWindow } from "@/features/metrics/hooks/use-custom-window";
 import {
   MetricsStreamBanner,
   MetricsStreamFooter,
@@ -71,8 +72,6 @@ import {
   eventTimelineFrameClass,
   useMetricsEventTimeline,
 } from "@/features/metrics/hooks/use-event-timeline-state";
-import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
-import { formatTimeWindow } from "@/common/lib/format";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { EventTimeline } from "@/features/events/components/event-timeline";
 import { useServiceWindowEvents } from "@/features/events/hooks/use-service-window-events";
@@ -184,12 +183,8 @@ function ServiceMetrics({
     app: search.ares ?? rangeSteps.app,
     request: search.rres ?? rangeSteps.request,
   };
-  const { t, i18n } = useTranslations();
-  const hydrated = useIsHydrated();
-  const customWindow =
-    hydrated && range.id === "custom"
-      ? formatTimeWindow(range.startTime, range.endTime, i18n.language)
-      : null;
+  const { t } = useTranslations();
+  const customWindow = useCustomWindow(range);
   // The Custom picker's Open in logs, as Render's Metrics offers it (w4/818):
   // the service's Logs, a static site's under `/static` (w4/828).
   const logsPath =
