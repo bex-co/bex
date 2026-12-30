@@ -17,6 +17,7 @@ limitations under the License.
 package sandboxports
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
@@ -257,6 +258,148 @@ func TestProxyHoldEndsOpenRequestsAndRefuses(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	if code, _ := get(t, srv, host(port)); code != http.StatusOK {
 		t.Fatalf("after the hold cleared = %d, want 200", code)
+	}
+}
+
+// endlessServer stands in for a sandbox process that never stops sending, as a
+// response body or, after an upgrade, on the WebSocket.
+func endlessServer(t *testing.T) (port int) {
+	t.Helper()
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		send := func(b []byte) error { _, err := w.Write(b); return err }
+		if websocket.IsWebSocketUpgrade(r) {
+			c, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.Close() }()
+			send = func(b []byte) error { return c.WriteMessage(websocket.BinaryMessage, b) }
+		}
+		for chunk := make([]byte, 64<<10); send(chunk) == nil; {
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.Listener.Addr().(*net.TCPAddr).Port
+}
+
+// outStalls waits until the edge has served something and can write no more:
+// every buffer between it and the visitors is full.
+func outStalls(t *testing.T, m *Metrics) {
+	t.Helper()
+	eventually(t, "the visitors' buffers to fill", func() bool {
+		before := bytesOf(m, testNamespace, directionOut)
+		time.Sleep(300 * time.Millisecond)
+		return before > 0 && bytesOf(m, testNamespace, directionOut) == before
+	})
+}
+
+// A request the edge ends gives its slot back within 5 s whether or not its
+// visitor is reading, a stream and a WebSocket alike.
+func TestProxyEndedRequestFreesItsSlotWhateverTheVisitorReads(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		target *sandboxhost.Target // nil: hidden
+	}{
+		{"hold", &sandboxhost.Target{Workspace: "tea-a", Namespace: testNamespace, Held: true}},
+		{"hide", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			port := endlessServer(t)
+			r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *running()}}
+			m := NewMetrics()
+			p := &Proxy{Resolver: r, WatchInterval: 200 * time.Millisecond, CacheTTL: 100 * time.Millisecond, Metrics: m}
+			srv := edge(t, p)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go p.Run(ctx)
+
+			const each = 2
+			for range each { // none of them reads past the answer's header
+				do(t, srv, http.MethodGet, host(port), "/", nil)
+				dialWS(t, srv, host(port))
+			}
+			outStalls(t, m)
+			if n := p.inFlight.Load(); n != 2*each {
+				t.Fatalf("%d slots taken before the port ends, want %d", n, 2*each)
+			}
+
+			r.set(port, tc.target)
+			start := time.Now()
+			eventually(t, "every slot to come back", func() bool { return p.inFlight.Load() == 0 })
+			if took := time.Since(start); took > 5*time.Second {
+				t.Fatalf("the slots came back %v after the port ended, want within 5 s", took)
+			}
+		})
+	}
+}
+
+// A visitor that pauses for longer than an ended request may write gets the
+// whole response of a request that has not ended.
+func TestProxyServesASlowVisitorToTheEnd(t *testing.T) {
+	port, _, _ := boundsServer(t)
+	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *running()}}
+	m := NewMetrics()
+	srv := edge(t, &Proxy{Resolver: r, Metrics: m})
+	const size = 32 << 20 // more than the buffers on the way hold
+	resp := do(t, srv, http.MethodGet, host(port), "/bytes/"+strconv.Itoa(size), nil)
+	outStalls(t, m)
+	if out := bytesOf(m, testNamespace, directionOut); out >= size {
+		t.Fatalf("all %v bytes were served before the visitor read any", out)
+	}
+	time.Sleep(endedWriteGrace + 200*time.Millisecond)
+	if n, err := io.Copy(io.Discard, resp.Body); n != size || err != nil {
+		t.Fatalf("a slow visitor read %d of %d bytes: %v", n, size, err)
+	}
+}
+
+// The write bound of an ended request ends with it: a visitor that finishes its
+// upload after the bound has passed still reads the hold's 503, and the same
+// connection serves its next request once the hold clears.
+func TestProxyEndedRequestLeavesItsConnectionServing(t *testing.T) {
+	port, _, _ := boundsServer(t)
+	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *running()}}
+	p := &Proxy{Resolver: r, WatchInterval: 100 * time.Millisecond, CacheTTL: 50 * time.Millisecond, Metrics: NewMetrics()}
+	srv := edge(t, p)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.Run(ctx)
+
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	answers := bufio.NewReader(conn)
+	answer := func() (int, string) {
+		t.Helper()
+		resp, err := http.ReadResponse(answers, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(body)
+	}
+
+	_, _ = io.WriteString(conn, "POST /upload HTTP/1.1\r\nHost: "+host(port)+"\r\nContent-Length: 6\r\n\r\nabc")
+	time.Sleep(200 * time.Millisecond)
+	r.set(port, &sandboxhost.Target{Workspace: "tea-a", Namespace: testNamespace, Held: true})
+	time.Sleep(endedWriteGrace + 500*time.Millisecond)
+	_, _ = io.WriteString(conn, "def")
+	if code, body := answer(); code != http.StatusServiceUnavailable || body != heldBody {
+		t.Fatalf("the ended upload = %d %q, want 503 with the hold's sentence", code, body)
+	}
+
+	r.set(port, running())
+	time.Sleep(endedWriteGrace + 200*time.Millisecond)
+	_, _ = io.WriteString(conn, "GET /bytes/3 HTTP/1.1\r\nHost: "+host(port)+"\r\n\r\n")
+	if code, body := answer(); code != http.StatusOK || len(body) != 3 {
+		t.Fatalf("the connection's next request = %d %q, want 200 and 3 bytes", code, body)
 	}
 }
 

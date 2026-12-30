@@ -77,6 +77,9 @@ const (
 	watchParallelism = 16
 	// dialTimeout bounds the connect to a sandbox pod.
 	dialTimeout = 5 * time.Second
+	// endedWriteGrace is how long a visitor gets to take what is still being
+	// written to it once its request has ended.
+	endedWriteGrace = time.Second
 	// idleConnsPerPod keeps a busy sandbox port's connections for reuse; the
 	// default 2 would re-dial on every burst. maxIdleConns bounds them across
 	// every sandbox.
@@ -313,10 +316,32 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	meter := p.Metrics.workspace(a.target.Namespace)
 	release := p.track(key, a.target.PodIP, cancel, meter)
 	defer release()
+	defer boundEndedWrites(ctx, w)()
 	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = meteredBody{ReadCloser: r.Body, m: meter}
 	}
 	p.reverseProxy(a.target.PodIP, port).ServeHTTP(&meteredWriter{ResponseWriter: w, m: meter}, r.WithContext(ctx))
+}
+
+// boundEndedWrites keeps a write to the visitor from outliving its request:
+// cancelling a request does not reach a write in progress, so once ctx ends the
+// visitor's connection gets a write deadline. A request that has not ended has
+// none. The returned func lifts the deadline when the handler returns, so the
+// answer still buffered and the connection's next request are not bound by it.
+func boundEndedWrites(ctx context.Context, w http.ResponseWriter) (lift func()) {
+	visitor := http.NewResponseController(w)
+	set := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(set)
+		_ = visitor.SetWriteDeadline(time.Now().Add(endedWriteGrace))
+	})
+	return func() {
+		if stop() {
+			return
+		}
+		<-set // or the deadline could land on the next request
+		_ = visitor.SetWriteDeadline(time.Time{})
+	}
 }
 
 // notFound is Render's answer for a host its edge serves nothing at, byte for
