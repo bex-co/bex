@@ -30,7 +30,7 @@ import (
 // create-react-app, gatsby, sveltekit-static and wc3v .onrender.com,
 // w8-routine/537, docs/render-artifacts/edge-headers.md § A static site's
 // answers). After Date, Content-Type, the framing and Connection, a file's
-// answer reads its Cache-Control first, then the origin's fields by name in
+// answer reads its Cache-Control, then the origin's fields by name in
 // lower case, Server among them, and CF-RAY last; the site's own answers,
 // which Render's origin sends with no Server, read their fields by name and
 // end with cf-cache-status and Cloudflare's Server. Only this server knows
@@ -70,42 +70,60 @@ var cacheStatusKey = http.CanonicalHeaderKey(cachepolicy.StatusHeader)
 // listEdgeOrder lists hdr's order in edgeOrderHeader: the fields head names,
 // then the others by name in lower case, Rndr-Id and Server among them, then
 // those tail names, each only if the answer carries it, under its canonical
-// key but for the revalidatedCacheControl head may name. CF-RAY, which the
-// edge writes last, is never listed.
+// key but for the revalidatedCacheControl head may name. A head that starts
+// with the file's Cache-Control follows the fields named before it, a header
+// rule's Access-Control-Allow-Origin first (672 of 672 answers of 42 files,
+// captured 2026-12-30, w8-routine/583). CF-RAY, which the edge writes last, is
+// never listed.
 func listEdgeOrder(hdr http.Header, head, tail []string) {
-	carried := func(name string) bool {
-		_, ok := hdr[http.CanonicalHeaderKey(name)]
-		return ok || slices.Contains(edgeAddedFields, name)
-	}
-	placed := func(key string) bool {
+	rest := edgeFieldsByName(hdr, func(key string) bool {
 		return slices.Contains(head, key) || slices.Contains(tail, key) ||
 			key == "Cache-Control" && slices.Contains(head, revalidatedCacheControl)
+	})
+	first := 0
+	if len(head) > 0 && strings.EqualFold(head[0], "Cache-Control") {
+		first, _ = placeByName(rest, "Cache-Control")
 	}
-	var rest []string
+	setEdgeOrder(hdr, slices.Concat(rest[:first], head, rest[first:], tail))
+}
+
+// edgeFieldsByName returns the keys of hdr, and of the fields the edge adds,
+// by name in lower case, less those the edge places itself and those placed
+// reports.
+func edgeFieldsByName(hdr http.Header, placed func(key string) bool) []string {
+	var keys []string
 	for key := range hdr {
-		if !placed(key) && !slices.Contains(edgeLeadFields, key) && !slices.Contains(edgeAddedFields, key) &&
-			key != "Cf-Ray" && key != edgeOrderHeader {
-			rest = append(rest, key)
+		if !slices.Contains(edgeLeadFields, key) && !slices.Contains(edgeAddedFields, key) &&
+			key != "Cf-Ray" && key != edgeOrderHeader && !placed(key) {
+			keys = append(keys, key)
 		}
 	}
 	for _, key := range edgeAddedFields {
 		if !placed(key) {
-			rest = append(rest, key)
+			keys = append(keys, key)
 		}
 	}
-	slices.SortFunc(rest, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	order := make([]string, 0, len(head)+len(rest)+len(tail))
-	for _, key := range head {
-		if carried(key) {
-			order = append(order, key)
-		}
-	}
-	order = append(order, rest...)
-	for _, key := range tail {
-		if carried(key) {
-			order = append(order, key)
-		}
-	}
+	slices.SortFunc(keys, compareFieldNames)
+	return keys
+}
+
+func compareFieldNames(a, b string) int {
+	return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+}
+
+// placeByName returns name's place in keys, which are by name in lower case,
+// and whether it is one of them.
+func placeByName(keys []string, name string) (int, bool) {
+	return slices.BinarySearchFunc(keys, name, compareFieldNames)
+}
+
+// setEdgeOrder lists order in edgeOrderHeader, less the fields the answer
+// does not carry.
+func setEdgeOrder(hdr http.Header, order []string) {
+	order = slices.DeleteFunc(order, func(name string) bool {
+		_, ok := hdr[http.CanonicalHeaderKey(name)]
+		return !ok && !slices.Contains(edgeAddedFields, name)
+	})
 	hdr.Set(edgeOrderHeader, strings.Join(order, ", "))
 }
 
@@ -134,70 +152,135 @@ const edgeCopyLife = 300 * time.Second
 // Traefik build's patch 0034).
 const revalidatedCacheControl = "cache-control"
 
-// listFileOrder lists the order of the answer with code to r for a file,
-// its 404.html page included, of compression class, which this server sent in
-// coding ("" for identity), as Cloudflare's cache writes it, from a copy it
-// has revalidated or not (edgeCopy):
+// maxFramedBytes is the largest file of a type Render's origin compresses
+// whose Brotli this server takes to fit the 4 KiB that origin still names a
+// length for (maxRangedBrotliBytes). Cloudflare places fields by that framing
+// in answers this server sends without encoding the file, so it goes by the
+// file's own size, which reads 760 of 775 files of 194 sites right (captured
+// 2026-12-30, w8-routine/583).
+const maxFramedBytes = 18 << 10
+
+// edgeFile is what the order of an answer for a file goes by, beside the
+// answer itself.
+type edgeFile struct {
+	class compression
+	// framed is whether Render's origin names the length of the file's
+	// Brotli, if its class has it compress the file (maxFramedBytes).
+	framed bool
+	// revalidated is whether Render's edge has revalidated its copy (edgeCopy).
+	revalidated bool
+}
+
+// cacheControl is the name the edge writes the file's Cache-Control under.
+func (f edgeFile) cacheControl(stored bool) string {
+	if stored && f.revalidated {
+		return revalidatedCacheControl
+	}
+	return "Cache-Control"
+}
+
+// listFileOrder lists the order of the answer with code to r for file, its
+// 404.html page included, which this server sent in coding ("" for identity),
+// as Cloudflare's cache writes it. A 304 has an order of its own
+// (listNotModifiedOrder); in any other:
 //
-//   - Cache-Control first, as revalidatedCacheControl on a stored copy it has
-//     revalidated. A stored copy (HIT) then reads its Age, and its
-//     Accept-Ranges after the origin's fields; a copy fetched from the origin
-//     (MISS, EXPIRED) its Accept-Ranges after Cache-Control. A 206 reads its
-//     Age after the origin's fields.
-//   - cf-cache-status after the origin's fields, but among them, by name,
-//     where Cloudflare decodes a fetched copy, Render's origin's Brotli of a
-//     type it compresses for a client that does not take Brotli, unless it
-//     answers a GET over HTTP/2.
-//   - A coding Cloudflare writes itself, its gzip of what it decoded and an
-//     icon's, last; Render's origin's Brotli among the origin's fields. A
-//     stored icon Cloudflare encodes reads its ETag, which Cloudflare
-//     weakens, after the origin's fields too.
-//   - A 304 reads in orders of its own: a type Render's origin compresses
-//     X-Content-Type-Options, Vary and Age after Cache-Control, an icon Age
-//     and X-Content-Type-Options, and any other type its Age after the
+//   - Cache-Control comes first, as revalidatedCacheControl on a stored copy
+//     it has revalidated, and a range's Content-Range next. A stored copy
+//     (HIT) then reads its Age, and its Accept-Ranges after the origin's
+//     fields; a copy fetched from the origin (MISS, EXPIRED) its
+//     Accept-Ranges after Cache-Control. A 206 reads its Age after the
 //     origin's fields.
-func listFileOrder(hdr http.Header, r *http.Request, code int, class compression, coding string, revalidated bool) {
+//   - cf-cache-status comes after the origin's fields, but ahead of them where
+//     Cloudflare decodes a fetched copy, Render's origin's Brotli of a type it
+//     compresses for a client that does not take Brotli, whose length that
+//     origin named (296 of 296 files, captured 2026-12-30, w8-routine/583),
+//     unless it answers a GET over HTTP/2.
+//   - An ETag Cloudflare weakens comes ahead of the origin's fields too, so
+//     of a header rule's Content-Security-Policy, but after them for an icon
+//     Cloudflare encodes, stored or to a HEAD (the same capture).
+//   - A coding Cloudflare writes itself, its gzip of what it decoded and an
+//     icon's, comes last; Render's origin's Brotli among the origin's fields.
+func listFileOrder(hdr http.Header, r *http.Request, code int, coding string, file edgeFile) {
 	status := hdr.Get(cacheStatusKey)
 	stored := status == "HIT"
-	head := []string{"Cache-Control"}
-	if stored && revalidated {
-		head[0] = revalidatedCacheControl
-	}
-	var tail []string
 	if code == http.StatusNotModified {
-		switch class {
-		case originCompressed:
-			head = append(head, "X-Content-Type-Options", "Vary", "Age")
-		case edgeCompressed:
-			head = append(head, "Age", "X-Content-Type-Options")
-		default:
-			tail = append(tail, "Age")
-		}
-		listEdgeOrder(hdr, head, append(tail, cacheStatusKey))
+		listNotModifiedOrder(hdr, r, stored, file)
 		return
 	}
+	head := []string{file.cacheControl(stored), "Content-Range"}
+	var tail []string
 	if code == http.StatusPartialContent {
 		tail = append(tail, "Age")
 	} else {
 		head = append(head, "Age")
 	}
-	edgeCoded := coding == codingGzip || coding != "" && class == edgeCompressed
 	if stored {
 		tail = append(tail, "Accept-Ranges")
-		if class == edgeCompressed && coding != "" {
-			tail = append(tail, "Etag")
-		}
 	} else {
 		head = append(head, "Accept-Ranges")
 	}
 	fetched := status == "MISS" || status == "EXPIRED"
-	decoded := class == originCompressed && coding != codingBrotli
+	decoded := file.class == originCompressed && coding != codingBrotli
+	encoded := file.class == edgeCompressed && coding != ""
 	lateStatus := r.Method == http.MethodGet && r.Header.Get(edgeHTTP2Header) != ""
-	if !fetched || !decoded || lateStatus {
+	earlyStatus := fetched && decoded && file.framed && !lateStatus
+	if earlyStatus {
+		head = append(head, cacheStatusKey)
+	}
+	switch {
+	case decoded, encoded && !stored && r.Method != http.MethodHead:
+		head = append(head, "Etag")
+	case encoded:
+		tail = append(tail, "Etag")
+	}
+	if !earlyStatus {
 		tail = append(tail, cacheStatusKey)
 	}
-	if edgeCoded {
+	if coding == codingGzip || encoded {
 		tail = append(tail, "Content-Encoding")
 	}
 	listEdgeOrder(hdr, head, tail)
+}
+
+// listNotModifiedOrder lists the order of a 304 to r for file. Cloudflare
+// takes the fields of the body out of the file's answer, whose fields stand
+// by name, with a stored copy's Age last, and fills each place it leaves with
+// the field that is last by then (12,961 of 13,012 304s of 937 files of 196
+// sites with header rules, captured 2026-12-30, w8-routine/583,
+// docs/render-artifacts/edge-headers.md § A static site's 304):
+//
+//   - Two places right after Cache-Control, the first filled first.
+//   - A third one, filled ahead of them, for a type Render's origin
+//     compresses, and for any type to an Upgrade. It is Content-Type's own,
+//     by name, but the one after those two on a stored copy of a Brotli that
+//     origin named the length of, and on a fetched copy of any other Brotli.
+//
+// cf-cache-status follows them all.
+func listNotModifiedOrder(hdr http.Header, r *http.Request, stored bool, file edgeFile) {
+	order := edgeFieldsByName(hdr, func(key string) bool { return key == cacheStatusKey || stored && key == "Age" })
+	if stored {
+		order = append(order, "Age")
+	}
+	last := func() string {
+		name := order[len(order)-1]
+		order = order[:len(order)-1]
+		return name
+	}
+	compressed := file.class == originCompressed
+	var third []string
+	if compressed || r.Header.Get("Upgrade") != "" {
+		third = []string{last()}
+	}
+	two := []string{last(), last()}
+
+	place, sent := placeByName(order, "Cache-Control")
+	if sent {
+		order[place] = file.cacheControl(stored)
+		place++
+	}
+	typePlace, _ := placeByName(order, "Content-Type")
+	if compressed && file.framed == stored {
+		typePlace = place
+	}
+	setEdgeOrder(hdr, slices.Concat(order[:place], two, order[place:typePlace], third, order[typePlace:], []string{cacheStatusKey}))
 }

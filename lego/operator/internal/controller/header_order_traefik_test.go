@@ -703,7 +703,8 @@ func (orderSite) Resolve(string) (staticserver.Site, bool) {
 // the next none (w8-routine/556). A request with an Upgrade reads a stored file
 // as one just fetched, and port 80's redirect with no Vary and its length to
 // every HEAD (w8-routine/580). A file reads MISS once under each host, port and
-// path the edge passes on (w8-routine/581). Opt-in: needs Docker.
+// path the edge passes on (w8-routine/581), and its 304 in an order that tells
+// a fetched copy from a stored one (w8-routine/583). Opt-in: needs Docker.
 func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of a static site's answers on the deployed Traefik build")
@@ -732,6 +733,7 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	compressed := []string{"etag", "last-modified", "rndr-id", "Server", "strict-transport-security", "vary", "vary", "x-content-type-options"}
 	sized := []string{"Date", "Content-Type", "Content-Length", "Connection"}
 	chunked := []string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}
+	bodyless := []string{"Date", "Connection"}
 	for _, row := range []struct {
 		what, base, request string
 		want                []string
@@ -757,6 +759,15 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		// vue.onrender.com's page to an Upgrade, between two HITs.
 		{"a stored stylesheet, to an Upgrade", tlsBase, request("GET /app.css HTTP/1.1", "Upgrade: websocket\r\n"),
 			slices.Concat(chunked, []string{"Cache-Control", "cf-cache-status", "Etag", "Last-Modified", "Rndr-Id", "Server", "Strict-Transport-Security", "Vary", "Vary", "X-Content-Type-Options", "CF-RAY"})},
+		// Its 304s, whose first fields fill the places of those Cloudflare took
+		// out (w8-routine/583): stored, to an Upgrade, and fetched under a port
+		// of its own.
+		{"a stored stylesheet's 304", tlsBase, request("GET /app.css HTTP/1.1", "If-None-Match: *\r\n"),
+			slices.Concat(bodyless, []string{"Cache-Control", "x-content-type-options", "vary", "vary", "etag", "last-modified", "rndr-id", "Server", "strict-transport-security", "cf-cache-status", "CF-RAY"})},
+		{"a stylesheet's 304 to an Upgrade", tlsBase, request("GET /app.css HTTP/1.1", "If-None-Match: *\r\nUpgrade: foo\r\n"),
+			slices.Concat(bodyless, []string{"Cache-Control", "Vary", "Vary", "Strict-Transport-Security", "X-Content-Type-Options", "Etag", "Last-Modified", "Rndr-Id", "Server", "cf-cache-status", "CF-RAY"})},
+		{"a fetched stylesheet's 304", tlsBase, "GET /app.css HTTP/1.1\r\nHost: probe.onbex.co:8583\r\nIf-None-Match: *\r\nConnection: close\r\n\r\n",
+			slices.Concat(bodyless, []string{"Cache-Control", "vary", "vary", "strict-transport-security", "x-content-type-options", "etag", "last-modified", "rndr-id", "Server", "cf-cache-status", "CF-RAY"})},
 		// The site's own answers, with no Server of its origin's.
 		{"a route redirect", tlsBase, request("GET /old/page HTTP/1.1", ""),
 			slices.Concat(sized, []string{"location", "rndr-id", "vary", "cf-cache-status", "Server", "CF-RAY"})},

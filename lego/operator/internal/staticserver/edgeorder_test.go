@@ -109,8 +109,10 @@ func TestAnswersListTheOrderCloudflaresCacheWritesThem(t *testing.T) {
 		// sveltekit-static's /favicon.png.
 		{"an image, fetched", "GET", "/logo.png", bare(h1), 200,
 			"Cache-Control, Accept-Ranges, " + file + ", Cf-Cache-Status"},
+		// As an icon's, where Cloudflare has not polished the image, which
+		// bex never does (w8-routine/583).
 		{"a 304 of an image", "GET", "/logo.png", with(bare(h1), "If-None-Match", "logo.png"), 304,
-			"Cache-Control, " + file + ", Cf-Cache-Status"},
+			"Cache-Control, X-Content-Type-Options, Etag, Last-Modified, Rndr-Id, Server, Strict-Transport-Security, Vary, Cf-Cache-Status"},
 		// The site's own answers: cf-cache-status and Server last.
 		{"a route redirect", "GET", "/old/page", h1, 301,
 			"Location, Rndr-Id, Vary, Cf-Cache-Status, Server"},
@@ -134,6 +136,93 @@ func TestAnswersListTheOrderCloudflaresCacheWritesThem(t *testing.T) {
 			t.Errorf("%s: %s %s (%s):\n got %s\nwant %s", row.what, row.method, row.path, rec.Header().Get("Cf-Cache-Status"), got, row.want)
 		}
 		tags[strings.TrimPrefix(row.path, "/")] = rec.Header().Get("Etag")
+	}
+}
+
+// TestAHeaderRulesFieldsTakeTheirPlaces is w8-routine/583: Cloudflare fills
+// the places of the fields it takes out of a file's answer for its 304 with
+// the answer's last ones, a header rule's too, by whether it fetched the copy
+// or had it stored, by Render's origin's framing of the file's Brotli, and by
+// whether an Upgrade asks; and a rule's Access-Control-Allow-Origin reads ahead
+// of Cache-Control, and its Content-Security-Policy after an ETag Cloudflare
+// weakened, in every answer. By this rule read 12,961 of 13,012 304s of 937
+// files of 196 static sites on Render whose rules set these fields and others,
+// less the Age bex does not send (captured 2026-12-30,
+// docs/render-artifacts/edge-headers.md § A static site's 304).
+func TestAHeaderRulesFieldsTakeTheirPlaces(t *testing.T) {
+	site := Site{Headers: []StaticHeader{
+		{Path: "/*", Name: "Access-Control-Allow-Origin", Value: "*"},
+		{Path: "/*", Name: "Content-Security-Policy", Value: "default-src 'self'"},
+		{Path: "/*", Name: "X-Frame-Options", Value: "DENY"},
+		{Path: "/logo.png", Name: "Content-Disposition", Value: "attachment"},
+	}}
+	h, _ := newTestHandler(t, site, map[string]Object{
+		key("small.css"):   {Body: bytes.Repeat([]byte("body { color: #123456; }\n"), 40), ContentType: "text/css; charset=utf-8"},
+		key("large.css"):   {Body: bytes.Repeat([]byte("body { color: #123456; }\n"), 1000), ContentType: "text/css; charset=utf-8"},
+		key("favicon.ico"): {Body: append([]byte{0, 0, 1, 0}, bytes.Repeat([]byte{7}, 4000)...), ContentType: "image/vnd.microsoft.icon"},
+		key("logo.png"):    {Body: bytes.Repeat([]byte{9}, 20000), ContentType: "image/png"},
+	})
+	const upgraded = "Access-Control-Allow-Origin, Cache-Control, X-Content-Type-Options, Vary, Content-Security-Policy, X-Frame-Options, Etag, Rndr-Id, Server, Strict-Transport-Security, Cf-Cache-Status"
+	for _, row := range []struct{ path, fetched, stored, upgrade string }{
+		{"/small.css", upgraded,
+			"Access-Control-Allow-Origin, Cache-Control, X-Frame-Options, X-Content-Type-Options, Content-Security-Policy, Etag, Rndr-Id, Server, Strict-Transport-Security, Vary, Cf-Cache-Status",
+			upgraded},
+		{"/large.css",
+			"Access-Control-Allow-Origin, Cache-Control, X-Content-Type-Options, Vary, X-Frame-Options, Content-Security-Policy, Etag, Rndr-Id, Server, Strict-Transport-Security, Cf-Cache-Status",
+			"Access-Control-Allow-Origin, Cache-Control, X-Frame-Options, X-Content-Type-Options, Content-Security-Policy, Etag, Rndr-Id, Server, Strict-Transport-Security, Vary, Cf-Cache-Status",
+			"Access-Control-Allow-Origin, Cache-Control, X-Content-Type-Options, Vary, X-Frame-Options, Content-Security-Policy, Etag, Rndr-Id, Server, Strict-Transport-Security, Cf-Cache-Status"},
+		{"/favicon.ico",
+			"Access-Control-Allow-Origin, Cache-Control, X-Frame-Options, X-Content-Type-Options, Content-Security-Policy, Etag, Rndr-Id, Server, Strict-Transport-Security, Vary, Cf-Cache-Status",
+			"Access-Control-Allow-Origin, Cache-Control, X-Frame-Options, Content-Security-Policy, Etag, Rndr-Id, Server, Strict-Transport-Security, Vary, X-Content-Type-Options, Cf-Cache-Status",
+			upgraded},
+		{"/logo.png",
+			"Access-Control-Allow-Origin, Cache-Control, X-Frame-Options, X-Content-Type-Options, Content-Disposition, Content-Security-Policy, Etag, Rndr-Id, Server, Strict-Transport-Security, Vary, Cf-Cache-Status",
+			"Access-Control-Allow-Origin, Cache-Control, X-Frame-Options, Content-Disposition, Content-Security-Policy, Etag, Rndr-Id, Server, Strict-Transport-Security, Vary, X-Content-Type-Options, Cf-Cache-Status",
+			"Access-Control-Allow-Origin, Cache-Control, X-Content-Type-Options, Vary, Content-Disposition, Content-Security-Policy, X-Frame-Options, Etag, Rndr-Id, Server, Strict-Transport-Security, Cf-Cache-Status"},
+	} {
+		for _, ask := range []struct {
+			what, status, want string
+			header             http.Header
+		}{
+			{"fetched", "MISS", row.fetched, http.Header{}},
+			{"stored", "HIT", row.stored, http.Header{}},
+			{"to an Upgrade", "MISS", row.upgrade, http.Header{"Upgrade": {"foo"}}},
+		} {
+			ask.header.Set("If-None-Match", "*")
+			rec := doWith(h, http.MethodGet, row.path, ask.header)
+			got := rec.Header().Get(edgeOrderHeader)
+			if rec.Code != http.StatusNotModified || rec.Header().Get(cacheStatusKey) != ask.status || got != ask.want {
+				t.Errorf("%s, %s: %d %s\n got %s\nwant %s, %s", row.path, ask.what, rec.Code, rec.Header().Get(cacheStatusKey), got, ask.status, ask.want)
+			}
+		}
+	}
+
+	const file = "Rndr-Id, Server, Strict-Transport-Security, Vary, X-Content-Type-Options, X-Frame-Options"
+	for _, row := range []struct {
+		what, method, path string
+		header             http.Header
+		want               string
+	}{
+		// Render's origin names the length of the small file's Brotli alone,
+		// and cf-cache-status leads only there.
+		{"a small file, fetched, decoded", "GET", "/small.css", http.Header{"Upgrade": {"foo"}},
+			"Access-Control-Allow-Origin, Cache-Control, Cf-Cache-Status, Etag, Content-Security-Policy, " + file},
+		{"a large file, fetched, decoded", "GET", "/large.css", http.Header{"Upgrade": {"foo"}},
+			"Access-Control-Allow-Origin, Cache-Control, Etag, Content-Security-Policy, " + file + ", Cf-Cache-Status"},
+		{"a stored file, gzipped", "GET", "/large.css", http.Header{"Accept-Encoding": {"gzip"}},
+			"Access-Control-Allow-Origin, Cache-Control, Etag, Content-Security-Policy, " + file + ", Cf-Cache-Status, Content-Encoding"},
+		{"a stored file in Brotli, its ETag strong", "GET", "/small.css", http.Header{"Accept-Encoding": {"br"}},
+			"Access-Control-Allow-Origin, Cache-Control, Content-Encoding, Content-Security-Policy, Etag, " + file + ", Accept-Ranges, Cf-Cache-Status"},
+		{"an icon, fetched, gzipped", "GET", "/favicon.ico", http.Header{"Accept-Encoding": {"gzip"}, "Upgrade": {"foo"}},
+			"Access-Control-Allow-Origin, Cache-Control, Etag, Content-Security-Policy, " + file + ", Cf-Cache-Status, Content-Encoding"},
+		{"a range", "GET", "/logo.png", http.Header{"Range": {"bytes=0-9"}},
+			"Access-Control-Allow-Origin, Cache-Control, Content-Range, Content-Disposition, Content-Security-Policy, Etag, " + file + ", Cf-Cache-Status"},
+		{"HEAD of an icon, fetched, gzipped", "HEAD", "/favicon.ico", http.Header{"Accept-Encoding": {"gzip"}, "Upgrade": {"foo"}},
+			"Access-Control-Allow-Origin, Cache-Control, Content-Security-Policy, " + file + ", Etag, Cf-Cache-Status, Content-Encoding"},
+	} {
+		if got := doWith(h, row.method, row.path, row.header).Header().Get(edgeOrderHeader); got != row.want {
+			t.Errorf("%s: %s %s\n got %s\nwant %s", row.what, row.method, row.path, got, row.want)
+		}
 	}
 }
 

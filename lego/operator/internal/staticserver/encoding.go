@@ -63,8 +63,9 @@ const (
 	maxBrotliBytes = 8 << 20 // 8 MiB
 	// maxRangedBrotliBytes is the largest br body a Range addresses. Render's
 	// edge sends a 206 of br bodies up to 2,641 bytes and the whole br body
-	// from 4,573 bytes up (captured 2026-11-21 on seven sites, w8/362); the
-	// boundary between those two is not measured.
+	// from 4,573 bytes up (captured 2026-11-21 on seven sites, w8/362). It
+	// names the length of those up to 4,084 bytes and of none from 4,146 up
+	// (775 files of 194 sites, captured 2026-12-30, w8-routine/583).
 	maxRangedBrotliBytes = 4 << 10
 	// defaultMaxConcurrentEncodes bounds encode CPU on the shared server (two
 	// cores, config/staticserver/deployment.yaml), and defaultMaxSiteEncodes
@@ -527,12 +528,10 @@ type fileResponseWriter struct {
 	// refuseEmpty answers ServeContent's 200 for a live Range on an empty
 	// body with the edge's empty 416 (serveObject).
 	refuseEmpty bool
-	// r, class and revalidated are the request, the file's compression and
-	// whether Render's edge has revalidated its copy (edgeCopy), for the
-	// order of the answer's fields (listFileOrder).
-	r           *http.Request
-	class       compression
-	revalidated bool
+	// r and file are the request and what the order of the answer's fields
+	// goes by (listFileOrder).
+	r    *http.Request
+	file edgeFile
 }
 
 func (w *fileResponseWriter) WriteHeader(code int) {
@@ -572,7 +571,7 @@ func (w *fileResponseWriter) WriteHeader(code int) {
 	default:
 		hdr.Del("Content-Encoding")
 	}
-	listFileOrder(hdr, w.r, code, w.class, sentCoding(hdr, w.class), w.revalidated)
+	listFileOrder(hdr, w.r, code, sentCoding(hdr, w.file.class), w.file)
 	w.ResponseWriter.WriteHeader(code)
 }
 

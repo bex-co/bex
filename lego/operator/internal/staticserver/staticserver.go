@@ -670,7 +670,7 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 	if framed {
 		hdr.Set("Content-Length", strconv.FormatInt(body.size(), 10))
 	}
-	listFileOrder(hdr, r, http.StatusNotFound, class, sentCoding(hdr, class), false)
+	listFileOrder(hdr, r, http.StatusNotFound, sentCoding(hdr, class), edgeFile{class: class})
 	if body.Open != nil {
 		h.streamNotFoundPage(w, r, site, body, requestPath)
 		return
@@ -802,7 +802,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	stored, revalidated := h.edgeCopy(r, site, obj.cached)
 	hdr.Set(cachepolicy.StatusHeader, fileCacheStatus(stored, hdr))
 	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
-	class := encodingCandidate(hdr)
+	file := edgeFile{class: encodingCandidate(hdr), framed: obj.size() <= maxFramedBytes, revalidated: revalidated}
 
 	// A revalidation of the file the visitor holds is answered before any body
 	// is leased, encoded or fetched (w37/m1134): with Render's max-age=0
@@ -811,7 +811,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// (encodeBody only weakens it, which the weak comparison ignores), so this
 	// is the 304 http.ServeContent would answer below.
 	if inm := r.Header.Values("If-None-Match"); len(inm) > 0 && cachepolicy.NoneMatch(strings.Join(inm, ","), tag) {
-		writeNotModified(w, r, class, revalidated)
+		writeNotModified(w, r, file)
 		noteOutcome(r, outcomeNotModified)
 		return
 	}
@@ -857,7 +857,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 		content = body.reader()
 	}
 	fw := &fileResponseWriter{ResponseWriter: w, size: body.size(), etag: tag, lastModified: lastModified, cacheControl: hdr.Values("Cache-Control"), ranged: ranged, refuseEmpty: refuseEmpty,
-		r: r, class: class, revalidated: revalidated}
+		r: r, file: file}
 
 	// ServeContent serves byte ranges; HEAD gets headers only. The zero
 	// modtime keeps If-Modified-Since from ever answering 304, and
@@ -922,15 +922,14 @@ func (h *Handler) leaseBody(w http.ResponseWriter, r *http.Request, site Site, o
 // (captured 2026-11-21, w8/361), and Last-Modified beside it, which
 // ServeContent drops and Render's 304 keeps (captured 2026-12-02 on four
 // sites, w6/208), with Cache-Control, Vary, CF-Cache-Status and the site's
-// rules, in the order Render's hosts write a 304 for a file of class
-// (listFileOrder).
-func writeNotModified(w http.ResponseWriter, r *http.Request, class compression, revalidated bool) {
+// rules, in the order Render's hosts write a 304 for file (listFileOrder).
+func writeNotModified(w http.ResponseWriter, r *http.Request, file edgeFile) {
 	hdr := w.Header()
 	hdr.Del("Content-Type")
 	hdr.Del("Content-Length")
 	hdr.Del("Content-Encoding")
 	hdr.Del("Accept-Ranges")
-	listFileOrder(hdr, r, http.StatusNotModified, class, "", revalidated)
+	listFileOrder(hdr, r, http.StatusNotModified, "", file)
 	w.WriteHeader(http.StatusNotModified)
 }
 
