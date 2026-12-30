@@ -218,10 +218,9 @@ type Site struct {
 	// sites created on or after SPAFallbackCutoff.
 	NoSPAFallback bool
 	// PlatformHost marks the site's own `<slug>.<BEX_BASE_DOMAIN>` host, as
-	// against a custom domain. Render sends its static-site HSTS default only
-	// on the onrender.com host, where it replaces the site's own HSTS rule; a
-	// custom domain carries the site's rule or no HSTS (w6/206). The resolver
-	// sets it per host.
+	// against a custom domain, under whatever port. Render sends its
+	// static-site HSTS default only on the onrender.com host
+	// (setPlatformHSTS). The resolver sets it per host.
 	PlatformHost bool
 }
 
@@ -658,7 +657,7 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 	}
 	defer unlease()
 	hdr := w.Header()
-	setFileHeaders(hdr, site, requestPath, contentType("/404.html", obj.ContentType), obj)
+	setFileHeaders(hdr, r, site, requestPath, contentType("/404.html", obj.ContentType), obj)
 	class := encodingCandidate(hdr)
 	// Render sends the page br to a br client but identity to a gzip one
 	// (captured 2026-11-20, w8/359). Its length goes with the bodies a file's
@@ -749,12 +748,11 @@ const lastModifiedLayout = "Mon, 02 Jan 2006 15:04:05 UTC"
 // the default cache policy, nosniff (w8/194), its generated ETag and its
 // upload time as Last-Modified (w6/208), then the site's rules matching the
 // request path, which win over each (last write for a key), so a saved ETag
-// rule replaces the generated one (w4/272). The platform host then gets
-// Render's HSTS default over any HSTS rule, and a custom domain keeps only the
-// site's rule (w6/206). Vary: Accept-Encoding is merged in last: Render sends
-// it on every file it serves, images included (captured 2026-11-20, w8/359),
-// and a second line on a type its origin compresses (w8-routine/546).
-func setFileHeaders(hdr http.Header, site Site, requestPath, servedType string, obj Object) {
+// rule replaces the generated one (w4/272), and Render's HSTS default over any
+// HSTS rule (setPlatformHSTS). Vary: Accept-Encoding is merged in last: Render
+// sends it on every file it serves, images included (captured 2026-11-20,
+// w8/359), and a second line on a type its origin compresses (w8-routine/546).
+func setFileHeaders(hdr http.Header, r *http.Request, site Site, requestPath, servedType string, obj Object) {
 	hdr.Set("Content-Type", servedType)
 	hdr.Set("Cache-Control", defaultCacheControl)
 	hdr.Set("X-Content-Type-Options", "nosniff")
@@ -766,9 +764,7 @@ func setFileHeaders(hdr http.Header, site Site, requestPath, servedType string, 
 		hdr.Set("Last-Modified", obj.LastModified.UTC().Format(lastModifiedLayout))
 	}
 	applyHeaders(hdr, site.Headers, requestPath)
-	if site.PlatformHost {
-		hdr.Set("Strict-Transport-Security", defaultStrictTransportSecurity)
-	}
+	setPlatformHSTS(hdr, r, site)
 	// A Content-Type rule changes the representation, so the generated tag
 	// follows it: a 304 carries no Content-Type, and a browser holding the
 	// old tag would keep the old type (w5/182).
@@ -776,6 +772,17 @@ func setFileHeaders(hdr http.Header, site Site, requestPath, servedType string, 
 		hdr.Set("Etag", retypedETag(etag, final))
 	}
 	varyAcceptEncoding(hdr)
+}
+
+// setPlatformHSTS gives an answer to r on the platform host Render's HSTS
+// default, over any HSTS field it has. A custom domain keeps the site's own rule
+// or none (w6/206), and so does the platform host under a port: Render's edge
+// reads one other than 443 as a custom domain (captured 2026-12-30 on eight
+// static sites, w8-routine/591), and the tenant edge has left 443 out of r.Host.
+func setPlatformHSTS(hdr http.Header, r *http.Request, site Site) {
+	if site.PlatformHost && hostOnly(r.Host) == r.Host {
+		hdr.Set("Strict-Transport-Security", defaultStrictTransportSecurity)
+	}
 }
 
 // serveOriginError maps a non-miss fetch failure onto its response class:
@@ -797,7 +804,7 @@ func serveOriginError(w http.ResponseWriter, r *http.Request, site Site, request
 func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site, obj Object, servedPath, requestPath string) {
 	hdr := w.Header()
 	servedType := contentType(servedPath, obj.ContentType)
-	setFileHeaders(hdr, site, requestPath, servedType, obj)
+	setFileHeaders(hdr, r, site, requestPath, servedType, obj)
 	stored, revalidated := h.edgeCopy(r, site, obj.cached)
 	hdr.Set(cachepolicy.StatusHeader, fileCacheStatus(stored, hdr))
 	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
@@ -1823,6 +1830,6 @@ const defaultCacheControl = "public, max-age=0, s-maxage=300"
 
 // defaultStrictTransportSecurity is what Render's static sites send on every
 // successful response and the 404.html page (w8/194, w8/322) on the
-// onrender.com host, whatever the site's own HSTS rule says, and never on a
-// custom domain (w6/206): HTTPS only, ten years, subdomains, preloadable.
+// onrender.com host (setPlatformHSTS): HTTPS only, ten years, subdomains,
+// preloadable.
 const defaultStrictTransportSecurity = "max-age=315360000; includeSubdomains; preload"

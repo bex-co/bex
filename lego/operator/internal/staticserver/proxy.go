@@ -173,11 +173,9 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 	stripHopByHop(hdr)
 	hdr.Del("Content-Length") // re-framed by the response writer below
 	applyHeaders(hdr, site.Headers, requestPath)
-	if site.PlatformHost {
-		// Match setFileHeaders: platform-host HSTS cannot be downgraded or
-		// suppressed by an upstream or custom header rule.
-		hdr.Set("Strict-Transport-Security", defaultStrictTransportSecurity)
-	}
+	// As for the site's files: neither the destination nor a header rule can
+	// downgrade or suppress the platform host's HSTS.
+	setPlatformHSTS(hdr, r, site)
 	// Not one of the site's files: Render's edge reports such an answer as
 	// it reports a web service's, whatever the destination sent (w4/m703).
 	hdr.Set(cachepolicy.StatusHeader, "DYNAMIC")

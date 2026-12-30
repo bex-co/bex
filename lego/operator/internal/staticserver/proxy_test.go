@@ -365,7 +365,8 @@ func (w *nonFlushingWriter) Write(p []byte) (int, error) { return w.body.Write(p
 // t001: on the shared platform suffix (*.onbex.co), upstream Domain= Set-Cookie
 // headers are stripped and default HSTS is enforced even over upstream max-age=0
 // or custom rules, while custom domains pass upstream Set-Cookie and HSTS
-// through unchanged.
+// through unchanged. Under a port the platform host keeps its cookie filter and
+// reads HSTS as a custom domain, as on Render (w8-routine/591).
 func TestExternalRewriteFiltersPlatformHostCookiesAndEnforcesHSTS(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Set-Cookie", "host=1; Path=/")
@@ -434,6 +435,23 @@ func TestExternalRewriteFiltersPlatformHostCookiesAndEnforcesHSTS(t *testing.T) 
 			upstreamHSTS: "max-age=0",
 			wantCookies:  wantPlatformCookies,
 			wantHSTS:     defaultStrictTransportSecurity,
+		},
+		{
+			name:         "platform host under a port drops Domain cookies and keeps upstream HSTS",
+			host:         testHost + ":8443",
+			path:         "/api/test",
+			method:       http.MethodGet,
+			upstreamHSTS: "max-age=600; includeSubDomains",
+			wantCookies:  wantPlatformCookies,
+			wantHSTS:     "max-age=600; includeSubDomains",
+		},
+		{
+			name:        "platform host under a port omits HSTS when upstream omits it",
+			host:        testHost + ":8443",
+			path:        "/api/test",
+			method:      http.MethodGet,
+			wantCookies: wantPlatformCookies,
+			wantHSTS:    "",
 		},
 		{
 			name:         "custom domain preserves upstream Domain cookies and HSTS",

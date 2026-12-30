@@ -75,7 +75,10 @@ func TestStaticResponsesCarryRendersSecurityHeaders(t *testing.T) {
 // or no HSTS at all, and nosniff everywhere (w6/206, captured 2026-12-01 on
 // delsol-clock.onrender.com against delsol.markgarrison.io and on
 // v5-chriskrycho-com.onrender.com against v5.chriskrycho.com). The resolver
-// marks the platform host, so this runs through it.
+// marks the platform host, so this runs through it. Under a port, which the
+// tenant edge passes on unless it is 443, the platform host reads as a custom
+// domain (captured 2026-12-30 on eight sites, the 404.html page's on four,
+// w8-routine/591).
 func TestOnlyThePlatformHostCarriesRendersHSTSDefault(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := appv1alpha1.AddToScheme(scheme); err != nil {
@@ -111,6 +114,12 @@ func TestOnlyThePlatformHostCarriesRendersHSTSDefault(t *testing.T) {
 		{"MySite-AB12.onbex.co", "/", 200, hsts},
 		{"mysite-ab12.onbex.co", "/custom/app.js", 200, hsts},
 		{"mysite-ab12.onbex.co", "/missing", 404, hsts},
+		{"mysite-ab12.onbex.co:8443", "/", 200, ""},
+		{"mysite-ab12.onbex.co:80", "/", 200, ""},
+		{"mysite-ab12.onbex.co:8443", "/custom/app.js", 200, "max-age=60"},
+		{"mysite-ab12.onbex.co:8443", "/missing", 404, ""},
+		{"www.example.com:8443", "/", 200, ""},
+		{"www.example.com:8443", "/custom/app.js", 200, "max-age=60"},
 		{"www.example.com", "/", 200, ""},
 		{"www.example.com", "/custom/app.js", 200, "max-age=60"},
 		{"www.example.com", "/missing", 404, ""},

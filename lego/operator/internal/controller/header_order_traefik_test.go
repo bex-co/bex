@@ -761,13 +761,13 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat(chunked, []string{"Cache-Control", "cf-cache-status", "Etag", "Last-Modified", "Rndr-Id", "Server", "Strict-Transport-Security", "Vary", "Vary", "X-Content-Type-Options", "CF-RAY"})},
 		// Its 304s, whose first fields fill the places of those Cloudflare took
 		// out (w8-routine/583): stored, to an Upgrade, and fetched under a port
-		// of its own.
+		// of its own, where the site's host reads no HSTS (w8-routine/591).
 		{"a stored stylesheet's 304", tlsBase, request("GET /app.css HTTP/1.1", "If-None-Match: *\r\n"),
 			slices.Concat(bodyless, []string{"Cache-Control", "x-content-type-options", "vary", "vary", "etag", "last-modified", "rndr-id", "Server", "strict-transport-security", "cf-cache-status", "CF-RAY"})},
 		{"a stylesheet's 304 to an Upgrade", tlsBase, request("GET /app.css HTTP/1.1", "If-None-Match: *\r\nUpgrade: foo\r\n"),
 			slices.Concat(bodyless, []string{"Cache-Control", "Vary", "Vary", "Strict-Transport-Security", "X-Content-Type-Options", "Etag", "Last-Modified", "Rndr-Id", "Server", "cf-cache-status", "CF-RAY"})},
 		{"a fetched stylesheet's 304", tlsBase, "GET /app.css HTTP/1.1\r\nHost: probe.onbex.co:8583\r\nIf-None-Match: *\r\nConnection: close\r\n\r\n",
-			slices.Concat(bodyless, []string{"Cache-Control", "vary", "vary", "strict-transport-security", "x-content-type-options", "etag", "last-modified", "rndr-id", "Server", "cf-cache-status", "CF-RAY"})},
+			slices.Concat(bodyless, []string{"Cache-Control", "vary", "vary", "Server", "x-content-type-options", "etag", "last-modified", "rndr-id", "cf-cache-status", "CF-RAY"})},
 		// The site's own answers, with no Server of its origin's.
 		{"a route redirect", tlsBase, request("GET /old/page HTTP/1.1", ""),
 			slices.Concat(sized, []string{"location", "rndr-id", "vary", "cf-cache-status", "Server", "CF-RAY"})},
