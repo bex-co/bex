@@ -23,6 +23,7 @@ scripts/lib/oidc-sts.sh
 scripts/mock-cluster.sh
 scripts/rust-line-smoke.sh
 scripts/s3-contract.sh
+scripts/ship-gates.bash32.test.sh
 scripts/ship-gates.sh
 scripts/ship-gates.stop.test.sh"
 # The Python ones isolate docker as they load (scripts/docker_isolated.py).

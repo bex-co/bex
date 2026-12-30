@@ -985,7 +985,8 @@ block_new_errors() ( # <function printing the errors in the current directory> <
   [ -s "$sides/head" ] || exit 0
   mkdir "$sides/tree"
   git archive "$(git merge-base "$base" HEAD)" "$@" | tar -x -C "$sides/tree"
-  (cd "$sides/tree" && "$errors") >"$sides/base"
+  cd "$sides/tree"
+  "$errors" >"$sides/base"
   # Line numbers do not count: an edit above an inherited error moves it.
   LC_ALL=C awk '{ key = $0; gsub(/,line=[0-9]+|\.md:[0-9]+|\.go:[0-9]+:[0-9]+/, "", key) }
     FILENAME == ARGV[1] { inherited[key]++; next }
@@ -1310,6 +1311,24 @@ if [ -n "$codegen_changed$go_work_changed$authz_changed$email_brand_changed$cour
   git checkout -q --force
   git clean -qfd
 fi
+
+# Runs a suite's step in another directory; its failure ends the suite. That of
+# a plain (cd DIR && COMMAND) would not on a Mac: set -e of bash 3.2 goes on
+# after a ( ) that failed.
+# The step is a background child that this waits for, so a suite's TERM trap
+# stops it at once; a foreground child would hold the trap until it exits.
+# child_pid names the child for that trap. The body of a suite with such a trap
+# is { }: a ( ) one would run a process below the one the trap is for.
+run_in_dir() { # <dir> <command...>
+  local dir=$1 rc=0
+  shift
+  (cd "$dir" && exec "$@") &
+  child_pid=$!
+  wait "$child_pid" || rc=$?
+  child_pid=""
+  return "$rc"
+}
+
 run_analytics_checks() (
   echo "ship-gates: CLI/product analytics inputs changed — running their SQL suites against the CI-pinned Postgres" >&2
   # The digest gitops.yml's cli-analytics job runs, read from it so the two
@@ -1349,18 +1368,16 @@ run_analytics_checks() (
 
 run_cli_checks() (
   echo "ship-gates: bex CLI inputs changed — running cli-test.yml's steps with CI=true" >&2
-  (
-    # As a hosted runner runs them: CI=true, which ed70568c4's test failed
-    # only under, and no cluster of the caller's.
-    export CI=true
-    unset KUBECONFIG
-    bash scripts/ops/bex-cli-validate.sh
-    (cd lego/cli && go test ./...)
-    # Gate 2 covers both packages, including any reusable verdicts.
-    if [ -z "$backend_changed" ]; then
-      (cd lego/backend && go test ./internal/cliauth ./internal/api)
-    fi
-  )
+  # As a hosted runner runs them: CI=true, which ed70568c4's test failed only
+  # under, and no cluster of the caller's.
+  export CI=true
+  unset KUBECONFIG
+  bash scripts/ops/bex-cli-validate.sh
+  run_in_dir lego/cli go test ./...
+  # Gate 2 covers both packages, including any reusable verdicts.
+  if [ -z "$backend_changed" ]; then
+    run_in_dir lego/backend go test ./internal/cliauth ./internal/api
+  fi
   suite_cache_write cli "$1"
 )
 
@@ -1373,37 +1390,23 @@ run_native_checks() (
 run_mobile_checks() (
   echo "ship-gates: mobile inputs changed — checking the app's generated types and running its tests" >&2
   install_log=$(mktemp)
-  (cd mobile && yarn install --frozen-lockfile >"$install_log" 2>&1) || {
+  run_in_dir mobile yarn install --frozen-lockfile >"$install_log" 2>&1 || {
     cat "$install_log" >&2
     exit 1
   }
   rm -f "$install_log"
-  (cd mobile && yarn codegen)
+  run_in_dir mobile yarn codegen
   git --no-pager diff --exit-code -- mobile/src/generated-graphql >&2 || {
     echo "ship-gates: the app's GraphQL types are stale (above): run \`yarn codegen\` in mobile/ and amend" >&2
     exit 1
   }
   if grep -q '^mobile/' <<<"$mobile_changed"; then
-    (cd mobile && yarn test)
+    run_in_dir mobile yarn test
   else
-    (cd mobile && yarn test:unit)
+    run_in_dir mobile yarn test:unit
   fi
   suite_cache_write mobile "$1"
 )
-
-# A suite subshell runs a long step as a background child and waits for it, so
-# its TERM trap stops the step at once; a foreground child would hold the trap
-# until it exits. child_pid names the child for that trap. The body of such a
-# suite is { }: a ( ) one would run a process below the one the trap is for.
-run_in_dir() { # <dir> <command...>
-  local dir=$1 rc=0
-  shift
-  (cd "$dir" && exec "$@") &
-  child_pid=$!
-  wait "$child_pid" || rc=$?
-  child_pid=""
-  return "$rc"
-}
 
 run_backend_checks() {
   deps_active=0
@@ -1510,12 +1513,12 @@ run_backend_checks() {
 run_dashboard_checks() (
   echo "ship-gates: dashboard, its GraphQL schema or its image's settings changed — running its lint (typecheck, eslint, knip) and tests${dashboard_built:+, then the built server}" >&2
   install_log=$(mktemp)
-  (cd dashboard && yarn install --immutable >"$install_log" 2>&1) || {
+  run_in_dir dashboard yarn install --immutable >"$install_log" 2>&1 || {
     cat "$install_log" >&2
     exit 1
   }
   rm -f "$install_log"
-  (cd dashboard && yarn lint)
+  run_in_dir dashboard yarn lint
   # The full suite runs in dashboard-test.yml after the push; here only the
   # tests this push can reach (scripts/dashboard_test_selection.py). vitest 5's
   # `related` follows the setup files too, which reach every locale, so the
@@ -1523,7 +1526,7 @@ run_dashboard_checks() (
   # (w22/163).
   selected=$(python3 -B scripts/dashboard_test_selection.py <<<"$dashboard_changed")
   if [ "$selected" = full ]; then
-    (cd dashboard && yarn test)
+    run_in_dir dashboard yarn test
   elif [ -z "$selected" ]; then
     echo "ship-gates: dashboard — no test can reach this push's changes" >&2
   else
@@ -1541,11 +1544,12 @@ run_dashboard_checks() (
       tests+=("$path")
     done <<<"$listed"
     echo "ship-gates: dashboard — running the ${#tests[@]} tests this push can reach, related to $(wc -l <<<"$selected" | tr -d ' ') inputs" >&2
-    (cd dashboard && yarn vitest run "${tests[@]}")
+    run_in_dir dashboard yarn vitest run "${tests[@]}"
   fi
   # Last: the build rewrites src/routeTree.gen.ts, which lint and the tests read.
   if [ -n "$dashboard_built" ]; then
-    (cd dashboard && python3 -B ../scripts/dashboard_image_env.py yarn build && yarn test:built-server)
+    run_in_dir dashboard python3 -B ../scripts/dashboard_image_env.py yarn build
+    run_in_dir dashboard yarn test:built-server
   fi
   suite_cache_write dashboard "$1"
 )
@@ -1688,6 +1692,7 @@ run_operator_checks() {
   [ "$failed" = 0 ] || exit 1
   echo "ship-gates: operator tests passed in $((SECONDS - started))s" >&2
   suite_cache_write operator "$1"
+  exit 0 # without it, bash 3.2 ends this background job and runs no EXIT trap
 }
 
 # Gate 29, asked by each suite about to start and answered once.
