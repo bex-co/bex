@@ -42,9 +42,10 @@ each with the command to run it by hand, but for one in BY_READS, which runs whe
 push changes a file it or its same-named script names (w22/m1229 amends w6/m1171's "never run the five
 slowest" for clusterapi-validate.test.sh alone).
 
-scripts.yml runs it as two jobs, --shard 1/2 and 2/2: four at a time on a hosted
-runner's four cores, the tests took 5 to 8 minutes of CPU-bound wall time in one.
-Shard 1 goes to the job without the checks.
+scripts.yml runs it as three jobs, --shard 1/3 to 3/3: four at a time on a
+hosted runner's four cores, the tests took 5 to 8 minutes of CPU-bound wall time
+in one job, and 6 to 7 in each of two once there were 176 (w37/094). The last
+shard goes to the job with the checks, and holds CHECKS seconds less.
 """
 
 from __future__ import annotations
@@ -129,16 +130,22 @@ ELSEWHERE = {
 MANUAL: dict[str, str] = {}
 
 # The tests that take over a minute on a hosted runner, with about their seconds there four at a time
-# (the middle of ten runs, 2026-12-27; ship-gates.*'s were one test then, and take a third of it each): they start
-# first, so none is left running alone at the end, and --shard deals them out first. Every other test counts as
-# SECONDS.
-SLOWEST = {"scripts/clusterapi-validate.test.sh": 220, "scripts/test_loopx_guard.py": 205,
-           "scripts/render-schema-drift.test.sh": 190, "scripts/ship-gates.test.sh": 150,
-           "scripts/ship-gates.checks.test.sh": 150, "scripts/ship-gates.suites.test.sh": 150,
-           "scripts/ops/render-examples-live.test.sh": 80}
-# As slow, but --changed still runs them: only their share counts here.
-SLOW = {"scripts/render-pricing-drift.test.sh": 150, "scripts/render-version-drift.test.sh": 140}
+# (the middle of ten runs on main, 2026-12-30; ship-gates.checks.test.sh and ship-gates.apps.test.sh were one
+# test then, and take its 369 s in the shares their cases took of it here): they start first, so none is left
+# running alone at the end, and --shard deals them out first. Every other test counts as SECONDS.
+SLOWEST = {"scripts/clusterapi-validate.test.sh": 306, "scripts/ship-gates.test.sh": 295,
+           "scripts/ship-gates.suites.test.sh": 229, "scripts/ship-gates.apps.test.sh": 201,
+           "scripts/ship-gates.checks.test.sh": 168, "scripts/test_loopx_guard.py": 167,
+           "scripts/render-schema-drift.test.sh": 145, "scripts/ops/render-examples-live.test.sh": 145}
+# Half a minute or more, but --changed still runs them: only their share counts here.
+SLOW = {"scripts/render-version-drift.test.sh": 67, "scripts/ops/wait-capi-rollout.test.sh": 52,
+        "scripts/render-pricing-drift.test.sh": 49, "scripts/ops/operator-pins.test.sh": 45,
+        "scripts/ops/tenant-view-liveness.test.sh": 43, "scripts/ops/test_bao_init.py": 40,
+        "scripts/test_ci_test_inputs.py": 38, "scripts/github-actions-validate.test.sh": 38}
 SECONDS = 4
+# scripts.yml's test job runs its checks, ShellCheck among them, for about this many seconds more than its other
+# jobs take to start their tests: the last shard, which that job runs, holds that much less (w37/094).
+CHECKS = 180
 
 # Slow tests that still run when a push changes a file the test or its same-named script names: w22/m1229's
 # change to the hetzner-caph overlay (2bc552ffcd) broke clusterapi-validate.test.sh unseen, as b71988f189 and
@@ -231,13 +238,20 @@ def expected(test: str) -> int:
 
 def shard(tests: list[str], index: int, count: int) -> list[str]:
     """Shard index (from 1) of count, split as the backend suite's shards are (slowest first onto the shard
-    with the fewest seconds so far): every test runs in exactly one, and they take about as long."""
-    seconds = {test: expected(test) for test in tests}
-    return sorted(_sibling("backend_gate").shard(tests, seconds, count)[index - 1])
+    with the fewest seconds so far), but for the last, which starts CHECKS seconds in, four tests' worth each:
+    every test runs in exactly one, and the jobs take about as long."""
+    load, shards = [0] * count, [[] for _ in range(count)]
+    if count > 1:
+        load[-1] = CHECKS * 4
+    for test in sorted(tests, key=lambda test: (-expected(test), test)):
+        least = load.index(min(load))
+        shards[least].append(test)
+        load[least] += expected(test)
+    return sorted(shards[index - 1])
 
 
 def _sibling(name: str):
-    """A module beside this file: ci_test_inputs, whose shell scanner decides what a file runs, or backend_gate."""
+    """A module beside this file: ci_test_inputs, whose shell scanner decides what a file runs."""
     if name not in sys.modules:
         here = os.path.dirname(os.path.abspath(__file__))
         if here not in sys.path:

@@ -56,6 +56,14 @@ passes "a finding with its reason"
 put scripts/gitops-checks/two.sh '# shellcheck shell=bash' '[ "$renderd" = 1 ] || fail=1'
 refuses "a misspelt variable in a shared check" "renderd is referenced but not assigned"
 put scripts/gitops-checks/two.sh '# shellcheck shell=bash' '[ "$rendered" = 1 ] || fail=1'
+# gitops-validate.sh is read once, through the run that reads its checks: its
+# own findings still count.
+put scripts/gitops-validate.sh '#!/usr/bin/env bash' 'set -euo pipefail' 'fail=0' '. scripts/gitops-checks/one.sh' \
+  '. scripts/gitops-checks/two.sh' 'unused=1' 'exit "$fail"'
+refuses "a finding in gitops-validate.sh itself" "scripts/gitops-validate.sh:6:1: warning: unused appears unused"
+[ "$(grep -c 'gitops-validate.sh:6:1:' "$work/out")" = 1 ] || fail "gitops-validate.sh was read twice: $(cat "$work/out")"
+put scripts/gitops-validate.sh '#!/usr/bin/env bash' 'set -euo pipefail' 'fail=0' '. scripts/gitops-checks/one.sh' \
+  '. scripts/gitops-checks/two.sh' 'exit "$fail"'
 # A check sourced by a script that sets pipefail runs under it: yq's next write
 # can die of SIGPIPE once grep -q has matched, and the match reads as a miss.
 put scripts/gitops-checks/two.sh '# shellcheck shell=bash' '[ "$rendered" = 1 ] || fail=1' \

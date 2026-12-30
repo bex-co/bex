@@ -80,7 +80,7 @@ class ImageEnvTest(unittest.TestCase):
 
     def test_dashboard_test_yml_builds_with_what_deploy_yml_says(self):
         # A changed and an added setting reach the workflow's own build step.
-        # ship-gates.checks.test.sh holds the ship gate's build to the same.
+        # ship-gates.apps.test.sh holds the ship gate's build to the same.
         steps = (ROOT / ".github/workflows/dashboard-test.yml").read_text()
         builds = re.findall(r"^ +working-directory: dashboard\n +run: (.*\byarn build\b.*)$", steps, re.M)
         self.assertEqual(len(builds), 1, "dashboard-test.yml's production build")

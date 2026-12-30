@@ -55,11 +55,15 @@ fi
 scripts=$(git ls-files -- '*.sh' scripts/githooks/pre-push ':!.pm' ':!.claude/skills/security-audit' \
   ':!deploy/pg-operand/check.sh' ':!lego/agent-image/bex-agent-tools.sh')
 # gitops-validate.sh's checks share one shell, so each reads what earlier ones
-# set: they are checked through it, not one by one.
+# set: they are checked through it, not one by one. That run reports
+# gitops-validate.sh's own findings too, so no batch reads the file again, and
+# it is the longest run of all, so it starts first, beside the batches (w37/094).
 shared=$(sed -n 's/^\. \(scripts\/gitops-checks\/.*\)$/\1/p' scripts/gitops-validate.sh)
 rc=0
-grep -vxF "$shared" <<<"$scripts" | xargs -P4 -n8 "$bin" --severity=warning --format=gcc || rc=1
-"$bin" --severity=warning --format=gcc --check-sourced scripts/gitops-validate.sh </dev/null || rc=1
+"$bin" --severity=warning --format=gcc --check-sourced scripts/gitops-validate.sh </dev/null &
+sourced=$!
+grep -vxF -e scripts/gitops-validate.sh -e "$shared" <<<"$scripts" | xargs -P4 -n8 "$bin" --severity=warning --format=gcc || rc=1
+wait "$sourced" || rc=1
 [ "$rc" = 0 ] ||
   echo "shellcheck-validate: ShellCheck $version found the above; fix each, or say why it is wrong in a disable directive" >&2
 # What ShellCheck does not see: a pipe into grep -q under pipefail, which can

@@ -19,6 +19,7 @@ import importlib.util
 import io
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -182,11 +183,12 @@ class Changed(Repo):
 
 
 class Shard(Repo):
-    """scripts.yml runs the tests as two jobs: each test in exactly one, and the slow ones apart."""
+    """scripts.yml runs the tests as three jobs: each test in exactly one, and the slow ones apart."""
 
     def test_every_test_runs_in_exactly_one_shard_and_the_slowest_are_dealt_apart(self):
         tests = [f"scripts/t{i:02d}.test.sh" for i in range(30)] + ["scripts/big.test.sh", "scripts/huge.test.sh"]
-        with mock.patch.dict(rt.SLOWEST, {"scripts/huge.test.sh": 100, "scripts/big.test.sh": 90}, clear=True):
+        with mock.patch.dict(rt.SLOWEST, {"scripts/huge.test.sh": 100, "scripts/big.test.sh": 90}, clear=True), \
+                mock.patch.object(rt, "CHECKS", 0):
             one, two = rt.shard(tests, 1, 2), rt.shard(tests, 2, 2)
             self.assertEqual(sorted(one + two), sorted(tests))
             self.assertFalse(set(one) & set(two))
@@ -196,8 +198,39 @@ class Shard(Repo):
             self.assertLessEqual(abs(seconds[0] - seconds[1]), 100)
         self.assertEqual(rt.shard(tests, 1, 1), sorted(tests))
         # A slow test --changed still runs counts at its own time too.
-        with mock.patch.dict(rt.SLOWEST, {}, clear=True), mock.patch.dict(rt.SLOW, {tests[0]: 1000}, clear=True):
+        with mock.patch.dict(rt.SLOWEST, {}, clear=True), mock.patch.dict(rt.SLOW, {tests[0]: 1000}, clear=True), \
+                mock.patch.object(rt, "CHECKS", 0):
             self.assertEqual(rt.shard(tests, 1, 2), [tests[0]])
+
+    def test_the_last_shard_holds_less_by_the_checks_its_job_runs_first(self):
+        """scripts.yml's test job runs its checks before its tests, for about CHECKS seconds more than the other
+        jobs take to start theirs: the shares then end together (w37/094)."""
+        tests = [f"scripts/t{i:03d}.test.sh" for i in range(200)] + ["scripts/big.test.sh", "scripts/huge.test.sh"]
+        with mock.patch.dict(rt.SLOWEST, {"scripts/huge.test.sh": 100, "scripts/big.test.sh": 90}, clear=True), \
+                mock.patch.dict(rt.SLOW, {}, clear=True), mock.patch.object(rt, "CHECKS", 60):
+            shards = [rt.shard(tests, k, 3) for k in (1, 2, 3)]
+            self.assertEqual(sorted(sum(shards, [])), sorted(tests))
+            # Four tests at a time, so CHECKS seconds of the job are four times that many of the tests'.
+            seconds = [sum(rt.expected(t) for t in s) for s in shards]
+            ends = [seconds[0], seconds[1], seconds[2] + 60 * 4]
+            self.assertLessEqual(max(ends) - min(ends), rt.SECONDS, ends)
+            self.assertNotIn("scripts/huge.test.sh", shards[2])
+            self.assertNotIn("scripts/big.test.sh", shards[2])
+        # One shard has no other to share with.
+        self.assertEqual(rt.shard(tests, 1, 1), sorted(tests))
+
+    def test_scripts_yml_runs_every_shard_once_and_the_last_where_the_checks_run(self):
+        """A job added, dropped or given another count would leave tests unrun or run twice, unseen."""
+        workflow = (HERE.parent / ".github/workflows/scripts.yml").read_text()
+        jobs = {}
+        for name, body in re.findall(r"(?m)^  ([\w-]+):\n((?:    .*\n|\n)+)", workflow):
+            for index, count in re.findall(r"run_tests\.py --shard (\d+)/(\d+)", body):
+                jobs[name] = (int(index), int(count), "name: Production script shellcheck" in body)
+        counts = {count for _, count, _ in jobs.values()}
+        self.assertEqual(len(counts), 1, jobs)
+        count = counts.pop()
+        self.assertEqual(sorted(index for index, _, _ in jobs.values()), list(range(1, count + 1)), jobs)
+        self.assertEqual([index for index, _, checks in jobs.values() if checks], [count], jobs)
 
     def test_every_weighted_test_is_one_this_runs(self):
         """A test renamed or split would else count as a quick one, and the shards drift apart unseen."""

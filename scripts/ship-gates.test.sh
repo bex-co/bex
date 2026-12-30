@@ -7,8 +7,8 @@
 # no changes to test and does not run.
 #
 # Every case that runs the gate in this checkout is here: they take turns with
-# one worktree. ship-gates.checks.test.sh and ship-gates.suites.test.sh test the
-# gates themselves in a throwaway repository.
+# one worktree. ship-gates.checks.test.sh, ship-gates.apps.test.sh and
+# ship-gates.suites.test.sh test the gates themselves in a throwaway repository.
 set -euo pipefail
 # shellcheck source=scripts/lib/ship-gates-fixture.sh
 . "$(dirname "$0")/lib/ship-gates-fixture.sh"

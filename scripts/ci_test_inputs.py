@@ -155,7 +155,7 @@ SUITES = {
         "mobile/app.json": "written into test_qa_mobile.py's throwaway checkout",
         "mobile/src/features/auth/authorize-request.json": "read by auth-oauth21-e2e.sh, which sign-in-acceptance.yml "
                                                            "runs",
-        "mobile/src/generated-graphql/index.ts": "written into ship-gates.checks.test.sh's throwaway repository (gate 27)",
+        "mobile/src/generated-graphql/index.ts": "written into ship-gates.apps.test.sh's throwaway repository (gate 27)",
         "package.json": "a marker name in rt-pre-pr-check.sh's nearest-package lookup (the root, with no eslint, is "
                         "skipped) and a word in github-actions-validate.test.sh's message about tools/eas/package.json",
     }, runs=True),

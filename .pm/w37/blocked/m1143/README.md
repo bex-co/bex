@@ -181,6 +181,6 @@ Test counts, from `run-tests: N passed` in each shard's log. The two shards' sum
   6. **Holds:** `scripts/ci-runner-load.py` with `scripts/test_ci_runner_load.py`.
 - **t005 is done.** Its figures are recorded, and the next cuts of its step 3 are filed:
   - [w37/093](../../blocked/093.md), for points 1 and 2: bex-co's other repositories hold up to 19 of the Free plan's 20 hosted jobs at once. The worker prices the ways out and puts the choice to the user.
-  - [w37/094](../../094.md), for point 3: bring `scripts (test)` back under 8 minutes with its 175 tests.
+  - [w37/094](../../done/094.md), for point 3: bring `scripts (test)` back under 8 minutes with its 175 tests.
 - **t009 is added:** once w37/093's choice is carried out and w37/094 is on `main`, it reads three weekdays again, and t008 closes the milestone if the definition of done holds. No point of the definition of done changes.
 - **Gate:** the user settles w37/093 (`/unblock w37`) and it is carried out, and w37/094 ships. The worker that lands the later of the two writes t009's window here and sets this item's gate to a `date gate:` three hours after the window's third weekday.
