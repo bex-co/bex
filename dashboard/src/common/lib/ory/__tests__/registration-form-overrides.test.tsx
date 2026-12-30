@@ -47,7 +47,7 @@ it("the ways into it go on to what the sign-up was for", async () => {
     screen.getByRole("link", { name: "Reset or set a password" }),
   ).toHaveAttribute(
     "href",
-    "/auth/forgot-password?login_challenge=challenge-1",
+    "/auth/forgot-password?login_challenge=challenge-1&next=%2Fbilling",
   );
 });
 

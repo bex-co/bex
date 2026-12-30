@@ -423,35 +423,43 @@ describe("a form that is over", () => {
     },
   );
 
-  // Kratos v26.2.0 after too many wrong codes: another reset, for no app.
+  // Kratos v26.2.0 after too many wrong codes: another reset, which goes on to
+  // the dashboard.
   describe("a reset that Kratos began anew", () => {
     const again = flow([], {
       id: "f-2",
       return_to: `${ORIGIN}/`,
       ui: { nodes: [], messages: [{ id: 4060001 }] },
     });
-    const send = (return_to: string) => {
+    const send = (path: string, kind = "recovery") => {
       openAt("/auth/forgot-password");
-      kratos["/self-service/recovery"] = () => json(again);
-      return submit("recovery", flow([], { return_to }), {
+      kratos[`/self-service/${kind}`] = () => json(again);
+      return submit(kind, flow([], { return_to: ORIGIN + path }), {
         method: "code",
         code: "000000",
       });
     };
 
-    it("starts over for the app that the first one was for", async () => {
-      const response = await send(
-        `${ORIGIN}/auth/login?login_challenge=${CHALLENGE}`,
-      );
-      expect(await startsOverAt(response, "recovery")).toEqual({
-        pathname: "/auth/forgot-password",
-        ...app,
-        flow: "expired",
-      });
-    });
+    it.each([
+      ["app", `/auth/login?login_challenge=${CHALLENGE}`, app],
+      ["page", next.next, next],
+    ])(
+      "starts over for the %s that the first one was for",
+      async (_what, path, purpose) => {
+        const response = await send(path);
+        expect(await startsOverAt(response, "recovery")).toEqual({
+          pathname: "/auth/forgot-password",
+          ...purpose,
+          flow: "expired",
+        });
+      },
+    );
 
-    it("is Kratos's to word when no app began it", async () => {
-      const response = await send(`${ORIGIN}/`);
+    it.each([
+      ["the first one was for neither", "/", "recovery"],
+      ["it is a verification", next.next, "verification"],
+    ])("is Kratos's to word when %s", async (_when, path, kind) => {
+      const response = await send(path, kind);
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject(again);
     });

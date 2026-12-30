@@ -55,9 +55,9 @@ import { parseBody, readJson } from "./json-body";
  * flow past its hour. Ory Elements then opens the plain address of the page,
  * without a word and without the app's request or `next`, or shows nothing. The
  * page opens at its own address instead, and use-ory-flow.ts says why the new
- * form is empty. So it does for an app's reset after too many wrong codes, where
- * Kratos goes on with a new one that forgets the app. Nothing is sent again by
- * itself.
+ * form is empty. So it does for a reset after too many wrong codes, where Kratos
+ * goes on with a new one that forgets the app or the page. Nothing is sent again
+ * by itself.
  *
  * The form goes on with the flow it shows, not with one read back: to give a
  * flow that an app began, Kratos asks Hydra too.
@@ -163,14 +163,22 @@ function isOver(answer: unknown): boolean {
 }
 
 /**
- * Whether Kratos put a new reset in the place of an app's, which it does after
- * too many wrong codes. The new one does not go on to the app.
+ * Whether Kratos put a new reset in the place of one for an app or a page, which
+ * it does after too many wrong codes. The new one goes on to neither. A
+ * verification's page is not in its flow alone (auth-next.ts).
  */
-const lostTheApp = (form: Flow | undefined, answer: unknown) =>
-  isFlow(answer) &&
-  answer.id !== form?.id &&
-  !!purposeOf(form).login_challenge &&
-  !purposeOf(answer).login_challenge;
+function lostItsPurpose(
+  kind: string,
+  form: Flow | undefined,
+  answer: unknown,
+): boolean {
+  if (!isFlow(answer) || answer.id === form?.id) return false;
+  const was = purposeOf(form);
+  const is = purposeOf(answer);
+  return was.login_challenge
+    ? !is.login_challenge
+    : kind === "recovery" && !!was.next && !is.next;
+}
 
 /** The pages that draw Kratos's forms. On others the dashboard submits a flow
  *  that no one sees, and reads the error itself (set-password.ts). */
@@ -212,7 +220,7 @@ export function createUnansweredSubmitFetch(
       return refusedSubmit(form, init?.body, signedInMeanwhileMessage);
     if (
       submit &&
-      (isOver(answer) || lostTheApp(form, answer)) &&
+      (isOver(answer) || lostItsPurpose(submit.kind, form, answer)) &&
       FORM_PAGE.test(window.location.pathname)
     ) {
       const old = form ?? (isFlow(answer) ? answer : undefined);

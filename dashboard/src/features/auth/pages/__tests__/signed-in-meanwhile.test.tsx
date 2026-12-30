@@ -404,29 +404,26 @@ describe("a reset in a browser that is signed in", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["the dashboard", {}, "/"],
-    [
-      "the app that began it",
-      { login_challenge: "challenge-1" },
-      "/auth/login?login_challenge=challenge-1",
-    ],
-  ])("goes on to %s as that account on a click", async (_to, from, href) => {
-    search = from;
-    session = OTHER;
-    render(<ForgotPasswordPage />);
-    await heading();
+  it.each(PLACES)(
+    "goes on to %s as that account on a click",
+    async (_to, from, href) => {
+      search = from;
+      session = OTHER;
+      render(<ForgotPasswordPage />);
+      await heading();
 
-    click("Continue as ada@example.com");
+      click("Continue as ada@example.com");
 
-    expect(assign).toHaveBeenCalledExactlyOnceWith(href);
-    expect(endBrowserSession).not.toHaveBeenCalled();
-  });
+      expect(assign).toHaveBeenCalledExactlyOnceWith(href);
+      expect(endBrowserSession).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["", {}],
     ["&login_challenge=challenge-1", { login_challenge: "challenge-1" }],
-  ])("opens the same reset signed out (%s)", async (app, from) => {
+    ["&next=%2Fbilling", { next: "/billing" }],
+  ])("opens the same reset signed out (%s)", async (purpose, from) => {
     search = from;
     session = OTHER;
     render(<ForgotPasswordPage />);
@@ -436,7 +433,7 @@ describe("a reset in a browser that is signed in", () => {
 
     await waitFor(() =>
       expect(assign).toHaveBeenCalledExactlyOnceWith(
-        `/auth/forgot-password?here=1${app}`,
+        `/auth/forgot-password?here=1${purpose}`,
       ),
     );
     expect(endBrowserSession).toHaveBeenCalledOnce();

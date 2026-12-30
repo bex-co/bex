@@ -11,7 +11,7 @@ import { SUBMIT_THROTTLED_MESSAGE_ID } from "@/common/lib/ory/submit-throttle";
 const kratos = vi.hoisted(() => ({
   flow: null as unknown,
   asked: vi.fn(),
-  search: {} as { login_challenge?: string },
+  search: {} as { login_challenge?: string; next?: string },
 }));
 vi.mock("@/common/hooks/use-ory-flow", () => ({
   useOryFlow: (...ask: unknown[]) => {
@@ -197,12 +197,17 @@ describe("the forgot-password page (w7/m1091)", () => {
   });
 });
 
-describe("the forgot-password page from an app's sign-in (w42-routine/114)", () => {
+describe("the forgot-password page from a sign-in (w42-routine/114, 116)", () => {
+  const app = { login_challenge: "a&b" };
+  const page = { next: "/billing?tab=plan" };
+  const toApp = "/auth/login?login_challenge=a%26b";
   it.each([
-    ["to that sign-in", "a&b", "/auth/login?login_challenge=a%26b"],
-    ["nowhere of its own without one", undefined, undefined],
-  ])("goes on %s", (_where, login_challenge, returnTo) => {
-    kratos.search = { login_challenge };
+    ["to the app's", app, toApp],
+    ["to the page it was for", page, page.next],
+    ["to the app's where both are named", { ...app, ...page }, toApp],
+    ["nowhere of its own without either", {}, undefined],
+  ])("goes on %s", (_where, search, returnTo) => {
+    kratos.search = search;
     render(<ForgotPasswordPage />);
     expect(kratos.asked).toHaveBeenLastCalledWith("recovery", undefined, {
       returnTo,

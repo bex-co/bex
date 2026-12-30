@@ -35,11 +35,12 @@ export default function LoginPage() {
   const search = useSearch({ from: "/auth/login" });
   const ssoProviders = useLoaderData({ from: "/auth/login" });
   // `next` is attacker-controllable (it's in the URL). Normalize it to a
-  // same-origin relative path before it becomes the Ory return_to OR a
-  // navigate href — otherwise it's an open redirect (safe-next.ts).
+  // same-origin relative path before it becomes a navigate href, as useOryFlow
+  // does before it becomes the Ory return_to — otherwise it's an open redirect
+  // (safe-next.ts).
   const nextTarget = safeNext(search.next);
   const flow = useOryFlow("login", search.flow, {
-    returnTo: nextTarget,
+    returnTo: search.next,
     loginChallenge: search.login_challenge,
     aal: search.aal,
   });

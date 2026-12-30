@@ -76,16 +76,17 @@ describe("kratosLinkTarget", () => {
     });
   });
 
-  it("preserves a deep return_to including query and hash", () => {
-    const target = kratosLinkTarget(
-      oryHref("login", { return_to: `${APP}/w/tea-1/settings?tab=x#y` }),
-      APP,
-      KRATOS,
-    );
-    expect((target?.search as { next?: string }).next).toBe(
-      "/w/tea-1/settings?tab=x#y",
-    );
-  });
+  it.each(["login", "registration", "recovery", "verification"])(
+    "preserves a deep return_to including query and hash (%s)",
+    (flow) => {
+      const target = kratosLinkTarget(
+        oryHref(flow, { return_to: `${APP}/w/tea-1/settings?tab=x#y` }),
+        APP,
+        KRATOS,
+      );
+      expect(target?.search.next).toBe("/w/tea-1/settings?tab=x#y");
+    },
+  );
 
   it.each([
     "https://evil.com/",

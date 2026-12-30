@@ -15,6 +15,7 @@ import {
 import { orySettingsFormOverrides } from "@/common/lib/ory/auth-form-overrides";
 import { clearStoredOryFlow, storeOryFlow } from "@/common/hooks/use-ory-flow";
 import { purposeOf } from "@/common/lib/ory/flow-submit";
+import { ACCOUNT_SETTINGS_PATH } from "@/common/lib/account-settings-anchors";
 import { ACCOUNT_TWO_FACTOR_HASH } from "@/features/auth/lib/account-security";
 import { settingsTransientPayload } from "@/features/auth/lib/settings-transient-payload";
 import { useFocusAfterSave } from "@/features/auth/pages/settings-page/use-focus-after-save";
@@ -60,9 +61,9 @@ const settingsComponents: OryFlowComponentOverrides = {
  * flow's transient payload, so bex-api's settings guard refuses only
  * disconnecting Google (w7/085).
  *
- * After a reset that an app's sign-in began, Kratos sends the browser on to that
- * sign-in when the flow has saved something. That is for the new password alone:
- * any other Save stays here, as it does without an app.
+ * After a reset, Kratos sends the browser on to what the sign-in was for, an
+ * app's request or a page, when the flow has saved something. That is for the new
+ * password alone: any other Save stays here.
  */
 export function AccountSettingsFlow({
   flow,
@@ -84,14 +85,17 @@ export function AccountSettingsFlow({
   // follows Kratos to the page that shows it.
   const resumeFlow: OrySuccessHandler = async (event) => {
     if (event.flowType !== FlowType.Settings) return onSuccess?.(event);
-    const app = purposeOf(flow).login_challenge;
-    const goesToApp = app && event.method === "password";
-    if (goesToApp) clearStoredOryFlow("settings");
+    const { login_challenge, next } = purposeOf(flow);
+    // An ordinary visit's flow comes back to this page.
+    const forReset =
+      login_challenge ?? (next !== ACCOUNT_SETTINGS_PATH && next);
+    const goesOn = forReset && event.method === "password";
+    if (goesOn) clearStoredOryFlow("settings");
     else storeOryFlow("settings", event.flow.id);
     await onSuccess?.(event);
-    if (!app || goesToApp) return;
+    if (!forReset || goesOn) return;
     window.location.reload();
-    await new Promise(() => {}); // Ory would follow Kratos to the app.
+    await new Promise(() => {}); // Ory would follow Kratos to it.
   };
   return (
     // Without baseUrl, SessionProvider guesses the Ory SDK URL as this app's

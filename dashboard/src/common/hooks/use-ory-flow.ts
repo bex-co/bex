@@ -108,18 +108,16 @@ function sayExpired<F extends { ui: { messages?: UiText[] } }>(flow: F): F {
 }
 
 /**
- * Whether `flow`, known from the history entry, still belongs on this page: it
- * is for the app's request that the address names, if any, and Kratos has not
- * taken its code yet.
+ * Whether `flow`, known from the tab or the history entry, is for what this
+ * page's address names: an app's request, or the page to go on to. An address
+ * that Kratos made names neither, and the flow then knows.
  */
-function goesOn(
-  flow: Pick<Flow, "state" | "oauth2_login_challenge" | "return_to">,
-  app: string | undefined,
+function isFor(
+  flow: Pick<Flow, "oauth2_login_challenge" | "return_to">,
+  { app, page }: { app?: string; page?: string },
 ): boolean {
-  return (
-    flow.state !== "passed_challenge" &&
-    (!app || purposeOf(flow).login_challenge === app)
-  );
+  const { login_challenge, next = "/" } = purposeOf(flow);
+  return app ? login_challenge === app : !page || next === page;
 }
 
 function getFlow<K extends keyof OryFlowMap>(
@@ -256,8 +254,8 @@ function bootstrapViaKratos(
  *   effect re-runs and loads the flow from storage. One-shot, leaves a
  *   clean URL and an intact back-button.
  *   A reset's flow, and the settings flow that Kratos opens after its code, go
- *   to the history entry instead: they can lead on to an app, and must not be
- *   found by a later visit of the tab.
+ *   to the history entry instead: they can lead on to an app or a page, and must
+ *   not be found by a later visit of the tab.
  * - The page waits for a code → its history entry knows the flow too, and goes
  *   on with it when the browser comes back without its sessionStorage, or when
  *   an app's sign-up is loaded again (flow-in-entry.ts).
@@ -284,7 +282,8 @@ function bootstrapViaKratos(
  * Account Settings is no auth page: its flow needs the session.
  */
 export interface UseOryFlowOptions {
-  /** Where to land after the flow succeeds (must not be an auth page). */
+  /** Where to land after the flow succeeds (must not be an auth page), if the
+   *  page's address names it: "/" unless given. */
   returnTo?: string;
   /** Hydra OAuth2 challenge linking this flow to an authorization request (w4/m9). */
   loginChallenge?: string;
@@ -314,7 +313,7 @@ export function useOryFlow<K extends keyof OryFlowMap>(
 export function useOryFlow<K extends keyof OryFlowMap>(
   kind: K,
   flowIdFromUrl: string | undefined,
-  { returnTo = "/", loginChallenge, aal }: UseOryFlowOptions = {},
+  { returnTo, loginChallenge, aal }: UseOryFlowOptions = {},
 ): OryFlowMap[K] | NoFlow | SignedIn | null {
   const [flow, setFlow] = useState<OryFlowMap[K] | NoFlow | SignedIn | null>(
     null,
@@ -334,6 +333,13 @@ export function useOryFlow<K extends keyof OryFlowMap>(
     // that it goes on to.
     const resetFor = appSignInChallenge(safeReturnTo);
     const app = loginChallenge ?? resetFor;
+    // The page that a sign-in's or a reset's address names. A sign-up goes on
+    // with the tab's flow whatever page that is for, since a new one needs
+    // another code, and in Account Settings a reset's flow has a page of its own.
+    const page =
+      returnTo !== undefined && (kind === "login" || kind === "recovery")
+        ? safeReturnTo
+        : undefined;
 
     // Inbound ?flow= — adopt it, then scrub the URL. The search-param change
     // re-runs this effect, which then loads the id from sessionStorage or from
@@ -395,13 +401,15 @@ export function useOryFlow<K extends keyof OryFlowMap>(
     };
 
     async function load() {
-      // Both an app's request (an OAuth2 authorization in progress,
-      // docs/ADR012-auth.md, w4/m9) and an `aal` step-up bind the flow to *this*
-      // visit — to Hydra's request, or to the live session. Neither may resume a
-      // flow stored for the tab, and neither is stored there: a later ordinary
-      // visit must start its own first-factor flow. The history entry is the
-      // visit, so what an app's sign-up left there goes on.
-      const bound = Boolean(app || aal);
+      // An app's request (an OAuth2 authorization in progress,
+      // docs/ADR012-auth.md, w4/m9), an `aal` step-up and a reset for a page bind
+      // the flow to *this* visit — to Hydra's request, to the live session, or to
+      // what the reset goes on to. None may resume a flow stored for the tab, and
+      // none is stored there: a later ordinary visit must start its own flow. The
+      // history entry is the visit, so what an app's sign-up left there goes on.
+      const bound = Boolean(
+        app || aal || (kind === "recovery" && safeReturnTo !== "/"),
+      );
       const stored = bound ? null : readStoredFlowId(kind);
       let expired = flowInEntry(kind) === FLOW_OVER;
       const inEntry = aal || expired ? null : flowInEntry(kind);
@@ -414,7 +422,10 @@ export function useOryFlow<K extends keyof OryFlowMap>(
             knownId,
             challengeLimit(loginChallenge),
           );
-          if (stored || goesOn(existing, app)) {
+          if (
+            isFor(existing, { app, page }) &&
+            (stored || existing.state !== "passed_challenge")
+          ) {
             keepInEntry(kind, existing);
             if (!cancelled) setFlow(existing);
             return;

@@ -110,6 +110,36 @@ describe("useOryFlow", () => {
     expect(mockApi.createBrowserLoginFlow).not.toHaveBeenCalled();
   });
 
+  // Its links and its provider buttons go on to the page that it was made for.
+  it.each([
+    ["another page", "/env-groups", "fresh-2"],
+    ["the dashboard", "/", "fresh-2"],
+    ["the same page", "/billing", "stored-1"],
+    ["no page, as Kratos sends the browser back", undefined, "stored-1"],
+  ])(
+    "a sign-in opened for %s goes on with the flow it can use",
+    async (_what, returnTo, id) => {
+      window.sessionStorage.setItem(LOGIN_KEY, "stored-1");
+      const return_to = `${window.location.origin}/billing`;
+      mockApi.getLoginFlow.mockResolvedValue({
+        id: "stored-1",
+        return_to,
+        ui: {},
+      });
+      mockApi.createBrowserLoginFlow.mockResolvedValue({
+        id: "fresh-2",
+        ui: {},
+      });
+
+      const { result } = renderHook(() =>
+        useOryFlow("login", undefined, { returnTo }),
+      );
+
+      await waitFor(() => expect(result.current).toMatchObject({ id }));
+      expect(window.sessionStorage.getItem(LOGIN_KEY)).toBe(id);
+    },
+  );
+
   it("self-heals a stale stored flow by minting a fresh one", async () => {
     window.sessionStorage.setItem(LOGIN_KEY, "expired-1");
     mockApi.getLoginFlow.mockRejectedValue(new Error("410 Gone"));

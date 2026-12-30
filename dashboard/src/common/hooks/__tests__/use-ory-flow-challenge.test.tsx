@@ -361,15 +361,17 @@ describe("useOryFlow, a page that waits for a code", () => {
 
 // A reset has no challenge at Kratos, which hands the flow's `return_to` on to
 // the settings flow that it opens after the code.
-describe("useOryFlow, a reset that an app's sign-in began", () => {
+describe("useOryFlow, a reset that a sign-in began", () => {
   const APP = "/auth/login?login_challenge=challenge-1";
+  const NEXT = "/billing?tab=plan#cards";
   const origin = "https://dashboard.bex.co";
-  const waiting = {
+  const waitingFor = (path: string) => ({
     id: "reset-1",
     state: "sent_email",
-    return_to: origin + APP,
+    return_to: origin + path,
     ui: { nodes: [] },
-  };
+  });
+  const waiting = waitingFor(APP);
   const open = (returnTo?: string) =>
     renderHook(() => useOryFlow("recovery", undefined, { returnTo })).result;
   const isFlow = (url: URL) => url.pathname.endsWith("/flows");
@@ -384,7 +386,8 @@ describe("useOryFlow, a reset that an app's sign-in began", () => {
 
   it.each([
     ["to the app", APP, origin + APP, 0],
-    ["to the dashboard without one", undefined, `${origin}/`, 1],
+    ["to the page", NEXT, origin + NEXT, 0],
+    ["to the dashboard without either", undefined, `${origin}/`, 1],
     ["to no other site", "https://evil.example/auth/login", `${origin}/`, 1],
   ])("goes on %s", async (_where, returnTo, asksFor, inTab) => {
     const result = open(returnTo);
@@ -393,28 +396,56 @@ describe("useOryFlow, a reset that an app's sign-in began", () => {
     expect(asked().map((url) => url.searchParams.get("return_to"))).toEqual([
       asksFor,
     ]);
-    // An app's is for this visit, not for the tab's next one.
+    // One for an app or a page is for this visit, not for the tab's next one.
     expect(window.sessionStorage).toHaveLength(inTab);
   });
 
-  it("goes on with its code when the page is loaded again", async () => {
-    kratos.mockImplementation(() => json(waiting));
+  it.each([
+    ["for an app", APP, APP],
+    ["for a page", NEXT, NEXT],
+    // Kratos's own address after the email form's "Change".
+    ["at an address that names neither", undefined, NEXT],
+  ])(
+    "goes on with its code when the page is loaded again, %s",
+    async (_what, returnTo, path) => {
+      kratos.mockImplementation(() => json(waitingFor(path)));
+      inEntry("reset-1");
+
+      const result = open(returnTo);
+
+      await waitFor(() =>
+        expect(result.current).toMatchObject(waitingFor(path)),
+      );
+      expect(asked().map(isFlow)).toEqual([true]);
+    },
+  );
+
+  it.each([
+    ["another app's", "/auth/login?login_challenge=challenge-2", APP],
+    ["for another page", "/env-groups", NEXT],
+    ["for an app, and not for the page", NEXT, APP],
+  ])("starts anew where the flow is %s", async (_whose, returnTo, path) => {
+    kratos.mockImplementation((url) =>
+      json(isFlow(url) ? waitingFor(path) : FLOW),
+    );
     inEntry("reset-1");
 
-    const result = open(APP);
-
-    await waitFor(() => expect(result.current).toMatchObject(waiting));
-    expect(asked().map(isFlow)).toEqual([true]);
-  });
-
-  it("starts anew where the flow is another app's", async () => {
-    kratos.mockImplementation((url) => json(isFlow(url) ? waiting : FLOW));
-    inEntry("reset-1");
-
-    const result = open("/auth/login?login_challenge=challenge-2");
+    const result = open(returnTo);
 
     await waitFor(() => expect(result.current).toMatchObject({ id: "flow-1" }));
     expect(asked().map(isFlow)).toEqual([true, false]);
+  });
+
+  it("leaves the tab's own reset alone", async () => {
+    window.sessionStorage.setItem("bex.ory-flow.recovery", "older");
+
+    const result = open(NEXT);
+
+    await waitFor(() => expect(result.current).toMatchObject(FLOW));
+    expect(asked().map(isFlow)).toEqual([false]);
+    expect(window.sessionStorage.getItem("bex.ory-flow.recovery")).toBe(
+      "older",
+    );
   });
 
   describe("in a browser that is signed in", () => {
@@ -428,7 +459,8 @@ describe("useOryFlow, a reset that an app's sign-in began", () => {
 
     it.each([
       ["an app's", APP],
-      ["one without an app", undefined],
+      ["one for a page", NEXT],
+      ["one for neither", undefined],
     ])("names the account and goes nowhere, %s", async (_whose, returnTo) => {
       signedIn(() => json({ identity: { traits: { email } } }));
 
@@ -461,10 +493,10 @@ describe("useOryFlow, a reset that an app's sign-in began", () => {
       await waitFor(() => expect(replace).toHaveBeenCalledWith(APP));
       expect(navigate).not.toHaveBeenCalled();
 
-      open();
+      open(NEXT);
       await waitFor(() =>
         expect(navigate).toHaveBeenCalledWith(
-          expect.objectContaining({ href: "/" }),
+          expect.objectContaining({ href: NEXT }),
         ),
       );
       expect(replace).toHaveBeenCalledTimes(1);

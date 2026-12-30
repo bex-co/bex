@@ -27,7 +27,11 @@ export type KratosLinkTarget =
     }
   | {
       to: "/auth/forgot-password";
-      search: { flow: undefined; login_challenge: string | undefined };
+      search: {
+        next: string | undefined;
+        flow: undefined;
+        login_challenge: string | undefined;
+      };
     }
   | {
       to: "/auth/verification";
@@ -119,11 +123,9 @@ export function kratosLinkTarget(
         search: { next, flow: undefined, login_challenge: loginChallenge },
       };
     case "/auth/forgot-password":
-      // No `next` in this route's search schema yet, so `return_to` is dropped
-      // rather than silently lost in a param the route would reject.
       return {
         to: "/auth/forgot-password",
-        search: { flow: undefined, login_challenge: loginChallenge },
+        search: { next, flow: undefined, login_challenge: loginChallenge },
       };
     case "/auth/verification":
       return { to: "/auth/verification", search: { flow: undefined, next } };

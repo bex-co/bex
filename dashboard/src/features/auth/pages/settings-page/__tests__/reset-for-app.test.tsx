@@ -16,11 +16,14 @@ import { AccountSettingsFlow } from "../account-settings-flow";
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 
-// w42-routine/114: Account Settings after a reset's code, with the real flow
+// w42-routine/114, 116: Account Settings after a reset's code, with the real flow
 // storage and forms. Kratos v26.2.0 opens a settings flow with the reset's
 // `return_to`, and sends the browser there after each Save.
 const ORIGIN = "https://dashboard.bex.co";
-const APP = `${ORIGIN}/auth/login?login_challenge=challenge-1`;
+const GOES_ON = [
+  ["app", `${ORIGIN}/auth/login?login_challenge=challenge-1`],
+  ["page", `${ORIGIN}/billing?tab=plan`],
+];
 const PAGE = `${ORIGIN}/settings`;
 const SAVED = { id: 1050001, type: "success", text: "Your changes are saved!" };
 
@@ -115,31 +118,46 @@ beforeEach(() => {
   });
 });
 
-it("the new password goes on to the app that the reset was for, once", async () => {
-  await resetFor(APP);
+it.each(GOES_ON)(
+  "the new password goes on to the %s that the reset was for, once",
+  async (_what, to) => {
+    await resetFor(to);
+    save("password", "a new password");
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(to));
+    expect(reload).not.toHaveBeenCalled();
+
+    await load();
+    save("password", "another password");
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(PAGE));
+    expect(saved).toEqual(["password", "password"]);
+  },
+);
+
+it.each(GOES_ON)(
+  "any other Save stays, and the new password still goes on to the %s",
+  async (_what, to) => {
+    await resetFor(to);
+    save("traits.name", "Sam");
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    expect(assign).not.toHaveBeenCalled();
+
+    await load();
+    expect(await screen.findByText("Settings updated")).toBeInTheDocument();
+    save("password", "a new password");
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(to));
+  },
+);
+
+it("a reset for Account Settings itself says there that the password is saved", async () => {
+  await resetFor(PAGE);
   save("password", "a new password");
-  await waitFor(() => expect(assign).toHaveBeenCalledWith(APP));
-  expect(reload).not.toHaveBeenCalled();
-
-  await load();
-  save("password", "another password");
   await waitFor(() => expect(assign).toHaveBeenCalledWith(PAGE));
-  expect(saved).toEqual(["password", "password"]);
-});
-
-it("any other Save stays, and the new password still goes on to the app", async () => {
-  await resetFor(APP);
-  save("traits.name", "Sam");
-  await waitFor(() => expect(reload).toHaveBeenCalled());
-  expect(assign).not.toHaveBeenCalled();
 
   await load();
   expect(await screen.findByText("Settings updated")).toBeInTheDocument();
-  save("password", "a new password");
-  await waitFor(() => expect(assign).toHaveBeenCalledWith(APP));
 });
 
-it("without an app the new password ends where the reset does", async () => {
+it("without either the new password ends where the reset does", async () => {
   await resetFor(`${ORIGIN}/`);
   save("password", "a new password");
   await waitFor(() => expect(assign).toHaveBeenCalledWith(`${ORIGIN}/`));

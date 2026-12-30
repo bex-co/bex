@@ -1,4 +1,7 @@
-import { ACCOUNT_API_KEYS_HASH } from "@/common/lib/account-settings-anchors";
+import {
+  ACCOUNT_API_KEYS_HASH,
+  ACCOUNT_SETTINGS_PATH,
+} from "@/common/lib/account-settings-anchors";
 import { useLayoutEffect } from "react";
 import {
   getRouteApi,
@@ -53,7 +56,9 @@ export default function SettingsPage() {
   const search = settingsRoute.useSearch();
   // Kratos sends the browser there after each Save, and the flow, read again,
   // then says "Your changes have been saved!".
-  const flow = useOryFlow("settings", search.flow, { returnTo: "/settings" });
+  const flow = useOryFlow("settings", search.flow, {
+    returnTo: ACCOUNT_SETTINGS_PATH,
+  });
   const { t } = useTranslations();
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });

@@ -66,7 +66,7 @@ function SignUpMessageContent(props: OryMessageContentProps) {
       {" · "}
       <Link
         to="/auth/forgot-password"
-        search={{ flow: undefined, login_challenge }}
+        search={{ flow: undefined, login_challenge, next }}
         className={messageLinkClass}
       >
         {t("auth.registerResetPassword")}
