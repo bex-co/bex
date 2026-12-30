@@ -186,6 +186,39 @@ describe("EdgeCachingSection (w1/m1127)", () => {
     expect(mockSetCacheProfile).not.toHaveBeenCalled();
   });
 
+  it("leaves the question open when Enter chose the option, for a second Enter to answer (w3-routine/333)", async () => {
+    const user = userEvent.setup();
+    await renderSection(PAID_OFF);
+    const chooseWithEnter = async () => {
+      await user.keyboard("{Enter}");
+      await user.keyboard("{ArrowDown}");
+      expect(
+        screen.getByRole("option", { name: /^Common static files/ }),
+      ).toHaveFocus();
+      await user.keyboard("{Enter}");
+      return screen.getByRole("alertdialog", { name: "Enable edge caching?" });
+    };
+
+    await user.click(editButton());
+    let dialog = await chooseWithEnter();
+    expect(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    ).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(field()).toHaveTextContent(/^None$/);
+
+    expect(field()).toHaveFocus();
+    dialog = await chooseWithEnter();
+    await user.tab();
+    expect(
+      within(dialog).getByRole("button", { name: "Confirm" }),
+    ).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(field()).toHaveTextContent(/^Common static files$/);
+  });
+
   it("keeps the choice on Confirm, then saves it with Save changes", async () => {
     const user = userEvent.setup();
     await renderSection(PAID_OFF);

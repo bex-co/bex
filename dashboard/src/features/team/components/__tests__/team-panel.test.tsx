@@ -950,6 +950,26 @@ describe("role changes follow Render's dialogs (w10/m1106)", () => {
     expect(changeRole).toHaveBeenCalledWith(dev, "ADMIN");
   });
 
+  it("asks when Enter chose the role, too (w3-routine/333)", async () => {
+    teamState.members = [me, dev];
+    const user = userEvent.setup();
+    render(<TeamPanel />);
+
+    await user.click(
+      screen.getByRole("combobox", { name: "Role for dev@example.com" }),
+    );
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("option", { name: "Admin" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(
+      screen.getByRole("dialog", {
+        name: "Update this member’s role to admin",
+      }),
+    ).toBeInTheDocument();
+    expect(changeRole).not.toHaveBeenCalled();
+  });
+
   it("lets a long address wrap anywhere in the role dialog", async () => {
     teamState.members = [me, dev];
     render(<TeamPanel />);

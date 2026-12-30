@@ -54,6 +54,7 @@ function SelectContent({
   children,
   position = "popper",
   align = "center",
+  onKeyDown,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
   // Inside a subtree with its own theme, the portalled content keeps it.
@@ -71,6 +72,14 @@ function SelectContent({
         )}
         position={position}
         align={align}
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          // Radix chooses the option on Enter's keydown and leaves the rest of
+          // the press, a click, to whatever has the focus by then: the first
+          // button of a dialog the choice opened. An item cannot prevent it
+          // itself, as Radix then skips the choice (w3-routine/333).
+          if (event.key === "Enter") event.preventDefault();
+        }}
         {...props}
       >
         <SelectScrollUpButton />
