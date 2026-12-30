@@ -479,13 +479,16 @@ lines.on("line", async (line) => {
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       // w10/016: wait on a background command the way muse does, with no
       // tool call open and no update until it ends. `busy` spins the CPU
-      // like a test suite, `idle` sleeps like a hung command.
+      // like a test suite, `idle` sleeps like a hung command. It runs for
+      // ACP_FIXTURE_BACKGROUND_MS, or until the file
+      // ACP_FIXTURE_BACKGROUND_UNTIL names is there, if that is sooner.
       const background = process.env.ACP_FIXTURE_BACKGROUND;
       if (background) {
         const ms = Number(process.env.ACP_FIXTURE_BACKGROUND_MS || 1000);
+        const until = process.env.ACP_FIXTURE_BACKGROUND_UNTIL || "";
         const body =
           background === "busy"
-            ? `const end = Date.now() + ${ms}; while (Date.now() < end);`
+            ? `const end = Date.now() + ${ms}; while (Date.now() < end && !fs.existsSync(${JSON.stringify(until)}));`
             : `setTimeout(() => {}, ${ms});`;
         const command = spawn(process.execPath, ["-e", body], {
           stdio: "ignore",

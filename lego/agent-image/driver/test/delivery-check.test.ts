@@ -47,7 +47,6 @@ async function repoSession(mode: string): Promise<{
     deliver: true,
     branch,
     baseBranch: "main",
-    turnTimeoutMs: 20_000,
   });
   const remote = await seedBareRemote(config.root);
   config.repoUrl = remote;

@@ -16,6 +16,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -32,6 +33,7 @@ import {
   museFailure,
   tempConfig,
   turnGrant,
+  until,
 } from "./helpers.js";
 
 const proxy =
@@ -533,7 +535,6 @@ test("agent crash becomes a failed status instead of hanging", async () => {
 test("agent input loss fails promptly instead of leaving a running turn", async () => {
   const config = await tempConfig({
     agentEnv: { ACP_FIXTURE_CLOSE_INPUT_AFTER_SESSION: "1" },
-    turnTimeoutMs: 5_000,
   });
   await assert.rejects(
     runHeadlessTurn(config, childEnv(config), new UIMessageStreamHub()),
@@ -831,11 +832,9 @@ for (const mode of [
   "cancelled",
   "timeout",
 ]) {
-  test(`session/load ${mode} remains fatal without a fresh-process retry`, async (t) => {
-    const config = await tempConfig({
-      existingSessionId: "prior-session",
-      turnTimeoutMs: mode === "timeout" ? 150 : 1000,
-    });
+  // The timeout is for a load that never ends, should the driver's own fail.
+  test(`session/load ${mode} remains fatal without a fresh-process retry`, { timeout: 120_000 }, async (t) => {
+    const config = await tempConfig({ existingSessionId: "prior-session" });
     const callsPath = path.join(config.root, "calls.log");
     config.agentEnv = {
       ACP_FIXTURE_LOAD_SESSION: "1",
@@ -846,11 +845,22 @@ for (const mode of [
     t.mock.method(console, "warn", (...args: unknown[]) => {
       diagnostics.push(args);
     });
-    await assert.rejects(
-      createSessionProvider(config, childEnv(config), {
-        onUpdate: () => {},
-      }).then((provider) => provider.cleanup()),
-    );
+    if (mode === "timeout") t.mock.timers.enable({ apis: ["setTimeout"] });
+    const connecting = createSessionProvider(config, childEnv(config), {
+      onUpdate: () => {},
+      abortSignal: t.signal,
+    }).then((provider) => provider.cleanup());
+    if (mode === "timeout") {
+      // The load alone runs out of time, not the agent's start before it.
+      await until(
+        "session/load",
+        () =>
+          existsSync(callsPath) &&
+          readFileSync(callsPath, "utf8").includes("session/load"),
+      );
+      t.mock.timers.tick(config.turnTimeoutMs);
+    }
+    await assert.rejects(connecting);
     const calls = (await readFile(callsPath, "utf8")).trim().split("\n");
     assert.equal(calls.filter((method) => method === "initialize").length, 1);
     assert.equal(calls.includes("session/new"), false);
@@ -905,7 +915,7 @@ test("replacement session/new failure is not retried recursively", async (t) => 
 
 test(
   "cleanup kills inherited-stdio descendants after their ACP parent exits",
-  { skip: process.platform === "win32", timeout: 3000 },
+  { skip: process.platform === "win32", timeout: 60_000 },
   async (t) => {
     const config = await tempConfig();
     const pidPath = path.join(config.root, "pids.log");

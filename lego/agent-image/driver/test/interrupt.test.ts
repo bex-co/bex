@@ -15,23 +15,17 @@
  */
 
 import assert from "node:assert/strict";
-import { access, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { interruptPath, watchInterrupt } from "../src/interrupt.js";
 import { runHeadlessTurn } from "../src/session.js";
 import { UIMessageStreamHub } from "../src/stream-hub.js";
-import { childEnv, tempConfig } from "./helpers.js";
+import { childEnv, tempConfig, until } from "./helpers.js";
 
 // The fixture agent's prompt takes ACP_FIXTURE_DELAY_MS to answer, so a stop
 // request lands while the turn is running.
-const slowTurn = { ACP_FIXTURE_DELAY_MS: "20000" };
-
-async function exists(file: string): Promise<boolean> {
-  return access(file).then(
-    () => true,
-    () => false,
-  );
-}
+const slowTurn = { ACP_FIXTURE_DELAY_MS: "60000" };
 
 // requestStop writes the sentinel bex-api writes through the gateway exec path.
 async function requestStop(file: string, turn: number): Promise<void> {
@@ -44,16 +38,12 @@ function slowAgent(root: string): Record<string, string> {
   return { ...slowTurn, ACP_FIXTURE_PROMPTS_LOG: `${root}/prompts.log` };
 }
 
-async function waitForPrompt(root: string): Promise<void> {
-  for (let i = 0; i < 500; i++) {
-    if (await exists(`${root}/prompts.log`)) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error("the agent never received its prompt");
+function waitForPrompt(root: string): Promise<void> {
+  return until("the agent's prompt", () => existsSync(`${root}/prompts.log`));
 }
 
 test("the sentinel ends only the current turn and the status says interrupted", async () => {
-  const config = await tempConfig({ turnTimeoutMs: 60_000 });
+  const config = await tempConfig();
   config.agentEnv = slowAgent(config.root);
   const sentinel = interruptPath(config);
   const hub = new UIMessageStreamHub();
@@ -69,11 +59,11 @@ test("the sentinel ends only the current turn and the status says interrupted", 
   const status = JSON.parse(await readFile(config.statusPath, "utf8"));
   assert.equal(status.state, "interrupted");
   assert.equal(status.error, undefined, "a stopped turn is not a failure");
-  assert.equal(await exists(sentinel), false, "the sentinel was consumed");
+  assert.equal(existsSync(sentinel), false, "the sentinel was consumed");
 });
 
 test("the driver survives an interrupted turn and a later turn runs", async () => {
-  const config = await tempConfig({ turnTimeoutMs: 60_000 });
+  const config = await tempConfig();
   config.agentEnv = slowAgent(config.root);
   const sentinel = interruptPath(config);
   const hub = new UIMessageStreamHub();
@@ -99,7 +89,7 @@ test("the driver survives an interrupted turn and a later turn runs", async () =
 });
 
 test("a sentinel naming another turn, or no turn, never ends this one", async () => {
-  const config = await tempConfig({ turnTimeoutMs: 20_000 });
+  const config = await tempConfig();
   const sentinel = interruptPath(config);
   await requestStop(sentinel, 7); // meant for turn 7, not turn 1
   const result = await runHeadlessTurn(
@@ -135,10 +125,7 @@ test("a sentinel naming another turn, or no turn, never ends this one", async ()
 });
 
 test("a stop written before the turn starts ends it at once", async () => {
-  const config = await tempConfig({
-    agentEnv: slowTurn,
-    turnTimeoutMs: 60_000,
-  });
+  const config = await tempConfig({ agentEnv: slowTurn });
   await requestStop(interruptPath(config), config.turn);
   const result = await runHeadlessTurn(
     config,
@@ -156,7 +143,6 @@ test("an interrupted repo turn records what it left undelivered, and never commi
     deliver: true,
     branch: "bex-agent/ags-test",
     baseBranch: "main",
-    turnTimeoutMs: 60_000,
   });
   config.agentEnv = slowAgent(config.root);
   config.repoUrl = await seedBareRemote(config.root);
@@ -184,18 +170,18 @@ test("an interrupted repo turn records what it left undelivered, and never commi
 
 // w10/m491: a turn that fails (here at its ceiling) records what it left
 // undelivered too, so bex-api can keep the sandbox's disk for the next message.
-test("a failed repo turn records its checkout's facts, and never commits", async () => {
+test("a failed repo turn records its checkout's facts, and never commits", async (t) => {
   const { ensureRepo } = await import("../src/git-setup.js");
   const { git, seedBareRemote } = await import("./helpers.js");
   const config = await tempConfig({
     deliver: true,
     branch: "bex-agent/ags-test",
     baseBranch: "main",
-    turnTimeoutMs: 3_000,
   });
   config.agentEnv = slowAgent(config.root);
   config.repoUrl = await seedBareRemote(config.root);
   await ensureRepo(config);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const turn = runHeadlessTurn(
     config,
     childEnv(config),
@@ -217,7 +203,8 @@ test("a failed repo turn records its checkout's facts, and never commits", async
   ]);
   await writeFile(`${config.cwd}/half-done.txt`, "work in progress\n");
   const head = git(config.cwd, ["rev-parse", "HEAD"]);
-  await assert.rejects(turn);
+  t.mock.timers.tick(config.turnTimeoutMs);
+  await assert.rejects(turn, /stopped at its 1m time limit/);
   const status = JSON.parse(await readFile(config.statusPath, "utf8"));
   assert.equal(status.state, "failed");
   assert.equal(status.git.dirty, true);
@@ -261,10 +248,11 @@ test("a stopped watch never fires, and the sentinel is read only for its turn", 
   assert.equal(await readFile(sentinel, "utf8"), "3");
 
   const stopLater = watchInterrupt(sentinel, 3, () => (fired += 1), 10);
+  await until("the watch firing", () => fired > 0);
   await new Promise((resolve) => setTimeout(resolve, 80));
   stopLater();
   assert.equal(fired, 1, "a watch fires once for its turn");
-  assert.equal(await exists(sentinel), false);
+  assert.equal(existsSync(sentinel), false);
 });
 
 test("a stop that lands while the matched sentinel is being removed never fires", async () => {
@@ -291,5 +279,5 @@ test("a stop that lands while the matched sentinel is being removed never fires"
   await removed;
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(fired, 0, "an abort landed after the turn ended");
-  assert.equal(await exists(sentinel), false, "the sentinel was consumed");
+  assert.equal(existsSync(sentinel), false, "the sentinel was consumed");
 });

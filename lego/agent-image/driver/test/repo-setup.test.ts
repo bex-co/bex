@@ -24,7 +24,7 @@ import {
 } from "../src/repo-setup.js";
 import { runHeadlessTurn } from "../src/session.js";
 import { UIMessageStreamHub } from "../src/stream-hub.js";
-import { childEnv, tempConfig } from "./helpers.js";
+import { childEnv, heldStep, tempConfig } from "./helpers.js";
 
 type Chunk = Record<string, unknown>;
 
@@ -163,19 +163,20 @@ test("a step past its limit is killed with everything it started", async () => {
   assert.ok(beats >= 0);
 });
 
-test("setup as a whole stops at its total limit", async () => {
+test("setup as a whole stops at its total limit", async (t) => {
   const config = await tempConfig();
-  const { error } = await run(
-    {
-      setup: [
-        { name: "a", run: "sleep 1" },
-        { name: "b", run: "sleep 30" },
-      ],
-      checks: [],
-    },
-    config.cwd,
-    { stepTimeoutMs: 60_000, totalTimeoutMs: 1_500 },
-  );
+  const [a, b] = ["a", "b"].map((name) => heldStep(config.root, name));
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const setup = run({ setup: [a.step, b.step], checks: [] }, config.cwd, {
+    stepTimeoutMs: 60_000,
+    totalTimeoutMs: 1_500,
+  });
+  await a.running();
+  t.mock.timers.tick(1_000);
+  await a.end();
+  await b.running();
+  t.mock.timers.tick(500);
+  const { error } = await setup;
   assert.ok(error instanceof RepoSetupError);
   assert.match(error.message, /"b" ran past setup's total limit/);
 });

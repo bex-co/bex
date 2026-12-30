@@ -23,7 +23,7 @@ import test from "node:test";
 import { createSessionProvider } from "../src/acp.js";
 import { agentEnvironment } from "../src/credentials.js";
 import { tempConfig } from "./helpers.js";
-import { fakeModel, profileConfig, skipPinned } from "./pinned-agents.js";
+import { fakeModel, pinned, profileConfig } from "./pinned-agents.js";
 
 test("the claude profile turns Claude Code's task list tools on", () => {
   const config = profileConfig("claude", "http://gateway/model/ns/session");
@@ -33,7 +33,7 @@ test("the claude profile turns Claude Code's task list tools on", () => {
 for (const model of ["deepseek-v4.1-flash-1017", "claude-sonnet-5-5"])
   test(
     `the pinned Claude Code offers its task list tools on ${model}`,
-    { skip: skipPinned, timeout: 120_000 },
+    pinned,
     async (t) => {
       const { url, requests } = await fakeModel(t);
       const { root, cwd } = await tempConfig();

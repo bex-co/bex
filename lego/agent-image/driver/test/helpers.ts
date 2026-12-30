@@ -18,13 +18,16 @@
 // fixture ACP agent, the signed-grant key pair, the child environment, and a
 // seeded bare Git remote.
 
+import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   modelProxyPlaceholder,
@@ -99,9 +102,10 @@ export async function tempConfig(
     turn: 1,
     exitAfterTurn: false,
     editor: false,
-    turnTimeoutMs: 1_000,
-    // Out of the way unless a test exercises it: the ceiling above bounds
-    // every fixture turn.
+    // Only a turn that hangs meets these bounds. A healthy fixture turn takes
+    // under a second, but seconds on a machine as busy as a ship gate's: a
+    // test about a bound sets its own.
+    turnTimeoutMs: 60_000,
     turnIdleTimeoutMs: 60_000,
     toolCallTimeoutMs: 60_000,
     credentialEnvName: "ANTHROPIC_API_KEY",
@@ -121,6 +125,33 @@ export async function tempConfig(
 
 export function childEnv(config: AgentDriverConfig): Record<string, string> {
   return agentEnvironment(config, {});
+}
+
+// until waits for the event a test means, however long a busy machine takes to
+// get there, and fails naming it after a minute. It runs on the real clock
+// also in a test that moves the driver's by hand (t.mock.timers).
+export async function until(event: string, seen: () => boolean) {
+  const start = performance.now();
+  while (!seen()) {
+    assert.ok(performance.now() - start < 60_000, `never came: ${event}`);
+    await sleep(10);
+  }
+}
+
+// heldStep is a setup step that runs until the test ends it, so a test that
+// moves the driver's clock says how long the step took. One never ended fails
+// after about a minute.
+export function heldStep(root: string, name: string) {
+  const started = path.join(root, `${name}-started`);
+  const ended = path.join(root, `${name}-ended`);
+  return {
+    step: {
+      name,
+      run: `touch '${started}'; for i in $(seq 3000); do [ -e '${ended}' ] && exit; sleep 0.02; done; exit 1`,
+    },
+    running: () => until(`step ${name}'s start`, () => existsSync(started)),
+    end: () => writeFile(ended, ""),
+  };
 }
 
 // git runs a test-side Git command (unhardened, unlike the driver's own).

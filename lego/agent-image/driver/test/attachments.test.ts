@@ -144,7 +144,7 @@ test("waitForAttachments does not take an earlier turn's copy for this one's", a
     /did not arrive in the sandbox: old\.txt, shot\.png, build\.log/,
   );
 
-  manifest.waitMs = 5000;
+  manifest.waitMs = 60_000;
   let arrived = false;
   const waiting = waitForAttachments(manifest, { intervalMs: 10 }).then(() => {
     assert.ok(arrived, "the wait ended before this turn's copy arrived");

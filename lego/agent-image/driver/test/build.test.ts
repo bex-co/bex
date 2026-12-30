@@ -20,6 +20,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -38,10 +39,12 @@ import {
 import type { RepoStep } from "../src/repo-setup.js";
 import {
   git,
+  heldStep,
   httpRemote,
   missingObjects,
   seedBareRemote,
   tempConfig,
+  until,
 } from "./helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -85,16 +88,6 @@ async function build(config: BuildConfig, options: BuildOptions = {}) {
     "the returned status is not the one written",
   );
   return status;
-}
-
-async function waitForFile(file: string, ms = 30_000): Promise<string> {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    const contents = await readFile(file, "utf8").catch(() => "");
-    if (contents) return contents;
-    if (Date.now() > deadline) throw new Error(`${file} never appeared`);
-    await sleep(50);
-  }
 }
 
 test("a build step's limit is Devin's 3 hours", () => {
@@ -176,7 +169,8 @@ test("a build clones the default branch, runs setup, scrubs its run state and id
   );
   t.after(() => child.kill("SIGKILL"));
 
-  const status = JSON.parse(await waitForFile(statusPath));
+  await until("the build's status", () => existsSync(statusPath));
+  const status = JSON.parse(await readFile(statusPath, "utf8"));
   assert.equal(status.state, "succeeded", stderr);
   assert.deepEqual(Object.keys(status).sort(), ["build", "state"]);
   assert.deepEqual(Object.keys(status.build).sort(), ["head", "steps"]);
@@ -333,13 +327,18 @@ test("a step past its own limit fails the build step_timeout", async () => {
 });
 
 // bex-api enforces the whole build's limit; the driver limits each step only.
-test("steps longer together than one step's limit pass", async () => {
-  const { config } = await buildFixture([
-    { name: "a", run: "sleep 0.6" },
-    { name: "b", run: "sleep 0.6" },
-  ]);
-  const status = await build(config, { stepTimeoutMs: 1_000 });
-  assert.equal(status.state, "succeeded");
+test("steps longer together than one step's limit pass", async (t) => {
+  const { root } = await tempConfig();
+  const steps = ["a", "b"].map((name) => heldStep(root, name));
+  const { config } = await buildFixture(steps.map(({ step }) => step));
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const building = build(config, { stepTimeoutMs: 1_000 });
+  for (const step of steps) {
+    await step.running();
+    t.mock.timers.tick(600);
+    await step.end();
+  }
+  assert.equal((await building).state, "succeeded");
 });
 
 test("a clone that fails, or no repository to name origin, fails checkout_failed", async () => {

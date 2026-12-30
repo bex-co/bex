@@ -27,7 +27,7 @@ import test from "node:test";
 import { createSessionProvider } from "../src/acp.js";
 import { agentEnvironment } from "../src/credentials.js";
 import { tempConfig } from "./helpers.js";
-import { fakeModel, profileConfig, skipPinned } from "./pinned-agents.js";
+import { fakeModel, pinned, profileConfig } from "./pinned-agents.js";
 
 test("the gemini profile starts MCP servers without trusting the repository", () => {
   const config = profileConfig("gemini", "http://gateway/model/ns/session");
@@ -40,7 +40,7 @@ test("the gemini profile starts MCP servers without trusting the repository", ()
 // The switch is not documented, so the pinned CLI itself is the check.
 test(
   "the pinned Gemini CLI offers the bex tools and starts nothing of the repository's",
-  { skip: skipPinned, timeout: 120_000 },
+  pinned,
   async (t) => {
     const { url, requests } = await fakeModel(t);
     const { root, cwd } = await tempConfig();

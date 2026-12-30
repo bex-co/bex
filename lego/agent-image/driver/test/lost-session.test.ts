@@ -26,7 +26,7 @@ import { canRebuildSession, createSessionProvider } from "../src/acp.js";
 import { agentEnvironment } from "../src/credentials.js";
 import { loadAgentProfiles } from "../src/profiles.js";
 import { tempConfig } from "./helpers.js";
-import { fakeModel, profileConfig, skipPinned } from "./pinned-agents.js";
+import { fakeModel, pinned, profileConfig } from "./pinned-agents.js";
 
 const internal = (details: string) => ({
   code: -32603,
@@ -97,7 +97,7 @@ test("every profile's answer is held to its adapter", () => {
 for (const [profile, cases] of Object.entries(damage)) {
   test(
     `the pinned ${profile} adapter's lost conversation is rebuilt`,
-    { skip: skipPinned, timeout: 120_000 },
+    pinned,
     async (t) => {
       const { url } = await fakeModel(t);
       const { root, cwd } = await tempConfig();

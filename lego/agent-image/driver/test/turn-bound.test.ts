@@ -15,7 +15,9 @@
  */
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import test, { type TestContext } from "node:test";
 import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { loadConfig, maxTurnTimeoutMs } from "../src/config.js";
@@ -23,7 +25,7 @@ import { runHeadlessTurn } from "../src/session.js";
 import type { TurnLimitError } from "../src/errors.js";
 import { UIMessageStreamHub } from "../src/stream-hub.js";
 import { TurnBound } from "../src/turn-bound.js";
-import { childEnv, tempConfig } from "./helpers.js";
+import { childEnv, tempConfig, until } from "./helpers.js";
 
 const minute = 60 * 1000;
 const idleMs = 30 * minute;
@@ -305,22 +307,41 @@ const needsProc = { skip: process.platform !== "linux" && "needs /proc" };
 test(
   "a turn waiting on a busy background command outlives the idle bound",
   needsProc,
-  async () => {
+  async (t) => {
     const config = await tempConfig({
-      agentEnv: {
-        ACP_FIXTURE_BACKGROUND: "busy",
-        ACP_FIXTURE_BACKGROUND_MS: "2000",
-      },
-      turnTimeoutMs: 20_000,
-      turnIdleTimeoutMs: 500,
+      turnTimeoutMs: ceilingMs,
+      turnIdleTimeoutMs: idleMs,
+      toolCallTimeoutMs: toolCallMs,
     });
-    const result = await runHeadlessTurn(
+    const prompted = path.join(config.root, "prompts.log");
+    const finished = path.join(config.root, "command-finished");
+    config.agentEnv = {
+      ACP_FIXTURE_PROMPTS_LOG: prompted,
+      ACP_FIXTURE_BACKGROUND: "busy",
+      ACP_FIXTURE_BACKGROUND_MS: "60000",
+      ACP_FIXTURE_BACKGROUND_UNTIL: finished,
+    };
+    // The command and its CPU time are real, but the turn's clock moves only
+    // in the loop below, so a slow start uses none of the bound up.
+    const activity = t.mock.method(TurnBound.prototype, "activity").mock;
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    const turn = runHeadlessTurn(
       config,
       childEnv(config),
       new UIMessageStreamHub(),
-      { activityIntervalMs: 100 },
+      { activityIntervalMs: 100, abortSignal: t.signal },
     );
-    assert.equal(result.state, "succeeded");
+    await until("the agent's prompt", () => existsSync(prompted));
+    for (let elapsed = 0; elapsed < 2 * idleMs; elapsed += 20 * minute) {
+      const samples = activity.callCount();
+      await until("a sample in which the command used the CPU", () => {
+        t.mock.timers.tick(100);
+        return activity.callCount() > samples;
+      });
+      t.mock.timers.tick(20 * minute);
+    }
+    await writeFile(finished, "");
+    assert.equal((await turn).state, "succeeded");
   },
 );
 

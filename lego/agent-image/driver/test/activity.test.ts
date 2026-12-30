@@ -15,7 +15,9 @@
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -28,6 +30,7 @@ import {
   watchActivity,
   type ProcessStat,
 } from "../src/activity.js";
+import { until } from "./helpers.js";
 
 // statLine is a /proc/<pid>/stat line with the fields the sampler reads.
 function statLine(
@@ -117,6 +120,18 @@ test("the watch reports a sample in which the tree used the CPU, and only then",
   // Not readable as a process: skipped, not fatal.
   await mkdir(path.join(proc, "self"));
   await mkdir(path.join(proc, "102"));
+  // Each sample starts by listing proc, and none starts while one runs: once
+  // two more have started, one that began after the call is over.
+  const listed = t.mock.method(fs, "readdir").mock;
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const sampled = () => {
+    const samples = listed.callCount();
+    return until("two more samples", () => listed.callCount() >= samples + 2);
+  };
   let active = 0;
   const stop = watchActivity({
     root: 100,
@@ -125,15 +140,15 @@ test("the watch reports a sample in which the tree used the CPU, and only then",
     procRoot: proc,
   });
   t.after(stop);
-  await sleep(120);
+  await sampled();
   assert.equal(active, 0, "an idle tree counted as active");
   // 100 ticks a second at 5% of one CPU is one tick per 20ms sample.
   await write(101, statLine(101, "agent", 100, [10, 0, 1, 0]));
-  await sleep(120);
+  await sampled();
   assert.equal(active, 1);
   // The driver's own CPU is not the tree's.
   await write(100, statLine(100, "node", 1, [5000, 900, 0, 0]));
-  await sleep(120);
+  await sampled();
   assert.equal(active, 1);
   stop();
   await write(101, statLine(101, "agent", 100, [99, 0, 1, 0]));

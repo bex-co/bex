@@ -24,7 +24,14 @@ import path from "node:path";
 import { loadConfig, type AgentDriverConfig } from "../src/config.js";
 
 const bin = process.env.BEX_TEST_AGENT_BIN;
-export const skipPinned = !bin && "BEX_TEST_AGENT_BIN is unset";
+
+// pinned is the options of a test that runs adapters. Only one that hangs
+// meets the limit: Gemini CLI's backoff alone takes over half a minute, and
+// the slowest test over a minute on a machine as busy as a ship gate's.
+export const pinned = {
+  skip: !bin && "BEX_TEST_AGENT_BIN is unset",
+  timeout: 300_000,
+};
 
 // An adapter inherits this process's environment. In a shell inside Claude
 // Code that holds settings of the session around it, which make the pinned

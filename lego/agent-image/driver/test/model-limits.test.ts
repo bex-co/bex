@@ -26,8 +26,8 @@ import { modelProxyLimit } from "../src/errors.js";
 import { tempConfig } from "./helpers.js";
 import {
   fakeModel,
+  pinned,
   profileConfig,
-  skipPinned,
   type Refusal,
 } from "./pinned-agents.js";
 
@@ -98,7 +98,7 @@ for (const profile of ["claude", "codex", "gemini"]) {
     test(
       `the pinned ${profile} adapter gives up on ${limit} at once, and the driver names it`,
       // Asking again with backoff takes the adapters over a minute.
-      { skip: skipPinned, timeout: 60_000 },
+      { ...pinned, timeout: 60_000 },
       async (t) => {
         await assert.rejects(prompt(t, refusals[limit]), (error) => {
           assert.equal(modelProxyLimit(error)?.limit, limit);
@@ -110,8 +110,7 @@ for (const profile of ["claude", "codex", "gemini"]) {
 
   test(
     `the pinned ${profile} adapter waits for a place among the calls at once`,
-    // Gemini CLI's backoff alone takes over half a minute.
-    { skip: skipPinned, timeout: 120_000 },
+    pinned,
     async (t) => {
       const { stopReason, calls } = await prompt(
         t,

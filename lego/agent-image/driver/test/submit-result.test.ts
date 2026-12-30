@@ -272,7 +272,6 @@ test("config reads the turn's output contract and rejects a malformed schema", (
 // structuredTurn runs a turn whose fixture agent records a final result per mode.
 async function structuredTurn(mode: string, outputRequired = true) {
   const config = await tempConfig({
-    turnTimeoutMs: 20_000,
     outputSchema: schema,
     outputRequired,
     resultUrl: "http://gw/agent-results/a/b",
@@ -315,7 +314,7 @@ test("an optional result is never reminded about", async () => {
 });
 
 test("a free-form turn reports no output and sends no reminder", async () => {
-  const config = await tempConfig({ turnTimeoutMs: 20_000 });
+  const config = await tempConfig();
   const promptsLog = path.join(config.root, "prompts.log");
   config.agentEnv = { ACP_FIXTURE_PROMPTS_LOG: promptsLog };
   const result = await runHeadlessTurn(config, childEnv(config), new UIMessageStreamHub());
