@@ -343,7 +343,8 @@ func waitingCronPod(image, reason, msg string, created time.Time, pullSecret str
 }
 
 // w35/m932: permanent pull failures fail after ImagePullGrace (immediately for
-// InvalidImageName), CreateContainerConfigError fails after ImagePullGrace,
+// InvalidImageName), CreateContainerConfigError and CreateContainerError fail
+// after ImagePullGrace,
 // transient pull failures retry until cronRunTransientPullTimeout, and
 // non-pull Waiting states (e.g. ContainerCreating / unschedulable) never fail.
 func TestCronPodPullFailureClassification(t *testing.T) {
@@ -400,6 +401,18 @@ func TestCronPodPullFailureTransientAndConfig(t *testing.T) {
 		got := r.cronPodPullFailure(context.Background(), pod, "", created.Add(predeploy.ImagePullGrace))
 		if !got.failed || !strings.Contains(got.message, `secret "missing-env" not found`) || got.image != img {
 			t.Fatalf("at grace = %+v, want config error failure", got)
+		}
+	})
+
+	t.Run("CreateContainerError waits through pull grace then fails", func(t *testing.T) {
+		pod := waitingCronPod(img, createContainerError, "Failed to create containerd container: unknown user app", created, "")
+		early := r.cronPodPullFailure(context.Background(), pod, "", created.Add(30*time.Second))
+		if early.failed || early.requeueAfter != predeploy.ImagePullGrace-30*time.Second {
+			t.Fatalf("before grace = %+v, want retry after remaining grace", early)
+		}
+		got := r.cronPodPullFailure(context.Background(), pod, "", created.Add(predeploy.ImagePullGrace))
+		if !got.failed || !strings.Contains(got.message, "could not be created") || !strings.Contains(got.message, "USER") || got.image != img {
+			t.Fatalf("at grace = %+v, want container-create failure", got)
 		}
 	})
 

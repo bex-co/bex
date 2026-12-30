@@ -127,7 +127,9 @@ func observeCronRunContainerStartFromPods(run *appv1alpha1.CronRun, pods []corev
 // checkCronPodsPullFailure inspects a Job's active Pods for a permanent
 // image-pull failure (past predeploy.ImagePullGrace, or immediate for
 // InvalidImageName), an unresolved container configuration
-// (CreateContainerConfigError past predeploy.ImagePullGrace), or a transient
+// (CreateContainerConfigError past predeploy.ImagePullGrace), a container
+// the runtime cannot create (CreateContainerError past the same grace, as a
+// one-off job's pod is failed for it), or a transient
 // pull failure that has exhausted cronRunTransientPullTimeout. Unschedulable
 // Pods waiting for a node pool to scale from zero have no pull/config Waiting
 // state and are never failed here.
@@ -146,8 +148,8 @@ func (r *AppReconciler) checkCronPodsPullFailure(ctx context.Context, pods []cor
 }
 
 // cronPodPullFailure classifies one active cron run Pod's Waiting app container
-// state against predeploy.PermanentPullFailure, CreateContainerConfigError and
-// cronRunTransientPullTimeout.
+// state against predeploy.PermanentPullFailure, CreateContainerConfigError,
+// CreateContainerError and cronRunTransientPullTimeout.
 func (r *AppReconciler) cronPodPullFailure(ctx context.Context, pod *corev1.Pod, fallbackImage string, now time.Time) cronPullCheck {
 	if !pod.DeletionTimestamp.IsZero() {
 		return cronPullCheck{}
@@ -166,16 +168,22 @@ func (r *AppReconciler) cronPodPullFailure(ctx context.Context, pod *corev1.Pod,
 				msg = fmt.Sprintf("image reference is invalid: %s: %s", image, w.Message)
 			}
 			return cronPullCheck{failed: true, message: truncateCronFailureMessage(msg), image: image}
-		case createContainerConfigError:
+		case createContainerConfigError, createContainerError:
 			if created.IsZero() {
 				return cronPullCheck{}
 			}
 			if rem := created.Add(predeploy.ImagePullGrace).Sub(now); rem > 0 {
 				return cronPullCheck{requeueAfter: rem}
 			}
-			msg := "container configuration cannot be resolved: " + w.Message +
-				" — a referenced Secret or ConfigMap must exist in this service's own namespace and carry the referenced key. " +
-				"A linked Postgres or Key Value provides its Secret once the instance is provisioned."
+			var msg string
+			if w.Reason == createContainerError {
+				msg = "container could not be created: " + w.Message +
+					" — if the image sets a USER, check that the image has that user."
+			} else {
+				msg = "container configuration cannot be resolved: " + w.Message +
+					" — a referenced Secret or ConfigMap must exist in this service's own namespace and carry the referenced key. " +
+					"A linked Postgres or Key Value provides its Secret once the instance is provisioned."
+			}
 			return cronPullCheck{failed: true, message: truncateCronFailureMessage(msg), image: image}
 		case "ErrImagePull", imagePullBackOff:
 			if created.IsZero() {
@@ -199,7 +207,7 @@ func (r *AppReconciler) cronPodPullFailure(ctx context.Context, pod *corev1.Pod,
 }
 
 // reconcileCronJobPullFailure evaluates one owned, unsettled cron Job for a
-// terminal image-pull or container-config failure, persists the Failed run in
+// terminal image-pull, container-config or container-create failure, persists the Failed run in
 // App.status.runs before foreground-deleting the Job, and re-issues deletion on
 // recovery if a prior pass crashed between recording and deleting.
 func (r *AppReconciler) reconcileCronJobPullFailure(
