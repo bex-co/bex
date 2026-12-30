@@ -51,7 +51,9 @@ type ShellSessionView struct {
 	ExpiresAt string `json:"expiresAt"`
 }
 
-// CreateShellSession runs the gate `sandboxes exec` runs as the caller
+// CreateShellSession takes the export class (ADR012 §7), so an app a person
+// connected over OAuth opens no shell and resumes no sandbox through it, then
+// runs the gate `sandboxes exec` runs as the caller
 // (authorizeExecTarget: can_create and a fresh can_view_sensitive on the
 // sandbox's workspace before any read, the agent session's gate, the ended
 // sandbox's refusal) and resumes a suspended sandbox within the request's
@@ -65,6 +67,9 @@ type ShellSessionView struct {
 // the ticket's subject, holds it active and re-runs the gate on every
 // revalidation tick.
 func (s *Service) CreateShellSession(ctx context.Context, sandboxID string) (ShellSessionView, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return ShellSessionView{}, err
+	}
 	// Judged after authorization and before the sandbox is read, so a
 	// refused mint never resumes it.
 	refusal := s.RequireMissingKeyGrants(ctx, sshgateway.SandboxShellKeyActions...)
@@ -128,14 +133,16 @@ var deniedShell = ShellPermission{PermissionLevel: PermissionDenyRole, Message: 
 
 // shellAccess is SandboxGroup.permissions.accessShell: whether the caller may
 // open a shell in the group's sandboxes, the gate CreateShellSession runs
-// (can_create and can_view_sensitive on the group's workspace, and a key's
-// Sandbox execution). It is a probe that shapes the drawer, not a gate: it
-// records no denial, and a check that cannot answer reads as a denial.
+// (its export class, can_create and can_view_sensitive on the group's
+// workspace, and a key's Sandbox execution). It is a probe that shapes the
+// drawer, not a gate: it records no denial, leaves out the class gate's fresh
+// introspection of the bearer, and reads a check that cannot answer as a denial.
 // Render's DENY_PROTECTED_ENVIRONMENT is not answered: bex holds a sandbox
 // shell, as its exec, to no environment protection.
 func (s *Service) shellAccess(ctx context.Context, g Group) ShellPermission {
 	ctx = core.WithWorkspace(ctx, g.OwnerID)
-	if s.Can(ctx, core.RelCanCreate) && s.Can(ctx, core.RelCanViewSensitive) {
+	if s.Can(ctx, core.RelCanCreate) && s.Can(ctx, core.RelCanViewSensitive) &&
+		s.AuthorizeExportClass(core.WithFreshBearerValidator(ctx, nil)) == nil {
 		if ok, err := s.KeyGrantAllows(ctx, sshgateway.SandboxShellKeyActions...); err == nil && ok {
 			return ShellPermission{PermissionLevel: PermissionAllowed}
 		}

@@ -208,14 +208,15 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 		strings.Contains(op, "cloneEnvGroup") || strings.Contains(op, "clone_env_group") ||
 		op == "REST POST /v1/env-groups/{id}/clone":
 		return core.OpClassSensitive, true
+	// No app a person connected over OAuth opens a shell (ADR012 § 7).
 	case strings.Contains(op, "shell-ticket") || strings.Contains(op, "ephemeral-shell") ||
 		strings.Contains(op, "ShellSession") || strings.Contains(op, "create_shell_session"):
-		return core.OpClassSensitive, true
+		return core.OpClassMint, true
 	// A one-off job's command runs with the service's variables and secret files.
 	case op == "REST POST /v1/services/{id}/jobs" || op == "GQL Mutation.createJob" || op == "MCP create_job":
 		return core.OpClassSensitive, true
 	// Sandbox command execution, file transfer, execution stop, and snapshot
-	// capture require bex.sensitive, matching shell tickets (w33/m1061).
+	// capture require bex.sensitive (w33/m1061).
 	case op == "MCP sandbox_exec" ||
 		op == "REST POST /v1/sandboxes/{id}/exec" ||
 		(strings.HasPrefix(op, "REST POST /v1/sandboxes/") && (strings.HasSuffix(op, "/runs/{operation}/token") || strings.HasSuffix(op, "/files/{operation}/token") || strings.HasSuffix(op, "/stop") || strings.HasSuffix(op, "/snapshots"))) ||
@@ -313,6 +314,11 @@ var secretMints = map[string]string{
 	"deploys.Service.RegenerateDeployHook":             "",
 	"postgres.Service.CreateUser":                      "postgres.Service.createUser",
 	"sandbox.Service.authorizeStoredSecretMove":        "", // sends a stored secret to another domain
+	// A shell reads every variable and secret file.
+	"apps.Service.CreateShellSession":          "",
+	"jobs.Service.authorizeEphemeralShell":     "",
+	"agentsessions.Service.CreateShellSession": "",
+	"sandbox.Service.CreateShellSession":       "sandbox.Service.execGate",
 }
 
 // otherMints are the rest of classGateCensus, by why bex.write is enough.
@@ -330,8 +336,8 @@ var otherMints = map[string][]string{
 		"router.Service.Create",                              // answers a boolean; routerAccessKey has the key
 		"webhooks.Service.Create", "webhooks.Service.authorizeWebhookCreate", "webhooks.Service.Update",
 	},
-	"it mints nothing: it says whether the credential verbs would": {
-		"postgres.Service.ActionCapabilities",
+	"it mints nothing: it says whether the credential or shell verbs would": {
+		"postgres.Service.ActionCapabilities", "apps.Service.ActionCapabilities", "sandbox.Service.shellAccess",
 	},
 	"a member reads secrets by signing in, under the scopes of that sign-in": {
 		"members.Service.inviteAddresses", "members.Service.ResendInvite", "members.Service.PreviewInvite",

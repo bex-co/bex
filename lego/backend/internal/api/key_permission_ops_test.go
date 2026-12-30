@@ -127,13 +127,28 @@ const oneOffJobKeyReason = "Render's API-keys table places one-off jobs under se
 	"\"Manage preview environments and one-off jobs\" (KeyServicesJobs; ADR118 § Accepted, by design); " +
 	"human OAuth tokens still require bex.sensitive"
 
+// opensAShell reports whether op opens a shell. Such an operation is mint,
+// since no app a person connected opens one (ADR012 § 7), and reads secrets as
+// a sensitive one does.
+func opensAShell(op string) bool {
+	for _, site := range []string{
+		"apps.Service.CreateShellSession", "jobs.Service.authorizeEphemeralShell",
+		"agentsessions.Service.CreateShellSession", "sandbox.Service.CreateShellSession",
+	} {
+		if slices.Contains(classGateCensus[site].ops, op) {
+			return true
+		}
+	}
+	return false
+}
+
 // sensitiveLackingASecretView is the guard's comparison: the sensitive
-// operations in actions whose row needs no secret view, is not KeyNoGrant
-// (which no scoped key reaches) and is not a named exception.
+// operations in actions, and the shells, whose row needs no secret view, is not
+// KeyNoGrant (which no scoped key reaches) and is not a named exception.
 func sensitiveLackingASecretView(actions map[string]apiAction) []string {
 	var out []string
 	for op, action := range actions {
-		if action.class != core.OpClassSensitive {
+		if action.class != core.OpClassSensitive && !opensAShell(op) {
 			continue
 		}
 		if slices.ContainsFunc(action.key, func(a core.KeyAction) bool { return secretViews[a] || a == core.KeyNoGrant }) {
@@ -165,16 +180,22 @@ func TestKeyPermissionSensitiveReadsNeedASecretView(t *testing.T) {
 	}
 }
 
-// The guard has teeth: a shell endpoint mapped back to Services Read & write
-// alone, the mapping w33/m974 and w38/m1051 replaced, is reported on every
+// The guard has teeth: a shell endpoint mapped back to a write alone, the
+// mapping w33/m974 and w38/m1051 replaced for a service's, is reported on every
 // surface.
 func TestKeyPermissionSensitiveGuardReportsTheShellOnAWriteAlone(t *testing.T) {
 	actions := maps.Clone(actionsByOp)
+	setKey(actions, "REST POST /v1/agent-sessions/{id}/shell-ticket", core.KeyAgentsManage)
+	setKey(actions, "GQL Mutation.createAgentSessionShellSession", core.KeyAgentsManage)
+	setKey(actions, "GQL Mutation.createSandboxShellSession", core.KeySandboxesManage)
 	setKey(actions, "REST POST /v1/services/{id}/ephemeral-shell", core.KeyServicesJobs)
 	setKey(actions, "REST POST /v1/services/{id}/shell-ticket", core.KeyServicesJobs)
 	setKey(actions, "GQL Mutation.createShellSession", core.KeyServicesJobs)
 	want := []string{
+		"GQL Mutation.createAgentSessionShellSession",
+		"GQL Mutation.createSandboxShellSession",
 		"GQL Mutation.createShellSession",
+		"REST POST /v1/agent-sessions/{id}/shell-ticket",
 		"REST POST /v1/services/{id}/ephemeral-shell",
 		"REST POST /v1/services/{id}/shell-ticket",
 	}

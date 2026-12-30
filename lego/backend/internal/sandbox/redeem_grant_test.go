@@ -29,6 +29,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
@@ -57,6 +58,7 @@ func newRedeemFixture(t *testing.T, caller string) *redeemFixture {
 	f.svc.KeyGrants, f.svc.Executions = r.grants, r.execs
 	r.grants.Set("key-1", "sandbox_execution:execute")
 
+	f.svc.KeyCreators = coretest.KeyCreators{"key-1": "id-a"}
 	mux := http.NewServeMux()
 	mux.Handle(ConnectStreamPattern, f.svc.ConnectStreamHandler())
 	mux.Handle(ConnectSessionPattern, f.svc.ConnectSessionHandler())

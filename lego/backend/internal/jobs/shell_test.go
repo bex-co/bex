@@ -261,6 +261,52 @@ func TestEphemeralShellCreateRefusesAKeyWithoutEnvView(t *testing.T) {
 	}
 }
 
+// An ephemeral shell takes the export class (ADR012 §7), over REST, the route
+// `bex ssh --ephemeral` calls, and in the verb alike: an app a person connected
+// over OAuth starts no instance, as on Render, whatever its scopes, and a
+// refused create writes no job row and no AppJob. The person's session, their
+// API key and the bex CLI start one as before.
+func TestAnEphemeralShellTakesTheExportClass(t *testing.T) {
+	token := func(client string, scopes ...string) core.Identity {
+		return core.Identity{Subject: "user-a", ClientID: client, Method: core.MethodOAuth2, Human: true, CanonicalScopes: strings.Join(scopes, " ")}
+	}
+	key := func(id string) core.Identity {
+		return core.Identity{Subject: id, ClientID: id, Method: core.MethodOAuth2}
+	}
+	for name, tc := range map[string]struct {
+		id   core.Identity
+		says string // "" starts the instance
+	}{
+		"a connected app with every scope":   {token("claude", core.ScopeRead, core.ScopeWrite, core.ScopeSensitive, core.ScopeCloudAgents), "apps connected with OAuth cannot do this"},
+		"a connected app with bex.sensitive": {token("claude", core.ScopeSensitive), "apps connected with OAuth cannot do this"},
+		"a key with no recorded creator":     {key("key-old"), "no recorded creator"},
+		"the person's session":               {core.Identity{Subject: "user-a", Method: core.MethodSession}, ""},
+		"the person's API key":               {key("key-1"), ""},
+		"the bex CLI":                        {token("cli", core.ScopeRead, core.ScopeWrite, core.ScopeSensitive), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newJobsHarness(t, allowAllChecker{}, nil)
+			h.runShells(t)
+			ctx := core.WithIdentity(context.Background(), tc.id)
+			rec := httptest.NewRecorder()
+			h.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, shellPath, nil).WithContext(ctx))
+			_, err := h.svc.CreateEphemeralShell(ctx, jobsServiceID, "")
+			if tc.says == "" {
+				if rec.Code != http.StatusCreated || err != nil || len(h.store.jobs) != 2 || len(h.appJobs(t)) != 2 {
+					t.Fatalf("REST = %d %s, verb = %v, %d jobs; want an instance from each", rec.Code, rec.Body, err, len(h.store.jobs))
+				}
+				return
+			}
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), tc.says) || !errors.Is(err, core.ErrForbidden) || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("REST = %d %s, verb = %v; want both refused saying %q", rec.Code, rec.Body, err, tc.says)
+			}
+			if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 {
+				t.Errorf("a refused shell left %d job rows and %d AppJobs", len(h.store.jobs), len(h.appJobs(t)))
+			}
+		})
+	}
+}
+
 type keyGrantsFunc func(ctx context.Context, clientID string) (core.KeyGrant, error)
 
 func (f keyGrantsFunc) APIKeyGrant(ctx context.Context, clientID string) (core.KeyGrant, error) {

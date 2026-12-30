@@ -41,7 +41,7 @@ func cronShellApp() *appv1alpha1.App {
 
 func cronShellService(app *appv1alpha1.App, started *int) *Service {
 	svc := &Service{
-		Base:              &core.Base{Client: fakeClient(app), Namespace: "default"},
+		Base:              shellCallers(&core.Base{Client: fakeClient(app), Namespace: "default"}),
 		SSHHost:           "ssh.bex.co",
 		ShellTicketSecret: []byte("web-shell-secret"),
 		ShellWSURL:        "wss://ssh.bex.co/shell",

@@ -2518,9 +2518,11 @@ type ShellSessionView struct {
 	ExpiresAt string `json:"expiresAt"`
 }
 
-// CreateShellSession authorizes can_operate on the service and mints a
+// CreateShellSession authorizes can_view_sensitive on the service and mints a
 // short-lived exec ticket the isolated gateway validates to open a browser
-// terminal. bex-api never gains pods/exec — it only authorizes and signs; the
+// terminal. The shell it opens has no time limit, so the mint takes the export
+// class (ADR012 §7): an app a person connected over OAuth opens none, as on
+// Render. bex-api never gains pods/exec — it only authorizes and signs; the
 // gateway re-authorizes and re-resolves the instance for every connection. The
 // eligibility gate mirrors sshAddress (paid, non-suspended web/private/worker)
 // plus a live release (an active revision and image, whatever the latest
@@ -2537,6 +2539,9 @@ type ShellSessionView struct {
 // answered after every authorization check below, so a non-Admin in a
 // protected environment reads that refusal first; nil when there is none.
 func (s *Service) CreateShellSession(ctx context.Context, name, instanceID string, blank error) (ShellSessionView, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return ShellSessionView{}, err
+	}
 	// SECURITY (codex #1): an interactive shell yields arbitrary code execution in
 	// the running pod, including reading its env vars and secret files — exactly
 	// what can_view_sensitive gates on the API. Gating the shell on the weaker

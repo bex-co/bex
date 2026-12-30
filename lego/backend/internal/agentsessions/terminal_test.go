@@ -19,12 +19,18 @@ package agentsessions
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/shellticket"
 )
 
@@ -74,10 +80,12 @@ func terminalFixture(t *testing.T) (*Service, *fakeStore, *fakeLifecycle, string
 		"contrib":        {core.RelCanOperate},
 	}}
 	svc.ShellTicketSecret, svc.ShellWSURL = []byte("shell-secret"), terminalWS
+	svc.PlatformClients = coretest.PlatformClients{"cli": true}
 	return svc, st, lc, id
 }
 
-// apiKey is a bex API key's identity, granted the given permission levels.
+// apiKey is the identity of a bex API key alice made, granted the given
+// permission levels.
 func apiKey(svc *Service, subject string, grants ...core.KeyGrantEntry) context.Context {
 	svc.KeyGrants = keyGrants(func(_ context.Context, clientID string) (core.KeyGrant, error) {
 		if clientID != subject {
@@ -85,6 +93,7 @@ func apiKey(svc *Service, subject string, grants ...core.KeyGrantEntry) context.
 		}
 		return core.KeyGrant{Grants: grants}, nil
 	})
+	svc.KeyCreators = coretest.KeyCreators{subject: "alice"}
 	return core.WithIdentity(context.Background(), core.Identity{Subject: subject, ClientID: subject, Method: core.MethodOAuth2})
 }
 
@@ -260,10 +269,84 @@ func TestTerminalUnconfiguredIsUnavailableAndUnadvertised(t *testing.T) {
 	}
 }
 
-// A person's OAuth delegation needs bex.sensitive for the shell, and the start
-// a closed sandbox needs is a write: a token without bex.write opens a live
-// sandbox's shell but is refused the start, with the scope it lacks.
-func TestTerminalHoldsAnOAuthDelegationToItsScopes(t *testing.T) {
+// A Terminal takes the export class (ADR012 §7) before anything else: an app a
+// person connected over OAuth opens none, whatever its scopes, on a closed
+// session, which it does not start, and on a live one, over REST and GraphQL
+// alike. The person's session, their API key and the bex CLI open both.
+func TestTerminalTakesTheExportClass(t *testing.T) {
+	token := func(client string, scopes ...string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{
+			Subject: "alice", Method: core.MethodOAuth2, Human: true, ClientID: client, CanonicalScopes: strings.Join(scopes, " "),
+		})
+	}
+	const app = "apps connected with OAuth cannot do this"
+	for name, tc := range map[string]struct {
+		ctx  func(*Service) context.Context
+		says string // "" opens the Terminal
+	}{
+		"a connected app with every scope": {func(*Service) context.Context {
+			return token("claude", core.ScopeRead, core.ScopeWrite, core.ScopeSensitive, core.ScopeCloudAgents)
+		}, app},
+		"a connected app with bex.sensitive": {func(*Service) context.Context { return token("claude", core.ScopeSensitive) }, app},
+		"a key with no recorded creator": {func(svc *Service) context.Context {
+			ctx := apiKey(svc, "key-rw", sandboxExecution, agentsReadWrite)
+			svc.KeyCreators = coretest.KeyCreators{"key-rw": ""}
+			return ctx
+		}, "no recorded creator"},
+		"the person's session": {func(*Service) context.Context { return caller("alice") }, ""},
+		"the person's API key": {func(svc *Service) context.Context {
+			return apiKey(svc, "key-rw", sandboxExecution, agentsReadWrite)
+		}, ""},
+		"the bex CLI": {func(*Service) context.Context {
+			return token("cli", core.ScopeRead, core.ScopeWrite, core.ScopeSensitive)
+		}, ""},
+	} {
+		for _, live := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, live %v", name, live), func(t *testing.T) {
+				svc, st, lc, id := terminalFixture(t)
+				if live {
+					row := st.rows[id]
+					row.SandboxID = "os-up"
+					st.rows[id] = row
+				}
+				ctx, created := tc.ctx(svc), lc.created
+
+				mux := http.NewServeMux()
+				svc.RegisterREST(mux)
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/agent-sessions/"+id+"/shell-ticket", nil).WithContext(ctx))
+				schema, err := graphql.NewSchema(graphql.SchemaConfig{
+					Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+					Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				res := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
+					RequestString: `mutation { createAgentSessionShellSession(id: "` + id + `") { ticket } }`})
+
+				if tc.says == "" {
+					if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"ticket"`) || len(res.Errors) != 0 {
+						t.Fatalf("REST = %d %s, GraphQL errors = %v; want a ticket from each", rec.Code, rec.Body, res.Errors)
+					}
+					return
+				}
+				if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), tc.says) || len(res.Errors) != 1 || !strings.Contains(res.Errors[0].Message, tc.says) {
+					t.Errorf("REST = %d %s, GraphQL errors = %v; want both refused saying %q", rec.Code, rec.Body, res.Errors, tc.says)
+				}
+				if lc.created != created || st.rows[id].Phase != PhaseCompleted {
+					t.Errorf("a refused Terminal made %d starts and left phase %s, want none and completed", lc.created-created, st.rows[id].Phase)
+				}
+			})
+		}
+	}
+}
+
+// A client bex provisioned needs bex.sensitive for the shell, and the start a
+// closed sandbox needs is a write: a token without bex.write opens a live
+// sandbox's shell but is refused the start, with the scope it lacks. (Over the
+// API the operation's own class asks such a token for bex.write first.)
+func TestTerminalHoldsAProvisionedClientToItsScopes(t *testing.T) {
 	svc, st, lc, id := terminalFixture(t)
 	delegated := core.WithIdentity(context.Background(), core.Identity{
 		Subject: "alice", Method: core.MethodOAuth2, Human: true, ClientID: "cli",

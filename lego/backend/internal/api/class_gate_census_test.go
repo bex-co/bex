@@ -198,6 +198,16 @@ var classGateCensus = map[string]classGate{
 	// Render's keys import sandbox images; no app connected to it does.
 	"sandbox.Service.ImportImage": {gate: exportGate, ops: []string{
 		"REST POST /v1/sandbox-groups/{sandboxGroupId}/builds", "GQL Mutation.importSandboxImage", "MCP import_sandbox_image"}},
+	// A shell is the dashboard's, SSH's or the CLI's on Render, and no app's
+	// connected to it.
+	"apps.Service.CreateShellSession": {gate: exportGate, ops: []string{
+		"REST POST /v1/services/{id}/shell-ticket", "GQL Mutation.createShellSession"}},
+	"jobs.Service.authorizeEphemeralShell": {gate: exportGate, ops: []string{
+		"REST POST /v1/services/{id}/ephemeral-shell"}},
+	"agentsessions.Service.CreateShellSession": {gate: exportGate, ops: []string{
+		"REST POST /v1/agent-sessions/{id}/shell-ticket", "GQL Mutation.createAgentSessionShellSession"}},
+	"sandbox.Service.CreateShellSession": {gate: exportGate, ops: []string{
+		"GQL Mutation.createSandboxShellSession"}},
 	"environments.Service.SetACL": {gate: exportGate, ops: []string{
 		"REST PATCH /v1/environments/{id}/acl", "GQL Mutation.setEnvironmentACL"}},
 
@@ -225,6 +235,8 @@ var classGateCensus = map[string]classGate{
 	// Gates on one branch of a write.
 	"postgres.Service.authorizeDatadogAPIKey": {gate: exportGate, branch: "a create, update or recovery that sets a Datadog key"},
 	"postgres.Service.ActionCapabilities":     {gate: exportGate, branch: "the manage_credentials row, denied to a caller whose class the credential verbs refuse (w27/m1143)"},
+	"apps.Service.ActionCapabilities":         {gate: exportGate, branch: "the shell row, denied to a caller whose class the shell verbs refuse"},
+	"sandbox.Service.shellAccess":             {gate: exportGate, branch: "a sandbox group's accessShell, denied to a caller whose class the shell verb refuses"},
 	"webhooks.Service.Update":                 {gate: exportGate, branch: "a new destination URL (w9/m481)"},
 	"projects.Service.authorizeEnvironments":  {gate: exportGate, branch: "a project created with environments that set access-control settings (w31/276)"},
 	"environments.Service.createWithACL":      {gate: exportGate, branch: "an environment created with access-control settings (w31/276)"},

@@ -122,41 +122,50 @@ func shellPlan(a *appv1alpha1.App, plan string, cron bool) (jobPlan, error) {
 
 // CreateEphemeralShell is Render's ephemeral shell create: it starts an
 // instance of the service's latest successful build on plan (the service's own
-// when empty), waits for it to run, and answers its id. Like CreateShellSession
-// and ResolveSSHSession, it gates on uncached can_view_sensitive and Admin-only
-// Protected Environment checks, plus apps.ShellKeyActions for scoped keys,
-// before creating any job row or AppJob. Once the instance runs, the create
-// records Render's CreateEphemeralShellEvent (w2/138); the connection that
-// follows records its own StartShellEvent and EndShellEvent.
+// when empty), waits for it to run, and answers its id. Every check on the
+// caller (authorizeEphemeralShell) comes before any job row or AppJob. Once the
+// instance runs, the create records Render's CreateEphemeralShellEvent (w2/138);
+// the connection that follows records its own StartShellEvent and EndShellEvent.
 func (s *Service) CreateEphemeralShell(ctx context.Context, serviceID, plan string) (string, error) {
-	a, err := s.AuthorizeApp(ctx, core.RelCanViewSensitive, serviceID)
+	a, err := s.authorizeEphemeralShell(ctx, serviceID)
 	if err != nil {
-		return "", err
-	}
-	if err := s.authorizeEphemeralShell(ctx, a); err != nil {
 		return "", err
 	}
 	return s.createEphemeralShellFetched(ctx, a, serviceID, plan)
 }
 
-// authorizeEphemeralShell runs the post-lookup shell boundaries shared by
-// CreateEphemeralShell and the REST handler (which authorizes before decoding
-// the optional JSON body): uncached can_view_sensitive re-assertion, Admin-only
-// Protected Environment enforcement, and the scoped API key action pair.
-func (s *Service) authorizeEphemeralShell(ctx context.Context, a *appv1alpha1.App) error {
+// authorizeEphemeralShell is every check an ephemeral shell's caller must
+// pass, shared by CreateEphemeralShell and the REST handler (which authorizes
+// before decoding the optional JSON body), and answers the service. The export
+// class comes first (ADR012 §7): an app a person connected over OAuth starts no
+// shell instance, as on Render. Then, as for CreateShellSession and
+// ResolveSSHSession: can_view_sensitive, asked again uncached, the Admin a
+// Protected Environment needs, and the scoped API key action pair. The As seam
+// names the audit verb, whichever of the two called.
+func (s *Service) authorizeEphemeralShell(ctx context.Context, serviceID string) (*appv1alpha1.App, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return nil, err
+	}
+	a, err := s.AuthorizeAppAs(ctx, core.AuditVerbCreateEphemeralShell, core.RelCanViewSensitive, serviceID)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.AuthorizeAppFresh(ctx, core.RelCanViewSensitive, a); err != nil {
-		return err
+		return nil, err
 	}
 	if err := core.RequireAppAdmin(ctx, s.Protection, a, "shell", func() error {
 		return s.AuthorizeAppFresh(ctx, core.RelCanManage, a)
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	// A bex API key starts an ephemeral instance only when its grant covers
 	// the pair the connection needs (apps.ShellKeyActions, w33/m974): native
 	// SSH admits a key's owner only under the same pair, so a key it would
 	// refuse must not leave a billed instance behind.
-	return s.RequireMissingKeyGrants(ctx, apps.ShellKeyActions...)
+	if err := s.RequireMissingKeyGrants(ctx, apps.ShellKeyActions...); err != nil {
+		return nil, err
+	}
+	return a, nil
 }
 
 func (s *Service) createEphemeralShellFetched(ctx context.Context, a *appv1alpha1.App, serviceID, plan string) (string, error) {

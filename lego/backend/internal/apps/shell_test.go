@@ -30,14 +30,24 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/shellticket"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
+// shellCallers sets the two registries a shell mint tells its callers apart
+// by: "cli" is a client bex provisioned, "key-1" a key user-1 made and
+// "key-old" one with no recorded creator.
+func shellCallers(b *core.Base) *core.Base {
+	b.PlatformClients = coretest.PlatformClients{"cli": true}
+	b.KeyCreators = coretest.KeyCreators{"key-1": "user-1", "key-old": ""}
+	return b
+}
+
 func shellService() *Service {
 	return &Service{
-		Base:              &core.Base{Client: fakeClient(sshApp(), sshPod("web-rs-pod01", "example/web:v2", true)), Namespace: "default"},
+		Base:              shellCallers(&core.Base{Client: fakeClient(sshApp(), sshPod("web-rs-pod01", "example/web:v2", true)), Namespace: "default"}),
 		SSHHost:           "ssh.bex.co",
 		ShellTicketSecret: []byte("web-shell-secret"),
 		ShellWSURL:        "wss://ssh.bex.co/shell",
@@ -75,9 +85,9 @@ func TestCreateShellSessionMarksOnlyAnAPIKeysTicket(t *testing.T) {
 		id   core.Identity
 		want []string
 	}{
-		"api key":              {core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2}, []string{"services.jobs", "services.env.view"}},
-		"person":               {core.Identity{Subject: "user-1", Method: core.MethodSession}, nil},
-		"person's oauth token": {core.Identity{Subject: "user-1", ClientID: "cli", Method: core.MethodOAuth2, Human: true, CanonicalScopes: "bex.read bex.sensitive bex.write"}, nil},
+		"api key":       {core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2}, []string{"services.jobs", "services.env.view"}},
+		"person":        {core.Identity{Subject: "user-1", Method: core.MethodSession}, nil},
+		"the bex CLI's": {core.Identity{Subject: "user-1", ClientID: "cli", Method: core.MethodOAuth2, Human: true, CanonicalScopes: "bex.read bex.sensitive bex.write"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc := shellService()
@@ -344,5 +354,70 @@ func TestCreateShellSessionDuringDeploy(t *testing.T) {
 		if !errors.Is(err, core.ErrConflict) || err.Error() != noLiveDeployRefusal {
 			t.Errorf("%s first deploy: %v, want the first-deploy 409", phase, err)
 		}
+	}
+}
+
+// shellToken is user-1's OAuth token held by client.
+func shellToken(client string, scopes ...string) context.Context {
+	return core.WithIdentity(context.Background(), core.Identity{
+		Subject: "user-1", ClientID: client, Method: core.MethodOAuth2, Human: true, CanonicalScopes: strings.Join(scopes, " "),
+	})
+}
+
+func shellKey(id string) context.Context {
+	return core.WithIdentity(context.Background(), core.Identity{Subject: id, ClientID: id, Method: core.MethodOAuth2})
+}
+
+// A shell takes the export class (ADR012 §7): it is the dashboard's, SSH's or
+// the CLI's, as on Render, and no app's a person connected over OAuth. Such an
+// app is refused whatever its scopes, on a running service and on a cron job,
+// whose temporary instance never starts, and its serverActions row says so. The
+// person's session, their API key and the bex CLI open one as before.
+func TestAServiceShellTakesTheExportClass(t *testing.T) {
+	every := []string{core.ScopeRead, core.ScopeWrite, core.ScopeSensitive, core.ScopeCloudAgents}
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		says string // "" opens the shell
+	}{
+		"a connected app with every scope":             {shellToken("claude", every...), connectedAppRefusal},
+		"a connected app without bex.write":            {shellToken("claude", core.ScopeRead, core.ScopeSensitive), connectedAppRefusal},
+		"a key with no recorded creator":               {shellKey("key-old"), "no recorded creator"},
+		"the person's session":                         {operatorCtx(), ""},
+		"the person's API key":                         {shellKey("key-1"), ""},
+		"the bex CLI with bex.write and bex.sensitive": {shellToken("cli", core.ScopeRead, core.ScopeWrite, core.ScopeSensitive), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			started, wantStarted := 0, 1
+			if tc.says != "" {
+				wantStarted = 0
+			}
+			workspace := sshApp().Labels[core.LabelTenant]
+			for kind, svc := range map[string]*Service{"web": shellService(), "cron": cronShellService(cronShellApp(), &started)} {
+				svc.Workspace = fakeWorkspace{"user-1": workspace, "key-1": workspace, "key-old": workspace}
+				view, err := svc.CreateShellSession(tc.ctx, sshServiceID, "", nil)
+				opened := err == nil && view.Ticket != ""
+				if tc.says == "" && !opened {
+					t.Errorf("%s: CreateShellSession = %v, want a ticket", kind, err)
+				}
+				if tc.says != "" && (opened || !errors.Is(err, core.ErrForbidden) || !strings.Contains(err.Error(), tc.says)) {
+					t.Errorf("%s: CreateShellSession = ticket %v, %v; want forbidden saying %q", kind, view.Ticket != "", err, tc.says)
+				}
+
+				rows, err := svc.ActionCapabilities(tc.ctx, sshServiceID)
+				if err != nil {
+					t.Fatalf("%s: ActionCapabilities: %v", kind, err)
+				}
+				want := core.ActionDecision{Action: core.ActionShell, Outcome: core.DecisionAllowed}
+				if tc.says != "" {
+					want.Outcome, want.Reason = core.DecisionDenied, core.ReasonInsufficientPermission
+				}
+				if got := actionByID(t, rows, core.ActionShell); got != want {
+					t.Errorf("%s: the shell row = %+v, want %+v", kind, got, want)
+				}
+			}
+			if started != wantStarted {
+				t.Errorf("started %d temporary instances, want %d", started, wantStarted)
+			}
+		})
 	}
 }

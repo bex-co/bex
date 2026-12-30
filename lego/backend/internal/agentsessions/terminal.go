@@ -74,7 +74,9 @@ func (s *Service) terminalEnabled() bool {
 
 // CreateShellSession mints a Terminal ticket for the session's sandbox. The
 // caller needs can_view_sensitive on the session, as an SSH login does
-// (ADR054 D2): a shell reads everything the sandbox holds. A sandbox that is
+// (ADR054 D2): a shell reads everything the sandbox holds. It takes the export
+// class first (ADR012 §7), so an app a person connected over OAuth opens no
+// Terminal and starts no sandbox through it. A sandbox that is
 // up opens at once, and one that is starting is waited for. A completed or
 // failed, unarchived session whose sandbox closed is started here as the
 // caller through Resume, which needs can_operate and a fresh can_create and
@@ -85,6 +87,9 @@ func (s *Service) terminalEnabled() bool {
 // signs: the gateway re-authorizes as the ticket's subject before every
 // shell and on every revalidation tick, and alone holds pods/exec.
 func (s *Service) CreateShellSession(ctx context.Context, sessionID string) (ShellSessionView, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return ShellSessionView{}, err
+	}
 	record, loaded, err := s.authorizeSession(ctx, core.RelCanViewSensitive, sessionID)
 	if err != nil {
 		return ShellSessionView{}, err

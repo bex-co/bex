@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/github"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
@@ -228,10 +229,12 @@ func TestRenderCLIOperationsOutsideSpecErrorCodes(t *testing.T) {
 	web.Labels = map[string]string{core.LabelTenant: ws, core.LabelServiceName: "web", core.LabelAppID: "srv-web"}
 
 	baseAllow := &core.Base{
-		Client:    (&admission{}).client(web),
-		Namespace: "default",
-		Authz:     &fakeChecker{allow: true},
-		Workspace: fakeWorkspace{"client-1": ws},
+		// An ephemeral shell takes the export class: a key with a recorded creator.
+		KeyCreators: coretest.KeyCreators{"client-1": "user-1"},
+		Client:      (&admission{}).client(web),
+		Namespace:   "default",
+		Authz:       &fakeChecker{allow: true},
+		Workspace:   fakeWorkspace{"client-1": ws},
 	}
 	baseDeny := &core.Base{
 		Client:    (&admission{}).client(web),

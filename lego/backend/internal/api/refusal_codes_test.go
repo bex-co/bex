@@ -28,6 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -252,7 +253,9 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 				adm.limits = map[string]int{store.AppsQuotaCountKey: 25}
 				adm.used = map[string]int{store.AppsQuotaCountKey: 25}
 			}
-			base := &core.Base{Client: adm.client(web, orders, cache), Namespace: "default", Authz: &fakeChecker{allow: !tc.deny}}
+			base := &core.Base{Client: adm.client(web, orders, cache), Namespace: "default", Authz: &fakeChecker{allow: !tc.deny},
+				// A shell takes the export class: a key with a recorded creator.
+				KeyCreators: coretest.KeyCreators{"client-1": "user-1"}}
 			// Nothing is wired, as without the control-plane store; the
 			// audit-log row relies on NewServer mounting it anyway (w5/113).
 			h, srv := serverWith(t, base, Deps{})

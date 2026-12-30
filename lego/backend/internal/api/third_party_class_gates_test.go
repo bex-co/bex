@@ -31,6 +31,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
 // connectedAgent is a token Render's `claude` client holds after the person
@@ -121,7 +122,7 @@ type gatedMCPCall struct {
 // gatedSettingCalls are the calls that decide where a workspace's logs, metrics
 // and notifications go, who may join it or stays in it, how it pays, who its
 // invoices bill and what its builds may spend, on every surface each exists
-// on, a Postgres's Datadog key included. person marks
+// on, a Postgres's Datadog key included, and the calls that open a shell. person marks
 // a call no API key makes: a push registration, leaving, and an org invite's
 // revoke.
 var gatedSettingCalls = struct {
@@ -150,6 +151,9 @@ var gatedSettingCalls = struct {
 		{http.MethodPost, "/v1/workspaces/own-1/billing/portal-session", `{"returnUrl":"https://8.8.8.8"}`, false},
 		{http.MethodDelete, "/v1/workspaces/own-1/billing/payment-method", "", false},
 		{http.MethodPut, "/v1/workspaces/own-1/billing/info", `{"companyName":"Elsewhere Ltd"}`, false},
+		{http.MethodPost, "/v1/services/web/shell-ticket", "", false},
+		{http.MethodPost, "/v1/services/web/ephemeral-shell", "", false},
+		{http.MethodPost, "/v1/agent-sessions/ags-1/shell-ticket", "", false},
 	},
 	gql: []gatedGraphQLCall{
 		{`mutation { updateLogStream(ownerId: "own-1", preview: "drop") { __typename } }`, false},
@@ -173,6 +177,9 @@ var gatedSettingCalls = struct {
 		{`mutation { removeWorkspacePaymentMethod(workspaceId: "own-1") { paymentMethodRemoved } }`, false},
 		{`mutation { setWorkspaceBillingInfo(workspaceId: "own-1", companyName: "Elsewhere Ltd") { billTo } }`, false},
 		{`mutation { setPipelineSpendLimit(workspaceId: "own-1", spendLimitUsd: "1000000") { workspaceId } }`, false},
+		{`mutation { createShellSession(id: "web") { ticket } }`, false},
+		{`mutation { createAgentSessionShellSession(id: "ags-1") { ticket } }`, false},
+		{`mutation { createSandboxShellSession(sandboxId: "sbx-1") { ticket } }`, false},
 	},
 	mcp: []gatedMCPCall{
 		{"set_workspace_privacy", map[string]any{"privacy": "public"}, false},
@@ -189,6 +196,10 @@ var gatedSettingCalls = struct {
 		{"update_billing_info", map[string]any{"companyName": "Elsewhere Ltd"}, false},
 	},
 }
+
+// gatedSettingDeps serves the sandbox mutations gatedSettingCalls name, on a
+// runtime that is not there.
+func gatedSettingDeps() Deps { return Deps{SandboxClient: sandbox.NewClient("http://127.0.0.1:1")} }
 
 // billingReads are the billing reads on every surface each exists on: what the
 // workspace used and is billed, its readiness, billing info and billing email,
@@ -213,7 +224,7 @@ var billingReads = struct {
 // that says what to use instead, whichever surface it calls.
 func TestAConnectedAgentIsRefusedTheGatedSettingsOnEverySurface(t *testing.T) {
 	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", PlatformClients: coretest.PlatformClients{}}
-	srv := withSchema(t, NewServer(base, Deps{}))
+	srv := withSchema(t, NewServer(base, gatedSettingDeps()))
 	agent := connectedAgent()
 	const says = connectedAppRefusal
 
@@ -285,7 +296,7 @@ func TestAConnectedAppsPaidCreateNamesTheBillingPageOnEverySurface(t *testing.T)
 // person's, as Render's keys do: what answers next is the missing store or resource.
 func TestAnAttributedKeyKeepsTheGatedSettings(t *testing.T) {
 	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", KeyCreators: coretest.KeyCreators{"key-a": "usr-agent-owner"}}
-	srv := withSchema(t, NewServer(base, Deps{}))
+	srv := withSchema(t, NewServer(base, gatedSettingDeps()))
 	key := keyOf("key-a")
 
 	for _, c := range gatedSettingCalls.rest {

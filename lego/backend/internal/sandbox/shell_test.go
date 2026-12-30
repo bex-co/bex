@@ -24,7 +24,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/shellticket"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 )
@@ -118,4 +121,55 @@ type sensitiveDenyChecker struct{}
 
 func (sensitiveDenyChecker) Check(_ context.Context, _, relation, _ string) (bool, error) {
 	return relation != core.RelCanViewSensitive, nil
+}
+
+// The mint takes the export class (ADR012 §7) before it reads the sandbox: an
+// app a person connected over OAuth opens no shell and resumes nothing,
+// whatever its scopes, and accessShell answers it the denial. The person's
+// session, their API key and the bex CLI open one as before. The app's exec is
+// another operation, which this does not change.
+func TestASandboxShellTakesTheExportClass(t *testing.T) {
+	token := func(client string, scopes ...string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{
+			Subject: "id-a", Method: core.MethodOAuth2, Human: true, ClientID: client, CanonicalScopes: strings.Join(scopes, " "),
+		})
+	}
+	every := []string{core.ScopeRead, core.ScopeWrite, core.ScopeSensitive, core.ScopeCloudAgents}
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		says string // "" opens the shell
+	}{
+		"a connected app with every scope": {token("claude", every...), "apps connected with OAuth cannot do this"},
+		"a connected app with bex.write":   {token("claude", core.ScopeWrite), "apps connected with OAuth cannot do this"},
+		"a key with no recorded creator":   {keyIdentityCtx("key-old"), "no recorded creator"},
+		"the person's session":             {callerCtx(), ""},
+		"the person's API key":             {keyIdentityCtx("key-1"), ""},
+		"the bex CLI":                      {token("cli", core.ScopeRead, core.ScopeWrite, core.ScopeSensitive), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, sbx := newSSHFixture(t, "Paused", "900")
+			withShell(f)
+			f.svc.Workspace = fakeWorkspace{"id-a": "tea-a", "key-1": "tea-a", "key-old": "tea-a"}
+			f.svc.PlatformClients = coretest.PlatformClients{"cli": true}
+			f.svc.KeyCreators = coretest.KeyCreators{"key-1": "id-a", "key-old": ""}
+			access := f.svc.shellAccess(tc.ctx, Group{ID: "sbg-1", OwnerID: "tea-a"})
+			res := graphql.Do(graphql.Params{Schema: newGQLDriver(t, f.svc).schema, Context: tc.ctx,
+				RequestString: `mutation { createSandboxShellSession(sandboxId: "` + sbx + `") { ticket } }`})
+			if tc.says == "" {
+				if len(res.Errors) != 0 || !slices.Equal(f.os.lifecycleCalls(), []string{"resume os-1"}) || access.PermissionLevel != PermissionAllowed {
+					t.Fatalf("mint errors = %v, lifecycle %v, accessShell %+v; want a ticket on the resumed sandbox and ALLOWED", res.Errors, f.os.lifecycleCalls(), access)
+				}
+				return
+			}
+			if len(res.Errors) != 1 || !strings.Contains(res.Errors[0].Message, tc.says) {
+				t.Errorf("mint errors = %v, want one saying %q", res.Errors, tc.says)
+			}
+			if calls := f.os.lifecycleCalls(); len(calls) != 0 {
+				t.Errorf("a refused mint drove the lifecycle: %v", calls)
+			}
+			if access != deniedShell {
+				t.Errorf("accessShell = %+v, want the denial", access)
+			}
+		})
+	}
 }

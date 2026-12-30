@@ -19,6 +19,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -88,18 +90,19 @@ func runAppJobShells(t *testing.T, cl client.Client) {
 
 // TestEphemeralShellComposedServerGates (w38/m1051): through the composed
 // Server (Handler + NewServer wiring), POST /v1/services/{id}/ephemeral-shell:
-//   - enforces OpClassSensitive (write-only OAuth token refused with 403
-//     insufficient_token_scope requiring bex.sensitive);
+//   - holds a client bex provisioned to bex.sensitive beside its class's
+//     bex.write (403 insufficient_token_scope naming the one it lacks);
 //   - enforces {KeyServicesJobs, KeyServicesEnv} on scoped API keys;
 //   - enforces Protected Environment Admin-only via appsSvc.ProtectionGuard()
 //     wired into jobsSvc (Developer refused 403 with zero jobs/AppJobs; Admin
 //     succeeds 201), stripping non-Render codes on REST per w8/411;
 //   - accepts chunked/HTTP2 empty bodies (ContentLength == -1) with 201.
 func TestEphemeralShellComposedServerGates(t *testing.T) {
-	t.Run("OpClassSensitive refuses write-only OAuth token", func(t *testing.T) {
-		h, _, _ := scopedAPI(t, "identity-1", "dcr-client", "openid "+core.ScopeWrite,
-			[]string{bexResource}, map[string]bool{"dcr-client": false})
-		assertRESTInsufficientScope(t, do(t, h, http.MethodPost, "/v1/services/web/ephemeral-shell", testToken, ""), core.ScopeSensitive)
+	t.Run("a provisioned client needs both bex.write and bex.sensitive", func(t *testing.T) {
+		for held, missing := range map[string]string{core.ScopeWrite: core.ScopeSensitive, core.ScopeSensitive: core.ScopeWrite} {
+			h, _, _ := scopedAPI(t, "identity-1", "bex-cli", "openid "+held, []string{bexResource}, map[string]bool{"bex-cli": true})
+			assertRESTInsufficientScope(t, do(t, h, http.MethodPost, "/v1/services/web/ephemeral-shell", testToken, ""), missing)
+		}
 	})
 
 	t.Run("scoped API key requires both services.jobs and services.env.view", func(t *testing.T) {
@@ -116,6 +119,9 @@ func TestEphemeralShellComposedServerGates(t *testing.T) {
 			Workspace: fixedWorkspaceResolver{tenant: "tea-a"},
 			Authz:     allowAllChecker{},
 			KeyGrants: grants,
+			KeyCreators: coretest.KeyCreators{
+				"key-jobs-only": "user-1", "key-env-only": "user-1", "key-jobs-env": "user-1",
+			},
 		}
 		srv := NewServer(base, Deps{JobStore: jobStore})
 		srv.Jobs.ShellReadyTimeout = 5 * time.Second
@@ -166,6 +172,8 @@ func TestEphemeralShellComposedServerGates(t *testing.T) {
 				Namespace: "default",
 				Workspace: fixedWorkspaceResolver{tenant: ws},
 				Authz:     authz,
+				// testToken is a key with a recorded creator.
+				KeyCreators: coretest.KeyCreators{"client-1": "user-1"},
 			}
 			h, srv := serverWith(t, base, Deps{
 				Store:    protectedLifecycleStore{status: core.ProtectedStatusProtected},
@@ -213,6 +221,90 @@ func TestEphemeralShellComposedServerGates(t *testing.T) {
 			t.Fatalf("Admin create stored %d jobs, want 1", len(adminStore.jobs))
 		}
 	})
+}
+
+// TestServiceShellsTakeTheExportClassAcrossSurfaces drives every way to open a
+// service's shell through the composed Server: a web service's and a cron job's
+// ticket over REST and GraphQL, and an ephemeral shell over REST. No app a
+// person connected over OAuth opens one, as on Render, and a refused call leaves
+// no job row and no AppJob. The dashboard's session, the bex CLI, bex Desktop
+// and an API key with a recorded creator open every one.
+func TestServiceShellsTakeTheExportClassAcrossSurfaces(t *testing.T) {
+	const ws = "tea-a"
+	scoped := func(client string, platform bool, scopes ...string) core.Identity {
+		return core.Identity{
+			Subject: "user-1", Method: core.MethodOAuth2, Human: true, ClientID: client, PlatformClient: platform,
+			CanonicalScopes: strings.Join(scopes, " "), AcceptedAudience: bexResource,
+		}
+	}
+	const app = "FORBIDDEN: " + connectedAppRefusal
+	for name, tc := range map[string]struct {
+		id   core.Identity
+		says string // the refusal; "" opens the shell
+	}{
+		"a connected app with every scope":  {connectedAgent(), app},
+		"a connected app without bex.write": {scoped("claude", false, core.ScopeRead, core.ScopeSensitive), core.InsufficientScopeCode + ": "},
+		"a connected app without bex.sensitive": {
+			scoped("claude", false, core.ScopeRead, core.ScopeWrite), app},
+		"a key with no recorded creator": {keyOf("key-old"), "FORBIDDEN: this API key has no recorded creator"},
+		"the dashboard's session":        {sessionOf("user-1"), ""},
+		"the bex CLI":                    {scoped("429024F5E608930E2A65EF92591A25CC", true, core.ScopeRead, core.ScopeWrite, core.ScopeSensitive), ""},
+		"bex Desktop":                    {scoped("bex-desktop", true, core.ScopeRead, core.ScopeWrite, core.ScopeSensitive), ""},
+		"the person's API key":           {keyOf("key-1"), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			web, cron := releasedWeb(ws, ids.New(ids.Service)), releasedWeb(ws, ids.New(ids.Service))
+			cron.Name, cron.Spec.Type, cron.Spec.Schedule = "nightly", appv1alpha1.TypeCronJob, "0 * * * *"
+			cl := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(web, cron).
+				WithStatusSubresource(&appv1alpha1.AppJob{}).Build()
+			runAppJobShells(t, cl)
+			jobStore := &conformJobStore{jobs: map[string]store.Job{}}
+			srv := withSchema(t, NewServer(&core.Base{
+				Client: cl, Namespace: "default", Workspace: fixedWorkspaceResolver{tenant: ws}, Authz: allowAllChecker{},
+				PlatformClients: coretest.PlatformClients{"429024F5E608930E2A65EF92591A25CC": true, "bex-desktop": true, "bex-mobile": true},
+				KeyCreators:     coretest.KeyCreators{"key-1": "user-1", "key-old": ""},
+			}, Deps{JobStore: jobStore, ShellTicketSecret: []byte("test-shell-ticket-secret-32bytes!"), ShellWSURL: "wss://ssh.bex.co/shell"}))
+			srv.Jobs.ShellReadyTimeout = 5 * time.Second
+
+			answers := map[string]string{}
+			for call, path := range map[string]string{
+				"REST web shell-ticket":  web.Labels[core.LabelAppID] + "/shell-ticket",
+				"REST cron shell-ticket": cron.Labels[core.LabelAppID] + "/shell-ticket",
+				"REST ephemeral-shell":   web.Labels[core.LabelAppID] + "/ephemeral-shell",
+			} {
+				status, body := restAs(t, srv, tc.id, http.MethodPost, "/v1/services/"+path, "")
+				answers[call] = fmt.Sprintf("%v: %v", body["code"], body["message"])
+				if (status == http.StatusCreated) != (tc.says == "") || (status == http.StatusForbidden) != (tc.says != "") {
+					t.Errorf("%s = %d %v", call, status, body)
+				}
+			}
+			for call, id := range map[string]string{"GraphQL web": web.Labels[core.LabelAppID], "GraphQL cron": cron.Labels[core.LabelAppID]} {
+				out := graphqlDo(t, srv, tc.id, `mutation { createShellSession(id: "`+id+`") { ticket } }`)
+				answers[call] = graphqlCode(out) + ": " + graphqlMessage(out)
+				if (out["errors"] == nil) != (tc.says == "") {
+					t.Errorf("%s = %v", call, out)
+				}
+			}
+			for call, answer := range answers {
+				if tc.says != "" && !strings.HasPrefix(answer, tc.says) {
+					t.Errorf("%s = %q, want %q", call, answer, tc.says)
+				}
+			}
+
+			// The ephemeral shell and each cron ticket start one instance.
+			want := 3
+			if tc.says != "" {
+				want = 0
+			}
+			var appJobs appv1alpha1.AppJobList
+			if err := cl.List(context.Background(), &appJobs); err != nil {
+				t.Fatal(err)
+			}
+			if len(jobStore.jobs) != want || len(appJobs.Items) != want {
+				t.Errorf("%d job rows and %d AppJobs, want %d of each", len(jobStore.jobs), len(appJobs.Items), want)
+			}
+		})
+	}
 }
 
 // TestCreateJobScopesAcrossSurfaces holds a one-off job's create to the scopes
@@ -395,6 +487,8 @@ func TestJobsAndShellsBillingGatesAcrossSurfaces(t *testing.T) {
 				Namespace: "default",
 				Workspace: fixedWorkspaceResolver{tenant: ws},
 				Authz:     allowAllChecker{},
+				// testToken is a key with a recorded creator.
+				KeyCreators: coretest.KeyCreators{"client-1": "user-1"},
 			}
 			tc.wire(base)
 			h, srv := serverWith(t, base, Deps{

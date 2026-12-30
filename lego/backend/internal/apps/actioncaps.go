@@ -84,9 +84,11 @@ func (s *Service) shellPrecondition(ctx context.Context, a *appv1alpha1.App) str
 // requireUnprotected's own fresh workspace-manage check (core.RestrictedDecision,
 // w4/m578). So does shell, the permission CreateShellSession and native SSH
 // open with (can_view_sensitive), so a client can say only an Admin may before
-// it mints a ticket (w4/726); the row additionally names the blocker the verb
-// would refuse with (shellPrecondition), since sshAddress advertises the dial
-// string even before the first release is live. Toggling maintenance mode reads the
+// it mints a ticket (w4/726), and it reads the caller class the mint refuses
+// (AuthorizeExportClass), so an app connected with OAuth sees it denied; the
+// row additionally names the blocker the verb would refuse with
+// (shellPrecondition), since sshAddress advertises the dial string even before
+// the first release is live. Toggling maintenance mode reads the
 // same way on a web service, with SetMaintenanceMode's permission (can_create,
 // a service setting since w9/m619), so a Contributor sees the switch disabled
 // and a Developer on a protected member sees it disabled for the reason the
@@ -233,6 +235,12 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	// follows the same gates; it has no disk.
 	if sshTypeHasInstances(typ) || typ == appv1alpha1.TypeCronJob {
 		shellBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), ShellKeyActions...)
+		if shellBase.Allowed() {
+			// The mint opens with this gate. The row leaves out the gate's
+			// fresh introspection of the bearer: clients poll it, and the mint
+			// still asks.
+			shellBase = core.ClassifyDecision(s.AuthorizeExportClass(core.WithFreshBearerValidator(ctx, nil)))
+		}
 		shell, _ := core.RestrictedDecision("shell", shellBase, protected, admin)
 		shellPre := ""
 		if shell.Allowed() {

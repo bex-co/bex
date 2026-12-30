@@ -31,8 +31,9 @@ import (
 //	MCP <tool name>
 type apiAction struct {
 	// class is what a delegated OAuth token's scopes must reach: core.OpClassRead,
-	// OpClassWrite, OpClassSensitive (a secret's value, a customer's data, or a shell
-	// that reads them) or OpClassMint (a durable credential or membership).
+	// OpClassWrite, OpClassSensitive (a secret's value or a customer's data) or
+	// OpClassMint (what no app a person connected over OAuth may do: issue a durable
+	// credential or membership, open a shell; ADR012 § 7).
 	class string
 	// writeScope marks a read whose verb asks for a role relation that also gates
 	// writes (core.RelCanOperate, RelCanCreate, RelCanManage and the like): a token
@@ -200,9 +201,11 @@ var apiActions = []apiAction{
 		"REST POST /v1/services/{id}/custom-domains/{name}/verify", "GQL Mutation.verifyCustomDomain", "MCP verify_custom_domain",
 	}},
 	// A shell reads every variable and secret file, so it needs services.env.view beside
-	// services.jobs (w33/m974). Its ticket is sensitive (a shell is printenv,
-	// can_view_sensitive), not mint: it is short-lived, not a durable credential.
-	{class: core.OpClassSensitive, key: []core.KeyAction{core.KeyServicesJobs, core.KeyServicesEnv}, ops: []string{
+	// services.jobs (w33/m974). Its ticket lasts 90 seconds and the shell it opens has no
+	// time limit, so an app a person connected over OAuth mints none, as on Render: the
+	// verbs take the export class (ADR012 § 7), and ask can_view_sensitive (a shell is
+	// printenv), which holds bex's own clients to bex.sensitive beside bex.write.
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyServicesJobs, core.KeyServicesEnv}, ops: []string{
 		"REST POST /v1/services/{id}/ephemeral-shell", "REST POST /v1/services/{id}/shell-ticket", "GQL Mutation.createShellSession",
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyServicesView}, ops: []string{"REST GET /v1/services/{id}/headers", "MCP list_static_headers"}},
@@ -858,10 +861,9 @@ var apiActions = []apiAction{
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
 		"REST POST /v1/agent-sessions/{id}/queued-messages/{messageId}/move", "GQL Mutation.moveQueuedAgentSessionMessage", "MCP move_agent_session_queued_message",
 	}},
-	// A session's Terminal ticket (w10/m615) is a service's shell ticket into its sandbox.
-	// Its mint may start the sandbox, which Resume's own can_operate check holds to the
-	// write capability.
-	{class: core.OpClassSensitive, key: []core.KeyAction{core.KeyAgentsManage, core.KeySandboxesExec}, ops: []string{
+	// A session's Terminal ticket (w10/m615) is a service's shell ticket into its sandbox,
+	// with the same class. Its mint may start the sandbox, through Resume's own checks.
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyAgentsManage, core.KeySandboxesExec}, ops: []string{
 		"REST POST /v1/agent-sessions/{id}/shell-ticket", "GQL Mutation.createAgentSessionShellSession",
 	}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
@@ -990,8 +992,8 @@ var apiActions = []apiAction{
 	// filesystems): sandbox.Service.create asks it, since it depends on the body.
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeySandboxesManage}, ops: []string{"REST POST /v1/sandboxes", "GQL Mutation.createSandbox", "MCP spawn_sandbox"}},
 	// Command execution, file transfer, stopping an execution and capturing a snapshot are
-	// arbitrary code, file access and the root filesystem: sensitive, as a shell ticket
-	// is, and not mint (w33/m1061).
+	// arbitrary code, file access and the root filesystem: sensitive, and not mint
+	// (w33/m1061).
 	{class: core.OpClassSensitive, key: []core.KeyAction{core.KeySandboxesExec}, ops: []string{
 		"REST POST /v1/sandboxes/{id}/exec", "REST POST /v1/sandboxes/{id}/runs/{operation}/token", "MCP sandbox_exec",
 	}},
@@ -1022,8 +1024,9 @@ var apiActions = []apiAction{
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeySharedFilesystemsView}, ops: []string{"REST GET /v1/shared-filesystems"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeySharedFilesystemsCreate}, ops: []string{"REST POST /v1/shared-filesystems"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeySharedFilesystemsDelete}, ops: []string{"REST DELETE /v1/shared-filesystems/{sharedFilesystemId}"}},
-	// A shell runs commands in the sandbox, as its exec does (w8-routine/m991).
-	{class: core.OpClassSensitive, key: []core.KeyAction{core.KeySandboxesExec}, ops: []string{"GQL Mutation.createSandboxShellSession"}},
+	// A shell runs commands in the sandbox, as its exec does (w8-routine/m991), and takes
+	// the class of a service's shell ticket.
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeySandboxesExec}, ops: []string{"GQL Mutation.createSandboxShellSession"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyProjectsMove}, ops: []string{"GQL Mutation.setSandboxGroupEnvironment", "MCP set_sandbox_group_environment"}},
 
 	// --- Git ---

@@ -157,14 +157,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+base+"/{id}/ephemeral-shell", func(w http.ResponseWriter, r *http.Request) {
 		serviceID := r.PathValue("id")
 		// Authorize before decoding the optional JSON body so an unauthorized
-		// caller or missing service gets 403/404 instead of 400. The As seam
-		// keeps the audit verb jobs.CreateEphemeralShell.
-		a, err := s.AuthorizeAppAs(r.Context(), "jobs.CreateEphemeralShell", core.RelCanViewSensitive, serviceID)
+		// caller or missing service gets 403/404 instead of 400.
+		a, err := s.authorizeEphemeralShell(r.Context(), serviceID)
 		if err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		if err := s.authorizeEphemeralShell(r.Context(), a); err != nil {
 			core.WriteErr(w, err)
 			return
 		}

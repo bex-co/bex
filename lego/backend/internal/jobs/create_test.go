@@ -43,6 +43,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -260,7 +261,13 @@ func newJobsHarness(t *testing.T, authz core.Checker, change func(*appv1alpha1.A
 				return err
 			},
 		}).Build()
-	h.svc = &Service{Base: &core.Base{Authz: authz, Client: h.cl, Namespace: jobsWorkspace}, Store: h.store, EventFacts: h.facts}
+	h.svc = &Service{Base: &core.Base{
+		Authz: authz, Client: h.cl, Namespace: jobsWorkspace,
+		// "cli" is a client bex provisioned, "key-1" a key user-a made and
+		// "key-old" one with no recorded creator.
+		PlatformClients: coretest.PlatformClients{"cli": true},
+		KeyCreators:     coretest.KeyCreators{"key-1": "user-a", "key-old": ""},
+	}, Store: h.store, EventFacts: h.facts}
 	h.mux = http.NewServeMux()
 	h.svc.RegisterREST(h.mux)
 	return h

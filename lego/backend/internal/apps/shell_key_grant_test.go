@@ -88,6 +88,7 @@ func TestShellMintRefusesAKeyWithoutEnvView(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				a := tc.app()
 				svc, _ := newService(&recordingStore{}, a)
+				shellCallers(svc.Base)
 				svc.Workspace = fakeWorkspace{"key-1": a.Labels[core.LabelTenant]}
 				svc.KeyGrants = jobsOnly
 

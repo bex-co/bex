@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -190,7 +191,9 @@ func TestProtectedLifecycleVerbsRefuseADeveloperWithTheCode(t *testing.T) {
 		for _, labels := range []map[string]string{web.Labels, db.Labels, kv.Labels} {
 			labels[core.LabelEnvironment] = "env-1"
 		}
-		base := &core.Base{Client: fakeClient(web, db, kv), Namespace: "default", Workspace: twoWorkspaceResolver{}, Authz: developerChecker{}}
+		base := &core.Base{Client: fakeClient(web, db, kv), Namespace: "default", Workspace: twoWorkspaceResolver{}, Authz: developerChecker{},
+			// A shell takes the export class: a key with a recorded creator.
+			KeyCreators: coretest.KeyCreators{"client-1": "user-1"}}
 		handler, srv := serverWith(t, base, Deps{DeployStore: &conformDeployStore{}, Store: protectedLifecycleStore{status: core.ProtectedStatusProtected}})
 		return handler, srv, web.Labels[core.LabelAppID], db.Name, kv.Name
 	}
