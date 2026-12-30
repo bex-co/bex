@@ -258,8 +258,25 @@ func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.Ac
 	}
 	workspace := core.WorkspaceObject(g.TenantID)
 	keyGrant := s.KeyGrantIntersector(ctx)
-	protected := sync.OnceValues(func() (bool, error) { return s.valuesProtected(ctx, g) })
 	admin := sync.OnceValue(func() error { return s.AuthorizeFreshOn(ctx, core.RelCanManage, workspace) })
+	// The verbs judge protection in two reads (requireValuesAdmin, and
+	// requireGroupAdmin then requireLinkedServicesAdmin for delete): g's own
+	// environment first — a failed read there refuses even an Admin — then
+	// the linked services', which an Admin's call never pays
+	// (requireLinkedServicesAdmin short-circuits on the role). Mirror that
+	// order here, or a workspace group's rows read unavailable on a failed
+	// protection read an Admin's verb never makes.
+	protected := sync.OnceValues(func() (bool, error) {
+		own, err := core.EnvironmentProtected(ctx, s.Protection, g.EnvironmentID)
+		if err != nil || own {
+			return own, err
+		}
+		if admin() == nil {
+			return false, nil
+		}
+		linked, err := s.protectedLinkEnvironment(ctx, g)
+		return linked != "", err
+	})
 	create := s.CanDecisionOn(ctx, core.RelCanCreate, workspace)
 	viewBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyEnvGroupsValues)
 	view, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, viewBase, protected, admin)
