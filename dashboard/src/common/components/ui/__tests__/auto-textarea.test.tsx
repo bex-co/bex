@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoTextarea } from "@/common/components/ui/auto-textarea";
@@ -68,6 +69,50 @@ describe("AutoTextarea's fitted height (w1/190)", () => {
   it("leaves the height alone where nothing is laid out", () => {
     scrollHeight = 0;
     expect(field("value").style.height).toBe("");
+  });
+});
+
+describe("AutoTextarea's rows on the server (w3-routine/321)", () => {
+  // Nothing is measured there, so `rows` is the height of the first paint. At
+  // one row, a ten-line command pushed the page down 180 px as it hydrated.
+  const lines = (count: number, lineBreak = "\n") =>
+    Array.from({ length: count }, (_, i) => `line ${i + 1}`).join(lineBreak);
+  const rows = (props: ComponentProps<typeof AutoTextarea>) => {
+    const template = document.createElement("template");
+    template.innerHTML = renderToStaticMarkup(
+      <AutoTextarea onChange={() => {}} {...props} />,
+    );
+    return template.content.querySelector("textarea")!.rows;
+  };
+
+  it.each([
+    ["an empty value", "", 1],
+    ["one line", lines(1), 1],
+    ["five lines", lines(5), 5],
+    ["five lines broken as on Windows", lines(5, "\r\n"), 5],
+    ["a line and the empty one after it", "one\n", 2],
+    ["more lines than it grows to", lines(12), 10],
+  ])("draws %s", (_, value, expected) => {
+    expect(rows({ value })).toBe(expected);
+  });
+
+  it("stops at the caller's maxRows", () => {
+    expect(rows({ value: lines(5), maxRows: 3 })).toBe(3);
+  });
+
+  it("draws one row for an uncontrolled field", () => {
+    expect(rows({})).toBe(1);
+  });
+
+  it("follows the value as lines are deleted, so the fit can shrink", () => {
+    const field = (value: string) => (
+      <AutoTextarea aria-label="Value" value={value} onChange={() => {}} />
+    );
+    const { rerender } = render(field(lines(5)));
+    rerender(field(lines(2)));
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Value" }).rows,
+    ).toBe(2);
   });
 });
 

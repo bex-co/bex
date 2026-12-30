@@ -3,8 +3,8 @@ import * as React from "react";
 import { cn } from "@/common/lib/utils/utils.ts";
 
 /**
- * A one-row textarea that grows with its content, shaped to look exactly like
- * `Input` while single-line.
+ * A textarea as tall as its content, shaped to look exactly like `Input` while
+ * single-line.
  *
  * Env values are the reason it exists (w2/m95 t002): every value field used to
  * be an `<input>`, and the browser flattens a pasted line break into a space
@@ -18,6 +18,9 @@ import { cn } from "@/common/lib/utils/utils.ts";
  * that need true secrecy should not render the value at all.
  */
 export const AUTO_TEXTAREA_MAX_ROWS = 10;
+
+/** Every break a textarea draws as a new line. */
+const LINE_BREAK = /\r\n?|\n/;
 
 export function AutoTextarea({
   className,
@@ -71,7 +74,11 @@ export function AutoTextarea({
     <textarea
       {...props}
       ref={ref}
-      rows={1}
+      // The height before `fit` runs, which on a full load is the server's
+      // first paint: one row for a value of ten lines pushed everything below
+      // it down once the script ran (w3-routine/321). It follows the value
+      // because `fit` measures down to it.
+      rows={String(value ?? "").split(LINE_BREAK, maxRows).length}
       value={value}
       onChange={(event) => {
         onChange?.(event);
