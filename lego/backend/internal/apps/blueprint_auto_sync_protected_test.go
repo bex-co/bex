@@ -1104,9 +1104,6 @@ func TestASecretAServiceRunsWithTakesAnAdminOnce(t *testing.T) {
 		setup func(t *testing.T, w *pushWorkspace)
 		file  string
 		names []string
-		// developer: a Developer's own apply is not refused, as they may read
-		// the variable where it is.
-		developer bool
 	}{
 		"copying a group's variable": {setup: helperLinks("common"), file: copyOf("LEVEL"), names: []string{copies, group}},
 		"copying a group's variable, linked for the next deploy": {
@@ -1128,8 +1125,8 @@ func TestASecretAServiceRunsWithTakesAnAdminOnce(t *testing.T) {
 			},
 			file: copyOf("LEVEL"), names: []string{copies, group},
 		},
-		"copying a Postgres's connection string":  {setup: helperRuns(ordersURL), file: copyOf("DATABASE_URL"), names: []string{copies, postgres}, developer: true},
-		"copying a Key Value's connection string": {setup: helperRuns(sessionsURL), file: copyOf("CACHE_URL"), names: []string{copies, keyValue}, developer: true},
+		"copying a Postgres's connection string":  {setup: helperRuns(ordersURL), file: copyOf("DATABASE_URL"), names: []string{copies, postgres}},
+		"copying a Key Value's connection string": {setup: helperRuns(sessionsURL), file: copyOf("CACHE_URL"), names: []string{copies, keyValue}},
 		"managing a service that links a group":   {setup: helperLinks("common"), file: webFile("helper", "a:1"), names: []string{adopts, group}},
 		"managing a service that links a group, unchanged": {
 			setup: helperLinks("common"), file: webFile("helper", "nginx:1"), names: []string{adopts, group},
@@ -1150,37 +1147,173 @@ func TestASecretAServiceRunsWithTakesAnAdminOnce(t *testing.T) {
 			w := newPushWorkspace(t)
 			tc.setup(t, w)
 			w.pushWaitsForAnAdmin(t, tc.file, tc.names...)
-			if tc.developer {
-				if err := w.manualSync("dev", tc.file); err != nil {
-					t.Fatalf("a Developer's Manual sync = %v, want applied", err)
-				}
-			} else {
-				w.developerWaitsForAnAdmin(t, tc.file)
-				w.mustSyncAsAdmin(t, tc.file)
-			}
+			w.developerWaitsForAnAdmin(t, tc.file)
+			w.mustSyncAsAdmin(t, tc.file)
 			w.mustPush(t, strings.ReplaceAll(tc.file, "a:1", "a:2"))
+		})
+	}
+}
+
+// Each way a member applies a file under a Blueprint takes an Admin for a copy
+// of a variable that holds a protected datastore's credential. Once one has
+// made the copy, a Developer's own applies keep it.
+func TestACopiedCredentialTakesAnAdminOnce(t *testing.T) {
+	url := copyOf("COPIED", "helper", "DATABASE_URL")
+	file := webFile("web", "a:1", url)
+	setup := func(t *testing.T) *pushWorkspace {
+		t.Helper()
+		w := newPushWorkspace(t)
+		helperRuns(ordersURL)(t, w)
+		return w
+	}
+	t.Run("a Manual sync", func(t *testing.T) {
+		w := setup(t)
+		w.refusedUnrecorded(t, "a Developer's Manual sync", func() error { return w.manualSync("dev", file) })
+		w.mustSyncAsAdmin(t, file)
+		for who, again := range map[string]string{
+			"unchanged":              file,
+			"with a new image":       webFile("web", "a:2", url),
+			"into a second service":  webFile("web", "a:2", url) + webEntry("  ", "worker", "a:2", url),
+			"beside another service": webFile("web", "a:3", url) + webEntry("  ", "other", "a:3"),
+		} {
+			if err := w.manualSync("dev", again); err != nil {
+				t.Errorf("a Developer's Manual sync of the copy, %s = %v, want applied", who, err)
+			}
+		}
+		w.mustPush(t, webFile("web", "a:4", url))
+	})
+	t.Run("a file the member supplies", func(t *testing.T) {
+		w := setup(t)
+		supply := func(subject string) error {
+			_, err := w.svc.SyncBlueprint(asMember(subject), pushTestBlueprint, "tea-a", file, "", nil)
+			return err
+		}
+		w.refusedUnrecorded(t, "a Developer's own file", func() error { return supply("dev") })
+		for _, subject := range []string{"admin", "dev"} {
+			if err := supply(subject); err != nil {
+				t.Fatalf("the own file of %s = %v, want applied", subject, err)
+			}
+		}
+	})
+	t.Run("a create", func(t *testing.T) {
+		w := setup(t)
+		w.refusedUnrecorded(t, "a Developer's create", func() error { return w.create("dev", file) })
+		if err := w.create("admin", file); err != nil {
+			t.Fatalf("an Admin's create = %v, want applied", err)
+		}
+	})
+	t.Run("an approval", func(t *testing.T) {
+		w := setup(t)
+		w.svc.GitFetcher = fakeBlueprintFetcher{contents: file}
+		w.adminApproves(t)
+		if err := w.manualSync("dev", file); err != nil {
+			t.Fatalf("a Developer's Manual sync after it = %v, want applied", err)
+		}
+	})
+	t.Run("a deploy", func(t *testing.T) {
+		w := setup(t)
+		deploy := func(subject, repo string) error {
+			_, err := w.svc.DeployStack(asMember(subject), DeployRequest{OwnerID: "tea-a", Repo: repo, Branch: "main", Manifest: file})
+			return err
+		}
+		w.refusedUnrecorded(t, "a Developer's deploy that registers a Blueprint", func() error { return deploy("dev", otherRepo) })
+		if err := deploy("admin", otherRepo); err != nil {
+			t.Fatalf("an Admin's deploy = %v, want applied", err)
+		}
+		if err := deploy("dev", otherRepo); err != nil {
+			t.Fatalf("a Developer's deploy after it = %v, want applied", err)
+		}
+		w = setup(t)
+		if err := deploy("dev", ""); err != nil {
+			t.Fatalf("a Developer's deploy under no Blueprint = %v, want applied", err)
+		}
+	})
+}
+
+// A Developer's Manual sync copies what is no Admin's to decide, whatever else
+// the service it copies from runs with.
+func TestADeveloperCopiesWhatNeedsNoAdmin(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(t *testing.T, w *pushWorkspace)
+		file  string
+	}{
+		"a service's own variable": {setup: helperRuns(ordersURL, sessionsURL), file: webFile("web", "a:1", copyOf("COPIED", "helper", "TOKEN"))},
+		"a protected datastore's address": {
+			setup: helperRuns(ordersURL, `{key: DB_HOST, fromDatabase: {name: orders, property: host}}`), file: webFile("web", "a:1", copyOf("COPIED", "helper", "DB_HOST")),
+		},
+		"the credential of a datastore that is not protected": {
+			setup: helperRuns(ordersURL, `{key: PLAIN_URL, fromDatabase: {name: plain, property: connectionString}}`), file: webFile("web", "a:1", copyOf("COPIED", "helper", "PLAIN_URL")),
+		},
+		"the credential of a datastore the Blueprint manages": {
+			setup: func(t *testing.T, w *pushWorkspace) {
+				helperRuns(ordersURL)(t, w)
+				managesInProduction(t, w)
+			},
+			file: productionDatastores + webFile("web", "a:1", copyOf("COPIED", "helper", "DATABASE_URL")),
+		},
+		"the credential of a datastore a service of the Blueprint reads": {
+			setup: func(t *testing.T, w *pushWorkspace) {
+				helperRuns(ordersURL)(t, w)
+				w.mustSyncAsAdmin(t, webFile("reader", "a:1", ordersURL))
+			},
+			file: webFile("web", "a:1", copyOf("COPIED", "helper", "DATABASE_URL")),
+		},
+		"a variable of a service the Blueprint manages": {
+			setup: func(t *testing.T, w *pushWorkspace) {
+				helperRuns(ordersURL)(t, w)
+				w.mustSyncAsAdmin(t, webFile("helper", "a:1", ordersURL))
+			},
+			file: webFile("web", "a:1", copyOf("COPIED", "helper", "DATABASE_URL")),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPushWorkspace(t)
+			tc.setup(t, w)
+			if err := w.manualSync("dev", tc.file); err != nil {
+				t.Fatalf("a Developer's Manual sync = %v, want applied", err)
+			}
+			if _, copied := w.stored(t, "web")["COPIED"]; !copied {
+				t.Error("web runs without the copy")
+			}
 		})
 	}
 }
 
 // A Developer reads the refusal in the same words on every surface, for a
 // Manual sync and for an approval: what they may not do, why, and who can.
-func TestTheRefusalToAdoptAServiceReadsTheSameOnEverySurface(t *testing.T) {
-	const want = `only workspace Admins can put service "helper", which runs with the secrets of env group "common" linked to a service in the protected environment "shop / production", under this Blueprint: one must sync it once`
-	for _, surface := range blueprintSurfaceNames {
-		w := newPushWorkspace(t)
-		helperLinks("common")(t, w)
-		w.svc.GitFetcher = fakeBlueprintFetcher{contents: webFile("helper", "a:1")}
-		for verb, surfaces := range map[string]blueprintSurfaces{"sync": syncSurfaces, "approve": approveSurfaces} {
-			if verb == "approve" {
-				if _, err := w.svc.PlanBlueprint(asMember("dev"), pushTestBlueprint, "tea-a"); err != nil {
-					t.Fatal(err)
+func TestTheRefusalOfASecretAServiceRunsWithReadsTheSameOnEverySurface(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup      func(t *testing.T, w *pushWorkspace)
+		file, want string
+	}{
+		"adopting a service": {
+			setup: helperLinks("common"),
+			file:  webFile("helper", "a:1"),
+			want:  `only workspace Admins can put service "helper", which runs with the secrets of env group "common" linked to a service in the protected environment "shop / production", under this Blueprint: one must sync it once`,
+		},
+		"copying a variable": {
+			setup: helperRuns(ordersURL),
+			file:  webFile("web", "a:1", copyOf("COPIED", "helper", "DATABASE_URL")),
+			want:  `only workspace Admins can let this Blueprint copy from service "helper" the secrets of database "orders" in the protected environment "shop / production": one must sync it once`,
+		},
+	} {
+		for _, surface := range blueprintSurfaceNames {
+			t.Run(name+" on "+surface, func(t *testing.T) {
+				w := newPushWorkspace(t)
+				tc.setup(t, w)
+				w.svc.GitFetcher = fakeBlueprintFetcher{contents: tc.file}
+				for verb, surfaces := range map[string]blueprintSurfaces{"sync": syncSurfaces, "approve": approveSurfaces} {
+					if verb == "approve" {
+						if _, err := w.svc.PlanBlueprint(asMember("dev"), pushTestBlueprint, "tea-a"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					got := surfaces.call(t, w.svc, asMember("dev"), surface, pushTestBlueprint, nil)
+					if !strings.Contains(strings.ReplaceAll(got, `\"`, `"`), tc.want) {
+						t.Errorf("%s = %q, want %q", verb, got, tc.want)
+					}
 				}
-			}
-			got := surfaces.call(t, w.svc, asMember("dev"), surface, pushTestBlueprint, nil)
-			if !strings.Contains(strings.ReplaceAll(got, `\"`, `"`), want) {
-				t.Errorf("%s %s = %q, want %q", surface, verb, got, want)
-			}
+			})
 		}
 	}
 }

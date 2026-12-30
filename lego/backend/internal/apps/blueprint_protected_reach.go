@@ -37,11 +37,12 @@ import (
 // (requireReadableDatastoreRefs, requireReadableCopies) and the groups it links
 // theirs to link (requireLinkableGroups), and putting a resource of a protected
 // environment under a Blueprint takes an Admin, since every later push may
-// then change it. A push has no member to ask: it keeps what the Blueprint
-// already manages or uses, and adds to a protected environment where the
-// Blueprint already manages something. Whatever it would newly take over or read
-// in one, move out of one, or place first in one waits for one Manual sync by an
-// Admin.
+// then change it. So does the first copy of a variable that holds the credential
+// of a datastore there, since every later push keeps it. A push has no member to
+// ask: it keeps what the Blueprint already manages or uses, and adds to a
+// protected environment where the Blueprint already manages something. Whatever
+// it would newly take over or read in one, move out of one, or place first in
+// one waits for one Manual sync by an Admin.
 //
 // An existing service or build source counts for the secrets it runs with too,
 // wherever it is: declaring it takes over its env groups and datastore
@@ -76,6 +77,11 @@ func (s *Service) requireStackReach(ctx context.Context, st parsedStack, bluepri
 		}
 		reached = declared
 	}
+	copied, err := r.copied(ctx)
+	if err != nil {
+		return err
+	}
+	reached = append(reached, copied...)
 	if r.push {
 		referenced, err := r.referenced(ctx)
 		if err != nil {
@@ -319,9 +325,9 @@ func (r *stackReach) rowEnvironment(ctx context.Context, app *appv1alpha1.App) (
 	return ids.EnvironmentStorageID(stored), err
 }
 
-// referenced is each secret the file reads from a live resource it neither
-// declares nor, by its Blueprint, manages: a datastore's credentials, a linked
-// group's variables, a variable copied from a service and what gives it.
+// referenced is each secret the file reads by naming a live resource that it
+// neither declares nor, by its Blueprint, manages: a datastore's credentials, a
+// linked group's variables.
 func (r *stackReach) referenced(ctx context.Context) ([]reachedResource, error) {
 	var out []reachedResource
 	databases, keyValues := undeclaredBlueprintRefs(r.st)
@@ -362,6 +368,16 @@ func (r *stackReach) referenced(ctx context.Context) ([]reachedResource, error) 
 			}
 			out = append(out, groups...)
 		}
+	}
+	return out, nil
+}
+
+// copied is what gives each variable the file copies from a live service that it
+// neither declares nor, by its Blueprint, manages, and for a push that service
+// too: the copy's own read asks a member for it (requireReadableCopies).
+func (r *stackReach) copied(ctx context.Context) ([]reachedResource, error) {
+	var out []reachedResource
+	for _, svc := range r.st.envDeclarations() {
 		for _, c := range svc.generatedCopies {
 			if _, declared := parsedBlueprintService(r.st, c.source); declared {
 				continue
@@ -375,8 +391,10 @@ func (r *stackReach) referenced(ctx context.Context) ([]reachedResource, error) 
 				continue
 			}
 			use := copyUse(source, c.sourceKey)
-			out = append(out, reachedResource{kind: BlueprintResourceService, name: c.source,
-				environmentID: source.Labels[core.LabelEnvironment], app: source, use: use})
+			if r.push {
+				out = append(out, reachedResource{kind: BlueprintResourceService, name: c.source,
+					environmentID: source.Labels[core.LabelEnvironment], app: source, use: use})
+			}
 			suppliers, err := r.suppliers(ctx, c, services)
 			if err != nil {
 				return nil, err
@@ -416,7 +434,8 @@ func (r *stackReach) runsWith(ctx context.Context, app *appv1alpha1.App) ([]reac
 }
 
 // suppliers is the env group or the datastore that gives the variable c copies
-// from a service of apps, none when it is a setting of the service's own.
+// from a service of apps, none when it is a setting of the service's own. For a
+// member it is the datastore alone: the copy's own read asks for the group.
 func (r *stackReach) suppliers(ctx context.Context, c generatedCopy, apps map[string]*appv1alpha1.App) ([]reachedResource, error) {
 	var out []reachedResource
 	for _, e := range apps[c.source].Spec.Env {
@@ -428,6 +447,9 @@ func (r *stackReach) suppliers(ctx context.Context, c generatedCopy, apps map[st
 			return nil, err
 		}
 		out = append(out, datastores...)
+	}
+	if !r.push {
+		return out, nil
 	}
 	if err := r.readGroups(ctx); err != nil {
 		return nil, err
@@ -735,6 +757,9 @@ func (r *stackReach) refusal(ctx context.Context, res reachedResource) error {
 	switch {
 	case !r.push:
 		msg = "only workspace Admins can put " + what + " under this Blueprint"
+		if res.copiedFrom != "" {
+			msg = "only workspace Admins can let this Blueprint copy from " + res.copiedFrom + " the secrets of " + what
+		}
 		if r.blueprintID != "" {
 			msg += ": one must sync it once"
 		}
