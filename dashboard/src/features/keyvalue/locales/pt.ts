@@ -105,8 +105,9 @@ const ptKeyValue: Record<string, string> = {
   "keyvalue.internalAuthEnable": "Ativar autenticação interna",
   "keyvalue.internalAuthConfirmBody":
     "Depois de ativada, todas as conexões internas com esta instância Key Value devem incluir as credenciais de autenticação na string de conexão. Esta ação é irreversível.",
-  "keyvalue.internalAuthConfirmUpdate":
-    "{breaks} Os serviços vinculados adotam a nova URL no próximo deploy; atualize os demais clientes para a URL mostrada nas informações de conexão.",
+  "keyvalue.internalAuthConfirmPrevent":
+    "{breaks} Para evitar interrupções nas suas conexões existentes, siga {steps} antes de ativar.",
+  "keyvalue.internalAuthConfirmSteps": "estas etapas",
   "keyvalue.internalAuthConfirmBreaks":
     "As conexões existentes sem autenticação deixarão de funcionar.",
   "keyvalue.internalAuthConfirmReconnect":

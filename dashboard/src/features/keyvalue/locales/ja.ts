@@ -107,8 +107,9 @@ const jaKeyValue: Record<string, string> = {
   "keyvalue.internalAuthEnable": "内部認証を有効にする",
   "keyvalue.internalAuthConfirmBody":
     "有効にすると、この Key Value インスタンスへのすべての内部接続で、接続文字列に認証情報を含める必要があります。この操作は元に戻せません。",
-  "keyvalue.internalAuthConfirmUpdate":
-    "{breaks}リンクされたサービスは次回のデプロイで新しい URL に切り替わります。その他のクライアントは、接続情報に表示される URL に更新してください。",
+  "keyvalue.internalAuthConfirmPrevent":
+    "{breaks}既存の接続が中断しないように、有効にする前に{steps}に従ってください。",
+  "keyvalue.internalAuthConfirmSteps": "こちらの手順",
   "keyvalue.internalAuthConfirmBreaks":
     "認証なしの既存の接続は機能しなくなります。",
   "keyvalue.internalAuthConfirmReconnect":

@@ -353,16 +353,21 @@ const enKeyValue: Record<string, TranslationEntry> = {
     description:
       "Enable Internal Authentication dialog: its first paragraph (Render's words, w6/491)",
   },
-  "keyvalue.internalAuthConfirmUpdate": {
+  "keyvalue.internalAuthConfirmPrevent": {
     message:
-      "{breaks} Linked services get the new URL on their next deploy; update any other client to the URL shown in the connection info.",
+      "{breaks} To prevent disruption to your existing connections, follow {steps} before enabling.",
     description:
-      "Enable Internal Authentication dialog: its second paragraph; {breaks} is keyvalue.internalAuthConfirmBreaks, in bold (w6/491)",
+      "Enable Internal Authentication dialog: its second paragraph (Render's words, w6/521); {breaks} is keyvalue.internalAuthConfirmBreaks, in bold, and {steps} is keyvalue.internalAuthConfirmSteps",
+  },
+  "keyvalue.internalAuthConfirmSteps": {
+    message: "these steps",
+    description:
+      "The {steps} of keyvalue.internalAuthConfirmPrevent, linking bex's docs on moving clients to the password first, as Render's links its own (w6/521)",
   },
   "keyvalue.internalAuthConfirmBreaks": {
     message: "Any existing unauthenticated connections will stop working.",
     description:
-      "The bold start of keyvalue.internalAuthConfirmUpdate (Render's words, w6/491)",
+      "The bold start of keyvalue.internalAuthConfirmPrevent (Render's words, w6/491)",
   },
   "keyvalue.internalAuthConfirmReconnect": {
     message:

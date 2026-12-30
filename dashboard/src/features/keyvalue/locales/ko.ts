@@ -104,8 +104,9 @@ const koKeyValue: Record<string, string> = {
   "keyvalue.internalAuthEnable": "내부 인증 활성화",
   "keyvalue.internalAuthConfirmBody":
     "활성화하면 이 Key Value 인스턴스에 대한 모든 내부 연결의 연결 문자열에 인증 정보가 포함되어야 합니다. 이 작업은 되돌릴 수 없습니다.",
-  "keyvalue.internalAuthConfirmUpdate":
-    "{breaks} 연결된 서비스는 다음 배포 때 새 URL을 적용합니다. 다른 클라이언트는 연결 정보에 표시된 URL로 업데이트하세요.",
+  "keyvalue.internalAuthConfirmPrevent":
+    "{breaks} 기존 연결이 중단되지 않도록 활성화하기 전에 {steps}를 따르세요.",
+  "keyvalue.internalAuthConfirmSteps": "다음 단계",
   "keyvalue.internalAuthConfirmBreaks":
     "인증되지 않은 기존 연결은 더 이상 작동하지 않습니다.",
   "keyvalue.internalAuthConfirmReconnect":

@@ -105,8 +105,9 @@ const ruKeyValue: Record<string, string> = {
   "keyvalue.internalAuthEnable": "Включить внутреннюю аутентификацию",
   "keyvalue.internalAuthConfirmBody":
     "После включения все внутренние подключения к этому инстансу Key Value должны содержать учётные данные в строке подключения. Это действие необратимо.",
-  "keyvalue.internalAuthConfirmUpdate":
-    "{breaks} Связанные сервисы получат новый URL при следующем деплое; остальным клиентам укажите URL из данных подключения.",
+  "keyvalue.internalAuthConfirmPrevent":
+    "{breaks} Чтобы не прерывать работу существующих подключений, перед включением выполните {steps}.",
+  "keyvalue.internalAuthConfirmSteps": "эти шаги",
   "keyvalue.internalAuthConfirmBreaks":
     "Существующие подключения без аутентификации перестанут работать.",
   "keyvalue.internalAuthConfirmReconnect":

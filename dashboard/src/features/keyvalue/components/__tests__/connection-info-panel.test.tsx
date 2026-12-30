@@ -472,7 +472,17 @@ describe("ConnectionInfoPanel", () => {
     });
     expect(dialog).toHaveTextContent("This is an irreversible action.");
     expect(dialog).toHaveTextContent(
-      "Any existing unauthenticated connections will stop working. Linked services get the new URL on their next deploy; update any other client to the URL shown in the connection info.",
+      "Any existing unauthenticated connections will stop working. To prevent disruption to your existing connections, follow these steps before enabling.",
+    );
+    // Render's link opens its own steps (w6/521).
+    const steps = within(dialog).getByRole("link", { name: "these steps" });
+    expect(steps).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/key-value#internal-authentication",
+    );
+    expect(steps).toHaveAttribute("target", "_blank");
+    expect(dialog).toHaveTextContent(
+      "Every open connection to this Key Value instance will close once, and clients have to reconnect.",
     );
     // Render's warns of a restart; bex restarts nothing of the store's.
     expect(dialog).not.toHaveTextContent(/restart/i);

@@ -17,6 +17,7 @@ import {
 } from "@/common/components/ui/alert";
 import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { DATASTORE_DOCS_HREF } from "@/common/lib/datastore-plan";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { useConnectionInfo } from "@/features/keyvalue/hooks/use-connection-info";
@@ -31,6 +32,10 @@ import {
   ConnectionFieldNote,
 } from "@/common/components/connection-field";
 import type { KeyValueConnectionInfoView } from "@/features/keyvalue/types";
+
+/** How to move every client to the password first, where Render's dialog links
+ *  its own steps (w6/521). */
+const INTERNAL_AUTH_DOCS_HREF = `${DATASTORE_DOCS_HREF.keyvalue}#internal-authentication`;
 
 /**
  * Render's "Connections" panel for a Key Value store. The connection strings
@@ -212,8 +217,18 @@ function InternalAuthSection({
                       {t("keyvalue.internalAuthConfirmBreaks")}
                     </strong>
                   ),
+                  steps: (
+                    <a
+                      href={INTERNAL_AUTH_DOCS_HREF}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-foreground underline underline-offset-2"
+                    >
+                      {t("keyvalue.internalAuthConfirmSteps")}
+                    </a>
+                  ),
                 },
-                (values) => t("keyvalue.internalAuthConfirmUpdate", values),
+                (values) => t("keyvalue.internalAuthConfirmPrevent", values),
               )}
             </span>
             <span className="mt-2 block">

@@ -107,8 +107,9 @@ const deKeyValue: Record<string, string> = {
   "keyvalue.internalAuthEnable": "Interne Authentifizierung aktivieren",
   "keyvalue.internalAuthConfirmBody":
     "Nach der Aktivierung müssen alle internen Verbindungen zu dieser Key-Value-Instanz Zugangsdaten im Verbindungs-String enthalten. Diese Aktion kann nicht rückgängig gemacht werden.",
-  "keyvalue.internalAuthConfirmUpdate":
-    "{breaks} Verknüpfte Services übernehmen die neue URL bei ihrem nächsten Deployment; stelle alle anderen Clients auf die URL aus den Verbindungsinfos um.",
+  "keyvalue.internalAuthConfirmPrevent":
+    "{breaks} Um Unterbrechungen deiner bestehenden Verbindungen zu vermeiden, befolge vor dem Aktivieren {steps}.",
+  "keyvalue.internalAuthConfirmSteps": "diese Schritte",
   "keyvalue.internalAuthConfirmBreaks":
     "Bestehende Verbindungen ohne Authentifizierung funktionieren dann nicht mehr.",
   "keyvalue.internalAuthConfirmReconnect":
