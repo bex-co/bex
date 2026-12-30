@@ -37,12 +37,12 @@ import (
 // after the app's own values and never folded into them, on every answer of
 // a type the edge compresses, whatever the request named, its method, its
 // status and its size, and on no other answer, an image, a byte stream, an
-// event stream and an answer with no type among them. Over plain HTTP and
-// HTTPS on HTTP/2, with Accept-Encoding gzip, br and none. bex.11 fails it:
-// the compress middleware added Vary to every answer to a request naming
-// gzip and to no other. An answer the app encoded carries Cloudflare's
-// accept-encoding in place of Render's proxy's, but a HEAD's none, and an
-// empty 204 of a listed type Render's proxy's Content-Encoding: br
+// event stream, NDJSON (w8-routine/571) and an answer with no type among them.
+// Over plain HTTP and HTTPS on HTTP/2, with Accept-Encoding gzip, br and none.
+// bex.11 fails it: the compress middleware added Vary to every answer to a
+// request naming gzip and to no other. An answer the app encoded carries
+// Cloudflare's accept-encoding in place of Render's proxy's, but a HEAD's none,
+// and an empty 204 of a listed type Render's proxy's Content-Encoding: br
 // (w8-routine/528), which bex.16 fails. An app's gzip reaches a client
 // that does not take gzip decoded, its HEAD's with no Content-Encoding
 // (w8-routine/540), which bex.28 fails. A type only Cloudflare encodes reads
@@ -94,6 +94,10 @@ func TestVaryOnTheDeployedTraefik(t *testing.T) {
 		{http.MethodGet, "/png", nil, false, false, false},
 		{http.MethodHead, "/png", nil, false, false, false},
 		{http.MethodGet, "/bytes", nil, false, false, false},
+		{http.MethodGet, "/problem", nil, false, false, false},
+		{http.MethodGet, "/graphql", nil, false, false, false},
+		{http.MethodGet, "/ndjson", nil, false, false, false},
+		{http.MethodHead, "/ndjson", nil, false, false, false},
 		{http.MethodGet, "/events", nil, false, false, false},
 		{http.MethodGet, "/empty", nil, false, false, false},
 		{http.MethodGet, "/empty500", nil, false, false, false},
@@ -139,6 +143,12 @@ func varyProbeOrigin(text string) http.HandlerFunc {
 			h.Set("Content-Type", "text/csv; charset=utf-8")
 		case "/vtt":
 			h.Set("Content-Type", "text/vtt")
+		case "/problem":
+			h.Set("Content-Type", "application/problem+json")
+		case "/graphql":
+			h.Set("Content-Type", "application/graphql-response+json; charset=utf-8")
+		case "/ndjson":
+			h.Set("Content-Type", "application/x-ndjson")
 		case "/204":
 			h.Set("Content-Type", "text/html; charset=utf-8")
 			status, body = http.StatusNoContent, ""

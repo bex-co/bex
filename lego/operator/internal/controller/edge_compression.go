@@ -31,15 +31,16 @@ import (
 // build reads whose list a type is on from the encoder parameter; one without
 // it is on both (deploy/traefik/traefik-patches/0024). Read on
 // go-httpbin.onrender.com on 2026-12-29, 330 types
-// (docs/render-artifacts/edge-headers.md § Which types are encoded). An
-// answer's type is matched in its own case, whatever parameters it carries.
+// (docs/render-artifacts/edge-headers.md § Which types are encoded). A type on
+// neither list goes out as the app wrote it, also one that would shrink:
+// application/problem+json, application/graphql-response+json and
+// application/x-ndjson are three (w8-routine/571). An answer's type is matched
+// in its own case, whatever parameters it carries.
 var edgeCompressedTypes = slices.Concat(
 	[]any{
 		"text/html", "text/plain", "text/css", "text/javascript", "text/xml", "text/markdown",
 		"application/javascript", "application/x-javascript", "application/json", "application/xml",
 		"application/rss+xml", "image/svg+xml",
-		// Render's edge encodes none of these three (w8-routine/571).
-		"application/problem+json", "application/graphql-response+json", "application/x-ndjson",
 	},
 	// A client that takes gzip and no Brotli reads these in no coding.
 	encodedBy("proxy", "text/csv", "text/vtt", "application/atom+xml"),

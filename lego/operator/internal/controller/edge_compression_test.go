@@ -79,11 +79,12 @@ func TestWebServiceEdgeCompressionProjection(t *testing.T) {
 		encoders[mediaType] = cmp.Or(params["encoder"], "both")
 	}
 	for mediaType, want := range map[string]string{
-		"text/html": "both", "application/json": "both", "image/svg+xml": "both", "text/markdown": "both", "application/x-ndjson": "both",
+		"text/html": "both", "application/json": "both", "image/svg+xml": "both", "text/markdown": "both",
 		"text/csv": "proxy", "text/vtt": "proxy", "application/atom+xml": "proxy",
 		"font/ttf": "cloudflare", "image/x-icon": "cloudflare", "application/vnd.api+json": "cloudflare", "application/xhtml+xml": "cloudflare",
 		"application/ld+json": "cloudflare", "application/wasm": "cloudflare", "text/x-component": "cloudflare",
 		"image/png": "", "font/woff": "", "font/woff2": "", "text/event-stream": "", "application/octet-stream": "",
+		"application/problem+json": "", "application/graphql-response+json": "", "application/x-ndjson": "",
 	} {
 		if got := encoders[mediaType]; got != want {
 			t.Errorf("compress has %s encoded by %q, want %q", mediaType, got, want)

@@ -65,14 +65,14 @@ func TestOriginServerOnTheDeployedTraefik(t *testing.T) {
 		}
 	}
 	t.Run("an event stream is not buffered", func(t *testing.T) { assertEventStreamUnbuffered(t, base) })
-	t.Run("a gzipped stream arrives event by event", func(t *testing.T) { assertEdgeStreamUnbuffered(t, base, "/stream") })
+	t.Run("a gzipped stream arrives event by event", func(t *testing.T) { assertEdgeStreamUnbuffered(t, base, "/stream", "gzip") })
 	t.Run("a slow body of known length is not held", func(t *testing.T) { assertKnownLengthUnbuffered(t, base) })
 	t.Run("a WebSocket upgrade echoes", func(t *testing.T) { assertWebSocketEcho(t, strings.TrimPrefix(base, "http://")) })
 }
 
 // originServerProbe is the gate's app: Server headers of each kind, an event
 // stream whose second event waits for the test (so the first reaches the
-// client only through a flush), a gzipped ndjson stream and a WebSocket echo.
+// client only through a flush), a gzipped JSON stream and a WebSocket echo.
 func originServerProbe(hold chan struct{}) http.HandlerFunc {
 	return func(rw http.ResponseWriter, req *http.Request) {
 		h := rw.Header()
@@ -96,7 +96,7 @@ func originServerProbe(hold chan struct{}) http.HandlerFunc {
 			}
 			_, _ = io.WriteString(rw, "data: two\n\n")
 		case "/stream": // as the compression gate's, for assertEdgeStreamUnbuffered
-			h.Set("Content-Type", "application/x-ndjson")
+			h.Set("Content-Type", "application/json")
 			for i := range 3 {
 				_, _ = fmt.Fprintf(rw, "{\"event\":%d,\"pad\":%q}\n", i, strings.Repeat("x", 2048))
 				rw.(http.Flusher).Flush()

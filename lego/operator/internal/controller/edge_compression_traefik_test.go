@@ -98,7 +98,7 @@ func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 		case "/typed":
 			h.Set("Content-Type", req.URL.Query().Get("type"))
 		case "/stream", "/short-stream":
-			h.Set("Content-Type", "application/x-ndjson")
+			h.Set("Content-Type", cmp.Or(req.URL.Query().Get("type"), "application/json"))
 			// /short-stream's 31-byte events are each under the 48-byte floor.
 			pad := map[string]int{"/stream": 2048, "/short-stream": 10}[req.URL.Path]
 			for i := range 3 {
@@ -156,7 +156,7 @@ func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 		{name: "image untouched", path: "/png", acceptEncoding: "gzip, br", wantStatus: 200, want: text},
 		{name: "small range untouched", path: "/range", acceptEncoding: "gzip, br", rangeHeader: "bytes=0-99", wantStatus: 206, want: text[:100]},
 		{name: "large range untouched", path: "/range", acceptEncoding: "gzip, br, zstd", rangeHeader: "bytes=100-200099", wantStatus: 206, want: text[100:200100]},
-		{name: "streamed ndjson decodes exactly", path: "/stream", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip"},
+		{name: "a JSON stream decodes exactly", path: "/stream", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip"},
 		// w8/403: Render's edge gzips small API answers; the floor is 48 bytes.
 		{name: "a 48-byte body is gzip", path: "/small?n=48", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", want: edgeSmallBody(48)},
 		{name: "a 47-byte body is identity", path: "/small?n=47", acceptEncoding: "gzip", wantStatus: 200, want: edgeSmallBody(47)},
@@ -172,6 +172,10 @@ func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 		{name: "CSV to a browser offer is gzip, for Render's proxy's Brotli", path: "/typed?type=text/csv", acceptEncoding: "gzip, deflate, br, zstd", wantStatus: 200, wantEncoding: "gzip", want: text},
 		{name: "CSV to a Range the app ignores is gzip, as Render's proxy's", path: "/typed?type=text/csv", acceptEncoding: "gzip", rangeHeader: "bytes=0-9", wantStatus: 200, wantEncoding: "gzip", want: text},
 		{name: "a type in another case is identity", path: "/typed?type=application/x-mpegURL", acceptEncoding: "gzip", wantStatus: 200, want: text},
+		// w8-routine/571: neither server encodes these three.
+		{name: "a problem document is identity", path: "/typed?type=application/problem%2Bjson", acceptEncoding: "gzip", wantStatus: 200, want: text},
+		{name: "a GraphQL response is identity", path: "/typed?type=application/graphql-response%2Bjson", acceptEncoding: "gzip", wantStatus: 200, want: text},
+		{name: "NDJSON to a browser offer is identity", path: "/typed?type=application/x-ndjson", acceptEncoding: "gzip, deflate, br, zstd", wantStatus: 200, want: text},
 		// w8-routine/529: Render's edge gzips a 200, a 403 and a 404 alone, and
 		// passes a redirect's or an error page's body on as the app wrote it.
 		{name: "a 403 is gzip", path: "/status?code=403", acceptEncoding: "gzip", wantStatus: 403, wantEncoding: "gzip", want: text},
@@ -217,13 +221,15 @@ func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 		})
 	}
 
-	assertEdgeStreamUnbuffered(t, base, "/stream")
-	assertEdgeStreamUnbuffered(t, base, "/short-stream")
+	assertEdgeStreamUnbuffered(t, base, "/stream", "gzip")
+	assertEdgeStreamUnbuffered(t, base, "/short-stream", "gzip")
+	assertEdgeStreamUnbuffered(t, base, "/short-stream?type=application/x-ndjson", "")
 }
 
-// assertEdgeStreamUnbuffered checks that the first gzip-encoded event of the
-// stream at path decodes while the origin is still sleeping before the second.
-func assertEdgeStreamUnbuffered(t *testing.T, base, path string) {
+// assertEdgeStreamUnbuffered checks that a client that takes gzip reads the
+// stream at path in wantEncoding, gzip or none, and its first event while the
+// origin is still sleeping before the second.
+func assertEdgeStreamUnbuffered(t *testing.T, base, path, wantEncoding string) {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, base+path, nil)
 	req.Header.Set("Accept-Encoding", "gzip")
@@ -233,14 +239,16 @@ func assertEdgeStreamUnbuffered(t *testing.T, base, path string) {
 		t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.Header.Get("Content-Encoding") != "gzip" {
-		t.Fatalf("%s encoding = %q, want gzip", path, resp.Header.Get("Content-Encoding"))
+	if got := resp.Header.Get("Content-Encoding"); got != wantEncoding {
+		t.Fatalf("%s encoding = %q, want %q", path, got, wantEncoding)
 	}
-	zr, err := gzip.NewReader(resp.Body)
-	if err != nil {
-		t.Fatal(err)
+	events := io.Reader(resp.Body)
+	if wantEncoding == "gzip" {
+		if events, err = gzip.NewReader(resp.Body); err != nil {
+			t.Fatal(err)
+		}
 	}
-	first, err := bufio.NewReader(zr).ReadString('\n')
+	first, err := bufio.NewReader(events).ReadString('\n')
 	if err != nil || !strings.HasPrefix(first, `{"event":0`) {
 		t.Fatalf("%s first event = %q, %v", path, first, err)
 	}
