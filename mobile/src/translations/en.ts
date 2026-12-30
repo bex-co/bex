@@ -911,8 +911,11 @@ export const en = {
     signInBody:
       "Continue in your system browser. The app never sees your password or MFA response.",
     signInAction: "Continue securely",
-    signInError:
+    signInError: "Sign-in did not complete. Try again.",
+    signInOffline:
       "Sign-in did not complete. Check your connection and try again.",
+    signInUnsaved:
+      "This device could not keep your sign-in, so it has ended. Try again. If you see this again, restart the device.",
     signInExpired:
       "This sign-in took too long and has ended. If you just signed up, your account is there. Sign in with it now.",
     callbackTitle: "Finishing sign-in",

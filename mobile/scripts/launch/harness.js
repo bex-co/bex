@@ -24,12 +24,14 @@ const world = {};
 const h = React.createElement;
 const ISSUER = "https://oauth.test";
 const SESSION_KEY = "bex.mobile.oauth.v1";
+const PENDING_KEY = "bex.mobile.oauth.pending.v1";
 const DISCOVERY_KEY = "bex.mobile.oauth.discovery.v1";
 const OPENING = "Opening bex Restoring your secure session.";
 const DISCOVER = "/.well-known/openid-configuration";
 const secure = new Map();
-const keychain = async (key, use) => {
-  if (key === world.refusedKey) throw new Error("keychain unavailable");
+const keychain = async (operation, key, use) => {
+  if (world.storeRefuses?.(operation, key))
+    throw new Error("keychain unavailable");
   return use();
 };
 const preferences = new Map();
@@ -246,10 +248,11 @@ const adapters = {
   },
   "expo-secure-store": {
     isAvailableAsync: async () => true,
-    getItemAsync: (key) => keychain(key, () => secure.get(key) ?? null),
+    getItemAsync: (key) => keychain("get", key, () => secure.get(key) ?? null),
     setItemAsync: (key, value) =>
-      keychain(key, () => void secure.set(key, value)),
-    deleteItemAsync: (key) => keychain(key, () => void secure.delete(key)),
+      keychain("set", key, () => void secure.set(key, value)),
+    deleteItemAsync: (key) =>
+      keychain("delete", key, () => void secure.delete(key)),
   },
   "expo-crypto": {
     randomUUID: () =>
@@ -745,7 +748,7 @@ function seed({ workspace = "tea-b", document = storedDiscovery() } = {}) {
   world.server = newServer();
   world.connectivity = "online";
   secure.clear();
-  world.refusedKey = undefined;
+  world.storeRefuses = undefined;
   preferences.clear();
   world.native = [];
   world.push = { info: null, registered: false, permission: "granted" };
@@ -1051,7 +1054,8 @@ async function waitsForToken(a, name) {
 /** What a test may change: every test starts with these values. */
 const fresh = () => ({
   language: "en",
-  refusedKey: undefined,
+  /** Whether the phone's secure store refuses an operation on a key. */
+  storeRefuses: undefined,
   connectivity: "online",
   auth: undefined,
   uuids: 0,
@@ -1105,6 +1109,7 @@ module.exports = {
   OFFER,
   OPENING,
   PENDING_DROP,
+  PENDING_KEY,
   PHONE,
   Platform,
   REGISTER,

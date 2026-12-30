@@ -283,8 +283,8 @@ test("a sign-in nobody answers fails, and tokens that come after it are revoked"
   mockClock(t);
   for (const [point, code] of [
     [DISCOVER, "offline"],
-    ["/token", "unavailable"],
-    ["/userinfo", "unavailable"],
+    ["/token", "offline"],
+    ["/userinfo", "offline"],
   ]) {
     seed({ workspace: null });
     secure.delete(SESSION_KEY);

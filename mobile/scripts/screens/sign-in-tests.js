@@ -41,21 +41,36 @@ test("canceling sign-in returns to the plain screen; a failure still says so", a
       return treeText(f.root);
     };
     try {
-      for (const [error, shown, hidden] of [
-        [new AuthFailure("cancelled"), "signInBody", "signInError"],
-        [new AuthFailure("offline"), "signInError", "signInBody"],
-        [new Error("unexpected"), "signInError", "signInBody"],
+      const body = `${area}.signInBody`;
+      const failed = `${area}.signInError`;
+      for (const [error, shown] of [
+        [new AuthFailure("cancelled"), body],
+        // The invitation is still there, whatever went wrong.
+        [
+          new AuthFailure("offline"),
+          area === "auth" ? "auth.signInOffline" : failed,
+        ],
+        [new Error("unexpected"), failed],
+        [new AuthFailure("storage"), "auth.signInUnsaved"],
         // A cancel after a failure clears the failure.
-        [new AuthFailure("cancelled"), "signInBody", "signInError"],
+        [new AuthFailure("cancelled"), body],
       ]) {
         const text = await attempt(error);
-        assert.ok(text.includes(translate(`${area}.${shown}`)), text);
-        assert.ok(!text.includes(translate(`${area}.${hidden}`)), text);
+        for (const key of [body, failed, "auth.signInUnsaved"])
+          assert.equal(text.includes(translate(key)), key === shown, text);
+        assert.ok(text.includes(translate(shown)), text);
       }
     } finally {
       await f.close();
     }
   }
+  // Nobody signed out: the phone could not keep the session.
+  world.auth = { state: { status: "signedOut", unsaved: true } };
+  const f = await fixture(() => React.createElement(SignInScreen));
+  const text = treeText(f.root);
+  await f.close();
+  assert.ok(text.includes(translate("auth.signInUnsaved")), text);
+  assert.ok(!text.includes(translate("auth.signInBody")), text);
   world.auth = {};
 });
 test("a full-screen message scrolls between margins, and every invitation has a way out", async () => {

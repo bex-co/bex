@@ -33,7 +33,7 @@ export function InviteScreen() {
   const { badLink, dismissBadLink, readPreview } = invite;
   const [signingIn, setSigningIn] = useState(false);
   const [opening, setOpening] = useState(false);
-  const [signInFailed, setSignInFailed] = useState(false);
+  const [signInFailure, setSignInFailure] = useState<string | null>(null);
 
   // What this screen says about a bad link ends with it.
   useEffect(() => dismissBadLink, [dismissBadLink]);
@@ -83,7 +83,7 @@ export function InviteScreen() {
           ? { status: "terminal", failure: "invalid" }
           : invite.state,
         auth.status,
-        signInFailed,
+        signInFailure,
         goToWorkspace !== null,
         t,
       );
@@ -109,11 +109,17 @@ export function InviteScreen() {
               auth.status !== "loading"
             ? () => {
                 setSigningIn(true);
-                setSignInFailed(false);
+                setSignInFailure(null);
                 signIn()
-                  .catch((error) =>
-                    setSignInFailed(authFailureCode(error) !== "cancelled"),
-                  )
+                  .catch((error) => {
+                    const code = authFailureCode(error);
+                    if (code !== "cancelled")
+                      setSignInFailure(
+                        code === "storage"
+                          ? "auth.signInUnsaved"
+                          : "invite.signInError",
+                      );
+                  })
                   .finally(() => setSigningIn(false));
               }
             : undefined;
@@ -167,7 +173,7 @@ export function InviteScreen() {
 function inviteContent(
   state: InviteFlowState,
   authStatus: "loading" | "signedOut" | "expired" | "signedIn",
-  signInFailed: boolean,
+  signInFailure: string | null,
   opensWorkspace: boolean,
   t: Translate,
 ): InviteContent {
@@ -219,7 +225,7 @@ function inviteContent(
   if (authStatus !== "signedIn") {
     return {
       title,
-      body: t(signInFailed ? "invite.signInError" : "invite.signInBody"),
+      body: t(signInFailure ?? "invite.signInBody"),
       action: t("invite.signIn"),
       // Not `leave`: beside "Sign in to review" it reads as one more sign-in.
       leave: t("invite.notNow"),

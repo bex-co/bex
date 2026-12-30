@@ -24,13 +24,40 @@ const OPTIONS: SecureStore.SecureStoreOptions = {
   keychainService: "co.bex.mobile.oauth",
 };
 
+/** A store that refuses is asked this often in all, so for some 3 seconds. */
+const TRIES = 12;
+const PAUSE_MS = 250;
+
+/**
+ * Android's keystore can refuse for a moment, for one when it dropped the
+ * operation for another app's (`ERROR_KEY_OPERATION_EXPIRED`), and take the same
+ * request right after. The last refusal is the answer, or the one after which
+ * the request is no longer `wanted`.
+ */
+async function patiently<T>(
+  ask: () => Promise<T>,
+  wanted: () => boolean = () => true,
+): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await ask();
+    } catch (error) {
+      if (tries === TRIES || !wanted()) throw error;
+      await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+      if (!wanted()) throw error;
+    }
+  }
+}
+
 export class SecureAuthStorage implements AuthStorage {
   async load(): Promise<StoredSession | null> {
     try {
       if (!(await SecureStore.isAvailableAsync())) {
         throw new AuthFailure("storage");
       }
-      const encoded = await SecureStore.getItemAsync(STORAGE_KEY, OPTIONS);
+      const encoded = await patiently(() =>
+        SecureStore.getItemAsync(STORAGE_KEY, OPTIONS),
+      );
       if (!encoded) return null;
       const session = parseStoredSession(JSON.parse(encoded), {
         issuer: mobileConfig.oauthIssuer,
@@ -40,30 +67,33 @@ export class SecureAuthStorage implements AuthStorage {
       return session;
     } catch (error) {
       if (error instanceof AuthFailure) throw error;
-      await this.clear().catch(() => undefined);
+      await this.remove().catch(() => undefined);
       throw new AuthFailure("storage");
     }
   }
 
-  async save(session: StoredSession): Promise<void> {
+  async save(session: StoredSession, wanted?: () => boolean): Promise<void> {
     try {
       if (!(await SecureStore.isAvailableAsync())) {
         throw new AuthFailure("storage");
       }
-      await SecureStore.setItemAsync(
-        STORAGE_KEY,
-        JSON.stringify(session),
-        OPTIONS,
+      const encoded = JSON.stringify(session);
+      await patiently(
+        () => SecureStore.setItemAsync(STORAGE_KEY, encoded, OPTIONS),
+        wanted,
       );
     } catch {
-      await this.clear().catch(() => undefined);
+      await this.remove().catch(() => undefined);
       throw new AuthFailure("storage");
     }
   }
 
   async clear(): Promise<void> {
-    await SecureStore.deleteItemAsync(STORAGE_KEY, OPTIONS);
+    await patiently(this.remove);
   }
+
+  /** Once: after a refusal of 3 seconds nobody waits for another one. */
+  private remove = () => SecureStore.deleteItemAsync(STORAGE_KEY, OPTIONS);
 }
 
 export class SecurePendingOAuthStorage implements PendingOAuthStorage {
@@ -72,9 +102,8 @@ export class SecurePendingOAuthStorage implements PendingOAuthStorage {
       if (!(await SecureStore.isAvailableAsync())) {
         throw new AuthFailure("storage");
       }
-      const encoded = await SecureStore.getItemAsync(
-        PENDING_STORAGE_KEY,
-        OPTIONS,
+      const encoded = await patiently(() =>
+        SecureStore.getItemAsync(PENDING_STORAGE_KEY, OPTIONS),
       );
       if (!encoded) return null;
       const pending = parsePendingOAuthAuthorization(JSON.parse(encoded), {
@@ -86,7 +115,7 @@ export class SecurePendingOAuthStorage implements PendingOAuthStorage {
       return pending;
     } catch (error) {
       if (error instanceof AuthFailure) throw error;
-      await this.clear().catch(() => undefined);
+      await this.remove().catch(() => undefined);
       throw new AuthFailure("storage");
     }
   }
@@ -96,20 +125,22 @@ export class SecurePendingOAuthStorage implements PendingOAuthStorage {
       if (!(await SecureStore.isAvailableAsync())) {
         throw new AuthFailure("storage");
       }
-      await SecureStore.setItemAsync(
-        PENDING_STORAGE_KEY,
-        JSON.stringify(value),
-        OPTIONS,
+      const encoded = JSON.stringify(value);
+      await patiently(() =>
+        SecureStore.setItemAsync(PENDING_STORAGE_KEY, encoded, OPTIONS),
       );
     } catch {
-      await this.clear().catch(() => undefined);
+      await this.remove().catch(() => undefined);
       throw new AuthFailure("storage");
     }
   }
 
   async clear(): Promise<void> {
-    await SecureStore.deleteItemAsync(PENDING_STORAGE_KEY, OPTIONS);
+    await patiently(this.remove);
   }
+
+  private remove = () =>
+    SecureStore.deleteItemAsync(PENDING_STORAGE_KEY, OPTIONS);
 }
 
 /** Kept until a sign-in completes, so an abandoned one asks again. */

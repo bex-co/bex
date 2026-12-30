@@ -938,8 +938,11 @@ export const de = {
     signInBody:
       "Fahre in deinem System-Browser fort. Die App sieht nie dein Passwort oder deine MFA-Antwort.",
     signInAction: "Sicher fortfahren",
-    signInError:
+    signInError: "Die Anmeldung wurde nicht abgeschlossen. Versuche es erneut.",
+    signInOffline:
       "Die Anmeldung wurde nicht abgeschlossen. Prüfe deine Verbindung und versuche es erneut.",
+    signInUnsaved:
+      "Dieses Gerät konnte deine Anmeldung nicht speichern, deshalb wurde sie beendet. Versuche es erneut. Wenn du das wieder siehst, starte das Gerät neu.",
     signInExpired:
       "Diese Anmeldung hat zu lange gedauert und wurde beendet. Wenn du dich gerade registriert hast, besteht dein Konto bereits. Melde dich jetzt damit an.",
     callbackTitle: "Anmeldung wird abgeschlossen",

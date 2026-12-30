@@ -52,7 +52,7 @@ test("the first sign-in after a sign-out asks which account to use, after a rest
 });
 test("a phone that cannot keep the choice of account still signs out and in", async () => {
   seed({ workspace: null });
-  world.refusedKey = "bex.mobile.oauth.choose-account.v1";
+  world.storeRefuses = (_, key) => key === "bex.mobile.oauth.choose-account.v1";
   await launched(async (a) => {
     await a.finish();
     const failures = [];

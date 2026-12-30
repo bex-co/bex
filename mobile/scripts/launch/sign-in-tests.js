@@ -4,6 +4,7 @@ const {
   DISCOVER,
   InFront,
   OFFER,
+  PENDING_KEY,
   SESSION_KEY,
   atBexApi,
   beginSignIn,
@@ -20,6 +21,7 @@ const {
   network,
   newServer,
   outcomeOf,
+  pass,
   redeemed,
   refusing,
   resetRoute,
@@ -381,7 +383,6 @@ test("a callback at another address is refused unredeemed, and one that failed c
     assert.equal(a.count("/token"), 1);
   });
 });
-const PENDING_KEY = "bex.mobile.oauth.pending.v1";
 const isExchange = ({ form }) =>
   form?.get("grant_type") === "authorization_code";
 /** A stored session that could not open, and a sign-in the app died under. */
@@ -577,8 +578,8 @@ test("a sign-in that fails after its code was exchanged ends the grant it got", 
   const idTokenWith = (changes) =>
     token(() => ({ id_token: idToken(changes) }));
   for (const [point, answer, code] of [
-    ["/userinfo", () => html(503), "unavailable"],
-    ["/userinfo", lost, "unavailable"],
+    ["/userinfo", () => html(503), "offline"],
+    ["/userinfo", lost, "offline"],
     ["/userinfo", () => json({}), "invalid_response"],
     // Not the person the ID token names.
     ["/userinfo", () => json({ sub: "someone-else" }), "invalid_response"],
@@ -602,6 +603,26 @@ test("a sign-in that fails after its code was exchanged ends the grant it got", 
     });
   }
 });
+test("a sign-in asks UserInfo once more when the answer broke off", async () => {
+  for (const broken of [lost, () => html(503)]) {
+    seed({ workspace: null });
+    secure.delete(SESSION_KEY);
+    const { "/userinfo": userInfo } = world.server;
+    world.server["/userinfo"] = () => {
+      world.server["/userinfo"] = userInfo;
+      return broken();
+    };
+    await launched(async (a) => {
+      await a.finish();
+      const { result } = await beginSignIn();
+      assert.equal(await a.finish(), "status of tea-a loaded");
+      assert.equal(await result, "signed in");
+      assert.equal(a.count("/userinfo"), 2);
+      assert.equal(a.count("/token"), 1);
+      assert.deepEqual(revocations(a), []);
+    });
+  }
+});
 test("a sign-in the phone cannot store ends, and so does the session it was to replace", async (t) => {
   mockClock(t);
   for (const before of ["expired", "signedOut"]) {
@@ -613,8 +634,11 @@ test("a sign-in the phone cannot store ends, and so does the session it was to r
       assert.equal(world.auth.state.status, before);
       Object.assign(world.server, newServer());
       a.requests.length = 0;
-      world.refusedKey = SESSION_KEY;
+      world.storeRefuses = (_, key) => key === SESSION_KEY;
       const { result } = await beginSignIn();
+      await a.finish();
+      // Its last write, and then its removal of what was stored before.
+      for (let pause = 0; pause < 24; pause += 1) await pass(t, 250);
       assert.equal(await a.finish(), "redirect /sign-in");
       assert.equal(await result, "storage");
       assert.deepEqual(
@@ -624,7 +648,7 @@ test("a sign-in the phone cannot store ends, and so does the session it was to r
           : [atBexApi("access-2")],
       );
       // The other observer of the callback does not open the ended grant.
-      world.refusedKey = undefined;
+      world.storeRefuses = undefined;
       assert.equal(
         await (
           await complete(world.server.callback)
@@ -632,6 +656,8 @@ test("a sign-in the phone cannot store ends, and so does the session it was to r
         "replay",
       );
       assert.equal(await a.finish(), "redirect /sign-in");
+      // The sign-in that failed says it. A session that ended says it itself.
+      assert.equal(world.auth.state.unsaved, before === "expired" || undefined);
       await signInAs(a, "user");
     });
   }
@@ -663,10 +689,11 @@ test("a finished callback is answered for 30 s, and not once its session was ref
     await settle();
     await a.finish();
   };
-  for (const [name, refreshToken, expire] of [
+  for (const [name, refreshToken, status, expire] of [
     [
       "refreshed, then the network went",
       "refresh-3",
+      "expired",
       async (a) => {
         await restore(a);
         assert.equal(world.auth.state.status, "signedIn");
@@ -677,12 +704,8 @@ test("a finished callback is answered for 30 s, and not once its session was ref
     [
       "not refreshed, and the time is up",
       "refresh-2",
-      async (a) => {
-        world.refusedKey = SESSION_KEY;
-        await restore(a);
-        world.refusedKey = undefined;
-        after(1_000);
-      },
+      "signedIn",
+      async () => after(1_000),
     ],
   ]) {
     seed({ workspace: null });
@@ -691,7 +714,7 @@ test("a finished callback is answered for 30 s, and not once its session was ref
       await a.finish();
       await signedInBy(a);
       await expire(a);
-      assert.equal(world.auth.state.status, "expired", name);
+      assert.equal(world.auth.state.status, status, name);
       a.requests.length = 0;
       assert.equal(
         await (
@@ -700,7 +723,7 @@ test("a finished callback is answered for 30 s, and not once its session was ref
         "replay",
       );
       await a.finish();
-      assert.equal(world.auth.state.status, "expired", name);
+      assert.equal(world.auth.state.status, status, name);
       assert.equal(storedSession().refreshToken, refreshToken, name);
       assert.deepEqual(a.requests, [], name);
     });

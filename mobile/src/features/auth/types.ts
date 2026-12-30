@@ -46,8 +46,11 @@ export type PendingOAuthAuthorization = {
 
 export type AuthState =
   | { status: "loading" }
-  /** `unrevoked`: a Log out did not reach the server, which may still accept its tokens. */
-  | { status: "signedOut"; unrevoked?: boolean }
+  /**
+   * `unrevoked`: a Log out did not reach the server, which may still accept its
+   * tokens. `unsaved`: nobody logged out, but the phone could not keep them.
+   */
+  | { status: "signedOut"; unrevoked?: boolean; unsaved?: boolean }
   /**
    * The session waits for a refresh that got no answer. `open`: the one whose
    * pages stay, covered, until then; null at a start, which has shown none.
@@ -64,9 +67,11 @@ export function openSession(state: AuthState): StoredSession | null {
   return state.status === "expired" ? state.open : null;
 }
 
+/** Rejects with `storage`, and then holds no session any more. */
 export interface AuthStorage {
   load(): Promise<StoredSession | null>;
-  save(session: StoredSession): Promise<void>;
+  /** A store that refuses is asked again while the session is `wanted`. */
+  save(session: StoredSession, wanted?: () => boolean): Promise<void>;
   clear(): Promise<void>;
 }
 

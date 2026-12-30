@@ -147,9 +147,12 @@ export class SessionManager {
         return false;
       });
       if (adopted) await this.forceRefresh();
-    } catch {
+    } catch (error) {
       // A refused session was ended by the refresh itself.
-      if (!superseded()) this.close();
+      if (superseded()) return;
+      if (authFailureCode(error) === "storage")
+        await this.endSession(null, { unsaved: true }).cleared;
+      else this.close();
     }
   }
 
@@ -159,6 +162,8 @@ export class SessionManager {
   }
 
   async signIn(): Promise<void> {
+    if (this.state.status === "signedOut" && this.state.unsaved)
+      this.setState({ status: "signedOut" });
     this.showUnrevoked(false);
     await this.establishSession(async () => {
       const chooseAccount = await this.accountChoice.needed();
@@ -212,18 +217,20 @@ export class SessionManager {
     await this.clearing;
     const session = this.toStored(tokens, this.newSessionId());
     try {
-      await this.storage.save(session);
+      await this.storage.save(session, () => this.signOuts === signOuts);
     } catch {
+      dropAfterSignOut();
       void this.revoke(tokens);
       // No later observer of the callback may get the grant that ends here.
       const held = this.transport.reset?.();
       // The store has lost the session this one was to replace, so that ends
       // too. Not with endSession, whose last step waits for the turn this is.
       if (previous && this.current === previous) {
+        this.authGeneration += 1;
         this.current = null;
         this.refreshPromise = undefined;
         void this.releaseSession(previous, previous, held);
-        await this.showSignedOut();
+        await this.showSignedOut({ unsaved: true });
       }
       throw new AuthFailure("storage");
     }
@@ -285,6 +292,7 @@ export class SessionManager {
     const superseded = () =>
       this.authGeneration !== generation ||
       this.current?.sessionId !== previous.sessionId;
+    const wanted = () => !superseded();
     // Refreshed for this session's subject, and not in use yet.
     let unused: OAuthTokenSet | null = null;
     try {
@@ -295,7 +303,7 @@ export class SessionManager {
         (refreshToken) => {
           void this.inTurn(async () => {
             if (!superseded())
-              await this.storage.save({ ...previous, refreshToken });
+              await this.storage.save({ ...previous, refreshToken }, wanted);
           }).catch(() => undefined); // The write below decides.
         },
       );
@@ -311,7 +319,7 @@ export class SessionManager {
       }
       const session = this.toStored(tokens, previous.sessionId);
       return await this.inTurn(async () => {
-        if (!superseded()) await this.storage.save(session);
+        if (!superseded()) await this.storage.save(session, wanted);
         if (superseded()) {
           // What ended the session has a later turn and clears this write.
           void this.revoke(session);
@@ -335,7 +343,7 @@ export class SessionManager {
         code === "invalid_response" ||
         code === "storage"
       ) {
-        await this.endSession(unused).cleared;
+        await this.endSession(unused, { unsaved: code === "storage" }).cleared;
       } else if (!this.works(previous)) {
         this.close();
       }
@@ -376,7 +384,10 @@ export class SessionManager {
    * is the network's, which nobody has to wait for: whether the server ended
    * the grants. `grant` is one the server may still accept, or null.
    */
-  private endSession(grant: RevocableGrant | null): {
+  private endSession(
+    grant: RevocableGrant | null,
+    { unsaved = false } = {},
+  ): {
     cleared: Promise<void>;
     released: Promise<boolean>;
   } {
@@ -390,28 +401,31 @@ export class SessionManager {
     // rotation it still holds has replaced `grant` on the server.
     const held = this.transport.reset?.();
     return {
-      cleared: this.clearLocalSession(ended),
+      cleared: this.clearLocalSession(ended, unsaved),
       released: this.releaseSession(ended, grant, held),
     };
   }
 
-  private async clearLocalSession(ended: StoredSession | null): Promise<void> {
+  private async clearLocalSession(
+    ended: StoredSession | null,
+    unsaved: boolean,
+  ): Promise<void> {
     this.setState({ status: "loading" });
     const featureCleanup = this.runSessionClearHooks(ended);
     const stored = this.clearStored(ended);
     await this.inTurn(async () => {
       // A sign-in with an earlier turn has already replaced the ended session.
       if (this.current) return;
-      await this.showSignedOut();
+      await this.showSignedOut({ unsaved });
     });
     await Promise.all([featureCleanup, stored]);
   }
 
   /** The last step of a session's end on the phone. Only within a turn. */
-  private async showSignedOut(): Promise<void> {
+  private async showSignedOut({ unsaved = false } = {}): Promise<void> {
     await this.storage.clear().catch(() => undefined);
     await this.onBoundaryReset();
-    this.setState({ status: "signedOut" });
+    this.setState({ status: "signedOut", ...(unsaved && { unsaved }) });
   }
 
   private clearStored(session: StoredSession | null): Promise<void> {

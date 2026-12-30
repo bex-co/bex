@@ -925,8 +925,11 @@ export const pt = {
     signInBody:
       "Continue no navegador do sistema. O app nunca vê sua senha nem a resposta do MFA.",
     signInAction: "Continuar com segurança",
-    signInError:
+    signInError: "O login não foi concluído. Tente novamente.",
+    signInOffline:
       "O login não foi concluído. Verifique sua conexão e tente novamente.",
+    signInUnsaved:
+      "Este dispositivo não conseguiu guardar seu login, por isso ele foi encerrado. Tente novamente. Se isto aparecer de novo, reinicie o dispositivo.",
     signInExpired:
       "Este login demorou demais e foi encerrado. Se você acabou de se cadastrar, sua conta já existe. Entre com ela agora.",
     callbackTitle: "Concluindo o login",

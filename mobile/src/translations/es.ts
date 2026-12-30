@@ -937,8 +937,11 @@ export const es = {
     signInBody:
       "Continúa en el navegador del sistema. La app nunca ve tu contraseña ni tu respuesta de MFA.",
     signInAction: "Continuar de forma segura",
-    signInError:
+    signInError: "El inicio de sesión no se completó. Inténtalo de nuevo.",
+    signInOffline:
       "El inicio de sesión no se completó. Comprueba tu conexión e inténtalo de nuevo.",
+    signInUnsaved:
+      "Este dispositivo no pudo guardar tu inicio de sesión, por lo que ha terminado. Inténtalo de nuevo. Si vuelves a ver esto, reinicia el dispositivo.",
     signInExpired:
       "Este inicio de sesión tardó demasiado y ha terminado. Si acabas de registrarte, tu cuenta ya existe. Inicia sesión con ella ahora.",
     callbackTitle: "Finalizando el inicio de sesión",

@@ -157,6 +157,13 @@ const TOKEN_ERRORS = new Set([
   "invalid_scope",
 ]);
 
+/** Null when the endpoint gave neither a token nor an OAuth error. */
+function tokenRefusal(error: unknown): "invalid_grant" | "unavailable" | null {
+  const code = oauthErrorCode(error);
+  if (!code || !TOKEN_ERRORS.has(code)) return null;
+  return code === "invalid_grant" ? code : "unavailable";
+}
+
 /**
  * Waits for a token request up to the limit. Its tokens are real whenever they
  * come, so an answer after the limit goes to `onLate`.
@@ -464,8 +471,9 @@ export class ExpoOAuthTransport implements OAuthTransport {
         (late) => this.discard(late),
       );
     } catch (error) {
+      const refusal = tokenRefusal(error);
       throw new AuthFailure(
-        oauthErrorCode(error) === "invalid_grant" ? "replay" : "unavailable",
+        refusal === "invalid_grant" ? "replay" : (refusal ?? "offline"),
       );
     }
     try {
@@ -476,13 +484,32 @@ export class ExpoOAuthTransport implements OAuthTransport {
         nonce: pending.nonce,
         now: Math.floor(this.now() / 1000),
       });
-      const subject = await this.subjectFor(token, discovery);
+      const subject = await this.subjectOfSignIn(token, discovery);
       // OpenID Connect Core 1.0 §5.3.2.
       if (subject !== expected) throw new AuthFailure("invalid_response");
       return normalizeTokenResponse(token, subject);
     } catch (error) {
       this.discard(token);
       throw error;
+    }
+  }
+
+  /**
+   * Asked once more when the answer broke off. The code is spent, so without
+   * one the person has to sign in again.
+   */
+  private async subjectOfSignIn(
+    token: TokenResponse,
+    discovery: DiscoveryDocument,
+  ): Promise<string> {
+    for (let again = true; ; again = false) {
+      try {
+        return await this.subjectFor(token, discovery);
+      } catch (error) {
+        if (error instanceof AuthFailure) throw error;
+        if (!again || error instanceof RequestTimeoutError)
+          throw new AuthFailure("offline");
+      }
     }
   }
 
@@ -591,11 +618,9 @@ export class ExpoOAuthTransport implements OAuthTransport {
       // Silence says nothing about the document: a newer one is no help.
       if (error instanceof RequestTimeoutError)
         throw new AuthFailure("offline");
-      const code = oauthErrorCode(error);
-      if (!code || !TOKEN_ERRORS.has(code)) return null;
-      throw new AuthFailure(
-        code === "invalid_grant" ? "invalid_grant" : "unavailable",
-      );
+      const refusal = tokenRefusal(error);
+      if (!refusal) return null;
+      throw new AuthFailure(refusal);
     }
   }
 

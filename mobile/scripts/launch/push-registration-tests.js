@@ -390,22 +390,17 @@ test("a start that finds no session stops the phone, whatever became of the sess
       });
     }
 });
-test("a session the phone could not read stops the phone when it is looked for again", async (t) => {
+test("a session the phone could not read stops the phone at once", async (t) => {
   mockClock(t);
-  for (const again of ["in the app", "at the next start"]) {
-    leftRegistered({ stored: "{" });
-    await launched(async (a) => {
-      await a.finish();
-      assert.equal(world.auth.state.status, "expired");
-      if (again === "in the app")
-        await React.act(async () => void world.auth.retryRestore());
-      await a.finish();
-    });
-    await launched((a) => a.finish());
+  leftRegistered({ stored: "{" });
+  await launched(async (a) => {
+    await a.finish();
     assert.equal(world.auth.state.status, "signedOut");
-    assert.deepEqual(world.native, DROP, again);
+    assert.deepEqual(world.native, DROP);
     assert.deepEqual(receives(), nothing);
-  }
+  });
+  await launched((a) => a.finish());
+  assert.deepEqual(world.native, DROP, "and once");
 });
 test("a phone that never registered hears nothing of push at a signed-out start", async () => {
   for (const state of ["online", "offline"]) {

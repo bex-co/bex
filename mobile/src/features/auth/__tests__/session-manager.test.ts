@@ -1123,7 +1123,7 @@ describe("SessionManager when a sign-in overlaps the end of a session", () => {
       await settle();
       const signingOut = loggedOut ? subject.signOut() : undefined;
       write.open();
-      expect(await signingIn).toBe("storage");
+      expect(await signingIn).toBe(loggedOut ? "cancelled" : "storage");
       await signingOut;
       await settle();
       expect([loggedOut, shown(), storage.value]).toEqual([

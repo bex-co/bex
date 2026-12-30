@@ -35,9 +35,16 @@ export function authFailureCode(error: unknown): AuthFailureCode {
   return "unavailable";
 }
 
+/** The failures with advice of their own. The others say to try again. */
+const SIGN_IN_FAILURES: Partial<Record<AuthFailureCode, string>> = {
+  expired: "auth.signInExpired",
+  offline: "auth.signInOffline",
+  storage: "auth.signInUnsaved",
+};
+
 /** What a sign-in screen says about a failure; null for the person's cancel. */
 export function signInFailureKey(error: unknown): string | null {
   const code = authFailureCode(error);
   if (code === "cancelled") return null;
-  return code === "expired" ? "auth.signInExpired" : "auth.signInError";
+  return SIGN_IN_FAILURES[code] ?? "auth.signInError";
 }
