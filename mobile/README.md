@@ -17,7 +17,8 @@ logs and metrics, cloud agent sessions, push notifications, and invites.
   schema change that breaks one, unless `scripts/released-schema-breaks.json`
   names the break and the board item whose mobile release fixes it. An entry
   the newest tag no longer fails is an error too: delete it once that release
-  is tagged.
+  is tagged. The tagged commit itself, which the release workflow tests, still
+  answers for the tag before it, so it keeps the entries it shipped with.
 - `src/__tests__/backend-vocabulary.test.ts` reads the server's event types,
   statuses, service types, preconditions, session phases, push events, and usage
   meters from the Go source. It fails when the app does not know one; add the

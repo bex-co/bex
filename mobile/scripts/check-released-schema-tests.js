@@ -56,13 +56,31 @@ function fixture() {
     dir,
     write,
     breaks: (entries) => write({ [BREAKS]: JSON.stringify(entries) }),
-    release(tag, files) {
+    commit(message, files = {}) {
       write(files);
       git("add", "-A");
-      git("commit", "-q", "--allow-empty", "-m", tag);
+      git("commit", "-q", "--allow-empty", "-m", message);
+    },
+    release(tag, files) {
+      this.commit(tag, files);
       git("tag", "-a", "-m", tag, tag);
     },
   };
+}
+
+/** A clone of the tip of `origin` without history or tags, as CI checks out. */
+function shallowClone(origin, name) {
+  const clone = path.join(
+    origin.dir,
+    "..",
+    `${path.basename(origin.dir)}-${name}`,
+  );
+  execFileSync(
+    "git",
+    ["clone", "-q", "--depth=1", "--no-tags", `file://${origin.dir}`, clone],
+    { env },
+  );
+  return clone;
 }
 
 function check(cwd, environment = env) {
@@ -87,6 +105,7 @@ test("a break the newest release meets fails until a board item owns it, and its
     [DOCUMENT]: ASKS_BARE,
     [BREAKS]: "[]",
   });
+  repo.commit("after the release");
   repo.write({ [SCHEMA]: SERIES });
 
   const refused = check(repo.dir);
@@ -114,9 +133,18 @@ test("a break the newest release meets fails until a board item owns it, and its
     stale.output,
     /owns breaks that bex-mobile\/v0\.3\.1 does not have:\n {2}bex-mobile\/v0\.3\.1 MobileMetricSnapshot: Cannot query field "unit" on type "MetricsResult"\. \(w22\/151\)/,
   );
-  // An entry for a release that is no longer the newest.
+  // The release that fixes them. Its own commit, which its release workflow
+  // tests, answers for the release before it, whose entries it still carries.
   repo.write({ [SCHEMA]: SERIES });
   repo.release("bex-mobile/v0.3.2", { [DOCUMENT]: ASKS_SERIES });
+  const releasing = check(repo.dir);
+  assert.equal(releasing.status, 0, releasing.output);
+  assert.match(
+    releasing.output,
+    /documents of bex-mobile\/v0\.3\.1, but for 3 breaks owned by w22\/151/,
+  );
+  // An entry for a release that is no longer the newest.
+  repo.commit("after the release");
   const released = check(repo.dir);
   assert.equal(released.status, 1);
   assert.match(released.output, /owns breaks that bex-mobile\/v0\.3\.2/);
@@ -150,16 +178,43 @@ test("a shallow checkout without the release tags fetches them", () => {
   });
   // A later commit, so the tag's commit is not the clone's own.
   origin.release("bex-mobile/v0.3.2-rc.1", { [DOCUMENT]: ASKS_SERIES });
-  const clone = path.join(origin.dir, "..", `${path.basename(origin.dir)}-ci`);
-  execFileSync(
-    "git",
-    ["clone", "-q", "--depth=1", "--no-tags", `file://${origin.dir}`, clone],
-    { env },
-  );
-  const { status, output } = check(clone);
+  const { status, output } = check(shallowClone(origin, "ci"));
   assert.equal(status, 1);
   assert.match(output, /what bex-mobile\/v0\.3\.1, the newest app/);
   assert.match(output, /MobileMetricSnapshot: Cannot query field "unit"/);
+});
+
+test("a shallow checkout of a release's own commit answers for the release before it", () => {
+  const origin = fixture();
+  origin.release("bex-mobile/v0.3.1", {
+    [SCHEMA]: SERIES,
+    [DOCUMENT]: ASKS_BARE,
+    [BREAKS]: JSON.stringify(breaksOf("bex-mobile/v0.3.1")),
+  });
+  origin.release("bex-mobile/v0.3.2", { [DOCUMENT]: ASKS_SERIES });
+  // Without tags, and with only the release's own, as a tag's checkout may be.
+  for (const [name, own] of [
+    ["ci", null],
+    ["tag", "+refs/tags/bex-mobile/v0.3.2:refs/tags/bex-mobile/v0.3.2"],
+  ]) {
+    const clone = shallowClone(origin, name);
+    if (own) {
+      execFileSync(
+        "git",
+        ["fetch", "-q", "--no-tags", "--depth=1", "origin", own],
+        {
+          cwd: clone,
+          env,
+        },
+      );
+    }
+    const { status, output } = check(clone);
+    assert.equal(status, 0, output);
+    assert.match(
+      output,
+      /documents of bex-mobile\/v0\.3\.1, but for 3 breaks owned by w22\/151/,
+    );
+  }
 });
 
 test("an entry must name the board item that owns its break", () => {
@@ -168,6 +223,7 @@ test("an entry must name the board item that owns its break", () => {
     [SCHEMA]: SERIES,
     [DOCUMENT]: ASKS_BARE,
   });
+  repo.commit("after the release");
   for (const entries of [
     breaksOf("bex-mobile/v0.3.1", ""),
     breaksOf("bex-mobile/v0.3.1", "the metrics fix"),

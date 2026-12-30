@@ -8,9 +8,12 @@
 // against the checked-in schema of the working tree. A break that Render parity
 // needs still ships: released-schema-breaks.json names it with the board item
 // whose mobile release fixes it. An entry that no longer fails is an error
-// too, so the list empties once that release is tagged. Without a local release
-// tag (a shallow CI checkout) it fetches them from origin. `yarn test:unit`
-// runs it, so the ship gate and CI do whenever the schema changes.
+// too, so the list empties once that release is tagged. A release's own commit,
+// which its release workflow tests, answers for the release before it: users
+// run that one until this one reaches them, and the entries it owns are still
+// there. Without a local release tag (a shallow CI checkout) it fetches them
+// from origin. `yarn test:unit` runs it, so the ship gate and CI do whenever
+// the schema changes.
 const fs = require("node:fs");
 const path = require("node:path");
 const {
@@ -25,10 +28,14 @@ const BREAKS = "mobile/scripts/released-schema-breaks.json";
 const FIELDS = ["tag", "document", "error", "item"];
 const ITEM = /^w\d+[\w-]*\/m?\d+(\/t\d+)?$/;
 
-const releases = () =>
-  git("tag", "--list", "bex-mobile/v*", "--sort=-v:refname")
+function releases() {
+  const own = new Set(
+    git("tag", "--points-at", "HEAD", "--list", "bex-mobile/v*").split("\n"),
+  );
+  return git("tag", "--list", "bex-mobile/v*", "--sort=-v:refname")
     .split("\n")
-    .filter((tag) => RELEASE.test(tag));
+    .filter((tag) => RELEASE.test(tag) && !own.has(tag));
+}
 
 function newestRelease() {
   let tags = releases();
@@ -47,7 +54,9 @@ function newestRelease() {
     tags = releases();
   }
   if (tags.length === 0) {
-    throw new Error("no bex-mobile/vX.Y.Z tag, here or on origin");
+    throw new Error(
+      "no bex-mobile/vX.Y.Z tag but this commit's own, here or on origin",
+    );
   }
   return tags[0];
 }
