@@ -172,6 +172,7 @@ const reactNative = {
       keyboard[event].add(listener);
       return { remove: () => keyboard[event].delete(listener) };
     },
+    dismiss: () => logs.listHeight < LIST_HEIGHT && logs.closeKeyboard(),
   },
   StyleSheet,
   View,
@@ -700,6 +701,12 @@ for (const os of ["ios", "android"]) {
     logs.openKeyboard();
     await viewer.settle();
     assert.equal(logs.offset, offset);
+    // The type that is chosen already: the same lines, with more room.
+    viewer.press("logs.type.all");
+    await viewer.settle();
+    assert.equal(logs.listHeight, LIST_HEIGHT, "the keyboard closed");
+    assert.equal(logs.offset, offset);
+    assert.ok(viewer.screen().includes(PAUSED));
     viewer.root.unmount();
     const heard = () => Object.values(keyboard).some(({ size }) => size > 0);
     await until(() => !heard(), "a closed list hears nothing");

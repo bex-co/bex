@@ -135,11 +135,16 @@ const adapters = {
             ...props,
           })
         : null,
-    // Without its ref: the plain element has none of the list's methods.
+    // Without its ref: the plain element has none of the list's methods. While a
+    // field has the keyboard, React Native's own uses up a tap to close it.
     FlatList: ({ data, renderItem, ref: _ref, ...props }) =>
       React.createElement(
         "FlatList",
-        props,
+        {
+          onStartShouldSetResponderCapture: () =>
+            world.focusedField !== null && !props.keyboardShouldPersistTaps,
+          ...props,
+        },
         props.ListHeaderComponent,
         data.map((item, index) =>
           React.createElement(

@@ -6,7 +6,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { FlatList, Pressable, StyleSheet, View } from "react-native";
+import { FlatList, Keyboard, Pressable, StyleSheet, View } from "react-native";
 import { Text } from "@/components/text";
 import { TextInput } from "@/components/text-input";
 import { useLargeText } from "@/common/hooks/window-fit";
@@ -135,6 +135,7 @@ export function LogViewer({
         <FlatList
           horizontal
           showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           data={types}
           keyExtractor={(item) => item}
           contentContainerStyle={styles.typeRow}
@@ -148,6 +149,8 @@ export function LogViewer({
                 onPress={() => {
                   setPicked(item);
                   setSearched(typed);
+                  // It covers the lines.
+                  Keyboard.dismiss();
                 }}
                 style={[
                   styles.typeChip,

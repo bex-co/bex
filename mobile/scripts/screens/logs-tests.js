@@ -20,6 +20,7 @@ const {
   press,
   searchLogs,
   serviceRow,
+  swipeFrom,
   translate,
   treeText,
   workspaceData,
@@ -373,6 +374,43 @@ test("log search waits for a pause in typing and keeps the lines until the resul
   } finally {
     await f.close();
     t.mock.timers.reset();
+  }
+});
+test("with the keyboard open one tap on a type chooses it, searches for what was typed and closes the keyboard", async () => {
+  adapters["react-native"].Keyboard.dismiss = () => {
+    world.focusedField = null;
+  };
+  const asked = [];
+  const session = new LogSession({
+    history: async (filters) => {
+      asked.push(filters);
+      return { logs: [], hasMore: false };
+    },
+    subscribe: async () => ({ close: () => undefined }),
+  });
+  const f = await fixture(() =>
+    React.createElement(LogViewer, { resource: "srv-a", session }),
+  );
+  const chip = (type) => button(f.root, translate(`logs.type.${type}`));
+  const chosen = (type) => chip(type).props.accessibilityState.selected;
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    for (const [type, typed] of [
+      ["request", ""],
+      ["build", "timeout"],
+    ]) {
+      world.focusedField = inputs(f)[0];
+      await React.act(async () => inputs(f)[0].props.onChangeText(typed));
+      assert.equal(chosen(type), false);
+      await swipeFrom(100, chip(type));
+      assert.equal(chosen(type), true);
+      assert.deepEqual(asked.at(-1).types, [type]);
+      assert.equal(asked.at(-1).text, typed || undefined);
+      assert.ok(!world.focusedField, "the lines have the keyboard's room");
+    }
+  } finally {
+    await f.close();
   }
 });
 test("a log search reads operators where lines have them, and an empty one says what to type", async () => {
