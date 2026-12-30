@@ -19,6 +19,7 @@ package core
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -104,6 +105,52 @@ func TestClientIPTrustedPeerWalksXFFRightToLeft(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := p.ClientIP(reqFrom("10.0.0.1:1234", tc.xff, "")); got != tc.want {
 				t.Errorf("XFF %q: got %q, want %q", tc.xff, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestClientIPReadsEveryForwardedForLine: a list header sent on several lines
+// is one list, in line order (RFC 9110 section 5.3). So however the entries are
+// split over lines, the client is the one a single joined line names: the entry
+// the trusted proxy appended last.
+func TestClientIPReadsEveryForwardedForLine(t *testing.T) {
+	p := mustTrustedProxies(t, "10.244.0.0/16")
+	const traefikPod, untrustedPeer = "10.244.3.17:52114", "192.0.2.1:443"
+	cases := []struct {
+		name, peer string
+		lines      []string
+		trueClient string
+		want       string
+	}{
+		{"one line", traefikPod, []string{"198.51.100.23"}, "", "198.51.100.23"},
+		{"the proxy's entry on a line of its own", traefikPod, []string{"203.0.113.1", "198.51.100.23"}, "", "198.51.100.23"},
+		{"a longer list before the proxy's line", traefikPod, []string{"203.0.113.1, 203.0.113.2", "203.0.113.3", "198.51.100.23"}, "", "198.51.100.23"},
+		{"the proxy's entry at the end of the last line", traefikPod, []string{"203.0.113.1", "203.0.113.2, 198.51.100.23"}, "", "198.51.100.23"},
+		{"a trusted hop on the last line is walked past", traefikPod, []string{"203.0.113.1", "198.51.100.23", "10.244.3.9"}, "", "198.51.100.23"},
+		{"an empty first line", traefikPod, []string{"", "198.51.100.23"}, "", "198.51.100.23"},
+		{"a malformed first line is never reached", traefikPod, []string{"garbage", "198.51.100.23"}, "", "198.51.100.23"},
+		{"a malformed last line ends the walk", traefikPod, []string{"203.0.113.1", "garbage"}, "", "10.244.3.17"},
+		{"only empty lines", traefikPod, []string{"", ""}, "", "10.244.3.17"},
+		{"the edge's client wins over every line", traefikPod, []string{"203.0.113.1", "172.70.1.2"}, "198.51.100.23", "198.51.100.23"},
+		{"an untrusted peer's lines are ignored", untrustedPeer, []string{"203.0.113.1", "198.51.100.23"}, "", "192.0.2.1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			split := reqFrom(tc.peer, "", "")
+			for _, line := range tc.lines {
+				split.Header.Add("X-Forwarded-For", line)
+			}
+			joined := reqFrom(tc.peer, strings.Join(tc.lines, ", "), "")
+			if tc.trueClient != "" {
+				split.Header.Set("True-Client-IP", tc.trueClient)
+				joined.Header.Set("True-Client-IP", tc.trueClient)
+			}
+			if got := p.ClientIP(split); got != tc.want {
+				t.Errorf("peer %s XFF lines %q: got %q, want %q", tc.peer, tc.lines, got, tc.want)
+			}
+			if got := p.ClientIP(joined); got != tc.want {
+				t.Errorf("peer %s the same entries on one line: got %q, want %q", tc.peer, got, tc.want)
 			}
 		})
 	}

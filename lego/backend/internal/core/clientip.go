@@ -116,9 +116,10 @@ const trueClientIPHeader = "True-Client-IP"
 // True-Client-IP the client is the first untrusted X-Forwarded-For entry
 // walking rightmost-to-leftmost (the entry the outermost trusted proxy vouches
 // for; entries the client itself prepended sit left of it and are skipped); if
-// every entry is trusted the leftmost is the best available answer. X-Real-IP
-// is the fallback when X-Forwarded-For is absent, and the peer IP is the last
-// resort when no header carries a usable address.
+// every entry is trusted the leftmost is the best available answer. Several
+// X-Forwarded-For lines are one list, in line order (RFC 9110 section 5.3).
+// X-Real-IP is the fallback when X-Forwarded-For is absent, and the peer IP is
+// the last resort when no header carries a usable address.
 func (p TrustedProxies) ClientIP(r *http.Request) string {
 	peer := PeerIP(r.RemoteAddr)
 	peerAddr, err := netip.ParseAddr(peer)
@@ -128,7 +129,7 @@ func (p TrustedProxies) ClientIP(r *http.Request) string {
 	if addr, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get(trueClientIPHeader))); err == nil {
 		return canonicalIP(addr).String()
 	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+	if xff := strings.Join(r.Header.Values("X-Forwarded-For"), ","); xff != "" {
 		parts := strings.Split(xff, ",")
 		for i := len(parts) - 1; i >= 0; i-- {
 			entry, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
