@@ -17,6 +17,8 @@ limitations under the License.
 package core
 
 import (
+	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"testing"
@@ -50,5 +52,27 @@ func TestRequestLabelsAreAFixedSet(t *testing.T) {
 		if got := RequestMethodLabel(method); got != want || !slices.Contains(methods, got) {
 			t.Errorf("method %q is labelled %q, want %q", method, got, want)
 		}
+	}
+}
+
+// The edge names the code of a request's series by the same set as the shipper
+// names a line's, so a reader of either takes both alike: codeLabel, in bex's
+// patch to Traefik's metrics middleware, lists requestStatusCodes, 0 aside,
+// which it answers for a code that is none.
+func TestTheEdgesSeriesNameACodeAsTheRequestLogDoes(t *testing.T) {
+	patch, err := os.ReadFile("../../../../deploy/traefik/traefik-patches/0026-middlewares-metrics-take-the-code-of-a-series-from-a-fixed-set.patch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := regexp.MustCompile(`(?s)\n\+func codeLabel\(code int\) string \{\n\+\tswitch code \{\n\+\tcase ([\d,\s+]+):\n\+\t\treturn strconv\.Itoa\(code\)\n`).FindSubmatch(patch)
+	if listed == nil {
+		t.Fatal("the patch's codeLabel lists no codes")
+	}
+	var codes []string
+	for _, code := range regexp.MustCompile(`\d+`).FindAll(listed[1], -1) {
+		codes = append(codes, string(code))
+	}
+	if want := requestStatusCodes[1:]; requestStatusCodes[0] != "0" || !slices.Equal(codes, want) {
+		t.Errorf("the edge lists the codes %v, want %v", codes, want)
 	}
 }

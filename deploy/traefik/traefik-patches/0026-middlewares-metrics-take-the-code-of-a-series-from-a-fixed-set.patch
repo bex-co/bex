@@ -1,0 +1,224 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 02:04:35 -0800
+Subject: [PATCH] middlewares/metrics: take the code of a series from a fixed
+ set
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The code of the entry point, router and service series takes its value from the
+set that labels bex's request log (bex docs/ADR010-observability.md § Log
+labels): a listed status code its own, any other its class ("4xx"). A chart, an
+alert and a line of the log then name an answer alike, and a query of a whole
+class ("5..") reads what it read. Every request, second and byte is counted as
+before, and a gRPC answer keeps its gRPC status.
+---
+ pkg/middlewares/metrics/code.go      |  27 +++++
+ pkg/middlewares/metrics/code_test.go | 142 +++++++++++++++++++++++++++
+ pkg/middlewares/metrics/metrics.go   |   6 +-
+ 3 files changed, 172 insertions(+), 3 deletions(-)
+ create mode 100644 pkg/middlewares/metrics/code.go
+ create mode 100644 pkg/middlewares/metrics/code_test.go
+
+diff --git a/pkg/middlewares/metrics/code.go b/pkg/middlewares/metrics/code.go
+new file mode 100644
+index 0000000..764a3e0
+--- /dev/null
++++ b/pkg/middlewares/metrics/code.go
+@@ -0,0 +1,27 @@
++package metrics
++
++import "strconv"
++
++// codeLabel is the `code` that a series counts an HTTP answer of code under:
++// the code itself when it is one of the listed ones, else its class ("4xx"),
++// which a reader of a whole class ("5..") matches alike. A code outside 100 to
++// 999 is no answer, which Traefik counts under "0".
++//
++// The set is the one that labels bex's request log, 38 values (bex
++// lego/backend/internal/core/requestlabels.go), and a test there holds the two
++// to each other. A gRPC status, 0 to 16, is no HTTP code and does not come
++// here.
++func codeLabel(code int) string {
++	switch code {
++	case 101,
++		200, 201, 202, 204, 206,
++		301, 302, 303, 304, 307, 308,
++		400, 401, 403, 404, 405, 409, 410, 413, 415, 422, 429, 499,
++		500, 502, 503, 504:
++		return strconv.Itoa(code)
++	}
++	if code < 100 || code > 999 {
++		return "0"
++	}
++	return strconv.Itoa(code/100) + "xx"
++}
+diff --git a/pkg/middlewares/metrics/code_test.go b/pkg/middlewares/metrics/code_test.go
+new file mode 100644
+index 0000000..64a0ceb
+--- /dev/null
++++ b/pkg/middlewares/metrics/code_test.go
+@@ -0,0 +1,142 @@
++package metrics
++
++import (
++	"bufio"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"regexp"
++	"slices"
++	"strconv"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/middlewares/capture"
++	"github.com/traefik/traefik/v3/pkg/middlewares/observability"
++	"github.com/traefik/traefik/v3/pkg/observability/metrics"
++	otypes "github.com/traefik/traefik/v3/pkg/observability/types"
++)
++
++// codeLabels are every value `code` has for HTTP answers: the listed codes, 0
++// for no answer, and a class for the rest.
++var codeLabels = strings.Fields(`0 101
++	200 201 202 204 206
++	301 302 303 304 307 308
++	400 401 403 404 405 409 410 413 415 422 429 499
++	500 502 503 504
++	1xx 2xx 3xx 4xx 5xx 6xx 7xx 8xx 9xx`)
++
++func Test_codeLabel(t *testing.T) {
++	used := map[string]bool{}
++	for code := 100; code <= 999; code++ {
++		own := strconv.Itoa(code)
++		want := own
++		if !slices.Contains(codeLabels, own) {
++			want = own[:1] + "xx"
++		}
++		assert.Equal(t, want, codeLabel(code))
++		used[want] = true
++	}
++	for _, code := range []int{-1, 0, 1, 42, 99, 1000, 20000} {
++		assert.Equal(t, "0", codeLabel(code), "code %d", code)
++		used["0"] = true
++	}
++	assert.Len(t, used, len(codeLabels), "a value of the set that no code takes")
++}
++
++// TestSeriesOfEveryCode serves every status code through an entry point, a
++// router and a service, and reads the series back as a scrape does: `code`
++// takes its values from the fixed set, and the requests and the bytes of the
++// answers and of the requests add up to what was served, each under the label
++// that stands for its code.
++func TestSeriesOfEveryCode(t *testing.T) {
++	registry := metrics.RegisterPrometheus(t.Context(), &otypes.Prometheus{
++		Buckets: []float64{0.1, 1}, AddEntryPointsLabels: true, AddRoutersLabels: true, AddServicesLabels: true,
++	})
++	require.NotNil(t, registry)
++
++	// The answer of code c has c bytes, where it may have a body, so no two
++	// codes can stand in for each other in a sum.
++	app := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		_, _ = io.Copy(io.Discard, req.Body)
++		code, err := strconv.Atoi(strings.Trim(req.URL.Path, "/"))
++		if err != nil {
++			t.Error(err)
++		}
++		if req.Header.Get("Content-Type") != "" {
++			rw.Header().Set("Grpc-Status", strconv.Itoa(code%20))
++			code = http.StatusOK
++		}
++		rw.WriteHeader(code)
++		if code != http.StatusNoContent && code != http.StatusNotModified {
++			_, _ = rw.Write(make([]byte, code))
++		}
++	})
++	service := NewServiceMiddleware(t.Context(), app, registry, "codes")
++	router := NewRouterMiddleware(t.Context(), service, registry, "codes", "codes")
++	handler, err := capture.Wrap(NewEntryPointMiddleware(t.Context(), router, registry, "codes"))
++	require.NoError(t, err)
++	handler = observability.WithObservabilityHandler(handler, observability.Observability{MetricsEnabled: true})
++
++	served, sent, received := map[string]float64{}, map[string]float64{}, map[string]float64{}
++	for code := 200; code <= 999; code++ {
++		rec := httptest.NewRecorder()
++		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/"+strconv.Itoa(code), strings.NewReader("body")))
++		served[codeLabel(code)]++
++		sent[codeLabel(code)] += float64(rec.Body.Len())
++		received[codeLabel(code)] += 4
++	}
++
++	got := scrape(t, `protocol="http"`)
++	for _, of := range []string{"entrypoint", "router", "service"} {
++		assert.Equal(t, served, got["traefik_"+of+"_requests_total"], of)
++		assert.Equal(t, served, got["traefik_"+of+"_request_duration_seconds_count"], of)
++		assert.Equal(t, sent, got["traefik_"+of+"_responses_bytes_total"], of)
++		assert.Equal(t, received, got["traefik_"+of+"_requests_bytes_total"], of)
++	}
++	for code := range served {
++		assert.Contains(t, codeLabels, code)
++	}
++
++	// A gRPC status is a label of its own, 0 to 16, whatever the app answers.
++	for code := range 40 {
++		req := httptest.NewRequest(http.MethodPost, "/"+strconv.Itoa(code), nil)
++		req.Header.Set("Content-Type", "application/grpc")
++		handler.ServeHTTP(httptest.NewRecorder(), req)
++	}
++	statuses := scrape(t, `protocol="grpc"`)["traefik_router_requests_total"]
++	assert.Len(t, statuses, 17)
++	for status := range statuses {
++		n, err := strconv.Atoi(status)
++		assert.True(t, err == nil && n >= 0 && n <= 16, "gRPC status %q", status)
++	}
++}
++
++// scrape reads the metrics endpoint: each series of the test's own entry
++// point, router and service that holds label, by its name and `code`.
++func scrape(t *testing.T, label string) map[string]map[string]float64 {
++	t.Helper()
++
++	rec := httptest.NewRecorder()
++	metrics.PrometheusHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
++	series := regexp.MustCompile(`^(\w+)\{(.*)\} (\S+)$`)
++	code := regexp.MustCompile(`code="([^"]*)"`)
++	out := map[string]map[string]float64{}
++	lines := bufio.NewScanner(rec.Body)
++	for lines.Scan() {
++		m := series.FindStringSubmatch(lines.Text())
++		if m == nil || !strings.Contains(m[2], `="codes"`) || !strings.Contains(m[2], label) || strings.Contains(m[2], "le=") {
++			continue
++		}
++		value, err := strconv.ParseFloat(m[3], 64)
++		require.NoError(t, err)
++		if out[m[1]] == nil {
++			out[m[1]] = map[string]float64{}
++		}
++		out[m[1]][code.FindStringSubmatch(m[2])[1]] += value
++	}
++	require.NoError(t, lines.Err())
++	return out
++}
+diff --git a/pkg/middlewares/metrics/metrics.go b/pkg/middlewares/metrics/metrics.go
+index 646220a..23f751a 100644
+--- a/pkg/middlewares/metrics/metrics.go
++++ b/pkg/middlewares/metrics/metrics.go
+@@ -173,12 +173,12 @@ func (m *metricsMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request)
+ 	start := time.Now()
+ 	next.ServeHTTP(rw, req)
+ 
+-	code := capt.StatusCode()
++	code := codeLabel(capt.StatusCode())
+ 	if proto == protoGRPC || proto == protoGRPCWeb {
+-		code = grpcStatusCode(rw)
++		code = strconv.Itoa(grpcStatusCode(rw))
+ 	}
+ 
+-	labels = append(labels, "code", strconv.Itoa(code))
++	labels = append(labels, "code", code)
+ 	m.reqDurationHistogram.With(labels...).ObserveFromStart(start)
+ 	m.reqsCounter.With(req.Header, labels...).Add(1)
+ 	m.respsBytesCounter.With(labels...).Add(float64(capt.ResponseSize()))

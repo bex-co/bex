@@ -548,6 +548,12 @@
 # it out of every request; one that asks for h2c still loses it with its
 # Upgrade (w8-routine/572).
 #
+# traefik-patches/0026-middlewares-metrics-take-the-code-of-a-series-from-a-fixed-set.patch
+# takes the code of the entry point, router and service series from the set
+# that labels the request log's lines (docs/ADR010-observability.md § Log
+# labels): a listed status code its own, any other its class ("4xx"). Every
+# request, second and byte is counted as before.
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
@@ -607,8 +613,8 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
       git apply --check "$patch" && git apply "$patch" || { echo "$patch does not apply" >&2; exit 1; }; \
     done
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/server/service/ ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
-    && go test ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
+    go vet ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/server/service/ ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
+    && go test ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
     && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown' ./pkg/server/ ./pkg/server/router/tcp/ \
     && go test -run 'ResponseGapTimeout|TestDisableHTTP2|TestKeepConnectionWhenSameConfiguration' ./pkg/server/service/
 ARG TARGETOS TARGETARCH
