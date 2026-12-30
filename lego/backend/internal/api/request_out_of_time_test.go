@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -389,7 +390,8 @@ func (stalledSelection) MCPSessionWorkspace(ctx context.Context, _, _ string, _ 
 // one JSON body whether or not it asks for progress, and logged with its
 // tool's name. A call that asks for progress goes to the go-sdk's event
 // stream, and no notification comes before its answer, so it is answered as
-// JSON, as mcp-go answers it (w37/m1153). The go-sdk stops waiting for a
+// JSON, as mcp-go answers it (w37/m1153); /mcp/cloud-agents answers both as
+// one event on Devin's stream (w37/087). The go-sdk stops waiting for a
 // call's answer when the HTTP request's context ends, so a call with as long
 // as its request was answered 200 with an empty body (w34-routine/613).
 func TestAStalledMCPCallIsAnsweredBeforeItsRequestEnds(t *testing.T) {
@@ -457,8 +459,16 @@ func TestAStalledMCPCallIsAnsweredBeforeItsRequestEnds(t *testing.T) {
 						defer func() { _ = resp.Body.Close() }()
 						body, err := io.ReadAll(resp.Body)
 						took := time.Since(start)
-						if err != nil || resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" {
-							t.Fatalf("answer %d %q (%v), want application/json", resp.StatusCode, resp.Header.Get("Content-Type"), err)
+						contentType, framed := "application/json", true
+						if path == cloudAgentsMountPath {
+							// One event on Devin's stream (w37/087).
+							contentType = "text/event-stream"
+							message, prefixed := bytes.CutPrefix(body, []byte("event: message\r\ndata: "))
+							message, suffixed := bytes.CutSuffix(message, []byte("\r\n\r\n"))
+							body, framed = message, prefixed && suffixed
+						}
+						if err != nil || !framed || resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != contentType {
+							t.Fatalf("answer %d %q (%v) %q, want %s", resp.StatusCode, resp.Header.Get("Content-Type"), err, body, contentType)
 						}
 						var answer struct {
 							ID     int

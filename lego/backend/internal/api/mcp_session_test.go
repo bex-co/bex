@@ -18,6 +18,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -784,7 +785,9 @@ func devinTransportRefused(rec *httptest.ResponseRecorder, words string) bool {
 // for 1.5 and 9223372036854775807 for an integer past int64. An id it keeps
 // is answered as before, on an event stream too. On /mcp/cloud-agents an id
 // that is neither an integer nor a string makes the message a notification,
-// as Devin's transport reads it (w37/m1154).
+// as Devin's transport reads it (w37/m1154), and the rest are written back as
+// Devin's server writes them, <, & and U+2028 as they are, on its event
+// stream (w37/087).
 func TestMCPServedIDsAreMCPGos(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	for path, e := range mcpServedEndpoints(srv) {
@@ -805,9 +808,12 @@ func TestMCPServedIDsAreMCPGos(t *testing.T) {
 					}
 					continue
 				}
-				if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" ||
-					!strings.HasPrefix(body, `{"jsonrpc":"2.0","id":`+want+`,"result":`) || !strings.HasSuffix(body, "}\n") {
-					t.Errorf("%s %s with id %s = %d %s %.160q, want mcp-go's 200 with id %s", path, method, id, rec.Code, rec.Header().Get("Content-Type"), body, want)
+				if path == cloudAgentsMountPath {
+					// Devin's server writes a string as it is (w37/087).
+					want = cmp.Or(map[string]string{`"a<&>"`: `"a<&>"`, `"\u2028"`: "\"\u2028\""}[id], want)
+				}
+				if got := mcpAnswered(path, rec); !strings.HasPrefix(got, `{"jsonrpc":"2.0","id":`+want+`,"result":`) || !strings.HasSuffix(got, "}") {
+					t.Errorf("%s %s with id %s = %d %s %.160q, want 200 with id %s", path, method, id, rec.Code, rec.Header().Get("Content-Type"), body, want)
 				}
 			}
 		}
@@ -836,20 +842,21 @@ func TestMCPServedIDsAreMCPGos(t *testing.T) {
 // /mcp/cloud-agents reads every request as Devin's MCP server does instead,
 // and answers its refusals (w37/083, w37/085, w37/m1154): each of
 // devinCallParams as Devin answered it live, params that are no object with
-// its transport's 400, and the rest with its request models' refusal.
+// its transport's 400, and the rest with its request models' refusal, on its
+// event stream (w37/087).
 func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	unparsable := func(method, id, words string) string {
-		return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32600,"message":"unparsable ` + method + ` request: json: cannot unmarshal ` + words + `"}}` + "\n"
+		return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32600,"message":"unparsable ` + method + ` request: json: cannot unmarshal ` + words + `"}}`
 	}
 	devin := func(id, answer string) string {
 		switch answer {
 		case "refused":
-			return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}` + "\n"
+			return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}`
 		case "requestState":
-			return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32602,"message":"Invalid or expired requestState","data":{"reason":"invalid_request_state"}}}` + "\n"
+			return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32602,"message":"Invalid or expired requestState","data":{"reason":"invalid_request_state"}}}`
 		}
-		return `{"jsonrpc":"2.0","id":` + id + `,"result":{"content":[{"type":"text","text":"Unknown tool: '` + answer + `'"}],"isError":true}}` + "\n"
+		return `{"jsonrpc":"2.0","id":` + id + `,"result":{"content":[{"type":"text","text":"Unknown tool: '` + answer + `'"}],"isError":true}}`
 	}
 	types := map[string]string{"initialize": "Go struct field InitializeRequest.params of type mcp.InitializeParams", "ping": "Go struct field PingRequest.params of type mcp.RequestParams",
 		"tools/list": "Go struct field ListToolsRequest.params of type mcp.PaginatedParams", "tools/call": "Go value of type mcp.params"}
@@ -890,7 +897,7 @@ func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
 			body := `{"jsonrpc":"2.0","id":` + c.id + `,"method":"` + c.method + `","params":` + c.params + `}`
 			id := map[string]string{"1": "1", `1.50`: "1.5", `{}`: "{}", `"<"`: `"\u003c"`}[c.id]
 			rec := postMCP(t, e.h, body, nil)
-			want, session := unparsable(c.method, id, c.words), c.method == "initialize"
+			got, want, session := mcpAnswered(path, rec), unparsable(c.method, id, c.words), c.method == "initialize"
 			if path == cloudAgentsMountPath {
 				// Devin's transport refuses params that are no object, and its
 				// request models the rest; a refused initialize opens no
@@ -901,24 +908,25 @@ func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
 					if !devinTransportRefused(rec, "Validation error: 4 validation errors for "+devinUnionTitle+"\\nJSONRPCRequest.params\\n") {
 						t.Errorf("%s %s = %d %q, want Devin's transport's 400", path, body, rec.Code, rec.Body.String())
 					}
-					want = rec.Body.String()
+					got, want = "", ""
 				case c.devin == "202":
 					// An id that is neither an integer nor a string makes it a
 					// notification.
 					if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
 						t.Errorf("%s %s = %d %q, want Devin's 202", path, body, rec.Code, rec.Body.String())
 					}
-					want = rec.Body.String()
+					got, want = "", ""
 				case c.devin == "listed":
-					if !strings.HasPrefix(rec.Body.String(), `{"jsonrpc":"2.0","id":`+id+`,"result":{"tools":[{`) {
+					if !strings.HasPrefix(got, `{"jsonrpc":"2.0","id":`+id+`,"result":{"tools":[{`) {
 						t.Errorf("%s %s = %.200q, want every tool listed", path, body, rec.Body.String())
 					}
-					want = rec.Body.String()
+					got, want = "", ""
 				default:
-					want = devin(id, c.devin)
+					// Devin's server writes < as it is (w37/087).
+					want = devin(strings.ReplaceAll(id, `\u003c`, "<"), c.devin)
 				}
 			}
-			if rec.Body.String() != want || rec.Header().Get("Content-Type") != "application/json" {
+			if got != want {
 				t.Errorf("%s %s = %d %s %q, want %q", path, body, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
 			}
 			if issued := rec.Header().Get(mcpSessionHeader); validMCPSessionID(issued) != session {
@@ -937,7 +945,7 @@ func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
 			} else if path == cloudAgentsMountPath && strings.Contains(params, `"requestState":"s"`) {
 				want = devin("1", "requestState")
 			}
-			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), want) {
+			if !strings.HasPrefix(mcpAnswered(path, rec), want) {
 				t.Errorf("%s tools/call %s = %d %.200q, want %q", path, params, rec.Code, rec.Body.String(), want)
 			}
 		}
@@ -950,7 +958,7 @@ func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
 				body = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":` + params + `}`
 			}
 			want := devin("1", answer)
-			if rec := postMCP(t, h, body, nil); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want {
+			if rec := postMCP(t, h, body, nil); mcpAnswered(cloudAgentsMountPath, rec) != want {
 				t.Errorf("%s %s = %d %s %q, want Devin's %q", cloudAgentsMountPath, body, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
 			}
 		}
@@ -1065,12 +1073,12 @@ func TestMCPKeysInAnotherCaseAreReadAsMCPGos(t *testing.T) {
 		// transport's refusal.
 		for _, c := range []struct{ name, body, want, devin string }{
 			{"keys in capitals", `{"JSONRPC":"2.0","ID":1,"METHOD":"tools/list","PARAMS":{}}`, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{`, "400"},
-			{"a ping in capitals", `{"Jsonrpc":"2.0","Id":"p","Method":"ping"}`, `{"jsonrpc":"2.0","id":"p","result":{}}` + "\n", "400"},
+			{"a ping in capitals", `{"Jsonrpc":"2.0","Id":"p","Method":"ping"}`, `{"jsonrpc":"2.0","id":"p","result":{}}`, "400"},
 			{"a call in capitals", `{"jsonrpc":"2.0","id":2,"method":"tools/call","Params":{"NAME":"` + e.tool + `","ARGUMENTS":{}}}`, inCapitals, ""},
 			{"a name twice, the last in capitals", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"no_such","NAME":"` + e.tool + `"}}`, called("3"), ""},
 			{"a name twice, the last exact", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"NAME":"` + e.tool + `","name":"no_such"}}`, refused("4", "no_such"), ""},
 			{"params twice", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"no_such"},"PARAMS":{"name":"` + e.tool + `"}}`, called("5"), ""},
-			{"a method twice", `{"jsonrpc":"2.0","id":6,"method":"tools/list","METHOD":"ping"}`, `{"jsonrpc":"2.0","id":6,"result":{}}` + "\n", `{"jsonrpc":"2.0","id":6,"result":{"tools":[{`},
+			{"a method twice", `{"jsonrpc":"2.0","id":6,"method":"tools/list","METHOD":"ping"}`, `{"jsonrpc":"2.0","id":6,"result":{}}`, `{"jsonrpc":"2.0","id":6,"result":{"tools":[{`},
 			{"no call params", `{"jsonrpc":"2.0","id":7,"method":"tools/call"}`, noParams("7"), ""},
 			{"a version in capitals", `{"jsonrpc":"2.0","id":8,"method":"initialize","params":{"PROTOCOLVERSION":"2024-11-05"}}`, `{"jsonrpc":"2.0","id":8,"result":{"protocolVersion":"2024-11-05",`, noParams("8")},
 			{"no version", `{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"capabilities":{}}}`, `{"jsonrpc":"2.0","id":9,"result":{"protocolVersion":"2025-03-26",`, noParams("9")},
@@ -1080,17 +1088,18 @@ func TestMCPKeysInAnotherCaseAreReadAsMCPGos(t *testing.T) {
 				`{"jsonrpc":"2.0","id":12,"result":{"protocolVersion":"2025-03-26",`, `{"jsonrpc":"2.0","id":12,"result":{"protocolVersion":"2024-11-05",`},
 		} {
 			rec := postMCP(t, e.h, c.body, nil)
+			got := mcpAnswered(path, rec)
 			switch {
 			case path == cloudAgentsMountPath && c.devin == "400":
 				if !devinTransportRefused(rec, "Validation error: ") {
 					t.Errorf("%s %s = %d %.200q, want Devin's transport's 400", path, c.name, rec.Code, rec.Body.String())
 				}
 			case path == cloudAgentsMountPath && c.devin != "":
-				if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), c.devin) || !strings.HasSuffix(rec.Body.String(), "}\n") {
+				if !strings.HasPrefix(got, c.devin) || !strings.HasSuffix(got, "}") {
 					t.Errorf("%s %s = %d %.200q, want Devin's reading's %q…", path, c.name, rec.Code, rec.Body.String(), c.devin)
 				}
-			case rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), c.want) || !strings.HasSuffix(rec.Body.String(), "}\n"):
-				t.Errorf("%s %s = %d %.200q, want mcp-go's %q…", path, c.name, rec.Code, rec.Body.String(), c.want)
+			case !strings.HasPrefix(got, c.want) || !strings.HasSuffix(got, "}"):
+				t.Errorf("%s %s = %d %.200q, want %q…", path, c.name, rec.Code, rec.Body.String(), c.want)
 			}
 		}
 	}
@@ -1114,6 +1123,10 @@ func TestMCPKeysInAnotherCaseAreReadAsMCPGos(t *testing.T) {
 // compressed, from any cursor (w37/m1153). A call that asks for progress is
 // answered as JSON when no notification comes first, and as mcp-go's event
 // stream when one does (TestMCPProgressCallKeepsEventStream).
+//
+// /mcp/cloud-agents answers each on Devin's event stream instead, one event
+// with the same message in Devin's bytes, never compressed, as an event
+// stream is not (w37/087).
 func TestMCPServedAnswersAreMCPGos(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	for path, e := range mcpServedEndpoints(srv) {
@@ -1122,11 +1135,19 @@ func TestMCPServedAnswersAreMCPGos(t *testing.T) {
 			for _, header := range []map[string]string{nil, {"Accept-Encoding": "gzip"}} {
 				rec := postMCP(t, h, mcpServedMessage(method, "1", e.tool), header)
 				body := rec.Body.Bytes()
-				if header != nil {
+				if path == cloudAgentsMountPath {
+					message, ok := devinStreamMessage(rec)
+					if !ok || rec.Header().Get("Content-Encoding") != "" {
+						t.Errorf("%s %s (%v) = %d %v %.120q, want one event on Devin's stream", path, method, header, rec.Code, rec.Header(), body)
+					}
+					body = []byte(message + "\n")
+				} else if header != nil {
 					body = gunzipOne(t, body)
 				}
-				if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || !bytes.HasSuffix(body, []byte("}\n")) || bytes.Count(body, []byte("\n")) != 1 {
-					t.Errorf("%s %s (%v) = %d %s %.120q…%q, want one JSON answer ending in mcp-go's newline", path, method, header, rec.Code, rec.Header().Get("Content-Type"), body, body[max(len(body)-20, 0):])
+				if rec.Code != http.StatusOK || !bytes.HasSuffix(body, []byte("}\n")) || bytes.Count(body, []byte("\n")) != 1 {
+					t.Errorf("%s %s (%v) = %d %s %.120q…%q, want one answer", path, method, header, rec.Code, rec.Header().Get("Content-Type"), body, body[max(len(body)-20, 0):])
+				} else if path == "/mcp" && rec.Header().Get("Content-Type") != "application/json" {
+					t.Errorf("%s %s (%v) = %s, want one JSON answer ending in mcp-go's newline", path, method, header, rec.Header().Get("Content-Type"))
 				}
 				prefix := map[string]string{
 					"initialize": `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{`,
@@ -1143,25 +1164,25 @@ func TestMCPServedAnswersAreMCPGos(t *testing.T) {
 			}
 			if method == "tools/call" {
 				rec := postMCP(t, e.h, strings.Replace(mcpServedMessage(method, "1", e.tool), `"arguments":{}`, `"arguments":{},"_meta":{"progressToken":"p"}`, 1), nil)
-				if rec.Header().Get("Content-Type") != "application/json" || !strings.HasSuffix(rec.Body.String(), "}\n") {
-					t.Errorf("%s a call with a progress token and no notification = %s %.120q, want mcp-go's JSON", path, rec.Header().Get("Content-Type"), rec.Body.String())
+				if !strings.HasSuffix(mcpAnswered(path, rec), "}") {
+					t.Errorf("%s a call with a progress token and no notification = %s %.120q, want one answer", path, rec.Header().Get("Content-Type"), rec.Body.String())
 				}
 			}
 		}
 		for _, cursor := range []string{`""`, `null`} {
 			rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":`+cursor+`}}`, nil)
-			if !strings.HasPrefix(rec.Body.String(), `{"jsonrpc":"2.0","id":1,"result":{"tools":[{`) {
+			if !strings.HasPrefix(mcpAnswered(path, rec), `{"jsonrpc":"2.0","id":1,"result":{"tools":[{`) {
 				t.Errorf("%s tools/list from cursor %s = %.120q, want tools alone", path, cursor, rec.Body.String())
 			}
 		}
-		// /mcp/cloud-agents refuses a tool in Devin's words (w37/082).
+		// /mcp/cloud-agents refuses a tool in Devin's words (w37/082), and
+		// writes them as Devin's server does, < and & as they are (w37/087).
 		want := map[string]string{
-			"/mcp":               `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"`,
-			cloudAgentsMountPath: `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Unknown tool: '`,
+			"/mcp":               `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"tool '\u003ca\u0026b\u003e' not found: tool not found"}}`,
+			cloudAgentsMountPath: `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Unknown tool: '<a&b>'"}],"isError":true}}`,
 		}[path]
-		if rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"<a&b>"}}`, nil); !strings.HasPrefix(rec.Body.String(), want) ||
-			!strings.Contains(rec.Body.String(), `\u003ca\u0026b\u003e`) || strings.ContainsAny(rec.Body.String(), "<&>") {
-			t.Errorf("%s an unknown tool <a&b> = %q, want its name escaped as mcp-go's encoder escapes it", path, rec.Body.String())
+		if rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"<a&b>"}}`, nil); mcpAnswered(path, rec) != want {
+			t.Errorf("%s an unknown tool <a&b> = %q, want %q", path, rec.Body.String(), want)
 		}
 	}
 }

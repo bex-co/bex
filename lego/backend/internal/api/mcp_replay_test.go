@@ -115,13 +115,17 @@ func mcpGoReplayServer(instructions string, tools []string, noWorkspace bool) ht
 // (mcpUnknownCloudAgentsTool, w37/082). Devin's server has no no-workspace
 // refusal, so Render's is answered without the sentence that points at
 // select_workspace, which /mcp/cloud-agents does not serve
-// (errNoWorkspaceCloudAgents, w37/084).
+// (errNoWorkspaceCloudAgents, w37/084). Each message mcp-go answers a request
+// with, as JSON or on its stream, is an event of Devin's stream, with what
+// mcp-go's encoder escapes and Devin's does not as it is (w37/087).
 func mcpGoAsDevin(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var refusal *jsonrpc.Error
 		notification := false
-		if version := r.Header.Get(mcpProtocolVersionHeader); r.Method == http.MethodPost && version < mcpSessionlessProtocol && !mcpUnknownProtocolVersion(version) {
+		version := r.Header.Get(mcpProtocolVersionHeader)
+		asDevin := r.Method == http.MethodPost && version < mcpSessionlessProtocol && !mcpUnknownProtocolVersion(version)
+		if asDevin {
 			devin := httptest.NewRecorder()
 			read, ok := readDevinMessage(devin, body)
 			m := read.message
@@ -182,10 +186,47 @@ func mcpGoAsDevin(h http.Handler) http.Handler {
 		case refusal != nil:
 			w.Header().Del(mcpSessionHeader)
 		}
+		if asDevin && rec.Code == http.StatusOK {
+			w.Header().Set("Content-Type", "text/event-stream")
+			out = asDevinStream(out)
+		}
 		w.WriteHeader(rec.Code)
 		_, _ = w.Write(out)
 	})
 }
+
+// asDevinStream is mcp-go's answer to a request, one JSON message or its
+// event stream, as Devin's stream: each message an event of its own, with
+// what mcp-go's encoder escapes and Devin's does not as it is (w37/087).
+func asDevinStream(answer []byte) []byte {
+	var out []byte
+	for _, line := range bytes.Split(answer, []byte("\n")) {
+		if line, _ = bytes.CutPrefix(line, []byte("data: ")); bytes.HasPrefix(line, []byte("{")) {
+			out = slices.Concat(out, []byte("event: message\r\ndata: "), mcpGoUnescaped(line), []byte("\r\n\r\n"))
+		}
+	}
+	return out
+}
+
+// mcpGoUnescaped is message with what mcp-go's encoder escapes and Devin's
+// does not as it is: <, >, &, U+2028 and U+2029.
+func mcpGoUnescaped(message []byte) []byte {
+	var out []byte
+	for i := 0; i < len(message); i++ {
+		if message[i] != '\\' || i+1 == len(message) {
+			out = append(out, message[i])
+			continue
+		}
+		if r, ok := mcpGoEscapes[string(message[i+1:min(i+6, len(message))])]; ok {
+			out, i = append(out, r...), i+5
+			continue
+		}
+		out, i = append(out, message[i], message[i+1]), i+1
+	}
+	return out
+}
+
+var mcpGoEscapes = map[string]string{"u003c": "<", "u003e": ">", "u0026": "&", "u2028": "\u2028", "u2029": "\u2029"}
 
 func devinUnknownToolAnswer(message []byte) []byte {
 	var refusal struct {
@@ -625,7 +666,11 @@ func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 	listed := func(h http.Handler) []string {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, mcpPost(mcpToolsListBody, map[string]string{mcpSessionHeader: open(h, false)}))
-		names, _ := mcpListedNames(rec.Body.Bytes())
+		answer := rec.Body.Bytes()
+		if message, ok := devinStreamMessage(rec); ok {
+			answer = []byte(message)
+		}
+		names, _ := mcpListedNames(answer)
 		if len(names) == 0 {
 			t.Fatalf("tools/list = %d %.200q", rec.Code, rec.Body.String())
 		}

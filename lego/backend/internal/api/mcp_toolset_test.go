@@ -153,30 +153,32 @@ var devinUnknownTool = map[string]string{
 }
 
 // On the wire, /mcp refuses a tool it does not register in mcp-go's words, as
-// Render's server does (w37/013), and /mcp/cloud-agents a tool outside its
-// toolset in Devin's (w37/082), each written by mcp-go's encoder.
+// Render's server does (w37/013), written by mcp-go's encoder, and
+// /mcp/cloud-agents a tool outside its toolset in Devin's (w37/082), written
+// as Devin's server writes them, on its event stream (w37/087).
 func TestCloudAgentsToolsetWireUnknownTool(t *testing.T) {
 	srv := fullyWiredServer()
 	mcpHandler := mcpStreamableHandler(srv.MCPServer, mcpEndpoint{path: "/mcp"})
 	cloudAgents := mcpStreamableHandler(func() *mcp.Server { return srv.MCPToolsetServer(ToolsetCloudAgents) }, mcpEndpoint{path: cloudAgentsMountPath})
-	call := func(h http.Handler, name string) string {
+	call := func(h http.Handler, path, name string) string {
 		t.Helper()
 		params, _ := json.Marshal(map[string]any{"name": name, "arguments": map[string]any{}})
 		rec := postMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+string(params)+`}`, nil)
-		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
-			t.Fatalf("tools/call %q => %d %s %s, want 200 JSON", name, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+		answer := mcpAnswered(path, rec)
+		if answer == "" {
+			t.Fatalf("%s tools/call %q => %d %s %s, want one answer", path, name, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 		}
-		return rec.Body.String()
+		return answer
 	}
 
-	if got, want := call(mcpHandler, "does_not_exist_r4x9b2"), `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"tool 'does_not_exist_r4x9b2' not found: tool not found"}}`+"\n"; got != want {
+	if got, want := call(mcpHandler, "/mcp", "does_not_exist_r4x9b2"), `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"tool 'does_not_exist_r4x9b2' not found: tool not found"}}`; got != want {
 		t.Errorf("/mcp an unregistered tool = %q, want mcp-go's %q", got, want)
 	}
 	for _, tc := range []struct{ name, want string }{
-		{"does_not_exist_r4x9b2", `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Unknown tool: 'does_not_exist_r4x9b2'"}],"isError":true}}` + "\n"},
-		{"<a&b>", `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Unknown tool: '\u003ca\u0026b\u003e'"}],"isError":true}}` + "\n"},
+		{"does_not_exist_r4x9b2", `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Unknown tool: 'does_not_exist_r4x9b2'"}],"isError":true}}`},
+		{"<a&b>", `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Unknown tool: '<a&b>'"}],"isError":true}}`},
 	} {
-		if got := call(cloudAgents, tc.name); got != tc.want {
+		if got := call(cloudAgents, cloudAgentsMountPath, tc.name); got != tc.want {
 			t.Errorf("%s %q = %q, want %q", cloudAgentsMountPath, tc.name, got, tc.want)
 		}
 	}
@@ -185,7 +187,7 @@ func TestCloudAgentsToolsetWireUnknownTool(t *testing.T) {
 			Error  json.RawMessage
 			Result *mcp.CallToolResult
 		}
-		body := call(cloudAgents, name)
+		body := call(cloudAgents, cloudAgentsMountPath, name)
 		if err := json.Unmarshal([]byte(body), &env); err != nil || env.Error != nil || env.Result == nil {
 			t.Errorf("%s %q = %q, want a tool result (%v)", cloudAgentsMountPath, name, body, err)
 			continue

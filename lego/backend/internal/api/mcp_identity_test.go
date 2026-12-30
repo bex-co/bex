@@ -238,7 +238,11 @@ func initializeMCP(t *testing.T, h http.Handler) mcpInitialized {
 	var env struct {
 		Result *mcpInitialized `json:"result"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || env.Result == nil {
+	answer := rec.Body.String()
+	if message, ok := devinStreamMessage(rec); ok {
+		answer = message // /mcp/cloud-agents' answer is an event of Devin's stream
+	}
+	if err := json.Unmarshal([]byte(answer), &env); err != nil || env.Result == nil {
 		t.Fatalf("decode initialize %q: %v", rec.Body.String(), err)
 	}
 	return *env.Result

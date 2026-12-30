@@ -51,7 +51,9 @@ import (
 // _meta) goes to the event stream: progress lines from wait_agent_sessions are
 // the only notifications bex sends while handling a call. mcpGoAnswerWriter
 // answers it as JSON when its answer comes before any notification, as
-// mcp-go does. Every other request is answered as JSON.
+// mcp-go does. Every other request is answered as JSON. /mcp/cloud-agents
+// answers every request on Devin's event stream instead (devinAnswerWriter,
+// w37/087).
 //
 // The SDK's event stream answered tools/list's 700 KB uncompressed: withGzip
 // never compresses text/event-stream, and the SDK's no-transform kept
@@ -105,15 +107,26 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 		if !ok {
 			return
 		}
-		answer, handler := &mcpAnswerWriter{ResponseWriter: w}, single
-		if served.progress {
-			handler = stream
-		}
+		answer := &mcpAnswerWriter{ResponseWriter: w}
 		ctx, page := withMCPListingPage(r.Context())
-		listing := &mcpListingWriter{ResponseWriter: answer, page: page, gzip: clientAcceptsGzip(r)}
-		goAnswer := &mcpGoAnswerWriter{ResponseWriter: mcpCacheControlWriter{listing}, served: served, hold: served.progress}
-		handler.ServeHTTP(goAnswer, r.WithContext(ctx))
-		goAnswer.finish()
+		r = r.WithContext(ctx)
+		listing := &mcpListingWriter{ResponseWriter: answer, page: page, gzip: clientAcceptsGzip(r), devin: served.devin}
+		switch {
+		case served.devin:
+			func() {
+				devin := newDevinAnswerWriter(listing, served, cmp.Or(at.devinPing, devinPingEvery))
+				defer devin.finish()
+				stream.ServeHTTP(devin, r)
+			}()
+		default:
+			handler := single
+			if served.progress {
+				handler = stream
+			}
+			goAnswer := &mcpGoAnswerWriter{ResponseWriter: mcpCacheControlWriter{listing}, served: served, hold: served.progress}
+			handler.ServeHTTP(goAnswer, r)
+			goAnswer.finish()
+		}
 		answer.rethrow()
 	})
 }
@@ -129,6 +142,8 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 // the mount's own, which mcpStreamableHandler makes), across replicas through
 // listenStore when it is set. workspaceOf names the caller's workspace for the
 // workspace cap (nil, or "" for a caller with none: no workspace cap).
+// devinPing is how often a request's event stream on /mcp/cloud-agents
+// carries Devin's ping (zero: devinPingEvery).
 type mcpEndpoint struct {
 	path        string
 	metrics     *OriginMetrics
@@ -138,6 +153,7 @@ type mcpEndpoint struct {
 	listenCaps  core.StreamCaps
 	listenStore core.StreamLeaseStore
 	workspaceOf func(context.Context) string
+	devinPing   time.Duration
 }
 
 // DefaultMCPListenCaps bound the held MCP GET streams. A client holds one for
@@ -667,26 +683,42 @@ func (s mcpServed) mcpGoBytes(b []byte, contentType string) []byte {
 	if s.method == "" || (mediaType != "application/json" && mediaType != "text/event-stream") {
 		return b
 	}
-	if s.standIn != "" {
-		at := bytes.Index(b, []byte(`{"jsonrpc":"2.0","id":`+s.standIn))
-		if at >= 0 {
-			at += len(`{"jsonrpc":"2.0","id":`)
-			b = slices.Concat(b[:at], s.id, b[at+len(s.standIn):])
-		}
-	}
+	b = s.withID(b)
 	if bytes.ContainsAny(b, "<>&\u2028\u2029") {
 		b = []byte(mcpGoEscaper.Replace(string(b)))
 	}
 	if mediaType != "application/json" {
 		return b
 	}
+	b = s.mcpGoResult(b)
+	return append(b[:len(b):len(b)], '\n')
+}
+
+// withID is the go-sdk's answer b with the request's id in place of the
+// stand-in it answered.
+func (s mcpServed) withID(b []byte) []byte {
+	if s.standIn == "" {
+		return b
+	}
+	at := bytes.Index(b, []byte(`{"jsonrpc":"2.0","id":`+s.standIn))
+	if at < 0 {
+		return b
+	}
+	at += len(`{"jsonrpc":"2.0","id":`)
+	return slices.Concat(b[:at], s.id, b[at+len(s.standIn):])
+}
+
+// mcpGoResult is the go-sdk's answer b with its result as mcp-go writes it:
+// a tools/list result without ttlMs and cacheScope, and an initialize
+// result's members in mcp-go's order.
+func (s mcpServed) mcpGoResult(b []byte) []byte {
 	switch s.method {
 	case "tools/list":
-		b = dropMCPCacheable(b)
+		return dropMCPCacheable(b)
 	case "initialize":
-		b = orderMCPGoInitializeResult(b)
+		return orderMCPGoInitializeResult(b)
 	}
-	return append(b[:len(b):len(b)], '\n')
+	return b
 }
 
 // mcpGoInitializeResult is the order of mcp-go's mcp.InitializeResult

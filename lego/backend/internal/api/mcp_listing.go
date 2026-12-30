@@ -47,10 +47,11 @@ type mcpEncodedListing struct {
 
 	mu       sync.Mutex
 	deflated map[int][]byte // json from a tool on, by that tool's index: one entry a tool at most
+	devin    map[int][]byte // the same, in Devin's server's bytes
 }
 
 func encodeMCPListing(tools []*mcp.Tool) (*mcpEncodedListing, error) {
-	l := &mcpEncodedListing{tools: tools, deflated: map[int][]byte{}}
+	l := &mcpEncodedListing{tools: tools, deflated: map[int][]byte{}, devin: map[int][]byte{}}
 	for i, tool := range tools {
 		if i > 0 {
 			l.json = append(l.json, ',')
@@ -86,16 +87,22 @@ type mcpListingPage struct {
 func (p *mcpListingPage) json() []byte { return p.listing.json[p.listing.starts[p.first]:] }
 
 // deflate is json as deflate blocks, for gzipAround.
-func (p *mcpListingPage) deflate() []byte {
+func (p *mcpListingPage) deflate() []byte { return p.cached(p.listing.deflated, deflateBlocks) }
+
+// devinJSON is json as Devin's MCP server writes it (devinEncoded).
+func (p *mcpListingPage) devinJSON() []byte { return p.cached(p.listing.devin, devinEncoded) }
+
+// cached is of(json), kept in by.
+func (p *mcpListingPage) cached(by map[int][]byte, of func([]byte) []byte) []byte {
 	l := p.listing
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	blocks, ok := l.deflated[p.first]
+	b, ok := by[p.first]
 	if !ok {
-		blocks = deflateBlocks(p.json())
-		l.deflated[p.first] = blocks
+		b = of(p.json())
+		by[p.first] = b
 	}
-	return blocks
+	return b
 }
 
 type mcpListingKey struct{}
@@ -198,11 +205,12 @@ func mcpGoListCursor(next mcp.MethodHandler) mcp.MethodHandler {
 }
 
 // mcpListingWriter puts page's tools in the tools/list answer the SDK writes
-// without them.
+// without them, in Devin's server's bytes when devin is set.
 type mcpListingWriter struct {
 	http.ResponseWriter
-	page *atomic.Pointer[mcpListingPage]
-	gzip bool // the client takes gzip
+	page  *atomic.Pointer[mcpListingPage]
+	gzip  bool // the client takes gzip
+	devin bool
 }
 
 func (w *mcpListingWriter) Write(b []byte) (int, error) {
@@ -217,7 +225,11 @@ func (w *mcpListingWriter) Write(b []byte) (int, error) {
 	}
 	w.page.Store(nil)
 	head, tail := b[:at+len(array)], b[at+len(array):]
-	parts := [][]byte{head, page.json(), tail}
+	tools := page.json()
+	if w.devin {
+		tools = page.devinJSON()
+	}
+	parts := [][]byte{head, tools, tail}
 	// As withGzip does, which leaves an encoded answer alone: JSON is
 	// compressed and an event stream is not.
 	if w.gzip && strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {

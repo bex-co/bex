@@ -26,6 +26,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -136,6 +137,25 @@ func TestMCPToolsListIsCompressedJSONWithinBudget(t *testing.T) {
 	rec = postMCP(t, h, mcpToolsListBody, nil)
 	if rec.Header().Get("Content-Encoding") != "" || !bytes.Equal(rec.Body.Bytes(), plain) {
 		t.Fatalf("identity tools/list differs from the decoded gzip one (Content-Encoding %q)", rec.Header().Get("Content-Encoding"))
+	}
+}
+
+// /mcp/cloud-agents answers its listing on Devin's event stream, which no
+// layer compresses (w37/087), so the listing itself must fit the wire budget:
+// 173,783 bytes for its 41 tools on 2026-12-30, which Claude Code 2.1.358,
+// Codex 0.180.0 and OpenCode 1.19.6 read on loopback.
+func TestMCPCloudAgentsListingIsWithinBudget(t *testing.T) {
+	h := withGzip(fullyWiredServer().mcpToolsetHTTPHandler(ToolsetCloudAgents))
+	rec := postMCP(t, h, mcpToolsListBody, map[string]string{"Accept-Encoding": "gzip"})
+	message, ok := devinStreamMessage(rec)
+	if !ok || rec.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("tools/list => %d %v %.200q, want Devin's event stream", rec.Code, rec.Header(), rec.Body.String())
+	}
+	if n := rec.Body.Len(); n > mcpToolsListWireBudget {
+		t.Fatalf("tools/list is %d bytes on the wire, over its %d byte budget", n, mcpToolsListWireBudget)
+	}
+	if names, _ := mcpListedNames([]byte(message)); !slices.Contains(names, "list_agent_sessions") {
+		t.Fatalf("tools/list lists %v, want the cloud-agents toolset", names)
 	}
 }
 
@@ -349,7 +369,8 @@ func TestMCPUncodedErrorAnswersInternalError(t *testing.T) {
 // for Render's server (w34-routine/559): the JSON-RPC error -32601 under HTTP
 // 200 with the request's own id, 202 for a message without one, and with no
 // session still the 404 that tells the client to initialize. /mcp/cloud-agents
-// answers Devin's -32601 "Method not found" instead, the method as data.
+// answers Devin's -32601 "Method not found" instead, the method as data, on
+// Devin's event stream.
 func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
 	srv := fullyWiredServer()
 	for path, h := range map[string]http.Handler{
@@ -378,11 +399,11 @@ func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
 			{`1`, "server/discover", `\"server/discover\" requires protocol version 2026-07-28 or later`},
 			{`1`, "subscriptions/listen", `\"subscriptions/listen\" requires protocol version 2026-07-28 or later`},
 		} {
-			want := `{"jsonrpc":"2.0","id":` + c.id + `,"error":{"code":-32601,"message":"` + c.message + `"}}` + "\n"
+			want := `{"jsonrpc":"2.0","id":` + c.id + `,"error":{"code":-32601,"message":"` + c.message + `"}}`
 			if path == cloudAgentsMountPath {
 				// Devin's words for a method its server does not serve, the
-				// method as data (w37/m1154).
-				want = `{"jsonrpc":"2.0","id":` + c.id + `,"error":{"code":-32601,"message":"Method not found","data":"` + c.method + `"}}` + "\n"
+				// method as data, on its event stream (w37/m1154, w37/087).
+				want = `{"jsonrpc":"2.0","id":` + c.id + `,"error":{"code":-32601,"message":"Method not found","data":"` + c.method + `"}}`
 			}
 			// mcp-go refuses the method before it reads the params, so a
 			// request without the ones it needs answers the same. The progress
@@ -391,8 +412,8 @@ func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
 				body := `{"jsonrpc":"2.0","id":` + c.id + `,"method":"` + c.method + `"` + params + `}`
 				for _, version := range []string{"2025-06-18", "2024-11-05", ""} {
 					rec := postMCP(t, h, body, map[string]string{"Mcp-Protocol-Version": version})
-					if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want {
-						t.Errorf("%s %s in %q = %d %s %q, want 200 application/json %q", path, body, version, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
+					if got := mcpAnswered(path, rec); got != want {
+						t.Errorf("%s %s in %q = %d %s %q, want 200 %q", path, body, version, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
 					}
 				}
 				if rec := postMCP(t, h, body, map[string]string{mcpSessionHeader: ""}); rec.Code != http.StatusNotFound || rec.Body.String() != "Invalid session ID\n" {
@@ -569,16 +590,19 @@ func TestMCPOptionsAnswersAsRendersServer(t *testing.T) {
 // edge from decoding gzip for a client that never offered it (w4/779), with a
 // progress token too when no notification comes before the answer, as mcp-go
 // answers it (w37/m1153). An event stream keeps no-transform, so no proxy
-// holds it back (TestMCPProgressCallKeepsEventStream).
+// holds it back (TestMCPProgressCallKeepsEventStream): /mcp/cloud-agents
+// answers every request on one, Devin's, whose no-cache bex answers no-store
+// (w37/087).
 func TestMCPAnswersAreNoStore(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
 	srv.HydraAdminURL = fakeHydraURL(t)
 	h := buildHandler(t, srv)
 	for _, path := range mcpEndpointPaths {
-		for _, tc := range []struct{ name, meta, contentType, cacheControl string }{
-			{"json", ``, "application/json", "no-store"},
-			{"json with a progress token", `,"_meta":{"progressToken":"p1"}`, "application/json", "no-store"},
-		} {
+		contentType, cacheControl := "application/json", "no-store"
+		if path == cloudAgentsMountPath {
+			contentType, cacheControl = "text/event-stream", "no-store, no-transform"
+		}
+		for _, tc := range []struct{ name, meta string }{{"plain", ``}, {"with a progress token", `,"_meta":{"progressToken":"p1"}`}} {
 			for _, method := range []string{"tools/list", "tools/call"} {
 				params := `{"name":"list_workspaces","arguments":{}` + tc.meta + `}`
 				if method == "tools/list" {
@@ -592,11 +616,11 @@ func TestMCPAnswersAreNoStore(t *testing.T) {
 				req.Header.Set(mcpSessionHeader, newMCPSessionID())
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, req)
-				if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != tc.contentType || !strings.Contains(rec.Body.String(), `"id":1`) {
+				if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != contentType || !strings.Contains(rec.Body.String(), `"id":1`) {
 					t.Fatalf("%s %s as %s = %d %q %s", path, method, tc.name, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 				}
-				if got := rec.Header().Values("Cache-Control"); len(got) != 1 || got[0] != tc.cacheControl {
-					t.Errorf("%s %s as %s: Cache-Control = %q, want %q", path, method, tc.name, got, tc.cacheControl)
+				if got := rec.Header().Values("Cache-Control"); len(got) != 1 || got[0] != cacheControl {
+					t.Errorf("%s %s as %s: Cache-Control = %q, want %q", path, method, tc.name, got, cacheControl)
 				}
 			}
 		}

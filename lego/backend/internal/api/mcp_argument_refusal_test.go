@@ -665,13 +665,13 @@ func TestMCPArgumentsThatAreNoObject(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	endpoints := mcpServedEndpoints(srv)
 	call := func(path, params string) string {
-		return postMCP(t, endpoints[path].h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`, nil).Body.String()
+		return mcpAnswered(path, postMCP(t, endpoints[path].h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`, nil))
 	}
 	toolError := func(text string) string {
 		encoded, _ := json.Marshal(text)
-		return `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":` + string(encoded) + `}],"isError":true}}` + "\n"
+		return `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":` + string(encoded) + `}],"isError":true}}`
 	}
-	const devin = `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}` + "\n"
+	const devin = `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}`
 	ran := call("/mcp", `{"name":"list_workspaces","arguments":{}}`)
 	if !strings.HasPrefix(ran, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"[`) || strings.Contains(ran, `"isError"`) {
 		t.Fatalf("list_workspaces {} = %q, want the workspaces", ran)
@@ -682,7 +682,7 @@ func TestMCPArgumentsThatAreNoObject(t *testing.T) {
 		"trigger_deploy":  toolError("required parameter not present: serviceId"),
 		// A write only bex serves refuses it as missing in the go-sdk's words.
 		"delete_service": toolError(`validating "arguments": validating root: required: missing properties: ["serviceId"]`),
-		"no_such":        `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"tool 'no_such' not found: tool not found"}}` + "\n",
+		"no_such":        `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"tool 'no_such' not found: tool not found"}}`,
 	}
 	for _, tool := range []string{"leave_workspace", "remove_payment_method", "disconnect_slack_notifications", "update_billing_info"} {
 		answers[tool] = toolError("invalid arguments")
@@ -716,13 +716,13 @@ func TestMCPArgumentsThatAreNoObject(t *testing.T) {
 			t.Errorf("%s %s = %q, want the tool's result", cloudAgentsMountPath, params, got)
 		}
 	}
-	if got, want := call(cloudAgentsMountPath, `{"name":"get_service","arguments":{}}`), `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Unknown tool: 'get_service'"}],"isError":true}}`+"\n"; got != want {
+	if got, want := call(cloudAgentsMountPath, `{"name":"get_service","arguments":{}}`), `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Unknown tool: 'get_service'"}],"isError":true}}`; got != want {
 		t.Errorf("%s get_service {} = %q, want Devin's unknown tool %q", cloudAgentsMountPath, got, want)
 	}
-	// An id the go-sdk cannot keep is answered as mcp-go writes it back, and
-	// one Devin's transport reads as no request's id is a notification's: 202
-	// and no body (w37/m1154).
-	if got := postMCP(t, endpoints[cloudAgentsMountPath].h, `{"jsonrpc":"2.0","id":"<a>","method":"tools/call","params":{"name":"list_workspaces","arguments":"x"}}`, nil).Body.String(); got != strings.Replace(devin, `"id":1`, `"id":"\u003ca\u003e"`, 1) {
+	// An id the go-sdk cannot keep is answered as Devin's server writes it
+	// back (w37/087), and one Devin's transport reads as no request's id is a
+	// notification's: 202 and no body (w37/m1154).
+	if got := mcpAnswered(cloudAgentsMountPath, postMCP(t, endpoints[cloudAgentsMountPath].h, `{"jsonrpc":"2.0","id":"<a>","method":"tools/call","params":{"name":"list_workspaces","arguments":"x"}}`, nil)); got != strings.Replace(devin, `"id":1`, `"id":"<a>"`, 1) {
 		t.Errorf("%s with an id in markup = %q", cloudAgentsMountPath, got)
 	}
 	if rec := postMCP(t, endpoints[cloudAgentsMountPath].h, `{"jsonrpc":"2.0","id":{"b":1,"a":"<"},"method":"tools/call","params":{"name":"list_workspaces","arguments":"x"}}`, nil); rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {

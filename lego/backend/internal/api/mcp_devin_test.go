@@ -21,14 +21,20 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
 // devinAnswer is a row of testdata/devin_mcp_answers.json: a POST of
@@ -37,7 +43,10 @@ import (
 // 2026-12-29, and Devin's answer: its status, and its bytes for a 400, a 202
 // (none) or a refusal. A result is the answer with its result written as its
 // kind alone, since the tools differ: "result", "tool error", "tools", or
-// "result <protocolVersion>".
+// "result <protocolVersion>". An answer under HTTP 200 is the message of the
+// one event Devin's stream carries (devinEvent), which every row's was when
+// w37/087 read them all again on 2026-12-30 and added the last 100: ids and
+// methods with characters Go's encoders escape.
 type devinAnswer struct {
 	Body   string
 	Status int
@@ -75,34 +84,40 @@ func devinResultKind(result json.RawMessage) string {
 }
 
 // /mcp/cloud-agents answers each row of devinAnswers as Devin's server
-// answered it live (w37/m1154): its transport's parse errors and its
+// answered it live (w37/m1154, w37/087): its transport's parse errors and its
 // refusals of a message no JSON-RPC model holds, byte for byte, HTTP 400
 // application/json with id null and no newline, in every session and in
 // none; its 202 for a notification, an odd id's message and a client's
-// response, application/json with no body; an unknown method's -32601; and
-// its request models' refusal of initialize, ping, tools/list and tools/call
-// params, input responses among them, or a result of the same kind. A refusal
-// is written as mcp-go writes an error, with its newline, and a refused
-// initialize opens no session. /mcp answers each of them as mcp-go does
-// (TestMCPServedMethodsReplayMCPGo replays them on both endpoints).
+// response, application/json with no body; and every request's answer on its
+// event stream: an unknown method's -32601, its request models' refusal of
+// initialize, ping, tools/list and tools/call params, input responses among
+// them, byte for byte, and a result of the same kind with the id in the
+// same bytes. A refused initialize opens no session. /mcp answers each of
+// them as mcp-go does (TestMCPServedMethodsReplayMCPGo replays them on both
+// endpoints).
 //
 // Left, each named in ADR094 D1: the methods Devin's server serves and
 // /mcp/cloud-agents does not (prompts, resources, logging, completions),
-// which answer -32601; an id or a method that is a string Go's encoder
-// escapes, which mcp-go's encoder writes as \u003c where Devin writes <;
-// the event stream Devin answers each request on; a served request whose
-// params hold NaN or Infinity, which bex answers its parse error.
+// which answer -32601; a served request whose params hold NaN or Infinity,
+// which bex answers its parse error.
 func TestMCPDevinAnswers(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	h := srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)
 	rows := devinAnswers()
-	if len(rows) < 800 {
-		t.Fatalf("%d rows, want w37/m1154/t001's", len(rows))
+	if len(rows) < 998 {
+		t.Fatalf("%d rows, want w37/m1154/t001's and w37/087's", len(rows))
 	}
 	for _, row := range rows {
 		rec := postMCP(t, h, row.Body, nil)
 		got, contentType := rec.Body.String(), rec.Header().Get("Content-Type")
-		if rec.Code != row.Status || contentType != "application/json" {
+		if row.Status == http.StatusOK {
+			message, ok := devinStreamMessage(rec)
+			if !ok {
+				t.Errorf("%q = %d %v %.300q, want Devin's event stream %.300q", row.Body, rec.Code, rec.Header(), got, row.Answer)
+				continue
+			}
+			got = message
+		} else if rec.Code != row.Status || contentType != "application/json" {
 			t.Errorf("%q = %d %s %.300q, want Devin's %d application/json %.300q", row.Body, rec.Code, contentType, got, row.Status, row.Answer)
 			continue
 		}
@@ -121,14 +136,140 @@ func TestMCPDevinAnswers(t *testing.T) {
 				Result json.RawMessage
 			}
 			_ = json.Unmarshal([]byte(row.Answer), &want)
-			if json.Unmarshal(rec.Body.Bytes(), &answer) != nil || !bytes.Equal(answer.ID, want.ID) || `"`+devinResultKind(answer.Result)+`"` != string(want.Result) {
+			if json.Unmarshal([]byte(got), &answer) != nil || !bytes.Equal(answer.ID, want.ID) || `"`+devinResultKind(answer.Result)+`"` != string(want.Result) {
 				t.Errorf("%q = %.300q, want a result like Devin's %s", row.Body, got, row.Answer)
 			}
-		case got != row.Answer+"\n":
+		case got != row.Answer:
 			t.Errorf("%q = %q,\n want Devin's %q", row.Body, got, row.Answer)
 		}
 		if strings.Contains(row.Body, `"initialize"`) && validMCPSessionID(rec.Header().Get(mcpSessionHeader)) != strings.Contains(row.Answer, `"result":"result `) {
 			t.Errorf("%q issued session %q, want one only for an initialize Devin serves", row.Body, rec.Header().Get(mcpSessionHeader))
+		}
+	}
+}
+
+// devinStreamMessage is the one message of an answer on Devin's event stream
+// (w37/087, read live on mcp.deepwiki.com on 2026-12-30): HTTP 200
+// text/event-stream with X-Accel-Buffering: no, no-store and no-transform,
+// no length, and an event of "event: message", a "data:" line and a blank
+// line, each ended with "\r\n". ok is false for any other answer.
+func devinStreamMessage(rec *httptest.ResponseRecorder) (message string, ok bool) {
+	h := rec.Header()
+	if rec.Code != http.StatusOK || h.Get("Content-Type") != "text/event-stream" || h.Get("X-Accel-Buffering") != "no" ||
+		h.Get("Cache-Control") != "no-store, no-transform" || h.Get("Content-Length") != "" {
+		return "", false
+	}
+	message, prefixed := strings.CutPrefix(rec.Body.String(), "event: message\r\ndata: ")
+	message, suffixed := strings.CutSuffix(message, "\r\n\r\n")
+	if !prefixed || !suffixed || strings.ContainsAny(message, "\r\n") {
+		return "", false
+	}
+	return message, true
+}
+
+// mcpAnswered is the one JSON-RPC message an endpoint answered a request
+// with: on /mcp the JSON body mcp-go writes, without its newline, and on
+// /mcp/cloud-agents the message of Devin's stream (devinStreamMessage); ""
+// for any other answer.
+func mcpAnswered(path string, rec *httptest.ResponseRecorder) string {
+	if path == cloudAgentsMountPath {
+		message, _ := devinStreamMessage(rec)
+		return message
+	}
+	if rec.Header().Get("Content-Type") != "application/json" {
+		return ""
+	}
+	message, ok := strings.CutSuffix(rec.Body.String(), "\n")
+	if !ok {
+		return ""
+	}
+	return message
+}
+
+// Devin's stream carries sse-starlette's ping comment while a request is
+// answered, from its start and at its interval, 15 s, before and between its
+// events (read live on mcp.deepwiki.com on 2026-12-30, ": ping - 2026-12-30
+// 00:21:26.657146+00:00" 15.14 s after the headers of an ask_question call,
+// and again at 30.15 s, its log line at 16.92 s between them). It ends with
+// the answer, so a quick answer carries none, and /mcp's stream none at all.
+func TestMCPDevinStreamPings(t *testing.T) {
+	var release chan struct{}
+	srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "0"}, &mcp.ServerOptions{SupportedProtocolVersions: mcpProtocolVersions})
+	mcputil.AddTool(srv, &mcp.Tool{Name: "slow"}, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+		if token := req.Params.GetProgressToken(); token != nil {
+			_ = req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{ProgressToken: token, Message: "step", Progress: 1})
+		}
+		<-release
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "<done>"}}}, nil, nil
+	})
+	mcputil.AddTool(srv, &mcp.Tool{Name: "quick"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "done"}}}, nil, nil
+	})
+	ping := `: ping - \d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{6})?\+00:00\r\n\r\n`
+	for _, c := range []struct {
+		path, call string
+		pinged     bool
+		want       string
+	}{
+		{cloudAgentsMountPath, `"name":"slow"`, true, `^(` + ping + `){2,}event: message\r\ndata: \{"jsonrpc":"2.0","id":1,"result":\{"content":\[\{"type":"text","text":"<done>"\}\]\}\}\r\n\r\n$`},
+		{cloudAgentsMountPath, `"name":"slow","_meta":{"progressToken":"p"}`, true, `^event: message\r\ndata: \{"jsonrpc":"2.0","method":"notifications/progress","params":\{[^\r\n]*\}\}\r\n\r\n(` + ping + `){2,}event: message\r\ndata: \{"jsonrpc":"2.0","id":1,"result":\{[^\r\n]*"<done>"[^\r\n]*\}\}\r\n\r\n$`},
+		{cloudAgentsMountPath, `"name":"quick"`, false, `^event: message\r\ndata: \{"jsonrpc":"2.0","id":1,"result":\{[^\r\n]*"done"[^\r\n]*\}\}\r\n\r\n$`},
+		{"/mcp", `"name":"slow"`, true, `^\{"jsonrpc":"2.0","id":1,"result":\{"content":\[\{"type":"text","text":"\\u003cdone\\u003e"\}\]\}\}\n$`},
+	} {
+		release = make(chan struct{})
+		h := mcpStreamableHandler(func() *mcp.Server { return srv }, mcpEndpoint{path: c.path, devinPing: 20 * time.Millisecond})
+		ts := httptest.NewServer(h)
+		answered := make(chan string, 1)
+		go func() {
+			req := mcpPost(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+c.call+`}}`, nil)
+			req.RequestURI, req.URL.Scheme, req.URL.Host = "", "http", strings.TrimPrefix(ts.URL, "http://")
+			req.Host = req.URL.Host
+			resp, err := ts.Client().Do(req)
+			if err != nil {
+				answered <- err.Error()
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			body, _ := io.ReadAll(resp.Body)
+			answered <- resp.Header.Get("Content-Type") + "\n" + string(body)
+		}()
+		if c.pinged {
+			time.Sleep(150 * time.Millisecond)
+			close(release)
+		}
+		got := <-answered
+		ts.Close()
+		contentType, body, _ := strings.Cut(got, "\n")
+		if !regexp.MustCompile(c.want).MatchString(body) {
+			t.Errorf("%s %s = %s %q, want %s", c.path, c.call, contentType, body, c.want)
+		}
+	}
+	if got := string(devinPing(time.Date(2026, 12, 30, 0, 21, 26, 657146999, time.UTC))); got != ": ping - 2026-12-30 00:21:26.657146+00:00\r\n\r\n" {
+		t.Errorf("ping = %q", got)
+	}
+	if got := string(devinPing(time.Date(2026, 12, 30, 1, 21, 26, 999, time.FixedZone("CET", 3600)))); got != ": ping - 2026-12-30 00:21:26+00:00\r\n\r\n" {
+		t.Errorf("ping on a whole second = %q, want Python's str of it", got)
+	}
+}
+
+// Devin's server writes a string as pydantic-core does, whatever escapes the
+// JSON it read or bex's encoders chose: only ", \ and the controls below
+// U+0020 escaped, \b, \f, \n, \r and \t by their letters and the rest in
+// lowercase hex, and every other character as it is (read live on
+// mcp.deepwiki.com on 2026-12-30, the ids of TestMCPDevinAnswers' last rows).
+func TestMCPDevinEncoded(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"a":"\u003cb\u003e\u0026"}`:                     `{"a":"<b>&"}`,
+		`{"a":"\u2028\u2029\u00e9\ud83d\ude00\/"}`:        "{\"a\":\"\u2028\u2029é😀/\"}",
+		`{"\u003c":"\u0022\u005c\u0008\u000C\u001B"}`:     `{"<":"\"\\\b\f\u001b"}`,
+		`{"a":"\\u003c","b":"\\\u003c"}`:                  `{"a":"\\u003c","b":"\\<"}`,
+		`{"a":"\ud800","b":"\udc00x","c":"\ud800\u0041"}`: `{"a":"\ud800","b":"\udc00x","c":"\ud800A"}`,
+		`{"a":"\n\t\r\"\\"}`:                              `{"a":"\n\t\r\"\\"}`,
+		`[1,"\u0041",{"\u0041":true}]`:                    `[1,"A",{"A":true}]`,
+		`{"a":"plain <&>"}`:                               `{"a":"plain <&>"}`,
+	} {
+		if got := string(devinEncoded([]byte(in))); got != want {
+			t.Errorf("devinEncoded(%s) = %s, want %s", in, got, want)
 		}
 	}
 }

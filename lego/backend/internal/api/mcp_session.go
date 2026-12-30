@@ -123,7 +123,8 @@ func mcpSessionFrom(ctx context.Context) string {
 // refusal of a message no JSON-RPC model holds, HTTP 400 with id null; a
 // client's response or error acknowledged with 202 in any session; and,
 // after the session, a notification acknowledged with 202 and a request
-// read as Devin's request models read it (devinMessage.dispatch).
+// read as Devin's request models read it (devinMessage.dispatch), and
+// answered on Devin's event stream (w37/087).
 func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byte) (*http.Request, mcpServed, bool) {
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
 		http.Error(w, "Invalid content type: must be 'application/json'", http.StatusBadRequest)
@@ -288,6 +289,9 @@ type mcpServed struct {
 	// progress reports a tools/call that asks for progress, which bex answers
 	// on an event stream once a notification comes before its answer.
 	progress bool
+	// devin reports a request /mcp/cloud-agents read as Devin's server reads
+	// it, which it answers on Devin's event stream (devinAnswerWriter).
+	devin bool
 }
 
 // serveAsMCPGo reads a request for a method bex serves as mcp-go's

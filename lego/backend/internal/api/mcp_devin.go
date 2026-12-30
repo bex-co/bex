@@ -20,12 +20,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"mime"
 	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -995,17 +999,9 @@ type devinMessage struct {
 // newline. It reports false when it has answered.
 func readDevinMessage(w http.ResponseWriter, body []byte) (devinMessage, bool) {
 	refuse := func(code int64, words string) (devinMessage, bool) {
-		var b bytes.Buffer
-		encoder := json.NewEncoder(&b)
-		encoder.SetEscapeHTML(false)
-		_ = encoder.Encode(struct {
-			JSONRPC string        `json:"jsonrpc"`
-			ID      any           `json:"id"`
-			Error   jsonrpc.Error `json:"error"`
-		}{"2.0", nil, jsonrpc.Error{Code: code, Message: words}})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(bytes.TrimSuffix(b.Bytes(), []byte("\n")))
+		_, _ = w.Write(devinErrorMessage(nil, &jsonrpc.Error{Code: code, Message: words}))
 		return devinMessage{}, false
 	}
 	value, fault := parsePyJSON(body)
@@ -1087,10 +1083,10 @@ func (d devinMessage) readRequest() (mcpGoRead, *jsonrpc.Error) {
 // serves changes what it answers; a request for a method bex does not serve
 // with -32601 "Method not found" and the method as data; and params the
 // method's request model refuses with its refusal, before any tool is looked
-// up. Each refusal is written as mcp-go writes an error, HTTP 200 with the
-// id as mcp-go writes it back, and a refused initialize opens no session.
-// Otherwise it reports how the go-sdk is to read the request: as Devin's
-// server read it (readRequest).
+// up. Each refusal is written on Devin's event stream (writeDevinError), and
+// a refused initialize opens no session. Otherwise it reports how the go-sdk
+// is to read the request, as Devin's server read it (readRequest), and that
+// its answer is written on Devin's stream.
 func (d *devinMessage) dispatch(w http.ResponseWriter) (mcpServed, bool) {
 	if d.kind == devinNotification {
 		answerDevinAccepted(w)
@@ -1100,12 +1096,12 @@ func (d *devinMessage) dispatch(w http.ResponseWriter) (mcpServed, bool) {
 	id, _ := m.dispatchedID()
 	if !slices.Contains(mcpRequestMethods, m.Method) {
 		method, _ := json.Marshal(m.Method)
-		writeMCPGoError(w, http.StatusOK, id, jsonrpc.CodeMethodNotFound, "Method not found", method)
+		writeDevinError(w, id, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "Method not found", Data: method})
 		return mcpServed{}, false
 	}
 	read, refusal := d.readRequest()
 	if refusal != nil {
-		writeMCPGoError(w, http.StatusOK, id, refusal.Code, refusal.Message, refusal.Data)
+		writeDevinError(w, id, refusal)
 		return mcpServed{}, false
 	}
 	served := m.served(read)
@@ -1114,6 +1110,7 @@ func (d *devinMessage) dispatch(w http.ResponseWriter) (mcpServed, bool) {
 		writeMCPGoError(w, http.StatusBadRequest, nil, jsonrpc.CodeParseError, "request body is not valid json", nil)
 		return mcpServed{}, false
 	}
+	served.devin = true
 	return served, true
 }
 
@@ -1122,4 +1119,292 @@ func (d *devinMessage) dispatch(w http.ResponseWriter) (mcpServed, bool) {
 func answerDevinAccepted(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// How Devin's MCP server writes its answer to a request (w37/087, read live
+// on mcp.deepwiki.com on 2026-12-30): the Python SDK's transport answers
+// every request, a refusal after the transport's included, on an event
+// stream sse-starlette writes, and pydantic-core encodes each message.
+//
+//   - HTTP 200 text/event-stream with X-Accel-Buffering: no and
+//     no-transform. bex keeps the API's no-store where Devin's stream reads
+//     no-cache (TestMCPAnswersAreNoStore).
+//   - Each message is an event, "event: message", its "data:" line and a
+//     blank line, every line ended with "\r\n", sse-starlette's separator.
+//   - A comment, ": ping - " and the time in UTC as Python's str writes it,
+//     comes every 15 s while the request is answered.
+//   - A string escapes only ", \ and the controls below U+0020, \b, \f, \n,
+//     \r and \t by their letters and the rest as \u00xx in lowercase. Every
+//     other character, <, >, & and U+2028 among them, is written as it is
+//     (devinEncoded).
+
+// devinPingEvery is how often sse-starlette sends its ping comment.
+const devinPingEvery = 15 * time.Second
+
+// devinPing is sse-starlette's ping comment at now.
+func devinPing(now time.Time) []byte {
+	layout := "2006-01-02 15:04:05.000000"
+	if now.Nanosecond() < int(time.Microsecond) {
+		layout = "2006-01-02 15:04:05" // as Python's str writes a whole second
+	}
+	return []byte(": ping - " + now.UTC().Format(layout) + "+00:00\r\n\r\n")
+}
+
+// devinEvent is message as an event of Devin's stream.
+func devinEvent(message []byte) []byte {
+	return slices.Concat([]byte("event: message\r\ndata: "), message, []byte("\r\n\r\n"))
+}
+
+// setDevinStreamHeader sets the headers Devin's stream is answered with.
+func setDevinStreamHeader(h http.Header) {
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store, no-transform")
+	h.Set("X-Accel-Buffering", "no")
+	h.Set("Connection", "keep-alive")
+}
+
+// writeDevinError answers a request with a JSON-RPC error as Devin's server
+// writes one: HTTP 200, one event, and id as it writes the request's back.
+func writeDevinError(w http.ResponseWriter, id any, refusal *jsonrpc.Error) {
+	setDevinStreamHeader(w.Header())
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(devinEvent(devinErrorMessage(id, refusal)))
+}
+
+// devinErrorMessage is a JSON-RPC error in Devin's server's bytes, with no
+// newline.
+func devinErrorMessage(id any, refusal *jsonrpc.Error) []byte {
+	var b bytes.Buffer
+	encoder := json.NewEncoder(&b)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(struct {
+		JSONRPC string         `json:"jsonrpc"`
+		ID      any            `json:"id"`
+		Error   *jsonrpc.Error `json:"error"`
+	}{"2.0", id, refusal})
+	return devinEncoded(bytes.TrimSuffix(b.Bytes(), []byte("\n")))
+}
+
+// devinEncoded is the JSON b with each string written as pydantic-core
+// writes it, where Go's encoders escape <, >, &, U+2028, U+2029 and, in a
+// json.RawMessage, any character; its other bytes are b's.
+func devinEncoded(b []byte) []byte {
+	if !bytes.Contains(b, []byte(`\u`)) && !bytes.Contains(b, []byte(`\/`)) {
+		return b // its other escapes are pydantic-core's, and JSON holds no control unescaped
+	}
+	out := make([]byte, 0, len(b))
+	quoted := false
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		switch {
+		case c == '"':
+			quoted = !quoted
+		case c != '\\' || !quoted || i+1 == len(b):
+		case b[i+1] == '/':
+			out, i = append(out, '/'), i+1
+			continue
+		case b[i+1] == 'u':
+			if r, size := devinEscapedRune(b[i:]); size > 0 {
+				out, i = appendDevinRune(out, r), i+size-1
+				continue
+			}
+		default:
+			out, i = append(out, c, b[i+1]), i+1
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// devinEscapedRune is the character the \u escape that begins s spells, a
+// surrogate pair's two included, and how many bytes they take; 0 for a lone
+// surrogate or a malformed escape, which stays as written.
+func devinEscapedRune(s []byte) (rune, int) {
+	hex := func(s []byte) (rune, bool) {
+		n, err := strconv.ParseUint(string(s), 16, 16)
+		return rune(n), err == nil && len(s) == 4
+	}
+	if len(s) < 6 {
+		return 0, 0
+	}
+	r, ok := hex(s[2:6])
+	switch {
+	case !ok || 0xDC00 <= r && r <= 0xDFFF:
+		return 0, 0
+	case r < 0xD800 || r > 0xDBFF:
+		return r, 6
+	case len(s) >= 12 && s[6] == '\\' && s[7] == 'u':
+		if low, ok := hex(s[8:12]); ok && 0xDC00 <= low && low <= 0xDFFF {
+			return (r-0xD800)<<10 | (low - 0xDC00) + 0x10000, 12
+		}
+	}
+	return 0, 0
+}
+
+// appendDevinRune writes r in a string as pydantic-core writes it.
+func appendDevinRune(out []byte, r rune) []byte {
+	if escaped, ok := devinEscapes[r]; ok {
+		return append(out, escaped...)
+	}
+	if r < 0x20 {
+		return fmt.Appendf(out, `\u%04x`, r)
+	}
+	return utf8.AppendRune(out, r)
+}
+
+var devinEscapes = map[rune]string{'"': `\"`, '\\': `\\`, '\b': `\b`, '\f': `\f`, '\n': `\n`, '\r': `\r`, '\t': `\t`}
+
+// devinBytes is a message the go-sdk wrote for the request as Devin's server
+// writes it: the request's id, the result as mcpGoResult has it, whose
+// members Devin's server writes in the same order, and its bytes.
+func (s mcpServed) devinBytes(message []byte) []byte {
+	return devinEncoded(s.mcpGoResult(s.withID(message)))
+}
+
+// devinAnswerWriter writes the go-sdk's answer to a request on
+// /mcp/cloud-agents on Devin's stream: each event the go-sdk writes, one
+// message in one Write, as an event of Devin's, and a ping every
+// devinPingEvery until finish. The go-sdk writes from another goroutine than
+// the request's, and the ping from a third, so writes take mu, and the
+// go-sdk's headers go to a map of their own.
+//
+// The stream starts with the go-sdk's first event, or with the first ping
+// when none came by then, where Devin's transport sends its headers at
+// once: what the go-sdk refuses before it answers on its stream, it answers
+// within the request's first milliseconds, and that is written as
+// mcpGoAnswerWriter writes it.
+type devinAnswerWriter struct {
+	next   http.ResponseWriter
+	served mcpServed
+	header http.Header // the go-sdk's
+
+	mu     sync.Mutex
+	status int                // the status the go-sdk gave before it wrote
+	state  devinAnswerState   // guarded by mu
+	pass   *mcpGoAnswerWriter // the go-sdk's answer that is no event stream
+
+	stop, stopped chan struct{}
+}
+
+type devinAnswerState uint8
+
+const (
+	devinAnswerPending devinAnswerState = iota
+	devinAnswerStreaming
+	devinAnswerPassed
+)
+
+// newDevinAnswerWriter starts the pings, every every, which finish stops.
+func newDevinAnswerWriter(next http.ResponseWriter, served mcpServed, every time.Duration) *devinAnswerWriter {
+	w := &devinAnswerWriter{next: next, served: served, header: http.Header{}, stop: make(chan struct{}), stopped: make(chan struct{})}
+	go w.ping(every)
+	return w
+}
+
+func (w *devinAnswerWriter) ping(every time.Duration) {
+	defer close(w.stopped)
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-w.stop:
+			return
+		case now := <-ticker.C:
+			w.mu.Lock()
+			if w.state == devinAnswerPending {
+				w.startLocked()
+			}
+			if w.state == devinAnswerStreaming {
+				_ = w.writeLocked(devinPing(now)) // the go-sdk meets a client gone at its own next write
+			}
+			w.mu.Unlock()
+		}
+	}
+}
+
+// startLocked sends Devin's stream's status and headers.
+func (w *devinAnswerWriter) startLocked() {
+	setDevinStreamHeader(w.next.Header())
+	w.next.WriteHeader(http.StatusOK)
+	w.state = devinAnswerStreaming
+}
+
+func (w *devinAnswerWriter) writeLocked(b []byte) error {
+	if _, err := w.next.Write(b); err != nil {
+		return err
+	}
+	return http.NewResponseController(w.next).Flush()
+}
+
+// Header is the go-sdk's own, which reaches the wire only with an answer
+// that is no event stream.
+func (w *devinAnswerWriter) Header() http.Header { return w.header }
+
+func (w *devinAnswerWriter) WriteHeader(code int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.state == devinAnswerPending && w.status == 0 {
+		w.status = code
+	}
+}
+
+func (w *devinAnswerWriter) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.state == devinAnswerPending {
+		mediaType, _, _ := mime.ParseMediaType(w.header.Get("Content-Type"))
+		if mediaType != "text/event-stream" || w.status != 0 && w.status != http.StatusOK {
+			w.passLocked()
+		} else {
+			w.startLocked()
+		}
+	}
+	if w.state == devinAnswerPassed {
+		return w.pass.Write(b)
+	}
+	if message, ok := bytes.CutPrefix(b, []byte("event: message\ndata: ")); ok {
+		if message, ok = bytes.CutSuffix(message, []byte("\n\n")); ok && !bytes.ContainsAny(message, "\r\n") {
+			b = devinEvent(w.served.devinBytes(message))
+		}
+	}
+	if err := w.writeLocked(b); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+// passLocked writes the go-sdk's answer, which is no event stream, as
+// mcpGoAnswerWriter writes it.
+func (w *devinAnswerWriter) passLocked() {
+	maps.Copy(w.next.Header(), w.header)
+	w.pass = &mcpGoAnswerWriter{ResponseWriter: mcpCacheControlWriter{w.next}, served: w.served}
+	if w.status != 0 {
+		w.pass.WriteHeader(w.status)
+	}
+	w.state = devinAnswerPassed
+}
+
+// FlushError is the flush http.ResponseController, and so the SDK, uses:
+// each event is flushed once written.
+func (w *devinAnswerWriter) FlushError() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.state != devinAnswerPassed {
+		return nil
+	}
+	return http.NewResponseController(w.next).Flush()
+}
+
+// finish stops the pings, and sends the go-sdk's status when it wrote
+// nothing. It runs before the request's handler returns, a panic's
+// included, so nothing writes after it.
+func (w *devinAnswerWriter) finish() {
+	close(w.stop)
+	<-w.stopped
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.state == devinAnswerPending && w.status != 0 {
+		w.passLocked()
+	}
 }
