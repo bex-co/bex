@@ -102,7 +102,22 @@ describe("fetchSession", () => {
     });
   });
 
-  it.each(["", "theme=dark; not_ory_kratos_session=x"])(
+  it.each(["__Host-ory_kratos_session=live", "a=1; ory_kratos_session=live"])(
+    "asks Kratos when the request carries the session cookie: %j",
+    async (cookie) => {
+      toSession.mockResolvedValueOnce({ id: "session-1" });
+      expect(await fetchSession(cookie)).toMatchObject({
+        session: { id: "session-1" },
+      });
+      expect(toSession).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    "",
+    "theme=dark; not_ory_kratos_session=x",
+    "__Secure-ory_kratos_session=x",
+  ])(
     "is signed out without asking Kratos when the request's cookies are %j",
     async (cookie) => {
       expect(await fetchSession(cookie)).toEqual({

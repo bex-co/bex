@@ -47,7 +47,10 @@ vi.mock("@/common/hooks/use-copy-to-clipboard", () => ({
 
 vi.mock("@/config/config", () => ({
   config: {
-    apiBaseUrl: "https://api.example.test",
+    // The browser's own base is the dashboard's origin; the curl shows the
+    // API's, where an API client sends it.
+    apiBaseUrl: "https://dashboard.example.test",
+    publicApiBaseUrl: "https://api.example.test",
     oauthTokenEndpoint: "https://oauth.example.test/oauth2/token",
   },
 }));

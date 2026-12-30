@@ -6,6 +6,10 @@ declare global {
     readonly VITE_API_URL: string;
     /** Optional internal API URL used during SSR (defaults to VITE_API_URL) */
     readonly VITE_SSR_API_URL?: string;
+    /** bex-api's base as API clients reach it, shown in code samples (defaults to VITE_API_URL's) */
+    readonly VITE_PUBLIC_API_URL?: string;
+    /** Origin of the agent-session stream (defaults to VITE_API_URL's) */
+    readonly VITE_AGENT_STREAM_URL?: string;
     /** Ory Kratos public API base URL, reachable from the browser (self-service login/registration/recovery/settings) */
     readonly VITE_KRATOS_PUBLIC_URL?: string;
     /** Optional in-cluster Kratos URL used during SSR (defaults to VITE_KRATOS_PUBLIC_URL) */

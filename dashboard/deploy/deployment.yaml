@@ -64,7 +64,8 @@ spec:
           # CI's image override (dashboard=...) rewrites this tag — see
           # deploy/gitops/base/dashboard.yaml and .github/workflows/deploy.yml.
           #
-          # NOTE: VITE_API_URL / VITE_KRATOS_PUBLIC_URL / VITE_KRATOS_SSR_URL /
+          # NOTE: VITE_API_URL / VITE_PUBLIC_API_URL / VITE_AGENT_STREAM_URL /
+          # VITE_KRATOS_PUBLIC_URL / VITE_KRATOS_SSR_URL /
           # VITE_OAUTH_ISSUER are Vite build-time values (dashboard/Dockerfile
           # ARGs) baked into the JS bundle at image build — setting them here
           # as container env vars would have no effect. Rebuild the image to

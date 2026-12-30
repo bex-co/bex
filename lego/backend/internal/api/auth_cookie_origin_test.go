@@ -223,6 +223,36 @@ func TestCookieReadFromAnyOriginIsServed(t *testing.T) {
 	}
 }
 
+// The session cookie is read under either of its names, the host-only
+// __Host- one first, and is the cookie under both: Kratos decides whose session
+// it is, and a write it signs in is still checked for where it came from.
+func TestSessionCookieUnderEitherName(t *testing.T) {
+	for _, tc := range []struct{ header, want string }{
+		{"__Host-ory_kratos_session=host", "host"},
+		{"ory_kratos_session=default", "default"},
+		{"ory_kratos_session=default; __Host-ory_kratos_session=host", "host"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/graphql", nil)
+		r.Header.Set("Cookie", tc.header)
+		if got := presentedCredential(r); got.kind != "session" || !got.cookie || got.value != tc.want {
+			t.Fatalf("Cookie %q: credential %+v, want the session cookie %q", tc.header, got, tc.want)
+		}
+	}
+	f := newCookieOriginFixture(t, trustedDashboard)
+	hostCookie := "__Host-" + liveCookie
+	if w := f.send(http.MethodGet, "/v1/ssh-keys", "", map[string]string{"Cookie": hostCookie}); w.Code != http.StatusOK {
+		t.Fatalf("GET /v1/ssh-keys with the __Host- cookie = %d %s", w.Code, w.Body.String())
+	}
+	w := f.send(http.MethodPost, "/v1/services/web/suspend", "", map[string]string{"Cookie": hostCookie, "Origin": siblingOrigin, "Sec-Fetch-Site": "same-site"})
+	if w.Code != http.StatusForbidden || f.suspended(t) {
+		t.Fatalf("a sibling's suspend with the __Host- cookie = %d %s (suspended %v), want 403", w.Code, w.Body.String(), f.suspended(t))
+	}
+	w = f.send(http.MethodPost, "/v1/services/web/suspend", "", map[string]string{"Cookie": hostCookie, "Origin": trustedDashboard, "Sec-Fetch-Site": "same-origin"})
+	if w.Code >= 300 || !f.suspended(t) {
+		t.Fatalf("the dashboard's suspend with the __Host- cookie = %d %s", w.Code, w.Body.String())
+	}
+}
+
 // BEX_API_CORS_ORIGIN entries that are not bare origins are logged and
 // skipped; bex-api still starts, and the entries that are origins are trusted.
 func TestCookieWriteOriginsSkipAMalformedEntry(t *testing.T) {

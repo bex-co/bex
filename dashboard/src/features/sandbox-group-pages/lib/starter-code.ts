@@ -9,8 +9,9 @@
 
 import { config } from "@/config/config";
 
-/** The API the SDK starter code points at: this dashboard's bex-api. */
-export const API_BASE_URL = config.apiBaseUrl || "https://api.bex.co";
+/** The API the SDK starter code points at: this dashboard's bex-api, as an
+ * API client reaches it. */
+export const API_BASE_URL = config.publicApiBaseUrl || "https://api.bex.co";
 
 /**
  * A value as one string literal of the generated code. JSON's string syntax is

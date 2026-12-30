@@ -68,7 +68,7 @@ const introspectionTTL = 5 * time.Second
 type requestCredential struct {
 	kind  string
 	value string
-	// cookie marks a session read from the ory_kratos_session cookie, the one
+	// cookie marks a session read from Kratos's session cookie, the one
 	// credential a browser attaches by itself, as opposed to an
 	// X-Session-Token its caller sets. kind is "session" for both, so the
 	// admission budgets and metrics count them alike.
@@ -86,11 +86,19 @@ func presentedCredential(r *http.Request) requestCredential {
 	if token := r.Header.Get("X-Session-Token"); token != "" {
 		return requestCredential{kind: "session", value: token}
 	}
-	if cookie, err := r.Cookie("ory_kratos_session"); err == nil {
-		return requestCredential{kind: "session", value: cookie.Value, cookie: true}
+	for _, name := range sessionCookieNames {
+		if cookie, err := r.Cookie(name); err == nil {
+			return requestCredential{kind: "session", value: cookie.Value, cookie: true}
+		}
 	}
 	return requestCredential{}
 }
+
+// sessionCookieNames are the names Kratos's session cookie is read under: the
+// host-only __Host- one first, then Kratos's default. The name only says that a
+// browser sent a session. Kratos, sent the whole Cookie header (whoami), reads
+// the name it is configured with and decides whose session it is.
+var sessionCookieNames = [...]string{"__Host-ory_kratos_session", "ory_kratos_session"}
 
 // oryAuth validates real credentials against the Ory substrate. A bearer, when
 // present, is authoritative — an inactive token is rejected without falling

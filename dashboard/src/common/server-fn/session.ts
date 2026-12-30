@@ -54,8 +54,9 @@ export type SessionState = KnownSession | "unknown";
 
 const SIGNED_OUT: KnownSession = { session: null, aal2Required: false };
 
-/** Kratos's session cookie, under its default name, as bex-api reads it. */
-const SESSION_COOKIE = /(?:^|;)\s*ory_kratos_session=/;
+/** Kratos's session cookie under either name bex-api reads it by: the
+ * host-only `__Host-` one or Kratos's default. Kratos decides whose it is. */
+const SESSION_COOKIE = /(?:^|;)\s*(?:__Host-)?ory_kratos_session=/;
 
 /**
  * How long `whoami` may take, and on the server any call about a person's

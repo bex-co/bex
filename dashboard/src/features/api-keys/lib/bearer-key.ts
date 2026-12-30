@@ -19,7 +19,7 @@ export function bearerKey(
 /**
  * A request that works when pasted: list the workspace's services with the key
  * as the bearer (the request Render's "make your first request" step uses).
- * `apiBaseUrl` is the REST origin (`config.apiBaseUrl`). This is a code sample,
+ * `apiBaseUrl` is the REST origin (`config.publicApiBaseUrl`). This is a code sample,
  * not prose, so it is the same in every language.
  */
 export function curlExample(apiBaseUrl: string, key: string): string {

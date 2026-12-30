@@ -275,7 +275,7 @@ function CreatedKeyStep({ created }: { created: CreatedApiKey }) {
         <CredentialField
           block
           label={t("apiKeys.curlTitle")}
-          value={curlExample(config.apiBaseUrl, created.key)}
+          value={curlExample(config.publicApiBaseUrl, created.key)}
           copyLabel={t("apiKeys.copyCurl")}
         />
         <details className="rounded-md border">

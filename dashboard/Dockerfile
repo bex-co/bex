@@ -30,6 +30,13 @@ ENV VITE_API_URL=$VITE_API_URL
 ARG VITE_SSR_API_URL
 ENV VITE_SSR_API_URL=$VITE_SSR_API_URL
 
+# Optional: bex-api as API clients reach it, shown in code samples, and the
+# agent-session stream's origin (both default to VITE_API_URL's)
+ARG VITE_PUBLIC_API_URL
+ENV VITE_PUBLIC_API_URL=$VITE_PUBLIC_API_URL
+ARG VITE_AGENT_STREAM_URL
+ENV VITE_AGENT_STREAM_URL=$VITE_AGENT_STREAM_URL
+
 # Build arg for Ory Kratos public API (required at build time — docs/ADR012-auth.md)
 ARG VITE_KRATOS_PUBLIC_URL
 ENV VITE_KRATOS_PUBLIC_URL=$VITE_KRATOS_PUBLIC_URL

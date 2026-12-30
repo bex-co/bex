@@ -64,9 +64,9 @@ export interface AgentSessionTransportOptions {
 }
 
 /**
- * The same-origin m43 stream endpoint for a session. Same origin as bex-api's
- * REST/SSE surface (`config.apiBaseUrl`), so there is no second origin in
- * dashboard config and no CORS to configure on the dashboard side.
+ * The m43 stream endpoint for a session, on `config.agentStreamBaseUrl`
+ * (api.bex.co in production, where the edge routes it to the ssh gateway).
+ * The ticket is its credential, so it needs no cookie.
  */
 export function agentSessionStreamUrl(sessionId: string): string {
   return `${config.agentStreamBaseUrl}/v1/agent-sessions/${encodeURIComponent(sessionId)}/stream`;

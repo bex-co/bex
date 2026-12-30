@@ -34,6 +34,17 @@ describe("config", () => {
     expect(config.ssrApiBaseUrl).toBe("https://api.example.com");
   });
 
+  it("shows API clients VITE_PUBLIC_API_URL, else the browser's own base", async () => {
+    vi.stubEnv("VITE_PUBLIC_API_URL", "https://api.public.test/");
+    expect((await loadConfig(false)).publicApiBaseUrl).toBe(
+      "https://api.public.test",
+    );
+    vi.stubEnv("VITE_PUBLIC_API_URL", "");
+    expect((await loadConfig(false)).publicApiBaseUrl).toBe(
+      "https://api.example.com",
+    );
+  });
+
   it("holds only the public URL in the browser", async () => {
     const config = await loadConfig(false);
     expect(config.ssrApiUrl).toBe(PUBLIC_URL);
