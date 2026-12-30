@@ -137,11 +137,12 @@ for chain in sorted(chains, key=max, reverse=True):
     "$#" <([ "$#" = 0 ] || git log "$@" --format='%x01%B' "$base..HEAD")
 }
 
+if ! git rev-parse --verify --quiet "$base" >/dev/null; then
+  echo "rt-pre-pr-check: no such base $base" >&2
+  exit 2
+fi
+
 if [ "$print_chains" = 1 ]; then
-  if ! git rev-parse --verify --quiet "$base" >/dev/null; then
-    echo "rt-pre-pr-check: no such base $base" >&2
-    exit 2
-  fi
   chains="$(fix_chains 3)"
   if [ -z "$chains" ]; then
     echo "rt-pre-pr-check: no kind of bug was fixed three times on $base in the past 14 days."
@@ -274,61 +275,117 @@ if git rev-parse --verify --quiet "$base" >/dev/null 2>&1; then
   fi
 fi
 
-# owner/repo of a GitHub origin, or nothing (the PR checks below then skip).
+# owner/repo of the repository whose PRs are read below. In a bex cloud session
+# origin is the platform's Git proxy, which names no repository, and GH_REPO
+# does: while this read only origin, both checks skipped there in silence.
 github_slug() {
-  local origin_url slug
+  local origin_url slug="${GH_REPO:-bex-co/bex}"
   origin_url="$(git remote get-url origin 2>/dev/null || true)"
   case "$origin_url" in
     *github.com[:/]*)
       slug="${origin_url#*github.com[:/]}"
-      printf '%s\n' "${slug%.git}"
+      slug="${slug%.git}"
       ;;
   esac
+  printf '%s\n' "${slug#github.com/}"
+}
+
+# pr_overlaps <closed|open> <trailer> reads changed paths on stdin and prints
+# the bex-agent PRs that touch them and that no commit line `<trailer>: #N`
+# answers: the open ones, or those closed unmerged in the past 14 days with
+# their closing comment. It fails when GitHub did not answer, so that a check
+# that did not run is never a pass.
+#
+# It sends only REST reads of the one repository. A session's gh refuses
+# GitHub search with HTTP 403, and `gh pr list` searches when it is given
+# --author or --search. When gh is missing or fails, the public API answers
+# the same reads without a credential, 60 an hour. RT_GH and RT_CURL replace
+# the binaries, for tests. What people wrote on GitHub is only ever printed.
+pr_overlaps() {
+  local state="$1" trailer="$2" acked branch
+  acked="$(git log --format=%B "$base..HEAD" 2>/dev/null \
+    | grep -iE "^$trailer:" | grep -oE '[0-9]+' | tr '\n' ' ' || true)"
+  branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+  python3 -c '
+import datetime, json, subprocess, sys, time
+
+state, repo, branch, acked, gh, curl = sys.argv[1:]
+changed = set(sys.stdin.read().splitlines())
+since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=14)).strftime("%Y-%m-%d")
+sources = [
+    ("gh", [gh, "api"], "repos/"),
+    ("the public API", [curl, "-fsS", "--max-time", "30"], "https://api.github.com/repos/"),
+]
+problems = []
+
+def printable(text):
+    return "".join(c for c in text.expandtabs() if c == "\n" or c.isprintable())
+
+def get(path):
+    while sources:
+        name, command, prefix = sources[0]
+        for pause in (1, 0):
+            try:
+                run = subprocess.run(command + [prefix + repo + "/" + path],
+                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                if run.returncode == 0:
+                    return json.loads(run.stdout)
+                problem = printable(run.stderr.decode(errors="replace")).strip()
+            except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+                problem = str(error)
+            time.sleep(pause)
+        problems.append("  %s: %s" % (name, problem))
+        del sources[0]
+    sys.exit("\n".join(problems))
+
+def pages(path, query="", enough=lambda batch: False):
+    rows, page = [], 1
+    while True:
+        batch = get("%s?per_page=100&page=%d%s" % (path, page, query))
+        rows += batch
+        if len(batch) < 100 or enough(batch):
+            return rows
+        page += 1
+
+# Newest update first: a PR closed in the window was updated in it.
+prs = pages("pulls", "&state=%s&sort=updated&direction=desc" % state,
+            lambda batch: state == "closed" and batch[-1]["updated_at"] < since)
+read = 0
+for pr in prs:
+    number, head = pr["number"], pr["head"]["ref"]
+    if not head.startswith("bex-agent/") or (pr["user"] or {}).get("login") != "bex-co[bot]":
+        continue
+    if state == "open" and head == branch:
+        continue
+    if state == "closed" and (pr["merged_at"] or pr["closed_at"] < since):
+        continue
+    read += 1
+    if str(number) in acked.split():
+        continue
+    common = sorted({f["filename"] for f in pages("pulls/%d/files" % number)} & changed)
+    if not common:
+        continue
+    print("  #%d %s\n    files: %s" % (number, printable(pr["title"]), ", ".join(common[:5])))
+    if state == "closed":
+        comments = pages("issues/%d/comments" % number)
+        reason = comments[-1]["body"] if comments else "(no closing comment)"
+        print("\n".join("    | " + line for line in printable(reason[:900]).splitlines()) + "\n")
+print("rt-pre-pr-check: compared with %d %s bex-agent PRs of %s, read through %s"
+      % (read, "open" if state == "open" else "rejected", repo, sources[0][0]), file=sys.stderr)
+' "$state" "$(github_slug)" "$branch" "$acked" "${RT_GH:-gh}" "${RT_CURL:-curl}"
+}
+
+fail_unchecked() {
+  echo "rt-pre-pr-check: FAIL — the check against $1 bex-agent PRs did not run, because GitHub did not answer (above). This is not a pass." >&2
+  echo "  Run the gate again. While it fails like this, open no PR: report the error and end the run." >&2
+  exit 1
 }
 
 # A closed, unmerged bex-agent PR from the past 14 days that touched the same
 # files was rejected for a reason. Resubmitting the area, narrower or wider,
 # must answer that reason: read it, then either drop the change or add a
-# commit trailer `Addresses-closed: #N`. Skipped when there is no GitHub
-# origin or no working gh (RT_GH overrides the binary, for tests).
-rejected_overlaps() {
-  local gh_bin="${RT_GH:-gh}" slug since closed acked branch changed_list
-  slug="$(github_slug)"
-  [ -n "$slug" ] || return 0
-  command -v "$gh_bin" >/dev/null 2>&1 || return 0
-  since="$(date -u -d '14 days ago' +%F 2>/dev/null || date -u -v-14d +%F)"
-  closed="$("$gh_bin" pr list --repo "$slug" --state closed --author app/bex-co \
-    --search "closed:>=$since" --limit 100 \
-    --json number,title,mergedAt,headRefName,files 2>/dev/null)" || return 0
-  [ -n "$closed" ] || return 0
-  acked="$(git log --format=%B "$base..HEAD" 2>/dev/null \
-    | grep -iE '^Addresses-closed:' | grep -oE '[0-9]+' | tr '\n' ' ' || true)"
-  branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-  changed_list="$(mktemp)"
-  printf '%s\n' "$changed" >"$changed_list"
-  printf '%s' "$closed" | python3 -c '
-import json, sys
-changed = {line for line in open(sys.argv[1]).read().splitlines() if line}
-acked = set(sys.argv[2].split())
-branch = sys.argv[3]
-for pr in json.load(sys.stdin):
-    head = pr.get("headRefName") or ""
-    if pr.get("mergedAt") or not head.startswith("bex-agent/") or head == branch:
-        continue
-    common = sorted({f["path"] for f in pr.get("files") or []} & changed)
-    if common and str(pr["number"]) not in acked:
-        print("%d\t%s\t%s" % (pr["number"], pr["title"], ", ".join(common[:5])))
-' "$changed_list" "$acked" "$branch" | while IFS="$(printf '\t')" read -r num title files; do
-    printf '  #%s %s\n    files: %s\n' "$num" "$title" "$files"
-    "$gh_bin" pr view "$num" --repo "$slug" --json comments \
-      --jq '.comments[-1].body // "(no closing comment)"' 2>/dev/null \
-      | head -c 900 | sed 's/^/    | /'
-    printf '\n'
-  done
-  rm -f "$changed_list"
-}
-
-overlaps="$(rejected_overlaps)"
+# commit trailer `Addresses-closed: #N`. The run's own closed PR counts too.
+overlaps="$(pr_overlaps closed Addresses-closed <<<"$changed")" || fail_unchecked "rejected"
 if [ -n "$overlaps" ]; then
   echo "rt-pre-pr-check: FAIL — closed, unmerged bex-agent PRs from the past 14 days touched the same files. Each was rejected for a reason:" >&2
   printf '%s\n' "$overlaps" >&2
@@ -352,40 +409,11 @@ counts_for_open_overlap() {
   return 0
 }
 
-open_overlaps() {
-  local gh_bin="${RT_GH:-gh}" slug open acked branch changed_list path
-  slug="$(github_slug)"
-  [ -n "$slug" ] || return 0
-  command -v "$gh_bin" >/dev/null 2>&1 || return 0
-  open="$("$gh_bin" pr list --repo "$slug" --state open --author app/bex-co \
-    --limit 100 --json number,title,headRefName,files 2>/dev/null)" || return 0
-  [ -n "$open" ] || return 0
-  acked="$(git log --format=%B "$base..HEAD" 2>/dev/null \
-    | grep -iE '^Overlaps-open:' | grep -oE '[0-9]+' | tr '\n' ' ' || true)"
-  branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-  changed_list="$(mktemp)"
-  while IFS= read -r path; do
-    if counts_for_open_overlap "$path"; then
-      printf '%s\n' "$path"
-    fi
-  done <<<"$changed" >"$changed_list"
-  printf '%s' "$open" | python3 -c '
-import json, sys
-changed = {line for line in open(sys.argv[1]).read().splitlines() if line}
-acked = set(sys.argv[2].split())
-branch = sys.argv[3]
-for pr in json.load(sys.stdin):
-    head = pr.get("headRefName") or ""
-    if not head.startswith("bex-agent/") or head == branch:
-        continue
-    common = sorted({f["path"] for f in pr.get("files") or []} & changed)
-    if common and str(pr["number"]) not in acked:
-        print("  #%d %s\n    files: %s" % (pr["number"], pr["title"], ", ".join(common[:5])))
-' "$changed_list" "$acked" "$branch"
-  rm -f "$changed_list"
-}
-
-open_hits="$(open_overlaps)"
+open_hits="$(while IFS= read -r path; do
+  if counts_for_open_overlap "$path"; then
+    printf '%s\n' "$path"
+  fi
+done <<<"$changed" | pr_overlaps open Overlaps-open)" || fail_unchecked "open"
 if [ -n "$open_hits" ]; then
   echo "rt-pre-pr-check: FAIL — open bex-agent PRs already change these production files:" >&2
   printf '%s\n' "$open_hits" >&2
