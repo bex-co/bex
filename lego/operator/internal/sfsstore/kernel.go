@@ -16,6 +16,11 @@ limitations under the License.
 
 package sfsstore
 
+import (
+	"errors"
+	"fmt"
+)
+
 // Kernel is what the store asks of the kernel's XFS project quotas. The Linux
 // implementation (OpenXFS) makes the raw syscalls; tests use a fake, so the
 // store's logic runs on any OS. A nil Kernel is --quota=none.
@@ -26,13 +31,25 @@ type Kernel interface {
 	// SetProject gives dir the project id and FS_XFLAG_PROJINHERIT
 	// (FS_IOC_FSSETXATTR), so everything created under it is charged to id.
 	SetProject(dir string, id uint32) error
-	// Quota reads a project's charged bytes and hard block limit in bytes
-	// (Q_XGETQUOTA); 0, 0 for a project nothing was ever charged to.
-	Quota(id uint32) (used, limit uint64, err error)
-	// SetLimit sets a project's hard block limit in bytes and clears its soft
-	// limit (Q_XSETQLIM); 0 removes the limit. id 0 is refused: XFS reads the
-	// limits of id 0 as the default for every project.
-	SetLimit(id uint32, limit uint64) error
+	// Quota reads what is charged to a project and its hard limits
+	// (Q_XGETQUOTA); zero for a project nothing was ever charged to.
+	Quota(id uint32) (used, limit Amount, err error)
+	// SetLimit sets a project's hard limits and clears its soft ones
+	// (Q_XSETQLIM); the zero Amount removes them. XFS reads a 0 as no limit,
+	// so one of the two alone is refused (checkLimit). id 0 is refused too:
+	// XFS reads the limits of id 0 as the default for every project.
+	SetLimit(id uint32, limit Amount) error
+}
+
+// checkLimit refuses what no SetLimit may write.
+func checkLimit(id uint32, limit Amount) error {
+	if id == 0 {
+		return errors.New("refusing to set a limit on project 0: XFS reads it as every project's default")
+	}
+	if (limit.Bytes == 0) != (limit.Files == 0) {
+		return fmt.Errorf("refusing to limit project %d to %d bytes and %d files: XFS reads 0 as no limit", id, limit.Bytes, limit.Files)
+	}
+	return nil
 }
 
 // The Linux UAPI this package speaks, checked against include/uapi/linux/fs.h,

@@ -188,8 +188,8 @@ func TestHTTPRefusesBadIDsAndTouchesNothing(t *testing.T) {
 		t.Fatalf("a refused request removed a file: %v", err)
 	}
 	entries, _ := os.ReadDir(s.cfg.Root)
-	if len(entries) != 1 {
-		t.Fatalf("refused requests left %d entries in the store, want only the one workspace", len(entries))
+	if len(entries) != 2 {
+		t.Fatalf("refused requests left %d entries in the store, want only its trash and the one workspace", len(entries))
 	}
 	// A path the mux cleans (a literal "..") is redirected, never served.
 	for _, path := range []string{"/v1/workspaces/..", "/v1/workspaces/../../etc", "/v1/workspaces/" + wsA + "/../" + wsA} {

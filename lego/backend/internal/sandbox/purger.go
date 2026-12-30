@@ -144,8 +144,8 @@ func (p *WorkspacePurger) PurgeWorkspace(ctx context.Context, tenantID string) e
 }
 
 // purgeSharedFilesystems deletes the data of every shared filesystem of the
-// workspace (w6/m888 t006): the agent removes the workspace's tree from the
-// store, quotas included, and answers a repeat as done. It is asked whether
+// workspace (w6/m888 t006): the agent puts the workspace's tree out of reach,
+// removes its files after that, and answers a repeat as done. It is asked whether
 // or not the workspace ever mounted one, since a filesystem made by its own
 // create has nothing on the store and the delete is then a no-op. A failure
 // fails the purge, so the workspace's delete is retried; the orphan sweep

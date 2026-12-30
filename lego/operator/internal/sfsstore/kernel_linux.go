@@ -19,7 +19,6 @@ limitations under the License.
 package sfsstore
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"unsafe"
@@ -35,7 +34,9 @@ const (
 
 	fsDquotVersion   = 1      // FS_DQUOT_VERSION
 	fsProjQuota      = 1 << 1 // FS_PROJ_QUOTA (fs_disk_quota.d_flags)
-	fsDqBsoft        = 1 << 2 // FS_DQ_BSOFT (fs_disk_quota.d_fieldmask)
+	fsDqIsoft        = 1 << 0 // FS_DQ_ISOFT (fs_disk_quota.d_fieldmask)
+	fsDqIhard        = 1 << 1 // FS_DQ_IHARD
+	fsDqBsoft        = 1 << 2 // FS_DQ_BSOFT
 	fsDqBhard        = 1 << 3 // FS_DQ_BHARD
 	fsQstatvVersion1 = 1      // FS_QSTATV_VERSION1
 	fsQuotaPdqAcct   = 1 << 4 // FS_QUOTA_PDQ_ACCT (fs_quota_statv.qs_flags)
@@ -145,37 +146,39 @@ func (k *XFS) SetProject(dir string, id uint32) error {
 // Quota implements Kernel. XFS answers ENOENT for a project with no dquot
 // (nothing charged and no limit), which is 0 used. ESRCH (project quotas off)
 // stays an error: OpenXFS checked they were on, so it means they went away.
-// The usage is the dquot's reserved blocks, delayed allocations included,
-// which is what the hard limit is checked against.
-func (k *XFS) Quota(id uint32) (used, limit uint64, err error) {
+// The usage is the dquot's reserved blocks and inodes, delayed allocations
+// included, which is what the hard limits are checked against.
+func (k *XFS) Quota(id uint32) (used, limit Amount, err error) {
 	var dq fsDiskQuota
 	_, _, errno := unix.Syscall6(unix.SYS_QUOTACTL_FD, uintptr(k.rootFD), uintptr(prjQcmd(qXGetQuota)),
 		uintptr(id), uintptr(unsafe.Pointer(&dq)), 0, 0)
 	switch {
 	case errno == unix.ENOENT:
-		return 0, 0, nil
+		return Amount{}, Amount{}, nil
 	case errno != 0:
-		return 0, 0, fmt.Errorf("read project %d's quota (Q_XGETQUOTA): %w", id, errno)
+		return Amount{}, Amount{}, fmt.Errorf("read project %d's quota (Q_XGETQUOTA): %w", id, errno)
 	}
-	return dq.Bcount * basicBlock, dq.BlkHardlimit * basicBlock, nil
+	return Amount{Bytes: dq.Bcount * basicBlock, Files: dq.Icount},
+		Amount{Bytes: dq.BlkHardlimit * basicBlock, Files: dq.InoHardlimit}, nil
 }
 
-// SetLimit implements Kernel. XFS rounds the limit up to whole filesystem
+// SetLimit implements Kernel. XFS rounds the bytes up to whole filesystem
 // blocks.
-func (k *XFS) SetLimit(id uint32, limit uint64) error {
-	if id == 0 {
-		return errors.New("refusing to set a limit on project 0: XFS reads it as every project's default")
+func (k *XFS) SetLimit(id uint32, limit Amount) error {
+	if err := checkLimit(id, limit); err != nil {
+		return err
 	}
 	dq := fsDiskQuota{
 		Version:      fsDquotVersion,
 		Flags:        fsProjQuota,
-		Fieldmask:    fsDqBhard | fsDqBsoft,
+		Fieldmask:    fsDqBhard | fsDqBsoft | fsDqIhard | fsDqIsoft,
 		ID:           id,
-		BlkHardlimit: bytesToBlocks(limit),
+		BlkHardlimit: bytesToBlocks(limit.Bytes),
+		InoHardlimit: limit.Files,
 	}
 	if _, _, errno := unix.Syscall6(unix.SYS_QUOTACTL_FD, uintptr(k.rootFD), uintptr(prjQcmd(qXSetQLim)),
 		uintptr(id), uintptr(unsafe.Pointer(&dq)), 0, 0); errno != 0 {
-		return fmt.Errorf("set project %d's limit to %d bytes (Q_XSETQLIM): %w", id, limit, errno)
+		return fmt.Errorf("set project %d's limit to %d bytes and %d files (Q_XSETQLIM): %w", id, limit.Bytes, limit.Files, errno)
 	}
 	return nil
 }

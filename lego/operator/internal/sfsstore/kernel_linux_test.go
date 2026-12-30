@@ -20,6 +20,7 @@ package sfsstore
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -32,8 +33,9 @@ import (
 
 // TestXFSKernel runs the store on a real XFS filesystem with project quotas:
 // a write past an SFS's cap fails with ENOSPC, Q_XGETQUOTA reads back what was
-// written, a rebalance holds two SFSs to their workspace's cap, and a delete
-// clears the limits and the tree. It needs BEX_SFS_XFS_ROOT, a directory on
+// written, a rebalance holds two SFSs to their workspace's cap and four to its
+// files, a deleted SFS keeps its project and limits in the trash until its last
+// file is closed, and a delete clears the limits and the tree. It needs BEX_SFS_XFS_ROOT, a directory on
 // an XFS filesystem mounted with prjquota, and root (quotactl needs
 // CAP_SYS_ADMIN). CI: .github/workflows/sfs-agent-xfs.yml.
 func TestXFSKernel(t *testing.T) {
@@ -58,9 +60,6 @@ func TestXFSKernel(t *testing.T) {
 	}
 	e := &xfsEnv{root: root, k: k}
 	t.Cleanup(func() {
-		cleanup := e.store(t, 64*mib)
-		_ = cleanup.Delete(wsA)
-		_ = cleanup.Delete(wsB)
 		_ = k.Close()
 		_ = os.RemoveAll(root)
 	})
@@ -68,6 +67,9 @@ func TestXFSKernel(t *testing.T) {
 	t.Run("a write past the filesystem cap fails with ENOSPC", e.filesystemCap)
 	t.Run("Q_XGETQUOTA reads back what was written", e.usageReadsBack)
 	t.Run("a rebalance holds two SFSs to the workspace cap", e.workspaceCap)
+	t.Run("a rebalance holds four SFSs of empty files to the workspace's files", e.workspaceFiles)
+	t.Run("a deleted SFS stays under its limits until its last file is closed", e.trashKeepsLimits)
+	t.Run("a full SFS's deep tree is removed", e.deepTree)
 	t.Run("delete clears the limits and removes the tree", e.deleteClears)
 }
 
@@ -80,12 +82,18 @@ type xfsEnv struct {
 // store opens the test root with an 8 MiB cap per SFS.
 func (e *xfsEnv) store(t *testing.T, workspaceLimit uint64) *Store {
 	t.Helper()
-	s, err := New(Config{Root: e.root, FilesystemLimit: 8 * mib, WorkspaceLimit: workspaceLimit,
-		Kernel: e.k, Logger: quietLogger()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return openTestStore(t, e.root, e.k, 8*mib, workspaceLimit)
+}
+
+// put creates an SFS and returns its directory and its project, which
+// deleteClears checks.
+func (e *xfsEnv) put(t *testing.T, s *Store, ws, sfs string) (string, uint32) {
+	t.Helper()
+	mustPut(t, s, ws, sfs)
+	dir := e.dir(ws, sfs)
+	project := xfsProject(t, dir)
+	e.projects = append(e.projects, project)
+	return dir, project
 }
 
 func (e *xfsEnv) dir(ws, sfs string) string {
@@ -101,8 +109,8 @@ func (e *xfsEnv) filesystemCap(t *testing.T) {
 	if inherit := hasProjinherit(t, dir); project < firstProjectID || !inherit {
 		t.Fatalf("%s has project %d (inherit flag %v), want a fresh project that its children inherit", dir, project, inherit)
 	}
-	if _, limit, err := e.k.Quota(project); err != nil || limit != 8*mib || f.LimitBytes != 8*mib {
-		t.Fatalf("the kernel holds limit %d (%v) and Put reported %d, want 8 MiB in both", limit, err, f.LimitBytes)
+	if _, limit, err := e.k.Quota(project); err != nil || limit != (Amount{8 * mib, testFileLimit}) || f.LimitBytes != 8*mib {
+		t.Fatalf("the kernel holds limit %+v (%v) and Put reported %d, want 8 MiB in both and the workspace's files", limit, err, f.LimitBytes)
 	}
 	sub := filepath.Join(dir, "nested")
 	if err := os.Mkdir(sub, 0o755); err != nil {
@@ -193,9 +201,173 @@ func rebalanced(t *testing.T, s *Store, ws string) Workspace {
 	return w
 }
 
+// fillFiles makes up to n empty files in dir and returns how many it made and
+// the first error.
+func fillFiles(dir, prefix string, n int) (int, error) {
+	for i := range n {
+		f, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("%s-%d", prefix, i)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			return i, err
+		}
+		_ = f.Close()
+	}
+	return n, nil
+}
+
+func (e *xfsEnv) workspaceFiles(t *testing.T) {
+	const limit = 1000
+	s := e.store(t, 64*mib)
+	s.cfg.WorkspaceFileLimit = limit
+	total := 0
+	var last string
+	for _, sfs := range []string{sfs1, sfs2, sfs3, "sfs-4444444444444444444d"} {
+		last, _ = e.put(t, s, wsC, sfs)
+		made, err := fillFiles(last, "empty", limit/3)
+		if err != nil && !errors.Is(err, syscall.ENOSPC) {
+			t.Fatal(err)
+		}
+		total += made
+		rebalanced(t, s, wsC)
+	}
+	if w := rebalanced(t, s, wsC); w.UsedFiles > limit+minLimitFiles || total < limit-10 {
+		t.Fatalf("four SFSs hold %d files (%d empty ones), want the workspace's %d", w.UsedFiles, total, limit)
+	}
+	if made, err := fillFiles(last, "more", 1); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("a workspace with no files left made %d more (%v), want ENOSPC", made, err)
+	}
+	other, _ := e.put(t, s, wsB, sfs3)
+	if _, err := fillFiles(other, "empty", 10); err != nil {
+		t.Fatalf("another workspace cannot create a file: %v", err)
+	}
+	// A file removed makes room for one.
+	first := e.dir(wsC, sfs1)
+	if err := os.Remove(filepath.Join(first, "empty-0")); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := fillFiles(first, "again", 1); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("with a file removed no other can be made: %v", err)
+		}
+	}
+}
+
+func (e *xfsEnv) trashKeepsLimits(t *testing.T) {
+	s := e.store(t, 64*mib)
+	dir, project := e.put(t, s, wsC, "sfs-5555555555555555555e")
+	if err := writeOnce(filepath.Join(dir, "blob"), 3*mib); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := os.OpenFile(filepath.Join(dir, "open"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuietly(writer)
+	usedBefore, limitBefore, err := e.k.Quota(project)
+	if err != nil || limitBefore.Bytes != 8*mib {
+		t.Fatalf("before the delete the limit is %+v (%v)", limitBefore, err)
+	}
+
+	if err := s.DeleteFilesystem(wsC, "sfs-5555555555555555555e"); err != nil {
+		t.Fatal(err)
+	}
+	names := trashNames(t, s)
+	if len(names) != 1 {
+		t.Fatalf("the trash holds %v, want the deleted SFS", names)
+	}
+	if trash := filepath.Join(e.root, trashDir); xfsProject(t, trash) != 0 || hasProjinherit(t, trash) {
+		t.Fatalf("the trash has project %d (inherit flag %v), want neither", xfsProject(t, trash), hasProjinherit(t, trash))
+	}
+	used, limit, err := e.k.Quota(project)
+	if got := xfsProject(t, s.trashPath(names[0])); err != nil || got != project || used != usedBefore || limit != limitBefore {
+		t.Fatalf("in the trash the SFS has project %d, %+v of %+v (%v); want project %d and %+v of %+v",
+			got, used, limit, err, project, usedBefore, limitBefore)
+	}
+	// Restarted now, the agent gives nobody that project.
+	if _, fresh := e.put(t, e.store(t, 64*mib), wsB, "sfs-6666666666666666666f"); fresh == project {
+		t.Fatalf("a new SFS got project %d, which is in the trash", fresh)
+	}
+
+	appendTo := func(n uint64) (written uint64, err error) {
+		chunk := make([]byte, 64<<10)
+		for written < n && err == nil {
+			var m int
+			m, err = writer.Write(chunk)
+			written += uint64(m)
+		}
+		if syncErr := writer.Sync(); err == nil {
+			err = syncErr
+		}
+		return written, err
+	}
+	if n, err := appendTo(mib); err != nil || n != mib {
+		t.Fatalf("a writer under the limit wrote %d bytes, then %v", n, err)
+	}
+	retries := map[string]reapRetry{}
+	if next := s.reapPass(t.Context(), retries); next.IsZero() || s.trashErrors.Load() != 0 {
+		t.Fatalf("with a file open the reaper is done (%d errors), want the entry kept", s.trashErrors.Load())
+	}
+	if n, err := appendTo(16 * mib); !errors.Is(err, syscall.ENOSPC) || n > 8*mib {
+		t.Fatalf("with every name gone the writer wrote %d bytes, then %v; want ENOSPC at the SFS's 8 MiB", n, err)
+	}
+	if next := s.reapPass(t.Context(), map[string]reapRetry{}); next.IsZero() {
+		t.Fatal("the reaper finished an SFS a writer has open")
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reapWithin(t, s, 30*time.Second)
+	e.waitReleased(t, project)
+}
+
+// deepTree deletes a chain longer than the reaper walks from an SFS that has
+// neither a block nor a file left: moving a part of it up must need none.
+func (e *xfsEnv) deepTree(t *testing.T) {
+	s := e.store(t, 64*mib)
+	const sfs = "sfs-7777777777777777777g"
+	dir, project := e.put(t, s, wsC, sfs)
+	makeChain(t, dir, "d", 6000)
+	if _, err := fill(filepath.Join(dir, "big"), 16*mib); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("filling the SFS: %v, want ENOSPC", err)
+	}
+	used, limit, err := e.k.Quota(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.k.SetLimit(project, Amount{Bytes: limit.Bytes, Files: used.Files}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFilesystem(wsC, sfs); err != nil {
+		t.Fatal(err)
+	}
+	reapWithin(t, s, 60*time.Second)
+	e.waitReleased(t, project)
+	if n := s.trashErrors.Load(); n != 0 {
+		t.Fatalf("the reaper met %d errors", n)
+	}
+}
+
+// reapWithin empties the trash, trying entries again when they are due.
+func reapWithin(t *testing.T, s *Store, limit time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	retries := map[string]reapRetry{}
+	for {
+		next := s.reapPass(t.Context(), retries)
+		if next.IsZero() {
+			return
+		}
+		if next.After(deadline) {
+			t.Fatalf("the trash still holds %v after %v (%d errors)", trashNames(t, s), limit, s.trashErrors.Load())
+		}
+		time.Sleep(time.Until(next))
+	}
+}
+
 func (e *xfsEnv) deleteClears(t *testing.T) {
 	s := e.store(t, 64*mib)
-	for _, ws := range []string{wsA, wsB} {
+	for _, ws := range []string{wsA, wsB, wsC} {
 		if err := s.Delete(ws); err != nil {
 			t.Fatal(err)
 		}
@@ -203,6 +375,7 @@ func (e *xfsEnv) deleteClears(t *testing.T) {
 			t.Fatalf("%s's tree is still there: %v", ws, err)
 		}
 	}
+	reapWithin(t, s, 30*time.Second)
 	for _, project := range e.projects {
 		e.waitReleased(t, project)
 	}
@@ -223,12 +396,12 @@ func (e *xfsEnv) waitReleased(t *testing.T, project uint32) {
 		switch {
 		case err != nil:
 			t.Fatal(err)
-		case limit != 0:
-			t.Fatalf("project %d keeps limit %d after its workspace was deleted", project, limit)
-		case used == 0:
+		case limit != (Amount{}):
+			t.Fatalf("project %d keeps limit %+v after its workspace was deleted", project, limit)
+		case used == (Amount{}):
 			return
 		case time.Now().After(deadline):
-			t.Fatalf("project %d still uses %d bytes 30s after its workspace was deleted", project, used)
+			t.Fatalf("project %d still uses %+v 30s after its workspace was deleted", project, used)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

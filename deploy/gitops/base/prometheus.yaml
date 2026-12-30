@@ -1151,9 +1151,10 @@ spec:
                     regex: bex_drain_guard_.*
                     action: keep
               # The shared-filesystems store's agent (w6/m888,
-              # lego/operator/config/sfs-store): the store volume's capacity
-              # and free bytes (SfsStoreFilling) and each workspace's usage,
-              # bex_sfs_workspace_used_bytes. up is SfsStoreDown's signal.
+              # lego/operator/config/sfs-store): the store volume's bytes and
+              # files, all and free (SfsStoreFilling, SfsStoreAlmostFull), each
+              # workspace's usage of both, and the deleted filesystems still
+              # to be emptied (SfsStoreDeleteStuck). up is SfsStoreDown's signal.
               - job_name: bex-sfs-store
                 scrape_interval: 30s
                 kubernetes_sd_configs:

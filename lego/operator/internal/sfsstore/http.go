@@ -32,6 +32,9 @@ import (
 //	GET    /v1/workspaces                                    200 {workspaces: [{workspaceId, usedBytes}]}
 //	DELETE /v1/workspaces/{workspaceId}                      204, also when already absent
 //
+// A DELETE answers once what it names is out of reach; its files go after that
+// (Store.Reap). usedBytes of a workspace counts them until then.
+//
 // An id that is not bex's format is 400 and touches nothing. Other paths are
 // 404, other methods 405.
 func NewHandler(s *Store, logger *slog.Logger) http.Handler {

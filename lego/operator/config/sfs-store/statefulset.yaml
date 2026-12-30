@@ -98,14 +98,17 @@ spec:
               mountPath: /srv/sfs
         # The agent (lego/operator/cmd/sfs-agent): bex-api asks it to create a
         # shared filesystem's directory with its own XFS project and limit
-        # before the first mount, and to delete a workspace's tree; it holds
-        # each workspace to 200 GB and exports bex_sfs_* on :9100. Root with
+        # before the first mount, and to delete one or a workspace's tree,
+        # whose files it then removes in the background; it holds each
+        # workspace to 200 GB and 26,214,400 files and exports bex_sfs_* on
+        # :9100. Root with
         # SYS_ADMIN for project quotas, and CHOWN, DAC_OVERRIDE and FOWNER for
         # files that sandboxes own; nothing else.
         - name: agent
           image: controller:latest # overridden by kustomize; same image as the manager, different entrypoint
           # No args: the defaults are this pod's layout (--root=/srv/sfs/data,
-          # --listen=:8080, --metrics-listen=:9100, 100Gi / 200Gi, --quota=xfs).
+          # --listen=:8080, --metrics-listen=:9100, 100Gi / 200Gi /
+          # 26214400 files, --quota=xfs).
           command: ["/sfs-agent"]
           ports:
             - name: api

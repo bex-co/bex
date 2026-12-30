@@ -253,18 +253,47 @@ groups:
 
       # The shared-filesystems store (w6/m888, lego/operator/config/sfs-store)
       # is one XFS volume under every workspace's shared filesystems. Each has
-      # its own quota, but a full volume answers ENOSPC to all of them at once,
-      # so grow it while a fifth is still free.
+      # its own quota, but a volume with no byte or no file (inode) left answers
+      # ENOSPC to all of them at once, so grow it while a fifth is still free.
       - alert: SfsStoreFilling
         expr: |
           bex_sfs_store_available_bytes{job="bex-sfs-store"}
           / bex_sfs_store_capacity_bytes{job="bex-sfs-store"} < 0.2
+          or
+          bex_sfs_store_inodes_free{job="bex-sfs-store"}
+          / bex_sfs_store_inodes{job="bex-sfs-store"} < 0.2
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "The shared-filesystems store's volume is {{ $value | humanizePercentage }} free"
-          description: "Less than 20% of the sfs-store volume has been free for 15m. When it fills, every workspace's shared filesystems answer ENOSPC, whatever their own quotas. Grow the claim (the bex-sfs-store class expands LUKS and XFS online): kubectl -n bex-sfs patch pvc data-sfs-store-0 -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"<size>\"}}}}'. Per-workspace usage: bex_sfs_workspace_used_bytes. Design: docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888"
+          summary: "The shared-filesystems store has {{ $value | humanizePercentage }} of its bytes or files left"
+          description: "For 15m the sfs-store volume has had less than 20% of its bytes or of its files left. When either runs out, every workspace's shared filesystems answer ENOSPC, whatever their own quotas. Grow the claim, which adds both (the bex-sfs-store class expands LUKS and XFS online): kubectl -n bex-sfs patch pvc data-sfs-store-0 -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"<size>\"}}}}'. Per-workspace usage: bex_sfs_workspace_used_bytes and bex_sfs_workspace_used_inodes. Design: docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888"
+
+      # SfsStoreFilling is the early warning, for the morning digest; this one
+      # pages while there is still room.
+      - alert: SfsStoreAlmostFull
+        expr: |
+          bex_sfs_store_available_bytes{job="bex-sfs-store"}
+          / bex_sfs_store_capacity_bytes{job="bex-sfs-store"} < 0.1
+          or
+          bex_sfs_store_inodes_free{job="bex-sfs-store"}
+          / bex_sfs_store_inodes{job="bex-sfs-store"} < 0.1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The shared-filesystems store has only {{ $value | humanizePercentage }} of its bytes or files left"
+          description: "For 1m the sfs-store volume has had less than 10% of its bytes or of its files left. When either runs out, every workspace's shared filesystems answer ENOSPC, whatever their own quotas. First name the workspace that holds the most: topk(3, bex_sfs_workspace_used_bytes), or topk(3, bex_sfs_workspace_used_inodes) when it is the files that run out. Then grow the claim, which adds both (the bex-sfs-store class expands LUKS and XFS online): kubectl -n bex-sfs patch pvc data-sfs-store-0 -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"<size>\"}}}}'. Growing costs money every month and cannot be undone: a volume never shrinks. Design: docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888"
+
+      # A delete only moves a shared filesystem aside; the agent removes its
+      # files after that, which takes minutes for millions of them.
+      - alert: SfsStoreDeleteStuck
+        expr: bex_sfs_trash_oldest_seconds{job="bex-sfs-store"} > 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: "A deleted shared filesystem's files are still in the store after {{ $value | humanizeDuration }}"
+          description: "The files of a shared filesystem deleted more than an hour ago are not all removed. Until they are, they count towards their workspace's quota and fill the store's volume; nobody can reach them. bex_sfs_trash_errors_total counts failed attempts, and the agent's log names the entry and the error: kubectl -n bex-sfs logs sfs-store-0 -c agent. With no error, either a process still has a file of it open or it holds very many files: watch bex_sfs_workspace_used_inodes fall. Design: docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888"
 
       # The agent's /metrics stops answering, or the pod is not Ready (its nfs
       # container serves every mounted sandbox; its agent creates new shared

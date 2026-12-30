@@ -40,7 +40,7 @@ func (*XFS) ProjectID(string) (uint32, error) { return 0, errNoXFS }
 func (*XFS) SetProject(string, uint32) error { return errNoXFS }
 
 // Quota implements Kernel.
-func (*XFS) Quota(uint32) (uint64, uint64, error) { return 0, 0, errNoXFS }
+func (*XFS) Quota(uint32) (used, limit Amount, err error) { return Amount{}, Amount{}, errNoXFS }
 
 // SetLimit implements Kernel.
-func (*XFS) SetLimit(uint32, uint64) error { return errNoXFS }
+func (*XFS) SetLimit(uint32, Amount) error { return errNoXFS }

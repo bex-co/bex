@@ -28,7 +28,8 @@ func TestParseFlagsDefaultsAreTheProductCaps(t *testing.T) {
 	}
 	want := options{
 		root: "/srv/sfs/data", listen: ":8080", metricsListen: ":9100", quota: "xfs",
-		filesystemLimit: 100 << 30, workspaceLimit: 200 << 30, rebalanceInterval: 15 * time.Second,
+		filesystemLimit: 100 << 30, workspaceLimit: 200 << 30, workspaceFileLimit: 26_214_400,
+		rebalanceInterval: 15 * time.Second,
 	}
 	if o != want {
 		t.Fatalf("defaults = %+v, want %+v", o, want)
@@ -55,6 +56,8 @@ func TestParseFlagsRefusesBadValues(t *testing.T) {
 		{"--filesystem-limit=0"},
 		{"--workspace-limit=-1Gi"},
 		{"--workspace-limit=1.5"},
+		{"--workspace-file-limit=0"},
+		{"--workspace-file-limit=1Mi"},
 		{"--rebalance-interval=0s"},
 		{"stray"},
 	} {

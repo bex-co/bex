@@ -4417,7 +4417,7 @@ dashboards:
              "id": 36,
              "type": "timeseries",
              "title": "Shared-filesystems store: volume free, pod Ready, agent answering",
-             "description": "The shared-filesystems store (w6/m888, docs/ADR104-sandbox-render-parity.md § Shared filesystems) is one XFS volume under every workspace's shared filesystems, served by the sfs-store pod in bex-sfs. Free: the volume's free fraction; SfsStoreFilling fires after 15m under the 20% line, and a full volume answers ENOSPC to every workspace at once. Pod Ready: ready over desired sfs-store replicas; agent answering: Prometheus's scrape of the agent. SfsStoreDown fires after 10m of either at 0. No data before the store is deployed.",
+             "description": "The shared-filesystems store (w6/m888, docs/ADR104-sandbox-render-parity.md § Shared filesystems) is one XFS volume under every workspace's shared filesystems, served by the sfs-store pod in bex-sfs. Free: the volume's free fraction of bytes and of files (inodes); SfsStoreFilling fires after 15m under the 20% line and SfsStoreAlmostFull after 1m under 10%, and a volume with none of either left answers ENOSPC to every workspace at once. Pod Ready: ready over desired sfs-store replicas; agent answering: Prometheus's scrape of the agent. SfsStoreDown fires after 10m of either at 0. No data before the store is deployed.",
              "gridPos": { "h": 8, "w": 12, "x": 0, "y": 172 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -4449,7 +4449,12 @@ dashboards:
                 {
                  "refId": "A",
                  "expr": "bex_sfs_store_available_bytes{job=\"bex-sfs-store\"} / bex_sfs_store_capacity_bytes{job=\"bex-sfs-store\"}",
-                 "legendFormat": "volume free"
+                 "legendFormat": "bytes free"
+                },
+                {
+                 "refId": "D",
+                 "expr": "bex_sfs_store_inodes_free{job=\"bex-sfs-store\"} / bex_sfs_store_inodes{job=\"bex-sfs-store\"}",
+                 "legendFormat": "files free"
                 },
                 {
                  "refId": "B",
@@ -4467,7 +4472,7 @@ dashboards:
              "id": 37,
              "type": "timeseries",
              "title": "Shared-filesystems store: bytes by workspace",
-             "description": "What fills the shared-filesystems store: its volume's size and free bytes, and the ten workspaces using the most (bex_sfs_workspace_used_bytes, ADR104 D11's storage gauge for shared filesystems; not billed, as on Render). Each workspace is held to 200 GB and each shared filesystem to 100 GB by XFS project quotas. Limit-pass errors: workspaces whose periodic quota pass failed in the last 15m, so their 200 GB may not hold; the agent's log names them (kubectl -n bex-sfs logs sfs-store-0 -c agent).",
+             "description": "What fills the shared-filesystems store: its volume's size and free bytes, and the ten workspaces using the most (bex_sfs_workspace_used_bytes, ADR104 D11's storage gauge for shared filesystems; not billed, as on Render). A deleted filesystem counts until its files are removed. Each workspace is held to 200 GB and 26,214,400 files, and each shared filesystem to 100 GB, by XFS project quotas; the files are bex_sfs_workspace_used_inodes. Limit-pass errors: workspaces whose periodic quota pass failed in the last 15m, so their limits may not hold. Oldest delete not finished: how long ago the first filesystem was deleted whose files the agent is still removing (SfsStoreDeleteStuck fires at an hour). The agent's log names both (kubectl -n bex-sfs logs sfs-store-0 -c agent).",
              "gridPos": { "h": 8, "w": 12, "x": 12, "y": 172 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -4476,6 +4481,10 @@ dashboards:
                   {
                    "matcher": { "id": "byFrameRefID", "options": "D" },
                    "properties": [{ "id": "unit", "value": "short" }]
+                  },
+                  {
+                   "matcher": { "id": "byFrameRefID", "options": "E" },
+                   "properties": [{ "id": "unit", "value": "s" }]
                   }
                 ]
               },
@@ -4499,6 +4508,11 @@ dashboards:
                  "refId": "D",
                  "expr": "sum(increase(bex_sfs_rebalance_errors_total{job=\"bex-sfs-store\"}[15m]))",
                  "legendFormat": "limit-pass errors (15m)"
+                },
+                {
+                 "refId": "E",
+                 "expr": "max(bex_sfs_trash_oldest_seconds{job=\"bex-sfs-store\"})",
+                 "legendFormat": "oldest delete not finished"
                 }
               ]
             },

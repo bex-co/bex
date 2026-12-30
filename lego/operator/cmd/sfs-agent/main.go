@@ -17,9 +17,10 @@ limitations under the License.
 // sfs-agent is the shared-filesystem store's agent (w6/m888,
 // docs/ADR104-sandbox-render-parity.md § Shared filesystems), a sidecar of
 // the sfs-store pod running as root with CAP_SYS_ADMIN. It creates each SFS
-// directory with its own XFS project and hard limit for bex-api, holds every
-// workspace to its total, deletes a workspace's tree, and exports
-// bex_sfs_workspace_used_bytes (internal/sfsstore).
+// directory with its own XFS project and hard limits for bex-api, holds every
+// workspace to its totals, deletes a filesystem or a workspace's tree and
+// removes its files in the background, and exports the bex_sfs_* metrics
+// (internal/sfsstore).
 package main
 
 import (
@@ -32,6 +33,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -50,6 +52,7 @@ const (
 type options struct {
 	root, listen, metricsListen, quota string
 	filesystemLimit, workspaceLimit    uint64
+	workspaceFileLimit                 uint64
 	rebalanceInterval                  time.Duration
 }
 
@@ -65,6 +68,8 @@ func parseFlags(args []string) (options, error) {
 		"cap of each shared filesystem (a Kubernetes quantity)")
 	flags.StringVar(&workspaceLimit, "workspace-limit", "200Gi",
 		"cap of a workspace's shared filesystems together (a Kubernetes quantity)")
+	flags.Uint64Var(&o.workspaceFileLimit, "workspace-file-limit", 26_214_400,
+		"cap of the files and directories in a workspace's shared filesystems together; any one of them may hold them all")
 	flags.DurationVar(&o.rebalanceInterval, "rebalance-interval", 15*time.Second,
 		"how often every workspace's limits are recomputed")
 	flags.StringVar(&o.quota, "quota", quotaXFS,
@@ -82,6 +87,9 @@ func parseFlags(args []string) (options, error) {
 	}
 	if o.workspaceLimit, err = parseBytes("workspace-limit", workspaceLimit); err != nil {
 		return o, err
+	}
+	if o.workspaceFileLimit == 0 {
+		return o, errors.New("--workspace-file-limit must be positive")
 	}
 	if o.rebalanceInterval <= 0 {
 		return o, fmt.Errorf("--rebalance-interval=%s must be positive", o.rebalanceInterval)
@@ -118,10 +126,11 @@ func run(logger *slog.Logger, args []string) error {
 		return err
 	}
 	cfg := sfsstore.Config{
-		Root:            o.root,
-		FilesystemLimit: o.filesystemLimit,
-		WorkspaceLimit:  o.workspaceLimit,
-		Logger:          logger,
+		Root:               o.root,
+		FilesystemLimit:    o.filesystemLimit,
+		WorkspaceLimit:     o.workspaceLimit,
+		WorkspaceFileLimit: o.workspaceFileLimit,
+		Logger:             logger,
 	}
 	// The store pod's nfs container creates the export root too; whichever
 	// container starts first makes it, so neither waits on the other.
@@ -163,14 +172,18 @@ func run(logger *slog.Logger, args []string) error {
 			}
 		}()
 	}
-	rebalanced := make(chan struct{})
+	var background sync.WaitGroup
+	background.Go(func() { store.Run(ctx, o.rebalanceInterval) })
+	background.Go(func() { store.Reap(ctx) })
+	stopped := make(chan struct{})
 	go func() {
-		defer close(rebalanced)
-		store.Run(ctx, o.rebalanceInterval)
+		defer close(stopped)
+		background.Wait()
 	}()
 	logger.Info("starting sfs-agent", "root", o.root, "quota", o.quota, "listen", o.listen,
 		"metrics_listen", o.metricsListen, "filesystem_limit_bytes", o.filesystemLimit,
-		"workspace_limit_bytes", o.workspaceLimit, "rebalance_interval", o.rebalanceInterval.String())
+		"workspace_limit_bytes", o.workspaceLimit, "workspace_file_limit", o.workspaceFileLimit,
+		"rebalance_interval", o.rebalanceInterval.String())
 
 	var serveErr error
 	select {
@@ -185,7 +198,7 @@ func run(logger *slog.Logger, args []string) error {
 		_ = srv.Shutdown(shutdownCtx)
 	}
 	select {
-	case <-rebalanced:
+	case <-stopped:
 	case <-shutdownCtx.Done():
 	}
 	return serveErr
