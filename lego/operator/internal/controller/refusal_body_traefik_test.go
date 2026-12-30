@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -170,6 +171,14 @@ func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 // field it is in, or is left out with a field Cloudflare drops, and a NUL or a
 // line end resets the stream alone (w8-routine/566). bex.51 reset the stream
 // for each and ended the connection once the body came.
+//
+// The fields of an HTTP/1 connection and those whose name a name may not be
+// are left out, so the app is served without them, and an unknown transfer
+// coding, one beside a Content-Length, a request that names no path or no host
+// and a body that is not as long as it declares read the front's pages
+// (w8-routine/569). bex.53 answered the first with a 400 of Go's own, reset the
+// stream for most of the others, and ended the connection for a frame on a
+// stream no request opened.
 // Opt-in: needs Docker.
 func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -177,6 +186,13 @@ func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 	}
 	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		_, _ = io.Copy(io.Discard, req.Body)
+		var got []string
+		for _, name := range []string{"Connection", "Keep-Alive", "Proxy-Connection", "Te", "Transfer-Encoding", "Upgrade", "X Named", "X-Named"} {
+			if _, ok := req.Header[name]; ok {
+				got = append(got, name)
+			}
+		}
+		rw.Header().Set("X-Got", strings.Join(got, ","))
 		_, _ = io.WriteString(rw, "app")
 	})
 	dockerArgs, traefikArgs := tenantEdgeArgs(t)
@@ -217,6 +233,14 @@ func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 		{"a control byte in TE", "POST", "/x", []string{"te", "trailers\x01"}, "200", true},
 		{"a NUL in a value", "POST", "/x", []string{"x-v", "a\x00b"}, h2StreamReset, false},
 		{"a line end in a value", "POST", "/x", []string{"x-v", "a\nb"}, h2StreamReset, false},
+		{"a Connection", "POST", "/x", []string{"connection", "close"}, "200", true},
+		{"a space in a name", "POST", "/x", []string{"x y", "1"}, "200", true},
+		{"an upper-case name", "POST", "/x", []string{"X-V", "1"}, h2StreamReset, false},
+		{"an unknown transfer coding", "POST", "/x", []string{"transfer-encoding", "gzip"}, "501", false},
+		{"a transfer coding beside a length", "POST", "/x", []string{"transfer-encoding", "chunked"}, "400", false},
+		{"no path", "POST", "", nil, "400", false},
+		{"a Host that is none", "POST", "/x", []string{"host", "a b"}, "400", false},
+		{"a Host's name with a space", "POST", "/x", []string{"host ", "other.onbex.co"}, "400", false},
 	} {
 		expect := append([]string{"expect", "100-continue"}, row.header...)
 		early := ""
@@ -236,6 +260,30 @@ func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 			t.Errorf("%s, 9 MiB: %q before its body's end and %q after it, want %q and %q", row.what, at, after, early, row.status)
 		}
 	}
+	// A body of 3 bytes that is not as long as it declares.
+	for _, length := range []string{"2", "5"} {
+		for _, method := range []string{"POST", "FOO"} {
+			if at, after := h2BodyExchange(t, tlsBase, method, "/x", []string{"content-length", length}, 3); at != "" || after != "400" {
+				t.Errorf("%s, 3 bytes for %s: %q before its body's end and %q after it, want none and 400", method, length, at, after)
+			}
+		}
+	}
+	// What the app reads of a request that copies an HTTP/1 one's fields, on a
+	// connection that sent frames on streams no request opened.
+	c := h2Dial(t, tlsBase)
+	defer func() { _ = c.conn.Close() }()
+	if err := errors.Join(c.fr.WriteData(5, true, []byte("abc")), c.fr.WriteRSTStream(7, http2.ErrCodeCancel), c.fr.WriteWindowUpdate(9, 1)); err != nil {
+		t.Fatal(err)
+	}
+	c.request(t, 1, true, "GET", "/x", "connection", "keep-alive, x-named", "keep-alive", "timeout=5", "proxy-connection", "keep-alive",
+		"te", "trailers", "transfer-encoding", "chunked", "upgrade", "h2c", "x named", "1", "x-named", "1")
+	got := map[string]string{}
+	for _, hf := range c.answer(t, 1, "a request with an HTTP/1 one's fields") {
+		got[hf.Name] = hf.Value
+	}
+	if got[":status"] != "200" || got["x-got"] != "X-Named" {
+		t.Errorf("a request with an HTTP/1 one's fields: status %s, and the app read %q, want 200 and X-Named alone", got[":status"], got["x-got"])
+	}
 }
 
 // h2StreamReset is what h2BodyExchange gives for a request the edge answers
@@ -244,7 +292,8 @@ const h2StreamReset = "PROTOCOL_ERROR"
 
 // h2BodyExchange sends a request with a body of size bytes to tlsBase over
 // HTTP/2, all but the last byte at once, that byte half a second later, and
-// then a PURGE on the next stream, which must be answered. A window that
+// then a PURGE on the next stream, which must be answered. The request declares
+// that size, unless header has a content-length. A window that
 // stays shut on the body, or a connection that ends, fails the test. It
 // returns the statuses that came before the last byte was sent, joined by a
 // space, a 100 among them, and every status of the request; a reset of its
@@ -319,7 +368,10 @@ func h2BodyExchange(t *testing.T, tlsBase, method, path string, header []string,
 			}
 		}
 	}
-	c.request(t, 1, false, method, path, append([]string{"content-length", strconv.Itoa(size)}, header...)...)
+	if !slices.Contains(header, "content-length") {
+		header = append([]string{"content-length", strconv.Itoa(size)}, header...)
+	}
+	c.request(t, 1, false, method, path, header...)
 	send(size-1, false)
 	for deadline := time.Now().Add(500 * time.Millisecond); read(time.Until(deadline)); {
 	}

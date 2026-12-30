@@ -460,10 +460,17 @@ func h2AnswerFields(t *testing.T, tlsBase, method, path string, header ...string
 	c := h2Dial(t, tlsBase)
 	defer func() { _ = c.conn.Close() }()
 	c.request(t, 1, true, method, path, header...)
+	return c.answer(t, 1, method+" "+path)
+}
+
+// answer reads frames until the header of the answer on stream, to the
+// request what, and returns its fields.
+func (c h2Conn) answer(t *testing.T, stream uint32, what string) []hpack.HeaderField {
+	t.Helper()
 	for {
 		f, err := c.fr.ReadFrame()
 		if err != nil {
-			t.Fatalf("%s %s: %v", method, path, err)
+			t.Fatalf("%s: %v", what, err)
 		}
 		switch f := f.(type) {
 		case *http2.SettingsFrame:
@@ -471,13 +478,13 @@ func h2AnswerFields(t *testing.T, tlsBase, method, path string, header ...string
 				_ = c.fr.WriteSettingsAck()
 			}
 		case *http2.MetaHeadersFrame:
-			if f.StreamID == 1 {
+			if f.StreamID == stream {
 				return f.Fields
 			}
 		case *http2.RSTStreamFrame:
-			t.Fatalf("%s %s: stream reset with %v", method, path, f.ErrCode)
+			t.Fatalf("%s: stream reset with %v", what, f.ErrCode)
 		case *http2.GoAwayFrame:
-			t.Fatalf("%s %s: GOAWAY %v", method, path, f.ErrCode)
+			t.Fatalf("%s: GOAWAY %v", what, f.ErrCode)
 		}
 	}
 }
