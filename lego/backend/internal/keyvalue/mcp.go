@@ -174,7 +174,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Get details about a specific managed key-value store by id.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in keyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		v, err := s.GetKeyValue(ctx, in.KeyValueID)
-		return s.mcpKeyValue(ctx, v, err)
+		return s.mcpKeyValue(ctx, v, mcputil.RelayedMissing(err, mcputil.MissingKeyValue(in.KeyValueID)))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{

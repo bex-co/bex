@@ -20,7 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"regexp"
@@ -78,28 +77,33 @@ func renderNoWorkspaceFor(tool string) string {
 	return renderNoWorkspace
 }
 
-// renderLookupNotFoundFor is what tool's Render handler answers when its
-// resource lookup 404s before validate.WorkspaceMatches reads the workspace
-// (render-mcp-server pkg/client/client.go ErrorFromResponse; update_blueprint
-// wraps it in pkg/blueprint/tools.go:207-209, w37/021).
-func renderLookupNotFoundFor(tool string) string {
-	switch tool {
-	case "plan_blueprint", "approve_blueprint":
-		return "received response code 404: blueprint not found"
-	case "update_blueprint":
-		return "The Blueprint could not be retrieved: received response code 404: blueprint not found. This call did not update it or start planning."
+// renderLookupNotFoundFor is what tool's Render handler answers when nothing
+// holds id, which its resource lookup reads before validate.WorkspaceMatches
+// reads the workspace (w37/021): the 404 of GET /services/{id} or
+// GET /blueprints/{id}, relayed (render-mcp-server pkg/client/client.go
+// ErrorFromResponse), as get_service, list_environment_variables and
+// get_blueprint answered it live (2026-12-30, w6/500). update_blueprint wraps
+// it in pkg/blueprint/tools.go:207-209. An id that is not made of an id's
+// characters is not repeated (ADR006).
+func renderLookupNotFoundFor(tool, id string) string {
+	repeated := ""
+	if core.IDCharacters.MatchString(id) {
+		repeated = ": " + id
 	}
-	return "received response code 404: not found"
+	switch tool {
+	case "get_blueprint", "plan_blueprint", "approve_blueprint":
+		return "received response code 404: not found" + repeated
+	case "update_blueprint":
+		return "The Blueprint could not be retrieved: received response code 404: not found" + repeated + ". This call did not update it or start planning."
+	}
+	return "received response code 404: not found: service" + repeated
 }
 
 // validBeforeWorkspace holds, for each tool of mcpReadBeforeWorkspace, a call
 // whose arguments Render reads before the workspace are all valid, and whose
 // by-id resource the caller can view in soleWorkspaceServer, so with no
 // workspace selected it answers renderNoWorkspaceFor(tool) (w37/m971,
-// w37/021) — or, for get_blueprint under resource-workspace (w37/023),
-// Render's inferred not-found sentence because every non-empty blueprintId
-// runs inference first. list_environment_variables names its service by name,
-// a bex extension inference skips.
+// w37/021).
 var validBeforeWorkspace = map[string]map[string]any{
 	"list_services":                {"type": "web_service", "mode": "compact", "includePreviews": false},
 	"list_projects":                {"cursor": "prj-x"},
@@ -110,16 +114,16 @@ var validBeforeWorkspace = map[string]map[string]any{
 	"cancel_cron_job_run":          {"serviceId": firstServiceID},
 	"suspend_service":              {"serviceId": firstServiceID},
 	"resume_service":               {"serviceId": firstServiceID},
-	"list_environment_variables":   {"serviceId": "first-web"},
+	"list_environment_variables":   {"serviceId": firstServiceID},
 	"update_environment_variables": {"serviceId": firstServiceID, "envVars": []any{map[string]any{"key": "A", "value": "b"}}, "replace": false, "deploy": false},
 	"trigger_deploy":               {"serviceId": firstServiceID, "clearCache": true},
 	"create_key_value":             {"name": "kv"},
 	"create_postgres":              {"name": "pg"},
 	"list_log_label_values":        {"label": "level"},
-	"get_metrics":                  {"resourceId": "xyz-x", "metricTypes": []any{"cpu_usage", "http_latency"}, "startTime": "2026-12-01T00:00:00Z", "httpLatencyQuantile": 0.5},
+	"get_metrics":                  {"resourceId": firstServiceID, "metricTypes": []any{"cpu_usage", "http_latency"}, "startTime": "2026-12-01T00:00:00Z", "httpLatencyQuantile": 0.5},
 	"list_blueprints":              {"limit": 5, "cursor": "exs-x"},
 	"create_blueprint":             {"repoUrl": "https://github.com/bex-co/sample", "existingResources": "adopt"},
-	"get_blueprint":                {"blueprintId": "exs-x"},
+	"get_blueprint":                {"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)},
 	"plan_blueprint":               {"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)},
 	"update_blueprint":             {"blueprintId": ids.BlueprintPublicID(secondBlueprintKey), "autoSync": false},
 	"approve_blueprint":            {"blueprintId": ids.BlueprintPublicID(secondBlueprintKey), "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "web", "key": "A", "value": ""}}},
@@ -228,14 +232,6 @@ func TestMCPNoWorkspaceRefusalCoversEveryWorkspaceScopedTool(t *testing.T) {
 		case tool.Name == "get_selected_workspace":
 			if err != nil || res.IsError || mcpText(res) != renderNoWorkspace {
 				t.Errorf("get_selected_workspace with nothing selected = %v %+v, want Render's no-workspace sentence as a normal result", err, res)
-			}
-		case tool.Name == "get_blueprint":
-			// Under resource-workspace (w37/023), every non-empty blueprintId
-			// on read-only get_blueprint runs inference before the workspace check.
-			if err != nil || !res.IsError || mcpText(res) != renderInferredNotFound("exs-x") {
-				t.Errorf("get_blueprint with absent blueprintId = %v %q, want %q", err, mcpText(res), renderInferredNotFound("exs-x"))
-			} else {
-				scoped++
 			}
 		case callerScoped || free:
 			if refused {
@@ -518,16 +514,16 @@ func TestMCPSoleWorkspaceRuleOnRealMemberships(t *testing.T) {
 			args map[string]any
 			want string
 		}{
-			{"trigger_deploy", map[string]any{"serviceId": "srv-d4n0b0dy00000000000"}, renderLookupNotFoundFor("trigger_deploy")},
-			{"trigger_deploy", map[string]any{"serviceId": thirdServiceID}, renderLookupNotFoundFor("trigger_deploy")},
-			{"trigger_deploy", map[string]any{"serviceId": "third-web"}, renderLookupNotFoundFor("trigger_deploy")},
+			{"trigger_deploy", map[string]any{"serviceId": "srv-d4n0b0dy00000000000"}, renderLookupNotFoundFor("trigger_deploy", "srv-d4n0b0dy00000000000")},
+			{"trigger_deploy", map[string]any{"serviceId": thirdServiceID}, renderLookupNotFoundFor("trigger_deploy", thirdServiceID)},
+			{"trigger_deploy", map[string]any{"serviceId": "third-web"}, renderLookupNotFoundFor("trigger_deploy", "third-web")},
 			{"trigger_deploy", map[string]any{"serviceId": firstServiceID}, renderNoWorkspaceFor("trigger_deploy")},
 			{"trigger_deploy", map[string]any{"serviceId": "second-web"}, renderNoWorkspaceFor("trigger_deploy")},
-			{"plan_blueprint", map[string]any{"blueprintId": "exs-d4n0b0dy00000000000"}, renderLookupNotFoundFor("plan_blueprint")},
-			{"plan_blueprint", map[string]any{"blueprintId": foreignBP}, renderLookupNotFoundFor("plan_blueprint")},
-			{"plan_blueprint", map[string]any{"blueprintId": goneBP}, renderLookupNotFoundFor("plan_blueprint")},
+			{"plan_blueprint", map[string]any{"blueprintId": "exs-d4n0b0dy00000000000"}, renderLookupNotFoundFor("plan_blueprint", "exs-d4n0b0dy00000000000")},
+			{"plan_blueprint", map[string]any{"blueprintId": foreignBP}, renderLookupNotFoundFor("plan_blueprint", foreignBP)},
+			{"plan_blueprint", map[string]any{"blueprintId": goneBP}, renderLookupNotFoundFor("plan_blueprint", goneBP)},
 			{"plan_blueprint", map[string]any{"blueprintId": viewableBP}, renderNoWorkspaceFor("plan_blueprint")},
-			{"update_blueprint", map[string]any{"blueprintId": foreignBP, "name": "x"}, renderLookupNotFoundFor("update_blueprint")},
+			{"update_blueprint", map[string]any{"blueprintId": foreignBP, "name": "x"}, renderLookupNotFoundFor("update_blueprint", foreignBP)},
 			{"update_blueprint", map[string]any{"blueprintId": viewableBP, "name": "x"}, renderNoWorkspaceFor("update_blueprint")},
 		} {
 			if isErr, got := callResult(t, cs, tc.tool, tc.args); !isErr || got != tc.want {
@@ -563,10 +559,7 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "person", Method: "session", Human: true})
 	envVar := []any{map[string]any{"key": "A", "value": "b"}}
 	metric := func(extra map[string]any) map[string]any {
-		// Use an unknown resourceId prefix so resource-workspace inference
-		// skips lookup and exercises get_metrics' argument-before-workspace
-		// refusal order (matching Render #292).
-		args := map[string]any{"resourceId": "xyz-x", "metricTypes": []any{"cpu_usage"}}
+		args := map[string]any{"resourceId": firstServiceID, "metricTypes": []any{"cpu_usage"}}
 		for k, v := range extra {
 			args[k] = v
 		}
@@ -663,7 +656,7 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		// Render reads deploy after ListEnvVars when replace is not true, and
 		// before UpdateEnvVars' lookup when it is (pkg/service/tools.go).
 		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": envVar, "replace": true, "deploy": "no"}, "parameter deploy is not of expected type: bool"},
-		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": envVar, "deploy": "no"}, renderLookupNotFoundFor("update_environment_variables")},
+		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": envVar, "deploy": "no"}, renderLookupNotFoundFor("update_environment_variables", "srv-x")},
 
 		{"trigger_deploy", map[string]any{"serviceId": "srv-x", "clearCache": 7}, "parameter clearCache is not of expected type: bool"},
 		{"trigger_deploy", map[string]any{"serviceId": "srv-x", "clearCache": "yes"}, "bad request: clearCache must be one of clear|do_not_clear"},
@@ -682,11 +675,10 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		{"list_log_label_values", map[string]any{"label": "level", "direction": "sideways"}, readsPast},
 
 		{"get_metrics", map[string]any{"metricTypes": []any{"cpu_usage"}}, "resourceId parameter error: required parameter not present: resourceId"},
-		{"get_metrics", map[string]any{"resourceId": "xyz-x"}, "metricTypes parameter error: required parameter not present: metricTypes"},
-		{"get_metrics", map[string]any{"resourceId": "xyz-x", "metricTypes": []any{7}}, "metricTypes must be an array of strings"},
-		{"get_metrics", map[string]any{"resourceId": "xyz-x", "metricTypes": []any{"bogus"}}, "invalid metric type: bogus. Must be one of: cpu_usage, memory_usage, http_request_count, active_connections, instance_count, http_latency, cpu_limit, cpu_target, memory_limit, memory_target, bandwidth_usage"},
-		{"get_metrics", map[string]any{"resourceId": "xyz-x", "metricTypes": []any{}}, "at least one metric type must be specified"},
-		{"get_metrics", map[string]any{"resourceId": "srv-x", "metricTypes": []any{"bogus"}}, renderInferredNotFound("srv-x")}, // #292 runs before handler
+		{"get_metrics", map[string]any{"resourceId": "srv-x"}, "metricTypes parameter error: required parameter not present: metricTypes"},
+		{"get_metrics", map[string]any{"resourceId": "srv-x", "metricTypes": []any{7}}, "metricTypes must be an array of strings"},
+		{"get_metrics", map[string]any{"resourceId": "srv-x", "metricTypes": []any{"bogus"}}, "invalid metric type: bogus. Must be one of: cpu_usage, memory_usage, http_request_count, active_connections, instance_count, http_latency, cpu_limit, cpu_target, memory_limit, memory_target, bandwidth_usage"},
+		{"get_metrics", map[string]any{"resourceId": "srv-x", "metricTypes": []any{}}, "at least one metric type must be specified"},
 		{"get_metrics", metric(map[string]any{"startTime": "yesterday"}), `invalid startTime format, expected RFC3339: parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": cannot parse "yesterday" as "2006"`},
 		{"get_metrics", metric(map[string]any{"cpuUsageAggregationMethod": "P99"}), "invalid cpuUsageAggregationMethod: P99. Must be one of: AVG, MAX, MIN"},
 		{"get_metrics", metric(map[string]any{"httpLatencyQuantile": 2}), "invalid httpLatencyQuantile: 2.000000. Must be between 0.0 and 1.0"},
@@ -707,7 +699,7 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		{"get_blueprint", map[string]any{}, "required parameter not present: blueprintId"},
 		{"get_blueprint", map[string]any{"blueprintId": 7}, "parameter blueprintId is not of expected type: string"},
 		{"get_blueprint", map[string]any{"blueprintId": " "}, notABlueprintID},
-		{"get_blueprint", map[string]any{"blueprintId": "x"}, renderInferredNotFound("x")}, // #292 runs before handler
+		{"get_blueprint", map[string]any{"blueprintId": "x"}, notABlueprintID},
 		{"plan_blueprint", map[string]any{"blueprintId": " "}, notABlueprintID},
 
 		{"update_blueprint", map[string]any{"blueprintId": "x", "name": "n"}, notABlueprintID},
@@ -908,55 +900,15 @@ func TestMCPNoWorkspaceRefusalNeverRunsTheHandler(t *testing.T) {
 	}
 }
 
-// Render's #292 (394b927, 5a70a99) error sentences copied verbatim from
-// upstream pkg/workspace/tools.go rather than from bex's helpers, so a change
-// to bex's wording fails here (w37/023).
-func renderInferredNotFound(id string) string {
-	return "resource " + id + " was not found, so its workspace cannot be inferred. " +
-		"The ID is probably wrong: look it up again with the matching list tool (for example " +
-		"`list_services`) instead of reusing or guessing an ID"
-}
-
-func renderInferredDifferentWorkspaces(firstID, firstWorkspace, secondID, secondWorkspace string) string {
-	return "the resources in this call belong to different workspaces: " + firstID + " is in " + firstWorkspace + ", " +
-		"but " + secondID + " is in " + secondWorkspace + ". One tool call can only act on one workspace. Check that every ID is the " +
-		"resource you meant, then make a separate call per workspace"
-}
-
-func renderInferredTooMany(count int) string {
-	return fmt.Sprintf("this call names %d resources, but the workspace can only be inferred from at most 10. "+
-		"Split the call into smaller batches, or pass the `workspaceId` the user confirmed", count)
-}
-
-func renderInferredLookupFailed(id, kind, cause string) string {
-	return "could not look up " + id + " to infer its workspace: " + kind + " " + id + ": " + cause + ". " +
-		"Check that the ID is correct and that the user's account can access it"
-}
-
+// Render's session-store refusal (#292) copied verbatim from upstream
+// pkg/workspace/tools.go rather than from bex's helper, so a change to bex's
+// wording fails here (w37/023).
 func renderSessionWorkspaceReadFailed(cause string) string {
 	return "could not read the session's selected workspace: " + cause + ". " +
 		"Retry the call, or pass the `workspaceId` the user confirmed"
 }
 
 const firstCronID = "crn-d4f1rst0000000000000"
-
-type errAuthzChecker struct{ err error }
-
-func (e errAuthzChecker) Check(context.Context, string, string, string) (bool, error) {
-	return false, e.err
-}
-
-type failingBlueprintWorkspaceStore struct {
-	*blueprintFixtureStore
-	workspaceErr error
-}
-
-func (f *failingBlueprintWorkspaceStore) BlueprintWorkspace(ctx context.Context, id string) (string, error) {
-	if f.workspaceErr != nil {
-		return "", f.workspaceErr
-	}
-	return f.blueprintFixtureStore.BlueprintWorkspace(ctx, id)
-}
 
 type failingMCPSessions struct {
 	err   error
@@ -972,57 +924,41 @@ func (f *failingMCPSessions) SetMCPSessionWorkspace(context.Context, string, str
 	return f.err
 }
 
-// inferredWorkspaceServer wires two workspaces with services (including a crn-
-// id and a deleting service), Postgres + read replica, Key Value, a Blueprint,
-// secrets and pod logs so every read-only shared tool can be called end to end
-// through Server.MCPServer() (w37/023).
-func inferredWorkspaceServer(t *testing.T) (srv *Server, base *core.Base, cl client.Client, first, second store.Tenant, bpStore *failingBlueprintWorkspaceStore, pgID, kvID string) {
+// twoWorkspacesServer has two workspaces "person" belongs to and wires what the
+// by-id read tools need to answer: the first runs a service and a cron job, the
+// second a service with an environment variable, a Postgres with a read replica,
+// a Key Value and a Blueprint. "solo", "key-1" (an API key) and "reader", whose
+// role only views, belong to the first alone.
+func twoWorkspacesServer(t *testing.T) (srv *Server, base *core.Base, first, second store.Tenant) {
 	t.Helper()
 	st := newFakeWSStore()
 	first = mustCreate(t, st, "first", "hobby", "person")
 	second = mustCreate(t, st, "second", "hobby", "person")
 	st.addMember(first.ID, "solo", "admin")
 	st.addMember(first.ID, "key-1", "developer")
-	st.addMember(first.ID, "blind", "admin")
-	st.addMember(second.ID, "blind", "viewer")
+	st.addMember(first.ID, "reader", "viewer")
 
-	deletingID := "srv-d4d3l3t1ng0000000000"
-	deleting := appWithID("deleting-web", second.ID, deletingID)
-	now := metav1.NewTime(time.Now())
-	deleting.DeletionTimestamp = &now
-	deleting.Finalizers = []string{"app.bex.co/cleanup"}
-
-	pgID = ids.New(ids.Postgres)
-	kvID = ids.New(ids.KeyValue)
-	secondDB := ownedDB(pgID, second.ID)
+	secondDB := ownedDB(secondPostgresID, second.ID)
 	secondDB.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "read1"}}
-
 	secondWeb := appWithID("second-web", second.ID, secondServiceID)
 	secondWeb.Spec.Env = []appv1alpha1.EnvVar{{Name: "SECOND_ONLY", Value: "secret"}}
-
-	cl = fakeClient(
-		appWithID("first-web", first.ID, firstServiceID),
-		appWithID("first-cron", first.ID, firstCronID),
-		secondWeb,
-		deleting,
-		secondDB,
-		ownedKV(kvID, second.ID),
-	)
-	kv := newMemSecretStore()
 	base = &core.Base{
-		Client: cl, Namespace: "default",
+		Client: fakeClient(
+			appWithID("first-web", first.ID, firstServiceID),
+			appWithID("first-cron", first.ID, firstCronID),
+			secondWeb, secondDB, ownedKV(secondKeyValueID, second.ID),
+		),
+		Namespace: "default",
 		Workspace: &apiFakeResolver{store: st},
-		Authz:     denyViewIn{subject: "blind", workspace: second.ID},
-	}
-	bpStore = &failingBlueprintWorkspaceStore{
-		blueprintFixtureStore: &blueprintFixtureStore{rows: map[string]store.Blueprint{
-			secondBlueprintKey: {ID: secondBlueprintKey, TenantID: second.ID, Name: "stack", Repo: "https://github.com/acme/stack", Branch: "main", Path: "render.yaml", Status: store.BlueprintStatusInSync},
-		}},
+		Authz:     onlyViews{subject: "reader"},
 	}
 	srv = NewServer(base, Deps{
-		WorkspaceStore:  st,
-		BlueprintsStore: bpStore,
-		Secrets:         kv,
+		WorkspaceStore: st,
+		BlueprintsStore: &blueprintFixtureStore{rows: map[string]store.Blueprint{
+			secondBlueprintKey: {ID: secondBlueprintKey, TenantID: second.ID, Name: "stack", Repo: "https://github.com/acme/stack", Branch: "main", Path: "render.yaml", Status: store.BlueprintStatusInSync},
+		}},
+		DeployStore:     &deployFilterStore{},
+		Secrets:         newMemSecretStore(),
 		PodLogs:         staticLogs(map[string][]string{}),
 		LogLabelValues:  func(context.Context, string, string, logs.LogQuery) ([]string, error) { return []string{"info"}, nil },
 		ResourceMetrics: func(context.Context, string, string) ([]metrics.PodResourceUsage, error) { return nil, nil },
@@ -1033,345 +969,284 @@ func inferredWorkspaceServer(t *testing.T) (srv *Server, base *core.Base, cl cli
 			return nil, nil
 		},
 	})
-	return srv, base, cl, first, second, bpStore, pgID, kvID
+	return srv, base, first, second
 }
 
-// Mirrors render-mcp-server cmd/server_test.go TestOnlyReadOnlyToolsInferWorkspaceFromResources:
-// among Render's shared tools, only read-only resource tools infer a workspace,
-// so a write tool annotated read-only by mistake fails the build. Its 12 less
-// the two that answer a missing service themselves (mcpAnswersMissingService).
-// Also pins that get_datastore_metrics is the only registered tool whose
-// `resource` property is a string rather than an array.
-func TestMCPOnlyReadOnlyToolsInferWorkspaceFromResources(t *testing.T) {
-	pin, err := renderMCPPin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, _, _, _ := soleWorkspaceServer(t)
-	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "person", Method: "session", Human: true})
-	listed, err := cs.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resourceParams := []string{"serviceId", "postgresId", "keyValueId", "blueprintId", "resourceId", "resource"}
-	var sharedInferring, stringResourceTools []string
-	for _, tool := range listed.Tools {
-		if toolResourceIsString(tool) {
-			stringResourceTools = append(stringResourceTools, tool.Name)
-		}
-		if _, callerScoped := mcpCallerScopedTools[tool.Name]; callerScoped {
-			continue
-		}
-		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
-			continue
-		}
-		up, inPin := pin.Tool(tool.Name)
-		if _, answersMissing := mcpAnswersMissingService[tool.Name]; answersMissing || !inPin {
-			continue
-		}
-		for _, param := range resourceParams {
-			if slices.Contains(up.Args, param) {
-				sharedInferring = append(sharedInferring, tool.Name)
-				break
-			}
-		}
-	}
-	slices.Sort(sharedInferring)
-	want := []string{
-		"get_blueprint", "get_deploy", "get_key_value", "get_metrics", "get_postgres", "get_service",
-		"list_environment_variables", "list_log_label_values", "list_logs", "query_render_postgres",
-	}
-	if !slices.Equal(sharedInferring, want) {
-		t.Fatalf("read-only shared tools that infer workspace = %v, want %v", sharedInferring, want)
-	}
-	if !slices.Equal(stringResourceTools, []string{"get_datastore_metrics"}) {
-		t.Fatalf("tools with string `resource` property = %v, want [get_datastore_metrics]", stringResourceTools)
-	}
+// onlyViews refuses one subject every relation but can_view, as a role with
+// less than a tool asks for, and allows everything else.
+type onlyViews struct{ subject string }
+
+func (v onlyViews) Check(_ context.Context, subject, relation, _ string) (bool, error) {
+	return subject != "user:"+v.subject || relation == core.RelCanView, nil
 }
 
-// Under Render's resource-workspace rule (#292, w37/023), a read-only tool call
-// with no workspaceId and no session selection infers the workspace that owns
-// the named resource(s), runs in it without saving it to the session, and
-// serves both session and OAuth callers with several workspaces.
-func TestMCPResourceWorkspaceInferenceServesReadOnlyToolsWithoutSaving(t *testing.T) {
-	srv, _, _, _, second, _, pgID, kvID := inferredWorkspaceServer(t)
-	secondBlueprintPublic := ids.BlueprintPublicID(secondBlueprintKey)
-	replicaID := pgID + "-ro-read1"
+// Ids nothing holds.
+const (
+	nowhereServiceID   = "srv-c0000000000000000000"
+	nowherePostgresID  = "dpg-c0000000000000000000"
+	nowhereKeyValueID  = "red-c0000000000000000000"
+	nowhereBlueprintID = "exs-c0000000000000000000"
+	nowhereDeployID    = "dep-c0000000000000000000"
+)
 
+// TestMCPInfersNoWorkspaceFromANamedResource is Render's live read of its
+// hosted MCP server with no workspace selected and none named, by a caller with
+// two (2026-12-30, w6/500): a tool that needs a workspace asks for one whatever
+// resource the call names, one of either workspace's, both's, or one that
+// exists nowhere, and one that needs none serves a resource of either. The
+// upstream flag that would infer it, resource-workspace, is declined in the
+// pin. bex's own read tools ask as Render's do, and naming the workspace the
+// sentence asks for serves each call.
+func TestMCPInfersNoWorkspaceFromANamedResource(t *testing.T) {
+	srv, _, _, second := twoWorkspacesServer(t)
+	blueprint := ids.BlueprintPublicID(secondBlueprintKey)
+	type args = map[string]any
+	cpu := []any{"cpu_usage"}
 	for _, id := range []core.Identity{
 		{Subject: "person", Method: "session", Human: true},
 		{Subject: "person", ClientID: "claude", Method: "oauth2", Human: true, CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite + " " + core.ScopeSensitive},
 	} {
 		t.Run(id.Method, func(t *testing.T) {
 			cs := mcpSelectingSession(t, srv, id)
-
-			// list_environment_variables (exact + padded serviceId)
-			for _, svcID := range []string{secondServiceID, " " + secondServiceID + " "} {
-				got := callTool[struct {
-					Keys      []string `json:"keys"`
-					ServiceID string   `json:"serviceId"`
-				}](t, cs, "list_environment_variables", map[string]any{"serviceId": svcID})
-				if !slices.Equal(got.Keys, []string{"SECOND_ONLY"}) || got.ServiceID != secondServiceID {
-					t.Fatalf("list_environment_variables(%q) = %+v, want [SECOND_ONLY] / %s", svcID, got, secondServiceID)
+			for _, tc := range []struct {
+				tool   string
+				args   args
+				served bool // in the second workspace, once named
+			}{
+				{"list_logs", args{"resource": []any{secondServiceID}}, true},
+				{"list_logs", args{"resource": []any{secondServiceID, secondPostgresID, secondKeyValueID}}, true},
+				{"list_logs", args{"resource": []any{firstServiceID, secondServiceID}}, false},
+				{"list_logs", args{"resource": []any{nowhereServiceID}}, false},
+				{"list_logs", args{"resource": []any{}}, false},
+				{"list_log_label_values", args{"label": "level", "resource": []any{secondServiceID}}, true},
+				{"list_log_label_values", args{"label": "level", "resource": []any{nowhereServiceID}}, false},
+				{"get_metrics", args{"resourceId": secondServiceID, "metricTypes": cpu}, true},
+				{"get_metrics", args{"resourceId": secondPostgresID + "-ro-read1", "metricTypes": cpu}, true},
+				{"get_metrics", args{"resourceId": nowherePostgresID, "metricTypes": cpu}, false},
+				{"list_environment_variables", args{"serviceId": secondServiceID}, true},
+				{"list_environment_variables", args{"serviceId": " " + secondServiceID + " "}, true},
+				{"get_blueprint", args{"blueprintId": blueprint}, true},
+				{"get_blueprint", args{"blueprintId": " " + blueprint + " "}, true},
+				{"get_blueprint", args{"blueprintId": secondBlueprintKey}, true},
+				// bex's own.
+				{"list_env_vars", args{"serviceId": secondServiceID}, true},
+				{"list_env_vars", args{"serviceId": nowhereServiceID}, false},
+				{"list_custom_domains", args{"serviceId": secondServiceID}, true},
+				{"get_postgres_logs", args{"postgresId": secondPostgresID}, true},
+				{"get_key_value_logs", args{"keyValueId": secondKeyValueID}, true},
+				{"get_datastore_metrics", args{"kind": "database", "resource": secondPostgresID, "metricTypes": []any{"cpu"}}, true},
+			} {
+				requireNoWorkspaceRefusal(t, cs, tc.tool, tc.args, renderNoWorkspaceFor(tc.tool))
+				tc.args["workspaceId"] = second.ID
+				if failed, got := callResult(t, cs, tc.tool, tc.args); failed == tc.served {
+					t.Errorf("%s %v = error=%t %q, want served=%t", tc.tool, tc.args, failed, got, tc.served)
 				}
 			}
-
-			// get_blueprint (exs-, padded exs-, legacy blp-)
-			for _, bpID := range []string{secondBlueprintPublic, " " + secondBlueprintPublic + " ", secondBlueprintKey} {
-				got := callTool[struct{ Name string }](t, cs, "get_blueprint", map[string]any{"blueprintId": bpID})
-				if got.Name != "stack" {
-					t.Fatalf("get_blueprint(%q) = %+v, want stack", bpID, got)
+			for _, tc := range []struct {
+				tool, arg string
+				ids       []string
+			}{
+				{"get_service", "serviceId", []string{firstServiceID, secondServiceID}},
+				{"list_deploys", "serviceId", []string{firstServiceID, secondServiceID}},
+				{"get_postgres", "postgresId", []string{secondPostgresID, secondPostgresID + "-ro-read1"}},
+				{"get_key_value", "keyValueId", []string{secondKeyValueID}},
+			} {
+				for _, id := range tc.ids {
+					if failed, got := callResult(t, cs, tc.tool, args{tc.arg: id}); failed {
+						t.Errorf("%s(%s) with no workspace = %q, want the resource", tc.tool, id, got)
+					}
 				}
 			}
-
-			// get_metrics (srv-, crn-, dpg-, read replica, red-)
-			for _, resID := range []string{secondServiceID, firstCronID, pgID, replicaID, kvID} {
-				failed, text := callResult(t, cs, "get_metrics", map[string]any{"resourceId": resID, "metricTypes": []any{"cpu_usage"}})
-				if failed || !strings.Contains(text, `"resourceId":"`+resID+`"`) {
-					t.Fatalf("get_metrics(%q) = error=%t %q, want metrics for %s", resID, failed, text, resID)
-				}
-			}
-
-			// list_logs (multiple resources in one workspace, and the max of 10)
-			if failed, text := callResult(t, cs, "list_logs", map[string]any{"resource": []any{secondServiceID, pgID, kvID}}); failed {
-				t.Fatalf("list_logs(3 in %s) = error %q, want logs envelope", second.ID, text)
-			}
-			ten := make([]any, 10)
-			for i := range ten {
-				ten[i] = secondServiceID
-			}
-			if failed, text := callResult(t, cs, "list_logs", map[string]any{"resource": ten}); failed {
-				t.Fatalf("list_logs(10 resources) = error %q, want success at limit", text)
-			}
-
-			// list_log_label_values (resource array in one workspace)
-			if failed, text := callResult(t, cs, "list_log_label_values", map[string]any{"label": "level", "resource": []any{secondServiceID}}); failed {
-				t.Fatalf("list_log_label_values(%s) = error %q, want label values", secondServiceID, text)
-			}
-
-			// Workspace-free read-only tools also succeed via inference.
-			if got := callTool[struct{ ID string }](t, cs, "get_service", map[string]any{"serviceId": secondServiceID}); got.ID != secondServiceID {
-				t.Fatalf("get_service(%s) = %+v", secondServiceID, got)
-			}
-			if got := callTool[struct{ ID string }](t, cs, "get_postgres", map[string]any{"postgresId": pgID}); got.ID != pgID {
-				t.Fatalf("get_postgres(%s) = %+v", pgID, got)
-			}
-			if got := callTool[struct{ ID string }](t, cs, "get_key_value", map[string]any{"keyValueId": kvID}); got.ID != kvID {
-				t.Fatalf("get_key_value(%s) = %+v", kvID, got)
-			}
-
-			// bex read-only extensions follow the same ReadOnlyHint rule,
-			// including get_datastore_metrics whose legacy `resource` arg is a string.
-			if failed, text := callResult(t, cs, "list_env_vars", map[string]any{"serviceId": secondServiceID}); failed || !strings.Contains(text, "SECOND_ONLY") {
-				t.Fatalf("list_env_vars(%s) = error=%t %q, want SECOND_ONLY", secondServiceID, failed, text)
-			}
-			if failed, text := callResult(t, cs, "get_datastore_metrics", map[string]any{"kind": "database", "resource": pgID, "metricTypes": []any{"cpu"}}); failed {
-				t.Fatalf("get_datastore_metrics(resource=%s) = error %q, want success", pgID, text)
-			}
-
-			// Inference never persists the workspace to the session.
 			requireNothingSelected(t, cs)
-			requireNoWorkspaceSelected(t, cs, "list_services", nil)
 		})
 	}
 }
 
-// Pins every refusal path, security boundary (viewability / non-member / blind
-// member / deleting / outage), precedence rule (session selection wins; missing
-// resource fails before sole workspace), and write-tool exclusion of Render's
-// resource-workspace rule (#292, w37/023).
-func TestMCPResourceWorkspaceInferenceRefusalsAndViewability(t *testing.T) {
-	srv, base, cl, first, second, bpStore, pgID, kvID := inferredWorkspaceServer(t)
-	secondBlueprintPublic := ids.BlueprintPublicID(secondBlueprintKey)
-	personCS := mcpSelectingSession(t, srv, person)
-
-	// 1. Write tools NEVER infer: even with a valid viewable resource ID, they
-	// keep requiring a confirmed workspaceId and change nothing.
-	for _, tc := range []struct {
-		tool string
-		args map[string]any
+// TestRenderMCPByIDToolsAnswerAMissingResource is Render's live read of its
+// hosted MCP server's by-id read tools (2026-12-30, w6/500): each relays its
+// REST read's 404, in the same words with no workspace selected, one named and
+// one selected, for a caller with several workspaces and with one. A resource
+// the caller may not see answers as one that exists nowhere, and an id that is
+// not made of an id's characters, which Render repeats, is left out (ADR006).
+func TestRenderMCPByIDToolsAnswerAMissingResource(t *testing.T) {
+	srv, _, first, _ := twoWorkspacesServer(t)
+	const relayed = "received response code 404: not found"
+	type args = map[string]any
+	for _, caller := range []struct {
+		name, subject   string
+		named, selected bool
+		hides           bool // the second workspace from this caller
 	}{
-		{"trigger_deploy", map[string]any{"serviceId": secondServiceID}},
-		{"suspend_service", map[string]any{"serviceId": secondServiceID}},
-		{"resume_service", map[string]any{"serviceId": secondServiceID}},
-		{"run_cron_job", map[string]any{"serviceId": firstCronID}},
-		{"cancel_cron_job_run", map[string]any{"serviceId": firstCronID}},
-		{"update_environment_variables", map[string]any{"serviceId": secondServiceID, "envVars": []any{map[string]any{"key": "A", "value": "1"}}}},
-		{"plan_blueprint", map[string]any{"blueprintId": secondBlueprintPublic}},
-		{"update_blueprint", map[string]any{"blueprintId": secondBlueprintPublic, "autoSync": false}},
-		{"approve_blueprint", map[string]any{"blueprintId": secondBlueprintPublic}},
-		{"delete_service", map[string]any{"serviceId": secondServiceID}},
+		{"in several workspaces", "person", false, false, false},
+		{"in several, naming one", "person", true, false, false},
+		{"in several, one selected", "person", false, true, false},
+		{"in one workspace", "solo", false, false, true},
+		{"in one, naming it", "solo", true, false, true},
+		{"in one, selected", "solo", false, true, true},
 	} {
-		failed, got := callResult(t, personCS, tc.tool, tc.args)
-		if want := renderNoWorkspaceFor(tc.tool); !failed || got != want {
-			t.Errorf("write tool %s %v = error=%t %q, want %q", tc.tool, tc.args, failed, got, want)
+		cs := mcpSelectingSession(t, srv, core.Identity{Subject: caller.subject, Method: "session", Human: true})
+		if caller.selected {
+			selectWorkspace(t, cs, first.ID)
 		}
-	}
-	var secondApp appv1alpha1.App
-	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: second.ID, Name: "second-web"}, &secondApp); err != nil || secondApp.Spec.Suspended {
-		t.Fatalf("second-web after refused writes = suspended=%v err=%v", secondApp.Spec.Suspended, err)
-	}
-
-	// 2. Missing resource IDs answer Render's inferred not-found sentence for
-	// both multi-workspace callers AND sole-workspace callers (including API
-	// keys), failing before the sole-workspace fallback.
-	for _, caller := range []core.Identity{
-		person,
-		{Subject: "solo", Method: "session", Human: true},
-		keyOf("key-1"),
-	} {
-		cs := mcpSessionIdentity(t, srv, caller)
 		for _, tc := range []struct {
-			tool string
-			args map[string]any
-			id   string
+			tool   string
+			args   args
+			want   string
+			hidden bool
 		}{
-			{"get_service", map[string]any{"serviceId": "srv-missing"}, "srv-missing"},
-			{"list_environment_variables", map[string]any{"serviceId": " srv-missing "}, "srv-missing"},
-			{"get_postgres", map[string]any{"postgresId": "dpg-missing"}, "dpg-missing"},
-			{"get_key_value", map[string]any{"keyValueId": "red-missing"}, "red-missing"},
-			{"get_blueprint", map[string]any{"blueprintId": "exs-missing"}, "exs-missing"},
-			{"get_metrics", map[string]any{"resourceId": "srv-missing", "metricTypes": []any{"cpu_usage"}}, "srv-missing"},
-			{"list_logs", map[string]any{"resource": []any{"srv-missing"}}, "srv-missing"},
-			{"list_logs", map[string]any{"resource": []any{firstServiceID + " "}}, firstServiceID + " "}, // untrimmed trailing space
-			{"get_service", map[string]any{"serviceId": "srv-d4d3l3t1ng0000000000"}, "srv-d4d3l3t1ng0000000000"},
+			{"get_service", args{"serviceId": nowhereServiceID}, ": service: " + nowhereServiceID, false},
+			{"get_service", args{"serviceId": secondServiceID}, ": service: " + secondServiceID, true},
+			{"get_service", args{"serviceId": "no-such-service"}, ": service: no-such-service", false},
+			{"get_service", args{"serviceId": "dpg-abc"}, ": service: dpg-abc", false},
+			{"get_service", args{"serviceId": "srv-A<b"}, ": service", false},
+			{"list_environment_variables", args{"serviceId": " " + nowhereServiceID}, ": service: " + nowhereServiceID, false},
+			{"list_environment_variables", args{"serviceId": secondServiceID}, ": service: " + secondServiceID, true},
+			{"list_environment_variables", args{"serviceId": "no-such-service"}, ": service: no-such-service", false},
+			{"list_environment_variables", args{"serviceId": "wfl-c0000000000000000000"}, ": service: wfl-c0000000000000000000", false},
+			{"get_deploy", args{"serviceId": firstServiceID, "deployId": nowhereDeployID}, ": deploy " + nowhereDeployID + " for service " + firstServiceID, false},
+			{"get_deploy", args{"serviceId": nowhereServiceID, "deployId": nowhereDeployID}, ": deploy " + nowhereDeployID + " for service " + nowhereServiceID, false},
+			{"get_deploy", args{"serviceId": secondServiceID, "deployId": nowhereDeployID}, ": deploy " + nowhereDeployID + " for service " + secondServiceID, true},
+			{"get_deploy", args{"serviceId": firstServiceID, "deployId": "A<b"}, ": deploy for service " + firstServiceID, false},
+			{"get_postgres", args{"postgresId": nowherePostgresID}, ": " + nowherePostgresID, false},
+			{"get_postgres", args{"postgresId": secondPostgresID}, ": " + secondPostgresID, true},
+			{"get_postgres", args{"postgresId": secondPostgresID + "-ro-nope"}, ": " + secondPostgresID + "-ro-nope", true},
+			{"get_postgres", args{"postgresId": nowhereServiceID}, ": " + nowhereServiceID, false},
+			{"get_postgres", args{"postgresId": "dpg-A<b"}, "", false},
+			{"query_render_postgres", args{"postgresId": nowherePostgresID, "sql": "select 1"}, ": " + nowherePostgresID, false},
+			{"query_render_postgres", args{"postgresId": secondPostgresID, "sql": "select 1"}, ": " + secondPostgresID, true},
+			{"get_key_value", args{"keyValueId": nowhereKeyValueID}, ": redisDB: " + nowhereKeyValueID, false},
+			{"get_key_value", args{"keyValueId": secondKeyValueID}, ": redisDB: " + secondKeyValueID, true},
+			{"get_key_value", args{"keyValueId": "red-A<b"}, ": redisDB", false},
+			{"get_blueprint", args{"blueprintId": " " + nowhereBlueprintID}, ": " + nowhereBlueprintID, false},
+			{"get_blueprint", args{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)}, ": " + ids.BlueprintPublicID(secondBlueprintKey), true},
 		} {
-			if failed, got := callResult(t, cs, tc.tool, tc.args); !failed || got != renderInferredNotFound(tc.id) {
-				t.Errorf("%s %s %v = error=%t %q, want %q", caller.Subject, tc.tool, tc.args, failed, got, renderInferredNotFound(tc.id))
+			if tc.hidden && !caller.hides {
+				continue
+			}
+			if caller.named {
+				tc.args["workspaceId"] = first.ID
+			}
+			if failed, got := callResult(t, cs, tc.tool, tc.args); !failed || got != relayed+tc.want {
+				t.Errorf("a caller %s: %s %v = error=%t %q, want %q", caller.name, tc.tool, tc.args, failed, got, relayed+tc.want)
 			}
 		}
 	}
+}
 
-	// 3. Viewability: a non-member (solo), an API key of another workspace
-	// (key-1), and a member without can_view (blind) get the EXACT same
-	// not-found sentence for live resources in second.ID — zero existence or
-	// workspace-ID leak.
+// TestMCPHidesAResourceTheCallerMayNotSee calls every tool that names a
+// resource with one of a workspace the caller is not in and with one that
+// exists nowhere, and holds the two answers to the same words (w6/500):
+// whether or not the caller's role holds what the tool asks for, and with the
+// caller's workspace left out, named and selected.
+func TestMCPHidesAResourceTheCallerMayNotSee(t *testing.T) {
+	srv, _, first, _ := twoWorkspacesServer(t)
+	hidden := map[string]string{
+		"serviceId": secondServiceID, "postgresId": secondPostgresID, "keyValueId": secondKeyValueID,
+		"blueprintId": ids.BlueprintPublicID(secondBlueprintKey), "resourceId": secondServiceID, "resource": secondServiceID,
+	}
+	nowhere := map[string]string{
+		"serviceId": nowhereServiceID, "postgresId": nowherePostgresID, "keyValueId": nowhereKeyValueID,
+		"blueprintId": nowhereBlueprintID, "resourceId": nowhereServiceID, "resource": nowhereServiceID,
+	}
 	for _, caller := range []core.Identity{
 		{Subject: "solo", Method: "session", Human: true},
+		{Subject: "reader", Method: "session", Human: true},
 		keyOf("key-1"),
-		{Subject: "blind", Method: "session", Human: true},
 	} {
-		cs := mcpSessionIdentity(t, srv, caller)
-		for _, tc := range []struct {
-			tool string
-			args map[string]any
-			id   string
-		}{
-			{"list_environment_variables", map[string]any{"serviceId": secondServiceID}, secondServiceID},
-			{"get_blueprint", map[string]any{"blueprintId": secondBlueprintPublic}, secondBlueprintPublic},
-			{"get_metrics", map[string]any{"resourceId": secondServiceID, "metricTypes": []any{"cpu_usage"}}, secondServiceID},
-			{"list_logs", map[string]any{"resource": []any{pgID}}, pgID},
-			{"list_logs", map[string]any{"resource": []any{firstServiceID, secondServiceID}}, secondServiceID},
-			{"get_service", map[string]any{"serviceId": secondServiceID}, secondServiceID},
-			{"get_postgres", map[string]any{"postgresId": pgID}, pgID},
-			{"get_key_value", map[string]any{"keyValueId": kvID}, kvID},
-		} {
-			failed, got := callResult(t, cs, tc.tool, tc.args)
-			if !failed || got != renderInferredNotFound(tc.id) || strings.Contains(got, second.ID) {
-				t.Errorf("unviewable %s %s %v = error=%t %q, want %q", caller.Subject, tc.tool, tc.args, failed, got, renderInferredNotFound(tc.id))
+		for _, mode := range []string{"left out", "named", "selected"} {
+			cs := mcpSelectingSession(t, srv, caller)
+			if mode == "selected" {
+				selectWorkspace(t, cs, first.ID)
+			}
+			listed, err := cs.ListTools(context.Background(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked := 0
+			for _, tool := range listed.Tools {
+				args, arg := namedResourceCall(t, tool)
+				if arg == "" {
+					continue
+				}
+				checked++
+				answer := func(ids map[string]string) string {
+					call := maps.Clone(args)
+					call[arg] = ids[arg]
+					if arg == "resource" && tool.Name != "get_datastore_metrics" {
+						call[arg] = []any{ids[arg]}
+					}
+					if mode == "named" {
+						call["workspaceId"] = first.ID
+					}
+					_, text := callResult(t, cs, tool.Name, call)
+					return strings.ReplaceAll(text, ids[arg], "<id>")
+				}
+				if got, want := answer(hidden), answer(nowhere); got != want {
+					t.Errorf("%s, workspace %s: %s of another workspace's %s = %q, and of one that exists nowhere %q", caller.Subject, mode, tool.Name, arg, got, want)
+				}
+			}
+			if checked < 90 {
+				t.Fatalf("the sweep called %d tools; it did not reach the registry", checked)
 			}
 		}
 	}
+}
 
-	// 4. Resources in two viewable workspaces answer Render's mismatch error.
-	for _, tc := range []struct {
-		tool   string
-		args   map[string]any
-		wantID string
-	}{
-		{"list_logs", map[string]any{"resource": []any{firstServiceID, pgID}}, pgID},
-		{"list_logs", map[string]any{"resource": []any{firstServiceID, kvID}}, kvID},
-		{"list_log_label_values", map[string]any{"label": "level", "resource": []any{firstServiceID, secondServiceID}}, secondServiceID},
-	} {
-		want := renderInferredDifferentWorkspaces(firstServiceID, first.ID, tc.wantID, second.ID)
-		if failed, got := callResult(t, personCS, tc.tool, tc.args); !failed || got != want {
-			t.Errorf("%s %v = error=%t %q, want %q", tc.tool, tc.args, failed, got, want)
+// namedResourceCall is a call of tool with a value for each argument it
+// requires, and the first argument that names a resource, "" when none does.
+func namedResourceCall(t *testing.T, tool *mcp.Tool) (args map[string]any, resource string) {
+	t.Helper()
+	raw, err := json.Marshal(tool.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Type any
+			Enum []any
+		}
+		Required []string
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	args = map[string]any{}
+	for _, name := range schema.Required {
+		switch property := schema.Properties[name]; {
+		case len(property.Enum) > 0:
+			args[name] = property.Enum[0]
+		case name == "metricTypes":
+			args[name] = []any{"cpu_usage"}
+		case name == "label":
+			args[name] = "level"
+		case property.Type == "array":
+			args[name] = []any{}
+		case property.Type == "number", property.Type == "integer":
+			args[name] = 1
+		case property.Type == "boolean":
+			args[name] = false
+		case property.Type == "object":
+			args[name] = map[string]any{}
+		default:
+			args[name] = "x"
 		}
 	}
-
-	// 5. More than 10 resources answer Render's cap error with zero lookups.
-	eleven := make([]any, 11)
-	for i := range eleven {
-		eleven[i] = firstServiceID
-	}
-	origAuthz := base.Authz
-	base.Authz = errAuthzChecker{err: errors.New("unexpected lookup")}
-	if failed, got := callResult(t, personCS, "list_logs", map[string]any{"resource": eleven}); !failed || got != renderInferredTooMany(11) {
-		t.Fatalf("list_logs(11) = error=%t %q, want %q", failed, got, renderInferredTooMany(11))
-	}
-	// A workflow/job/unknown prefix after a valid resource skips inference with
-	// zero lookups (even when Authz would fail if a lookup ran).
-	for _, tail := range []string{"wfl-a", "job-a", "xyz-a"} {
-		if failed, got := callResult(t, personCS, "list_logs", map[string]any{"resource": []any{firstServiceID, tail}}); !failed || got != renderNoWorkspace {
-			t.Fatalf("list_logs([%s, %s]) = error=%t %q, want %q with zero lookups", firstServiceID, tail, failed, got, renderNoWorkspace)
+	for _, name := range append(slices.Clone(mcpResourceArguments), "resource") {
+		if _, ok := schema.Properties[name]; ok {
+			return args, name
 		}
 	}
-	base.Authz = origAuthz
-
-	// 6. Workflow, job, unknown prefixes, leading space, empty resource array,
-	// plain service name, and skipped serviceId prefixes keep the no-workspace
-	// sentence (or tool validation), with no lookup.
-	for _, tc := range []struct {
-		tool string
-		args map[string]any
-		want string
-	}{
-		{"list_logs", map[string]any{"resource": []any{firstServiceID, "wfl-a"}}, renderNoWorkspace},
-		{"list_logs", map[string]any{"resource": []any{firstServiceID, "job-a"}}, renderNoWorkspace},
-		{"list_logs", map[string]any{"resource": []any{firstServiceID, "xyz-a"}}, renderNoWorkspace},
-		{"list_logs", map[string]any{"resource": []any{" " + firstServiceID}}, renderNoWorkspace}, // leading space
-		{"list_logs", map[string]any{"resource": []any{}}, renderNoWorkspace},
-		{"list_logs", map[string]any{"resource": "srv-a"}, "parameter resource is not a valid array"},
-		{"list_logs", map[string]any{"resource": []any{1}}, "parameter resource is not of expected type"},
-		{"get_metrics", map[string]any{"resourceId": "wfl-a", "metricTypes": []any{"cpu_usage"}}, renderNoWorkspaceFor("get_metrics")},
-		{"get_metrics", map[string]any{"resourceId": "job-a", "metricTypes": []any{"cpu_usage"}}, renderNoWorkspaceFor("get_metrics")},
-		{"get_metrics", map[string]any{"resourceId": "xyz-a", "metricTypes": []any{"cpu_usage"}}, renderNoWorkspaceFor("get_metrics")},
-		// Inference skips wfl-, and Render's handler then looks the service up
-		// before the workspace: nothing holds it (w37/021).
-		{"list_environment_variables", map[string]any{"serviceId": "wfl-a"}, renderLookupNotFoundFor("list_environment_variables")},
-		{"list_environment_variables", map[string]any{"serviceId": "first-web"}, renderNoWorkspace}, // bex name extension
-		{"list_environment_variables", map[string]any{"serviceId": "dpg-x"}, "dpg-x is a Postgres database or Key Value instance, not a service. Pass the ID of a service from list_services"},
-		{"get_service", map[string]any{"serviceId": 7}, "parameter serviceId is not of expected type: string"},
-	} {
-		if failed, got := callResult(t, personCS, tc.tool, tc.args); !failed || got != tc.want {
-			t.Errorf("%s %v = error=%t %q, want %q", tc.tool, tc.args, failed, got, tc.want)
-		}
-	}
-
-	// 7. A selected session workspace wins over inference (neither inferring a
-	// different workspace nor failing a workspace-free missing id as inferred).
-	selectWorkspace(t, personCS, first.ID)
-	if failed, got := callResult(t, personCS, "list_environment_variables", map[string]any{"serviceId": secondServiceID}); !failed || got != renderResourceWorkspace(second.ID, first.ID) {
-		t.Fatalf("selected list_environment_variables = error=%t %q, want %q", failed, got, renderResourceWorkspace(second.ID, first.ID))
-	}
-	if failed, got := callResult(t, personCS, "get_service", map[string]any{"serviceId": "srv-missing"}); !failed || strings.Contains(got, "so its workspace cannot be inferred") {
-		t.Fatalf("selected get_service(srv-missing) = error=%t %q, want tool not-found (inference skipped when selected)", failed, got)
-	}
-
-	// 8. Authz and store lookup failures answer Render's lookup-failed sentence
-	// without leaking raw store internals or workspace IDs.
-	freshCS := mcpSelectingSession(t, srv, person)
-	base.Authz = errAuthzChecker{err: errors.New("openfga dial tcp 10.0.0.5:8080: refused")}
-	if failed, got := callResult(t, freshCS, "list_environment_variables", map[string]any{"serviceId": secondServiceID}); !failed || got != renderInferredLookupFailed(secondServiceID, "service", "authorization service unavailable") {
-		t.Fatalf("authz outage = error=%t %q, want %q", failed, got, renderInferredLookupFailed(secondServiceID, "service", "authorization service unavailable"))
-	}
-	base.Authz = origAuthz
-
-	bpStore.workspaceErr = errors.New("pgx: secret-dsn-host connection refused")
-	if failed, got := callResult(t, freshCS, "get_blueprint", map[string]any{"blueprintId": secondBlueprintPublic}); !failed || got != renderInferredLookupFailed(secondBlueprintPublic, "blueprint", "internal error") || strings.Contains(got, "secret-dsn-host") {
-		t.Fatalf("blueprint lookup error = error=%t %q, want sanitized Render lookup error", failed, got)
-	}
-	bpStore.workspaceErr = nil
+	return args, ""
 }
 
 // Mirrors render-mcp-server pkg/workspace/tools_test.go TestScopeToolsFailsOnSessionStoreErrors:
 // an unreadable session store is not "no workspace selected". Every
 // workspace-scoped call without an explicit workspaceId — including
 // workspace-free get_service and a sole-workspace caller — fails in the
-// resolver with Render's sentence (sanitized) and skips inference; naming
-// workspaceId bypasses the session store and succeeds (w37/023).
+// resolver with Render's sentence (sanitized); naming workspaceId bypasses the
+// session store and succeeds (w37/023).
 func TestMCPSessionStoreErrorFailsInResolver(t *testing.T) {
-	srv, base, _, first, _, _, _, _ := inferredWorkspaceServer(t)
+	srv, base, first, _ := twoWorkspacesServer(t)
 	broken := &failingMCPSessions{err: errors.New("postgres://user:secret@10.0.0.9/bex down")}
 	srv.mcpSessions = broken
 	memberLookups := 0
@@ -1414,14 +1289,15 @@ func TestMCPSessionStoreErrorFailsInResolver(t *testing.T) {
 	}
 }
 
-// TestMCPResourceWorkspaceInferenceOnRealMemberships runs resource-workspace
-// inference over REAL Postgres memberships and Blueprint rows (tenancy.Service
-// + PGStore.BlueprintWorkspace), verifying inference, viewability isolation,
-// disconnected Blueprint absence, and cross-workspace refusal (w37/023).
+// TestMCPInfersNoWorkspaceOnRealMemberships runs the rule over REAL Postgres
+// memberships and Blueprint rows (tenancy.Service + PGStore.BlueprintWorkspace):
+// a resource a call names chooses no workspace, a disconnected Blueprint reads
+// as absent, and one of a workspace the caller is not in as one that exists
+// nowhere (w6/500).
 //
 //	BEX_TEST_DB_URI=postgres://…/postgres?sslmode=disable \
-//	  go test ./internal/api -run TestMCPResourceWorkspaceInferenceOnRealMemberships -v
-func TestMCPResourceWorkspaceInferenceOnRealMemberships(t *testing.T) {
+//	  go test ./internal/api -run TestMCPInfersNoWorkspaceOnRealMemberships -v
+func TestMCPInfersNoWorkspaceOnRealMemberships(t *testing.T) {
 	dbURI := os.Getenv("BEX_TEST_DB_URI")
 	if dbURI == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -1475,50 +1351,46 @@ func TestMCPResourceWorkspaceInferenceOnRealMemberships(t *testing.T) {
 	gonePublic := ids.BlueprintPublicID(goneBP.ID)
 	personCS := mcpSelectingSession(t, srv, core.Identity{Subject: personSub, Method: "session", Human: true})
 
-	// Read-only tools infer second.ID without saving it.
-	if got := callTool[struct{ Name string }](t, personCS, "get_blueprint", map[string]any{"blueprintId": livePublic}); got.Name != "live-"+run {
-		t.Fatalf("get_blueprint(%s) = %+v", livePublic, got)
+	// Tools that need a workspace ask for one, whatever resource names it.
+	requireNoWorkspaceSelected(t, personCS, "get_blueprint", map[string]any{"blueprintId": livePublic})
+	requireNoWorkspaceSelected(t, personCS, "plan_blueprint", map[string]any{"blueprintId": livePublic})
+	requireNoWorkspaceSelected(t, personCS, "list_logs", map[string]any{"resource": []any{secondServiceID}})
+	requireNoWorkspaceSelected(t, personCS, "list_logs", map[string]any{"resource": []any{firstServiceID, secondServiceID}})
+	if got := callTool[struct{ Name string }](t, personCS, "get_blueprint", map[string]any{"blueprintId": livePublic, "workspaceId": second.ID}); got.Name != "live-"+run {
+		t.Fatalf("get_blueprint(%s) in %s = %+v", livePublic, second.ID, got)
 	}
-	if failed, text := callResult(t, personCS, "list_logs", map[string]any{"resource": []any{secondServiceID}}); failed {
-		t.Fatalf("list_logs(%s) = error %q", secondServiceID, text)
+	// One that needs none finds the service in either workspace.
+	for _, id := range []string{firstServiceID, secondServiceID} {
+		if got := callTool[struct{ ID string }](t, personCS, "get_service", map[string]any{"serviceId": id}); got.ID != id {
+			t.Fatalf("get_service(%s) = %+v", id, got)
+		}
 	}
 	requireNothingSelected(t, personCS)
 
-	// Cross-workspace logs fail naming both workspaces.
-	if failed, got := callResult(t, personCS, "list_logs", map[string]any{"resource": []any{firstServiceID, secondServiceID}}); !failed || got != renderInferredDifferentWorkspaces(firstServiceID, first.ID, secondServiceID, second.ID) {
-		t.Fatalf("cross-workspace list_logs = error=%t %q", failed, got)
-	}
-	// Disconnected Blueprint reads as not found.
-	if failed, got := callResult(t, personCS, "get_blueprint", map[string]any{"blueprintId": gonePublic}); !failed || got != renderInferredNotFound(gonePublic) {
-		t.Fatalf("disconnected get_blueprint = error=%t %q, want %q", failed, got, renderInferredNotFound(gonePublic))
-	}
-	// Write tool still requires explicit workspaceId.
-	requireNoWorkspaceSelected(t, personCS, "plan_blueprint", map[string]any{"blueprintId": livePublic})
-
-	// Outsider cannot infer second.ID for any resource (zero oracle).
 	outsiderCS := mcpSessionIdentity(t, srv, core.Identity{Subject: outsiderSub, Method: "session", Human: true})
 	for _, tc := range []struct {
+		cs   *mcp.ClientSession
 		tool string
 		args map[string]any
-		id   string
+		want string
 	}{
-		{"get_blueprint", map[string]any{"blueprintId": livePublic}, livePublic},
-		{"get_service", map[string]any{"serviceId": secondServiceID}, secondServiceID},
+		{personCS, "get_blueprint", map[string]any{"blueprintId": gonePublic}, renderLookupNotFoundFor("get_blueprint", gonePublic)},
+		{outsiderCS, "get_blueprint", map[string]any{"blueprintId": livePublic}, renderLookupNotFoundFor("get_blueprint", livePublic)},
+		{outsiderCS, "get_blueprint", map[string]any{"blueprintId": gonePublic}, renderLookupNotFoundFor("get_blueprint", gonePublic)},
+		{outsiderCS, "get_service", map[string]any{"serviceId": secondServiceID}, renderLookupNotFoundFor("get_service", secondServiceID)},
 	} {
-		if failed, got := callResult(t, outsiderCS, tc.tool, tc.args); !failed || got != renderInferredNotFound(tc.id) || strings.Contains(got, second.ID) {
-			t.Fatalf("outsider %s = error=%t %q, want %q", tc.tool, failed, got, renderInferredNotFound(tc.id))
+		if failed, got := callResult(t, tc.cs, tc.tool, tc.args); !failed || got != tc.want {
+			t.Errorf("%s %v = error=%t %q, want %q", tc.tool, tc.args, failed, got, tc.want)
 		}
 	}
 }
 
 // With no workspace selected and a caller with several, Render's by-id write
-// tools look the resource up before validate.WorkspaceMatches reads the
-// workspace (render-mcp-server 7466ded, w37/021): an id nothing holds, one
-// held in a workspace the caller cannot view and a deleting service answer
-// Render's lookup error, an id the caller can view keeps the no-workspace
-// sentence, and nothing runs. list_environment_variables, read-only, infers
-// the workspace from an id first (w37/023); a value inference skips answers
-// the handler's lookup the same way.
+// tools, list_environment_variables and get_blueprint look the resource up
+// before validate.WorkspaceMatches reads the workspace (render-mcp-server
+// 7466ded, w37/021): an id nothing holds, one held in a workspace the caller
+// cannot view and a deleting service answer Render's lookup error, an id the
+// caller can view keeps the no-workspace sentence, and nothing runs.
 func TestMCPNoWorkspaceByIDLookupAnswersRendersError(t *testing.T) {
 	st := newFakeWSStore()
 	first := mustCreate(t, st, "first", "hobby", "person")
@@ -1571,19 +1443,12 @@ func TestMCPNoWorkspaceByIDLookupAnswersRendersError(t *testing.T) {
 	}
 	serviceTools := []string{
 		"run_cron_job", "cancel_cron_job_run", "suspend_service", "resume_service",
-		"update_environment_variables", "trigger_deploy",
+		"update_environment_variables", "trigger_deploy", "list_environment_variables",
 	}
-	blueprintTools := []string{"plan_blueprint", "approve_blueprint", "update_blueprint"}
-	if got := len(serviceTools) + len(blueprintTools) + 1; got != len(mcpLookupBeforeWorkspace) {
+	blueprintTools := []string{"plan_blueprint", "approve_blueprint", "update_blueprint", "get_blueprint"}
+	if got := len(serviceTools) + len(blueprintTools); got != len(mcpLookupBeforeWorkspace) {
 		t.Fatalf("the test covers %d tools, mcpLookupBeforeWorkspace has %d", got, len(mcpLookupBeforeWorkspace))
 	}
-	listEnv := func(t *testing.T, cs *mcp.ClientSession, id, want string) {
-		t.Helper()
-		if isErr, got := callResult(t, cs, "list_environment_variables", map[string]any{"serviceId": id}); !isErr || got != want {
-			t.Errorf("list_environment_variables(%q) = error=%t %q, want %q", id, isErr, got, want)
-		}
-	}
-
 	for _, caller := range []core.Identity{
 		{Subject: "person", Method: "session", Human: true},
 		{Subject: "person", ClientID: "claude", Method: "oauth2", Human: true, CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite + " " + core.ScopeSensitive},
@@ -1591,8 +1456,9 @@ func TestMCPNoWorkspaceByIDLookupAnswersRendersError(t *testing.T) {
 		t.Run(caller.Method, func(t *testing.T) {
 			cs := mcpSessionIdentity(t, srv, caller)
 			for _, tool := range serviceTools {
-				want404, wantNoWS := renderLookupNotFoundFor(tool), renderNoWorkspaceFor(tool)
-				for _, absent := range []string{missingServiceID, thirdServiceID, deletingServiceID, "nope", "third-web"} {
+				wantNoWS := renderNoWorkspaceFor(tool)
+				for _, absent := range []string{missingServiceID, thirdServiceID, deletingServiceID, "nope", "third-web", "wfl-d4n0b0dy000000000000"} {
+					want404 := renderLookupNotFoundFor(tool, absent)
 					if isErr, got := callResult(t, cs, tool, serviceCall(tool, absent, nil)); !isErr || got != want404 {
 						t.Errorf("%s(%q) = error=%t %q, want %q", tool, absent, isErr, got, want404)
 					}
@@ -1603,7 +1469,7 @@ func TestMCPNoWorkspaceByIDLookupAnswersRendersError(t *testing.T) {
 					}
 				}
 				// A padded id is found where the tool trims it, as Render's do.
-				paddedWant := want404
+				paddedWant := renderLookupNotFoundFor(tool, " "+firstServiceID+" ")
 				if mcpLookupBeforeWorkspace[tool].trim {
 					paddedWant = wantNoWS
 				}
@@ -1613,22 +1479,23 @@ func TestMCPNoWorkspaceByIDLookupAnswersRendersError(t *testing.T) {
 			}
 			for _, replace := range []bool{false, true} {
 				args := serviceCall("update_environment_variables", missingServiceID, map[string]any{"replace": replace})
-				if isErr, got := callResult(t, cs, "update_environment_variables", args); !isErr || got != renderLookupNotFoundFor("update_environment_variables") {
+				if isErr, got := callResult(t, cs, "update_environment_variables", args); !isErr || got != renderLookupNotFoundFor("update_environment_variables", missingServiceID) {
 					t.Errorf("update_environment_variables(replace=%t, missing) = error=%t %q, want the 404", replace, isErr, got)
 				}
 			}
 			// The tools with no blank or datastore check of their own look a
 			// blank or datastore id up, and Render's API holds no such service.
 			for _, tool := range []string{"run_cron_job", "cancel_cron_job_run", "trigger_deploy"} {
-				for _, bad := range []string{"", "   ", "dpg-d4s3cond00000000000"} {
-					if isErr, got := callResult(t, cs, tool, serviceCall(tool, bad, nil)); !isErr || got != renderLookupNotFoundFor(tool) {
+				for _, bad := range []string{"", "   ", secondPostgresID} {
+					if isErr, got := callResult(t, cs, tool, serviceCall(tool, bad, nil)); !isErr || got != renderLookupNotFoundFor(tool, bad) {
 						t.Errorf("%s(%q) = error=%t %q, want the 404", tool, bad, isErr, got)
 					}
 				}
 			}
 			for _, tool := range blueprintTools {
-				want404, wantNoWS := renderLookupNotFoundFor(tool), renderNoWorkspaceFor(tool)
+				wantNoWS := renderNoWorkspaceFor(tool)
 				for _, absent := range []string{missingBlueprint, ids.BlueprintPublicID(thirdBlueprintKey), "blp-d4n0b0dy000000000000"} {
+					want404 := renderLookupNotFoundFor(tool, absent)
 					if isErr, got := callResult(t, cs, tool, blueprintCall(tool, absent)); !isErr || got != want404 {
 						t.Errorf("%s(%q) = error=%t %q, want %q", tool, absent, isErr, got, want404)
 					}
@@ -1644,15 +1511,6 @@ func TestMCPNoWorkspaceByIDLookupAnswersRendersError(t *testing.T) {
 					}
 				}
 			}
-			// A name Render's inference would look up answers its sentence; a
-			// wfl- id, which it skips, the handler's 404.
-			for _, absent := range []string{"nope", "third-web", " nope "} {
-				listEnv(t, cs, absent, renderInferredNotFound(strings.TrimSpace(absent)))
-			}
-			listEnv(t, cs, "wfl-d4n0b0dy000000000000", renderLookupNotFoundFor("list_environment_variables"))
-			for _, viewable := range []string{"first-web", "Second Display", " second-web "} {
-				listEnv(t, cs, viewable, renderNoWorkspace)
-			}
 		})
 	}
 
@@ -1663,7 +1521,7 @@ func TestMCPNoWorkspaceByIDLookupAnswersRendersError(t *testing.T) {
 		cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "blind", Method: "session", Human: true})
 		for _, tool := range serviceTools {
 			for _, hidden := range []string{secondServiceID, "second-web", "Second Display"} {
-				if isErr, got := callResult(t, cs, tool, serviceCall(tool, hidden, nil)); !isErr || got != renderLookupNotFoundFor(tool) {
+				if isErr, got := callResult(t, cs, tool, serviceCall(tool, hidden, nil)); !isErr || got != renderLookupNotFoundFor(tool, hidden) {
 					t.Errorf("blind %s(%q) = error=%t %q, want the 404", tool, hidden, isErr, got)
 				}
 			}
@@ -1672,15 +1530,13 @@ func TestMCPNoWorkspaceByIDLookupAnswersRendersError(t *testing.T) {
 			}
 		}
 		for _, tool := range blueprintTools {
-			if isErr, got := callResult(t, cs, tool, blueprintCall(tool, ids.BlueprintPublicID(secondBlueprintKey))); !isErr || got != renderLookupNotFoundFor(tool) {
+			if isErr, got := callResult(t, cs, tool, blueprintCall(tool, ids.BlueprintPublicID(secondBlueprintKey))); !isErr || got != renderLookupNotFoundFor(tool, ids.BlueprintPublicID(secondBlueprintKey)) {
 				t.Errorf("blind %s(second's Blueprint) = error=%t %q, want the 404", tool, isErr, got)
 			}
 			if isErr, got := callResult(t, cs, tool, blueprintCall(tool, ids.BlueprintPublicID(firstBlueprintKey))); !isErr || got != renderNoWorkspaceFor(tool) {
 				t.Errorf("blind %s(first's Blueprint) = error=%t %q, want %q", tool, isErr, got, renderNoWorkspaceFor(tool))
 			}
 		}
-		listEnv(t, cs, "second-web", renderInferredNotFound("second-web"))
-		listEnv(t, cs, "first-web", renderNoWorkspace)
 	})
 
 	// No refused call changed a service.
@@ -1719,6 +1575,7 @@ func TestMCPNoWorkspaceByIDLookupOutageKeepsNoWorkspaceRefusal(t *testing.T) {
 		{"suspend_service", map[string]any{"serviceId": firstServiceID}},
 		{"suspend_service", map[string]any{"serviceId": "first-web"}},
 		{"list_environment_variables", map[string]any{"serviceId": "first-web"}},
+		{"get_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)}},
 		{"plan_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)}},
 		{"update_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey), "autoSync": false}},
 	} {

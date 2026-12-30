@@ -493,12 +493,12 @@ func bexArgumentRefusal(ctx context.Context, registry *mcpToolRegistry, call *mc
 			return "", false
 		}
 	}
-	info, ok := registry.lookup(ctx, call)
+	tool, ok := registry.lookup(ctx, call)
 	if !ok {
 		return "", false
 	}
 	var root jsonschema.Schema
-	if raw, err := json.Marshal(listedInputSchema(info.tool)); err != nil || json.Unmarshal(raw, &root) != nil {
+	if raw, err := json.Marshal(listedInputSchema(tool)); err != nil || json.Unmarshal(raw, &root) != nil {
 		return "", false
 	}
 	schema, field := schemaAt(&root, path)

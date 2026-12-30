@@ -1422,7 +1422,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 		}
 		v, err := s.GetBlueprintByID(ctx, bpID, core.NamedWorkspace(ctx))
 		if err != nil {
-			return nil, blueprintDetail{}, err
+			return nil, blueprintDetail{}, mcputil.RelayedMissing(err, mcputil.MissingByID(bpID))
 		}
 		return nil, toBlueprintDetail(v), nil
 	}, checkMCPBlueprintID)

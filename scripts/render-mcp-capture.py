@@ -20,8 +20,8 @@ Upstream registers some tools only when FEATURES_ENABLED names their feature
 (cmd/features.go). The capture starts the server once with no feature, then
 once per feature that cmd/features.go knows, and records each tool only a
 feature registers with that feature's name (w5/m774), so the drift job checks
-gated tools too. DECLINED_FEATURES are not captured: what they change is a
-recorded non-goal. A feature that changes or drops a tool the server registers
+gated tools too. DECLINED_FEATURES are not captured: bex does not serve
+what they change. A feature that changes or drops a tool the server registers
 without it stops the capture, because the pin has no way to record that yet.
 
 Usage:
@@ -78,6 +78,10 @@ DECLINED_FEATURES = {
     # Detached and sleep steps and paused flow runs on the Workflows tools,
     # which bex declines (mcpKnownUpstreamOnly, .pm/DO_NOT_DO.md).
     "durability-2.1": "Render Workflows, a recorded non-goal",
+    # The tool list is the same with it on or off. bex follows the hosted
+    # server, which runs with it off (read live 2026-12-30, w6/500): capture
+    # it once that server infers a workspace.
+    "resource-workspace": "Render's hosted server runs with it off",
 }
 
 FEATURE_CONST = re.compile(r'^\s*(\w+)\s*=\s*"([^"]+)"', re.M)

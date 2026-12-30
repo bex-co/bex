@@ -24,6 +24,7 @@ import (
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -521,51 +522,99 @@ func (c activityChecker) Check(_ context.Context, _, relation, object string) (b
 	return relation != RelCanViewActivity || !slices.Contains(c.refused, strings.TrimPrefix(object, WorkspaceObjectPrefix)), nil
 }
 
-// w6/477: through AuthorizeVisibleAppAs a service the caller may not see
-// answers exactly what one that exists nowhere does, whatever that is in the
-// acting workspace, and one they may see and not read this way stays forbidden.
-func TestAuthorizeVisibleAppAsHidesAServiceTheCallerMayNotSee(t *testing.T) {
+// w6/477, w6/500: under WithUnseenAsMissing a service, a Postgres and a Key
+// Value the caller may not see answer exactly what one that exists nowhere
+// does, whatever that is in the acting workspace, and one they may see and not
+// read this way stays forbidden. Without the mark a foreign id is a 403.
+func TestWithUnseenAsMissingHidesWhatTheCallerMayNotSee(t *testing.T) {
+	const verb = "feature.List"
+	labels := func(workspace string) map[string]string { return map[string]string{LabelTenant: workspace} }
 	service := func(id, workspace string) *appv1alpha1.App {
 		a := sampleApp(CRName(workspace, id), workspace)
 		a.Labels[LabelAppID], a.Labels[LabelServiceName] = id, "the-"+id
 		return a
 	}
-	const verb = "feature.List"
+	objects := []client.Object{
+		service("srv-own", "tea-a"), service("srv-other", "tea-b"),
+		&appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-own", Namespace: "default", Labels: labels("tea-a")}},
+		&appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-other", Namespace: "default", Labels: labels("tea-b")}},
+		&appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-own", Namespace: "default", Labels: labels("tea-a")}},
+		&appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-other", Namespace: "default", Labels: labels("tea-b")}},
+	}
+	kinds := []struct {
+		prefix    string
+		missing   error
+		authorize func(*Base, context.Context, string) error
+	}{
+		{"srv-", ErrServiceNotFound, func(b *Base, ctx context.Context, id string) error {
+			_, err := b.AuthorizeAppAs(ctx, verb, RelCanViewActivity, id)
+			return err
+		}},
+		{"dpg-", missingPostgres.absent, func(b *Base, ctx context.Context, id string) error {
+			_, err := b.AuthorizeDatabaseAs(ctx, verb, RelCanViewActivity, id)
+			return err
+		}},
+		{"red-", missingKeyValue.absent, func(b *Base, ctx context.Context, id string) error {
+			_, err := b.AuthorizeKeyValueAs(ctx, verb, RelCanViewActivity, id)
+			return err
+		}},
+	}
+	missing := errors.New("the kind's own not found")
 	member, both := multiWorkspace{"identity-a": {"tea-a"}}, multiWorkspace{"identity-a": {"tea-a", "tea-b"}}
 	for _, tc := range []struct {
 		name      string
 		workspace multiWorkspace
 		authz     activityChecker
-		service   string
+		id        string // without its kind's prefix
+		named     string
+		unmarked  bool
 		want      error
 		rows      int
 	}{
-		{"own", member, activityChecker{}, "srv-own", nil, 0},
-		{"nowhere", member, activityChecker{}, "srv-nowhere", ErrServiceNotFound, 0},
-		{"another workspace's", member, activityChecker{}, "srv-other", ErrServiceNotFound, 1},
-		{"another workspace's, by name", member, activityChecker{}, "the-srv-other", ErrServiceNotFound, 1},
-		{"own, by a Billing member", member, activityChecker{refused: []string{"tea-a"}}, "srv-own", ErrForbidden, 1},
-		{"nowhere, to a Billing member", member, activityChecker{refused: []string{"tea-a"}}, "srv-nowhere", ErrForbidden, 1},
-		{"another workspace's, to a Billing member", member, activityChecker{refused: []string{"tea-a"}}, "srv-other", ErrForbidden, 2},
-		{"in a second workspace, by its Billing member", both, activityChecker{refused: []string{"tea-b"}}, "srv-other", ErrForbidden, 1},
-		{"while whether they may see it is unknown", both, activityChecker{refused: []string{"tea-b"}, down: true}, "srv-other", ErrAuthzUnavailable, 1},
+		{name: "own", workspace: member, id: "own"},
+		{name: "nowhere", workspace: member, id: "nowhere", want: missing},
+		{name: "another workspace's", workspace: member, id: "other", want: missing, rows: 1},
+		{name: "another workspace's, unmarked", workspace: member, id: "other", unmarked: true, want: ErrForbidden, rows: 1},
+		{name: "own, by a Billing member", workspace: member, authz: activityChecker{refused: []string{"tea-a"}}, id: "own", want: ErrForbidden, rows: 1},
+		{name: "nowhere, to a Billing member", workspace: member, authz: activityChecker{refused: []string{"tea-a"}}, id: "nowhere", want: ErrForbidden, rows: 1},
+		{name: "another workspace's, to a Billing member", workspace: member, authz: activityChecker{refused: []string{"tea-a"}}, id: "other", want: ErrForbidden, rows: 2},
+		{name: "in a second workspace, by its Billing member", workspace: both, authz: activityChecker{refused: []string{"tea-b"}}, id: "other", want: ErrForbidden, rows: 1},
+		{name: "while whether they may see it is unknown", workspace: both, authz: activityChecker{refused: []string{"tea-b"}, down: true}, id: "other", want: ErrAuthzUnavailable, rows: 1},
+		{name: "outside the workspace named", workspace: both, id: "other", named: "tea-a", want: missing, rows: 1},
+		{name: "outside the workspace named, to its Billing member", workspace: both, authz: activityChecker{refused: []string{"tea-a"}}, id: "other", named: "tea-a", want: ErrForbidden, rows: 2},
+		{name: "nowhere, to the named workspace's Billing member", workspace: both, authz: activityChecker{refused: []string{"tea-a"}}, id: "nowhere", named: "tea-a", want: ErrForbidden, rows: 1},
 	} {
-		sink := &recordingSink{}
-		b := &Base{
-			Client: fakeAppClient(service("srv-own", "tea-a"), service("srv-other", "tea-b")), Namespace: "default",
-			Workspace: tc.workspace, Authz: tc.authz, Audit: sink,
-		}
-		a, err := b.AuthorizeVisibleAppAs(actingCtx(), verb, RelCanViewActivity, tc.service)
-		if !errors.Is(err, tc.want) || (err == nil) != (a != nil) || (err != nil && err.Error() != tc.want.Error()) {
-			t.Errorf("%s: AuthorizeVisibleAppAs(%s) = %v, %v; want %v", tc.name, tc.service, a, err, tc.want)
-		}
-		if len(sink.events) != tc.rows {
-			t.Errorf("%s: recorded %+v, want %d denied rows", tc.name, sink.events, tc.rows)
-		}
-		for _, row := range sink.events {
-			if row.Verb != verb || row.Outcome != AuditDenied {
-				t.Errorf("%s: recorded %+v, want %s denied", tc.name, row, verb)
+		for _, kind := range kinds {
+			sink := &recordingSink{}
+			b := &Base{Client: fakeAppClient(objects...), Namespace: "default", Workspace: tc.workspace, Authz: tc.authz, Audit: sink}
+			ctx := actingCtx()
+			if tc.named != "" {
+				ctx = WithWorkspace(ctx, tc.named)
+			}
+			if !tc.unmarked {
+				ctx = WithUnseenAsMissing(ctx)
+			}
+			want := tc.want
+			if want == missing {
+				want = kind.missing
+			}
+			err := kind.authorize(b, ctx, kind.prefix+tc.id)
+			if !errors.Is(err, want) || (err != nil && err.Error() != want.Error()) {
+				t.Errorf("%s%s, %s: %v; want %v", kind.prefix, tc.id, tc.name, err, want)
+			}
+			if len(sink.events) != tc.rows {
+				t.Errorf("%s%s, %s: recorded %+v, want %d denied rows", kind.prefix, tc.id, tc.name, sink.events, tc.rows)
+			}
+			for _, row := range sink.events {
+				if row.Verb != verb || row.Outcome != AuditDenied {
+					t.Errorf("%s%s, %s: recorded %+v, want %s denied", kind.prefix, tc.id, tc.name, row, verb)
+				}
 			}
 		}
+	}
+	// A name is no typed id: another workspace's reads as nowhere's.
+	b := &Base{Client: fakeAppClient(objects...), Namespace: "default", Workspace: member, Authz: activityChecker{}}
+	if _, err := b.AuthorizeAppAs(WithUnseenAsMissing(actingCtx()), verb, RelCanViewActivity, "the-srv-other"); !errors.Is(err, ErrServiceNotFound) {
+		t.Errorf("another workspace's service by name = %v, want %v", err, ErrServiceNotFound)
 	}
 }

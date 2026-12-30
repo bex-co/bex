@@ -251,8 +251,7 @@ func TestDisksOfAServiceTheCallerCannotFindAreNone(t *testing.T) {
 		// A tool given an id says what it did not find
 		// (TestMCPAbsentIDNamesItsKind), whether another workspace holds it or
 		// none does.
-		if rows, refused := env.rowsOf(env.twin("list-disks"), validCase{params: map[string][]string{"serviceId": {id}}}, "MCP list_disks"); len(rows) != 0 ||
-			(refused != "NOT_FOUND: service not found" && !strings.HasPrefix(refused, "resource "+id+" was not found, so its workspace cannot be inferred.")) {
+		if rows, refused := env.rowsOf(env.twin("list-disks"), validCase{params: map[string][]string{"serviceId": {id}}}, "MCP list_disks"); len(rows) != 0 || refused != "NOT_FOUND: service not found" {
 			t.Errorf("MCP list_disks lists serviceId %q as %v %s, want its not-found", id, rows, refused)
 		}
 	}

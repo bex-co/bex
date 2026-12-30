@@ -127,7 +127,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// Authorize first, so a denied caller leaves its row; the As seam names
 		// the deploys.List audit verb the s.List call recorded instead of the
 		// closure's frame.
-		a, found := s.AuthorizeVisibleAppAs(ctx, "deploys.List", core.RelCanViewActivity, in.ServiceID)
+		a, found := s.AuthorizeAppAs(ctx, "deploys.List", core.RelCanViewActivity, in.ServiceID)
 		// The two arguments Render's tool forwards to its REST list answer that
 		// list's refusal, relayed, the cursor's first, and both before the
 		// service (read live 2026-12-28, w6/476, w6/477).
@@ -173,7 +173,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
 		d, err := s.Get(ctx, in.ServiceID, in.DeployID)
 		if err != nil {
-			return nil, renderDeploy{}, err
+			// Render's read names both ids, whichever it cannot find.
+			return nil, renderDeploy{}, mcputil.RelayedMissing(err,
+				"not found: deploy"+core.RepeatedID(" ", in.DeployID)+" for service"+core.RepeatedID(" ", in.ServiceID))
 		}
 		return nil, toRenderDeploy(d), nil
 	})

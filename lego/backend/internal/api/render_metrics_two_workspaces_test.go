@@ -64,14 +64,18 @@ func TestRenderMetricsReadRefusesResourcesOfTwoWorkspaces(t *testing.T) {
 		twoTeams  = "cannot query for services owned by more than one user or team"
 	)
 	now := currentHour()
+	members := coretest.Members{"client-1": {"tea-a", "tea-c"}, key: {"tea-a"}}
 	point := []metrics.MetricSeries{{Unit: "cpu", Points: []metrics.MetricPoint{{Timestamp: now.Add(-10 * time.Minute).Format(time.RFC3339), Value: 1}}}}
 	_, ownPG := censusDatastore("tea-a", "main", now.Add(-24*time.Hour))
 	otherKV, otherPG := censusDatastore("tea-c", "main", now.Add(-24*time.Hour))
 	h, srv := serverWith(t, &core.Base{
 		Client: fakeClient(tenantWebApp("tea-a", own, "api"), tenantWebApp("tea-a", sibling, "web"),
 			tenantWebApp("tea-c", other, "api"), tenantWebApp("tea-b", foreign, "api"), ownPG, otherPG, otherKV),
-		Namespace:   "default",
-		Workspace:   coretest.Members{"client-1": {"tea-a", "tea-c"}, key: {"tea-a"}},
+		Namespace: "default",
+		Workspace: members,
+		MemberWorkspaceIDs: func(_ context.Context, id core.Identity) ([]string, error) {
+			return members[id.Subject], nil
+		},
 		KeyCreators: coretest.KeyCreators{key: "client-1"},
 		KeyGrants:   &grantStore{grants: map[string]core.KeyGrant{key: core.AllKeyGrant()}},
 		Clock:       func() time.Time { return now },
@@ -212,8 +216,7 @@ func TestRenderMetricsReadRefusesResourcesOfTwoWorkspaces(t *testing.T) {
 	}
 
 	// GraphQL's reads refuse them in the same words, before their arguments.
-	// An MCP call that names no workspace is refused in Render's MCP server's
-	// own, before the tool runs.
+	// An MCP call that names no workspace is asked for one, before the tool runs.
 	gql := func(query string) string {
 		t.Helper()
 		body, _ := json.Marshal(map[string]string{"query": query})
@@ -231,7 +234,7 @@ func TestRenderMetricsReadRefusesResourcesOfTwoWorkspaces(t *testing.T) {
 	}
 	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "client-1", Method: core.MethodSession, Human: true})
 	args := map[string]any{"resource": []string{own, other}, "metricTypes": []string{"cpu_usage"}}
-	if failed, got := callResult(t, cs, "get_metrics", args); !failed || !strings.HasPrefix(got, "the resources in this call belong to different workspaces: ") {
-		t.Errorf("get_metrics %v = isError %v %q, want its two workspaces refused", args, failed, got)
+	if failed, got := callResult(t, cs, "get_metrics", args); !failed || got != renderNoWorkspaceFor("get_metrics") {
+		t.Errorf("get_metrics %v = isError %v %q, want the no-workspace sentence", args, failed, got)
 	}
 }

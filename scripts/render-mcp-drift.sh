@@ -19,7 +19,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pinned="$repo_root/lego/backend/internal/api/openapi/render-mcp-tools.json"
 capture="$repo_root/scripts/render-mcp-capture.py"
-expected_sha256="9758ec00e0cdf9cf8800fa1b92d49fa64ab0c5a34f7c194633e4ea6b243eed4a"
+expected_sha256="73895131b984c51c85379636e34dc8fbcfba7a2f6fd0505e829cc87750b3a556"
 ref="${RENDER_MCP_REF:-main}"
 
 if [[ ! -f "$pinned" ]]; then

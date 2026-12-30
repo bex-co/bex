@@ -109,7 +109,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// looks the service up (read live 2026-12-28, w6/453, w6/477). Each
 		// refusal is the same for every service. The service is authorized
 		// first all the same, so a denied caller leaves its row.
-		a, found := s.AuthorizeVisibleAppAs(ctx, "events.List", core.RelCanViewActivity, in.ServiceID)
+		a, found := s.AuthorizeAppAs(ctx, "events.List", core.RelCanViewActivity, in.ServiceID)
 		since, until, refusal := in.window()
 		if refusal == nil && core.CannotFind(found) {
 			refusal = datastoreRefusal(in.ServiceID)

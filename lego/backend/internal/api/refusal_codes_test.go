@@ -120,7 +120,8 @@ func (want codedRefusal) carries(got map[string]any) bool {
 // rewording a message can no longer change what the dashboard shows. Render CLI
 // users read the messages, so they are unchanged, except that a coded refusal
 // drops the sentinel prefix every coded error drops (`bad request: `,
-// `conflict: `), and MCP's text gains the `CODE: ` prefix. (The typed-phrase
+// `conflict: `), and MCP's text gains the `CODE: ` prefix, but where Render's
+// own tool relays its REST read's refusal (w6/500). (The typed-phrase
 // protected-environment refusal is gone since w8/187: a protected environment
 // asks for the Admin role, an ordinary 403.) REST carries the code only on a
 // bex-native route: one of Render's operations answers Render's own codes alone
@@ -139,6 +140,7 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 		body         string
 		want         codedRefusal
 		restMsg      string // REST's own message, when it is not want's
+		mcpMsg       string // MCP's, when it is Render's own answer, which carries no code
 		query, tool  string
 		args         map[string]any
 	}{{
@@ -169,18 +171,21 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 		name: "not found", method: http.MethodGet, path: "/v1/services/missing",
 		want:    codedRefusal{status: http.StatusNotFound, code: "NOT_FOUND", msg: "service not found"},
 		restMsg: "not found: service: missing",
+		mcpMsg:  "received response code 404: not found: service: missing",
 		query:   `{ service(id: "missing") { id } }`,
 		tool:    "get_service", args: map[string]any{"serviceId": "missing"},
 	}, {
 		name: "Postgres not found", method: http.MethodGet, path: "/v1/postgres/dpg-missing",
 		want:    codedRefusal{status: http.StatusNotFound, code: "NOT_FOUND", msg: "Postgres not found"},
 		restMsg: "not found: dpg-missing",
+		mcpMsg:  "received response code 404: not found: dpg-missing",
 		query:   `{ database(id: "dpg-missing") { id } }`,
 		tool:    "get_postgres", args: map[string]any{"postgresId": "dpg-missing"},
 	}, {
 		name: "Key Value not found", method: http.MethodGet, path: "/v1/key-value/red-missing",
 		want:    codedRefusal{status: http.StatusNotFound, code: "NOT_FOUND", msg: "Key Value not found"},
 		restMsg: "not found: redisDB: red-missing",
+		mcpMsg:  "received response code 404: not found: redisDB: red-missing",
 		query:   `{ keyValue(id: "red-missing") { id } }`,
 		tool:    "get_key_value", args: map[string]any{"keyValueId": "red-missing"},
 	}, {
@@ -269,7 +274,11 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 				if tc.tool == "" {
 					t.Skip("no MCP tool makes this refusal")
 				}
-				tc.want.onMCP(t, mcpSessionAs(t, srv, "dana"), tc.tool, tc.args)
+				want := tc.want
+				if tc.mcpMsg != "" {
+					want = codedRefusal{msg: tc.mcpMsg}
+				}
+				want.onMCP(t, mcpSessionAs(t, srv, "dana"), tc.tool, tc.args)
 			})
 		})
 	}

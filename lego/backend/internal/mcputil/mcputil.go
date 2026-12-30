@@ -171,9 +171,33 @@ func RelayedRefusal(err error) error {
 	return core.BadRequestSentence("received response code 400: " + err.Error())
 }
 
+// RelayedMissing is err, from finding the one resource a call names, as a tool
+// whose Render handler reads it by id answers it: a 404 is that read's own,
+// relayed, in the words of missing. Any other error stands. The hosted server
+// answers so whether a workspace is named, selected or neither (read live
+// 2026-12-30, w6/500).
+func RelayedMissing(err error, missing string) error {
+	if !errors.Is(err, core.ErrNotFound) {
+		return err
+	}
+	return RelayedRefusal(core.NotFoundSentence(missing))
+}
+
+// MissingService is Render's REST read of one service's 404 for id, which is
+// repeated when it is made of an id's characters (core.RepeatedID), as in the
+// two below.
+func MissingService(id string) string { return "not found: service" + core.RepeatedID(": ", id) }
+
+// MissingKeyValue is Render's REST read of one Key Value's 404 for id.
+func MissingKeyValue(id string) string { return "not found: redisDB" + core.RepeatedID(": ", id) }
+
+// MissingByID is Render's REST read of one Postgres's or Blueprint's 404 for
+// id, which names no kind.
+func MissingByID(id string) string { return "not found" + core.RepeatedID(": ", id) }
+
 // ServiceListRefusal is what a tool whose Render handler forwards a call to one
 // service's REST list answers before it lists, given found, from finding and
-// authorizing the service (core.AuthorizeVisibleAppAs), and arguments, from
+// authorizing the service (core.AuthorizeAppAs), and arguments, from
 // judging what that list judges before it looks the service up, each nil when
 // it passed. A refusal of the arguments is the same for every service, so it
 // takes the place of a service the caller cannot find or may not read and tells
@@ -226,10 +250,9 @@ func TruncatedNumber(n *float64) *int {
 var metricsResourceKinds = [...]ids.Kind{ids.Service, ids.CronJob, ids.Postgres, ids.KeyValue}
 
 // MetricsResourcePrefixKind reports the typed resource kind Render's
-// validateMetricsResourceWorkspace and resource-workspace inference recognize
-// by prefix (srv-, crn-, dpg-, red-). Shared by the MCP workspace gate and
-// get_metrics so both draw the exact same line between typed IDs and plain
-// service names (w37/008, w37/025).
+// validateMetricsResourceWorkspace recognizes by prefix (srv-, crn-, dpg-,
+// red-). Shared by the MCP workspace gate and get_metrics so both draw the
+// exact same line between typed IDs and plain service names (w37/008, w37/025).
 func MetricsResourcePrefixKind(id string) (ids.Kind, bool) {
 	for _, k := range metricsResourceKinds {
 		if p := k.Prefix(); len(id) > len(p) && id[len(p)] == '-' && strings.HasPrefix(id, p) {

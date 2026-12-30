@@ -3116,7 +3116,8 @@ func (s *Service) deployRegistration(ctx context.Context, req DeployRequest) (st
 // choice. Without one the id resolves its own workspace, so a caller who
 // belongs to several needs no ownerId, as Render's owner-less
 // GET /blueprints/{id} implies (w4/m169). A caller outside that workspace gets
-// the typed-id 403, audited once like any refusal (w5/m115).
+// the typed-id 403, audited once like any refusal (w5/m115), or, under
+// core.WithUnseenAsMissing, a Blueprint that exists nowhere.
 //
 // bpID may be the public exs- alias or the durable blp- key (w2/m269); the
 // returned id is always the storage form, which callers use for every lookup,
@@ -3155,7 +3156,12 @@ func (s *Service) resolveBlueprintScope(ctx context.Context, bpID, ownerID strin
 			return store.OwnerWorkspaces(s.Blueprints.BlueprintWorkspace(ctx, bpID))
 		}
 	}
-	ctx, err := s.ScopeByID(ctx, ownerID, owner)
+	var err error
+	if core.UnseenAsMissing(ctx) {
+		ctx, err = s.ScopeByVisibleID(ctx, ownerID, owner)
+	} else {
+		ctx, err = s.ScopeByID(ctx, ownerID, owner)
+	}
 	if err != nil {
 		return ctx, bpID, store.MapError(err)
 	}

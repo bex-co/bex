@@ -42,6 +42,11 @@ func (s *deployFilterStore) ListDeploys(_ context.Context, _ string, f store.Dep
 	return nil, nil
 }
 
+// GetDeploy finds none: the store holds no deploy.
+func (s *deployFilterStore) GetDeploy(context.Context, string, string) (store.Deploy, error) {
+	return store.Deploy{}, store.ErrNotFound
+}
+
 // TestRenderMCPListDeploysRelaysItsRESTListsRefusals is Render's live read of
 // its MCP server's list_deploys (2026-12-28, w6/476) through the composed
 // server. The handler reads `limit` as Go's int(v), so a fraction is dropped

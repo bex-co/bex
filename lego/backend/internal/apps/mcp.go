@@ -1303,7 +1303,10 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Name:        "get_service",
 		Title:       "Get service details",
 		Description: "Get details about a specific service by id.",
-	}, s.serviceTool(s.Get))
+	}, s.serviceTool(func(ctx context.Context, id string) (AppView, error) {
+		v, err := s.Get(ctx, id)
+		return v, mcputil.RelayedMissing(err, mcputil.MissingService(id))
+	}))
 
 	// Without a published egress set (ADR125 D2) the answer is the tenant node
 	// pool's external IPs, which change as nodes join and leave.

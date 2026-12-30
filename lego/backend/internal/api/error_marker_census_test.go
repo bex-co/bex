@@ -203,24 +203,6 @@ func TestListRefusalsNeverRepeatTheValue(t *testing.T) {
 	staleMarkerListings(t, "listMarkerUnreached", listMarkerUnreached, unreached)
 }
 
-// inferredNotFoundEcho is Render's inferredWorkspace not-found sentence,
-// which names the id the call gave (render-mcp-server #292,
-// errInferredResourceNotFound).
-const inferredNotFoundEcho = "Render's inferredWorkspace sentence names the id, word for word (errInferredResourceNotFound)"
-
-// deadIDMarkerEchoes is every by-id read whose refusal may repeat the id,
-// keyed "<surface> <verb> | <argument>", with why.
-var deadIDMarkerEchoes = map[string]string{
-	"MCP get_blueprint | blueprintId":             inferredNotFoundEcho,
-	"MCP get_key_value | keyValueId":              inferredNotFoundEcho,
-	"MCP get_key_value_logs | keyValueId":         inferredNotFoundEcho,
-	"MCP get_postgres | postgresId":               inferredNotFoundEcho,
-	"MCP get_postgres_ip_allow_list | postgresId": inferredNotFoundEcho,
-	"MCP get_postgres_logs | postgresId":          inferredNotFoundEcho,
-	"MCP get_postgres_recovery_info | postgresId": inferredNotFoundEcho,
-	"MCP get_postgres_sizes | postgresId":         inferredNotFoundEcho,
-}
-
 // deadIDMarkerUnreached is every by-id read that answers the marker id with no
 // refusal to inspect, or before it judges the id, keyed as above, with why.
 var deadIDMarkerUnreached = map[string]string{
@@ -248,13 +230,10 @@ var deadIDMarkerUnreached = map[string]string{
 // one path parameter.
 func TestDeadIDRefusalsNeverRepeatTheID(t *testing.T) {
 	env := newCensusEnv(t)
-	echoed, unreached := map[string]bool{}, map[string]bool{}
+	unreached := map[string]bool{}
 	judge := func(key string, a answer) {
 		if a.refused && repeatsMarker(a.raw) {
-			echoed[key] = true
-			if deadIDMarkerEchoes[key] == "" {
-				t.Errorf("%s: the refusal repeats the id: %s", key, a.raw)
-			}
+			t.Errorf("%s: the refusal repeats the id: %s", key, a.raw)
 		}
 		if !a.refused || markerUnjudged.MatchString(a.message) {
 			unreached[key] = true
@@ -307,7 +286,6 @@ func TestDeadIDRefusalsNeverRepeatTheID(t *testing.T) {
 	if swept < 50 {
 		t.Fatalf("only %d by-id reads swept: did the schema, tools/list or the pinned spec stop loading?", swept)
 	}
-	staleMarkerListings(t, "deadIDMarkerEchoes", deadIDMarkerEchoes, echoed)
 	staleMarkerListings(t, "deadIDMarkerUnreached", deadIDMarkerUnreached, unreached)
 }
 

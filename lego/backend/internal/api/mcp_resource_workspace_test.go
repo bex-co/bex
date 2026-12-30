@@ -55,11 +55,11 @@ func renderResourceWorkspace(owner, named string) string {
 
 const (
 	firstServiceID     = "srv-d4f1rst0000000000000"
-	secondServiceID    = "srv-d4s3cond00000000000"
+	secondServiceID    = "srv-d4s3cond000000000000"
 	secondCronID       = "crn-d0ibji4funbc73fd4h30"
-	secondPostgresID   = "dpg-d4s3cond00000000000"
-	secondKeyValueID   = "red-d4s3cond00000000000"
-	secondBlueprintKey = "blp-d4s3cond00000000000"
+	secondPostgresID   = "dpg-d4s3cond000000000000"
+	secondKeyValueID   = "red-d4s3cond000000000000"
+	secondBlueprintKey = "blp-d4s3cond000000000000"
 )
 
 // appWithID is appWithOwnerLabel with the srv- id label a store-managed

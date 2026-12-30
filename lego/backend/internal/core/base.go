@@ -1785,28 +1785,53 @@ func (b *Base) AuthorizeAppAs(ctx context.Context, verb, relation, name string) 
 	return b.authorizeApp(ctx, verb, relation, name)
 }
 
-// AuthorizeVisibleAppAs is AuthorizeAppAs where a service the caller may not
-// see answers as one that exists nowhere does, so a tool that names a missing
-// service in its answer is no existence oracle (w6/477). A service the caller
-// may see and not read this way (a Billing member's own, for its activity)
-// stays forbidden. Each denial leaves its row: the hidden service's own
-// workspace's, then the acting one's, which a missing service is asked of.
-func (b *Base) AuthorizeVisibleAppAs(ctx context.Context, verb, relation, name string) (*appv1alpha1.App, error) {
-	a, err := b.authorizeApp(ctx, verb, relation, name)
-	if !IsRoleRefusal(err) {
-		return a, err
+type unseenAsMissingKey struct{}
+
+// WithUnseenAsMissing marks ctx for a caller that must not learn of a resource
+// they may not see: a by-id verb then answers a service, a Postgres, a Key
+// Value or a Blueprint held where they cannot view it as one that exists
+// nowhere, in place of the typed-id 403 ADR072 #8 keeps on REST and GraphQL.
+// The MCP gate marks every tool call (w6/500). A resource the caller may see
+// and not act on this way (a Billing member's own service, for its activity)
+// stays forbidden.
+func WithUnseenAsMissing(ctx context.Context) context.Context {
+	return context.WithValue(ctx, unseenAsMissingKey{}, true)
+}
+
+// UnseenAsMissing reports whether WithUnseenAsMissing marked ctx.
+func UnseenAsMissing(ctx context.Context) bool {
+	marked, _ := ctx.Value(unseenAsMissingKey{}).(bool)
+	return marked
+}
+
+// hideUnseen is refused, relation's answer on the resource target names, as a
+// ctx marked by WithUnseenAsMissing answers it. view reads whether the caller
+// may see the resource. For one they may not, and for one outside the
+// workspace the request names, relation is asked of the acting workspace, as
+// it is for a resource that exists nowhere, and absent answers a caller who
+// holds it there. Each denial leaves its row: the hidden resource's own
+// workspace's, then the acting one's.
+func (b *Base) hideUnseen(ctx context.Context, verb, relation, target string, refused, absent error, view func() error) error {
+	if !UnseenAsMissing(ctx) {
+		return refused
 	}
-	switch _, hidden := b.GetApp(ctx, RelCanView, name); {
-	case hidden == nil || errors.Is(hidden, ErrNotFound):
-		return nil, err
-	case !IsRoleRefusal(hidden):
-		return nil, hidden // an outage: whether the caller may see it is unknown
+	switch {
+	case errors.Is(refused, ErrNotInNamedWorkspace):
+	case IsRoleRefusal(refused):
+		switch hidden := view(); {
+		case hidden == nil || errors.Is(hidden, ErrNotFound):
+			return refused
+		case !IsRoleRefusal(hidden):
+			return hidden // an outage: whether the caller may see it is unknown
+		}
+	default:
+		return refused
 	}
 	object, actingErr := b.callerWorkspace(ctx)
-	if err := b.authorizeAndAudit(ctx, relation, object, ServiceTarget(name), verb, actingErr); err != nil {
-		return nil, err
+	if err := b.authorizeAndAudit(ctx, relation, object, target, verb, actingErr); err != nil {
+		return err
 	}
-	return nil, missingApp(ctx, name).absent
+	return absent
 }
 
 // authorizeApp is the body AuthorizeApp and AuthorizeAppAs share. verb is a
@@ -1821,7 +1846,11 @@ func (b *Base) AuthorizeVisibleAppAs(ctx context.Context, verb, relation, name s
 func (b *Base) authorizeApp(ctx context.Context, verb, relation, name string) (*appv1alpha1.App, error) {
 	a, err := b.resolveAuthorizedApp(ctx, verb, relation, name)
 	if err != nil {
-		return nil, missingApp(ctx, name).name(err)
+		none := missingApp(ctx, name)
+		return nil, b.hideUnseen(ctx, verb, relation, ServiceTarget(name), none.name(err), none.absent, func() error {
+			_, err := b.GetApp(ctx, RelCanView, name)
+			return err
+		})
 	}
 	if err := NotFoundIfDeleting(a); err != nil {
 		return nil, err
@@ -2293,7 +2322,9 @@ func authorizeDatastore[PT client.Object](b *Base, ctx context.Context, none mis
 	}
 	object, resolveErr := b.resourceWorkspace(ctx, obj.GetLabels())
 	if err := b.authorizeAndAudit(ctx, relation, object, target, verb, resolveErr); err != nil {
-		return zero, none.name(err)
+		return zero, b.hideUnseen(ctx, verb, relation, target, none.name(err), none.absent, func() error {
+			return b.AuthorizeLabeled(ctx, RelCanView, obj.GetLabels())
+		})
 	}
 	return obj, nil
 }

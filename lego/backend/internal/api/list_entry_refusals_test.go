@@ -302,14 +302,14 @@ func TestGenerateBlueprintExportsAReplicaWithItsPrimary(t *testing.T) {
 	}
 }
 
-// An export that names no workspace answers an id of one the caller is not in
-// 403, as every by-id read does (ADR072 § By-id resolution matrix). It names
-// the entry too, and says nothing of whether that Postgres has the replica.
+// An MCP export that names no workspace answers an id of one the caller is not
+// in as one that exists nowhere (w6/500). It names the entry, and says nothing
+// of whether that Postgres has the replica.
 func TestGenerateBlueprintNamesAForeignEntryWithNoWorkspaceNamed(t *testing.T) {
 	h := newListEntryHarness(t)
-	for _, id := range []string{h.foreignPostgres, core.ReadReplicaID(h.foreignPostgres, "r1"), core.ReadReplicaID(h.foreignPostgres, "gone")} {
+	for _, id := range []string{h.foreignPostgres, core.ReadReplicaID(h.foreignPostgres, "r1"), core.ReadReplicaID(h.foreignPostgres, "gone"), nowherePostgresID} {
 		got := h.tool("generate_blueprint", map[string]any{"postgresIds": []string{h.postgres, id}})
-		if want := "FORBIDDEN: postgresIds[1]: forbidden"; got.detail != want {
+		if want := "NOT_FOUND: postgresIds[1]: Postgres not found"; got.detail != want {
 			t.Errorf("export of %s = %q, want %q", id, got.detail, want)
 		}
 	}

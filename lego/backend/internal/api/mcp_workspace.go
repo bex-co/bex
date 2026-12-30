@@ -160,15 +160,20 @@ func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Conte
 // (w37/m946) — failing closed in Render's words if the session store cannot be
 // read — held to what Render's handlers check of it rather than to Resolve's
 // check of a named one (requireCallResource, canAccessCallWorkspace, w37/m990).
-// With no selection, a read-only tool infers the workspace from the resources
-// the call names (gate.inferredWorkspace, render-mcp-server #292, w37/023)
-// without saving it, unless the tool answers a missing one itself
-// (mcpAnswersMissingService); otherwise the call runs only if the caller has a
-// sole workspace (gate.requireSoleWorkspace), as Render's Resolve orders them.
+// With no selection, the call runs only if the caller has a sole workspace
+// (gate.requireSoleWorkspace) or the tool needs none (mcpWorkspaceFreeTools).
+// No resource the call names stands in for the choice: render-mcp-server infers
+// a read-only tool's workspace from one only behind its resource-workspace flag
+// (#292), which Render's hosted server leaves off (read live 2026-12-30,
+// w6/500).
 // A caller-scoped tool (one that answers about the caller rather than a
 // workspace) passes straight through, as does any request shape that isn't a
 // tool call; list_workspaces then selects a sole listed workspace for the
 // session, as Render's does.
+//
+// Every tool answers a service, a datastore or a Blueprint the caller may not
+// see as one that exists nowhere (core.WithUnseenAsMissing), so the 404 those
+// by-id tools relay sorts no id from another.
 //
 // The order is capability before existence on every path: the scope check runs
 // before the workspace is bound or validated, so a narrowed token reads
@@ -200,6 +205,7 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 	if _, bad := invalidMCPText(call.Params.Name, call.Params.Arguments); bad {
 		return mcpCallError(ctx, core.NewInvalidTextError("argument")), nil
 	}
+	ctx = core.WithUnseenAsMissing(ctx)
 	if _, callerScoped := mcpCallerScopedTools[call.Params.Name]; callerScoped {
 		ctx = mcpMarkCloudAgentsToolset(ctx, call.Params.Name)
 		result, err := next(ctx, method, req)
@@ -224,8 +230,7 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 		if selected != "" {
 			if free {
 				// Render's Resolve returns immediately when the session has a
-				// workspace selected (skipping inference) and workspace-free
-				// handlers ignore the selection.
+				// workspace selected, and workspace-free handlers ignore it.
 				return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
 			}
 			workspaceID = selected
@@ -245,17 +250,6 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 			ctx = mcputil.WithNamedWorkspace(ctx)
 		}
 		return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
-	}
-	_, answersMissing := mcpAnswersMissingService[call.Params.Name]
-	if info, ok := gate.registry.lookup(ctx, call); ok && info.readOnly && !answersMissing {
-		inferred, err := gate.inferredWorkspace(ctx, resolved.Params.Arguments, info.resourceIsString)
-		if err != nil {
-			return mcpCallError(ctx, err), nil
-		}
-		if inferred != "" {
-			ctx = core.WithWorkspace(ctx, inferred)
-			return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
-		}
 	}
 	if err := gate.requireSoleWorkspace(ctx, call.Params.Name); err != nil {
 		if _, readsFirst := mcpReadBeforeWorkspace[call.Params.Name]; !readsFirst {
@@ -370,12 +364,9 @@ type mcpPreWorkspaceLookup struct {
 	trim bool
 }
 
-// mcpLookupBeforeWorkspace is Render's write tools that look their resource up
-// first, and list_environment_variables. The read-only tools infer the
-// workspace from the id first (gate.inferredWorkspace, w37/023), which answers
-// for every id it looks up, so get_blueprint is not here and
-// list_environment_variables reaches the table only with a value inference
-// skips: a wfl- id or a bex service name.
+// mcpLookupBeforeWorkspace is Render's tools that look their resource up first.
+// The two that only read, list_environment_variables and get_blueprint, were
+// read live on the hosted server (2026-12-30, w6/500).
 var mcpLookupBeforeWorkspace = map[string]mcpPreWorkspaceLookup{
 	"run_cron_job":                 {arg: "serviceId"},               // service/repo.go getCronJob
 	"cancel_cron_job_run":          {arg: "serviceId"},               // service/repo.go getCronJob
@@ -384,6 +375,7 @@ var mcpLookupBeforeWorkspace = map[string]mcpPreWorkspaceLookup{
 	"list_environment_variables":   {arg: "serviceId", trim: true},   // service/tools.go listEnvVars, repo.go ListEnvVarKeys
 	"update_environment_variables": {arg: "serviceId", trim: true},   // service/tools.go ListEnvVars (!replace), repo.go UpdateEnvVars; bex trims in updateEnvVarsServiceID
 	"trigger_deploy":               {arg: "serviceId"},               // deploy/repo.go TriggerDeploy
+	"get_blueprint":                {arg: "blueprintId", trim: true}, // blueprint/id.go, repo.go RetrieveBlueprintAndCheckWorkspace
 	"plan_blueprint":               {arg: "blueprintId", trim: true}, // blueprint/id.go, repo.go CheckBlueprintWorkspace
 	"approve_blueprint":            {arg: "blueprintId", trim: true}, // blueprint/id.go, repo.go CheckBlueprintWorkspace
 	"update_blueprint":             {arg: "blueprintId", trim: true}, // blueprint/id.go, repo.go RetrieveBlueprintAndCheckWorkspace
@@ -476,21 +468,16 @@ func (o mcpWorkspaceGate) checkViewableOwner(ctx context.Context, owner string) 
 
 // mcpLookupNotFoundRefusal is Render's API lookup 404 as tool's handler
 // answers it (render-mcp-server 7466ded, pkg/client/client.go
-// ErrorFromResponse: "received response code 404: <REST message>").
-// update_blueprint wraps the Blueprint lookup error in pkg/blueprint/tools.go:208.
-// A bex service name list_environment_variables names is a value Render's
-// resource-workspace inference looks up before the handler runs (#292,
-// pkg/workspace/tools.go isServiceLookupID), so it answers inference's
-// not-found sentence; a wfl- id, which inference skips, answers the handler's.
+// ErrorFromResponse): the tools of each kind read the same REST route,
+// GET /services/{id} or GET /blueprints/{id}, whose answers get_service and
+// get_blueprint relay (read live 2026-12-30, w6/500). update_blueprint wraps
+// the Blueprint's in pkg/blueprint/tools.go:208.
 func mcpLookupNotFoundRefusal(tool, arg, id string) error {
-	if tool == "list_environment_variables" && isServiceLookupID(id) {
-		return errInferredResourceNotFound(id)
-	}
-	msg := core.ErrNotFound.Error()
+	missing := mcputil.MissingService(id)
 	if arg == "blueprintId" {
-		msg = core.NotFound("blueprint").Error()
+		missing = mcputil.MissingByID(id)
 	}
-	err := fmt.Errorf("received response code 404: %s", msg)
+	err := mcputil.RelayedRefusal(core.NotFoundSentence(missing))
 	if tool == "update_blueprint" {
 		return fmt.Errorf("The Blueprint could not be retrieved: %w. This call did not update it or start planning.", err)
 	}
@@ -552,18 +539,6 @@ var mcpWorkspaceFreeTools = map[string]struct{}{
 	"get_postgres":          {},
 	"get_key_value":         {},
 	"query_render_postgres": {},
-}
-
-// mcpAnswersMissingService are the workspace-free tools that answer a service
-// they cannot find in the words of the REST list Render's handler forwards
-// them to, after the refusals of their other arguments. Render's server answers
-// so with no workspace selected too (read live 2026-12-28, w6/477), so with
-// none to run in they skip resource-workspace inference, whose own not-found
-// sentence would come first: an id finds its service in any of the caller's
-// workspaces without it.
-var mcpAnswersMissingService = map[string]struct{}{
-	"list_deploys": {},
-	"list_events":  {},
 }
 
 // requireSoleWorkspace is Render's sole-workspace rule (render-mcp-server
@@ -678,17 +653,6 @@ func pythonRepr(s string) string {
 	return b.String()
 }
 
-// mcpToolInfo records the per-tool metadata mcpBindCallWorkspace and
-// bexArgumentRefusal read from the server's own tools/list once per server: the
-// tool as registered, whether it is read-only (Annotations.ReadOnlyHint, which
-// governs resource-workspace inference) and whether its `resource` property is
-// a string rather than an array (only bex's get_datastore_metrics legacy alias).
-type mcpToolInfo struct {
-	tool             *mcp.Tool
-	readOnly         bool
-	resourceIsString bool
-}
-
 // mcpToolRegistry is the set of tools the server registers, which the SDK keeps
 // to itself. It is read once, through the server's own tools/list (list is the
 // handler inside the workspace gate), the first time a call needs it: no tool
@@ -698,10 +662,10 @@ type mcpToolInfo struct {
 type mcpToolRegistry struct {
 	list  mcp.MethodHandler
 	once  sync.Once
-	tools map[string]mcpToolInfo
+	tools map[string]*mcp.Tool
 }
 
-func (r *mcpToolRegistry) load(ctx context.Context, call *mcp.CallToolRequest) map[string]mcpToolInfo {
+func (r *mcpToolRegistry) load(ctx context.Context, call *mcp.CallToolRequest) map[string]*mcp.Tool {
 	if r == nil || call.Session == nil {
 		return nil
 	}
@@ -722,19 +686,15 @@ func (r *mcpToolRegistry) registered(ctx context.Context, call *mcp.CallToolRequ
 	return ok
 }
 
-// lookup returns the registered tool's metadata, or false when the registry
-// could not be read (fail closed: no resource-workspace inference).
-func (r *mcpToolRegistry) lookup(ctx context.Context, call *mcp.CallToolRequest) (mcpToolInfo, bool) {
-	tools := r.load(ctx, call)
-	if tools == nil {
-		return mcpToolInfo{}, false
-	}
-	info, ok := tools[call.Params.Name]
-	return info, ok
+// lookup returns the tool call names as registered, or false when it is not
+// or the registry could not be read.
+func (r *mcpToolRegistry) lookup(ctx context.Context, call *mcp.CallToolRequest) (*mcp.Tool, bool) {
+	tool, ok := r.load(ctx, call)[call.Params.Name]
+	return tool, ok
 }
 
-func (r *mcpToolRegistry) read(ctx context.Context, session *mcp.ServerSession) map[string]mcpToolInfo {
-	tools := map[string]mcpToolInfo{}
+func (r *mcpToolRegistry) read(ctx context.Context, session *mcp.ServerSession) map[string]*mcp.Tool {
+	tools := map[string]*mcp.Tool{}
 	params := &mcp.ListToolsParams{}
 	for {
 		result, err := r.list(ctx, "tools/list", &mcp.ListToolsRequest{Session: session, Params: params})
@@ -744,11 +704,7 @@ func (r *mcpToolRegistry) read(ctx context.Context, session *mcp.ServerSession) 
 		}
 		for _, tool := range listed.Tools {
 			if tool != nil {
-				tools[tool.Name] = mcpToolInfo{
-					tool:             tool,
-					readOnly:         tool.Annotations != nil && tool.Annotations.ReadOnlyHint,
-					resourceIsString: toolResourceIsString(tool),
-				}
+				tools[tool.Name] = tool
 			}
 		}
 		if listed.NextCursor == "" {
@@ -756,40 +712,6 @@ func (r *mcpToolRegistry) read(ctx context.Context, session *mcp.ServerSession) 
 		}
 		params = &mcp.ListToolsParams{Cursor: listed.NextCursor}
 	}
-}
-
-func toolResourceIsString(tool *mcp.Tool) bool {
-	if tool == nil || tool.InputSchema == nil {
-		return false
-	}
-	// Encoding each schema only to find no such property was most of what
-	// reading the registry cost.
-	if schema, ok := tool.InputSchema.(*jsonschema.Schema); ok && schema.Properties["resource"] == nil {
-		return false
-	}
-	raw, err := json.Marshal(tool.InputSchema)
-	if err != nil {
-		return false
-	}
-	var schema struct {
-		Properties map[string]struct {
-			Type any `json:"type"`
-		} `json:"properties"`
-	}
-	if json.Unmarshal(raw, &schema) != nil {
-		return false
-	}
-	prop, ok := schema.Properties["resource"]
-	if !ok {
-		return false
-	}
-	if prop.Type == "string" {
-		return true
-	}
-	if types, ok := prop.Type.([]any); ok {
-		return slices.Contains(types, any("string")) && !slices.Contains(types, any("array"))
-	}
-	return false
 }
 
 // requireCallResource holds the resource a call names to the workspace it
@@ -968,9 +890,9 @@ func isServiceLookupID(id string) bool {
 		!strings.HasPrefix(id, "bds-")
 }
 
-// isServiceLookupValue reports whether a trimmed serviceId is a typed ID that
-// resource-workspace inference looks up rather than a plain bex service name
-// (a bex extension that is not globally unique across workspaces).
+// isServiceLookupValue reports whether a trimmed serviceId is a typed ID rather
+// than a plain bex service name (a bex extension that is not globally unique
+// across workspaces).
 func isServiceLookupValue(id string) bool {
 	if strings.HasPrefix(id, "srv-") || strings.HasPrefix(id, "crn-") {
 		return true
@@ -979,133 +901,7 @@ func isServiceLookupValue(id string) bool {
 	return isID
 }
 
-// maxInferredResources is Render's cap on resources inspected by
-// inferredWorkspace (render-mcp-server pkg/workspace/tools.go, #292).
-const maxInferredResources = 10
-
 type mcpOwnerLookup func(context.Context, string) (string, error)
-
-// inferredWorkspace is Render's resource-workspace inference
-// (render-mcp-server #292 / 5a70a99, pkg/workspace/tools.go inferredWorkspace):
-// for a read-only tool call with no workspaceId and no selected session
-// workspace, return the single viewable workspace that owns every resource the
-// call names, "" if there is nothing it can infer from, or Render's error
-// sentence naming the resource and the fix.
-//
-// In store-off mode (base == nil || base.Workspace == nil) there are no
-// workspaces to infer from, so it returns "", nil. Every found owner is checked
-// against core.Base.CheckViewableWorkspace: an unviewable workspace reads as
-// not found (never revealing cross-tenant existence), and ErrAuthzUnavailable
-// fails closed with Render's lookup-error sentence. Render Workflows (wfl- and
-// workflowId) are a recorded non-goal (.pm/DO_NOT_DO.md) and fall through as
-// unknown prefixes.
-func (o mcpWorkspaceGate) inferredWorkspace(ctx context.Context, arguments json.RawMessage, resourceIsString bool) (string, error) {
-	if o.base == nil || o.base.Workspace == nil || len(arguments) == 0 {
-		return "", nil
-	}
-	var args map[string]json.RawMessage
-	if json.Unmarshal(arguments, &args) != nil {
-		return "", nil
-	}
-	type namedResource struct {
-		id     string
-		kind   string
-		lookup mcpOwnerLookup
-	}
-	var named []namedResource
-	for _, param := range []struct {
-		name   string
-		kind   string
-		lookup mcpOwnerLookup
-	}{
-		{"serviceId", "service", o.service},
-		{"postgresId", "postgres", o.base.DatabaseWorkspace},
-		{"keyValueId", "key value store", o.base.KeyValueWorkspace},
-		{"blueprintId", "blueprint", o.blueprint},
-	} {
-		raw, ok := args[param.name]
-		if !ok {
-			continue
-		}
-		id, err := decodeMCPStringParam(raw, param.name)
-		if err != nil {
-			return "", err
-		}
-		trimmed := strings.TrimSpace(id)
-		if param.name == "serviceId" {
-			if !isServiceLookupID(trimmed) || !isServiceLookupValue(trimmed) {
-				return "", nil
-			}
-		} else if trimmed == "" {
-			return "", nil
-		}
-		named = append(named, namedResource{id: trimmed, kind: param.kind, lookup: param.lookup})
-	}
-
-	var resourceIDs []string
-	if raw, ok := args["resource"]; ok {
-		if resourceIsString {
-			id, err := decodeMCPStringParam(raw, "resource")
-			if err != nil {
-				return "", err
-			}
-			resourceIDs = append(resourceIDs, id)
-		} else {
-			list, err := decodeMCPStringArrayParam(raw, "resource")
-			if err != nil {
-				return "", err
-			}
-			resourceIDs = append(resourceIDs, list...)
-		}
-	}
-	if raw, ok := args["resourceId"]; ok {
-		id, err := decodeMCPStringParam(raw, "resourceId")
-		if err != nil {
-			return "", err
-		}
-		resourceIDs = append(resourceIDs, id)
-	}
-	// Resource array entries and resourceId are kept untrimmed, matching Render
-	// (#292): logs and metrics send them untrimmed, so a leading space is an
-	// unknown prefix (no lookup) and a trailing space fails as not found.
-	for _, id := range resourceIDs {
-		kind, lookup := o.prefixOwnerLookup(id)
-		if lookup == nil {
-			return "", nil
-		}
-		named = append(named, namedResource{id: id, kind: kind, lookup: lookup})
-	}
-	if len(named) == 0 {
-		return "", nil
-	}
-	if len(named) > maxInferredResources {
-		return "", errTooManyInferredResources(len(named))
-	}
-
-	var workspaceID, firstID string
-	for _, res := range named {
-		ownerID, err := res.lookup(ctx, res.id)
-		if err != nil {
-			return "", errInferredLookupFailed(res.id, res.kind, err)
-		}
-		if ownerID != "" {
-			if err := o.base.CheckViewableWorkspace(ctx, ownerID); err != nil {
-				if errors.Is(err, core.ErrAuthzUnavailable) {
-					return "", errInferredLookupFailed(res.id, res.kind, err)
-				}
-				ownerID = ""
-			}
-		}
-		if ownerID == "" {
-			return "", errInferredResourceNotFound(res.id)
-		}
-		if workspaceID != "" && ownerID != workspaceID {
-			return "", errInferredResourcesInDifferentWorkspaces(firstID, workspaceID, res.id, ownerID)
-		}
-		workspaceID, firstID = ownerID, res.id
-	}
-	return workspaceID, nil
-}
 
 func decodeMCPStringParam(raw json.RawMessage, param string) (string, error) {
 	var v string
@@ -1115,39 +911,20 @@ func decodeMCPStringParam(raw json.RawMessage, param string) (string, error) {
 	return v, nil
 }
 
-func decodeMCPStringArrayParam(raw json.RawMessage, param string) ([]string, error) {
-	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return nil, core.BadRequestSentence(fmt.Sprintf("parameter %s is not a valid array", param))
-	}
-	var items []json.RawMessage
-	if json.Unmarshal(raw, &items) != nil {
-		return nil, core.BadRequestSentence(fmt.Sprintf("parameter %s is not a valid array", param))
-	}
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		var s string
-		if bytes.Equal(bytes.TrimSpace(item), []byte("null")) || json.Unmarshal(item, &s) != nil {
-			return nil, core.BadRequestSentence(fmt.Sprintf("parameter %s is not of expected type", param))
-		}
-		out = append(out, s)
-	}
-	return out, nil
-}
-
-func (o mcpWorkspaceGate) prefixOwnerLookup(resourceID string) (string, mcpOwnerLookup) {
+func (o mcpWorkspaceGate) prefixOwnerLookup(resourceID string) mcpOwnerLookup {
 	kind, ok := mcputil.MetricsResourcePrefixKind(resourceID)
 	if !ok {
-		return "", nil
+		return nil
 	}
 	switch {
 	case ids.IsServiceKind(kind):
-		return "service", o.service
+		return o.service
 	case kind == ids.Postgres:
-		return "postgres", o.base.DatabaseWorkspace
+		return o.base.DatabaseWorkspace
 	case kind == ids.KeyValue:
-		return "key value store", o.base.KeyValueWorkspace
+		return o.base.KeyValueWorkspace
 	}
-	return "", nil
+	return nil
 }
 
 // workspaceOf reads which workspace holds the resource arg names, as Render's
@@ -1167,7 +944,7 @@ func (o mcpWorkspaceGate) workspaceOf(ctx context.Context, arg, id string) (stri
 	case "blueprintId":
 		return o.blueprint(ctx, strings.TrimSpace(id))
 	case "resourceId":
-		if _, lookup := o.prefixOwnerLookup(id); lookup != nil {
+		if lookup := o.prefixOwnerLookup(id); lookup != nil {
 			return lookup(ctx, id)
 		}
 	}
@@ -1200,40 +977,6 @@ func (o mcpWorkspaceGate) blueprint(ctx context.Context, id string) (string, err
 func errSessionWorkspaceRead(err error) error {
 	return fmt.Errorf("could not read the session's selected workspace: %w. "+
 		"Retry the call, or pass the `workspaceId` the user confirmed", core.MCPError(err))
-}
-
-// errTooManyInferredResources is Render's inferredWorkspace cap refusal word
-// for word (render-mcp-server #292, pkg/workspace/tools.go:242-244).
-func errTooManyInferredResources(count int) error {
-	return fmt.Errorf("this call names %d resources, but the workspace can only be inferred from at most %d. "+
-		"Split the call into smaller batches, or pass the `workspaceId` the user confirmed",
-		count, maxInferredResources)
-}
-
-// errInferredLookupFailed is Render's inferredWorkspace lookup failure word for
-// word (render-mcp-server #292, pkg/workspace/tools.go:251-252), wrapping
-// core.MCPError so raw store internals stay server-side.
-func errInferredLookupFailed(id, kind string, err error) error {
-	return fmt.Errorf("could not look up %s to infer its workspace: %s %s: %w. "+
-		"Check that the ID is correct and that the user's account can access it",
-		id, kind, id, core.MCPError(err))
-}
-
-// errInferredResourceNotFound is Render's inferredWorkspace not-found error
-// word for word (render-mcp-server #292, pkg/workspace/tools.go:255-257).
-func errInferredResourceNotFound(id string) error {
-	return fmt.Errorf("resource %s was not found, so its workspace cannot be inferred. "+
-		"The ID is probably wrong: look it up again with the matching list tool (for example "+
-		"`list_services`) instead of reusing or guessing an ID", id)
-}
-
-// errInferredResourcesInDifferentWorkspaces is Render's inferredWorkspace
-// mismatch error word for word (render-mcp-server #292, pkg/workspace/tools.go:260-262).
-func errInferredResourcesInDifferentWorkspaces(firstID, firstWorkspace, secondID, secondWorkspace string) error {
-	return fmt.Errorf("the resources in this call belong to different workspaces: %s is in %s, "+
-		"but %s is in %s. One tool call can only act on one workspace. Check that every ID is the "+
-		"resource you meant, then make a separate call per workspace",
-		firstID, firstWorkspace, secondID, secondWorkspace)
 }
 
 // errResourceInAnotherWorkspace is Render's validate.WorkspaceMatches word for

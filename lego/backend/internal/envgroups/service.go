@@ -1990,11 +1990,12 @@ func (s *Service) unlink(ctx context.Context, g store.EnvGroup, a *appv1alpha1.A
 
 // dropDeletedLink drops a link whose service no longer exists (w4/183), on the
 // group's own authorization, without which only deleting the whole group could
-// clear the row. Ids are never reused, and AuthorizeApp answers a service id
-// it finds but the caller may not touch with a refusal, not not-found: a link
-// equal to an id no service answers to is a deleted service's. A name keeps
-// the not-found answer, since it may be a live service's the caller cannot
-// see.
+// clear the row. Ids are never reused, and a group links only services of its
+// own workspace, where a caller who may change the group may change them: a
+// link equal to an id AuthorizeApp finds nothing at is a deleted service's,
+// also where it answers one the caller may not see as missing
+// (core.WithUnseenAsMissing). A name keeps the not-found answer, since it may
+// be a live service's the caller cannot see.
 func (s *Service) dropDeletedLink(ctx context.Context, gid, service string, notFound error) error {
 	if !id.IsServiceID(service) {
 		return notFound

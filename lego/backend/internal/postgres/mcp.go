@@ -200,7 +200,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		v, err := s.GetPostgres(ctx, in.PostgresID)
 		if err != nil {
-			return nil, renderPostgres{}, err
+			return nil, renderPostgres{}, mcputil.RelayedMissing(err, mcputil.MissingByID(in.PostgresID))
 		}
 		return nil, s.renderOnePostgres(ctx, v), nil
 	})

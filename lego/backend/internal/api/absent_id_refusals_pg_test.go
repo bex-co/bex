@@ -249,13 +249,13 @@ func TestMCPAbsentIDNamesItsKind(t *testing.T) {
 		},
 		"registry credential not found": {"get_registry_credential", "update_registry_credential", "delete_registry_credential"},
 		"webhook endpoint not found":    {"update_webhook_endpoint", "delete_webhook_endpoint", "list_webhook_deliveries"},
-		"blueprint not found":           {"disconnect_blueprint", "sync_blueprint", "get_blueprint"},
+		"blueprint not found":           {"disconnect_blueprint", "sync_blueprint"},
 		"Postgres not found": {
-			"get_postgres", "update_postgres", "suspend_postgres", "resume_postgres", "restart_postgres", "failover_postgres", "recover_postgres",
+			"update_postgres", "suspend_postgres", "resume_postgres", "restart_postgres", "failover_postgres", "recover_postgres",
 			"create_postgres_user", "delete_postgres_user", "create_postgres_credential", "delete_postgres_credential", "create_postgres_export",
 		},
-		"Key Value not found": {"get_key_value", "update_key_value", "suspend_keyvalue", "resume_keyvalue", "enable_keyvalue_internal_auth"},
-		"service not found":   {"get_service", "restart_service", "suspend_service", "trigger_deploy", "cancel_deploy", "run_cron_job", "link_env_group"},
+		"Key Value not found": {"update_key_value", "suspend_keyvalue", "resume_keyvalue", "enable_keyvalue_internal_auth"},
+		"service not found":   {"restart_service", "suspend_service", "trigger_deploy", "cancel_deploy", "run_cron_job", "link_env_group"},
 		"invite not found":    {"revoke_workspace_invite", "resend_workspace_invite"},
 		"member not found":    {"change_workspace_member_role", "remove_workspace_member"},
 		"SSH key not found":   {"delete_ssh_key"},
@@ -266,9 +266,25 @@ func TestMCPAbsentIDNamesItsKind(t *testing.T) {
 		}
 	}
 
+	// Render's by-id reads relay its REST route's 404, which names the id, and
+	// no kind for a Postgres or a Blueprint (w6/500).
+	relayed := map[string]string{
+		"get_service":                "service: " + absent[ids.Service],
+		"list_environment_variables": "service: " + absent[ids.Service],
+		"get_deploy":                 "deploy " + absent[ids.Deploy] + " for service " + absent[ids.Service],
+		"get_postgres":               absent[ids.Postgres],
+		"query_render_postgres":      absent[ids.Postgres],
+		"get_key_value":              "redisDB: " + absent[ids.KeyValue],
+		"get_blueprint":              absent[ids.Blueprint],
+	}
+	for tool, missing := range relayed {
+		want[tool] = "received response code 404: not found: " + missing
+	}
+
 	// By-id tools that refuse the call before they look the id up.
 	refusedFirst := map[string]string{
 		"get_datastore_metrics": "it judges its metric types first",
+		"get_metrics":           "with no workspace named it judges its metric types first, as Render's does",
 	}
 
 	swept := map[string]bool{}
@@ -295,6 +311,10 @@ func TestMCPAbsentIDNamesItsKind(t *testing.T) {
 			switch _, early := refusedFirst[tool.Name]; {
 			case !isErr:
 				t.Errorf("%s %v succeeded: %s", tool.Name, args, text)
+			case relayed[tool.Name] != "":
+				if text != want[tool.Name] {
+					t.Errorf("%s %v = %q, want %q", tool.Name, args, text, want[tool.Name])
+				}
 			case bareNotFound.MatchString(text):
 				t.Errorf("%s %v = %q, which does not say what was not found", tool.Name, args, text)
 			case !early && !strings.Contains(text, " not found"):

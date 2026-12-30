@@ -523,19 +523,21 @@ func TestMCPBlueprintByIDTrimsAndValidatesPrefix(t *testing.T) {
 		}
 	}
 
-	// 3. Nonexistent well-formed exs-... still returns NOT_FOUND.
+	// 3. Nonexistent well-formed exs-... still returns NOT_FOUND, and
+	// get_blueprint the 404 Render's relays (w6/500).
 	const missingExs = "exs-00000000000000000000"
 	for _, tc := range []struct {
 		tool string
 		args map[string]any
+		want string
 	}{
-		{"get_blueprint", map[string]any{"blueprintId": missingExs}},
-		{"plan_blueprint", map[string]any{"blueprintId": missingExs}},
-		{"approve_blueprint", map[string]any{"blueprintId": missingExs}},
-		{"update_blueprint", map[string]any{"blueprintId": missingExs, "name": "x"}},
+		{"get_blueprint", map[string]any{"blueprintId": missingExs}, "received response code 404: not found: " + missingExs},
+		{"plan_blueprint", map[string]any{"blueprintId": missingExs}, "NOT_FOUND"},
+		{"approve_blueprint", map[string]any{"blueprintId": missingExs}, "NOT_FOUND"},
+		{"update_blueprint", map[string]any{"blueprintId": missingExs, "name": "x"}, "NOT_FOUND"},
 	} {
-		if res, text := call(tc.tool, tc.args); !res.IsError || !strings.Contains(text, "NOT_FOUND") {
-			t.Errorf("%s(%q) = isError=%v %q, want NOT_FOUND", tc.tool, missingExs, res.IsError, text)
+		if res, text := call(tc.tool, tc.args); !res.IsError || !strings.Contains(text, tc.want) {
+			t.Errorf("%s(%q) = isError=%v %q, want %q", tc.tool, missingExs, res.IsError, text, tc.want)
 		}
 	}
 

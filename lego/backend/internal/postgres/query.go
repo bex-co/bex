@@ -50,6 +50,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -162,7 +163,8 @@ func (s *Service) Query(ctx context.Context, dbID, sql string) (QueryResult, err
 	// primary's rows under the replica's name).
 	target, err := s.resolveLiveTarget(ctx, core.RelCanViewSensitive, dbID)
 	if err != nil {
-		return QueryResult{}, err // core.ErrNotFound for an unknown/unprovisioned db
+		// Only this lookup's: a database with no credentials yet is not missing.
+		return QueryResult{}, mcputil.RelayedMissing(err, mcputil.MissingByID(dbID))
 	}
 	db := target.db
 	if err := s.mcpAllowlistError(db); err != nil {

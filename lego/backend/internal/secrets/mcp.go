@@ -245,7 +245,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// Names only: no value is read, so no value view is recorded.
 		keys, err := s.ListEnvVarNames(ctx, id)
 		if err != nil {
-			return nil, envVarKeysResult{}, err
+			return nil, envVarKeysResult{}, mcputil.RelayedMissing(err, mcputil.MissingService(id))
 		}
 		return nil, envVarKeysResult{Keys: keys, ServiceID: id}, nil
 	}, func(in listEnvironmentVariablesArgs) error {

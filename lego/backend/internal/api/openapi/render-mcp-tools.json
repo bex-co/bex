@@ -41,7 +41,8 @@
       "w5/205 (2026-12-05): re-captured at b9c331b (2026-12-05T00:25Z). Upstream added list_environment_variables (serviceId; the service's own variable names, sorted, never a value; 2ce7ec5, #295), which bex now serves to upstream's arguments and result; and list_services' optional type (one of the five service types) and mode (compact answers each service's id, name and type; full, the default, the whole service; b9c331b, #297), which bex's same-named tool now takes. Each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved.",
       "w22/086 (2026-12-13): re-captured at 5a70a99 (2026-12-11T21:18Z). Upstream added update_workflow, start_task_run and cancel_task_run, and list_flows' optional workflowId (#316), all Render Workflows tools, a deliberate non-goal (.pm/DO_NOT_DO.md), recorded in mcpKnownUpstreamOnly. upstream's knownFeatures now lists resource-workspace (#292) and workflows-feedback (#308), neither of which changes the tool list, and no longer sole-workspace, whose rule #285 made unconditional. The commits since b9c331b change behavior behind an unchanged tool list; each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved.",
       "w2/m1157 (2026-12-15): re-captured at 63c7760 (2026-12-15T14:29Z). Upstream added rootDir to create_web_service, create_static_site and create_cron_job, and healthCheckPath to create_web_service (01fc094, #318); bex already took both as extensions and now checks them in Render's words. The commits in between change behavior behind an unchanged tool list (a repository-access hint on four create tools, #317; dependency bumps); each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved.",
-      "w34-routine/556 (2026-12-23): re-captured at 7466ded (2026-12-17T00:49Z). The commits since 63c7760 change behavior behind an unchanged tool list: get_selected_workspace answers a normal result when nothing is selected (a4d6fd3, #307), which bex now does too; submit_feedback's wording (#319) and two dependency bumps; each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No tool moved."
+      "w34-routine/556 (2026-12-23): re-captured at 7466ded (2026-12-17T00:49Z). The commits since 63c7760 change behavior behind an unchanged tool list: get_selected_workspace answers a normal result when nothing is selected (a4d6fd3, #307), which bex now does too; submit_feedback's wording (#319) and two dependency bumps; each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No tool moved.",
+      "w6/500 (2026-12-30): resource-workspace (#292) moved from the captured features to the declined ones. Render's hosted server runs with it off: read live that day, it infers no workspace from the resource a call names, on any tool, so neither does bex any more. The feature does not change the tool list, so the tools array did not move; docs/ADR018/surface-pins-and-corrections.md says what the server answers."
     ]
   },
   "source": {
@@ -51,12 +52,12 @@
     "commitDate": "2026-12-17T00:49:57+00:00",
     "features": {
       "captured": [
-        "resource-workspace",
         "service-suspend",
         "workflows-feedback"
       ],
       "declined": [
-        "durability-2.1"
+        "durability-2.1",
+        "resource-workspace"
       ]
     }
   },
