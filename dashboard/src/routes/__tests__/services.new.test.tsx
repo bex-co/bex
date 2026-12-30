@@ -685,6 +685,47 @@ describe("NewServicePage", () => {
       expect(screen.getByLabelText("Name")).toHaveValue("web-frontend");
     });
 
+    // w3-routine/323: the first repository's branch stayed for the second,
+    // which was then refused, or built if it had a branch of that name.
+    it("takes each picked repository's default branch, a typed name aside", async () => {
+      reposState.repos = [
+        { ...REPO, defaultBranch: "master" },
+        {
+          ...REPO,
+          id: 1002,
+          fullName: "acme-corp/api",
+          htmlUrl: "https://github.com/acme-corp/api",
+          cloneUrl: "https://github.com/acme-corp/api.git",
+        },
+      ];
+      const user = userEvent.setup();
+      renderPage();
+      await pickRepo(user);
+      expect(screen.getByLabelText(/^Branch/)).toHaveValue("master");
+      await user.type(screen.getByLabelText(/^Name/), "-2");
+
+      const edit = () => screen.getByRole("button", { name: "Change source" });
+      await user.click(edit());
+      await user.click(screen.getByRole("button", { name: /acme-corp\/api/ }));
+      expect(screen.getByLabelText(/^Branch/)).toHaveValue("main");
+
+      // The same repository again keeps the branch typed for it.
+      await user.clear(screen.getByLabelText(/^Branch/));
+      await user.type(screen.getByLabelText(/^Branch/), "dev");
+      await user.click(edit());
+      await user.click(screen.getByRole("button", { name: /acme-corp\/api/ }));
+      await user.click(screen.getByRole("button", { name: /^Deploy / }));
+      await waitFor(() =>
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            name: "web-frontend-2",
+            repo: "https://github.com/acme-corp/api.git",
+            branch: "dev",
+          }),
+        ),
+      );
+    });
+
     it("shows connect prompt when not connected", async () => {
       connectionState.connections = [];
       renderPage();
@@ -2502,6 +2543,54 @@ describe("NewServicePage Branch check (w2/m863)", () => {
       "https://github.com/acme/app",
       "feature/x/web/api",
     );
+  });
+
+  // w3-routine/323
+  it("goes back to a blank Branch for another repository's plain URL", async () => {
+    refBranch.mockResolvedValueOnce("ag/test-branch");
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("tab", { name: /Public Git URL/i }),
+    );
+    const url = screen.getByPlaceholderText("https://github.com/you/your-repo");
+    await user.click(url);
+    await user.paste("https://github.com/acme/app/tree/ag/test-branch");
+    await user.tab();
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Branch/)).toHaveValue("ag/test-branch"),
+    );
+
+    await user.clear(url);
+    await user.paste("https://github.com/acme/other");
+    await user.tab();
+    expect(screen.getByLabelText(/^Branch/)).toHaveValue("");
+    expect(refBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a pasted page's branch when the URL changed before it was read", async () => {
+    let answer: (branch: string) => void = () => {};
+    refBranch.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("tab", { name: /Public Git URL/i }),
+    );
+    const url = screen.getByPlaceholderText("https://github.com/you/your-repo");
+    await user.click(url);
+    await user.paste("https://github.com/acme/app/tree/feature/x/web");
+    await user.tab();
+    await user.clear(url);
+    await user.paste("https://github.com/acme/other");
+    await user.type(screen.getByLabelText(/^Branch/), "dev");
+    await act(async () => answer("feature/x"));
+
+    expect(screen.getByLabelText(/^Branch/)).toHaveValue("dev");
+    expect(screen.getByLabelText(/^Root Directory/)).toHaveValue("");
   });
 
   it("leaves Branch and Root Directory empty when no start of the page's path is a branch, so the default branch deploys", async () => {

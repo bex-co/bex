@@ -142,6 +142,8 @@ export function NewServicePage({
   const {
     form,
     set,
+    setBranch,
+    fillBranch,
     setTab,
     setServiceType,
     selectBuildSource,
@@ -223,7 +225,7 @@ export function NewServicePage({
       // The repository's own spelling is the one saved, as on Render.
       if (checked !== branchTarget.branch) {
         branch = checked;
-        set({ branch });
+        setBranch(branch);
       }
     }
     const input = (environmentId?: string) =>
@@ -289,6 +291,7 @@ export function NewServicePage({
           <ServiceSourceField
             form={form}
             set={set}
+            fillBranch={fillBranch}
             setTab={setTab}
             selectBuildSource={selectBuildSource}
             buildSources={buildSources}
@@ -322,6 +325,7 @@ export function NewServicePage({
               <ServiceBuildFields
                 form={form}
                 set={set}
+                setBranch={setBranch}
                 build={build}
                 shape={shape}
                 fieldErrors={fieldErrors}
@@ -485,6 +489,7 @@ function missingCommandFieldId(form: NewServiceForm, shape: BuildShape) {
 function ServiceSourceField({
   form,
   set,
+  fillBranch,
   setTab,
   selectBuildSource,
   buildSources,
@@ -495,6 +500,7 @@ function ServiceSourceField({
 }: {
   form: NewServiceForm;
   set: NewServiceFormState["set"];
+  fillBranch: NewServiceFormState["fillBranch"];
   setTab: NewServiceFormState["setTab"];
   selectBuildSource: NewServiceFormState["selectBuildSource"];
   buildSources: NewServiceFormState["buildSources"];
@@ -526,12 +532,10 @@ function ServiceSourceField({
           }}
           gitUrl={form.gitUrl}
           onGitUrlChange={(gitUrl) => set({ gitUrl })}
-          onGitHubPage={(page) =>
-            set((current) => ({
-              branch: current.branch || page.branch,
-              rootDir: current.rootDir || page.rootDir,
-            }))
-          }
+          onGitHubPage={(page) => {
+            fillBranch(page.repo, page.branch);
+            set((current) => ({ rootDir: current.rootDir || page.rootDir }));
+          }}
           // A static site has no image source (ADR029): omitting the
           // prop is what removes the Existing Image tab, same as the
           // Blueprint caller.
@@ -660,6 +664,7 @@ function ServiceNameField({
 function ServiceBuildFields({
   form,
   set,
+  setBranch,
   build,
   shape,
   fieldErrors,
@@ -668,6 +673,7 @@ function ServiceBuildFields({
 }: {
   form: NewServiceForm;
   set: NewServiceFormState["set"];
+  setBranch: NewServiceFormState["setBranch"];
   build: NewServiceFormState["build"];
   shape: BuildShape;
   fieldErrors: CreateFormErrors;
@@ -703,7 +709,7 @@ function ServiceBuildFields({
             label={t("services.createFieldBranch")}
             optional
             value={form.branch}
-            onChange={(branch) => set({ branch })}
+            onChange={setBranch}
             placeholder={
               (form.tab === "github" && form.selectedRepo?.defaultBranch) ||
               t("services.createFieldBranchPlaceholder")

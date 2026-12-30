@@ -56,6 +56,7 @@ import {
   type SourceTab,
 } from "@/features/services/components/service-source-picker";
 import { useServices } from "@/features/services/hooks/use-services";
+import { useSourceBranch } from "@/features/services/hooks/use-source-branch";
 import { buildFilterPatternError } from "@/features/services/lib/build-settings-validation";
 import {
   RUNTIME_COMMANDS,
@@ -90,9 +91,10 @@ export interface CreateBuildSourcePageProps {
   initialProjectId?: string;
 }
 
-function initialFormState(
-  initialProjectId?: string,
-): CreateBuildSourceFormState {
+/** The form's own state: Branch follows the source (useSourceBranch). */
+type FormFields = Omit<CreateBuildSourceFormState, "branch">;
+
+function initialFormFields(initialProjectId?: string): FormFields {
   return {
     tab: "github",
     selectedRepo: null,
@@ -102,7 +104,6 @@ function initialFormState(
     name: "",
     projectId: initialProjectId ?? null,
     runtime: "node",
-    branch: "",
     buildCommand: "",
     rootDir: "",
     dockerfilePath: "",
@@ -149,9 +150,11 @@ export function CreateBuildSourcePage({
     clearPartiallyLinked,
   } = useCreateBuildSource();
 
-  const [form, setForm] = useState<CreateBuildSourceFormState>(() =>
-    initialFormState(initialProjectId),
+  const [fields, setFields] = useState(() =>
+    initialFormFields(initialProjectId),
   );
+  const { branch, setBranch, fillBranch } = useSourceBranch(fields);
+  const form: CreateBuildSourceFormState = { ...fields, branch };
   const [nameTouched, setNameTouched] = useState(false);
   const [editingSource, setEditingSource] = useState(false);
 
@@ -198,13 +201,9 @@ export function CreateBuildSourcePage({
   );
 
   function patch(
-    update:
-      | Partial<CreateBuildSourceFormState>
-      | ((
-          prev: CreateBuildSourceFormState,
-        ) => Partial<CreateBuildSourceFormState>),
+    update: Partial<FormFields> | ((prev: FormFields) => Partial<FormFields>),
   ) {
-    setForm((prev) => ({
+    setFields((prev) => ({
       ...prev,
       ...(typeof update === "function" ? update(prev) : update),
     }));
@@ -269,7 +268,7 @@ export function CreateBuildSourcePage({
       // The repository's own spelling is the one saved, as on Render.
       if (checked !== branchTarget.branch) {
         branch = checked;
-        patch({ branch });
+        setBranch(branch);
       }
     }
     const created = await create(
@@ -420,10 +419,7 @@ export function CreateBuildSourcePage({
                   onTabChange={handleTabChange}
                   selectedRepo={form.selectedRepo}
                   onSelectRepo={(selectedRepo) => {
-                    patch({
-                      selectedRepo,
-                      branch: form.branch || selectedRepo.defaultBranch,
-                    });
+                    patch({ selectedRepo });
                     maybeAutofillName(selectedRepo.fullName);
                     setEditingSource(false);
                   }}
@@ -432,12 +428,12 @@ export function CreateBuildSourcePage({
                     patch({ gitUrl });
                     maybeAutofillName(gitUrl);
                   }}
-                  onGitHubPage={(page) =>
+                  onGitHubPage={(page) => {
+                    fillBranch(page.repo, page.branch);
                     patch((current) => ({
-                      branch: current.branch || page.branch,
                       rootDir: current.rootDir || page.rootDir,
-                    }))
-                  }
+                    }));
+                  }}
                   image={{
                     value: form.imageUrl,
                     onChange: (imageUrl) => {
@@ -550,7 +546,7 @@ export function CreateBuildSourcePage({
                 label={t("buildSources.fieldBranch")}
                 optional
                 value={form.branch}
-                onChange={(branch) => patch({ branch })}
+                onChange={setBranch}
                 placeholder={
                   (form.tab === "github" && form.selectedRepo?.defaultBranch) ||
                   t("services.createFieldBranchPlaceholder")

@@ -15,6 +15,7 @@ import { ROUTE_SKELETON_MANIFEST } from "@/common/lib/route-skeleton-manifest";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import type { Capabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { BuildSourcePartiallyLinked } from "@/features/build-sources/types";
+import type { RepoView } from "@/features/services/hooks/use-repos";
 import { CreateBuildSourcePage } from "../create-build-source-page";
 import { CREATE_FIELD_GRID_CLASS } from "@/common/components/create-form";
 import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
@@ -123,9 +124,13 @@ vi.mock("@/features/git/hooks/use-branch-lookup", () => ({
     refBranch: async () => null,
   }),
 }));
+const gitHubState = vi.hoisted(() => ({
+  connected: false,
+  repos: [] as RepoView[],
+}));
 vi.mock("@/features/services/hooks/use-repos", () => ({
   useRepos: () => ({
-    repos: [],
+    repos: gitHubState.repos,
     loading: false,
     error: undefined,
     refetch: vi.fn(),
@@ -133,10 +138,20 @@ vi.mock("@/features/services/hooks/use-repos", () => ({
 }));
 vi.mock("@/features/git/hooks/use-git-connection", () => ({
   useGitConnection: () => ({
-    connection: { connected: false },
+    connection: { connected: gitHubState.connected },
     loading: false,
     refetch: vi.fn(),
   }),
+  useGitConnections: () => ({
+    connections: [],
+    connected: gitHubState.connected,
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("@/features/git/hooks/use-disconnect-git", () => ({
+  useDisconnectGit: () => ({ disconnect: vi.fn(), busy: false }),
 }));
 vi.mock("@/features/git/hooks/use-on-git-connections-change", () => ({
   useOnGitConnectionsChange: () => undefined,
@@ -216,6 +231,8 @@ beforeEach(() => {
   createHookState.partiallyLinked = null;
   capabilitiesState.canCreate = true;
   capabilitiesState.loaded = true;
+  gitHubState.connected = false;
+  gitHubState.repos = [];
 });
 
 describe("CreateBuildSourcePage", () => {
@@ -301,6 +318,59 @@ describe("CreateBuildSourcePage", () => {
     );
     expect(mockCreate).toHaveBeenCalledTimes(1);
     expect(mockCreate.mock.calls[0][0].git).not.toHaveProperty("region");
+  });
+
+  // w3-routine/323: Branch filled only while empty, so the first repository's
+  // stayed for every later one, on both Git tabs.
+  it("takes each chosen repository's branch, and keeps one typed for it across tabs", async () => {
+    const repo = (id: number, name: string, defaultBranch: string) => ({
+      id,
+      fullName: `acme/${name}`,
+      private: false,
+      defaultBranch,
+      htmlUrl: `https://github.com/acme/${name}`,
+      cloneUrl: `https://github.com/acme/${name}.git`,
+      accountLogin: "acme",
+    });
+    gitHubState.connected = true;
+    gitHubState.repos = [
+      repo(1, "old-app", "master"),
+      repo(2, "new-app", "main"),
+    ];
+    mockCreate.mockResolvedValue({ id: "bds-new", name: "my-api" });
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage />);
+    const branch = () => screen.getByLabelText(/^Branch/);
+
+    await user.click(
+      await screen.findByRole("button", { name: /acme\/old-app/ }),
+    );
+    expect(branch()).toHaveValue("master");
+    await user.click(screen.getByRole("button", { name: "Change source" }));
+    await user.click(screen.getByRole("button", { name: /acme\/new-app/ }));
+    expect(branch()).toHaveValue("main");
+    await user.clear(branch());
+    await user.type(branch(), "dev");
+
+    await user.click(screen.getByRole("button", { name: "Change source" }));
+    await user.click(screen.getByRole("tab", { name: /Public Git/i }));
+    await user.click(screen.getByLabelText("Repository URL"));
+    await user.paste("https://github.com/acme/site");
+    expect(branch()).toHaveValue("");
+    await user.click(screen.getByRole("tab", { name: /GitHub/i }));
+    expect(branch()).toHaveValue("dev");
+
+    await user.click(
+      screen.getByRole("button", { name: "Create Build Source" }),
+    );
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        git: expect.objectContaining({
+          repoUrl: "https://github.com/acme/new-app",
+          branch: "dev",
+        }),
+      }),
+    );
   });
 
   // w2/m863: Render looks a typed branch up before it creates, refuses one

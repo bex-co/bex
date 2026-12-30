@@ -20,24 +20,18 @@ export function useServiceNameDraft({
   gitUrl,
   image,
   selectedBuildSource = null,
-  onRepoDefaultBranch,
 }: {
   tab: SourceTab;
   selectedRepo: RepoView | null;
   gitUrl: string;
   image: string;
   selectedBuildSource?: BuildSourceOption | null;
-  /**
-   * Called with the selected repo's default branch, for the form's branch
-   * field. It runs during render, so it may only set the caller's own state.
-   */
-  onRepoDefaultBranch: (branch: string) => void;
 }) {
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
 
-  // Auto-fill name + branch from source when the user hasn't manually typed a
-  // name, on the first render and whenever the source or `nameEdited` changes.
+  // Auto-fill the name from the source when the user hasn't manually typed one,
+  // on the first render and whenever the source or `nameEdited` changes.
   // `nameEdited` resets to false when the name is cleared (editName uses
   // `value !== ""`), so selecting a new source after clearing re-enables fill.
   // Adjusted during render, like the swap below, so no commit shows a source
@@ -64,7 +58,6 @@ export function useServiceNameDraft({
     if (!nameEdited) {
       if (tab === "github" && selectedRepo) {
         setName(repoNameSlug(selectedRepo.fullName));
-        onRepoDefaultBranch(selectedRepo.defaultBranch);
       } else if (tab === "git" && gitUrl) {
         const slug = gitUrlSlug(gitUrl);
         if (slug) setName(slug);

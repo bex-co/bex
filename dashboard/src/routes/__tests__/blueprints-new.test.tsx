@@ -313,6 +313,41 @@ describe("NewBlueprintPage", () => {
     );
   });
 
+  // w3-routine/323: Branch filled only while empty, so the first repository's
+  // stayed for the second and the review said its file did not exist.
+  it("takes the default branch of each repository picked, a typed name aside", async () => {
+    reposState.repos = [
+      repo({ defaultBranch: "master" }),
+      repo({
+        id: 2,
+        fullName: "acme/other",
+        htmlUrl: "https://github.com/acme/other",
+        cloneUrl: "https://github.com/acme/other.git",
+      }),
+    ];
+    previewState.preview = validPreview();
+    const user = userEvent.setup();
+    renderPage();
+    const branch = () => screen.getByRole("combobox", { name: /branch/i });
+
+    await user.click(await screen.findByText("acme/hello-go"));
+    expect(branch()).toHaveValue("master");
+    await user.type(screen.getByLabelText("Blueprint Name"), "-2");
+
+    await user.click(screen.getByText("acme/other"));
+    expect(branch()).toHaveValue("main");
+    await user.click(screen.getByRole("button", { name: /deploy blueprint/i }));
+    expect(create).toHaveBeenCalledWith(
+      "https://github.com/acme/other.git",
+      "main",
+      "render.yaml",
+      "hello-go-2",
+      undefined,
+      [],
+      undefined,
+    );
+  });
+
   // w2/m97 t002: every fetch failure used to render as "Blueprint file not
   // found" with the backend's raw sentence underneath, so a wrong branch, a
   // revoked GitHub app and a rate limit were indistinguishable. The page now
@@ -1431,6 +1466,62 @@ describe("NewBlueprintPage", () => {
     );
   });
 
+  // w3-routine/323, through the real preview hook: the second URL kept the
+  // first one's default, and the review of it found no file there.
+  it("reviews a second Public Git URL on its own default branch", async () => {
+    realPreview.on = true;
+    const defaults: Record<string, string> = {
+      "https://github.com/octocat/Hello-World": "master",
+      "https://github.com/acme/public-app": "main",
+    };
+    const idle = { loading: false, error: undefined, refetch: vi.fn() };
+    previewQuery.mockImplementation((_document, options) =>
+      options.skip
+        ? { ...idle, data: undefined }
+        : {
+            ...idle,
+            data: {
+              blueprintPreview: {
+                ...validPreview(),
+                branch:
+                  options.variables.branch ?? defaults[options.variables.repo],
+              },
+            },
+          },
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: /public git/i }));
+    const url = screen.getByLabelText("Repository URL");
+    const branch = () => screen.getByRole("combobox", { name: /branch/i });
+    await user.click(url);
+    await user.paste("https://github.com/octocat/Hello-World");
+    await waitFor(() => expect(branch()).toHaveValue("master"));
+
+    await user.clear(url);
+    await user.paste("https://github.com/acme/public-app");
+    await waitFor(() => expect(branch()).toHaveValue("main"));
+    expect(
+      previewQuery.mock.calls.some(
+        ([, { variables }]) =>
+          variables.repo === "https://github.com/acme/public-app" &&
+          variables.branch === "master",
+      ),
+    ).toBe(false);
+
+    // A branch typed for this repository is not answered back to its default.
+    await user.clear(branch());
+    await user.type(branch(), "dev");
+    await user.type(url, ".git");
+    await waitFor(() =>
+      expect(firstReviewCalls().at(-1).variables).toMatchObject({
+        repo: "https://github.com/acme/public-app.git",
+        branch: "dev",
+      }),
+    );
+    expect(branch()).toHaveValue("dev");
+  });
+
   // w4/331 (a773): GitHub → Public Git URL with the URL untouched cleared the
   // entered Branch, turning a reviewed draft back into "select a branch".
   it("restores a Public Git branch when returning to the same URL", async () => {
@@ -1763,6 +1854,28 @@ describe("deploy link prefill", () => {
       "https://github.com/acme/hello-go",
       "feature/x/infra",
     );
+  });
+
+  // The answer is about the link's repository, whatever the field holds now.
+  it("drops the link's branch once the URL names another repository", async () => {
+    let answer: (branch: string) => void = () => {};
+    refBranch.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(
+      "/blueprints/new?repo=https://github.com/acme/hello-go/tree/feature/x/infra",
+    );
+    const url = await screen.findByLabelText("Repository URL");
+    await user.clear(url);
+    await user.paste("https://github.com/acme/other-app");
+    const branch = screen.getByRole("combobox", { name: /branch/i });
+    expect(branch).toHaveValue("");
+    await user.type(branch, "dev");
+    await act(async () => answer("feature/x"));
+    expect(branch).toHaveValue("dev");
   });
 
   it("keeps a /tree/ link's whole ref when no start of it is a branch", async () => {

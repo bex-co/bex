@@ -45,6 +45,7 @@ import {
 import { blueprintRepoHost } from "@/features/blueprints/lib/repo-host";
 import type { RepoView } from "@/features/services/hooks/use-repos";
 import { useRepoBranches } from "@/features/services/hooks/use-repo-branches";
+import { useSourceBranch } from "@/features/services/hooks/use-source-branch";
 import { useBranchLookup } from "@/features/git/hooks/use-branch-lookup";
 import {
   ServiceSourcePicker,
@@ -82,7 +83,7 @@ function envVarStateKey(serviceName: string, key: string): string {
  */
 function useLinkedRefBranch(
   linked: DeployLink | null,
-  setBranch: Dispatch<SetStateAction<string>>,
+  fillBranch: (repo: string, branch: string) => void,
 ) {
   const { refBranch } = useBranchLookup();
   const linkedRepo = linked?.repo;
@@ -91,14 +92,12 @@ function useLinkedRefBranch(
     if (!linkedRepo || !linkedBranch?.includes("/")) return;
     let live = true;
     void refBranch(linkedRepo, linkedBranch).then((found) => {
-      if (live && found) {
-        setBranch((current) => (current === linkedBranch ? found : current));
-      }
+      if (live && found) fillBranch(linkedRepo, found);
     });
     return () => {
       live = false;
     };
-  }, [linkedRepo, linkedBranch, refBranch, setBranch]);
+  }, [linkedRepo, linkedBranch, refBranch, fillBranch]);
 }
 
 /**
@@ -786,16 +785,13 @@ export function NewBlueprintPage() {
   // Branch starts empty, the preview resolves the repository's default, and
   // the effect below fills it in (w4/532, w4/560). A guess would be wrong for
   // every repository whose default isn't the guess.
-  const [branch, setBranch] = useState(
-    linked ? (linked.branch ?? linkSearch.branch ?? "") : "",
-  );
-  useLinkedRefBranch(linked, setBranch);
-  // A Public Git Branch left behind by a tab switch, bound to its URL: the same
-  // URL restores it, any other starts blank (w4/331, as w4/240 for services).
-  const [gitBranchDraft, setGitBranchDraft] = useState<{
-    gitUrl: string;
-    branch: string;
-  } | null>(null);
+  const { branch, setBranch, fillBranch } = useSourceBranch({
+    tab,
+    selectedRepo,
+    gitUrl,
+    linkedBranch: linked ? (linked.branch ?? linkSearch.branch) : undefined,
+  });
+  useLinkedRefBranch(gitUrl === linked?.repo ? linked : null, fillBranch);
   const [path, setPath] = useState(
     linked && linkSearch.path ? linkSearch.path : "render.yaml",
   );
@@ -831,16 +827,6 @@ export function NewBlueprintPage() {
     defaultName,
   );
 
-  // Auto-fill the branch from the selected repository (same pattern as
-  // services.new: the effect reacts to selection changes, so a synchronous
-  // set is the desired behavior).
-  useEffect(() => {
-    if (tab === "github" && selectedRepo) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setBranch((b) => b || selectedRepo.defaultBranch);
-    }
-  }, [tab, selectedRepo]);
-
   // Auto-fill the name while the user hasn't typed one: the source's default,
   // or the free name the review proposes when an approved Blueprint already
   // has that default, as every further copy of one file finds (w8/250). A
@@ -854,25 +840,22 @@ export function NewBlueprintPage() {
   }, [autoName, nameEdited]);
 
   // A Public Git URL with no branch typed previews the repository's default
-  // branch; show it in the field once the preview names it (w4/532). Once
-  // per repository, so clearing the field to type another branch sticks.
+  // branch; show it in the field once the preview names it (w4/532). A field
+  // the customer cleared stays empty.
   // Only on the Public Git tab, for its own settled preview: a tab switch
   // empties the source while the previous URL's preview is still the one in
-  // hand, and that preview's branch must not land on the GitHub tab.
-  const defaultBranchFilledFor = useRef("");
+  // hand.
   useEffect(() => {
     if (
       tab === "git" &&
       sourceRepo !== "" &&
       !previewLoading &&
       branch === "" &&
-      preview?.branch &&
-      defaultBranchFilledFor.current !== sourceRepo
+      preview?.branch
     ) {
-      defaultBranchFilledFor.current = sourceRepo;
-      setBranch(preview.branch);
+      fillBranch(sourceRepo, preview.branch);
     }
-  }, [tab, sourceRepo, previewLoading, branch, preview?.branch]);
+  }, [tab, sourceRepo, previewLoading, branch, preview?.branch, fillBranch]);
 
   const branchOptions = useMemo(
     () => branches.map((b) => ({ value: b, label: b })),
@@ -997,16 +980,8 @@ export function NewBlueprintPage() {
               idPrefix="bp"
               tab={tab}
               onTabChange={(next) => {
-                const draft =
-                  tab === "git" ? { gitUrl, branch } : gitBranchDraft;
-                setGitBranchDraft(draft);
                 setTab(next);
                 setSelectedRepo(null);
-                setBranch(
-                  next === "git" && draft?.gitUrl === gitUrl
-                    ? draft.branch
-                    : "",
-                );
               }}
               selectedRepo={selectedRepo}
               onSelectRepo={setSelectedRepo}

@@ -7,6 +7,7 @@ import {
   useBuildSources,
 } from "@/features/services/hooks/use-build-sources";
 import { useServiceNameDraft } from "@/features/services/hooks/use-service-name-draft";
+import { useSourceBranch } from "@/features/services/hooks/use-source-branch";
 import { useRepoRuntimeDetection } from "@/features/services/hooks/use-repo-runtime-detection";
 import type { RepoView } from "@/features/services/hooks/use-repos";
 import type { SourceTab } from "@/features/services/components/service-source-picker";
@@ -39,9 +40,6 @@ interface PlainFields {
   buildSourceStartCommand: string;
   buildSourceDockerCommand: string;
   registryCredentialId: string;
-  branch: string;
-  /** The Public Git tab's Branch, kept for the URL it was typed against. */
-  gitBranchDraft: { gitUrl: string; branch: string } | null;
   rootDir: string;
   dockerContext: string;
   planOverride: string | null;
@@ -66,9 +64,10 @@ interface PlainFields {
  * All create-form state behind one value and one setter.
  *
  * The coupled subsets keep their own hooks — the four build fields bound by the
- * runtime rule (useBuildRuntimeFields) and the name/availability/suggestion
- * chain (useServiceNameDraft) — and this composes them into the single
- * `NewServiceForm` the submit rules read, so the page holds no field state.
+ * runtime rule (useBuildRuntimeFields), the name/availability/suggestion chain
+ * (useServiceNameDraft) and the branch bound to its repository
+ * (useSourceBranch) — and this composes them into the single `NewServiceForm`
+ * the submit rules read, so the page holds no field state.
  */
 export function useNewServiceForm(search: NewServiceSearch) {
   const catalog = useInstanceTypes();
@@ -86,8 +85,6 @@ export function useNewServiceForm(search: NewServiceSearch) {
     buildSourceStartCommand: "",
     buildSourceDockerCommand: "",
     registryCredentialId: "",
-    branch: "",
-    gitBranchDraft: null,
     rootDir: "",
     dockerContext: "",
     planOverride: null,
@@ -156,14 +153,18 @@ export function useNewServiceForm(search: NewServiceSearch) {
     gitUrl: fields.gitUrl,
     image: fields.image,
     selectedBuildSource,
-    onRepoDefaultBranch: (branch) =>
-      set((current) => ({ branch: current.branch || branch })),
+  });
+
+  const { branch, setBranch, fillBranch } = useSourceBranch({
+    tab: fields.tab,
+    selectedRepo: fields.selectedRepo,
+    gitUrl: fields.gitUrl,
   });
 
   const detectedRuntime = useRepoRuntimeDetection({
     repo:
       fields.tab === "github" ? (fields.selectedRepo?.htmlUrl ?? null) : null,
-    branch: fields.branch,
+    branch,
     rootDir: fields.rootDir,
   });
   const setDetectedRuntime = build.setDetectedRuntime;
@@ -188,6 +189,7 @@ export function useNewServiceForm(search: NewServiceSearch) {
 
   const form: NewServiceForm = {
     ...fields,
+    branch,
     selectedBuildSource,
     name: name.name,
     runtime: build.runtime,
@@ -220,22 +222,9 @@ export function useNewServiceForm(search: NewServiceSearch) {
     if (kept.length !== fields.envGroups.length) set({ envGroups: kept });
   }
 
-  // Switching source tab abandons whatever the previous tab had selected —
-  // except a Public Git Branch, which returning to the same URL restores
-  // (w4/240); it never carries over to a different repository URL.
+  // Switching source tab abandons the repository picked on the previous one.
   const setTab = useCallback(
-    (tab: SourceTab) =>
-      set((current) => {
-        const gitBranchDraft =
-          current.tab === "git"
-            ? { gitUrl: current.gitUrl, branch: current.branch }
-            : current.gitBranchDraft;
-        const branch =
-          tab === "git" && gitBranchDraft?.gitUrl === current.gitUrl
-            ? gitBranchDraft.branch
-            : "";
-        return { tab, selectedRepo: null, branch, gitBranchDraft };
-      }),
+    (tab: SourceTab) => set({ tab, selectedRepo: null }),
     [set],
   );
 
@@ -247,7 +236,7 @@ export function useNewServiceForm(search: NewServiceSearch) {
       set((current) =>
         serviceType === "static_site" &&
         (current.tab === "image" || current.tab === "build-source")
-          ? { serviceType, tab: "github", selectedRepo: null, branch: "" }
+          ? { serviceType, tab: "github", selectedRepo: null }
           : { serviceType },
       ),
     [set],
@@ -256,6 +245,8 @@ export function useNewServiceForm(search: NewServiceSearch) {
   return {
     form,
     set,
+    setBranch,
+    fillBranch,
     setTab,
     setServiceType,
     selectBuildSource,

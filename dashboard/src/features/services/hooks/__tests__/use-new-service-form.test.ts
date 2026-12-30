@@ -99,7 +99,7 @@ describe("useNewServiceForm runtime detection", () => {
   it("auto-selects on repo pick and re-infers when Root Directory changes", async () => {
     const { result } = renderHook(() => useNewServiceForm({}));
 
-    act(() => result.current.set({ selectedRepo: REPO, branch: "main" }));
+    act(() => result.current.set({ selectedRepo: REPO }));
     await waitFor(() => expect(result.current.form.runtime).toBe("go"));
     expect(result.current.form.buildCommand).toBe("go build -o app .");
     expect(result.current.form.startCommand).toBe("./app");
@@ -113,7 +113,7 @@ describe("useNewServiceForm runtime detection", () => {
 
   it("never clobbers an explicit runtime choice with a later result", async () => {
     const { result } = renderHook(() => useNewServiceForm({}));
-    act(() => result.current.set({ selectedRepo: REPO, branch: "main" }));
+    act(() => result.current.set({ selectedRepo: REPO }));
     await waitFor(() => expect(result.current.form.runtime).toBe("go"));
 
     act(() => result.current.build.setRuntime("ruby"));
@@ -132,7 +132,7 @@ describe("useNewServiceForm runtime detection", () => {
     "never clobbers an explicit %s with a later result",
     async (_label, setter, customValue, field) => {
       const { result } = renderHook(() => useNewServiceForm({}));
-      act(() => result.current.set({ selectedRepo: REPO, branch: "main" }));
+      act(() => result.current.set({ selectedRepo: REPO }));
       await waitFor(() => expect(result.current.form.runtime).toBe("go"));
 
       act(() => result.current.build[setter](customValue));
@@ -165,7 +165,7 @@ describe("useNewServiceForm runtime detection", () => {
 
   it("leaves the current selection untouched when detection fails", async () => {
     const { result, rerender } = renderHook(() => useNewServiceForm({}));
-    act(() => result.current.set({ selectedRepo: REPO, branch: "main" }));
+    act(() => result.current.set({ selectedRepo: REPO }));
     await waitFor(() => expect(result.current.form.runtime).toBe("go"));
 
     detectionFailure = true;
@@ -281,11 +281,11 @@ describe("useNewServiceForm Public Git Branch draft", () => {
     act(() =>
       result.current.set({
         gitUrl: URL,
-        branch,
         rootDir: "examples/static-site",
         publishPath: ".",
       }),
     );
+    act(() => result.current.setBranch(branch));
     return result;
   }
 
@@ -320,7 +320,7 @@ describe("useNewServiceForm Public Git Branch draft", () => {
     const result = renderGitDraft(BRANCH);
     act(() => result.current.setTab("github"));
     expect(result.current.form.branch).toBe("");
-    act(() => result.current.set({ selectedRepo: REPO, branch: "main" }));
+    act(() => result.current.set({ selectedRepo: REPO }));
     expect(buildCreateServiceInput(result.current.form)).toMatchObject({
       repo: REPO.cloneUrl,
       branch: "main",

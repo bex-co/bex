@@ -324,6 +324,8 @@ export function ServiceSourcePicker({
   // through the single connect entry and its account chooser (ADR078 §3b).
   const { connect, busy: connecting } = useConnectGitAccount({ newTab: true });
   const { refBranch } = useBranchLookup();
+  // The page whose branch is being read; another edit of the URL drops it.
+  const pageReadRef = useRef<GitHubPage | null>(null);
   const [repoSearch, setRepoSearch] = useState("");
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   // An account connected in the other tab, or disconnected from the menu.
@@ -684,16 +686,21 @@ export function ServiceSourcePicker({
               id={`${idPrefix}-git-url`}
               className={CREATE_INPUT_CLASS}
               value={gitUrl}
-              onChange={(e) => onGitUrlChange(e.target.value)}
+              onChange={(e) => {
+                pageReadRef.current = null;
+                onGitUrlChange(e.target.value);
+              }}
               onBlur={() => {
                 const fill = onGitHubPage;
                 const page = fill && parseGitHubPage(gitUrl);
                 if (!fill || !page || page.file) return;
+                pageReadRef.current = page;
                 onGitUrlChange(page.repo);
                 const ref = page.rootDir
                   ? `${page.branch}/${page.rootDir}`
                   : page.branch;
-                void refBranch(page.repo, ref).then((branch) =>
+                void refBranch(page.repo, ref).then((branch) => {
+                  if (pageReadRef.current !== page) return;
                   fill(
                     branch === null
                       ? page
@@ -702,8 +709,8 @@ export function ServiceSourcePicker({
                           branch,
                           rootDir: branch ? splitRef(ref, branch).rest : "",
                         },
-                  ),
-                );
+                  );
+                });
               }}
               placeholder={t("services.createPublicUrlPlaceholder")}
               autoComplete="off"

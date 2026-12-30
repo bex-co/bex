@@ -1,5 +1,4 @@
 import { act, renderHook } from "@testing-library/react";
-import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoView } from "@/features/services/hooks/use-repos";
 import type { SourceTab } from "@/features/services/components/service-source-picker";
@@ -15,12 +14,12 @@ vi.mock("@/features/services/hooks/use-service-name-availability", () => ({
 
 import { useServiceNameDraft } from "@/features/services/hooks/use-service-name-draft";
 
-function repo(fullName: string, defaultBranch = "main"): RepoView {
+function repo(fullName: string): RepoView {
   return {
     id: fullName.length,
     fullName,
     private: false,
-    defaultBranch,
+    defaultBranch: "main",
     htmlUrl: `https://github.com/${fullName}`,
     cloneUrl: `https://github.com/${fullName}.git`,
     accountLogin: fullName.split("/")[0],
@@ -41,19 +40,8 @@ const EMPTY: Source = {
   image: "",
 };
 
-// The create form keeps the branch in its own state and only fills a blank
-// one, exactly as useNewServiceForm wires `onRepoDefaultBranch`.
-function useDraftWithBranch(source: Source) {
-  const [branch, setBranch] = useState("");
-  const draft = useServiceNameDraft({
-    ...source,
-    onRepoDefaultBranch: (next) => setBranch((current) => current || next),
-  });
-  return { ...draft, branch };
-}
-
 function renderDraft(initial: Source = EMPTY) {
-  return renderHook((source: Source) => useDraftWithBranch(source), {
+  return renderHook((source: Source) => useServiceNameDraft(source), {
     initialProps: initial,
   });
 }
@@ -63,13 +51,12 @@ beforeEach(() => {
 });
 
 describe("useServiceNameDraft", () => {
-  it("fills the name and branch from a picked repository", () => {
+  it("fills the name from a picked repository", () => {
     const { result, rerender } = renderDraft();
     expect(result.current.name).toBe("");
 
-    rerender({ ...EMPTY, selectedRepo: repo("acme/web-frontend", "trunk") });
+    rerender({ ...EMPTY, selectedRepo: repo("acme/web-frontend") });
     expect(result.current.name).toBe("web-frontend");
-    expect(result.current.branch).toBe("trunk");
   });
 
   it("fills from a repository already picked on the first render", () => {
@@ -78,7 +65,6 @@ describe("useServiceNameDraft", () => {
       selectedRepo: repo("acme/api-service"),
     });
     expect(result.current.name).toBe("api-service");
-    expect(result.current.branch).toBe("main");
   });
 
   it("fills from a Git URL and from an image", () => {
