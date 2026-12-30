@@ -152,6 +152,8 @@ const ptAuth: Record<string, string> = {
   "auth.consentExpiredTitle": "Autorização expirada",
   "auth.consentExpiredSubtitle":
     "Inicie a conexão novamente pelo app que enviou você até aqui.",
+  "auth.consentExpiredAccountReady":
+    "Sua conta está pronta, mas a solicitação do app expirou. Inicie a conexão novamente pelo app que enviou você até aqui.",
   "auth.consentInvalidRequestTitle": "Solicitação de autorização inválida",
   "auth.consentPkceRequiredSubtitle":
     "A solicitação deste app não tem parâmetros de segurança obrigatórios. Entre em contato com o desenvolvedor do app.",

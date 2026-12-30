@@ -145,6 +145,8 @@ const koAuth: Record<string, string> = {
   "auth.consentExpiredTitle": "승인이 만료되었습니다",
   "auth.consentExpiredSubtitle":
     "이곳으로 연결한 앱에서 연결을 다시 시작하세요.",
+  "auth.consentExpiredAccountReady":
+    "계정은 준비되었지만 앱의 요청이 종료되었습니다. 이곳으로 연결한 앱에서 연결을 다시 시작하세요.",
   "auth.consentInvalidRequestTitle": "잘못된 승인 요청",
   "auth.consentPkceRequiredSubtitle":
     "이 앱의 요청에 필수 보안 매개변수가 없습니다. 앱 개발자에게 문의하세요.",

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { LoginFlow, RegistrationFlow } from "@ory/client-fetch";
+import type { NoFlow } from "@/common/hooks/use-ory-flow";
 import {
   rememberSsoProviders,
   ssoProvidersOfNodes,
@@ -12,10 +13,10 @@ import {
  * lists only the methods it asks for, so it is not read.
  */
 export function useRememberSsoProviders(
-  flow: LoginFlow | RegistrationFlow | "unavailable" | null,
+  flow: LoginFlow | RegistrationFlow | NoFlow | null,
 ): void {
   useEffect(() => {
-    if (!flow || flow === "unavailable") return;
+    if (!flow || typeof flow === "string") return;
     const login = flow as Partial<LoginFlow>;
     if (login.refresh || login.requested_aal === "aal2") return;
     rememberSsoProviders(ssoProvidersOfNodes(flow.ui.nodes));

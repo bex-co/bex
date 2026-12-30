@@ -154,6 +154,8 @@ const esAuth: Record<string, string> = {
   "auth.consentExpiredTitle": "La autorización caducó",
   "auth.consentExpiredSubtitle":
     "Vuelve a iniciar la conexión desde la aplicación que te trajo aquí.",
+  "auth.consentExpiredAccountReady":
+    "Tu cuenta está lista, pero la solicitud de la aplicación ha caducado. Vuelve a iniciar la conexión desde la aplicación que te trajo aquí.",
   "auth.consentInvalidRequestTitle": "Solicitud de autorización no válida",
   "auth.consentPkceRequiredSubtitle":
     "A la solicitud de esta app le faltan parámetros de seguridad obligatorios. Contacta con el desarrollador de la app.",

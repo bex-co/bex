@@ -162,13 +162,18 @@ const challengeLimit = (loginChallenge: string | undefined) =>
     ? { signal: AbortSignal.timeout(CHALLENGE_DEADLINE_MS) }
     : undefined;
 
+const statusOf = (err: unknown) =>
+  (err as { response?: Response } | null)?.response?.status;
+
 /** Whether nobody answered: no response in time, or a 5xx, which is how Kratos
- * v26.2.0 says that it got nothing from Hydra. A challenge Hydra does not know,
- * or no longer takes, is a 400. */
+ * v26.2.0 says that it got nothing from Hydra. */
 function isUnanswered(err: unknown): boolean {
-  const status = (err as { response?: Response } | null)?.response?.status;
+  const status = statusOf(err);
   return status === undefined || status >= 500;
 }
+
+/** Why an app's request (a `login_challenge`) has no form to show. */
+export type NoFlow = "unavailable" | "ended";
 
 /**
  * Creates a fresh flow via AJAX. Kratos's `/self-service/{kind}/browser`
@@ -253,6 +258,9 @@ function bootstrapViaKratos(
  * - Nobody answers for the `loginChallenge` → `"unavailable"`. The app's request
  *   is still open, so the page offers the same address again and signs nobody in
  *   to the dashboard instead.
+ * - Hydra no longer takes the `loginChallenge`, or does not know it → `"ended"`.
+ *   Only the app can ask again, and a sign-in here would end at the dashboard
+ *   without a word to it.
  *
  * `returnTo` must NOT be this page's own URL: Kratos short-circuits flow
  * creation when a valid session exists (`session_already_available`) and
@@ -276,7 +284,7 @@ export function useOryFlow<K extends "login" | "registration">(
   kind: K,
   flowIdFromUrl: string | undefined,
   options?: UseOryFlowOptions,
-): OryFlowMap[K] | "unavailable" | null;
+): OryFlowMap[K] | NoFlow | null;
 export function useOryFlow<K extends keyof OryFlowMap>(
   kind: K,
   flowIdFromUrl: string | undefined,
@@ -286,8 +294,8 @@ export function useOryFlow<K extends keyof OryFlowMap>(
   kind: K,
   flowIdFromUrl: string | undefined,
   { returnTo = "/", loginChallenge, aal }: UseOryFlowOptions = {},
-): OryFlowMap[K] | "unavailable" | null {
-  const [flow, setFlow] = useState<OryFlowMap[K] | "unavailable" | null>(null);
+): OryFlowMap[K] | NoFlow | null {
+  const [flow, setFlow] = useState<OryFlowMap[K] | NoFlow | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -414,13 +422,6 @@ export function useOryFlow<K extends keyof OryFlowMap>(
               ...ask,
               returnTo: undefined,
             });
-          } else if (loginChallenge && !isUnanswered(err)) {
-            // Stale/invalid challenge (single-use, short TTL) — the challenge
-            // is advisory, never load-bearing: degrade to the ordinary page.
-            fresh = await createFlow(api, kind, {
-              ...ask,
-              loginChallenge: undefined,
-            });
           } else {
             throw err;
           }
@@ -437,16 +438,21 @@ export function useOryFlow<K extends keyof OryFlowMap>(
         if (!bound) writeStoredFlowId(kind, fresh.id);
         setFlow(expired ? sayExpired(fresh) : fresh);
       } catch (err) {
-        // What is not handled inline: a *retry* failed, or nobody answered.
+        // What is not handled inline: a *retry* failed, nobody answered, or
+        // Hydra refused the challenge.
+        const { id } = await oryErrorInfo(err);
         if (cancelled) return;
         if (loginChallenge && isUnanswered(err)) {
           setFlow("unavailable");
           return;
         }
-        const { id } = await oryErrorInfo(err);
+        if (loginChallenge && !id && statusOf(err) === 400) {
+          setFlow("ended"); // Kratos v26.2.0 names no id for Hydra's refusal
+          return;
+        }
         if (id === "session_already_available") {
-          // The stale-challenge retry, dropped back to an ordinary login flow,
-          // met the live session this browser holds: signed in, nothing to prove.
+          // The retry without the return address met the live session this
+          // browser holds: signed in, nothing to prove.
           goToReturnTo();
           return;
         }

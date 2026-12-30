@@ -10,6 +10,7 @@ import { RegistrationWidgetSkeleton } from "@/common/components/route-skeletons"
 import { useRememberSsoProviders } from "@/features/auth/hooks/use-remember-sso-providers";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
+import { AuthorizationEnded } from "@/features/auth/components/authorization-ended";
 import { AuthorizationUnavailable } from "@/features/auth/components/authorization-unavailable";
 import { useAuthFeatures } from "@/features/auth/components/auth-page-shell/auth-features";
 import { JoinSentence } from "@/features/invites/join-sentence";
@@ -32,6 +33,9 @@ export default function RegisterPage() {
 
   if (flow === "unavailable") {
     return <AuthorizationUnavailable features={authFeatures} />;
+  }
+  if (flow === "ended") {
+    return <AuthorizationEnded features={authFeatures} />;
   }
 
   return (

@@ -504,6 +504,12 @@ const enAuth: Record<string, TranslationEntry> = {
     description:
       "Consent page subtext when there is no live consent request to decide",
   },
+  "auth.consentExpiredAccountReady": {
+    message:
+      "Your account is ready, but the app's request has ended. Start the connection again from the app that sent you here.",
+    description:
+      'Subtext under "Authorization expired" on the login and sign-up pages for someone who is signed in: they often just finished signing up, and only the app\'s own sign-in is over',
+  },
   "auth.consentInvalidRequestTitle": {
     message: "Invalid authorization request",
     description:

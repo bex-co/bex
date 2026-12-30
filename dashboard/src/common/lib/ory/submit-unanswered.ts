@@ -17,7 +17,8 @@ import { readJson } from "./json-body";
  *   form says that the account exists (sign-up-code.ts).
  * - Kratos signs the browser in before it asks Hydra, and its 500 carries that
  *   session. The page then goes to the login page's address for the app's
- *   request, which needs no password from someone signed in.
+ *   request, which needs no password from someone signed in, and which says so
+ *   when Hydra's time for the request is over.
  * - A Save in Account Settings: its toast says that nobody knows, as every
  *   other change in the dashboard does (ory-toast.tsx).
  *

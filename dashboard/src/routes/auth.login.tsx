@@ -35,7 +35,7 @@ export const Route = createFileRoute("/auth/login")({
     next: typeof search.next === "string" ? search.next : undefined,
     flow: typeof search.flow === "string" ? search.flow : undefined,
     // Hydra OAuth2 authorization in progress (urls.login points here, w4/m9);
-    // advisory — absent/stale degrades to the ordinary login page.
+    // one that Hydra no longer takes gets a page that says so (use-ory-flow.ts).
     login_challenge:
       typeof search.login_challenge === "string"
         ? search.login_challenge

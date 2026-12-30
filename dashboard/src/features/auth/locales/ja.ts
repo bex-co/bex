@@ -150,6 +150,8 @@ const jaAuth: Record<string, string> = {
   "auth.consentExpiredTitle": "認可の期限が切れました",
   "auth.consentExpiredSubtitle":
     "ここに移動する前のアプリから、もう一度接続を開始してください。",
+  "auth.consentExpiredAccountReady":
+    "アカウントは使用できる状態ですが、アプリからのリクエストは終了しました。ここに移動する前のアプリから、もう一度接続を開始してください。",
   "auth.consentInvalidRequestTitle": "無効な認可リクエスト",
   "auth.consentPkceRequiredSubtitle":
     "このアプリのリクエストには、必要なセキュリティパラメーターが含まれていません。アプリの開発者にお問い合わせください。",

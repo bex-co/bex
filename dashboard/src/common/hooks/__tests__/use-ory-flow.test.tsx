@@ -191,27 +191,6 @@ describe("useOryFlow", () => {
     );
   });
 
-  it("degrades to the ordinary login page on a stale challenge", async () => {
-    const fresh = { id: "plain-flow", ui: {} };
-    mockApi.createBrowserLoginFlow
-      .mockRejectedValueOnce({
-        response: new Response(
-          JSON.stringify({ error: { id: "bad_request" } }),
-          { status: 400 },
-        ),
-      })
-      .mockResolvedValueOnce(fresh);
-
-    const { result } = renderHook(() =>
-      useOryFlow("login", undefined, { loginChallenge: "stale-challenge" }),
-    );
-
-    await waitFor(() => expect(result.current).toBe(fresh));
-    // second call retried without the challenge
-    const secondCall = mockApi.createBrowserLoginFlow.mock.calls[1][0];
-    expect(secondCall.loginChallenge).toBeUndefined();
-  });
-
   // --- a signed-in browser continuing an OAuth2 authorization (w4/m17) ---
 
   it("hands a satisfied login_challenge back to Kratos when it answers `200 null`", async () => {

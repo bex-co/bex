@@ -72,15 +72,30 @@ describe.each(["login", "registration"] as const)(
       expect(asked()).toHaveLength(2);
     });
 
-    it("is the dashboard's own when Hydra refuses the challenge", async () => {
-      kratos.mockImplementation((url) =>
-        url.searchParams.has("login_challenge") ? noChallenge(400) : json(FLOW),
+    it("has ended when Hydra refuses the challenge", async () => {
+      kratos.mockImplementation(() => noChallenge(400));
+
+      const result = open();
+
+      await waitFor(() => expect(result.current).toBe("ended"));
+      expect(asked()).toHaveLength(1);
+    });
+
+    it("has not ended when Kratos refuses the visit for its own reason", async () => {
+      vi.stubGlobal("location", {
+        href: "",
+        origin: "https://dashboard.bex.co",
+      });
+      kratos.mockImplementation(() =>
+        json({ error: { id: "security_csrf_violation" } }, 400),
       );
 
       const result = open();
 
-      await waitFor(() => expect(result.current).toMatchObject(FLOW));
-      expect(asked()).toHaveLength(2);
+      await waitFor(() =>
+        expect(window.location.href).toContain("login_challenge=challenge-1"),
+      );
+      expect(result.current).toBeNull();
     });
   },
 );
@@ -221,6 +236,16 @@ describe("useOryFlow, a page that waits for a code", () => {
     answers(() => json(waiting));
     const again = load("challenge-1");
     await waitFor(() => expect(again.current).toMatchObject(waiting));
+  });
+
+  it("has ended when Hydra's time for the app's request is over", async () => {
+    answers(() => noChallenge(400));
+    await sendCode();
+    kratos.mockImplementation(() => noChallenge(400));
+
+    const result = load("challenge-1");
+
+    await waitFor(() => expect(result.current).toBe("ended"));
   });
 
   it("stops waiting for a Hydra that never answers", async () => {

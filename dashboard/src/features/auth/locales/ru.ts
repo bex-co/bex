@@ -152,6 +152,8 @@ const ruAuth: Record<string, string> = {
   "auth.consentExpiredTitle": "Авторизация истекла",
   "auth.consentExpiredSubtitle":
     "Начните подключение заново из приложения, которое отправило вас сюда.",
+  "auth.consentExpiredAccountReady":
+    "Ваш аккаунт готов, но срок запроса приложения истёк. Начните подключение заново из приложения, которое отправило вас сюда.",
   "auth.consentInvalidRequestTitle": "Недопустимый запрос авторизации",
   "auth.consentPkceRequiredSubtitle":
     "В запросе этого приложения отсутствуют необходимые параметры безопасности. Свяжитесь с разработчиком приложения.",

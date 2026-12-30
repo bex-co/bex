@@ -153,6 +153,8 @@ const deAuth: Record<string, string> = {
   "auth.consentExpiredTitle": "Autorisierung abgelaufen",
   "auth.consentExpiredSubtitle":
     "Starte die Verbindung erneut in der App, die dich hierher geschickt hat.",
+  "auth.consentExpiredAccountReady":
+    "Dein Konto ist bereit, aber die Anfrage der App ist abgelaufen. Starte die Verbindung erneut in der App, die dich hierher geschickt hat.",
   "auth.consentInvalidRequestTitle": "Ungültige Autorisierungsanfrage",
   "auth.consentPkceRequiredSubtitle":
     "Der Anfrage dieser App fehlen erforderliche Sicherheitsparameter. Wende dich an den Entwickler der App.",

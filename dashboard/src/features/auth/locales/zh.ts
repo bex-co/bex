@@ -128,6 +128,8 @@ const zhAuth: Record<string, string> = {
   "auth.consentFailed": "操作未能完成，请重试。",
   "auth.consentExpiredTitle": "授权已失效",
   "auth.consentExpiredSubtitle": "请从引导你到这里的应用重新发起连接。",
+  "auth.consentExpiredAccountReady":
+    "你的账户已经可以使用，但应用的这次请求已经结束。请从引导你到这里的应用重新发起连接。",
   "auth.consentInvalidRequestTitle": "授权请求无效",
   "auth.consentPkceRequiredSubtitle":
     "此应用的请求缺少必要的安全参数。请联系该应用的开发者。",
