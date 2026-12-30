@@ -203,6 +203,29 @@ func TestReserveEachTakesFromAllOrNone(t *testing.T) {
 	}
 }
 
+// Racing requests reach a bucket out of the order they read the clock in. A
+// refusal that took a token and gave it back rewound the bucket's refill clock
+// to its own older reading, and the next one refilled the interval again.
+func TestRefusalsOnClockReadingsOutOfOrderChangeNoBucket(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	wide, narrow := rate.NewLimiter(10, 5), rate.NewLimiter(10, 3)
+	for i := range 3 {
+		if _, wait := ReserveEach(now, 1, wide, narrow); wait != 0 {
+			t.Fatalf("take %d of the narrow bucket's 3 waits %v", i+1, wait)
+		}
+	}
+	for i := range 1000 {
+		_, older := ReserveEach(now.Add(-10*time.Millisecond), 1, wide, narrow)
+		_, newer := ReserveEach(now, 1, wide, narrow)
+		if older == 0 || newer == 0 {
+			t.Fatalf("admitted after %d refusals with no time passed", 2*i)
+		}
+	}
+	if w, n := wide.TokensAt(now), narrow.TokensAt(now); w != 2 || n != 0 {
+		t.Fatalf("after the refusals the buckets hold %v and %v tokens, want 2 and 0", w, n)
+	}
+}
+
 func TestSetRateLimitRefusalWritesRetryAfterAndRemainingZero(t *testing.T) {
 	bucket := RateLimitBucketState{Tokens: 0, RPS: 10.0 / 60, Burst: 10}
 	h := http.Header{}
@@ -337,10 +360,12 @@ func TestRateLimitScopeSetHeaders(t *testing.T) {
 }
 
 type failingRateLimitStore struct {
-	err error
+	err   error
+	after time.Duration // how long a take waits before it fails
 }
 
 func (f failingRateLimitStore) TakeRateLimitBuckets(context.Context, time.Time, int, []RateLimitBucketSpec) ([]RateLimitBucketState, time.Duration, error) {
+	time.Sleep(f.after)
 	return nil, 0, f.err
 }
 
@@ -371,6 +396,20 @@ func TestTakeRateLimitBucketsFallsBackToLocalOnStoreError(t *testing.T) {
 	_, wait, usedStore = TakeRateLimitBuckets(t.Context(), now, 1, bucket)
 	if usedStore || wait == 0 {
 		t.Fatalf("second fallback take should be locally rate-limited: usedStore=%v wait=%v", usedStore, wait)
+	}
+}
+
+// A store that stalls fails each request after a different wait, so the
+// fallback judges a request at the time the store failed it, not at the older
+// reading its caller took: a local bucket handed such readings out of order
+// refills the same interval more than once.
+func TestTheFallbackJudgesARequestAtTheTimeTheStoreFailedIt(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	rl := NewKeyedRateLimiter[string](20*60, 1, time.Minute, time.Minute)
+	rl.SetSharedStore(failingRateLimitStore{err: errors.New("postgres stalled"), after: 60 * time.Millisecond}, "general:caller", nil)
+	rl.Bucket("id:u1").ReserveN(now, 1)
+	if _, wait, usedStore := TakeRateLimitBuckets(t.Context(), now, 1, rl.Handle("id:u1")); usedStore || wait != 0 {
+		t.Fatalf("usedStore=%v wait=%v, want the token that 50 ms refilled while the store took 60 ms to fail", usedStore, wait)
 	}
 }
 

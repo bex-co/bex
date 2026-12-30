@@ -344,6 +344,7 @@ func TakeRateLimitBuckets(ctx context.Context, now time.Time, n int, buckets ...
 		for i, b := range buckets {
 			specs[i] = b.Spec
 		}
+		asked := time.Now()
 		storeCtx, cancel := context.WithTimeout(ctx, rateLimitStoreTimeout)
 		stStates, stWait, err := st.TakeRateLimitBuckets(storeCtx, now, n, specs)
 		cancel()
@@ -351,6 +352,10 @@ func TakeRateLimitBuckets(ctx context.Context, now time.Time, n int, buckets ...
 			return stStates, stWait, true
 		}
 		warnRateLimitStoreFallback("take", err)
+		// The store may have taken up to its timeout to fail, a different time
+		// for each request. A local bucket handed readings that old, out of
+		// order, would refill the same interval more than once.
+		now = now.Add(time.Since(asked))
 	}
 
 	lims := make([]*rate.Limiter, 0, len(buckets))
@@ -445,8 +450,23 @@ func SetRateLimitHeaders(h http.Header, refused bool, states ...RateLimitBucketS
 // charges more than one bucket for a request reserves through it (the general
 // limiter's subject and workspace buckets, a sandbox operation's class and
 // workspace buckets), so a refusal never spends part of a request.
+//
+// A refusal reads the buckets and changes none. One that took a token and gave
+// it back would, with a now older than a bucket's last, rewind that bucket's
+// refill clock and refill the interval twice, so refusals racing each other
+// would admit a flood past the cap. Only a caller that loses the last token to
+// another between the two loops below still takes and gives back.
 func ReserveEach(now time.Time, n int, buckets ...*rate.Limiter) (taken []*rate.Reservation, wait time.Duration) {
 	taken = make([]*rate.Reservation, 0, len(buckets))
+	for i, bucket := range buckets {
+		short := float64(min(n, bucket.Burst())) - bucket.TokensAt(now)
+		if wait = time.Duration(short / float64(bucket.Limit()) * float64(time.Second)); wait > 0 {
+			for range i + 1 {
+				taken = append(taken, new(rate.Reservation)) // holds nothing to cancel
+			}
+			return taken, wait
+		}
+	}
 	for _, bucket := range buckets {
 		res := bucket.ReserveN(now, min(n, bucket.Burst()))
 		taken = append(taken, res)
