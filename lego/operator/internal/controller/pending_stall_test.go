@@ -172,7 +172,7 @@ func TestPendingPodWaitingForANewNode(t *testing.T) {
 			WithIndex(&corev1.Event{}, "involvedObject.name", func(o client.Object) []string { return []string{o.(*corev1.Event).InvolvedObject.Name} }).
 			Build()
 		r := &AppReconciler{Client: cl, APIReader: cl}
-		reason, msg := r.stuckPodMessage(t.Context(), dep, 8080)
+		reason, msg := r.stuckPodMessage(t.Context(), &appv1alpha1.App{}, dep, 8080)
 		if reason != appv1alpha1.ReasonUnschedulable {
 			t.Fatalf("triggered=%v: reason %q, want %q", triggered, reason, appv1alpha1.ReasonUnschedulable)
 		}

@@ -607,7 +607,7 @@ func TestTheDiskPrePullIsNoInstanceOfTheRollout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := &AppReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod).Build(), Scheme: scheme}
 			ctx := context.Background()
-			if reason, msg := r.stuckPodMessage(ctx, dep, 8080); msg != "" {
+			if reason, msg := r.stuckPodMessage(ctx, &appv1alpha1.App{}, dep, 8080); msg != "" {
 				t.Errorf("stuckPodMessage = %s: %q, want nothing: the pre-pull is no instance", reason, msg)
 			}
 			if _, msg := r.nodeLoss(ctx, dep); msg != "" {

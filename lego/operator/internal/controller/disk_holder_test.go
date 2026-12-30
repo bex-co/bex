@@ -810,7 +810,7 @@ func TestTheDiskHolderIsNoInstanceOfTheRollout(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := &AppReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod).Build(), Scheme: scheme}
-			if reason, msg := r.stuckPodMessage(context.Background(), dep, 8080); msg != "" {
+			if reason, msg := r.stuckPodMessage(context.Background(), &appv1alpha1.App{}, dep, 8080); msg != "" {
 				t.Errorf("stuckPodMessage = %s: %q, want nothing: the holder is no instance", reason, msg)
 			}
 			if _, msg := r.nodeLoss(context.Background(), dep); msg != "" {

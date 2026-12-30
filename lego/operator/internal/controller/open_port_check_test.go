@@ -250,17 +250,22 @@ func TestWebImageReleaseWithAPathChecksThePortDiscoveryWouldChoose(t *testing.T)
 }
 
 // w22/m1236: the readers of a check on the port discovery would choose read
-// it as the HTTP check it is. Its stall names no port 0, a failure it printed
-// reads as an HTTP check's, the release record keeps its path, the Host is
-// kept for the release, and the drain runs the same check.
+// it as the HTTP check it is. Its stall names no port 0 while the port is
+// being discovered and the port its release chose once it is (w22/176), a
+// failure it printed reads as an HTTP check's, the release record keeps its
+// path, the Host is kept for the release, and the drain runs the same check.
 func TestTheDiscoveryCheckReadsAsAnHTTPCheck(t *testing.T) {
 	handler := healthProbeDiscoveryHandler("/health", []int32{3000, 3030}, "web.onbex.co")
 	probe := &corev1.Probe{ProbeHandler: handler, TimeoutSeconds: healthCheckTimeoutSeconds}
 
 	for _, restarts := range []int32{0, 2} {
-		text := probeStallText("startup", probe, restarts)
+		text := probeStallText("startup", probe, 0, restarts)
 		if want := appv1alpha1.OtherProbeStallReason("startup", restarts); text != want || strings.Contains(text, "port 0") {
-			t.Errorf("stall after %d restarts = %q, want %q", restarts, text, want)
+			t.Errorf("stall after %d restarts while discovering = %q, want %q", restarts, text, want)
+		}
+		text = probeStallText("startup", probe, 3030, restarts)
+		if want := appv1alpha1.ProbeStallReason("startup", false, "/health", "3030", restarts); text != want {
+			t.Errorf("stall after %d restarts with 3030 chosen = %q, want %q", restarts, text, want)
 		}
 	}
 	if kind := healthCheckKind(probe); kind != healthprobe.HTTPFailed {

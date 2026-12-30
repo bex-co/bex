@@ -167,7 +167,7 @@ func TestStuckPodMessage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.pod).Build()
 			r := &AppReconciler{Client: cl}
-			reason, msg := r.stuckPodMessage(context.Background(), dep, tc.port)
+			reason, msg := r.stuckPodMessage(context.Background(), &appv1alpha1.App{}, dep, tc.port)
 			if reason != tc.wantReason {
 				t.Fatalf("reason = %q, want %q (msg %q)", reason, tc.wantReason, msg)
 			}
@@ -321,7 +321,7 @@ func TestProbeStallMessage(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			reason, msg := probeStallMessage([]corev1.Pod{tc.pod})
+			reason, msg := probeStallMessage(&appv1alpha1.App{}, []corev1.Pod{tc.pod})
 			if reason != tc.wantReason {
 				t.Fatalf("reason = %q, want %q (msg %q)", reason, tc.wantReason, msg)
 			}
@@ -376,7 +376,7 @@ func TestCrashLoopWinsOverProbeStall(t *testing.T) {
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pods[0], pods[1]).Build()
 	r := &AppReconciler{Client: cl}
-	reason, _ := r.stuckPodMessage(context.Background(), dep, 3000)
+	reason, _ := r.stuckPodMessage(context.Background(), &appv1alpha1.App{}, dep, 3000)
 	if reason != "CrashLoopBackOff" {
 		t.Fatalf("reason = %q, want CrashLoopBackOff to win over the probe stall", reason)
 	}
@@ -455,7 +455,7 @@ func TestStuckPodMessageSurfacesUnresolvableConfig(t *testing.T) {
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(configErrPod(tc.kubelet)).Build()
 			r := &AppReconciler{Client: cl, Scheme: scheme}
 
-			reason, msg := r.stuckPodMessage(context.Background(), dep, 3000)
+			reason, msg := r.stuckPodMessage(context.Background(), &appv1alpha1.App{}, dep, 3000)
 			if reason != "CreateContainerConfigError" {
 				t.Fatalf("reason = %q, want CreateContainerConfigError — the deploy would time out unexplained", reason)
 			}
@@ -499,7 +499,7 @@ func TestStuckPodMessageStaysQuietOnAHealthyRollout(t *testing.T) {
 		}
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod).Build()
 		r := &AppReconciler{Client: cl, Scheme: scheme}
-		if reason, msg := r.stuckPodMessage(context.Background(), dep, 3000); msg != "" {
+		if reason, msg := r.stuckPodMessage(context.Background(), &appv1alpha1.App{}, dep, 3000); msg != "" {
 			t.Errorf("a progressing rollout reported %q/%q", reason, msg)
 		}
 	}
@@ -541,7 +541,7 @@ func TestInvalidImageNameRolloutScope(t *testing.T) {
 			cl := fake.NewClientBuilder().WithScheme(rolloutFailScheme(t)).WithObjects(app, dep, pod).
 				WithStatusSubresource(&appv1alpha1.App{}).Build()
 			r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes}
-			reason, msg := r.stuckPodMessage(ctx, dep, 3000)
+			reason, msg := r.stuckPodMessage(ctx, &appv1alpha1.App{}, dep, 3000)
 			if tc.wantFail {
 				if reason != "InvalidImageName" || msg != "image reference is invalid: "+message {
 					t.Fatalf("diagnosis = %q/%q", reason, msg)

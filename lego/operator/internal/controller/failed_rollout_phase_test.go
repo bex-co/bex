@@ -674,7 +674,7 @@ func TestStartupOutOfMemorySettlesAsOutOfMemory(t *testing.T) {
 	r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes}
 
 	want := "The instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan"
-	if _, msg := r.stuckPodMessage(ctx, dep, 3000); msg != want {
+	if _, msg := r.stuckPodMessage(ctx, app, dep, 3000); msg != want {
 		t.Fatalf("in-flight diagnosis = %q, want %q", msg, want)
 	}
 	if _, err := r.reportRolloutProgress(ctx, app, dep, 1, 3000, "waiting"); err != nil {

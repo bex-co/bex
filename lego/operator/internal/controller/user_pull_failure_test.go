@@ -107,7 +107,7 @@ func TestAKubeletPullFailureNamesRendersCause(t *testing.T) {
 			}
 			r := &AppReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod).Build()}
 
-			reason, msg := r.stuckPodMessage(context.Background(), dep, 0)
+			reason, msg := r.stuckPodMessage(context.Background(), &appv1alpha1.App{}, dep, 0)
 			if reason != imagePullBackOff || msg != tc.want {
 				t.Errorf("stall = (%q, %q), want (%q, %q)", reason, msg, imagePullBackOff, tc.want)
 			}

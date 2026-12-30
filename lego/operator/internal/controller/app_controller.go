@@ -7940,7 +7940,7 @@ func clampReplicas(app *appv1alpha1.App, n int32) int32 {
 // what the port scan of a failing check found: a web or private service's own
 // listener (w8/177, w8/m504) or a private image's primary (w3/m273 t010).
 func (r *AppReconciler) rolloutStallDiagnosis(ctx context.Context, app *appv1alpha1.App, dep *appsv1.Deployment, port int) (string, string) {
-	reason, msg := r.stuckPodMessage(ctx, dep, crashHintPort(app, port))
+	reason, msg := r.stuckPodMessage(ctx, app, dep, crashHintPort(app, port))
 	if reason == reasonHealthCheckFailing {
 		// A process listening only on localhost serves, so a background
 		// worker is no alternative, and the localhost hint names the fix the
@@ -8148,12 +8148,12 @@ func instancePods(pods []corev1.Pod) []corev1.Pod {
 	return slices.DeleteFunc(pods, func(p corev1.Pod) bool { return p.Labels[execution.LabelComponent] != "" })
 }
 
-// stuckPodMessage inspects the pods behind a not-yet-ready tenant Deployment
+// stuckPodMessage inspects the pods behind app's not-yet-ready Deployment
 // for a terminal-looking container state and returns an actionable Ready
 // condition (reason, message). Empty when the rollout is merely progressing.
 // Listed with the cached client: SetupWithManager watches pods, so the
 // informer already exists and the read is free.
-func (r *AppReconciler) stuckPodMessage(ctx context.Context, dep *appsv1.Deployment, port int) (string, string) {
+func (r *AppReconciler) stuckPodMessage(ctx context.Context, app *appv1alpha1.App, dep *appsv1.Deployment, port int) (string, string) {
 	if dep.Spec.Selector == nil || len(dep.Spec.Selector.MatchLabels) == 0 {
 		return "", ""
 	}
@@ -8211,7 +8211,7 @@ func (r *AppReconciler) stuckPodMessage(ctx context.Context, dep *appsv1.Deploym
 	// is RUNNING and simply never becomes Ready because its health-check probe
 	// keeps failing (w4/m112). Diagnose it last, so a pod that is both
 	// crash-looping and unready still reports the crash — the stronger signal.
-	return probeStallMessage(pods.Items)
+	return probeStallMessage(app, pods.Items)
 }
 
 // crashLoopMessage words a crash-looping container's diagnosis while the
@@ -8441,12 +8441,24 @@ func startErrorMessage(runtimeMsg string) string {
 // Silent when every pod is ready, when a pod is too young to have completed a
 // probe period, or when no probe is configured — users act on this message, so
 // a rollout that is merely progressing must not be reported as stuck.
-func probeStallMessage(pods []corev1.Pod) (string, string) {
+func probeStallMessage(app *appv1alpha1.App, pods []corev1.Pod) (string, string) {
 	stall := probeStallOf(pods)
 	if stall == nil {
 		return "", ""
 	}
-	return reasonHealthCheckFailing, probeStallText(stall.kind, stall.probe, stall.status.RestartCount)
+	return reasonHealthCheckFailing, probeStallText(stall.kind, stall.probe, chosenHTTPPort(app, stall.pod), stall.status.RestartCount)
+}
+
+// chosenHTTPPort is the HTTP port the release pod runs chose, 0 while that
+// port is still being discovered or when no network of app is that release's.
+// A check on the port discovery would choose names no port (w22/m1236); once
+// the port is chosen, its stall names this one, the port the release is served
+// on (w22/176).
+func chosenHTTPPort(app *appv1alpha1.App, pod *corev1.Pod) int32 {
+	if network := releaseNetwork(app, pod.Labels[labelRevision]); network != nil && network.HTTPSelection != "" {
+		return network.PrimaryPort
+	}
+	return 0
 }
 
 // probeStall is the instance a probe stall names: its pod, the unready
@@ -8493,7 +8505,8 @@ func probeStallOf(pods []corev1.Pod) *probeStall {
 
 // probeStallText is a probe stall's in-flight sentence, worded from the shared
 // templates, which the dashboard words in its own language (w4/591, w5/m356).
-func probeStallText(kind string, probe *corev1.Probe, restarts int32) string {
+// chosen is the port the stalled release chose (chosenHTTPPort), 0 for none.
+func probeStallText(kind string, probe *corev1.Probe, chosen int32, restarts int32) string {
 	if healthProbeChecksOpenPort(probe.Exec) {
 		// Render's default check (w4/m350) has no path and names no port
 		// (w8/384).
@@ -8506,9 +8519,16 @@ func probeStallText(kind string, probe *corev1.Probe, restarts int32) string {
 		// the port (w8/259).
 		port, ok = probe.TCPSocket.Port.String(), true
 	}
+	if ok && port == "" && chosen > 0 {
+		// A check on the port discovery would choose names none (w22/m1236).
+		// Once its release chose one, the stall names it: the port the release
+		// is served on, where the path has to answer (w22/176).
+		port = strconv.Itoa(int(chosen))
+	}
 	if !ok || port == "" {
-		// A check on the port discovery would choose names none (w22/m1236):
-		// its stall keeps the path advice and names no port 0.
+		// Neither a GET nor a TCP connect, or a check on the port discovery
+		// would choose while that port is being discovered: the stall keeps
+		// the path advice and names no port 0.
 		return appv1alpha1.OtherProbeStallReason(kind, restarts)
 	}
 	return appv1alpha1.ProbeStallReason(kind, tcp, path, port, restarts)

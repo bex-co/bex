@@ -138,8 +138,8 @@ func TestABuildsPermanentPullFailureSettlesAsTheOutcome(t *testing.T) {
 			t.Errorf("settled = (%q, %q), want (%q, %q)", reason, msg, imagePullBackOff, want)
 		}
 	}
-	_, one := listing(refused, gone).stuckPodMessage(t.Context(), dep, 0)
-	_, other := listing(gone, refused).stuckPodMessage(t.Context(), dep, 0)
+	_, one := listing(refused, gone).stuckPodMessage(t.Context(), &appv1alpha1.App{}, dep, 0)
+	_, other := listing(gone, refused).stuckPodMessage(t.Context(), &appv1alpha1.App{}, dep, 0)
 	if one != other || !strings.Contains(one, "internal system error") {
 		t.Errorf("stall text depends on the listing order: %q, then %q", one, other)
 	}

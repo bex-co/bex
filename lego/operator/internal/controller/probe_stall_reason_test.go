@@ -114,7 +114,7 @@ func TestProbeStallMessageParsesAsItsTemplate(t *testing.T) {
 				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(time.Now().Add(-5 * time.Minute))}},
 			}}},
 		}
-		_, waiting := probeStallMessage([]corev1.Pod{pod})
+		_, waiting := probeStallMessage(&appv1alpha1.App{}, []corev1.Pod{pod})
 		failed := appv1alpha1.TerminalStallText(waiting)
 		if waiting != tc.waiting || failed != tc.failed {
 			t.Errorf("%s:\n waiting %q\n want    %q\n failed  %q\n want    %q", name, waiting, tc.waiting, failed, tc.failed)
@@ -165,7 +165,7 @@ func TestProbeStallOfAnotherCheckParsesAsItsTemplate(t *testing.T) {
 			waitCode: appv1alpha1.DeployReasonProbeOtherWaiting, failCode: appv1alpha1.DeployReasonProbeOtherFailed,
 		},
 	} {
-		waiting := probeStallText("readiness", grpc, tc.restarts)
+		waiting := probeStallText("readiness", grpc, 0, tc.restarts)
 		failed := appv1alpha1.TerminalStallText(waiting)
 		if waiting != tc.waiting || failed != tc.failed {
 			t.Errorf("%s:\n waiting %q\n want    %q\n failed  %q\n want    %q", name, waiting, tc.waiting, failed, tc.failed)

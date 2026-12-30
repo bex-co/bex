@@ -465,7 +465,7 @@ func (r *AppReconciler) reportWebHTTPSelection(ctx context.Context, app *appv1al
 	// before a port is chosen, so it keeps the discovery hint.
 	if quotaReason, quotaMessage := r.rolloutQuotaBlockMessage(ctx, dep); quotaMessage != "" {
 		reason, message = quotaReason, quotaMessage
-	} else if stallReason, stallMessage := r.stuckPodMessage(ctx, dep, crashHintPort(app, port)); stallMessage != "" && stallReason != reasonHealthCheckFailing {
+	} else if stallReason, stallMessage := r.stuckPodMessage(ctx, app, dep, crashHintPort(app, port)); stallMessage != "" && stallReason != reasonHealthCheckFailing {
 		reason, message = stallReason, stallMessage
 		r.recordCrashingRollout(ctx, app, dep, reason)
 	}
