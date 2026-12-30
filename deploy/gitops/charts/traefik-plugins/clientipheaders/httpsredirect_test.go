@@ -196,7 +196,8 @@ func TestHTTPSRedirectAnswersRendersEdgeHeaders(t *testing.T) {
 // redirect over HTTP/1, a static site's and a pair's onward hop included,
 // carries the mark bex's Traefik build keeps such a connection on. HTTP/2
 // has no Connection header. An HTTP/1.1 answer passed on carries none; an
-// HTTP/1.0 one carries the mark (w8-routine/532), but an upgrade's.
+// HTTP/1.0 one carries the mark (w8-routine/532), one to an Upgrade too
+// (w8-routine/576).
 func TestHTTPSRedirectMarksTheConnectionItKeeps(t *testing.T) {
 	pair := &Config{HTTPSRedirect: true, RedirectHosts: map[string]string{"www.probe.onbex.co": "probe.onbex.co"}}
 	for _, tc := range []struct {
@@ -220,7 +221,7 @@ func TestHTTPSRedirectMarksTheConnectionItKeeps(t *testing.T) {
 		{"a static site's answer over HTTP/1.0", http.MethodGet, "https://site.onbex.co/x", &Config{HTTPSRedirect: true, StaticSite: true}, "HTTP/1.0", "keep-alive"},
 		{"the unknown host's 404 over HTTP/1.0", http.MethodGet, "https://none.onbex.co/x", &Config{HTTPSRedirect: true, PlatformFallback: true}, "HTTP/1.0", "keep-alive"},
 		{"a suspended service's answer over HTTP/1.0", http.MethodGet, "https://probe.onbex.co/x", &Config{HTTPSRedirect: true, DropRndrID: true}, "HTTP/1.0", "keep-alive"},
-		{"an upgrade passed on over HTTP/1.0", http.MethodGet, "https://probe.onbex.co/x", &Config{HTTPSRedirect: true}, "HTTP/1.0 upgrade", ""},
+		{"an upgrade passed on over HTTP/1.0", http.MethodGet, "https://probe.onbex.co/x", &Config{HTTPSRedirect: true}, "HTTP/1.0 upgrade", "keep-alive"},
 	} {
 		r := httptest.NewRequest(tc.method, tc.target, nil)
 		switch tc.proto {

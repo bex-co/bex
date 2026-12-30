@@ -869,9 +869,34 @@ A request with two faults gets the answer of the one its fields show first, a ps
 **bex answered** on `bex.55` a field that `Connection` names by leaving it out, all but those its edge sets, and every `HTTP2-Settings`; it passed `TE: trailers` on, read `close` and `keep-alive` as whole words and `close` on any line ahead of the other, and passed an `Upgrade` on only with a `Connection: Upgrade`, so a WebSocket behind a proxy that passes `Upgrade` on and not `Connection` read the app's `400`. **bex answers** these rows as Render's hosts do since the build's `bex.56` index, whose patches `0042` and `traefik-patches/0025` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) keep of a request's `Connection` only what it asks of the connection. `TestUnreadRequestsOnTheDeployedTraefik` pins them, and `bex.55` fails it. **Walked on production** on 2026-12-30 ([w8-routine/572](../../.pm/w8-routine/done/572.md), pinned in `ab79ab0e25`) on a disposable web service of the same image beside `go-httpbin.onrender.com`: of 153 requests 83 read as Render's at 03:56 UTC on `bex.55` and 148 at 04:19 UTC on `bex.56`. These differences stay:
 
 - A `Connection` whose value holds a control byte closes the connection after the empty `400`, which Render keeps: a field that says where a request ends is never read in part ([§ A request the edge cannot read](#a-request-the-edge-cannot-read-w8-routine516), ADR018 edge-headers (20)).
-- A WebSocket's `101`, or the answer of an app that refuses it, reads otherwise ([w8-routine/576](../../.pm/w8-routine/576.md)).
+- ~~A WebSocket's `101`, or the answer of an app that refuses it, reads otherwise~~ closed by [w8-routine/576](../../.pm/w8-routine/576.md) ([below](#the-answer-to-a-websockets-handshake-w8-routine576)).
 
 A WebSocket's handshake reaches the app with `X-Forwarded-Proto: https`, as on Render, since [w8-routine/575](../../.pm/w8-routine/done/575.md) (`079d684edb`, walked on production on 2026-12-30); the edge wrote `wss` before, as Traefik does. Render's edge sends `https` whatever the handshake's `Connection`, over HTTP/1.0, and in place of a caller's own `http`, `ws` or `wss` (07:02 UTC on 2026-12-30, `go-httpbin.onrender.com`).
+
+### The answer to a WebSocket's handshake (w8-routine/576)
+
+**Captured:** 2026-12-30 07:39–07:46 UTC on `go-httpbin.onrender.com` (the `mccutchen/go-httpbin` image, whose `/websocket/echo` opens a WebSocket and whose other paths refuse one), `vue.onrender.com` and a host no service owns, HTTP/1.1 and HTTP/1.0 requests by hand over TLS; 39 answers with chosen fields 3 or 4 times each, to `Upgrade: websocket`, to `Upgrade: foo` and to none.
+
+Render's proxy does not pass a WebSocket's handshake on: it opens a WebSocket of its own with the app, and one with the client once the app has taken it. Cloudflare asks that proxy over HTTP/1.1 for a request with any `Upgrade`, and over HTTP/2 otherwise.
+
+| Request | Render |
+| --- | --- |
+| a WebSocket the app opens, over HTTP/1.0 too | `101` with `Date`, `Connection: upgrade`, `Upgrade: websocket`, `Sec-WebSocket-Accept`, the app's fields, `cf-cache-status: DYNAMIC`, `Server: cloudflare`, `CF-RAY`, and no `rndr-id`. The app's fields moved between two answers |
+| what the app reads of it, whatever the client's method, body, version and key | a `GET` with no body and no `Content-Length`, `Sec-WebSocket-Version: 13` and a `Sec-WebSocket-Key` of the edge's own |
+| a client with no key, one that is not 16 bytes in base64, or no version 13, to an app that opens the WebSocket | `400`, `Bad Request`, with `Sec-Websocket-Version: 13`, on a kept connection; `405`, `Method Not Allowed`, for a method other than `GET` |
+| a WebSocket the app refuses | the app's answer, whatever the client's handshake, with no `Rndr-Id` or `X-Render-Origin-Server`. The app's `Server` reads `cloudflare` in its place; one of the edge's own follows `cf-cache-status` where the app sent none. The connection is kept |
+| the same with a body over 1,024 bytes | its first 1,024 bytes: under the app's `Content-Length: 3000`, and then the connection closed, or, of a body with no length, as if it were whole |
+| any `Upgrade`, `foo` too | the origin's fields as `Etag`, `Rndr-Id`, `X-Api-Key`, not in lower case, a static site's and the unknown host's too |
+| the same, where the edge puts its own fields | `cf-cache-status` after the app's, but in the place of the `Accept-Ranges` it took out with an `ETag` that is no quoted tag; the `vary` it adds in the place of the `Content-Encoding` it took out, or after `cf-cache-status` |
+| any `Upgrade` over HTTP/1.0 with `Connection: keep-alive`, and an answer with a length | the connection kept |
+| 256 header fields, `Connection` and `Upgrade` beside them | neither counts |
+
+**bex answered** on `bex.58` with the app's own `101`, its fields sorted by name with a `Rndr-Id` and no `cf-cache-status` or `Server`, and passed the client's handshake on as it came, its method, body and key. A refusal read as any other answer, an HTTP/1.0 connection closed after one, and `Connection` and `Upgrade` counted for one field each. **bex answers** as Render's hosts do since the build's `bex.59` index, whose patch `0045` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) opens a WebSocket of the edge's own with a web service, whose route the edge plugin marks. `TestWebSocketAnswerOnTheDeployedTraefik` pins it, and `bex.58` fails it. These differences stay:
+
+- bex passes the body of a refusal on whole. Cut at 1,024 bytes, a page or a JSON error reaches the client broken, and nothing says so. It waits for the user's sign-off (ADR018 edge-headers (23), [w8-routine/579](../../.pm/w8-routine/blocked/579.md)).
+- What else the app reads of a handshake, `Sec-WebSocket-Extensions` first, which Render's proxy leaves out, and a static site's stored copy, which Render's edge does not answer a request with an `Upgrade` from ([w8-routine/580](../../.pm/w8-routine/580.md)).
+- An app that answers the edge's key with a wrong `Sec-WebSocket-Accept` has it passed on, so the client refuses it, as before; no public Render app does so. A `101` to another protocol than `websocket`, and one of a host that is no web service, read as before.
+- A `HEAD` that asks for a WebSocket reads `Content-Encoding: gzip` on Render where the client takes gzip, and none on bex.
 
 ### A request's host (w8-routine/573)
 

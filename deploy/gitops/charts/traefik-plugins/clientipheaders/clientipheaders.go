@@ -167,6 +167,7 @@ var traefikAdded = []string{"X-Real-Ip", "X-Forwarded-Proto", "X-Forwarded-Port"
 // repeated name too, that Render's edge passes to a web service: 256 reached
 // httpbin.onrender.com and 257 were refused, over HTTP/2 and HTTP/1.1 alike
 // (captured 2026-12-24, w8-routine/498). Its static sites take one fewer.
+// Connection and Upgrade count nowhere (captured 2026-12-30, w8-routine/576).
 const (
 	maxHeaderFields           = 256
 	maxStaticSiteHeaderFields = 255
@@ -314,6 +315,7 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if fields > maxStaticSiteHeaderFields { // only near a limit is the exact count needed
+		fields -= len(h["Connection"]) + len(h["Upgrade"])
 		for _, name := range traefikAdded {
 			if len(h[name]) > 0 {
 				fields--
@@ -742,17 +744,6 @@ func setForwarded(r *http.Request) {
 	}
 }
 
-// hasToken reports whether the comma-separated list holds token, ignoring
-// case, as Traefik's isWebsocketRequest reads Connection.
-func hasToken(list, token string) bool {
-	for _, v := range strings.Split(list, ",") {
-		if strings.EqualFold(strings.TrimSpace(v), token) {
-			return true
-		}
-	}
-	return false
-}
-
 // requestIDs mints one random value in two shapes: Render's Rndr-Id, 8-4-4
 // lowercase hex, 18 characters, as in its "303516bf-4995-4cb9" (w4/583), and
 // Cloudflare's CF-Ray, the same 16 hex characters, "-" and the data center, as
@@ -885,8 +876,10 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// site's or the unknown host's, when the answer has a length or no
 		// body (captured 2026-12-26, w8-routine/532); an answer of a type
 		// the edge compresses reaches the client with no length, and
-		// closes it. An upgrade's 101 keeps the Connection it carries.
-		if r.ProtoMajor == 1 && r.ProtoMinor == 0 && !hasToken(r.Header.Get("Connection"), "upgrade") {
+		// closes it. So does one to a request with an Upgrade the app does
+		// not take (captured 2026-12-30, w8-routine/576); bex's Traefik
+		// build leaves the mark out of the 101 of one it takes.
+		if r.ProtoMajor == 1 && r.ProtoMinor == 0 {
 			keepAlive(w, r)
 		}
 		answer, release, ok := holdBody(w, r, h.workspace)
@@ -1228,7 +1221,20 @@ type originServer struct {
 	noDeploy bool
 }
 
+// edgeWebSocketKey is the key under which a web service's route marks the
+// answer to a WebSocket's handshake before the app answers, so that bex's
+// Traefik build makes that handshake with the app as Render's proxy does, and
+// writes its answer in the order that proxy's reads (its patch 0045,
+// w8-routine/576). Like edgeOrderKey it holds a space: no client or app can
+// send it, and no server writes it, a build from before the patch included. It
+// must equal the build's EdgeWebSocketKey.
+const edgeWebSocketKey = "Edge WebSocket"
+
 func (o *originServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The build reads any list that names it as "websocket" alone.
+	if r.Header.Get("Upgrade") == "websocket" {
+		w.Header()[edgeWebSocketKey] = []string{"1"}
+	}
 	ow := &originServerWriter{
 		ResponseWriter: w, rc: http.NewResponseController(w), ray: r.Header.Get("Cf-Ray"),
 		head: r.Method == http.MethodHead,
@@ -1256,9 +1262,8 @@ func (o *originServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // originServerWriter moves the app's Server header just before the response
-// head is written. A WebSocket upgrade passes through untouched: the proxy
-// writes its 101 on the hijacked connection, and Render's answer there was
-// not captured.
+// head is written. The 101 of an upgrade passes it by: the proxy writes it on
+// the hijacked connection, a WebSocket's as edgeWebSocketKey has it written.
 //
 // Under Traefik's Yaegi interpreter, compiled code sees an interpreted
 // ResponseWriter only through Yaegi's wrapper, which keeps Hijack but drops

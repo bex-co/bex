@@ -589,12 +589,20 @@ func headerFields(n int) http.Header {
 	return h
 }
 
+// withUpgrade adds what bex's Traefik build keeps of a WebSocket's Connection
+// and Upgrade.
+func withUpgrade(h http.Header) http.Header {
+	h["Connection"], h["Upgrade"] = []string{"Upgrade"}, []string{"websocket"}
+	return h
+}
+
 // w8-routine/498: Render's edge passes a web service 256 header fields, Host
 // and each line of a repeated name counted, and answers 257 with an empty
 // 400; a static site takes 255, and its 400 varies by encoding, ahead of the
 // plain-HTTP redirect (captured 2026-12-24 from httpbin.onrender.com,
 // wc3v.onrender.com and create-react-app.onrender.com). The fields Traefik's
-// entrypoint adds are not the caller's.
+// entrypoint adds are not the caller's, and neither Connection nor Upgrade
+// counts (w8-routine/576).
 func TestTooManyHeaderFieldsAreRefused(t *testing.T) {
 	repeated := http.Header{"X-H": make([]string, 256)}
 	withTraefiks := headerFields(255)
@@ -618,9 +626,12 @@ func TestTooManyHeaderFieldsAreRefused(t *testing.T) {
 		{"256 and Traefik's own", "https://web.onbex.co/", withTraefiks, nil, false, nil},
 		{"257 to a web service", "https://web.onbex.co/", headerFields(256), nil, false, web},
 		{"a repeated name's 257 lines", "https://web.onbex.co/", repeated, nil, false, web},
+		{"256 and an Upgrade", "https://web.onbex.co/", withUpgrade(headerFields(255)), nil, false, nil},
+		{"257 and an Upgrade", "https://web.onbex.co/", withUpgrade(headerFields(256)), nil, false, web},
 		{"256 and Transfer-Encoding", "https://web.onbex.co/", headerFields(255), nil, true, web},
 		{"256 to a web service over plain HTTP", "http://web.onbex.co/", headerFields(255), []*Config{webRedirect}, false, nil},
 		{"255 to a static site", "https://site.onbex.co/", headerFields(254), []*Config{staticRedirect, marker}, false, nil},
+		{"255 and an Upgrade to a static site", "https://site.onbex.co/", withUpgrade(headerFields(254)), []*Config{staticRedirect, marker}, false, nil},
 		{"256 to a static site", "https://site.onbex.co/", headerFields(255), []*Config{staticRedirect, marker}, false, static},
 		{"256 to a static site over plain HTTP", "http://site.onbex.co/", headerFields(255), []*Config{staticRedirect, marker}, false, static},
 		{"256 to a static site with no redirect", "https://site.onbex.co/", headerFields(255), []*Config{marker}, false, static},

@@ -411,6 +411,39 @@ func TestOriginServerKeepsWebSocketUpgrades(t *testing.T) {
 	}
 }
 
+// w8-routine/576: a web service's route marks the answer to a WebSocket's
+// handshake before the app answers, for bex's Traefik build, and no other; a
+// static site's marks none.
+func TestOriginServerMarksAWebSocketsAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name, upgrade string
+		config        *Config
+		want          bool
+	}{
+		{"a WebSocket's", "websocket", &Config{OriginServer: true}, true},
+		{"another protocol's", "foo", &Config{OriginServer: true}, false},
+		{"no Upgrade's", "", &Config{OriginServer: true}, false},
+		{"a static site's", "websocket", &Config{StaticSite: true}, false},
+	} {
+		marked := false
+		h, err := New(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			marked = len(w.Header()["Edge WebSocket"]) == 1
+		}), tc.config, "edge")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodGet, "https://web.onbex.co/", nil)
+		if tc.upgrade != "" {
+			r.Header.Set("Connection", "Upgrade")
+			r.Header.Set("Upgrade", tc.upgrade)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		if marked != tc.want {
+			t.Errorf("%s answer: marked %v, want %v", tc.name, marked, tc.want)
+		}
+	}
+}
+
 // The entrypoint instance is the request sanitizer alone: it never touches a
 // response's Server header, so static sites and platform hosts keep theirs.
 func TestTheEntrypointInstanceLeavesServerAlone(t *testing.T) {
