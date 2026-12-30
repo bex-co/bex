@@ -85,14 +85,9 @@ export function passwordSetupExpired(
 
 const OAUTH_KEY = "bex.auth.oauth-continue";
 
-/** How long the URL is followed. Hydra gives a sign-in 30 minutes from its
- *  start, and the email and the code have taken some of them. */
-const OAUTH_CONTINUE_MS = 10 * 60_000;
-
 /** Where an authorization goes on. */
 interface OAuthContinue {
   url: string;
-  at: number;
   /** The id of the session that the sign-up opened. */
   session: string;
 }
@@ -123,14 +118,12 @@ function storedInTab(): Partial<OAuthContinue> | null {
   }
 }
 
-/** What the tab or this page's history entry keeps for `session`, if it is not
- *  too old to work. */
-function keptFor(session: SessionId, now: number): OAuthContinue | undefined {
+/** What the tab or this page's history entry keeps for `session`. */
+function keptFor(session: SessionId): OAuthContinue | undefined {
   return [storedInTab(), entryState()?.oauthContinue].find(
     (kept): kept is OAuthContinue =>
       !!kept?.session &&
       kept.session === session &&
-      now - (kept.at ?? 0) < OAUTH_CONTINUE_MS &&
       /^https?:/.test(kept.url ?? ""),
   );
 }
@@ -143,13 +136,13 @@ function keptFor(session: SessionId, now: number): OAuthContinue | undefined {
  * It is for `session` alone, the one the sign-up opened, so neither another
  * account nor a sign-in after a sign-out gets it. Hydra decides whether the
  * authorization still goes on, and only in the browser that began it.
+ *
+ * It has no time limit here: once Hydra's is over, Hydra tells the client so.
+ * An old URL meets no unrelated visit, because the session is asked for a
+ * password only while it owes one, and gives it within its first hour.
  */
-export function rememberOAuthContinue(
-  url: string,
-  session: SessionId,
-  now = Date.now(),
-): void {
-  storeInTab({ url, at: now, session });
+export function rememberOAuthContinue(url: string, session: SessionId): void {
+  storeInTab({ url, session });
 }
 
 /**
@@ -157,8 +150,8 @@ export function rememberOAuthContinue(
  * that a phone ended brings back without the tab's storage (history-entry.ts),
  * and gives it back to the tab then. What is not for `session` goes.
  */
-export function keepOAuthContinue(session: SessionId, now = Date.now()): void {
-  const kept = keptFor(session, now);
+export function keepOAuthContinue(session: SessionId): void {
+  const kept = keptFor(session);
   if (!kept) return forgetOAuthContinue();
   storeInTab(kept);
   writeEntryState({ oauthContinue: kept });
@@ -183,13 +176,9 @@ export function forgetOAuthContinue(): void {
   }
 }
 
-/** Read and clear it; undefined when there is none for `session` that could
- *  still work. */
-export function takeOAuthContinue(
-  session: SessionId,
-  now = Date.now(),
-): string | undefined {
-  const kept = keptFor(session, now);
+/** Read and clear it; undefined when there is none for `session`. */
+export function takeOAuthContinue(session: SessionId): string | undefined {
+  const kept = keptFor(session);
   forgetOAuthContinue();
   return kept?.url;
 }

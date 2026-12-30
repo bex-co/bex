@@ -1,5 +1,5 @@
 import type { Session } from "@ory/client-fetch";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INVITE_TOKEN_STORAGE_KEY } from "@/common/lib/invite-token";
 import {
   afterPasswordSetup,
@@ -136,14 +136,28 @@ describe("the authorization a sign-up began in", () => {
     sessionStorage.clear();
   }
 
-  it("is not followed when it is too old for Hydra, or no web page", () => {
-    const now = Date.now();
-    rememberOAuthContinue(HYDRA, signUp, now - 10 * 60_000);
-    expect(takeOAuthContinue(signUp, now)).toBeUndefined();
-    rememberOAuthContinue("javascript:alert(1)", signUp, now);
-    expect(takeOAuthContinue(signUp, now)).toBeUndefined();
+  afterEach(() => vi.useRealTimers());
+
+  it("is not followed when it is no web page", () => {
+    rememberOAuthContinue("javascript:alert(1)", signUp);
+    expect(takeOAuthContinue(signUp)).toBeUndefined();
     sessionStorage.setItem("bex.auth.oauth-continue", "not json");
-    expect(takeOAuthContinue(signUp, now)).toBeUndefined();
+    expect(takeOAuthContinue(signUp)).toBeUndefined();
+  });
+
+  // w42-routine/109: Hydra ends it after half an hour and tells the app so.
+  it.each<[string, () => void]>([
+    ["the tab", () => {}],
+    ["a browser that was ended", endBrowser],
+  ])("is followed from %s for as long as a password is taken", (_, before) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const signedInAt = Date.now();
+    rememberOAuthContinue(HYDRA, signUp);
+    before();
+    vi.setSystemTime(signedInAt + 59 * 60_000);
+    expect(passwordSetupExpired(signedInAt, Date.now())).toBe(false);
+    keepOAuthContinue(signUp);
+    expect(takeOAuthContinue(signUp)).toBe(HYDRA);
   });
 
   // w42-routine/106
@@ -157,14 +171,6 @@ describe("the authorization a sign-up began in", () => {
     keepOAuthContinue(signUp);
     window.history.pushState(null, "", "/setup/password?next=%2Fservices");
     expect(takeOAuthContinue(signUp)).toBe(HYDRA);
-  });
-
-  it("is still ten minutes old, not new, when the browser comes back", () => {
-    const now = Date.now();
-    rememberOAuthContinue(HYDRA, signUp, now - 9 * 60_000);
-    endBrowser();
-    keepOAuthContinue(signUp, now);
-    expect(takeOAuthContinue(signUp, now + 2 * 60_000)).toBeUndefined();
   });
 
   it.each<[string, () => void]>([
