@@ -1,0 +1,994 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 02:00:52 -0800
+Subject: [PATCH] net/http: answer a host the edge does not serve, and read an
+ absolute-form target's host, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Render's edge, Cloudflare, serves over TLS only a host the certificate it gave
+the connection names, with a dot at its end or without. Its front answers any
+other, an address and another customer's host among them, with its 403 page and
+a ray of its own: after its 400 page, TRACE's 405, the 501 page and the page of
+a host it cannot read, ahead of all else, on a connection kept once a declared
+body has come. On port 80, where no certificate says so, a name no zone of its
+own holds gets error 1001 with a 409, and an address or a single label error
+1003 with a 403, at once, after PURGE's 400, the empty 400 of a control byte
+and the 403 of a port that is none. The host of an absolute-form target has to
+be served too; then the Host field decides, with its port, where the
+certificate names it, or on port 80 where it names the target's host, and the
+target's host does otherwise, with no port and no dot at its end. A name longer
+than 255 bytes gets the 403 of a port that is none (go-httpbin.onrender.com,
+wc3v.onrender.com and a custom domain, 2026-12-30 09:40-09:50 UTC, bex
+w8-routine/577, docs/render-artifacts/edge-headers.md § A host the edge does
+not serve).
+
+The server took any host, and went by an absolute-form target's, with its port.
+
+Server.edgeSettleHost now sets the one host a request is for before any Handler
+reads it, and marks one the certificate does not name. The names are those of
+the certificate the connection was given, kept by server name so that a resumed
+connection, which is given none, reads the same. A certificate that does not
+name the client's server name, as a default one does not, says nothing of the
+host: the Handler's routes decide, and EdgeServeUnknownHost answers a request
+none of them takes. EdgeAnswer.Teardown takes the place of the response's own
+field, so that an answer written through a Handler's ResponseWriter ends the
+connection the same way. An answer that lingers for a body keeps the connection
+of a client that asked for 100 Continue too.
+---
+ src/net/http/client_test.go                   |   5 +-
+ src/net/http/edgeexpect.go                    |   6 +-
+ src/net/http/edgehost.go                      | 101 ++++++
+ src/net/http/edgehost_internal_test.go        |  65 ++++
+ src/net/http/edgehost_test.go                 |   5 +-
+ src/net/http/edgeread.go                      |   6 +-
+ src/net/http/edgerefusal.go                   |  27 +-
+ src/net/http/edgeunserved_test.go             | 334 ++++++++++++++++++
+ .../http/internal/httpcommon/edgeanswer.go    |   4 +
+ src/net/http/internal/httpcommon/edgehost.go  |  46 ++-
+ .../http/internal/httpcommon/edgehost_test.go |  36 +-
+ src/net/http/server.go                        |  44 ++-
+ 12 files changed, 649 insertions(+), 30 deletions(-)
+ create mode 100644 src/net/http/edgehost.go
+ create mode 100644 src/net/http/edgehost_internal_test.go
+ create mode 100644 src/net/http/edgeunserved_test.go
+
+diff --git a/src/net/http/client_test.go b/src/net/http/client_test.go
+index edbeae07..747d953b 100644
+--- a/src/net/http/client_test.go
++++ b/src/net/http/client_test.go
+@@ -914,7 +914,10 @@ func testClientWithCorrectTLSServerName(t *testing.T, mode testMode) {
+ 
+ 	c := ts.Client()
+ 	c.Transport.(*Transport).TLSClientConfig.ServerName = serverName
+-	if _, err := c.Get(ts.URL); err != nil {
++	// bex: the edge serves only a host the certificate names (w8-routine/577).
++	req, _ := NewRequest("GET", ts.URL, nil)
++	req.Host = serverName
++	if _, err := c.Do(req); err != nil {
+ 		t.Fatalf("expected successful TLS connection, got error: %v", err)
+ 	}
+ }
+diff --git a/src/net/http/edgeexpect.go b/src/net/http/edgeexpect.go
+index a04f2b8d..bbb89725 100644
+--- a/src/net/http/edgeexpect.go
++++ b/src/net/http/edgeexpect.go
+@@ -27,12 +27,14 @@ func (r *Request) edgeExpectsContinue() bool {
+ // read or a path that decodes to a NUL or climbs above the root, TRACE's
+ // 405, its page for plain HTTP sent to an HTTPS port and its 400 page for
+ // a transfer coding beside a Content-Length or a host Cloudflare cannot
+-// read. Render's hosts wrote none of these a 100 Continue, and wrote one at
++// read, and its 403 page for a host the connection's certificate does not
++// name (bex w8-routine/577). Render's hosts wrote none of these a 100 Continue, and wrote one at
+ // once ahead of every answer that follows them: the 403 of a host whose port
+ // is none, PURGE's 400, the empty 400 of a control byte, error 1000, too many
+ // header fields, the 405 to a method Cloudflare does not pass and the 520 of
+ // a cut-short escape (bex w8-routine/534, w8-routine/573).
+ func edgeFrontAnswers(r *Request) bool {
+ 	return r.edgeRefusal == httpcommon.BadTarget || edgeFrontRefuses(r, r.edgeRefusal) ||
+-		r.Method == "TRACE" || r.edgeHTTPSPort || r.edgeBothLengths || r.edgeHost == httpcommon.EdgeHostUnread
++		r.Method == "TRACE" || r.edgeHTTPSPort || r.edgeBothLengths ||
++		r.edgeHost == httpcommon.EdgeHostUnread || r.edgeHost == httpcommon.EdgeHostUnserved
+ }
+diff --git a/src/net/http/edgehost.go b/src/net/http/edgehost.go
+new file mode 100644
+index 00000000..78e14e28
+--- /dev/null
++++ b/src/net/http/edgehost.go
+@@ -0,0 +1,101 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http
++
++import (
++	"bytes"
++	"crypto/tls"
++	"crypto/x509"
++	"net/http/internal/ascii"
++	"net/http/internal/httpcommon"
++	"strings"
++	"sync"
++)
++
++// edgeSettleHost sets the one host r is for, as Render's edge, Cloudflare,
++// reads it, so that every Handler goes by the same one (bex w8-routine/577,
++// docs/render-artifacts/edge-headers.md § A host the edge does not serve).
++// field is r's Host, or over HTTP/2 its :authority.
++//
++// Over TLS, Cloudflare serves only a host the certificate the connection was
++// given names, so its front refuses any other (EdgeHostUnserved): it takes no
++// request for one customer's host on a connection opened for another's. A
++// certificate that does not name the client's own server name, as the default
++// one does not, says nothing of the host, and the Handler's routes decide.
++//
++// The target of an absolute-form request names the host first: that certificate
++// has to name it. The Host field then decides, with its port, where the
++// certificate names it too, or over plain HTTP where it names the target's
++// host; otherwise the target does, and its port, or a dot at its end, says
++// nothing. RFC 9112 section 3.2.2 has a server ignore the Host field there.
++func (srv *Server) edgeSettleHost(r *Request, field string) {
++	names := srv.edgeCerts.names(r.TLS)
++	name := httpcommon.EdgeHostName(field)
++	front := strings.TrimSuffix(name, ".")
++	if r.URL.Host != "" && r.Method != "CONNECT" {
++		front = strings.TrimSuffix(httpcommon.EdgeHostName(r.URL.Host), ".")
++		r.Host = front
++		if name == front || httpcommon.EdgeCertNames(names, name) {
++			r.Host = field
++		}
++	}
++	switch r.edgeHost {
++	case httpcommon.EdgeHostServed, httpcommon.EdgeHostNoPort:
++		if names != nil && !httpcommon.EdgeCertNames(names, front) {
++			r.edgeHost = httpcommon.EdgeHostUnserved
++		}
++	}
++}
++
++// EdgeServeUnknownHost answers r, whose host none of a Handler's routes names,
++// as Render's edge answers a host it does not serve: over TLS Cloudflare's 403
++// page, and over plain HTTP its error 1001, or 1003 for an address (bex
++// w8-routine/577). bex's Traefik build answers with it a request no router
++// takes.
++func EdgeServeUnknownHost(w ResponseWriter, r *Request) {
++	unserved := *r
++	unserved.edgeHost = httpcommon.EdgeHostUnserved
++	edgeRefuse(w, &unserved, httpcommon.NoEdgeRefusal)
++}
++
++// edgeMaxCerts bounds edgeCerts, which starts again once it is full.
++const edgeMaxCerts = 4096
++
++// edgeCerts holds, by the server name a client asked for, in lower case, the
++// names of the certificate the server gave it. A resumed connection is given
++// none, and reads what the one it resumes was given.
++type edgeCerts struct {
++	mu    sync.Mutex
++	given map[string]edgeCert
++}
++
++type edgeCert struct {
++	der   []byte
++	names []string // none if they do not name the client's server name
++}
++
++// names is the DNS names of the certificate the connection of state was given,
++// or nil when state is, or when they do not name its server name.
++func (e *edgeCerts) names(state *tls.ConnectionState) []string {
++	if state == nil {
++		return nil
++	}
++	sni, _ := ascii.ToLower(state.ServerName) // "" for none, which no certificate names
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	known, ok := e.given[sni]
++	if len(state.LocalCertificate) == 0 || ok && bytes.Equal(known.der, state.LocalCertificate[0]) {
++		return known.names
++	}
++	cert := edgeCert{der: state.LocalCertificate[0]}
++	if leaf, err := x509.ParseCertificate(cert.der); err == nil && httpcommon.EdgeCertNames(leaf.DNSNames, sni) {
++		cert.names = leaf.DNSNames
++	}
++	if e.given == nil || len(e.given) >= edgeMaxCerts {
++		e.given = make(map[string]edgeCert)
++	}
++	e.given[sni] = cert
++	return cert.names
++}
+diff --git a/src/net/http/edgehost_internal_test.go b/src/net/http/edgehost_internal_test.go
+new file mode 100644
+index 00000000..fba0bedf
+--- /dev/null
++++ b/src/net/http/edgehost_internal_test.go
+@@ -0,0 +1,65 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http
++
++import (
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/rand"
++	"crypto/tls"
++	"crypto/x509"
++	"math/big"
++	"slices"
++	"strconv"
++	"testing"
++)
++
++// The names an edge server keeps are those of the last certificate it gave for
++// a server name, a renewed one's too, for as many server names as it is asked
++// for at most (bex w8-routine/577).
++func TestEdgeCerts(t *testing.T) {
++	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	if err != nil {
++		t.Fatal(err)
++	}
++	given := func(sni string, names ...string) *tls.ConnectionState {
++		if names == nil {
++			return &tls.ConnectionState{ServerName: sni, DidResume: true}
++		}
++		template := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: names}
++		der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return &tls.ConnectionState{ServerName: sni, LocalCertificate: [][]byte{der}}
++	}
++	var certs edgeCerts
++	for i, row := range []struct {
++		state *tls.ConnectionState
++		want  []string
++	}{
++		{nil, nil},
++		{given("a.example"), nil},
++		{given("a.example", "a.example"), []string{"a.example"}},
++		{given("A.example"), []string{"a.example"}},
++		{given("a.example", "a.example", "b.example"), []string{"a.example", "b.example"}},
++		{given("a.example"), []string{"a.example", "b.example"}},
++		{given("a.example", "c.example"), nil},
++		{given("a.example"), nil},
++		{given("", "a.example"), nil},
++		{given("\u212a.example", "k.example"), nil}, // the Kelvin sign, no k
++	} {
++		if got := certs.names(row.state); !slices.Equal(got, row.want) {
++			t.Errorf("%d: %q, want %q", i, got, row.want)
++		}
++	}
++	state := given("", "*.example")
++	for i := range edgeMaxCerts + 1 {
++		state.ServerName = strconv.Itoa(i) + ".example"
++		if len(certs.names(state)) != 1 || len(certs.given) > edgeMaxCerts {
++			t.Fatalf("server name %d: not named, or %d kept", i, len(certs.given))
++		}
++	}
++}
+diff --git a/src/net/http/edgehost_test.go b/src/net/http/edgehost_test.go
+index 45895b26..b34c79ad 100644
+--- a/src/net/http/edgehost_test.go
++++ b/src/net/http/edgehost_test.go
+@@ -139,7 +139,10 @@ func TestEdgeReadsAHostAsCloudflare(t *testing.T) {
+ 			"a.example:0080": line("GET / HTTP/1.0", "a.example:0080"),
+ 			"A.example:443":  line("GET / HTTP/1.1", "A.example:443", "Connection: close"),
+ 			"[::1]:8080":     line("GET / HTTP/1.1", "[::1]:8080", "Connection: close"),
+-			"b.example:8080": line("GET http://b.example:8080/ HTTP/1.1", "a.example", "Connection: close"),
++			"b.example":      line("GET http://b.example:8080/ HTTP/1.1", "a.example", "Connection: close"),
++			"b.example:444":  line("CONNECT b.example:444 HTTP/1.1", "a.example", "Connection: close"),
++			"[::1]":          line("GET http://[::1]:8080/ HTTP/1.1", "a.example", "Connection: close"),
++			"B.example:81":   line("GET http://b.example.:8080/ HTTP/1.1", "B.example:81", "Connection: close"),
+ 		} {
+ 			answer, _, _ := edgeReadAll(t, l, addr, request, 10*time.Second)
+ 			if !strings.HasPrefix(answer, "HTTP/1.1 200 ") || served.Swap(0) != 1 || host.Load() != want {
+diff --git a/src/net/http/edgeread.go b/src/net/http/edgeread.go
+index 0edb8d7c..7c0a9106 100644
+--- a/src/net/http/edgeread.go
++++ b/src/net/http/edgeread.go
+@@ -335,7 +335,7 @@ func (w *response) edgeFrontTeardown() int {
+ }
+ 
+ // edgeTeardown ends c after w, an answer the edge gave in place of the
+-// Handler, as w.edgeTeardown says, where Go's server would first read up to
++// Handler, as w.edge.Teardown says, where Go's server would first read up to
+ // 256 KB of a body the answer left unread, waiting as long as the client
+ // takes, and reports whether c goes on to serve its next request. A
+ // connection the edge lingered on ends as nginx ends it (bex
+@@ -352,10 +352,10 @@ func (c *conn) edgeTeardown(w *response) (keep bool) {
+ 	whole, short := w.reqBody == nil, false
+ 	switch {
+ 	case whole:
+-	case w.edgeTeardown == edgeCloseNow:
++	case w.edge.Teardown == edgeCloseNow:
+ 		whole = !w.closeAfterReply && c.edgeBuffered(w.reqBody)
+ 	default:
+-		whole, short = c.edgeLinger(w.reqBody, w.edgeTeardown == edgeLingerChunked)
++		whole, short = c.edgeLinger(w.reqBody, w.edge.Teardown == edgeLingerChunked)
+ 	}
+ 	if whole && !w.closeAfterReply {
+ 		return true
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index 1184c4c8..e23648b5 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -43,6 +43,11 @@ const (
+ 	// edgeLoopBody is Cloudflare's answer, error 1000, to a request whose
+ 	// CDN-Loop counts more than edgeMaxLoops of its hops.
+ 	edgeLoopBody = "error code: 1000\n"
++	// edgeNoZoneBody is its answer, error 1001, to plain HTTP for a name no
++	// zone of its own holds, and edgeAddressBody error 1003, for an address
++	// or a single label.
++	edgeNoZoneBody  = "error code: 1001\n"
++	edgeAddressBody = "error code: 1003\n"
+ 	// edgeNoStore is the Cache-Control of Cloudflare's coded refusals.
+ 	edgeNoStore = "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0"
+ 	// edgeMaxLoops is the most Cloudflare hops, its own counted, Render's
+@@ -89,7 +94,13 @@ const (
+ // with the connection closed at once (bex w8-routine/m997). A host Cloudflare
+ // cannot read gets the page of a transfer coding beside a Content-Length, and
+ // one whose port is none that error text, after the empty 400 and ahead of
+-// PURGE, over TLS and plain HTTP alike (bex w8-routine/573). Each carries
++// PURGE, over TLS and plain HTTP alike (bex w8-routine/573). A host the edge
++// serves no name of (edgeSettleHost, EdgeServeUnknownHost) gets, over TLS, the
++// front's 403 page with a ray of its own after the page of one Cloudflare
++// cannot read and ahead of the rest, the empty 400 among them, on a kept
++// connection that waits for a declared body, and over plain HTTP error 1001 or
++// 1003 after PURGE's 400 and ahead of the rest, at once as that one (bex
++// w8-routine/577). Each carries
+ // Cloudflare's header in its order (bex w8-routine/526).
+ //
+ // An HTTP/1.0 request that asks for keep-alive keeps its connection after
+@@ -127,6 +138,10 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 			h.Set("Connection", "close")
+ 		}
+ 		order, teardown = edgeFrontOrder, edgeLingerChunked
++	case r.edgeHost == httpcommon.EdgeHostUnserved && r.TLS != nil:
++		code, body = StatusForbidden, edgeForbiddenPage
++		h.Set("Content-Type", "text/html")
++		order, teardown = edgeFrontOrder, edgeLingerChunked
+ 	case r.edgeNoHost && (r.TLS != nil || !r.edgeBadValue):
+ 		code = StatusForbidden
+ 		if r.wantsClose() || r.edgeLast {
+@@ -155,6 +170,12 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	case r.Method == "PURGE":
+ 		edgeCodedRefusal(h, "text/html; charset=UTF-8")
+ 		order = edgePurgeOrder
++	case r.edgeHost == httpcommon.EdgeHostUnserved:
++		code, body = StatusConflict, edgeNoZoneBody
++		if httpcommon.EdgeHostNumeric(r.Host) {
++			code, body = StatusForbidden, edgeAddressBody
++		}
++		edgeCodedRefusal(h, "text/plain; charset=UTF-8")
+ 	case edgeLooped(r.Header.Values("CDN-Loop")):
+ 		code, body = StatusForbidden, edgeLoopBody
+ 		edgeCodedRefusal(h, "text/plain; charset=UTF-8")
+@@ -191,8 +212,8 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	if order != nil {
+ 		h[httpcommon.EdgeOrderKey] = order
+ 	}
+-	if rw, ok := w.(*response); ok {
+-		rw.edgeTeardown = teardown
++	if a, ok := r.Context().Value(httpcommon.EdgeAnswerKey{}).(*httpcommon.EdgeAnswer); ok {
++		a.Teardown = teardown
+ 	}
+ 	w.WriteHeader(code)
+ 	io.WriteString(w, body)
+diff --git a/src/net/http/edgeunserved_test.go b/src/net/http/edgeunserved_test.go
+new file mode 100644
+index 00000000..ecd8f776
+--- /dev/null
++++ b/src/net/http/edgeunserved_test.go
+@@ -0,0 +1,334 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/rand"
++	"crypto/tls"
++	"crypto/x509"
++	"fmt"
++	"io"
++	"math/big"
++	"net"
++	. "net/http"
++	"slices"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++// edgeCertFor is a certificate of its own for names.
++func edgeCertFor(t *testing.T, names ...string) tls.Certificate {
++	t.Helper()
++	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	if err != nil {
++		t.Fatal(err)
++	}
++	template := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: names, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
++	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
++}
++
++// edgeHostServer serves h over TLS on port 443's rules, HTTP/2 too, with the
++// platform's wildcard certificate for a server name no other holds, and
++// custom.example's own.
++func edgeHostServer(t *testing.T, h Handler) string {
++	t.Helper()
++	wild, custom := edgeCertFor(t, "*.platform.example"), edgeCertFor(t, "custom.example")
++	config := &tls.Config{NextProtos: []string{"h2", "http/1.1"}, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
++		if strings.EqualFold(hello.ServerName, "custom.example") {
++			return &custom, nil
++		}
++		return &wild, nil
++	}}
++	return edgePortServer(t, 443, h, func(ln net.Listener) net.Listener { return tls.NewListener(ln, config) })
++}
++
++// edgeSeenHost answers with the host it reads.
++var edgeSeenHost = HandlerFunc(func(w ResponseWriter, r *Request) {
++	w.Header().Set("X-Seen", r.Host)
++})
++
++const (
++	edgeNoZone  = "error code: 1001\n"
++	edgeAddress = "error code: 1003\n"
++)
++
++// edgeOutcome names the answer at the front of answer, whose request the
++// client sent on its own connection.
++func edgeOutcome(answer string) string {
++	status, header, names, body := edgeAnswerParts(answer)
++	ray := edgeRayShape.MatchString(header["CF-RAY"])
++	coded := []string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Expires", "Referrer-Policy", "X-Frame-Options", "Server", "CF-RAY"}
++	front := []string{"Server", "Date", "Content-Type", "Content-Length", "Connection", "CF-RAY"}
++	switch {
++	case strings.HasPrefix(status, "HTTP/1.1 200"):
++		return "served " + header["X-Seen"]
++	case status == "HTTP/1.1 403 Forbidden" && slices.Equal(names, front) && ray && header["Content-Length"] == "151" && (body == edgeForbiddenPage || body == ""):
++		return "the 403 page, " + header["Connection"]
++	case status == "HTTP/1.1 409 Conflict" && slices.Equal(names, coded) && ray && body == edgeNoZone:
++		return "1001, " + header["Connection"]
++	case status == "HTTP/1.1 403 Forbidden" && slices.Equal(names, coded) && ray && body == edgeAddress:
++		return "1003, " + header["Connection"]
++	case body == edgeBadRequestPage && header["Content-Type"] == "text/html; charset=UTF-8":
++		return "PURGE's 400"
++	case body == edgeBadRequestPage && ray:
++		return "the 400 page with a ray"
++	case body == edgeBadRequestPage && slices.Equal(names, front):
++		return "the 400 page"
++	case body == edgeNotAllowedPage:
++		return "the 405 page"
++	case body == edgeNotImplementedPage:
++		return "the 501 page"
++	case body == edgeNoHostBody:
++		return "the 403 of no port"
++	case status == "HTTP/1.1 400 Bad Request" && body == "":
++		return "the empty 400"
++	}
++	return answer
++}
++
++func edgeLine(line, host string, fields ...string) string {
++	return line + "\r\nHost: " + host + "\r\n" + strings.Join(append(fields, "", ""), "\r\n")
++}
++
++// Over TLS the edge serves only a host its certificate names, as Render's
++// does (go-httpbin.onrender.com, wc3v.onrender.com and a custom domain,
++// 2026-12-30, bex w8-routine/577, docs/render-artifacts/edge-headers.md): its
++// front's 403 page answers any other, after the front's 400 page, TRACE's 405,
++// the 501 page and the page of a host Cloudflare cannot read, and ahead of all
++// that follows. An absolute-form target's host has to be named so, and the
++// Host field decides where it is too. A connection whose certificate does not
++// name its own server name is served by the Handler's routes, and a resumed one
++// as the one it resumes.
++func TestEdgeServesOnlyAHostTheCertificateNames(t *testing.T) {
++	const linger = time.Second
++	SetEdgeLingerTimeout(t, linger)
++	addr := edgeHostServer(t, edgeSeenHost)
++	const app = "app.platform.example"
++	cache := tls.NewLRUClientSessionCache(8)
++	ask := func(sni, request string) (string, bool) {
++		t.Helper()
++		conn, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true, ServerName: sni, ClientSessionCache: cache})
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer conn.Close()
++		conn.SetDeadline(time.Now().Add(10 * time.Second))
++		io.WriteString(conn, request)
++		b, _ := io.ReadAll(conn)
++		return string(b), conn.ConnectionState().DidResume
++	}
++	const get, last, page = "GET / HTTP/1.1", "Connection: close", "the 403 page, close"
++	var fields []string
++	for i := range 300 {
++		fields = append(fields, fmt.Sprintf("X-%d: a", i))
++	}
++	rows := []struct{ sni, request, want string }{
++		{app, edgeLine(get, app, last), "served " + app},
++		{app, edgeLine(get, "APP.Platform.example:8080", last), "served APP.Platform.example:8080"},
++		{app, edgeLine(get, "other.platform.example", last), "served other.platform.example"},
++		{app, edgeLine(get, "-x_.platform.example", last), "served -x_.platform.example"},
++		{app, edgeLine(get, app+".", last), "served " + app + "."},
++		{app, edgeLine(get, "a.b", last), page},
++		{app, edgeLine(get, "a.b.", last), page},
++		{app, edgeLine(get, "a.b:0", last), page},
++		{app, edgeLine(get, "platform.example", last), page},
++		{app, edgeLine(get, ".platform.example", last), page},
++		{app, edgeLine(get, "a."+app, last), page},
++		{app, edgeLine(get, "127.0.0.1", last), page},
++		{app, edgeLine(get, "[::1]:443", last), page},
++		{app, edgeLine(get, "custom.example", last), page},
++		{app, edgeLine("HEAD / HTTP/1.1", "a.b", last), page},
++		{app, edgeLine("PURGE / HTTP/1.1", "a.b", last), page},
++		{app, edgeLine("GET /%e HTTP/1.1", "a.b", last), page},
++		{app, edgeLine(get, "a.b", last, "X-V: \x01"), page},
++		{app, edgeLine(get, "a.b", append(fields, last, "CDN-Loop: cloudflare; loops=16")...), page},
++		{app, edgeLine("GET / HTTP/1.0", "a.b"), page},
++		{app, edgeLine("get / HTTP/1.1", "a.b"), "the 400 page"},
++		{app, edgeLine("GET /%zz HTTP/1.1", "a.b"), "the 400 page"},
++		{app, edgeLine("TRACE / HTTP/1.1", "a.b"), "the 405 page"},
++		{app, edgeLine(get, "a.b", "Transfer-Encoding: gzip"), "the 501 page"},
++		{app, edgeLine(get, "a.b:x"), "the 400 page with a ray"},
++		{app, edgeLine(get, "a.b", "Transfer-Encoding: chunked", "Content-Length: 5") + "0\r\n\r\n", "the 400 page with a ray"},
++
++		{"custom.example", edgeLine(get, "Custom.example:80", last), "served Custom.example:80"},
++		{"CUSTOM.example", edgeLine(get, "custom.example", last), "served custom.example"},
++		{"custom.example", edgeLine(get, "www.custom.example", last), page},
++		{"custom.example", edgeLine(get, app, last), page},
++
++		// The default certificate, for a server name it does not name or none.
++		{"unknown.example", edgeLine(get, "a.b", last), "served a.b"},
++		{"", edgeLine(get, app, last), "served " + app},
++
++		{app, edgeLine("GET http://other.platform.example/ HTTP/1.1", app, last), "served " + app},
++		{app, edgeLine("GET http://other.platform.example/ HTTP/1.1", app+":81", last), "served " + app + ":81"},
++		{app, edgeLine("GET foo://"+app+":0/ HTTP/1.1", "a.b:81", last), "served " + app},
++		{app, edgeLine("GET http://APP.platform.example./ HTTP/1.1", app+".:81", last), "served " + app},
++		{app, edgeLine("GET http://a.b/ HTTP/1.1", app, last), page},
++		{app, edgeLine("GET http://platform.example/ HTTP/1.1", app, last), page},
++		{app, edgeLine("GET http://"+app+"/ HTTP/1.1", "a.b:x"), "the 400 page with a ray"},
++		{"custom.example", edgeLine("GET http://custom.example/ HTTP/1.1", app, last), "served custom.example"},
++		{"unknown.example", edgeLine("GET http://a.b:81/ HTTP/1.1", app, last), "served a.b"},
++		{"unknown.example", edgeLine("GET http://a.b:81/ HTTP/1.1", "A.b:82", last), "served A.b:82"},
++	}
++	for _, resumed := range []bool{false, true} {
++		for _, row := range rows {
++			answer, did := ask(row.sni, row.request)
++			if row.sni == "CUSTOM.example" && !resumed {
++				did = false // its session is custom.example's
++			}
++			if got := edgeOutcome(answer); got != row.want || resumed && !did && row.sni != "" {
++				t.Errorf("server name %q, resumed %v: %.120q: %s; want %s", row.sni, did, row.request, got, row.want)
++			}
++		}
++	}
++
++	// The 403 page keeps the connection once a declared body has come, which it
++	// waits for, and asks for none.
++	for _, row := range []struct {
++		body  string
++		kept  bool
++		after time.Duration
++	}{{"abc", true, 0}, {"a", false, linger}} {
++		conn, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true, ServerName: app})
++		if err != nil {
++			t.Fatal(err)
++		}
++		conn.SetDeadline(time.Now().Add(10 * time.Second))
++		start := time.Now()
++		io.WriteString(conn, edgeLine("POST / HTTP/1.1", "a.b", "Content-Length: 3", "Expect: 100-continue"))
++		first := make([]byte, 64)
++		if _, err := io.ReadFull(conn, first); err != nil || !strings.HasPrefix(string(first), "HTTP/1.1 403 ") {
++			t.Fatalf("a body on its way: %q, %v; want the 403 page and no 100 Continue", first, err)
++		}
++		io.WriteString(conn, row.body)
++		if row.kept {
++			io.WriteString(conn, edgeLine(get, app, last))
++		}
++		b, _ := io.ReadAll(conn)
++		conn.Close()
++		answer, next, _ := strings.Cut(string(first)+string(b), "</html>\r\n")
++		if got := edgeOutcome(answer + "</html>\r\n"); got != "the 403 page, keep-alive" || strings.HasPrefix(next, "HTTP/1.1 200 ") != row.kept || time.Since(start) < row.after {
++			t.Errorf("body %q: %s, then %q after %v; want the page, the connection kept: %v", row.body, got, next, time.Since(start), row.kept)
++		}
++	}
++}
++
++// Over HTTP/2 the :authority is read the same way.
++func TestEdgeServesOnlyAHostTheCertificateNamesOverHTTP2(t *testing.T) {
++	addr := edgeHostServer(t, edgeSeenHost)
++	tr := &Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "app.platform.example"}, ForceAttemptHTTP2: true}
++	defer tr.CloseIdleConnections()
++	for host, want := range map[string]string{
++		"app.platform.example":   "200 app.platform.example",
++		"other.platform.example": "200 other.platform.example",
++		"a.b":                    "403 " + edgeForbiddenPage,
++		"a.b:0":                  "403 " + edgeForbiddenPage,
++		"127.0.0.1":              "403 " + edgeForbiddenPage,
++		"custom.example":         "403 " + edgeForbiddenPage,
++		"a.b:x":                  "400 " + edgeBadRequestPage,
++	} {
++		req, _ := NewRequest("GET", "https://"+addr+"/", nil)
++		req.Host = host
++		resp, err := tr.RoundTrip(req)
++		if err != nil {
++			t.Fatal(err)
++		}
++		b, _ := io.ReadAll(resp.Body)
++		resp.Body.Close()
++		if got := fmt.Sprintf("%d %s%s", resp.StatusCode, resp.Header.Get("X-Seen"), b); got != want || resp.ProtoMajor != 2 || resp.StatusCode != 200 && !edgeRayShape.MatchString(resp.Header.Get("Cf-Ray")) {
++			t.Errorf("%s: %s %q, ray %q; want %q", host, resp.Proto, got, resp.Header.Get("Cf-Ray"), want)
++		}
++	}
++}
++
++// edgeWrappedWriter is a ResponseWriter as a proxy's middlewares pass one on.
++type edgeWrappedWriter struct{ ResponseWriter }
++
++// EdgeServeUnknownHost answers a request no route takes as Render's edge
++// answers a host it does not serve: over plain HTTP Cloudflare's error 1001, or
++// 1003 for an address, at once, after PURGE's 400, a control byte's and the 403
++// of no port, and ahead of the rest; over TLS its front's 403 page.
++func TestEdgeServeUnknownHost(t *testing.T) {
++	SetEdgeLingerTimeout(t, time.Second)
++	var served atomic.Int32
++	h := HandlerFunc(func(w ResponseWriter, r *Request) {
++		if r.URL.Path == "/next" {
++			served.Add(1)
++			return
++		}
++		EdgeServeUnknownHost(edgeWrappedWriter{w}, r)
++	})
++	const get, chunked, long = "GET / HTTP/1.1", "Transfer-Encoding: chunked", "Content-Length: 3"
++	const zone, address = "1001, keep-alive", "1003, keep-alive"
++	plain := edgeReadListeners[0]
++	addr := edgeReadServer(t, plain, h)
++	for _, row := range []struct {
++		request, want string
++		kept          bool
++	}{
++		{edgeLine(get, "a.b"), zone, true},
++		{edgeLine(get, "a.b.:8080"), zone, true},
++		{edgeLine(get, "1.2.3.4.com"), zone, true},
++		{edgeLine(get, "0x7f.1"), zone, true},
++		{edgeLine(get, "a"), address, true},
++		{edgeLine(get, "a."), address, true},
++		{edgeLine(get, "127.0.0.1:8080"), address, true},
++		{edgeLine(get, "1.2.3."), address, true},
++		{edgeLine(get, "[::1]"), address, true},
++		{edgeLine("GET http://a.b/ HTTP/1.1", "127.0.0.1"), zone, true},
++		{edgeLine("GET / HTTP/1.0", "a.b", "Connection: keep-alive"), zone, true},
++		{edgeLine("GET / HTTP/1.0", "a.b"), "1001, close", false},
++		{edgeLine("FOO / HTTP/1.1", "a.b", "CDN-Loop: cloudflare; loops=16"), zone, true},
++		{edgeLine("POST / HTTP/1.1", "a.b", long) + "abc", zone, true},
++		{edgeLine("POST / HTTP/1.1", "a.b", chunked) + "0\r\n\r\n", zone, true},
++		{edgeLine("POST / HTTP/1.1", "a.b", long), zone, false},
++		{edgeLine("POST / HTTP/1.1", "a.b", chunked), zone, false},
++		{edgeLine("PURGE / HTTP/1.1", "a.b"), "PURGE's 400", true},
++		{edgeLine("TRACE / HTTP/1.1", "a.b"), "the 405 page", false},
++		{edgeLine("get / HTTP/1.1", "a.b"), "the 400 page", false},
++		{edgeLine(get, "a.b", "X-V: \x01"), "the empty 400", true},
++		{edgeLine(get, "a.b:0"), "the 403 of no port", true},
++		{edgeLine(get, strings.Repeat("a", 256)), "the 403 of no port", true},
++	} {
++		next := edgeLine("GET /next HTTP/1.1", "next.example", "Connection: close")
++		if !row.kept {
++			next = ""
++		}
++		answer, after, closed := edgeReadAll(t, plain, addr, row.request+next, 10*time.Second)
++		if row.kept {
++			answer, _, _ = strings.Cut(answer, "HTTP/1.1 200 OK\r\n")
++		}
++		if got := edgeOutcome(answer); got != row.want || (served.Swap(0) == 1) != row.kept || !closed || after > 500*time.Millisecond {
++			t.Errorf("%q: %s after %v, closed %v; want %s at once, the connection kept: %v", row.request, got, after, closed, row.want, row.kept)
++		}
++	}
++	answer, _, _ := edgeReadAll(t, plain, addr, edgeLine("POST / HTTP/1.1", "a.b", long, "Expect: 100-continue"), 10*time.Second)
++	if rest, ok := strings.CutPrefix(answer, "HTTP/1.1 100 Continue\r\n\r\n"); !ok || edgeOutcome(rest) != zone {
++		t.Errorf("Expect: %q; want 100 Continue and error 1001", answer)
++	}
++
++	overTLS := edgeReadListeners[2]
++	addr = edgeReadServer(t, overTLS, h)
++	for request, want := range map[string]string{
++		edgeLine(get, "a.b", "Connection: close"):       "the 403 page, close",
++		edgeLine("POST / HTTP/1.1", "a.b", long):        "the 403 page, keep-alive",
++		edgeLine("PURGE / HTTP/1.0", "127.0.0.1"):       "the 403 page, close",
++		edgeLine("TRACE / HTTP/1.1", "a.b"):             "the 405 page",
++		edgeLine("HEAD / HTTP/1.0", "platform.example"): "the 403 page, close",
++	} {
++		answer, after, _ := edgeReadAll(t, overTLS, addr, request, 10*time.Second)
++		if got := edgeOutcome(answer); got != want || (after >= time.Second) != strings.Contains(request, long) {
++			t.Errorf("TLS: %q: %s after %v; want %s", request, got, after, want)
++		}
++	}
++}
+diff --git a/src/net/http/internal/httpcommon/edgeanswer.go b/src/net/http/internal/httpcommon/edgeanswer.go
+index 8df25912..8aa18c7c 100644
+--- a/src/net/http/internal/httpcommon/edgeanswer.go
++++ b/src/net/http/internal/httpcommon/edgeanswer.go
+@@ -23,6 +23,10 @@ type EdgeAnswer struct {
+ 	// server writes that answer's own header when the handlers write
+ 	// theirs (bex w37/063).
+ 	OriginTimeout bool
++	// Teardown is how an HTTP/1 connection ends after an answer the edge
++	// gave in place of the Handler, or one of its routes, as net/http's
++	// edgeTeardown reads it.
++	Teardown int
+ }
+ 
+ // EdgeNoContinueKey is the context key of the func() the HTTP/2 server gives
+diff --git a/src/net/http/internal/httpcommon/edgehost.go b/src/net/http/internal/httpcommon/edgehost.go
+index fe80e338..2c0285ea 100644
+--- a/src/net/http/internal/httpcommon/edgehost.go
++++ b/src/net/http/internal/httpcommon/edgehost.go
+@@ -5,7 +5,9 @@
+ package httpcommon
+ 
+ import (
++	"net/http/internal/ascii"
+ 	"net/netip"
++	"slices"
+ 	"strings"
+ )
+ 
+@@ -25,9 +27,13 @@ const (
+ 	// so that page has a ray of its own: a port that is no number, or a
+ 	// bracket that does not hold an IPv6 address.
+ 	EdgeHostUnread
+-	// EdgeHostNoPort: its port is empty, 0 or past 65535. Cloudflare
+-	// answers it with a 403.
++	// EdgeHostNoPort: its port is empty, 0 or past 65535, or its name is
++	// longer than 255 bytes. Cloudflare answers it with a 403.
+ 	EdgeHostNoPort
++	// EdgeHostUnserved: the edge serves no such host: the certificate its
++	// TLS connection was given does not name it, or no route of the
++	// Handler's does. ReadEdgeHost never says so (bex w8-routine/577).
++	EdgeHostUnserved
+ )
+ 
+ // ReadEdgeHost reads host as Render's edge reads it.
+@@ -54,6 +60,9 @@ func ReadEdgeHost(host string) EdgeHost {
+ 	} else if strings.ContainsAny(name, "[]") {
+ 		return EdgeHostUnread
+ 	}
++	if len(name) > maxEdgeHost {
++		return EdgeHostNoPort
++	}
+ 	if !named {
+ 		return EdgeHostServed
+ 	}
+@@ -69,3 +78,36 @@ func ReadEdgeHost(host string) EdgeHost {
+ 	}
+ 	return EdgeHostServed
+ }
++
++// maxEdgeHost is the longest name Cloudflare reads in a host, its port left
++// out.
++const maxEdgeHost = 255
++
++// EdgeHostName is the name host gives, in lower case, without its port. It
++// keeps a dot at its end.
++func EdgeHostName(host string) string {
++	if i := strings.LastIndexByte(host, ':'); i > strings.LastIndexByte(host, ']') {
++		host = host[:i]
++	}
++	name, _ := ascii.ToLower(host) // the front refuses any other
++	return name
++}
++
++// EdgeCertNames reports whether names, a certificate's DNS names, hold name, in
++// lower case, as Cloudflare matches it: whole, or its first label, whatever it
++// is, by a wildcard's.
++func EdgeCertNames(names []string, name string) bool {
++	label, parent, _ := strings.Cut(name, ".")
++	return label != "" && slices.ContainsFunc(names, func(n string) bool {
++		wild, ok := strings.CutPrefix(n, "*.")
++		return ascii.EqualFold(n, name) || ok && wild != "" && ascii.EqualFold(wild, parent)
++	})
++}
++
++// EdgeHostNumeric reports whether host, one the edge serves no name of, is
++// what Cloudflare reads as an address, or as no name of the DNS's: an IPv6
++// literal, digits and dots alone, a single label, or one with a dot ahead of it.
++func EdgeHostNumeric(host string) bool {
++	name := strings.TrimSuffix(EdgeHostName(host), ".")
++	return strings.HasPrefix(name, "[") || strings.LastIndexByte(name, '.') <= 0 || name[0] == '.' || strings.Trim(name, "0123456789.") == ""
++}
+diff --git a/src/net/http/internal/httpcommon/edgehost_test.go b/src/net/http/internal/httpcommon/edgehost_test.go
+index a327e511..ecbc29b5 100644
+--- a/src/net/http/internal/httpcommon/edgehost_test.go
++++ b/src/net/http/internal/httpcommon/edgehost_test.go
+@@ -16,11 +16,12 @@ import (
+ func TestReadEdgeHost(t *testing.T) {
+ 	for want, hosts := range map[EdgeHost][]string{
+ 		EdgeHostServed: {"a.example", "A.Example", "a_b", "-a", "a.", "a.:443", ".a", "127.0.0.1", "a:1", "a:443", "a:0080", "a:65535",
+-			"a:00000000000000000000000080", "[::1]", "[::1]:443", "[::ffff:1.2.3.4]"},
++			"a:00000000000000000000000080", "[::1]", "[::1]:443", "[::ffff:1.2.3.4]",
++			strings.Repeat("a", 255), strings.Repeat("a", 255) + ":443"},
+ 		EdgeHostRefused: {"", ".", "..", ":", ":443", ".:443", "::1", "a..b", "a..", "[a..b]", "a,b", "a,", "u@a", "a b", "a/b", "a:+443", "a\x7f", "\x80", "[fe80::1%25eth0]"},
+ 		EdgeHostUnread: {"a:x", "a:44x", "a:-1", "a:443:443", "a:443:", "a::443", "a:8.0", "a:.", "a:4_3", "[", "]", "[]", "[]:443", "[::1", "[::1]]", "[::1]x",
+ 			"[::1]443", "[::1].", "[::1]:x", "[::g]", "[1.2.3.4]", "[a]", "[.]", "a]", "a[b", "a[::1]"},
+-		EdgeHostNoPort: {"a:", "a:0", "a:000", "a:65536", "a:99999999999999999999", "a.:0", "[::1]:", "[::1]:0"},
++		EdgeHostNoPort: {strings.Repeat("a", 256), strings.Repeat("a", 256) + ":443", "a:", "a:0", "a:000", "a:65536", "a:99999999999999999999", "a.:0", "[::1]:", "[::1]:0"},
+ 	} {
+ 		for _, host := range hosts {
+ 			if got := ReadEdgeHost(host); got != want {
+@@ -41,3 +42,34 @@ func TestReadEdgeHost(t *testing.T) {
+ 		}
+ 	}
+ }
++
++// What a certificate names, and what of the rest Cloudflare reads as an
++// address (bex w8-routine/577).
++func TestEdgeCertNames(t *testing.T) {
++	names := []string{"*.Wild.example", "one.example"}
++	for host, want := range map[string]bool{
++		"one.example": true, "ONE.example:443": true, "a.wild.example": true, "-_.wild.example": true,
++		"": false, ".": false, "one.example.": false, "wild.example": false, ".wild.example": false, "a.b.wild.example": false,
++		"a.one.example": false, "example": false, "*": false,
++	} {
++		if got := EdgeCertNames(names, EdgeHostName(host)); got != want {
++			t.Errorf("%q: %v, want %v", host, got, want)
++		}
++	}
++	for _, host := range []string{"", "a", "a."} {
++		if EdgeCertNames([]string{"", "*."}, host) {
++			t.Errorf("a certificate that names nothing names %q", host)
++		}
++	}
++	if got := EdgeHostName("[::A]") + " " + EdgeHostName("[::A]:80"); got != "[::a] [::a]" {
++		t.Errorf("an address's name: %s", got)
++	}
++	for host, want := range map[string]bool{
++		"127.0.0.1": true, "256.1.1.1:80": true, "1.2.3.4.5": true, "1.": true, "[::1]:80": true, "[::ffff:1.2.3.4]": true, "a": true, "a.": true, "-": true, ".a": true, ".a.b": true, "": true,
++		"a.b": false, "a.b.": false, "a.1": false, "0x7f.1": false, "1.2.3.4.com": false,
++	} {
++		if got := EdgeHostNumeric(host); got != want {
++			t.Errorf("%q an address: %v, want %v", host, got, want)
++		}
++	}
++}
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index b510a2ee..5b2cc4b8 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -443,14 +443,10 @@ type response struct {
+ 
+ 	// edge is the request's httpcommon.EdgeAnswer, in its context: an
+ 	// answer the edge gives in place of what the handlers write (bex,
+-	// w8-routine/513).
++	// w8-routine/513), and how the connection ends after it: edgeKeep,
++	// edgeCloseNow or edgeLinger (bex, w8-routine/516).
+ 	edge httpcommon.EdgeAnswer
+ 
+-	// edgeTeardown is how the connection ends after an answer the edge
+-	// gave in place of the Handler: edgeKeep, edgeCloseNow or edgeLinger
+-	// (bex, w8-routine/516).
+-	edgeTeardown int
+-
+ 	// canWriteContinue is an atomic boolean that says whether or
+ 	// not a 100 Continue header can be written to the
+ 	// connection.
+@@ -1110,6 +1106,10 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
+ 	// bex: and answers an HTTP/1.0 request with none with a 403 of its own
+ 	// (w8-routine/m997).
+ 	req.edgeNoHost = len(hosts) == 0 && !req.ProtoAtLeast(1, 1)
++	req.TLS = c.tlsState
++	if len(hosts) == 1 {
++		c.server.edgeSettleHost(req, hosts[0])
++	}
+ 	// bex: readEdgeHeader left out every field name and value these
+ 	// refused (w8-routine/516).
+ 	delete(req.Header, "Host")
+@@ -1117,7 +1117,6 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
+ 	ctx, cancelCtx := context.WithCancel(ctx)
+ 	req.ctx = ctx
+ 	req.RemoteAddr = c.remoteAddr
+-	req.TLS = c.tlsState
+ 	req.edgeHTTPSPort = c.edgeHTTPSPort
+ 	var reqBody *body
+ 	switch b := req.Body.(type) {
+@@ -1249,8 +1248,11 @@ func (w *response) WriteHeader(code int) {
+ 	// automatically-sent 100 Continue from Request.Body.Read. If it is a final
+ 	// response (200 or higher), we skip draining the request body, which the
+ 	// client will never send.
++	//
++	// bex: but after an answer the edge ends as edgeTeardown says, which
++	// waits for it (w8-routine/577).
+ 	if code == 100 || code >= 200 {
+-		w.disableWriteContinue(code >= 200)
++		w.disableWriteContinue(code >= 200 && w.edge.Teardown == edgeKeep)
+ 	}
+ 
+ 	// Handle informational headers.
+@@ -1453,8 +1455,8 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 	if !w.req.ProtoAtLeast(1, 1) && !edgeKeeps10 || w.wantsClose {
+ 		w.closeAfterReply = true
+ 	}
+-	if (edgeKeeps10 || edgeMarked && w.req.ProtoAtLeast(1, 1)) && w.edgeTeardown == edgeKeep {
+-		w.edgeTeardown = edgeCloseNow
++	if (edgeKeeps10 || edgeMarked && w.req.ProtoAtLeast(1, 1)) && w.edge.Teardown == edgeKeep {
++		w.edge.Teardown = edgeCloseNow
+ 	}
+ 
+ 	if header.get("Connection") == "close" || !keepAlivesEnabled {
+@@ -1478,7 +1480,10 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 	// than to read the body. For now, assume that if we're sending
+ 	// headers, the handler is done reading the body and we should
+ 	// drop the connection if we haven't seen EOF.
+-	if w.ecReader != nil && w.reqBody.bodyRemains() {
++	//
++	// bex: but after an answer the edge ends as edgeTeardown says, which
++	// waits for the body (w8-routine/577).
++	if w.ecReader != nil && w.edge.Teardown == edgeKeep && w.reqBody.bodyRemains() {
+ 		w.closeAfterReply = true
+ 	}
+ 
+@@ -1504,7 +1509,7 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 	//
+ 	// bex: nor after an answer the edge ends as edgeTeardown says, which
+ 	// reads the body after the answer, as Cloudflare does (w8-routine/524).
+-	if w.req.ContentLength != 0 && w.reqBody != nil && !w.closeAfterReply && !w.fullDuplex && w.edgeTeardown == edgeKeep {
++	if w.req.ContentLength != 0 && w.reqBody != nil && !w.closeAfterReply && !w.fullDuplex && w.edge.Teardown == edgeKeep {
+ 		var discard, tooBig bool
+ 		w.reqBody.mu.Lock()
+ 		switch {
+@@ -1794,10 +1799,10 @@ func (w *response) finishRequest() {
+ 	// bex: the connection an answer of Cloudflare's front closes is not
+ 	// read again, and edgeTeardown reads what nginx would of its body
+ 	// (w8-routine/516).
+-	if w.edgeTeardown == edgeKeep {
+-		w.edgeTeardown = w.edgeFrontTeardown()
++	if w.edge.Teardown == edgeKeep {
++		w.edge.Teardown = w.edgeFrontTeardown()
+ 	}
+-	if w.edgeTeardown == edgeKeep {
++	if w.edge.Teardown == edgeKeep {
+ 		w.reqBody.Close()
+ 	}
+ 
+@@ -2238,7 +2243,7 @@ func (c *conn) serve(ctx context.Context) {
+ 		w.finishRequest()
+ 		c.r.disarmGap() // bex: the wait for the next request has no gap
+ 		c.rwc.SetWriteDeadline(time.Time{})
+-		if w.edgeTeardown != edgeKeep && !c.edgeTeardown(w) {
++		if w.edge.Teardown != edgeKeep && !c.edgeTeardown(w) {
+ 			return
+ 		}
+ 		if !w.shouldReuseConnection() {
+@@ -3290,6 +3295,10 @@ type Server struct {
+ 	nextProtoOnce     sync.Once // guards setupHTTP2_* init
+ 	nextProtoErr      error     // result of http2.ConfigureServer if used
+ 
++	// edgeCerts holds the names of the certificates the server gave, for
++	// edgeSettleHost (bex, w8-routine/577).
++	edgeCerts edgeCerts
++
+ 	mu            sync.Mutex
+ 	listeners     map[*net.Listener]struct{}
+ 	activeConn    map[*conn]struct{}
+@@ -3517,6 +3526,9 @@ type serverHandler struct {
+ //
+ //go:linkname badServeHTTP net/http.serverHandler.ServeHTTP
+ func (sh serverHandler) ServeHTTP(rw ResponseWriter, req *Request) {
++	if req.ProtoMajor == 2 {
++		sh.srv.edgeSettleHost(req, req.Host)
++	}
+ 	refusal := req.edgeRefusal
+ 	if !sh.srv.DisableGeneralOptionsHandler && req.RequestURI == "*" && req.Method != "PRI" {
+ 		refusal = httpcommon.BadTarget

@@ -1,0 +1,315 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 02:00:46 -0800
+Subject: [PATCH] server/router: answer a host no router takes as Render's edge
+ does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A request that no router of its entrypoint takes read Go's "404 page not
+found", with no ray. Render's edge answers a host it does not serve with
+Cloudflare's 403 page over TLS and its error 1001 or 1003 over plain HTTP
+(go-httpbin.onrender.com, 2026-12-30, bex w8-routine/577,
+docs/render-artifacts/edge-headers.md § A host the edge does not serve). An
+entrypoint's default handler is now bex's net/http's EdgeServeUnknownHost
+(patches/0046). The default of a parent router's children keeps its 404.
+
+The transports' tests ask a server for the host its certificate names, since
+that net/http serves no other over TLS.
+---
+ pkg/server/router/edgeunknown_test.go | 84 +++++++++++++++++++++++++++
+ pkg/server/router/router.go           | 10 +++-
+ pkg/server/router/router_test.go      |  8 +--
+ pkg/server/routerfactory_test.go      |  6 +-
+ pkg/server/service/transport_test.go  | 27 ++++++---
+ 5 files changed, 118 insertions(+), 17 deletions(-)
+ create mode 100644 pkg/server/router/edgeunknown_test.go
+
+diff --git a/pkg/server/router/edgeunknown_test.go b/pkg/server/router/edgeunknown_test.go
+new file mode 100644
+index 00000000..bef866d0
+--- /dev/null
++++ b/pkg/server/router/edgeunknown_test.go
+@@ -0,0 +1,84 @@
++package router
++
++import (
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/config/dynamic"
++	"github.com/traefik/traefik/v3/pkg/config/runtime"
++	"github.com/traefik/traefik/v3/pkg/middlewares/requestdecorator"
++	httpmuxer "github.com/traefik/traefik/v3/pkg/muxer/http"
++	traefiktls "github.com/traefik/traefik/v3/pkg/tls"
++)
++
++// bex: a host that no router names, on an entrypoint with routers and on one
++// with none, gets the answer Render's edge gives a host it does not serve, not
++// "404 page not found" (w8-routine/577): over plain HTTP Cloudflare's error
++// 1001, or 1003 for an address, and over TLS its 403 page. One that a router
++// names keeps its service.
++func TestUnknownHost(t *testing.T) {
++	conf := &runtime.Configuration{
++		Routers: map[string]*runtime.RouterInfo{
++			"app":     {Router: &dynamic.Router{EntryPoints: []string{"web"}, Rule: "Host(`app.example`)", Service: "app"}},
++			"app-tls": {Router: &dynamic.Router{EntryPoints: []string{"web"}, Rule: "Host(`app.example`)", Service: "app", TLS: &dynamic.RouterTLSConfig{}}},
++		},
++		Services: map[string]*runtime.ServiceInfo{
++			"app": {Service: &dynamic.Service{LoadBalancer: &dynamic.ServersLoadBalancer{Servers: []dynamic.Server{{URL: "http://localhost:8080"}}}}},
++		},
++	}
++	parser, err := httpmuxer.NewSyntaxParser()
++	require.NoError(t, err)
++	tlsManager := traefiktls.NewManager(nil)
++	tlsManager.UpdateConfigs(t.Context(), nil, map[string]traefiktls.Options{"default": {}}, nil)
++	manager := NewManager(conf, &mockServiceManager{}, &mockMiddlewareBuilder{}, nil, tlsManager, parser, []string{})
++
++	for _, tls := range []bool{false, true} {
++		for entryPoint, handler := range manager.BuildHandlers(t.Context(), []string{"web", "empty"}, tls) {
++			handler, err := requestdecorator.WrapHandler(requestdecorator.New(nil))(handler)
++			require.NoError(t, err)
++			server := httptest.NewUnstartedServer(handler)
++			if tls {
++				server.StartTLS()
++			} else {
++				server.Start()
++			}
++			t.Cleanup(server.Close)
++
++			for host, want := range map[string]struct {
++				code int
++				body string
++			}{
++				"app.example": {http.StatusOK, ""},
++				"a.b":         {http.StatusConflict, "error code: 1001\n"},
++				"127.0.0.1":   {http.StatusForbidden, "error code: 1003\n"},
++			} {
++				if host == "app.example" && entryPoint == "empty" {
++					continue
++				}
++				if tls && want.code != http.StatusOK {
++					want.code, want.body = http.StatusForbidden, "<center><h1>403 Forbidden</h1></center>"
++				}
++
++				req, err := http.NewRequest(http.MethodGet, server.URL, nil)
++				require.NoError(t, err)
++				req.Host = host
++				resp, err := server.Client().Do(req)
++				require.NoError(t, err)
++				body, err := io.ReadAll(resp.Body)
++				require.NoError(t, err)
++				_ = resp.Body.Close()
++
++				assert.Equal(t, want.code, resp.StatusCode, "%s, TLS %v: %s", entryPoint, tls, host)
++				assert.True(t, strings.Contains(string(body), want.body), "%s, TLS %v: %s: %q", entryPoint, tls, host, body)
++				if want.code != http.StatusOK {
++					assert.Equal(t, "cloudflare", resp.Header.Get("Server"))
++				}
++			}
++		}
++	}
++}
+diff --git a/pkg/server/router/router.go b/pkg/server/router/router.go
+index a22b5b4e..b1d032c7 100644
+--- a/pkg/server/router/router.go
++++ b/pkg/server/router/router.go
+@@ -164,6 +164,12 @@ func (m *Manager) ParseRouterTree() {
+ 	}
+ }
+ 
++// unknownHost answers a request that no router of its entrypoint takes as
++// Render's edge answers a host it does not serve, in place of "404 page not
++// found": Cloudflare's 403 page over TLS, and its error 1001 or 1003 over plain
++// HTTP (bex w8-routine/577).
++var unknownHost = http.HandlerFunc(http.EdgeServeUnknownHost)
++
+ // BuildHandlers Builds handler for all entry points.
+ func (m *Manager) BuildHandlers(rootCtx context.Context, entryPoints []string, tls bool) map[string]http.Handler {
+ 	entryPointHandlers := make(map[string]http.Handler)
+@@ -210,7 +216,7 @@ func (m *Manager) BuildHandlers(rootCtx context.Context, entryPoints []string, t
+ 			epObsConfig = model.Observability
+ 		}
+ 
+-		defaultHandler, err := m.observabilityMgr.BuildEPChain(ctx, entryPointName, false, epObsConfig).Then(http.NotFoundHandler())
++		defaultHandler, err := m.observabilityMgr.BuildEPChain(ctx, entryPointName, false, epObsConfig).Then(unknownHost)
+ 		if err != nil {
+ 			logger.Error().Err(err).Send()
+ 			continue
+@@ -232,7 +238,7 @@ func (m *Manager) getHTTPRouters(ctx context.Context, entryPoints []string, tls
+ func (m *Manager) buildEntryPointHandler(ctx context.Context, entryPointName string, configs map[string]*runtime.RouterInfo, config dynamic.RouterObservabilityConfig) (http.Handler, error) {
+ 	muxer := httpmuxer.NewMuxer(m.parser, m.providersPrecedence)
+ 
+-	defaultHandler, err := m.observabilityMgr.BuildEPChain(ctx, entryPointName, false, config).Then(http.NotFoundHandler())
++	defaultHandler, err := m.observabilityMgr.BuildEPChain(ctx, entryPointName, false, config).Then(unknownHost)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+diff --git a/pkg/server/router/router_test.go b/pkg/server/router/router_test.go
+index 54d9fb88..cc769659 100644
+--- a/pkg/server/router/router_test.go
++++ b/pkg/server/router/router_test.go
+@@ -90,7 +90,7 @@ func TestRouterManager_Get(t *testing.T) {
+ 				},
+ 			},
+ 			entryPoints: []string{"web"},
+-			expected:    expectedResult{StatusCode: http.StatusNotFound},
++			expected:    expectedResult{StatusCode: http.StatusConflict},
+ 		},
+ 		{
+ 			desc: "no load balancer",
+@@ -105,7 +105,7 @@ func TestRouterManager_Get(t *testing.T) {
+ 				"foo-service": {},
+ 			},
+ 			entryPoints: []string{"web"},
+-			expected:    expectedResult{StatusCode: http.StatusNotFound},
++			expected:    expectedResult{StatusCode: http.StatusConflict},
+ 		},
+ 		{
+ 			desc: "no middleware, no matching",
+@@ -129,7 +129,7 @@ func TestRouterManager_Get(t *testing.T) {
+ 				},
+ 			},
+ 			entryPoints: []string{"web"},
+-			expected:    expectedResult{StatusCode: http.StatusNotFound},
++			expected:    expectedResult{StatusCode: http.StatusConflict},
+ 		},
+ 		{
+ 			desc: "middleware: headers > auth",
+@@ -1944,7 +1944,7 @@ func TestManager_BuildHandlers_WithChildRouters(t *testing.T) {
+ 				path       string
+ 				statusCode int
+ 			}{
+-				{path: "/unknown", statusCode: http.StatusNotFound},
++				{path: "/unknown", statusCode: http.StatusConflict},
+ 			},
+ 		},
+ 		{
+diff --git a/pkg/server/routerfactory_test.go b/pkg/server/routerfactory_test.go
+index 11f9dd44..25c0d15b 100644
+--- a/pkg/server/routerfactory_test.go
++++ b/pkg/server/routerfactory_test.go
+@@ -110,7 +110,7 @@ func TestServerResponseEmptyBackend(t *testing.T) {
+ 			config: func(testServerURL string) *dynamic.HTTPConfiguration {
+ 				return th.BuildConfiguration()
+ 			},
+-			expectedStatusCode: http.StatusNotFound,
++			expectedStatusCode: http.StatusForbidden,
+ 		},
+ 		{
+ 			desc: "Empty Backend LB",
+@@ -286,12 +286,12 @@ func TestRecursionService(t *testing.T) {
+ 	rtConf := runtime.NewConfig(dynamic.Configuration{HTTP: dynamicConfigs})
+ 	entryPointsHandlers, _ := factory.CreateRouters(rtConf)
+ 
+-	// Test that the /ok path returns a status 404.
++	// Test that the /ok path returns a status 403.
+ 	responseRecorderOk := &httptest.ResponseRecorder{}
+ 	requestOk := httptest.NewRequest(http.MethodGet, testServer.URL+"/ok", nil)
+ 	entryPointsHandlers["web"].GetHTTPHandler().ServeHTTP(responseRecorderOk, requestOk)
+ 
+-	assert.Equal(t, http.StatusNotFound, responseRecorderOk.Result().StatusCode, "status code")
++	assert.Equal(t, http.StatusForbidden, responseRecorderOk.Result().StatusCode, "status code")
+ 
+ 	require.NotNil(t, rtConf.Routers["foo@provider1"])
+ 	assert.Contains(t, rtConf.Routers["foo@provider1"].Err, "building HTTP service \"foo\": building HTTP service \"bar\": could not instantiate service bar@provider1: recursion detected in service:bar@provider1->service:foo@provider1->service:bar@provider1")
+diff --git a/pkg/server/service/transport_test.go b/pkg/server/service/transport_test.go
+index 512da369..bfb90f28 100644
+--- a/pkg/server/service/transport_test.go
++++ b/pkg/server/service/transport_test.go
+@@ -119,6 +119,17 @@ PtvuNc5EImfSkuPBYLBslNxtjbBvAYgacEdY+gRhn2TeIUApnND58lCWsKbNHLFZ
+ ajIPbTY+Fe9OTOFTN48ujXNn
+ -----END PRIVATE KEY-----`)
+ 
++// getExample asks the server at url for example.com, the host its certificate
++// names: bex's net/http serves no other over TLS (bex w8-routine/577).
++func getExample(client http.Client, url string) (*http.Response, error) {
++	req, err := http.NewRequest(http.MethodGet, url, nil)
++	if err != nil {
++		return nil, err
++	}
++	req.Host = "example.com"
++	return client.Do(req)
++}
++
+ func TestKeepConnectionWhenSameConfiguration(t *testing.T) {
+ 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+ 		rw.WriteHeader(http.StatusOK)
+@@ -154,7 +165,7 @@ func TestKeepConnectionWhenSameConfiguration(t *testing.T) {
+ 
+ 		client := http.Client{Transport: tr}
+ 
+-		resp, err := client.Get(srv.URL)
++		resp, err := getExample(client, srv.URL)
+ 		require.NoError(t, err)
+ 		require.Equal(t, http.StatusOK, resp.StatusCode)
+ 	}
+@@ -176,7 +187,7 @@ func TestKeepConnectionWhenSameConfiguration(t *testing.T) {
+ 
+ 	client := http.Client{Transport: tr}
+ 
+-	resp, err := client.Get(srv.URL)
++	resp, err := getExample(client, srv.URL)
+ 	require.NoError(t, err)
+ 	require.Equal(t, http.StatusOK, resp.StatusCode)
+ 
+@@ -215,7 +226,7 @@ func TestValidCipherSuites(t *testing.T) {
+ 	tr, err := transportManager.GetRoundTripper("test")
+ 	require.NoError(t, err)
+ 	client := http.Client{Transport: tr}
+-	resp, err := client.Get(srv.URL)
++	resp, err := getExample(client, srv.URL)
+ 	require.NoError(t, err)
+ 
+ 	assert.Equal(t, http.StatusOK, resp.StatusCode)
+@@ -256,7 +267,7 @@ func TestValidTLSVersions(t *testing.T) {
+ 	tr, err := transportManager.GetRoundTripper("test")
+ 	require.NoError(t, err)
+ 	client := http.Client{Transport: tr}
+-	resp, err := client.Get(srv.URL)
++	resp, err := getExample(client, srv.URL)
+ 	require.NoError(t, err)
+ 
+ 	assert.Equal(t, http.StatusOK, resp.StatusCode)
+@@ -364,7 +375,7 @@ func TestNoCipherSuitesUsesDefaults(t *testing.T) {
+ 			require.NoError(t, err)
+ 
+ 			client := http.Client{Transport: tr}
+-			resp, err := client.Get(srv.URL)
++			resp, err := getExample(client, srv.URL)
+ 			require.NoError(t, err)
+ 			assert.Equal(t, http.StatusOK, resp.StatusCode)
+ 		})
+@@ -417,7 +428,7 @@ func TestMTLS(t *testing.T) {
+ 
+ 	client := http.Client{Transport: tr}
+ 
+-	resp, err := client.Get(srv.URL)
++	resp, err := getExample(client, srv.URL)
+ 	require.NoError(t, err)
+ 
+ 	assert.Equal(t, http.StatusOK, resp.StatusCode)
+@@ -553,7 +564,7 @@ func TestSpiffeMTLS(t *testing.T) {
+ 
+ 			client := http.Client{Transport: tr}
+ 
+-			resp, err := client.Get(srv.URL)
++			resp, err := getExample(client, srv.URL)
+ 			if test.wantError {
+ 				require.Error(t, err)
+ 				return
+@@ -621,7 +632,7 @@ func TestDisableHTTP2(t *testing.T) {
+ 
+ 			client := http.Client{Transport: tr}
+ 
+-			resp, err := client.Get(srv.URL)
++			resp, err := getExample(client, srv.URL)
+ 			require.NoError(t, err)
+ 
+ 			assert.Equal(t, http.StatusOK, resp.StatusCode)

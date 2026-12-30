@@ -365,6 +365,14 @@
 # edge cuts the body of a refused WebSocket at 1,024 bytes, and bex passes it on
 # whole (w8-routine/576).
 #
+# patches/0046-net-http-answer-a-host-the-edge-does-not-serve-and-read-an-absolute-form-target-s-host-as-render-s-edge-does.patch
+# serves over TLS only a host the certificate the connection was given names,
+# and answers any other, an address among them, with Cloudflare's 403 page. It
+# sets the one host an absolute-form request is for, the Host field's where the
+# edge serves it and the target's otherwise, before Traefik reads it. A
+# certificate that does not name the client's own server name, the default one
+# say, refuses nothing: Traefik's routes decide (w8-routine/577).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -554,6 +562,11 @@
 # labels): a listed status code its own, any other its class ("4xx"). Every
 # request, second and byte is counted as before.
 #
+# traefik-patches/0027-server-router-answer-a-host-no-router-takes-as-render-s-edge-does.patch
+# answers a request no router takes as Render's edge answers a host it does not
+# serve, Cloudflare's 403 page over TLS and its error 1001 or 1003 on port 80,
+# where it read "404 page not found" (w8-routine/577).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
@@ -613,8 +626,8 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
       git apply --check "$patch" && git apply "$patch" || { echo "$patch does not apply" >&2; exit 1; }; \
     done
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/server/service/ ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
-    && go test ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
+    go vet ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/ ./pkg/server/router/tcp/ ./pkg/server/service/ ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
+    && go test ./pkg/codecbudget/ ./pkg/server/router/ ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
     && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown' ./pkg/server/ ./pkg/server/router/tcp/ \
     && go test -run 'ResponseGapTimeout|TestDisableHTTP2|TestKeepConnectionWhenSameConfiguration' ./pkg/server/service/
 ARG TARGETOS TARGETARCH
