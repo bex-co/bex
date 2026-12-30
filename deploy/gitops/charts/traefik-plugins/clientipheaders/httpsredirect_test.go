@@ -95,8 +95,6 @@ func TestHTTPSRedirectReadsTheSchemeAndHostAsTraefikDoes(t *testing.T) {
 	}{
 		{"https passes through", "https://probe.onbex.co/x?q=1", "", "", ""},
 		{"https on 443 passes through", "https://probe.onbex.co/x", "probe.onbex.co:443", "", ""},
-		{"a WebSocket over TLS passes through", "https://probe.onbex.co/ws", "", "wss", ""},
-		{"a WebSocket over plain HTTP redirects", "/ws", "probe.onbex.co", "ws", "https://probe.onbex.co/ws"},
 		{"the edge's http overrides the TLS state", "https://probe.onbex.co/x", "", "http", "https://probe.onbex.co/x"},
 		{"http drops port 80", "/x?q=1", "probe.onbex.co:80", "", "https://probe.onbex.co/x?q=1"},
 		{"http drops port 0080", "/x", "probe.onbex.co:0080", "", "https://probe.onbex.co/x"},

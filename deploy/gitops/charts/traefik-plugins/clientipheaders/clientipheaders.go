@@ -711,18 +711,18 @@ func cdnLoop(values []string) (loop string, looped bool) {
 
 // setForwarded writes what Traefik's entrypoint wrote for an untrusted caller
 // (forwardedheaders rewrite, v3.7.17), now that it keeps a caller's values:
-// the scheme from the TLS state, ws or wss on a WebSocket upgrade; the port
-// from the Host, else the scheme's; the Host; and the TCP peer, after PROXY
-// protocol, as X-Real-Ip, in Traefik's raw form (peerIP's normalizing would
-// change it for a v4-mapped peer).
+// the scheme from the TLS state; the port from the Host, else the scheme's;
+// the Host; and the TCP peer, after PROXY protocol, as X-Real-Ip, in Traefik's
+// raw form (peerIP's normalizing would change it for a v4-mapped peer). A
+// WebSocket's handshake reads https as any request does, as on Render
+// (captured 2026-12-30, w8-routine/575), where Traefik writes wss: an app that
+// takes only https for secure, as ASP.NET Core, Django and Express do, would
+// redirect or refuse it.
 func setForwarded(r *http.Request) {
 	h := r.Header
 	proto, port := "http", "80"
 	if r.TLS != nil {
 		proto, port = "https", "443"
-	}
-	if hasToken(h.Get("Connection"), "upgrade") && hasToken(h.Get("Upgrade"), "websocket") {
-		proto = strings.Replace(proto, "http", "ws", 1)
 	}
 	h.Set("X-Forwarded-Proto", proto)
 	if _, p, err := net.SplitHostPort(r.Host); err == nil && p != "" {
@@ -743,7 +743,7 @@ func setForwarded(r *http.Request) {
 }
 
 // hasToken reports whether the comma-separated list holds token, ignoring
-// case, as Traefik's isWebsocketRequest reads Connection and Upgrade.
+// case, as Traefik's isWebsocketRequest reads Connection.
 func hasToken(list, token string) bool {
 	for _, v := range strings.Split(list, ",") {
 		if strings.EqualFold(strings.TrimSpace(v), token) {
@@ -1136,9 +1136,9 @@ func (p *markPeers) send(key uint64) {
 
 func plainHTTP(r *http.Request) bool {
 	switch strings.ToLower(r.Header.Get("X-Forwarded-Proto")) {
-	case "http", "ws":
+	case "http":
 		return true
-	case "https", "wss":
+	case "https":
 		return false
 	}
 	return r.TLS == nil

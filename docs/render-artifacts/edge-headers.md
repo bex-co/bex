@@ -17,7 +17,7 @@
 | `cdn-loop` | `cloudflare; loops=1` | RFC 8586; see "A caller's values" |
 | `true-client-ip` | `<client>` | as `cf-connecting-ip` |
 | `x-forwarded-for` | `<client>, <cloudflare edge>, <internal hop>` | a caller's list is kept in front ([ADR022](../ADR022-tenant-isolation.md), w8-routine/402) |
-| `x-forwarded-proto` | `https` |  |
+| `x-forwarded-proto` | `https` | a WebSocket's handshake too, whatever the caller sent (w8-routine/575) |
 | `rndr-id` | `61017a39-c443-476f` | 8-4-4 lowercase hex, also on the answer |
 | `x-request-start` | `1795747220911324` | microseconds since the epoch |
 | `render-proxy-ttl` | `4` | Render-internal; not documented |
@@ -869,7 +869,9 @@ A request with two faults gets the answer of the one its fields show first, a ps
 **bex answered** on `bex.55` a field that `Connection` names by leaving it out, all but those its edge sets, and every `HTTP2-Settings`; it passed `TE: trailers` on, read `close` and `keep-alive` as whole words and `close` on any line ahead of the other, and passed an `Upgrade` on only with a `Connection: Upgrade`, so a WebSocket behind a proxy that passes `Upgrade` on and not `Connection` read the app's `400`. **bex answers** these rows as Render's hosts do since the build's `bex.56` index, whose patches `0042` and `traefik-patches/0025` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) keep of a request's `Connection` only what it asks of the connection. `TestUnreadRequestsOnTheDeployedTraefik` pins them, and `bex.55` fails it. **Walked on production** on 2026-12-30 ([w8-routine/572](../../.pm/w8-routine/done/572.md), pinned in `ab79ab0e25`) on a disposable web service of the same image beside `go-httpbin.onrender.com`: of 153 requests 83 read as Render's at 03:56 UTC on `bex.55` and 148 at 04:19 UTC on `bex.56`. These differences stay:
 
 - A `Connection` whose value holds a control byte closes the connection after the empty `400`, which Render keeps: a field that says where a request ends is never read in part ([§ A request the edge cannot read](#a-request-the-edge-cannot-read-w8-routine516), ADR018 edge-headers (20)).
-- A WebSocket reaches the app with `X-Forwarded-Proto: wss`, where Render's edge sends `https` ([w8-routine/575](../../.pm/w8-routine/575.md)), and its `101`, or the answer of an app that refuses it, reads otherwise ([w8-routine/576](../../.pm/w8-routine/576.md)).
+- A WebSocket's `101`, or the answer of an app that refuses it, reads otherwise ([w8-routine/576](../../.pm/w8-routine/576.md)).
+
+A WebSocket's handshake reaches the app with `X-Forwarded-Proto: https`, as on Render, since [w8-routine/575](../../.pm/w8-routine/575.md); the edge wrote `wss` before, as Traefik does. Render's edge sends `https` whatever the handshake's `Connection`, over HTTP/1.0, and in place of a caller's own `http`, `ws` or `wss` (07:02 UTC on 2026-12-30, `go-httpbin.onrender.com`).
 
 ### A request's host (w8-routine/573)
 

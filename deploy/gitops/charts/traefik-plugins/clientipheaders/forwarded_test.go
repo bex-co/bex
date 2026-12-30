@@ -73,10 +73,10 @@ func TestForwardedHeaders(t *testing.T) {
 			"X-Forwarded-Host": "web.onbex.co:8443", "X-Forwarded-Port": "8443",
 		}},
 		{"a WebSocket upgrade over HTTPS", "https://web.onbex.co/", "", "198.51.100.20:51234", websocket.Clone(), map[string]string{
-			"X-Forwarded-Proto": "wss", "X-Forwarded-Port": "443",
+			"X-Forwarded-Proto": "https", "X-Forwarded-Port": "443",
 		}},
 		{"a WebSocket upgrade over plain HTTP", "http://web.onbex.co/", "", "198.51.100.20:51234", websocket.Clone(), map[string]string{
-			"X-Forwarded-Proto": "ws", "X-Forwarded-Port": "80",
+			"X-Forwarded-Proto": "http", "X-Forwarded-Port": "80",
 		}},
 		{"an IPv6 peer with a zone", "https://web.onbex.co/", "", "[fe80::1%eth0]:443", forgedForwarded(), map[string]string{
 			"X-Real-Ip": "fe80::1", "True-Client-Ip": "fe80::1", "Cf-Connecting-Ip": "fe80::1",

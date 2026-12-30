@@ -139,7 +139,7 @@ func TestForwardedHeadersOnTheDeployedTraefik(t *testing.T) {
 		{"a WebSocket upgrade", tlsBase + "/", http.Header{
 			"Connection": {"Upgrade"}, "Upgrade": {"websocket"}, "X-Forwarded-Proto": {"ws"},
 			"Sec-Websocket-Version": {"13"}, "Sec-Websocket-Key": {"dGhlIHNhbXBsZSBub25jZQ=="},
-		}, map[string]string{"X-Forwarded-Proto": "wss"}},
+		}, map[string]string{"X-Forwarded-Proto": "https"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			seen := send(t, tc.url, tc.header)
