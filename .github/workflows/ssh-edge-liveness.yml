@@ -30,6 +30,11 @@ name: Production edge liveness
 # (the w6/m110 class: the series existed, the query named them wrong), because
 # answering that needs a tenant's credential and a service whose answer is known
 # to be non-empty. The tenant-view job supplies both. Five probes, one schedule.
+#
+# w22/182 gives the fallback-TLS synthetic an onbex.run twin. Every sandbox
+# port URL is https://<sandboxId>--<port>.onbex.run (w22/059), and that domain
+# went dark on 2026-12-30 from about 05:55Z to 07:07Z, its wildcard A record
+# missing and its certificate cert-manager's temporary one, with no issue open.
 
 on:
   workflow_dispatch:
@@ -39,7 +44,7 @@ on:
         required: false
         default: ssh.bex.co:22
       host:
-        description: "Unknown first-level onbex.co hostname to probe"
+        description: "Unknown first-level onbex.co or onbex.run hostname to probe in place of its zone's default"
         required: false
         default: notfound.onbex.co
       shell_ws_url:
@@ -65,6 +70,10 @@ jobs:
       GOWORK: "off"
       SSH_EDGE: ${{ github.event.inputs.address || 'ssh.bex.co:22' }}
       SHELL_WS_URL: ${{ github.event.inputs.shell_ws_url || 'wss://ssh.bex.co/shell' }}
+      # The host input replaces the default probe of its own zone; any other
+      # input reaches the onbex.co probe, whose verifier refuses it.
+      ONBEX_PROBE_HOST: ${{ !endsWith(github.event.inputs.host, '.onbex.run') && github.event.inputs.host || 'notfound.onbex.co' }}
+      ONBEX_RUN_PROBE_HOST: ${{ endsWith(github.event.inputs.host, '.onbex.run') && github.event.inputs.host || 'notfound.onbex.run' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,8 +137,6 @@ jobs:
       - name: Probe trusted wildcard TLS and intentional 404
         id: tls_probe
         if: always()
-        env:
-          ONBEX_PROBE_HOST: ${{ github.event.inputs.host || 'notfound.onbex.co' }}
         run: |
           if bash scripts/edge-probe.sh tls "$ONBEX_PROBE_HOST" tls-probe.txt; then
             echo "down=false" >> "$GITHUB_OUTPUT"
@@ -140,29 +147,41 @@ jobs:
           echo "class=$(cat tls-probe.txt.class)" >> "$GITHUB_OUTPUT"
       - name: Open a fallback-TLS tracking issue
         if: always() && steps.tls_probe.outputs.down == 'true'
-        env:
-          ONBEX_PROBE_HOST: ${{ github.event.inputs.host || 'notfound.onbex.co' }}
         run: |
           class="${{ steps.tls_probe.outputs.class }}"
           . scripts/edge-probe.sh
-          {
-            printf 'The public fallback TLS synthetic failed for `%s` on every attempt: %s. It checks browser trust, the exact `*.onbex.co` SAN, at least 14 days of validity, and the intentional HTTP 404.\n\n' "$ONBEX_PROBE_HOST" "$class"
-            printf 'Probe output (last attempt):\n\n```\n%s\n```\n\n' "$(cat tls-probe.txt)"
-            if certificate_failure "$class"; then
-              printf 'cert-manager renews this certificate over DNS-01 (docs/ADR093). Check `kubectl -n traefik describe certificate onbex-wildcard` and its latest Order/Challenge; a revoked or missing Cloudflare token (`BEX_CLOUDFLARE_DNS_TOKEN`, installed as `traefik/cloudflare-dns-token`) is the usual cause.\n'
-            else
-              printf 'The certificate is not what failed, so rotating it would not help. Check the load balancer targets and the Traefik default route, and whether the GitHub-hosted runner itself lost network.\n'
-            fi
-          } > issue-body.md
+          onbex_tls_issue_body "$ONBEX_PROBE_HOST" "$class" tls-probe.txt > issue-body.md
           bash scripts/ops/lib/tracking-issue.sh open --label onbex-fallback-tls-down \
             --color B60205 --description "Unknown onbex.co hosts lack trusted fallback TLS" \
             --title "onbex.co fallback edge failed: $class" --body-file issue-body.md
       - name: Close the fallback-TLS issue after recovery
         if: always() && steps.tls_probe.outputs.down == 'false'
-        env:
-          ONBEX_PROBE_HOST: ${{ github.event.inputs.host || 'notfound.onbex.co' }}
         run: |
           bash scripts/ops/lib/tracking-issue.sh close --label onbex-fallback-tls-down --comment "$ONBEX_PROBE_HOST again has trusted wildcard TLS and returns the intentional 404."
+      - name: Probe sandbox URL DNS, trusted wildcard TLS and intentional 404
+        id: run_tls_probe
+        if: always()
+        run: |
+          if bash scripts/edge-probe.sh tls "$ONBEX_RUN_PROBE_HOST" run-tls-probe.txt; then
+            echo "down=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "down=true" >> "$GITHUB_OUTPUT"
+          fi
+          cat run-tls-probe.txt
+          echo "class=$(cat run-tls-probe.txt.class)" >> "$GITHUB_OUTPUT"
+      - name: Open a sandbox URL tracking issue
+        if: always() && steps.run_tls_probe.outputs.down == 'true'
+        run: |
+          class="${{ steps.run_tls_probe.outputs.class }}"
+          . scripts/edge-probe.sh
+          onbex_tls_issue_body "$ONBEX_RUN_PROBE_HOST" "$class" run-tls-probe.txt > issue-body.md
+          bash scripts/ops/lib/tracking-issue.sh open --label onbex-run-tls-down \
+            --color B60205 --description "Sandbox URL hosts (*.onbex.run) do not resolve or lack trusted TLS" \
+            --title "onbex.run sandbox URL edge failed: $class" --body-file issue-body.md
+      - name: Close the sandbox URL issue after recovery
+        if: always() && steps.run_tls_probe.outputs.down == 'false'
+        run: |
+          bash scripts/ops/lib/tracking-issue.sh close --label onbex-run-tls-down --comment "$ONBEX_RUN_PROBE_HOST again resolves, has trusted wildcard TLS and returns the intentional 404."
       - name: Probe the Web Shell WS edge for refusal-shape
         id: shell_ws_probe
         if: always()
@@ -188,15 +207,16 @@ jobs:
         run: |
           bash scripts/ops/lib/tracking-issue.sh close --label shell-ws-edge-down --comment "$SHELL_WS_URL again returns 401 missing ticket (alive-but-refusing)."
       - name: Fail the run when a public edge is unhealthy
-        if: always() && (steps.probe.outputs.down == 'true' || steps.tls_probe.outputs.down == 'true' || steps.shell_ws_probe.outputs.down == 'true')
-        env:
-          ONBEX_PROBE_HOST: ${{ github.event.inputs.host || 'notfound.onbex.co' }}
+        if: always() && (steps.probe.outputs.down == 'true' || steps.tls_probe.outputs.down == 'true' || steps.run_tls_probe.outputs.down == 'true' || steps.shell_ws_probe.outputs.down == 'true')
         run: |
           if [[ "${{ steps.probe.outputs.down }}" == true ]]; then
             echo "::error::$SSH_EDGE did not send KEXINIT — SSH is down" >&2
           fi
           if [[ "${{ steps.tls_probe.outputs.down }}" == true ]]; then
             echo "::error::$ONBEX_PROBE_HOST fallback TLS is invalid, expiring, or no longer returns 404" >&2
+          fi
+          if [[ "${{ steps.run_tls_probe.outputs.down }}" == true ]]; then
+            echo "::error::$ONBEX_RUN_PROBE_HOST does not resolve, or its TLS is invalid, expiring, or no longer returns 404: every sandbox URL is affected" >&2
           fi
           if [[ "${{ steps.shell_ws_probe.outputs.down }}" == true ]]; then
             echo "::error::$SHELL_WS_URL did not return 401 missing ticket — Web Shell WS edge is down" >&2

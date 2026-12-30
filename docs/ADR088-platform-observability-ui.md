@@ -172,7 +172,8 @@ An alert rule fires on a series that moved. It cannot fire on a series that is *
 | probe | nominal cadence | asks | red opens |
 | --- | --- | --- | --- |
 | `ssh-kexinit-probe.sh` | 6h | does `ssh.bex.co` complete a version exchange | `ssh-edge-down` |
-| `onbex-default-tls-verify.sh` | 6h | trusted wildcard TLS + the intentional 404 | `onbex-fallback-tls-down` |
+| `onbex-default-tls-verify.sh` | 6h | trusted wildcard TLS + the intentional 404 at `notfound.onbex.co` | `onbex-fallback-tls-down` |
+| `onbex-default-tls-verify.sh` | 6h | does `notfound.onbex.run`, the sandbox URL domain, resolve, with the same TLS and 404 (w22/182) | `onbex-run-tls-down` |
 | `shell-ws-probe.sh` | 6h | does the Web Shell edge refuse ticketlessly with 401 | `shell-ws-edge-down` |
 | `request-logs-liveness.sh` | 6h | do `type=request` streams exist for a **tenant** namespace | `request-logs-down` |
 | `wildcard-delegation-liveness.sh` | 6h | is `bexdns.com` registered for over 30 days yet and served by Cloudflare, and may cert-manager's token edit it | `wildcard-certificates-down` |

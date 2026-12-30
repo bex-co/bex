@@ -169,13 +169,31 @@ if [ "$deploy_run_tls_shape" != '${{ secrets.BEX_CLOUDFLARE_SANDBOX_DNS_TOKEN }}
   echo "FAIL: deploy workflow onbex.run DNS-01 token preflight or installation step drifted: '$deploy_run_tls_shape'" >&2
   fail=1
 fi
-liveness_probe="$(yq -N '
-  .jobs."public-edge-liveness".steps[] |
-  select(.id == "tls_probe") | .run
-' .github/workflows/ssh-edge-liveness.yml)"
-if ! grep -qF 'bash scripts/edge-probe.sh tls "$ONBEX_PROBE_HOST" tls-probe.txt' <<<"$liveness_probe" \
-  || ! grep -qF 'tls) cmd=(bash "$here/ops/onbex-default-tls-verify.sh") ;;' scripts/edge-probe.sh; then
-  echo "FAIL: production edge liveness lost the onbex fallback TLS probe" >&2
+# The public synthetic probes a first-level host of each zone, onbex.run's
+# being every sandbox URL (w22/182), fails the run and opens the zone's own
+# tracking issue when it is down.
+onbex_liveness_shape() { # onbex_liveness_shape STEP_ID HOST_VAR: default|probe|label|fails
+  HOST_VAR="$2" ID="$1" DOWN="steps.$1.outputs.down == 'true'" yq -N '
+    .jobs."public-edge-liveness" as $job |
+    [($job.env[strenv(HOST_VAR)] | capture("(?P<d>notfound\.onbex\.[a-z]+)").d),
+     ($job.steps[] | select(.id == strenv(ID)) | .run | split("\n") | .[0] | sub("^\s+"; "")),
+     ([$job.steps[] | select(.if == "always() && " + strenv(DOWN)) | .run | capture("--label (?P<l>[a-z-]+)").l] | join(",")),
+     ([$job.steps[] | select(.name == "Fail the run when a public edge is unhealthy") | .if | contains(strenv(DOWN))] | join(","))
+    ] | join("|")
+  ' .github/workflows/ssh-edge-liveness.yml
+}
+liveness_shape="$(onbex_liveness_shape tls_probe ONBEX_PROBE_HOST)"
+if [ "$liveness_shape" != 'notfound.onbex.co|if bash scripts/edge-probe.sh tls "$ONBEX_PROBE_HOST" tls-probe.txt; then|onbex-fallback-tls-down|true' ]; then
+  echo "FAIL: production edge liveness lost the onbex.co fallback TLS probe, its issue or its failure: '$liveness_shape'" >&2
+  fail=1
+fi
+liveness_shape="$(onbex_liveness_shape run_tls_probe ONBEX_RUN_PROBE_HOST)"
+if [ "$liveness_shape" != 'notfound.onbex.run|if bash scripts/edge-probe.sh tls "$ONBEX_RUN_PROBE_HOST" run-tls-probe.txt; then|onbex-run-tls-down|true' ]; then
+  echo "FAIL: production edge liveness lost the onbex.run sandbox URL probe, its issue or its failure: '$liveness_shape'" >&2
+  fail=1
+fi
+if ! grep -qF 'tls) cmd=(bash "$here/ops/onbex-default-tls-verify.sh") ;;' scripts/edge-probe.sh; then
+  echo "FAIL: scripts/edge-probe.sh tls no longer runs onbex-default-tls-verify.sh" >&2
   fail=1
 fi
 if [ "$(yq -N 'select(.kind == "ClusterIssuer") | .spec.acme.solvers[0].http01.ingress.ingressClassName' \
@@ -191,7 +209,7 @@ stray_token_refs="$(git grep -lF 'cloudflare-dns-token' -- deploy lego scripts .
     -e deploy/gitops/charts/datastore-wildcard-tls/issuer.yaml \
     -e scripts/gitops-checks/datastore-wildcards-stay-in-traefik.sh \
     -e scripts/ops/onbex-dns01-token-secret.sh -e scripts/ops/dns01-token-secret.test.sh \
-    -e scripts/gitops-checks/production-onbex-co-wildcard-default-tls.sh -e .github/workflows/ssh-edge-liveness.yml || true)"
+    -e scripts/gitops-checks/production-onbex-co-wildcard-default-tls.sh -e scripts/edge-probe.sh || true)"
 if [ -n "$stray_token_refs" ]; then
   echo "FAIL: traefik/cloudflare-dns-token is referenced outside the DNS-01 renewal path (docs/ADR093 D3): $stray_token_refs" >&2
   fail=1
@@ -200,7 +218,7 @@ fi
 stray_run_token_refs="$(git grep -lF 'cloudflare-sandbox-dns-token' -- deploy lego scripts .github \
   | grep -vxF -e deploy/gitops/charts/onbex-default-tls/issuer.yaml \
     -e scripts/ops/onbex-run-dns01-token-secret.sh -e scripts/ops/dns01-token-secret.test.sh \
-    -e scripts/gitops-checks/production-onbex-co-wildcard-default-tls.sh || true)"
+    -e scripts/gitops-checks/production-onbex-co-wildcard-default-tls.sh -e scripts/edge-probe.sh || true)"
 if [ -n "$stray_run_token_refs" ]; then
   echo "FAIL: traefik/cloudflare-sandbox-dns-token is referenced outside the DNS-01 renewal path (docs/ADR093 D3): $stray_run_token_refs" >&2
   fail=1

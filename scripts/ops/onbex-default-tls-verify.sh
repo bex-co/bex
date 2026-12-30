@@ -29,7 +29,14 @@ tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 if ! openssl s_client -connect "$address:443" -servername "$host" \
   -verify_return_error -showcerts </dev/null >"$tmp/handshake" 2>"$tmp/handshake.err"; then
-  echo "error: $host did not complete a publicly trusted TLS handshake" >&2
+  # OpenSSL names its failed lookup BIO_lookup_ex, LibreSSL getaddrinfo: no
+  # record answered, as for *.onbex.run on 2026-12-30 (w22/182), so no
+  # certificate was ever offered.
+  if grep -qE 'BIO_lookup_ex|getaddrinfo' "$tmp/handshake.err"; then
+    echo "error: $address does not resolve" >&2
+  else
+    echo "error: $host did not complete a publicly trusted TLS handshake" >&2
+  fi
   sed -n '1,20p' "$tmp/handshake.err" >&2
   exit 1
 fi

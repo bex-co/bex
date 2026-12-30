@@ -32,12 +32,46 @@ expect_class tls "error: notfound.onbex.co did not complete a publicly trusted T
 expect_class tls "error: the fallback certificate expires inside 14 days" "certificate expires"
 expect_class tls "error: notfound.onbex.co is trusted but the fallback leaf lacks the exact *.onbex.co SAN" "certificate lacks"
 expect_class tls "error: https://notfound.onbex.co/ returned HTTP 200, expected the intentional 404" "unexpected HTTP status"
+# w22/182: a missing *.onbex.run record is DNS, never the certificate.
+expect_class tls "error: notfound.onbex.run does not resolve" "host does not resolve"
+
+# The verifier itself names a lookup that finds no address, before any
+# certificate is offered (.invalid never resolves, RFC 6761).
+bash "$here/ops/onbex-default-tls-verify.sh" notfound.onbex.run no-record.invalid >"$tmp/nx.out" 2>&1 && {
+  echo "FAIL: a host whose address does not resolve passed the TLS probe" >&2; fails=$((fails + 1))
+}
+case "$(classify_edge_failure tls "$tmp/nx.out")" in
+  "host does not resolve"*) ;;
+  *) echo "FAIL: an unresolvable host classed as $(classify_edge_failure tls "$tmp/nx.out"): $(cat "$tmp/nx.out")" >&2; fails=$((fails + 1)) ;;
+esac
 
 for class in "certificate expires inside the minimum validity window" "TLS handshake failed or the certificate is not publicly trusted"; do
   certificate_failure "$class" || { echo "FAIL: $class should point at the certificate renewal" >&2; fails=$((fails + 1)); }
 done
-if certificate_failure "HTTP request timed out after the TLS checks passed"; then
-  echo "FAIL: an HTTP timeout must not point at the certificate renewal" >&2; fails=$((fails + 1))
+for class in "HTTP request timed out after the TLS checks passed" "host does not resolve"; do
+  if certificate_failure "$class"; then
+    echo "FAIL: $class must not point at the certificate renewal" >&2; fails=$((fails + 1))
+  fi
+done
+
+# Each zone's issue names its own certificate, token and record.
+expect_body() { # expect_body <host> <class> <want substring>...
+  local host="$1" class="$2" want
+  shift 2
+  echo "probe output" >"$tmp/probe.out"
+  onbex_tls_issue_body "$host" "$class" "$tmp/probe.out" >"$tmp/body"
+  for want in "$@"; do
+    grep -qF -- "$want" "$tmp/body" || { echo "FAIL: issue for $host ($class) lacks '$want'" >&2; fails=$((fails + 1)); }
+  done
+}
+expect_body notfound.onbex.co "certificate expires inside the minimum validity window" \
+  'exact `*.onbex.co` SAN' 'certificate onbex-wildcard`' '`BEX_CLOUDFLARE_DNS_TOKEN`' 'probe output'
+expect_body notfound.onbex.run "TLS handshake failed or the certificate is not publicly trusted" \
+  'exact `*.onbex.run` SAN' 'certificate onbex-run-wildcard`' '`BEX_CLOUDFLARE_SANDBOX_DNS_TOKEN`' 'temporary certificate'
+expect_body notfound.onbex.run "host does not resolve" \
+  'the `*.onbex.run` A record' 'BEX_EDGE_IPV4'
+if grep -qF 'describe certificate' "$tmp/body"; then
+  echo "FAIL: an unresolvable host's issue points at the certificate" >&2; fails=$((fails + 1))
 fi
 
 # A probe that fails once then passes: no outage. One that never passes: down.
