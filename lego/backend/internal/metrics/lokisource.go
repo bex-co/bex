@@ -73,13 +73,13 @@ func newRecordedRequestMetricsSource(loki, prom string, hc *http.Client, scope m
 	}
 	loki = strings.TrimRight(loki, "/")
 	recorded := newRecordedReader(hc, loki, prom, scope)
-	return func(ctx context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
+	read := func(ctx context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
 		reads := lokiRequestReads(req)
 		if len(reads) == 0 {
 			return []MetricSeries{}, nil
 		}
 		if prom != "" && recordedQualifies(req) {
-			if len(reads) > 1 {
+			if len(reads) > 1 && !req.readsOwnValues() {
 				series, err := recorded.read(ctx, req, reads)
 				if err == nil {
 					return relabelRequestLogSeries(series), nil
@@ -105,6 +105,12 @@ func newRecordedRequestMetricsSource(loki, prom string, hc *http.Client, scope m
 			return nil, err
 		}
 		return relabelRequestLogSeries(series), nil
+	}
+	return func(ctx context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
+		if brokenDownLabel(req.GroupBy) == "" || req.readsOwnValues() {
+			return read(ctx, req)
+		}
+		return readByOwnValue(ctx, req, hc, loki, read)
 	}
 }
 
@@ -275,23 +281,16 @@ func lokiStepBounds(start, end time.Time, step int64) (int64, int64) {
 // break out of a matcher (the same label-injection guard as logs/loki.go).
 // Returns "" for any metric that has no per-request host/path axis (bandwidth)
 // — those are rejected upstream anyway.
-func lokiRequestSelector(namespace, app string, statusCodes []string) string {
-	matchers := []string{
+func lokiRequestSelector(namespace, app string, labels ...string) string {
+	return "{" + strings.Join(append([]string{
 		fmt.Sprintf("namespace=%q", namespace),
 		fmt.Sprintf("app=%q", app),
 		fmt.Sprintf("type=%q", "request"),
-	}
-	// StatusCodes filters the `status` stream label on request streams;
-	// codesMatcher expands class shorthands (`2xx` -> `2..`) and ORs multiple
-	// values (`^(4..|500|502)$`).
-	if c := codesMatcher(statusCodes); c != "" {
-		matchers = append(matchers, fmt.Sprintf("status=~%q", c))
-	}
-	return "{" + strings.Join(matchers, ", ") + "}"
+	}, labels...), ", ") + "}"
 }
 
 func lokiRequestQueryFor(req RequestMetricsRequest, entryWindow string) string {
-	selector := lokiRequestSelector(req.Namespace, req.App, req.StatusCodes)
+	selector := lokiRequestSelector(req.Namespace, req.App, req.labelMatchers()...)
 	window := stepSeconds(req.Resolution)
 
 	switch req.Metric {
@@ -330,7 +329,8 @@ func lokiRequestQueryFor(req RequestMetricsRequest, entryWindow string) string {
 // (w22/m1176): the numeric Duration field a latency read unwraps, RequestHost
 // for a host filter or a per-host breakdown, RequestPath for a path filter.
 // A count with neither has no parser stage at all, since status and method
-// are stream labels.
+// are stream labels, unless it reads the streams of a label that stands for
+// several values (ownValueStages).
 func lokiRequestPipeline(req RequestMetricsRequest, latency bool, entryWindow string) string {
 	hostFilter := lokiOrFilter(lokiLabelRequestHost, req.Hosts)
 	pathFilter := lokiPathFilter(lokiLabelRequestPath, req.Paths)
@@ -344,17 +344,19 @@ func lokiRequestPipeline(req RequestMetricsRequest, latency bool, entryWindow st
 	if pathFilter != "" {
 		fields = append(fields, lokiLabelRequestPath+`="RequestPath"`)
 	}
+	own, statusFilter, relabel := req.ownValueStages()
+	fields = append(fields, own...)
 	var p string
 	if len(fields) > 0 {
 		p = " | json " + strings.Join(fields, ", ")
 	}
-	for _, f := range []string{hostFilter, pathFilter} {
+	for _, f := range []string{statusFilter, hostFilter, pathFilter} {
 		if f != "" {
 			p += " | " + f
 		}
 	}
 	// Last, so the timestamp templates run only on lines the filters kept.
-	return p + entryWindow
+	return p + relabel + entryWindow
 }
 
 // lokiOrFilter renders one label filter: a single value keeps the plain
@@ -589,7 +591,7 @@ func NewLokiHTTPFilterValuesSource(base string, hc *http.Client) HTTPFilterValue
 			if len(st.Values) == 0 {
 				continue
 			}
-			if code := st.Stream["status"]; code != "" {
+			if code := cmp.Or(st.Stream[lokiOwnStatus], st.Stream["status"]); code != "" {
 				codeSet[code] = struct{}{}
 			}
 			if host := st.Stream[lokiLabelRequestHost]; host != "" {
@@ -608,13 +610,24 @@ func NewLokiHTTPFilterValuesSource(base string, hc *http.Client) HTTPFilterValue
 	}
 }
 
+// lokiFilteredRequestLines selects an App's request lines under a status
+// filter, with fields extracted from each. fields holds the line's own code
+// (lokiOwnStatus) where the filter names one a class label stands for.
+func lokiFilteredRequestLines(namespace, app string, statusCodes []string, fields string) string {
+	q := lokiRequestSelector(namespace, app, RequestMetricsRequest{StatusCodes: statusCodes}.labelMatchers()...) + " | json " + fields
+	if _, own := statusLabelPattern(statusCodes); own != "" {
+		q += fmt.Sprintf(" | %s=~%q", lokiOwnStatus, own)
+	}
+	return q
+}
+
 // lokiHTTPFilterValuesQueryFor builds the LogQL stream query for HTTP host and
 // status-code filter discovery (and cross-filtering): scoped to the authorized
 // App's request-log streams, applying optional statusCode and host filters, and
 // projecting each line to its RequestHost (empty when absent, never "<no value>").
+// Each line's own code comes back as a label of its stream.
 func lokiHTTPFilterValuesQueryFor(req HTTPFilterValuesRequest) string {
-	q := lokiRequestSelector(req.Namespace, req.App, req.StatusCodes)
-	q += ` | json ` + lokiLabelRequestHost + `="RequestHost"`
+	q := lokiFilteredRequestLines(req.Namespace, req.App, req.StatusCodes, fmt.Sprintf(`%s="RequestHost", %s=%q`, lokiLabelRequestHost, lokiOwnStatus, core.RequestStatusField))
 	if f := lokiOrFilter(lokiLabelRequestHost, req.Hosts); f != "" {
 		q += " | " + f
 	}
@@ -627,8 +640,11 @@ func lokiHTTPFilterValuesQueryFor(req HTTPFilterValuesRequest) string {
 // applying optional statusCode, host, and path (exact or `*` wildcard) filters,
 // and projecting each matching line to its RequestPath.
 func lokiPathSuggestionsQueryFor(req PathFilterSuggestionsRequest) string {
-	q := lokiRequestSelector(req.Namespace, req.App, req.StatusCodes)
-	q += ` | json ` + lokiLabelRequestHost + `="RequestHost", ` + lokiLabelRequestPath + `="RequestPath"`
+	fields := fmt.Sprintf(`%s="RequestHost", %s="RequestPath"`, lokiLabelRequestHost, lokiLabelRequestPath)
+	if _, own := statusLabelPattern(req.StatusCodes); own != "" {
+		fields += fmt.Sprintf(", %s=%q", lokiOwnStatus, core.RequestStatusField)
+	}
+	q := lokiFilteredRequestLines(req.Namespace, req.App, req.StatusCodes, fields)
 	if f := lokiOrFilter(lokiLabelRequestHost, req.Hosts); f != "" {
 		q += " | " + f
 	}
@@ -659,7 +675,8 @@ func topPathSuggestions(counts map[string]int, limit int) []string {
 }
 
 // lokiGroupLabel maps a Render groupBy onto the request-log stream label. Both
-// status and method ride stream labels the shipper attaches; the status series is
+// status and method ride stream labels the shipper attaches, which a read of
+// the lines' own values sets anew (ownValueStages); the status series is
 // relabelled to `code` after the read to match the Prometheus grouped output.
 func lokiGroupLabel(groupBy string) string {
 	switch strings.ToLower(groupBy) {

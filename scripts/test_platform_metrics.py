@@ -197,6 +197,9 @@ def verify_log_metric_filtering(alloy, loki):
         labels = dict(identity, __name__="loki_distributor_lines_received_total", tenant="fake",
                       policy="", format="loki", is_internal_stream=internal)
         assert retained(loki, labels) == {k: v for k, v in labels.items() if k not in {"tenant", "policy"}}
+    streams = dict(identity, __name__="loki_ingester_memory_streams", tenant="fake")
+    assert retained(loki, streams) == {k: v for k, v in streams.items() if k != "tenant"}
+    assert retained(loki, dict(streams, __name__="loki_ingester_memory_streams_labels_bytes")) is None
     request = dict(identity, __name__="loki_request_duration_seconds_count", route="loki_api_v1_push",
                    method="POST", status_code="500", ws="false")
     assert retained(loki, request) == dict(identity, __name__=request["__name__"], status_code="500")

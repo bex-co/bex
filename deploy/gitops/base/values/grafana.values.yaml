@@ -4827,6 +4827,66 @@ dashboards:
                  "legendFormat": "{{namespace}}/{{name}}"
                 }
               ]
+            },
+            {
+             "id": 49,
+             "type": "timeseries",
+             "title": "Loki active streams",
+             "description": "Streams Loki holds in memory. It refuses every new one past max_global_streams_per_user, 5,000 (deploy/gitops/base/loki.yaml). LogDeliveryLokiStreamsNearLimit warns at 60% of that (red line).",
+             "gridPos": { "h": 8, "w": 12, "x": 0, "y": 244 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "short",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "green", "value": null },
+                      { "color": "red", "value": 3000 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max(loki_ingester_memory_streams{job=\"loki\"})",
+                 "legendFormat": "streams"
+                }
+              ]
+            },
+            {
+             "id": 50,
+             "type": "timeseries",
+             "title": "Metrics store memory",
+             "description": "Prometheus's RSS as a share of its memory limit. MetricsStoreMemoryNearLimit warns at 70% (red line). What it holds grows with prometheus_tsdb_head_series.",
+             "gridPos": { "h": 8, "w": 12, "x": 12, "y": 244 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "percentunit",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "green", "value": null },
+                      { "color": "red", "value": 0.7 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max by (pod) (container_memory_rss{namespace=\"monitoring\", container=\"prometheus-server\"} / on (namespace, pod, container) group_left () kube_pod_container_resource_limits{namespace=\"monitoring\", container=\"prometheus-server\", resource=\"memory\"})",
+                 "legendFormat": "{{pod}}"
+                }
+              ]
             }
           ]
         }

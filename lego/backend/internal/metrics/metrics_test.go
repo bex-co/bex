@@ -1671,6 +1671,9 @@ func TestLokiRequestMetricsSourceRoundTrip(t *testing.T) {
 	var mu sync.Mutex
 	var gotQueries []string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if noSharedLabel(w, r) {
+			return
+		}
 		mu.Lock()
 		gotQueries = append(gotQueries, r.URL.Query().Get("query"))
 		mu.Unlock()

@@ -484,6 +484,12 @@ refuses $challenges "75% of the limit of 400 is 'bex:acme_challenges_in_progress
   "$challenge_limit |= sub(\"maxConcurrentChallenges: 200\"; \"maxConcurrentChallenges: 400\")" prod-apps
 refuses $challenges "cert-manager Application sets no maxConcurrentChallenges" \
   "$challenge_limit |= sub(\"maxConcurrentChallenges: 200\"; \"\")" prod-apps
+streams=log-streams-alert-follows-the-limit
+loki_values='(select(.kind == "Application" and .metadata.name == "loki") | .spec.source.helm.values)'
+refuses $streams "60% of the limit of 10000 is 'max(loki_ingester_memory_streams{job=\"loki\"}) > 6000'" \
+  "$loki_values |= sub(\"max_global_streams_per_user: 5000\"; \"max_global_streams_per_user: 10000\")" prod-apps
+refuses $streams "loki Application sets no max_global_streams_per_user" \
+  "$loki_values |= sub(\"max_global_streams_per_user: 5000\"; \"\")" prod-apps
 egress=cert-manager-controller-egress-is-allow-only
 egress_spec='(select(.kind == "CiliumNetworkPolicy" and .metadata.name == "cert-manager-egress") | .spec)'
 # A yq edit of the policy's spec, and what the check then says.

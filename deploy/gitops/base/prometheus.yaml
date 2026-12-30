@@ -604,10 +604,10 @@ spec:
                   - targets: [loki.monitoring.svc:3100]
                 metric_relabel_configs:
                   - source_labels: [__name__, tenant, policy]
-                    regex: '(loki_discarded_samples_total|loki_distributor_lines_received_total);fake;|(process_start_time_seconds|loki_ingester_wal_disk_full_failures_total|loki_request_duration_seconds_count);;'
+                    regex: '(loki_discarded_samples_total|loki_distributor_lines_received_total|loki_ingester_memory_streams);fake;|(process_start_time_seconds|loki_ingester_wal_disk_full_failures_total|loki_request_duration_seconds_count);;'
                     action: keep
                   - source_labels: [__name__, route, method]
-                    regex: '(loki_discarded_samples_total|loki_distributor_lines_received_total|process_start_time_seconds|loki_ingester_wal_disk_full_failures_total);;|loki_request_duration_seconds_count;loki_api_v1_push;POST'
+                    regex: '(loki_discarded_samples_total|loki_distributor_lines_received_total|loki_ingester_memory_streams|process_start_time_seconds|loki_ingester_wal_disk_full_failures_total);;|loki_request_duration_seconds_count;loki_api_v1_push;POST'
                     action: keep
                   - regex: __name__|job|instance|reason|retention_hours|format|is_internal_stream|status_code
                     action: labelkeep

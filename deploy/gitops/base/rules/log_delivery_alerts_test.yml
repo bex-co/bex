@@ -1756,3 +1756,30 @@ tests:
       - eval_time: 80m
         alertname: LogDeliveryLokiRejected
         exp_alerts: []
+  # Loki holds 451 streams, as production does, then 3,200 of the 5,000 it takes.
+  - name: active streams past 60% of Loki's limit warn after five minutes and clear below it
+    interval: 1m
+    input_series:
+      - series: loki_ingester_memory_streams{job="loki",instance="loki:3100"}
+        values: 451x9 3000x9 3200x19 900x20
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: LogDeliveryLokiStreamsNearLimit
+        exp_alerts: []
+      - eval_time: 24m
+        alertname: LogDeliveryLokiStreamsNearLimit
+        exp_alerts: []
+      - eval_time: 26m
+        alertname: LogDeliveryLokiStreamsNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: monitoring
+              service: loki
+            exp_annotations:
+              summary: "Loki holds 3200 active streams, over 60% of the most it takes"
+              description: "Past max_global_streams_per_user (deploy/gitops/base/loki.yaml) Loki refuses every new stream, a new instance of any service included, and its lines are missing from the logs. A stream is one set of label values, so find the label that grew: kubectl -n monitoring port-forward svc/loki 3100, then logcli series '{type=~\".+\"}' --since=1h --analyze-labels, and the same for one type or namespace. Bound that label where the shipper makes it (deploy/gitops/base/log-shipper.yaml); raise the limit only for growth in services."
+              runbook_url: docs/ADR010-observability.md#log-labels-and-the-cardinality-budget
+      - eval_time: 41m
+        alertname: LogDeliveryLokiStreamsNearLimit
+        exp_alerts: []

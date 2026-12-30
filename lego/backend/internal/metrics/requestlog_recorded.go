@@ -164,32 +164,31 @@ func newRecordedReader(hc *http.Client, loki, prom string, scope map[string]stri
 }
 
 // selector is the recorded series name of one service, narrowed by the
-// read's status filter.
+// read's status filter and lines.
 func (r recordedReader) selector(name string, req RequestMetricsRequest) string {
-	sel := fmt.Sprintf("%s{namespace=%q, app=%q", name, req.Namespace, req.App)
-	if c := codesMatcher(req.StatusCodes); c != "" {
-		sel += fmt.Sprintf(", status=~%q", c)
-	}
-	return sel + r.scope + "}"
+	labels := append([]string{fmt.Sprintf("namespace=%q", req.Namespace), fmt.Sprintf("app=%q", req.App)}, req.labelMatchers()...)
+	return name + "{" + strings.Join(labels, ", ") + r.scope + "}"
 }
 
 // unrecordedQuery, evaluated at the end of a span of whole minutes, is 1 at
 // each minute of the span that was not recorded: a subquery on the minute
 // grid, which Prometheus 3 evaluates at the minutes in (end-span, end]. It
 // names the minutes the marker misses, usually the last 15 of a window
-// ending now, so its answer stays small however long the window. A read by
-// host asks the marker of the minutes recorded by host, and counts those that
-// skipped the service as not recorded.
+// ending now, so its answer stays small however long the window. A minute that
+// skipped the service counts as not recorded. A read by host asks the marker
+// of the minutes recorded by host, and the ones it skipped too.
 func (r recordedReader) unrecordedQuery(req RequestMetricsRequest, span int64) string {
 	marker := func(name string) string {
 		return fmt.Sprintf("absent_over_time(%s{%s}[60s])", name, strings.TrimPrefix(r.scope, ", "))
 	}
-	missing := marker(recordedMinuteSeries)
-	if groupsByHost(req.GroupBy) {
-		req.StatusCodes = nil
-		missing = fmt.Sprintf("(%s or count_over_time(%s[60s]))", marker(recordedHostMinuteSeries), r.selector(recordedHostSkippedSeries, req))
+	skipped := func(name string) string {
+		return fmt.Sprintf("count_over_time(%s[60s])", r.selector(name, RequestMetricsRequest{Namespace: req.Namespace, App: req.App}))
 	}
-	return fmt.Sprintf("%s[%ds:60s]", missing, span/int64(time.Second))
+	missing := marker(recordedMinuteSeries) + " or " + skipped(recordedSkippedSeries)
+	if groupsByHost(req.GroupBy) {
+		missing = marker(recordedHostMinuteSeries) + " or " + skipped(recordedHostSkippedSeries) + " or " + skipped(recordedSkippedSeries)
+	}
+	return fmt.Sprintf("(%s)[%ds:60s]", missing, span/int64(time.Second))
 }
 
 // unrecordedMinutes reads which minutes ending in (from, to] were not
@@ -267,14 +266,14 @@ type recordedPlan struct {
 	split []splitPoint
 }
 
-// splitPoint is a point whose lines lie in the minutes (from, to]. Those of
-// its minutes in (u, v] that were recorded are read from the recorded series
-// in one call, since a minute not recorded holds no sample there (u == v:
-// none), and each of its gaps from Loki: a run of minutes not recorded or
-// reaching past the window, where the window clips its lines.
+// splitPoint is a point whose lines lie in the minutes (from, to]. Each run of
+// its recorded minutes is read from the recorded series, and each of its gaps
+// from Loki: a run of minutes not recorded or reaching past the window, where
+// the window clips its lines. A minute one replica skipped may hold another's
+// samples, so no call to the recorded series spans a gap.
 type splitPoint struct {
-	at, from, to, u, v int64
-	gaps               [][2]int64
+	at, from, to   int64
+	recorded, gaps [][2]int64
 }
 
 // windowMinutes are the whole minutes of a window, as (a, b]: the minutes
@@ -303,11 +302,15 @@ func planRecorded(req RequestMetricsRequest, reads []lokiRead, unrecorded map[in
 	// split is the point at whose lines lie in (from, to]; ok when some of
 	// those minutes were recorded and Loki reads at most maxSplitGaps runs.
 	split := func(at, from, to int64) (sp splitPoint, ok bool) {
-		sp = splitPoint{at: at, from: from, to: to, u: from, v: from}
+		sp = splitPoint{at: at, from: from, to: to}
 		gap := int64(-1)
 		for m := from + minuteNs; m <= to; m += minuteNs {
 			if m > a && m <= b && !unrecorded[m] {
-				ok = true
+				if n := len(sp.recorded); n > 0 && gap < 0 {
+					sp.recorded[n-1][1] = m
+				} else {
+					sp.recorded = append(sp.recorded, [2]int64{m - minuteNs, m})
+				}
 				if gap >= 0 {
 					sp.gaps = append(sp.gaps, [2]int64{gap, m - minuteNs})
 					gap = -1
@@ -321,17 +324,14 @@ func planRecorded(req RequestMetricsRequest, reads []lokiRead, unrecorded map[in
 		if gap >= 0 {
 			sp.gaps = append(sp.gaps, [2]int64{gap, to})
 		}
-		if ok {
-			sp.u, sp.v = max(from, a), min(to, b)
-		}
-		return sp, ok && len(sp.gaps) <= maxSplitGaps
+		return sp, len(sp.recorded) > 0 && len(sp.gaps) <= maxSplitGaps
 	}
 	// edge is an edge split, or read from Loki alone.
 	edge := func(at, from, to int64) splitPoint {
 		if sp, ok := split(at, from, to); ok {
 			return sp
 		}
-		return splitPoint{at: at, from: from, to: to, u: from, v: from, gaps: [][2]int64{{from, to}}}
+		return splitPoint{at: at, from: from, to: to, gaps: [][2]int64{{from, to}}}
 	}
 	var p recordedPlan
 	first := reads[0].from
@@ -368,7 +368,7 @@ func (p recordedPlan) recordsNothing() bool {
 		return false
 	}
 	for _, sp := range p.split {
-		if sp.u < sp.v {
+		if len(sp.recorded) > 0 {
 			return false
 		}
 	}
@@ -478,23 +478,23 @@ func (r recordedReader) read(ctx context.Context, req RequestMetricsRequest, rea
 func (r recordedReader) readSplit(ctx context.Context, req RequestMetricsRequest, sp splitPoint) ([]MetricSeries, error) {
 	percentile := req.Metric == MetricHTTPLatency && !req.LatencyBuckets
 	lokiReq := req
-	lokiReq.LatencyBuckets = req.LatencyBuckets || (percentile && sp.u < sp.v)
-	parts := make([][]MetricSeries, 1+len(sp.gaps))
+	lokiReq.LatencyBuckets = req.LatencyBuckets || (percentile && len(sp.recorded) > 0)
+	parts := make([][]MetricSeries, len(sp.gaps)+len(sp.recorded))
 	g, gctx := errgroup.WithContext(ctx)
-	if sp.u < sp.v {
+	for i, gap := range sp.gaps {
 		g.Go(func() (err error) {
-			run := spanning(req, sp.v-sp.u)
-			query := r.countQuery(run)
-			if req.Metric == MetricHTTPLatency {
-				query = r.bucketQuery(run)
-			}
-			parts[0], err = r.promRange(gctx, query, sp.v, sp.v, 60)
+			parts[i], err = r.lokiSpan(gctx, lokiReq, gap[0], gap[1])
 			return err
 		})
 	}
-	for i, gap := range sp.gaps {
+	for i, run := range sp.recorded {
 		g.Go(func() (err error) {
-			parts[i+1], err = r.lokiSpan(gctx, lokiReq, gap[0], gap[1])
+			minutes := spanning(req, run[1]-run[0])
+			query := r.countQuery(minutes)
+			if req.Metric == MetricHTTPLatency {
+				query = r.bucketQuery(minutes)
+			}
+			parts[len(sp.gaps)+i], err = r.promRange(gctx, query, run[1], run[1], 60)
 			return err
 		})
 	}
@@ -503,7 +503,7 @@ func (r recordedReader) readSplit(ctx context.Context, req RequestMetricsRequest
 	}
 	at := pointKey(sp.at)
 	all := stampAt(slices.Concat(parts...), at)
-	if !percentile || sp.u == sp.v {
+	if !percentile || len(sp.recorded) == 0 {
 		return addByLabels(all), nil
 	}
 	groups, err := latencyGroups(all)

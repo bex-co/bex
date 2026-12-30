@@ -34,6 +34,8 @@ import (
 
 	"github.com/klauspost/compress/snappy"
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // w22/m1206: the request-log recorder writes each minute's line counts and
@@ -262,6 +264,85 @@ func TestRecordMinuteReadsLatencyPerStatusPastLokisSeriesLimit(t *testing.T) {
 // w6/501: a service with several hosts is recorded by host too, under names no
 // client chooses. One whose minute cannot be is marked as skipped, so that its
 // hosts are read from Loki, and its other series are written all the same.
+// TestRecordedSeriesOfAServiceAreBounded: a minute that would take a service
+// past maxRecordedSeries, or whose lines Loki cannot count in one read, writes
+// the service's skip marker in place of its series. The other services are
+// recorded as ever, and so is that one once its earlier series have ended.
+func TestRecordedSeriesOfAServiceAreBounded(t *testing.T) {
+	var statuses []string
+	linesRefused := false
+	f := &fakeRecorderStores{answer: func(q string) string {
+		switch {
+		case q == recordedLinesQuery("tea-a", "web") && linesRefused:
+			return "series limit"
+		case q == recordedLatencyQuery("tea-a", "web", ""):
+			var out []string
+			for _, status := range statuses {
+				for _, bound := range recordedLatencyBounds {
+					out = append(out, vectorSample("1", "status", status, "bucket", recordedBucketName(bound)))
+				}
+			}
+			return strings.Join(out, ",")
+		}
+		return twoServices(q)
+	}}
+	loki, write := f.start(t)
+	r := &RequestLogRecorder{Loki: loki, Write: write}
+	start := time.Unix(1797830400, 0)
+	labels := core.RequestStatusLabels()
+	// minute records the minute that many minutes after start and reports how
+	// many series each service was written in, and whether web was skipped.
+	minute := func(after int) (web, api int, skipped bool) {
+		t.Helper()
+		if err := r.RecordMinute(context.Background(), start.Add(time.Duration(after)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range f.writes[len(f.writes)-1] {
+			switch {
+			case s.Labels["__name__"] == recordedSkippedSeries:
+				skipped = s.Labels["namespace"] == "tea-a" && s.Labels["app"] == "web"
+			case s.Labels["app"] == "web":
+				web++
+			case s.Labels["app"] == "api":
+				api++
+			}
+		}
+		return web, api, skipped
+	}
+	// Two line counts (twoServices), and a series per status and bucket.
+	half := len(labels) / 2
+	want := 2 + half*len(recordedLatencyBounds)
+
+	statuses = labels[:half]
+	if web, api, skipped := minute(0); web != want || api != 2 || skipped {
+		t.Errorf("first minute: %d and %d series, skipped %v; want %d and 2", web, api, skipped, want)
+	}
+	statuses = labels[half:]
+	if web, api, skipped := minute(1); web != 0 || api != 2 || !skipped {
+		t.Errorf("a minute past the bound: %d and %d series, skipped %v; want the marker alone, and 2", web, api, skipped)
+	}
+	statuses = labels[:half]
+	if web, _, skipped := minute(2); web != want || skipped {
+		t.Errorf("a minute of the series it has: %d, skipped %v; want %d", web, skipped, want)
+	}
+	linesRefused = true
+	if web, api, skipped := minute(3); web != 0 || api != 2 || !skipped {
+		t.Errorf("a minute Loki cannot count: %d and %d series, skipped %v; want the marker alone, and 2", web, api, skipped)
+	}
+	linesRefused, statuses = false, labels[half:]
+	if web, _, skipped := minute(2 + int(recordedSeriesSpan/time.Minute)); web != 2+(len(labels)-half)*len(recordedLatencyBounds) || skipped {
+		t.Errorf("once the earlier series ended: %d series, skipped %v; want them all", web, skipped)
+	}
+	if n := len(r.written["tea-a/web"]); n > maxRecordedSeries {
+		t.Errorf("the recorder holds %d series of one service, want at most %d", n, maxRecordedSeries)
+	}
+	f.answer = func(string) string { return " " }
+	minute(3 + 2*int(recordedSeriesSpan/time.Minute))
+	if len(r.written) != 0 {
+		t.Errorf("the recorder still holds the series of %d services with no lines", len(r.written))
+	}
+}
+
 func TestRecordMinuteByHost(t *testing.T) {
 	const web, www = "web.example.com", "www.example.com"
 	routed := func(hosts ...string) func(string) ([]string, error) {

@@ -186,7 +186,7 @@ func (e *ScanIncompleteError) Error() string {
 // lokiScansLines reports whether q carries a line filter, which can only be
 // answered by reading every line in the window.
 func lokiScansLines(q LogQuery) bool {
-	return len(q.Search) > 0 || len(q.Path) > 0 || len(q.Host) > 0
+	return len(q.Search) > 0 || len(q.Path) > 0 || len(q.Host) > 0 || lokiRequestLabelStages(q) != ""
 }
 
 // lokiTextScanPage is how many raw lines one request of a local text search
@@ -422,7 +422,11 @@ func lokiStoredValues(ctx context.Context, hc *http.Client, base, namespace, lab
 	if err != nil || label != LabelStatusCode {
 		return listed, err
 	}
-	return lokiValuesInWindow(ctx, hc, base, namespace, label, q, start, end, listed)
+	found, err := lokiValuesInWindow(ctx, hc, base, namespace, label, q, start, end, listed)
+	if err != nil {
+		return nil, err
+	}
+	return lokiExactStatuses(ctx, hc, base, namespace, q, start, end, found)
 }
 
 // lokiListedValues is what Loki's label-values API lists under label for q's
@@ -821,11 +825,11 @@ func lokiSelectorFor(namespace string, q LogQuery) string {
 	if m := includeJobsMatcher(q); m != "" {
 		matchers = append(matchers, m)
 	}
-	add(LabelMethod, q.Method)
-	// statusCode is the one filter with a class shorthand (`4xx`), expanded here —
-	// at the filter that owns the vocabulary, not inside labelMatcher, which would
-	// silently rewrite a `path` or `host` value that happened to look like one.
-	add(LabelStatusCode, statusClasses(q.StatusCode))
+	for _, f := range lokiRequestLabelFilters(q) {
+		if f.matcher != "" {
+			matchers = append(matchers, f.matcher)
+		}
+	}
 	return "{" + strings.Join(matchers, ", ") + "}"
 }
 
@@ -899,9 +903,9 @@ func lokiQueryFor(namespace string, q LogQuery) string {
 
 // lokiPipelineFor is the stages lokiQueryFor appends to the stream selector: a
 // text search's line filter first, where Loki applies it before any parsing,
-// then the path and host stages.
+// then the status and method stages, then the path and host ones.
 func lokiPipelineFor(q LogQuery) string {
-	pipeline := lokiTextPrefilter(q)
+	pipeline := lokiTextPrefilter(q) + lokiRequestLabelStages(q)
 	if len(q.Path) == 0 && len(q.Host) == 0 {
 		return pipeline
 	}
@@ -941,10 +945,10 @@ const (
 var requestFields = map[string]string{LabelPath: "request_path", LabelHost: "request_host"}
 
 // lokiRequestFieldQuery is path or host discovery's LogQL: the query's streams
-// and its path and host filters, then the field of every line that has one,
-// so the read costs about the field's bytes a line.
+// and its status, method, path and host filters, then the field of every line
+// that has one, so the read costs about the field's bytes a line.
 func lokiRequestFieldQuery(namespace, field string, q LogQuery) string {
-	return lokiSelectorFor(namespace, q) + lokiRequestFieldStages(q) + fmt.Sprintf(` | %s!="" | line_format "{{.%s}}"`, field, field)
+	return lokiSelectorFor(namespace, q) + lokiRequestLabelStages(q) + lokiRequestFieldStages(q) + fmt.Sprintf(` | %s!="" | line_format "{{.%s}}"`, field, field)
 }
 
 // lokiRequestFieldValues lists the field's values of the newest
@@ -1257,12 +1261,14 @@ func parseLokiStreams(lr lokiRangeResponse, q LogQuery) ([]LogEntry, error) {
 // (traefik.values.yaml's allowlist). The record itself stays stored as shipped:
 // the path and host filters and the request metrics parse it.
 type accessRecord struct {
-	Host      string `json:"RequestHost"`
-	Path      string `json:"RequestPath"`
-	Duration  *int64 `json:"Duration"` // nanoseconds
-	Bytes     *int64 `json:"DownstreamContentSize"`
-	ClientIP  string `json:"request_True-Client-Ip"` // Traefik logs a header by its canonical name
-	UserAgent string `json:"request_User-Agent"`
+	Method    string      `json:"RequestMethod"`
+	Status    json.Number `json:"DownstreamStatus"`
+	Host      string      `json:"RequestHost"`
+	Path      string      `json:"RequestPath"`
+	Duration  *int64      `json:"Duration"` // nanoseconds
+	Bytes     *int64      `json:"DownstreamContentSize"`
+	ClientIP  string      `json:"request_True-Client-Ip"` // Traefik logs a header by its canonical name
+	UserAgent string      `json:"request_User-Agent"`
 	// The edge-minted Rndr-Id (w8/m125), as the request carried it and as
 	// the response returned it.
 	RequestID  string `json:"request_Rndr-Id"`
@@ -1279,11 +1285,11 @@ var requestLineKeys = []string{"clientIP", "requestID", "responseTimeMS", "respo
 // `clientIP="…" requestID="…" responseTimeMS=N responseBytes=N userAgent="…"`,
 // and the method, status, host, path and level are labels. A field the record
 // lacks (a line shipped before the edge logged it) is left out, and the
-// response time is truncated to whole milliseconds. labels gains host, path, a
-// level from the status label's class, and requestID, which only GraphQL
-// shows: Render's label vocabulary has no requestID. A line that is not an
-// access record, or carries none of the message's fields, is returned as
-// stored.
+// response time is truncated to whole milliseconds. labels gains the line's
+// own method and status code, host, path, a level from the status's class,
+// and requestID, which only GraphQL shows: Render's label vocabulary has no
+// requestID. A line that is not an access record, or carries none of the
+// message's fields, is returned as stored.
 func requestLine(stored string, labels map[string]string) string {
 	var r accessRecord
 	if json.Unmarshal([]byte(stored), &r) != nil {
@@ -1314,6 +1320,13 @@ func requestLine(stored string, labels map[string]string) string {
 	}
 	if r.UserAgent != "" {
 		field("userAgent", strconv.Quote(r.UserAgent))
+	}
+	// The line's own, where the stream's label stands for several.
+	if r.Method != "" {
+		labels[LabelMethod] = r.Method
+	}
+	if r.Status != "" {
+		labels[LabelStatusCode] = r.Status.String()
 	}
 	if r.Host != "" {
 		labels[LabelHost] = r.Host

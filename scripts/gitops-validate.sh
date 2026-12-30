@@ -210,6 +210,7 @@ independent bash scripts/gitops-checks/platform-backup-stages-hold-only-what-the
 independent bash scripts/gitops-checks/wildcard-domains-use-their-own-dns01-zone.sh
 independent bash scripts/gitops-checks/datastore-wildcards-stay-in-traefik.sh
 independent bash scripts/gitops-checks/acme-challenge-alert-follows-the-limit.sh
+independent bash scripts/gitops-checks/log-streams-alert-follows-the-limit.sh
 independent bash scripts/gitops-checks/cert-manager-controller-egress-is-allow-only.sh
 independent bash scripts/gitops-checks/edge-connections-fit-load-balancer.sh
 independent bash scripts/gitops-checks/activator-bex-api-reach-nodes-on-api-ports.sh

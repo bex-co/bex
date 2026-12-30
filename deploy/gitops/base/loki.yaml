@@ -77,6 +77,8 @@ spec:
           # at up to ~2.5 KiB a line. A push over these is refused 429 and
           # retried by the shipper, so it arrives late, not never;
           # LogDeliveryLokiRejected and LogDeliveryRetriesPersistent fire on it.
+          # LogDeliveryLokiStreamsNearLimit fires at 60% of the stream limit
+          # (scripts/gitops-checks/log-streams-alert-follows-the-limit.sh).
           limits_config:
             retention_period: 720h
             ingestion_rate_mb: 8

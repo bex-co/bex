@@ -190,8 +190,8 @@ func TestLokiQueryFor(t *testing.T) {
 		{
 			name: "filter-value regex metachars are quoted in the regex branch",
 			ns:   "default",
-			q:    LogQuery{App: "web", Types: []string{LogTypeRequest}, Method: []string{"GET", "PO.T"}},
-			want: `{namespace="default", app="web", type="request", method=~"^(GET|PO\\.T)$"}`,
+			q:    LogQuery{App: "web", Types: []string{LogTypeApp}, Instance: []string{"web-1", "web.2"}},
+			want: `{namespace="default", app="web", container="app", pod=~"^(web-1|web\\.2)$"}`,
 		},
 		{
 			// A regex metacharacter in the search still matches literally in the Go

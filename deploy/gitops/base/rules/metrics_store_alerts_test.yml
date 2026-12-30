@@ -1,6 +1,7 @@
 # w7/m427: the metrics store keeps 30 days under a size cap it reaches at
 # about 77% full, so it warns at 70%, before the cap drops history inside a
-# plan's window, and only for the store's own claim.
+# plan's window, and only for the store's own claim. It warns at 70% of its
+# memory limit too, long before it is killed at the limit.
 rule_files:
   - alerting_rules.yml
 evaluation_interval: 1m
@@ -48,3 +49,33 @@ tests:
       - eval_time: 120m
         alertname: MetricsStoreVolumeFillingUp
         exp_alerts: []
+  - name: MetricsStoreMemoryNearLimit warns once ten minutes held more than 70% of the limit
+    interval: 1m
+    input_series:
+      # A 2 GiB limit. The store is at 600 MiB, then at 1,475 MiB from minute 10.
+      - series: 'container_memory_rss{namespace="monitoring", pod="prometheus-server-a", container="prometheus-server", id="/a"}'
+        values: "629145600x9 1546649600x40"
+      - series: 'kube_pod_container_resource_limits{namespace="monitoring", pod="prometheus-server-a", container="prometheus-server", resource="memory", unit="byte"}'
+        values: "2147483648x50"
+      - series: 'kube_pod_container_resource_limits{namespace="monitoring", pod="prometheus-server-a", container="prometheus-server", resource="cpu", unit="core"}'
+        values: "1x50"
+      # Another container of the namespace nearer its own limit is not the store.
+      - series: 'container_memory_rss{namespace="monitoring", pod="loki-0", container="loki", id="/b"}'
+        values: "1546649600x50"
+      - series: 'kube_pod_container_resource_limits{namespace="monitoring", pod="loki-0", container="loki", resource="memory", unit="byte"}'
+        values: "1610612736x50"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: MetricsStoreMemoryNearLimit
+        exp_alerts: [] # not yet ten minutes
+      - eval_time: 21m
+        alertname: MetricsStoreMemoryNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: monitoring
+              service: prometheus
+              pod: prometheus-server-a
+            exp_annotations:
+              summary: "The metrics store's memory is over 70% of its limit"
+              description: "Prometheus has held more than 70% of its memory limit for 10m. At the limit it restarts, and charts and alerts read nothing until it has replayed its write-ahead log. Find what grew: prometheus_tsdb_head_series over the last days, then topk(10, count by (__name__) ({__name__=~\".+\"})) and the same by (job), or its /api/v1/status/tsdb, which also counts each label's values. Bound that label where the series is made, or drop it in the scrape job's metric_relabel_configs; raise the limit in deploy/gitops/base/prometheus.yaml only for growth that is wanted."

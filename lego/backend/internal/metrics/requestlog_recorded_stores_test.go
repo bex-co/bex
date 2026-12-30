@@ -209,9 +209,11 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 		q := r.URL.Query()
 		start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
 		end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
-		mu.Lock()
-		lokiQueries = append(lokiQueries, lokiCall{query: q.Get("query"), start: start, end: end, step: q.Get("step")})
-		mu.Unlock()
+		if strings.HasSuffix(r.URL.Path, "/query_range") {
+			mu.Lock()
+			lokiQueries = append(lokiQueries, lokiCall{query: q.Get("query"), start: start, end: end, step: q.Get("step")})
+			mu.Unlock()
+		}
 		proxy.ServeHTTP(w, r)
 	}))
 	t.Cleanup(lokiProxy.Close)

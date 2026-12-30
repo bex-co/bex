@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"log"
 	"maps"
@@ -68,6 +69,10 @@ const (
 	// a minute without it was not recorded and is read from Loki, never as a
 	// zero.
 	recordedMinuteSeries = "bex:request_log_minutes:recorded"
+	// recordedSkippedSeries is 1, per namespace and app, at a minute whose
+	// lines of that service were not written (maxRecordedSeries). They are
+	// then read from Loki, never as none.
+	recordedSkippedSeries = "bex:request_log_minutes:skipped"
 	// recordedBucketLabel is the latency bucket's label: its upper bound in
 	// seconds, or recordedOverflowBucket.
 	recordedBucketLabel    = "bucket"
@@ -100,6 +105,16 @@ const (
 // routes name more keeps its hosts in Loki alone. On production no service had
 // more than three (2026-12-29).
 const maxRecordedHosts = 20
+
+// maxRecordedSeries is the most series a service is recorded in over
+// recordedSeriesSpan, about as long as Prometheus keeps a series that has
+// ended in memory. A minute that would take it past that is left to Loki
+// (recordedSkippedSeries). On production the busiest service had 323, before
+// any was recorded by host (2026-12-29).
+const (
+	maxRecordedSeries  = 4000
+	recordedSeriesSpan = 3 * time.Hour
+)
 
 // Default timing of RequestLogRecorder.
 const (
@@ -246,6 +261,9 @@ type RequestLogRecorder struct {
 	// leaves both empty.
 	scope     map[string]string
 	namespace string
+	// written holds when each service's series were last written
+	// (withinSeries), by a hash of their labels.
+	written map[string]map[uint64]time.Time
 }
 
 func (r *RequestLogRecorder) now() time.Time {
@@ -375,12 +393,56 @@ func (r *RequestLogRecorder) readMinute(ctx context.Context, end time.Time) ([]w
 	if r.Hosts != nil {
 		samples = append(samples, writeSample{Labels: map[string]string{"__name__": recordedHostMinuteSeries}, Value: 1})
 	}
-	samples = append(samples, slices.Concat(read...)...)
+	for i, svc := range todo {
+		if !r.withinSeries(svc.namespace+"/"+svc.app, read[i], end) {
+			read[i] = skippedMinute(svc.namespace, svc.app)
+		}
+		samples = append(samples, read[i]...)
+	}
+	maps.DeleteFunc(r.written, func(_ string, series map[uint64]time.Time) bool {
+		for _, at := range series {
+			if end.Sub(at) < recordedSeriesSpan {
+				return false
+			}
+		}
+		return true
+	})
 	for i := range samples {
 		samples[i].TimestampMs = end.UnixMilli()
 		maps.Copy(samples[i].Labels, r.scope)
 	}
 	return samples, nil
+}
+
+// skippedMinute is the samples of a minute in which a service is not recorded.
+func skippedMinute(namespace, app string) []writeSample {
+	return []writeSample{{Labels: map[string]string{"__name__": recordedSkippedSeries, "namespace": namespace, "app": app}, Value: 1}}
+}
+
+// recordedSeriesSeed seeds the hashes RequestLogRecorder.written keeps.
+var recordedSeriesSeed = maphash.MakeSeed()
+
+// withinSeries reports whether a service's samples of the minute ending at end
+// keep it within maxRecordedSeries, and notes their series when they do. Each
+// replica counts what it read since it started.
+func (r *RequestLogRecorder) withinSeries(service string, samples []writeSample, end time.Time) bool {
+	written := map[uint64]time.Time{}
+	for key, at := range r.written[service] {
+		if end.Sub(at) < recordedSeriesSpan {
+			written[key] = at
+		}
+	}
+	for _, s := range samples {
+		written[maphash.String(recordedSeriesSeed, labelSetKey(s.Labels))] = end
+	}
+	if len(written) > maxRecordedSeries {
+		return false
+	}
+	if r.written == nil {
+		r.written = map[string]map[uint64]time.Time{}
+	}
+	r.written[service] = written
+	return true
 }
 
 // readService returns one service's samples of the minute ending at end, not
@@ -396,6 +458,9 @@ func (r *RequestLogRecorder) readService(ctx context.Context, namespace, app str
 		}
 	}
 	lines, err := lokiInstantVector(ctx, hc, r.Loki, recordedLinesQuery(namespace, app), end)
+	if errors.Is(err, errLokiSeriesLimit) {
+		return skippedMinute(namespace, app), nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("line counts of %s/%s: %w", namespace, app, err)
 	}

@@ -579,6 +579,27 @@ groups:
           summary: "The metrics store's volume is {{ $value | humanizePercentage }} full: its size cap is close to dropping metrics inside the 30-day plan window"
           description: "Prometheus keeps 30 days of metrics under a size cap (--storage.tsdb.retention.size). Past the cap it deletes the oldest blocks, so Scale and Enterprise workspaces see fewer than their 30 days. Compare prometheus_tsdb_storage_blocks_bytes with prometheus_tsdb_retention_limit_bytes and read the oldest sample from prometheus_tsdb_lowest_timestamp_seconds, then raise server.persistentVolume.size and server.retentionSize together in deploy/gitops/overlays/prod/kustomization.yaml (docs/ADR010-observability.md#retention-30-days-in-production-read-per-plan-w7m427-2026-11-16)."
 
+      # The metrics store's memory. What it holds grows with its active series,
+      # and at the limit it is killed and answers nothing while it replays its
+      # write-ahead log. In the 30 days to 2026-12-29 no ten minutes held more
+      # than 871 MiB of the 2 GiB, at 238,000 series. RSS, not the working set,
+      # whose page cache of the blocks the kernel takes back.
+      - alert: MetricsStoreMemoryNearLimit
+        expr: |
+          max by (pod) (
+            container_memory_rss{namespace="monitoring", container="prometheus-server"}
+            / on (namespace, pod, container) group_left ()
+            kube_pod_container_resource_limits{namespace="monitoring", container="prometheus-server", resource="memory"}
+          ) > 0.7
+        for: 10m
+        labels:
+          severity: warning
+          namespace: monitoring
+          service: prometheus
+        annotations:
+          summary: "The metrics store's memory is over 70% of its limit"
+          description: "Prometheus has held more than 70% of its memory limit for 10m. At the limit it restarts, and charts and alerts read nothing until it has replayed its write-ahead log. Find what grew: prometheus_tsdb_head_series over the last days, then topk(10, count by (__name__) ({__name__=~\".+\"})) and the same by (job), or its /api/v1/status/tsdb, which also counts each label's values. Bound that label where the series is made, or drop it in the scrape job's metric_relabel_configs; raise the limit in deploy/gitops/base/prometheus.yaml only for growth that is wanted."
+
       # Zot registry volume — fires before the generic PersistentVolumeFillingUp
       # (>85%) so there's time to act before pushes start returning 500.
       # Incident (2026-07-12): a runaway rebuild loop pushed 44+ image
@@ -3989,6 +4010,19 @@ groups:
           summary: 'Loki rejected log entries with reason {{ $labels.reason }}'
           description: 'Loki has reported rejected ingestion attempts in every 15-minute window for 20 minutes. Retries may recover these attempts; do not add this count to final Alloy drops as independent loss.'
           runbook_url: docs/ADR010-observability.md#durable-log-ingestion
+      # 60% of max_global_streams_per_user (loki.yaml), which
+      # scripts/gitops-checks/log-streams-alert-follows-the-limit.sh holds it to.
+      - alert: LogDeliveryLokiStreamsNearLimit
+        expr: max(loki_ingester_memory_streams{job="loki"}) > 3000
+        for: 5m
+        labels:
+          severity: warning
+          namespace: monitoring
+          service: loki
+        annotations:
+          summary: 'Loki holds {{ $value }} active streams, over 60% of the most it takes'
+          description: 'Past max_global_streams_per_user (deploy/gitops/base/loki.yaml) Loki refuses every new stream, a new instance of any service included, and its lines are missing from the logs. A stream is one set of label values, so find the label that grew: kubectl -n monitoring port-forward svc/loki 3100, then logcli series ''{type=~".+"}'' --since=1h --analyze-labels, and the same for one type or namespace. Bound that label where the shipper makes it (deploy/gitops/base/log-shipper.yaml); raise the limit only for growth in services.'
+          runbook_url: docs/ADR010-observability.md#log-labels-and-the-cardinality-budget
       - alert: LogDeliveryRetriesPersistent
         expr: bex:log_delivery_retry_activity > 0
         for: 10m

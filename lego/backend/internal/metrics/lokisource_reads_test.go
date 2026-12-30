@@ -39,6 +39,17 @@ type lokiCall struct {
 	step       string
 }
 
+// noSharedLabel answers Loki's label values as of a window with no stream whose
+// status or method label stands for several values, and reports whether r asked
+// for them.
+func noSharedLabel(w http.ResponseWriter, r *http.Request) bool {
+	if !strings.HasSuffix(r.URL.Path, "/label/status/values") {
+		return false
+	}
+	_, _ = w.Write([]byte(`{"status":"success"}`))
+	return true
+}
+
 // recordingLoki answers every query_range with answer(call), or a 500 for "",
 // and keeps the calls in the order they arrived.
 func recordingLoki(t *testing.T, answer func(lokiCall) string) (*httptest.Server, func() []lokiCall) {
@@ -46,6 +57,9 @@ func recordingLoki(t *testing.T, answer func(lokiCall) string) (*httptest.Server
 	var mu sync.Mutex
 	var calls []lokiCall
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if noSharedLabel(w, r) {
+			return
+		}
 		q := r.URL.Query()
 		start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
 		end, _ := strconv.ParseInt(q.Get("end"), 10, 64)

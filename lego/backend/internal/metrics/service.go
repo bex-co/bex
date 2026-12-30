@@ -408,6 +408,10 @@ type RequestMetricsRequest struct {
 	LatencyBuckets bool
 	StatusCodes    []string
 	GroupBy        string
+	// lines narrows a breakdown by status code or method to the streams whose
+	// label is the value itself, or to the others (readByOwnValue). Only the
+	// request-log source sets it.
+	lines requestLines
 	// HostLines, when set, is the most lines a read by host may have the
 	// request log scan where the recorded series could answer the same read by
 	// status code: past it the read is refused (errTooManyHostLines).
