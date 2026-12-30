@@ -17,8 +17,11 @@ limitations under the License.
 package s3gw
 
 import (
+	"math"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,6 +104,67 @@ func TestAWorkspaceRefusalSpendsNoKeyToken(t *testing.T) {
 	offset = 100 * time.Millisecond
 	if !l.allow("k", "w") {
 		t.Error("after the workspace refilled: refused, want admitted — the earlier refusal spent the key's token")
+	}
+}
+
+// TestAFloodIsAdmittedAtExactlyTheRequestCap: refusals that race each other
+// neither mint request tokens nor lose them, so a flood gets the burst plus
+// the rate and no more or less, as objectgw's Admit holds since #722. Each
+// reading of the clock is 100 microseconds after the one before, so 64,000
+// requests are 6.4 seconds of a flood.
+func TestAFloodIsAdmittedAtExactlyTheRequestCap(t *testing.T) {
+	const workers, each, step = 32, 2000, 100 * time.Microsecond
+	base := time.Now()
+	var readings, admitted atomic.Int64
+	l := &requestLimits{
+		perKey:       core.NewKeyedRateLimiter[string](50*60, 100, 10*time.Minute, time.Minute),
+		perWorkspace: core.NewKeyedRateLimiter[string](1000, 1000, 10*time.Minute, time.Minute),
+		listings:     core.NewKeyedRateLimiter[string](50*60, 100, 10*time.Minute, time.Minute),
+		now:          func() time.Time { return base.Add(time.Duration(readings.Add(1)) * step) },
+	}
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for range each {
+				if l.allow("k", "w") {
+					admitted.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	want := 100 + 50*(workers*each*step).Seconds()
+	if got := float64(admitted.Load()); math.Abs(got-want) > 1 {
+		t.Errorf("a flood of %d requests over %v: %v admitted, want the cap's %v", workers*each, workers*each*step, got, want)
+	}
+}
+
+// TestAListingFloodIsAdmittedAtExactlyTheCap is the same flood against the
+// listings budget, which allow spends through the same clock.
+func TestAListingFloodIsAdmittedAtExactlyTheCap(t *testing.T) {
+	const workers, each, step = 32, 2000, 100 * time.Microsecond
+	base := time.Now()
+	var readings, admitted atomic.Int64
+	l := &requestLimits{
+		perKey:       core.NewKeyedRateLimiter[string](50*60, 100, 10*time.Minute, time.Minute),
+		perWorkspace: core.NewKeyedRateLimiter[string](1000, 1000, 10*time.Minute, time.Minute),
+		listings:     core.NewKeyedRateLimiter[string](50*60, 100, 10*time.Minute, time.Minute),
+		now:          func() time.Time { return base.Add(time.Duration(readings.Add(1)) * step) },
+	}
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for range each {
+				if l.allowListing("w") {
+					admitted.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	want := 100 + 50*(workers*each*step).Seconds()
+	if got := float64(admitted.Load()); math.Abs(got-want) > 1 {
+		t.Errorf("a flood of %d listings over %v: %v admitted, want the cap's %v", workers*each, workers*each*step, got, want)
 	}
 }
 
