@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -93,6 +94,52 @@ func (s *PGStore) DeleteMetricsStreamSetting(ctx context.Context, workspaceID st
 		return false, classify("metrics stream", err)
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// MetricsStreamCodes is a row of `metrics_stream_code_totals` (w6/529): the
+// requests a stream has counted from the request log for one service.
+type MetricsStreamCodes struct {
+	// Through is the timestamp of the last line Totals can hold; zero for a
+	// service nothing was counted for.
+	Through time.Time
+	// Totals are the requests by host and status code.
+	Totals map[string]map[string]float64
+	// Codes are the unregistered codes sent as themselves; Closed says that no
+	// other will be.
+	Codes  []string
+	Closed bool
+	// Rev is the row's revision as read, 0 for none.
+	Rev int64
+}
+
+// GetMetricsStreamCodes reads a service's counted requests, the zero value
+// when there are none.
+func (s *PGStore) GetMetricsStreamCodes(ctx context.Context, workspaceID, serviceID string) (MetricsStreamCodes, error) {
+	var out MetricsStreamCodes
+	err := s.Pool.QueryRow(ctx,
+		`SELECT through, totals, codes, closed, rev FROM metrics_stream_code_totals WHERE workspace_id = $1 AND service_id = $2`,
+		workspaceID, serviceID).Scan(&out.Through, &out.Totals, &out.Codes, &out.Closed, &out.Rev)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MetricsStreamCodes{}, nil
+	}
+	return out, classify("metrics stream codes", err)
+}
+
+// PutMetricsStreamCodes replaces a service's counted requests as read at
+// in.Rev. It reports false, having written nothing, when the row has changed
+// since.
+func (s *PGStore) PutMetricsStreamCodes(ctx context.Context, workspaceID, serviceID string, in MetricsStreamCodes) (bool, error) {
+	if in.Totals == nil {
+		in.Totals = map[string]map[string]float64{}
+	}
+	tag, err := s.Pool.Exec(ctx,
+		`INSERT INTO metrics_stream_code_totals AS t (workspace_id, service_id, through, totals, codes, closed)
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 ON CONFLICT (workspace_id, service_id) DO UPDATE
+		   SET through = EXCLUDED.through, totals = EXCLUDED.totals, codes = EXCLUDED.codes, closed = EXCLUDED.closed, rev = t.rev + 1
+		   WHERE t.rev = $7`,
+		workspaceID, serviceID, in.Through, in.Totals, nonNil(in.Codes), in.Closed, in.Rev)
+	return tag.RowsAffected() > 0, classify("metrics stream codes", err)
 }
 
 // ServiceGrouping is the project and environment names a service belongs to.

@@ -52,8 +52,8 @@ type StreamQuery struct {
 	Attrs map[string]string
 }
 
-// streamHTTPWindow is the lookback of the latency quantile's rate.
-const streamHTTPWindow = "5m"
+// StreamHTTPWindow is the lookback of the latency quantiles.
+const StreamHTTPWindow = 5 * time.Minute
 
 // StreamServiceQueries are the reads for one running service: its pods'
 // CPU, memory and network, and, when it has routers, its HTTP counters, and
@@ -91,8 +91,8 @@ func StreamServiceQueries(app *appv1alpha1.App, routers []string) []StreamQuery 
 					Query: fmt.Sprintf(`sum by (router, code) (%s{%s})`, requestCounters.requests, matcher)})
 			for _, quantile := range []string{"0.50", "0.95", "0.99"} {
 				q = append(q, StreamQuery{Name: "render.service.http.requests.latency", Unit: "s", HTTP: true, Quantile: quantile,
-					Query: fmt.Sprintf(`histogram_quantile(%s, sum by (le, router, code) (rate(%s{%s}[%s])))`,
-						quantile, requestCounters.duration, matcher, streamHTTPWindow)})
+					Query: fmt.Sprintf(`histogram_quantile(%s, sum by (le, router, code) (rate(%s{%s}[%dm])))`,
+						quantile, requestCounters.duration, matcher, int(StreamHTTPWindow.Minutes()))})
 			}
 		}
 	}

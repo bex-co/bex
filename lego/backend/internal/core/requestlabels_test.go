@@ -45,6 +45,11 @@ func TestRequestLabelsAreAFixedSet(t *testing.T) {
 	if want := len(requestStatusCodes) - 1; own != want { // but for 0, no answer
 		t.Errorf("%d codes label a line as they are, want %d", own, want)
 	}
+	for code, want := range map[string]bool{"406": true, "4xx": true, "404": false, "0": false, "14": false, "": false} { // 14 is a gRPC status
+		if got := RequestStatusInLine(code); got != want {
+			t.Errorf("the code %q of a series is read from its lines: %v, want %v", code, got, want)
+		}
+	}
 	if got := RequestStatusLabel("0"); got != "0" {
 		t.Errorf("a line without an answer is labelled %q, want 0", got)
 	}

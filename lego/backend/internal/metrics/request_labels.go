@@ -41,7 +41,8 @@ import (
 // kinds of stream, line by line.
 //
 // Traefik's own counters name an answer's code by the same labels and have no
-// line to read, so what is read from them alone names a class.
+// line to read, so what is read from them alone names a class. A metrics stream
+// takes the codes from the lines (stream_codes.go).
 
 // requestLines is which of a service's request streams a read by status code
 // or method covers.

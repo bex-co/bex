@@ -236,6 +236,7 @@ var idText = map[string]string{
 	"jobs":                                 "service_name",
 	"log_stream_settings":                  "endpoint setting",
 	"log_subscription_slots":               "workspace",
+	"metrics_stream_code_totals":           "codes totals",
 	"metrics_stream_settings":              "provider url",
 	"notification_owner_policies":          "notifications_to_send",
 	"notification_settings":                "push_policy",

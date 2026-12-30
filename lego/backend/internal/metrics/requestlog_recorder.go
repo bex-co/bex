@@ -229,13 +229,18 @@ func recordedLatencyQuery(namespace, app, status string) string {
 // only the names in hosts and gives every other line no host: whatever
 // clients send, the answer holds no more hosts than that, and no other name.
 func recordedHostLatencyQuery(namespace, app string, hosts []string) string {
-	names := make([]string, len(hosts))
-	for i, h := range hosts {
-		names[i] = strconv.Quote(h)
-	}
-	known := fmt.Sprintf(" | label_format %[1]s=`{{ if eq .%[1]s %[2]s }}{{ .%[1]s }}{{ end }}`", lokiLabelRequestHost, strings.Join(names, " "))
+	known := fmt.Sprintf(" | label_format %[1]s=`{{ if eq .%[1]s %[2]s }}{{ .%[1]s }}{{ end }}`", lokiLabelRequestHost, templateStrings(hosts))
 	return fmt.Sprintf("sum by (status, %s, %s) (count_over_time(%s | json latency_ns=%q, %s=%q%s%s [1m]))",
 		recordedBucketLabel, lokiLabelRequestHost, recordedSelector(namespace, app, ""), "Duration", lokiLabelRequestHost, "RequestHost", recordedLatencyStage, known)
+}
+
+// templateStrings are values as arguments of a LogQL template's function.
+func templateStrings(values []string) string {
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = strconv.Quote(v)
+	}
+	return strings.Join(out, " ")
 }
 
 // RequestLogRecorder writes recordedLinesSeries, recordedLatencySeries and

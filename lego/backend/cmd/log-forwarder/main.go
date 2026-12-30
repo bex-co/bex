@@ -129,6 +129,10 @@ func main() {
 			Query:      metricsstream.PrometheusQuery(&http.Client{Timeout: 30 * time.Second}, cfg.PromURL),
 			// Slow locks are counted from the Postgres log lines in Loki (ADR129 D13).
 			LockWaits: metrics.NewLokiLockWaitsSource(cfg.LokiURL, &http.Client{Timeout: 30 * time.Second}),
+			// A status code the edge's counters name by class is read from the
+			// request log in Loki, and its count kept in the database (ADR129 D12).
+			RequestLines: metrics.NewStreamCodes(cfg.LokiURL, &http.Client{Timeout: 30 * time.Second}),
+			CodeTotals:   pg,
 			// Deliveries dial public addresses only, as the log senders do (ADR129 D3).
 			HTTP: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
 				DialContext:         netutil.SafeDialContext(10 * time.Second),

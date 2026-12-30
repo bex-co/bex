@@ -119,6 +119,11 @@ type Exporter struct {
 	// LockWaits counts a Postgres's slow lock waits from its log lines in Loki;
 	// nil streams no slow-lock series.
 	LockWaits metrics.LockWaitsSource
+	// RequestLines and CodeTotals count the requests whose status code the
+	// edge's counters name by class only (codes.go); without them the class is
+	// streamed.
+	RequestLines RequestLines
+	CodeTotals   CodeTotals
 	// HTTP is the client every delivery goes through: its dialer refuses
 	// non-public addresses (netutil.SafeDialContext).
 	HTTP    *http.Client
@@ -158,7 +163,7 @@ func NewExporterMetrics(reg prometheus.Registerer) *ExporterMetrics {
 		sends: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bex_metrics_exporter_sends_total", Help: "Deliveries to metrics stream destinations, by provider."}, []string{"provider"}),
 		failures: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "bex_metrics_exporter_failures_total", Help: "Failed collections and deliveries, by reason (settings, token, services, query, rejected, transport)."}, []string{"reason"}),
+			Name: "bex_metrics_exporter_failures_total", Help: "Failed collections and deliveries, by reason (settings, token, services, query, codes, rejected, transport)."}, []string{"reason"}),
 	}
 	if reg != nil {
 		reg.MustRegister(m.points, m.sends, m.failures)
@@ -345,9 +350,13 @@ func (e *Exporter) Collect(ctx context.Context, workspaceID string) ([]Resource,
 		groupings = nil
 	}
 	var out []Resource
+	logUntil := time.Now().Add(codeReadBudget)
 	for _, svc := range workloads {
-		g := groupings[svc.ID]
-		resources, err := e.collectService(ctx, svc, g)
+		var codes *serviceCodes
+		if e.RequestLines != nil {
+			codes = e.newServiceCodes(workspaceID, svc, logUntil)
+		}
+		resources, err := e.collect(ctx, svc.ID, svc.Name, groupings[svc.ID], metrics.StreamServiceQueries(svc.App, svc.Routers), svc.RouterHost, nil, codes)
 		if err != nil {
 			e.Metrics.failure("query")
 			log.Printf("metrics-exporter: workspace %s service %s: %v", workspaceID, svc.ID, err)
@@ -372,7 +381,7 @@ func (e *Exporter) Collect(ctx context.Context, workspaceID string) ([]Resource,
 	for _, d := range stores {
 		g := names.Grouping(d.ProjectID, d.EnvironmentID)
 		for _, target := range append([]Datastore{d}, d.Replicas...) {
-			resources, err := e.collect(ctx, target.ID, target.Name, g, target.Queries, nil, target.ReplicaIDs)
+			resources, err := e.collect(ctx, target.ID, target.Name, g, target.Queries, nil, target.ReplicaIDs, nil)
 			if err != nil {
 				e.Metrics.failure("query")
 				log.Printf("metrics-exporter: workspace %s datastore %s: %v", workspaceID, target.ID, err)
@@ -384,14 +393,11 @@ func (e *Exporter) Collect(ctx context.Context, workspaceID string) ([]Resource,
 	return out, nil
 }
 
-func (e *Exporter) collectService(ctx context.Context, svc Workload, g store.ServiceGrouping) ([]Resource, error) {
-	return e.collect(ctx, svc.ID, svc.Name, g, metrics.StreamServiceQueries(svc.App, svc.Routers), svc.RouterHost, nil)
-}
-
 // collect runs one resource's queries and shapes their samples as its
-// instances' resources. routerHost resolves the HTTP series' host and
-// replicaID the lag series' replication_host.
-func (e *Exporter) collect(ctx context.Context, svcID, svcName string, g store.ServiceGrouping, queries []metrics.StreamQuery, routerHost, replicaID map[string]string) ([]Resource, error) {
+// instances' resources. routerHost resolves the HTTP series' host, replicaID
+// the lag series' replication_host, and codes, unless nil, the status codes of
+// the HTTP series the edge names by class.
+func (e *Exporter) collect(ctx context.Context, svcID, svcName string, g store.ServiceGrouping, queries []metrics.StreamQuery, routerHost, replicaID map[string]string, codes *serviceCodes) ([]Resource, error) {
 	svcName = core.BoundText(svcName, core.PrintedNameMaxBytes)
 	byInstance := map[string]*Resource{}
 	var order []string
@@ -426,6 +432,7 @@ func (e *Exporter) collect(ctx context.Context, svcID, svcName string, g store.S
 		// HTTP and disk series are the service's, not an instance's: Render's
 		// service.instance.id is the service id for them.
 		points := map[string][]Point{}
+		byClass := false
 		for _, s := range samples {
 			if math.IsNaN(s.Value) || math.IsInf(s.Value, 0) {
 				continue
@@ -436,16 +443,22 @@ func (e *Exporter) collect(ctx context.Context, svcID, svcName string, g store.S
 				continue
 			}
 			if q.HTTP {
-				id = svcID
-				attrs = []Attr{{"host", routerHost[s.Labels["router"]]}, {"status_code", s.Labels["code"]}}
-				if q.Quantile != "" {
-					attrs = append([]Attr{{"quantile", q.Quantile}}, attrs...)
+				if codes != nil && core.RequestStatusInLine(s.Labels["code"]) {
+					byClass = true
+					continue
 				}
+				id = svcID
+				attrs = httpAttrs(q.Quantile, routerHost[s.Labels["router"]], s.Labels["code"])
 			}
 			if id == "" || q.Disk {
 				id = svcID
 			}
 			points[id] = append(points[id], Point{Attrs: attrs, Value: s.Value})
+		}
+		if byClass {
+			if pts := e.codePoints(ctx, codes, q); len(pts) > 0 {
+				points[svcID] = append(points[svcID], pts...)
+			}
 		}
 		for id, pts := range points {
 			if q.HTTP {

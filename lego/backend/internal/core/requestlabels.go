@@ -69,6 +69,14 @@ func RequestStatusLabel(code string) string {
 	return code[:1] + "xx"
 }
 
+// RequestStatusInLine reports whether code, the `code` of an edge series, says
+// less than the request log's lines do or may count what they do: a class, or
+// an unlisted code itself, which an earlier build of the edge still names. A
+// gRPC status, 0 to 16, is neither.
+func RequestStatusInLine(code string) bool {
+	return len(code) == 3 && !slices.Contains(requestStatusCodes, code)
+}
+
 // RequestMethodLabel is the `method` label of a line asked with method.
 func RequestMethodLabel(method string) string {
 	if slices.Contains(requestMethods, method) {
