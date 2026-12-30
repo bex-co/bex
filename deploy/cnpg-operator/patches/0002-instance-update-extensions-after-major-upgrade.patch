@@ -29,13 +29,34 @@ database, whenever $PGDATA/update_extensions.sql is present:
   extensions.
 - Remove update_extensions.sql once all databases have been scanned so
   subsequent reconciles and restarts are a no-op.
+
+An extension's update runs in one transaction, held to what belongs to the
+extension. PostgreSQL gives an update script a search_path of its own, the
+schemas of the extension and of those it requires, so emptying the
+session's does not decide what the script finds. While the script runs:
+
+- no other session can create, alter or drop a routine or an operator, and
+  every transaction that wrote before that began has ended;
+- the routines and operators no superuser owns in those schemas are out of
+  them, in a schema of their own. They are back before the commit, so no
+  other session sees them move.
+
+An extension with a routine or an operator that was added to it is not
+updated, and the log says what to take out. After the script, the
+primary runs the script pgextwlist runs after CREATE EXTENSION on that image
+(extwlist.custom_path, after-create.sql), so an object the update made anew
+has the owner a new extension's has. When other transactions stay open for
+30 seconds, the marker file stays and a later reconcile tries again.
+
+TimescaleDB's library refuses an update in a session that ran any other
+statement first, so this does not update it. No bex image admits it.
 ---
  .../manager/instance/upgrade/execute/cmd.go   |  17 +-
- .../instance/upgrade/execute/cmd_test.go      |  54 ++++
- .../controller/extension_upgrade.go           | 253 ++++++++++++++++++
- .../controller/extension_upgrade_test.go      | 241 +++++++++++++++++
+ .../instance/upgrade/execute/cmd_test.go      |  54 +++
+ .../controller/extension_upgrade.go           | 457 ++++++++++++++++++
+ .../controller/extension_upgrade_test.go      | 413 ++++++++++++++++
  .../controller/instance_controller.go         |   2 +
- 5 files changed, 562 insertions(+), 5 deletions(-)
+ 5 files changed, 938 insertions(+), 5 deletions(-)
  create mode 100644 internal/management/controller/extension_upgrade.go
  create mode 100644 internal/management/controller/extension_upgrade_test.go
 
@@ -149,10 +170,10 @@ index 562ea90..fc1f291 100644
 +})
 diff --git a/internal/management/controller/extension_upgrade.go b/internal/management/controller/extension_upgrade.go
 new file mode 100644
-index 0000000..6bcda68
+index 0000000..3f644ee
 --- /dev/null
 +++ b/internal/management/controller/extension_upgrade.go
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,457 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -187,6 +208,7 @@ index 0000000..6bcda68
 +	"github.com/cloudnative-pg/machinery/pkg/log"
 +	"github.com/jackc/pgx/v5"
 +	"github.com/jackc/pgx/v5/pgconn"
++	"github.com/lib/pq"
 +)
 +
 +const (
@@ -199,6 +221,10 @@ index 0000000..6bcda68
 +	// them to users without admitting ordinary instance-manager logs.
 +	extensionUpgradeLoggerName = "extension-upgrade"
 +
++	// lockNotAvailable is the SQLSTATE of a lock_timeout, and the one
++	// awaitWritersSQL raises.
++	lockNotAvailable = "55P03"
++
 +	// updatableExtensionsSQL names its view with its schema and its operator
 +	// as pg_catalog's, so it reads the same whatever search_path the
 +	// connection has.
@@ -208,6 +234,76 @@ index 0000000..6bcda68
 +  AND default_version IS NOT NULL
 +  AND installed_version OPERATOR(pg_catalog.<>) default_version
 +ORDER BY name`
++
++	// holdCatalogsSQL opens the transaction an extension is updated in. With
++	// search_path emptied, the statements below find pg_catalog's names only.
++	// The lock keeps other sessions from creating, altering or dropping a
++	// routine or an operator until the transaction ends. A wait for a lock
++	// ends after 30 seconds, and no statement_timeout a database sets ends one
++	// sooner.
++	holdCatalogsSQL = `SET LOCAL search_path = '';
++SET LOCAL lock_timeout = '30s';
++SET LOCAL statement_timeout = 0;
++LOCK TABLE pg_catalog.pg_proc, pg_catalog.pg_operator IN SHARE ROW EXCLUSIVE MODE`
++
++	// awaitWritersSQL waits, for 30 seconds as well, until every transaction
++	// that wrote before the lock was granted has ended. CREATE FUNCTION gives
++	// its own lock on the catalog back at once, so one of them may hold a
++	// routine that appears when it commits. Each of them has a lower id than
++	// the one this transaction takes here.
++	awaitWritersSQL = `DO $cnpg$
++DECLARE
++  own xid8 := pg_current_xact_id();
++BEGIN
++  FOR attempt IN 1..300 LOOP
++    IF pg_snapshot_xmin(pg_current_snapshot()) >= own THEN
++      RETURN;
++    END IF;
++    PERFORM pg_sleep(0.1);
++  END LOOP;
++  RAISE lock_not_available USING MESSAGE = 'transactions opened before the extension update are still open';
++END
++$cnpg$`
++
++	// customScriptsSQL reads the directory of pgextwlist's custom scripts, ''
++	// when the server has none, and the database's owner.
++	customScriptsSQL = `SELECT COALESCE(current_setting('extwlist.custom_path', true), ''), pg_get_userbyid(datdba)
++FROM pg_catalog.pg_database WHERE datname = current_database()`
++
++	// scriptSchemasSQL lists the schemas PostgreSQL puts on the search_path of
++	// extension $1's scripts: its own and those of the extensions it requires.
++	scriptSchemasSQL = `SELECT array_agg(DISTINCT n.nspname::text)
++FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
++WHERE e.extname = $1 OR e.extname IN (
++  SELECT unnest(v.requires) FROM pg_catalog.pg_available_extension_versions v WHERE v.name = $1)`
++
++	// notSuperusersSQL is every routine and operator no superuser owns, as
++	// ALTER ROUTINE and ALTER OPERATOR name it, with its schema and the
++	// extension it is a member of, if any.
++	notSuperusersSQL = `(
++  SELECT 'ROUTINE' AS kind, p.oid::regprocedure::text AS name, p.pronamespace AS schema, e.extname
++  FROM pg_catalog.pg_proc p
++  LEFT JOIN pg_catalog.pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
++  LEFT JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
++  WHERE p.proowner NOT IN (SELECT oid FROM pg_catalog.pg_roles WHERE rolsuper)
++  UNION ALL
++  SELECT 'OPERATOR', o.oid::regoperator::text, o.oprnamespace, e.extname
++  FROM pg_catalog.pg_operator o
++  LEFT JOIN pg_catalog.pg_depend d ON d.classid = 'pg_operator'::regclass AND d.objid = o.oid AND d.deptype = 'e'
++  LEFT JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
++  WHERE o.oprowner NOT IN (SELECT oid FROM pg_catalog.pg_roles WHERE rolsuper)
++) o`
++
++	// addedMembersSQL names the members of extension $1 that no superuser
++	// owns, but for those the script $2 gives away.
++	addedMembersSQL = `SELECT COALESCE(string_agg(o.name, ', ' ORDER BY o.name), '') FROM ` + notSuperusersSQL + `
++WHERE o.extname = $1 AND strpos($2, o.name || ' OWNER TO ') = 0`
++
++	// moveSQL writes the statements that move what no superuser owns from
++	// schema $1 to schema $2, but for the members of extension $3.
++	moveSQL = `SELECT COALESCE(string_agg(format('ALTER %s %s SET SCHEMA %I;', o.kind, o.name, $2::text), ' '), '')
++FROM ` + notSuperusersSQL + ` JOIN pg_catalog.pg_namespace n ON n.oid = o.schema
++WHERE n.nspname = $1 AND o.extname IS DISTINCT FROM $3`
 +)
 +
 +type pendingExtensionUpdate struct {
@@ -221,12 +317,13 @@ index 0000000..6bcda68
 +// extension whose target default version differs across all accessible
 +// databases, logs actionable per-extension failures without blocking readiness
 +// or skipping other extensions, and removes the marker file once every database
-+// has been processed.
-+func (r *InstanceReconciler) reconcilePostUpgradeExtensions(ctx context.Context, databases []string) {
++// has been processed. It returns false while there is one left to process at a
++// later reconcile.
++func (r *InstanceReconciler) reconcilePostUpgradeExtensions(ctx context.Context, databases []string) bool {
 +	if r.instance == nil || r.instance.PgData == "" {
-+		return
++		return true
 +	}
-+	reconcilePostUpgradeExtensions(
++	return reconcilePostUpgradeExtensions(
 +		ctx,
 +		log.WithName(extensionUpgradeLoggerName),
 +		r.instance.PgData,
@@ -241,7 +338,7 @@ index 0000000..6bcda68
 +	pgData string,
 +	databases []string,
 +	openDB func(databaseName string) (*sql.DB, error),
-+) {
++) bool {
 +	scriptPath := filepath.Join(pgData, updateExtensionsScriptName)
 +	if _, err := os.Stat(scriptPath); err != nil {
 +		if !errors.Is(err, os.ErrNotExist) {
@@ -250,7 +347,7 @@ index 0000000..6bcda68
 +				"path", scriptPath,
 +			)
 +		}
-+		return
++		return errors.Is(err, os.ErrNotExist)
 +	}
 +
 +	sortedDatabases := slices.Clone(databases)
@@ -284,6 +381,7 @@ index 0000000..6bcda68
 +			)
 +		}
 +	}
++	return !dbAccessFailed
 +}
 +
 +func updateExtensionsInDatabase(
@@ -315,8 +413,19 @@ index 0000000..6bcda68
 +		progressed := false
 +
 +		for _, ext := range pending {
-+			stmt := fmt.Sprintf("ALTER EXTENSION %s UPDATE", pgx.Identifier{ext.name}.Sanitize())
-+			if _, err := db.ExecContext(ctx, stmt); err != nil {
++			err := updateExtension(ctx, db, ext.name)
++			if isLockTimeout(err) {
++				extLog.Warning(
++					fmt.Sprintf(
++						"Extension %q in database %q waits for other transactions to end before its update from %s to %s: %s",
++						ext.name, databaseName, ext.installedVersion, ext.defaultVersion, formatExtensionUpdateError(err),
++					),
++					"database", databaseName,
++					"extension", ext.name,
++				)
++				return err
++			}
++			if err != nil {
 +				failed = append(failed, ext)
 +				lastErrors[ext.name] = err
 +				continue
@@ -364,6 +473,122 @@ index 0000000..6bcda68
 +	return nil
 +}
 +
++// updateExtension updates one extension as the superuser, in one transaction
++// that ends with the extension's objects owned as CREATE EXTENSION leaves them
++// on this image.
++//
++// PostgreSQL gives an update script a search_path of its own, the schemas
++// scriptSchemasSQL lists, whatever the session has set. While the script runs,
++// those schemas hold no routine or operator but a superuser's and the
++// extension's own: any other is kept in a schema off that path, and is back
++// before the transaction commits, so no other session sees it move. An
++// extension with a member that neither a superuser owns nor the image's
++// after-create script gives away is not updated.
++func updateExtension(ctx context.Context, db *sql.DB, name string) error {
++	// Each statement must see what others have committed before it, whatever
++	// isolation level the database sets.
++	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
++	if err != nil {
++		return err
++	}
++	defer func() {
++		_ = tx.Rollback()
++	}()
++	for _, stmt := range []string{holdCatalogsSQL, awaitWritersSQL} {
++		if _, err := tx.ExecContext(ctx, stmt); err != nil {
++			return err
++		}
++	}
++
++	afterCreate, err := afterCreateScript(ctx, tx, name)
++	if err != nil {
++		return err
++	}
++	var added string
++	if err := tx.QueryRowContext(ctx, addedMembersSQL, name, afterCreate).Scan(&added); err != nil {
++		return err
++	}
++	if added != "" {
++		return fmt.Errorf("it holds %s, which it did not create; take that out with ALTER EXTENSION %s DROP",
++			added, pgx.Identifier{name}.Sanitize())
++	}
++
++	var schemas []string
++	if err := tx.QueryRowContext(ctx, scriptSchemasSQL, name).Scan(pq.Array(&schemas)); err != nil {
++		return err
++	}
++	type move struct{ schema, keep string }
++	var aside []move
++	for i, schema := range schemas {
++		keep := fmt.Sprintf("cnpg_extension_update_%d", i)
++		var statements string
++		if err := tx.QueryRowContext(ctx, moveSQL, schema, keep, name).Scan(&statements); err != nil {
++			return err
++		}
++		if statements == "" {
++			continue
++		}
++		if _, err := tx.ExecContext(ctx, "CREATE SCHEMA "+keep+"; "+statements); err != nil {
++			return err
++		}
++		aside = append(aside, move{schema: schema, keep: keep})
++	}
++
++	update := fmt.Sprintf("ALTER EXTENSION %s UPDATE", pgx.Identifier{name}.Sanitize())
++	if _, err := tx.ExecContext(ctx, update); err != nil {
++		return err
++	}
++	if afterCreate != "" {
++		if _, err := tx.ExecContext(ctx, afterCreate); err != nil {
++			return err
++		}
++	}
++
++	for _, m := range aside {
++		var statements string
++		if err := tx.QueryRowContext(ctx, moveSQL, m.keep, m.schema, name).Scan(&statements); err != nil {
++			return err
++		}
++		if _, err := tx.ExecContext(ctx, statements+" DROP SCHEMA "+m.keep); err != nil {
++			return err
++		}
++	}
++	return tx.Commit()
++}
++
++// afterCreateScript returns the script pgextwlist runs as the superuser after
++// CREATE EXTENSION name, "" when the image has none. It is what gives a
++// database owner some of an extension's objects, so an update that makes one
++// of them anew needs it again.
++func afterCreateScript(ctx context.Context, tx *sql.Tx, name string) (string, error) {
++	var dir, owner string
++	if err := tx.QueryRowContext(ctx, customScriptsSQL).Scan(&dir, &owner); err != nil {
++		return "", err
++	}
++	if dir == "" {
++		return "", nil
++	}
++	script, err := os.ReadFile(filepath.Join(dir, name, "after-create.sql")) // #nosec G304
++	if errors.Is(err, os.ErrNotExist) {
++		return "", nil
++	}
++	if err != nil {
++		return "", err
++	}
++	// What pgextwlist refuses in a value it substitutes.
++	if strings.ContainsAny(owner, `"$'\`) {
++		return "", fmt.Errorf("the database owner's name %q cannot stand in a script", owner)
++	}
++	return strings.ReplaceAll(string(script), "@database_owner@", owner), nil
++}
++
++// isLockTimeout tells an update that gave up waiting for other transactions,
++// which a later reconcile tries again, from one that failed.
++func isLockTimeout(err error) bool {
++	var pgErr *pgconn.PgError
++	return errors.As(err, &pgErr) && pgErr.Code == lockNotAvailable
++}
++
 +func listUpdatableExtensions(ctx context.Context, db *sql.DB) ([]pendingExtensionUpdate, error) {
 +	rows, err := db.QueryContext(ctx, updatableExtensionsSQL)
 +	if err != nil {
@@ -408,10 +633,10 @@ index 0000000..6bcda68
 +}
 diff --git a/internal/management/controller/extension_upgrade_test.go b/internal/management/controller/extension_upgrade_test.go
 new file mode 100644
-index 0000000..665bbe6
+index 0000000..6e640e6
 --- /dev/null
 +++ b/internal/management/controller/extension_upgrade_test.go
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,413 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -475,10 +700,10 @@ index 0000000..665bbe6
 +func (r *recordingLog) Trace(msg string, _ ...interface{}) {
 +	r.entries = append(r.entries, recordedLogEntry{level: "trace", msg: msg})
 +}
-+func (r *recordingLog) WithCaller() log.Logger                   { return r }
-+func (r *recordingLog) WithValues(_ ...interface{}) log.Logger   { return r }
-+func (r *recordingLog) WithName(_ string) log.Logger             { return r }
-+func (r *recordingLog) GetLogger() logr.Logger                   { return logr.Discard() }
++func (r *recordingLog) WithCaller() log.Logger                 { return r }
++func (r *recordingLog) WithValues(_ ...interface{}) log.Logger { return r }
++func (r *recordingLog) WithName(_ string) log.Logger           { return r }
++func (r *recordingLog) GetLogger() logr.Logger                 { return logr.Discard() }
 +
 +var _ = Describe("reconcilePostUpgradeExtensions", func() {
 +	var (
@@ -497,6 +722,46 @@ index 0000000..665bbe6
 +		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
 +		Expect(err).ToNot(HaveOccurred())
 +		return db, mock
++	}
++
++	// expectReady expects what comes before the update of an extension: the
++	// catalogs held, open writers awaited, the image's after-create script
++	// read from customScripts for the owner "app", and the extension's
++	// members checked, of which added were not its own.
++	expectReady := func(mock sqlmock.Sqlmock, name, customScripts, afterCreate, added string) {
++		mock.ExpectBegin()
++		mock.ExpectExec(holdCatalogsSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++		mock.ExpectExec(awaitWritersSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++		mock.ExpectQuery(customScriptsSQL).WillReturnRows(sqlmock.NewRows([]string{"dir", "owner"}).AddRow(customScripts, "app"))
++		mock.ExpectQuery(addedMembersSQL).WithArgs(name, afterCreate).
++			WillReturnRows(sqlmock.NewRows([]string{"added"}).AddRow(added))
++	}
++	expectMove := func(mock sqlmock.Sqlmock, name, from, to, statements string) {
++		mock.ExpectQuery(moveSQL).WithArgs(from, to, name).
++			WillReturnRows(sqlmock.NewRows([]string{"statements"}).AddRow(statements))
++	}
++	// expectUpdate expects the update of an extension in schema public, where
++	// a superuser owns everything, to succeed, or to end in failure.
++	expectUpdate := func(mock sqlmock.Sqlmock, name string, failure error) {
++		expectReady(mock, name, "", "", "")
++		mock.ExpectQuery(scriptSchemasSQL).WithArgs(name).
++			WillReturnRows(sqlmock.NewRows([]string{"schemas"}).AddRow("{public}"))
++		expectMove(mock, name, "public", "cnpg_extension_update_0", "")
++		update := mock.ExpectExec(`ALTER EXTENSION "` + name + `" UPDATE`)
++		if failure != nil {
++			update.WillReturnError(failure)
++			mock.ExpectRollback()
++			return
++		}
++		update.WillReturnResult(sqlmock.NewResult(0, 0))
++		mock.ExpectCommit()
++	}
++	updatable := func(mock sqlmock.Sqlmock, names ...string) {
++		rows := sqlmock.NewRows([]string{"name", "installed_version", "default_version"})
++		for _, name := range names {
++			rows.AddRow(name, "1.0", "2.0")
++		}
++		mock.ExpectQuery(updatableExtensionsSQL).WillReturnRows(rows)
 +	}
 +
 +	It("lists updatable extensions with pg_catalog's operators only", func() {
@@ -528,14 +793,14 @@ index 0000000..665bbe6
 +				AddRow("citext", "1.6", "1.8").
 +				AddRow("pg_stat_statements", "1.10", "1.12"),
 +		)
-+		appMock.ExpectExec(`ALTER EXTENSION "citext" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
-+		appMock.ExpectExec(`ALTER EXTENSION "pg_stat_statements" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++		expectUpdate(appMock, "citext", nil)
++		expectUpdate(appMock, "pg_stat_statements", nil)
 +
 +		pgMock.ExpectQuery(updatableExtensionsSQL).WillReturnRows(
 +			sqlmock.NewRows([]string{"name", "installed_version", "default_version"}).
 +				AddRow("pg_stat_statements", "1.10", "1.12"),
 +		)
-+		pgMock.ExpectExec(`ALTER EXTENSION "pg_stat_statements" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++		expectUpdate(pgMock, "pg_stat_statements", nil)
 +
 +		dbs := map[string]*sql.DB{"app": appDB, "postgres": pgDB}
 +		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"postgres", "app"}, func(name string) (*sql.DB, error) {
@@ -589,9 +854,9 @@ index 0000000..665bbe6
 +				AddRow("broken_ext", "1.0", "2.0").
 +				AddRow("pg_stat_statements", "1.10", "1.12"),
 +		)
-+		appMock.ExpectExec(`ALTER EXTENSION "broken_ext" UPDATE`).WillReturnError(pgErr)
-+		appMock.ExpectExec(`ALTER EXTENSION "pg_stat_statements" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
-+		appMock.ExpectExec(`ALTER EXTENSION "broken_ext" UPDATE`).WillReturnError(pgErr)
++		expectUpdate(appMock, "broken_ext", pgErr)
++		expectUpdate(appMock, "pg_stat_statements", nil)
++		expectUpdate(appMock, "broken_ext", pgErr)
 +
 +		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app"}, func(string) (*sql.DB, error) {
 +			return appDB, nil
@@ -623,9 +888,9 @@ index 0000000..665bbe6
 +				AddRow("a_child", "1.0", "2.0").
 +				AddRow("z_parent", "1.0", "2.0"),
 +		)
-+		appMock.ExpectExec(`ALTER EXTENSION "a_child" UPDATE`).WillReturnError(errors.New("requires z_parent 2.0"))
-+		appMock.ExpectExec(`ALTER EXTENSION "z_parent" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
-+		appMock.ExpectExec(`ALTER EXTENSION "a_child" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++		expectUpdate(appMock, "a_child", errors.New("requires z_parent 2.0"))
++		expectUpdate(appMock, "z_parent", nil)
++		expectUpdate(appMock, "a_child", nil)
 +
 +		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app"}, func(string) (*sql.DB, error) {
 +			return appDB, nil
@@ -637,6 +902,138 @@ index 0000000..665bbe6
 +		Expect(recLog.entries[0].msg).To(ContainSubstring(`Updated extension "z_parent"`))
 +		Expect(recLog.entries[1].level).To(Equal("info"))
 +		Expect(recLog.entries[1].msg).To(ContainSubstring(`Updated extension "a_child"`))
++	})
++
++	It("keeps what the owner made off the update script's search_path and puts it back", func(ctx SpecContext) {
++		Expect(os.WriteFile(scriptPath, nil, 0o600)).To(Succeed())
++		appDB, appMock := newMockDB()
++		defer func() { _ = appDB.Close() }()
++
++		updatable(appMock, "earthdistance")
++		expectReady(appMock, "earthdistance", "", "", "")
++		appMock.ExpectQuery(scriptSchemasSQL).WithArgs("earthdistance").
++			WillReturnRows(sqlmock.NewRows([]string{"schemas"}).AddRow(`{geo,public}`))
++		expectMove(appMock, "earthdistance", "geo", "cnpg_extension_update_0", "")
++		expectMove(appMock, "earthdistance", "public", "cnpg_extension_update_1",
++			"ALTER ROUTINE public.f(integer) SET SCHEMA cnpg_extension_update_1;")
++		appMock.ExpectExec("CREATE SCHEMA cnpg_extension_update_1; " +
++			"ALTER ROUTINE public.f(integer) SET SCHEMA cnpg_extension_update_1;").WillReturnResult(sqlmock.NewResult(0, 0))
++		appMock.ExpectExec(`ALTER EXTENSION "earthdistance" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++		expectMove(appMock, "earthdistance", "cnpg_extension_update_1", "public",
++			"ALTER ROUTINE cnpg_extension_update_1.f(integer) SET SCHEMA public;")
++		appMock.ExpectExec("ALTER ROUTINE cnpg_extension_update_1.f(integer) SET SCHEMA public; " +
++			"DROP SCHEMA cnpg_extension_update_1").WillReturnResult(sqlmock.NewResult(0, 0))
++		appMock.ExpectCommit()
++
++		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app"}, func(string) (*sql.DB, error) {
++			return appDB, nil
++		})
++
++		Expect(appMock.ExpectationsWereMet()).To(Succeed())
++		Expect(recLog.entries).To(HaveLen(1))
++		Expect(recLog.entries[0].msg).To(ContainSubstring(`Updated extension "earthdistance"`))
++	})
++
++	It("leaves the owners CREATE EXTENSION leaves, in the update's own transaction", func(ctx SpecContext) {
++		Expect(os.WriteFile(scriptPath, nil, 0o600)).To(Succeed())
++		customScripts := GinkgoT().TempDir()
++		Expect(os.Mkdir(filepath.Join(customScripts, "pg_repack"), 0o700)).To(Succeed())
++		Expect(os.WriteFile(filepath.Join(customScripts, "pg_repack", "after-create.sql"),
++			[]byte(`ALTER FUNCTION repack.repack_trigger() OWNER TO "@database_owner@";`), 0o600)).To(Succeed())
++		const afterCreate = `ALTER FUNCTION repack.repack_trigger() OWNER TO "app";`
++		appDB, appMock := newMockDB()
++		defer func() { _ = appDB.Close() }()
++
++		updatable(appMock, "pg_repack")
++		expectReady(appMock, "pg_repack", customScripts, afterCreate, "")
++		appMock.ExpectQuery(scriptSchemasSQL).WithArgs("pg_repack").
++			WillReturnRows(sqlmock.NewRows([]string{"schemas"}).AddRow("{repack}"))
++		expectMove(appMock, "pg_repack", "repack", "cnpg_extension_update_0", "")
++		appMock.ExpectExec(`ALTER EXTENSION "pg_repack" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++		appMock.ExpectExec(afterCreate).WillReturnResult(sqlmock.NewResult(0, 0))
++		appMock.ExpectCommit()
++
++		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app"}, func(string) (*sql.DB, error) {
++			return appDB, nil
++		})
++
++		Expect(appMock.ExpectationsWereMet()).To(Succeed())
++		Expect(recLog.entries).To(HaveLen(1))
++		Expect(recLog.entries[0].level).To(Equal("info"))
++	})
++
++	It("does not put a database owner's quoted name into a script", func(ctx SpecContext) {
++		customScripts := GinkgoT().TempDir()
++		Expect(os.Mkdir(filepath.Join(customScripts, "pg_repack"), 0o700)).To(Succeed())
++		Expect(os.WriteFile(filepath.Join(customScripts, "pg_repack", "after-create.sql"), []byte("SELECT 1"), 0o600)).To(Succeed())
++		for _, owner := range []string{`a"b`, `a'b`, `a$b`, `a\b`} {
++			appDB, appMock := newMockDB()
++			appMock.ExpectBegin()
++			appMock.ExpectExec(holdCatalogsSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++			appMock.ExpectExec(awaitWritersSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++			appMock.ExpectQuery(customScriptsSQL).WillReturnRows(sqlmock.NewRows([]string{"dir", "owner"}).AddRow(customScripts, owner))
++			appMock.ExpectRollback()
++			Expect(updateExtension(ctx, appDB, "pg_repack")).To(MatchError(ContainSubstring("cannot stand in a script")))
++			Expect(appMock.ExpectationsWereMet()).To(Succeed())
++			_ = appDB.Close()
++		}
++	})
++
++	It("does not update an extension with a member that is not its own, and updates the others", func(ctx SpecContext) {
++		Expect(os.WriteFile(scriptPath, nil, 0o600)).To(Succeed())
++		appDB, appMock := newMockDB()
++		defer func() { _ = appDB.Close() }()
++
++		updatable(appMock, "hstore", "ltree")
++		expectReady(appMock, "hstore", "", "", "public.f(integer)")
++		appMock.ExpectRollback()
++		expectUpdate(appMock, "ltree", nil)
++		expectReady(appMock, "hstore", "", "", "public.f(integer)")
++		appMock.ExpectRollback()
++
++		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app"}, func(string) (*sql.DB, error) {
++			return appDB, nil
++		})
++
++		Expect(appMock.ExpectationsWereMet()).To(Succeed())
++		_, err := os.Stat(scriptPath)
++		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
++		Expect(recLog.entries).To(HaveLen(2))
++		Expect(recLog.entries[0].msg).To(ContainSubstring(`Updated extension "ltree"`))
++		Expect(recLog.entries[1].level).To(Equal("error"))
++		Expect(recLog.entries[1].msg).To(ContainSubstring(`Could not update extension "hstore" in database "app" from 1.0 to 2.0: ` +
++			`it holds public.f(integer), which it did not create; take that out with ALTER EXTENSION "hstore" DROP`))
++	})
++
++	It("tries again at a later reconcile when other transactions stay open", func(ctx SpecContext) {
++		Expect(os.WriteFile(scriptPath, nil, 0o600)).To(Succeed())
++		appDB, appMock := newMockDB()
++		defer func() { _ = appDB.Close() }()
++
++		updatable(appMock, "hstore", "ltree")
++		appMock.ExpectBegin()
++		appMock.ExpectExec(holdCatalogsSQL).
++			WillReturnError(&pgconn.PgError{Code: "55P03", Message: "canceling statement due to lock timeout"})
++		appMock.ExpectRollback()
++
++		open := func(string) (*sql.DB, error) {
++			return appDB, nil
++		}
++		Expect(reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app"}, open)).To(BeFalse())
++
++		Expect(appMock.ExpectationsWereMet()).To(Succeed())
++		_, err := os.Stat(scriptPath)
++		Expect(err).ToNot(HaveOccurred())
++		Expect(recLog.entries).To(HaveLen(1))
++		Expect(recLog.entries[0].level).To(Equal("warning"))
++		Expect(recLog.entries[0].msg).To(ContainSubstring(`Extension "hstore" in database "app" waits for other transactions to end`))
++
++		updatable(appMock, "hstore", "ltree")
++		expectUpdate(appMock, "hstore", nil)
++		expectUpdate(appMock, "ltree", nil)
++		Expect(reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app"}, open)).To(BeTrue())
++		Expect(appMock.ExpectationsWereMet()).To(Succeed())
++		Expect(reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app"}, open)).To(BeTrue())
 +	})
 +
 +	It("retains update_extensions.sql when a database cannot be reached so a later reconcile retries", func(ctx SpecContext) {
@@ -667,5 +1064,5 @@ index 217a8bd..6147d99 100644
  }
  
 -- 
-2.55.0
+2.43.0
 

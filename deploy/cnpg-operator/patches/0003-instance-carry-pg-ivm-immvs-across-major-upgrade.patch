@@ -49,11 +49,11 @@ log line that says what to do.
  .../instance/upgrade/execute/immv_test.go     | 171 ++++++++++++
  .../management/controller/immv_upgrade.go     | 111 ++++++++
  .../controller/immv_upgrade_test.go           | 197 ++++++++++++++
- .../controller/instance_controller.go         |   1 +
- internal/management/immv/immv.go              | 249 +++++++++++++++++
+ .../controller/instance_controller.go         |   5 +-
+ internal/management/immv/immv.go              | 251 +++++++++++++++++
  internal/management/immv/immv_test.go         | 253 ++++++++++++++++++
  internal/management/immv/suite_test.go        |  32 +++
- 9 files changed, 1212 insertions(+)
+ 9 files changed, 1217 insertions(+), 1 deletion(-)
  create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv.go
  create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv_test.go
  create mode 100644 internal/management/controller/immv_upgrade.go
@@ -782,23 +782,27 @@ index 0000000..d042b08
 +	})
 +})
 diff --git a/internal/management/controller/instance_controller.go b/internal/management/controller/instance_controller.go
-index 6147d99..4d91383 100644
+index 6147d99..29058dc 100644
 --- a/internal/management/controller/instance_controller.go
 +++ b/internal/management/controller/instance_controller.go
-@@ -749,6 +749,7 @@ func (r *InstanceReconciler) reconcileDatabases(ctx context.Context, cluster *ap
+@@ -748,7 +748,10 @@ func (r *InstanceReconciler) reconcileDatabases(ctx context.Context, cluster *ap
+ 
  	r.extensionStatus = extensionStatus
  
- 	r.reconcilePostUpgradeExtensions(ctx, databases)
-+	r.reconcilePostUpgradeIMMVs(ctx)
+-	r.reconcilePostUpgradeExtensions(ctx, databases)
++	// pg_ivm restores its views at the version its update leaves it at.
++	if r.reconcilePostUpgradeExtensions(ctx, databases) {
++		r.reconcilePostUpgradeIMMVs(ctx)
++	}
  
  	return nil
  }
 diff --git a/internal/management/immv/immv.go b/internal/management/immv/immv.go
 new file mode 100644
-index 0000000..aff5c85
+index 0000000..bbd1389
 --- /dev/null
 +++ b/internal/management/immv/immv.go
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,251 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -992,7 +996,9 @@ index 0000000..aff5c85
 +
 +// Restore re-registers view on the upgraded server, in one transaction. It
 +// returns ErrNotPgIvm, and leaves the view as it is, when the pg_ivm it would
-+// call is not there.
++// call is not there. The superuser makes the calls, and pg_ivm itself switches
++// to the view's owner before it runs the view's query, its indexes or its
++// triggers (RefreshImmvByOid).
 +func Restore(ctx context.Context, db *sql.DB, view View) error {
 +	tx, err := db.BeginTx(ctx, nil)
 +	if err != nil {

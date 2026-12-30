@@ -513,6 +513,84 @@ refused app appdb "CREATE EXTENSION postgres_fdw" "permission denied to create e
 # The owner manages the extensions it created.
 as app appdb "ALTER EXTENSION hstore UPDATE" >/dev/null
 
+# After a major upgrade the primary restores each pg_ivm view and updates each
+# extension as the superuser (CloudNativePG build, patches 0003 and 0002), so
+# the image is held to what those two steps rely on.
+#
+# pg_ivm runs a view's own code as the view's owner, whoever calls
+# restore_immv: owner_only, in the view's query and in an index on the view,
+# fails the restore anywhere else. The is_superuser setting says nothing here,
+# since pg_ivm's switch leaves it as the caller has it.
+if admits pg_ivm; then
+  super "CREATE DATABASE immv OWNER app"
+  as app immv "CREATE EXTENSION pg_ivm;
+    CREATE FUNCTION owner_only(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS \$\$ BEGIN
+      IF current_user <> 'app' THEN RAISE EXCEPTION 'the view''s code ran as %', current_user; END IF;
+      RETURN \$1; END \$\$;
+    CREATE TABLE base (id int PRIMARY KEY, v int); INSERT INTO base VALUES (1, 10), (2, 20);
+    SELECT pgivm.create_immv('kept', 'SELECT id, owner_only(v) AS v FROM base');
+    CREATE INDEX kept_v ON kept (owner_only(v))" >/dev/null
+  if out="$(super "SELECT owner_only(1)" immv 2>&1)"; then fail "owner_only let a superuser run it: $out"; fi
+  # A row the view has not followed, as after an upgrade, which loses its triggers.
+  super "SET session_replication_role = replica; INSERT INTO base VALUES (3, 30)" immv
+  super "BEGIN; SET LOCAL search_path = '';
+    SELECT pgivm.restore_immv('public.kept', pgivm.get_immv_def('public.kept'), true, true); COMMIT" immv >/dev/null ||
+    fail "the superuser's restore of a pg_ivm view failed"
+  out="$(as app immv "SELECT string_agg(id || '=' || v, ',' ORDER BY id), (SELECT rolsuper FROM pg_roles WHERE rolname = 'app') FROM kept")"
+  [ "$out" = "1=10,2=20,3=30|f" ] || fail "after the superuser's restore the view and its owner's rolsuper are '$out', want '1=10,2=20,3=30|f'"
+  echo "superuser_restore_pg_ivm=PASS"
+fi
+
+# An update leaves no SECURITY DEFINER function to a superuser that CREATE
+# EXTENSION at the image's version does not: neither the owner's own update
+# nor the primary's, which ends with the after-create script.
+super "CREATE DATABASE updates OWNER app"
+install() { # ext [option...]: the owner's CREATE EXTENSION, in place of the last
+  as app updates "DROP EXTENSION IF EXISTS $1 CASCADE; CREATE EXTENSION $* CASCADE" >/dev/null
+}
+definers() { # the SECURITY DEFINER functions a superuser owns
+  super "SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner WHERE p.prosecdef AND r.rolsuper" updates | sort
+}
+after_create() { # ext: the after-create script, as the primary runs it
+  local script="/usr/share/bex/extwlist/$1/after-create.sql"
+  [ ! -e "$script" ] || super "SET search_path = ''; $(sed 's/@database_owner@/app/g' "$script")" updates
+}
+leaves_only() { # definers-after-create what
+  local got more
+  got="$(definers)"
+  more="$(comm -13 <(echo "$1") <(echo "$got"))"
+  [ -z "$more" ] || fail "$2 leaves a superuser SECURITY DEFINER functions CREATE EXTENSION does not: $more"
+}
+for ext in ${admitted//,/ }; do
+  install "$ext"
+  fresh="$(definers)"
+  # What an update script that makes its functions anew leaves the primary:
+  # all of them the superuser's.
+  super "SELECT format('ALTER FUNCTION %s OWNER TO postgres', oid::regprocedure) FROM pg_proc WHERE prosecdef \\gexec" updates
+  after_create "$ext"
+  leaves_only "$fresh" "the after-create script of $ext"
+  # Every older version the image can install and update. unpackaged is not a
+  # version anybody has: it adopts objects made without CREATE EXTENSION.
+  versions="$(super "SELECT v.version FROM pg_available_extension_versions v JOIN pg_available_extensions a USING (name)
+    JOIN pg_extension_update_paths(v.name) p ON p.source = v.version AND p.target = a.default_version AND p.path IS NOT NULL
+    WHERE v.name = '$ext' AND v.version NOT IN (a.default_version, 'unpackaged') ORDER BY 1")"
+  for version in $versions; do
+    install "$ext" VERSION "'$version'"
+    as app updates "ALTER EXTENSION $ext UPDATE" >/dev/null || fail "the owner could not update $ext from $version"
+    leaves_only "$fresh" "the owner's update of $ext from $version"
+    install "$ext" VERSION "'$version'"
+    super "ALTER EXTENSION $ext UPDATE" updates || fail "the primary could not update $ext from $version"
+    after_create "$ext"
+    leaves_only "$fresh" "the primary's update of $ext from $version"
+    [ "$(super "SELECT installed_version = default_version FROM pg_available_extensions WHERE name = '$ext'" updates)" = t ] ||
+      fail "the update of $ext from $version did not reach the image's version"
+  done
+  as app updates "DROP EXTENSION $ext CASCADE" >/dev/null
+  [ -z "$versions" ] || echo "updated ${ext} from ${versions//$'\n'/ }"
+done
+super "DROP DATABASE updates"
+echo "extension_update_owners=PASS"
+
 # Property 5, per extension: a database that uses one extension, its owner's
 # complete logical export, and the same ordinary owner's restore into a new
 # database. Never delete a fixture to make its restore pass.

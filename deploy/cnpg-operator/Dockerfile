@@ -12,6 +12,10 @@
 # extensions and actionable per-extension failures under the
 # `extension-upgrade` logger, and replaces the major-upgrade Job's unreachable
 # PGDATA instruction.
+# Each update runs in one transaction that the routines and operators a
+# database owner made in the extension's schemas are kept out of, and ends with
+# the image's own after-create script (deploy/pg-operand/extwlist), so the
+# extension's objects have the owners CREATE EXTENSION gives them there.
 #
 # patches/0003-instance-carry-pg-ivm-immvs-across-major-upgrade.patch keeps
 # pg_ivm's incrementally maintainable materialized views maintained through an
