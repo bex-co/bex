@@ -84,8 +84,12 @@ func (m *missMarks) take(key string) bool {
 
 // takeMissMark reports whether r is a HEAD of a requestPath of site marked by
 // an answer since its last such HEAD, clearing the mark; any other request of
-// the missing path marks it.
+// the missing path marks it, but one with an Upgrade, which Render's CDN does
+// not read (captured 2026-12-30, w8-routine/580).
 func (h *Handler) takeMissMark(r *http.Request, site Site, requestPath string) bool {
+	if r.Header.Get("Upgrade") != "" {
+		return false
+	}
 	key := site.cacheKey(requestPath)
 	if r.Method == http.MethodHead && h.missMarks.take(key) {
 		return true

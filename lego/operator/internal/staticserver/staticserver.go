@@ -800,7 +800,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	hdr := w.Header()
 	servedType := contentType(servedPath, obj.ContentType)
 	setFileHeaders(hdr, site, requestPath, servedType, obj)
-	hdr.Set(cachepolicy.StatusHeader, fileCacheStatus(obj.cached, hdr))
+	hdr.Set(cachepolicy.StatusHeader, fileCacheStatus(obj.cached && r.Header.Get("Upgrade") == "", hdr))
 	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
 	class := encodingCandidate(hdr)
 

@@ -64,8 +64,16 @@ func TestEveryAnswerReadsRendersCacheStatus(t *testing.T) {
 		{http.MethodHead, "/favicon.ico", nil, 200, "MISS"},
 		{http.MethodGet, "/favicon.ico", http.Header{"Range": {"bytes=0-3"}}, 206, "HIT"},
 		{http.MethodGet, "/app/deep/link", nil, 200, "HIT"},
+		// w8-routine/580: Render's CDN answers no request with an Upgrade
+		// from its stored copy, which still answers the next.
+		{http.MethodGet, "/", http.Header{"Upgrade": {"websocket"}}, 200, "MISS"},
+		{http.MethodHead, "/", http.Header{"Upgrade": {"foo"}}, 200, "MISS"},
+		{http.MethodGet, "/", nil, 200, "HIT"},
+		{http.MethodGet, "/missing.png", http.Header{"Upgrade": {"foo"}}, 404, "BYPASS"},
+		{http.MethodPost, "/", http.Header{"Upgrade": {"foo"}}, 200, "DYNAMIC"},
 		{http.MethodHead, "/missing.png", nil, 404, "BYPASS"},
 		{http.MethodGet, "/missing.png", nil, 404, "BYPASS"},
+		{http.MethodHead, "/missing.png", http.Header{"Upgrade": {"foo"}}, 404, "BYPASS"},
 		{http.MethodHead, "/missing.png", nil, 404, "MISS"},
 		{http.MethodHead, "/missing.png", nil, 404, "BYPASS"},
 		{http.MethodGet, "/old", nil, 301, "BYPASS"},

@@ -28,10 +28,12 @@ import (
 // Every answer the static server sends reports how Render's CDN would have
 // answered it, in CF-Cache-Status (w4/m703, captured on Render's static sites
 // 2026-11-27): a published file reads MISS when this request fetched it from
-// the origin and HIT when it came from the pod's cache; the empty 200 for a
-// path that is not UTF-8 or too long reads MISS (serveEmptyMiss); any other
-// answer to a GET or HEAD, a missing file's 404 (its 404.html page too), a
-// route redirect, an error and the suspended site's 503, reads BYPASS, but a
+// the origin and HIT when it came from the pod's cache, but MISS to any request
+// with an Upgrade, "websocket" or another protocol, which Render's CDN never
+// answers from a stored copy (captured 2026-12-30, w8-routine/580); the empty
+// 200 for a path that is not UTF-8 or too long reads MISS (serveEmptyMiss); any
+// other answer to a GET or HEAD, a missing file's 404 (its 404.html page too),
+// a route redirect, an error and the suspended site's 503, reads BYPASS, but a
 // HEAD of a missing path an answer has marked MISS (takeMissMark); and an
 // answer to any other method, or one an external rewrite fetched elsewhere,
 // DYNAMIC.
