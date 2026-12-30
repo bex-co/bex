@@ -700,7 +700,9 @@ func (orderSite) Resolve(string) (staticserver.Site, bool) {
 // Port 80's redirect lists Vary ahead of Location, and to a HEAD after
 // cf-cache-status, as eight static sites' did on 2026-12-29 (w8-routine/549);
 // to the first HEAD of a path it names its body's Content-Length too, and to
-// the next none (w8-routine/556). Opt-in: needs Docker.
+// the next none (w8-routine/556). A request with an Upgrade reads a stored file
+// as one just fetched, and port 80's redirect with no Vary and its length to
+// every HEAD (w8-routine/580). Opt-in: needs Docker.
 func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of a static site's answers on the deployed Traefik build")
@@ -751,6 +753,9 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat(chunked, []string{"Cache-Control"}, compressed, []string{"cf-cache-status", "CF-RAY"})},
 		{"a stylesheet, revalidated, decoded", tlsBase, request("GET /app.css HTTP/1.1", "X-Aged-Copy: 1\r\n"),
 			slices.Concat(chunked, []string{"cache-control"}, compressed, []string{"cf-cache-status", "CF-RAY"})},
+		// vue.onrender.com's page to an Upgrade, between two HITs.
+		{"a stored stylesheet, to an Upgrade", tlsBase, request("GET /app.css HTTP/1.1", "Upgrade: websocket\r\n"),
+			slices.Concat(chunked, []string{"Cache-Control", "cf-cache-status", "Etag", "Last-Modified", "Rndr-Id", "Server", "Strict-Transport-Security", "Vary", "Vary", "X-Content-Type-Options", "CF-RAY"})},
 		// The site's own answers, with no Server of its origin's.
 		{"a route redirect", tlsBase, request("GET /old/page HTTP/1.1", ""),
 			slices.Concat(sized, []string{"location", "rndr-id", "vary", "cf-cache-status", "Server", "CF-RAY"})},
@@ -763,6 +768,10 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat(sized, []string{"Vary", "Location", "cf-cache-status", "Server", "CF-RAY"})},
 		{"port 80's 301 to a HEAD after a GET", base, request("HEAD / HTTP/1.1", ""),
 			[]string{"Date", "Content-Type", "Connection", "Location", "cf-cache-status", "Vary", "Server", "CF-RAY"}},
+		{"port 80's 301 to an Upgrade", base, request("GET / HTTP/1.1", "Upgrade: foo\r\n"),
+			slices.Concat(sized, []string{"Location", "cf-cache-status", "Server", "CF-RAY"})},
+		{"port 80's 301 to an Upgrade's HEAD after a GET", base, request("HEAD / HTTP/1.1", "Upgrade: foo\r\n"),
+			slices.Concat(sized, []string{"Location", "cf-cache-status", "Server", "CF-RAY"})},
 		{"port 80's 301 to a path's first HEAD", base, request("HEAD /first-556 HTTP/1.1", ""),
 			slices.Concat(sized, []string{"Location", "cf-cache-status", "Vary", "Server", "CF-RAY"})},
 		{"port 80's 301 to its next HEAD", base, request("HEAD /first-556?q=1 HTTP/1.1", ""),

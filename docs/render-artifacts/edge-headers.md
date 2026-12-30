@@ -926,7 +926,7 @@ So Cloudflare's cache does not see a request with an `Upgrade`. What a client re
 
 - With no extension a WebSocket's bytes go out as the app writes them, so an app that compressed on bex until 2026-12-30 sends, and is billed for, more bytes, as on Render, and saves its compressor's memory and CPU.
 - A handshake on Render also carries `Render-Cf-Start-Time-Sec`, `Render-Cf-Start-Time-Msec`, `X-Render-As-Num`, `X-Render-Threat-Score` and `X-Render-Verified-Bot`, which no other request's app reads and Render documents nowhere. bex sends none, as it sends no `render-proxy-ttl`.
-- A `304` to an `Upgrade` lists its `X-Content-Type-Options` after its `Vary` on Render and ahead of it on bex.
+- A `304` to an `Upgrade`, or of any file Render's cache has not stored, lists its `X-Content-Type-Options` after its `Vary` on Render and ahead of it on bex ([w8-routine/583](../../.pm/w8-routine/583.md)).
 - 257 to 500 fields of `proxy-connection` over HTTP/2, a field no client may send there, are served on bex.
 
 ### A request's host (w8-routine/573)
