@@ -964,12 +964,62 @@ func (r *Reconciler) recordCanceledPreDeploy(ctx context.Context, appID string, 
 // records none.
 func (r *Reconciler) recordCronRunFactsWithImage(ctx context.Context, appID string, runs []appv1alpha1.CronRun, defaultImage string) {
 	var facts []ServiceEventFact
-	for _, run := range runs {
+	for _, run := range cronRunsInOrder(runs) {
 		facts = append(facts, cronRunFactsWithImage(appID, run, defaultImage)...)
 	}
 	if err := r.Store.InsertServiceEventFacts(ctx, facts); err != nil {
 		log.Printf("controlplane: record cron-run facts for %s: %v", appID, err)
 	}
+}
+
+// cronRunFactStep is how far a run's fact is held after the one it follows in
+// the same second: the least the events feed tells apart.
+const cronRunFactStep = time.Microsecond
+
+// cronRunsInOrder is runs oldest first, with the moments that share a second in
+// the order they happened (w3-routine/336). Kubernetes stamps a Job's start in
+// whole seconds, so a run that waited for another starts at that run's ending,
+// or before it when a cancel stamped the ending to the nanosecond, and the feed
+// read such a pair in the order of the two Jobs' names. So a start is held just
+// after the ending it shares a second with, and an ending just after its own
+// run's start. A fact is recorded once: the feed's order, its cursors and the
+// facts already stored stay as they are.
+func cronRunsInOrder(runs []appv1alpha1.CronRun) []appv1alpha1.CronRun {
+	out := CronRunsOldestFirst(runs)
+	// hold puts *stamp, the moment at, just after last when they share a second
+	// and at is not already the later.
+	hold := func(stamp *string, at, last time.Time) time.Time {
+		if at.IsZero() || at.After(last) || !at.Truncate(time.Second).Equal(last.Truncate(time.Second)) {
+			return at
+		}
+		at = last.Truncate(cronRunFactStep).Add(cronRunFactStep)
+		*stamp = at.Format(time.RFC3339Nano)
+		return at
+	}
+	var ended time.Time // the last ending so far
+	for i := range out {
+		started, finished := cronRunMoments(out[i])
+		started = hold(&out[i].StartedAt, started, ended)
+		finished = hold(&out[i].FinishedAt, finished, started)
+		if finished.After(ended) {
+			ended = finished
+		}
+	}
+	return out
+}
+
+// recordedCronRunStart and recordedCronRunEnd read a run's moments back from its
+// facts as status.runs gave them, without what cronRunsInOrder held them by: a
+// Job's start is always in whole seconds, and so is an ending within a few
+// steps of one.
+func recordedCronRunStart(at time.Time) time.Time { return at.UTC().Truncate(time.Second) }
+
+func recordedCronRunEnd(at time.Time) time.Time {
+	at = at.UTC()
+	if whole := at.Truncate(time.Second); at.Sub(whole) < 10*cronRunFactStep {
+		return whole
+	}
+	return at
 }
 
 // cronRunFactsWithImage projects one observed cron run into append-only facts:

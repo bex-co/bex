@@ -637,6 +637,59 @@ func TestCronRunEndedFactCarriesWhyTheRunFailed(t *testing.T) {
 	}
 }
 
+// Moments of two runs that share a second are put in the order they happened,
+// a microsecond apart, and no other moment moves (w3-routine/336).
+func TestCronRunsInOrderHoldsAMomentAfterTheOneItFollows(t *testing.T) {
+	run := func(name, status, started, finished string) appv1alpha1.CronRun {
+		full := func(clock string) string {
+			if clock == "" {
+				return ""
+			}
+			return "2026-12-30T13:" + clock + "Z"
+		}
+		return appv1alpha1.CronRun{Name: name, Status: status, StartedAt: full(started), FinishedAt: full(finished)}
+	}
+	const running, succeeded, canceled = appv1alpha1.CronRunRunning, appv1alpha1.CronRunSucceeded, appv1alpha1.CronRunCanceled
+	for _, c := range []struct {
+		name       string
+		runs, want []appv1alpha1.CronRun
+	}{
+		{"a second apart", []appv1alpha1.CronRun{run("b", running, "15:37", ""), run("a", succeeded, "14:06", "15:36")},
+			[]appv1alpha1.CronRun{run("a", succeeded, "14:06", "15:36"), run("b", running, "15:37", "")}},
+		{"within one second", []appv1alpha1.CronRun{run("b", running, "15:36", ""), run("a", succeeded, "14:06", "15:36")},
+			[]appv1alpha1.CronRun{run("a", succeeded, "14:06", "15:36"), run("b", running, "15:36.000001", "")}},
+		{"after a cancel stamped to the nanosecond", []appv1alpha1.CronRun{run("b", running, "15:36", ""), run("a", canceled, "14:06", "15:36.345678901")},
+			[]appv1alpha1.CronRun{run("a", canceled, "14:06", "15:36.345678901"), run("b", running, "15:36.345679", "")}},
+		{"after a run canceled before it started", []appv1alpha1.CronRun{run("b", running, "15:36", ""), run("a", canceled, "", "15:36.5")},
+			[]appv1alpha1.CronRun{run("a", canceled, "", "15:36.5"), run("b", running, "15:36.500001", "")}},
+		{"a run over within its second, between two others", []appv1alpha1.CronRun{run("c", running, "15:36", ""), run("b", succeeded, "15:36", "15:36"), run("a", succeeded, "14:06", "15:36")},
+			[]appv1alpha1.CronRun{run("a", succeeded, "14:06", "15:36"), run("b", succeeded, "15:36.000001", "15:36.000002"), run("c", running, "15:36.000003", "")}},
+		{"an ending not recorded yet holds nothing", []appv1alpha1.CronRun{run("b", running, "15:36", ""), run("a", running, "14:06", "15:36")},
+			[]appv1alpha1.CronRun{run("a", running, "14:06", "15:36"), run("b", running, "15:36", "")}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			given := slices.Clone(c.runs)
+			got := cronRunsInOrder(c.runs)
+			if !slices.Equal(got, c.want) {
+				t.Errorf("runs = %+v\nwant %+v", got, c.want)
+			}
+			if !slices.Equal(c.runs, given) {
+				t.Errorf("the status's own runs became %+v", c.runs)
+			}
+			// What a fact was held by reads back as the operator's moment.
+			for _, held := range got {
+				i := slices.IndexFunc(given, func(r appv1alpha1.CronRun) bool { return r.Name == held.Name })
+				if at, ok := parseObservedTime(held.StartedAt); ok && recordedCronRunStart(at).Format(time.RFC3339Nano) != given[i].StartedAt {
+					t.Errorf("%s's start %s reads back %s, want %s", held.Name, held.StartedAt, recordedCronRunStart(at), given[i].StartedAt)
+				}
+				if at, ok := parseObservedTime(held.FinishedAt); ok && recordedCronRunEnd(at).Format(time.RFC3339Nano) != given[i].FinishedAt {
+					t.Errorf("%s's end %s reads back %s, want %s", held.Name, held.FinishedAt, recordedCronRunEnd(at), given[i].FinishedAt)
+				}
+			}
+		})
+	}
+}
+
 func TestRecordCronRunFactsIsIdempotentAcrossResyncAndRestart(t *testing.T) {
 	st := newMemStore()
 	run := appv1alpha1.CronRun{

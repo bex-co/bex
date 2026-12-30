@@ -30,6 +30,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // A cron job's run lines (w6/m1166). Render's cron job log opens each run
@@ -49,37 +50,65 @@ const (
 	cronRunCanceledLine = "==> Cron job run canceled"
 )
 
-// cronRunLines are the lines the cron job's run history has earned: each
-// run's started line at its Job's start and its ending at its finish, app
-// lines named by the run's public crr- id, with no instance. A run
+// cronRunLines are the lines the cron job's run history has earned, oldest
+// first: each run's started line at its Job's start and its ending at its
+// finish, app lines named by the run's public crr- id, with no instance. A run
 // that never started writes none. The operator keeps the newest runs alone
 // (status.runs), so a run it has let go of reads no line. A finish recorded in
 // whole seconds is held at the close of its second, so the run's own output,
 // which the kubelet stamps in nanoseconds, reads before it (as hookMoments
-// holds a hook's end).
+// holds a hook's end). A run waits for the one before it and its Job's start is
+// in whole seconds, so a start in the second that one ended in is held at that
+// ending's moment and listed after it (w3-routine/336).
 func cronRunLines(runs []appv1alpha1.CronRun) []LogEntry {
-	var out []LogEntry
-	for _, run := range runs {
+	var lines []LogEntry
+	var ended time.Time // the last ending so far, and whether it is held
+	var held bool
+	for _, run := range store.CronRunsOldestFirst(runs) {
 		started, err := time.Parse(time.RFC3339Nano, run.StartedAt)
 		if err != nil || run.Name == "" {
 			continue
 		}
 		id := ids.Derive(ids.CronRun, run.Name)
-		out = append(out, rolloutEntry(id, started, styled(renderlog.PlatformStep, cronRunStartedLine)))
+		at := started
+		if ended.After(started) && ended.Sub(started) < time.Second && !(held && mayWriteAsItStarts(run, started)) {
+			at = ended
+		}
+		start := rolloutEntry(id, at, styled(renderlog.PlatformStep, cronRunStartedLine))
+		if !at.Equal(started) {
+			// The id stays: a tail may have sent the start before the ending it
+			// follows was recorded.
+			start.idStamp = started.UTC().Format(time.RFC3339Nano)
+		}
+		lines = append(lines, start)
 		finished, err := time.Parse(time.RFC3339Nano, run.FinishedAt)
 		line := cronRunEnding(run)
 		if err != nil || line == "" {
 			continue
 		}
-		if finished.Nanosecond() == 0 {
+		held = finished.Nanosecond() == 0
+		if held {
 			finished = finished.Add(time.Second - time.Nanosecond)
 		}
 		if !finished.After(started) {
 			finished = started.Add(rolloutLineStep)
 		}
-		out = append(out, rolloutEntry(id, finished, line))
+		if finished.Before(at) {
+			finished = at
+		}
+		lines = append(lines, rolloutEntry(id, finished, line))
+		ended = finished
 	}
-	return out
+	sort.SliceStable(lines, func(i, j int) bool { return core.TimestampLess(lines[i].Timestamp, lines[j].Timestamp) })
+	return lines
+}
+
+// mayWriteAsItStarts reports whether run's container started in the second its
+// Job did. The run may then have written in it, so its started line stays
+// before that output, wherever the ending before it is held.
+func mayWriteAsItStarts(run appv1alpha1.CronRun, started time.Time) bool {
+	container, err := time.Parse(time.RFC3339Nano, run.ContainerStartedAt)
+	return err == nil && container.Unix() == started.Unix()
 }
 
 // cronRunEnding is the line a finished run closes with; "" while it runs. A
@@ -100,9 +129,10 @@ func cronRunEnding(run appv1alpha1.CronRun) string {
 }
 
 // CronRunSource lists a cron job's runs, as status.runs carried them, whose
-// started or finished line falls in [since, end] (a zero end is open): the
-// runs of at most limit of those lines, the oldest when forward, else the
-// newest. The resource key is the public crn- id, the store's app_id.
+// started or finished line falls in [since, end] (a zero end is open): those of
+// the oldest limit of these lines when forward, else of the newest, and maybe a
+// few runs beside them. The resource key is the public crn- id, the store's
+// app_id.
 type CronRunSource func(ctx context.Context, resource string, since, end time.Time, forward bool, limit int) ([]appv1alpha1.CronRun, error)
 
 // cronRunsRead is a cron job's runs whose lines a windowed read of q can

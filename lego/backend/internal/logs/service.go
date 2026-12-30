@@ -232,8 +232,9 @@ type LogEntry struct {
 	// idStamp is the moment logID names the line by when it is not Timestamp:
 	// a verdict held after its build's last line is named by its close
 	// (closeAfterBuild), and a rollout line held after a first exit's verdict
-	// by its moment without the verdict (rolloutLines, w6/m772). "" for
-	// every other line.
+	// by its moment without the verdict (rolloutLines, w6/m772), and a cron
+	// run's start held after another run's ending by the start its Job has
+	// (cronRunLines, w3-routine/336). "" for every other line.
 	idStamp string
 	// idOwner is the deploy, or the cron run, a platform line belongs to,
 	// which names it in logID before its labels do: a rollout line names no

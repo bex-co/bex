@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -152,9 +153,10 @@ func TestPGCronRunsOverlappingWindow(t *testing.T) {
 }
 
 // w6/393: a log read's window rebuilds, as status.runs carried them, the runs
-// whose run line falls in it: a run whole when one of its lines does, an end
-// in whole seconds judged at the close of its second, as cronRunLines writes
-// it, the window's limit read from the end its direction names.
+// whose run line falls in it: a run whole when one of its lines does, one that
+// ended in the second before the window with them, as cronRunLines holds an
+// ending to the close of its second, and the window's limit read from the end
+// its direction names, with at most the few runs beside it.
 func TestPGCronRunsBetweenRebuildsTheRunsALogWindowHolds(t *testing.T) {
 	s, ctx := newBillingTestStore(t)
 	_, appID := seedDiskApp(t, ctx, s)
@@ -216,26 +218,169 @@ func TestPGCronRunsBetweenRebuildsTheRunsALogWindowHolds(t *testing.T) {
 	for _, c := range []struct {
 		name       string
 		since, end time.Duration
-		forward    bool
-		limit      int
 		want       []string
 	}{
-		{"its end held into a window opening within its second", 6*time.Second + 500*time.Millisecond, 50 * time.Second, true, 100, []string{"web-29960000"}},
-		{"a window opening after that second", 7 * time.Second, 50 * time.Second, true, 100, nil},
-		{"a window closing on its start", -time.Minute, 0, true, 100, []string{"web-29960000"}},
-		{"a window closing within its end's second", time.Second, 6*time.Second + 500*time.Millisecond, true, 100, nil},
-		{"the oldest line", -time.Hour, time.Hour, true, 1, []string{"web-29960000"}},
-		{"the oldest three lines", -time.Hour, time.Hour, true, 3, []string{"web-29960000", "web-29960001"}},
-		{"the newest line", -time.Hour, time.Hour, false, 1, []string{"web-29960004"}},
-		{"the newest three lines", -time.Hour, time.Hour, false, 3, []string{"web-manual-1766570580", "web-29960004"}},
+		{"its end held into a window opening within its second", 6*time.Second + 500*time.Millisecond, 50 * time.Second, []string{"web-29960000"}},
+		{"a window opening after that second", 7*time.Second + time.Millisecond, 50 * time.Second, nil},
+		{"a window closing on its start", -time.Minute, 0, []string{"web-29960000"}},
+		{"a window closing before its start", -time.Minute, -time.Millisecond, nil},
 	} {
-		if got := names(between(hour.Add(c.since), hour.Add(c.end), c.forward, c.limit)); !slices.Equal(got, c.want) {
-			t.Errorf("%s = %v, want %v", c.name, got, c.want)
+		for _, forward := range []bool{true, false} {
+			if got := names(between(hour.Add(c.since), hour.Add(c.end), forward, 100)); !slices.Equal(got, c.want) {
+				t.Errorf("%s, forward %v = %v, want %v", c.name, forward, got, c.want)
+			}
 		}
 	}
 	if got := between(hour.Add(-time.Hour), time.Time{}, true, 0); got != nil {
 		t.Errorf("a zero limit = %v, want none", names(got))
 	}
+
+	// Forty runs, each started in the second the one before it ended. A read
+	// holds the runs of its limit's lines from its own end, and a few beside.
+	var chain []appv1alpha1.CronRun
+	for i := range 40 {
+		chain = append(chain, appv1alpha1.CronRun{Name: fmt.Sprintf("web-%d", 29970000+i), Status: appv1alpha1.CronRunSucceeded,
+			StartedAt: at(time.Hour + time.Duration(i)*time.Minute), FinishedAt: at(time.Hour + time.Duration(i+1)*time.Minute)})
+	}
+	(&Reconciler{Store: s}).recordCronRunFactsWithImage(ctx, appID, chain, "")
+	for _, limit := range []int{1, 2, 3, 4, 7} {
+		most := limit/2 + 1 + 8 // a run has two lines
+		oldest := between(hour.Add(time.Hour), time.Time{}, true, limit)
+		if n := len(oldest); n < limit/2+1 || n > most || !reflect.DeepEqual(oldest, chain[:n]) {
+			t.Errorf("the oldest %d lines' runs = %v, want the first %d to %d", limit, names(oldest), limit/2+1, most)
+		}
+		newest := between(hour.Add(time.Hour), time.Time{}, false, limit)
+		if n := len(newest); n < limit/2+1 || n > most || !reflect.DeepEqual(newest, chain[len(chain)-n:]) {
+			t.Errorf("the newest %d lines' runs = %v, want the last %d to %d", limit, names(newest), limit/2+1, most)
+		}
+	}
+}
+
+// w3-routine/336: a run that waited for another starts in the second that one
+// ends, and both moments are in whole seconds. Events lists the start after the
+// ending whatever the two Jobs are called, all at once or one row at a time,
+// and a resync or a run's later ending moves nothing. The rows a version before
+// this one stored at one moment keep their order, so a cursor it handed out
+// still reads each row after it once.
+func TestPGTouchingCronRunsAreListedInTheOrderTheyRan(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	rec := &Reconciler{Store: s}
+	base := time.Date(2026, 12, 30, 13, 14, 6, 0, time.UTC)
+	touch := base.Add(90 * time.Second)
+	stamp := func(at time.Time) string { return at.Format(time.RFC3339Nano) }
+	filter := ServiceEventFilter{FactTypes: []string{string(EventFactCronRunStarted), string(EventFactCronRunEnded)}, Limit: 100}
+	list := func(tenantID, appID string, f ServiceEventFilter) []ServiceEventRow {
+		t.Helper()
+		rows, err := s.ListServiceEvents(ctx, appID, tenantID, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	keys := func(appID string, rows []ServiceEventRow) []string {
+		out := make([]string, len(rows))
+		for i, r := range rows {
+			out[i] = strings.TrimPrefix(r.Key, "fact:cron:"+appID+":")
+		}
+		return out
+	}
+	paged := func(tenantID, appID string, after ServiceEventRow) []ServiceEventRow {
+		t.Helper()
+		var out []ServiceEventRow
+		f := filter
+		f.Limit, f.AfterAt, f.AfterKey = 1, after.At, after.Key
+		for range 20 {
+			rows := list(tenantID, appID, f)
+			if len(rows) == 0 {
+				return out
+			}
+			out = append(out, rows...)
+			f.AfterAt, f.AfterKey = rows[0].At, rows[0].Key
+		}
+		t.Fatal("paging one row at a time does not end")
+		return nil
+	}
+
+	for _, c := range []struct {
+		name          string
+		first, second string
+		status        string
+		finished      time.Time
+	}{
+		{"the later run's name sorts last", "web-29960000", "web-29960001", appv1alpha1.CronRunSucceeded, touch},
+		{"the later run's name sorts first", "web-manual-1767100000", "web-29960001", appv1alpha1.CronRunSucceeded, touch},
+		{"a cancel within the second, the later run's name last", "web-29960000", "web-manual-1767100000", appv1alpha1.CronRunCanceled, touch.Add(345678901)},
+		{"a cancel within the second, the later run's name first", "web-manual-1767100000", "web-29960001", appv1alpha1.CronRunCanceled, touch.Add(345678901)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tenantID, appID := seedDiskApp(t, ctx, s)
+			first := appv1alpha1.CronRun{Name: c.first, Status: appv1alpha1.CronRunRunning, StartedAt: stamp(base)}
+			rec.recordCronRunFactsWithImage(ctx, appID, []appv1alpha1.CronRun{first}, "")
+			first.Status, first.FinishedAt = c.status, stamp(c.finished)
+			second := appv1alpha1.CronRun{Name: c.second, Status: appv1alpha1.CronRunRunning, StartedAt: stamp(touch)}
+			// status.runs lists the newest first.
+			rec.recordCronRunFactsWithImage(ctx, appID, []appv1alpha1.CronRun{second, first}, "")
+			want := []string{c.second + ":started", c.first + ":ended", c.first + ":started"}
+			if got := keys(appID, list(tenantID, appID, filter)); !slices.Equal(got, want) {
+				t.Fatalf("events = %v, want %v", got, want)
+			}
+			second.Status, second.FinishedAt = appv1alpha1.CronRunSucceeded, stamp(touch.Add(90*time.Second))
+			for range 2 {
+				rec.recordCronRunFactsWithImage(ctx, appID, []appv1alpha1.CronRun{second, first}, "")
+			}
+			want = slices.Insert(want, 0, c.second+":ended")
+			all := list(tenantID, appID, filter)
+			if got := keys(appID, all); !slices.Equal(got, want) {
+				t.Fatalf("events after a resync = %v, want %v", got, want)
+			}
+			if got := keys(appID, paged(tenantID, appID, ServiceEventRow{})); !slices.Equal(got, want) {
+				t.Errorf("events one at a time = %v, want %v", got, want)
+			}
+			for _, r := range all {
+				if at := r.At.Truncate(time.Second); !at.Equal(base) && !at.Equal(touch) && !at.Equal(touch.Add(90*time.Second)) {
+					t.Errorf("%s is at %s, want the second the run started or ended in", r.Key, r.At)
+				}
+			}
+
+			// The runs read back from their facts carry the moments the operator
+			// recorded, and the times the runs list and the meter read.
+			recorded := []appv1alpha1.CronRun{first, second}
+			got, err := s.CronRunsBetween(ctx, appID, base, time.Time{}, true, 100)
+			if err != nil || len(got) != 2 {
+				t.Fatalf("runs read back = %+v (%v), want two", got, err)
+			}
+			for i, run := range got {
+				finished, _ := time.Parse(time.RFC3339Nano, recorded[i].FinishedAt)
+				if run.StartedAt != recorded[i].StartedAt || run.FinishedAt != stamp(finished.Truncate(time.Microsecond)) {
+					t.Errorf("run %d reads back %s to %s, want %s to %s", i, run.StartedAt, run.FinishedAt, recorded[i].StartedAt, recorded[i].FinishedAt)
+				}
+			}
+		})
+	}
+
+	t.Run("rows stored before", func(t *testing.T) {
+		tenantID, appID := seedDiskApp(t, ctx, s)
+		older := appv1alpha1.CronRun{Name: "web-manual-1767100000", Status: appv1alpha1.CronRunSucceeded, StartedAt: stamp(base), FinishedAt: stamp(touch)}
+		newer := appv1alpha1.CronRun{Name: "web-29960001", Status: appv1alpha1.CronRunRunning, StartedAt: stamp(touch)}
+		if err := s.InsertServiceEventFacts(ctx, slices.Concat(cronRunFactsWithImage(appID, newer, ""), cronRunFactsWithImage(appID, older, ""))); err != nil {
+			t.Fatal(err)
+		}
+		before := list(tenantID, appID, filter)
+		if len(before) != 3 || !before[0].At.Equal(before[1].At) {
+			t.Fatalf("stored rows = %v, want three, two at one moment", keys(appID, before))
+		}
+		// This version observes the same runs, then the second one's end.
+		newer.Status, newer.FinishedAt = appv1alpha1.CronRunSucceeded, stamp(touch.Add(90*time.Second))
+		rec.recordCronRunFactsWithImage(ctx, appID, []appv1alpha1.CronRun{newer, older}, "")
+		if got, want := keys(appID, list(tenantID, appID, filter)[1:]), keys(appID, before); !slices.Equal(got, want) {
+			t.Errorf("the stored rows read %v after a resync, want %v", got, want)
+		}
+		for i, handedOut := range before {
+			if got, want := keys(appID, paged(tenantID, appID, handedOut)), keys(appID, before[i+1:]); !slices.Equal(got, want) {
+				t.Errorf("a cursor on row %d reads %v, want %v", i, got, want)
+			}
+		}
+	})
 }
 
 // Facts from before migration 0141 carry no run_id; 0245 derives it in SQL. It

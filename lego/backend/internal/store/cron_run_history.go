@@ -17,9 +17,11 @@ limitations under the License.
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,10 +55,37 @@ type CronRunHistory interface {
 	CronRunRecord(ctx context.Context, appID, runID string) (CronRunRecord, bool, error)
 	// CronRunsBetween rebuilds, as status.runs carried them, the runs whose
 	// started or finished line falls in a log read's window [since, end] (a
-	// zero end is open): the runs of at most limit of those lines, the oldest
-	// when forward, else the newest. A log read writes the run lines of the
-	// runs status has let go of from these (w6/393).
+	// zero end is open): those of the oldest limit of these lines when forward,
+	// else of the newest, and maybe a few runs beside them, so the caller judges
+	// each line by its window. A log read writes the run lines of the runs
+	// status has let go of from these (w6/393).
 	CronRunsBetween(ctx context.Context, appID string, since, end time.Time, forward bool, limit int) ([]appv1alpha1.CronRun, error)
+}
+
+// CronRunsOldestFirst is a copy of a cron job's runs in the order they ran. No
+// two overlap, so of the runs that started in one second the first to end ran
+// first, and one still running ran last.
+func CronRunsOldestFirst(runs []appv1alpha1.CronRun) []appv1alpha1.CronRun {
+	stillRunning := time.Unix(1<<40, 0)
+	out := slices.Clone(runs)
+	slices.SortStableFunc(out, func(a, b appv1alpha1.CronRun) int {
+		aStarted, aFinished := cronRunMoments(a)
+		bStarted, bFinished := cronRunMoments(b)
+		return cmp.Or(
+			cmp.Or(aStarted, aFinished).Truncate(time.Second).Compare(cmp.Or(bStarted, bFinished).Truncate(time.Second)),
+			cmp.Or(aFinished, stillRunning).Compare(cmp.Or(bFinished, stillRunning)),
+		)
+	})
+	return out
+}
+
+// cronRunMoments are when run started and ended, zero for one it has not.
+func cronRunMoments(run appv1alpha1.CronRun) (started, finished time.Time) {
+	started, _ = parseObservedTime(run.StartedAt)
+	if appv1alpha1.CronRunStatusTerminal(run.Status) {
+		finished, _ = parseObservedTime(run.FinishedAt)
+	}
+	return started, finished
 }
 
 // cronRunEffectiveStartSQL chooses the run's app container start when tracked
@@ -130,16 +159,17 @@ WHERE a.app_id = $1 AND a.run_id = $2 AND a.run_id <> ''
 ORDER BY (a.fact_type = 'cron_job_run_ended') DESC
 LIMIT 1`
 
-// cronRunsBetweenFormat reads the run facts whose log line falls in a read's
-// window [$2, $3] by the app_at index, at most $4 of them from the end %[1]s
-// orders first, then each one's run whole, its two facts by primary key, so
-// a run with one fact outside the window still reads both. A run's line is
-// written at its fact's instant, except that an end in whole seconds is held
-// to the close of its second, after the run's own output (cronRunLines,
-// lego/backend/internal/logs): such an end a second before the window opens
-// still writes a line in it, and one in the window's last second does not.
-// The open upper bound is 'infinity' rather than an OR, which a generic plan
-// would keep as a filter instead of an index bound.
+// cronRunsBetweenFormat reads the run facts whose log line can fall in a read's
+// window [$2, $3] by the app_at index, $4 of them and a few more from the end
+// %[1]s orders first, then each one's run whole, its two facts by primary key,
+// so a run with one fact outside the window still reads both. The log read
+// places the lines (cronRunLines, lego/backend/internal/logs) and keeps those
+// in its window. A line can be held to the close of its fact's second, a start
+// by the ending of another run in it, so a fact a second before the window opens
+// can still write a line in it. The few more, past any one second's facts at
+// each end, make up for those that do not and bring the ending that holds a
+// start the limit falls on. The open upper bound is 'infinity' rather than an
+// OR, which a generic plan would keep as a filter instead of an index bound.
 const cronRunsBetweenFormat = `
 WITH hit AS MATERIALIZED (
   SELECT f.source_key, f.fact_type
@@ -147,17 +177,14 @@ WITH hit AS MATERIALIZED (
   WHERE f.app_id = $1
     AND f.fact_type IN ('` + string(EventFactCronRunStarted) + `', '` + string(EventFactCronRunEnded) + `')
     AND f.at >= $2::timestamptz - interval '1 second' AND f.at <= COALESCE($3::timestamptz, 'infinity')
-    AND CASE WHEN f.fact_type = '` + string(EventFactCronRunEnded) + `' AND f.at = date_trunc('second', f.at)
-          THEN f.at + interval '1 second' - interval '1 microsecond' ELSE f.at END
-        BETWEEN $2 AND COALESCE($3::timestamptz, 'infinity')
   ORDER BY f.at %[1]s, f.source_key %[1]s
-  LIMIT $4
+  LIMIT $4 + 8
 ), run AS (
   SELECT DISTINCT left(h.source_key, -length(CASE h.fact_type
     WHEN '` + string(EventFactCronRunStarted) + `' THEN ':` + cronRunStarted + `' ELSE ':` + cronRunEnded + `' END)) AS key
   FROM hit h
 )
-SELECT r.key, s.at, e.at, COALESCE(e.status, ''), COALESCE(e.reason_code, ''), e.exit_code
+SELECT r.key, s.at, e.at, e.container_started_at, COALESCE(e.status, ''), COALESCE(e.reason_code, ''), e.exit_code
 FROM run r
 LEFT JOIN service_event_facts s ON s.source_key = r.key || ':` + cronRunStarted + `'
 LEFT JOIN service_event_facts e ON e.source_key = r.key || ':` + cronRunEnded + `'
@@ -188,20 +215,23 @@ func (s *PGStore) CronRunsBetween(ctx context.Context, appID string, since, end 
 	var out []appv1alpha1.CronRun
 	for rows.Next() {
 		var (
-			key, status, reason string
-			started, finished   *time.Time
-			exitCode            *int32
+			key, status, reason          string
+			started, finished, container *time.Time
+			exitCode                     *int32
 		)
-		if err := rows.Scan(&key, &started, &finished, &status, &reason, &exitCode); err != nil {
+		if err := rows.Scan(&key, &started, &finished, &container, &status, &reason, &exitCode); err != nil {
 			return nil, err
 		}
 		run := appv1alpha1.CronRun{Name: strings.TrimPrefix(key, "cron:"+appID+":"), Status: cronRunStatus(status),
 			FailureReason: cronRunFailureReason(reason), ExitCode: exitCode}
 		if started != nil {
-			run.StartedAt = started.UTC().Format(time.RFC3339Nano)
+			run.StartedAt = recordedCronRunStart(*started).Format(time.RFC3339Nano)
 		}
 		if finished != nil {
-			run.FinishedAt = finished.UTC().Format(time.RFC3339Nano)
+			run.FinishedAt = recordedCronRunEnd(*finished).Format(time.RFC3339Nano)
+		}
+		if container != nil {
+			run.ContainerStartedAt = container.UTC().Format(time.RFC3339Nano)
 		}
 		out = append(out, run)
 	}
@@ -324,9 +354,9 @@ func scanCronRunRecord(row pgx.Row, appID string) (CronRunRecord, error) {
 		return CronRunRecord{}, err
 	}
 	if startedAt != nil {
-		rec.StartedAt = startedAt.UTC()
+		rec.StartedAt = recordedCronRunStart(*startedAt)
 	}
-	rec.FinishedAt = rec.FinishedAt.UTC()
+	rec.FinishedAt = recordedCronRunEnd(rec.FinishedAt)
 	rec.Name = strings.TrimSuffix(strings.TrimPrefix(key, "cron:"+appID+":"), ":"+cronRunEnded)
 	return rec, nil
 }

@@ -839,3 +839,199 @@ func TestACronJobsAppTailSendsEachRunAsItRuns(t *testing.T) {
 		t.Fatalf("an ended run's tail sent %+v, want its ending once, labeled resource and type", got)
 	}
 }
+
+// A run that waited for another starts in the second that one ends. Both
+// moments are in whole seconds, so its started line is held after the other's
+// ending, and before its own output (w3-routine/336).
+func TestACronRunThatWaitedStartsAfterTheOneBeforeIt(t *testing.T) {
+	base := time.Date(2026, 12, 30, 13, 14, 6, 0, time.UTC)
+	touch := base.Add(90 * time.Second)
+	job := appv1alpha1.CronJobName("job")
+	stamp := func(at time.Time) string { return at.Format(time.RFC3339Nano) }
+	const firstOut, secondOut = "first run's output", "second run's output"
+	for _, c := range []struct {
+		name          string
+		first, second string // the runs' Job names
+		status        string
+		finished      time.Time // the first run's
+		container     time.Time // when the second run's container started
+		firstAt       time.Time // when each run wrote its line
+		secondAt      time.Time
+		want          []string
+	}{
+		{"two scheduled runs", job + "-29960000", job + "-29960001", appv1alpha1.CronRunSucceeded, touch, touch.Add(time.Second),
+			touch.Add(900 * time.Millisecond), touch.Add(1100 * time.Millisecond),
+			[]string{rendersRunStarted, firstOut, rendersRunSucceeded, rendersRunStarted, secondOut}},
+		{"a scheduled run after a manual one", job + "-manual-1", job + "-29960001", appv1alpha1.CronRunSucceeded, touch, time.Time{},
+			touch.Add(900 * time.Millisecond), touch.Add(1100 * time.Millisecond),
+			[]string{rendersRunStarted, firstOut, rendersRunSucceeded, rendersRunStarted, secondOut}},
+		{"a manual run after the one it canceled", job + "-29960000", job + "-manual-1", appv1alpha1.CronRunCanceled, touch.Add(345678901), touch,
+			touch.Add(300 * time.Millisecond), touch.Add(900 * time.Millisecond),
+			[]string{rendersRunStarted, firstOut, cronRunCanceledLine, rendersRunStarted, secondOut}},
+		// Nothing says which came first within the second: a start never reads
+		// after its own run's output.
+		{"a run whose container started in that second too", job + "-29960000", job + "-29960001", appv1alpha1.CronRunSucceeded, touch, touch,
+			touch.Add(100 * time.Millisecond), touch.Add(900 * time.Millisecond),
+			[]string{rendersRunStarted, rendersRunStarted, firstOut, secondOut, rendersRunSucceeded}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			first := appv1alpha1.CronRun{Name: c.first, Status: c.status, StartedAt: stamp(base), FinishedAt: stamp(c.finished)}
+			second := appv1alpha1.CronRun{Name: c.second, Status: appv1alpha1.CronRunRunning, StartedAt: stamp(touch)}
+			if !c.container.IsZero() {
+				second.ContainerStartedAt = stamp(c.container)
+			}
+			app, _ := cronApp(base)
+			app.Status.Runs = []appv1alpha1.CronRun{second, first} // newest first, as the operator keeps them
+			output := func(run, text string, at time.Time) fakeStream {
+				return fakeStream{
+					labels: map[string]string{"namespace": app.Namespace, "app": app.Name, "container": "app", "type": LogTypeApp, "pod": run + "-aaaaa", "level": "info"},
+					stamps: []int64{at.UnixNano()},
+					text:   func(int64) string { return text },
+				}
+			}
+			loki := newFrontendLoki(t, output(c.first, firstOut, c.firstAt), output(c.second, secondOut, c.secondAt))
+			svc := newService(nil, app)
+			svc.History = NewLokiSource(loki.srv.URL, loki.srv.Client())
+			start, end := base.Add(-time.Minute), base.Add(10*time.Minute)
+			all := rolloutREST(t, svc, cronLinesRes, stamp(start), stamp(end), nil)
+			if got := renderLogMessages(renderLogList{Logs: all}); !slices.Equal(got, c.want) {
+				t.Fatalf("the log reads %q\nwant %q", got, c.want)
+			}
+			// A held start keeps the id it has while nothing holds it.
+			seen := map[string]bool{}
+			for _, l := range all {
+				seen[l.ID] = true
+			}
+			for _, run := range app.Status.Runs {
+				if id := logID(cronRunLines([]appv1alpha1.CronRun{run})[0]); !seen[id] {
+					t.Errorf("the started line of %s alone has the id %q, which the log read does not", run.Name, id)
+				}
+			}
+			// One line at a time, either way, reads each line once.
+			for _, direction := range []string{DirectionForward, DirectionBackward} {
+				var paged []renderLog
+				from, to := stamp(start), stamp(end)
+				for range len(all) + 2 {
+					q := url.Values{"resource": {cronLinesRes}, "startTime": {from}, "endTime": {to}, "direction": {direction}, "limit": {"1"}}
+					rec := serveREST(svc, http.MethodGet, "/v1/logs?"+q.Encode())
+					var page renderLogList
+					if err := json.Unmarshal(rec.Body.Bytes(), &page); rec.Code != http.StatusOK || err != nil {
+						t.Fatalf("GET /v1/logs?%s = %d %s", q.Encode(), rec.Code, rec.Body)
+					}
+					paged = append(paged, page.Logs...)
+					if !page.HasMore {
+						break
+					}
+					from, to = page.NextStartTime, page.NextEndTime
+				}
+				if direction == DirectionBackward {
+					slices.Reverse(paged)
+				}
+				if got := renderLogMessages(renderLogList{Logs: paged}); !slices.Equal(got, c.want) {
+					t.Errorf("%s, one line at a time = %q\nwant %q", direction, got, c.want)
+				}
+			}
+		})
+	}
+}
+
+// Runs that start and end within one second read one after another, each with
+// its own ending, however the endings are stamped, and no ending holds a start
+// of another second (w3-routine/336).
+func TestCronRunLinesReadsEachRunOfASecondAfterTheOneBeforeIt(t *testing.T) {
+	base := time.Date(2026, 12, 30, 13, 15, 36, 0, time.UTC)
+	run := func(name, status string, started, finished time.Duration) appv1alpha1.CronRun {
+		return appv1alpha1.CronRun{Name: name, Status: status,
+			StartedAt: base.Add(started).Format(time.RFC3339Nano), FinishedAt: base.Add(finished).Format(time.RFC3339Nano)}
+	}
+	for _, c := range []struct {
+		name string
+		runs []appv1alpha1.CronRun // newest first, as the operator keeps them
+		want string                // each line's run, + its start and - its end
+	}{
+		{"each canceled", []appv1alpha1.CronRun{
+			run("a", appv1alpha1.CronRunCanceled, 0, 900*time.Millisecond),
+			run("c", appv1alpha1.CronRunCanceled, 0, 600*time.Millisecond),
+			run("b", appv1alpha1.CronRunCanceled, -time.Minute, 300*time.Millisecond),
+		}, "+b -b +c -c +a -a"},
+		{"each ended by itself", []appv1alpha1.CronRun{
+			run("a", appv1alpha1.CronRunFailed, 0, time.Second),
+			run("c", appv1alpha1.CronRunSucceeded, 0, 0),
+			run("b", appv1alpha1.CronRunSucceeded, -time.Minute, 0),
+		}, "+b -b +c -c +a -a"},
+		{"canceled in the second the one before ended by itself", []appv1alpha1.CronRun{
+			run("a", appv1alpha1.CronRunCanceled, 0, 600*time.Millisecond),
+			run("b", appv1alpha1.CronRunSucceeded, -time.Minute, 0),
+		}, "+b -b +a -a"},
+		{"started before the other's last second", []appv1alpha1.CronRun{
+			run("a", appv1alpha1.CronRunSucceeded, -time.Second, time.Minute),
+			run("b", appv1alpha1.CronRunCanceled, -time.Minute, 600*time.Millisecond),
+		}, "+b +a -b -a"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			names := map[string]string{}
+			for _, r := range c.runs {
+				names[ids.Derive(ids.CronRun, r.Name)] = r.Name
+			}
+			var got []string
+			for _, l := range cronRunLines(c.runs) {
+				sign := "-"
+				if l.Message == rendersRunStarted {
+					sign = "+"
+				}
+				got = append(got, sign+names[l.idOwner])
+			}
+			if got := strings.Join(got, " "); got != c.want {
+				t.Errorf("the runs read %s, want %s", got, c.want)
+			}
+		})
+	}
+}
+
+// The live tail sends the two in the same order, and neither twice when the
+// operator records the start before the ending it follows (w3-routine/336).
+func TestACronJobsAppTailSendsARunThatWaitedAfterTheOneBeforeIt(t *testing.T) {
+	opened := time.Now().UTC().Truncate(time.Second)
+	touch := opened.Add(2 * time.Minute)
+	stamp := func(at time.Time) string { return at.Format(time.RFC3339) }
+	job := appv1alpha1.CronJobName("job")
+	running := appv1alpha1.CronRun{Name: job + "-manual-1", Status: appv1alpha1.CronRunRunning, StartedAt: stamp(opened.Add(time.Minute))}
+	ended := running
+	ended.Status, ended.FinishedAt = appv1alpha1.CronRunSucceeded, stamp(touch)
+	next := appv1alpha1.CronRun{Name: job + "-29960001", Status: appv1alpha1.CronRunRunning, StartedAt: stamp(touch)}
+	for _, c := range []struct {
+		name  string
+		steps [][]appv1alpha1.CronRun // status.runs, one record after another
+		sent  [][]string              // what the tail sends for each
+	}{
+		{"both recorded at once", [][]appv1alpha1.CronRun{{running}, {next, ended}},
+			[][]string{{rendersRunStarted}, {rendersRunSucceeded, rendersRunStarted}}},
+		{"the start recorded first", [][]appv1alpha1.CronRun{{running}, {next, running}, {next, ended}},
+			[][]string{{rendersRunStarted}, {rendersRunStarted}, {rendersRunSucceeded}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			app, _ := cronApp(opened)
+			app.Status.Runs = nil
+			svc := newService(nil, app)
+			svc.TailRelistInterval = 10 * time.Millisecond
+			srv := revalidationTestServer(svc)
+			t.Cleanup(srv.Close)
+			_, ch := dialLogWS(t, "ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource="+cronLinesRes+"&type=app")
+			tail := wsNext(ch)
+			for i, runs := range c.steps {
+				var cur appv1alpha1.App
+				if err := svc.Client.Get(context.Background(), client.ObjectKeyFromObject(app), &cur); err != nil {
+					t.Fatal(err)
+				}
+				cur.Status.Runs = runs
+				if err := svc.Client.Update(context.Background(), &cur); err != nil {
+					t.Fatal(err)
+				}
+				got := renderLogMessages(renderLogList{Logs: collect(t, tail, c.sent[i], 100*time.Millisecond)})
+				if !slices.Equal(got, c.sent[i]) {
+					t.Fatalf("record %d: the tail sent %q, want %q", i+1, got, c.sent[i])
+				}
+			}
+		})
+	}
+}
