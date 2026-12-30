@@ -1,0 +1,600 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 08:30:38 -0800
+Subject: [PATCH] net/http: close an HTTP/2 connection whose client does not
+ read its socket, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Render's edge, Cloudflare, closes an HTTP/2 connection 120 seconds after its
+socket last took a byte of what it has to send: a client that opened its windows
+wide and reads nothing gets what its socket holds and the end, with no GOAWAY
+and no TLS close. One that reads on, 1 KiB each 10 seconds with a small receive
+buffer, keeps the connection, and a PING of the client's does not count. Over
+HTTP/1.1 it waits for a client that reads nothing for as long as it was read, 40
+minutes (go-httpbin.onrender.com, 2026-12-30 16:04-16:45 UTC, bex
+w8-routine/582, docs/render-artifacts/slow-uploads.md § A client that stops
+reading its answer).
+
+The server waited for as long as the client stayed connected, its Handler in
+the write and the app's connection held.
+
+With ReadGapTimeout set, a write to an HTTP/2 connection's socket that waits
+eight times that while the client acknowledges nothing now closes the connection
+with a reset. HTTP2Config.WriteByteTimeout would not do: tls.Conn cannot go on
+after a write that timed out, and the kernel wakes a writer only once a third of
+the socket's buffer is free, so a client that reads slowly would lose its
+connection. The kernel says what the client has acknowledged (TCP_INFO), and
+edgeWrites asks it each 2 seconds while a write waits. A server without
+ReadGapTimeout waits as before.
+
+httpcommon.EdgeSocket finds the TCP connection under the server's wrappers, for
+edgeReset too.
+---
+ src/net/http/edgereset.go                     |  19 +---
+ src/net/http/internal/http2/edgesocket.go     | 102 +++++++++++++++++
+ .../internal/http2/edgesocket_tcp_test.go     |  94 ++++++++++++++++
+ .../http/internal/http2/edgesocket_test.go    | 103 ++++++++++++++++++
+ src/net/http/internal/http2/http2.go          |   3 +
+ src/net/http/internal/http2/server.go         |   1 +
+ .../internal/httpcommon/edgeorigin_tcpinfo.go |  36 ------
+ .../http/internal/httpcommon/edgesocket.go    |  49 +++++++++
+ ...dgeorigin_other.go => edgesocket_other.go} |  12 +-
+ .../internal/httpcommon/edgesocket_tcpinfo.go |  35 ++++++
+ 10 files changed, 399 insertions(+), 55 deletions(-)
+ create mode 100644 src/net/http/internal/http2/edgesocket.go
+ create mode 100644 src/net/http/internal/http2/edgesocket_tcp_test.go
+ create mode 100644 src/net/http/internal/http2/edgesocket_test.go
+ delete mode 100644 src/net/http/internal/httpcommon/edgeorigin_tcpinfo.go
+ create mode 100644 src/net/http/internal/httpcommon/edgesocket.go
+ rename src/net/http/internal/httpcommon/{edgeorigin_other.go => edgesocket_other.go} (56%)
+ create mode 100644 src/net/http/internal/httpcommon/edgesocket_tcpinfo.go
+
+diff --git a/src/net/http/edgereset.go b/src/net/http/edgereset.go
+index 27c5852c..e2323c33 100644
+--- a/src/net/http/edgereset.go
++++ b/src/net/http/edgereset.go
+@@ -7,25 +7,16 @@ package http
+ import (
+ 	"crypto/tls"
+ 	"net"
++	"net/http/internal/httpcommon"
+ )
+ 
+ // edgeReset ends c with a reset, as nginx ends a plain-TCP connection it
+ // lingered on for a body that did not come, and reports whether it could
+-// (bex docs/render-artifacts/edge-headers.md, w8-routine/m997). The socket
+-// sits under the wrappers of the server that hands c over, Traefik's among
+-// them, each of which gives the connection it wraps with NetConn, as
+-// tls.Conn does; the server's own close, which follows, closes it.
++// (bex docs/render-artifacts/edge-headers.md, w8-routine/m997). The server's own
++// close, which follows, closes it.
+ func (c *conn) edgeReset() bool {
+-	for nc := c.rwc; ; {
+-		switch t := nc.(type) {
+-		case *net.TCPConn:
+-			return t.SetLinger(0) == nil
+-		case interface{ NetConn() net.Conn }:
+-			nc = t.NetConn()
+-		default:
+-			return false
+-		}
+-	}
++	tc := httpcommon.EdgeSocket(c.rwc)
++	return tc != nil && tc.SetLinger(0) == nil
+ }
+ 
+ // edgeDropTLS ends rwc, when it is a TLS connection, as nginx ends one it
+diff --git a/src/net/http/internal/http2/edgesocket.go b/src/net/http/internal/http2/edgesocket.go
+new file mode 100644
+index 00000000..d9080d37
+--- /dev/null
++++ b/src/net/http/internal/http2/edgesocket.go
+@@ -0,0 +1,102 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2
++
++import (
++	"net"
++	"net/http/internal/httpcommon"
++	"sync"
++	"time"
++)
++
++// bex: Render's edge, Cloudflare, closes an HTTP/2 connection whose client has
++// opened its windows and does not read its socket, 120 seconds after that
++// socket last took a byte, with no GOAWAY and no TLS close. A client that reads
++// on, however slowly, keeps it, and so does one over HTTP/1.1 that does not read
++// at all. Go's server waited for as long as the client stayed connected, its
++// Handler in the write and the app's connection held (bex w8-routine/582,
++// docs/render-artifacts/slow-uploads.md).
++
++const (
++	// edgeWriteGaps is how many ReadGapTimeouts a write waits for the client
++	// to take a byte: of the edge's 15 seconds, 120.
++	edgeWriteGaps = 8
++	// edgeWriteLooks is how often in that time the client is looked at.
++	edgeWriteLooks = 60
++)
++
++// edgeWrites watches the writes to the socket of a server with ReadGapTimeout,
++// and closes the connection when one waits that long. A write has no deadline,
++// which would end a TLS connection whose client is only slow: the kernel has a
++// write go on once a third of the socket's buffer is free, and says before that
++// what the client has acknowledged.
++type edgeWrites struct {
++	conn  net.Conn
++	stall time.Duration
++
++	mu      sync.Mutex
++	timer   *time.Timer // nil until used
++	armed   bool        // timer runs
++	writing bool
++	seen    time.Time // when the client was last seen to have taken more; zero as a write begins
++	acked   uint64    // what it had acknowledged then
++}
++
++// begin notes that a write begins, so the one before it is done.
++func (w *edgeWrites) begin() {
++	if w == nil {
++		return
++	}
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	w.writing, w.seen = true, time.Time{}
++	if !w.armed {
++		w.look()
++	}
++}
++
++// done notes that the write is over.
++func (w *edgeWrites) done() {
++	if w == nil {
++		return
++	}
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	w.writing = false
++}
++
++// look sets the timer. w.mu is held.
++func (w *edgeWrites) look() {
++	w.armed = true
++	if after := w.stall / edgeWriteLooks; w.timer == nil {
++		w.timer = time.AfterFunc(after, w.check)
++	} else {
++		w.timer.Reset(after)
++	}
++}
++
++// check runs as the timer fires, on its own goroutine, and not again until the
++// next write once none is in progress.
++func (w *edgeWrites) check() {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	w.armed = false
++	if !w.writing {
++		return
++	}
++	now, acked := time.Now(), httpcommon.EdgeAcked(w.conn)
++	if w.seen.IsZero() || acked != w.acked {
++		w.seen, w.acked = now, acked
++	}
++	if now.Sub(w.seen) < w.stall {
++		w.look()
++		return
++	}
++	// A reset frees what the kernel still holds for the client.
++	if tc := httpcommon.EdgeSocket(w.conn); tc != nil {
++		tc.SetLinger(0)
++	}
++	w.conn.Close() // a TLS connection in a write sends no close
++}
+diff --git a/src/net/http/internal/http2/edgesocket_tcp_test.go b/src/net/http/internal/http2/edgesocket_tcp_test.go
+new file mode 100644
+index 00000000..75c86778
+--- /dev/null
++++ b/src/net/http/internal/http2/edgesocket_tcp_test.go
+@@ -0,0 +1,94 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build linux && (amd64 || arm64)
++
++package http2_test
++
++import (
++	"context"
++	"crypto/tls"
++	"errors"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	. "net/http/internal/http2"
++	"net/http/internal/httpcommon"
++	"strings"
++	"syscall"
++	"testing"
++	"time"
++
++	"golang.org/x/net/http2/hpack"
++)
++
++// A client that reads its socket so slowly that no write to it goes on in the
++// 120 seconds, 8 ReadGapTimeouts, keeps its connection while the kernel says it
++// takes some, and loses it to a reset that long after it stops. The Handler's
++// write fails and its request's context ends, so that the app's connection
++// closes (bex w8-routine/582).
++func TestServerSeesASlowClientRead(t *testing.T) {
++	const gap = 50 * time.Millisecond
++	const wait, each, reads = 8 * gap, 2 * gap, 10
++	ended := make(chan time.Time, 1)
++	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if _, err := w.Write(make([]byte, 1<<24)); err == nil {
++			t.Error("the Handler's write succeeds")
++		}
++		<-r.Context().Done()
++		ended <- time.Now()
++	}))
++	ts.EnableHTTP2 = true
++	ts.Config.ReadGapTimeout = gap
++	ts.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
++		// What the client reads below is under a third of it.
++		httpcommon.EdgeSocket(c).SetWriteBuffer(1 << 20)
++		return ctx
++	}
++	ts.StartTLS()
++	defer ts.Close()
++
++	dialer := net.Dialer{Control: func(_, _ string, c syscall.RawConn) (err error) {
++		return errors.Join(c.Control(func(fd uintptr) {
++			err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 4<<10)
++		}), err)
++	}}
++	socket, err := dialer.Dial("tcp", ts.Listener.Addr().String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer socket.Close()
++	socket.SetDeadline(time.Now().Add(30 * time.Second))
++	conn := tls.Client(socket, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
++	io.WriteString(conn, ClientPreface)
++	fr := NewFramer(conn, conn)
++	fr.WriteSettings(Setting{SettingInitialWindowSize, 1 << 24})
++	fr.WriteWindowUpdate(0, 1<<24)
++	var block strings.Builder
++	enc := hpack.NewEncoder(&block)
++	for _, f := range [][2]string{{":method", "GET"}, {":scheme", "https"}, {":authority", "edge.test"}, {":path", "/"}} {
++		enc.WriteField(hpack.HeaderField{Name: f[0], Value: f[1]})
++	}
++	fr.WriteHeaders(HeadersFrameParam{StreamID: 1, BlockFragment: []byte(block.String()), EndStream: true, EndHeaders: true})
++
++	for range reads {
++		time.Sleep(each)
++		if _, err := io.ReadFull(socket, make([]byte, 4<<10)); err != nil {
++			t.Fatalf("a client that reads slowly: %v", err)
++		}
++	}
++	stopped := time.Now()
++	select {
++	case at := <-ended:
++		if after := at.Sub(stopped); after < wait-each || after > wait+time.Second {
++			t.Errorf("closed %v after its client stopped reading, want %v", after, wait)
++		}
++	case <-time.After(10 * time.Second):
++		t.Fatal("the connection stayed open")
++	}
++	if _, err := io.Copy(io.Discard, socket); !errors.Is(err, syscall.ECONNRESET) {
++		t.Errorf("the connection ends with %v, want a reset", err)
++	}
++}
+diff --git a/src/net/http/internal/http2/edgesocket_test.go b/src/net/http/internal/http2/edgesocket_test.go
+new file mode 100644
+index 00000000..09529e18
+--- /dev/null
++++ b/src/net/http/internal/http2/edgesocket_test.go
+@@ -0,0 +1,103 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2_test
++
++import (
++	"crypto/tls"
++	. "net/http/internal/http2"
++	"testing"
++	"testing/synctest"
++	"time"
++)
++
++// When the edge closes a connection whose client has wide windows and stops
++// reading its socket, as Render's edge did (go-httpbin.onrender.com, 2026-12-30,
++// bex w8-routine/582, docs/render-artifacts/slow-uploads.md).
++
++const (
++	edgeSocketWait = 120 * time.Second
++	// edgeSocketLook is how much later than that the server may see it.
++	edgeSocketLook = 2 * time.Second
++)
++
++// stopReading has the client's socket hold n bytes that it has not read, and
++// returns that socket.
++func (st *serverTester) stopReading(n int) *synctestNetConn {
++	socket := st.cc.(*tls.Conn).NetConn().(*synctestNetConn)
++	socket.SetReadBufferSize(n)
++	return socket
++}
++
++// widen gives the client windows wider than any answer here.
++func (st *serverTester) widen() {
++	st.writeSettings(Setting{SettingInitialWindowSize, 1 << 24})
++	st.wantSettingsAck()
++	st.writeWindowUpdate(0, 1<<24)
++}
++
++func TestServerEndsAConnectionItsClientDoesNotRead(t *testing.T) {
++	const held = 16 << 10
++	for _, tt := range []struct {
++		name  string
++		path  string
++		reads []int // the seconds at which the client reads what its socket holds
++		ping  bool  // it sends a PING each 20 seconds
++		want  time.Duration
++	}{
++		{"nothing of it", "/1048576", nil, false, edgeSocketWait},
++		{"nothing, and sends", "/1048576", nil, true, edgeSocketWait},
++		{"what it holds, once", "/1048576", []int{119}, false, 119*time.Second + edgeSocketWait},
++		{"what it holds, each 100 seconds", "/1048576", []int{100, 200, 300, 400, 500, 600}, false, 600*time.Second + edgeSocketWait},
++		{"nothing of one that its socket holds", "/8192", nil, false, edgeIdle},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				st := newEdgeFrameTester(t, edgeStallHandler)
++				defer st.Close()
++				st.greet()
++				st.widen()
++				socket := st.stopReading(held)
++				start := time.Now()
++				st.get(1, "GET", tt.path)
++				for s := 1; !socket.IsClosedByPeer(); s++ {
++					if s > 1200 {
++						t.Fatal("the connection stayed open")
++					}
++					st.advance(time.Second)
++					if len(tt.reads) > 0 && s == tt.reads[0] {
++						tt.reads = tt.reads[1:]
++						if n, err := socket.Read(make([]byte, held)); err != nil || n != held {
++							t.Fatalf("read %d bytes at %d s: %v", n, s, err)
++						}
++						synctest.Wait()
++					}
++					if tt.ping && s%20 == 0 {
++						st.fr.WritePing(false, [8]byte{1})
++					}
++				}
++				if after := time.Since(start); after < tt.want || after > tt.want+edgeSocketLook {
++					t.Errorf("closed after %v, want %v", after, tt.want)
++				}
++			})
++		})
++	}
++}
++
++// A server without ReadGapTimeout waits for its client, as Go's does.
++func TestServerWithoutAGapWaitsForItsClientToRead(t *testing.T) {
++	synctest.Test(t, testServerWithoutAGapWaitsForItsClientToRead)
++}
++func testServerWithoutAGapWaitsForItsClientToRead(t *testing.T) {
++	st := newServerTester(t, edgeStallHandler)
++	defer st.Close()
++	st.greet()
++	st.widen()
++	socket := st.stopReading(16 << 10)
++	st.get(1, "GET", "/1048576")
++	st.advance(time.Hour)
++	if socket.IsClosedByPeer() {
++		t.Error("the connection is closed")
++	}
++}
+diff --git a/src/net/http/internal/http2/http2.go b/src/net/http/internal/http2/http2.go
+index 34f1b0fd..1917c62b 100644
+--- a/src/net/http/internal/http2/http2.go
++++ b/src/net/http/internal/http2/http2.go
+@@ -255,6 +255,7 @@ type bufferedWriter struct {
+ 	conn        net.Conn      // immutable
+ 	bw          *bufio.Writer // non-nil when data is buffered
+ 	byteTimeout time.Duration // immutable, WriteByteTimeout
++	edgeWrites  *edgeWrites   // bex: immutable, nil without ReadGapTimeout (edgesocket.go)
+ 	werr        error
+ }
+ 
+@@ -317,6 +318,8 @@ func (w *bufferedWriter) Flush() error {
+ type bufferedWriterTimeoutWriter bufferedWriter
+ 
+ func (w *bufferedWriterTimeoutWriter) Write(p []byte) (n int, err error) {
++	w.edgeWrites.begin() // bex
++	defer w.edgeWrites.done()
+ 	return writeWithByteTimeout(w.conn, w.byteTimeout, p)
+ }
+ 
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index a3a47bde..9e5ceaba 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -310,6 +310,7 @@ func (s *Server) serveConn(c net.Conn, opts *ServeConnOpts, newf func(*serverCon
+ 	if gap := sc.hs.ReadGapTimeout(); gap > 0 { // bex
+ 		sc.edgeFrames = &edgeFrames{r: c, gap: gap, overdue: func() { sc.sendServeMsg((*serverConn).edgeFrameOverdue) }}
+ 		r = sc.edgeFrames
++		sc.bw.edgeWrites = &edgeWrites{conn: c, stall: edgeWriteGaps * gap}
+ 	}
+ 	fr := NewFramer(sc.bw, r)
+ 	fr.edgeFrames = sc.edgeFrames
+diff --git a/src/net/http/internal/httpcommon/edgeorigin_tcpinfo.go b/src/net/http/internal/httpcommon/edgeorigin_tcpinfo.go
+deleted file mode 100644
+index efaf22e9..00000000
+--- a/src/net/http/internal/httpcommon/edgeorigin_tcpinfo.go
++++ /dev/null
+@@ -1,36 +0,0 @@
+-// Copyright 2026 The Go Authors. All rights reserved.
+-// Use of this source code is governed by a BSD-style
+-// license that can be found in the LICENSE file.
+-
+-//go:build linux && (amd64 || arm64)
+-
+-package httpcommon
+-
+-import (
+-	"net"
+-	"syscall"
+-	"time"
+-	"unsafe"
+-)
+-
+-// lastReceived returns when the kernel last received data on conn, read or
+-// not, and zero when conn is not a TCP connection or is closed.
+-func lastReceived(conn net.Conn) (at time.Time) {
+-	tc, ok := conn.(*net.TCPConn)
+-	if !ok {
+-		return at
+-	}
+-	raw, err := tc.SyscallConn()
+-	if err != nil {
+-		return at
+-	}
+-	raw.Control(func(fd uintptr) {
+-		var info syscall.TCPInfo
+-		size := uint32(unsafe.Sizeof(info))
+-		if _, _, errno := syscall.Syscall6(syscall.SYS_GETSOCKOPT, fd, syscall.IPPROTO_TCP, syscall.TCP_INFO,
+-			uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&size)), 0); errno == 0 {
+-			at = time.Now().Add(-time.Duration(info.Last_data_recv) * time.Millisecond)
+-		}
+-	})
+-	return at
+-}
+diff --git a/src/net/http/internal/httpcommon/edgesocket.go b/src/net/http/internal/httpcommon/edgesocket.go
+new file mode 100644
+index 00000000..aa4bbfff
+--- /dev/null
++++ b/src/net/http/internal/httpcommon/edgesocket.go
+@@ -0,0 +1,49 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httpcommon
++
++import (
++	"net"
++	"time"
++)
++
++// EdgeSocket returns the TCP connection under nc, and nil when there is none.
++// It sits under the wrappers of the server that hands nc over, Traefik's among
++// them, each of which gives the connection it wraps with NetConn, as tls.Conn
++// does (bex w8-routine/m997).
++func EdgeSocket(nc net.Conn) *net.TCPConn {
++	for {
++		switch t := nc.(type) {
++		case *net.TCPConn:
++			return t
++		case interface{ NetConn() net.Conn }:
++			nc = t.NetConn()
++		default:
++			return nil
++		}
++	}
++}
++
++// EdgeAcked returns how many bytes the client of nc has acknowledged, and 0 when
++// that is not known.
++func EdgeAcked(nc net.Conn) uint64 {
++	if tc := EdgeSocket(nc); tc != nil {
++		if info, ok := tcpInfo(tc); ok {
++			return info.bytesAcked
++		}
++	}
++	return 0
++}
++
++// lastReceived returns when the kernel last received data on conn, read or
++// not, and zero when conn is not a TCP connection or is closed.
++func lastReceived(conn net.Conn) time.Time {
++	if tc, ok := conn.(*net.TCPConn); ok {
++		if info, ok := tcpInfo(tc); ok {
++			return time.Now().Add(-time.Duration(info.Last_data_recv) * time.Millisecond)
++		}
++	}
++	return time.Time{}
++}
+diff --git a/src/net/http/internal/httpcommon/edgeorigin_other.go b/src/net/http/internal/httpcommon/edgesocket_other.go
+similarity index 56%
+rename from src/net/http/internal/httpcommon/edgeorigin_other.go
+rename to src/net/http/internal/httpcommon/edgesocket_other.go
+index 563a1d9e..af082057 100644
+--- a/src/net/http/internal/httpcommon/edgeorigin_other.go
++++ b/src/net/http/internal/httpcommon/edgesocket_other.go
+@@ -6,9 +6,11 @@
+ 
+ package httpcommon
+ 
+-import (
+-	"net"
+-	"time"
+-)
++import "net"
+ 
+-func lastReceived(net.Conn) time.Time { return time.Time{} }
++type tcpInfoFields struct {
++	Last_data_recv uint32
++	bytesAcked     uint64
++}
++
++func tcpInfo(*net.TCPConn) (info tcpInfoFields, ok bool) { return info, false }
+diff --git a/src/net/http/internal/httpcommon/edgesocket_tcpinfo.go b/src/net/http/internal/httpcommon/edgesocket_tcpinfo.go
+new file mode 100644
+index 00000000..54984fbf
+--- /dev/null
++++ b/src/net/http/internal/httpcommon/edgesocket_tcpinfo.go
+@@ -0,0 +1,35 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build linux && (amd64 || arm64)
++
++package httpcommon
++
++import (
++	"net"
++	"syscall"
++	"unsafe"
++)
++
++// tcpInfoFields is the start of the kernel's struct tcp_info, TCP_INFO's.
++type tcpInfoFields struct {
++	syscall.TCPInfo
++	pacingRate, maxPacingRate uint64
++	bytesAcked                uint64
++}
++
++// tcpInfo returns what the kernel says of tc, and false when tc is closed.
++func tcpInfo(tc *net.TCPConn) (info tcpInfoFields, ok bool) {
++	raw, err := tc.SyscallConn()
++	if err != nil {
++		return info, false
++	}
++	raw.Control(func(fd uintptr) {
++		size := uint32(unsafe.Sizeof(info))
++		_, _, errno := syscall.Syscall6(syscall.SYS_GETSOCKOPT, fd, syscall.IPPROTO_TCP, syscall.TCP_INFO,
++			uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&size)), 0)
++		ok = errno == 0
++	})
++	return info, ok
++}

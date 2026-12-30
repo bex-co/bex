@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 08:44:42 -0800
+Subject: [PATCH] tcp: give the connection under a TLS one
+
+bex's Go server reaches a connection's socket through each wrapper's NetConn
+(traefik-patches/0002). TLSConn, which carries the name of a TLS connection's
+options between tls.Conn and the router's wrapper, had none, so that nothing
+under TLS was found: neither the socket of an HTTP/2 connection, which the
+server now asks what its client has acknowledged (patches/0049), nor the tracked
+connection of a WebSocket, which upgradedGraceTimeOut is to end early in a drain
+(traefik-patches/0009). It gives the connection it wraps (bex w8-routine/582).
+---
+ pkg/server/router/tcp/edgeconn_test.go | 23 +++++++++++++++++++++++
+ pkg/tcp/tls.go                         |  8 ++++++++
+ 2 files changed, 31 insertions(+)
+
+diff --git a/pkg/server/router/tcp/edgeconn_test.go b/pkg/server/router/tcp/edgeconn_test.go
+index 2c2613b0..f4926107 100644
+--- a/pkg/server/router/tcp/edgeconn_test.go
++++ b/pkg/server/router/tcp/edgeconn_test.go
+@@ -1,6 +1,7 @@
+ package tcp
+ 
+ import (
++	"crypto/tls"
+ 	"net"
+ 	"testing"
+ 
+@@ -28,3 +29,25 @@ func TestPeekConnGivesTheConnection(t *testing.T) {
+ 	require.True(t, ok)
+ 	assert.Same(t, server, unwrapper.NetConn())
+ }
++
++// So does the one that names a TLS connection's options, between the TLS and
++// the peeking wrapper: bex's Go server asks the socket of an HTTP/2 connection
++// what its client has acknowledged (bex w8-routine/582).
++func TestTLSConnGivesTheConnection(t *testing.T) {
++	server, client := net.Pipe()
++	defer func() { _ = client.Close() }()
++	peeked := newPeekConn(pipeCloser{server})
++
++	var served net.Conn
++	handler := &traefiktcp.TLSHandler{Config: &tls.Config{}, Next: traefiktcp.HandlerFunc(func(conn traefiktcp.WriteCloser) { served = conn })}
++	handler.ServeTCP(peeked)
++
++	require.IsType(t, &tls.Conn{}, served)
++	unwrapper, ok := served.(*tls.Conn).NetConn().(interface{ NetConn() net.Conn })
++	require.True(t, ok)
++	assert.Same(t, peeked, unwrapper.NetConn())
++}
++
++type pipeCloser struct{ net.Conn }
++
++func (pipeCloser) CloseWrite() error { return nil }
+diff --git a/pkg/tcp/tls.go b/pkg/tcp/tls.go
+index 33914e5e..27115901 100644
+--- a/pkg/tcp/tls.go
++++ b/pkg/tcp/tls.go
+@@ -3,6 +3,7 @@ package tcp
+ import (
+ 	"context"
+ 	"crypto/tls"
++	"net"
+ )
+ 
+ // TLSConn is a TLS connection that also carries the name of the TLS config used.
+@@ -12,6 +13,13 @@ type TLSConn struct {
+ 	TLSOptionsName string
+ }
+ 
++// NetConn returns the connection the TLS runs on, as the entrypoint's and the
++// router's wrappers do, so that bex's Go server and the entrypoint's tracker
++// find the socket under a TLS connection too (bex w8-routine/582).
++func (c TLSConn) NetConn() net.Conn {
++	return c.WriteCloser
++}
++
+ // TLSHandler handles TLS connections.
+ type TLSHandler struct {
+ 	Next           Handler
