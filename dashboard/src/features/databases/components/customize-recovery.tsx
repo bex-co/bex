@@ -6,6 +6,7 @@ import { Button } from "@/common/components/ui/button";
 import {
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
@@ -106,6 +107,19 @@ export function CustomizeRecovery({
     (placement.environmentId != null || keepsSourcePlacement) &&
     !recovering;
 
+  const start = () => {
+    if (!canStart || plan == null) return;
+    onStart({
+      plan,
+      ...(keepsSourcePlacement || placement.environmentId == null
+        ? {}
+        : { environmentId: placement.environmentId }),
+      ...(datadogApiKey.trim()
+        ? { datadogApiKey: datadogApiKey.trim(), datadogSite }
+        : {}),
+    });
+  };
+
   return (
     <>
       <DialogHeader>
@@ -114,79 +128,67 @@ export function CustomizeRecovery({
           {t("databases.recoveryCustomizeBody")}
         </DialogDescription>
       </DialogHeader>
-      <div className="min-w-0 space-y-4">
-        <div className="space-y-2">
-          <p className="text-sm font-medium">
-            {t("databases.recoveryCustomizePlan")}
-          </p>
-          {catalog.loading && catalog.instanceTypes.length === 0 ? (
-            <PlanTierSlots count={Math.max(recoveryPlans.length, 1)} />
-          ) : offered.length === 0 ? (
-            <PlanCatalogUnavailable
-              onRetry={() => void catalog.retry()}
-              retrying={catalog.retrying}
+      <DialogForm onSubmit={start}>
+        <div className="min-w-0 space-y-4">
+          <div className="space-y-2">
+            <p className="text-sm font-medium">
+              {t("databases.recoveryCustomizePlan")}
+            </p>
+            {catalog.loading && catalog.instanceTypes.length === 0 ? (
+              <PlanTierSlots count={Math.max(recoveryPlans.length, 1)} />
+            ) : offered.length === 0 ? (
+              <PlanCatalogUnavailable
+                onRetry={() => void catalog.retry()}
+                retrying={catalog.retrying}
+              />
+            ) : (
+              <ComputePlanList
+                instanceTypes={offered}
+                value={plan ?? ""}
+                ariaLabel={t("databases.recoveryCustomizePlan")}
+                onChange={setChosenPlan}
+              />
+            )}
+          </div>
+          {sourceQuery.error && !source ? (
+            <ReadUnavailable
+              message={t("databases.recoveryCustomizeSourceUnavailable")}
+              onRetry={() => void sourceRetry.retry()}
+              retrying={sourceRetry.retrying}
             />
           ) : (
-            <ComputePlanList
-              instanceTypes={offered}
-              value={plan ?? ""}
-              ariaLabel={t("databases.recoveryCustomizePlan")}
-              onChange={setChosenPlan}
+            <RecoveryPlacementField
+              placement={placement}
+              offerNoProject={source != null && source.environmentId == null}
+              disabled={source == null}
+              onChange={setChosenPlacement}
             />
           )}
+          <DatadogFields
+            apiKey={datadogApiKey}
+            site={datadogSite}
+            onApiKeyChange={setDatadogApiKey}
+            onSiteChange={setDatadogSite}
+            keyHint={t("databases.datadogKeyHelp")}
+            siteHint={t("databases.datadogSiteHelp")}
+          />
+          <p className="text-sm text-muted-foreground">
+            {t("databases.datadogRecoveryHint")}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {t("databases.recoveryAllowListCopied")}
+          </p>
         </div>
-        {sourceQuery.error && !source ? (
-          <ReadUnavailable
-            message={t("databases.recoveryCustomizeSourceUnavailable")}
-            onRetry={() => void sourceRetry.retry()}
-            retrying={sourceRetry.retrying}
-          />
-        ) : (
-          <RecoveryPlacementField
-            placement={placement}
-            offerNoProject={source != null && source.environmentId == null}
-            disabled={source == null}
-            onChange={setChosenPlacement}
-          />
-        )}
-        <DatadogFields
-          apiKey={datadogApiKey}
-          site={datadogSite}
-          onApiKeyChange={setDatadogApiKey}
-          onSiteChange={setDatadogSite}
-          keyHint={t("databases.datadogKeyHelp")}
-          siteHint={t("databases.datadogSiteHelp")}
-        />
-        <p className="text-sm text-muted-foreground">
-          {t("databases.datadogRecoveryHint")}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          {t("databases.recoveryAllowListCopied")}
-        </p>
-      </div>
-      <DialogFooter>
-        <Button variant="outline" onClick={onBack}>
-          {t("databases.recoveryCustomizeBack")}
-        </Button>
-        <Button
-          disabled={!canStart}
-          onClick={() => {
-            if (!canStart || plan == null) return;
-            onStart({
-              plan,
-              ...(keepsSourcePlacement || placement.environmentId == null
-                ? {}
-                : { environmentId: placement.environmentId }),
-              ...(datadogApiKey.trim()
-                ? { datadogApiKey: datadogApiKey.trim(), datadogSite }
-                : {}),
-            });
-          }}
-        >
-          {recovering ? <Loader2 className="animate-spin" /> : null}
-          {t("databases.recoveryRestoreConfirm")}
-        </Button>
-      </DialogFooter>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onBack}>
+            {t("databases.recoveryCustomizeBack")}
+          </Button>
+          <Button type="submit" disabled={!canStart}>
+            {recovering ? <Loader2 className="animate-spin" /> : null}
+            {t("databases.recoveryRestoreConfirm")}
+          </Button>
+        </DialogFooter>
+      </DialogForm>
     </>
   );
 }

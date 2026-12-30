@@ -28,6 +28,17 @@ describe("NewEnvironmentDialog contextual create outcome", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  // w3-routine/344
+  it("creates it once by Enter in its name", async () => {
+    create.mockResolvedValue("env-returned-id");
+    const user = userEvent.setup();
+    render(<NewEnvironmentDialog projectId="prj-owner" />);
+    await user.click(screen.getByRole("button", { name: "New Environment" }));
+    await user.type(screen.getByLabelText("Name"), "Production{Enter}");
+    expect(create).toHaveBeenCalledExactlyOnceWith("Production");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("keeps the owning Project dialog and name in place when create fails", async () => {
     create.mockResolvedValue(null);
     const user = userEvent.setup();

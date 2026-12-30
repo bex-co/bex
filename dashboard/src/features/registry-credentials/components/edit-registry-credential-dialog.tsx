@@ -6,6 +6,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
@@ -148,7 +149,7 @@ function EditForm({
   }
 
   return (
-    <>
+    <DialogForm onSubmit={() => void handleSubmit()}>
       <div className="space-y-4">
         <div className="space-y-2">
           <Label htmlFor="rc-edit-name">
@@ -244,18 +245,15 @@ function EditForm({
       </div>
       <DialogFooter>
         <DialogClose asChild>
-          <Button variant="outline" disabled={busy}>
+          <Button type="button" variant="outline" disabled={busy}>
             {t("registryCredentials.createCancel")}
           </Button>
         </DialogClose>
-        <Button
-          onClick={() => void handleSubmit()}
-          disabled={!canSubmit || busy}
-        >
+        <Button type="submit" disabled={!canSubmit || busy}>
           {busy ? <Loader2 className="animate-spin" /> : null}
           {t("registryCredentials.editSubmit")}
         </Button>
       </DialogFooter>
-    </>
+    </DialogForm>
   );
 }

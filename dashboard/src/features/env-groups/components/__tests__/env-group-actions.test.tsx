@@ -62,6 +62,7 @@ function renderActions(
     projects?: ProjectView[];
     projectsLoading?: boolean;
     projectsError?: boolean;
+    renameGroup?: (id: string, name: string) => Promise<boolean>;
     cloneGroup?: (
       id: string,
       name: string,
@@ -86,7 +87,7 @@ function renderActions(
       projects={options.projects ?? DEFAULT_PROJECTS}
       projectsLoading={options.projectsLoading}
       projectsError={options.projectsError}
-      renameGroup={vi.fn()}
+      renameGroup={options.renameGroup ?? vi.fn()}
       moveGroup={moveGroup}
       cloneGroup={options.cloneGroup ?? vi.fn()}
       deleteGroup={options.deleteGroup ?? vi.fn()}
@@ -118,6 +119,42 @@ describe("EnvGroupActions — Rename dialog (w21/036)", () => {
     ).toBeDisabled();
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
       "up to 100 characters",
+    );
+  });
+});
+
+// w3-routine/344: Enter in a dialog's name is a press of its button.
+describe("EnvGroupActions — Enter in a name", () => {
+  async function openName(item: string, options: object) {
+    const user = userEvent.setup();
+    renderActions(WORKSPACE_GROUP, vi.fn(), options);
+    await user.click(screen.getByRole("button", { name: /manage/i }));
+    await user.click(screen.getByRole("menuitem", { name: item }));
+    const dialog = await screen.findByRole("dialog");
+    return { user, name: within(dialog).getByLabelText("Group name") };
+  }
+
+  it("renames once, and nothing for a blank name", async () => {
+    const renameGroup = vi.fn(async () => true);
+    const { user, name } = await openName("Rename", { renameGroup });
+    await user.clear(name);
+    await user.type(name, "{Enter}");
+    expect(renameGroup).not.toHaveBeenCalled();
+    await user.type(name, "common{Enter}");
+    expect(renameGroup).toHaveBeenCalledExactlyOnceWith("eg-1", "common");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("clones once", async () => {
+    const cloneGroup = vi.fn(async () => "eg-clone");
+    const { user, name } = await openName("Clone group", { cloneGroup });
+    await user.type(name, "-2{Enter}");
+    expect(cloneGroup).toHaveBeenCalledExactlyOnceWith(
+      "eg-1",
+      "shared-copy-2",
+      "tea-1",
+      null,
+      expect.anything(),
     );
   });
 });

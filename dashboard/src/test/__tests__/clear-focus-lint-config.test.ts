@@ -5,8 +5,9 @@ import { describe, expect, it } from "vitest";
 
 // `yarn lint` refuses a button that empties a search (w3-routine/338), loads
 // more rows or clears filters (w3-routine/343) and leaves the keyboard on no
-// element: these ask ESLint itself, with the real config. The fixture is not
-// on disk, so the type-aware rules are off.
+// element, and a field that Enter does not submit from (w3-routine/344): these
+// ask ESLint itself, with the real config. The fixture is not on disk, so the
+// type-aware rules are off.
 const FIXTURE = "src/features/clear-focus-fixture.tsx";
 const eslint = new ESLint({
   cwd: resolve(import.meta.dirname, "../../.."),
@@ -94,6 +95,49 @@ describe("the cleared filters lint", () => {
     [
       "a menu's own item",
       `<CommandItem onSelect={setFilters}>{t("logs.clearFilters")}</CommandItem>`,
+    ],
+  ])("allows %s", async (_, element) => {
+    expect(await lintElement(element)).toEqual([]);
+  });
+});
+
+describe("the Enter lint", () => {
+  const SAVE = `<Button type="submit">Save</Button>`;
+
+  it.each([
+    [
+      "a dialog's field in no form",
+      `<DialogContent><Input />${SAVE}</DialogContent>`,
+    ],
+    [
+      "a field that submits by itself",
+      `<Input onKeyDown={(e) => { if (e.key === "Enter") void save(); }} />`,
+    ],
+    [
+      "one that does while its button is on",
+      `<Input onKeyDown={(e) => { if (e.key === "Enter" && canSave) save(); }} />`,
+    ],
+  ])("refuses %s", async (_, element) => {
+    expect(await lintElement(element)).toEqual(["no-restricted-syntax"]);
+  });
+
+  it.each([
+    [
+      "DialogForm",
+      `<DialogContent><DialogForm onSubmit={save}><Input />${SAVE}</DialogForm></DialogContent>`,
+    ],
+    [
+      "a form of the dialog's own",
+      `<DialogContent><form onSubmit={save}><Input />${SAVE}</form></DialogContent>`,
+    ],
+    ["a dialog without a field", `<DialogContent>${SAVE}</DialogContent>`],
+    [
+      "a field that takes Enter from its form",
+      `<Input onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />`,
+    ],
+    [
+      "another key",
+      `<Input onKeyDown={(e) => { if (e.key === "Escape") close(); }} />`,
     ],
   ])("allows %s", async (_, element) => {
     expect(await lintElement(element)).toEqual([]);

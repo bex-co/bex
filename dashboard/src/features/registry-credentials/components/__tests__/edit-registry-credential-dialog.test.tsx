@@ -195,6 +195,18 @@ describe("EditRegistryCredentialDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  // w3-routine/344
+  it.each(["Name", "Username", "Personal Access Token"])(
+    "saves once by Enter in %s",
+    async (field) => {
+      const user = await openDialog();
+      await user.type(screen.getByLabelText(field), "{Enter}");
+      expect(update).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: "rgc-1", username: "alice-detail" }),
+      );
+    },
+  );
+
   it("stays open when the save fails", async () => {
     update.mockResolvedValue(false);
     const user = await openDialog();

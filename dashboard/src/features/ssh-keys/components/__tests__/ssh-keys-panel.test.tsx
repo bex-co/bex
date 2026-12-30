@@ -64,6 +64,23 @@ describe("SSHKeysPanel", () => {
     );
   });
 
+  // w3-routine/344: Enter in the key itself is a new line.
+  it("adds the key once by Enter in its name", async () => {
+    create.mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<SSHKeysPanel />);
+    await user.click(screen.getByRole("button", { name: "Add SSH key" }));
+    await user.type(screen.getByLabelText("Name"), "laptop{Enter}");
+    const key = screen.getByLabelText("Public key");
+    await user.type(key, "ssh-ed25519 AAAATEST{Enter}");
+    expect(create).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Name"), "{Enter}");
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      "laptop",
+      "ssh-ed25519 AAAATEST",
+    );
+  });
+
   it("validates before submit and sends only public material", async () => {
     create.mockResolvedValue(true);
     const user = userEvent.setup();

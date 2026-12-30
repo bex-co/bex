@@ -18,6 +18,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -100,63 +101,67 @@ export function SSHKeysPanel() {
                   {t("sshKeys.addDescription")}
                 </DialogDescription>
               </DialogHeader>
-              <div className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="ssh-key-name">{t("sshKeys.name")}</Label>
-                  <Input
-                    id="ssh-key-name"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    autoComplete="off"
-                    maxLength={100}
-                  />
+              <DialogForm onSubmit={() => void create()}>
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="ssh-key-name">{t("sshKeys.name")}</Label>
+                    <Input
+                      id="ssh-key-name"
+                      value={name}
+                      onChange={(event) => setName(event.target.value)}
+                      autoComplete="off"
+                      maxLength={100}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="ssh-public-key">
+                      {t("sshKeys.publicKey")}
+                    </Label>
+                    <Textarea
+                      id="ssh-public-key"
+                      className="min-h-28 font-mono text-xs"
+                      value={publicKey}
+                      onChange={(event) => setPublicKey(event.target.value)}
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      maxLength={16384}
+                      spellCheck={false}
+                      aria-invalid={publicKey.length > 0 && !keyValid}
+                      aria-describedby={
+                        publicKey && !keyValid
+                          ? "ssh-public-key-invalid"
+                          : undefined
+                      }
+                    />
+                    {publicKey && !keyValid ? (
+                      <p
+                        id="ssh-public-key-invalid"
+                        role="alert"
+                        className="text-destructive text-sm"
+                      >
+                        {t("sshKeys.invalid")}
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="ssh-public-key">
-                    {t("sshKeys.publicKey")}
-                  </Label>
-                  <Textarea
-                    id="ssh-public-key"
-                    className="min-h-28 font-mono text-xs"
-                    value={publicKey}
-                    onChange={(event) => setPublicKey(event.target.value)}
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    maxLength={16384}
-                    spellCheck={false}
-                    aria-invalid={publicKey.length > 0 && !keyValid}
-                    aria-describedby={
-                      publicKey && !keyValid
-                        ? "ssh-public-key-invalid"
-                        : undefined
-                    }
-                  />
-                  {publicKey && !keyValid ? (
-                    <p
-                      id="ssh-public-key-invalid"
-                      role="alert"
-                      className="text-destructive text-sm"
-                    >
-                      {t("sshKeys.invalid")}
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-              <DialogFooter>
-                <DialogClose asChild>
-                  <Button variant="outline">{t("sshKeys.cancel")}</Button>
-                </DialogClose>
-                <Button
-                  onClick={() => void create()}
-                  disabled={!valid || state.busy === "create"}
-                >
-                  {state.busy === "create" ? (
-                    <Loader2 className="animate-spin" />
-                  ) : null}
-                  {t("sshKeys.save")}
-                </Button>
-              </DialogFooter>
+                <DialogFooter>
+                  <DialogClose asChild>
+                    <Button type="button" variant="outline">
+                      {t("sshKeys.cancel")}
+                    </Button>
+                  </DialogClose>
+                  <Button
+                    type="submit"
+                    disabled={!valid || state.busy === "create"}
+                  >
+                    {state.busy === "create" ? (
+                      <Loader2 className="animate-spin" />
+                    ) : null}
+                    {t("sshKeys.save")}
+                  </Button>
+                </DialogFooter>
+              </DialogForm>
             </DialogContent>
           </Dialog>
         </CardAction>

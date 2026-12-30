@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { BuildPipelineCard } from "@/features/usage/components/build-pipeline-card";
 import { usePipelineSettings } from "@/features/usage/hooks/use-pipeline-settings";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -38,6 +39,19 @@ describe("BuildPipelineCard", () => {
     fireEvent.change(input, { target: { value: "25.50" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(save).toHaveBeenCalledWith("25.50");
+  });
+
+  // w3-routine/344
+  it("sets the limit once by Enter, and nothing for an amount it refuses", async () => {
+    const save = settings(null);
+    const user = userEvent.setup();
+    render(<BuildPipelineCard workspaceId="tea-a" />);
+    await user.click(screen.getByRole("button", { name: "Set spend limit" }));
+    const input = screen.getByLabelText("Monthly limit (USD)");
+    await user.type(input, "25.505{Enter}");
+    expect(save).not.toHaveBeenCalled();
+    await user.type(input, "{Backspace}{Enter}");
+    expect(save).toHaveBeenCalledExactlyOnceWith("25.50");
   });
 
   it("shows the limit and removes it", () => {

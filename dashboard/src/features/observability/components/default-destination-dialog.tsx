@@ -6,6 +6,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
@@ -79,89 +80,90 @@ export function DefaultDestinationDialog({
             {t("observability.dialogDescription")}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="log-endpoint">
-              {t("observability.fieldEndpoint")}
-            </Label>
-            <Input
-              id="log-endpoint"
-              value={endpoint}
-              onChange={(e) => setEndpoint(e.target.value)}
-              placeholder={t("observability.fieldEndpointPlaceholder")}
-              autoComplete="off"
-              spellCheck={false}
-              autoFocus
-              aria-invalid={endpointReason !== null}
-              aria-describedby={
-                endpointReason ? "log-endpoint-error" : undefined
-              }
-              className="font-mono text-sm"
-            />
-            {endpointReason ? (
-              <p
-                id="log-endpoint-error"
-                role="alert"
-                className="text-destructive text-xs"
-              >
-                {t(endpointReason)}
+        <DialogForm onSubmit={() => void submit()}>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="log-endpoint">
+                {t("observability.fieldEndpoint")}
+              </Label>
+              <Input
+                id="log-endpoint"
+                value={endpoint}
+                onChange={(e) => setEndpoint(e.target.value)}
+                placeholder={t("observability.fieldEndpointPlaceholder")}
+                autoComplete="off"
+                spellCheck={false}
+                autoFocus
+                aria-invalid={endpointReason !== null}
+                aria-describedby={
+                  endpointReason ? "log-endpoint-error" : undefined
+                }
+                className="font-mono text-sm"
+              />
+              {endpointReason ? (
+                <p
+                  id="log-endpoint-error"
+                  role="alert"
+                  className="text-destructive text-xs"
+                >
+                  {t(endpointReason)}
+                </p>
+              ) : null}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="log-token">{t("observability.fieldToken")}</Label>
+              <Input
+                id="log-token"
+                type="password"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder={t(
+                  tokenFate === "kept"
+                    ? "observability.fieldTokenStoredPlaceholder"
+                    : "observability.fieldTokenPlaceholder",
+                )}
+                autoComplete="new-password"
+                spellCheck={false}
+                className="font-mono text-sm"
+              />
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  tokenFate
+                    ? STORED_TOKEN_HELP[tokenFate]
+                    : "observability.fieldTokenHelp",
+                )}{" "}
+                <a
+                  href={LOG_STREAM_TOKENS_DOCS}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={INLINE_LINK_CLASS}
+                >
+                  {t("observability.docsLink")}
+                </a>
+              </p>
+            </div>
+            {error ? (
+              <p role="alert" className="text-destructive text-sm">
+                {error}
               </p>
             ) : null}
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="log-token">{t("observability.fieldToken")}</Label>
-            <Input
-              id="log-token"
-              type="password"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder={t(
-                tokenFate === "kept"
-                  ? "observability.fieldTokenStoredPlaceholder"
-                  : "observability.fieldTokenPlaceholder",
-              )}
-              autoComplete="new-password"
-              spellCheck={false}
-              className="font-mono text-sm"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void submit();
-              }}
-            />
-            <p className="text-muted-foreground text-xs">
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button type="button" variant="outline" disabled={busy}>
+                {t("observability.cancel")}
+              </Button>
+            </DialogClose>
+            <Button type="submit" disabled={!canSave || busy}>
+              {busy ? <Loader2 className="animate-spin" /> : null}
               {t(
-                tokenFate
-                  ? STORED_TOKEN_HELP[tokenFate]
-                  : "observability.fieldTokenHelp",
-              )}{" "}
-              <a
-                href={LOG_STREAM_TOKENS_DOCS}
-                target="_blank"
-                rel="noreferrer"
-                className={INLINE_LINK_CLASS}
-              >
-                {t("observability.docsLink")}
-              </a>
-            </p>
-          </div>
-          {error ? (
-            <p role="alert" className="text-destructive text-sm">
-              {error}
-            </p>
-          ) : null}
-        </div>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline" disabled={busy}>
-              {t("observability.cancel")}
+                editing
+                  ? "observability.saveChanges"
+                  : "observability.addStream",
+              )}
             </Button>
-          </DialogClose>
-          <Button onClick={() => void submit()} disabled={!canSave || busy}>
-            {busy ? <Loader2 className="animate-spin" /> : null}
-            {t(
-              editing ? "observability.saveChanges" : "observability.addStream",
-            )}
-          </Button>
-        </DialogFooter>
+          </DialogFooter>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

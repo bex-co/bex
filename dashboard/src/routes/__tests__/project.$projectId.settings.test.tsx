@@ -31,8 +31,9 @@ vi.mock("@/features/projects/hooks/use-projects", () => ({
 }));
 
 const rename = vi.fn();
+const renameState = { busy: false };
 vi.mock("@/features/projects/hooks/use-rename-project", () => ({
-  useRenameProject: () => ({ rename, busy: false }),
+  useRenameProject: () => ({ rename, ...renameState }),
 }));
 
 const remove = vi.fn();
@@ -93,6 +94,7 @@ beforeEach(() => {
   projectsState.loading = false;
   projectsState.error = undefined;
   rename.mockReset();
+  renameState.busy = false;
   remove.mockReset();
   catalogState.services = [];
   listServices.mockClear();
@@ -145,6 +147,23 @@ describe("ProjectSettingsPage ?edit=name", () => {
     expect(input).toHaveAccessibleDescription(/up to 100 characters/);
     await user.type(input, "{Enter}");
     expect(rename).not.toHaveBeenCalled();
+  });
+});
+
+// w3-routine/344: Enter sent the name again while it was being saved.
+describe("ProjectSettingsPage: Enter in the name", () => {
+  it.each([
+    [false, 1],
+    [true, 0],
+  ])("while a save runs (%s) sends it %i times", async (busy, times) => {
+    projectsState.projects = [storefront];
+    rename.mockResolvedValue(true);
+    renameState.busy = busy;
+    const user = userEvent.setup();
+    renderSettingsPage("prj-1", "?edit=name");
+    const input = await screen.findByRole("textbox", { name: "Project Name" });
+    await user.type(input, "-v2{Enter}");
+    expect(rename).toHaveBeenCalledTimes(times);
   });
 });
 

@@ -8,6 +8,7 @@ import type {
   LogStreamOverrideView,
   LogStreamResourceView,
 } from "@/features/observability/types";
+import { press } from "@/test/press";
 
 /** An override of a resource, named as bex-api's logStreamSettings names it. */
 function override(
@@ -132,6 +133,46 @@ describe("the default destination", () => {
     expect(
       screen.queryByRole("dialog", { name: "Add Log Stream" }),
     ).not.toBeInTheDocument();
+  });
+
+  // w3-routine/344: Enter in either field is a press of the dialog's button.
+  describe("by Enter", () => {
+    const FIELDS = ["Log Endpoint", "Token (Optional)"];
+
+    async function openAdd() {
+      const user = userEvent.setup();
+      render(<LogStreamsPanel />);
+      await user.click(screen.getByRole("button", { name: /Set default/ }));
+      return { user, dialog: within(screen.getByRole("dialog")) };
+    }
+
+    it.each(FIELDS)("adds the stream once from %s", async (field) => {
+      const { user, dialog } = await openAdd();
+      await user.type(
+        dialog.getByLabelText("Log Endpoint"),
+        "logs.example.com:6514",
+      );
+      await user.type(dialog.getByLabelText(field), "{Enter}");
+      expect(saveDefault).toHaveBeenCalledExactlyOnceWith(
+        { endpoint: "logs.example.com:6514", token: "" },
+        "send",
+      );
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("adds nothing while the button is off, nor from Cancel", async () => {
+      const { user, dialog } = await openAdd();
+      for (const field of FIELDS) {
+        await user.type(dialog.getByLabelText(field), "{Enter}");
+      }
+      await user.type(
+        dialog.getByLabelText("Log Endpoint"),
+        "logs.example.com:6514",
+      );
+      await press(user, dialog.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(saveDefault).not.toHaveBeenCalled();
+    });
   });
 
   it("shows that a token is stored and never its value", async () => {

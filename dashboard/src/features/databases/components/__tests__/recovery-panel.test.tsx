@@ -977,6 +977,34 @@ describe("RecoveryPanel Copy Existing Settings", () => {
     });
   });
 
+  // w3-routine/344: Enter is a press of the step's own button.
+  it.each(["New database name", "Point in time (optional)"])(
+    "restores once by Enter in %s",
+    async (field) => {
+      recover.mockResolvedValue(null);
+      const user = await openRestore();
+      await user.type(screen.getByLabelText(field), "{Enter}");
+      expect(recover).toHaveBeenCalledExactlyOnceWith({
+        name: "recovered",
+        targetTime: undefined,
+      });
+    },
+  );
+
+  it("opens Customize Recovery by Enter on No, and nothing without a name", async () => {
+    const user = await openRestore();
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    const name = screen.getByLabelText("New database name");
+    await user.clear(name);
+    await user.type(name, "{Enter}");
+    expect(name).toBeInTheDocument();
+    await user.type(name, "recovered{Enter}");
+    expect(
+      screen.getByRole("heading", { name: "Customize recovery" }),
+    ).toBeInTheDocument();
+    expect(recover).not.toHaveBeenCalled();
+  });
+
   it("opens Customize Recovery on No, offering no plan below the source's", async () => {
     const user = await openRestore();
 
@@ -1080,6 +1108,20 @@ describe("RecoveryPanel Copy Existing Settings", () => {
       targetTime: undefined,
       plan: "1c-2g",
     });
+  });
+
+  // w3-routine/344
+  it("restores once by Enter in the Datadog key", async () => {
+    recover.mockResolvedValue(null);
+    const user = await openRestore();
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Customize recovery" }),
+    );
+    await user.type(screen.getByLabelText("Datadog API Key"), "dd-new{Enter}");
+    expect(recover).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ datadogApiKey: "dd-new" }),
+    );
   });
 
   // w6/m1098: Render's recovery form takes its create form's Datadog API Key

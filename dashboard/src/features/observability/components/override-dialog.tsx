@@ -7,6 +7,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
@@ -123,127 +124,129 @@ export function OverrideDialog({
               : t("observability.overrideDescription")}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
-          {existing || target ? null : (
-            <div className="space-y-2">
-              <Label htmlFor="override-service">
-                {t("observability.fieldService")}
-              </Label>
-              <Select value={resourceId} onValueChange={setResourceId}>
-                <SelectTrigger id="override-service" className="w-full">
-                  <SelectValue
-                    placeholder={t("observability.fieldServicePlaceholder")}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {targets.map((s) => (
-                    <SelectItem key={s.id} value={s.id}>
-                      {shownName(s.name, s.id)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          <fieldset className="space-y-2">
-            <legend className="mb-2 text-sm font-medium">
-              {t("observability.overrideChoice")}
-            </legend>
-            <ChoiceCard
-              id="override-send"
-              checked={choice === "send"}
-              disabled={!eligibility.canRedirect}
-              onSelect={() => setChoice("send")}
-              title={t("observability.choiceSend")}
-              hint={t("observability.choiceSendHint")}
-              badge={
-                eligibility.canRedirect ? null : (
-                  <Badge variant="secondary">
-                    {t("observability.planScale")}
-                  </Badge>
-                )
-              }
-            >
-              <div className="space-y-3 pt-3">
-                <div className="space-y-2">
-                  <Label htmlFor="override-endpoint">
-                    {t("observability.fieldEndpoint")}
-                  </Label>
-                  <Input
-                    id="override-endpoint"
-                    value={endpoint}
-                    onChange={(e) => setEndpoint(e.target.value)}
-                    placeholder={t("observability.fieldEndpointPlaceholder")}
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-invalid={endpointReason !== null}
-                    className="font-mono text-sm"
-                  />
-                  {endpointReason ? (
-                    <p role="alert" className="text-destructive text-xs">
-                      {t(endpointReason)}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="override-token">
-                    {t("observability.fieldToken")}
-                  </Label>
-                  <Input
-                    id="override-token"
-                    type="password"
-                    value={token}
-                    onChange={(e) => setToken(e.target.value)}
-                    placeholder={t(
-                      tokenFate === "kept"
-                        ? "observability.fieldTokenStoredPlaceholder"
-                        : "observability.fieldTokenPlaceholder",
-                    )}
-                    autoComplete="new-password"
-                    spellCheck={false}
-                    className="font-mono text-sm"
-                  />
-                  {tokenFate ? (
-                    <p className="text-muted-foreground text-xs">
-                      {t(STORED_TOKEN_HELP[tokenFate])}
-                    </p>
-                  ) : null}
-                </div>
+        <DialogForm onSubmit={() => void submit()}>
+          <div className="space-y-4">
+            {existing || target ? null : (
+              <div className="space-y-2">
+                <Label htmlFor="override-service">
+                  {t("observability.fieldService")}
+                </Label>
+                <Select value={resourceId} onValueChange={setResourceId}>
+                  <SelectTrigger id="override-service" className="w-full">
+                    <SelectValue
+                      placeholder={t("observability.fieldServicePlaceholder")}
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {targets.map((s) => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {shownName(s.name, s.id)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-            </ChoiceCard>
-            <ChoiceCard
-              id="override-drop"
-              checked={choice === "drop"}
-              disabled={!eligibility.canDrop}
-              onSelect={() => setChoice("drop")}
-              title={t("observability.choiceDrop")}
-              hint={t("observability.choiceDropHint")}
-              badge={
-                eligibility.canDrop ? null : (
-                  <Badge variant="secondary">
-                    {t("observability.planPro")}
-                  </Badge>
-                )
-              }
-            />
-          </fieldset>
-          {error ? (
-            <p role="alert" className="text-destructive text-sm">
-              {error}
-            </p>
-          ) : null}
-        </div>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline" disabled={busy}>
-              {t("observability.cancel")}
+            )}
+            <fieldset className="space-y-2">
+              <legend className="mb-2 text-sm font-medium">
+                {t("observability.overrideChoice")}
+              </legend>
+              <ChoiceCard
+                id="override-send"
+                checked={choice === "send"}
+                disabled={!eligibility.canRedirect}
+                onSelect={() => setChoice("send")}
+                title={t("observability.choiceSend")}
+                hint={t("observability.choiceSendHint")}
+                badge={
+                  eligibility.canRedirect ? null : (
+                    <Badge variant="secondary">
+                      {t("observability.planScale")}
+                    </Badge>
+                  )
+                }
+              >
+                <div className="space-y-3 pt-3">
+                  <div className="space-y-2">
+                    <Label htmlFor="override-endpoint">
+                      {t("observability.fieldEndpoint")}
+                    </Label>
+                    <Input
+                      id="override-endpoint"
+                      value={endpoint}
+                      onChange={(e) => setEndpoint(e.target.value)}
+                      placeholder={t("observability.fieldEndpointPlaceholder")}
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-invalid={endpointReason !== null}
+                      className="font-mono text-sm"
+                    />
+                    {endpointReason ? (
+                      <p role="alert" className="text-destructive text-xs">
+                        {t(endpointReason)}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="override-token">
+                      {t("observability.fieldToken")}
+                    </Label>
+                    <Input
+                      id="override-token"
+                      type="password"
+                      value={token}
+                      onChange={(e) => setToken(e.target.value)}
+                      placeholder={t(
+                        tokenFate === "kept"
+                          ? "observability.fieldTokenStoredPlaceholder"
+                          : "observability.fieldTokenPlaceholder",
+                      )}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      className="font-mono text-sm"
+                    />
+                    {tokenFate ? (
+                      <p className="text-muted-foreground text-xs">
+                        {t(STORED_TOKEN_HELP[tokenFate])}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              </ChoiceCard>
+              <ChoiceCard
+                id="override-drop"
+                checked={choice === "drop"}
+                disabled={!eligibility.canDrop}
+                onSelect={() => setChoice("drop")}
+                title={t("observability.choiceDrop")}
+                hint={t("observability.choiceDropHint")}
+                badge={
+                  eligibility.canDrop ? null : (
+                    <Badge variant="secondary">
+                      {t("observability.planPro")}
+                    </Badge>
+                  )
+                }
+              />
+            </fieldset>
+            {error ? (
+              <p role="alert" className="text-destructive text-sm">
+                {error}
+              </p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button type="button" variant="outline" disabled={busy}>
+                {t("observability.cancel")}
+              </Button>
+            </DialogClose>
+            <Button type="submit" disabled={!canSave || busy}>
+              {busy ? <Loader2 className="animate-spin" /> : null}
+              {t("observability.saveOverride")}
             </Button>
-          </DialogClose>
-          <Button onClick={() => void submit()} disabled={!canSave || busy}>
-            {busy ? <Loader2 className="animate-spin" /> : null}
-            {t("observability.saveOverride")}
-          </Button>
-        </DialogFooter>
+          </DialogFooter>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

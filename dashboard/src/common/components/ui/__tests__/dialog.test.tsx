@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   act,
   fireEvent,
@@ -9,10 +9,12 @@ import {
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import i18n from "@/i18n/init";
+import { press } from "@/test/press";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogForm,
   DialogHeader,
   DialogTitle,
 } from "../dialog";
@@ -346,5 +348,66 @@ describe("Dialog focus return with an autofocused field", () => {
     expect(screen.getByLabelText("field")).toHaveFocus();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(trigger).toHaveFocus());
+  });
+});
+
+// w3-routine/344: Enter in a field is a press of the submit button.
+describe("DialogForm", () => {
+  const save = vi.fn();
+  const saveAround = vi.fn();
+  const close = vi.fn();
+  afterEach(() => vi.clearAllMocks());
+
+  /** A dialog of two fields, opened from inside a form of the page. */
+  function open(off = false) {
+    render(
+      <form onSubmit={saveAround}>
+        <Dialog open>
+          <DialogContent aria-describedby={undefined}>
+            <DialogTitle>Add</DialogTitle>
+            <DialogForm onSubmit={save}>
+              <input aria-label="First" />
+              <input aria-label="Last" type="password" />
+              <button type="button" onClick={close}>
+                Cancel
+              </button>
+              <button type="submit" disabled={off}>
+                Add
+              </button>
+            </DialogForm>
+          </DialogContent>
+        </Dialog>
+      </form>,
+    );
+    return userEvent.setup();
+  }
+
+  it.each(["First", "Last"])(
+    "submits once from %s, and not the form around the dialog",
+    async (field) => {
+      const user = open();
+      const submitted = vi.fn((event: Event) => event.defaultPrevented);
+      window.addEventListener("submit", submitted);
+      await user.type(screen.getByLabelText(field), "{Enter}");
+      window.removeEventListener("submit", submitted);
+      expect(save).toHaveBeenCalledOnce();
+      expect(saveAround).not.toHaveBeenCalled();
+      // Its own submit is prevented, so the page does not load again.
+      expect(submitted).not.toHaveReturnedWith(false);
+    },
+  );
+
+  it("submits nothing while the button is off", async () => {
+    const user = open(true);
+    await user.type(screen.getByLabelText("First"), "{Enter}");
+    await user.type(screen.getByLabelText("Last"), "{Enter}");
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("submits nothing from Cancel", async () => {
+    const user = open();
+    await press(user, screen.getByRole("button", { name: "Cancel" }));
+    expect(close).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
   });
 });

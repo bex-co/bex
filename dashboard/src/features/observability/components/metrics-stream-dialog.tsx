@@ -6,6 +6,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
@@ -125,120 +126,125 @@ export function MetricsStreamDialog({
             {t("observability.metricsDialogDescription")}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
-          {editing ? null : (
-            <div className="space-y-2">
-              <Label htmlFor="metrics-provider">
-                {t("observability.metricsProvider")}
-              </Label>
-              <Select value={provider} onValueChange={pickProvider}>
-                <SelectTrigger id="metrics-provider" className="w-full">
-                  <SelectValue
-                    placeholder={t("observability.metricsProviderPlaceholder")}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {METRICS_PROVIDERS.map((p) => (
-                    <Fragment key={p.value}>
-                      {p.value === "CUSTOM" ? <SelectSeparator /> : null}
-                      <SelectItem value={p.value}>{p.name}</SelectItem>
-                    </Fragment>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          {spec ? (
-            <>
-              <div className="space-y-2">
-                <Label htmlFor="metrics-url">{spec.url.label}</Label>
-                {spec.url.options ? (
-                  <Select value={url} onValueChange={setUrl}>
-                    <SelectTrigger id="metrics-url" className="w-full">
-                      <SelectValue
-                        placeholder={t("observability.metricsSelect")}
-                      />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {spec.url.options.map((o) => (
-                        <SelectItem key={o.url} value={o.url}>
-                          {o.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
+        <DialogForm onSubmit={() => void submit()}>
+          <div className="space-y-4">
+            {editing ? null : (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="metrics-provider">
+                  {t("observability.metricsProvider")}
+                </Label>
+                <Select value={provider} onValueChange={pickProvider}>
+                  <SelectTrigger id="metrics-provider" className="w-full">
+                    <SelectValue
+                      placeholder={t(
+                        "observability.metricsProviderPlaceholder",
+                      )}
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {METRICS_PROVIDERS.map((p) => (
+                      <Fragment key={p.value}>
+                        {p.value === "CUSTOM" ? <SelectSeparator /> : null}
+                        <SelectItem value={p.value}>{p.name}</SelectItem>
+                      </Fragment>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {spec ? (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="metrics-url">{spec.url.label}</Label>
+                  {spec.url.options ? (
+                    <Select value={url} onValueChange={setUrl}>
+                      <SelectTrigger id="metrics-url" className="w-full">
+                        <SelectValue
+                          placeholder={t("observability.metricsSelect")}
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {spec.url.options.map((o) => (
+                          <SelectItem key={o.url} value={o.url}>
+                            {o.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      id="metrics-url"
+                      value={url}
+                      onChange={(e) => setUrl(e.target.value)}
+                      placeholder={spec.url.placeholder}
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-invalid={
+                        (touched || url !== "") && urlReason !== null
+                      }
+                      className="font-mono text-sm"
+                    />
+                  )}
+                  {(touched || url !== "") && urlReason ? (
+                    <p role="alert" className="text-destructive text-xs">
+                      {t(urlReason)}
+                    </p>
+                  ) : null}
+                  <p className="text-muted-foreground text-xs">
+                    {spec.url.help}
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="metrics-token">{spec.token.label}</Label>
                   <Input
-                    id="metrics-url"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                    placeholder={spec.url.placeholder}
-                    autoComplete="off"
+                    id="metrics-token"
+                    type="password"
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    placeholder={
+                      tokenFate === "kept"
+                        ? t("observability.fieldTokenStoredPlaceholder")
+                        : spec.token.placeholder
+                    }
+                    autoComplete="new-password"
                     spellCheck={false}
-                    aria-invalid={(touched || url !== "") && urlReason !== null}
+                    aria-invalid={touched && tokenMissing}
                     className="font-mono text-sm"
                   />
-                )}
-                {(touched || url !== "") && urlReason ? (
-                  <p role="alert" className="text-destructive text-xs">
-                    {t(urlReason)}
+                  {touched && tokenMissing ? (
+                    <p role="alert" className="text-destructive text-xs">
+                      {t("observability.metricsRequired")}
+                    </p>
+                  ) : null}
+                  <p className="text-muted-foreground text-xs">
+                    {tokenFate ? `${t(STORED_TOKEN_HELP[tokenFate])} ` : ""}
+                    {spec.token.help}
                   </p>
-                ) : null}
-                <p className="text-muted-foreground text-xs">{spec.url.help}</p>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="metrics-token">{spec.token.label}</Label>
-                <Input
-                  id="metrics-token"
-                  type="password"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  placeholder={
-                    tokenFate === "kept"
-                      ? t("observability.fieldTokenStoredPlaceholder")
-                      : spec.token.placeholder
-                  }
-                  autoComplete="new-password"
-                  spellCheck={false}
-                  aria-invalid={touched && tokenMissing}
-                  className="font-mono text-sm"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void submit();
-                  }}
-                />
-                {touched && tokenMissing ? (
-                  <p role="alert" className="text-destructive text-xs">
-                    {t("observability.metricsRequired")}
-                  </p>
-                ) : null}
-                <p className="text-muted-foreground text-xs">
-                  {tokenFate ? `${t(STORED_TOKEN_HELP[tokenFate])} ` : ""}
-                  {spec.token.help}
-                </p>
-              </div>
-            </>
-          ) : null}
-          {error ? (
-            <p role="alert" className="text-destructive text-sm">
-              {error}
-            </p>
-          ) : null}
-        </div>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline" disabled={busy}>
-              {t("observability.cancel")}
+                </div>
+              </>
+            ) : null}
+            {error ? (
+              <p role="alert" className="text-destructive text-sm">
+                {error}
+              </p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button type="button" variant="outline" disabled={busy}>
+                {t("observability.cancel")}
+              </Button>
+            </DialogClose>
+            <Button type="submit" disabled={!canSave || busy}>
+              {busy ? <Loader2 className="animate-spin" /> : null}
+              {t(
+                editing
+                  ? "observability.saveChanges"
+                  : "observability.metricsAddConfirm",
+              )}
             </Button>
-          </DialogClose>
-          <Button onClick={() => void submit()} disabled={!canSave || busy}>
-            {busy ? <Loader2 className="animate-spin" /> : null}
-            {t(
-              editing
-                ? "observability.saveChanges"
-                : "observability.metricsAddConfirm",
-            )}
-          </Button>
-        </DialogFooter>
+          </DialogFooter>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

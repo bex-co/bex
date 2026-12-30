@@ -5,6 +5,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -39,7 +40,9 @@ export interface NewEnvironmentDialogProps {
   /** The new environment's id, once it is listed (the page outlines it). */
   onCreated?: (id: string) => void;
   /** Full created details (used by OverflowMove inline creation, w2/m814). */
-  onCreatedDetails?: (details: CreatedEnvironmentDetails) => void | Promise<void>;
+  onCreatedDetails?: (
+    details: CreatedEnvironmentDetails,
+  ) => void | Promise<void>;
   /** Skip the standalone create toast when chaining a move toast. */
   silentSuccessToast?: boolean;
 }
@@ -104,41 +107,40 @@ export function NewEnvironmentDialog({
             {t("environments.createDescription")}
           </DialogDescription>
         </DialogHeader>
+        <DialogForm onSubmit={() => void handleSubmit()}>
+          <div className="space-y-2">
+            <Label htmlFor="environment-name">
+              {t("environments.fieldName")}
+            </Label>
+            <Input
+              id="environment-name"
+              aria-invalid={isInvalidLabel(name)}
+              aria-describedby={
+                isInvalidLabel(name) ? "environment-name-error" : undefined
+              }
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t("environments.fieldNamePlaceholder")}
+              autoComplete="off"
+            />
+            <LabelError id="environment-name-error" value={name} />
+          </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="environment-name">
-            {t("environments.fieldName")}
-          </Label>
-          <Input
-            id="environment-name"
-            aria-invalid={isInvalidLabel(name)}
-            aria-describedby={
-              isInvalidLabel(name) ? "environment-name-error" : undefined
-            }
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t("environments.fieldNamePlaceholder")}
-            autoComplete="off"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleSubmit();
-            }}
-          />
-          <LabelError id="environment-name-error" value={name} />
-        </div>
-
-        <DialogFooter>
-          <Button
-            variant="outline"
-            onClick={() => handleOpenChange(false)}
-            disabled={busy}
-          >
-            {t("environments.cancel")}
-          </Button>
-          <Button onClick={() => void handleSubmit()} disabled={!canSubmit}>
-            {busy ? <Loader2 className="animate-spin" /> : null}
-            {t("environments.createSubmit")}
-          </Button>
-        </DialogFooter>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => handleOpenChange(false)}
+              disabled={busy}
+            >
+              {t("environments.cancel")}
+            </Button>
+            <Button type="submit" disabled={!canSubmit}>
+              {busy ? <Loader2 className="animate-spin" /> : null}
+              {t("environments.createSubmit")}
+            </Button>
+          </DialogFooter>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

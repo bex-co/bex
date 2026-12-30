@@ -6,6 +6,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -152,114 +153,114 @@ export function CreateRegistryCredentialDialog({
             />
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="rc-name">
-              {t("registryCredentials.fieldName")}
-            </Label>
-            <Input
-              id="rc-name"
-              aria-invalid={isInvalidLabel(name)}
-              aria-describedby={
-                isInvalidLabel(name) ? "rc-name-error" : undefined
-              }
-              maxLength={100}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t("registryCredentials.fieldNamePlaceholder")}
-              autoComplete="off"
-              autoFocus
-            />
-            <LabelError id="rc-name-error" value={name} />
+        <DialogForm onSubmit={() => void handleSubmit()}>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="rc-name">
+                {t("registryCredentials.fieldName")}
+              </Label>
+              <Input
+                id="rc-name"
+                aria-invalid={isInvalidLabel(name)}
+                aria-describedby={
+                  isInvalidLabel(name) ? "rc-name-error" : undefined
+                }
+                maxLength={100}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t("registryCredentials.fieldNamePlaceholder")}
+                autoComplete="off"
+                autoFocus
+              />
+              <LabelError id="rc-name-error" value={name} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="rc-registry">
+                {t("registryCredentials.fieldRegistry")}
+              </Label>
+              <Select
+                value={registry}
+                onValueChange={(next) => {
+                  if (isRenderRegistry(next)) setRegistry(next);
+                }}
+              >
+                <SelectTrigger id="rc-registry" className="w-full">
+                  <SelectValue
+                    placeholder={t(
+                      "registryCredentials.fieldRegistryPlaceholder",
+                    )}
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  {RENDER_REGISTRIES.map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {REGISTRY_LABELS[value]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {registry ? (
+                <RegistryHelp registry={registry} name={name} />
+              ) : null}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="rc-username">
+                {t("registryCredentials.fieldUsername")}
+              </Label>
+              <Input
+                id="rc-username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="off"
+                aria-invalid={usernameReason !== null}
+                aria-describedby={
+                  usernameReason ? "rc-username-error" : undefined
+                }
+                className="font-mono text-sm"
+              />
+              <CredentialFieldError
+                id="rc-username-error"
+                reason={usernameReason}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="rc-auth-token">
+                {t(
+                  registry === "DOCKER"
+                    ? "registryCredentials.fieldAuthTokenOrPassword"
+                    : "registryCredentials.fieldAuthToken",
+                )}
+              </Label>
+              <Input
+                id="rc-auth-token"
+                type="password"
+                value={authToken}
+                onChange={(e) => setAuthToken(e.target.value)}
+                autoComplete="new-password"
+                aria-invalid={tokenReason !== null}
+                aria-describedby={
+                  tokenReason ? "rc-auth-token-error" : undefined
+                }
+                className="font-mono text-sm"
+              />
+              <CredentialFieldError
+                id="rc-auth-token-error"
+                reason={tokenReason}
+              />
+            </div>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="rc-registry">
-              {t("registryCredentials.fieldRegistry")}
-            </Label>
-            <Select
-              value={registry}
-              onValueChange={(next) => {
-                if (isRenderRegistry(next)) setRegistry(next);
-              }}
-            >
-              <SelectTrigger id="rc-registry" className="w-full">
-                <SelectValue
-                  placeholder={t(
-                    "registryCredentials.fieldRegistryPlaceholder",
-                  )}
-                />
-              </SelectTrigger>
-              <SelectContent>
-                {RENDER_REGISTRIES.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {REGISTRY_LABELS[value]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {registry ? <RegistryHelp registry={registry} name={name} /> : null}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="rc-username">
-              {t("registryCredentials.fieldUsername")}
-            </Label>
-            <Input
-              id="rc-username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="off"
-              aria-invalid={usernameReason !== null}
-              aria-describedby={
-                usernameReason ? "rc-username-error" : undefined
-              }
-              className="font-mono text-sm"
-            />
-            <CredentialFieldError
-              id="rc-username-error"
-              reason={usernameReason}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="rc-auth-token">
-              {t(
-                registry === "DOCKER"
-                  ? "registryCredentials.fieldAuthTokenOrPassword"
-                  : "registryCredentials.fieldAuthToken",
-              )}
-            </Label>
-            <Input
-              id="rc-auth-token"
-              type="password"
-              value={authToken}
-              onChange={(e) => setAuthToken(e.target.value)}
-              autoComplete="new-password"
-              aria-invalid={tokenReason !== null}
-              aria-describedby={tokenReason ? "rc-auth-token-error" : undefined}
-              className="font-mono text-sm"
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && canSubmit) void handleSubmit();
-              }}
-            />
-            <CredentialFieldError
-              id="rc-auth-token-error"
-              reason={tokenReason}
-            />
-          </div>
-        </div>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline" disabled={busy}>
-              {t("registryCredentials.createCancel")}
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button type="button" variant="outline" disabled={busy}>
+                {t("registryCredentials.createCancel")}
+              </Button>
+            </DialogClose>
+            <Button type="submit" disabled={!canSubmit || busy}>
+              {busy ? <Loader2 className="animate-spin" /> : null}
+              {t("registryCredentials.createSubmit")}
             </Button>
-          </DialogClose>
-          <Button
-            onClick={() => void handleSubmit()}
-            disabled={!canSubmit || busy}
-          >
-            {busy ? <Loader2 className="animate-spin" /> : null}
-            {t("registryCredentials.createSubmit")}
-          </Button>
-        </DialogFooter>
+          </DialogFooter>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

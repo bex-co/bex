@@ -12,6 +12,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
@@ -406,17 +407,16 @@ function RenameDialogContent({
           {t("envGroups.renameDescription")}
         </DialogDescription>
       </DialogHeader>
-      <NameField id="env-group-rename" name={name} setName={setName} />
-      <DialogFooter>
-        <CancelButton busy={busy} onClick={onClose} />
-        <Button
-          onClick={() => void handleRename()}
-          disabled={!isValidEnvGroupName(name) || busy}
-        >
-          {busy ? <Loader2 className="animate-spin" /> : null}
-          {t("envGroups.renameSubmit")}
-        </Button>
-      </DialogFooter>
+      <DialogForm onSubmit={() => void handleRename()}>
+        <NameField id="env-group-rename" name={name} setName={setName} />
+        <DialogFooter>
+          <CancelButton busy={busy} onClick={onClose} />
+          <Button type="submit" disabled={!isValidEnvGroupName(name) || busy}>
+            {busy ? <Loader2 className="animate-spin" /> : null}
+            {t("envGroups.renameSubmit")}
+          </Button>
+        </DialogFooter>
+      </DialogForm>
     </DialogContent>
   );
 }
@@ -583,59 +583,63 @@ function CloneDialogContent({
         <DialogTitle>{t("envGroups.cloneTitle")}</DialogTitle>
         <DialogDescription>{t("envGroups.cloneDescription")}</DialogDescription>
       </DialogHeader>
-      <NameField id="env-group-clone-name" name={name} setName={setName} />
-      <div className="space-y-2">
-        <Label htmlFor="env-group-clone-workspace">
-          {t("envGroups.workspaceLabel")}
-        </Label>
-        <Select
-          value={cloneOwnerId}
-          onValueChange={(ownerId) => {
-            setCloneOwnerId(ownerId);
-            setCloneEnvironmentId(WORKSPACE_SCOPE);
-          }}
-        >
-          <SelectTrigger id="env-group-clone-workspace">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {workspaces.map((workspace) => (
-              <SelectItem key={workspace.id} value={workspace.id}>
-                {workspace.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      <ScopeSelect
-        id="env-group-clone-environment"
-        value={cloneEnvironmentId}
-        environments={cloneEnvironments}
-        projects={cloneProjects}
-        loading={remoteCloneScope.loading}
-        // The capability answer is this workspace's; another workspace's
-        // protected destinations are left to its server-side refusal.
-        restricts={
-          cloneOwnerId === currentWorkspaceId ? placement.restricts : undefined
-        }
-        restrictedReason={placement.reason}
-        onValueChange={setCloneEnvironmentId}
-      />
-      <DialogFooter>
-        <CancelButton busy={busy} onClick={onClose} />
-        <Button
-          onClick={() => void handleClone()}
-          disabled={
-            !isValidEnvGroupName(name) ||
-            !cloneOwnerId ||
-            busy ||
-            remoteCloneScope.loading
+      <DialogForm onSubmit={() => void handleClone()}>
+        <NameField id="env-group-clone-name" name={name} setName={setName} />
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="env-group-clone-workspace">
+            {t("envGroups.workspaceLabel")}
+          </Label>
+          <Select
+            value={cloneOwnerId}
+            onValueChange={(ownerId) => {
+              setCloneOwnerId(ownerId);
+              setCloneEnvironmentId(WORKSPACE_SCOPE);
+            }}
+          >
+            <SelectTrigger id="env-group-clone-workspace">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {workspaces.map((workspace) => (
+                <SelectItem key={workspace.id} value={workspace.id}>
+                  {workspace.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <ScopeSelect
+          id="env-group-clone-environment"
+          value={cloneEnvironmentId}
+          environments={cloneEnvironments}
+          projects={cloneProjects}
+          loading={remoteCloneScope.loading}
+          // The capability answer is this workspace's; another workspace's
+          // protected destinations are left to its server-side refusal.
+          restricts={
+            cloneOwnerId === currentWorkspaceId
+              ? placement.restricts
+              : undefined
           }
-        >
-          {busy ? <Loader2 className="animate-spin" /> : <Copy />}
-          {t("envGroups.cloneSubmit")}
-        </Button>
-      </DialogFooter>
+          restrictedReason={placement.reason}
+          onValueChange={setCloneEnvironmentId}
+        />
+        <DialogFooter>
+          <CancelButton busy={busy} onClick={onClose} />
+          <Button
+            type="submit"
+            disabled={
+              !isValidEnvGroupName(name) ||
+              !cloneOwnerId ||
+              busy ||
+              remoteCloneScope.loading
+            }
+          >
+            {busy ? <Loader2 className="animate-spin" /> : <Copy />}
+            {t("envGroups.cloneSubmit")}
+          </Button>
+        </DialogFooter>
+      </DialogForm>
     </DialogContent>
   );
 }
@@ -675,7 +679,7 @@ function CancelButton({
 }) {
   const { t } = useTranslations();
   return (
-    <Button variant="outline" onClick={onClick} disabled={busy}>
+    <Button type="button" variant="outline" onClick={onClick} disabled={busy}>
       {t("envGroups.cancel")}
     </Button>
   );

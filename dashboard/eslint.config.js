@@ -72,6 +72,20 @@ const RESTRICTED_SYNTAX = [
     message:
       "Use ClearFilters (@/common/components/clear-filters): it takes the keyboard to the first filter control, where a plain button leaves it on no element.",
   },
+  // Enter in a field presses its form's submit button. Outside a form it does
+  // nothing, or acts in the one field that handles it (w3-routine/344).
+  {
+    selector:
+      "JSXElement[openingElement.name.name='DialogContent']:has(JSXOpeningElement[name.name='Input']):not(:has(JSXOpeningElement[name.name=/^(DialogForm|form)$/]))",
+    message:
+      'Enter does not submit this dialog: put its fields and buttons in DialogForm (@/common/components/ui/dialog), with a type="submit" button.',
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='Input'] > JSXAttribute[name.name='onKeyDown'] ArrowFunctionExpression:has(BinaryExpression[right.value='Enter']):not(:has(MemberExpression[property.name='preventDefault']))",
+    message:
+      'Enter submits from this field alone, also while the button is off: put the fields and the button in a form (DialogForm in a dialog), with a type="submit" button.',
+  },
   // A date with no locale, or the browser's (undefined, [] or "default").
   {
     selector:

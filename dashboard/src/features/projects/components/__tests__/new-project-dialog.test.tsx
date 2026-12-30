@@ -31,6 +31,19 @@ describe("NewProjectDialog", () => {
     expect(onCreated).toHaveBeenCalledWith("prj-new");
   });
 
+  // w3-routine/344
+  it.each(["Name", "First environment name"])(
+    "creates it once by Enter in %s",
+    async (field) => {
+      const user = userEvent.setup();
+      render(<NewProjectDialog onCreated={vi.fn()} />);
+      await user.click(screen.getByRole("button", { name: /new project/i }));
+      await user.type(screen.getByLabelText("Name"), "shop");
+      await user.type(screen.getByLabelText(field), "{Enter}");
+      expect(create).toHaveBeenCalledExactlyOnceWith("shop", "Production");
+    },
+  );
+
   it("will not submit with a blank environment name", async () => {
     const user = userEvent.setup();
     render(<NewProjectDialog onCreated={vi.fn()} />);

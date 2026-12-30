@@ -59,7 +59,7 @@ export function ScopeSelect({
   const anyRestricted = environments.some(restricted);
   const reasonId = `${id}-restricted-reason`;
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col gap-2">
       <Label htmlFor={id}>{t("envGroups.environmentLabel")}</Label>
       <Select value={value} onValueChange={onValueChange} disabled={loading}>
         {/* "Project / Environment" names are unbounded user input: wrap the

@@ -105,6 +105,25 @@ describe("DatastoreLogStreamSections", () => {
     });
   });
 
+  // w3-routine/344
+  it.each(["Log Endpoint", /^Token/])(
+    "saves the override once by Enter in %s",
+    async (field) => {
+      const user = userEvent.setup();
+      render(<DatastoreLogStreamSections id={KV} name="cache" />);
+      await user.click(
+        screen.getByRole("button", { name: "Override service log stream" }),
+      );
+      await user.click(screen.getByRole("menuitem", { name: "Override" }));
+      await user.type(
+        screen.getByLabelText("Log Endpoint"),
+        "logs.example.com:6514",
+      );
+      await user.type(screen.getByLabelText(field), "{Enter}");
+      expect(saveOverride).toHaveBeenCalledOnce();
+    },
+  );
+
   it("keys a replica's override by the replica's id, not its Postgres's", async () => {
     const user = userEvent.setup();
     render(

@@ -44,6 +44,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
@@ -1438,71 +1439,67 @@ function AddDomainButton({
           </DialogDescription>
           <DomainSetupSteps current={1} />
         </DialogHeader>
-        <div className="grid gap-2">
-          <Label htmlFor="custom-domain-name">
-            {t("services.domainNameLabel")}
-          </Label>
-          <Input
-            id="custom-domain-name"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              setInvalid(null);
-              clearAddError();
-            }}
-            placeholder={t("services.domainPlaceholder")}
-            className="font-mono"
-            aria-invalid={invalid !== null || !!addError}
-            aria-describedby={
-              invalid !== null
-                ? "custom-domain-invalid"
-                : addError
-                  ? "custom-domain-error"
-                  : undefined
-            }
-            autoFocus
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void submit();
-            }}
-          />
-          {invalid ? (
-            <p
-              id="custom-domain-invalid"
-              role="alert"
-              className="text-destructive text-xs"
-            >
-              {invalid === "required"
-                ? t("services.domainRequired")
-                : t("services.domainInvalid")}
-            </p>
-          ) : null}
-          {/* Render's live line, with room kept for it so the dialog does
-              not jump as it comes and goes. */}
-          <div role="status" aria-atomic="true" className="min-h-5">
-            {preview ? <RedirectPreview {...preview} /> : null}
+        <DialogForm onSubmit={() => void submit()}>
+          <div className="grid gap-2">
+            <Label htmlFor="custom-domain-name">
+              {t("services.domainNameLabel")}
+            </Label>
+            <Input
+              id="custom-domain-name"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setInvalid(null);
+                clearAddError();
+              }}
+              placeholder={t("services.domainPlaceholder")}
+              className="font-mono"
+              aria-invalid={invalid !== null || !!addError}
+              aria-describedby={
+                invalid !== null
+                  ? "custom-domain-invalid"
+                  : addError
+                    ? "custom-domain-error"
+                    : undefined
+              }
+              autoFocus
+            />
+            {invalid ? (
+              <p
+                id="custom-domain-invalid"
+                role="alert"
+                className="text-destructive text-xs"
+              >
+                {invalid === "required"
+                  ? t("services.domainRequired")
+                  : t("services.domainInvalid")}
+              </p>
+            ) : null}
+            {/* Render's live line, with room kept for it so the dialog does
+                not jump as it comes and goes. */}
+            <div role="status" aria-atomic="true" className="min-h-5">
+              {preview ? <RedirectPreview {...preview} /> : null}
+            </div>
+            {addError ? (
+              <p
+                id="custom-domain-error"
+                role="alert"
+                className="text-destructive text-xs"
+              >
+                <AddDomainRefusal refusal={addError} />
+              </p>
+            ) : null}
           </div>
-          {addError ? (
-            <p
-              id="custom-domain-error"
-              role="alert"
-              className="text-destructive text-xs"
-            >
-              <AddDomainRefusal refusal={addError} />
-            </p>
-          ) : null}
-        </div>
-        {limit ? <AdditionalCharges limit={limit} /> : null}
-        <DialogFooter>
-          <Button variant="ghost" onClick={reset}>
-            {t("services.domainCancel")}
-          </Button>
-          <Button
-            disabled={disabled || gate.denied}
-            onClick={() => void submit()}
-          >
-            {t("services.domainAddButton")}
-          </Button>
-        </DialogFooter>
+          {limit ? <AdditionalCharges limit={limit} /> : null}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={reset}>
+              {t("services.domainCancel")}
+            </Button>
+            <Button type="submit" disabled={disabled || gate.denied}>
+              {t("services.domainAddButton")}
+            </Button>
+          </DialogFooter>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

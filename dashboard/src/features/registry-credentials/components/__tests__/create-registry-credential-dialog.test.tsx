@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CreateRegistryCredentialDialog } from "@/features/registry-credentials/components/create-registry-credential-dialog";
+import { press } from "@/test/press";
 
 // Radix Select uses the Pointer Capture API and scrollIntoView jsdom lacks.
 beforeAll(() => {
@@ -245,6 +246,38 @@ describe("CreateRegistryCredentialDialog (w4/m670: Render's Add Credential)", ()
     ).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  // w3-routine/344: Enter in every field is a press of Add Credential.
+  describe("by Enter", () => {
+    const FIELDS = ["Name", "Username", "Personal Access Token"];
+
+    it.each(FIELDS)("adds the credential once from %s", async (field) => {
+      create.mockResolvedValue("rgc-new");
+      const { user, dialog } = await openDialog();
+      await fillRequired(user, dialog);
+      await user.type(within(dialog).getByLabelText(field), "{Enter}");
+      expect(create).toHaveBeenCalledExactlyOnceWith({
+        registry: "GITHUB",
+        username: "alice",
+        authToken: "hunter2",
+        name: "Private GHCR",
+      });
+      expect(dialog).not.toBeInTheDocument();
+    });
+
+    it("adds nothing while Add Credential is off, nor from Cancel", async () => {
+      const { user, dialog } = await openDialog();
+      await fillRequired(user, dialog);
+      await user.clear(within(dialog).getByLabelText("Name"));
+      for (const field of FIELDS) {
+        await user.type(within(dialog).getByLabelText(field), "{Enter}");
+      }
+      await user.type(within(dialog).getByLabelText("Name"), "Private GHCR");
+      await press(user, within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(dialog).not.toBeInTheDocument();
+      expect(create).not.toHaveBeenCalled();
+    });
   });
 
   // w21/053: what the server refuses is marked in the field and holds Add.

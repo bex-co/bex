@@ -38,6 +38,7 @@ const mockDeleteDomain = vi.fn();
 const mockVerifyDomain = vi.fn();
 const mockClearAddError = vi.fn();
 let mockAddError: AddDomainError | null = null;
+let mockBusy = false;
 
 // The section renders on its own, with no router around it.
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -61,7 +62,7 @@ vi.mock(
         clearAddError: mockClearAddError,
         deleteDomain: mockDeleteDomain,
         verifyDomain: mockVerifyDomain,
-        busy: false,
+        busy: mockBusy,
       }),
     };
   },
@@ -200,6 +201,7 @@ beforeEach(() => {
   mockVerifyDomain.mockReset().mockResolvedValue(pendingDomain);
   mockClearAddError.mockReset();
   mockAddError = null;
+  mockBusy = false;
   mockUseCustomDomainOwner.mockReset().mockReturnValue({
     refusal: null,
     limitReached: null,
@@ -400,6 +402,23 @@ describe("CustomDomainsSection", () => {
     await waitFor(() =>
       expect(mockAddDomain).toHaveBeenCalledWith("shop.example.com"),
     );
+  });
+
+  // w3-routine/344: Enter sent the domain again while it was being added.
+  it("adds the domain once by Enter, and nothing while it is being added", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([]));
+    mockAddDomain.mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    const { rerender } = render(<CustomDomainsSection serviceId="web" />);
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const name = await screen.findByLabelText("Domain name");
+    await user.type(name, "shop.example.com{Enter}");
+    expect(mockAddDomain).toHaveBeenCalledExactlyOnceWith("shop.example.com");
+
+    mockBusy = true;
+    rerender(<CustomDomainsSection serviceId="web" />);
+    await user.type(name, "{Enter}");
+    expect(mockAddDomain).toHaveBeenCalledOnce();
   });
 
   it("shows the server's rejection reason inline in the add dialog", async () => {

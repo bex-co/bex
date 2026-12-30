@@ -14,6 +14,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog.tsx";
@@ -342,70 +343,78 @@ function CustomRangeDialog({
             {t("metrics.rangeCustomDescription")}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="range-custom-start">
-              {t("metrics.rangeCustomStart")}
-            </Label>
-            <Input
-              id="range-custom-start"
-              type="datetime-local"
-              step={inputStep(draft.start)}
-              // Apply checks the sliding floor as it stands then.
-              min={
-                bound?.notBeforeMs
-                  ? toLocalInput(new Date(bound.notBeforeMs))
-                  : undefined
-              }
-              value={draft.start}
-              onChange={(e) =>
-                onDraftChange({ ...draft, start: e.target.value })
-              }
-            />
+        <DialogForm onSubmit={apply}>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="range-custom-start">
+                {t("metrics.rangeCustomStart")}
+              </Label>
+              <Input
+                id="range-custom-start"
+                type="datetime-local"
+                step={inputStep(draft.start)}
+                // Apply checks the sliding floor as it stands then.
+                min={
+                  bound?.notBeforeMs
+                    ? toLocalInput(new Date(bound.notBeforeMs))
+                    : undefined
+                }
+                value={draft.start}
+                onChange={(e) =>
+                  onDraftChange({ ...draft, start: e.target.value })
+                }
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="range-custom-end">
+                {t("metrics.rangeCustomEnd")}
+              </Label>
+              <Input
+                id="range-custom-end"
+                type="datetime-local"
+                step={inputStep(draft.end)}
+                value={draft.end}
+                onChange={(e) =>
+                  onDraftChange({ ...draft, end: e.target.value })
+                }
+              />
+            </div>
+            {bound?.hint ? (
+              <p className="text-muted-foreground text-xs">{bound.hint}</p>
+            ) : null}
+            {error !== null && (
+              // Form-level span over start+end (not a single-field validation) —
+              // announce once; aria-describedby on one input would mis-associate
+              // (m101/t012 sibling decision).
+              <p className="text-destructive text-sm" role="alert">
+                {error}
+              </p>
+            )}
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="range-custom-end">
-              {t("metrics.rangeCustomEnd")}
-            </Label>
-            <Input
-              id="range-custom-end"
-              type="datetime-local"
-              step={inputStep(draft.end)}
-              value={draft.end}
-              onChange={(e) => onDraftChange({ ...draft, end: e.target.value })}
-            />
-          </div>
-          {bound?.hint ? (
-            <p className="text-muted-foreground text-xs">{bound.hint}</p>
-          ) : null}
-          {error !== null && (
-            // Form-level span over start+end (not a single-field validation) —
-            // announce once; aria-describedby on one input would mis-associate
-            // (m101/t012 sibling decision).
-            <p className="text-destructive text-sm" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
-        <DialogFooter>
-          {link && linkHref ? (
-            // Render's footer link (w4/m884): the window the fields hold, in
-            // a new tab, before Cancel and Apply.
-            <a
-              href={linkHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 self-center text-sm font-medium underline-offset-4 hover:underline sm:mr-auto"
+          <DialogFooter>
+            {link && linkHref ? (
+              // Render's footer link (w4/m884): the window the fields hold, in
+              // a new tab, before Cancel and Apply.
+              <a
+                href={linkHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 self-center text-sm font-medium underline-offset-4 hover:underline sm:mr-auto"
+              >
+                {link.label}
+                <ExternalLink className="size-3.5" aria-hidden="true" />
+              </a>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => changeOpen(false)}
             >
-              {link.label}
-              <ExternalLink className="size-3.5" aria-hidden="true" />
-            </a>
-          ) : null}
-          <Button variant="outline" onClick={() => changeOpen(false)}>
-            {t("metrics.rangeCustomCancel")}
-          </Button>
-          <Button onClick={apply}>{t("metrics.rangeCustomApply")}</Button>
-        </DialogFooter>
+              {t("metrics.rangeCustomCancel")}
+            </Button>
+            <Button type="submit">{t("metrics.rangeCustomApply")}</Button>
+          </DialogFooter>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

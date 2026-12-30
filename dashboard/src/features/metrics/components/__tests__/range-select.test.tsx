@@ -264,6 +264,27 @@ describe("RangeSelect edit active custom range (w4/245)", () => {
     },
   );
 
+  // w3-routine/344
+  it.each(["Start", "End"])("applies once by Enter in %s", async (field) => {
+    const user = userEvent.setup();
+    const onRangeChange = vi.fn();
+    render(
+      <RangeSelect
+        range={{
+          id: "custom",
+          startTime: iso("2026-10-10T17:45"),
+          endTime: iso("2026-10-10T17:46"),
+          resolutionSeconds: 60,
+        }}
+        onRangeChange={onRangeChange}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Edit custom range" }));
+    await user.type(screen.getByLabelText(field), "{Enter}");
+    expect(onRangeChange).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("edits a custom range loaded from the URL with the keyboard", async () => {
     const user = userEvent.setup();
     const onRangeChange = vi.fn();

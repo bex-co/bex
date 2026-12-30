@@ -168,6 +168,37 @@ function DialogContent({
   );
 }
 
+/**
+ * The form of a dialog with fields: Enter in a field does what the submit
+ * button does, and nothing while that button is off (w3-routine/344). It adds
+ * no box, so what is in it lies in the DialogContent's own grid. React passes a
+ * `submit` through the portal to what opened the dialog, so it ends here: a
+ * form there would submit too. Lay a Select's field out with a gap, not
+ * `space-y`: in a form Radix adds a hidden twin after its trigger, and
+ * `space-y` then leaves room below it.
+ */
+function DialogForm({
+  onSubmit,
+  children,
+}: {
+  onSubmit: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <form
+      noValidate
+      className="contents"
+      onSubmit={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onSubmit();
+      }}
+    >
+      {children}
+    </form>
+  );
+}
+
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -231,6 +262,7 @@ export {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogOverlay,
   DialogPortal,

@@ -4,6 +4,7 @@ import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { MetricsStreamPanel } from "@/features/observability/components/metrics-stream-panel";
 import type { MetricsStreamView } from "@/features/observability/hooks/use-metrics-stream";
 import { METRICS_PROVIDERS } from "@/features/observability/lib/metrics-providers";
+import { press } from "@/test/press";
 
 const state: {
   stream: MetricsStreamView | null;
@@ -154,6 +155,52 @@ describe("adding a destination", () => {
     expect(
       await within(dialog).findByText("url is not a public address"),
     ).toBeVisible();
+  });
+});
+
+// w3-routine/344: Enter in either field is a press of the dialog's button.
+describe("by Enter", () => {
+  const STREAM = {
+    provider: "CUSTOM",
+    url: "https://otel.example.com:8000",
+    hasToken: true,
+  };
+
+  it.each(["Endpoint", "Token"])("adds once from %s", async (field) => {
+    const user = userEvent.setup();
+    render(<MetricsStreamPanel />);
+    await user.click(screen.getByRole("button", { name: /Add destination/ }));
+    await pick(user, "Observability provider", "Custom");
+    await user.type(screen.getByLabelText("Endpoint"), STREAM.url);
+    await user.type(screen.getByLabelText("Token"), "t");
+    await user.type(screen.getByLabelText(field), "{Enter}");
+    expect(add).toHaveBeenCalledExactlyOnceWith({
+      provider: "CUSTOM",
+      url: STREAM.url,
+      token: "t",
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("saves an edit once from Endpoint", async () => {
+    const { user, dialog } = await openEdit(STREAM);
+    await user.type(dialog.getByLabelText("Endpoint"), "/v1{Enter}");
+    expect(edit).toHaveBeenCalledExactlyOnceWith({
+      provider: "CUSTOM",
+      url: `${STREAM.url}/v1`,
+      token: "",
+    });
+  });
+
+  it("sends nothing while the button is off, nor from Cancel", async () => {
+    // Off: nothing has changed yet.
+    const { user, dialog } = await openEdit(STREAM);
+    await user.type(dialog.getByLabelText("Endpoint"), "{Enter}");
+    await user.type(dialog.getByLabelText("Token"), "{Enter}");
+    await user.type(dialog.getByLabelText("Token"), "t");
+    await press(user, dialog.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(edit).not.toHaveBeenCalled();
   });
 });
 

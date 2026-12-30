@@ -148,7 +148,14 @@ export function ProjectSettingsPage() {
         <CardContent>
           {editing ? (
             <div className="space-y-2">
-              <div className="flex items-center gap-2">
+              <form
+                noValidate
+                className="flex items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSave();
+                }}
+              >
                 <Input
                   ref={nameRef}
                   aria-labelledby="project-name-card-title"
@@ -161,16 +168,15 @@ export function ProjectSettingsPage() {
                   autoFocus
                   autoComplete="off"
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && canSave) void handleSave();
                     if (e.key === "Escape") stopEdit();
                   }}
                 />
                 <Button
+                  type="submit"
                   size="icon"
                   variant="ghost"
                   aria-label={t("projects.renameSubmit")}
                   disabled={renaming || !canSave}
-                  onClick={() => void handleSave()}
                 >
                   {renaming ? (
                     <Loader2 className="animate-spin" />
@@ -179,6 +185,7 @@ export function ProjectSettingsPage() {
                   )}
                 </Button>
                 <Button
+                  type="button"
                   size="icon"
                   variant="ghost"
                   aria-label={t("projects.createCancel")}
@@ -187,7 +194,7 @@ export function ProjectSettingsPage() {
                 >
                   <X />
                 </Button>
-              </div>
+              </form>
               <LabelError id="project-name-error" value={draft} />
             </div>
           ) : (

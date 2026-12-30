@@ -5,6 +5,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -117,65 +118,61 @@ export function NewProjectDialog({
             {t("projects.createDescription")}
           </DialogDescription>
         </DialogHeader>
+        <DialogForm onSubmit={() => void handleSubmit()}>
+          <div className="space-y-2">
+            <Label htmlFor="project-name">{t("projects.fieldName")}</Label>
+            <Input
+              id="project-name"
+              aria-invalid={isInvalidLabel(name)}
+              aria-describedby={
+                isInvalidLabel(name) ? "project-name-error" : undefined
+              }
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t("projects.fieldNamePlaceholder")}
+              autoComplete="off"
+            />
+            <LabelError id="project-name-error" value={name} />
+          </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="project-name">{t("projects.fieldName")}</Label>
-          <Input
-            id="project-name"
-            aria-invalid={isInvalidLabel(name)}
-            aria-describedby={
-              isInvalidLabel(name) ? "project-name-error" : undefined
-            }
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t("projects.fieldNamePlaceholder")}
-            autoComplete="off"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleSubmit();
-            }}
-          />
-          <LabelError id="project-name-error" value={name} />
-        </div>
+          <div className="space-y-2">
+            <Label htmlFor="project-environment-name">
+              {t("projects.fieldFirstEnvironment")}
+            </Label>
+            <Input
+              id="project-environment-name"
+              aria-invalid={isInvalidLabel(environmentName)}
+              aria-describedby={
+                isInvalidLabel(environmentName)
+                  ? "project-environment-name-error"
+                  : undefined
+              }
+              value={environmentName}
+              onChange={(e) => setEnvironmentName(e.target.value)}
+              placeholder={DEFAULT_ENVIRONMENT}
+              autoComplete="off"
+            />
+            <LabelError
+              id="project-environment-name-error"
+              value={environmentName}
+            />
+          </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="project-environment-name">
-            {t("projects.fieldFirstEnvironment")}
-          </Label>
-          <Input
-            id="project-environment-name"
-            aria-invalid={isInvalidLabel(environmentName)}
-            aria-describedby={
-              isInvalidLabel(environmentName)
-                ? "project-environment-name-error"
-                : undefined
-            }
-            value={environmentName}
-            onChange={(e) => setEnvironmentName(e.target.value)}
-            placeholder={DEFAULT_ENVIRONMENT}
-            autoComplete="off"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleSubmit();
-            }}
-          />
-          <LabelError
-            id="project-environment-name-error"
-            value={environmentName}
-          />
-        </div>
-
-        <DialogFooter>
-          <Button
-            variant="outline"
-            onClick={() => void handleOpenChange(false)}
-            disabled={busy}
-          >
-            {t("projects.createCancel")}
-          </Button>
-          <Button onClick={() => void handleSubmit()} disabled={!canSubmit}>
-            {busy ? <Loader2 className="animate-spin" /> : null}
-            {t("projects.createSubmit")}
-          </Button>
-        </DialogFooter>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleOpenChange(false)}
+              disabled={busy}
+            >
+              {t("projects.createCancel")}
+            </Button>
+            <Button type="submit" disabled={!canSubmit}>
+              {busy ? <Loader2 className="animate-spin" /> : null}
+              {t("projects.createSubmit")}
+            </Button>
+          </DialogFooter>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

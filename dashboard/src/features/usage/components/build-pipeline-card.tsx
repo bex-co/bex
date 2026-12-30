@@ -20,6 +20,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
@@ -122,26 +123,32 @@ export function BuildPipelineCard({ workspaceId }: { workspaceId: string }) {
               {t("usage.pipelineSpendLimitDialogDescription")}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
-            <Label htmlFor="pipeline-spend-limit">
-              {t("usage.pipelineSpendLimitLabel")}
-            </Label>
-            <Input
-              id="pipeline-spend-limit"
-              inputMode="decimal"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              aria-invalid={draft !== "" && !valid}
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button disabled={!valid || saving} onClick={() => void submit()}>
-              {t("usage.pipelineSpendLimitSave")}
-            </Button>
-          </DialogFooter>
+          <DialogForm onSubmit={() => void submit()}>
+            <div className="space-y-2">
+              <Label htmlFor="pipeline-spend-limit">
+                {t("usage.pipelineSpendLimitLabel")}
+              </Label>
+              <Input
+                id="pipeline-spend-limit"
+                inputMode="decimal"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                aria-invalid={draft !== "" && !valid}
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setOpen(false)}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button type="submit" disabled={!valid || saving}>
+                {t("usage.pipelineSpendLimitSave")}
+              </Button>
+            </DialogFooter>
+          </DialogForm>
         </DialogContent>
       </Dialog>
     </Card>
