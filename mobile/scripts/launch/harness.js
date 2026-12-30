@@ -221,6 +221,7 @@ const adapters = {
       canDismiss: () => false,
     },
     useRouter: () => router,
+    useNavigation: () => ({ getState: () => undefined }),
     useLocalSearchParams: () => ({}),
     useIsFocused,
     useFocusEffect: focusEffect(useIsFocused),
@@ -306,6 +307,7 @@ const adapters = {
       setNotificationHandler: () => undefined,
       setNotificationChannelAsync: async () => undefined,
       getLastNotificationResponse: () => null,
+      useLastNotificationResponse: () => null,
       addNotificationReceivedListener: () => ({ remove: () => undefined }),
       addNotificationResponseReceivedListener: () => ({
         remove: () => undefined,

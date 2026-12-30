@@ -19,6 +19,20 @@ const ORIGIN = `http://localhost:${PORT}`;
 const METRO_PORT = 8081;
 
 const SERVICE_ROW = /^fixture-web, Web service, status Running$/;
+const INVITATION = `https://dashboard.bex.co/team-invite/${"0".repeat(32)}`;
+
+const postgresAlert = (session) =>
+  alertData(session, "postgres_unavailable", "/databases/dpg-fixture");
+
+/**
+ * Status is in front: any page of a link or an alert would cover the tabs. A
+ * start of the app can take a minute on a busy machine.
+ */
+async function seeStatus() {
+  await tapTab("Alerts", 90);
+  await tapTab("Status");
+  await see(SERVICE_ROW);
+}
 
 /** Each starts on Status and ends there. */
 const journeys = {
@@ -140,6 +154,7 @@ const journeys = {
   back: async () => {
     await device.keepWith(async () => {
       await back();
+      await device.homeInFront(true);
       await device.reopen();
       await see(SERVICE_ROW);
     });
@@ -149,15 +164,13 @@ const journeys = {
   // (modules/bex-launcher).
   "tapped alerts": async () => {
     const session = await device.sessionId();
-    const postgres = () =>
-      alertData(session, "postgres_unavailable", "/databases/dpg-fixture");
     const cache = () =>
       alertData(session, "key_value_unhealthy", "/key-values/red-fixture");
     const read = () => server.asked("MobileMarkPushNotificationRead");
     const before = read();
 
     await device.stopApp();
-    await device.tapAlert(postgres());
+    await device.tapAlert(postgresAlert(session));
     await see("Basic 256MB", 60);
     await device.home();
     await device.endApp();
@@ -167,16 +180,42 @@ const journeys = {
     await device.home();
     await device.endApp();
     await device.reopen();
-    // An alert's page would cover the tabs.
-    await tapTab("Alerts");
-    await tapTab("Status");
-    await see(SERVICE_ROW);
+    await seeStatus();
     if (read() - before !== 2)
       throw new Error(`${read() - before} alerts opened, not 2`);
 
     await device.stopApp();
-    await device.tapTwoAlerts(postgres(), cache());
+    await device.tapTwoAlerts(postgresAlert(session), cache());
     await see("Starter", 60);
+    await back();
+  },
+  // The same with a link: its page opened at each way back, also after a log out.
+  // And an alert waited behind an invitation that had started the app.
+  "links that start the app": async () => {
+    await device.stopApp();
+    await device.openLink(INVITATION);
+    await tap("Back to Status", 90);
+    await see(SERVICE_ROW);
+    await device.home();
+    await device.endApp();
+    await device.reopen();
+    await seeStatus();
+    // The one that brings an ended app back opens, and once too.
+    await device.home();
+    await device.endApp();
+    await device.openLink("bex:///services/srv-fixture");
+    await see("Current state", 90);
+    for (const scale of [1.3, 1]) {
+      await device.rebuildWith(() => device.setFontScale(scale));
+      await seeStatus();
+    }
+
+    await device.stopApp();
+    await device.openLink(INVITATION);
+    await see("Accept invitation", 90);
+    await device.home();
+    await device.tapAlert(postgresAlert(await device.sessionId()));
+    await see("Basic 256MB", 90);
     await back();
   },
   // The person leaves the browser for the code in an email and comes back by the

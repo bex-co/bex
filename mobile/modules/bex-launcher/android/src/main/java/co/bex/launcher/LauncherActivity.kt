@@ -26,9 +26,7 @@ import expo.modules.notifications.service.NotificationsService
 class LauncherActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    // Recents starts a closed app with the intent of its last start, alert included.
-    val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-    val extras = if (fromRecents) null else intent.extras
+    val extras = if (intent.fromRecents) null else intent.extras
     if (isTaskRoot || extras != null) {
       val main = Intent(intent).setClassName(this, "$packageName.MainActivity")
       startActivity(main.replaceExtras(null as Bundle?))

@@ -8,6 +8,7 @@ import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { useAuth } from "@/features/auth/auth-provider";
 import { authFailureCode } from "@/features/auth/errors";
 import { backToStatus } from "@/features/navigation/open-page";
+import { useTappedAlert } from "@/features/notifications/use-tapped-alert";
 import { selectWorkspace } from "@/features/workspaces/workspace-provider";
 import { useInvite } from "./invite-provider";
 import {
@@ -34,6 +35,10 @@ export function InviteScreen() {
   const [signingIn, setSigningIn] = useState(false);
   const [opening, setOpening] = useState(false);
   const [signInFailure, setSignInFailure] = useState<string | null>(null);
+  // The person may have joined already, and only this screen says so.
+  useTappedAlert(
+    invite.state.status === "accepting" || invite.state.status === "retryable",
+  );
 
   // What this screen says about a bad link ends with it.
   useEffect(() => dismissBadLink, [dismissBadLink]);

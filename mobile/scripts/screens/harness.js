@@ -84,6 +84,7 @@ const appRouter = {
   replace: (route) => routes.push(route),
   canDismiss: () => false,
 };
+const noNavigator = { getState: () => undefined };
 const noContainer = { getRootState: () => undefined, addListener: () => {} };
 /** The app's own hook. Most tests mount a screen without a navigator. */
 const useIsFocused = () =>
@@ -161,6 +162,8 @@ const adapters = {
     router: appRouter,
     useRouter: () => appRouter,
     useNavigationContainerRef: () => world.container,
+    useNavigation: () =>
+      React.useContext(navigation.NavigationContext) ?? noNavigator,
     useLocalSearchParams: () =>
       React.useContext(navigation.NavigationRouteContext)?.params ?? {},
     Redirect: () => null,
@@ -230,6 +233,15 @@ const adapters = {
     addNotificationResponseReceivedListener: (listener) => {
       notificationTapped.add(listener);
       return { remove: () => notificationTapped.delete(listener) };
+    },
+    useLastNotificationResponse: () => {
+      const [last, setLast] = React.useState(undefined);
+      React.useLayoutEffect(() => {
+        setLast(world.initialNotification);
+        notificationTapped.add(setLast);
+        return () => void notificationTapped.delete(setLast);
+      }, []);
+      return last;
     },
     addPushTokenListener: () => ({ remove: () => undefined }),
     getPermissionsAsync: async () => ({ status: "undetermined" }),
@@ -1148,6 +1160,16 @@ function AppStack({ children, initialRouteName, UNSTABLE_router }) {
     }),
   );
 }
+/** Gives this test Expo Router's `Redirect`, for a stack that it moves. */
+function followRedirects() {
+  const { useIsFocused } = adapters["expo-router"];
+  adapters["expo-router"].Redirect = ({ href }) => {
+    const focused = useIsFocused();
+    React.useEffect(() => {
+      if (focused) appRouter.replace(href);
+    }, [focused, href]);
+  };
+}
 /**
  * The real layout, providers and detail routes. `coldLink` starts the app, and
  * `beside` names the routes of app/ that can open next to the layout.
@@ -1830,7 +1852,6 @@ module.exports = {
   agentSetup,
   announcements,
   answerAll,
-  appRouter,
   appState,
   assertLogsKept,
   button,
@@ -1851,6 +1872,7 @@ module.exports = {
   eventRow,
   everyGrant,
   fixture,
+  followRedirects,
   grantsWith,
   h,
   healthyAnswers,

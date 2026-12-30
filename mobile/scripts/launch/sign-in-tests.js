@@ -327,7 +327,7 @@ test("on Android, a sign-in ends on the screen that asked, and on Status when it
     assert.equal(a.screen(), "redirect /(app)");
   });
 });
-test("an app that Android ended starts at the link that brought it back, once", (t) => {
+test("an app that Android ended starts at the link that brought it back", (t) => {
   t.after(resetRoute);
   const { redirectSystemPath } = require("../../app/+native-intent");
   const home = "bex:///";
@@ -342,11 +342,12 @@ test("an app that Android ended starts at the link that brought it back, once", 
   assert.equal(opens(home, callback), callback);
   assert.equal(opens(service, `${callback}-2`), `${callback}-2`);
   assert.equal(opens(home, inviteLink("7")), "/invite");
-  // Android builds the screen again in the running app.
-  assert.equal(opens(home, inviteLink("7")), home);
+  // One link in the running app, and one whose event came while Android built
+  // the screens again: they start at it, or it would be lost.
   assert.equal(opens(service, service, false), service);
-  assert.equal(opens(home, service), home);
-  assert.equal(opens(home, service), home);
+  assert.equal(opens(home, service), service);
+  // bex-launcher has made expo-linking forget what was opened before that.
+  assert.equal(opens(home, null), home);
 });
 test("a callback at another address is refused unredeemed, and one that failed can be tried again", async () => {
   seed({ workspace: null });

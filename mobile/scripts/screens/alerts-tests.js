@@ -9,12 +9,17 @@ const {
   closeSession,
   connection,
   fixture,
+  followRedirects,
+  healthyAnswers,
   inboxData,
   notificationBadges,
   notificationReceived,
   notificationTapped,
+  openLayout,
   operations,
+  press,
   pushResponse,
+  readyInvite,
   replyNotification,
   retryButton,
   routes,
@@ -637,4 +642,115 @@ test("a removed tap listener cannot replace the new workspace's pending valid ta
   } finally {
     await f.close();
   }
+});
+// --- An alert over a page that a link started the app with (w42-routine/108) ---
+/** The app over its real stack: the first link starts it, the others follow. */
+async function openAtLink(t, start, ...links) {
+  followRedirects();
+  const app = await openLayout(
+    {
+      ...healthyAnswers(),
+      MobileMarkPushNotificationRead: () => ({
+        markPushNotificationRead: true,
+      }),
+    },
+    start,
+    undefined,
+    ["index", "invite", "sign-in", "+not-found"],
+  );
+  t.after(app.close);
+  for (const link of links) await app.link(link);
+  return {
+    ...app,
+    /** An alert, by default one of the open session and workspace. */
+    tap: async (response = pushResponse("tea-a")) => {
+      world.initialNotification = response;
+      await React.act(async () => {
+        for (const listener of [...notificationTapped]) listener(response);
+      });
+      await app.answer();
+    },
+    /** What the invitation screen shows from now on. */
+    invite: async (state) => {
+      world.inviteState = state;
+      await closeSession(false);
+    },
+  };
+}
+const answered = [
+  readyInvite,
+  { status: "terminal", failure: "invalid" },
+  { status: "empty" },
+  {
+    status: "accepted",
+    membership: { kind: "workspace", id: "tea-b", name: "Acme" },
+    refreshFailed: false,
+    alreadyMember: false,
+  },
+];
+const opened = (app) => {
+  assert.deepEqual(app.rootScreens(), ["(app)"]);
+  assert.equal(app.pages().length, 1);
+  assert.equal(world.initialNotification, null, "it does not open again");
+};
+test("an alert opens its page when a link started the app, over an invitation and over a missing page", async (t) => {
+  for (const [link, state] of [
+    ...answered.map((state) => ["/invite", state]),
+    ["/no-such-page", readyInvite],
+  ])
+    await t.test(`${link}, ${state.status}`, async (t) => {
+      world.inviteState = state;
+      const app = await openAtLink(t, link);
+      await app.tap();
+      opened(app);
+    });
+});
+test("an invitation that waits for its answer keeps the screen, and the alert opens after it", async (t) => {
+  const accepting = { status: "accepting", kind: "workspace" };
+  const lost = { status: "retryable", kind: "workspace", failure: "transport" };
+  for (const [states, leaveKey] of [
+    [[accepting, answered.at(-1)], "invite.received.open"],
+    [[accepting, answered[1]], "common.backToStatus"],
+    [[accepting, lost], "common.backToStatus"],
+    [[lost], "common.backToStatus"],
+  ])
+    await t.test(states.map(({ status }) => status).join(), async (t) => {
+      world.inviteState = states[0];
+      const app = await openAtLink(t, "/invite");
+      await app.tap();
+      for (const state of states) {
+        await app.invite(state);
+        assert.deepEqual(app.rootScreens(), ["invite"], state.status);
+      }
+      await press(app, translate(leaveKey));
+      await app.answer();
+      opened(app);
+    });
+});
+test("an alert opens after a sign-in from an invitation, with the sign-in screen still behind it", async (t) => {
+  world.auth = { state: { status: "signedOut" } };
+  const app = await openAtLink(t, "/sign-in", "/invite");
+  assert.deepEqual(app.rootScreens(), ["sign-in", "invite"]);
+  await closeSession(false);
+  await app.tap();
+  opened(app);
+});
+test("an alert that is not of the open session leaves the invitation where it is", async (t) => {
+  const other = pushResponse("tea-a");
+  other.notification.request.content.data.sessionId = "earlier-session";
+  const app = await openAtLink(t, "/invite");
+  await app.tap(other);
+  assert.deepEqual(app.rootScreens(), ["invite"]);
+  // The next one is.
+  const own = pushResponse("tea-a");
+  own.notification.request.identifier = "response-2";
+  await app.tap(own);
+  opened(app);
+});
+test("an alert opens on top of an invitation in an app that was open before it", async (t) => {
+  const app = await openAtLink(t, "/", "/invite");
+  await app.tap();
+  assert.equal(world.initialNotification, null);
+  assert.ok(app.rootScreens().includes("invite"), "Back leads to it");
+  assert.notEqual(app.rootScreens().at(-1), "invite");
 });

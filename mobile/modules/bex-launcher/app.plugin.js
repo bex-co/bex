@@ -1,5 +1,5 @@
-// Puts LauncherActivity.kt behind the app's icon, in the project that
-// `expo prebuild` generates.
+// Puts LauncherActivity.kt behind the app's icon and OldAddress.kt at the start
+// of MainActivity, in the project that `expo prebuild` generates.
 const {
   AndroidConfig,
   withAndroidManifest,
@@ -32,6 +32,20 @@ function moveIcon(manifest) {
   });
 }
 
+const START = "super.onCreate(null)";
+const DROP_OLD_ADDRESS =
+  "co.bex.launcher.dropOldAddress(this, savedInstanceState)";
+
+/** What reads the address does so from `START` on. */
+function dropOldAddress(source) {
+  if (source.includes(DROP_OLD_ADDRESS)) return source;
+  if (!source.includes(START))
+    throw new Error(
+      "bex-launcher: Expo's MainActivity starts in another way now. Without the change in this plugin, the link that started the app would open again each time Android has ended it.",
+    );
+  return source.replace(START, `${DROP_OLD_ADDRESS}\n    ${START}`);
+}
+
 const OLD_ANDROID_ONLY =
   "if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {";
 const FIRST_IN_TASK = "if (isTaskRoot) {";
@@ -57,7 +71,9 @@ module.exports = (config) =>
       return mod;
     }),
     (mod) => {
-      mod.modResults.contents = keepOnBack(mod.modResults.contents);
+      mod.modResults.contents = keepOnBack(
+        dropOldAddress(mod.modResults.contents),
+      );
       return mod;
     },
   );

@@ -44,7 +44,7 @@ async function prebuild(projectRoot) {
   };
 }
 
-test("the icon opens the activity of modules/bex-launcher, and nothing else changes hands", async (t) => {
+test("the icon opens the activity of modules/bex-launcher, and MainActivity drops an old address", async (t) => {
   assert.ok(app.plugins.includes(PLUGIN));
   const root = newProject(t);
   await prebuild(root);
@@ -72,14 +72,23 @@ test("the icon opens the activity of modules/bex-launcher, and nothing else chan
     ["android.intent.action.VIEW"],
   );
   assert.match(source, /if \(isTaskRoot\) {\s+if \(!moveTaskToBack\(false\)\)/);
+  // Before the app reads its address, and once.
+  const [before] = source.split("super.onCreate(null)");
+  assert.match(
+    before,
+    /co\.bex\.launcher\.dropOldAddress\(this, savedInstanceState\)\s+$/,
+  );
+  assert.equal(source.split("dropOldAddress").length, 2);
 });
 
-test("an Expo whose MainActivity handles Back in another way stops the build", async (t) => {
-  const root = newProject(t);
-  const file = path.join(root, MAIN_ACTIVITY);
-  writeFileSync(
-    file,
-    readFileSync(file, "utf8").replace("Build.VERSION_CODES.R", "30"),
-  );
-  await assert.rejects(prebuild(root), /Back/);
+test("an Expo whose MainActivity starts or handles Back in another way stops the build", async (t) => {
+  for (const [line, other, reason] of [
+    ["Build.VERSION_CODES.R", "30", /Back/],
+    ["super.onCreate(null)", "super.onCreate(savedInstanceState)", /starts/],
+  ]) {
+    const root = newProject(t);
+    const file = path.join(root, MAIN_ACTIVITY);
+    writeFileSync(file, readFileSync(file, "utf8").replace(line, other));
+    await assert.rejects(prebuild(root), reason);
+  }
 });

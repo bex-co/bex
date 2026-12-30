@@ -3,9 +3,9 @@ const {
   world,
   accessData,
   adapters,
-  appRouter,
   disabled,
   fixture,
+  followRedirects,
   healthyAnswers,
   linking,
   openLayout,
@@ -176,16 +176,6 @@ test("the router opens the invite screen for an invite link and never holds its 
     assert.equal(state.routes.at(-1).name, "invite", link);
   }
 });
-/** Gives this test Expo Router's `Redirect`, for a stack that it moves. */
-function followRedirects() {
-  const { useIsFocused } = adapters["expo-router"];
-  adapters["expo-router"].Redirect = ({ href }) => {
-    const focused = useIsFocused();
-    React.useEffect(() => {
-      if (focused) appRouter.replace(href);
-    }, [focused, href]);
-  };
-}
 test("leaving an invitation opens Status, and leaves no other page or app open behind it", async (t) => {
   t.after(() => (world.inviteState = readyInvite));
   followRedirects();

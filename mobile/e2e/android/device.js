@@ -107,13 +107,13 @@ async function tap(wanted, seconds) {
 }
 
 /** A tab is the lowest of the nodes with its name. */
-async function tapTab(name) {
+async function tapTab(name, seconds = 30) {
   const lowest = (nodes) =>
     nodes
       .filter(matches(name))
       .sort((a, b) => b.y - a.y)
       .at(0);
-  await tapAt(await until(`tab ${name}`, lowest, 30));
+  await tapAt(await until(`tab ${name}`, lowest, seconds));
 }
 
 /**
@@ -199,6 +199,9 @@ async function sessionId() {
   );
   return names.trim().slice(-36);
 }
+
+const openLink = (url) =>
+  shell("am", "start", "-a", "android.intent.action.VIEW", "-d", url, PACKAGE);
 
 /** What Firebase starts when a person taps an alert that it showed. */
 const alertStart = (data) =>
@@ -314,8 +317,10 @@ module.exports = {
   back,
   endApp,
   home,
+  homeInFront,
   keepEvidence,
   keepWith,
+  openLink,
   prepare,
   reach,
   rebuildWith,
