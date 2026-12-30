@@ -374,7 +374,7 @@ function AddDiskForm({
   }
 
   const submit = async () => {
-    if (addReason) return;
+    if (busy || addReason) return;
     const path = mountPath.trim();
     const problem = diskMountPathError(path);
     if (problem) {
@@ -397,7 +397,15 @@ function AddDiskForm({
   };
 
   return (
-    <div className="space-y-4">
+    // noValidate, as on the attached disk's form below.
+    <form
+      noValidate
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
       <DiskWarnings />
       <div className="space-y-2">
         <Label htmlFor="disk-mount-path">
@@ -415,9 +423,6 @@ function AddDiskForm({
             setMountPath(e.target.value);
             setInvalid(null);
             clearAddError();
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") void submit();
           }}
           aria-invalid={invalid !== null || addError !== null}
           aria-describedby={
@@ -464,6 +469,7 @@ function AddDiskForm({
       </div>
       <div className="flex gap-2">
         <Button
+          type="button"
           variant="outline"
           onClick={() => {
             setOpen(false);
@@ -474,12 +480,12 @@ function AddDiskForm({
           {t("common.cancel")}
         </Button>
         <PermissionTooltip reason={addReason}>
-          <Button onClick={() => void submit()} disabled={busy || !!addReason}>
+          <Button type="submit" disabled={busy || !!addReason}>
             {t("services.diskAddAction")}
           </Button>
         </PermissionTooltip>
       </div>
-    </div>
+    </form>
   );
 }
 

@@ -118,6 +118,8 @@ function renderWithUnsavedGuard() {
   return { router, ...result };
 }
 
+const button = (name: string) => screen.getByRole("button", { name });
+
 const noDisk = {
   disk: null,
   loading: false,
@@ -373,6 +375,97 @@ describe("DiskSection", () => {
         sizeGB: 1000,
       }),
     );
+  });
+
+  // w3-routine/340: Enter in either field is a press of Add Disk.
+  describe("Enter on the Add Disk form", () => {
+    const mountPath = () => screen.getByLabelText("Mount path");
+    const size = () => screen.getByLabelText("Size");
+
+    async function openForm(path: string, sizeText: string) {
+      const user = userEvent.setup();
+      const section = () => (
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />
+      );
+      const { rerender } = render(section());
+      await user.click(button("Add Disk"));
+      await user.type(mountPath(), path);
+      await user.clear(size());
+      await user.type(size(), sizeText);
+      return { user, rerender: () => rerender(section()) };
+    }
+
+    it.each([
+      ["Size", size],
+      ["Mount path", mountPath],
+    ])("adds the disk once from %s", async (_, field) => {
+      const { user } = await openForm("/var/data", "20");
+
+      await user.type(field(), "{Enter}");
+      expect(mockAddDisk).toHaveBeenCalledExactlyOnceWith({
+        mountPath: "/var/data",
+        sizeGB: 20,
+      });
+    });
+
+    it.each(["1.5", "0", "1001"])("sends no size of %s", async (text) => {
+      const { user } = await openForm("/var/data", text);
+
+      await user.type(size(), "{Enter}");
+      expect(size()).toBeInvalid();
+      expect(size()).toHaveAccessibleDescription();
+      expect(size()).toHaveFocus();
+      expect(mockAddDisk).not.toHaveBeenCalled();
+    });
+
+    it("marks a wrong path from Size", async () => {
+      const { user } = await openForm("/etc", "20");
+
+      await user.type(size(), "{Enter}");
+      expect(mountPath()).toBeInvalid();
+      expect(mountPath()).toHaveAccessibleDescription(/reserved/i);
+      expect(mockAddDisk).not.toHaveBeenCalled();
+    });
+
+    it("only sets the size from a preset, and only closes from Cancel", async () => {
+      const { user } = await openForm("/var/data", "20");
+      // A browser's Enter presses the form's first submit button, which
+      // user-event does not look for.
+      const submits = screen
+        .getAllByRole<HTMLButtonElement>("button")
+        .filter((b) => b.form && b.type === "submit");
+      expect(submits).toEqual([button("Add Disk")]);
+
+      await press(user, button("50 GB"));
+      expect(size()).toHaveValue(50);
+      await press(user, button("Cancel"));
+      expect(screen.queryByLabelText("Size")).toBeNull();
+      expect(mockAddDisk).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a save is on its way", () => mockBusy.mockReturnValue(true)],
+      [
+        "the role may not add one",
+        () =>
+          vi
+            .mocked(useAdminOnlyActions)
+            .mockReturnValue(() => ADMIN_ONLY_REASON),
+      ],
+    ])("adds nothing while %s", async (_, turnOff) => {
+      const { user, rerender } = await openForm("/var/data", "20");
+      turnOff();
+      rerender();
+      expect(button("Add Disk")).toBeDisabled();
+
+      await user.type(size(), "{Enter}");
+      await user.type(mountPath(), "{Enter}");
+      expect(mockAddDisk).not.toHaveBeenCalled();
+    });
   });
 
   it("stops a grow at 1 TB and sends a larger size to support", async () => {
@@ -1696,7 +1789,6 @@ describe("DiskSection", () => {
 // Each press replaces the button it was made on, and the next Tab starts from
 // the control that follows, not from the top of the page.
 describe("DiskSection: where the keyboard goes (w3-routine/327)", () => {
-  const button = (name: string) => screen.getByRole("button", { name });
   const renderDisk = () =>
     render(
       <DiskSection
