@@ -140,6 +140,10 @@ type CachedResolver struct {
 	now      func() time.Time
 	guesses  *rate.Limiter // lookups of hosts not known to be buckets
 	renewals *rate.Limiter // refreshes of a bucket that was served
+	// deciding serializes the guesses and renewals clock readings: a reading
+	// handed to AllowN after a later one rewinds that limiter's refill clock
+	// and credits the interval twice, as Limits.Admit guards (#722).
+	deciding sync.Mutex
 	flight   singleflight.Group
 
 	mu      sync.Mutex
@@ -176,7 +180,10 @@ func (c *CachedResolver) Lookup(ctx context.Context, host string) (Bucket, error
 		limiter = c.renewals
 	}
 	v, err, _ := c.flight.Do(key, func() (any, error) {
-		if !limiter.AllowN(c.now(), 1) {
+		c.deciding.Lock()
+		admitted := limiter.AllowN(c.now(), 1)
+		c.deciding.Unlock()
+		if !admitted {
 			return nil, ErrBusy
 		}
 		// One caller's cancellation must not cancel the callers sharing the call.

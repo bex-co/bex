@@ -139,7 +139,7 @@ type Limits struct {
 	bucketBytes, workspaceBytes       *core.KeyedRateLimiter[string]
 	inflight                          chan struct{}
 	bucketOpen, workspaceOpen         *openCounter
-	deciding                          sync.Mutex // held by Admit from its clock read to its answer
+	deciding                          sync.Mutex // held by Admit from its clock read to its answer, and by Charge across its debits
 	now                               func() time.Time
 }
 
@@ -269,6 +269,11 @@ func (l *Limits) Charge(bucketID, workspaceID string, n int64) {
 	if n <= 0 {
 		return
 	}
+	// The byte limiters are the ones Admit reads under deciding, so a charge
+	// decides under it too: a clock reading handed to reserveN after a later
+	// one rewinds the refill clock and credits the interval twice (#722).
+	l.deciding.Lock()
+	defer l.deciding.Unlock()
 	now := l.now()
 	l.bucketBytes.Bucket(bucketID).ReserveN(now, int(min(n, int64(l.cfg.BucketByteBurst))))
 	l.workspaceBytes.Bucket(workspaceID).ReserveN(now, int(min(n, int64(l.cfg.WorkspaceByteBurst))))

@@ -302,6 +302,44 @@ func TestAFloodIsAdmittedAtExactlyTheRequestCap(t *testing.T) {
 	}
 }
 
+// TestRacingChargesNeitherMintNorLoseByteTokens: Charge debits the same byte
+// limiters Admit reads, so it owes them the same deciding lock — a clock
+// reading handed to reserveN after a later one rewinds the refill clock and
+// the interval is credited twice. Each reading is 100 microseconds after the
+// one before; in reading order the bucket's tokens after N one-byte charges
+// are the simulation below, and racing charges must land on it exactly.
+func TestRacingChargesNeitherMintNorLoseByteTokens(t *testing.T) {
+	const workers, each, step = 32, 2000, 100 * time.Microsecond
+	lim := NewLimits(LimitConfig{
+		BucketRequestsPerSecond: 1 << 20, BucketRequestBurst: 1 << 20,
+		WorkspaceRequestsPerSecond: 1 << 20, WorkspaceRequestBurst: 1 << 20,
+		BucketBytesPerSecond: 50, BucketByteBurst: 100,
+		WorkspaceBytesPerSecond: 1 << 20, WorkspaceByteBurst: 1 << 20,
+		BucketInFlight: workers, WorkspaceInFlight: workers, MaxInFlight: workers,
+	})
+	base := time.Now()
+	var readings atomic.Int64
+	lim.now = func() time.Time { return base.Add(time.Duration(readings.Add(1)) * step) }
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for range each {
+				lim.Charge("b", "w", 1)
+			}
+		})
+	}
+	wg.Wait()
+	const n = workers * each
+	want := 100.0
+	for range n {
+		want = math.Min(100, want+50*step.Seconds()) - 1
+	}
+	got := lim.bucketBytes.Bucket("b").TokensAt(base.Add(n * step))
+	if math.Abs(got-want) > 1 {
+		t.Errorf("a flood of %d charges over %v: the bucket holds %v byte tokens, want %v", n, n*step, got, want)
+	}
+}
+
 func TestTheInFlightCapRefusesWith503(t *testing.T) {
 	lim := NewLimits(LimitConfig{
 		BucketRequestsPerSecond: 100, BucketRequestBurst: 100, WorkspaceRequestsPerSecond: 100, WorkspaceRequestBurst: 100,

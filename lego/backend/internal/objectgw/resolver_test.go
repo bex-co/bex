@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -276,6 +277,35 @@ func TestGuessingHostsCostsAtMostTheLookupRate(t *testing.T) {
 	}
 	if _, err := c.Lookup(t.Context(), fmt.Sprintf("pub-%020d.%s", 99, testBaseDomain)); !errors.Is(err, ErrBusy) {
 		t.Errorf("a new guess during the flood = %v, want ErrBusy", err)
+	}
+}
+
+// TestAGuessFloodIsAdmittedAtExactlyTheLookupCap: the guesses limiter is
+// shared by every host nobody has seen, so its clock readings must decide one
+// at a time — a reading handed to AllowN after a later one rewinds the refill
+// clock and mints lookups past the cap. Each reading is 100 microseconds after
+// the one before, so 64,000 guesses are 6.4 seconds of flood. The upstream
+// answers an error Lookup does not cache, so the only clock reading a guess
+// costs is the limiter's.
+func TestAGuessFloodIsAdmittedAtExactlyTheLookupCap(t *testing.T) {
+	up := &countingResolver{fn: func(string) (Bucket, error) { return Bucket{}, errors.New("bex-api down") }}
+	c := NewCachedResolver(up)
+	const workers, each, step = 32, 2000, 100 * time.Microsecond
+	base := time.Now()
+	var readings atomic.Int64
+	c.now = func() time.Time { return base.Add(time.Duration(readings.Add(1)) * step) }
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Go(func() {
+			for i := range each {
+				_, _ = c.Lookup(context.Background(), fmt.Sprintf("guess-%d-%d.example.com", w, i))
+			}
+		})
+	}
+	wg.Wait()
+	want := float64(LookupBurst) + LookupsPerSecond*(workers*each*step).Seconds()
+	if got := float64(up.calls.Load()); math.Abs(got-want) > 1 {
+		t.Errorf("a flood of %d guesses over %v: %v lookups made, want the cap's %v", workers*each, workers*each*step, got, want)
 	}
 }
 
