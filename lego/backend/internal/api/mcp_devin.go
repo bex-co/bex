@@ -56,7 +56,7 @@ import (
 //
 // Python's json, and so jiter, keeps the last of two members with one name,
 // where the first stood, and pydantic reads a member by its exact name and
-// ignores the rest.
+// ignores the rest. Its headers come first (routeDevinPost).
 
 // pyKind is the Python type jiter makes of a JSON value.
 type pyKind uint8
@@ -136,16 +136,23 @@ const (
 
 // jiter reads a body as pydantic-core's from_json does, with its defaults:
 // NaN, Infinity and -Infinity read as floats, and a number past a float64's
-// range as an infinity.
-type jiter struct{ data []byte }
+// range as an infinity. With python set it reads text as Python's json.loads
+// does instead, for the verdict alone (pyJSONLoads).
+type jiter struct {
+	data   []byte
+	python bool
+}
 
 func parsePyJSON(body []byte) (*pyValue, *jiterError) {
-	p := jiter{body}
+	return jiter{data: body}.parse()
+}
+
+func (p jiter) parse() (*pyValue, *jiterError) {
 	v, end, err := p.value(p.skip(0), 0)
 	if err != nil {
 		return nil, err
 	}
-	if end = p.skip(end); end < len(body) {
+	if end = p.skip(end); end < len(p.data) {
 		return nil, &jiterError{"trailing characters", end}
 	}
 	return v, nil
@@ -168,6 +175,8 @@ func (p jiter) value(i, depth int) (*pyValue, int, *jiterError) {
 		return nil, 0, p.eof("a value")
 	}
 	switch c := p.data[i]; {
+	case p.python && (c == '{' || c == '[') && depth >= pyJSONDepthLimit:
+		return nil, 0, &jiterError{"maximum recursion depth exceeded", i}
 	case c == '{':
 		return p.object(i, depth+1)
 	case c == '[':
@@ -274,7 +283,11 @@ func (p jiter) number(start int) (*pyValue, int, *jiterError) {
 		f, _ := strconv.ParseFloat(text, 64) // ±Inf past range, as jiter reads it
 		return &pyValue{kind: pyFloat, num: f, raw: data[start:i]}, i, nil
 	}
-	if len(text) > pyIntMaxLength {
+	length := len(text)
+	if p.python && text[0] == '-' {
+		length-- // Python counts no sign
+	}
+	if length > pyIntMaxLength {
 		return nil, 0, &jiterError{"number out of range", min(i, start+pyIntMaxLength+1)}
 	}
 	if text == "-0" {
@@ -294,6 +307,8 @@ func (p jiter) str(i int) (string, int, *jiterError) {
 			return "", 0, p.eof("a string")
 		}
 		switch c := data[j]; {
+		case c == '"' && p.python:
+			return string(out), j + 1, nil
 		case c == '"':
 			for valid := 0; valid < len(out); {
 				r, size := utf8.DecodeRune(out[valid:])
@@ -314,7 +329,7 @@ func (p jiter) str(i int) (string, int, *jiterError) {
 				if err != nil {
 					return "", 0, err
 				}
-				out, j = utf8.AppendRune(out, r), end
+				out, j = appendPyRune(out, r), end
 			} else {
 				return "", 0, &jiterError{"invalid escape", j}
 			}
@@ -337,6 +352,19 @@ func (p jiter) escape(j int) (rune, int, *jiterError) {
 	switch {
 	case err != nil:
 		return 0, 0, err
+	case p.python:
+		// Python keeps a lone surrogate, and joins a high one to the low one
+		// whose escape comes next.
+		if 0xD800 <= n && n <= 0xDBFF && j+7 < len(data) && data[j+1] == '\\' && data[j+2] == 'u' {
+			low, end, err := p.hex4(j + 2)
+			switch {
+			case err != nil:
+				return 0, 0, err
+			case 0xDC00 <= low && low <= 0xDFFF:
+				return (n-0xD800)<<10 | (low - 0xDC00) + 0x10000, end, nil
+			}
+		}
+		return n, j, nil
 	case 0xDC00 <= n && n <= 0xDFFF:
 		return 0, 0, &jiterError{"lone leading surrogate in hex escape", j}
 	case n < 0xD800 || n > 0xDBFF:
@@ -388,7 +416,7 @@ func (p jiter) array(start, depth int) (*pyValue, int, *jiterError) {
 	case p.data[i] == ']':
 		v.raw = p.data[start : i+1]
 		return v, i + 1, nil
-	case depth > jiterDepthLimit:
+	case depth > jiterDepthLimit && !p.python:
 		return nil, 0, &jiterError{"recursion limit exceeded", i}
 	}
 	for {
@@ -439,7 +467,7 @@ func (p jiter) object(start, depth int) (*pyValue, int, *jiterError) {
 		case p.data[i] != ':':
 			return nil, 0, &jiterError{"expected `:`", i}
 		}
-		if i = p.skip(i + 1); len(v.keys) == 0 && depth > jiterDepthLimit {
+		if i = p.skip(i + 1); len(v.keys) == 0 && depth > jiterDepthLimit && !p.python {
 			return nil, 0, &jiterError{"recursion limit exceeded", i}
 		}
 		member, end, err := p.value(i, depth)
@@ -1110,9 +1138,7 @@ type devinMessage struct {
 // newline. It reports false when it has answered.
 func readDevinMessage(w http.ResponseWriter, body []byte) (devinMessage, bool) {
 	refuse := func(code int64, words string) (devinMessage, bool) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(devinAnswerMessage(nil, nil, &jsonrpc.Error{Code: code, Message: words}))
+		writeDevinRefusal(w, http.StatusBadRequest, code, words)
 		return devinMessage{}, false
 	}
 	value, fault := parsePyJSON(body)
@@ -1160,12 +1186,13 @@ func (d devinMessage) readRequest() (mcpGoRead, *jsonrpc.Error) {
 			return mcpGoRead{}, devinInvalidParams
 		}
 		read := []mcpGoMember{{"name", params.byKey["name"].raw}}
-		for _, key := range []string{"arguments", "_meta"} {
-			if member, _ := params.member(key); !member.null() {
-				read = append(read, mcpGoMember{key, member.raw})
-			}
+		if arguments, _ := params.member("arguments"); !arguments.null() {
+			read = append(read, mcpGoMember{"arguments", arguments.raw})
 		}
 		meta, _ := params.member("_meta")
+		if !meta.null() {
+			read = append(read, mcpGoMember{"_meta", devinHandshakeMeta(meta)})
+		}
 		_, progress := meta.member("progressToken")
 		return mcpGoRead{params: mcpObject(read), progress: progress}, nil
 	case "initialize":
@@ -1187,6 +1214,23 @@ func (d devinMessage) readRequest() (mcpGoRead, *jsonrpc.Error) {
 		return mcpGoRead{}, devinInvalidParams
 	}
 	return mcpGoRead{params: json.RawMessage(`{}`)}, nil
+}
+
+// devinHandshakeMeta is a request's _meta as the go-sdk is to read it on the
+// handshake transport, which reads no protocol version from it: without
+// io.modelcontextprotocol/protocolVersion, which would have the go-sdk read
+// the request in the 2026-07-28 protocol.
+func devinHandshakeMeta(meta *pyValue) json.RawMessage {
+	if _, ok := meta.member(mcpMetaProtocolVersion); !ok {
+		return meta.raw
+	}
+	var members []mcpGoMember
+	for _, key := range meta.keys {
+		if key != mcpMetaProtocolVersion {
+			members = append(members, mcpGoMember{key, meta.byKey[key].raw})
+		}
+	}
+	return mcpObject(members)
 }
 
 // dispatch answers a message Devin's transport read as its server does: a

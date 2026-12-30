@@ -458,12 +458,13 @@ func TestMCPSessionlessPostAnswersMCPGos404(t *testing.T) {
 			want       string
 			devin      string // the answer's start on /mcp/cloud-agents, when it differs
 		}{
-			{"a content type", call, []string{"Content-Type", "text/plain"}, http.StatusBadRequest, "Invalid content type: must be 'application/json'\n", ""},
+			{"a content type", call, []string{"Content-Type", "text/plain"}, http.StatusBadRequest, "Invalid content type: must be 'application/json'\n", "Invalid Content-Type header"},
 			{"a body that does not parse", `{"jsonrpc":`, nil, http.StatusBadRequest, parseError, devinTransportPrefix(jsonrpc.CodeParseError, "Parse error: EOF while parsing a value at line 1 column 11")},
 			{"a body that is no message", `"tools/call"`, nil, http.StatusBadRequest, parseError, validation},
 			{"a batch", "[" + call + "]", []string{"Mcp-Protocol-Version", "2025-03-26"}, http.StatusBadRequest, parseError, validation},
 			{"a batch with a malformed id", "[" + call + "]", []string{"Mcp-Protocol-Version", "2025-03-26", mcpSessionHeader, "abc"}, http.StatusBadRequest, parseError, validation},
-			{"an unknown protocol version", call, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, "Unsupported protocol version: 2025-01-01\n", ""},
+			{"an unknown protocol version", call, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, "Unsupported protocol version: 2025-01-01\n",
+				`{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"params._meta must be an object`},
 			{"an empty response", `{"jsonrpc":"2.0","id":5,"result":{}}`, nil, http.StatusAccepted, "", ""},
 			{"an empty response with a malformed id", `{"jsonrpc":"2.0","id":5}`, []string{mcpSessionHeader, "abc"}, http.StatusAccepted, "", validation},
 		} {
@@ -476,13 +477,17 @@ func TestMCPSessionlessPostAnswersMCPGos404(t *testing.T) {
 				t.Errorf("%s with no session, %s first = %d %q, want %d %q", path, c.name, rec.Code, rec.Body.String(), code, want)
 			}
 		}
-		for _, modern := range []*httptest.ResponseRecorder{
-			post(call, "Mcp-Protocol-Version", "2026-07-28"),
-			post(`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"_meta":{"`+mcpMetaProtocolVersion+`":"2026-07-28"}}}`, "Mcp-Protocol-Version", ""),
-		} {
-			if modern.Code != http.StatusBadRequest || !strings.HasPrefix(modern.Body.String(), `{"jsonrpc":"2.0","id":3,"error":{"code":-32`) {
-				t.Errorf("%s 2026-07-28 request with no session = %d %q, want mcp-go's 400 (TestMCPSessionlessProtocolAnswersMCPGos)", path, modern.Code, modern.Body.String())
-			}
+		if modern := post(call, "Mcp-Protocol-Version", "2026-07-28"); modern.Code != http.StatusBadRequest || !strings.HasPrefix(modern.Body.String(), `{"jsonrpc":"2.0","id":3,"error":{"code":-32`) {
+			t.Errorf("%s 2026-07-28 request with no session = %d %q, want mcp-go's or Devin's 400 (TestMCPSessionlessProtocolAnswersMCPGos, TestMCPDevinHeaderAnswers)", path, modern.Code, modern.Body.String())
+		}
+		// Devin's transport reads no protocol version from _meta, so such a
+		// request with no header meets the session check there.
+		code := http.StatusBadRequest
+		if path == cloudAgentsMountPath {
+			code = http.StatusNotFound
+		}
+		if modern := post(`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"_meta":{"`+mcpMetaProtocolVersion+`":"2026-07-28"}}}`, "Mcp-Protocol-Version", ""); modern.Code != code {
+			t.Errorf("%s request with a 2026-07-28 _meta alone and no session = %d %q, want %d", path, modern.Code, modern.Body.String(), code)
 		}
 		initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
 		if rec := post(initialize); rec.Code != http.StatusOK || !validMCPSessionID(rec.Header().Get(mcpSessionHeader)) {
@@ -499,7 +504,9 @@ func TestMCPSessionlessPostAnswersMCPGos404(t *testing.T) {
 // initialize is served whatever protocol version its header names.
 // /mcp/cloud-agents answers Devin's transport's parse error, its refusal of
 // a message no JSON-RPC model holds, and its 202 for a client's response,
-// whatever the session (w37/m1154).
+// whatever the session (w37/m1154), and what Devin's server answers for a
+// POST's headers, its content type, Accept and protocol version among them
+// (w37/089, TestMCPDevinHeaderAnswers).
 func TestMCPPostRefusalsAreMCPGosInEverySession(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}`
@@ -529,18 +536,20 @@ func TestMCPPostRefusalsAreMCPGosInEverySession(t *testing.T) {
 				contentType, want string
 				// devin begins /mcp/cloud-agents' answer when it is Devin's
 				// transport's 400 (TestMCPDevinAnswers), and "202" when it is
-				// Devin's 202, application/json.
+				// Devin's 202, application/json, and "headers" when it is what
+				// Devin's server answers for the headers
+				// (TestMCPDevinHeaderAnswers).
 				devin string
 			}{
-				{"a content type", call, []string{"Content-Type", "text/plain"}, http.StatusBadRequest, text, contentType, ""},
-				{"no content type", call, []string{"Content-Type", ""}, http.StatusBadRequest, text, contentType, ""},
+				{"a content type", call, []string{"Content-Type", "text/plain"}, http.StatusBadRequest, text, contentType, "headers"},
+				{"no content type", call, []string{"Content-Type", ""}, http.StatusBadRequest, text, contentType, "headers"},
 				{"a body that does not parse", `{"jsonrpc":`, nil, http.StatusBadRequest, jsonType, parseError, "Parse error: EOF while parsing a value at line 1 column 11"},
 				{"an empty body", ``, nil, http.StatusBadRequest, jsonType, parseError, "Parse error: EOF while parsing a value at line 1 column 0"},
 				{"a method that is no string", `{"jsonrpc":"2.0","id":3,"method":7}`, nil, http.StatusBadRequest, jsonType, parseError, "Validation error: 4 validation errors"},
 				{"a batch", "[" + call + "]", []string{"Mcp-Protocol-Version", "2025-03-26"}, http.StatusBadRequest, jsonType, parseError, "Validation error: 4 validation errors"},
-				{"an unknown protocol version", call, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, text, version, ""},
-				{"an unknown protocol version on a notification", notification, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, text, version, ""},
-				{"an unknown protocol version on a response", empty, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, text, version, ""},
+				{"an unknown protocol version", call, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, text, version, "headers"},
+				{"an unknown protocol version on a notification", notification, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, text, version, "headers"},
+				{"an unknown protocol version on a response", empty, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, text, version, "headers"},
 				{"an empty response", empty, nil, http.StatusAccepted, "", "", "202"},
 				{"a response of an id alone", `{"jsonrpc":"2.0","id":5}`, nil, http.StatusAccepted, "", "", "Validation error: 4 validation errors"},
 				{"a null result without jsonrpc", `{"id":5,"result":null}`, nil, http.StatusAccepted, "", "", "Validation error: 8 validation errors"},
@@ -549,6 +558,7 @@ func TestMCPPostRefusalsAreMCPGosInEverySession(t *testing.T) {
 			} {
 				rec := post(c.body, c.header...)
 				switch {
+				case path == cloudAgentsMountPath && c.devin == "headers":
 				case path == cloudAgentsMountPath && c.devin == "202":
 					if rec.Code != http.StatusAccepted || rec.Header().Get("Content-Type") != jsonType || rec.Body.Len() != 0 {
 						t.Errorf("%s %s in session %q = %d %s %q, want Devin's 202", path, c.name, session, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
@@ -561,12 +571,19 @@ func TestMCPPostRefusalsAreMCPGosInEverySession(t *testing.T) {
 					t.Errorf("%s %s in session %q = %d %s %q, want mcp-go's %d %s %q", path, c.name, session, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), c.code, c.contentType, c.want)
 				}
 			}
-			if rec := post(initialize, "Mcp-Protocol-Version", "2025-01-01"); rec.Code != http.StatusOK || !validMCPSessionID(rec.Header().Get(mcpSessionHeader)) ||
-				!strings.Contains(rec.Body.String(), `"protocolVersion":"2025-06-18"`) {
+			// Devin's server reads such a header at its 2026-07-28 entry.
+			if rec := post(initialize, "Mcp-Protocol-Version", "2025-01-01"); path != cloudAgentsMountPath && (rec.Code != http.StatusOK || !validMCPSessionID(rec.Header().Get(mcpSessionHeader)) ||
+				!strings.Contains(rec.Body.String(), `"protocolVersion":"2025-06-18"`)) {
 				t.Errorf("%s initialize in an unknown version in session %q = %d (session %q) %q, want it served", path, session, rec.Code, rec.Header().Get(mcpSessionHeader), rec.Body.String())
 			}
 			for _, header := range [][]string{{"Accept", "text/plain"}, {"Accept", ""}, {"Accept", "application/json"}, {"Last-Event-ID", "1"}} {
 				rec := post(mcpToolsListBody, header...)
+				if path == cloudAgentsMountPath && header[0] == "Accept" {
+					if rec.Code != http.StatusNotAcceptable {
+						t.Errorf("%s tools/list with Accept %q in session %q = %d %q, want Devin's 406 first", path, header[1], session, rec.Code, rec.Body.String())
+					}
+					continue
+				}
 				if session == "" || session == "abc" {
 					if rec.Code != http.StatusNotFound || rec.Body.String() != "Invalid session ID\n" {
 						t.Errorf("%s tools/list with %s %q in session %q = %d %q, want mcp-go's 404", path, header[0], header[1], session, rec.Code, rec.Body.String())
@@ -587,7 +604,9 @@ func TestMCPPostRefusalsAreMCPGosInEverySession(t *testing.T) {
 // session (w37/065, replayed on mcp-go with render-mcp-server 7466ded's
 // transport options): 400 application/json with mcp-go's code, sentence, data,
 // id and newline, and 202 for a client's empty response. An initialize in it
-// opens no session.
+// opens no session. /mcp/cloud-agents answers what Devin's 2026-07-28 entry
+// answers (TestMCPDevinHeaderAnswers), and as /mcp the requests that entry
+// serves, which bex does not yet (devin).
 func TestMCPSessionlessProtocolAnswersMCPGos(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	const v = mcpSessionlessProtocol
@@ -601,6 +620,9 @@ func TestMCPSessionlessProtocolAnswersMCPGos(t *testing.T) {
 	unsupported := func(id, version string) string {
 		return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32022,"message":"unsupported protocol version: \"` + version +
 			`\" (supported: [2025-11-25 2025-06-18 2025-03-26 2024-11-05])","data":{"supported":["2025-11-25","2025-06-18","2025-03-26","2024-11-05"],"requested":"` + version + `"}}}` + "\n"
+	}
+	envelope := func(method, version string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":{"_meta":{"` + mcpMetaProtocolVersion + `":"` + version + `","` + mcp.MetaKeyClientCapabilities + `":{}}}}`
 	}
 	noMeta := "missing or invalid _meta field io.modelcontextprotocol/protocolVersion"
 	responses := "client-to-server responses are not supported in protocol version 2026-07-28: server-initiated requests were replaced by multi round-trip requests"
@@ -616,6 +638,10 @@ func TestMCPSessionlessProtocolAnswersMCPGos(t *testing.T) {
 				code       int
 				want       string
 			}{
+				{"a listing Devin's entry serves", envelope("tools/list", v), []string{"Mcp-Protocol-Version", v, "Mcp-Method", "tools/list"}, http.StatusBadRequest, unsupported("1", v)},
+				{"a discovery Devin's entry serves", envelope("server/discover", v), []string{"Mcp-Protocol-Version", v, "Mcp-Method", "server/discover"}, http.StatusBadRequest, unsupported("1", v)},
+				{"a ping Devin's entry serves", envelope("ping", v), []string{"Mcp-Protocol-Version", v, "Mcp-Method", "ping", "Last-Event-ID", "1"}, http.StatusBadRequest,
+					answer("1", "-32020", "Last-Event-ID is not supported in protocol version 2026-07-28: streams are not resumable, re-issue the request with a new ID")},
 				{"both versions", list("1", v), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("1", v)},
 				{"a notification in both", `{"jsonrpc":"2.0","method":"notifications/initialized","params":{` + meta(v) + `}}`, []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("null", v)},
 				{"server/discover", `{"jsonrpc":"2.0","id":"d","method":"server/discover","params":{` + meta(v) + `}}`, []string{"Mcp-Protocol-Version", v, "Mcp-Method", "server/discover"}, http.StatusBadRequest, unsupported(`"d"`, v)},
@@ -641,6 +667,9 @@ func TestMCPSessionlessProtocolAnswersMCPGos(t *testing.T) {
 				{"an exponent id", list("1e3", v), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("1000", v)},
 				{"a version in markup", list("1", "<x>"), []string{"Mcp-Protocol-Version", "<x>"}, http.StatusBadRequest, unsupported("1", `\u003cx\u003e`)},
 			} {
+				if path == cloudAgentsMountPath && !strings.HasSuffix(c.name, "Devin's entry serves") {
+					continue
+				}
 				m := map[string]string{mcpSessionHeader: session}
 				for i := 0; i+1 < len(c.header); i += 2 {
 					m[c.header[i]] = c.header[i+1]
@@ -1234,6 +1263,7 @@ func TestMCPBatchAnswersMCPGosParseError(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
 		for name, value := range map[string]string{mcpSessionHeader: session, mcpProtocolVersionHeader: version} {
 			if value != "" {
 				r.Header.Set(name, value)
@@ -1245,11 +1275,22 @@ func TestMCPBatchAnswersMCPGosParseError(t *testing.T) {
 	}
 	const parseError = `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"request body is not valid json"}}` + "\n"
 	// Devin's transport refuses an array as no JSON-RPC model's, and a cut one
-	// in its parser's words, before its header but in the 2026-07-28
-	// protocol, which /mcp/cloud-agents answers as mcp-go does (w37/m1154).
+	// in its parser's words, and in the 2026-07-28 protocol its entry refuses
+	// either as no single message, and a cut one as Python's json.loads does
+	// (w37/m1154, w37/089).
 	devinRefused := func(path, version, name string, rec *httptest.ResponseRecorder) bool {
-		if path != cloudAgentsMountPath || version >= mcpSessionlessProtocol {
+		if path != cloudAgentsMountPath {
 			return false
+		}
+		if version == mcpSessionlessProtocol {
+			want := `{"jsonrpc":"2.0","error":{"code":-32600,"message":"Body must be a single JSON-RPC request or notification object"},"id":null}`
+			if name == "an array that is cut" {
+				want = `{"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error"},"id":null}`
+			}
+			if rec.Code != http.StatusBadRequest || rec.Body.String() != want {
+				t.Errorf("%s %s in %q = %d %.300q, want Devin's 2026-07-28 entry's 400 %q", path, name, version, rec.Code, rec.Body.String(), want)
+			}
+			return true
 		}
 		words := "Validation error: 4 validation errors for " + devinUnionTitle + "\\nJSONRPCRequest\\n  Input should be a valid dictionary or instance of JSONRPCRequest [type=model_type, input_value=["
 		if name == "an array that is cut" {

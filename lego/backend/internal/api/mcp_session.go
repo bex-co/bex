@@ -116,24 +116,28 @@ func mcpSessionFrom(ctx context.Context) string {
 // otherwise returns the request as the go-sdk handler is to see it
 // (mcpGoSDKRequest) and how its answer is to be written.
 //
-// /mcp/cloud-agents reads a POST as Devin's MCP server's transport does
-// instead, right after its content type, unless its protocol version header
-// names a version neither SDK serves before 2026-07-28, which Devin's server
-// reads elsewhere (w37/m1154, readDevinMessage): its parse error and its
-// refusal of a message no JSON-RPC model holds, HTTP 400 with id null; a
-// client's response or error acknowledged with 202 in any session; and,
-// after the session, a notification acknowledged with 202 and a request
-// read as Devin's request models read it (devinMessage.dispatch), and
-// answered on Devin's event stream (w37/087).
+// /mcp/cloud-agents reads a POST as Devin's MCP server does instead. It
+// reads its headers first, and answers there what that server's 2026-07-28
+// entry answers (w37/089, routeDevinPost). Then its transport reads the body
+// (w37/m1154, readDevinMessage), and no protocol version from the params'
+// _meta: its parse error and its refusal of a message no JSON-RPC model
+// holds, HTTP 400 with id null; a client's response or error acknowledged
+// with 202 in any session; and, after the session, a notification
+// acknowledged with 202 and a request read as Devin's request models read it
+// (devinMessage.dispatch), and answered on Devin's event stream (w37/087). A
+// request in 2026-07-28 that Devin's entry serves is read as /mcp reads it.
 func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byte) (*http.Request, mcpServed, bool) {
-	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
-		http.Error(w, "Invalid content type: must be 'application/json'", http.StatusBadRequest)
-		return r, mcpServed{}, false
+	var route devinRoute // devinAsMCPGo
+	if at.path == cloudAgentsMountPath {
+		if route = routeDevinPost(w, r.Header, body); route == devinAnswered {
+			return r, mcpServed{}, false
+		}
 	}
 	version := r.Header.Get(mcpProtocolVersionHeader)
 	var message mcpMessage
 	var devin *devinMessage
-	if at.path == cloudAgentsMountPath && version < mcpSessionlessProtocol && !mcpUnknownProtocolVersion(version) {
+	switch mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); {
+	case route == devinTransport:
 		read, ok := readDevinMessage(w, body)
 		if !ok {
 			return r, mcpServed{}, false
@@ -143,14 +147,25 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 			return r, mcpServed{}, false
 		}
 		message, devin = read.message, &read
-	} else if json.Unmarshal(body, &message) != nil {
+	case err != nil || mediaType != "application/json":
+		http.Error(w, "Invalid content type: must be 'application/json'", http.StatusBadRequest)
+		return r, mcpServed{}, false
+	case json.Unmarshal(body, &message) != nil:
 		writeMCPGoError(w, http.StatusBadRequest, nil, jsonrpc.CodeParseError, "request body is not valid json", nil)
 		return r, mcpServed{}, false
 	}
-	metaVersion := message.protocolVersion()
-	if version >= mcpSessionlessProtocol || metaVersion >= mcpSessionlessProtocol {
+	// Devin's transport reads no protocol version from the params' _meta.
+	if metaVersion := message.protocolVersion(); devin == nil && (version >= mcpSessionlessProtocol || metaVersion >= mcpSessionlessProtocol) {
 		answerSessionlessProtocol(w, r, message, version, metaVersion)
 		return r, mcpServed{}, false
+	}
+	goSDK := func(ctx context.Context, body []byte) *http.Request {
+		sdk := mcpGoSDKRequest(ctx, r, body)
+		if devin != nil && version != "" {
+			// Devin's transport reads the first, where the go-sdk refuses two.
+			sdk.Header.Set(mcpProtocolVersionHeader, version)
+		}
+		return sdk
 	}
 	id := r.Header.Get(mcpSessionHeader)
 	initialize := message.Method == "initialize"
@@ -174,7 +189,7 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 			return r, mcpServed{}, false
 		}
 		w.Header().Set(mcpSessionHeader, issued)
-		r = mcpGoSDKRequest(r.Context(), r, served.body)
+		r = goSDK(r.Context(), served.body)
 		if mcpUnknownProtocolVersion(version) {
 			r.Header.Del(mcpProtocolVersionHeader)
 		}
@@ -191,7 +206,7 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 	if !ok {
 		return r, mcpServed{}, false
 	}
-	return mcpGoSDKRequest(withMCPSession(r.Context(), id), r, served.body), served, true
+	return goSDK(withMCPSession(r.Context(), id), served.body), served, true
 }
 
 // dispatch answers what the dispatcher refuses before the go-sdk sees the
@@ -259,11 +274,14 @@ func answerSessionlessProtocol(w http.ResponseWriter, r *http.Request, message m
 // header the go-sdk takes, and body, when set, in place of the one sent.
 // mcp-go never reads Accept, which the go-sdk refuses without both
 // application/json and text/event-stream, and before 2026-07-28 it ignores a
-// POST's Last-Event-ID, which the go-sdk refuses.
+// POST's Last-Event-ID, which the go-sdk refuses. Its Content-Type the
+// endpoint has read already, as mcp-go reads it, which the go-sdk does too,
+// or as Devin's transport does.
 func mcpGoSDKRequest(ctx context.Context, r *http.Request, body []byte) *http.Request {
 	r = r.WithContext(ctx)
 	r.Header = r.Header.Clone()
 	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set("Content-Type", "application/json")
 	r.Header.Del("Last-Event-ID")
 	if body != nil {
 		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))

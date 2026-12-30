@@ -102,7 +102,7 @@ func devinResultKind(result json.RawMessage) string {
 // (TestMCPServedMethodsReplayMCPGo replays them on both endpoints).
 //
 // Left, named in ADR094 D1: a served request whose params hold NaN or
-// Infinity, which bex answers its parse error.
+// Infinity, which bex answers its parse error (w37/092).
 func TestMCPDevinAnswers(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	h := srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)
