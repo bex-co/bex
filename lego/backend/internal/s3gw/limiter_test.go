@@ -140,7 +140,8 @@ func TestAFloodIsAdmittedAtExactlyTheRequestCap(t *testing.T) {
 }
 
 // TestAListingFloodIsAdmittedAtExactlyTheCap is the same flood against the
-// listings budget, which allow spends through the same clock.
+// listings budget. Its refusals take nothing back, so without the lock only an
+// admission on an older clock could exceed the cap.
 func TestAListingFloodIsAdmittedAtExactlyTheCap(t *testing.T) {
 	const workers, each, step = 32, 2000, 100 * time.Microsecond
 	base := time.Now()

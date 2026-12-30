@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -711,6 +712,40 @@ func TestDeviceRateLimiterTrustedProxyXFF(t *testing.T) {
 	}
 	if ok, _ := plain.allow(from("10.0.0.1", "203.0.113.61")); ok {
 		t.Fatal("no trusted proxies, same peer different XFF: want shed (headers ignored)")
+	}
+}
+
+// TestAFloodFromOneAddressIsShedAtExactlyTheCap: refusals that race each other
+// neither mint tokens nor lose them. An address that floods gets the burst plus
+// the rate, and is never told to wait longer than one token takes to refill.
+// Each reading of the clock is 100 microseconds after the one before, so 64,000
+// requests are 6.4 seconds of a flood.
+func TestAFloodFromOneAddressIsShedAtExactlyTheCap(t *testing.T) {
+	const workers, each, step = 32, 2000, 100 * time.Microsecond
+	rl := NewDeviceRateLimiter(30, 30)
+	base := time.Now()
+	var readings, admitted, longWaits atomic.Int64
+	rl.now = func() time.Time { return base.Add(time.Duration(readings.Add(1)) * step) }
+	req := deviceGrantRequest("203.0.113.1")
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for range each {
+				if ok, wait := rl.allow(req); ok {
+					admitted.Add(1)
+				} else if wait > 2 {
+					longWaits.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	want := 30 + 0.5*(workers*each*step).Seconds()
+	if got := float64(admitted.Load()); math.Abs(got-want) > 1 {
+		t.Errorf("a flood of %d requests over %v: %v admitted, want the cap's %v", workers*each, workers*each*step, got, want)
+	}
+	if n := longWaits.Load(); n > 0 {
+		t.Errorf("%d refusals said to wait more than 2 seconds, the time one token takes to refill", n)
 	}
 }
 
