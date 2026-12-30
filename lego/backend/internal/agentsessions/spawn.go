@@ -120,7 +120,7 @@ func (s *Service) SpawnChild(ctx context.Context, parentSessionID string, req Sp
 		return View{}, err
 	}
 	// Act as the person who started the parent (ADR101 D4's rule).
-	id, err := s.backgroundIdentity(ctx, parent.CreatedBy)
+	id, err := s.StoredIdentity(ctx, parent.CreatedBy)
 	if err != nil {
 		return View{}, err
 	}
@@ -309,7 +309,7 @@ func (s *Service) coordinatingParent(ctx context.Context, envelope agentsession.
 	if err := s.requireDescendants(ctx, parent, childIDs...); err != nil {
 		return store.AgentSession{}, nil, err
 	}
-	id, err := s.backgroundIdentity(ctx, parent.CreatedBy)
+	id, err := s.StoredIdentity(ctx, parent.CreatedBy)
 	if err != nil {
 		log.Printf("agent-session child access: creator lookup failed (parent=%s): %v", parent.ID, err)
 		return store.AgentSession{}, nil, agentsession.NewSpawnError(agentsession.SpawnUnavailable, "the child session could not be acted on")

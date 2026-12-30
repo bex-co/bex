@@ -101,7 +101,8 @@ const (
 // admins can set the workspace image"; an account's is the account's own, so
 // only a person signed in as that account may set it, and any other id reads
 // as a user that does not exist (appearance.UpdateUser's rule). subject is the
-// caller, kept with an upload slot so account deletion can find it.
+// caller, kept with an upload slot so account deletion can find it and the
+// upload is decided as them.
 func (s *Service) owner(ctx context.Context, ownerID, avatarType string) (core.AvatarOwner, string, error) {
 	if avatarType == core.AvatarTypeWorkspace {
 		id, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, ownerID)

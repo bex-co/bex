@@ -38,7 +38,7 @@ import (
 //   - For an unattributed legacy bex API key (isKey && creator == ""),
 //     requireAttributed fails closed with core.ErrForbidden (used by
 //     automation create/take-over, which need a human creator per ADR101 D4);
-//     otherwise the key keeps its own subject while backgroundIdentity enforces
+//     otherwise the key keeps its own subject while core.Base.StoredIdentity keeps
 //     keyCeiling on any background work.
 //   - A key-registry lookup error fails closed with core.ErrAuthzUnavailable.
 func (s *Service) actingSubject(ctx context.Context, requireAttributed bool) (string, error) {
@@ -106,36 +106,16 @@ func (s *Service) requestingApp(ctx context.Context) (*store.AutomationApp, erro
 	return &store.AutomationApp{Subject: id.Subject, ClientID: id.ClientID, AuthorizedAt: s.Now().UTC()}, nil
 }
 
-// backgroundIdentity builds the Identity a background worker (automation
-// scheduler, child spawn/coordination, PR feedback, message queue) runs as for
-// a stored subject (created_by / author). A human or operator-provisioned
-// subject runs as MethodSession (ADR101 D4). A stored bex API key client ID
-// (from a legacy row written before API-key attribution) runs as MethodOAuth2
-// so core.Base.keyCeiling and twofactor.Gate still enforce its creator's
-// current role, workspace binding, and login requirements instead of bypassing
-// them under MethodSession. A key-registry outage fails closed with
-// core.ErrAuthzUnavailable.
-func (s *Service) backgroundIdentity(ctx context.Context, subject string) (core.Identity, error) {
-	if s.KeyCreators != nil && subject != "" {
-		_, isKey, err := s.KeyCreators.APIKeyCreator(ctx, subject)
-		if err != nil {
-			log.Printf("agent-sessions: API key creator lookup unavailable: %v", err)
-			return core.Identity{}, core.ErrAuthzUnavailable
-		}
-		if isKey {
-			return core.Identity{Subject: subject, ClientID: subject, Method: core.MethodOAuth2}, nil
-		}
-	}
-	return core.Identity{Subject: subject, Method: core.MethodSession}, nil
-}
-
-type backgroundIdentityResolver interface {
-	backgroundIdentity(ctx context.Context, subject string) (core.Identity, error)
+// storedIdentityResolver is core.Base.StoredIdentity, which a background
+// worker (PR feedback, the message queue) reads off the sessions service it
+// holds behind a narrower interface.
+type storedIdentityResolver interface {
+	StoredIdentity(ctx context.Context, subject string) (core.Identity, error)
 }
 
 func resolveBackgroundIdentity(ctx context.Context, sessions any, subject string) (core.Identity, error) {
-	if r, ok := sessions.(backgroundIdentityResolver); ok {
-		return r.backgroundIdentity(ctx, subject)
+	if r, ok := sessions.(storedIdentityResolver); ok {
+		return r.StoredIdentity(ctx, subject)
 	}
 	return core.Identity{Subject: subject, Method: core.MethodSession}, nil
 }

@@ -33,6 +33,7 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -298,6 +299,87 @@ func TestUploadWritesOnlyTheSlotsOwner(t *testing.T) {
 	}
 	if rec := serve(mux, http.MethodPut, "/v1/avatar-uploads/short", img); rec.Code != http.StatusNotFound {
 		t.Fatalf("malformed token = %d, want 404", rec.Code)
+	}
+}
+
+// roles is a core.FreshChecker: who holds can_manage now. Its cached answers
+// are always yes, so a decision that is not asked fresh fails the tests.
+type roles struct {
+	admins map[string]bool
+	down   bool
+}
+
+func (r *roles) Check(context.Context, string, string, string) (bool, error) { return true, nil }
+
+func (r *roles) CheckFresh(_ context.Context, user, _, _ string) (bool, error) {
+	if r.down {
+		return false, errors.New("openfga down")
+	}
+	return r.admins[strings.TrimPrefix(user, "user:")], nil
+}
+
+type creatorsDown struct{}
+
+func (creatorsDown) APIKeyCreator(context.Context, string) (string, bool, error) {
+	return "", false, errors.New("hydra down")
+}
+
+// TestWorkspaceUploadIsItsAdminsAtThePut: a workspace's image is its Admins' to
+// set when the image arrives, not only when its URL was made, and a refused
+// upload leaves the image as it was. An API key is held to its creator.
+func TestWorkspaceUploadIsItsAdminsAtThePut(t *testing.T) {
+	key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-a", ClientID: "key-a", Method: core.MethodOAuth2})
+	nothing := func(*Service, *roles) {}
+	for name, tc := range map[string]struct {
+		maker  context.Context
+		change func(*Service, *roles) // between the mint and the PUT
+		status int
+	}{
+		"an Admin":                         {person("identity-a"), nothing, http.StatusOK},
+		"no longer an Admin":               {person("identity-a"), func(_ *Service, r *roles) { r.admins["identity-a"] = false }, http.StatusForbidden},
+		"an Admin's key":                   {key, nothing, http.StatusOK},
+		"a key without the role":           {key, func(_ *Service, r *roles) { r.admins["key-a"] = false }, http.StatusForbidden},
+		"a key whose creator lost it":      {key, func(_ *Service, r *roles) { r.admins["identity-a"] = false }, http.StatusForbidden},
+		"the role cannot be read":          {person("identity-a"), func(_ *Service, r *roles) { r.down = true }, http.StatusServiceUnavailable},
+		"the key's creator cannot be read": {key, func(s *Service, _ *roles) { s.KeyCreators = creatorsDown{} }, http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := newFakeStore()
+			s := newService(st)
+			held := &roles{admins: map[string]bool{"identity-a": true, "key-a": true}}
+			s.Authz, s.KeyCreators = held, coretest.KeyCreators{"key-a": "identity-a"}
+			acme := core.WorkspaceAvatar("tea-acme")
+			before := store.Avatar{Owner: acme, DownloadKey: "before"}
+			st.avatars[acme] = before
+			img := encodePNG(t, 4, 4)
+			up, err := s.PresignedUpload(tc.maker, "tea-acme", core.AvatarTypeWorkspace, len(img))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.change(s, held)
+			if rec := serve(routes(s), http.MethodPut, up.URL, img); rec.Code != tc.status {
+				t.Fatalf("PUT = %d %s, want %d", rec.Code, rec.Body, tc.status)
+			}
+			if kept := st.avatars[acme].DownloadKey == before.DownloadKey; kept == (tc.status == http.StatusOK) {
+				t.Fatalf("PUT = %d, image unchanged = %v", tc.status, kept)
+			}
+		})
+	}
+}
+
+// TestAccountUploadDependsOnNoRole: a person's own avatar stays theirs to set,
+// whatever they are in any workspace.
+func TestAccountUploadDependsOnNoRole(t *testing.T) {
+	st := newFakeStore()
+	s := newService(st)
+	img := encodePNG(t, 4, 4)
+	up, err := s.PresignedUpload(person("identity-a"), ownUserID, core.AvatarTypeAccount, len(img))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Authz = &roles{}
+	if rec := serve(routes(s), http.MethodPut, up.URL, img); rec.Code != http.StatusOK {
+		t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
 	}
 }
 

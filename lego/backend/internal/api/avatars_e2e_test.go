@@ -202,6 +202,21 @@ func TestAvatarsE2E(t *testing.T) {
 		t.Fatalf("workspace PUT = %d %s", code, out)
 	}
 
+	// It is its Admins' when the image arrives too: bob, an Admin at the mint
+	// and a developer again at the PUT, is refused.
+	bobSubject := "user:" + bob.Subject
+	if err := e.fga.(members.RoleGranter).GrantWorkspaceRole(ctx, acme.ID, bobSubject, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = e.ok(bob, presign(bob, acme.ID, "WORKSPACE", len(img)))["avatarPresignedUpload"].(map[string]any)
+	minted, _ := got["url"].(string)
+	if err := e.fga.(members.RoleRevoker).RevokeWorkspaceMember(ctx, acme.ID, bobSubject, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, out := h.do(http.MethodPut, minted, img); code != http.StatusForbidden {
+		t.Fatalf("a developer's workspace PUT = %d %s, want 403", code, out)
+	}
+
 	// Every type that shows a person or a workspace answers its avatar.
 	listed, _ := e.ok(bob, `{ workspaces { id avatarDownload { url } } }`)["workspaces"].([]any)
 	var wsURL string

@@ -164,6 +164,27 @@ func (b *Base) KeyCreator(ctx context.Context) (creator string, isKey bool, err 
 	return creator, isKey, nil
 }
 
+// StoredIdentity is the Identity a decision is made as for a subject kept from
+// an earlier request (an automation's created_by, a queued message's author, an
+// avatar upload URL's maker) when no credential of theirs is present. A person
+// or an operator-provisioned client is MethodSession (ADR101 D4). A bex API
+// key's client id is MethodOAuth2, so keyCeiling and twofactor.Gate still hold
+// the key to its creator's current role, its workspace and its login
+// requirements instead of passing it as a person. A key registry that cannot
+// answer is ErrAuthzUnavailable.
+func (b *Base) StoredIdentity(ctx context.Context, subject string) (Identity, error) {
+	if b.KeyCreators != nil && subject != "" {
+		_, isKey, err := b.KeyCreators.APIKeyCreator(ctx, subject)
+		if err != nil {
+			return Identity{}, creatorLookupUnavailable(err)
+		}
+		if isKey {
+			return Identity{Subject: subject, ClientID: subject, Method: MethodOAuth2}, nil
+		}
+	}
+	return Identity{Subject: subject, Method: MethodSession}, nil
+}
+
 // ActingSubject is the person behind the request in ctx, as a deploy or a
 // cancel records who asked (deploys.triggered_by and canceled_by, w1/m805 D1
 // and D2): the subject of a session or a delegated OAuth token, the creator of

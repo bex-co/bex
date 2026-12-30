@@ -204,7 +204,7 @@ func (r AutomationFinalResponses) AutomationFinalResponse(ctx context.Context, a
 	if a.CreatedBy == "" {
 		return "", core.ErrForbidden
 	}
-	id, err := s.backgroundIdentity(ctx, a.CreatedBy)
+	id, err := s.StoredIdentity(ctx, a.CreatedBy)
 	if err != nil {
 		return "", err
 	}

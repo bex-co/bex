@@ -214,7 +214,7 @@ func (s *Service) decideAutomationRun(ctx context.Context, verb string, c store.
 	if a.CreatedBy == "" {
 		return runDecision{outcome: store.AutomationRunDenied, errText: "the automation has no creator", pause: AutomationPausedCreatorLostAccess}, nil
 	}
-	id, err := s.backgroundIdentity(ctx, a.CreatedBy)
+	id, err := s.StoredIdentity(ctx, a.CreatedBy)
 	if err != nil {
 		return runDecision{}, err
 	}

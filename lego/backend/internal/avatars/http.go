@@ -18,6 +18,7 @@ package avatars
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"image"
@@ -46,7 +47,8 @@ const maxDimension = 4096
 // UploadHandler serves the PUT an upload URL names. The token is spent by the
 // first PUT, whatever its body: a refused body needs a new URL. The body must
 // be exactly the size the URL was minted for, and a PNG or JPEG of at most
-// maxDimension pixels a side.
+// maxDimension pixels a side. A workspace's avatar is its Admins' to set at the
+// PUT as at the mint (makerMayUpload).
 func (s *Service) UploadHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.Store == nil {
@@ -66,6 +68,15 @@ func (s *Service) UploadHandler() http.Handler {
 		if err != nil {
 			log.Printf("avatars: redeem upload: %v", err)
 			core.WriteErrStatus(w, http.StatusInternalServerError, "the upload could not be stored")
+			return
+		}
+		allowed, err := s.makerMayUpload(r.Context(), slot)
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		if !allowed {
+			core.WriteErrStatus(w, http.StatusForbidden, "only workspace admins can set the workspace image")
 			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(slot.SizeBytes)+1))
@@ -102,6 +113,21 @@ func (s *Service) UploadHandler() http.Handler {
 		w.Header().Set("ETag", strconv.Quote(key))
 		w.WriteHeader(http.StatusOK)
 	})
+}
+
+// makerMayUpload reports whether the maker of slot's URL may set its owner's
+// avatar now: a workspace's needs can_manage, decided uncached and, for an API
+// key, capped by its creator. An account's depends on no role. HoldsFresh, not
+// AuthorizeFreshOn: the PUT carries no session for the two-factor rule to read.
+func (s *Service) makerMayUpload(ctx context.Context, slot store.AvatarUpload) (bool, error) {
+	if slot.Owner.Type != core.AvatarTypeWorkspace {
+		return true, nil
+	}
+	maker, err := s.StoredIdentity(ctx, slot.Subject)
+	if err != nil {
+		return false, err
+	}
+	return s.HoldsFresh(core.WithIdentity(ctx, maker), core.RelCanManage, core.WorkspaceObject(slot.Owner.ID))
 }
 
 // imageType answers the type of a PNG or JPEG image whose header decodes to
