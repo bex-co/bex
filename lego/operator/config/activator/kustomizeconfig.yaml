@@ -1,0 +1,12 @@
+# Teach Kustomize that Traefik's IngressRoute names a Service and a Middleware,
+# as config/sandbox-ports/kustomizeconfig.yaml does.
+nameReference:
+  - kind: Service
+    fieldSpecs:
+      - kind: IngressRoute
+        path: spec/routes/services/name
+  - kind: Middleware
+    group: traefik.io
+    fieldSpecs:
+      - kind: IngressRoute
+        path: spec/routes/middlewares/name

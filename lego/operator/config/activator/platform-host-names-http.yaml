@@ -1,0 +1,27 @@
+# Plain HTTP for a name two or more labels under the platform's domain, such as
+# www.my-app.onbex.co, which the wildcard DNS record brings here too. Render's
+# proxy redirects it to HTTPS like any other name of onrender.com's (captured
+# 2026-12-30, w8-routine/577). HTTPS has no such route: the wildcard certificate
+# names one label, so bex's Traefik build answers it with Cloudflare's 403 page,
+# as Render's edge does.
+#
+# An IngressRoute, as an Ingress's "*." covers one label. No other route names
+# such a host, so the priority decides nothing. Keep the host in sync with
+# platform-host-fallback-ingress.yaml's.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: platform-host-names-http
+  namespace: bex-system
+spec:
+  entryPoints:
+    - web
+  routes:
+    - kind: Rule
+      priority: 1
+      match: HostRegexp(`^.+\.[^.]+\.onbex\.co\.?$`)
+      middlewares:
+        - name: platform-host-fallback-https # kustomize rewrites to bex-platform-host-fallback-https
+      services:
+        - name: activator # kustomize rewrites to bex-activator (namePrefix)
+          port: 8888

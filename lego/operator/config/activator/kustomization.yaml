@@ -9,3 +9,7 @@ resources:
   - pdb.yaml
   - platform-host-fallback-https.yaml
   - platform-host-fallback-ingress.yaml
+  - platform-host-names-http.yaml
+
+configurations:
+  - kustomizeconfig.yaml

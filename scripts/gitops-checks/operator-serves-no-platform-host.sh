@@ -21,14 +21,15 @@ platform="$(yq -N 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.nam
 platform="${platform#\'}" platform="${platform%\'}"
 yq -o=json -I=0 'select(.kind == "Ingress" or .kind == "IngressRoute" or .kind == "Certificate" or .kind == "ArgoChartValues")' \
   "$apps" "$(gitops_render argo-sources)" "$(gitops_render bex-operator-prod)" | jq -r '
-  .. | strings | ., scan("Host(?:Regexp)?\\(`([^`]+)`\\)")[0]
+  .. | strings | ., scan("Host(?:Regexp)?\\(`([^`]+)`\\)")[0] | sub("\\\\\\.\\?\\$$"; "$")
   | select(test("^\\^?([^ /@:]*\\.)?((on)?bex\\\\?\\.co|onbex\\\\?\\.run)\\$?$"))' | sort -u >"$check_tmp/hosts"
 [ -s "$check_tmp/hosts" ] || { echo "FAIL: found no host that GitOps routes" >&2; fail=1; }
-# A HostRegexp is compared as text: its label is one of platformHost's, or,
-# under onbex.run, which GitOps serves whole (w22/059), platformHost takes it all.
+# A HostRegexp is compared as text, without the dot it takes at a host's end: its
+# label is one of platformHost's, which writes a dot "[.]", or, under onbex.run,
+# which GitOps serves whole (w22/059), platformHost takes it all.
 missing="$(jq -Rr --arg platform "$platform" '
   . as $host | if startswith("^") and endswith("\\.onbex\\.run$") then select($platform | contains("^(.+[.])?onbex[.]run$") | not)
-  elif startswith("^") then select($platform | contains($host | ltrimstr("^") | rtrimstr("\\.onbex\\.co$")) | not)
+  elif startswith("^") then select($platform | contains($host | ltrimstr("^") | rtrimstr("\\.onbex\\.co$") | gsub("\\\\\\."; "[.]")) | not)
   else select(test($platform) | not) end' "$check_tmp/hosts")"
 if [ -n "$missing" ]; then
   echo "FAIL: GitOps routes hosts that bex-operator-platform-hosts leaves to the operator; add them to its platformHost:" >&2

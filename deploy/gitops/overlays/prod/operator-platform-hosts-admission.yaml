@@ -37,7 +37,7 @@ spec:
     # a wildcard over a top-level domain, which covers bex.co.
     - name: platformHost
       expression: >-
-        '^(.+[.])?bex[.]co$|^(([*]|objects|pub-[0-9a-v]{20}|sbx-[0-9a-v]{20}--[1-9][0-9]{0,4})[.])?onbex[.]co$|^(.+[.])?onbex[.]run$|^[*][.][^.]+$'
+        '^(.+[.])?bex[.]co$|^(([*]|objects|pub-[0-9a-v]{20}|sbx-[0-9a-v]{20}--[1-9][0-9]{0,4})[.])?onbex[.]co$|^.+[.][^.]+[.]onbex[.]co$|^(.+[.])?onbex[.]run$|^[*][.][^.]+$'
     - name: spec
       expression: dyn(object).spec
     - name: stored

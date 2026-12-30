@@ -452,6 +452,14 @@ var (
 	fieldsOrder = []string{"Date", "Content-Length", "Connection", "Server", "Cache-Control", "Vary", "CF-RAY"}
 )
 
+// noServerOrder is the order of noServer's fields, whose Vary a GET over HTTP/1
+// reads ahead of the rest (noServerGetOrder), as on a static site's redirect
+// (captured 2026-12-30, w8-routine/577).
+var (
+	noServerOrder    = []string{"Date", "Content-Type", "Content-Length", "Connection", "x-content-type-options", "x-render-routing", "cf-cache-status", "Vary", "Server", "CF-RAY"}
+	noServerGetOrder = []string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "x-content-type-options", "x-render-routing", "cf-cache-status", "Server", "CF-RAY"}
+)
+
 // redirectOrder is the order of a redirect's fields (captured 2026-12-29,
 // w8-routine/549). A static site's Vary, the one a redirect carries, comes
 // ahead of its location, but after cf-cache-status in the answer to a HEAD
@@ -800,6 +808,11 @@ func peerIP(remoteAddr string) net.IP {
 // w8-routine/573). A Host whose port is none never gets here: bex's Traefik
 // build answers it (its patch 0043).
 //
+// A host with a dot at its end names no service on Render, though Traefik's
+// Host rule takes it for the one without: HTTPS gets the unknown host's 404
+// (noServer, captured 2026-12-30, w8-routine/577), and plain HTTP the redirect
+// to the same name.
+//
 // On the redirecting half of a www/apex pair (canonical), an HTTPS request
 // goes on to the canonical host the same way: Render answers http://www.x/p
 // with a 301 to https://www.x/p and that with a 301 to https://x/p, the
@@ -855,6 +868,10 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		named += ":" + port
 	}
 	if !plain {
+		if strings.HasSuffix(host, ".") {
+			h.noServer(w, r)
+			return
+		}
 		if target, ok := h.canonical[host]; ok {
 			h.redirect(w, r, host, target)
 			return
@@ -895,6 +912,40 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.redirect(w, r, host, named)
+}
+
+// noServerBody is Render's answer for a host that names no service.
+const noServerBody = "Not Found\n"
+
+// noServer answers r as Render's proxy answers a host that names no service,
+// once its body has arrived, as the activator answers one no route of the
+// platform's names. A static site's edge has its cache read the answer to a GET
+// or a HEAD, and varies those and a PUT's by encoding, as on its redirect
+// (captured 2026-12-30). No service's request log lists it.
+func (h *httpsRedirect) noServer(w http.ResponseWriter, r *http.Request) {
+	readBody(r)
+	r.Header.Set(edgeRefusalHeader, "1")
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead
+	hdr := w.Header()
+	delete(hdr, "Rndr-Id")
+	hdr["Content-Type"] = []string{"text/plain; charset=utf-8"}
+	hdr["Content-Length"] = []string{strconv.Itoa(len(noServerBody))}
+	hdr["X-Content-Type-Options"] = []string{"nosniff"}
+	hdr["X-Render-Routing"] = []string{"no-server"}
+	hdr["Cf-Cache-Status"] = []string{"DYNAMIC"}
+	if h.staticSite && read {
+		hdr["Cf-Cache-Status"] = []string{"BYPASS"}
+	}
+	if h.staticSite && (read || r.Method == http.MethodPut) {
+		hdr["Vary"] = []string{"accept-encoding"}
+	}
+	hdr[edgeOrderKey] = noServerOrder
+	if r.ProtoMajor == 1 && r.Method == http.MethodGet {
+		hdr[edgeOrderKey] = noServerGetOrder
+	}
+	keepAlive(w, r)
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = io.WriteString(w, noServerBody)
 }
 
 // redirect answers r, a request to the host from, with Render's redirect to

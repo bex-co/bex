@@ -442,6 +442,56 @@ func TestRedirectMarksReachTheOtherPods(t *testing.T) {
 	}
 }
 
+// w8-routine/577: over HTTPS a host with a dot at its end reads the unknown
+// host's 404, on every kind of route and on a pair's redirecting half, whatever
+// its port, and plain HTTP the redirect to the same name (captured 2026-12-30
+// on go-httpbin.onrender.com, wc3v.onrender.com and a custom domain). A static
+// site's reads BYPASS and varies by encoding to a GET or a HEAD, and varies to
+// a PUT.
+func TestHTTPSAnswersAHostWithADotAsNoServer(t *testing.T) {
+	const varies, after = "Connection Vary x-content-type-options", "cf-cache-status Vary Server"
+	pair := map[string]string{"probe.onbex.co": "other.onbex.co"}
+	for _, tc := range []struct {
+		name, method, status, vary, order string
+		config                            *Config
+	}{
+		{"a web service", http.MethodGet, "DYNAMIC", "", varies, &Config{HTTPSRedirect: true}},
+		{"a web service", http.MethodPost, "DYNAMIC", "", after, &Config{HTTPSRedirect: true, Workspace: "tea-x"}},
+		{"a pair's redirecting half", http.MethodGet, "DYNAMIC", "", varies, &Config{HTTPSRedirect: true, RedirectHosts: pair}},
+		{"the unknown host", http.MethodGet, "DYNAMIC", "", varies, &Config{HTTPSRedirect: true, PlatformFallback: true}},
+		{"a static site", http.MethodGet, "BYPASS", "accept-encoding", varies, &Config{HTTPSRedirect: true, StaticSite: true}},
+		{"a static site", http.MethodHead, "BYPASS", "accept-encoding", after, &Config{HTTPSRedirect: true, StaticSite: true}},
+		{"a static site", http.MethodPut, "DYNAMIC", "accept-encoding", after, &Config{HTTPSRedirect: true, StaticSite: true}},
+		{"a static site", http.MethodPost, "DYNAMIC", "", after, &Config{HTTPSRedirect: true, StaticSite: true}},
+	} {
+		for _, host := range []string{"probe.onbex.co.", "Probe.onbex.co.:443", "probe.onbex.co.:8080"} {
+			r := httptest.NewRequest(tc.method, "https://probe.onbex.co/a.js", strings.NewReader("abc"))
+			r.Host = host
+			rec, passed := serveRedirectWith(t, tc.config, r)
+			h := rec.Header()
+			if passed || rec.Code != http.StatusNotFound || rec.Body.String() != "Not Found\n" || h.Get("Content-Length") != "10" ||
+				h.Get("Content-Type") != "text/plain; charset=utf-8" || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("X-Render-Routing") != "no-server" ||
+				h.Get("Cf-Cache-Status") != tc.status || h.Get("Vary") != tc.vary || h.Get("Cf-Ray") == "" || h.Get("Rndr-Id") != "" ||
+				h.Get("Connection") != "keep-alive" || !strings.Contains(strings.Join(h[edgeOrderKey], " "), tc.order) {
+				t.Errorf("%s, %s to %s: passed %v, %d %v %q; want the unknown host's 404 with status %s and Vary %q", tc.name, tc.method, host, passed, rec.Code, h, rec.Body, tc.status, tc.vary)
+			}
+			if rest, _ := io.ReadAll(r.Body); len(rest) != 0 || r.Header.Get(edgeRefusalHeader) != "1" {
+				t.Errorf("%s, %s to %s: %d bytes of the body unread, and %s %q; want none and 1", tc.name, tc.method, host, len(rest), edgeRefusalHeader, r.Header.Get(edgeRefusalHeader))
+			}
+		}
+		r := httptest.NewRequest(http.MethodGet, "/a.js", nil)
+		r.Host = "Probe.onbex.co."
+		if rec, passed := serveRedirectWith(t, tc.config, r); passed || rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "https://probe.onbex.co./a.js" {
+			t.Errorf("%s, plain HTTP: passed %v, %d to %q; want 301 to the same name", tc.name, passed, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	r := httptest.NewRequest(http.MethodGet, "https://probe.onbex.co/a.js", nil)
+	r.Host, r.ProtoMajor = "probe.onbex.co.", 2
+	if rec, _ := serveRedirectWith(t, &Config{HTTPSRedirect: true, StaticSite: true}, r); !strings.Contains(strings.Join(rec.Header()[edgeOrderKey], " "), after) || rec.Header().Get("Connection") != "" {
+		t.Errorf("over HTTP/2: %v; want Vary after cf-cache-status and no Connection", rec.Header())
+	}
+}
+
 // w4/m703: the unknown host's 404 reads DYNAMIC and carries no rndr-id, as
 // Render's no-such-service answer does, while a tenant route's passed-through
 // answer keeps its rndr-id and gets no status from the redirect.

@@ -14,8 +14,9 @@
 # onrender.run's: the edge parses the label (lego/backend/internal/sandboxhost)
 # and answers Render's plain-text 404 for any it does not serve, foo.onbex.run as
 # foo.onrender.run. Nothing else is served under onbex.run, and bex-api reserves
-# it, so no custom domain sits there. scripts/gitops-validate.sh checks the
-# suffix against BEX_SANDBOX_PORTS_DOMAIN.
+# it, so no custom domain sits there. A host with a dot at its end gets that 404
+# too, from the Middleware below (w8-routine/577). scripts/gitops-validate.sh
+# checks the suffix against BEX_SANDBOX_PORTS_DOMAIN.
 #
 # Precedence: priority 10000, above every App route and the platform-host
 # fallback, as the pub- routes.
@@ -30,7 +31,7 @@ spec:
   routes:
     - kind: Rule
       priority: 10000
-      match: HostRegexp(`^[^.]+\.onbex\.run$`)
+      match: HostRegexp(`^[^.]+\.onbex\.run\.?$`)
       middlewares:
         - name: sandbox-ports-rndr-id # kustomize rewrites to bex-sandbox-ports-rndr-id
       services:
@@ -51,7 +52,7 @@ spec:
   routes:
     - kind: Rule
       priority: 10000
-      match: HostRegexp(`^[^.]+\.onbex\.run$`)
+      match: HostRegexp(`^[^.]+\.onbex\.run\.?$`)
       middlewares:
         - name: platform-host-fallback-https # kustomize rewrites to bex-platform-host-fallback-https
       services:

@@ -75,7 +75,7 @@ for render in "$tmp/bex-operator-prod.yaml" "$tmp/bex-operator-default.yaml"; do
      "match": .spec.routes[0].match, "highPriority": (.spec.routes[0].priority >= 1000),
      "services": [.spec.routes[0].services[] | .name + ":" + (.port | tostring)],
      "middlewares": [.spec.routes[0].middlewares[]?.name], "tls": .spec.tls}' "$render" | jq -cS . | sort | tr '\n' ' ')"
-  want_sp_match="HostRegexp(\`^${sp_label}\\.${sp_domain//./\\.}\$\`)"
+  want_sp_match="HostRegexp(\`^${sp_label}\\.${sp_domain//./\\.}\\.?\$\`)"
   want_sp_routes="$(jq -cnS --arg m "$want_sp_match" '{"name":"bex-sandbox-ports-public","entryPoints":["websecure"],"match":$m,"highPriority":true,"services":["bex-sandbox-ports:8080"],"middlewares":["bex-sandbox-ports-rndr-id"],"tls":{}}')"
   want_sp_routes_http="$(jq -cnS --arg m "$want_sp_match" '{"name":"bex-sandbox-ports-public-http","entryPoints":["web"],"match":$m,"highPriority":true,"services":["bex-sandbox-ports:8080"],"middlewares":["bex-platform-host-fallback-https"],"tls":null}')"
   [ "$sp_routes" = "$(printf '%s\n%s\n' "$want_sp_routes" "$want_sp_routes_http" | sort | tr '\n' ' ')" ] || {

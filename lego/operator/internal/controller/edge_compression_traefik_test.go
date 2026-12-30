@@ -42,7 +42,7 @@ import (
 // edgeTraefikImage is the Traefik the deployed chart runs: the `image` pin in
 // deploy/gitops/base/values/traefik.values.yaml (w8/m145), bex's own build
 // since w8-routine/m993.
-const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:05248ebf6dbeca0bf53a43c32ea9fc07016400736f1efe23349a41f2d2bc9d15"
+const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:39f836a53535f61007e8a591193ca09334300cda443606de627272dcb488df02"
 
 // edgeTraefikRunImage is the image the actual-proxy gates run:
 // edgeTraefikImage, or BEX_TRAEFIK_IMAGE, as scripts/test_edge_websocket.py
@@ -307,7 +307,9 @@ func startEdgeOrigin(t *testing.T, handler http.Handler) int {
 // readyStatus, 200 when unset, once the router serves. tls adds a websecure
 // entrypoint whose TLS router carries the same chain, as Traefik's TLS
 // sibling of each Ingress rule does. other is the chain of the TLS router of
-// a second service, other.onbex.co, when a gate needs one.
+// a second service, other.onbex.co, when a gate needs one. routers are the
+// gate's own, in place of these, and certs the names of each certificate Traefik
+// holds, the first its default.
 type edgeTraefikConfig struct {
 	label                   string
 	chain, other            []string
@@ -316,6 +318,8 @@ type edgeTraefikConfig struct {
 	readyPath               string
 	readyStatus             int
 	tls                     bool
+	routers                 map[string]any
+	certs                   [][]string
 }
 
 // runWebServiceEdge runs Traefik, its container named by label, with the
@@ -359,6 +363,9 @@ func runEdgeTraefik(t *testing.T, originPort int, cfg edgeTraefikConfig) (base, 
 			}
 		}
 	}
+	if cfg.routers != nil {
+		routers = cfg.routers
+	}
 	routing := map[string]any{
 		"routers": routers,
 		"services": map[string]any{"origin": map[string]any{"loadBalancer": map[string]any{"servers": []any{
@@ -367,8 +374,8 @@ func runEdgeTraefik(t *testing.T, originPort int, cfg edgeTraefikConfig) (base, 
 	if len(cfg.middlewares) > 0 {
 		routing["middlewares"] = cfg.middlewares
 	}
-	dynamic, _ := json.Marshal(map[string]any{"http": routing})
 	dir := t.TempDir()
+	dynamic, _ := json.Marshal(map[string]any{"http": routing, "tls": edgeCertificates(t, dir, cfg.certs)})
 	if err := os.WriteFile(filepath.Join(dir, "dynamic.yml"), dynamic, 0o644); err != nil {
 		t.Fatal(err)
 	}

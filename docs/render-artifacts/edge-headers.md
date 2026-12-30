@@ -913,11 +913,46 @@ Render's proxy does not pass a WebSocket's handshake on: it opens a WebSocket of
 | one of these on a www/apex pair's redirecting half, over HTTPS | the hop to the canonical host, with no port (`www.autocentriromanord.com`, 04:43 UTC) |
 | an absolute-form target | the `Host` field decides over TLS, and the target's port nothing |
 
-A static site (`wc3v.onrender.com`) reads the same. **bex answered** on `bex.56` a host its front refuses and one whose port is none by the name alone, the unknown host's `404` or the app's own; over HTTPS a port other than 443 with the redirect to the host with no port; `:443` with the app, which received it; and the redirect of port 80 with every port left out. **bex answers** these rows as Render's hosts do since the build's `bex.57` index, whose patch `0043` reads the host (`httpcommon.ReadEdgeHost`), and the edge plugin's redirect of the same day. `TestUnreadRequestsOnTheDeployedTraefik` and `TestHTTPSRedirectOnTheDeployedTraefik` pin them, and `bex.56` with the plugin before it fails both. This difference stays:
-
-- The host of an absolute-form target decides on bex, with its port, as RFC 9112 section 3.2.2 asks, and Render's edge goes by the `Host`; a host with a dot at its end (`<host>.`), an IP address, and a file of a static site asked for with a port read other answers too ([w8-routine/577](../../.pm/w8-routine/577.md)).
+A static site (`wc3v.onrender.com`) reads the same. **bex answered** on `bex.56` a host its front refuses and one whose port is none by the name alone, the unknown host's `404` or the app's own; over HTTPS a port other than 443 with the redirect to the host with no port; `:443` with the app, which received it; and the redirect of port 80 with every port left out. **bex answers** these rows as Render's hosts do since the build's `bex.57` index, whose patch `0043` reads the host (`httpcommon.ReadEdgeHost`), and the edge plugin's redirect of the same day. `TestUnreadRequestsOnTheDeployedTraefik` and `TestHTTPSRedirectOnTheDeployedTraefik` pin them, and `bex.56` with the plugin before it fails both. The host of an absolute-form target, a host with a dot at its end and one the edge does not serve are [below](#a-host-the-edge-does-not-serve-w8-routine577).
 
 **Walked on production** on 2026-12-30 ([w8-routine/573](../../.pm/w8-routine/done/573.md), pinned in `7270b5bea1`) on a disposable web service of the same image beside `go-httpbin.onrender.com`: of 945 requests, these and [the first fault's](#the-first-fault-and-a-body-of-its-length-over-http2-w8-routine573), 326 read as Render's at 04:56–04:59 UTC on `bex.56` and 855 at 05:42–05:47 UTC on `bex.57`. Of the other 90, 46 are the rows above, 6 trailers, and the rest [w8-routine/498](../../.pm/w8-routine/blocked/498.md)'s and [w8-routine/576](../../.pm/w8-routine/done/576.md)'s, a refusal ADR018 edge-headers (20) signs off, the load balancer's FIN (17) and two that turn on whether a body came with its request.
+
+### A host the edge does not serve (w8-routine/577)
+
+**Captured:** 2026-12-30 09:40–09:52 UTC, about 700 requests by hand: over TLS with the server names (SNI) `go-httpbin.onrender.com`, a static site (`wc3v.onrender.com`), a custom domain (`www.autocentriromanord.com`) and `x.onrender.run`, over HTTP/1.1 and HTTP/2, and on port 80. "The `403` page" is the front's 151 bytes with a real `CF-RAY`, in its front's order.
+
+| Request over TLS | Render's answer |
+| --- | --- |
+| a host the certificate the connection was given does not name: `a.b`, `127.0.0.1`, `[::1]`, `a.b.onrender.com`, `example.com`, a custom domain on `go-httpbin.onrender.com`'s connection, `go-httpbin.onrender.com` on a custom domain's, `<apex>` on `www.<apex>`'s | the `403` page on a kept connection, at once, with no `100 Continue`; then the front waits for a declared body, a chunked one too, up to 5 s. It comes after the front's `400` page, `TRACE`'s `405`, the `501` page and the page of a host it cannot read, and ahead of all else: a port that is none, `PURGE`, `FOO`, a control byte, 300 fields, error `1000`, `/%e` |
+| another host the certificate names: `wc3v.onrender.com` or `-x_.onrender.com` on `go-httpbin.onrender.com`'s connection | served |
+| a server name no certificate of Render's names, or none | the handshake fails |
+| a host with a dot at its end, with a port or without (`<host>.`, `<host>.:8080`) | the unknown host's `404`, `Not Found`, once the body has come: a web service's, a custom domain's, a pair's redirecting half's, `x.onrender.run.`. A static site's reads `cf-cache-status: BYPASS` and `vary: accept-encoding` to a `GET` or `HEAD`, `DYNAMIC` with that `vary` to a `PUT`, and `DYNAMIC` alone to any other |
+
+| Request on port 80 | Render's answer |
+| --- | --- |
+| a name no zone of Cloudflare's holds (`a.b`, `a.1`, `0x7f.1`, `1.2.3.4.com`) | `409`, `error code: 1001`, in the header of error `1000` |
+| an address, digits and dots alone, a single label, or a dot ahead of a name (`127.0.0.1`, `[::1]`, `1.1`, `256.1.1.1`, `localhost`, `a.`, `.a.b`) | `403`, `error code: 1003`, in the same header |
+| either, beside another fault | after the front's pages, the page of a host it cannot read, a control byte's empty `400`, the `403` of a port that is none and `PURGE`'s `400`, and ahead of `FOO`, 300 fields, error `1000` and `/%e`. At once: a client that asks for `100 Continue` reads one first, and the connection closes unless the whole body came with the request |
+| a host with a dot at its end | the redirect to the same name |
+| a name two labels or more under `onrender.com` | the redirect; under a service's own name (`x.go-httpbin.onrender.com`), whose DNS record leaves the wildcard's out, `530`, `error code: 1016`, which `onrender.com` itself reads too |
+
+A name longer than 255 bytes, its port left out, gets the `403` of a port that is none, over TLS where the certificate names it.
+
+**An absolute-form target** (`GET https://<a>/ HTTP/1.1` with a `Host`) names the host first: over TLS the certificate has to name it, or the `403` page answers, and on port 80 it reads the table above. Then one host is served:
+
+| `Host` | Served, over TLS | Redirected to, on port 80 |
+| --- | --- | --- |
+| the target's, whatever port either names | the `Host`, with its port | the `Host`, with its port |
+| another the certificate names | the `Host`, with its port | the target's host, with no port |
+| any other, or one with a dot at its end | the target's host, with no port and no dot | the same |
+
+**bex answered** over TLS with the app whatever the connection's server name was; with a dot at the end, the app, which read it so; and any host no route names with Traefik's `404 page not found`, with no `cf-ray`, on either port. An absolute-form target's host decided, with its port.
+
+**bex answers** these rows as Render's hosts do since the build's `bex.62` index. Its patch `0046` has the server set the one host a request is for before Traefik reads it (`Server.edgeSettleHost`), so a router, the edge plugin, the app and the access log go by the same one, where RFC 9112 section 3.2.2 has a server ignore the `Host` of an absolute-form request. It reads the names of the certificate the connection was given, and for a resumed one, which is given none, those of the connection it resumes. Traefik patch `0027` answers a request no router takes, and the edge plugin's `noServer` a host with a dot at its end. `platform-host-names-http` redirects a name two labels under `onbex.co`. `TestUnknownHostOnTheDeployedTraefik` pins them, and `bex.60` with the plugin before it fails each kind. These differences stay:
+
+- A server name no certificate of bex's names gets Traefik's default certificate where Render's edge ends the handshake. The certificate then says nothing of the host, so the routes decide: one no route names gets the `403` page, and an app keeps the custom domain whose certificate is not issued yet.
+- Which names a zone holds is each platform's own: `onbex.co`'s DNS has a wildcard and no record for each service, so `x.<service>.onbex.co` reads the redirect, and the edge serves neither `onbex.co` nor `onbex.run` itself, which read `1001` and the `403` page. bex's own `dashboard.bex.co` and `api.bex.co`, which no tenant route covers, serve a dot at their end.
+- A static site's file is stored once for the site, so its first request under a second port reads `HIT`, where Render's edge stores each port's apart: `MISS`, then `HIT` (`wc3v.onrender.com:8081`; `:443` is the host's own) ([w8-routine/581](../../.pm/w8-routine/581.md)).
 
 ## A field the edge reads once (w8-routine/544)
 

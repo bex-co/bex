@@ -118,7 +118,7 @@ var _ = Describe("Operator platform host admission", func() {
 
 		By("refusing the platform's hosts, whatever part of an Ingress names them")
 		platform := []string{"bex.co", "api.bex.co", "a.b.bex.co", "dpg-1.db.bex.co", "*.bex.co", "*.api.bex.co", "*.co", "onbex.co", "*.onbex.co",
-			"objects.onbex.co", "pub-0123456789abcdefghij.onbex.co", "sbx-0123456789abcdefghij--3000.onbex.co",
+			"objects.onbex.co", "www.shop.onbex.co", "pub-0123456789abcdefghij.onbex.co", "sbx-0123456789abcdefghij--3000.onbex.co",
 			"onbex.run", "*.onbex.run", "sbx-0123456789abcdefghij--3000.onbex.run", "shop.onbex.run", "a.b.onbex.run"}
 		for _, host := range platform {
 			verdict("a rule for "+host, create(ingress("new", serving(host))), ingressHostRule)
