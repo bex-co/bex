@@ -1057,19 +1057,24 @@ func standardRESTMethod(method string) bool {
 // The matched request Origin is echoed back; Allow-Credentials is required for
 // the dashboard's Kratos-session cookie to be readable cross-origin.
 //
-// The MCP endpoints get no CORS, as render-mcp-server configures none: every
-// method, OPTIONS included, reaches the endpoint's own chain, so a request
-// without a credential meets the gate's 401 and one with a credential mcp-go's
-// 404 (w37/053). Their discovery documents get none either: any method but
-// GET and HEAD, OPTIONS included, meets the mux's 405 with Allow: GET, HEAD in
-// the plain-text words mcp.render.com answers it with (w37/066). No
-// first-party browser code fetches either.
+// origins and its credentials are for the API alone. /mcp gets no CORS, as
+// render-mcp-server configures none: every method, OPTIONS included, reaches
+// the endpoint's own chain, so a request without a credential meets the gate's
+// 401 and one with a credential mcp-go's 404 (w37/053). /mcp/cloud-agents gets
+// Devin's, any origin and no credentials (admitDevinOrigin, w37/096). Their
+// discovery documents get none: any method but GET and HEAD, OPTIONS included,
+// meets the mux's 405 with Allow: GET, HEAD in the plain-text words
+// mcp.render.com answers it with (w37/066). No first-party browser code
+// fetches any of them.
 func withCORS(origins string, routes corsRoutes) http.Handler {
 	allowed := map[string]bool{}
 	for _, o := range originList(origins) {
 		allowed[o] = true
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == cloudAgentsMountPath && !admitDevinOrigin(w, r) {
+			return
+		}
 		if slices.Contains(mcpEndpointPaths, r.URL.Path) {
 			serveMuxJSON(routes.root, w, r)
 			return

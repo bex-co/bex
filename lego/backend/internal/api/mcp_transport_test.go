@@ -526,22 +526,23 @@ func TestMCPGetAndDeleteRefusalsAreMCPGos(t *testing.T) {
 	}
 }
 
-// OPTIONS on an MCP endpoint answers as Render's hosted server does
-// (mcp.render.com, 2026-12-27), whatever Origin and preflight headers it
-// carries: 401 with an empty body and the endpoint's challenge without a
-// credential, as a POST without one, and mcp-go's 404 with one, where
-// /mcp/cloud-agents answers Devin's 405 for a method it does not serve
-// (w37/091). No answer
-// carries an Access-Control-* header, the allowed dashboard origin's included,
-// because render-mcp-server configures no CORS (w37/053); the discovery
-// documents' answers are TestProtectedResourceMetadataAnswersAsRenders'.
+// OPTIONS on /mcp answers as Render's hosted server does (mcp.render.com,
+// 2026-12-27), whatever Origin and preflight headers it carries: 401 with an
+// empty body and the endpoint's challenge without a credential, as a POST
+// without one, and mcp-go's 404 with one. No answer carries an
+// Access-Control-* header, the allowed dashboard origin's included, because
+// render-mcp-server configures no CORS (w37/053). /mcp/cloud-agents answers
+// Devin's CORS (TestMCPDevinPreflight, TestMCPDevinCrossOriginAnswers), and the
+// discovery documents' answers are
+// TestProtectedResourceMetadataAnswersAsRenders'.
 func TestMCPOptionsAnswersAsRendersServer(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
 	srv.HydraAdminURL = fakeHydraURL(t)
 	srv.OAuthIssuer, srv.OAuthResource = "https://oauth.bex.co", "https://api.bex.co/mcp"
 	srv.CORSOrigin = corsTestOrigin
 	h := buildHandler(t, srv)
-	challenges := srv.mcpChallenges()
+	const path = "/mcp"
+	challenge := srv.mcpChallenges()[path]
 	with := func(header map[string]string, token string) map[string]string {
 		out := map[string]string{}
 		for k, v := range header {
@@ -563,38 +564,32 @@ func TestMCPOptionsAnswersAsRendersServer(t *testing.T) {
 	preflight := func(origin string) map[string]string {
 		return map[string]string{"Origin": origin, "Access-Control-Request-Method": http.MethodPost, "Access-Control-Request-Headers": "authorization, content-type"}
 	}
-	for _, path := range mcpEndpointPaths {
-		for name, header := range map[string]map[string]string{
-			"bare":                          nil,
-			"preflight from the dashboard":  preflight(corsTestOrigin),
-			"preflight from another origin": preflight("https://example.com"),
-		} {
-			what := "OPTIONS " + path + " " + name
-			w := request(h, http.MethodOptions, path, "", with(header, ""))
-			if w.Code != http.StatusUnauthorized || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
-				t.Errorf("%s without a credential = %d %q (%s), want 401 with no body", what, w.Code, w.Body.String(), w.Header().Get("Content-Type"))
-			}
-			if got := w.Header().Get("WWW-Authenticate"); got != challenges[path] {
-				t.Errorf("%s without a credential: WWW-Authenticate = %q, want %q", what, got, challenges[path])
-			}
-			noCORS(what+" without a credential", w)
+	for name, header := range map[string]map[string]string{
+		"bare":                          nil,
+		"preflight from the dashboard":  preflight(corsTestOrigin),
+		"preflight from another origin": preflight("https://example.com"),
+	} {
+		what := "OPTIONS " + path + " " + name
+		w := request(h, http.MethodOptions, path, "", with(header, ""))
+		if w.Code != http.StatusUnauthorized || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
+			t.Errorf("%s without a credential = %d %q (%s), want 401 with no body", what, w.Code, w.Body.String(), w.Header().Get("Content-Type"))
+		}
+		if got := w.Header().Get("WWW-Authenticate"); got != challenge {
+			t.Errorf("%s without a credential: WWW-Authenticate = %q, want %q", what, got, challenge)
+		}
+		noCORS(what+" without a credential", w)
 
-			w = request(h, http.MethodOptions, path, "", with(header, testToken))
-			status, answer := http.StatusNotFound, "404 page not found\n"
-			if path == cloudAgentsMountPath {
-				status, answer = http.StatusMethodNotAllowed, "Method Not Allowed"
-			}
-			if w.Code != status || w.Body.String() != answer || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
-				t.Errorf("%s with a credential = %d %q (%s), want %d %q", what, w.Code, w.Body.String(), w.Header().Get("Content-Type"), status, answer)
-			}
-			noCORS(what+" with a credential", w)
+		w = request(h, http.MethodOptions, path, "", with(header, testToken))
+		if w.Code != http.StatusNotFound || w.Body.String() != "404 page not found\n" || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+			t.Errorf("%s with a credential = %d %q (%s), want mcp-go's 404", what, w.Code, w.Body.String(), w.Header().Get("Content-Type"))
 		}
-		w := request(h, http.MethodPost, path, "", map[string]string{"Origin": corsTestOrigin, "Content-Type": "application/json"})
-		if w.Code != http.StatusUnauthorized || w.Body.Len() != 0 || w.Header().Get("WWW-Authenticate") != challenges[path] {
-			t.Errorf("POST %s without a credential = %d %q WWW-Authenticate %q, want Render's 401 with no body", path, w.Code, w.Body.String(), w.Header().Get("WWW-Authenticate"))
-		}
-		noCORS("POST "+path, w)
+		noCORS(what+" with a credential", w)
 	}
+	w := request(h, http.MethodPost, path, "", map[string]string{"Origin": corsTestOrigin, "Content-Type": "application/json"})
+	if w.Code != http.StatusUnauthorized || w.Body.Len() != 0 || w.Header().Get("WWW-Authenticate") != challenge {
+		t.Errorf("POST %s without a credential = %d %q WWW-Authenticate %q, want Render's 401 with no body", path, w.Code, w.Body.String(), w.Header().Get("WWW-Authenticate"))
+	}
+	noCORS("POST "+path, w)
 	// A 401 elsewhere keeps the API's JSON error.
 	if w := do(t, h, http.MethodGet, "/v1/services", "", ""); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"message":"unauthorized"`) {
 		t.Errorf("GET /v1/services without a credential = %d %q, want the API's JSON 401", w.Code, w.Body.String())

@@ -24,9 +24,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -285,6 +287,171 @@ func TestMCPDevinMethodAnswers(t *testing.T) {
 		r := devinHeaderAnswer{Header: c.header, Body: c.body}.request(t, "")
 		r.Method = http.MethodDelete
 		check(fmt.Sprintf("DELETE %v %q", c.header, c.body), r, c.want)
+	}
+}
+
+// devinCORSServer is the whole handler with the API's CORS on for the
+// dashboard's origin.
+func devinCORSServer(t *testing.T) http.Handler {
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.KratosURL = fakeKratos(t).URL
+	srv.OAuthIssuer, srv.OAuthResource = "https://oauth.bex.co", "https://api.bex.co/mcp"
+	srv.CORSOrigin = corsTestOrigin
+	return buildHandler(t, srv)
+}
+
+// An OPTIONS on /mcp/cloud-agents answers as mcp.devin.ai and
+// mcp.deepwiki.com did on 2026-12-30 (w37/096), with no token asked and
+// whatever one it carries: a preflight Starlette's CORS answer, and any other
+// the route's 405.
+func TestMCPDevinPreflight(t *testing.T) {
+	h := devinCORSServer(t)
+	const (
+		origin, method = "Origin", "Access-Control-Request-Method"
+		headers        = "Access-Control-Request-Headers"
+		network        = "Access-Control-Request-Private-Network"
+		anyOrigin      = "https://example.com"
+	)
+	type answer struct {
+		status int
+		body   string
+		cors   http.Header
+	}
+	preflight := func(status int, body string, allowHeaders ...string) answer {
+		cors := http.Header{
+			"Access-Control-Allow-Origin":  {"*"},
+			"Access-Control-Allow-Methods": {"DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, QUERY"},
+			"Access-Control-Max-Age":       {"600"},
+			"Vary":                         {"Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network"},
+		}
+		if allowHeaders != nil {
+			cors["Access-Control-Allow-Headers"] = allowHeaders
+		}
+		return answer{status, body, cors}
+	}
+	ok := func(allowHeaders ...string) answer { return preflight(http.StatusOK, "OK", allowHeaders...) }
+	refused := func(what string) answer { return preflight(http.StatusBadRequest, "Disallowed CORS "+what) }
+	bare := answer{http.StatusMethodNotAllowed, "Method Not Allowed", http.Header{"Allow": {"POST, DELETE"}, "Vary": {"Origin"}}}
+	readable := answer{bare.status, bare.body, bare.cors.Clone()}
+	readable.cors.Set("Access-Control-Allow-Origin", "*")
+	readable.cors.Set("Access-Control-Expose-Headers", "WWW-Authenticate, Mcp-Session-Id")
+	for _, c := range []struct {
+		header [][2]string
+		want   answer
+	}{
+		{[][2]string{{origin, anyOrigin}, {method, "POST"}, {headers, "authorization, content-type"}}, ok("authorization, content-type")},
+		{[][2]string{{origin, corsTestOrigin}, {method, "POST"}}, ok()},
+		{[][2]string{{origin, "null"}, {method, "POST"}}, ok()},
+		{[][2]string{{origin, ""}, {method, "POST"}}, ok()},
+		{[][2]string{{origin, anyOrigin}, {method, "QUERY"}}, ok()},
+		{[][2]string{{origin, anyOrigin}, {method, "GET"}, {headers, ""}}, ok("")},
+		{[][2]string{{origin, anyOrigin}, {method, "POST"}, {headers, "X-Foo,mcp-session-id ,  Bar"}}, ok("X-Foo,mcp-session-id ,  Bar")},
+		{[][2]string{{origin, anyOrigin}, {method, "POST"}, {headers, "a"}, {headers, "b"}}, ok("a")},
+		{[][2]string{{origin, anyOrigin}, {method, "BREW"}}, refused("method")},
+		{[][2]string{{origin, anyOrigin}, {method, "post"}}, refused("method")},
+		{[][2]string{{origin, anyOrigin}, {method, ""}}, refused("method")},
+		{[][2]string{{origin, anyOrigin}, {method, "POST"}, {network, "true"}}, refused("private-network")},
+		{[][2]string{{origin, anyOrigin}, {method, "BREW"}, {network, "true"}}, refused("method, private-network")},
+		{nil, bare},
+		{[][2]string{{method, "POST"}, {headers, "authorization"}}, bare},
+		{[][2]string{{origin, anyOrigin}}, readable},
+	} {
+		for _, credential := range [][2]string{{}, {"Authorization", "Bearer nope"}, {"Authorization", "Bearer " + testToken}, {"Cookie", liveCookie}} {
+			r := devinHeaderAnswer{Header: c.header}.request(t, "")
+			r.Method = http.MethodOptions
+			if credential[0] != "" {
+				r.Header.Set(credential[0], credential[1])
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r)
+			what := fmt.Sprintf("OPTIONS %q with credential %q", c.header, credential)
+			if rec.Code != c.want.status || rec.Body.String() != c.want.body || rec.Header().Get("Content-Type") != "text/plain; charset=utf-8" || rec.Header().Get("WWW-Authenticate") != "" {
+				t.Errorf("%s = %d %q (%s), want Devin's %d %q", what, rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"), c.want.status, c.want.body)
+			}
+			if got := devinCORSHeaders(rec.Header()); !maps.EqualFunc(got, c.want.cors, slices.Equal) {
+				t.Errorf("%s: headers %q, want Devin's %q", what, got, c.want.cors)
+			}
+		}
+	}
+}
+
+// devinCORSHeaders are the CORS headers of an answer, its Allow and its Vary,
+// without the Accept-Encoding withGzip adds.
+func devinCORSHeaders(h http.Header) http.Header {
+	out := http.Header{}
+	for name, values := range h {
+		if strings.HasPrefix(name, "Access-Control-") || name == "Allow" {
+			out[name] = values
+		}
+	}
+	for _, v := range h.Values("Vary") {
+		if v != "Accept-Encoding" {
+			out.Add("Vary", v)
+		}
+	}
+	return out
+}
+
+// Every answer of /mcp/cloud-agents to a request that sends an Origin can be
+// read from any origin, a refusal's challenge and the session initialize
+// opens included, and one to a request that sends none carries no CORS header
+// but varies on it, as Devin's server's (w37/096). None allows credentials, and
+// a write the session cookie signs in from another origin is refused as before.
+func TestMCPDevinCrossOriginAnswers(t *testing.T) {
+	h := devinCORSServer(t)
+	const ping = `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	bearer := [2]string{"Authorization", "Bearer " + testToken}
+	session := [2]string{mcpSessionHeader, newMCPSessionID()}
+	for name, c := range map[string]struct {
+		method string
+		body   string
+		header [][2]string
+		status int
+	}{
+		"initialize":                 {http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"page","version":"1"}}}`, [][2]string{bearer}, http.StatusOK},
+		"a request":                  {http.MethodPost, ping, [][2]string{bearer, session}, http.StatusOK},
+		"a notification":             {http.MethodPost, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, [][2]string{bearer, session}, http.StatusAccepted},
+		"no session":                 {http.MethodPost, ping, [][2]string{bearer}, http.StatusNotFound},
+		"a body that is no JSON":     {http.MethodPost, `{`, [][2]string{bearer}, http.StatusBadRequest},
+		"a body past the cap":        {http.MethodPost, strings.Repeat(" ", devinMaxBodyBytes+1), [][2]string{bearer}, http.StatusRequestEntityTooLarge},
+		"no credential":              {http.MethodPost, ping, nil, http.StatusUnauthorized},
+		"a token Hydra refuses":      {http.MethodPost, ping, [][2]string{{"Authorization", "Bearer nope"}}, http.StatusUnauthorized},
+		"GET":                        {http.MethodGet, "", [][2]string{bearer}, http.StatusMethodNotAllowed},
+		"GET with no credential":     {http.MethodGet, "", nil, http.StatusUnauthorized},
+		"DELETE":                     {http.MethodDelete, "", [][2]string{bearer}, http.StatusMethodNotAllowed},
+		"the cookie, a page's write": {http.MethodPost, ping, [][2]string{{"Cookie", liveCookie}, {"Sec-Fetch-Site", "cross-site"}}, http.StatusForbidden},
+	} {
+		for _, origin := range []string{"https://example.com", corsTestOrigin, "null", "", "none"} {
+			if name == "the cookie, a page's write" && origin == corsTestOrigin {
+				continue // the one origin the gate trusts
+			}
+			r := httptest.NewRequest(c.method, cloudAgentsMountPath, strings.NewReader(c.body))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Accept", "application/json, text/event-stream")
+			want := http.Header{"Vary": {"Origin"}}
+			if origin != "none" {
+				r.Header.Set("Origin", origin)
+				want["Access-Control-Allow-Origin"] = []string{"*"}
+				want["Access-Control-Expose-Headers"] = []string{"WWW-Authenticate, Mcp-Session-Id"}
+			}
+			for _, field := range c.header {
+				r.Header.Set(field[0], field[1])
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r)
+			if rec.Code != c.status {
+				t.Errorf("%s, Origin %q = %d %q, want %d", name, origin, rec.Code, rec.Body.String(), c.status)
+			}
+			got := devinCORSHeaders(rec.Header())
+			got.Del("Allow")
+			if !maps.EqualFunc(got, want, slices.Equal) {
+				t.Errorf("%s, Origin %q: headers %q, want Devin's %q", name, origin, got, want)
+			}
+			if (rec.Header().Get("WWW-Authenticate") != "") != (c.status == http.StatusUnauthorized) || (rec.Header().Get(mcpSessionHeader) != "") != (name == "initialize") {
+				t.Errorf("%s, Origin %q: challenge %q, session %q", name, origin, rec.Header().Get("WWW-Authenticate"), rec.Header().Get(mcpSessionHeader))
+			}
+		}
 	}
 }
 

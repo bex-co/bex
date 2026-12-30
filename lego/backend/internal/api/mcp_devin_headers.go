@@ -108,6 +108,80 @@ func routeDevinPost(w http.ResponseWriter, h http.Header, body []byte) (devinRou
 	return devinTransport, nil
 }
 
+// How Devin's MCP server answers a page on another origin, which
+// /mcp/cloud-agents follows ahead of its auth gate (w37/096, read live on
+// mcp.devin.ai and mcp.deepwiki.com, with no token, on 2026-12-30: Starlette's
+// CORSMiddleware, allowing every origin, method and header, with no
+// credentials):
+//
+//   - Every answer varies on Origin, and one to a request that sends an
+//     Origin, whatever it holds, lets any origin read it, a refusal and its
+//     WWW-Authenticate included.
+//   - An OPTIONS that sends an Origin and an Access-Control-Request-Method is
+//     a preflight, answered with no token asked: 200 "OK", its
+//     Access-Control-Request-Headers allowed as they came, or 400 "Disallowed
+//     CORS " and what it refuses, a method devinCORSMethods does not name in
+//     its case, or a private network.
+//   - Any other OPTIONS answers the route's 405, with no token asked either.
+//
+// No answer carries Access-Control-Allow-Credentials, so a browser lets no page
+// read an answer to a request it put the session cookie on: a page gets only
+// what the token it holds gets, as any other program does. The gate goes on
+// refusing a write the cookie signs in from another origin.
+//
+// Devin's server issues no session, where bex's handshake transport asks for
+// its own on every request after initialize, so bex exposes Mcp-Session-Id too.
+const (
+	devinCORSMethods = "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, QUERY"
+	devinCORSMaxAge  = "600"
+	devinCORSExposed = "WWW-Authenticate, " + mcpSessionHeader
+)
+
+// admitDevinOrigin writes the CORS headers of a request's answer and answers
+// an OPTIONS. It reports whether the request goes on.
+func admitDevinOrigin(w http.ResponseWriter, r *http.Request) bool {
+	h := w.Header()
+	_, named := devinHeader(r.Header, "Origin")
+	if named {
+		h.Set("Access-Control-Allow-Origin", "*")
+	}
+	options := r.Method == http.MethodOptions
+	if method, asks := devinHeader(r.Header, "Access-Control-Request-Method"); options && named && asks {
+		answerDevinPreflight(w, r.Header, method)
+		return false
+	}
+	h.Add("Vary", "Origin")
+	if named {
+		h.Set("Access-Control-Expose-Headers", devinCORSExposed)
+	}
+	return !options || admitDevinRequest(w, r)
+}
+
+// answerDevinPreflight answers a preflight that asks for method.
+func answerDevinPreflight(w http.ResponseWriter, asked http.Header, method string) {
+	h := w.Header()
+	h.Add("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network")
+	h.Set("Access-Control-Allow-Methods", devinCORSMethods)
+	h.Set("Access-Control-Max-Age", devinCORSMaxAge)
+	if headers, ok := devinHeader(asked, "Access-Control-Request-Headers"); ok {
+		h.Set("Access-Control-Allow-Headers", headers)
+	}
+	var refused []string
+	if !slices.Contains(strings.Split(devinCORSMethods, ", "), method) {
+		refused = append(refused, "method")
+	}
+	if _, ok := devinHeader(asked, "Access-Control-Request-Private-Network"); ok {
+		refused = append(refused, "private-network")
+	}
+	status, words := http.StatusOK, "OK"
+	if len(refused) > 0 {
+		status, words = http.StatusBadRequest, "Disallowed CORS "+strings.Join(refused, ", ")
+	}
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(words))
+}
+
 // How Devin's MCP server answers a request by its method and its size, which
 // /mcp/cloud-agents follows ahead of everything else it reads (w37/091, read
 // live on mcp.deepwiki.com, with no token, on 2026-12-30). It offers no
