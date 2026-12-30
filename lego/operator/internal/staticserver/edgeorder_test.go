@@ -161,6 +161,9 @@ func TestAHeaderRulesFieldsTakeTheirPlaces(t *testing.T) {
 		key("large.css"):   {Body: bytes.Repeat([]byte("body { color: #123456; }\n"), 1000), ContentType: "text/css; charset=utf-8"},
 		key("favicon.ico"): {Body: append([]byte{0, 0, 1, 0}, bytes.Repeat([]byte{7}, 4000)...), ContentType: "image/vnd.microsoft.icon"},
 		key("logo.png"):    {Body: bytes.Repeat([]byte{9}, 20000), ContentType: "image/png"},
+		key("new.css"):     {Body: bytes.Repeat([]byte("body { color: #123456; }\n"), 40), ContentType: "text/css; charset=utf-8"},
+		key("new.ico"):     {Body: append([]byte{0, 0, 1, 0}, bytes.Repeat([]byte{7}, 4000)...), ContentType: "image/vnd.microsoft.icon"},
+		key("README.md"):   {Body: bytes.Repeat([]byte("# Read me\n"), 40), ContentType: "text/markdown; charset=utf-8"},
 	})
 	const upgraded = "Access-Control-Allow-Origin, Cache-Control, X-Content-Type-Options, Vary, Content-Security-Policy, X-Frame-Options, Etag, Rndr-Id, Server, Strict-Transport-Security, Cf-Cache-Status"
 	for _, row := range []struct{ path, fetched, stored, upgrade string }{
@@ -217,8 +220,22 @@ func TestAHeaderRulesFieldsTakeTheirPlaces(t *testing.T) {
 			"Access-Control-Allow-Origin, Cache-Control, Etag, Content-Security-Policy, " + file + ", Cf-Cache-Status, Content-Encoding"},
 		{"a range", "GET", "/logo.png", http.Header{"Range": {"bytes=0-9"}},
 			"Access-Control-Allow-Origin, Cache-Control, Content-Range, Content-Disposition, Content-Security-Policy, Etag, " + file + ", Cf-Cache-Status"},
-		{"HEAD of an icon, fetched, gzipped", "HEAD", "/favicon.ico", http.Header{"Accept-Encoding": {"gzip"}, "Upgrade": {"foo"}},
+		// Cloudflare puts the weak ETag of a HEAD it fetches after the
+		// origin's fields, but not to an Upgrade (w8-routine/586).
+		{"HEAD of an icon, fetched, gzipped", "HEAD", "/new.ico", http.Header{"Accept-Encoding": {"gzip"}},
 			"Access-Control-Allow-Origin, Cache-Control, Content-Security-Policy, " + file + ", Etag, Cf-Cache-Status, Content-Encoding"},
+		{"the same to an Upgrade", "HEAD", "/favicon.ico", http.Header{"Accept-Encoding": {"gzip"}, "Upgrade": {"foo"}},
+			"Access-Control-Allow-Origin, Cache-Control, Etag, Content-Security-Policy, " + file + ", Cf-Cache-Status, Content-Encoding"},
+		// The last field takes the Content-Type's place in a 416 where a 304
+		// fills a third one (w8-routine/586).
+		{"a small file's 416, fetched", "GET", "/new.css", http.Header{"Accept-Encoding": {"br"}, "Range": {"bytes=99999-"}},
+			"Access-Control-Allow-Origin, Cache-Control, Content-Range, X-Frame-Options, Content-Security-Policy, Etag, Rndr-Id, Server, Strict-Transport-Security, Vary, X-Content-Type-Options, Cf-Cache-Status"},
+		{"a small file's 416, stored", "GET", "/new.css", http.Header{"Accept-Encoding": {"br"}, "Range": {"bytes=99999-"}},
+			"Access-Control-Allow-Origin, Cache-Control, Content-Range, Content-Security-Policy, Etag, " + file + ", Cf-Cache-Status"},
+		{"a Markdown file's 416, fetched", "GET", "/README.md", http.Header{"Range": {"bytes=99999-"}},
+			"Access-Control-Allow-Origin, Cache-Control, Content-Range, Content-Security-Policy, Etag, " + file + ", Cf-Cache-Status"},
+		{"the same to an Upgrade", "GET", "/README.md", http.Header{"Range": {"bytes=99999-"}, "Upgrade": {"foo"}},
+			"Access-Control-Allow-Origin, Cache-Control, Content-Range, X-Frame-Options, Content-Security-Policy, Etag, Rndr-Id, Server, Strict-Transport-Security, Vary, X-Content-Type-Options, Cf-Cache-Status"},
 	} {
 		if got := doWith(h, row.method, row.path, row.header).Header().Get(edgeOrderHeader); got != row.want {
 			t.Errorf("%s: %s %s\n got %s\nwant %s", row.what, row.method, row.path, got, row.want)

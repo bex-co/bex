@@ -1167,7 +1167,7 @@ Cloudflare's cache writes a static site's answers in orders of its own. After `D
 | the same over HTTP/2 to a `GET` | — | `cf-cache-status`, `content-encoding` |
 | an icon fetched, which Cloudflare gzips | — | `cf-cache-status`, `Content-Encoding` |
 | a stored copy (`HIT`), its `HEAD` too | `Age` | `Accept-Ranges` when it has a length, `cf-cache-status`, Cloudflare's `Content-Encoding` |
-| a stored icon Cloudflare encodes (gzip or br) | `Age` | its weak `etag`, `cf-cache-status`, `Content-Encoding` |
+| a stored icon or Markdown file Cloudflare encodes (gzip or br) | `Age` | its weak `etag`, `cf-cache-status`, `Content-Encoding` |
 | a stored copy's `206` | — | `Age`, `cf-cache-status` |
 | a `304` | the answer's last fields, in the places of those a `304` has not ([below](#a-static-sites-304-and-a-header-rules-fields-w8-routine583)) | `cf-cache-status` |
 | the `404.html` page (`BYPASS`), decoded or not | — | `cf-cache-status` |
@@ -1196,6 +1196,7 @@ What else a header rule's fields showed, in the other answers of a file:
 - An `Access-Control-*` comes ahead of `Cache-Control`, by name, in all 672 answers of 42 files, and in their `304`s.
 - An `ETag` Cloudflare weakens comes right after `Cache-Control`, `Age` and an early `cf-cache-status`, ahead of a `Content-Security-Policy`; after the origin's fields for an icon Cloudflare encodes, stored or to a `HEAD`. A strong one goes by name.
 - `Content-Range` comes right after `Cache-Control`, ahead of a `Content-Disposition` and of a `416`'s `Age`.
+- Two places read on 2026-12-30 at 20:03–20:04 UTC ([w8-routine/586](../../.pm/w8-routine/done/586.md)), 188 files of 94 of these sites, each fetched under a port nobody had named, with an `Upgrade: foo` and with both. In a `HEAD` that Cloudflare encodes and fetches, the weak `ETag` follows the origin's fields (180 of 180), but to an `Upgrade` it leads them, as in a `GET` (339 of 339). In a fetched `416`, which has no `Content-Type`, the field that is last by name reads right after `Content-Range` for a type Render's origin compresses and, for any type, to an `Upgrade`, where a `304` has its third place (457 of 460).
 - `cf-cache-status` in a fetched copy Cloudflare decodes leads the fields over HTTP/1.1 exactly where Render's origin names the length of the file's Brotli: 186 of 186 files, and none of 110 others. Over HTTP/2 it follows them in every file of the second kind, and in the first it leads or follows, 327 to 182 in three reads, a `GET` and a `HEAD` alike.
 - Render's origin names the length of a Brotli body of up to 4,084 bytes and of none from 4,146 up (775 files), so its limit is 4 KiB.
 

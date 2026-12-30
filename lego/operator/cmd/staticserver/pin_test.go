@@ -33,6 +33,7 @@ var staticServerBexPackages = []string{
 	"github.com/bex-co/bex/lego/operator/internal/appwatch",
 	"github.com/bex-co/bex/lego/operator/internal/byterange",
 	"github.com/bex-co/bex/lego/operator/internal/cachepolicy",
+	"github.com/bex-co/bex/lego/operator/internal/edgetypes",
 	"github.com/bex-co/bex/lego/operator/internal/hostingdomain",
 	"github.com/bex-co/bex/lego/operator/internal/identity",
 	"github.com/bex-co/bex/lego/operator/internal/notserving",

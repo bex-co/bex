@@ -118,18 +118,25 @@ func favicon() []byte {
 	return append([]byte{0, 0, 1, 0}, make([]byte, 15000)...)
 }
 
-// TestIconTagsFollowRendersEdgeCompression (captured 2026-11-21 on six
-// Render sites, w8/363): Render's origin serves an icon identity and the
-// Cloudflare edge compresses it, the other way round to text. A br or gzip
-// body sends the weak tag and no Accept-Ranges. Identity, HEAD and a GET
-// with no Accept-Encoding send the strong tag with Content-Length and
-// Accept-Ranges: bytes. Every 304 carries the strong tag.
-func TestIconTagsFollowRendersEdgeCompression(t *testing.T) {
-	ico := favicon()
-	h, _ := newTestHandler(t, Site{}, map[string]Object{
-		key("favicon.ico"): {Body: ico, ContentType: "image/vnd.microsoft.icon"},
+// TestIconAndMarkdownTagsFollowRendersEdgeCompression (captured 2026-11-21 on
+// six Render sites, w8/363, and 2026-12-30 on 42 with Markdown files,
+// w8-routine/586): Render's origin serves an icon or a Markdown file identity
+// and the Cloudflare edge compresses it, the other way round to a page. A br
+// or gzip body sends the weak tag and no Accept-Ranges. Identity, HEAD and a
+// GET with no Accept-Encoding send the strong tag with Content-Length and
+// Accept-Ranges: bytes, and a Range gets a part of the identity bytes in every
+// coding. Every 304 carries the strong tag.
+func TestIconAndMarkdownTagsFollowRendersEdgeCompression(t *testing.T) {
+	t.Run("icon", func(t *testing.T) { wantEdgeCompressed(t, "favicon.ico", "image/vnd.microsoft.icon", favicon()) })
+	t.Run("Markdown", func(t *testing.T) {
+		wantEdgeCompressed(t, "README.md", "text/markdown; charset=utf-8", repeated("# Read me\n"))
 	})
-	strong := contentETag(ico, contentType("/favicon.ico", "image/vnd.microsoft.icon"))
+}
+
+func wantEdgeCompressed(t *testing.T, name, mediaType string, file []byte) {
+	t.Helper()
+	h, _ := newTestHandler(t, Site{}, map[string]Object{key(name): {Body: file, ContentType: mediaType}})
+	strong := contentETag(file, mediaType)
 	// The edge marks a request whose client sent no Accept-Encoding, and its
 	// forwarder then asks for gzip itself (noAcceptEncodingHeader).
 	headerless := []string{noAcceptEncodingHeader, "1"}
@@ -148,11 +155,11 @@ func TestIconTagsFollowRendersEdgeCompression(t *testing.T) {
 		{http.MethodGet, "gzip", headerless, ""},
 	} {
 		label := fmt.Sprintf("%s offered %q %v", tc.method, tc.offer, tc.kv)
-		rec := doWith(h, tc.method, "/favicon.ico", offerHeader(tc.offer, tc.kv...))
+		rec := doWith(h, tc.method, "/"+name, offerHeader(tc.offer, tc.kv...))
 		hdr := rec.Header()
 		wantTag, wantRanges, wantLength := "W/"+strong, "", ""
 		if tc.coding == "" {
-			wantTag, wantRanges, wantLength = strong, "bytes", strconv.Itoa(len(ico))
+			wantTag, wantRanges, wantLength = strong, "bytes", strconv.Itoa(len(file))
 		}
 		if rec.Code != http.StatusOK || hdr.Get("Content-Encoding") != tc.coding || hdr.Get("ETag") != wantTag ||
 			hdr.Get("Accept-Ranges") != wantRanges || wantLength != "" && hdr.Get("Content-Length") != wantLength ||
@@ -165,16 +172,52 @@ func TestIconTagsFollowRendersEdgeCompression(t *testing.T) {
 		if tc.method == http.MethodGet && tc.coding != "" {
 			body = decodeBody(t, tc.coding, body)
 		}
-		if tc.method == http.MethodGet && !bytes.Equal(body, ico) {
-			t.Errorf("%s body does not decode to the icon", label)
+		if tc.method == http.MethodGet && !bytes.Equal(body, file) {
+			t.Errorf("%s body does not decode to the file", label)
+		}
+		if tc.method == http.MethodGet {
+			rec := doWith(h, tc.method, "/"+name, offerHeader(tc.offer, append([]string{"Range", "bytes=0-3"}, tc.kv...)...))
+			if rec.Code != http.StatusPartialContent || rec.Header().Get("ETag") != strong || rec.Header().Get("Content-Encoding") != "" ||
+				!bytes.Equal(rec.Body.Bytes(), file[:4]) {
+				t.Errorf("%s with a Range => %d %v %q, want the file's first four bytes under %s", label, rec.Code, rec.Header(), rec.Body, strong)
+			}
 		}
 		for _, inm := range []string{strong, "W/" + strong} {
-			rec := doWith(h, tc.method, "/favicon.ico", offerHeader(tc.offer, append([]string{"If-None-Match", inm}, tc.kv...)...))
+			rec := doWith(h, tc.method, "/"+name, offerHeader(tc.offer, append([]string{"If-None-Match", inm}, tc.kv...)...))
 			if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 || rec.Header().Get("ETag") != strong ||
 				rec.Header().Get("Content-Encoding") != "" {
 				t.Errorf("%s If-None-Match %s => %d (%d bytes) ETag %q CE %q, want a bodyless 304 with ETag %s",
 					label, inm, rec.Code, rec.Body.Len(), rec.Header().Get("ETag"), rec.Header().Get("Content-Encoding"), strong)
 			}
+		}
+	}
+}
+
+// TestTextOnNeitherListIsServedAsItIs (captured 2026-12-30, w8-routine/586):
+// neither Render's static sites' origin nor Cloudflare compresses a CSV file,
+// captions, a calendar, source code or JSON of its own kind, so each keeps one
+// body, one strong tag, its length and its ranges for every client.
+func TestTextOnNeitherListIsServedAsItIs(t *testing.T) {
+	rules := []StaticHeader{{Path: "/catalog", Name: "Content-Type", Value: "application/linkset+json"}}
+	files := map[string]string{
+		"data.csv": "text/csv; charset=utf-8", "captions.vtt": "text/vtt; charset=utf-8", "events.ics": "text/calendar; charset=utf-8",
+		"tool.py": "text/x-python; charset=utf-8", "render.yaml": "binary/octet-stream", "catalog": "binary/octet-stream",
+	}
+	body := repeated("a,b\n")
+	for name, stored := range files {
+		h, _ := newTestHandler(t, Site{Headers: rules}, map[string]Object{key(name): {Body: body, ContentType: stored}})
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			for _, offer := range []string{"", "br", "gzip"} {
+				rec := doWith(h, method, "/"+name, offerHeader(offer))
+				hdr := rec.Header()
+				if hdr.Get("Content-Encoding") != "" || strings.HasPrefix(hdr.Get("ETag"), "W/") || hdr.Get("Accept-Ranges") != "bytes" ||
+					hdr.Get("Content-Length") != strconv.Itoa(len(body)) || method == http.MethodGet && !bytes.Equal(rec.Body.Bytes(), body) {
+					t.Errorf("%s /%s offered %q => %v, want the file as it is, its tag strong, with its length and ranges", method, name, offer, hdr)
+				}
+			}
+		}
+		if rec := doWith(h, http.MethodGet, "/"+name, offerHeader("br", "Range", "bytes=0-3")); rec.Code != http.StatusPartialContent || rec.Body.String() != "a,b\n" {
+			t.Errorf("/%s with a Range => %d %q, want its first four bytes", name, rec.Code, rec.Body)
 		}
 	}
 }

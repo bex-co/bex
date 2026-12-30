@@ -475,7 +475,8 @@ func TestBrotliKeepsAuthoredVary(t *testing.T) {
 // 404.html page read vary: Accept-Encoding twice, side by side, decoded or
 // passed on as br, their HEAD and 304 too, and its icons, images and bare 404
 // once (captured 2026-12-27 and 2026-12-28 on vue, hugo and create-react-app
-// .onrender.com, w8-routine/546). A file this server does not compress, its
+// .onrender.com, w8-routine/546), as its Markdown and CSV files
+// (w8-routine/586). A file this server does not compress, its
 // Content-Encoding authored or its Cache-Control no-transform, reads one.
 func TestCompressedTypesVaryTwice(t *testing.T) {
 	twice, once := []string{"Accept-Encoding", "Accept-Encoding"}, []string{"Accept-Encoding"}
@@ -486,6 +487,8 @@ func TestCompressedTypesVaryTwice(t *testing.T) {
 		key("404.html"):    {Body: repeated("<p>missing</p>\n"), ContentType: "text/html"},
 		key("favicon.ico"): {Body: repeated("\x00\x00\x01\x00"), ContentType: "image/vnd.microsoft.icon"},
 		key("logo.png"):    {Body: repeated("\x89PNG"), ContentType: "image/png"},
+		key("README.md"):   {Body: repeated("# Read me\n"), ContentType: "text/markdown; charset=utf-8"},
+		key("data.csv"):    {Body: repeated("a,b\n"), ContentType: "text/csv; charset=utf-8"},
 		key("pre.js"):      {Body: repeated("g();\n"), ContentType: "application/javascript"},
 		key("fixed.css"):   {Body: repeated("b{}\n"), ContentType: "text/css"},
 	}
@@ -507,6 +510,8 @@ func TestCompressedTypesVaryTwice(t *testing.T) {
 		{"the 404.html page", "/nope-546", withPage, http.StatusNotFound, twice},
 		{"an icon", "/favicon.ico", withPage, http.StatusOK, once},
 		{"an image", "/logo.png", withPage, http.StatusOK, once},
+		{"a Markdown file", "/README.md", withPage, http.StatusOK, once},
+		{"a CSV file", "/data.csv", withPage, http.StatusOK, once},
 		{"a script published encoded", "/pre.js", withPage, http.StatusOK, once},
 		{"a stylesheet with no-transform", "/fixed.css", withPage, http.StatusOK, once},
 		{"a bare 404", "/nope-546", bare, http.StatusNotFound, once},
@@ -911,22 +916,62 @@ func TestNegotiateCoding(t *testing.T) {
 	}
 }
 
-// TestCompressionOf pins each media type to where Render compresses it
-// (captured 2026-11-21, w8/363).
+// TestCompressionOf pins each media type to where Render's static sites
+// compress it (captured 2026-11-21, w8/363, and 2026-12-30, w8-routine/586).
 func TestCompressionOf(t *testing.T) {
-	for ct, want := range map[string]compression{
-		"text/html; charset=utf-8": originCompressed, "TEXT/CSS": originCompressed, "text/javascript": originCompressed,
-		"application/javascript": originCompressed, "application/json": originCompressed,
-		"application/manifest+json": originCompressed, "image/svg+xml": originCompressed,
-		"application/wasm": originCompressed, "font/ttf": originCompressed, "font/otf": originCompressed,
-		"application/vnd.ms-fontobject": originCompressed, "application/xml": originCompressed,
-		"image/vnd.microsoft.icon": edgeCompressed, "IMAGE/X-ICON": edgeCompressed,
-		"image/png": uncompressed, "image/webp": uncompressed, "font/woff": uncompressed, "font/woff2": uncompressed,
-		"application/pdf": uncompressed, "application/zip": uncompressed,
-		"application/octet-stream": uncompressed, "video/mp4": uncompressed, "": uncompressed,
+	for want, types := range map[compression][]string{
+		originCompressed: {
+			"text/html; charset=utf-8", "TEXT/CSS", "text/plain", "text/javascript", "application/javascript",
+			"application/json", "application/json; charset=utf-8", "application/xml", "image/svg+xml",
+			"application/wasm", "font/ttf", "font/otf", "application/vnd.ms-fontobject",
+			// No Render sample.
+			"text/xml", "application/rss+xml", "application/xhtml+xml",
+		},
+		edgeCompressed: {
+			"image/vnd.microsoft.icon", "image/x-icon", "text/markdown; charset=utf-8", "text/markdown",
+			"application/manifest+json", "application/ld+json",
+		},
+		uncompressed: {
+			"image/png", "image/webp", "font/woff", "font/woff2", "application/pdf", "application/zip",
+			"application/octet-stream", "binary/octet-stream", "video/mp4", "",
+			"text/csv; charset=utf-8", "text/vtt; charset=utf-8", "text/calendar; charset=utf-8",
+			"text/tab-separated-values", "text/vcard", "text/x-python; charset=utf-8", "text/x-sh", "text/x-bibtex",
+			"application/yaml", "application/x-sql",
+			`application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"`, "application/speculationrules+json",
+			// Cloudflare reads a type in its own case.
+			"application/x-mpegURL",
+		},
 	} {
-		if got := compressionOf(ct); got != want {
-			t.Errorf("compressionOf(%q) = %v, want %v", ct, got, want)
+		for _, ct := range types {
+			if got := compressionOf(ct); got != want {
+				t.Errorf("compressionOf(%q) = %v, want %v", ct, got, want)
+			}
+		}
+	}
+}
+
+// TestCloudflareEncodesFromFiftyBytes: a file only Cloudflare encodes goes out
+// as it is under 50 bytes, its tag strong and its length and ranges with it,
+// to a br client and a gzip one alike, to a GET and a HEAD (w8-routine/568,
+// w8-routine/586). A type Render's origin compresses has no such floor.
+func TestCloudflareEncodesFromFiftyBytes(t *testing.T) {
+	h, _ := newTestHandler(t, Site{}, map[string]Object{
+		key("49.md"):  {Body: bytes.Repeat([]byte("a"), 49), ContentType: "text/markdown"},
+		key("50.md"):  {Body: bytes.Repeat([]byte("a"), 50), ContentType: "text/markdown"},
+		key("49.ico"): {Body: bytes.Repeat([]byte{7}, 49), ContentType: "image/vnd.microsoft.icon"},
+		key("49.txt"): {Body: bytes.Repeat([]byte("a"), 49), ContentType: "text/plain"},
+	})
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, offer := range []string{"br", "gzip"} {
+			for path, coding := range map[string]string{"/49.md": "", "/49.ico": "", "/50.md": offer, "/49.txt": offer} {
+				hdr := doWith(h, method, path, offerHeader(offer)).Header()
+				if got := hdr.Get("Content-Encoding"); got != coding {
+					t.Errorf("%s %s offered %s: Content-Encoding %q, want %q", method, path, offer, got, coding)
+				}
+				if coding == "" && (strings.HasPrefix(hdr.Get("Etag"), "W/") || hdr.Get("Content-Length") != "49" || hdr.Get("Accept-Ranges") != "bytes") {
+					t.Errorf("%s %s offered %s: %v, want the strong tag, the length and the ranges", method, path, offer, hdr)
+				}
+			}
 		}
 	}
 }

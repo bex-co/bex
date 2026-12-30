@@ -22,6 +22,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/bex-co/bex/lego/operator/internal/byterange"
+	"github.com/bex-co/bex/lego/operator/internal/edgetypes"
 )
 
 // Automatic Brotli (w8/m79, Render's documented static-site behavior) and gzip
@@ -56,6 +58,12 @@ const (
 	// of the Cloudflare edge in front of them. br has no floor: Render sends a
 	// 10-byte body as 14 br bytes.
 	minGzipBytes = 48
+	// minEdgeEncodedBytes is the smallest edge-compressed file sent encoded:
+	// Cloudflare passes a body of under 50 bytes on as it came, to a br client
+	// and a gzip one alike (w8-routine/568). Render's static sites send a
+	// 10-byte Markdown file so and a 66-byte one encoded (captured 2026-12-30,
+	// w8-routine/586).
+	minEdgeEncodedBytes = 50
 	// maxBrotliBytes bounds the input of one encode so a single request cannot
 	// pin a core (or its share of the live-body budget) for long. A larger
 	// eligible object is never encoded here: its publish stored its variants
@@ -110,19 +118,21 @@ var errEncodeBusy = errors.New("staticserver: brotli encode capacity reached")
 func variantKey(coding, key string) string { return "\x00" + coding + "\x00" + key }
 
 // compression is where Render compresses a media type, which decides its tag
-// strength and its ranges (captured 2026-11-21, w8/361, w8/362, w8/363).
+// strength, its ranges and its Vary (captured 2026-11-21, w8/361, w8/362,
+// w8/363).
 type compression int
 
 const (
 	// uncompressed: one representation, one strong tag, ranges in every coding
-	// (PNG, woff, woff2, PDF).
+	// (PNG, woff, woff2, PDF, CSV).
 	uncompressed compression = iota
 	// originCompressed: Render's origin encodes it, and its edge decodes br for
 	// other clients. The tag is strong on br only (encodeBody).
 	originCompressed
 	// edgeCompressed: Render's origin serves it identity and the Cloudflare
-	// edge in front encodes it for a br or gzip client. The tag is weak on
-	// those bodies only, and a Range gets the identity bytes (encodeBody).
+	// edge in front encodes it for a br or gzip client (icons, Markdown). The
+	// tag is weak on those bodies only, and a Range gets the identity bytes
+	// (encodeBody).
 	edgeCompressed
 )
 
@@ -140,28 +150,35 @@ func encodingCandidate(hdr http.Header) compression {
 	return compressionOf(hdr.Get("Content-Type"))
 }
 
-// compressionOf is where Render compresses a media type. Measured read-only
-// on Render static sites (w8/363, 2026-11-21): the icon types are edge
-// compressed on six sites. Origin compressed are text, JS, JSON, XML and SVG
-// (w8/361), font/ttf for .ttf and .otf files, vnd.ms-fontobject and wasm
-// (three sites). image/bmp, application/yaml and the x-font types had no
-// Render sample and stay origin compressed. Already-compressed formats
-// (images, video, archives, woff, woff2, PDF) are uncompressed.
+// compressionOf is where Render compresses a media type, the one the file is
+// sent under, a header rule's included. Read on Render's static sites, 668
+// files of 250 of them on 2026-12-30 (w8-routine/586, ADR029 § Edge-compressed
+// types), after w8/361 and w8/363. Its origin compresses a short list, and
+// Cloudflare those of the other types that are on its own. A type on neither
+// list goes out as it is, text or not: text/csv, text/vtt, text/calendar,
+// text/x-python, application/linkset+json, and application/yaml, which bex
+// gives a .yaml that Render sends as binary/octet-stream.
 func compressionOf(contentType string) compression {
 	mediaType, _, _ := strings.Cut(contentType, ";")
-	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
-	if strings.HasPrefix(mediaType, "text/") ||
-		strings.HasSuffix(mediaType, "+json") || strings.HasSuffix(mediaType, "+xml") {
-		return originCompressed
-	}
-	switch mediaType {
-	case "application/javascript", "application/x-javascript", "application/ecmascript",
-		"application/json", "application/xml", "application/wasm", "application/yaml",
-		"image/svg+xml", "image/bmp",
-		"font/ttf", "font/otf", "application/vnd.ms-fontobject",
+	mediaType = strings.TrimSpace(mediaType)
+	lower := strings.ToLower(mediaType)
+	switch lower {
+	case "text/html", "text/css", "text/javascript", "text/plain",
+		"application/javascript", "application/json", "application/xml", "application/wasm",
+		"image/svg+xml", "font/ttf", "application/vnd.ms-fontobject",
+		// The type bex gives an .otf, which Render types font/ttf.
+		"font/otf",
+		// No Render static site was found sending these, nor any other +xml.
+		"application/x-javascript", "application/ecmascript", "text/xml", "image/bmp",
 		"application/x-font-ttf", "application/x-font-otf":
 		return originCompressed
-	case "image/x-icon", "image/vnd.microsoft.icon":
+	}
+	if strings.HasSuffix(lower, "+xml") {
+		return originCompressed
+	}
+	// text/markdown is on Render's proxy's list as well as Cloudflare's, but
+	// not on its static sites' origin's.
+	if mediaType == "text/markdown" || slices.Contains(edgetypes.CloudflareAlone, mediaType) {
 		return edgeCompressed
 	}
 	return uncompressed
@@ -261,7 +278,8 @@ func weakenETag(hdr http.Header) {
 //   - An edge-compressed file's strong tag belongs to its identity body, and
 //     its br and gzip bodies send the weak form (six sites, w8/363). A
 //     request with a Range gets the identity bytes in every coding, as does a
-//     client that sent no Accept-Encoding (noAcceptEncodingHeader).
+//     client that sent no Accept-Encoding (noAcceptEncodingHeader), and every
+//     client of a file under minEdgeEncodedBytes.
 //
 // rangeRead reports whether the request names a Range Render's edge reads:
 // present and parsed (edgeRanges ok), whatever it selects. A satisfiable set
@@ -290,7 +308,7 @@ func ifRangeAllows(r *http.Request, etag, lastModified string) bool {
 func (h *Handler) encodeBody(r *http.Request, hdr http.Header, site Site, servedPath string, obj Object, gzipOK bool) (out Object, ranged bool, release func()) {
 	class := encodingCandidate(hdr)
 	if class == uncompressed ||
-		class == edgeCompressed && (rangeRead(r, obj.size()) || r.Header.Get(noAcceptEncodingHeader) != "") {
+		class == edgeCompressed && (obj.size() < minEdgeEncodedBytes || rangeRead(r, obj.size()) || r.Header.Get(noAcceptEncodingHeader) != "") {
 		return obj, true, func() {}
 	}
 	out, coding, release := h.negotiatedBody(r, site, servedPath, obj, gzipOK)

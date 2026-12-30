@@ -887,7 +887,7 @@ func TestContentTypeForUntypedObjects(t *testing.T) {
 	if contentETag([]byte("x"), "font/ttf") == contentETag([]byte("x"), "binary/octet-stream") {
 		t.Error("the ETag ignores the served type")
 	}
-	for _, ct := range []string{"font/ttf", "font/otf", "application/json", "application/yaml"} {
+	for _, ct := range []string{"font/ttf", "font/otf", "application/json"} {
 		if compressionOf(ct) != originCompressed {
 			t.Errorf("%s is not origin compressed", ct)
 		}

@@ -196,8 +196,14 @@ func (f edgeFile) cacheControl(stored bool) string {
 //     origin named (296 of 296 files, captured 2026-12-30, w8-routine/583),
 //     unless it answers a GET over HTTP/2.
 //   - An ETag Cloudflare weakens comes ahead of the origin's fields too, so
-//     of a header rule's Content-Security-Policy, but after them for an icon
-//     Cloudflare encodes, stored or to a HEAD (the same capture).
+//     of a header rule's Content-Security-Policy, but after them in a type
+//     Cloudflare encodes itself, an icon or Markdown, on a stored copy or to a
+//     HEAD (the same capture) that asks for no Upgrade (519 of 519 answers,
+//     captured 2026-12-30, w8-routine/586).
+//   - A fetched copy's 416 has no Content-Type, whose place, after the
+//     Content-Range, the field that is last by name fills where a 304's third
+//     place is (listNotModifiedOrder): for a type Render's origin compresses
+//     and, for any, to an Upgrade (457 of 460 answers of the same capture).
 //   - A coding Cloudflare writes itself, its gzip of what it decoded and an
 //     icon's, comes last; Render's origin's Brotli among the origin's fields.
 func listFileOrder(hdr http.Header, r *http.Request, code int, coding string, file edgeFile) {
@@ -220,7 +226,9 @@ func listFileOrder(hdr http.Header, r *http.Request, code int, coding string, fi
 		head = append(head, "Accept-Ranges")
 	}
 	fetched := status == "MISS" || status == "EXPIRED"
-	decoded := file.class == originCompressed && coding != codingBrotli
+	upgrade := r.Header.Get("Upgrade") != ""
+	refused := code == http.StatusRequestedRangeNotSatisfiable
+	decoded := file.class == originCompressed && coding != codingBrotli && !refused
 	encoded := file.class == edgeCompressed && coding != ""
 	lateStatus := r.Method == http.MethodGet && r.Header.Get(edgeHTTP2Header) != ""
 	earlyStatus := fetched && decoded && file.framed && !lateStatus
@@ -228,7 +236,7 @@ func listFileOrder(hdr http.Header, r *http.Request, code int, coding string, fi
 		head = append(head, cacheStatusKey)
 	}
 	switch {
-	case decoded, encoded && !stored && r.Method != http.MethodHead:
+	case decoded, encoded && !stored && (r.Method != http.MethodHead || upgrade):
 		head = append(head, "Etag")
 	case encoded:
 		tail = append(tail, "Etag")
@@ -238,6 +246,10 @@ func listFileOrder(hdr http.Header, r *http.Request, code int, coding string, fi
 	}
 	if coding == codingGzip || encoded {
 		tail = append(tail, "Content-Encoding")
+	}
+	if refused && fetched && (file.class == originCompressed || upgrade) {
+		byName := edgeFieldsByName(hdr, func(key string) bool { return slices.Contains(tail, key) })
+		head = append(head, byName[len(byName)-1])
 	}
 	listEdgeOrder(hdr, head, tail)
 }

@@ -20,6 +20,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/bex-co/bex/lego/operator/internal/edgetypes"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -45,19 +46,8 @@ var edgeCompressedTypes = slices.Concat(
 	// A client that takes gzip and no Brotli reads these in no coding.
 	encodedBy("proxy", "text/csv", "text/vtt", "application/atom+xml"),
 	// These carry no Vary of the edge's, and read as the app wrote them to a
-	// client that takes no coding. The last three are not on the list
-	// Cloudflare documents.
-	encodedBy("cloudflare",
-		"application/vnd.api+json", "application/ld+json", "application/geo+json", "application/graphql+json",
-		"application/manifest+json", "application/xhtml+xml", "application/x-protobuf", "application/wasm",
-		"application/javascript-binast", "application/x-perl", "application/x-httpd-cgi",
-		"font/ttf", "font/otf", "font/x-woff", "application/vnd.ms-fontobject", "application/eot",
-		"application/font", "application/font-sfnt", "application/font-woff", "application/ttf", "application/x-ttf",
-		"application/otf", "application/x-otf", "application/truetype", "application/opentype", "application/x-opentype",
-		"image/x-icon", "image/vnd.microsoft.icon",
-		"text/x-component", "text/x-markdown", "text/x-script", "text/x-java-source", "text/js", "text/richtext",
-		"multipart/bag", "multipart/mixed",
-		"text/vnd.turbo-stream.html", "application/vnd.apple.mpegurl", "application/x-mpegurl"),
+	// client that takes no coding.
+	encodedBy("cloudflare", edgetypes.CloudflareAlone...),
 )
 
 // encodedBy lists types only encoder, one of the two servers of Render's edge,

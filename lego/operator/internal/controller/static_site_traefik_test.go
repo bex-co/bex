@@ -46,8 +46,9 @@ func (p probeSite) Get(_ context.Context, key string) (staticserver.Object, erro
 // static server behind the deployed Traefik release, with the edge plugin
 // interpreted on the entrypoint and a static site's chain on the router.
 // Traefik's forwarder asks for gzip on a GET with no Accept-Encoding, yet that
-// client gets an icon identity under its strong tag with Content-Length and
-// Accept-Ranges, as on Render. br and gzip clients get the weak tag, and a
+// client gets an icon and a Markdown file (w8-routine/586) identity under its
+// strong tag with Content-Length and Accept-Ranges, as on Render. br and gzip
+// clients get the weak tag, every client a CSV file as it is, and a
 // script still reaches a header-less client through the forwarder's decode,
 // under the weak tag Render sends it. Every answer reaches the client with the
 // static server's CF-Cache-Status and the edge's rndr-id (w4/m703): a file
@@ -60,10 +61,13 @@ func TestStaticSiteOnTheDeployedTraefik(t *testing.T) {
 	}
 	ico := append([]byte{0, 0, 1, 0}, make([]byte, 15000)...)
 	js := []byte(strings.Repeat("console.log('static');\n", 512))
+	md, csv := []byte(strings.Repeat("Read *me*.\n", 512)), []byte(strings.Repeat("a,b\n", 512))
 	site := probeSite{
 		"favicon.ico": {Body: ico, ContentType: "image/vnd.microsoft.icon"},
 		"app.js":      {Body: js, ContentType: "text/javascript"},
 		"stored.txt":  {Body: []byte("stored"), ContentType: "text/plain"},
+		"README.md":   {Body: md, ContentType: "text/markdown; charset=utf-8"},
+		"data.csv":    {Body: csv, ContentType: "text/csv; charset=utf-8"},
 	}
 	port := startEdgeOrigin(t, staticserver.New(site, site, 1<<20))
 	dockerArgs, traefikArgs := edgePluginArgs(t, clientIPHeadersPlugin)
@@ -96,20 +100,32 @@ func TestStaticSiteOnTheDeployedTraefik(t *testing.T) {
 		return resp, body
 	}
 
-	resp, body := get("/favicon.ico", "")
-	strong := resp.Header.Get("ETag")
-	if strings.HasPrefix(strong, "W/") || resp.Header.Get("Content-Encoding") != "" ||
-		resp.Header.Get("Content-Length") != strconv.Itoa(len(ico)) || resp.Header.Get("Accept-Ranges") != "bytes" || len(body) != len(ico) {
-		t.Fatalf("icon with no Accept-Encoding: %v (%d bytes), want identity with a strong tag, Content-Length and Accept-Ranges", resp.Header, len(body))
-	}
-	for _, offer := range []string{"br", "gzip"} {
-		if resp, _ := get("/favicon.ico", offer); resp.Header.Get("Content-Encoding") != offer || resp.Header.Get("ETag") != "W/"+strong {
-			t.Errorf("icon offered %s: CE %q ETag %q, want %s under W/%s", offer, resp.Header.Get("Content-Encoding"), resp.Header.Get("ETag"), offer, strong)
+	// identity is a file as it is: a strong tag, which it returns, with its
+	// length and ranges.
+	identity := func(path, offer string, file []byte) string {
+		t.Helper()
+		resp, body := get(path, offer)
+		strong := resp.Header.Get("ETag")
+		if strings.HasPrefix(strong, "W/") || resp.Header.Get("Content-Encoding") != "" || len(resp.Header.Values("Vary")) != 1 ||
+			resp.Header.Get("Content-Length") != strconv.Itoa(len(file)) || resp.Header.Get("Accept-Ranges") != "bytes" || string(body) != string(file) {
+			t.Fatalf("%s with Accept-Encoding %q: %v (%d bytes), want identity with a strong tag, one Vary, Content-Length and Accept-Ranges", path, offer, resp.Header, len(body))
 		}
+		return strong
+	}
+	for path, file := range map[string][]byte{"/favicon.ico": ico, "/README.md": md} {
+		strong := identity(path, "", file)
+		for _, offer := range []string{"br", "gzip"} {
+			if resp, _ := get(path, offer); resp.Header.Get("Content-Encoding") != offer || resp.Header.Get("ETag") != "W/"+strong {
+				t.Errorf("%s offered %s: CE %q ETag %q, want %s under W/%s", path, offer, resp.Header.Get("Content-Encoding"), resp.Header.Get("ETag"), offer, strong)
+			}
+		}
+	}
+	for _, offer := range []string{"", "br", "gzip"} {
+		identity("/data.csv", offer, csv)
 	}
 	// "*" names no coding, as on Render (w8-routine/557).
 	for _, offer := range []string{"", "*"} {
-		resp, body = get("/app.js", offer)
+		resp, body := get("/app.js", offer)
 		if !strings.HasPrefix(resp.Header.Get("ETag"), "W/") || resp.Header.Get("Content-Encoding") != "" || string(body) != string(js) {
 			t.Errorf("script with Accept-Encoding %q: %v (%d bytes), want the identity bytes under the weak tag", offer, resp.Header, len(body))
 		}
@@ -128,7 +144,7 @@ func TestStaticSiteOnTheDeployedTraefik(t *testing.T) {
 	// Content-Length reaches the client where Render's edge sends it (w6/214):
 	// none on a short text body's identity form, which Traefik must not frame
 	// on its way through, and the length on its br form.
-	resp, body = get("/stored.txt", "identity")
+	resp, body := get("/stored.txt", "identity")
 	if _, framed := resp.Header["Content-Length"]; framed || resp.ContentLength != -1 || string(body) != "stored" {
 		t.Errorf("text offered identity: length %d %v (%q), want no Content-Length", resp.ContentLength, resp.Header, body)
 	}
