@@ -1,6 +1,6 @@
 # w37 · m1155 — `/mcp/cloud-agents` serves the 2026-07-28 protocol as Devin's MCP server does
 
-**Worker:** worker37 **Goal:** on `/mcp/cloud-agents`, a request Devin's MCP server (`mcp.devin.ai`, read on `mcp.deepwiki.com/mcp`) serves at its 2026-07-28 entry is served as it is there: `server/discover`, `tools/list`, `tools/call` and the other methods, in Devin's shapes, statuses and content types. Its handshake transport's `server/discover` and `subscriptions/listen` read their params as Devin's request models do. Claude Code and Codex connect, list and call a tool in whichever protocol they pick, and a client that speaks 2025-06-18 meets nothing new. `/mcp` keeps mcp-go's answers. **Status:** blocked (t001–t006, t009 and t010 done in `634597eedd`; t007 waits for production to carry it)
+**Worker:** worker37 **Goal:** on `/mcp/cloud-agents`, a request Devin's MCP server (`mcp.devin.ai`, read on `mcp.deepwiki.com/mcp`) serves at its 2026-07-28 entry is served as it is there: `server/discover`, `tools/list`, `tools/call` and the other methods, in Devin's shapes, statuses and content types. Its handshake transport's `server/discover` and `subscriptions/listen` read their params as Devin's request models do. Claude Code and Codex connect, list and call a tool in whichever protocol they pick, and a client that speaks 2025-06-18 meets nothing new. `/mcp` keeps mcp-go's answers. **Status:** done
 
 ## Tasks (in order)
 
@@ -12,11 +12,11 @@
 | [t004](done/t004.md) | The other methods in 2026-07-28 answer as Devin's entry does, with its status for each code and its JSON or event-stream answer — **DONE** | 1h | t001 |
 | [t005](done/t005.md) | On the handshake transport, `server/discover` and `subscriptions/listen` read their params as Devin's request models do — **DONE** | 30m | t001 |
 | [t006](done/t006.md) | The pinned rows hold, `/mcp` keeps mcp-go's answers, and Claude Code and Codex connect, list and call in the protocol they pick — **DONE** | 45m | t002, t003, t004, t005 |
-| [t007](t007.md) | Live check on production as the QA user | 30m | t006 |
-| [t008](t008.md) | Render parity (Devin, the reference for `/mcp/cloud-agents`) | 30m | t007 |
+| [t007](done/t007.md) | Live check on production as the QA user — **DONE** | 30m | t006 |
+| [t008](done/t008.md) | Render parity (Devin, the reference for `/mcp/cloud-agents`) — **DONE** | 30m | t007 |
 | [t009](done/t009.md) | Simplify — **DONE** | 20m | t008 |
 | [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008 |
-| [t011](t011.md) | Closeout | 10m | t010 |
+| [t011](done/t011.md) | Closeout — **DONE** | 10m | t010 |
 
 Total: **11 tasks, ~7h30m**.
 
@@ -40,3 +40,7 @@ Total: **11 tasks, ~7h30m**.
 - **Why now:** w37/089 settled every refusal of Devin's 2026-07-28 entry and left its served requests as the last place where `/mcp/cloud-agents` answers as `/mcp` does. Claude Code, the client most users point at it, sends exactly such a request first.
 - **Render parity:** included, against Devin, the reference for `/mcp/cloud-agents` (ADR047). `/mcp`, whose reference is Render's mcp-go server, which serves no 2026-07-28, is unchanged. REST and GraphQL have no JSON-RPC layer.
 - **Promoted, not worked in one sitting:** serving 2026-07-28 changes what Claude Code speaks to bex. It needs a route past mcp-go's sessions, a go-sdk server that speaks 2026-07-28 on one endpoint only, Devin's result shapes and member order for three methods, its status for each error code and its JSON-or-stream choice, two handshake request models, live rows for each method, and two clients checked in both protocols before a live walk. That is several hours across independent pieces.
+
+## Decision record
+
+- **2026-12-30, unblocked** (`/pm unblock`, verified evidence). The gate was ``pin must carry `634597eedd` ``. Production's pin `003121fb07fb` (`10f167334d`) carries it (`git merge-base --is-ancestor 634597eedd 003121fb07fb`), with w37/091's `c98d11978a` and w37/092's `2764e98b66`. No gate was left, so w37/m1155/t007's walk, w37/m1155/t008's live re-read and w37/m1155/t011's closeout followed the same day.
