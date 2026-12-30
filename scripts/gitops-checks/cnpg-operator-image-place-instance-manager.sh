@@ -17,7 +17,7 @@ scalar cnpg_image "$cnpg_image"
 # each Cluster's RoleBinding and primary Lease before creating them, and patch
 # 0006 ends a standby's WAL receiver whose primary's node is gone. The operator
 # image also runs in every Postgres pod, so the env var that names it must match.
-cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.9-df7576bff5d48e74c87edddfd901441e67cd049f@sha256:047bb77a4a4c700dbdc4e4a80275428e01b5f79dabe2af14d0e75a361cf696ee'
+cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.10-4767fe9e7baa9131e9feeac1450370f2f522632a@sha256:c293476d297b9fad2f0b66312dcbc709b50f816f9412eca5d380564f381b6d87'
 [ "$cnpg_image" = "$cnpg_bex_image" ] \
   || { echo "FAIL: the rendered CNPG Deployment runs $cnpg_image, not bex's build $cnpg_bex_image (w21/m606)" >&2; fail=1; }
 cnpg_operator_image_name=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "OPERATOR_IMAGE_NAME") | .value' "$tmp/cnpg-render.yaml")

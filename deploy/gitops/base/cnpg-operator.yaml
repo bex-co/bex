@@ -21,8 +21,9 @@ spec:
         # w3/m724, w8/m110, w22/m1199, w22/m1205, w1/m1202): the release plus patches
         # whose instance manager keeps an extension the cluster preloads (0001,
         # so an owner's pgaudit survives a restart), runs ALTER EXTENSION ...
-        # UPDATE as superuser after an in-place major upgrade with actionable
-        # per-extension failure logs (0002), restores pg_ivm's views after that
+        # UPDATE as superuser after an in-place major upgrade, keeping to what
+        # the extension owns, with actionable per-extension failure logs
+        # (0002), restores pg_ivm's views after that
         # upgrade, read from the old server before pg_upgrade with every name
         # schema-qualified, calling only what belongs to pg_ivm (0003), reads a
         # new instance manager binary under a 10-minute deadline of its own, not
@@ -36,7 +37,7 @@ spec:
         # release carries the fix (docs/ADR092 § The CloudNativePG build).
         image:
           repository: ghcr.io/bex-co/bex-operator
-          tag: cnpg-1.30.1-bex.9-df7576bff5d48e74c87edddfd901441e67cd049f@sha256:047bb77a4a4c700dbdc4e4a80275428e01b5f79dabe2af14d0e75a361cf696ee
+          tag: cnpg-1.30.1-bex.10-4767fe9e7baa9131e9feeac1450370f2f522632a@sha256:c293476d297b9fad2f0b66312dcbc709b50f816f9412eca5d380564f381b6d87
         # Operator upgrades must preserve running single-instance tenant databases.
         config:
           data:

@@ -1044,6 +1044,9 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	seedOwnDefinitionBeforeUpgrade(t, kubeconfig, ns, owner, asOwner)
 	seedSimilarityBeforeUpgrade(t, asOwner)
 	seedLocaleBeforeUpgrade(t, kubeconfig, ns, dbname, asOwner)
+	inExtra := asOwnerIn(asOwner, "extra_db")
+	mustOwner(t, inExtra, ownerObjects)
+	ownerObjectsBefore := mustOwner(t, inExtra, ownerObjectsAsFound)
 	for _, db := range databases {
 		ver, err := execCNPGSuperuserSQL(kubeconfig, ns, db, "SELECT installed_version FROM pg_catalog.pg_available_extensions WHERE name = 'pg_stat_statements'")
 		if err != nil || ver != "1.10" {
@@ -1053,6 +1056,9 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 
 	upgradeLogs := runCNPGMajorUpgrade16To18(t, ctx, cl, kubeconfig, ns, dbname, owner)
 	verifyPostUpgradeExtensionsOnCNPG(t, kubeconfig, ns, databases, asOwner, upgradeLogs)
+	if got := mustOwner(t, inExtra, ownerObjectsAsFound); got != ownerObjectsBefore {
+		t.Fatalf("after upgrade: the owner's routines and operators beside pg_stat_statements = %q, want them as they were %q", got, ownerObjectsBefore)
+	}
 	verifyIMMVsAfterUpgrade(t, kubeconfig, ns, dbname, asOwner, upgradeLogs)
 	verifyOwnerSearchPathsAfterUpgrade(t, kubeconfig, ns, asOwner)
 	verifySimilarityAfterUpgrade(t, asOwner)
@@ -1061,6 +1067,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 		t.Fatalf("after upgrade: amcheck on the text index: %v %s", err, out)
 	}
 	verifyOwnPgivmAfterUpgrade(t, ctx, cl, kubeconfig, ns, asOwner, upgradeLogs)
+	verifyUpdateKeepsToTheExtensionOnCNPG(t, ctx, cl, kubeconfig, ns, owner, asOwner)
 	verifyPostUpgradeExtensionFailureOnCNPG(t, ctx, cl, kubeconfig, ns)
 }
 
@@ -1204,6 +1211,18 @@ func reconcileCNPGInstance(t *testing.T, ctx context.Context, cl client.Client, 
 	if err := cl.Patch(ctx, cluster, client.RawPatch(types.MergePatchType, []byte(patch))); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// updateExtensionsAgainOnCNPG has the primary update extensions as it does
+// after a major upgrade, and waits until it has been through every database.
+func updateExtensionsAgainOnCNPG(t *testing.T, ctx context.Context, cl client.Client, kubeconfig, ns, reason string) {
+	t.Helper()
+	if out, err := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "pg-1", "-c", "postgres", "--",
+		"sh", "-c", ": > /var/lib/postgresql/data/pgdata/update_extensions.sql").CombinedOutput(); err != nil {
+		t.Fatalf("write update_extensions.sql: %v %s", err, out)
+	}
+	reconcileCNPGInstance(t, ctx, cl, ns, reason)
+	waitForUpdateExtensionsScriptConsumed(t, kubeconfig, ns, "primary instance manager to consume update_extensions.sql ("+reason+")")
 }
 
 func readCNPGPrimaryLogs(t *testing.T, kubeconfig, ns string) string {
@@ -1596,6 +1615,90 @@ func verifySimilarityAfterUpgrade(t *testing.T, asOwner func(string) (string, er
 	}
 }
 
+const (
+	// ownerObjects is a routine of every kind and an operator of the owner's
+	// own, in the schema pg_stat_statements is installed and updated in, with
+	// a table that depends on one of them.
+	ownerObjects = `CREATE FUNCTION public.format(text, name, text) RETURNS text LANGUAGE sql AS 'SELECT $3';
+		CREATE FUNCTION public.pick(text, OUT a text, VARIADIC b text[]) LANGUAGE sql AS 'SELECT $1';
+		CREATE PROCEDURE public.settle(int, INOUT total int) LANGUAGE sql AS 'SELECT $1';
+		CREATE AGGREGATE public.product(int) (SFUNC = int4mul, STYPE = int, INITCOND = '1');
+		CREATE OPERATOR public.=== (LEFTARG = int, RIGHTARG = int, FUNCTION = int4eq);
+		CREATE TABLE public.formatted (v text DEFAULT public.format('a', 'b', 'c'));`
+	ownerObjectsAsFound = `SELECT string_agg(o, ' ' ORDER BY o) FROM (
+			SELECT p.oid::regprocedure || '/' || pronamespace::regnamespace || '/' || md5(prosrc) || '/' || coalesce(proacl::text, '') FROM pg_proc p WHERE proowner = current_user::regrole
+			UNION ALL SELECT o.oid::regoperator || '/' || oprnamespace::regnamespace FROM pg_operator o WHERE oprowner = current_user::regrole
+			UNION ALL SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef WHERE adrelid = 'public.formatted'::regclass) q(o)`
+)
+
+// verifyUpdateKeepsToTheExtensionOnCNPG checks the primary's extension update
+// itself (patch 0002) in a database of the owner's. Extension update_probe is
+// the test's own, and its update script calls format() and lower() without a
+// schema and makes its SECURITY DEFINER function anew. The database has the
+// owner's functions of those names in the same schema, which record their
+// calls. The update must call pg_catalog's and leave the owner's where they
+// were, and leave the SECURITY DEFINER function to the owner, as the
+// after-create script does. ltree, to which the owner added a function, must
+// stay at its version, with a log line that names the function.
+func verifyUpdateKeepsToTheExtensionOnCNPG(t *testing.T, ctx context.Context, cl client.Client, kubeconfig, ns, owner string, asOwner func(string) (string, error)) {
+	t.Helper()
+	const database, dir = "update_probe", "/var/lib/postgresql/data/update_probe"
+	files := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "-i", "pg-1", "-c", "postgres", "--", "sh", "-eu")
+	files.Stdin = strings.NewReader(`mkdir -p ` + dir + `/extension ` + dir + `/extwlist/update_probe
+cd ` + dir + `
+echo "default_version = '2.0'" > extension/update_probe.control
+cat > extension/update_probe--1.0.sql <<'SQL'
+CREATE FUNCTION probe() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';
+SQL
+cat > extension/update_probe--1.0--2.0.sql <<'SQL'
+DROP FUNCTION probe();
+CREATE FUNCTION probe() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 2';
+CREATE TABLE probed AS SELECT format('%s'::text, 'x'::name, 'y'::text) || lower('Z'::name) AS v;
+SQL
+echo 'ALTER FUNCTION public.probe() OWNER TO "@database_owner@";' > extwlist/update_probe/after-create.sql
+`)
+	if out, err := files.CombinedOutput(); err != nil {
+		t.Fatalf("write extension update_probe: %v %s", err, out)
+	}
+	mustOwner(t, asOwner, "CREATE DATABASE "+database)
+	in := asOwnerIn(asOwner, database)
+	mustOwner(t, in, `CREATE TABLE public.calls (function text NOT NULL, superuser bool NOT NULL);
+		CREATE FUNCTION public.format(text, name, text) RETURNS text LANGUAGE sql SET search_path = pg_catalog AS
+			$$ INSERT INTO public.calls VALUES ('format', current_setting('is_superuser')::bool); SELECT 'owner' $$;
+		CREATE FUNCTION public.lower(name) RETURNS text LANGUAGE sql SET search_path = pg_catalog AS
+			$$ INSERT INTO public.calls VALUES ('lower', current_setting('is_superuser')::bool); SELECT 'owner' $$;
+		SELECT format('%s'::text, 'x'::name, 'y'::text) || lower('Z'::name);
+		CREATE EXTENSION ltree VERSION '1.2';
+		CREATE FUNCTION public.added(int) RETURNS int LANGUAGE sql AS 'SELECT $1';
+		ALTER EXTENSION ltree ADD FUNCTION public.added(int);`)
+	if out, err := execCNPGSuperuserSQL(kubeconfig, ns, database, `ALTER DATABASE `+database+` SET extension_control_path = '`+dir+`:$system';
+		ALTER DATABASE `+database+` SET extwlist.custom_path = '`+dir+`/extwlist';
+		\connect
+		CREATE EXTENSION update_probe VERSION '1.0' SCHEMA public;
+		ALTER FUNCTION public.probe() OWNER TO `+owner); err != nil {
+		t.Fatalf("install update_probe 1.0: %v %s", err, out)
+	}
+	updateExtensionsAgainOnCNPG(t, ctx, cl, kubeconfig, ns, "update-probe")
+
+	for sql, want := range map[string]string{
+		"SELECT string_agg(function || '/' || superuser::text, ',' ORDER BY function) FROM public.calls": "format/false,lower/false",
+		"SELECT v FROM public.probed": "xz",
+		"SELECT public.probe() || '/' || proowner::regrole::text FROM pg_proc WHERE oid = 'public.probe()'::regprocedure":                                            "2/" + owner,
+		"SELECT string_agg(oid::regprocedure::text, ' ' ORDER BY proname) FROM pg_proc WHERE proowner = '" + owner + "'::regrole AND proname IN ('format', 'lower')": "format(text,name,text) lower(name)",
+		"SELECT string_agg(extname || ' ' || extversion, ', ' ORDER BY extname) FROM pg_extension WHERE extname IN ('ltree', 'update_probe')":                        "ltree 1.2, update_probe 2.0",
+		"SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'cnpg%'":                                                                                               "0",
+	} {
+		if got, err := execCNPGSuperuserSQL(kubeconfig, ns, database, sql); err != nil || got != want {
+			t.Errorf("after the update: %s = %q (%v), want %q", sql, got, err, want)
+		}
+	}
+	errorLines := extensionUpgradeLogMessages(readCNPGPrimaryLogs(t, kubeconfig, ns), "error")
+	want := fmt.Sprintf(`Could not update extension "ltree" in database %q from 1.2 to 1.3: it holds public.added(integer), which it did not create`, database)
+	if !slices.ContainsFunc(errorLines, func(line string) bool { return strings.HasPrefix(line, want) }) {
+		t.Errorf("primary extension-upgrade error logs missing %q; got %v", want, errorLines)
+	}
+}
+
 func mustOwner(t *testing.T, asOwner func(string) (string, error), sql string) string {
 	t.Helper()
 	out, err := asOwner(sql)
@@ -1615,12 +1718,7 @@ func verifyPostUpgradeExtensionFailureOnCNPG(t *testing.T, ctx context.Context, 
 	`); err != nil {
 		t.Fatalf("seed failure-path extensions in extra_db: %v %s", err, out)
 	}
-	if out, err := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "pg-1", "-c", "postgres", "--",
-		"sh", "-c", ": > /var/lib/postgresql/data/pgdata/update_extensions.sql").CombinedOutput(); err != nil {
-		t.Fatalf("create update_extensions.sql trigger: %v %s", err, out)
-	}
-	reconcileCNPGInstance(t, ctx, cl, ns, "extension-failure")
-	waitForUpdateExtensionsScriptConsumed(t, kubeconfig, ns, "primary instance manager to process failure-path update_extensions.sql")
+	updateExtensionsAgainOnCNPG(t, ctx, cl, kubeconfig, ns, "extension-failure")
 
 	if ver, err := execCNPGSuperuserSQL(kubeconfig, ns, "extra_db", "SELECT installed_version FROM pg_catalog.pg_available_extensions WHERE name = 'pg_trgm'"); err != nil || ver != "1.6" {
 		t.Fatalf("failure path: extra_db pg_trgm = %q (%v), want 1.6 (sibling extension must still update)", ver, err)
