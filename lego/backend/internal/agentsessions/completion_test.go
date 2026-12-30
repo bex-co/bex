@@ -28,6 +28,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -747,11 +748,150 @@ func TestCompleterStillRunningIsLeftAlone(t *testing.T) {
 	}
 }
 
+// completerFixtureRunning is completerFixture with a turn that has just started
+// and still runs, on the row's own clock: on the real one the turn would pass
+// its limit.
 func completerFixtureRunning() (*Completer, *fakeStore, *fakeLifecycle, string) {
-	// Empty status file (turn still starting) and a running-state report both mean
-	// "not ready"; use the running-state report here.
-	raw, _ := json.Marshal(statusReport{State: "running"})
-	return completerFixture(string(raw), nil)
+	c, st, lc, id := completerFixture(`{"state":"running"}`, nil)
+	c.Now = func() time.Time { return st.now }
+	return c, st, lc, id
+}
+
+// noEndStatuses are what the status file can hold while it names no end of the
+// turn: the driver's running report, nothing yet, a torn write, and a state
+// bex-api does not know.
+var noEndStatuses = map[string]string{
+	"running": `{"state":"running"}`, "empty": "", "torn": `{"state":"succ`, "no state": `{}`, "unknown state": `{"state":"paused"}`,
+}
+
+// A turn whose status names no end is left alone until its limit and the grace
+// for its end to show have both passed. Then it fails as a turn at its limit,
+// its sandbox is served no more credentials and is closed.
+func TestCompleterEndsATurnWhoseStatusNamesNoEndPastItsLimit(t *testing.T) {
+	for name, status := range noEndStatuses {
+		t.Run(name, func(t *testing.T) {
+			c, st, lc, id := completerFixture(status, nil)
+			c.TurnTimeout = 4 * time.Hour
+			started := *st.turns[id][1].StartedAt
+			now := started.Add(4*time.Hour + 10*time.Minute - time.Second)
+			c.Now = func() time.Time { return now }
+			served := func() bool {
+				return agentsession.CurrentSandboxCaller(st.rows[id], "tea-a", "sandbox-1-0", "uid")
+			}
+			c.Reconcile(context.Background())
+			c.liveWG.Wait()
+			if row := st.rows[id]; row.Phase != PhaseRunning || !served() || lc.canceled != 0 || len(lc.interrupts) != 0 {
+				t.Fatalf("a second before: row=%+v canceled=%d interrupts=%v, want it left alone", row, lc.canceled, lc.interrupts)
+			}
+			now = now.Add(time.Second)
+			c.Reconcile(context.Background())
+			row := st.rows[id]
+			if row.Phase != PhaseFailed || row.FailureReasonCode != FailureCodeTurnLimitReached || row.FailureCause != "turn_timeout" ||
+				row.FailureReason != "The turn was stopped because its sandbox had not reported an end 10m after its 4h time limit; send a message to continue, or wait for the next run if an automation started it." {
+				t.Fatalf("past the limit and the grace: row=%+v, want it failed at its limit", row)
+			}
+			if served() || lc.canceled != 1 || row.SandboxID != "" {
+				t.Fatalf("the ended turn's sandbox: served=%t canceled=%d id=%q, want it refused and closed", served(), lc.canceled, row.SandboxID)
+			}
+		})
+	}
+}
+
+// An end the driver did report is believed however late it is read, as after
+// an outage of bex-api.
+func TestCompleterBelievesAnEndReadPastTheLimit(t *testing.T) {
+	c, st, _, id := completerFixture(succeededStatus(true), nil)
+	c.Now = func() time.Time { return st.now.Add(48 * time.Hour) }
+	c.Reconcile(context.Background())
+	if row := st.rows[id]; row.Phase != PhaseCompleted {
+		t.Fatalf("row = %+v, want completed", row)
+	}
+}
+
+// Only the current turn's own running time counts toward its limit: not the
+// age of its session, the time it waited for a sandbox, or the turns before it.
+func TestCompleterCountsTheLimitFromTheTurnsStart(t *testing.T) {
+	c, st, lc, id := completerFixtureRunning()
+	c.TurnTimeout = 4 * time.Hour
+	row := st.rows[id]
+	row.Turns, row.Phase, row.SandboxID = 2, PhaseRedispatching, ""
+	st.rows[id] = row
+	accepted := st.now.Add(30 * 24 * time.Hour)
+	st.turns[id][2] = store.AgentSessionTurn{SessionID: id, Turn: 2, CreatedAt: accepted}
+	now := accepted.Add(9 * time.Hour)
+	c.Now = func() time.Time { return now }
+	leftAlone := func(when, phase string) {
+		t.Helper()
+		c.Reconcile(context.Background())
+		c.liveWG.Wait()
+		if st.rows[id].Phase != phase || lc.canceled != 0 {
+			t.Fatalf("%s: row=%+v canceled=%d, want it left alone", when, st.rows[id], lc.canceled)
+		}
+	}
+	leftAlone("waiting for a sandbox for 9 hours", PhaseRedispatching)
+
+	started := now
+	row.Phase, row.SandboxID = PhaseRunning, "sandbox-2"
+	st.rows[id] = row
+	st.turns[id][2] = store.AgentSessionTurn{SessionID: id, Turn: 2, CreatedAt: accepted, StartedAt: &started}
+	now = started.Add(4*time.Hour + 9*time.Minute)
+	leftAlone("4h09m after its start", PhaseRunning)
+	now = started.Add(4*time.Hour + 10*time.Minute)
+	c.Reconcile(context.Background())
+	if st.rows[id].Phase != PhaseFailed {
+		t.Fatalf("4h10m after its start: row=%+v, want failed", st.rows[id])
+	}
+}
+
+// The driver starts its limit only once the checkout is ready, so a retry
+// window set shorter than a boot takes does not cut a turn within its limit.
+func TestCompleterAShortRetryWindowDoesNotShortenTheGrace(t *testing.T) {
+	c, st, lc, id := completerFixtureRunning()
+	c.TurnTimeout, c.StatusReadFailureTTL = 4*time.Hour, time.Second
+	c.Now = func() time.Time { return st.turns[id][1].StartedAt.Add(4*time.Hour + 9*time.Minute) }
+	c.Reconcile(context.Background())
+	c.liveWG.Wait()
+	if st.rows[id].Phase != PhaseRunning || lc.canceled != 0 {
+		t.Fatalf("row=%+v canceled=%d, want it left alone", st.rows[id], lc.canceled)
+	}
+}
+
+// Every replica runs a Completer. One that still holds a turn another replica
+// has ended since does not end the turn a message began meanwhile.
+func TestCompleterAStaleReadDoesNotEndTheNextTurn(t *testing.T) {
+	c, st, lc, id := completerFixtureRunning()
+	stale := st.rows[id]
+	c.Now = func() time.Time { return st.now.Add(24 * time.Hour) }
+	next := stale
+	next.Turns, next.Phase, next.SandboxID = 2, PhaseRedispatching, ""
+	st.rows[id] = next
+	st.turns[id][2] = store.AgentSessionTurn{SessionID: id, Turn: 2, CreatedAt: c.now()}
+	c.finalize(context.Background(), stale)
+	if st.rows[id].Phase != PhaseRedispatching || lc.canceled != 0 || len(lc.interrupts) != 0 {
+		t.Fatalf("row=%+v canceled=%d interrupts=%v, want turn 2 left alone", st.rows[id], lc.canceled, lc.interrupts)
+	}
+}
+
+// An open editor keeps the sandbox of a turn ended at its limit, as any failed
+// turn's, so the agent in it is asked to stop. The sandbox closes with the
+// editor.
+func TestCompleterStopsTheAgentOfAnOverdueTurnAnEditorIsOpenOn(t *testing.T) {
+	c, st, lc, id := completerFixtureRunning()
+	now := st.now.Add(24 * time.Hour)
+	c.Now = func() time.Time { return now }
+	st.openSSH[id] = now.Add(-time.Minute)
+	c.Reconcile(context.Background())
+	if row := st.rows[id]; row.Phase != PhaseFailed || row.SandboxID != "sandbox-1" || lc.canceled != 0 {
+		t.Fatalf("with an editor open: row=%+v canceled=%d, want failed with its sandbox kept", row, lc.canceled)
+	}
+	if want := []string{id + "/sandbox-1/1"}; !reflect.DeepEqual(lc.interrupts, want) {
+		t.Fatalf("interrupts = %v, want %v", lc.interrupts, want)
+	}
+	delete(st.openSSH, id)
+	c.Reconcile(context.Background())
+	if st.rows[id].SandboxID != "" || lc.canceled != 1 || len(lc.interrupts) != 1 {
+		t.Fatalf("editor closed: row=%+v canceled=%d interrupts=%v, want the sandbox closed", st.rows[id], lc.canceled, lc.interrupts)
+	}
 }
 
 // --- Steering ---
@@ -1239,7 +1379,7 @@ func TestCompleterRetriesPreviousSandboxTeardown(t *testing.T) {
 // marks the turn's transcript: the turn is still running. The turn's final
 // harvest then adds the rest and marks it.
 func TestCompleterHarvestsARunningTurnsCompletedItems(t *testing.T) {
-	c, st, lc, id := completerFixture(`{"state":"running"}`, nil)
+	c, st, lc, id := completerFixtureRunning()
 	c.LiveTranscriptInterval = time.Hour
 	lc.transcriptLog = `{"turn":1,"partIndex":0,"part":{"type":"start"}}
 {"turn":1,"partIndex":1,"part":{"type":"text","text":"read the tests"}}
@@ -1369,7 +1509,7 @@ func TestCompleterFailedFirstReadMarksTheTurn(t *testing.T) {
 // the turn fails with the transcript up to the last harvest, marked truncated
 // with the reason (w6/m398).
 func TestCompleterKeepsALostTurnsHarvestedTranscript(t *testing.T) {
-	c, st, lc, id := completerFixture(`{"state":"running"}`, nil)
+	c, st, lc, id := completerFixtureRunning()
 	lc.transcriptLog = `{"turn":1,"partIndex":0,"part":{"type":"text","text":"before the kill"}}`
 	c.Reconcile(context.Background())
 	c.liveWG.Wait()

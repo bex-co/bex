@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -327,6 +328,42 @@ func TestAFailedTurnKeepsItsUndeliveredWork(t *testing.T) {
 			t.Fatalf("turn = %+v", turn)
 		}
 	})
+}
+
+// A turn bex-api ends at its limit, because its sandbox still names no end,
+// keeps its undelivered work as any failed turn does, though its driver
+// recorded none, and its sandbox is served no more credentials.
+func TestAnOverdueTurnKeepsItsUndeliveredWork(t *testing.T) {
+	e := newRetainEnv(t)
+	e.c.TurnTimeout = 4 * time.Hour
+	// The turn waited for its sandbox for longer than it may run.
+	for _, waited := range []string{
+		`UPDATE agent_sessions SET created_at = created_at - interval '9 hours' WHERE id = $1`,
+		`UPDATE agent_session_turns SET created_at = created_at - interval '9 hours' WHERE session_id = $1`,
+	} {
+		if _, err := e.pg.Pool.Exec(context.Background(), waited, e.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.rs.setCheckout(store.TurnCheckout{Dirty: true, UnpushedCommits: 1})
+	e.lc.status = `{"state":"running"}`
+	e.settle(t)
+	e.c.liveWG.Wait()
+	if got := e.admitted(t, e.id); !slices.Equal(got, allVerbs) || e.session(t).Phase != PhaseRunning {
+		t.Fatalf("within its limit the turn is served %v, want %v", got, allVerbs)
+	}
+	e.clock.Advance(4*time.Hour + 11*time.Minute)
+	e.settle(t)
+	row := e.session(t)
+	if row.Phase != PhaseFailed || row.FailureReasonCode != FailureCodeTurnLimitReached || row.FailureCause != failureCauseTurnTimeout {
+		t.Fatalf("session = %s %q %q, want failed at its limit", row.Phase, row.FailureReasonCode, row.FailureCause)
+	}
+	if got := e.admitted(t, e.id); len(got) != 0 {
+		t.Fatalf("the ended turn is still served %v", got)
+	}
+	img := e.live(t)
+	e.send(t, "alice", "carry on")
+	e.assertContinuedFrom(t, img, store.TurnRetentionCauseFailed)
 }
 
 // A save on a close that can never succeed keeps nothing, records the loss, and

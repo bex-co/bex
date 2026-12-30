@@ -448,6 +448,17 @@ func (f *fakeStore) AgentSessionTurns(_ context.Context, id string) ([]store.Age
 	return out, nil
 }
 
+func (f *fakeStore) AgentSessionTurnStart(_ context.Context, id string, turn int) (time.Time, error) {
+	row, ok := f.turns[id][turn]
+	switch {
+	case !ok:
+		return time.Time{}, store.ErrNotFound
+	case row.StartedAt == nil:
+		return row.CreatedAt, nil
+	}
+	return *row.StartedAt, nil
+}
+
 func (f *fakeStore) AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (int, json.RawMessage, bool, error) {
 	latest := -1
 	var result json.RawMessage

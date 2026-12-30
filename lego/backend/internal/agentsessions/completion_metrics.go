@@ -161,9 +161,11 @@ type terminalConvergenceReason string
 const (
 	convergenceTargetTerminated  terminalConvergenceReason = "target_terminated"
 	convergenceStatusUnavailable terminalConvergenceReason = "status_unavailable"
-	// convergenceStatusDeadline is a turn past its ceiling plus the retry
-	// window whose status still could not be read.
+	// convergenceStatusDeadline is a turn past pastStatusDeadline whose
+	// status still could not be read, and convergenceTurnOverdue one whose
+	// status could, and named no end.
 	convergenceStatusDeadline terminalConvergenceReason = "status_deadline"
+	convergenceTurnOverdue    terminalConvergenceReason = "turn_overdue"
 )
 
 func NewCompletionMetrics(reg prometheus.Registerer) *CompletionMetrics {

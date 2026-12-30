@@ -889,6 +889,19 @@ func (s *PGStore) agentSessionTurns(ctx context.Context, query, sessionID string
 	return out, rows.Err()
 }
 
+// AgentSessionTurnStart is when a turn started: when its sandbox was bound, or
+// when it was accepted if none is yet. The Completer asks it of a running turn
+// on every tick, so it reads the one row and none of the prompts.
+func (s *PGStore) AgentSessionTurnStart(ctx context.Context, sessionID string, turn int) (time.Time, error) {
+	var start time.Time
+	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(started_at, created_at) FROM agent_session_turns
+		WHERE session_id=$1 AND turn=$2`, sessionID, turn).Scan(&start)
+	if err != nil {
+		return time.Time{}, classify("agent session turn", err)
+	}
+	return start, nil
+}
+
 // CompleteAgentSessionTurn records whether the persisted assistant transcript
 // is complete. A false complete value is intentional: the row still preserves
 // the accepted user prompt while making loss/truncation visible to consumers.

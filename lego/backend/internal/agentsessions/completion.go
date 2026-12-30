@@ -170,9 +170,10 @@ type Completer struct {
 	StatusReadFailureTTL time.Duration
 	// TurnTimeout is the turn ceiling the driver enforces
 	// (BEX_AGENT_TURN_TIMEOUT; zero ⇒ its 30m default). Once a turn has run
-	// past it plus the retry window and its status still cannot be read, by
-	// any error, the driver's own verdict is unreachable and the session is
-	// failed, so no unreadable sandbox holds its slots until its lifetime ends.
+	// past it plus turnEndGrace and its status still cannot be read, or still
+	// names no end, the turn is failed here, so no turn outlasts its ceiling
+	// until its sandbox's lifetime ends. A lowered ceiling therefore applies to
+	// the turns already running.
 	TurnTimeout time.Duration
 	Metrics     *CompletionMetrics
 	// SandboxMetrics reports inventory gauges and durable teardown failures.
@@ -310,28 +311,31 @@ func shortDuration(d time.Duration) string {
 	return s
 }
 
-// pastStatusDeadline reports a session whose current turn began longer ago
-// than the turn ceiling plus the retry window: the driver has ended the turn
-// by now, so a status that still cannot be read never will be.
+// turnEndGrace is how long past the turn ceiling a turn's own end may take to
+// show: the retry window, and never less than its default. The driver starts
+// its ceiling once the checkout is ready, not when the turn is bound, and then
+// stops the agent and reads the checkout, so a shorter retry window must not
+// cut a long turn that is still within its ceiling.
+func (c *Completer) turnEndGrace() time.Duration {
+	return max(c.statusReadFailureTTL(), defaultStatusReadFailureTTL)
+}
+
+// pastStatusDeadline reports a session whose current turn started longer ago
+// than the turn ceiling plus turnEndGrace: the driver has ended the turn by
+// now, so a status that still cannot be read, or names no end, never will. The
+// time a turn waited for its sandbox does not count.
 func (c *Completer) pastStatusDeadline(ctx context.Context, record store.AgentSession) bool {
-	deadline := turnCeiling(c.TurnTimeout) + c.statusReadFailureTTL()
+	deadline := turnCeiling(c.TurnTimeout) + c.turnEndGrace()
 	now := c.now()
 	// A turn starts no earlier than its session: a young session needs no read.
 	if now.Sub(record.CreatedAt) < deadline {
 		return false
 	}
-	turn, found, err := c.currentTurn(ctx, record)
-	if err != nil {
-		return false
+	start, err := c.Store.AgentSessionTurnStart(ctx, record.ID, record.Turns)
+	if errors.Is(err, store.ErrNotFound) {
+		start, err = record.UpdatedAt, nil
 	}
-	start := record.UpdatedAt
-	if found {
-		start = turn.CreatedAt
-		if turn.StartedAt != nil {
-			start = *turn.StartedAt
-		}
-	}
-	return now.Sub(start) >= deadline
+	return err == nil && now.Sub(start) >= deadline
 }
 
 // currentTurn loads the turn row the session is on (turn number record.Turns).
@@ -754,14 +758,14 @@ func (c *Completer) finalize(ctx context.Context, record store.AgentSession) {
 	}
 	c.Metrics.read(statusReadOK)
 	c.clearStatusFailure(record.ID)
+	// No status yet (the turn is still starting) and a torn read both leave the
+	// report without a state, and the next tick reads again.
 	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return // status file not written yet — the turn is still starting
-	}
 	var report statusReport
-	if err := json.Unmarshal([]byte(raw), &report); err != nil {
-		log.Printf("agent-session completer: torn/invalid status read (session=%s len=%d): %v", record.ID, len(raw), err)
-		return // a partial/torn read; try again next tick
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &report); err != nil {
+			log.Printf("agent-session completer: torn/invalid status read (session=%s len=%d): %v", record.ID, len(raw), err)
+		}
 	}
 	switch report.State {
 	case driverStateSucceeded, driverStateInterrupted, driverStateFailed:
@@ -771,8 +775,6 @@ func (c *Completer) finalize(ctx context.Context, record store.AgentSession) {
 		c.recordCheckout(ctx, record, report)
 	}
 	switch report.State {
-	case driverStateRunning:
-		c.harvestRunningTurn(ctx, record)
 	case driverStateSucceeded:
 		c.complete(ctx, record, report)
 	case driverStateInterrupted:
@@ -792,6 +794,15 @@ func (c *Completer) finalize(ctx context.Context, record store.AgentSession) {
 			return // retry next tick; the sandbox stays until the row is finalized
 		}
 		c.fail(ctx, record, report, reason, code, cause)
+	default:
+		// Whatever else it says, or does not, the status names no end.
+		if c.pastStatusDeadline(ctx, record) {
+			c.failOverdueTurn(ctx, record)
+			return
+		}
+		if report.State == driverStateRunning {
+			c.harvestRunningTurn(ctx, record)
+		}
 	}
 }
 
@@ -995,11 +1006,19 @@ func deliveryNote(git statusGit) string {
 }
 
 // fail settles a failed turn with the reason and code bex-api decided, from
-// the status its driver reported.
+// the status its driver reported, and tears its sandbox down.
 func (c *Completer) fail(ctx context.Context, record store.AgentSession, report statusReport, reason, code, cause string) {
+	if final, ok := c.settleFailed(ctx, record, report, reason, code, cause); ok {
+		c.teardown(ctx, final)
+	}
+}
+
+// settleFailed is fail without the teardown. It reports false when the turn was
+// not failed here.
+func (c *Completer) settleFailed(ctx context.Context, record store.AgentSession, report statusReport, reason, code, cause string) (store.AgentSession, bool) {
 	final, fact, ok := c.finalizeFailure(ctx, record, reason)
 	if !ok {
-		return
+		return store.AgentSession{}, false
 	}
 	if code != "" {
 		if err := c.Store.StampAgentSessionFailureCode(ctx, record.ID, reason, code, cause); err != nil {
@@ -1009,6 +1028,35 @@ func (c *Completer) fail(ctx context.Context, record store.AgentSession, report 
 	c.Metrics.observeTerminalTurn(turnOutcomeFailed, fact)
 	c.Metrics.observeBoot(report.Boot)
 	log.Printf("agent-session completer: failed session=%s code=%q cause=%q reason=%q", record.ID, code, cause, reason)
+	return final, true
+}
+
+// failOverdueTurn ends a turn past pastStatusDeadline whose status can be read
+// and names no end. The driver ends its own turn at the ceiling, so bex-api
+// does not wait for it any longer: the turn fails as one that reached its
+// limit, which stops its credentials. The agent is asked to stop, as Stop does,
+// because an open editor keeps the sandbox. The sandbox then closes as any
+// failed turn's does, with its undelivered work kept for the next message
+// (ADR047 D12).
+func (c *Completer) failOverdueTurn(ctx context.Context, record store.AgentSession) {
+	// Another replica may have ended this turn since the tick listed it, and a
+	// waiting message begun the next one, which has its whole ceiling ahead.
+	current, err := c.Store.GetAgentSession(ctx, record.ID)
+	if err != nil || current.Turns != record.Turns {
+		return
+	}
+	reason := fmt.Sprintf("The turn was stopped because its sandbox had not reported an end %s after its %s time limit; send a message to continue, or wait for the next run if an automation started it.",
+		shortDuration(c.turnEndGrace()), shortDuration(turnCeiling(c.TurnTimeout)))
+	final, ok := c.settleFailed(ctx, record, statusReport{}, reason, FailureCodeTurnLimitReached, failureCauseTurnTimeout)
+	if !ok {
+		return
+	}
+	c.Metrics.converged(convergenceTurnOverdue)
+	stopCtx, cancel := context.WithTimeout(ctx, statusReadTimeout)
+	if err := c.Sandbox.InterruptSessionTurn(stopCtx, final.WorkspaceID, final.ID, final.SandboxID, driverTurn(final)); err != nil {
+		log.Printf("agent-session completer: the overdue turn's agent is left to the sandbox close (session=%s): %v", final.ID, err)
+	}
+	cancel()
 	c.teardown(ctx, final)
 }
 
@@ -1017,8 +1065,8 @@ func (c *Completer) fail(ctx context.Context, record store.AgentSession, report 
 // gateway saw it. A transient failure is retried each tick and fails the
 // session once it has lasted the whole retry window. Any other failure says
 // nothing about the sandbox and is only logged. Whatever the error, a turn
-// past its ceiling plus the retry window fails: the driver's own verdict can
-// no longer be read. Every retried case is logged — a persistent read error
+// past pastStatusDeadline fails: the driver's own verdict can no longer be
+// read. Every retried case is logged — a persistent read error
 // silently strands a session in running (the exact failure mode the w3/m43
 // live E2E hit), so this loop must never be unobservable.
 func (c *Completer) statusReadFailed(ctx context.Context, record store.AgentSession, err error, timedOut bool) {
@@ -1038,7 +1086,7 @@ func (c *Completer) statusReadFailed(ctx context.Context, record store.AgentSess
 	switch {
 	case c.pastStatusDeadline(ctx, record):
 		reason := fmt.Sprintf("sandbox status could not be read for %s after the turn's %s limit",
-			shortDuration(c.statusReadFailureTTL()), shortDuration(turnCeiling(c.TurnTimeout)))
+			shortDuration(c.turnEndGrace()), shortDuration(turnCeiling(c.TurnTimeout)))
 		c.failLostSandbox(ctx, record, reason, convergenceStatusDeadline)
 	case transient && c.noteStatusFailure(record.ID):
 		c.failLostSandbox(ctx, record, c.retryWindowReason(err), convergenceStatusUnavailable)

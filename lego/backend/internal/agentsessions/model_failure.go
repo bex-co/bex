@@ -42,15 +42,19 @@ const (
 
 // FailureCodeTurnLimitReached is the failureReasonCode of a turn that ended on
 // one of its limits rather than on a fault (w36/040); its failureCause says
-// which. The driver names both (lego/agent-image/driver/src/errors.ts).
+// which. The driver names both (lego/agent-image/driver/src/errors.ts), and
+// failOverdueTurn for a turn whose driver did not end it.
 const FailureCodeTurnLimitReached = "AGENT_SESSION_TURN_LIMIT_REACHED"
+
+// failureCauseTurnTimeout is the limit a turn's ceiling (TurnTimeout) is.
+const failureCauseTurnTimeout = "turn_timeout"
 
 // turnLimitCauses are the failureCause values of FailureCodeTurnLimitReached:
 // bex's own bounds (TurnTimeout, TurnIdleTimeout, ToolCallTimeout), the ACP stop
 // reasons of a prompt that was cut short, then the model proxy's limits
 // (w36/043, sshgateway/modelproxy).
 var turnLimitCauses = []string{
-	"turn_timeout", "no_progress", "tool_call_timeout",
+	failureCauseTurnTimeout, "no_progress", "tool_call_timeout",
 	"max_tokens", "max_turn_requests",
 	"model_request_size", "model_concurrency", "session_model_requests", "workspace_model_requests",
 }

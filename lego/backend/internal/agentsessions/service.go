@@ -138,6 +138,9 @@ type Store interface {
 	// session+turn+item index; a partial tee item is replaced by its complete copy).
 	MergeAgentSessionTranscriptItems(ctx context.Context, sessionID string, m store.TranscriptItemMerge) (store.TranscriptMergeResult, error)
 	AgentSessionTurns(ctx context.Context, sessionID string) ([]store.AgentSessionTurn, error)
+	// AgentSessionTurnStart is when a turn started, ErrNotFound when it has
+	// no row.
+	AgentSessionTurnStart(ctx context.Context, sessionID string, turn int) (time.Time, error)
 	AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (latest int, result json.RawMessage, redacted bool, err error)
 	// AgentSessionTurnsWithRetention is the turns as the API shows them: a
 	// stopped turn whose disk is being saved reads "saving" (ADR047 D12). The
