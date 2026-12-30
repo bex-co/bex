@@ -1247,13 +1247,13 @@ func (r *raceSettled) RecordSandbox(ctx context.Context, rec store.SandboxRecord
 func TestATerminateAsTheCreateSettlesLeavesTheMeterClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		race func(*creatingFixture, *raceSettled, func())
+		race func(*readFixture, *raceSettled, func())
 	}{
-		{"the terminate ends before the running sample", func(f *creatingFixture, r *raceSettled, terminate func()) {
+		{"the terminate ends before the running sample", func(f *readFixture, r *raceSettled, terminate func()) {
 			r.settled, r.ending = terminate, func() {}
 			f.run()
 		}},
-		{"the running sample comes before the end is recorded", func(f *creatingFixture, r *raceSettled, terminate func()) {
+		{"the running sample comes before the end is recorded", func(f *readFixture, r *raceSettled, terminate func()) {
 			settled, ending := make(chan struct{}), make(chan struct{})
 			r.settled = func() { close(settled); <-ending }
 			r.ending = func() { close(ending); f.settleCreates() }
@@ -1264,7 +1264,7 @@ func TestATerminateAsTheCreateSettlesLeavesTheMeterClosed(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newCreatingFixture(t)
+			f := newReadFixture(t)
 			f.hold(t, 0, "")
 			race := &raceSettled{RecordStore: f.st}
 			f.svc.Records = race
@@ -1274,10 +1274,13 @@ func TestATerminateAsTheCreateSettlesLeavesTheMeterClosed(t *testing.T) {
 					t.Errorf("terminate = %d %s, want 204", code, body)
 				}
 			})
-			phases := f.phases(sb.ID)
-			if !slices.Contains(phases, string(StatusRunning)) || phases[len(phases)-1] != string(StatusTerminated) {
-				t.Errorf("meter phases = %v, want running and then terminated", phases)
+			ended := f.metered(t, sb.ID)
+			if ended.phase != string(StatusTerminated) || ended.open || ended.charged > time.Second {
+				t.Errorf("meter = %+v, want it closed at the terminate", ended)
 			}
+			f.pass(MeterInterval)
+			f.poll()
+			f.want(t, "after the next poll", sb.ID, ended)
 		})
 	}
 }

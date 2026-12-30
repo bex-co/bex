@@ -1364,7 +1364,7 @@ func (s *Service) createResolved(ctx context.Context, workspace, template string
 	if err != nil {
 		return Sandbox{}, err
 	}
-	s.Meter.Observe(ctx, raw)
+	s.Meter.ObserveStart(ctx, raw)
 	s.Meter.Label(ctx, raw)
 	return s.sandboxView(raw), nil
 }
@@ -2465,7 +2465,7 @@ func (s *Service) clientTerminate(ctx context.Context, key string, raw osSandbox
 func (s *Service) endTerminated(ctx context.Context, workspace string, raw osSandbox) {
 	s.releaseSlot(ctx, workspace, canonicalID(raw))
 	raw.Status.State = string(StatusTerminated)
-	s.recordEnded(ctx, workspace, raw) // before the meter's sample (settleCreated)
+	s.recordEnded(ctx, workspace, raw)
 	s.Meter.Observe(ctx, raw)
 	s.recordLifecycle(ctx, workspace, canonicalID(raw), LifecycleTerminated, systemCause)
 }
@@ -2612,7 +2612,7 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 	}
 	raw.Status.State = string(phase)
 	if phase == StatusTerminated {
-		s.recordEnded(ctx, ws, raw) // before the meter's sample (settleCreated)
+		s.recordEnded(ctx, ws, raw)
 	}
 	s.Meter.Observe(ctx, raw)
 	if idleTracked(raw) {

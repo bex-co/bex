@@ -218,6 +218,7 @@ Sandbox compute is the non-Prometheus exception (migration `0059_sandbox_compute
 - **A sandbox that reached its state while OpenSandbox was answering** is dated then, from the status's `lastTransitionAt` (whole seconds), so a slow list does not charge time before a sandbox ran.
 - **A sandbox missing from a list** ends when the list was asked for. One that ended by itself while the list was answered is charged up to the question.
 - **Two replicas' clocks** may differ. No second is charged twice, and the total is off by the difference at most, except that a stop within the difference after the question of the replica that is ahead is still charged until the next poll.
+- **A create's own sample (w6/535, 2026-12-30)** is dated when the create settles, so the time its image took to pull is not charged. It comes from a row that can be older than what the sandbox did since, so it counts only while the sandbox was last sampled as created, or never was. Before, a suspend that finished in between was undone and charged until the next poll.
 
 ### Which plan an hour bills at (w6/m609, 2026-11-23)
 

@@ -305,21 +305,15 @@ func (s *Service) settleCreate(ctx context.Context, ws, key string, raw osSandbo
 }
 
 // settleCreated is what follows a create whose sandbox has run: its slot's
-// lease shortens to the list's lag, it is metered from now, and it records
-// ready.
-//
-// A terminate can end the sandbox as soon as the create has settled, so the
-// running sample here can land after the terminate's own. A terminate records
-// the end before it samples the meter: an end read after the running sample
-// closes the meter again, and one recorded later is sampled later too.
+// lease shortens to the list's lag, it is metered from now unless it was
+// sampled since it started, and it records ready unless it has ended.
 func (s *Service) settleCreated(ctx context.Context, ws string, raw osSandbox, cause lifecycleCause) {
 	id := canonicalID(raw)
 	s.settleSlot(ctx, ws, id)
-	s.Meter.Observe(ctx, raw)
+	s.Meter.ObserveStart(ctx, raw)
 	s.Meter.Label(ctx, raw)
 	if s.Records != nil {
 		if r, err := s.Records.GetSandboxRecord(ctx, ws, id); err == nil && r.TerminatedAt != nil {
-			s.meterTerminated(ctx, raw)
 			return
 		}
 	}

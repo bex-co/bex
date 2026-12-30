@@ -56,6 +56,10 @@ type SandboxMeterObservation struct {
 	// its image commit has succeeded and while the registry holds no image to
 	// size.
 	Read bool
+	// Start marks the sample of a create that settles. The row it is made from
+	// can be older than what the sandbox did since, so it counts only while the
+	// sandbox was last sampled as created, or never.
+	Start bool
 	// PodName is the pod running the sandbox, in the workspace's sandbox
 	// namespace. A running sample with a pod name opens (or continues) the
 	// sandbox's running interval, which the used-CPU meter reads by pod name
@@ -181,9 +185,10 @@ func sandboxCreateEnded(ctx context.Context, tx pgx.Tx, workspaceID, sandboxID s
 // non-overlapping interval since its previous observation. Only an interval
 // whose previous phase was running is charged; creating/resuming/suspended/
 // errored/terminated intervals are zero. Replaying or racing an older sample is
-// a no-op, which is the restart/retry no-double-count guarantee. A sample of a
-// sandbox a terminate ended during its create answers ErrSandboxCreateEnded;
-// the record that says so is read only until the sandbox has been seen running.
+// a no-op, which is the restart/retry no-double-count guarantee, and so is the
+// Start of a sandbox sampled since it started. A sample of a sandbox a terminate
+// ended during its create answers ErrSandboxCreateEnded; the record that says so
+// is read only until the sandbox has been seen running.
 func (s *PGStore) ObserveSandboxMeter(ctx context.Context, obs SandboxMeterObservation) error {
 	if obs.WorkspaceID == "" || obs.SandboxID == "" || obs.Phase == "" || obs.WeightMilli <= 0 || obs.WeightMilli > 1_000_000 ||
 		obs.MemoryMiB < 0 || obs.MemoryMiB > 1_000_000 || obs.ObservedAt.IsZero() {
@@ -204,6 +209,9 @@ func (s *PGStore) ObserveSandboxMeter(ctx context.Context, obs SandboxMeterObser
 	prior, found, err := loadSandboxMeterState(ctx, tx, obs.WorkspaceID, obs.SandboxID)
 	if err != nil {
 		return err
+	}
+	if obs.Start && found && prior.phase != "creating" {
+		return nil
 	}
 	ended := false
 	if obs.Phase != "terminated" && !SandboxHasRun(prior.phase) {

@@ -148,8 +148,8 @@ func TestASandboxSuspendedBeforeItsCreateSettlesIsKept(t *testing.T) {
 
 // A suspend that finishes after OpenSandbox answered that the sandbox runs, and
 // before bex settles the create from that answer, leaves the sandbox suspended:
-// the settle takes its slot back for no time and does not hide the suspension's
-// completion.
+// the settle charges it for nothing more (w6/535), takes its slot back for no
+// time and does not hide the suspension's completion.
 func TestASuspendJustBeforeTheCreateSettlesStands(t *testing.T) {
 	for how, settle := range map[string]func(f *readFixture, suspend func()){
 		"the create's answer": func(f *readFixture, suspend func()) { f.during.created = suspend; f.run() },
@@ -162,16 +162,26 @@ func TestASuspendJustBeforeTheCreateSettlesStands(t *testing.T) {
 			_, sb, _, _ := f.createBody(t, g.ID, "")
 			ran := f.startsUnanswered(t, sb.ID)
 			f.pass(200 * time.Millisecond)
+			var stopped metered
 			settle(f, func() {
 				f.suspends(t, sb)
+				stopped = f.metered(t, sb.ID)
 				f.pass(50 * time.Millisecond)
 			})
+			f.want(t, "after the settle", sb.ID, stopped)
+			// It ran 200 ms from the read that first saw it, and the suspend's writes.
+			if stopped.open || stopped.charged < 200*time.Millisecond || stopped.charged > 250*time.Millisecond {
+				t.Errorf("meter once it was suspended = %+v, want the 200 ms it ran and no interval open", stopped)
+			}
 			if r := f.record(t, sb.ID); r.CreatingUntil != nil || r.TerminatedAt != nil {
 				t.Errorf("record = %+v, want its create settled and it live", r)
 			}
 			if m := f.member(t, sb.ID); m.LeaseUntil != nil {
 				t.Errorf("binding = %+v, want no slot held", m)
 			}
+			f.pass(MeterInterval)
+			f.poll()
+			f.want(t, "after the next poll", sb.ID, stopped)
 			f.sweeps()
 			want := []string{LifecycleCreated, LifecycleReady, LifecycleSuspending, LifecycleSuspended}
 			if got, ready := f.timeline(t, sb.ID); !slices.Equal(got, want) || !ready.Equal(ran) {
@@ -242,5 +252,51 @@ func TestASandboxThatStopsBeforeItsCreateSettlesStaysStopped(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// An agent session's create answers its sandbox running once more after it
+// ended meanwhile: that charges it for nothing.
+func TestAnAgentCreatesAnswerDoesNotReopenAStoppedSandbox(t *testing.T) {
+	f := newReadFixture(t)
+	var stopped metered
+	f.during.created = func() {
+		f.poll()
+		f.pass(9 * time.Second)
+		f.end("os-new-1")
+		stopped = f.metered(t, "os-new-1")
+	}
+	if _, err := f.svc.createResolved(context.Background(), f.ws, "node", f.svc.Templates["node"], DefaultPlan, 0,
+		&NetworkPolicy{Default: NetworkPolicyDenyAll}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := (metered{phase: "terminated", charged: 10*time.Second + verbTime}); stopped != want {
+		t.Fatalf("meter once it ended = %+v, want %+v", stopped, want)
+	}
+	f.want(t, "after the create", "os-new-1", stopped)
+	f.pass(MeterInterval)
+	f.poll()
+	f.want(t, "after the next poll", "os-new-1", stopped)
+}
+
+// A create whose image takes a minute to pull is charged from its start,
+// whether or not the meter saw it being created.
+func TestASlowPullIsNotCharged(t *testing.T) {
+	for _, polled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("polled=%v", polled), func(t *testing.T) {
+			f := newReadFixture(t)
+			f.hold(t, 0, "")
+			_, sb, _, _ := f.createBody(t, "", "")
+			f.list(t, sb.ID)
+			if polled {
+				f.poll()
+			}
+			f.pass(time.Minute)
+			f.run()
+			f.want(t, "once it runs", sb.ID, metered{phase: "running", open: true})
+			f.pass(10 * time.Second)
+			f.poll()
+			f.want(t, "10 s later", sb.ID, metered{phase: "running", charged: 10 * time.Second, open: true})
+		})
 	}
 }

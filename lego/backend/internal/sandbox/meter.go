@@ -261,14 +261,30 @@ func storageRef(raw osSandbox) string {
 }
 
 // Observe records the phase a verb has just moved raw to, as of now. A phase
-// OpenSandbox answered is ObserveRead's. Metering failure is logged but never
-// changes an already-successful OpenSandbox lifecycle operation into an API
-// failure (which would invite a duplicate create or hide a successful stop).
+// OpenSandbox answered is ObserveRead's, and a create's is ObserveStart's.
+// Metering failure is logged but never changes an already-successful
+// OpenSandbox lifecycle operation into an API failure (which would invite a
+// duplicate create or hide a successful stop).
 func (m *Meter) Observe(ctx context.Context, raw osSandbox) {
 	if m == nil || m.Store == nil {
 		return
 	}
 	if obs, ok := meterObservation(raw, m.now()); ok {
+		m.record(ctx, obs)
+	}
+}
+
+// ObserveStart records raw, the row a create settles from, as of now. When the
+// sandbox was sampled since it started, that stands instead: a suspend that
+// finished since OpenSandbox answered the row would be undone, and the sandbox
+// charged until the next poll (w6/535). Dated when it started, in the
+// provider's whole seconds, the sample would charge time before that.
+func (m *Meter) ObserveStart(ctx context.Context, raw osSandbox) {
+	if m == nil || m.Store == nil {
+		return
+	}
+	if obs, ok := meterObservation(raw, m.now()); ok {
+		obs.Start = true
 		m.record(ctx, obs)
 	}
 }
