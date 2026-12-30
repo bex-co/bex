@@ -7,7 +7,7 @@ import {
   useBuildSources,
 } from "@/features/services/hooks/use-build-sources";
 import { useServiceNameDraft } from "@/features/services/hooks/use-service-name-draft";
-import { useSourceBranch } from "@/features/services/hooks/use-source-branch";
+import { useSourceBranchAndFolder } from "@/features/services/hooks/use-source-branch";
 import { useRepoRuntimeDetection } from "@/features/services/hooks/use-repo-runtime-detection";
 import type { RepoView } from "@/features/services/hooks/use-repos";
 import type { SourceTab } from "@/features/services/components/service-source-picker";
@@ -40,7 +40,6 @@ interface PlainFields {
   buildSourceStartCommand: string;
   buildSourceDockerCommand: string;
   registryCredentialId: string;
-  rootDir: string;
   dockerContext: string;
   planOverride: string | null;
   autoDeploy: boolean;
@@ -65,9 +64,9 @@ interface PlainFields {
  *
  * The coupled subsets keep their own hooks — the four build fields bound by the
  * runtime rule (useBuildRuntimeFields), the name/availability/suggestion chain
- * (useServiceNameDraft) and the branch bound to its repository
- * (useSourceBranch) — and this composes them into the single `NewServiceForm`
- * the submit rules read, so the page holds no field state.
+ * (useServiceNameDraft) and the branch and folder bound to their repository
+ * (useSourceBranchAndFolder) — and this composes them into the single
+ * `NewServiceForm` the submit rules read, so the page holds no field state.
  */
 export function useNewServiceForm(search: NewServiceSearch) {
   const catalog = useInstanceTypes();
@@ -85,7 +84,6 @@ export function useNewServiceForm(search: NewServiceSearch) {
     buildSourceStartCommand: "",
     buildSourceDockerCommand: "",
     registryCredentialId: "",
-    rootDir: "",
     dockerContext: "",
     planOverride: null,
     autoDeploy: true,
@@ -155,17 +153,14 @@ export function useNewServiceForm(search: NewServiceSearch) {
     selectedBuildSource,
   });
 
-  const { branch, setBranch, fillBranch } = useSourceBranch({
-    tab: fields.tab,
-    selectedRepo: fields.selectedRepo,
-    gitUrl: fields.gitUrl,
-  });
+  const { branch, setBranch, rootDir, setRootDir, fillFromPage } =
+    useSourceBranchAndFolder(fields);
 
   const detectedRuntime = useRepoRuntimeDetection({
     repo:
       fields.tab === "github" ? (fields.selectedRepo?.htmlUrl ?? null) : null,
     branch,
-    rootDir: fields.rootDir,
+    rootDir,
   });
   const setDetectedRuntime = build.setDetectedRuntime;
   useEffect(() => {
@@ -190,6 +185,7 @@ export function useNewServiceForm(search: NewServiceSearch) {
   const form: NewServiceForm = {
     ...fields,
     branch,
+    rootDir,
     selectedBuildSource,
     name: name.name,
     runtime: build.runtime,
@@ -246,7 +242,8 @@ export function useNewServiceForm(search: NewServiceSearch) {
     form,
     set,
     setBranch,
-    fillBranch,
+    setRootDir,
+    fillFromPage,
     setTab,
     setServiceType,
     selectBuildSource,

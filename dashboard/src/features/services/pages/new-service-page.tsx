@@ -143,7 +143,8 @@ export function NewServicePage({
     form,
     set,
     setBranch,
-    fillBranch,
+    setRootDir,
+    fillFromPage,
     setTab,
     setServiceType,
     selectBuildSource,
@@ -291,7 +292,7 @@ export function NewServicePage({
           <ServiceSourceField
             form={form}
             set={set}
-            fillBranch={fillBranch}
+            fillFromPage={fillFromPage}
             setTab={setTab}
             selectBuildSource={selectBuildSource}
             buildSources={buildSources}
@@ -326,6 +327,7 @@ export function NewServicePage({
                 form={form}
                 set={set}
                 setBranch={setBranch}
+                setRootDir={setRootDir}
                 build={build}
                 shape={shape}
                 fieldErrors={fieldErrors}
@@ -489,7 +491,7 @@ function missingCommandFieldId(form: NewServiceForm, shape: BuildShape) {
 function ServiceSourceField({
   form,
   set,
-  fillBranch,
+  fillFromPage,
   setTab,
   selectBuildSource,
   buildSources,
@@ -500,7 +502,7 @@ function ServiceSourceField({
 }: {
   form: NewServiceForm;
   set: NewServiceFormState["set"];
-  fillBranch: NewServiceFormState["fillBranch"];
+  fillFromPage: NewServiceFormState["fillFromPage"];
   setTab: NewServiceFormState["setTab"];
   selectBuildSource: NewServiceFormState["selectBuildSource"];
   buildSources: NewServiceFormState["buildSources"];
@@ -532,10 +534,7 @@ function ServiceSourceField({
           }}
           gitUrl={form.gitUrl}
           onGitUrlChange={(gitUrl) => set({ gitUrl })}
-          onGitHubPage={(page) => {
-            fillBranch(page.repo, page.branch);
-            set((current) => ({ rootDir: current.rootDir || page.rootDir }));
-          }}
+          onGitHubPage={fillFromPage}
           // A static site has no image source (ADR029): omitting the
           // prop is what removes the Existing Image tab, same as the
           // Blueprint caller.
@@ -665,6 +664,7 @@ function ServiceBuildFields({
   form,
   set,
   setBranch,
+  setRootDir,
   build,
   shape,
   fieldErrors,
@@ -674,6 +674,7 @@ function ServiceBuildFields({
   form: NewServiceForm;
   set: NewServiceFormState["set"];
   setBranch: NewServiceFormState["setBranch"];
+  setRootDir: NewServiceFormState["setRootDir"];
   build: NewServiceFormState["build"];
   shape: BuildShape;
   fieldErrors: CreateFormErrors;
@@ -723,7 +724,7 @@ function ServiceBuildFields({
             optional
             mono
             value={form.rootDir}
-            onChange={(rootDir) => set({ rootDir })}
+            onChange={setRootDir}
             placeholder={t("services.createFieldRootDirPlaceholder")}
             description={t("services.createFieldRootDirHint")}
             error={fieldErrors.rootDir ? t(fieldErrors.rootDir) : undefined}

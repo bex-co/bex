@@ -373,6 +373,49 @@ describe("CreateBuildSourcePage", () => {
     );
   });
 
+  // w3-routine/329: Root Directory filled only while empty, so the first
+  // link's folder stayed for every later repository.
+  it("gives each repository its own link's folder, or none, and keeps a typed one across tabs", async () => {
+    mockCreate.mockResolvedValue({ id: "bds-new", name: "my-api" });
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage />);
+    await user.click(await screen.findByRole("tab", { name: /Public Git/i }));
+    const url = () => screen.getByLabelText("Repository URL");
+    const folder = () => screen.getByLabelText(/^Root Directory/);
+    const enter = async (value: string) => {
+      await user.clear(url());
+      await user.paste(value);
+      await user.tab();
+    };
+
+    await enter(
+      "https://github.com/vercel/next.js/tree/canary/examples/hello-world",
+    );
+    await waitFor(() => expect(folder()).toHaveValue("examples/hello-world"));
+    await enter(
+      "https://github.com/withastro/astro/tree/main/examples/minimal",
+    );
+    await waitFor(() => expect(folder()).toHaveValue("examples/minimal"));
+    await enter("https://github.com/octocat/Hello-World");
+    expect(folder()).toHaveValue("");
+
+    await user.type(folder(), "apps/web");
+    await user.click(screen.getByRole("tab", { name: /Existing Image/i }));
+    await user.click(screen.getByRole("tab", { name: /Public Git/i }));
+    expect(folder()).toHaveValue("apps/web");
+    await user.click(
+      screen.getByRole("button", { name: "Create Build Source" }),
+    );
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        git: expect.objectContaining({
+          repoUrl: "https://github.com/octocat/Hello-World",
+          rootDir: "apps/web",
+        }),
+      }),
+    );
+  });
+
   // w2/m863: Render looks a typed branch up before it creates, refuses one
   // the repository lacks, and saves the repository's spelling.
   it("refuses a branch the repository lacks, then creates with the repository's spelling", async () => {

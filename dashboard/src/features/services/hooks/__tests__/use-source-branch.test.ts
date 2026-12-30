@@ -1,7 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { RepoView } from "@/features/services/hooks/use-repos";
-import { useSourceBranch } from "@/features/services/hooks/use-source-branch";
+import {
+  useSourceBranch,
+  useSourceBranchAndFolder,
+} from "@/features/services/hooks/use-source-branch";
 
 type Source = Parameters<typeof useSourceBranch>[0];
 
@@ -169,5 +172,79 @@ describe("useSourceBranch on the Public Git tab", () => {
     expect(form.branch()).toBe("feature/x");
     form.to(git("https://github.com/acme/other"));
     expect(form.branch()).toBe("");
+  });
+});
+
+describe("useSourceBranchAndFolder", () => {
+  const URL = "https://github.com/acme/app";
+
+  function renderFolder(initial: Source) {
+    const { result, rerender } = renderHook(useSourceBranchAndFolder, {
+      initialProps: initial,
+    });
+    return {
+      fields: () => [result.current.branch, result.current.rootDir],
+      typeFolder: (rootDir: string) =>
+        act(() => result.current.setRootDir(rootDir)),
+      typeBranch: (branch: string) =>
+        act(() => result.current.setBranch(branch)),
+      read: (repo: string, branch: string, rootDir: string) =>
+        act(() =>
+          result.current.fillFromPage({ repo, branch, rootDir, file: false }),
+        ),
+      to: rerender,
+    };
+  }
+
+  it("drops a typed folder with its picked repository, and keeps it for the same one", () => {
+    const form = renderFolder({ ...GITHUB, selectedRepo: OLD });
+    expect(form.fields()).toEqual(["master", ""]);
+    form.typeFolder("apps/web");
+    form.to({ ...GITHUB, selectedRepo: { ...OLD } });
+    expect(form.fields()).toEqual(["master", "apps/web"]);
+
+    form.to({ ...GITHUB, selectedRepo: NEW });
+    expect(form.fields()).toEqual(["main", ""]);
+    form.to({ ...GITHUB, selectedRepo: OLD });
+    expect(form.fields()).toEqual(["master", ""]);
+  });
+
+  it("keeps a typed folder through a change of tab, and never gives it to the other tab's repository", () => {
+    const form = renderFolder(git(URL));
+    form.typeFolder("apps/web");
+    form.to({ ...GITHUB, gitUrl: URL, selectedRepo: NEW });
+    expect(form.fields()).toEqual(["main", ""]);
+    form.to({ ...git(URL), tab: "image" });
+    expect(form.fields()).toEqual(["", ""]);
+    form.to(git(`${URL}.git`));
+    expect(form.fields()).toEqual(["", "apps/web"]);
+  });
+
+  it("takes a link's folder, or its lack of one, over what was typed before the link", () => {
+    const form = renderFolder(git(URL));
+    form.typeFolder("apps/web");
+    form.to(git(`${URL}/tree/dev/apps/api`));
+    form.to(git(URL));
+    form.read(URL, "dev", "apps/api");
+    expect(form.fields()).toEqual(["dev", "apps/api"]);
+
+    form.to(git(`${URL}/tree/dev`));
+    form.to(git(URL));
+    form.read(URL, "dev", "");
+    expect(form.fields()).toEqual(["dev", ""]);
+  });
+
+  it("keeps the one field typed while a link was read, and fills the other", () => {
+    const form = renderFolder(git(`${URL}/tree/dev/apps/api`));
+    form.to(git(URL));
+    form.typeFolder("apps/web");
+    form.read(URL, "dev", "apps/api");
+    expect(form.fields()).toEqual(["dev", "apps/web"]);
+
+    form.to(git(`${URL}/tree/next/apps/api`));
+    form.to(git(URL));
+    form.typeBranch("mine");
+    form.read(URL, "next", "apps/api");
+    expect(form.fields()).toEqual(["mine", "apps/api"]);
   });
 });

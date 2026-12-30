@@ -56,7 +56,7 @@ import {
   type SourceTab,
 } from "@/features/services/components/service-source-picker";
 import { useServices } from "@/features/services/hooks/use-services";
-import { useSourceBranch } from "@/features/services/hooks/use-source-branch";
+import { useSourceBranchAndFolder } from "@/features/services/hooks/use-source-branch";
 import { buildFilterPatternError } from "@/features/services/lib/build-settings-validation";
 import {
   RUNTIME_COMMANDS,
@@ -91,8 +91,8 @@ export interface CreateBuildSourcePageProps {
   initialProjectId?: string;
 }
 
-/** The form's own state: Branch follows the source (useSourceBranch). */
-type FormFields = Omit<CreateBuildSourceFormState, "branch">;
+/** The form's own state, without what follows its source (useSourceBranchAndFolder). */
+type FormFields = Omit<CreateBuildSourceFormState, "branch" | "rootDir">;
 
 function initialFormFields(initialProjectId?: string): FormFields {
   return {
@@ -105,7 +105,6 @@ function initialFormFields(initialProjectId?: string): FormFields {
     projectId: initialProjectId ?? null,
     runtime: "node",
     buildCommand: "",
-    rootDir: "",
     dockerfilePath: "",
     dockerContext: "",
     gitRegistryCredentialId: "",
@@ -153,8 +152,9 @@ export function CreateBuildSourcePage({
   const [fields, setFields] = useState(() =>
     initialFormFields(initialProjectId),
   );
-  const { branch, setBranch, fillBranch } = useSourceBranch(fields);
-  const form: CreateBuildSourceFormState = { ...fields, branch };
+  const { branch, setBranch, rootDir, setRootDir, fillFromPage } =
+    useSourceBranchAndFolder(fields);
+  const form: CreateBuildSourceFormState = { ...fields, branch, rootDir };
   const [nameTouched, setNameTouched] = useState(false);
   const [editingSource, setEditingSource] = useState(false);
 
@@ -428,12 +428,7 @@ export function CreateBuildSourcePage({
                     patch({ gitUrl });
                     maybeAutofillName(gitUrl);
                   }}
-                  onGitHubPage={(page) => {
-                    fillBranch(page.repo, page.branch);
-                    patch((current) => ({
-                      rootDir: current.rootDir || page.rootDir,
-                    }));
-                  }}
+                  onGitHubPage={fillFromPage}
                   image={{
                     value: form.imageUrl,
                     onChange: (imageUrl) => {
@@ -625,7 +620,7 @@ export function CreateBuildSourcePage({
                 optional
                 mono
                 value={form.rootDir}
-                onChange={(rootDir) => patch({ rootDir })}
+                onChange={setRootDir}
                 placeholder={t("services.createFieldRootDirPlaceholder")}
                 description={t("services.createFieldRootDirHint")}
                 error={fieldErrors.rootDir ? t(fieldErrors.rootDir) : undefined}

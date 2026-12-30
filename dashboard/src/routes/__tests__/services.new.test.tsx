@@ -2568,6 +2568,52 @@ describe("NewServicePage Branch check (w2/m863)", () => {
     expect(refBranch).toHaveBeenCalledTimes(1);
   });
 
+  // w3-routine/329: Root Directory filled only while empty, so the first
+  // link's folder stayed for every later repository, on both Git tabs.
+  it("gives each repository its own link's folder, or none", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("tab", { name: /Public Git URL/i }),
+    );
+    const url = screen.getByPlaceholderText("https://github.com/you/your-repo");
+    const enter = async (value: string) => {
+      await user.clear(url);
+      await user.paste(value);
+      await user.tab();
+    };
+    const folder = () => screen.getByLabelText(/^Root Directory/);
+
+    await user.click(url);
+    await enter(
+      "https://github.com/vercel/next.js/tree/canary/examples/hello-world",
+    );
+    await waitFor(() => expect(folder()).toHaveValue("examples/hello-world"));
+
+    await enter(
+      "https://github.com/withastro/astro/tree/main/examples/minimal",
+    );
+    await waitFor(() => expect(folder()).toHaveValue("examples/minimal"));
+    expect(screen.getByLabelText(/^Branch/)).toHaveValue("main");
+
+    await enter("https://github.com/octocat/Hello-World");
+    expect(folder()).toHaveValue("");
+
+    await enter(
+      "https://github.com/withastro/astro/tree/main/examples/minimal",
+    );
+    await waitFor(() => expect(folder()).toHaveValue("examples/minimal"));
+    await user.click(screen.getByRole("tab", { name: "GitHub" }));
+    await pickRepo(user);
+    expect(folder()).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ repo: REPO.cloneUrl, rootDir: undefined }),
+      ),
+    );
+  });
+
   it("drops a pasted page's branch when the URL changed before it was read", async () => {
     let answer: (branch: string) => void = () => {};
     refBranch.mockReturnValueOnce(

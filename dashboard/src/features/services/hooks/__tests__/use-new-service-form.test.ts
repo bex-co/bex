@@ -104,7 +104,7 @@ describe("useNewServiceForm runtime detection", () => {
     expect(result.current.form.buildCommand).toBe("go build -o app .");
     expect(result.current.form.startCommand).toBe("./app");
 
-    act(() => result.current.set({ rootDir: "services/python" }));
+    act(() => result.current.setRootDir("services/python"));
     await waitFor(() => expect(result.current.form.runtime).toBe("python"));
     expect(result.current.form.buildCommand).toBe(
       "pip install -r requirements.txt",
@@ -117,7 +117,7 @@ describe("useNewServiceForm runtime detection", () => {
     await waitFor(() => expect(result.current.form.runtime).toBe("go"));
 
     act(() => result.current.build.setRuntime("ruby"));
-    act(() => result.current.set({ rootDir: "services/python" }));
+    act(() => result.current.setRootDir("services/python"));
     await waitFor(() =>
       expect(result.current.form.rootDir).toBe("services/python"),
     );
@@ -136,7 +136,7 @@ describe("useNewServiceForm runtime detection", () => {
       await waitFor(() => expect(result.current.form.runtime).toBe("go"));
 
       act(() => result.current.build[setter](customValue));
-      act(() => result.current.set({ rootDir: "services/python" }));
+      act(() => result.current.setRootDir("services/python"));
       await waitFor(() =>
         expect(result.current.form.rootDir).toBe("services/python"),
       );
@@ -169,7 +169,7 @@ describe("useNewServiceForm runtime detection", () => {
     await waitFor(() => expect(result.current.form.runtime).toBe("go"));
 
     detectionFailure = true;
-    act(() => result.current.set({ rootDir: "unknown" }));
+    act(() => result.current.setRootDir("unknown"));
     rerender();
     expect(result.current.form.runtime).toBe("go");
     expect(result.current.form.buildCommand).toBe("go build -o app .");
@@ -236,12 +236,8 @@ describe("useNewServiceForm source switch keeps Git-only Root Directory local", 
   it("omits the staged root from an image create and restores it on return", () => {
     const { result } = renderHook(() => useNewServiceForm({}));
     act(() => result.current.setTab("git"));
-    act(() =>
-      result.current.set({
-        gitUrl: "https://github.com/bex-co/bex",
-        rootDir: "examples/hello-go",
-      }),
-    );
+    act(() => result.current.set({ gitUrl: "https://github.com/bex-co/bex" }));
+    act(() => result.current.setRootDir("examples/hello-go"));
 
     act(() => result.current.setTab("image"));
     act(() =>
@@ -278,13 +274,8 @@ describe("useNewServiceForm Public Git Branch draft", () => {
       useNewServiceForm({ type: "static_site" }),
     );
     act(() => result.current.setTab("git"));
-    act(() =>
-      result.current.set({
-        gitUrl: URL,
-        rootDir: "examples/static-site",
-        publishPath: ".",
-      }),
-    );
+    act(() => result.current.set({ gitUrl: URL, publishPath: "." }));
+    act(() => result.current.setRootDir("examples/static-site"));
     act(() => result.current.setBranch(branch));
     return result;
   }
