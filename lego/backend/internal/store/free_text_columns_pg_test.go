@@ -203,7 +203,7 @@ var idText = map[string]string{
 	"agent_session_retained_images":        "base_image",
 	"agent_session_tool_outputs":           "field",
 	"agent_session_turns":                  "delivery_mode retention retention_cause started_by",
-	"agent_sessions":                       "delivery_mode failure_cause failure_reason_code pr_url review_head_ref takeover_head_ref",
+	"agent_sessions":                       "delivery_mode editor_opened_by failure_cause failure_reason_code pr_url review_head_ref takeover_head_ref",
 	"alert_email_streams":                  "event",
 	"alert_email_watermarks":               "key name",
 	"app_router_names":                     "router",

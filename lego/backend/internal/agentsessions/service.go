@@ -67,11 +67,12 @@ type Store interface {
 	// Resume's editor sandbox (ADR054 D8): a finished session with none goes
 	// to resuming, binds the sandbox the start made, and settles back to its
 	// finished phase with it; one whose sandbox is still up keeps it. One whose
-	// sandbox is closing begins with that sandbox's id.
-	BeginAgentSessionEditorStart(ctx context.Context, id, closing string) (store.AgentSession, error)
+	// sandbox is closing begins with that sandbox's id. Both name the member
+	// the sandbox is opened for.
+	BeginAgentSessionEditorStart(ctx context.Context, id, closing, openedBy string) (store.AgentSession, error)
 	BindAgentSessionEditorSandbox(ctx context.Context, id, sandboxID string) (store.AgentSession, error)
 	SettleAgentSessionEditorStart(ctx context.Context, id string) (store.AgentSession, error)
-	KeepAgentSessionSandboxForEditor(ctx context.Context, id, sandboxID string) (store.AgentSession, error)
+	KeepAgentSessionSandboxForEditor(ctx context.Context, id, sandboxID, openedBy string) (store.AgentSession, error)
 	// SetAgentSessionCanceled terminalizes Cancel with a CAS + turn timing fact.
 	SetAgentSessionCanceled(context.Context, string) (store.AgentSession, store.TerminalTurnFact, error)
 	// Archive (ADR065 D1): the orthogonal list-state flag; never touches phase.
@@ -99,6 +100,9 @@ type Store interface {
 	// EndMemberAgentTurns ends as failed the turn of every session in the
 	// workspace that is starting or running for one of starters.
 	EndMemberAgentTurns(ctx context.Context, workspaceID string, starters []string, failure store.AgentSessionFailure) ([]store.EndedAgentTurn, error)
+	// EndMemberAgentEditors ends the members' open shells in the workspace's
+	// session sandboxes, and the editor sandboxes opened for them.
+	EndMemberAgentEditors(ctx context.Context, workspaceID string, members []string) ([]string, error)
 	DeleteAgentSession(context.Context, string) error
 	// Parent and child sessions (ADR102): a whole tree, the descendant check,
 	// the sessions a cancel must cancel, the recorded cancel cause, and the

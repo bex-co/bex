@@ -537,6 +537,9 @@ func (s *PGStore) CleanupAccountSubject(ctx context.Context, subject, marker str
 			`UPDATE agent_automations SET app_subject = $2 WHERE app_subject = $1`,
 			`UPDATE agent_sessions SET created_by = $2 WHERE created_by = $1`,
 			`UPDATE agent_session_turns SET started_by = $2 WHERE started_by = $1`,
+			// Not the marker: a sandbox opened for no member's editor gets no
+			// Git credential unless someone is logged in to it (ADR054 D8).
+			`UPDATE agent_sessions SET editor_opened_by = '' WHERE editor_opened_by = $1 AND $2 <> ''`,
 			// Each data-use acknowledgement the account gave keeps its time and
 			// agent and names the marker (w9/m1018). A workspace's acks are a
 			// jsonb object of {at, by}; only a row naming the subject is

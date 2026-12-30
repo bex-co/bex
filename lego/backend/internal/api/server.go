@@ -1605,7 +1605,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 	agentSessionsSvc.Completer = agentCompleter
 	agentCompleter.Waits = agentSessionsSvc
 	agentCompleter.IdleTimeouts = agentsessions.IdleTimeouts{Service: agentSessionsSvc}
-	// A membership exit ends the sessions the member started (w5/186).
+	// A membership exit, and a role that may start none, end the member's turns.
 	memberExit := agentsessions.MemberExit{Service: agentSessionsSvc}
 	membersSvc.Sessions = memberExit
 	accountSvc.Members = members.AccountOffboarder{

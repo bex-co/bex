@@ -822,11 +822,12 @@ func (f *fakeStore) editorWrite(id string, guard func(store.AgentSession) bool, 
 	f.rows[id] = row
 	return row, nil
 }
-func (f *fakeStore) BeginAgentSessionEditorStart(_ context.Context, id, closing string) (store.AgentSession, error) {
+func (f *fakeStore) BeginAgentSessionEditorStart(_ context.Context, id, closing, openedBy string) (store.AgentSession, error) {
 	return f.editorWrite(id, func(r store.AgentSession) bool {
 		return (r.Phase == PhaseCompleted || r.Phase == PhaseFailed) && r.SandboxID == closing && r.ArchivedAt == nil
 	}, func(r *store.AgentSession) {
 		r.Phase, r.Status, r.SandboxID, r.EditorSandboxID = PhaseResuming, "resuming", "", closing
+		r.EditorOpenedBy = openedBy
 	})
 }
 func (f *fakeStore) BindAgentSessionEditorSandbox(_ context.Context, id, sandboxID string) (store.AgentSession, error) {
@@ -846,10 +847,10 @@ func (f *fakeStore) SettleAgentSessionEditorStart(_ context.Context, id string) 
 		}
 	})
 }
-func (f *fakeStore) KeepAgentSessionSandboxForEditor(_ context.Context, id, sandboxID string) (store.AgentSession, error) {
+func (f *fakeStore) KeepAgentSessionSandboxForEditor(_ context.Context, id, sandboxID, openedBy string) (store.AgentSession, error) {
 	return f.editorWrite(id, func(r store.AgentSession) bool {
 		return r.SandboxID == sandboxID && sandboxID != "" && (r.Phase == PhaseCompleted || r.Phase == PhaseFailed) && r.ArchivedAt == nil
-	}, func(r *store.AgentSession) { r.EditorSandboxID = r.SandboxID })
+	}, func(r *store.AgentSession) { r.EditorSandboxID, r.EditorOpenedBy = r.SandboxID, openedBy })
 }
 func (f *fakeStore) SetAgentSessionCanceled(_ context.Context, id string) (store.AgentSession, store.TerminalTurnFact, error) {
 	row, ok := f.rows[id]
@@ -953,6 +954,9 @@ func (f *fakeStore) RecordAgentSessionDispatch(_ context.Context, id, sandboxID,
 	return row, nil
 }
 func (f *fakeStore) EndMemberAgentTurns(context.Context, string, []string, store.AgentSessionFailure) ([]store.EndedAgentTurn, error) {
+	return nil, nil
+}
+func (f *fakeStore) EndMemberAgentEditors(context.Context, string, []string) ([]string, error) {
 	return nil, nil
 }
 func (f *fakeStore) FinalizeAgentSession(_ context.Context, id, phase, headSHA, deliveryNote, failureReason string) (store.AgentSession, store.TerminalTurnFact, error) {

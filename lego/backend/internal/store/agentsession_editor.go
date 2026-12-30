@@ -16,7 +16,11 @@ limitations under the License.
 
 package store
 
-import "context"
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
 
 // EditorSandbox reports whether the session's sandbox is the one Resume
 // started, or kept, for a person's editor (w6/m564, ADR054 D8).
@@ -25,18 +29,18 @@ func (s AgentSession) EditorSandbox() bool {
 }
 
 // BeginAgentSessionEditorStart takes a completed or failed session to
-// resuming, the phase it reads while Resume starts a sandbox for a person's
-// editor. closing is the sandbox the session still names although it no longer
+// resuming, the phase it reads while Resume starts a sandbox for the editor of
+// openedBy, a member. closing is the sandbox the session still names although it no longer
 // runs, "" for none: the session stops naming it, and editor_sandbox_id holds
 // it until it is ended (ClearAgentSessionSandbox) or the start settles without
 // a sandbox, which gives it back. ErrNotFound when the session is no longer in
 // that state: a turn began, a start already runs, its sandbox changed, or it
 // was archived or canceled.
-func (s *PGStore) BeginAgentSessionEditorStart(ctx context.Context, id, closing string) (AgentSession, error) {
+func (s *PGStore) BeginAgentSessionEditorStart(ctx context.Context, id, closing, openedBy string) (AgentSession, error) {
 	return s.updateAgentSession(ctx, `
-		UPDATE agent_sessions SET phase='resuming', status='resuming', sandbox_id='', editor_sandbox_id=$2, updated_at=now()
+		UPDATE agent_sessions SET phase='resuming', status='resuming', sandbox_id='', editor_sandbox_id=$2, editor_opened_by=$3, updated_at=now()
 		WHERE id=$1 AND phase IN ('completed','failed') AND sandbox_id=$2 AND archived_at IS NULL
-		RETURNING `+agentSessionColumns, id, closing)
+		RETURNING `+agentSessionColumns, id, closing, openedBy)
 }
 
 // BindAgentSessionEditorSandbox records the sandbox an editor start made, on
@@ -50,32 +54,77 @@ func (s *PGStore) BindAgentSessionEditorSandbox(ctx context.Context, id, sandbox
 		RETURNING `+agentSessionColumns, id, sandboxID)
 }
 
-// SettleAgentSessionEditorStart returns a resuming session to the terminal
-// phase it was resumed from, keeping whatever sandbox it has: failed when it
-// carries a failure reason (a completed turn records none), else completed. A
-// start that bound none gives back the closing sandbox it began from, unless
-// that one was ended, so work only it holds is still the session's to save.
-// updated_at, the idle clock, starts now. ErrNotFound when it is not resuming.
+// settleEditorStartSQL returns resuming sessions to the terminal phase they were
+// resumed from, keeping whatever sandbox they have: failed when one carries a
+// failure reason (a completed turn records none), else completed. A start that
+// bound none gives back the closing sandbox it began from, unless that one was
+// ended, so work only it holds is still the session's to save. updated_at, the
+// idle clock, starts now.
+const settleEditorStartSQL = `
+	UPDATE agent_sessions
+	SET phase = CASE WHEN failure_reason <> '' THEN 'failed' ELSE 'completed' END,
+	    status = CASE WHEN failure_reason <> '' THEN 'failed' ELSE 'completed' END,
+	    sandbox_id = CASE WHEN sandbox_id = '' THEN editor_sandbox_id ELSE sandbox_id END,
+	    updated_at = now()
+	WHERE phase = 'resuming'`
+
+// SettleAgentSessionEditorStart settles the start of an editor's sandbox
+// (settleEditorStartSQL). ErrNotFound when the session is not resuming.
 func (s *PGStore) SettleAgentSessionEditorStart(ctx context.Context, id string) (AgentSession, error) {
-	return s.updateAgentSession(ctx, `
-		UPDATE agent_sessions
-		SET phase = CASE WHEN failure_reason <> '' THEN 'failed' ELSE 'completed' END,
-		    status = CASE WHEN failure_reason <> '' THEN 'failed' ELSE 'completed' END,
-		    sandbox_id = CASE WHEN sandbox_id = '' THEN editor_sandbox_id ELSE sandbox_id END,
-		    updated_at=now()
-		WHERE id=$1 AND phase='resuming'
-		RETURNING `+agentSessionColumns, id)
+	return s.updateAgentSession(ctx, settleEditorStartSQL+` AND id=$1 RETURNING `+agentSessionColumns, id)
 }
 
 // KeepAgentSessionSandboxForEditor marks a finished session's live sandbox as
-// opened for an editor and restarts its idle clock, the Resume of a session
+// opened for the editor of openedBy, a member, and restarts its idle clock, the Resume of a session
 // whose sandbox is still up. ErrNotFound when the session no longer has that
 // sandbox in a completed or failed phase, or was archived.
-func (s *PGStore) KeepAgentSessionSandboxForEditor(ctx context.Context, id, sandboxID string) (AgentSession, error) {
+func (s *PGStore) KeepAgentSessionSandboxForEditor(ctx context.Context, id, sandboxID, openedBy string) (AgentSession, error) {
 	return s.updateAgentSession(ctx, `
-		UPDATE agent_sessions SET editor_sandbox_id=sandbox_id, updated_at=now()
+		UPDATE agent_sessions SET editor_sandbox_id=sandbox_id, editor_opened_by=$3, updated_at=now()
 		WHERE id=$1 AND sandbox_id=$2 AND sandbox_id <> '' AND phase IN ('completed','failed') AND archived_at IS NULL
-		RETURNING `+agentSessionColumns, id, sandboxID)
+		RETURNING `+agentSessionColumns, id, sandboxID, openedBy)
+}
+
+// EndMemberAgentEditors ends what members have open in the sandboxes of
+// workspaceID's sessions, and returns the sessions whose editor sandbox was
+// opened for one of them.
+//
+//   - Their open shells (an SSH login, a Terminal) count as ended from now, so
+//     they admit no Git mint and hold no sandbox open. The gateway closes the
+//     shells themselves at its next authorization check.
+//   - An editor sandbox opened for them is nobody's (AgentSession.EditorOpenedBy).
+//     The session keeps it, so its close still saves undelivered work, and a
+//     colleague's Resume makes it theirs.
+//   - A start still under way for them settles: one that has bound no sandbox
+//     ends the one it makes.
+func (s *PGStore) EndMemberAgentEditors(ctx context.Context, workspaceID string, members []string) ([]string, error) {
+	var sessionIDs []string
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE ssh_sessions l SET ended_at = now(), result = 'revoked'
+			FROM agent_sessions s
+			WHERE s.id = l.service_id AND s.workspace_id = $1 AND l.subject = ANY($2)
+			  AND l.ended_at IS NULL AND l.transport IN ($3, $4)`,
+			workspaceID, members, SSHTransportSSH, SSHTransportWebShell); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, settleEditorStartSQL+` AND workspace_id = $1 AND editor_opened_by = ANY($2)`, workspaceID, members); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+			UPDATE agent_sessions SET editor_opened_by = ''
+			WHERE workspace_id = $1 AND editor_opened_by = ANY($2)
+			RETURNING id`, workspaceID, members)
+		if err != nil {
+			return err
+		}
+		sessionIDs, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	if err != nil {
+		return nil, classify("agent session", err)
+	}
+	return sessionIDs, nil
 }
 
 func (s *PGStore) updateAgentSession(ctx context.Context, sql string, args ...any) (AgentSession, error) {

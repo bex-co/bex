@@ -261,9 +261,13 @@ type AgentSession struct {
 	// On a resuming session with no sandbox it is the closing one the start
 	// began from (BeginAgentSessionEditorStart).
 	EditorSandboxID string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	CanceledAt      *time.Time
+	// EditorOpenedBy is the member EditorSandboxID was started or kept for.
+	// Empty once that member may start no more turns (EndMemberAgentEditors),
+	// and on a sandbox opened before it was recorded.
+	EditorOpenedBy string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	CanceledAt     *time.Time
 	// ArchivedAt is the ADR065 D1 archive flag: LIST-state, orthogonal to phase.
 	// NULL ⇒ the session is in the working set; set ⇒ it is archived (hidden from
 	// the default list, mutation verbs refused) but still viewable.
@@ -445,7 +449,7 @@ const agentSessionColumns = `id, workspace_id, repo, branch, agent_config, sandb
 	failure_reason, failure_reason_code, created_at, updated_at, canceled_at,
 	archived_at, title, tags, max_spend_microusd, secret_names, coalesce(automation_id, ''),
 	coalesce(parent_session_id, ''), coalesce(root_session_id, ''), depth, created_by, takeover_pr_number, takeover_head_ref,
-	applied_secrets, pr_state, pr_state_at, environment_build_id, failure_cause, sandbox_wait_since, editor_sandbox_id,
+	applied_secrets, pr_state, pr_state_at, environment_build_id, failure_cause, sandbox_wait_since, editor_sandbox_id, editor_opened_by,
 	pr_auto_merge, pr_merge_queued, review_pr_number, review_head_ref, review_fork_sha`
 
 func scanAgentSession(row pgx.Row) (AgentSession, error) {
@@ -462,7 +466,7 @@ func agentSessionDest(s *AgentSession) []any {
 		&s.Turns, &s.DeliveryMode, &s.DeliveryNote, &s.FailureReason, &s.FailureReasonCode,
 		&s.CreatedAt, &s.UpdatedAt, &s.CanceledAt, &s.ArchivedAt, &s.Title, &s.Tags, &s.MaxSpendMicroUSD, &s.SecretNames, &s.AutomationID,
 		&s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.CreatedBy, &s.TakeoverPR, &s.TakeoverHeadRef,
-		&s.AppliedSecrets, &s.PRState, &s.PRStateAt, &s.EnvironmentBuildID, &s.FailureCause, &s.SandboxWaitSince, &s.EditorSandboxID,
+		&s.AppliedSecrets, &s.PRState, &s.PRStateAt, &s.EnvironmentBuildID, &s.FailureCause, &s.SandboxWaitSince, &s.EditorSandboxID, &s.EditorOpenedBy,
 		&s.PRAutoMerge, &s.PRMergeQueued, &s.ReviewPR, &s.ReviewCheckoutRef, &s.ReviewForkSHA}
 }
 
@@ -1607,25 +1611,38 @@ const startedByAnySQL = `COALESCE(NULLIF(t.started_by, ''), s.created_by) = ANY(
 // in workspaceID that is starting or running for one of starters
 // (AgentSessionTurn.StartedBy), and returns what it ended. Only the turn ends:
 // the session takes the next message. A session that resume is starting a
-// sandbox for (resuming) runs no turn, so it is left alone.
+// sandbox for (resuming) runs no turn: EndMemberAgentEditors ends that.
 //
 // Each session is decided again under its row lock, in a transaction of its
-// own, so a turn someone else started since the list is never ended. The first
-// failure stops the pass and is returned with what was ended before it; a
-// repeat ends the rest.
+// own, so a turn someone else started since the list is never ended. The list
+// is read again until it is empty: a turn may start a child until its own end
+// commits, and none after it (lockParentLineage). The first failure stops the
+// pass and is returned with what was ended before it; a repeat ends the rest.
 func (s *PGStore) EndMemberAgentTurns(ctx context.Context, workspaceID string, starters []string, failure AgentSessionFailure) ([]EndedAgentTurn, error) {
-	rows, err := s.Pool.Query(ctx, `
-		SELECT s.id FROM agent_sessions s
-		LEFT JOIN agent_session_turns t ON t.session_id = s.id AND t.turn = s.turns
-		WHERE s.workspace_id = $1 AND s.phase IN ('creating','running','redispatching') AND `+startedByAnySQL+`
-		ORDER BY s.id`, workspaceID, starters)
-	if err != nil {
-		return nil, err
+	var ended []EndedAgentTurn
+	for {
+		rows, err := s.Pool.Query(ctx, `
+			SELECT s.id FROM agent_sessions s
+			LEFT JOIN agent_session_turns t ON t.session_id = s.id AND t.turn = s.turns
+			WHERE s.workspace_id = $1 AND s.phase IN ('creating','running','redispatching') AND `+startedByAnySQL+`
+			ORDER BY s.id`, workspaceID, starters)
+		if err != nil {
+			return ended, err
+		}
+		sessionIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || len(sessionIDs) == 0 {
+			return ended, err
+		}
+		pass, err := s.endAgentTurns(ctx, sessionIDs, starters, failure)
+		ended = append(ended, pass...)
+		if err != nil {
+			return ended, err
+		}
 	}
-	sessionIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
+}
+
+// endAgentTurns is one pass of EndMemberAgentTurns over the sessions it listed.
+func (s *PGStore) endAgentTurns(ctx context.Context, sessionIDs, starters []string, failure AgentSessionFailure) ([]EndedAgentTurn, error) {
 	var ended []EndedAgentTurn
 	for _, id := range sessionIDs {
 		var one EndedAgentTurn

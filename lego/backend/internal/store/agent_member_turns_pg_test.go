@@ -20,6 +20,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // A colleague's turn begun while the end of a member's turns waits for the
@@ -44,27 +46,13 @@ func TestPGEndMemberAgentTurnsSparesATurnBegunMeanwhile(t *testing.T) {
 	if _, err := tx.Exec(ctx, `INSERT INTO agent_session_turns (session_id, turn, prompt, delivery_mode, started_by) VALUES ($1, 2, 'two', 'redispatch', 'bob')`, row.ID); err != nil {
 		t.Fatal(err)
 	}
-	type result struct {
-		ended []EndedAgentTurn
-		err   error
-	}
-	done := make(chan result, 1)
-	end := func(starter string) result {
+	done := make(chan memberTurnsEnd, 1)
+	end := func(starter string) memberTurnsEnd {
 		ended, err := s.EndMemberAgentTurns(ctx, tenant.ID, []string{starter}, AgentSessionFailure{Reason: "stopped", Code: "STOPPED"})
-		return result{ended, err}
+		return memberTurnsEnd{ended, err}
 	}
 	go func() { done <- end("alice") }()
-	for waiting := false; !waiting; {
-		select {
-		case got := <-done:
-			t.Fatalf("the end did not wait for the session's lock: %+v", got)
-		case <-time.After(10 * time.Millisecond):
-		}
-		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))`, tx.Conn().PgConn().PID()).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-	}
+	waitBehind(ctx, t, s, tx, done)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +61,71 @@ func TestPGEndMemberAgentTurnsSparesATurnBegunMeanwhile(t *testing.T) {
 	}
 	if got := end("bob"); got.err != nil || len(got.ended) != 1 || got.ended[0].Session.Phase != "failed" || got.ended[0].Session.FailureReasonCode != "STOPPED" || got.ended[0].Fact.Turn != 2 {
 		t.Fatalf("ended %+v / %v, want bob's turn 2", got.ended, got.err)
+	}
+}
+
+// memberTurnsEnd is what EndMemberAgentTurns answered.
+type memberTurnsEnd struct {
+	ended []EndedAgentTurn
+	err   error
+}
+
+// waitBehind returns once the end that answers on done waits for a lock that tx
+// holds.
+func waitBehind(ctx context.Context, t *testing.T, s *PGStore, tx pgx.Tx, done <-chan memberTurnsEnd) {
+	t.Helper()
+	for waiting := false; !waiting; {
+		select {
+		case got := <-done:
+			t.Fatalf("the end did not wait for the lock: %+v", got)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))`, tx.Conn().PgConn().PID()).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A child that a turn starts while the turn is being ended ends with it, though
+// the list the end began from did not hold it.
+func TestPGEndMemberAgentTurnsEndsAChildStartedMeanwhile(t *testing.T) {
+	s, _, tenant := agentSessionPGStore(t, "end-member-child")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	parent, err := s.CreateAgentSession(ctx, AgentSession{WorkspaceID: tenant.ID, InitialPrompt: "one", CreatedBy: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := lockParentLineage(ctx, tx, tenant.ID, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan memberTurnsEnd, 1)
+	go func() {
+		ended, err := s.EndMemberAgentTurns(ctx, tenant.ID, []string{"alice"}, AgentSessionFailure{Reason: "stopped", Code: "STOPPED"})
+		done <- memberTurnsEnd{ended, err}
+	}()
+	waitBehind(ctx, t, s, tx, done)
+	child := "ags-child-" + tenant.ID
+	if _, err := tx.Exec(ctx, `INSERT INTO agent_sessions (id, workspace_id, repo, branch, phase, turns, parent_session_id, root_session_id, depth, created_by)
+		VALUES ($1, $2, '', '', 'creating', 1, $3, $3, 1, 'alice')`, child, tenant.ID, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || len(got.ended) != 2 {
+		t.Fatalf("ended %d turns / %v, want the parent's and the child's", len(got.ended), got.err)
+	}
+	for _, id := range []string{parent.ID, child} {
+		if row, err := s.GetAgentSession(ctx, id); err != nil || row.Phase != "failed" {
+			t.Errorf("session %s = %s / %v, want its turn ended", id, row.Phase, err)
+		}
 	}
 }
 

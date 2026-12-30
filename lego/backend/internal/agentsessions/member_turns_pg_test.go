@@ -26,8 +26,10 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/github"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -373,4 +375,253 @@ func TestATurnEndedWhileStartingKeepsTheWorkBeforeIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A turn whose sandbox is still being made ends too: the sandbox its dispatch
+// then makes is ended, and no agent runs for the member.
+func TestEndMemberTurnsEndsASessionStillBeingCreated(t *testing.T) {
+	e := newQueueEnv(t)
+	run := e.svc.dispatchRunner
+	var dispatches []func()
+	e.svc.dispatchRunner = func(fn func()) { dispatches = append(dispatches, fn) }
+	id := e.create(t, "").ID
+	if got := e.phase(t, id); got != PhaseCreating || len(dispatches) != 1 {
+		t.Fatalf("before = %s with %d dispatches, want creating with one", got, len(dispatches))
+	}
+	if err := (MemberExit{Service: e.svc}).EndMemberTurns(context.Background(), e.ws, []string{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.dispatchRunner = run
+	made, ended := e.lc.created, e.lc.canceled
+	dispatches[0]()
+	row, err := e.pg.GetAgentSession(context.Background(), id)
+	if err != nil || row.Phase != PhaseFailed || row.FailureReasonCode != StarterLostAccessCode || row.SandboxID != "" {
+		t.Fatalf("session = %s %q on %q / %v, want its turn ended and no sandbox", row.Phase, row.FailureReasonCode, row.SandboxID, err)
+	}
+	if made, ended := e.lc.created-made, e.lc.canceled-ended; made > ended {
+		t.Fatalf("the ended turn's dispatch made %d sandboxes and ended %d", made, ended)
+	}
+	if e.steerAs(t, "bob", id); e.phase(t, id) != PhaseRunning {
+		t.Fatalf("after bob's message = %s, want running", e.phase(t, id))
+	}
+}
+
+// An automation's run works for the automation's creator.
+func TestEndMemberTurnsEndsTheirAutomationsRun(t *testing.T) {
+	e := newSchedEnv(t, "auto-member-end")
+	ctx := context.Background()
+	id := e.dueRun("nightly", "alice")
+	bobs := e.dueRun("hourly", "bob")
+	e.fga.remove("alice")
+	if err := (MemberExit{Service: e.svc}).EndMemberTurns(ctx, e.ws, []string{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{id: PhaseFailed, bobs: PhaseCreating} {
+		if row, err := e.pg.GetAgentSession(ctx, id); err != nil || row.Phase != want {
+			t.Errorf("run %s = %s / %v, want %s", id, row.Phase, err, want)
+		}
+	}
+	// With the run over its schedule fires again, and is refused.
+	e.clock.Advance(10 * time.Minute)
+	e.tick()
+	var sessions int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM agent_sessions WHERE workspace_id=$1 AND created_by='alice'`, e.ws).Scan(&sessions); err != nil || sessions != 1 {
+		t.Errorf("alice's automation has started %d sessions / %v, want no other", sessions, err)
+	}
+}
+
+// dueRun is the session a due automation of creator starts.
+func (e *schedEnv) dueRun(name, creator string) string {
+	e.t.Helper()
+	a := e.automation(name, creator, e.clock.Now().Add(-time.Minute))
+	e.tick()
+	var id string
+	if err := e.pool.QueryRow(context.Background(), `SELECT id FROM agent_sessions WHERE automation_id=$1`, a.ID).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+// What an API key starts works for the member who made it. A turn from before
+// turns named anyone is known by the key's own id, which the exit passes.
+func TestEndMemberTurnsEndsWhatTheirAPIKeysStarted(t *testing.T) {
+	e := newQueueEnv(t)
+	ctx := context.Background()
+	e.fga.members["key-bob"] = e.ws
+	e.svc.KeyCreators = coretest.KeyCreators{"key-bob": "bob"}
+	byKey, err := e.svc.Create(apiKeyCaller("key-bob"), e.input(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := e.create(t, "").ID
+	if _, err := e.pg.Pool.Exec(ctx, `UPDATE agent_sessions SET created_by='key-bob' WHERE id=$1`, older); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pg.Pool.Exec(ctx, `UPDATE agent_session_turns SET started_by='' WHERE session_id=$1`, older); err != nil {
+		t.Fatal(err)
+	}
+	if err := (MemberExit{Service: e.svc}).EndMemberTurns(ctx, e.ws, []string{"bob", "key-bob"}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{byKey.ID: PhaseFailed, older: PhaseFailed, e.id: PhaseRunning} {
+		if got := e.phase(t, id); got != want {
+			t.Errorf("session %s = %s, want %s", id, got, want)
+		}
+	}
+}
+
+// A message that waited behind the ended turn starts nothing for its author,
+// though this replica still caches their grant, and the next one in the queue,
+// a colleague's, runs.
+func TestAQueuedMessageOfAMemberWhoseTurnsEndedStartsNothing(t *testing.T) {
+	e := newQueueEnv(t)
+	ctx := context.Background()
+	e.send(t, "alice", "and then this")
+	e.send(t, "bob", "bob's own")
+	e.svc.Authz = demotedChecker{cached: e.svc.Authz, revoked: map[string]bool{"user:alice " + core.RelCanCreate: true}}
+	if err := (MemberExit{Service: e.svc}).EndMemberTurns(ctx, e.ws, []string{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := e.dispatcher().RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := e.starters(t, e.id), []string{"alice", "bob"}; !reflect.DeepEqual(got, want) || e.phase(t, e.id) != PhaseRunning {
+		t.Fatalf("turns by %v in %s, want %v and bob's running", got, e.phase(t, e.id), want)
+	}
+	if left := e.pending(t); len(left) != 0 {
+		t.Fatalf("still queued: %q", left)
+	}
+}
+
+// openLogin records an SSH login of subject into the session, as the gateway
+// does.
+func (e *retainEnv) openLogin(t *testing.T, subject string) {
+	t.Helper()
+	if err := e.pg.StartSSHSession(context.Background(), store.SSHSessionAudit{
+		ID: ids.New(ids.SSHSession), Subject: subject, WorkspaceID: e.ws, ServiceID: e.id, InstanceID: e.session(t).SandboxID, StartedAt: e.clock.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What a member has open in a session's sandbox ends with their turns: a shell
+// of theirs neither admits a push nor holds the sandbox, and a colleague's
+// still does both.
+func TestEndMemberTurnsEndsTheirOpenShells(t *testing.T) {
+	e := newRetainEnv(t)
+	exit := MemberExit{Service: e.svc}
+	e.openLogin(t, "alice")
+	e.openLogin(t, "bob")
+	if err := exit.EndMemberTurns(context.Background(), e.ws, []string{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.admitted(t, e.id); !reflect.DeepEqual(got, []string{"git"}) {
+		t.Fatalf("with bob at the terminal the sandbox is served %v, want his pushes", got)
+	}
+	e.c.reapIdleSandboxes(context.Background())
+	if e.session(t).SandboxID == "" {
+		t.Fatal("the sandbox closed under bob's shell")
+	}
+
+	e.steerAs(t, "alice", e.id)
+	if _, err := e.pg.Pool.Exec(context.Background(), `DELETE FROM ssh_sessions WHERE service_id=$1`, e.id); err != nil {
+		t.Fatal(err)
+	}
+	e.openLogin(t, "alice")
+	if err := exit.EndMemberTurns(context.Background(), e.ws, []string{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.admitted(t, e.id); len(got) != 0 {
+		t.Fatalf("with only alice's shell open the sandbox is served %v, want nothing", got)
+	}
+	e.c.reapIdleSandboxes(context.Background())
+	if got := e.session(t).SandboxID; got != "" {
+		t.Fatalf("alice's shell still holds sandbox %s", got)
+	}
+}
+
+// A sandbox opened for a member's editor is nobody's once their turns end: one
+// still starting settles, none of them is served a credential, and the work in
+// it is kept for the colleague who opens it or sends a message.
+func TestEndMemberTurnsEndsTheirEditorSandboxes(t *testing.T) {
+	ctx := context.Background()
+	resume := func(t *testing.T, e *retainEnv, who string) {
+		t.Helper()
+		if _, err := e.svc.Resume(caller(who), e.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := func(t *testing.T, e *retainEnv, who string) {
+		t.Helper()
+		if err := (MemberExit{Service: e.svc}).EndMemberTurns(ctx, e.ws, []string{who}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	served := func(t *testing.T, e *retainEnv, when string, want ...string) {
+		t.Helper()
+		if got := e.admitted(t, e.id); !slices.Equal(got, want) {
+			t.Fatalf("%s the sandbox is served %v, want %v", when, got, want)
+		}
+	}
+
+	t.Run("no sandbox yet", func(t *testing.T) {
+		e := editorEnv(t, gitStatus(undeliveredGit))
+		kept := e.live(t)
+		run := e.svc.dispatchRunner
+		pending := e.starts()
+		resume(t, e, "alice")
+		end(t, e, "bob")
+		if got := e.phase(t, e.id); got != PhaseResuming {
+			t.Fatalf("the end of bob's turns left alice's start %s", got)
+		}
+		end(t, e, "alice")
+		if got := e.phase(t, e.id); got != PhaseCompleted {
+			t.Fatalf("session = %s, want completed again", got)
+		}
+		(*pending)[0]()
+		if row := e.session(t); row.Phase != PhaseCompleted || row.SandboxID != "" {
+			t.Fatalf("after the start ran on = %+v, want no sandbox", row)
+		}
+		e.svc.dispatchRunner = run
+		e.send(t, "bob", "carry on")
+		e.assertContinuedFrom(t, kept, store.TurnRetentionCauseIdleClosed)
+	})
+
+	t.Run("still checking out", func(t *testing.T) {
+		e := editorEnv(t, gitStatus(undeliveredGit))
+		e.rs.setCheckout(store.TurnCheckout{Dirty: true, UnpushedCommits: 1})
+		resume(t, e, "alice")
+		served(t, e, "while it starts", allVerbs...)
+		end(t, e, "alice")
+		if row := e.session(t); row.Phase != PhaseCompleted || !row.EditorSandbox() {
+			t.Fatalf("session = %+v, want completed with the sandbox", row)
+		}
+		served(t, e, "after the end")
+		e.idleOut(t)
+		if row := e.session(t); row.SandboxID != "" {
+			t.Fatalf("the sandbox is still up: %+v", row)
+		}
+		kept := e.live(t)
+		e.send(t, "bob", "carry on")
+		if e.lc.image.ID != kept.ID {
+			t.Fatalf("bob's turn booted %+v, want the kept disk %s", e.lc.image, kept.ID)
+		}
+	})
+
+	t.Run("open", func(t *testing.T) {
+		e := editorEnv(t, gitStatus(statusGit{}))
+		e.noImage(t)
+		e.resumeReady(t)
+		served(t, e, "with alice's editor", "git")
+		end(t, e, "bob")
+		served(t, e, "after the end of bob's turns", "git")
+		end(t, e, "alice")
+		served(t, e, "after the end of alice's")
+		resume(t, e, "bob")
+		served(t, e, "once bob opened it", "git")
+		end(t, e, "alice")
+		served(t, e, "after alice's end again", "git")
+	})
 }

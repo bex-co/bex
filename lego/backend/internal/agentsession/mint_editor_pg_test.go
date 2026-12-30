@@ -98,7 +98,7 @@ func TestPGGitMintAdmitsACompletedSessionsEditorSandbox(t *testing.T) {
 	if err := pg.ClearAgentSessionSandbox(ctx, session.ID, turnSandbox); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pg.BeginAgentSessionEditorStart(ctx, session.ID, ""); err != nil {
+	if _, err := pg.BeginAgentSessionEditorStart(ctx, session.ID, "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pg.BindAgentSessionEditorSandbox(ctx, session.ID, editorSandbox); err != nil {
@@ -130,7 +130,7 @@ func TestPGGitMintAdmitsACompletedSessionsEditorSandbox(t *testing.T) {
 	keptSandbox := sandbox("kept")
 	kept := finished(t, keptSandbox)
 	refused(t, "a finished turn's own sandbox", mint((*Minter).Mint, kept, keptSandbox))
-	if kept, err = pg.KeepAgentSessionSandboxForEditor(ctx, kept.ID, keptSandbox); err != nil {
+	if kept, err = pg.KeepAgentSessionSandboxForEditor(ctx, kept.ID, keptSandbox, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if err := mint((*Minter).Mint, kept, keptSandbox); err != nil {

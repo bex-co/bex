@@ -434,7 +434,9 @@ func TestMinterRefusesTerminalOrForeignSession(t *testing.T) {
 // editorSession is a finished session whose sandbox resume started for a
 // person's editor (ADR054 D8): the sandbox validMintRequest's Pod names.
 func editorSession(phase string) store.AgentSession {
-	return sessionWith(func(s *store.AgentSession) { s.Phase, s.EditorSandboxID = phase, s.SandboxID })
+	return sessionWith(func(s *store.AgentSession) {
+		s.Phase, s.EditorSandboxID, s.EditorOpenedBy = phase, s.SandboxID, "alice"
+	})
 }
 
 // w6/168: once an editor's start settles the session is finished again, and
@@ -475,6 +477,7 @@ func TestMinterAdmitsGitOnlyToAFinishedSessionsEditorSandbox(t *testing.T) {
 	}{
 		"a finished turn's own sandbox": {inPhase("completed"), nil},
 		"a superseded editor sandbox":   {func() store.AgentSession { s := editorSession("completed"); s.EditorSandboxID = "sbx-0"; return s }(), nil},
+		"opened for nobody any more":    {func() store.AgentSession { s := editorSession("completed"); s.EditorOpenedBy = ""; return s }(), nil},
 		"the editor's sandbox ended":    {func() store.AgentSession { s := editorSession("completed"); s.SandboxID = ""; return s }(), nil},
 		"archived":                      {archived, nil},
 		"canceling":                     {editorSession("canceling"), nil},

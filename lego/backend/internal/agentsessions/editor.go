@@ -109,15 +109,19 @@ func (s *Service) Resume(ctx context.Context, sessionID string) (View, error) {
 // the start of one. store.ErrNotFound when the session is no longer as record
 // has it.
 func (s *Service) wakeFinished(ctx context.Context, record store.AgentSession) (store.AgentSession, error) {
+	openedBy, err := s.actingSubject(ctx, false)
+	if err != nil {
+		return store.AgentSession{}, err
+	}
 	if record.SandboxID != "" && !s.sandboxClosing(ctx, record) {
-		return s.Store.KeepAgentSessionSandboxForEditor(ctx, record.ID, record.SandboxID)
+		return s.Store.KeepAgentSessionSandboxForEditor(ctx, record.ID, record.SandboxID, openedBy)
 	}
 	// A fresh sandbox is admitted as a turn's is: payment method, billing and
 	// the live-sandbox cap.
 	if err := s.admitDispatch(ctx, record.WorkspaceID); err != nil {
 		return store.AgentSession{}, err
 	}
-	started, err := s.Store.BeginAgentSessionEditorStart(ctx, record.ID, record.SandboxID)
+	started, err := s.Store.BeginAgentSessionEditorStart(ctx, record.ID, record.SandboxID, openedBy)
 	if err != nil {
 		return store.AgentSession{}, err
 	}

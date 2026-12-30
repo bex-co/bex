@@ -50,9 +50,6 @@ const (
 	// ParentCanceledCode is the failureReasonCode of a session canceled because
 	// an ancestor was.
 	ParentCanceledCode = "AGENT_SESSION_PARENT_CANCELED"
-	// CreatorRemovedCode is the failureReasonCode of a session canceled because
-	// its creator's membership of the workspace ended (w5/186).
-	CreatorRemovedCode = "AGENT_SESSION_CREATOR_REMOVED"
 	// StarterLostAccessCode is the failureReasonCode of a turn ended because
 	// the member it worked for may no longer start one: their role changed to
 	// one that cannot, or their membership of the workspace ended.
@@ -232,8 +229,14 @@ func (s *Service) cancelDescendant(ctx context.Context, d store.AgentSession, ca
 	if err != nil {
 		return err
 	}
-	s.recordCancelCause(ctx, canceled,
-		fmt.Sprintf("canceled because its parent session %s was canceled", causeID), ParentCanceledCode)
+	if canceled.Phase != PhaseCanceled {
+		return nil
+	}
+	// A person's own cancel records no cause.
+	reason := fmt.Sprintf("canceled because its parent session %s was canceled", causeID)
+	if err := s.Store.SetAgentSessionCancelCause(ctx, canceled.ID, reason, ParentCanceledCode); err != nil {
+		log.Printf("agent-session cancel: record cause failed (session=%s): %v", canceled.ID, err)
+	}
 	return nil
 }
 
@@ -258,99 +261,11 @@ func (s *Service) cancelTree(ctx context.Context, record store.AgentSession, wit
 	return s.finishCancel(ctx, record)
 }
 
-// recordCancelCause records why a session the platform canceled was canceled;
-// a person's own cancel records none.
-func (s *Service) recordCancelCause(ctx context.Context, canceled store.AgentSession, reason, code string) {
-	if canceled.Phase != PhaseCanceled {
-		return
-	}
-	if err := s.Store.SetAgentSessionCancelCause(ctx, canceled.ID, reason, code); err != nil {
-		log.Printf("agent-session cancel: record cause failed (session=%s): %v", canceled.ID, err)
-	}
-}
-
-// memberSessionPage bounds one read of a member's unfinished sessions.
-const memberSessionPage = 100
-
-// MemberExit is the trusted adapter the members service ends the sessions of
-// a departing member (w5/186), and the turns of one who may start none any
-// more, through. It is not a Service verb: only the composition root hands it
-// to the members service, whose verbs did the authorization.
+// MemberExit is the trusted adapter through which the members service ends
+// what runs for a member whose membership ends or whose new role may start no
+// turn. It is not a Service verb: only the composition root hands it to the
+// members service, whose verbs did the authorization.
 type MemberExit struct{ Service *Service }
-
-// CancelMemberSessions cancels every unfinished session that creators (a
-// departing member's subject and the client ids of the API keys they created
-// here) started in workspaceID, with the sessions below each (w5/186, ADR107).
-// Without it a removed member's running turn kept minting git and model
-// credentials until its turn timeout; every later step (steer, spawn, resume,
-// the next automation fire) was already refused. Automation and child
-// sessions carry their creator's subject, so they are included.
-//
-// No per-session check is made. It runs in two passes:
-//
-//  1. Flip every session to canceling, which stops its mints. A failure here
-//     is returned, so the membership change fails and its retry converges.
-//  2. Tear each one down with its descendants. Best effort: a canceling
-//     session mints nothing, and the sandbox inventory reconciler stops a
-//     canceling session's sandbox, so a sandbox outage must not block the
-//     exit. The first failure ends the pass, so an unreachable sandbox API
-//     costs one timeout rather than one per session; the sessions left
-//     canceling converge on a later Cancel.
-func (m MemberExit) CancelMemberSessions(ctx context.Context, workspaceID string, creators []string) error {
-	s := m.Service
-	creators = slices.DeleteFunc(slices.Clone(creators), func(c string) bool { return c == "" })
-	if s == nil || !s.enabled() || len(creators) == 0 {
-		return nil
-	}
-	phases, _ := phasesOfState(StateWorking)
-	query := store.AgentSessionListQuery{
-		Archived:  store.ArchivedInclude, // archiving does not stop a running turn
-		Phases:    phases,
-		CreatedBy: creators,
-		Limit:     memberSessionPage,
-	}
-	var stopped []store.AgentSession
-	for {
-		page, err := s.Store.ListAgentSessions(ctx, workspaceID, query)
-		if err != nil {
-			return fmt.Errorf("list the sessions %v started: %w", creators, err)
-		}
-		for _, listed := range page {
-			// Re-read: its turn may have finished since the list, and the
-			// lifecycle write would reopen a finished session as canceling.
-			d, err := s.Store.GetAgentSession(ctx, listed.ID)
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return mapStoreError(listed.ID, err)
-			}
-			if finishedPhase(d.Phase) {
-				continue
-			}
-			if d.Phase != PhaseCanceling {
-				if d, err = s.Store.SetAgentSessionLifecycle(ctx, d.ID, "", PhaseCanceling, "canceling", false); err != nil {
-					return mapStoreError(listed.ID, err)
-				}
-			}
-			stopped = append(stopped, d)
-		}
-		if len(page) < memberSessionPage {
-			break
-		}
-		query.Cursor = page[len(page)-1].ID
-	}
-	reason := "canceled because its creator is no longer a member of the workspace"
-	for _, d := range stopped {
-		canceled, err := s.cancelTree(ctx, d, true)
-		if err != nil {
-			log.Printf("agent-session cancel: a departed member's sessions are left canceling (workspace=%s, from session %s): %v", workspaceID, d.ID, err)
-			break
-		}
-		s.recordCancelCause(ctx, canceled, reason, CreatorRemovedCode)
-	}
-	return nil
-}
 
 // starterLostAccess is what a turn EndMemberTurns ended reads. The apps word
 // the code in the reader's language.
@@ -361,24 +276,39 @@ var starterLostAccess = store.AgentSessionFailure{
 
 // EndMemberTurns ends every running turn in workspaceID that works for one of
 // starters (a member's subject, and on their exit the client ids of the API
-// keys they created), on whoever's session it runs. Unlike
-// CancelMemberSessions it ends the turn and not the session: the turn fails
-// with its reason, its undelivered work is kept as any failed turn's is
-// (ADR047 D12), and a colleague continues the session with a message. A
-// colleague's turn on the member's own session goes on.
+// keys they created), on whoever's session it runs: one still starting or
+// waiting for a machine, an automation's run and a child's included. It ends
+// the turn and not the session: the turn fails with its reason, its undelivered
+// work is kept as any failed turn's is (ADR047 D12), and a colleague continues
+// the session with a message. A colleague's turn on the member's own session
+// goes on.
 //
-// No per-session check is made. It runs in two passes:
+// No per-session check is made. It runs in three steps:
 //
-//  1. Fail every such turn, which stops its mints. A failure here is
+//  1. End what the member has open in the session sandboxes, their shells and
+//     the sandboxes started for their editor, which would keep the Git mint of a
+//     finished session (ADR054 D8).
+//  2. Fail every such turn, which stops its mints. A failure of either step is
 //     returned, so a retry of the membership change ends the rest.
-//  2. Ask each sandbox to stop its agent, as Stop does. Best effort, and in
+//  3. Ask each sandbox to stop its agent, as Stop does. Best effort, and in
 //     the background: a failed turn's sandbox mints nothing, and the Completer
 //     closes it, so the sandbox API must not hold the membership change up.
+//
+// Nothing starts for them afterwards, a message of theirs that waits in a queue
+// included: what starts a turn or an editor's sandbox asks for can_create, which
+// the caller has taken away and the kernel never answers from a cache.
 func (m MemberExit) EndMemberTurns(ctx context.Context, workspaceID string, starters []string) error {
 	s := m.Service
 	starters = slices.DeleteFunc(slices.Clone(starters), func(c string) bool { return c == "" })
 	if s == nil || !s.enabled() || len(starters) == 0 {
 		return nil
+	}
+	editors, err := s.Store.EndMemberAgentEditors(ctx, workspaceID, starters)
+	if err != nil {
+		return fmt.Errorf("end the editors of %v: %w", starters, err)
+	}
+	if len(editors) > 0 {
+		log.Printf("agent-session: the sandboxes sessions %v had open for the editor of a member are nobody's: the member may start no turn any more", editors)
 	}
 	ended, err := s.Store.EndMemberAgentTurns(ctx, workspaceID, starters, starterLostAccess)
 	for _, turn := range ended {

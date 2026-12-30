@@ -1005,9 +1005,6 @@ func TestChangeRoleEndsTheTurnsAMemberMayNoLongerStart(t *testing.T) {
 			if !reflect.DeepEqual(sessions.starters, want) || settled != tc.ends {
 				t.Errorf("turns ended for %v (role settled %v), want %v", sessions.starters, settled, want)
 			}
-			if len(sessions.creators) != 0 {
-				t.Errorf("a role change canceled the sessions of %v", sessions.creators)
-			}
 		})
 	}
 }

@@ -126,17 +126,17 @@ func CurrentSandboxCaller(session store.AgentSession, workspace, podName, podUID
 // finishedGitCaller admits the Git mint, and only it, to a finished,
 // unarchived session's sandbox where a person may be at its terminal (ADR054
 // D8 § Pushing from it), as a Devin machine's terminal pushes whenever the
-// machine is awake: the sandbox resume started or kept for an editor
-// (w6/168), or the sandbox a person's SSH login into the session holds open,
-// a finished turn's own in its idle window included (w6/175). With neither,
-// a finished turn's sandbox is refused, and every other verb stays on the
-// live-phase allowlist.
+// machine is awake: the sandbox resume started or kept for the editor of a
+// member who may still start turns (w6/168), or the sandbox a person's SSH
+// login into the session holds open, a finished turn's own in its idle window
+// included (w6/175). With neither, a finished turn's sandbox is refused, and
+// every other verb stays on the live-phase allowlist.
 func (m *Minter) finishedGitCaller(ctx context.Context, session store.AgentSession, req MintRequest) (bool, error) {
 	if (session.Phase != "completed" && session.Phase != "failed") || session.ArchivedAt != nil ||
 		!boundPod(session.WorkspaceID, session.SandboxID, req.Workspace, req.PodName, req.PodUID) {
 		return false, nil
 	}
-	if session.EditorSandbox() {
+	if session.EditorSandbox() && session.EditorOpenedBy != "" {
 		return true, nil
 	}
 	if m.Logins == nil {

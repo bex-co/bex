@@ -156,6 +156,38 @@ func TestACancelDuringTheWaitEndsItWithNoSandbox(t *testing.T) {
 	}
 }
 
+// The end of its starter's turns ends a wait like a cancel does, and leaves the
+// session open: a colleague's message starts it.
+func TestTheEndOfAMembersTurnsDuringTheWaitEndsItWithNoSandbox(t *testing.T) {
+	e := waitEnv(t)
+	e.fga.members["bob"] = e.ws
+	e.lc.createQueue = []error{startFailure(sandbox.StartCausePoolFull), startFailure(sandbox.StartCausePoolFull), nil}
+	e.lc.onCreate = func(sandbox.AgentSessionSandbox) {
+		if e.lc.createAttempts == 2 {
+			if err := (MemberExit{Service: e.svc}).EndMemberTurns(context.Background(), e.ws, []string{"alice"}); err != nil {
+				t.Errorf("end the turns while waiting: %v", err)
+			}
+		}
+	}
+	created := e.create(t, "")
+	row := e.row(t, created.ID)
+	if row.Phase != PhaseFailed || row.FailureReasonCode != StarterLostAccessCode || row.SandboxID != "" {
+		t.Fatalf("session = %s %q on %q, want its turn ended and no sandbox", row.Phase, row.FailureReasonCode, row.SandboxID)
+	}
+	if view, _ := viewOf(row); view.WaitingFor != "" {
+		t.Fatalf("a session whose turn ended reads waiting: %+v", view)
+	}
+	if e.lc.created != 0 || e.lc.createAttempts != 2 {
+		t.Fatalf("created %d sandboxes in %d creates, want none in 2", e.lc.created, e.lc.createAttempts)
+	}
+	if _, err := e.svc.Steer(caller("bob"), SteerRequest{SessionID: created.ID, Prompt: "go on"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.row(t, created.ID).Phase; got != PhaseRunning || e.lc.created != 1 {
+		t.Fatalf("after bob's message = %s with %d sandboxes, want running in one", got, e.lc.created)
+	}
+}
+
 // A cancel while a create is in flight ends that create too: the watcher on
 // the session row cancels its context.
 func TestACancelEndsTheCreateInFlight(t *testing.T) {
@@ -487,8 +519,9 @@ func TestAResumedWaitKeepsItsBound(t *testing.T) {
 	}
 }
 
-// Cancel and Archive while no replica waits end the wait when it is resumed:
-// nothing is created, and the session ends as a live wait would leave it.
+// Cancel, Archive and the end of its starter's turns while no replica waits end
+// the wait when it is resumed: nothing is created, and the session ends as a
+// live wait would leave it.
 func TestALeftWaitIsNotResumed(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -498,6 +531,9 @@ func TestALeftWaitIsNotResumed(t *testing.T) {
 	}{
 		{"cancel", func(e lineageEnv, id string) error { _, err := e.svc.Cancel(caller("alice"), id); return err }, PhaseCanceled, ""},
 		{"archive", func(e lineageEnv, id string) error { _, err := e.svc.Archive(caller("alice"), id); return err }, PhaseFailed, archivedWhileWaiting.Reason},
+		{"end of the starter's turns", func(e lineageEnv, _ string) error {
+			return MemberExit{Service: e.svc}.EndMemberTurns(context.Background(), e.ws, []string{"alice"})
+		}, PhaseFailed, starterLostAccess.Reason},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := waitEnv(t)
