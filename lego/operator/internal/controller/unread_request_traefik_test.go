@@ -18,6 +18,7 @@ package controller
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -28,10 +29,10 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -531,47 +532,36 @@ func (e *unreadEdge) testNoHost(t *testing.T) {
 	}
 }
 
-// testLingerEnd reads, on the container's own address so that Docker's
-// port proxy does not stand between, how a connection the edge lingered
-// on for a body that did not come ends: with a reset over plain TCP, and
-// over TLS with no TLS close.
+// testLingerEnd reads, from inside the container's own network so that
+// Docker's port proxy does not stand between, how a connection the edge
+// lingered on for a body that did not come ends: with a reset over plain TCP,
+// and over TLS with no TLS close.
 func (e *unreadEdge) testLingerEnd(t *testing.T, container string) {
-	out, err := exec.Command("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", container).Output()
-	ip := strings.TrimSpace(string(out))
-	if err != nil || ip == "" {
-		t.Fatalf("the container's address: %v %q", err, out)
-	}
+	copyEdgeDialer(t, container)
 	for _, row := range []struct {
-		what, addr string
+		what, port string
 		tls        bool
 		request    string
 	}{
-		{"web: TRACE", ip + ":8000", false, unreadRequest("TRACE / HTTP/1.1", "Content-Length: 3")},
-		{"websecure: plain HTTP", ip + ":8443", false, unreadRequest("POST / HTTP/1.1", "Content-Length: 3")},
-		{"web: a coding beside a length", ip + ":8000", false, unreadRequest("POST / HTTP/1.1", "Transfer-Encoding: chunked", "Content-Length: 3")},
-		{"websecure: TRACE", ip + ":8443", true, unreadRequest("TRACE / HTTP/1.1", "Content-Length: 3")},
+		{"web: TRACE", "8000", false, unreadRequest("TRACE / HTTP/1.1", "Content-Length: 3")},
+		{"websecure: plain HTTP", "8443", false, unreadRequest("POST / HTTP/1.1", "Content-Length: 3")},
+		{"web: a coding beside a length", "8000", false, unreadRequest("POST / HTTP/1.1", "Transfer-Encoding: chunked", "Content-Length: 3")},
+		{"websecure: TRACE", "8443", true, unreadRequest("TRACE / HTTP/1.1", "Content-Length: 3")},
 	} {
 		start := time.Now()
-		var conn net.Conn
+		conn, reset := dialInside(t, container, row.port)
 		var raw *recordingConn
 		if row.tls {
-			tcp, err := net.Dial("tcp", row.addr)
-			if err != nil {
-				t.Fatal(err)
-			}
-			raw = &recordingConn{Conn: tcp}
+			raw = &recordingConn{Conn: conn}
 			conn = tls.Client(raw, &tls.Config{InsecureSkipVerify: true, MaxVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
-		} else if conn, err = net.Dial("tcp", row.addr); err != nil {
-			t.Fatal(err)
 		}
-		_ = conn.SetDeadline(time.Now().Add(12 * time.Second))
 		_, _ = io.WriteString(conn, row.request)
 		answer, err := io.ReadAll(conn)
 		took := time.Since(start)
 		_ = conn.Close()
 		end := fmt.Sprint(err)
 		switch {
-		case errors.Is(err, syscall.ECONNRESET):
+		case reset():
 			end = "reset"
 		case err == nil && raw != nil && !raw.alerted():
 			end = "no TLS close"
@@ -585,6 +575,90 @@ func (e *unreadEdge) testLingerEnd(t *testing.T, container string) {
 		if !strings.HasPrefix(string(answer), "HTTP/1.1 4") || end != want || took < 4*time.Second || took > 8*time.Second {
 			t.Errorf("%s: %.40q, ended %s after %v; want the edge's answer, then %s after nginx's five-second linger", row.what, answer, end, took, want)
 		}
+	}
+}
+
+// edgeDialer is a program that connects to the address it is given and passes
+// its input and the answer through. It exits with edgeDialerReset when the
+// other end resets the connection.
+const (
+	edgeDialerPath  = "/edge-dialer"
+	edgeDialerReset = 3
+	edgeDialer      = `package main
+
+import (
+	"errors"
+	"io"
+	"net"
+	"os"
+	"syscall"
+)
+
+func main() {
+	conn, err := net.Dial("tcp", os.Args[1])
+	if err != nil {
+		println(err.Error())
+		os.Exit(1)
+	}
+	go func() { _, _ = io.Copy(conn, os.Stdin) }()
+	if _, err := io.Copy(os.Stdout, conn); errors.Is(err, syscall.ECONNRESET) {
+		os.Exit(3)
+	}
+}
+`
+)
+
+// copyEdgeDialer builds edgeDialer and puts it in the container.
+func copyEdgeDialer(t *testing.T, container string) {
+	t.Helper()
+	arch, err := exec.Command("docker", "version", "-f", "{{.Server.Arch}}").Output()
+	if err != nil {
+		t.Fatalf("docker version: %v", err)
+	}
+	dir := t.TempDir()
+	source, program := filepath.Join(dir, "main.go"), filepath.Join(dir, "edge-dialer")
+	if err := os.WriteFile(source, []byte(edgeDialer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-o", program, source)
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+strings.TrimSpace(string(arch)))
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the edge dialer: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("docker", "cp", program, container+":"+edgeDialerPath).CombinedOutput(); err != nil {
+		t.Fatalf("docker cp: %v\n%s", err, out)
+	}
+}
+
+// dialInside connects to a port of the container from inside it, which also
+// works on a host with no route to a container's address, such as macOS.
+// Once conn has ended, reset reports whether the container reset it. The
+// connection is cut after 12 seconds.
+func dialInside(t *testing.T, container, port string) (conn net.Conn, reset func() bool) {
+	t.Helper()
+	conn, inside := net.Pipe()
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", container, edgeDialerPath, "127.0.0.1:"+port)
+	cmd.Stdout, cmd.Stderr = inside, os.Stderr
+	stdin, err := cmd.StdinPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(stdin, inside) }()
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		defer cancel()
+		_ = cmd.Wait()
+		_ = inside.Close()
+	}()
+	return conn, func() bool {
+		<-ended
+		return cmd.ProcessState.ExitCode() == edgeDialerReset
 	}
 }
 

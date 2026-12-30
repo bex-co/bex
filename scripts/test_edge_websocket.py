@@ -377,6 +377,9 @@ class EdgeContainer:
             "--experimental.abortOnPluginFailure=true",
             "--experimental.localPlugins.bexWebsocketEgress.moduleName=github.com/bex-co/bex-websocket-egress",
             "--providers.file.filename=/etc/traefik/dynamic.yml",
+            # Read once: a watcher needs an inotify instance, which a busy
+            # host can run out of.
+            "--providers.file.watch=false",
             *cls.ARGS,
         ], stdout=subprocess.DEVNULL)
         cls.ports = {}
