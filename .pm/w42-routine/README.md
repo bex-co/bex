@@ -131,3 +131,4 @@
 - [ ] [119](119.md) — Mobile, Android: after a flight the app shows every time in the old time zone until it is ended, and it ignores the phone's 24-hour clock (~45m, minor) ← from the 2026-12-30 `mobile-qa` run (tenth round)
 - [ ] [120](120.md) — Mobile: what a screen reader says: "1 samples", each metric twice, no headings on the cards, and "FO" (~40m, minor) ← from the 2026-12-30 `mobile-qa` run (tenth round)
 - [ ] [121](121.md) — Mobile: two short flashes: at a start on Android the first page jumps down, and a service's page is called "Service" first (~40m, minor) ← from the 2026-12-30 `mobile-qa` run (tenth round)
+- [ ] [122](122.md) — Mobile, Android: when "Access not confirmed" covers a page, the keyboard of the covered field stays open (~20m, minor) ← from [118](done/118.md)
