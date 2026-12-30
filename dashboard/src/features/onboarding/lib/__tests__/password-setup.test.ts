@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { INVITE_TOKEN_STORAGE_KEY } from "@/common/lib/invite-token";
 import {
   afterPasswordSetup,
+  forgetOAuthContinue,
+  keepOAuthContinue,
   passwordSetupExpired,
   passwordSetupPath,
   passwordSetupRequired,
@@ -19,7 +21,14 @@ const signedInWith = (...methods: [method: string, aal?: string][]) =>
     })),
   }) as unknown as Session;
 
-beforeEach(() => sessionStorage.clear());
+const HYDRA = "https://oauth.bex.co/oauth2/auth?login_verifier=v";
+const signUp = "ses-1";
+const another = "ses-2";
+
+beforeEach(() => {
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/setup/password");
+});
 
 describe("passwordSetupRequired", () => {
   it.each([
@@ -81,17 +90,17 @@ it("the step's URL carries only a same-origin destination", () => {
 });
 
 describe("where a finished sign-up goes", () => {
+  const after = (next?: string) => afterPasswordSetup(next, signUp);
+
   it("to the payment step, which carries the destination on", () => {
-    expect(afterPasswordSetup("/services")).toBe(
-      "/setup/payment?next=%2Fservices",
-    );
-    expect(afterPasswordSetup(undefined)).toBe("/setup/payment");
-    expect(afterPasswordSetup("https://evil.example/")).toBe("/setup/payment");
+    expect(after("/services")).toBe("/setup/payment?next=%2Fservices");
+    expect(after()).toBe("/setup/payment");
+    expect(after("https://evil.example/")).toBe("/setup/payment");
   });
 
   it("back to the sign-in or device page that sent the person here", () => {
     const page = "/auth/login?login_challenge=c";
-    expect(afterPasswordSetup(page)).toBe(page);
+    expect(after(page)).toBe(page);
   });
 
   it("to an emailed invite before paying", () => {
@@ -99,36 +108,94 @@ describe("where a finished sign-up goes", () => {
       INVITE_TOKEN_STORAGE_KEY,
       "0123456789abcdef0123456789abcdef",
     );
-    expect(afterPasswordSetup("/services")).toBe("/");
+    expect(after("/services")).toBe("/");
   });
 
   it("to the authorization the sign-up began in, once", () => {
-    const hydra = "https://oauth.bex.co/oauth2/auth?login_verifier=v";
-    rememberOAuthContinue(hydra);
-    expect(afterPasswordSetup("/services")).toBe(hydra);
-    expect(afterPasswordSetup("/services")).toBe(
-      "/setup/payment?next=%2Fservices",
-    );
+    rememberOAuthContinue(HYDRA, signUp);
+    expect(after("/services")).toBe(HYDRA);
+    expect(after("/services")).toBe("/setup/payment?next=%2Fservices");
   });
 
   it("to the sign-in that sent the person here before an older one or an invite", () => {
     const page = "/auth/login?login_challenge=c";
-    rememberOAuthContinue("https://oauth.bex.co/old");
+    rememberOAuthContinue(HYDRA, signUp);
     sessionStorage.setItem(
       INVITE_TOKEN_STORAGE_KEY,
       "0123456789abcdef0123456789abcdef",
     );
-    expect(afterPasswordSetup(page)).toBe(page);
-    expect(takeOAuthContinue()).toBeUndefined();
+    expect(after(page)).toBe(page);
+    expect(takeOAuthContinue(signUp)).toBeUndefined();
+  });
+});
+
+describe("the authorization a sign-up began in", () => {
+  /** The password page has loaded, and the browser is ended and comes back. */
+  function endBrowser(session = signUp) {
+    keepOAuthContinue(session);
+    sessionStorage.clear();
+  }
+
+  it("is not followed when it is too old for Hydra, or no web page", () => {
+    const now = Date.now();
+    rememberOAuthContinue(HYDRA, signUp, now - 10 * 60_000);
+    expect(takeOAuthContinue(signUp, now)).toBeUndefined();
+    rememberOAuthContinue("javascript:alert(1)", signUp, now);
+    expect(takeOAuthContinue(signUp, now)).toBeUndefined();
+    sessionStorage.setItem("bex.auth.oauth-continue", "not json");
+    expect(takeOAuthContinue(signUp, now)).toBeUndefined();
   });
 
-  it("not to an authorization too old for Hydra, nor to anything but a web page", () => {
+  // w42-routine/106
+  it("outlasts a browser that comes back without the tab's storage, each time", () => {
+    window.history.replaceState({ key: "router's" }, "");
+    rememberOAuthContinue(HYDRA, signUp);
+    endBrowser();
+    endBrowser();
+    expect(window.history.state).toMatchObject({ key: "router's" });
+    // The tab has it too, for a password page opened from another address.
+    keepOAuthContinue(signUp);
+    window.history.pushState(null, "", "/setup/password?next=%2Fservices");
+    expect(takeOAuthContinue(signUp)).toBe(HYDRA);
+  });
+
+  it("is still ten minutes old, not new, when the browser comes back", () => {
     const now = Date.now();
-    rememberOAuthContinue("https://oauth.bex.co/x", now - 10 * 60_000);
-    expect(takeOAuthContinue(now)).toBeUndefined();
-    rememberOAuthContinue("javascript:alert(1)", now);
-    expect(takeOAuthContinue(now)).toBeUndefined();
-    sessionStorage.setItem("bex.auth.oauth-continue", "not json");
-    expect(takeOAuthContinue(now)).toBeUndefined();
+    rememberOAuthContinue(HYDRA, signUp, now - 9 * 60_000);
+    endBrowser();
+    keepOAuthContinue(signUp, now);
+    expect(takeOAuthContinue(signUp, now + 2 * 60_000)).toBeUndefined();
+  });
+
+  it.each<[string, () => void]>([
+    ["is used", () => takeOAuthContinue(signUp)],
+    ["the account signs out", forgetOAuthContinue],
+    ["another account is signed in", () => keepOAuthContinue(another)],
+  ])("leaves the tab and the page's entry when %s", (_when, happens) => {
+    rememberOAuthContinue(HYDRA, signUp);
+    keepOAuthContinue(signUp);
+    happens();
+    expect(sessionStorage).toHaveLength(0);
+    expect(JSON.stringify(window.history.state)).not.toContain(
+      "login_verifier",
+    );
+    expect(takeOAuthContinue(signUp)).toBeUndefined();
+  });
+
+  it.each([
+    ["another account", another],
+    ["nobody", undefined],
+  ])("never goes to %s", (_who, session) => {
+    rememberOAuthContinue(HYDRA, signUp);
+    expect(takeOAuthContinue(session)).toBeUndefined();
+    rememberOAuthContinue(HYDRA, signUp);
+    endBrowser();
+    expect(takeOAuthContinue(session)).toBeUndefined();
+  });
+
+  it("is nothing for a sign-up that no app began", () => {
+    keepOAuthContinue(signUp);
+    expect(window.history.state).toBeNull();
+    expect(takeOAuthContinue(signUp)).toBeUndefined();
   });
 });

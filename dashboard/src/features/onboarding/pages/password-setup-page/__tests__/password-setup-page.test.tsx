@@ -12,6 +12,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RouterContext } from "@/common/types/router-context";
 import { blurDisabledFields } from "@/test/kratos-flow";
+import { rememberOAuthContinue } from "../../../lib/password-setup";
 import PasswordSetupPage from "..";
 
 const calls = vi.hoisted(() => ({
@@ -23,9 +24,13 @@ vi.mock("../../../lib/set-password", () => calls);
 const EMAIL = "dev@example.com";
 const assign = vi.fn();
 
-function router(next: string | undefined, signedInAt: number) {
+function router(
+  next: string | undefined,
+  signedInAt: number,
+  sessionId = "ses-1",
+) {
   const session = {
-    id: "ses-1",
+    id: sessionId,
     authenticated_at: new Date(signedInAt).toISOString(),
     authentication_methods: [{ method: "code", aal: "aal1" }],
     identity: { id: "id-1", traits: { email: EMAIL } },
@@ -53,12 +58,16 @@ function router(next: string | undefined, signedInAt: number) {
     context: { client: {} as never, session },
   });
 }
-const renderStep = (next?: string, signedInAt = Date.now()) =>
-  render(<RouterProvider router={router(next, signedInAt)} />);
+const renderStep = (
+  next?: string,
+  signedInAt = Date.now(),
+  sessionId?: string,
+) => render(<RouterProvider router={router(next, signedInAt, sessionId)} />);
 
 beforeEach(() => {
   vi.resetAllMocks();
   sessionStorage.clear();
+  window.history.replaceState(null, "");
   vi.stubGlobal("location", { ...window.location, assign });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -72,6 +81,40 @@ describe("the password step (ADR075 D8)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(calls.setPassword).toHaveBeenCalledWith(EMAIL, "pw-123456");
     expect(assign).toHaveBeenCalledWith("/setup/payment?next=%2Fservices");
+  });
+
+  // w42-routine/106: Chrome on Android comes back with the page's history
+  // state and without its sessionStorage.
+  it.each([
+    ["goes on to the app", "ses-1", "https://oauth.bex.co/oauth2/auth?v=1"],
+    ["leaves the app to the account that asked", "ses-2", "/setup/payment"],
+  ])(
+    "%s when the browser was ended on this page",
+    async (_what, sessionId, goesTo) => {
+      calls.setPassword.mockResolvedValue({ status: "done" });
+      rememberOAuthContinue("https://oauth.bex.co/oauth2/auth?v=1", "ses-1");
+      const ended = renderStep();
+      await screen.findByLabelText("Password");
+      ended.unmount();
+      sessionStorage.clear();
+
+      renderStep(undefined, Date.now(), sessionId);
+      await userEvent.type(await screen.findByLabelText("Password"), "pw-1234");
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+      expect(assign).toHaveBeenCalledWith(goesTo);
+    },
+  );
+
+  it("leaves the app's address to the tab when the person goes to sign out", async () => {
+    rememberOAuthContinue("https://oauth.bex.co/oauth2/auth?v=1", "ses-1");
+    renderStep();
+    const signOut = await screen.findByRole("link", { name: "Sign out" });
+    await vi.waitFor(() =>
+      expect(JSON.stringify(window.history.state)).toContain("oauth2/auth"),
+    );
+    await userEvent.click(signOut);
+    expect(JSON.stringify(window.history.state)).not.toContain("oauth2/auth");
+    expect(sessionStorage.getItem("bex.auth.oauth-continue")).not.toBeNull();
   });
 
   it("says why Kratos refused the password and stays", async () => {

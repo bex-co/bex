@@ -200,7 +200,7 @@ describe("an accepted code", () => {
         redirect_browser_to: `${window.location.origin}/setup/password?next=%2Fservices%2Fnew%3Ftype%3Dweb`,
       },
     ]);
-    expect(takeOAuthContinue()).toBeUndefined();
+    expect(takeOAuthContinue("s-1")).toBeUndefined();
   });
 
   it("keeps the authorization a client began until the password is set", async () => {
@@ -210,14 +210,17 @@ describe("an accepted code", () => {
     expect(body.continue_with[0]?.redirect_browser_to).toBe(
       `${window.location.origin}/setup/password`,
     );
-    expect(takeOAuthContinue()).toBe(hydra);
+    expect(takeOAuthContinue("s-1")).toBe(hydra);
   });
 
   it("forgets the authorization of an earlier sign-up in the tab", async () => {
-    rememberOAuthContinue("https://oauth.bex.co/oauth2/auth?login_verifier=a");
+    rememberOAuthContinue(
+      "https://oauth.bex.co/oauth2/auth?login_verifier=a",
+      "s-1",
+    );
     const k = kratos(accepted(`${window.location.origin}/`));
     await k.fetch(SUBMIT, codeSubmit);
-    expect(takeOAuthContinue()).toBeUndefined();
+    expect(takeOAuthContinue("s-1")).toBeUndefined();
   });
 
   it("leaves a sign-up of another kind to Kratos's destination", async () => {

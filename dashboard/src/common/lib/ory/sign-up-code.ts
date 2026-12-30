@@ -139,7 +139,7 @@ function toPasswordStep(answer: Answer): Answer {
   try {
     const url = new URL(to ?? "/", origin);
     if (url.origin === origin) next = `${url.pathname}${url.search}${url.hash}`;
-    else rememberOAuthContinue(url.toString());
+    else rememberOAuthContinue(url.toString(), answer.session?.id);
   } catch {
     // Not a URL: the password step goes on without one.
   }

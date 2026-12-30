@@ -340,7 +340,7 @@ describe("a tab's account", () => {
         await used("usr-a");
         sessionStorage.setItem("bex.pendingInviteToken", "invite-1");
         sessionStorage.setItem("bex.auth.device-code", "BCDF-GHJK");
-        rememberOAuthContinue("https://oauth.bex.co/oauth2/auth?x=1");
+        rememberOAuthContinue("https://oauth.bex.co/oauth2/auth?x=1", "ses-1");
 
         await holdTabToAccount(signedIn(next), "/");
 
@@ -350,7 +350,7 @@ describe("a tab's account", () => {
         expect(sessionStorage.getItem("bex.auth.device-code")).toBe(
           "BCDF-GHJK",
         );
-        expect(takeOAuthContinue()).toBeDefined();
+        expect(takeOAuthContinue("ses-1")).toBeDefined();
       },
     );
   });

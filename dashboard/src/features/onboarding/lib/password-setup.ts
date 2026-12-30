@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type { Session } from "@ory/client-fetch";
+import { entryState, writeEntryState } from "@/common/lib/history-entry";
 import { peekPendingInvite } from "@/common/lib/invite-token";
 import { safeNext, withNext } from "@/common/lib/safe-next";
 import { paymentSetupPath } from "./payment-setup";
@@ -88,23 +89,93 @@ const OAUTH_KEY = "bex.auth.oauth-continue";
  *  start, and the email and the code have taken some of them. */
 const OAUTH_CONTINUE_MS = 10 * 60_000;
 
-/**
- * Where an authorization that began before the sign-up (the CLI, an agent)
- * goes on: Kratos accepts Hydra's login challenge with the code and names the
- * URL. The tab keeps it while the person chooses a password.
- */
-export function rememberOAuthContinue(url: string, now = Date.now()): void {
+/** Where an authorization goes on. */
+interface OAuthContinue {
+  url: string;
+  at: number;
+  /** The id of the session that the sign-up opened. */
+  session: string;
+}
+
+type SessionId = string | undefined;
+
+declare module "@tanstack/history" {
+  interface HistoryState {
+    /** See keepOAuthContinue. */
+    oauthContinue?: OAuthContinue;
+  }
+}
+
+function storeInTab(kept: Partial<OAuthContinue>): void {
   try {
-    sessionStorage.setItem(OAUTH_KEY, JSON.stringify({ url, at: now }));
+    sessionStorage.setItem(OAUTH_KEY, JSON.stringify(kept));
   } catch {
     // Without storage the person lands in the dashboard, signed in, and the
     // client's next attempt needs no form.
   }
 }
 
+function storedInTab(): Partial<OAuthContinue> | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(OAUTH_KEY) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+/** What the tab or this page's history entry keeps for `session`, if it is not
+ *  too old to work. */
+function keptFor(session: SessionId, now: number): OAuthContinue | undefined {
+  return [storedInTab(), entryState()?.oauthContinue].find(
+    (kept): kept is OAuthContinue =>
+      !!kept?.session &&
+      kept.session === session &&
+      now - (kept.at ?? 0) < OAUTH_CONTINUE_MS &&
+      /^https?:/.test(kept.url ?? ""),
+  );
+}
+
+/**
+ * Where an authorization that began before the sign-up (the CLI, an agent)
+ * goes on: Kratos accepts Hydra's login challenge with the code and names the
+ * URL. The tab keeps it while the person chooses a password.
+ *
+ * It is for `session` alone, the one the sign-up opened, so neither another
+ * account nor a sign-in after a sign-out gets it. Hydra decides whether the
+ * authorization still goes on, and only in the browser that began it.
+ */
+export function rememberOAuthContinue(
+  url: string,
+  session: SessionId,
+  now = Date.now(),
+): void {
+  storeInTab({ url, at: now, session });
+}
+
+/**
+ * Has the password page keep it in its history entry as well, which a browser
+ * that a phone ended brings back without the tab's storage (history-entry.ts),
+ * and gives it back to the tab then. What is not for `session` goes.
+ */
+export function keepOAuthContinue(session: SessionId, now = Date.now()): void {
+  const kept = keptFor(session, now);
+  if (!kept) return forgetOAuthContinue();
+  storeInTab(kept);
+  writeEntryState({ oauthContinue: kept });
+}
+
+/** Has the page's entry forget it on the way to the sign-out page, which cannot
+ *  reach the entries behind it. The tab still has it for whoever comes back. */
+export function leaveOAuthContinueToTab(): void {
+  if (entryState()?.oauthContinue) {
+    writeEntryState({ oauthContinue: undefined });
+  }
+}
+
 /** Drop it: it belongs to the sign-up it began in, never to the next account
  *  this tab signs up or in. */
 export function forgetOAuthContinue(): void {
+  leaveOAuthContinueToTab();
   try {
     sessionStorage.removeItem(OAUTH_KEY);
   } catch {
@@ -112,21 +183,15 @@ export function forgetOAuthContinue(): void {
   }
 }
 
-/** Read and clear it; undefined when there is none or it is too old to work. */
-export function takeOAuthContinue(now = Date.now()): string | undefined {
-  try {
-    const raw = sessionStorage.getItem(OAUTH_KEY);
-    sessionStorage.removeItem(OAUTH_KEY);
-    const { url, at } = JSON.parse(raw ?? "{}") as {
-      url?: unknown;
-      at?: unknown;
-    };
-    if (typeof url !== "string" || typeof at !== "number") return undefined;
-    if (now - at >= OAUTH_CONTINUE_MS) return undefined;
-    return /^https?:$/.test(new URL(url).protocol) ? url : undefined;
-  } catch {
-    return undefined;
-  }
+/** Read and clear it; undefined when there is none for `session` that could
+ *  still work. */
+export function takeOAuthContinue(
+  session: SessionId,
+  now = Date.now(),
+): string | undefined {
+  const kept = keptFor(session, now);
+  forgetOAuthContinue();
+  return kept?.url;
 }
 
 /** The auth page that sent the person to this step: a sign-in a client began. */
@@ -149,8 +214,11 @@ export function signUpNextStep(next: string | undefined): string {
  * an emailed invite's dialog over the dashboard home (w10/m1115); or the next
  * step.
  */
-export function afterPasswordSetup(next: string | undefined): string {
-  const oauth = takeOAuthContinue();
+export function afterPasswordSetup(
+  next: string | undefined,
+  session: SessionId,
+): string {
+  const oauth = takeOAuthContinue(session);
   const waiting = authPage(next) ?? oauth;
   if (waiting) return waiting;
   return peekPendingInvite() ? "/" : signUpNextStep(next);

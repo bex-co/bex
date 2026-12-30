@@ -158,11 +158,14 @@ describe("endBrowserSession", () => {
     result.current.save({ API_KEY: "typed-but-unsaved" });
     sessionStorage.setItem(`${SQL_HISTORY_PREFIX}dpg-1`, '["select 1"]');
     sessionStorage.setItem("bex.ory-flow.login", "flow-1");
-    rememberOAuthContinue("https://oauth.bex.co/oauth2/auth?login_verifier=v");
+    rememberOAuthContinue(
+      "https://oauth.bex.co/oauth2/auth?login_verifier=v",
+      "ses-1",
+    );
 
     await endBrowserSession();
 
-    expect(takeOAuthContinue()).toBeUndefined();
+    expect(takeOAuthContinue("ses-1")).toBeUndefined();
     expect(result.current.consumeRestored()).toBeNull();
     expect(sessionStorage.getItem(`${SQL_HISTORY_PREFIX}dpg-1`)).toBeNull();
     expect(sessionStorage.getItem("bex.ory-flow.login")).toBe("flow-1");

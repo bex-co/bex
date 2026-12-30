@@ -32,6 +32,8 @@ import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
 import { sessionTraitEmail } from "../../lib/email-verification";
 import {
   afterPasswordSetup,
+  keepOAuthContinue,
+  leaveOAuthContinueToTab,
   passwordSetupExpired,
 } from "../../lib/password-setup";
 import { confirmEmailAgain, setPassword } from "../../lib/set-password";
@@ -57,6 +59,8 @@ export default function PasswordSetupPage() {
   const [expired, setExpired] = useState(() =>
     passwordSetupExpired(sessionTimeMs(session?.authenticated_at), Date.now()),
   );
+  // The person may leave for a password manager, and a phone end the browser.
+  useEffect(() => keepOAuthContinue(session?.id), [session?.id]);
 
   return (
     <AuthPageShell
@@ -76,7 +80,9 @@ export default function PasswordSetupPage() {
             <PasswordForm
               email={email}
               onDone={() =>
-                window.location.assign(afterPasswordSetup(search.next))
+                window.location.assign(
+                  afterPasswordSetup(search.next, session?.id),
+                )
               }
               onExpired={() => setExpired(true)}
             />
@@ -87,6 +93,7 @@ export default function PasswordSetupPage() {
         {t("auth.verificationWrongAccount")}{" "}
         <Link
           to="/auth/logout"
+          onClick={leaveOAuthContinueToTab}
           className="font-medium text-foreground underline-offset-4 hover:underline"
         >
           {t("auth.verificationSignOut")}
