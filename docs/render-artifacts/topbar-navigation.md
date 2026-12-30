@@ -26,7 +26,7 @@ The bex sidebar already followed Render's contextual switching, but the shared 4
 The shared `DashboardLayout` now supplies the navigation on every authenticated page:
 
 - route-aware page labels for workspace, settings, creation, and resource pages;
-- switchable Project / Environment / resource breadcrumbs on service, Postgres and Key Value pages ([the resource switcher](#the-resource-switcher)) and a project switcher on project pages;
+- switchable Project / Environment / resource breadcrumbs on service, Postgres, Key Value, environment group and sandbox group pages, a project switcher on project pages, and a switcher on a deploy's, a Blueprint's and a webhook's crumb ([the resource switcher](#the-resource-switcher), [the other crumbs' menus](#the-other-crumbs-menus));
 - lazy workspace-wide command search over pages, projects, services, Postgres, Key Value, and environment groups, opened by `⌘K` / `Ctrl+K`;
 - a persistent create menu for the supported service, Postgres, Key Value, project, and webhook flows;
 - help links plus the existing account menu;
@@ -39,7 +39,7 @@ Resource search queries mount only while the command dialog is open. This keeps 
 Read without signing in on 2026-12-30 from Render's entry chunk `index-D8BgFBVb.js` and the `OverflowMenuItem`, `menu-utils` and `ResourceIcon` chunks it imports (w3-routine/337). Nobody watched a signed-in Render session. Find the code by `Switch Service`.
 
 - **The crumb** of a service, a cron job, a Postgres, a Key Value or a workflow has its type's icon and opens one menu, "Switch Service".
-- **The rows**, each with its own type's icon: the services, Postgres, Key Value and workflows of the resource's environment. For a resource in no environment, those of the workspace that are in none, then with the sandbox groups when the workspace has them.
+- **The rows**, each with its own type's icon: the services, Postgres, Key Value and workflows of the resource's environment. For a resource in no environment, those of the workspace that are in none, then with every sandbox group of the workspace, the ones in an environment too (`minimalSandboxGroupsForOwner` has no filter).
 - **The order** is the last deploy, or the last change where there is none, newest first.
 - **The lists** are read each time the menu opens. The rows of the last read stay meanwhile. A failure reads "Unable to load results. Close and reopen to retry.", and an empty list "No results".
 - **The current resource** has a check mark and takes the focus as the menu opens, so the list scrolls to it and the arrow keys start from it.
@@ -51,7 +51,26 @@ bex does the same on all four of its kinds (it has no workflows). What is its ow
 - The rows and their reads are a chunk of their own, fetched when the crumb is hovered or focused. A page load asks for neither the chunk nor the lists.
 - Below 1024px a Postgres's or Key Value's trail shows its own crumb alone, as a service's does.
 
-Render's sandbox group, webhook and environment group crumbs have a menu too, and its project and environment menus start on the current one. bex's do not yet: [w3-routine/342](../../.pm/w3-routine/342.md).
+## The other crumbs' menus
+
+Read in the same chunk on the same day ([w3-routine/342](../../.pm/w3-routine/done/342.md)). Every menu marks the current row and starts on it. A list is read each time its menu opens, and one that fails reads as the resource switcher's does.
+
+| Menu | Rows | Order | The crumb's icon |
+| --- | --- | --- | --- |
+| Switch Sandbox Group | the resource switcher's for a resource in no environment, wherever the group is | last deployed or changed first | a sandbox group's |
+| Switch Webhook | the workspace's webhooks | last created first | none |
+| Switch Environment Groups | those of the group's environment, or all the workspace's for a group in none | last changed first | a group's when it is in an environment, else none |
+| Switch Project | the workspace's projects | by name | a project's |
+| Switch Environment | the project's environments, each with the plain icon | as the project lists them | an environment's, and another for a protected one |
+
+bex does the same, and its deploy and Blueprint menus open on the current row too. What is its own:
+
+- The project and environment menus are drawn from the lists the page has already read to name their crumbs.
+- The project menu ends with Projects and Create project.
+- A protected environment's crumb has a lock.
+- Below 1024px an environment group or sandbox group in an environment shows its own crumb alone, as a service does. From 768px to 1023px, beside the sidebar, the crumb of a section (Webhooks, Environment Groups) is its icon, because its text cut the name after it.
+
+Two things on Render's trail are not on bex's yet: the open page as its last crumb ([w3-routine/346](../../.pm/w3-routine/346.md)), and a crumb's name as a link ([w3-routine/347](../../.pm/w3-routine/347.md)).
 
 ## The sidebar
 

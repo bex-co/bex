@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useParams, useRouterState } from "@tanstack/react-router";
 import {
   Activity,
@@ -19,6 +19,7 @@ import {
   KeyRound,
   Layers,
   List,
+  LockKeyhole,
   Package,
   Plus,
   Rocket,
@@ -87,8 +88,12 @@ import { inEnvironment } from "@/features/environments/lib/link-id";
 import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
 import { workspaceAliasLandingPath } from "@/common/lib/render-alias";
 import { isCatchAllRouteMatch } from "./nav-active";
-import type { SwitcherResource } from "./resource-switcher";
-import { SwitcherErrorItem, SwitcherLoadingItem } from "./switcher-items";
+import {
+  SwitcherErrorItem,
+  SwitcherLoadingItem,
+  SwitcherRow,
+} from "./switcher-items";
+import type { SwitcherResource } from "./switcher-rows";
 
 type DashboardParams = {
   agentSessionId?: string;
@@ -212,47 +217,43 @@ function useSwitcherIntent(key: string) {
   };
 }
 
-const resourceRows = createPreloadable(() =>
-  import("./resource-switcher").then((m) => m.ResourceSwitcherRows),
-);
-type ResourceRows = NonNullable<ReturnType<typeof resourceRows.read>>;
+const switcherRows = createPreloadable(() => import("./switcher-rows"));
+type SwitcherRows = NonNullable<ReturnType<typeof switcherRows.read>>;
 
 /** Opening the menu asks again, and reports. */
-function prefetchResourceRows() {
-  resourceRows.preload().catch(() => {});
+function prefetchSwitcherRows() {
+  switcherRows.preload().catch(() => {});
 }
 
 /**
- * A service's, Postgres's or Key Value's crumb, Render's "Switch Service" menu
- * (w3-routine/337): what shares its environment, each row with its type's icon
- * and the open one checked. The rows and the lists they read are a chunk of
- * their own, fetched once the crumb is hovered or focused; the lists are read
- * as the menu opens, so the page's load makes no request for them.
+ * A crumb that opens a menu of what the customer can switch to (w3-routine/337,
+ * w3-routine/342). The rows and the lists they read are a chunk of their own,
+ * fetched once the crumb is hovered or focused; the lists are read as the menu
+ * opens, so the page's load makes no request for them.
  */
-function ResourceMenu({
-  id,
+function SwitcherMenu({
+  title,
   name,
   icon: Icon,
-  current,
-  placement,
+  rows,
+  children,
 }: {
-  id: string;
+  /** The menu's heading. */
+  title: string;
   name: string;
   /** Null for a crumb without one, `undefined` while its type is unknown. */
   icon: LucideIcon | null | undefined;
-  current: SwitcherResource;
-  placement: Placement;
+  /** Null while what they depend on is unread. */
+  rows: ((chunk: SwitcherRows) => ReactNode) | null;
+  /** What follows the rows. */
+  children?: ReactNode;
 }) {
-  const { t } = useTranslations();
-  const [Rows, setRows] = useState<ResourceRows | null>(resourceRows.read);
+  const [chunk, setChunk] = useState<SwitcherRows | null>(switcherRows.read);
   const [failed, setFailed] = useState(false);
 
   function loadRows() {
     setFailed(false);
-    resourceRows.preload().then(
-      (loaded) => setRows(() => loaded),
-      () => setFailed(true),
-    );
+    switcherRows.preload().then(setChunk, () => setFailed(true));
   }
 
   return (
@@ -266,8 +267,8 @@ function ResourceMenu({
           variant="ghost"
           size="sm"
           className="min-w-0 max-w-48 shrink gap-1 px-2 font-medium"
-          onPointerEnter={prefetchResourceRows}
-          onFocus={prefetchResourceRows}
+          onPointerEnter={prefetchSwitcherRows}
+          onFocus={prefetchSwitcherRows}
         >
           {Icon ? (
             <Icon aria-hidden="true" className="shrink-0" />
@@ -279,28 +280,62 @@ function ResourceMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-64">
-        <DropdownMenuLabel>{t("common.topbarSwitchService")}</DropdownMenuLabel>
+        <DropdownMenuLabel>{title}</DropdownMenuLabel>
         {failed ? (
           <SwitcherErrorItem />
-        ) : Rows && placement ? (
-          <Rows
-            currentId={id}
-            name={name}
-            current={current}
-            environmentId={placement.environmentId}
-          />
+        ) : chunk && rows ? (
+          rows(chunk)
         ) : (
           <SwitcherLoadingItem />
         )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link to="/">
-            <FolderKanban aria-hidden="true" />
-            {t("common.topbarAllResources")}
-          </Link>
-        </DropdownMenuItem>
+        {children}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** A service's, Postgres's or Key Value's crumb, Render's "Switch Service"
+ *  menu: what shares its environment. */
+function ResourceMenu({
+  id,
+  name,
+  icon,
+  current,
+  placement,
+}: {
+  id: string;
+  name: string;
+  icon: LucideIcon | null | undefined;
+  current: SwitcherResource;
+  placement: Placement;
+}) {
+  const { t } = useTranslations();
+  return (
+    <SwitcherMenu
+      title={t("common.topbarSwitchService")}
+      name={name}
+      icon={icon}
+      rows={
+        placement
+          ? ({ ResourceRows }) => (
+              <ResourceRows
+                currentId={id}
+                name={name}
+                current={current}
+                environmentId={placement.environmentId}
+              />
+            )
+          : null
+      }
+    >
+      <DropdownMenuSeparator />
+      <DropdownMenuItem asChild>
+        <Link to="/">
+          <FolderKanban aria-hidden="true" />
+          {t("common.topbarAllResources")}
+        </Link>
+      </DropdownMenuItem>
+    </SwitcherMenu>
   );
 }
 
@@ -457,28 +492,21 @@ function DeployMenu({
             {t("common.topbarDeploysLoadError")}
           </DropdownMenuItem>
         ) : (
-          deployIds.map((id) => {
-            const selected = id === deployId;
-            return (
-              <DropdownMenuItem key={id} asChild>
+          deployIds.map((id) => (
+            <SwitcherRow
+              key={id}
+              icon={Rocket}
+              name={id}
+              selected={id === deployId}
+              link={(props) => (
                 <Link
                   to={`${base}/$serviceId/deploys/$deployId`}
                   params={{ serviceId, deployId: id }}
-                  aria-current={selected ? "page" : undefined}
-                  className={cn("min-w-0", selected && "font-medium")}
-                >
-                  <Rocket aria-hidden="true" />
-                  <span className="truncate">{id}</span>
-                  {selected ? (
-                    <Check
-                      aria-hidden="true"
-                      className="ml-auto text-primary"
-                    />
-                  ) : null}
-                </Link>
-              </DropdownMenuItem>
-            );
-          })
+                  {...props}
+                />
+              )}
+            />
+          ))
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
@@ -763,10 +791,53 @@ function DatastoreBreadcrumbs({
   );
 }
 
+/** Where an environment group or sandbox group sits, and what its project and
+ *  environment crumbs list; null for one in no environment, and until the
+ *  authorized environment index has it. */
+function useGroupPlacement(environmentId: string | null | undefined) {
+  const { byId, projects, environments } = useEnvGroupScopeIndex();
+  const environment = environmentId ? byId.get(environmentId) : undefined;
+  const project =
+    environment && projects.find((item) => item.id === environment.projectId);
+  return environment && project
+    ? {
+        project,
+        projects,
+        environment,
+        environments: environments.filter(
+          (item) => item.projectId === project.id,
+        ),
+      }
+    : null;
+}
+
+/** The project and environment crumbs before a group's own. Below `lg` the bar
+ *  has room for the group's alone, as on a service's trail. */
+function GroupPlacementCrumbs({
+  project,
+  projects,
+  environment,
+  environments,
+}: NonNullable<ReturnType<typeof useGroupPlacement>>) {
+  return (
+    <div className="hidden lg:contents">
+      <ProjectMenu currentId={project.id} projects={projects} />
+      <BreadcrumbSeparator />
+      <EnvironmentMenu
+        projectId={project.id}
+        currentId={environment.id}
+        environments={environments}
+      />
+      <BreadcrumbSeparator />
+    </div>
+  );
+}
+
 /**
  * Project › Environment › name for an environment-scoped group, with the same
  * switchers a service gets; Environment Groups › name for a workspace group
  * (w4/212: the leaf was the raw evg- id, hidden on mobile, with no project).
+ * The name opens the groups beside it (w3-routine/342).
  * The project comes only from the authorized environment index: while that is
  * unresolved no project is painted, and the leaf waits on the group's own
  * name rather than showing its id.
@@ -774,34 +845,15 @@ function DatastoreBreadcrumbs({
 function EnvGroupBreadcrumbs({ id }: { id: string }) {
   const { t } = useTranslations();
   const { group } = useEnvGroup(id, { poll: false });
-  const index = useEnvGroupScopeIndex();
-  const environment = group?.environmentId
-    ? index.byId.get(group.environmentId)
-    : undefined;
-  const project = environment
-    ? index.projects.find((item) => item.id === environment.projectId)
-    : undefined;
+  const placement = useGroupPlacement(group?.environmentId);
 
   return (
     <nav
       aria-label={t("common.topbarBreadcrumbs")}
       className="flex min-w-0 items-center gap-0.5"
     >
-      {project && environment ? (
-        <>
-          <div className="hidden sm:contents">
-            <ProjectMenu currentId={project.id} projects={index.projects} />
-            <BreadcrumbSeparator />
-          </div>
-          <EnvironmentMenu
-            projectId={project.id}
-            currentId={environment.id}
-            environments={index.environments.filter(
-              (item) => item.projectId === project.id,
-            )}
-          />
-          <BreadcrumbSeparator />
-        </>
+      {placement ? (
+        <GroupPlacementCrumbs {...placement} />
       ) : (
         <>
           <BreadcrumbLink
@@ -812,13 +864,19 @@ function EnvGroupBreadcrumbs({ id }: { id: string }) {
           <BreadcrumbSeparator />
         </>
       )}
-      <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
-        {group ? (
-          <span className="max-w-48 truncate">{group.name}</span>
-        ) : (
+      {group ? (
+        <SwitcherMenu
+          title={t("common.topbarSwitchEnvGroup")}
+          name={group.name}
+          // The Environment Groups crumb before it has the icon.
+          icon={placement ? Layers : null}
+          rows={({ EnvGroupRows }) => <EnvGroupRows current={group} />}
+        />
+      ) : (
+        <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
           <Skeleton className="h-4 w-24" />
-        )}
-      </span>
+        </span>
+      )}
     </nav>
   );
 }
@@ -918,25 +976,19 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
                 const selected =
                   canonicalBlueprintLinkId(item.id) === currentId;
                 return (
-                  <DropdownMenuItem key={item.id} asChild>
-                    <Link
-                      to="/blueprints/$blueprintId"
-                      params={{ blueprintId: item.id }}
-                      aria-current={selected ? "page" : undefined}
-                      className={cn("min-w-0", selected && "font-medium")}
-                    >
-                      <Layers aria-hidden="true" />
-                      <span className="truncate">
-                        {selected ? current.name : item.name}
-                      </span>
-                      {selected ? (
-                        <Check
-                          aria-hidden="true"
-                          className="ml-auto text-primary"
-                        />
-                      ) : null}
-                    </Link>
-                  </DropdownMenuItem>
+                  <SwitcherRow
+                    key={item.id}
+                    icon={Layers}
+                    name={selected ? current.name : item.name}
+                    selected={selected}
+                    link={(props) => (
+                      <Link
+                        to="/blueprints/$blueprintId"
+                        params={{ blueprintId: item.id }}
+                        {...props}
+                      />
+                    )}
+                  />
                 );
               })}
             </DropdownMenuContent>
@@ -960,19 +1012,15 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
  * for a workspace-scoped group (w3-routine/209). While loading, read the cached
  * group name or reserve a fixed-width bar — never flash the raw sbg- id. Once
  * settled without a group (not-found, forbidden, or error), keep the clickable
- * Sandbox Groups link without an infinite skeleton.
+ * Sandbox Groups link without an infinite skeleton. The name opens what is in
+ * no environment and every sandbox group, wherever this one is, as Render's
+ * does (w3-routine/342).
  */
 function SandboxGroupBreadcrumbs({ id }: { id: string }) {
   const { t } = useTranslations();
   const { group, loading } = useSandboxGroup(id);
   const cached = useCachedSandboxGroup(id);
-  const index = useEnvGroupScopeIndex();
-  const environment = group?.environmentId
-    ? index.byId.get(group.environmentId)
-    : undefined;
-  const project = environment
-    ? index.projects.find((item) => item.id === environment.projectId)
-    : undefined;
+  const placement = useGroupPlacement(group?.environmentId);
   const pending = loading && group === null;
   const name = group?.name?.trim() || (pending ? cached?.name : null) || null;
 
@@ -981,41 +1029,36 @@ function SandboxGroupBreadcrumbs({ id }: { id: string }) {
       aria-label={t("common.topbarBreadcrumbs")}
       className="flex min-w-0 items-center gap-0.5"
     >
-      {project && environment ? (
-        <>
-          <div className="hidden sm:contents">
-            <ProjectMenu currentId={project.id} projects={index.projects} />
-            <BreadcrumbSeparator />
-          </div>
-          <EnvironmentMenu
-            projectId={project.id}
-            currentId={environment.id}
-            environments={index.environments.filter(
-              (item) => item.projectId === project.id,
-            )}
-          />
-        </>
+      {placement ? (
+        <GroupPlacementCrumbs {...placement} />
       ) : (
-        <BreadcrumbLink
-          to="/sandbox-groups"
-          icon={Box}
-          label={t("common.navSandboxGroups")}
-        />
+        <>
+          <BreadcrumbLink
+            to="/sandbox-groups"
+            icon={Box}
+            label={t("common.navSandboxGroups")}
+          />
+          {name || pending ? <BreadcrumbSeparator /> : null}
+        </>
       )}
       {name ? (
-        <>
-          <BreadcrumbSeparator />
-          <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
-            <span className="max-w-48 truncate">{name}</span>
-          </span>
-        </>
+        <SwitcherMenu
+          title={t("common.topbarSwitchSandboxGroup")}
+          name={name}
+          icon={Boxes}
+          rows={({ ResourceRows }) => (
+            <ResourceRows
+              currentId={group?.id ?? id}
+              name={name}
+              current={{ sandboxGroup: group }}
+              environmentId={null}
+            />
+          )}
+        />
       ) : pending ? (
-        <>
-          <BreadcrumbSeparator />
-          <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
-            <Skeleton className="h-4 w-24" />
-          </span>
-        </>
+        <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
+          <Skeleton className="h-4 w-24" />
+        </span>
       ) : null}
     </nav>
   );
@@ -1027,6 +1070,7 @@ function SandboxGroupBreadcrumbs({ id }: { id: string }) {
  * `webhook.$webhookId.tsx`; shows a fixed-width skeleton while pending so the
  * raw `whk-` id never flashes, and drops the skeleton once settled empty
  * (not-found, forbidden, or error) while keeping the clickable Webhooks link.
+ * The name opens the workspace's webhooks (w3-routine/342).
  */
 function WebhookBreadcrumbs({ id }: { id: string }) {
   const { t } = useTranslations();
@@ -1044,12 +1088,18 @@ function WebhookBreadcrumbs({ id }: { id: string }) {
         icon={Webhook}
         label={t("common.navWebhooks")}
       />
-      {name ? (
+      {endpoint && name ? (
         <>
           <BreadcrumbSeparator />
-          <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
-            <span className="max-w-48 truncate">{name}</span>
-          </span>
+          <SwitcherMenu
+            title={t("common.topbarSwitchWebhook")}
+            name={name}
+            // The Webhooks crumb before it has the icon.
+            icon={null}
+            rows={({ WebhookRows }) => (
+              <WebhookRows current={endpoint} name={name} />
+            )}
+          />
         </>
       ) : pending ? (
         <>
@@ -1144,6 +1194,7 @@ function ProjectMenu({
   const { t } = useTranslations();
   const label =
     projects.find((project) => project.id === currentId)?.name || name;
+  const byName = [...projects].sort((a, b) => a.name.localeCompare(b.name));
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -1160,17 +1211,20 @@ function ProjectMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-64">
         <DropdownMenuLabel>{t("common.topbarSwitchProject")}</DropdownMenuLabel>
-        {projects.map((project) => (
-          <DropdownMenuItem key={project.id} asChild>
-            <Link
-              to="/project/$projectId"
-              params={{ projectId: project.id }}
-              className="min-w-0"
-            >
-              <FolderKanban />
-              <span className="truncate">{project.name}</span>
-            </Link>
-          </DropdownMenuItem>
+        {byName.map((project) => (
+          <SwitcherRow
+            key={project.id}
+            icon={FolderKanban}
+            name={project.name}
+            selected={project.id === currentId}
+            link={(props) => (
+              <Link
+                to="/project/$projectId"
+                params={{ projectId: project.id }}
+                {...props}
+              />
+            )}
+          />
         ))}
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
@@ -1201,9 +1255,11 @@ function EnvironmentMenu({
 }) {
   const { t } = useTranslations();
   // A saved link may still spell the environment's id `env-…`.
-  const label = environments.find((environment) =>
+  const current = environments.find((environment) =>
     inEnvironment(currentId, environment.id),
-  )?.name;
+  );
+  const label = current?.name;
+  const Icon = current?.protectedStatus === "protected" ? LockKeyhole : Boxes;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -1213,7 +1269,7 @@ function EnvironmentMenu({
           className="hidden min-w-0 max-w-40 shrink gap-1 px-2 font-medium md:inline-flex"
           aria-label={label ? undefined : t("common.topbarSwitchEnvironment")}
         >
-          <Boxes className="shrink-0" />
+          <Icon className="shrink-0" />
           <CrumbName name={label} />
           <ChevronDown className="shrink-0" />
         </Button>
@@ -1223,16 +1279,19 @@ function EnvironmentMenu({
           {t("common.topbarSwitchEnvironment")}
         </DropdownMenuLabel>
         {environments.map((environment) => (
-          <DropdownMenuItem key={environment.id} asChild>
-            <Link
-              to="/project/$projectId/environment/$environmentId"
-              params={{ projectId, environmentId: environment.id }}
-              className="min-w-0"
-            >
-              <Boxes />
-              <span className="truncate">{environment.name}</span>
-            </Link>
-          </DropdownMenuItem>
+          <SwitcherRow
+            key={environment.id}
+            icon={Boxes}
+            name={environment.name}
+            selected={environment === current}
+            link={(props) => (
+              <Link
+                to="/project/$projectId/environment/$environmentId"
+                params={{ projectId, environmentId: environment.id }}
+                {...props}
+              />
+            )}
+          />
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -1284,7 +1343,11 @@ function BreadcrumbLink({
           exact avoids marking this ancestor link current on prefix-matched child routes (w3-routine/206). */}
       <Link to={to} aria-label={label} activeOptions={{ exact: true }}>
         <Icon className="shrink-0" />
-        <span className="hidden truncate sm:inline">{label}</span>
+        {/* Beside a visible sidebar (768 to 1023) it left the name after it a
+            few letters. */}
+        <span className="hidden truncate sm:inline md:hidden lg:inline">
+          {label}
+        </span>
       </Link>
     </Button>
   );

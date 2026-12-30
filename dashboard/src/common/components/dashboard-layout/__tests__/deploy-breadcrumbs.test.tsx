@@ -323,7 +323,9 @@ describe("the deploy crumb's Switch deploy menu (w1/165)", () => {
 
     await user.keyboard("{ArrowDown}");
     await screen.findByRole("menu");
-    await user.keyboard("{Enter}");
+    // The menu opens on the open deploy; the newer one is above it.
+    expect(screen.getByRole("menuitem", { name: "dep-open" })).toHaveFocus();
+    await user.keyboard("{ArrowUp}{Enter}");
     expect(router.state.location.pathname).toBe(
       "/services/srv-api/deploys/dep-new",
     );

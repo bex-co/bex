@@ -277,12 +277,29 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
       }),
     );
 
+    expect(state.blueprintCalls.every((call) => call.id === `exs-${xid}`)).toBe(
+      true,
+    );
+    expect(screen.getByRole("menuitem", { name: "platform" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("opens on the open Blueprint, wherever the list has it (w3-routine/342)", async () => {
+    const user = userEvent.setup();
+    state.blueprint = state.blueprints[1];
+    renderAt("/blueprints/exs-billing");
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "billing-stack: switch Blueprint",
+      }),
+    );
+
     expect(
-      state.blueprintCalls.every((call) => call.id === `exs-${xid}`),
-    ).toBe(true);
-    expect(
-      screen.getByRole("menuitem", { name: "platform" }),
-    ).toHaveAttribute("aria-current", "page");
+      screen.getByRole("menuitem", { name: "billing-stack" }),
+    ).toHaveFocus();
   });
 
   it("lets the Blueprint crumb shrink and truncate so a long name fits a 390px topbar", async () => {
@@ -360,7 +377,9 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
     renderAt("/blueprints/exs-missing");
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
-    expect(within(nav).getByRole("link", { name: "Blueprints" })).toBeInTheDocument();
+    expect(
+      within(nav).getByRole("link", { name: "Blueprints" }),
+    ).toBeInTheDocument();
     expect(within(nav).queryByRole("button")).toBeNull();
     expect(nav.querySelector("[data-slot='skeleton']")).toBeNull();
   });

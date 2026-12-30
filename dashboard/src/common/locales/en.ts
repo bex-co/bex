@@ -454,6 +454,18 @@ const enCommon: Record<string, TranslationEntry> = {
     message: "Switch service",
     description: "Heading in a service breadcrumb dropdown",
   },
+  "common.topbarSwitchSandboxGroup": {
+    message: "Switch sandbox group",
+    description: "Heading in a sandbox group breadcrumb dropdown",
+  },
+  "common.topbarSwitchWebhook": {
+    message: "Switch webhook",
+    description: "Heading in a webhook breadcrumb dropdown",
+  },
+  "common.topbarSwitchEnvGroup": {
+    message: "Switch environment groups",
+    description: "Heading in an environment group breadcrumb dropdown",
+  },
   "common.topbarSwitchBlueprint": {
     message: "Switch Blueprint",
     description: "Heading in a Blueprint breadcrumb dropdown",
@@ -484,7 +496,7 @@ const enCommon: Record<string, TranslationEntry> = {
   "common.topbarResourcesLoadError": {
     message: "Couldn't load some resources. Close and reopen to retry.",
     description:
-      "Row in the service, Postgres and Key Value breadcrumb menu when part of its list could not be read; reopening the menu reads it again",
+      "Row in a breadcrumb menu (services, sandbox groups, webhooks, environment groups) when part of its list could not be read; reopening the menu reads it again",
   },
   "common.topbarAllResources": {
     message: "All resources",

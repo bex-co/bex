@@ -18,6 +18,9 @@ import { DashboardBreadcrumbs } from "../dashboard-breadcrumbs";
 // type's icon and opens Render's "Switch Service" menu: the resources of its
 // environment, or those in none and the sandbox groups, each with its type's
 // icon, the newest change first and the open one checked and focused.
+// w3-routine/342: a sandbox group's, webhook's and environment group's crumb
+// opens Render's menu of its own kind, and the project and environment menus
+// open on the current one too.
 
 vi.mock("@/features/workspaces/context/hooks", async () =>
   (await import("@/test/mocks/workspace")).mockWorkspaceContext("tea-1"),
@@ -112,6 +115,7 @@ function answers(): Given {
           id: "sbg-placed",
           name: "placed",
           environmentId: "evm-production",
+          updatedAt: "2026-11-30T00:00:00Z",
         },
       ],
     },
@@ -150,6 +154,10 @@ async function renderAt(
     "/databases/$databaseId",
     "/keyvalue/$keyValueId",
     "/sandbox-groups/$sandboxGroupId",
+    "/env-groups/$groupId",
+    "/webhook/$webhookId",
+    "/project/$projectId",
+    "/project/$projectId/environment/$environmentId",
   ].map((path) =>
     createRoute({ getParentRoute: () => root, path, component: () => null }),
   );
@@ -164,6 +172,7 @@ async function renderAt(
     </ApolloProvider>,
   );
   await settle();
+  return api;
 }
 
 /** An element's icons, by lucide's own names. */
@@ -172,12 +181,14 @@ const icons = (element: Element) =>
     icon.classList[1].replace("lucide-", ""),
   );
 
-/** The open menu's rows: each one's name, icons and address. */
-const rows = () =>
-  within(screen.getByRole("menu"))
-    .getAllByRole("menuitem")
-    .slice(0, -1)
+/** The open menu's rows without the links at its foot: each one's name,
+ *  icons and address. */
+const rows = (links = 1) => {
+  const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+  return items
+    .slice(0, items.length - links)
     .map((row) => [row.textContent, icons(row), row.getAttribute("href")]);
+};
 
 const crumb = (name: string) => screen.findByRole("button", { name });
 
@@ -216,7 +227,7 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
     expect(await a11yViolations(screen.getByRole("menu"))).toEqual([]);
   });
 
-  it("lists what is in no environment, sandbox groups too, for a service in none", async () => {
+  it("lists what is in no environment and every sandbox group for a service in none", async () => {
     const user = userEvent.setup();
     await renderAt("/services/srv-loose", {
       ...answers(),
@@ -229,6 +240,7 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
       ["scratch", ["database"], "/databases/dpg-loose"],
       ["web_service-srv-loose", ["globe", "check"], "/services/srv-loose"],
       ["agents", ["boxes"], "/sandbox-groups/sbg-1"],
+      ["placed", ["boxes"], "/sandbox-groups/sbg-placed"],
     ]);
   });
 
@@ -342,7 +354,7 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
       throw new TypeError("Failed to fetch dynamically imported module: x");
     });
     vi.resetModules();
-    vi.doMock("../resource-switcher", chunk);
+    vi.doMock("../switcher-rows", chunk);
     try {
       const breadcrumbs = await import("../dashboard-breadcrumbs");
       await renderAt(
@@ -366,7 +378,7 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
         screen.getByRole("menuitem", { name: "All resources" }),
       ).toHaveAttribute("href", "/");
 
-      vi.doUnmock("../resource-switcher");
+      vi.doUnmock("../switcher-rows");
       await user.keyboard("{Escape}");
       await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
       await user.click(button);
@@ -374,8 +386,230 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
         await screen.findByRole("menuitem", { name: "orders" }),
       ).toBeInTheDocument();
     } finally {
-      vi.doUnmock("../resource-switcher");
+      vi.doUnmock("../switcher-rows");
       vi.resetModules();
     }
+  });
+});
+
+/** The one row the open menu marks as current, which has the focus. */
+async function expectOpenOn(name: string) {
+  const current = await screen.findByRole("menuitem", { name });
+  expect(current).toHaveAttribute("aria-current", "page");
+  expect(current).toHaveFocus();
+  expect(
+    screen
+      .getAllByRole("menuitem")
+      .filter((row) => row.hasAttribute("aria-current")),
+  ).toEqual([current]);
+}
+
+const envGroup = (id: string, day: string, environmentId?: string) => ({
+  __typename: "EnvGroup",
+  id: `evg-${id}`,
+  name: id,
+  environmentId,
+  updatedAt: `2026-12-${day}T00:00:00Z`,
+});
+const ENV_GROUPS = [
+  envGroup("shared", "01"),
+  envGroup("payments", "02", "evm-production"),
+  envGroup("search", "04", "evm-production"),
+  envGroup("staging", "03", "evm-staging"),
+];
+
+const webhook = (id: string, day: string, name = id) => ({
+  __typename: "WebhookEndpoint",
+  id: `whk-${id}`,
+  name,
+  url: `https://hooks.example.com/${id}`,
+  createdAt: `2026-12-${day}T00:00:00Z`,
+});
+const WEBHOOKS = [
+  webhook("oldest", "01"),
+  webhook("newest", "03"),
+  webhook("unnamed", "02", " "),
+];
+
+describe("the other crumbs' menus (w3-routine/342)", () => {
+  it.each([
+    ["in no environment", "sbg-1", "agents", []],
+    [
+      "in an environment",
+      "sbg-placed",
+      "placed",
+      [
+        ["Core", "folder-kanban"],
+        ["Production", "boxes"],
+      ],
+    ],
+  ])(
+    "lists every sandbox group and what is in no environment from a group %s",
+    async (_, id, name, before) => {
+      const user = userEvent.setup();
+      const given = answers();
+      const api = await renderAt(`/sandbox-groups/${id}`, {
+        ...given,
+        SandboxGroup: {
+          sandboxGroup: (
+            given.SandboxGroups as { sandboxGroups: { id: string }[] }
+          ).sandboxGroups.find((group) => group.id === id),
+        },
+      });
+      const nav = screen.getByRole("navigation", { name: "Breadcrumbs" });
+      expect(
+        within(nav)
+          .getAllByRole("button")
+          .map((button) => [button.textContent, icons(button)[0]]),
+      ).toEqual([...before, [name, "boxes"]]);
+      expect(api.names()).not.toContain("SandboxGroups");
+
+      await user.click(await crumb(name));
+      await expectOpenOn(name);
+      expect(screen.getByText("Switch sandbox group")).toBeInTheDocument();
+      const marked = (row: string) => (row === name ? ["check"] : []);
+      expect(rows(0)).toEqual([
+        ["scratch", ["database"], "/databases/dpg-loose"],
+        ["web_service-srv-loose", ["globe"], "/services/srv-loose"],
+        ["agents", ["boxes", ...marked("agents")], "/sandbox-groups/sbg-1"],
+        [
+          "placed",
+          ["boxes", ...marked("placed")],
+          "/sandbox-groups/sbg-placed",
+        ],
+      ]);
+      expect(await a11yViolations(screen.getByRole("menu"))).toEqual([]);
+    },
+  );
+
+  it.each([
+    [
+      "an environment's",
+      ENV_GROUPS[1],
+      ["layers", "chevron-down"],
+      ["search", "payments"],
+    ],
+    [
+      "the workspace's",
+      ENV_GROUPS[0],
+      ["chevron-down"],
+      ["search", "staging", "payments", "shared"],
+    ],
+  ])(
+    "lists %s environment groups, the last changed first",
+    async (_, group, icon, names) => {
+      const user = userEvent.setup();
+      const api = await renderAt(`/env-groups/${group.id}`, {
+        ...answers(),
+        EnvGroup: { envGroup: group },
+        EnvGroups: { envGroups: ENV_GROUPS },
+      });
+      const button = await crumb(group.name);
+      expect(icons(button)).toEqual(icon);
+      expect(api.names()).not.toContain("EnvGroups");
+
+      await user.click(button);
+      await expectOpenOn(group.name);
+      expect(screen.getByText("Switch environment groups")).toBeInTheDocument();
+      expect(rows(0)).toEqual(
+        names.map((name) => [
+          name,
+          name === group.name ? ["layers", "check"] : ["layers"],
+          `/env-groups/evg-${name}`,
+        ]),
+      );
+    },
+  );
+
+  it("lists the workspace's webhooks, the last created first", async () => {
+    const user = userEvent.setup();
+    const api = await renderAt("/webhook/whk-oldest", {
+      WebhookEndpoint: { webhookEndpoint: WEBHOOKS[0] },
+      WebhookEndpoints: { webhookEndpoints: WEBHOOKS },
+    });
+    const button = await crumb("oldest");
+    expect(icons(button)).toEqual(["chevron-down"]);
+    expect(api.names()).toEqual(["WebhookEndpoint"]);
+
+    await user.click(button);
+    await expectOpenOn("oldest");
+    expect(screen.getByText("Switch webhook")).toBeInTheDocument();
+    expect(rows(0)).toEqual([
+      ["newest", ["webhook"], "/webhook/whk-newest"],
+      [
+        "https://hooks.example.com/unnamed",
+        ["webhook"],
+        "/webhook/whk-unnamed",
+      ],
+      ["oldest", ["webhook", "check"], "/webhook/whk-oldest"],
+    ]);
+  });
+
+  it("keeps the open webhook and says so when the list fails", async () => {
+    const user = userEvent.setup();
+    await renderAt("/webhook/whk-oldest", {
+      WebhookEndpoint: { webhookEndpoint: WEBHOOKS[0] },
+      WebhookEndpoints: "fail",
+    });
+    await user.click(await crumb("oldest"));
+
+    await expectOpenOn("oldest");
+    expect(
+      screen.getAllByRole("menuitem").map((row) => row.textContent),
+    ).toEqual([
+      "oldest",
+      "Couldn't load some resources. Close and reopen to retry.",
+    ]);
+  });
+
+  it("opens the project menu on the current one, by name", async () => {
+    const user = userEvent.setup();
+    const project = (id: string, name: string) => ({ ...PROJECT, id, name });
+    await renderAt("/project/prj-1", {
+      ...answers(),
+      Projects: {
+        projects: [
+          project("prj-2", "Website"),
+          PROJECT,
+          project("prj-3", "analytics"),
+        ],
+      },
+    });
+    await user.click(await crumb("Core"));
+
+    await expectOpenOn("Core");
+    expect(rows(2)).toEqual([
+      ["analytics", ["folder-kanban"], "/project/prj-3"],
+      ["Core", ["folder-kanban", "check"], "/project/prj-1"],
+      ["Website", ["folder-kanban"], "/project/prj-2"],
+    ]);
+  });
+
+  it("opens the environment menu on the current one, whose crumb shows that it is protected", async () => {
+    const user = userEvent.setup();
+    const environments = [
+      { ...PRODUCTION, protectedStatus: "unprotected" },
+      { ...STAGING, protectedStatus: "protected" },
+    ];
+    await renderAt("/services/srv-staging", {
+      ...answers(),
+      Environments: { environments },
+      Server: {
+        server: {
+          ...SERVICES[5],
+          projectId: "prj-1",
+          environmentId: "evm-staging",
+        },
+      },
+    });
+    const button = await crumb("Staging");
+    expect(icons(button)).toEqual(["lock-keyhole", "chevron-down"]);
+    await user.click(button);
+
+    await expectOpenOn("Staging");
+    expect(rows(0)).toEqual([
+      ["Production", ["boxes"], "/project/prj-1/environment/evm-production"],
+      ["Staging", ["boxes", "check"], "/project/prj-1/environment/evm-staging"],
+    ]);
   });
 });
