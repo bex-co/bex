@@ -339,14 +339,61 @@ func TestBodyLimitAccepts(t *testing.T) {
 	}
 }
 
-func TestBodyLimitSkipsGET(t *testing.T) {
-	const max = 1 // absurdly small — still passes because it's a GET
-	h := withBodyLimit(max)(ok200)
-	r := httptest.NewRequest("GET", "/v1/services", strings.NewReader("hello"))
+// A GET that sends no body passes untouched, so a stream or an upgrade keeps
+// http.NoBody; a GET that sends one is held to the cap like any other method.
+func TestBodyLimitHoldsAGETBodyToo(t *testing.T) {
+	const max = 1
+	var got io.ReadCloser
+	h := withBodyLimit(max)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Body
+		w.WriteHeader(http.StatusOK)
+	}))
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != http.StatusOK {
-		t.Errorf("GET should bypass body limit, got %d", w.Code)
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/services", nil))
+	if w.Code != http.StatusOK || got != http.NoBody {
+		t.Errorf("GET with no body: status %d, body %T, want 200 with http.NoBody", w.Code, got)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/services", strings.NewReader("hello")))
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("GET with an oversized body: want 413, got %d", w.Code)
+	}
+}
+
+// zeroBody is a request body of n zero bytes that counts how much of it was
+// read.
+type zeroBody struct{ n, read int64 }
+
+func (b *zeroBody) Read(p []byte) (int, error) {
+	if b.read >= b.n {
+		return 0, io.EOF
+	}
+	k := min(int64(len(p)), b.n-b.read)
+	clear(p[:k])
+	b.read += k
+	return int(k), nil
+}
+
+// REST's strict-body gate reads whatever body a request sends, a GET's
+// included, after authentication and before the Render validator refuses a
+// body on a read. A GET's body was not capped, so an authenticated caller
+// could make bex-api hold one of any size.
+func TestRESTGETBodyIsHeldToTheBodyCap(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.MaxBodyBytes = 2 << 20
+	h := buildHandler(t, srv)
+	body := &zeroBody{n: 64 << 20}
+	req := httptest.NewRequest(http.MethodGet, "/v1/services", io.NopCloser(body))
+	req.ContentLength = body.n
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge || body.read > srv.MaxBodyBytes+1 {
+		t.Fatalf("GET with a %d-byte body = %d after reading %d bytes, want 413 after at most %d: %s", body.n, w.Code, body.read, srv.MaxBodyBytes+1, w.Body.String())
+	}
+	if w := do(t, h, http.MethodGet, "/v1/services", testToken, ""); w.Code != http.StatusOK {
+		t.Fatalf("GET with no body = %d, want 200: %s", w.Code, w.Body.String())
 	}
 }
 

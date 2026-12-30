@@ -285,8 +285,11 @@ func writeTooManyRequests(w http.ResponseWriter, r *http.Request, retryAfterSeco
 	})
 }
 
-// withBodyLimit returns a middleware that rejects non-GET requests whose body
-// exceeds max bytes with 413. Zero or negative max disables the check.
+// withBodyLimit returns a middleware that rejects a request whose body exceeds
+// max bytes with 413. A GET that sends no body keeps http.NoBody; one that sends
+// a body is held to the cap like any other method, since REST's strict-body
+// gate reads whatever body arrives (withRESTJSONBody). Zero or negative max
+// disables the check.
 func withBodyLimit(max int64) func(http.Handler) http.Handler {
 	return withBodyLimitMessage(max, fmt.Sprintf("request body exceeds %d bytes", max))
 }
@@ -297,7 +300,7 @@ func withBodyLimitMessage(max int64, tooLargeMessage string) func(http.Handler) 
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet && r.Body != nil {
+			if r.Body != nil && (r.Method != http.MethodGet || r.Body != http.NoBody) {
 				// Read at most max+1 bytes; if we get max+1 the body is too large.
 				buf, err := io.ReadAll(io.LimitReader(r.Body, max+1))
 				_ = r.Body.Close()

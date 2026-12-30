@@ -362,8 +362,8 @@ type Server struct {
 	// minted under Render's per-user exec or file-transfer rate, and counting
 	// redeems here held a caller to 60 execs a minute. nil disables it.
 	SandboxConnectRateLimiter *RateLimiter
-	// MaxBodyBytes, when positive, caps non-GET request bodies at this many bytes,
-	// returning 413 for oversized payloads. 0 disables the check.
+	// MaxBodyBytes, when positive, caps request bodies, a GET's included, at this
+	// many bytes, returning 413 for oversized payloads. 0 disables the check.
 	MaxBodyBytes int64
 
 	// Onboard, when set (the control-plane store is wired), mints a personal
@@ -2032,7 +2032,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	s.MCPServer()
 	s.MCPToolsetServer(ToolsetCloudAgents)
 	// withBodyLimit is applied PER ROUTE inside composedMuxes, never as a blanket outer
-	// wrapper (codex F11): buffering every non-GET body at the top read up to
+	// wrapper (codex F11): buffering every body at the top read up to
 	// MaxBodyBytes for each request BEFORE the route's cheap admission (the
 	// unauthenticated webhook/deploy-hook IP limiters, the auth gate) could shed
 	// it. Each mounted body-bearing handler now runs its limiter/auth first and
@@ -2283,9 +2283,8 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	mux.Handle("POST /v1/invites/preview", withSignedOut(gatedREST,
 		s.withRequestBudget(rl(bodyLimit(s.Members.SignedOutInvitePreviewHandler())))))
 	// GraphQL is body-bearing JSON and supports POST only. A method-qualified
-	// pattern makes ServeMux return 405 before auth/body decoding for GET (whose
-	// generic body limiter intentionally skips bodies). Both carry the
-	// environment editor's and agents' secret-file writes
+	// pattern makes ServeMux return 405 before auth/body decoding for GET. Both
+	// carry the environment editor's and agents' secret-file writes
 	// (patchServiceEnvironment, patch_service_environment), and the operation is
 	// unknown until the body is read, so both take the environment cap.
 	environmentBody := withBodyLimit(environmentBodyLimit(s.MaxBodyBytes))
