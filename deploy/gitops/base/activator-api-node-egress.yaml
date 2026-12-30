@@ -1,0 +1,72 @@
+# Node addresses, for the activator and bex-api (docs/ADR022-tenant-isolation.md
+# § The activator and bex-api): both open connections to a cluster node on 443
+# and 6443 only, whichever of its addresses is named, and to everything else as
+# before. To Cilium a node is the `host` entity (the pod's own node) or
+# `remote-node` (any other), on its public address as well as its private one.
+#
+# 443 and 6443 stay open because the API server's control-plane nodes are
+# remote-node too: 6443 is the backend Cilium sees after the kubernetes
+# Service's DNAT. A deny overrides every allow, so one without that gap would
+# stop every wake and all of bex-api.
+#
+# enableDefaultDeny.egress is false: these policies only subtract. Left out, an
+# egressDeny default-denies the pods' other traffic, DNS included. The static
+# server's policy (static-server-egress.yaml) is allow-only instead; these two
+# also reach pods and Services of many kinds, and a missing allow would stop
+# them.
+#
+# scripts/gitops-checks/activator-bex-api-reach-nodes-on-api-ports.sh holds this shape.
+# The local CAPD overlay runs Calico and drops both (deploy/gitops/overlays/local).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: deny-activator-node-egress
+  namespace: bex-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app.bex.co/component: activator
+  enableDefaultDeny:
+    egress: false
+  egressDeny:
+    - toEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "1"
+              endPort: 442
+              protocol: ANY
+            - port: "444"
+              endPort: 6442
+              protocol: ANY
+            - port: "6444"
+              endPort: 65535
+              protocol: ANY
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: deny-bex-api-node-egress
+  namespace: bex-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: bex-api
+  enableDefaultDeny:
+    egress: false
+  egressDeny:
+    - toEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "1"
+              endPort: 442
+              protocol: ANY
+            - port: "444"
+              endPort: 6442
+              protocol: ANY
+            - port: "6444"
+              endPort: 65535
+              protocol: ANY

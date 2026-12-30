@@ -212,6 +212,7 @@ independent bash scripts/gitops-checks/datastore-wildcards-stay-in-traefik.sh
 independent bash scripts/gitops-checks/acme-challenge-alert-follows-the-limit.sh
 independent bash scripts/gitops-checks/cert-manager-controller-egress-is-allow-only.sh
 independent bash scripts/gitops-checks/edge-connections-fit-load-balancer.sh
+independent bash scripts/gitops-checks/activator-bex-api-reach-nodes-on-api-ports.sh
 for i in "${!independent_pids[@]}"; do
   rc=0
   wait "${independent_pids[$i]}" || rc=$?

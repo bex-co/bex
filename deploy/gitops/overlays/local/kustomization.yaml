@@ -197,6 +197,21 @@ patches:
         name: static-server-egress
         namespace: bex-system
       $patch: delete
+  # And the activator's and bex-api's node egress denies (ADR022).
+  - patch: |-
+      apiVersion: cilium.io/v2
+      kind: CiliumNetworkPolicy
+      metadata:
+        name: deny-activator-node-egress
+        namespace: bex-system
+      $patch: delete
+  - patch: |-
+      apiVersion: cilium.io/v2
+      kind: CiliumNetworkPolicy
+      metadata:
+        name: deny-bex-api-node-egress
+        namespace: bex-system
+      $patch: delete
   # The CAPD mock has neither Cilium nor the runsc-backed sandbox pool. Keep
   # installing the OpenSandbox CRDs/controller for API tests, but do not deploy
   # the production lifecycle server or advertise a RuntimeClass with no handler.

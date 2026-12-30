@@ -521,6 +521,33 @@ if GITOPS_BASE=deploy/gitops/overlays/prod GITOPS_RENDERS="$tmp/good" bash "scri
   fail "$egress passes with the policy in base"
 fi
 grep -qF "it belongs in overlays/prod" "$tmp/out" || fail "$egress did not say where the policy belongs: $(cat "$tmp/out")"
+nodes=activator-bex-api-reach-nodes-on-api-ports
+node_egress='(select(.kind == "CiliumNetworkPolicy" and .metadata.name == "deny-activator-node-egress") | .spec)'
+for edit in \
+  'del(.enableDefaultDeny)' \
+  '.enableDefaultDeny.egress = true' \
+  '.egressDeny[0].toPorts[0].ports[0].endPort = 443' \
+  '.egressDeny[0].toPorts[0].ports[1].endPort = 6443' \
+  'del(.egressDeny[0].toPorts)' \
+  'del(.egressDeny[0].toPorts[0].ports[0])' \
+  '.egressDeny[0].toPorts[0].ports[2].port = "9092"' \
+  '.egressDeny[0].toPorts[0].ports[2].protocol = "TCP"' \
+  '.egressDeny[0].toEntities -= ["host"]' \
+  '.egressDeny[0].toEntities -= ["remote-node"]' \
+  '.egressDeny[0].toEntities += ["world"]' \
+  '.endpointSelector.matchLabels.other = "label"' \
+  '.egress = [{"toEntities": ["world"]}]' \
+  'del(.egressDeny)'; do
+  refuses $nodes "deny-activator-node-egress must deny" "$node_egress |= ($edit)" prod-apps
+done
+refuses $nodes "deny-bex-api-node-egress must deny" "${node_egress/activator/bex-api} |= (.enableDefaultDeny.egress = true)" prod-apps
+for policy_name in deny-activator-node-egress deny-bex-api-node-egress; do
+  refuses $nodes "no such policy" "select(.metadata.name != \"$policy_name\")" prod-apps
+done
+refuses $nodes "bex-api's pods must carry app.kubernetes.io/name: bex-api" \
+  "($api | .spec.template.metadata.labels.\"app.kubernetes.io/name\") = \"api\""
+refuses $nodes "bex-activator's pods must carry app.bex.co/component: activator" \
+  '(select(.kind == "Deployment" and .metadata.name == "bex-activator") | .spec.template.metadata.labels."app.bex.co/component") = "wake"'
 
 fits=edge-connections-fit-load-balancer
 rule_pack='(select(.kind == "ConfigMap" and .metadata.name == "prometheus-alerting-rules") | .data["alerting_rules.yml"])'

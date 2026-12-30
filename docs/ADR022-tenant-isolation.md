@@ -119,6 +119,14 @@ Two properties make this the right shape:
 
 **Local overlay.** The local CAPD mock cluster runs Calico, not Cilium, so the `cilium.io/v2` CRD is absent; the local kustomize overlay drops this manifest (`$patch: delete`). There, node IPs are Docker-network RFC1918 addresses already covered by the per-App `except`, and there is no cloud-metadata service, so the reachability matrix still holds without the CNP.
 
+### The activator and bex-api
+
+Since 2026-12-29 the activator and bex-api have an egress rule for node addresses, as the static server has ([ADR103](ADR103-security-review-static-rewrite-proxy.md) item 10). Two policies in `deploy/gitops/base/activator-api-node-egress.yaml`, `deny-activator-node-egress` and `deny-bex-api-node-egress`, let them open connections to a cluster node on 443 and 6443 only, by its public or its private address.
+
+- **443 and 6443 stay open** because Cilium counts the API server's control-plane nodes as `remote-node`. An `egressDeny` overrides every allow, so denying those ports would stop every wake and all of bex-api.
+- **They only subtract.** `enableDefaultDeny.egress: false` leaves DNS, Pods, Services and public addresses as they were.
+- **A new caller of a node.** Code in either component that needs another node port needs a gap here. `scripts/gitops-checks/activator-bex-api-reach-nodes-on-api-ports.sh` holds the shape, and the local overlay drops both policies.
+
 ### Image pulls from the node network (w5/171)
 
 A tenant image may come from any public registry, as on Render (`store.ValidateImage` refuses only private and reserved addresses, localhost, single-label names and cluster or local-network suffixes such as `.svc`, `.cluster.local`, `.local` and `.internal`). containerd pulls on the node network, where none of the pod egress policies above apply, so the node itself decides what containerd may reach. Every node bootstrap (`infra/clusterapi`) loads an nftables table, `bex_containerd_egress`, that applies to containerd's own cgroup (`system.slice/containerd.service`) only. Pod traffic, CSI, kubelet and cloud-init, which may read the metadata service, are unaffected.
