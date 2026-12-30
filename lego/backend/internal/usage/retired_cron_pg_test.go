@@ -18,6 +18,7 @@ package usage
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -34,6 +35,8 @@ import (
 // retiredCron is a cron job created three hours ago in a real Postgres, whose
 // App CR stays in the cluster for the whole test: a deletion removes the row
 // first, and the CR can still show a run in flight when the hour is metered.
+// now is in whole seconds, as Kubernetes stamps every start: reading a run back
+// drops what a start has past them (recordedCronRunStart).
 type retiredCron struct {
 	st   *store.PGStore
 	pool *pgxpool.Pool
@@ -54,7 +57,7 @@ func newRetiredCron(t *testing.T, runs func(ago func(time.Duration) string) []ap
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &retiredCron{st: st, pool: pool, app: app, now: time.Now().UTC()}
+	c := &retiredCron{st: st, pool: pool, app: app, now: time.Now().UTC().Truncate(time.Second)}
 	c.app.CreatedAt = c.now.Add(-3 * time.Hour)
 	c.exec(t, ctx, `UPDATE apps SET created_at = $2 WHERE id = $1`, app.ID, c.app.CreatedAt)
 	c.runs = runs(func(d time.Duration) string { return c.now.Add(-d).Format(time.RFC3339Nano) })
@@ -119,7 +122,8 @@ func (c *retiredCron) meterRetired(t *testing.T, ctx context.Context) {
 }
 
 // wantBilled asserts the seconds billed over every hour together, so an hour
-// boundary falling inside a run changes nothing but a rounding.
+// boundary falling inside a run changes nothing. Of a run's moments only the
+// deletion has a fraction of a second, which its own hour rounds.
 func (c *retiredCron) wantBilled(t *testing.T, ctx context.Context, when string, want time.Duration) {
 	t.Helper()
 	var got int64
@@ -127,8 +131,8 @@ func (c *retiredCron) wantBilled(t *testing.T, ctx context.Context, when string,
 		c.app.ID, store.UsageKindCronInstanceSeconds).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if diff := float64(got) - want.Seconds(); diff < -2 || diff > 2 {
-		t.Errorf("%s: cron_instance_seconds = %d, want %.1f", when, got, want.Seconds())
+	if want := int64(math.Round(want.Seconds())); got != want {
+		t.Errorf("%s: cron_instance_seconds = %d, want %d", when, got, want)
 	}
 }
 
