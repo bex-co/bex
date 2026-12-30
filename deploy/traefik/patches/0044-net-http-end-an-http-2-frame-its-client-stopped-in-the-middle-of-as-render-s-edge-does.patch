@@ -1,0 +1,915 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 22:08:31 -0800
+Subject: [PATCH] net/http: end an HTTP/2 frame its client stopped in the
+ middle of, as Render's edge does
+
+Render's edge, Cloudflare, ends an HTTP/2 connection with GOAWAY
+PROTOCOL_ERROR 30 seconds after the last byte of a frame, or of the client's
+preface and first SETTINGS, that then stops coming. Each byte starts the 30
+seconds again: a PING sent a byte every 5 seconds was answered after 80. While
+a request is open it waits, and counts from the end of the last one. It gives a
+request's header block 15 seconds in all from the first HEADERS frame's own
+header, resets the stream with PROTOCOL_ERROR, reads the rest of the block and
+serves on. A body has 15 seconds from its last byte: a DATA frame of 20 bytes
+sent one every 5 seconds was served after 100. A connection that sends nothing
+at all is idle, and ends with NO_ERROR after 400 (httpbin.onrender.com and
+go-httpbin.onrender.com, 2026-12-30, bex w8-routine/574,
+docs/render-artifacts/slow-uploads.md).
+
+The server waited for the rest of a frame, or for a CONTINUATION, until the
+idle timeout. It counted a body's silence from the last whole DATA frame, so a
+client whose frame took over 15 seconds to arrive, which may be one of 1 MiB,
+had its request reset while its bytes came. It gave the preface 10 seconds in
+all and the first SETTINGS 2, and then closed with no GOAWAY.
+
+With ReadGapTimeout set, edgeFrames now reads for the framer and notes when
+the client's last bytes came and which frame they are part of. One timer a
+connection, set for the first frame and moved on only when it fires, ends what
+has stopped: the header block after ReadGapTimeout, any other frame after
+twice that. The body's own timer reads the same clock. A server without
+ReadGapTimeout reads as before.
+---
+ src/net/http/internal/http2/edgeframe.go      | 202 ++++++++
+ src/net/http/internal/http2/edgeframe_test.go | 473 ++++++++++++++++++
+ src/net/http/internal/http2/edgegap.go        |   9 +-
+ src/net/http/internal/http2/edgeidle.go       |   6 +-
+ src/net/http/internal/http2/frame.go          |   4 +
+ src/net/http/internal/http2/server.go         |  33 +-
+ src/net/http/server.go                        |   6 +-
+ 7 files changed, 725 insertions(+), 8 deletions(-)
+ create mode 100644 src/net/http/internal/http2/edgeframe.go
+ create mode 100644 src/net/http/internal/http2/edgeframe_test.go
+
+diff --git a/src/net/http/internal/http2/edgeframe.go b/src/net/http/internal/http2/edgeframe.go
+new file mode 100644
+index 0000000..0d31d15
+--- /dev/null
++++ b/src/net/http/internal/http2/edgeframe.go
+@@ -0,0 +1,202 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2
++
++import (
++	"bytes"
++	"fmt"
++	"io"
++	"sync"
++	"time"
++)
++
++// bex: Render's edge, Cloudflare, ends an HTTP/2 connection with GOAWAY
++// PROTOCOL_ERROR 30 seconds after the last byte of a frame, or of the client's
++// preface and first SETTINGS, that then stops coming, however slowly the bytes
++// before it came. While a request is open it waits, and counts the 30 seconds
++// from the end of the last one. It gives a request's header block 15 seconds in
++// all from the first HEADERS frame's own header, then resets the stream with
++// PROTOCOL_ERROR, and still reads the rest of the block, after which the
++// connection serves on. A request's body gets 15 seconds from its last byte,
++// not from its last whole DATA frame. Go's server waited for the rest of a frame
++// for as long as the connection lasted, and gave the preface 10 seconds in all
++// and the first SETTINGS 2 (bex w8-routine/574,
++// docs/render-artifacts/slow-uploads.md).
++
++// edgeFrames reads the client's bytes for the framer of a server with
++// ReadGapTimeout, and knows while it waits for more whether the client has
++// stopped in the middle of a frame. The two waits above are gap and twice gap.
++type edgeFrames struct {
++	r       io.Reader
++	gap     time.Duration
++	overdue func() // runs on its own goroutine when timer fires
++
++	mu      sync.Mutex
++	partial bool        // the client has begun a frame that is not whole
++	last    time.Time   // when its last bytes came, or the last stream open then ended
++	frame   FrameHeader // that frame's header once it is whole; a block's HEADERS until the block is
++	begun   time.Time   // when the last byte of that header came
++	timer   *time.Timer // nil until used
++	due     time.Time   // when timer fires; zero when it does not run
++}
++
++// Read reads for the framer, which asks for no byte past a frame's end.
++func (f *edgeFrames) Read(p []byte) (int, error) {
++	n, err := f.r.Read(p)
++	if n > 0 {
++		f.mu.Lock()
++		defer f.mu.Unlock()
++		f.last = time.Now()
++		if !f.partial {
++			f.partial, f.frame = true, FrameHeader{}
++			f.arm(f.last.Add(2 * f.gap))
++		}
++	}
++	return n, err
++}
++
++// arm has the timer fire at due at the latest. It is not moved on for each
++// frame: edgeFrameOverdue reads what is still to come when it fires. f.mu is
++// held.
++func (f *edgeFrames) arm(due time.Time) {
++	switch {
++	case !f.due.IsZero() && !due.Before(f.due):
++		return
++	case f.timer == nil:
++		f.timer = time.AfterFunc(time.Until(due), f.overdue)
++	default:
++		f.timer.Reset(time.Until(due))
++	}
++	f.due = due
++}
++
++// stop ends the timer with the connection, which it would keep in memory.
++func (f *edgeFrames) stop() {
++	if f == nil {
++		return
++	}
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	if f.timer != nil {
++		f.timer.Stop()
++	}
++}
++
++// headerRead notes fh, the header of the frame the client is sending.
++func (f *edgeFrames) headerRead(fh FrameHeader) {
++	if fh.Type == FrameContinuation {
++		return // the block's time is that of its HEADERS
++	}
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.frame, f.begun = fh, f.last
++	if fh.Type == FrameHeaders {
++		f.arm(f.begun.Add(f.gap))
++	}
++}
++
++// frameRead notes that the frame is whole, its CONTINUATION frames among it.
++func (f *edgeFrames) frameRead() {
++	if f == nil {
++		return
++	}
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.partial = false
++}
++
++// restart counts the wait for the rest of a frame from now: a stream has ended
++// and no other is open.
++func (f *edgeFrames) restart() {
++	if f == nil {
++		return
++	}
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	if f.partial {
++		f.last = time.Now()
++		f.arm(f.last.Add(2 * f.gap))
++	}
++}
++
++// inFrame reports whether the client is in the middle of a frame.
++func (f *edgeFrames) inFrame() bool {
++	if f == nil {
++		return false
++	}
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	return f.partial
++}
++
++// lastData returns when the last bytes of the DATA frame of stream id that the
++// client is sending, or has just sent, came, and zero for any other stream.
++func (f *edgeFrames) lastData(id uint32) time.Time {
++	if f == nil {
++		return time.Time{}
++	}
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	if f.frame.Type != FrameData || f.frame.StreamID != id {
++		return time.Time{}
++	}
++	return f.last
++}
++
++// edgeReadPreface reads the client's preface ahead of its first frame, in the
++// time any frame has.
++func (sc *serverConn) edgeReadPreface() error {
++	if sc.edgeFrames == nil || sc.sawClientPreface {
++		return nil
++	}
++	buf := make([]byte, len(ClientPreface))
++	if _, err := io.ReadFull(sc.edgeFrames, buf); err != nil {
++		return err
++	}
++	if !bytes.Equal(buf, clientPreface) {
++		return fmt.Errorf("bogus greeting %q", buf)
++	}
++	return nil
++}
++
++// edgeFrameOverdue runs once edgeFrames's timer has fired, and ends what the
++// client has stopped in the middle of, or waits on for the rest of its time.
++func (sc *serverConn) edgeFrameOverdue() {
++	sc.serveG.check()
++	f := sc.edgeFrames
++	f.mu.Lock()
++	partial, id, due := f.partial, f.frame.StreamID, f.last.Add(2*f.gap)
++	block := f.frame.Type == FrameHeaders && id%2 == 1 && id > sc.maxClientStreamID
++	if block {
++		due = f.begun.Add(f.gap)
++	}
++	f.due = time.Time{}
++	f.mu.Unlock()
++	if !partial || sc.inGoAway || !block && len(sc.streams) > 0 {
++		return // the next frame's first byte sets the timer again, or restart
++	}
++	if time.Now().Before(due) {
++		f.mu.Lock()
++		defer f.mu.Unlock()
++		f.arm(due)
++		return
++	}
++	if !block {
++		sc.goAway(ErrCodeProtocol)
++		return
++	}
++	sc.maxClientStreamID, sc.edgeCutBlock = id, id
++	sc.resetStream(streamError(id, ErrCodeProtocol))
++	f.restart()
++}
++
++// edgeCutBlockRead reports whether res is the header block of the stream
++// edgeFrameOverdue reset, now whole: it opens nothing.
++func (sc *serverConn) edgeCutBlockRead(res readFrameResult) bool {
++	sc.serveG.check()
++	mh, ok := res.f.(*MetaHeadersFrame)
++	_, reset := res.err.(StreamError)
++	return ok && mh.StreamID == sc.edgeCutBlock && (reset || res.err == nil)
++}
+diff --git a/src/net/http/internal/http2/edgeframe_test.go b/src/net/http/internal/http2/edgeframe_test.go
+new file mode 100644
+index 0000000..30a5fbf
+--- /dev/null
++++ b/src/net/http/internal/http2/edgeframe_test.go
+@@ -0,0 +1,473 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2_test
++
++import (
++	"bytes"
++	"io"
++	"net/http"
++	. "net/http/internal/http2"
++	"strconv"
++	"strings"
++	"testing"
++	"testing/synctest"
++	"time"
++)
++
++// When the edge ends a frame its client has stopped in the middle of, as
++// Render's edge did (httpbin.onrender.com and go-httpbin.onrender.com,
++// 2026-12-30, bex w8-routine/574, docs/render-artifacts/slow-uploads.md).
++
++const (
++	edgeGap   = 15 * time.Second  // a header block's time, and a body's silence
++	edgeFrame = 30 * time.Second  // a frame's silence
++	edgeIdle  = 400 * time.Second // the idle timeout
++)
++
++func newEdgeFrameTester(t *testing.T, handler http.HandlerFunc) *serverTester {
++	return newServerTester(t, handler, func(s *http.Server) {
++		s.ReadGapTimeout, s.IdleTimeout = edgeGap, edgeIdle
++	})
++}
++
++// frameBytes returns the bytes of the frames write writes.
++func frameBytes(write func(*Framer)) []byte {
++	var buf bytes.Buffer
++	write(NewFramer(&buf, nil))
++	return buf.Bytes()
++}
++
++// writeRaw sends b as it is.
++func (st *serverTester) writeRaw(b []byte) {
++	st.t.Helper()
++	if _, err := st.cc.Write(b); err != nil {
++		st.t.Fatal(err)
++	}
++	st.sync()
++}
++
++// wantAfter expects no frame for a second less than d, and then what want reads.
++func (st *serverTester) wantAfter(d time.Duration, want func()) {
++	st.t.Helper()
++	st.advance(d - time.Second)
++	st.wantIdle()
++	st.advance(time.Second)
++	want()
++}
++
++// A connection ends with PROTOCOL_ERROR 30 seconds after the last byte of a
++// frame, of the client's preface or of its first SETTINGS that has not come
++// whole, however slowly the bytes before it came, and not at the idle timeout.
++func TestServerEndsAConnectionLeftInAFrame(t *testing.T) {
++	ping := frameBytes(func(fr *Framer) { fr.WritePing(false, [8]byte{1}) })
++	settings := frameBytes(func(fr *Framer) { fr.WriteSettings() })
++	for _, tt := range []struct {
++		name    string
++		request bool // after an answer, not a greeting of its own
++		sent    []byte
++	}{
++		{"a byte of the preface", false, []byte(ClientPreface[:1])},
++		{"half the preface", false, []byte(ClientPreface[:12])},
++		{"the preface alone", false, []byte(ClientPreface)},
++		{"half the first SETTINGS", false, append([]byte(ClientPreface), settings[:5]...)},
++		{"a byte of a frame", true, ping[:1]},
++		{"half a frame's header", true, ping[:5]},
++		{"a PING cut short", true, ping[:12]},
++		{"DATA on a stream no request opened", true, frameBytes(func(fr *Framer) { fr.WriteData(5, true, []byte("0123")) })[:11]},
++		{"HEADERS on a stream of the server's", true, frameBytes(func(fr *Framer) { fr.WriteRawFrame(FrameHeaders, 0, 2, nil) })},
++		{"HEADERS on a stream that is done", true, frameBytes(func(fr *Framer) { fr.WriteRawFrame(FrameHeaders, 0, 1, nil) })},
++	} {
++		for _, each := range []time.Duration{0, edgeFrame - time.Second} {
++			t.Run(tt.name+", a byte each "+each.String(), func(t *testing.T) {
++				synctest.Test(t, func(t *testing.T) {
++					st := newEdgeFrameTester(t, func(http.ResponseWriter, *http.Request) {})
++					defer st.Close()
++					last := uint32(0)
++					if tt.request {
++						st.greet()
++						st.bodylessReq1()
++						st.wantHeaders(wantHeader{streamID: 1, endStream: true})
++						last = 1
++					} else {
++						readFrame[*SettingsFrame](t, st)
++						readFrame[*WindowUpdateFrame](t, st)
++					}
++					st.advance(edgeIdle - time.Second)
++					if each == 0 {
++						st.writeRaw(tt.sent)
++					} else {
++						for i := range tt.sent {
++							st.advance(min(each, time.Duration(i)*each)) // none ahead of the first
++							st.wantIdle()
++							st.writeRaw(tt.sent[i : i+1])
++						}
++					}
++					st.wantAfter(edgeFrame, func() { st.wantGoAway(last, ErrCodeProtocol) })
++				})
++			})
++		}
++	}
++}
++
++// A frame that comes whole in the end is read, and the connection is then idle,
++// as one is whose client has sent nothing at all.
++func TestServerWaitsForASlowFrame(t *testing.T) { synctest.Test(t, testServerWaitsForASlowFrame) }
++func testServerWaitsForASlowFrame(t *testing.T) {
++	st := newEdgeFrameTester(t, func(http.ResponseWriter, *http.Request) {})
++	defer st.Close()
++	st.advance(100 * time.Second)
++	greeting := append([]byte(ClientPreface), frameBytes(func(fr *Framer) { fr.WriteSettings() })...)
++	for i := range greeting {
++		st.advance(edgeFrame - time.Second)
++		st.writeRaw(greeting[i : i+1])
++	}
++	readFrame[*SettingsFrame](t, st)
++	readFrame[*WindowUpdateFrame](t, st)
++	st.wantSettingsAck()
++	for range 2 {
++		for _, b := range frameBytes(func(fr *Framer) { fr.WritePing(false, [8]byte{1}) }) {
++			st.wantIdle()
++			st.advance(edgeFrame - time.Second)
++			st.writeRaw([]byte{b})
++		}
++		if f := readFrame[*PingFrame](t, st); !f.IsAck() {
++			t.Fatal("a PING got a PING that is no ACK")
++		}
++	}
++	st.wantAfter(edgeIdle, func() { st.wantGoAway(0, ErrCodeNo) })
++
++	silent := newEdgeFrameTester(t, nil)
++	defer silent.Close()
++	readFrame[*SettingsFrame](t, silent)
++	readFrame[*WindowUpdateFrame](t, silent)
++	silent.wantAfter(edgeIdle, func() { silent.wantGoAway(0, ErrCodeNo) })
++}
++
++// While a request is open the rest of a frame has no time, and gets its 30
++// seconds from the end of the last request.
++func TestServerWaitsForAFrameWhileARequestIsOpen(t *testing.T) {
++	for _, open := range []time.Duration{10 * time.Second, 2 * edgeIdle} {
++		t.Run(open.String(), func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) { testServerWaitsForAFrameWhileARequestIsOpen(t, open) })
++		})
++	}
++}
++func testServerWaitsForAFrameWhileARequestIsOpen(t *testing.T, open time.Duration) {
++	leave := map[string]chan bool{"/1": make(chan bool), "/3": make(chan bool)}
++	st := newEdgeFrameTester(t, func(w http.ResponseWriter, r *http.Request) { <-leave[r.URL.Path] })
++	defer st.Close()
++	st.greet()
++	for id := uint32(1); id <= 3; id += 2 {
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeader(":path", "/"+strconv.Itoa(int(id))),
++			EndStream:     true,
++			EndHeaders:    true,
++		})
++	}
++	st.writeRaw([]byte{0, 0, 8})
++	st.advance(open / 2)
++	st.wantIdle()
++	leave["/1"] <- true
++	st.wantHeaders(wantHeader{streamID: 1, endStream: true})
++	st.advance(open / 2)
++	st.wantIdle()
++	leave["/3"] <- true
++	st.wantHeaders(wantHeader{streamID: 3, endStream: true})
++	st.wantAfter(edgeFrame, func() { st.wantGoAway(3, ErrCodeProtocol) })
++}
++
++// A request's header block has 15 seconds in all from its first frame's header,
++// however its bytes come, and the stream is then reset, whatever else is open.
++// The rest of the block is read still: once it is whole the connection serves
++// on, and one that does not come ends it 30 seconds after its last byte.
++func TestServerResetsAHeaderBlockThatStopsComing(t *testing.T) {
++	synctest.Test(t, testServerResetsAHeaderBlockThatStopsComing)
++}
++func testServerResetsAHeaderBlockThatStopsComing(t *testing.T) {
++	served := 0
++	leave := make(chan bool)
++	st := newEdgeFrameTester(t, func(w http.ResponseWriter, r *http.Request) {
++		if served++; r.URL.Path == "/open" {
++			<-leave
++		}
++	})
++	defer st.Close()
++	st.greet()
++	id, opened := uint32(1), uint32(0)
++	next := func(path string) {
++		st.writeHeaders(HeadersFrameParam{StreamID: id, BlockFragment: st.encodeHeader(":path", path), EndStream: true, EndHeaders: true})
++		st.sync()
++		id += 2
++	}
++	for _, open := range []bool{false, true} {
++		if open {
++			opened = id
++			next("/open")
++		}
++		for _, tt := range []struct {
++			name  string
++			write func(fr *Framer, block []byte)
++			first int // bytes sent at once, a frame's header at least
++			fault []string
++		}{
++			{"no CONTINUATION", func(fr *Framer, b []byte) {
++				fr.WriteHeaders(HeadersFrameParam{StreamID: id, BlockFragment: b[:5], EndStream: true})
++				fr.WriteContinuation(id, true, b[5:])
++			}, 9 + 5, nil},
++			{"half a HEADERS", func(fr *Framer, b []byte) {
++				fr.WriteHeaders(HeadersFrameParam{StreamID: id, BlockFragment: b, EndStream: true, EndHeaders: true})
++			}, 9 + 5, nil},
++			{"a HEADERS's own header", func(fr *Framer, b []byte) {
++				fr.WriteHeaders(HeadersFrameParam{StreamID: id, BlockFragment: b, EndStream: true, EndHeaders: true})
++			}, 9, nil},
++			{"a CONTINUATION a second", func(fr *Framer, b []byte) {
++				fr.WriteHeaders(HeadersFrameParam{StreamID: id, EndStream: true})
++				for i := range b {
++					fr.WriteContinuation(id, i == len(b)-1, b[i:i+1])
++				}
++			}, 9, nil},
++			{"a field that resets the stream", func(fr *Framer, b []byte) {
++				fr.WriteHeaders(HeadersFrameParam{StreamID: id, BlockFragment: b, EndStream: true, EndHeaders: true})
++			}, 9, []string{"X-Upper", "1"}},
++		} {
++			t.Logf("%s, another request open: %v", tt.name, open)
++			for _, whole := range []bool{true, false} { // in time, and not
++				before := served
++				raw := frameBytes(func(fr *Framer) {
++					tt.write(fr, st.encodeHeader(append([]string{"x-pad", strings.Repeat(strconv.Itoa(int(id)), 40)}, tt.fault...)...))
++				})
++				st.writeRaw(raw[:tt.first])
++				raw = raw[tt.first:]
++				for range 14 {
++					st.advance(time.Second)
++					st.wantIdle()
++					st.writeRaw(raw[:1])
++					raw = raw[1:]
++				}
++				if whole {
++					st.writeRaw(raw)
++					if tt.fault != nil {
++						st.wantRSTStream(id, ErrCodeProtocol)
++					} else {
++						st.wantHeaders(wantHeader{streamID: id, endStream: true})
++						before++
++					}
++				} else {
++					st.advance(time.Second)
++					st.wantRSTStream(id, ErrCodeProtocol)
++					st.advance(edgeFrame - time.Second)
++					st.writeRaw(raw)
++				}
++				st.wantIdle()
++				if served != before {
++					t.Fatalf("whole in time %v: the Handler served %d requests, want %d", whole, served, before)
++				}
++				id += 2
++				next("/next")
++				st.wantHeaders(wantHeader{streamID: id - 2, endStream: true})
++			}
++		}
++	}
++	// The other request ends while a block is on its way.
++	st.writeRaw(frameBytes(func(fr *Framer) { fr.WriteHeaders(HeadersFrameParam{StreamID: id}) }))
++	st.advance(10 * time.Second)
++	leave <- true
++	st.wantHeaders(wantHeader{streamID: opened, endStream: true})
++	st.wantAfter(edgeGap-10*time.Second, func() { st.wantRSTStream(id, ErrCodeProtocol) })
++	for range 5 {
++		st.advance(edgeFrame - time.Second)
++		st.wantIdle()
++		st.writeRaw(frameBytes(func(fr *Framer) { fr.WriteContinuation(id, false, nil) }))
++	}
++	st.wantAfter(edgeFrame, func() { st.wantGoAway(id, ErrCodeProtocol) })
++}
++
++// The block that is never whole ends the connection 30 seconds after the reset,
++// or after the end of the last request that is open then.
++func TestServerEndsAConnectionAfterItsHeaderBlock(t *testing.T) {
++	synctest.Test(t, testServerEndsAConnectionAfterItsHeaderBlock)
++}
++func testServerEndsAConnectionAfterItsHeaderBlock(t *testing.T) {
++	st := newEdgeFrameTester(t, func(http.ResponseWriter, *http.Request) {})
++	defer st.Close()
++	st.greet()
++	st.advance(10 * time.Second)
++	st.writeRaw(frameBytes(func(fr *Framer) { fr.WriteHeaders(HeadersFrameParam{StreamID: 1}) }))
++	st.wantAfter(edgeGap, func() { st.wantRSTStream(1, ErrCodeProtocol) })
++	st.wantAfter(edgeFrame, func() { st.wantGoAway(1, ErrCodeProtocol) })
++
++	leave := make(chan bool)
++	st = newEdgeFrameTester(t, func(http.ResponseWriter, *http.Request) { <-leave })
++	defer st.Close()
++	st.greet()
++	st.bodylessReq1()
++	st.writeRaw(frameBytes(func(fr *Framer) { fr.WriteHeaders(HeadersFrameParam{StreamID: 3}) }))
++	st.wantAfter(edgeGap, func() { st.wantRSTStream(3, ErrCodeProtocol) })
++	st.advance(100 * time.Second)
++	st.wantIdle()
++	leave <- true
++	st.wantHeaders(wantHeader{streamID: 1, endStream: true})
++	st.wantAfter(edgeFrame, func() { st.wantGoAway(3, ErrCodeProtocol) })
++
++	// The rest of the block is read as any is: one that is none ends the
++	// connection.
++	st = newEdgeFrameTester(t, nil)
++	defer st.Close()
++	st.greet()
++	st.writeRaw(frameBytes(func(fr *Framer) { fr.WriteHeaders(HeadersFrameParam{StreamID: 1}) }))
++	st.wantAfter(edgeGap, func() { st.wantRSTStream(1, ErrCodeProtocol) })
++	st.writeRaw(frameBytes(func(fr *Framer) { fr.WriteContinuation(1, true, []byte{0xff, 0xff, 0xff, 0xff, 0xff}) }))
++	st.wantGoAway(1, ErrCodeCompression)
++}
++
++// A request's body has 15 seconds from its last byte: a DATA frame may take any
++// time that its bytes keep coming, where the server counted from the last whole
++// one. The bytes of another stream's frame, or of a frame after it, are not the
++// body's.
++func TestServerCountsABodysSilenceFromItsLastByte(t *testing.T) {
++	synctest.Test(t, testServerCountsABodysSilenceFromItsLastByte)
++}
++func testServerCountsABodysSilenceFromItsLastByte(t *testing.T) {
++	bodies := make(chan string, 9)
++	st := newEdgeFrameTester(t, func(w http.ResponseWriter, r *http.Request) {
++		body, err := io.ReadAll(r.Body)
++		if err != nil {
++			body = []byte(err.Error())
++		}
++		bodies <- string(body)
++	})
++	defer st.Close()
++	st.greet()
++	open := func(id uint32) {
++		st.writeHeaders(HeadersFrameParam{StreamID: id, BlockFragment: st.encodeHeader(":method", "POST"), EndHeaders: true})
++	}
++	data := func(id uint32, end bool) []byte {
++		return frameBytes(func(fr *Framer) { fr.WriteData(id, end, []byte("0123456789")) })
++	}
++	slowly := func(b []byte) {
++		for i := range b {
++			st.advance(edgeGap - time.Second)
++			st.wantIdle()
++			st.writeRaw(b[i : i+1])
++		}
++	}
++	open(1)
++	frame := data(1, false)
++	st.writeRaw(frame[:9])
++	slowly(frame[9:])
++	frame = data(1, true)
++	st.advance(edgeGap - time.Second)
++	st.writeRaw(frame[:9])
++	slowly(frame[9:])
++	st.wantHeaders(wantHeader{streamID: 1, endStream: true})
++	if body := <-bodies; body != "01234567890123456789" {
++		t.Errorf("the Handler read %q", body)
++	}
++
++	// Another stream's frame: stream 3's body has sent nothing.
++	open(3)
++	open(5)
++	frame = data(5, true)
++	st.writeRaw(frame[:9])
++	st.advance(edgeGap - time.Second)
++	st.writeRaw(frame[9:12])
++	st.wantIdle()
++	st.advance(time.Second)
++	st.wantRSTStream(3, ErrCodeProtocol)
++	<-bodies
++	st.writeRaw(frame[12:])
++	st.wantHeaders(wantHeader{streamID: 5, endStream: true})
++	<-bodies
++
++	// The next frame's header, whose stream is not known until it is whole.
++	open(7)
++	st.writeRaw(data(7, false))
++	frame = data(7, true)
++	for i := range 2 {
++		st.advance(edgeGap / 3)
++		st.writeRaw(frame[i : i+1])
++	}
++	st.wantAfter(edgeGap-2*(edgeGap/3), func() { st.wantRSTStream(7, ErrCodeProtocol) })
++	<-bodies
++	st.writeRaw(frame[2:])
++	st.wantIdle()
++
++	// Trailers.
++	open(9)
++	st.writeRaw(data(9, false))
++	frame = frameBytes(func(fr *Framer) {
++		fr.WriteHeaders(HeadersFrameParam{StreamID: 9, BlockFragment: st.encodeHeaderRaw("x-pad", "0123456789"), EndStream: true, EndHeaders: true})
++	})
++	st.writeRaw(frame[:9])
++	st.advance(edgeGap / 3)
++	st.writeRaw(frame[9:12])
++	st.wantAfter(edgeGap-edgeGap/3, func() { st.wantRSTStream(9, ErrCodeProtocol) })
++	<-bodies
++	st.writeRaw(frame[12:])
++	st.wantIdle()
++
++	// A DATA frame that stops, and then the connection.
++	open(11)
++	st.writeRaw(data(11, true)[:14])
++	st.wantAfter(edgeGap, func() { st.wantRSTStream(11, ErrCodeProtocol) })
++	<-bodies
++	st.wantAfter(edgeFrame, func() { st.wantGoAway(11, ErrCodeProtocol) })
++}
++
++// A server that is shutting down waits for its requests, and resets no stream
++// for a block the client will not finish.
++func TestServerShutsDownInAFrame(t *testing.T) { synctest.Test(t, testServerShutsDownInAFrame) }
++func testServerShutsDownInAFrame(t *testing.T) {
++	leave := make(chan bool)
++	st := newEdgeFrameTester(t, func(http.ResponseWriter, *http.Request) { <-leave })
++	defer st.Close()
++	st.greet()
++	st.bodylessReq1()
++	st.sync()
++	st.sc.StartGracefulShutdown()
++	st.wantGoAway(1, ErrCodeNo)
++	st.writeRaw(frameBytes(func(fr *Framer) { fr.WriteHeaders(HeadersFrameParam{StreamID: 3}) }))
++	st.advance(100 * time.Second)
++	st.wantIdle()
++	leave <- true
++	st.wantHeaders(wantHeader{streamID: 1, endStream: true})
++	st.advance(2 * time.Second)
++	st.wantClosed()
++}
++
++// A server without ReadGapTimeout waits for a frame as Go's does.
++func TestServerWithoutAGapWaitsForAFrame(t *testing.T) {
++	synctest.Test(t, testServerWithoutAGapWaitsForAFrame)
++}
++func testServerWithoutAGapWaitsForAFrame(t *testing.T) {
++	st := newServerTester(t, func(http.ResponseWriter, *http.Request) {}, func(s *http.Server) { s.IdleTimeout = edgeIdle })
++	defer st.Close()
++	st.greet()
++	st.writeRaw(frameBytes(func(fr *Framer) { fr.WriteHeaders(HeadersFrameParam{StreamID: 1}) }))
++	st.wantAfter(edgeIdle, func() { st.wantGoAway(0, ErrCodeNo) })
++}
++
++// A greeting that is not HTTP/2's ends the connection, and one that another
++// server read ahead of this one, as for HTTP/2 with no TLS, is not waited for.
++func TestServerReadsTheGreeting(t *testing.T) { synctest.Test(t, testServerReadsTheGreeting) }
++func testServerReadsTheGreeting(t *testing.T) {
++	st := newEdgeFrameTester(t, nil)
++	defer st.Close()
++	readFrame[*SettingsFrame](t, st)
++	readFrame[*WindowUpdateFrame](t, st)
++	st.writeRaw(make([]byte, len(ClientPreface)))
++	st.wantClosed()
++
++	st = newServerTester(t, func(http.ResponseWriter, *http.Request) {}, func(s *http.Server) {
++		s.ReadGapTimeout = edgeGap
++		s.Protocols = new(http.Protocols)
++		s.Protocols.SetUnencryptedHTTP2(true)
++	})
++	defer st.Close()
++	st.greet()
++	st.bodylessReq1()
++	st.wantHeaders(wantHeader{streamID: 1, endStream: true})
++}
+diff --git a/src/net/http/internal/http2/edgegap.go b/src/net/http/internal/http2/edgegap.go
+index 707963a..8503fd2 100644
+--- a/src/net/http/internal/http2/edgegap.go
++++ b/src/net/http/internal/http2/edgegap.go
+@@ -16,7 +16,8 @@ import (
+ // streams are served (bex w37/m1148, docs/render-artifacts/slow-uploads.md).
+ // ServerConfig.ReadGapTimeout gives the server the same wait: from a
+ // request's HEADERS to its first DATA, between two DATA frames, and from
+-// the last DATA to the END_STREAM that never came.
++// the last DATA to the END_STREAM that never came. The bytes of a DATA frame
++// count as they come (edgeframe.go): a client may send one of 1 MiB.
+ 
+ // startGap starts st's wait for its body's first DATA.
+ func (sc *serverConn) startGap(st *stream) {
+@@ -57,7 +58,11 @@ func (sc *serverConn) gapTimedOut(st *stream) {
+ 	if st.gapTimer == nil {
+ 		return
+ 	}
+-	if left := time.Until(st.gapDeadline); left > 0 {
++	due := st.gapDeadline
++	if at := sc.edgeFrames.lastData(st.id); !at.IsZero() {
++		due = at.Add(sc.hs.ReadGapTimeout()) // a DATA frame is on its way
++	}
++	if left := time.Until(due); left > 0 {
+ 		st.gapTimer.Reset(left)
+ 		return
+ 	}
+diff --git a/src/net/http/internal/http2/edgeidle.go b/src/net/http/internal/http2/edgeidle.go
+index aaf005b..dcb8695 100644
+--- a/src/net/http/internal/http2/edgeidle.go
++++ b/src/net/http/internal/http2/edgeidle.go
+@@ -16,12 +16,16 @@ import "time"
+ 
+ // edgeIdle runs once idleTimer has fired. lastFrame is when the client's last
+ // frame was read. The connection ends when that is IdleTimeout ago; a frame
+-// that came since, or as the timer fired, has it wait on for the rest.
++// that came since, or as the timer fired, has it wait on for the rest, and one
++// the client is in the middle of has a time of its own (edgeframe.go).
+ func (sc *serverConn) edgeIdle(lastFrame time.Time) {
+ 	sc.serveG.check()
+ 	if len(sc.streams) > 0 {
+ 		return // a request came as the timer fired; closeStream sets it again
+ 	}
++	if sc.edgeFrames.inFrame() {
++		lastFrame = time.Now()
++	}
+ 	if left := time.Until(lastFrame.Add(sc.hs.IdleTimeout())); left > 0 {
+ 		sc.idleTimer.Reset(left)
+ 		return
+diff --git a/src/net/http/internal/http2/frame.go b/src/net/http/internal/http2/frame.go
+index cafe788..8b443b1 100644
+--- a/src/net/http/internal/http2/frame.go
++++ b/src/net/http/internal/http2/frame.go
+@@ -345,6 +345,7 @@ type Framer struct {
+ 	// reports any other, and the rest of a block with a field it refuses is
+ 	// read, within the limits, and not a connection error.
+ 	edgeServer bool
++	edgeFrames *edgeFrames // bex: r, when it times the frames (edgeframe.go)
+ 
+ 	// TODO: track which type of frame & with which flags was sent
+ 	// last. Then return an error (unless AllowIllegalWrites) if
+@@ -592,6 +593,9 @@ func (fr *Framer) ReadFrame() (Frame, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	if fr.edgeFrames != nil {
++		fr.edgeFrames.headerRead(fh) // bex
++	}
+ 	return fr.ReadFrameForHeader(fh)
+ }
+ 
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index c76d24c..1dbc7b0 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -306,7 +306,13 @@ func (s *Server) serveConn(c net.Conn, opts *ServeConnOpts, newf func(*serverCon
+ 	sc.hpackEncoder = hpack.NewEncoder(&sc.headerWriteBuf)
+ 	sc.hpackEncoder.SetMaxDynamicTableSizeLimit(uint32(conf.MaxEncoderHeaderTableSize))
+ 
+-	fr := NewFramer(sc.bw, c)
++	r := io.Reader(c)
++	if gap := sc.hs.ReadGapTimeout(); gap > 0 { // bex
++		sc.edgeFrames = &edgeFrames{r: c, gap: gap, overdue: func() { sc.sendServeMsg((*serverConn).edgeFrameOverdue) }}
++		r = sc.edgeFrames
++	}
++	fr := NewFramer(sc.bw, r)
++	fr.edgeFrames = sc.edgeFrames
+ 	if conf.CountError != nil {
+ 		fr.countError = conf.CountError
+ 	}
+@@ -413,6 +419,7 @@ type serverConn struct {
+ 	handler          Handler
+ 	baseCtx          context.Context
+ 	framer           *Framer
++	edgeFrames       *edgeFrames            // bex: nil without ReadGapTimeout (edgeframe.go)
+ 	doneServing      chan struct{}          // closed when serverConn.serve ends
+ 	readFrameCh      chan readFrameResult   // written by serverConn.readFrames
+ 	wantWriteFrameCh chan FrameWriteRequest // from handlers -> serve
+@@ -462,6 +469,7 @@ type serverConn struct {
+ 	goAwayCode                  ErrCode
+ 	shutdownTimer               *time.Timer // nil until used
+ 	idleTimer                   *time.Timer // nil if unused
++	edgeCutBlock                uint32      // bex: the stream reset before its header block was whole (edgeframe.go)
+ 	readIdleTimeout             time.Duration
+ 	pingTimeout                 time.Duration
+ 	readIdleTimer               *time.Timer // nil if unused
+@@ -695,8 +703,16 @@ type readFrameResult struct {
+ func (sc *serverConn) readFrames() {
+ 	gate := make(chan struct{})
+ 	gateDone := func() { gate <- struct{}{} }
++	if err := sc.edgeReadPreface(); err != nil { // bex
++		select {
++		case sc.readFrameCh <- readFrameResult{nil, err, gateDone}:
++		case <-sc.doneServing:
++		}
++		return
++	}
+ 	for {
+ 		f, err := sc.framer.ReadFrame()
++		sc.edgeFrames.frameRead() // bex
+ 		select {
+ 		case sc.readFrameCh <- readFrameResult{f, err, gateDone}:
+ 		case <-sc.doneServing:
+@@ -821,10 +837,15 @@ func (sc *serverConn) serve(conf Config) {
+ 		defer sc.readIdleTimer.Stop()
+ 	}
+ 
++	defer sc.edgeFrames.stop() // bex
++
+ 	go sc.readFrames() // closed by defer sc.conn.Close above
+ 
+-	settingsTimer := time.AfterFunc(firstSettingsTimeout, sc.onSettingsTimer)
+-	defer settingsTimer.Stop()
++	var settingsTimer *time.Timer
++	if sc.edgeFrames == nil { // bex: the first SETTINGS has any frame's time
++		settingsTimer = time.AfterFunc(firstSettingsTimeout, sc.onSettingsTimer)
++		defer settingsTimer.Stop()
++	}
+ 
+ 	lastFrameTime := time.Now()
+ 	loopNum := 0
+@@ -971,7 +992,7 @@ var errPrefaceTimeout = errors.New("timeout waiting for client preface")
+ // returns errPrefaceTimeout on timeout, or an error if the greeting
+ // is invalid.
+ func (sc *serverConn) readPreface() error {
+-	if sc.sawClientPreface {
++	if sc.sawClientPreface || sc.edgeFrames != nil { // bex: readFrames reads it
+ 		return nil
+ 	}
+ 	errc := make(chan error, 1)
+@@ -1396,6 +1417,9 @@ func (sc *serverConn) resetStream(se StreamError) {
+ // processFrameFromReader returns whether the connection should be kept open.
+ func (sc *serverConn) processFrameFromReader(res readFrameResult) bool {
+ 	sc.serveG.check()
++	if sc.edgeCutBlockRead(res) { // bex
++		return true
++	}
+ 	err := res.err
+ 	if err != nil {
+ 		if err == ErrFrameTooLarge {
+@@ -1600,6 +1624,7 @@ func (sc *serverConn) closeStream(st *stream, err error) {
+ 		if idleTimeout > 0 && sc.idleTimer != nil {
+ 			sc.idleTimer.Reset(idleTimeout)
+ 		}
++		sc.edgeFrames.restart() // bex
+ 		if h1ServerKeepAlivesDisabled(sc.hs) {
+ 			sc.startGracefulShutdownInternal()
+ 		}
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index d163fac..911a9e9 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -3182,7 +3182,11 @@ type Server struct {
+ 	// wait for the Handler's answer once the body is read, or to a
+ 	// hijacked connection; but with it set, an HTTP/1 request whose
+ 	// header has begun and runs out of time also ends over TLS with no
+-	// TLS close (bex).
++	// TLS close. Over HTTP/2, where ReadHeaderTimeout bounds nothing, a
++	// request's header has this long in all before its stream is reset, and
++	// a client that stops in the middle of any other frame, or of its
++	// preface and first SETTINGS, twice this long, with no request open,
++	// before the connection ends with GOAWAY (bex).
+ 	ReadGapTimeout time.Duration
+ 
+ 	// WriteTimeout is the maximum duration before timing out

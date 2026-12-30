@@ -346,6 +346,14 @@
 # has its declared length, whether or not the client has ended the stream
 # (w8-routine/573).
 #
+# patches/0044-net-http-end-an-http-2-frame-its-client-stopped-in-the-middle-of-as-render-s-edge-does.patch
+# has Go's HTTP/2 server end a connection 30 s after the last byte of a frame
+# that does not come whole, twice ReadGapTimeout, and reset a request whose
+# header block takes over 15 s, as Render's edge does, where it waited until the
+# idle timeout. A request's body has 15 s from its last byte, where it had them
+# from its last whole DATA frame, so a slow client's 1 MiB frame lost its
+# request (w8-routine/574).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
