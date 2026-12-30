@@ -437,16 +437,11 @@ func generateEnvGroupEntry(eg exportedEnvGroup) map[string]any {
 func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alpha1.App, selectedGroups map[string]exportedEnvGroup, groupCache map[string]exportedEnvGroup) (map[string]any, error) {
 	svcType := effectiveType(a.Spec.Type)
 	entry := map[string]any{
-		// The manifest-facing PUBLIC name, never the tenant-prefixed CR object
-		// name: a store-managed App's a.Name is CRName(tenant, name), which
-		// overruns ValidResourceName's 30-char cap (so the create boundary
-		// validateBlueprint runs would reject the file this exporter tells the
-		// user to commit) and writes the workspace's tenant id into that repo.
-		// core.AppPublicName reads LabelServiceName, falling back to a.Name
-		// only for the legacy hand-applied App that has no such label (its
-		// object name IS the public name). Datastore entries already emit
-		// Spec.Name; this aligns services with them. (w6/m114)
-		"name": core.AppPublicName(a),
+		// The name the service shows, as a datastore's entry gives its
+		// Spec.Name: a file's entry is found by it (nameBlueprintServices,
+		// w6/518). Never the CR object name, which would write the workspace's
+		// tenant id into the repo the user commits the file to (w6/m114).
+		"name": core.DisplayedAppName(a),
 		"type": blueprintTypeSpelling[svcType],
 	}
 	static := svcType == appv1alpha1.TypeStaticSite

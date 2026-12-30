@@ -73,7 +73,9 @@ func (g *blueprintCompileGate) enter(ctx context.Context, workspace string) (lea
 // Blueprint with suffix manages it. It returns the normalized resource view
 // every downstream adapter requires, with source locations, or err when ctx
 // ended before the compile's turn. The gate is held for the compile alone,
-// which calls nothing that could wait for it again.
+// which calls nothing that could wait for it again. The services a compile
+// declares have resource names of their own, but which live services they are is
+// compileBlueprintIn's to find.
 func (s *Service) compileBlueprint(ctx context.Context, manifest, suffix string) (source *BlueprintSource, ir BlueprintIR, problems []BlueprintSourceProblem, err error) {
 	if len(manifest) > blueprintSmallManifest || strings.Contains(manifest, "&") {
 		leave, err := blueprintCompiles.enter(ctx, s.resolveTenantID(ctx))
@@ -84,4 +86,17 @@ func (s *Service) compileBlueprint(ctx context.Context, manifest, suffix string)
 	}
 	source, ir, problems = compileBlueprintIRFor(manifest, suffix)
 	return source, ir, problems, nil
+}
+
+// compileBlueprintIn is compileBlueprint for a file read against snap's
+// workspace, as Blueprint blueprintID's ("" for none yet): each service it
+// declares has the resource name of the live service it is
+// (nameBlueprintServices). Everything that then looks a service up by name in
+// that workspace compiles this way.
+func (s *Service) compileBlueprintIn(ctx context.Context, manifest, suffix, blueprintID string, snap *workspaceSnapshot) (*BlueprintSource, BlueprintIR, []BlueprintSourceProblem, error) {
+	source, ir, problems, err := s.compileBlueprint(ctx, manifest, suffix)
+	if err != nil || len(problems) > 0 {
+		return source, ir, problems, err
+	}
+	return source, ir, nil, s.nameBlueprintServices(ctx, source, &ir, blueprintID, snap)
 }

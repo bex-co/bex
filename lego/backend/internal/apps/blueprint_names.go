@@ -76,7 +76,7 @@ func slugKeepsName(name string) bool {
 // one before w4/385, which dropped accented letters and gave every name with
 // no a–z or 0–9 the one name "resource", and the one before w6/465, which gave
 // such a name "resource-<hash>". A service created under either keeps its
-// name; the Blueprint plan still finds it (workspaceSnapshot.services).
+// name; a Blueprint still finds it (legacyServiceNames).
 func legacyBlueprintResourceSlugs(name string) []string {
 	if appv1alpha1.ValidResourceName(name) {
 		return []string{name}
@@ -147,11 +147,11 @@ func serviceNameLabel(name string) (string, error) {
 	return name, nil
 }
 
-// slugRefNames maps a reference to a service onto the resource name its
-// declaration got, so fromService resolves. A Postgres or Key Value keeps its
+// nameServiceRef points a reference to a service at the resource name of the
+// service it names, so fromService resolves. A Postgres or Key Value keeps its
 // free-form name (w5/m153), so references to one stay as written.
-func slugRefNames(e *bexEnvVar) {
+func (n blueprintServiceNames) nameServiceRef(e *bexEnvVar) {
 	if e.FromService != nil && !isKeyValueType(e.FromService.Type) {
-		e.FromService.Name = blueprintResourceSlug(e.FromService.Name)
+		e.FromService.Name = n.target(e.FromService.Name)
 	}
 }

@@ -991,7 +991,8 @@ func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, b
 	if len(problems) > 0 {
 		return BlueprintValidation{Errors: blueprintCompilerValidationErrors(problems)}, nil
 	}
-	st, err := parseCompiledStack(blueprintParseOverrides{repo: repo, branch: branch, containing: true, blueprintUpdate: blueprintUpdate(b)}, source, ir)
+	overrides := blueprintParseOverrides{repo: repo, branch: branch, containing: true, blueprintUpdate: blueprintUpdate(b)}
+	st, _ := parseCompiledStack(overrides, source, ir)
 	if grantErr := s.requireBlueprintValidationKeyGrants(ctx, ir, st, blueprintID); grantErr != nil {
 		return BlueprintValidation{}, grantErr
 	}
@@ -999,6 +1000,13 @@ func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, b
 	if snap == nil {
 		snap = s.newWorkspaceSnapshot(ctx)
 	}
+	// Which services the file's entries are is read from the workspace, which a
+	// key without the grants above may not have read, so the stack is parsed
+	// again with their names.
+	if err := s.nameBlueprintServices(ctx, source, &ir, blueprintID, snap); err != nil {
+		return BlueprintValidation{}, err
+	}
+	st, err = parseCompiledStack(overrides, source, ir)
 	var refused blueprintResourceErrors
 	if errors.As(err, &refused) {
 		// Some declarations were refused; the services that parsed still get
@@ -1679,6 +1687,10 @@ func (s *Service) blueprintMatchedResources(ctx context.Context, manifest string
 	if s.Client == nil {
 		return nil, nil
 	}
+	if err := s.nameBlueprintServices(ctx, source, &ir, "", snap); err != nil {
+		return nil, nil
+	}
+	st, _ = parseCompiledStack(blueprintParseOverrides{containing: true}, source, ir)
 	tenantID, scoped := s.Tenant(ctx)
 	var matched []BlueprintResourceRef
 	if len(st.services) > 0 {
@@ -1688,7 +1700,7 @@ func (s *Service) blueprintMatchedResources(ctx context.Context, manifest string
 		}
 		for _, svc := range st.services {
 			if services[svc.req.Name] != nil {
-				matched = append(matched, BlueprintResourceRef{Kind: string(BlueprintResourceService), Name: svc.req.Name})
+				matched = append(matched, BlueprintResourceRef{Kind: string(BlueprintResourceService), Name: svc.typedName()})
 			}
 		}
 	}
@@ -1828,14 +1840,14 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 		Repo: req.Repo, Branch: req.Branch, ContainingSource: true, Manifest: contents,
 		EnvVarValues: req.EnvVarValues, resourceSuffix: suffix, acceptDeclaredServicePrompts: true,
 	}
-	parsed, ir, parseErr := s.compileStack(ctx, prepareReq)
+	preflight := s.newWorkspaceSnapshot(ctx)
+	parsed, ir, parseErr := s.compileStack(ctx, prepareReq, retryOf, preflight)
 	if parseErr != nil {
 		return BlueprintView{}, parseErr
 	}
 	if err := s.requireBlueprintBuildSourceKeyGrants(ctx, parsed); err != nil {
 		return BlueprintView{}, err
 	}
-	preflight := s.newWorkspaceSnapshot(ctx)
 	if err := s.requireStackBilling(ctx, parsed, preflight, nil); err != nil {
 		return BlueprintView{}, err
 	}
@@ -2310,7 +2322,7 @@ func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, br
 	parsed, ir, err := s.compileStack(ctx, DeployRequest{
 		Repo: b.Repo, Branch: branch, ContainingSource: true, Manifest: manifest,
 		EnvVarValues: envVarValues, resourceSuffix: b.ResourceSuffix, blueprintUpdate: blueprintUpdate(b),
-	})
+	}, b.ID, snap)
 	if err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
@@ -2520,7 +2532,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 	}
 	var applyErr error
 	if prepared == nil {
-		parsed, ir, err := s.compileStack(ctx, deployReq)
+		parsed, ir, err := s.compileStack(ctx, deployReq, b.ID, snap)
 		applyErr = err
 		if applyErr == nil {
 			prepared = &parsed
@@ -3200,11 +3212,12 @@ func (s *Service) resolveBlueprintResources(ctx context.Context, b store.Bluepri
 	if b.Manifest == "" {
 		return nil, nil
 	}
-	_, ir, problems, err := s.compileBlueprint(ctx, b.Manifest, b.ResourceSuffix)
+	snap := &workspaceSnapshot{s: s, tenantID: b.TenantID}
+	_, ir, problems, err := s.compileBlueprintIn(ctx, b.Manifest, b.ResourceSuffix, b.ID, snap)
 	if err != nil || len(problems) > 0 || len(ir.Resources) == 0 {
 		return nil, err
 	}
-	return s.resolveBlueprintResourcesFromIR(ctx, b, ir, &workspaceSnapshot{s: s, tenantID: b.TenantID}), nil
+	return s.resolveBlueprintResourcesFromIR(ctx, b, ir, snap), nil
 }
 
 // resolveBlueprintResourcesFromIR resolves ir's declared resources through
@@ -3296,7 +3309,7 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 
 	// Only a resource b manages is listed (blueprintResourceOwner, w8/m40):
 	// one that only matches the manifest or b's claim by name is not.
-	owners := s.blueprintResourceOwners(ctx, tenantID)
+	owners, _ := snap.claimOwners(ctx) // as nil, the CR labels decide
 	owned := func(kind store.BlueprintClaimKind, name, labelOwner string) bool {
 		return blueprintResourceOwner(owners, b.ID, kind, name, labelOwner) == b.ID
 	}
@@ -3369,7 +3382,7 @@ func blueprintValidationPlanFromIR(ir BlueprintIR, st parsedStack) BlueprintVali
 		Regions:   blueprintFileRegions(ir),
 	}
 	for _, svc := range st.services {
-		plan.Services = append(plan.Services, svc.req.Name)
+		plan.Services = append(plan.Services, svc.typedName())
 	}
 	for _, db := range st.databases {
 		plan.Databases = append(plan.Databases, db.name)

@@ -1486,26 +1486,6 @@ function HeaderFacts({
         ]
       : []),
     { label: t("services.colSlug"), value: service.slug || "—" },
-    ...(service.immutableName && service.immutableName !== service.name
-      ? [
-          {
-            label: t("services.colBlueprintName"),
-            value: (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- the tooltip's trigger is focusable so keyboard users can reach its text */}
-                  <code tabIndex={0} className="cursor-help">
-                    {service.immutableName}
-                  </code>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {t("services.blueprintNameHelp")}
-                </TooltipContent>
-              </Tooltip>
-            ),
-          },
-        ]
-      : []),
     ...(isStaticSite(service) || isCron(service)
       ? []
       : [

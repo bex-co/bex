@@ -387,15 +387,18 @@ func blueprintEnvCopies(app *appv1alpha1.App) []string {
 // stampBlueprintEnv records on a service's App which env vars its manifest
 // declares with a value of their own (core.AnnotationBlueprintEnv), so a literal
 // an earlier sync wrote and this manifest no longer names reads as the
-// ordinary variable Render keeps, and which it copies from undeclared services
-// (annotationBlueprintEnvCopies). It patches only when a record differs, and
+// ordinary variable Render keeps, which it copies from undeclared services
+// (annotationBlueprintEnvCopies), and the name it declares the service as
+// (annotationBlueprintServiceName). It patches only when a record differs, and
 // fails the sync like a failed label does.
-func (s *Service) stampBlueprintEnv(ctx context.Context, app *appv1alpha1.App, owned, copies []string) error {
-	want := strings.Join(owned, ",")
-	if have, ok := app.GetAnnotations()[core.AnnotationBlueprintEnv]; ok && have == want && slices.Equal(blueprintEnvCopies(app), copies) {
+func (s *Service) stampBlueprintEnv(ctx context.Context, app *appv1alpha1.App, svc parsedService, copies []string) error {
+	want, declaredName := strings.Join(svc.ownedEnvNames(), ","), svc.typedName()
+	if have, ok := app.GetAnnotations()[core.AnnotationBlueprintEnv]; ok && have == want && slices.Equal(blueprintEnvCopies(app), copies) &&
+		app.GetAnnotations()[annotationBlueprintServiceName] == declaredName {
 		return nil
 	}
 	base := app.DeepCopy()
+	metav1.SetMetaDataAnnotation(&app.ObjectMeta, annotationBlueprintServiceName, declaredName)
 	metav1.SetMetaDataAnnotation(&app.ObjectMeta, core.AnnotationBlueprintEnv, want)
 	if len(copies) > 0 {
 		metav1.SetMetaDataAnnotation(&app.ObjectMeta, annotationBlueprintEnvCopies, strings.Join(copies, ","))
@@ -509,7 +512,7 @@ func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID strin
 				if err := claimAndLabel(store.BlueprintClaimService, svc.req.Name, app); err != nil {
 					return err
 				}
-				if err := s.stampBlueprintEnv(ctx, app, svc.ownedEnvNames(), st.undeclaredCopies(svc, services)); err != nil {
+				if err := s.stampBlueprintEnv(ctx, app, svc, st.undeclaredCopies(svc, services)); err != nil {
 					return err
 				}
 			}
@@ -776,6 +779,7 @@ func releaseBlueprintMarkers(obj client.Object) {
 	setInitialPorts(app, "")
 	delete(app.Annotations, appv1alpha1.AnnotationWaitForServices)
 	delete(app.Annotations, annotationBlueprintBuildSourceName)
+	delete(app.Annotations, annotationBlueprintServiceName)
 	delete(app.Annotations, annotationBlueprintEnvCopies)
 	metav1.SetMetaDataAnnotation(&app.ObjectMeta, core.AnnotationBlueprintEnv, "")
 }

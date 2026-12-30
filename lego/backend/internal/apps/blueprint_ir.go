@@ -245,9 +245,13 @@ func NormalizeBlueprintIR(source *BlueprintSource) (BlueprintIR, []BlueprintSour
 		byName[resource.Name] = resource
 	}
 	problems = append(problems, blueprintDuplicateHostProblems(source, ir)...)
-	sort.SliceStable(ir.Resources, func(i, j int) bool {
-		return blueprintResourceOrder(ir.Resources[i], ir.Resources[j])
-	})
+	// One resource name for every IR consumer (plan, preview, the resource
+	// list, error locations): a service's free-form name maps onto its resource
+	// name here (w5/m150), after the duplicate check, which reads the names as
+	// typed (w6/518). A Postgres or Key Value name is a free-form label already
+	// (w5/m153), so it stays as written.
+	source.services = newBlueprintServiceNames(ir.declaredServices())
+	ir.nameServices(source.services)
 	return ir, listBlueprintSourceProblems(problems, true)
 }
 
@@ -325,14 +329,6 @@ func normalizeBlueprintResourceLists(ir *BlueprintIR, problems *[]BlueprintSourc
 			path := append(append([]string(nil), basePath...), declaration.Field, fmt.Sprintf("%d", index))
 			kind := blueprintEntryKind(declaration.Kind, entry)
 			resource := blueprintResourceFromMap(source, kind, entry, path, project, environment, ungrouped)
-			// One resource name for every IR consumer (plan, preview, the
-			// resource list, error locations, the duplicate check): a free-form
-			// Blueprint service name maps onto its resource name here
-			// (w5/m150). A Postgres or Key Value name is a free-form label
-			// already (w5/m153), so it stays as written.
-			if resource.Kind == BlueprintResourceService && resource.Name != "" {
-				resource.Name = blueprintResourceSlug(resource.Name)
-			}
 			if resource.Name == "" {
 				location := source.Locations[resource.SourcePath]
 				*problems = append(*problems, BlueprintSourceProblem{Code: "BLUEPRINT_IR_NAME", Path: resource.SourcePath + "/name", Message: "Blueprint resource is missing its name", Line: location.Line, Column: location.Column})
@@ -378,6 +374,12 @@ func blueprintResourceFromMap(source *BlueprintSource, kind BlueprintResourceKin
 		name = trimmed
 	}
 	return BlueprintResourceIR{Kind: kind, Name: name, SourcePath: resourcePath, Project: project, Environment: environment, Ungrouped: ungrouped, Fields: fields}
+}
+
+func (ir *BlueprintIR) sort() {
+	sort.SliceStable(ir.Resources, func(i, j int) bool {
+		return blueprintResourceOrder(ir.Resources[i], ir.Resources[j])
+	})
 }
 
 // PlanBlueprintIR resolves each normalized declaration exactly once under the

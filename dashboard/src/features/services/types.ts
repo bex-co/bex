@@ -11,7 +11,7 @@ export interface ServiceView {
   id: string;
   /** Human-facing label: displayName when set, otherwise the immutable App name. */
   name: string;
-  /** Workspace-unique Blueprint resource name; selected by the detail query. */
+  /** The service's own unique name, which a rename leaves: global search finds it by this too. */
   immutableName?: string | null;
   /**
    * The globally-unique platform-host segment (Render's "slug" field;

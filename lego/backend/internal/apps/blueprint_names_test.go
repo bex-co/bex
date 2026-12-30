@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -150,20 +151,30 @@ func TestDeployStackKeepsTheResourceNameWhenTheLabelIsTaken(t *testing.T) {
 	}
 }
 
-// Two Blueprint names that map onto one resource name are a duplicate, caught
-// where every duplicate is, rather than one service applied twice.
-func TestBlueprintNamesThatShareAResourceNameAreDuplicates(t *testing.T) {
+// Two names that map onto one slug are two services, as on Render, where a
+// resource is its name (w6/518). One name twice is the duplicate, which says the
+// name as typed.
+func TestBlueprintNamesThatShareASlugAreNotDuplicates(t *testing.T) {
 	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default"}}
-	manifest := `services:
-  - {name: My API, type: web, runtime: image, image: {url: nginx}}
-  - {name: my-api, type: web, runtime: image, image: {url: nginx}}
-`
-	v, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
-	if err != nil {
-		t.Fatalf("ValidateBlueprint: %v", err)
+	validate := func(names ...string) BlueprintValidation {
+		t.Helper()
+		manifest := "services:\n"
+		for _, name := range names {
+			manifest += fmt.Sprintf("  - {name: %q, type: web, runtime: image, image: {url: nginx}}\n", name)
+		}
+		v, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
+		if err != nil {
+			t.Fatalf("ValidateBlueprint: %v", err)
+		}
+		return v
 	}
-	if v.Valid || len(v.Errors) == 0 || v.Errors[0].Code != "BLUEPRINT_DUPLICATE_RESOURCE" {
-		t.Fatalf("validation = %+v, want BLUEPRINT_DUPLICATE_RESOURCE", v.Errors)
+	v := validate("My API", "my-api", " my-api ")
+	if !v.Valid || !slices.Equal(v.Plan.Services, []string{"My API", "my-api", " my-api "}) {
+		t.Fatalf("validation = %+v, want three services by the names typed", v)
+	}
+	v = validate("my-api", "My API", "My API")
+	if v.Valid || len(v.Errors) != 1 || v.Errors[0].Code != "BLUEPRINT_DUPLICATE_RESOURCE" || !strings.Contains(v.Errors[0].Error, `duplicate name "My API"`) {
+		t.Fatalf("validation = %+v, want My API refused as a duplicate", v.Errors)
 	}
 }
 
@@ -239,25 +250,23 @@ func TestBlueprintResourceSlugGivesNonLatinNamesDistinctStableNames(t *testing.T
 	}
 }
 
-// A service created before the fix is labelled "resource" with its display
-// name; the plan must still find it under the name the manifest now maps to.
-func TestSnapshotFindsAServiceCreatedUnderTheLegacyName(t *testing.T) {
-	legacy := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{DisplayName: "中文名"}}
-	accent := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{DisplayName: "Ünï Form"}}
-	other := &appv1alpha1.App{}
-	hyphenRun := &appv1alpha1.App{}
-	byName := map[string]*appv1alpha1.App{"resource": legacy, "n-form": accent, "api": other, "my--app": hyphenRun}
-	aliasLegacyResourceNames(byName)
-	if byName[blueprintResourceSlug("中文名")] != legacy || byName[blueprintResourceSlug("Ünï Form")] != accent {
-		t.Fatalf("legacy services are not reachable under their new names: %v", byName)
+// A service created before a change of the name mapping keeps the resource name
+// it was given; a claim or a reference by the slug its name maps to now still
+// finds it, and never displaces a service that has the slug.
+func TestLegacyServiceNamesFindServicesOfEarlierMappings(t *testing.T) {
+	services := map[string]*appv1alpha1.App{
+		"resource":  {Spec: appv1alpha1.AppSpec{DisplayName: "中文名"}},
+		"n-form":    {Spec: appv1alpha1.AppSpec{DisplayName: "Ünï Form"}},
+		"my--app":   {}, // unlabelled, kept as typed before w8/230
+		"cafe":      {},
+		"caf":       {Spec: appv1alpha1.AppSpec{DisplayName: "café"}}, // its slug is another's name
+		"api":       {},
+		"renamed":   {Spec: appv1alpha1.AppSpec{DisplayName: "Front End"}},
+		"suffix-a1": {Spec: appv1alpha1.AppSpec{DisplayName: "suffix"}},
 	}
-	// An unlabelled service kept as "my--app" before w8/230 is found under the
-	// name a Blueprint "my--app" now maps to.
-	if byName["my-app"] != hyphenRun || byName["my--app"] != hyphenRun {
-		t.Fatalf("hyphen-run service is not reachable under its new name: %v", byName)
-	}
-	if byName["api"] != other || len(byName) != 7 {
-		t.Fatalf("unrelated entries changed: %v", byName)
+	want := map[string]string{blueprintResourceSlug("中文名"): "resource", "uni-form": "n-form", "my-app": "my--app"}
+	if got := legacyServiceNames(services); !maps.Equal(got, want) {
+		t.Fatalf("legacyServiceNames = %v, want %v", got, want)
 	}
 }
 

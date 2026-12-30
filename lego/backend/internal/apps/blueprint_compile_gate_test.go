@@ -39,7 +39,7 @@ func CompileBlueprintIR(manifest string) (*BlueprintSource, BlueprintIR, []Bluep
 }
 
 func compileStack(req DeployRequest) (parsedStack, BlueprintIR, error) {
-	return (&Service{Base: &core.Base{}}).compileStack(context.Background(), req)
+	return (&Service{Base: &core.Base{}}).compileStack(context.Background(), req, "", nil)
 }
 
 // gateEntry is one compile at the gate.
@@ -155,7 +155,7 @@ func TestServiceBlueprintCompilesWaitForTheGate(t *testing.T) {
 		if _, _, _, err := svc.compileBlueprint(ctx, manifest, ""); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("%s manifest with the gate held = %v, want the caller's deadline", name, err)
 		}
-		if _, _, err := svc.compileStack(ctx, DeployRequest{Manifest: manifest}); !errors.Is(err, context.DeadlineExceeded) {
+		if _, _, err := svc.compileStack(ctx, DeployRequest{Manifest: manifest}, "", nil); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("%s stack with the gate held = %v, want the caller's deadline", name, err)
 		}
 	}

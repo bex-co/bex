@@ -53,15 +53,14 @@ func tenantStackService(apps ...*appv1alpha1.App) (*Service, client.Client, cont
 }
 
 // renamedTwins is a workspace where the names swapped: web was created as
-// "web" and is displayed as "frontend", and api was created as "api" and is
-// displayed as "web".
-func renamedTwins() (web, api *appv1alpha1.App) {
-	web = webApp("tea-a", "web", "nginx:1")
+// "api" and shows "web", and former was created as "web" and shows "frontend".
+func renamedTwins() (web, former *appv1alpha1.App) {
+	web = webApp("tea-a", "api", "nginx:1")
 	web.Spec.Tier = "starter"
-	web.Spec.DisplayName, web.Spec.Subdomain = "frontend", "web-slug"
-	api = webApp("tea-a", "api", "nginx:1")
-	api.Spec.DisplayName, api.Spec.Subdomain = "web", "api-slug"
-	return web, api
+	web.Spec.DisplayName, web.Spec.Subdomain = "web", "web-slug"
+	former = webApp("tea-a", "web", "nginx:1")
+	former.Spec.DisplayName, former.Spec.Subdomain = "frontend", "former-slug"
+	return web, former
 }
 
 // stored reads app as stored now.
@@ -114,13 +113,13 @@ func TestAnUnscopedDeployLeavesWorkspacesServicesAlone(t *testing.T) {
 	}
 }
 
-// TestAManifestNameUpdatesTheServiceCreatedUnderIt (w5/m133): the plan keys a
-// workspace's services by the name they were created under, while the apply
-// matched the name a service is displayed as. So the plan said it would update
-// tea-a-web, and the apply patched tea-a-api, renamed to "web" for display.
-func TestAManifestNameUpdatesTheServiceCreatedUnderIt(t *testing.T) {
-	web, api := renamedTwins()
-	svc, cl, ctx := tenantStackService(web, api)
+// TestAManifestNameUpdatesTheServiceShownAsIt: the plan and the apply update the
+// one service, the one that shows the manifest's name (w6/518), not the one
+// created under it. Each once had a rule of its own, and the apply patched a
+// service the plan did not name (w5/m133).
+func TestAManifestNameUpdatesTheServiceShownAsIt(t *testing.T) {
+	web, former := renamedTwins()
+	svc, cl, ctx := tenantStackService(web, former)
 
 	actions := planActionsForTest(core.WithWorkspace(ctx, "tea-a"), t, svc, webStack)
 	if len(actions) != 1 || actions[0].Operation != BlueprintPlanUpdate || actions[0].ResourceID != web.Name {
@@ -132,8 +131,8 @@ func TestAManifestNameUpdatesTheServiceCreatedUnderIt(t *testing.T) {
 	if got := stored(t, cl, web).Spec.Image; got != "nginx:2" {
 		t.Errorf("%s, which the plan names, runs %q, want nginx:2", web.Name, got)
 	}
-	if got := stored(t, cl, api).Spec.Image; got != "nginx:1" {
-		t.Errorf("%s, displayed as web, runs %q, want it untouched at nginx:1", api.Name, got)
+	if got := stored(t, cl, former).Spec.Image; got != "nginx:1" {
+		t.Errorf("%s, created as web, runs %q, want it untouched at nginx:1", former.Name, got)
 	}
 }
 
@@ -282,8 +281,8 @@ func (r *resolvingSeeder) SeedEnvVars(ctx context.Context, service string, _ map
 // has its groups linked as it is written, so only the update links by name
 // (w5/143).
 func TestTheApplysLaterVerbsReachTheServiceItWrote(t *testing.T) {
-	web, api := renamedTwins()
-	svc, _, ctx := tenantStackService(web, api)
+	web, former := renamedTwins()
+	svc, _, ctx := tenantStackService(web, former)
 	groups, seeder := &resolvingEnvGroups{fakeEnvGroups: newFakeEnvGroups("shared"), svc: svc}, &resolvingSeeder{svc: svc}
 	svc.EnvGroups, svc.EnvSeeder = groups, seeder
 	const env = `    envVars:
@@ -312,15 +311,15 @@ func TestTheApplysLaterVerbsReachTheServiceItWrote(t *testing.T) {
 // that changes only maintenance mode hands it to ConfigureMaintenanceMode, which
 // took the manifest name and so reached the service displayed under it.
 func TestAMaintenanceOnlyChangeReachesTheServiceThePlanNames(t *testing.T) {
-	web, api := renamedTwins()
-	svc, cl, ctx := tenantStackService(web, api)
+	web, former := renamedTwins()
+	svc, cl, ctx := tenantStackService(web, former)
 	paid := webStack + "    plan: starter\n"
 	for _, manifest := range []string{paid, paid + "    maintenanceMode:\n      enabled: true\n"} {
 		if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest}); err != nil {
 			t.Fatalf("deploy: %v", err)
 		}
 	}
-	for _, app := range []*appv1alpha1.App{web, api} {
+	for _, app := range []*appv1alpha1.App{web, former} {
 		got := stored(t, cl, app)
 		if on := got.Spec.MaintenanceMode != nil && got.Spec.MaintenanceMode.Enabled; on != (app == web) {
 			t.Errorf("%s maintenance mode on = %v, want it on only for %s", app.Name, on, web.Name)
@@ -328,12 +327,12 @@ func TestAMaintenanceOnlyChangeReachesTheServiceThePlanNames(t *testing.T) {
 	}
 }
 
-// TestAFromServiceReferenceResolvesTheServiceCreatedUnderTheName (w5/m133): a
+// TestAFromServiceReferenceResolvesTheServiceShownAsTheName (w6/518): a
 // fromService reference to an existing service the manifest does not declare
-// took the host of the service displayed under that name.
-func TestAFromServiceReferenceResolvesTheServiceCreatedUnderTheName(t *testing.T) {
-	web, api := renamedTwins()
-	svc, cl, ctx := tenantStackService(web, api)
+// takes the host of the service that shows the name, as an entry would.
+func TestAFromServiceReferenceResolvesTheServiceShownAsTheName(t *testing.T) {
+	web, former := renamedTwins()
+	svc, cl, ctx := tenantStackService(web, former)
 	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: `services:
   - name: site
     type: web
@@ -356,14 +355,14 @@ func TestAFromServiceReferenceResolvesTheServiceCreatedUnderTheName(t *testing.T
 	t.Fatalf("site has no WEB_HOST: %+v", site.Spec.Env)
 }
 
-// TestAHostPreviewExemptsTheServiceCreatedUnderTheName (w5/m133): validation
-// exempts the existing service from its own hosts' collision check. It took
-// the service displayed under the manifest name, so web re-stating its own
-// domain was refused as another site's.
-func TestAHostPreviewExemptsTheServiceCreatedUnderTheName(t *testing.T) {
-	web, api := renamedTwins()
+// TestAHostPreviewExemptsTheServiceTheEntryIs (w5/m133): validation exempts the
+// existing service from its own hosts' collision check. It once took another
+// service than the plan did, so web re-stating its own domain was refused as
+// another site's.
+func TestAHostPreviewExemptsTheServiceTheEntryIs(t *testing.T) {
+	web, former := renamedTwins()
 	web.Spec.Hosts = []string{"shop.example.com"}
-	svc, _, ctx := tenantStackService(web, api)
+	svc, _, ctx := tenantStackService(web, former)
 	svc.BaseDomain = "onbex.co"
 	validation, err := svc.ValidateBlueprint(ctx, "tea-a", webStack+"    domains:\n      - shop.example.com\n", "")
 	if err != nil || !validation.Valid {
@@ -371,21 +370,35 @@ func TestAHostPreviewExemptsTheServiceCreatedUnderTheName(t *testing.T) {
 	}
 }
 
-// TestAFromServiceReferenceToADisplayedNameIsUnknown (w5/m133): validation
-// accepted a fromService reference that only a displayed name matched, which
-// the apply then cannot resolve.
-func TestAFromServiceReferenceToADisplayedNameIsUnknown(t *testing.T) {
-	worker := webApp("tea-a", "worker", "nginx:1")
-	worker.Spec.DisplayName = "api"
-	svc, _, ctx := tenantStackService(worker)
-	validation, err := svc.ValidateBlueprint(ctx, "tea-a", webStack+`    envVars:
-      - {key: API_HOST, fromService: {name: api, type: web, property: host}}
-`, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if validation.Valid || len(validation.Errors) != 1 || !strings.Contains(validation.Errors[0].Error, `unknown service "api"`) {
-		t.Fatalf("validation = %+v, want api refused as unknown", validation)
+// TestValidateAndApplyAgreeOnAReferenceToARenamedService: a reference finds a
+// renamed service by the name it shows and, where no service shows the name, by
+// the one it was created under, which files written before w6/518 use. Validate
+// and the apply agree on both (w5/m133), and on a name that is neither.
+func TestValidateAndApplyAgreeOnAReferenceToARenamedService(t *testing.T) {
+	for name, known := range map[string]bool{"api": true, "worker": true, "missing": false} {
+		worker := webApp("tea-a", "worker", "nginx:1")
+		worker.Spec.DisplayName, worker.Spec.Subdomain = "api", "worker-slug"
+		svc, cl, ctx := tenantStackService(worker)
+		manifest := webStack + `    envVars:
+      - {key: API_HOST, fromService: {name: ` + name + `, type: web, property: host}}
+`
+		validation, err := svc.ValidateBlueprint(ctx, "tea-a", manifest, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, applyErr := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest})
+		if validation.Valid != known || (applyErr == nil) != known {
+			t.Fatalf("a reference to %q: validation = %+v, apply = %v, want known = %v", name, validation, applyErr, known)
+		}
+		if !known {
+			if want := `unknown service "missing"`; !strings.Contains(validation.Errors[0].Error, want) || !strings.Contains(applyErr.Error(), want) {
+				t.Errorf("refusals = %q and %v, want each to say %s", validation.Errors[0].Error, applyErr, want)
+			}
+			continue
+		}
+		if got := findEnv(t, getTenantApp(t, cl, "tea-a", "web").Spec.Env, "API_HOST").Value; !strings.Contains(got, "worker-slug") {
+			t.Errorf("a reference to %q gave %q, want worker's host", name, got)
+		}
 	}
 }
 
@@ -397,23 +410,23 @@ func TestAFromServiceReferenceToADisplayedNameIsUnknown(t *testing.T) {
 // in the App's own workspace: its env groups, seeds and maintenance mode reach
 // it, whether maintenance changes alone or with the rest of the service.
 func TestALabellessServicesLaterVerbsStayInItsWorkspace(t *testing.T) {
-	for name, displayedAsFrontend := range map[string]bool{"sharing its displayed name": false, "displayed under another name": true} {
+	for name, shown := range map[string]string{"created under its name": "web", "renamed": "frontend"} {
 		t.Run(name, func(t *testing.T) {
 			ours := webApp("tea-a", "web", "nginx:1")
 			ours.Name = "web" // a bare name, from before w4/m19
 			delete(ours.Labels, core.LabelServiceName)
-			if displayedAsFrontend {
-				ours.Spec.DisplayName = "frontend"
+			if shown != "web" {
+				ours.Spec.DisplayName = shown
 			}
 			theirs := webApp("tea-b", "site", "nginx:1")
-			theirs.Spec.DisplayName, theirs.Spec.Tier = "web", "starter"
+			theirs.Spec.DisplayName, theirs.Spec.Tier = shown, "starter"
 			svc, cl := newTenantStoreService(coretest.Workspaces{"tea-a", "tea-b"}, &recordingStore{}, ours, theirs)
 			svc.MemberWorkspaceIDs = func(context.Context, core.Identity) ([]string, error) { return []string{"tea-a", "tea-b"}, nil }
 			groups, seeder := &resolvingEnvGroups{fakeEnvGroups: newFakeEnvGroups("shared"), svc: svc}, &resolvingSeeder{svc: svc}
 			svc.EnvGroups, svc.EnvSeeder = groups, seeder
 
 			manifest := `services:
-  - name: web
+  - name: ` + shown + `
     type: web
     runtime: image
     plan: starter

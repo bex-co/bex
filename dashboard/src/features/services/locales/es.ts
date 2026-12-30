@@ -106,9 +106,6 @@ const esServices: Record<string, string> = {
     "Este servicio solo tiene una instancia. Si lo escalas, podrás conectarte por SSH a distintas instancias.",
   "services.shellInstanceUnavailable": "{instance} no está disponible.",
   "services.shellInstanceConnected": "La conexión ahora es con {instance}.",
-  "services.colBlueprintName": "Nombre en el Blueprint",
-  "services.blueprintNameHelp":
-    "Usa este nombre inmutable en services[].name en el manifiesto de tu Blueprint. Los nombres para mostrar y los nombres de host públicos pueden ser distintos.",
   "services.colSlug": "Slug",
   "services.instancesSuspended": "0 ({n} al reanudar)",
   "services.instancesSleeping": "0 ({n} al despertar)",

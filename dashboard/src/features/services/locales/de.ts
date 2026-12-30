@@ -106,9 +106,6 @@ const deServices: Record<string, string> = {
     "Dieser Service hat nur eine Instanz. Wenn er hochskaliert, kannst du dich per SSH mit verschiedenen Instanzen verbinden.",
   "services.shellInstanceUnavailable": "{instance} ist nicht verfügbar.",
   "services.shellInstanceConnected": "Du bist jetzt mit {instance} verbunden.",
-  "services.colBlueprintName": "Blueprint-Name",
-  "services.blueprintNameHelp":
-    "Verwende diesen unveränderlichen Namen in services[].name in deinem Blueprint-Manifest. Anzeigenamen und öffentliche Hostnamen können abweichen.",
   "services.colSlug": "Slug",
   "services.instancesSuspended": "0 ({n} nach Fortsetzen)",
   "services.instancesSleeping": "0 ({n} im aktiven Zustand)",

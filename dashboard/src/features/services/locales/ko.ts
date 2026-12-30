@@ -104,9 +104,6 @@ const koServices: Record<string, string> = {
   "services.shellInstanceUnavailable":
     "{instance} 인스턴스를 사용할 수 없습니다.",
   "services.shellInstanceConnected": "이제 {instance}에 연결되었습니다.",
-  "services.colBlueprintName": "Blueprint 이름",
-  "services.blueprintNameHelp":
-    "Blueprint 매니페스트의 services[].name에 이 변경 불가능한 이름을 사용하세요. 표시 이름과 공개 호스트 이름은 다를 수 있습니다.",
   "services.colSlug": "슬러그",
   "services.instancesSuspended": "0 (재개 시 {n})",
   "services.instancesSleeping": "0 (깨어나면 {n})",

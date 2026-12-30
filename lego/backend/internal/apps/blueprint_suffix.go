@@ -44,7 +44,8 @@ func compileBlueprintIRFor(manifest, suffix string) (*BlueprintSource, Blueprint
 // suffixBlueprintResources appends "-<suffix>" to every resource the document
 // declares and to every reference to one, in place. References keep their
 // original name when the file declares no target of that kind. The returned
-// map preserves declared service names for secret prompts.
+// map keeps each service's name as the file spells it, by its copy's name, for
+// secret prompts.
 func suffixBlueprintResources(root any, suffix string) map[string]string {
 	doc, ok := root.(map[string]any)
 	if suffix == "" || !ok {
@@ -65,7 +66,7 @@ func suffixBlueprintResources(root any, suffix string) map[string]string {
 				copyName := name + "-" + suffix
 				entry["name"] = copyName
 				if target.kind == BlueprintResourceService {
-					serviceNames[blueprintResourceSlug(copyName)] = name
+					serviceNames[copyName] = name
 				}
 			}
 		}

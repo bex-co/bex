@@ -556,6 +556,11 @@ var syncOwnedWrites = map[string]string{
 		"so its status does not read config_restart (core.MarkRestartFree)",
 }
 
+// managementMarks are what a resource carries while a Blueprint manages it: the
+// Blueprint, and on a service the name the file declares it as (w6/518). The
+// entry that brings the resource under it or lets it go says so.
+var managementMarks = []string{"annotation:app.bex.co/blueprint-service-name", "label:" + core.LabelBlueprint}
+
 // planKey is the key of a plan entry: its kind and name.
 func planKey(kind apps.BlueprintResourceKind, name string) string { return string(kind) + " " + name }
 
@@ -673,7 +678,7 @@ func (s approvedSync) disagreements(known releases) []string {
 			}
 			continue
 		}
-		if entries[key].Operation == apps.BlueprintPlanDetach && slices.Equal(w.fields, []string{"label:" + core.LabelBlueprint}) {
+		if entries[key].Operation == apps.BlueprintPlanDetach && !slices.ContainsFunc(w.fields, func(f string) bool { return !slices.Contains(managementMarks, f) }) {
 			continue // the Blueprint lets go of it
 		}
 		if !changes(key) {
@@ -694,7 +699,7 @@ func (s approvedSync) disagreements(known releases) []string {
 				}
 				continue
 			}
-			if entries[key].Operation == apps.BlueprintPlanCreate || (f == "label:"+core.LabelBlueprint && entries[key].Associate) {
+			if entries[key].Operation == apps.BlueprintPlanCreate || (slices.Contains(managementMarks, f) && entries[key].Associate) {
 				continue
 			}
 			if !slices.ContainsFunc(specPaths[f], func(p string) bool { return paths[key][p] }) {

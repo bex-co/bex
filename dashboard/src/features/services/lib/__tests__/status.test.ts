@@ -651,7 +651,7 @@ describe("toServiceView", () => {
     expect(v.registryCredentialId).toBeNull();
   });
 
-  it("reads the immutable Blueprint name without inferring it from the public slug", () => {
+  it("reads the immutable name without inferring it from the public slug", () => {
     const view = toServiceView(
       server({
         name: "Friendly label",

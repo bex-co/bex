@@ -91,9 +91,6 @@ const zhServices: Record<string, string> = {
     "此服务只有一个实例。扩容后，你可以通过 SSH 连接到不同的实例。",
   "services.shellInstanceUnavailable": "{instance} 不可用。",
   "services.shellInstanceConnected": "现已连接到 {instance}。",
-  "services.colBlueprintName": "蓝图名称",
-  "services.blueprintNameHelp":
-    "在蓝图清单的 services[].name 中使用此不可变名称。显示名称和公开主机名可能与它不同。",
   "services.colSlug": "标识（Slug）",
   "services.instancesSuspended": "0（恢复后 {n}）",
   "services.instancesSleeping": "0（唤醒后 {n}）",

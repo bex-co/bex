@@ -188,11 +188,11 @@ func gqlMaintenanceModeInput(args map[string]any, key string) *MaintenanceModeVi
 // blueprintEnvVarValues decodes GraphQL's list representation into the neutral
 // request map used by REST and MCP. A list is necessary because GraphQL has no
 // input-map type. Entries carrying serviceName are qualified via
-// BlueprintEnvVarValueKey(blueprintResourceSlug(serviceName), key) so two
-// services sharing a sync:false key receive distinct values (w6/195); entries
-// without serviceName stay bare keys for backward compatibility. Duplicate
-// entries for the same target key are rejected rather than making a secret's
-// winner depend on input ordering.
+// BlueprintEnvVarValueKey(serviceName, key) so two services sharing a
+// sync:false key receive distinct values (w6/195); entries without serviceName
+// stay bare keys for backward compatibility. Duplicate entries for the same
+// target key are rejected rather than making a secret's winner depend on input
+// ordering.
 func blueprintEnvVarValues(raw any) (map[string]string, error) {
 	entries, ok := raw.([]any)
 	if !ok || len(entries) == 0 {
@@ -212,7 +212,7 @@ func blueprintEnvVarValues(raw any) (map[string]string, error) {
 		}
 		mapKey := key
 		if serviceName != "" {
-			mapKey = BlueprintEnvVarValueKey(blueprintResourceSlug(serviceName), key)
+			mapKey = BlueprintEnvVarValueKey(serviceName, key)
 		}
 		if _, duplicate := values[mapKey]; duplicate {
 			if serviceName != "" {

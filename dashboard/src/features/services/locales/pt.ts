@@ -105,9 +105,6 @@ const ptServices: Record<string, string> = {
     "Este serviço tem apenas uma instância. Se ele for escalado, você poderá acessar instâncias diferentes por SSH.",
   "services.shellInstanceUnavailable": "{instance} não está disponível.",
   "services.shellInstanceConnected": "A conexão agora é com {instance}.",
-  "services.colBlueprintName": "Nome no Blueprint",
-  "services.blueprintNameHelp":
-    "Use este nome imutável em services[].name no manifesto do seu Blueprint. Os nomes de exibição e os hostnames públicos podem ser diferentes.",
   "services.colSlug": "Slug",
   "services.instancesSuspended": "0 ({n} ao retomar)",
   "services.instancesSleeping": "0 ({n} ao despertar)",

@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -99,7 +100,21 @@ func (s *Service) blueprintDetachments(ctx context.Context, tenantID, blueprintI
 			out = append(out, blueprintDetachment{BlueprintResource: BlueprintResource{ID: claim.ResourceID, Name: name, Type: string(kind)}, kind: kind})
 			continue
 		}
-		current, exists, err := res.ResolveBlueprintResource(ctx, kind, claim.Name)
+		live := claim.Name
+		if kind == BlueprintResourceService {
+			// A claim from before w4/385, w8/230 or w6/465 changed the name
+			// mapping may name the slug of a service that keeps another resource
+			// name. The file may still declare that service under it.
+			services, err := res.liveServices(ctx)
+			if err != nil {
+				return nil, err
+			}
+			live = cmp.Or(legacyServiceNames(services)[claim.Name], claim.Name)
+			if declared[store.BlueprintResourceKey{Kind: claim.Kind, Name: live}] {
+				continue
+			}
+		}
+		current, exists, err := res.ResolveBlueprintResource(ctx, kind, live)
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +124,7 @@ func (s *Service) blueprintDetachments(ctx context.Context, tenantID, blueprintI
 		resourceType := string(kind)
 		name := claim.Name
 		if kind == BlueprintResourceService {
-			app := res.services[claim.Name]
+			app := res.services[live]
 			resourceType = effectiveType(app.Spec.Type)
 			name = core.DisplayedAppName(app)
 		}

@@ -104,9 +104,6 @@ const ruServices: Record<string, string> = {
     "У этого сервиса только один инстанс. Если масштабировать сервис, по SSH можно будет подключаться к разным инстансам.",
   "services.shellInstanceUnavailable": "{instance} недоступен.",
   "services.shellInstanceConnected": "Теперь вы подключены к {instance}.",
-  "services.colBlueprintName": "Название в Blueprint",
-  "services.blueprintNameHelp":
-    "Используйте это неизменяемое название в services[].name в манифесте Blueprint. Отображаемые названия и публичные имена хостов могут отличаться.",
   "services.colSlug": "Slug",
   "services.instancesSuspended": "0 ({n} после возобновления)",
   "services.instancesSleeping": "0 ({n} после пробуждения)",

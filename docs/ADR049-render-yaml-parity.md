@@ -487,11 +487,28 @@ After a successful sync, `detachedResources` identifies surviving resources that
 
 This preserves Render's documented [non-destructive Blueprint removal](https://render.com/docs/infrastructure-as-code#deleting-resources) (rechecked 2026-09-22). Named plan actions, the result list, and history notices are additive bex diagnostics; no matching live Render response shape is claimed. The actual claim release remains the fenced reconciliation from w4/m125.
 
-### Service display labels and Blueprint names (w4/121)
+### A service is the one its name shows (w6/518, 2026-12-30)
 
-For an existing service, `services[].name` matches its `immutableName`, not its mutable display label (`name`). The dashboard's service details show **Blueprint name** when that value differs from the display name. Use the displayed Blueprint name when authoring a manifest to update that service; changing the manifest name means creating or selecting a different service, not renaming its label. API calls to service-by-ID endpoints should continue to use `id`.
+Render's [Blueprint spec](https://render.com/docs/blueprint-spec) identifies a resource by its `name`. Since w6/m1176 a workspace keeps `web`, `Web` and `" web "` side by side, but a Blueprint still found a service by its resource name, which all three map onto. So an entry `Web` updated the service `web`, and a file with both was refused as a duplicate.
 
-The public-host `slug` is a separate field. It can acquire a suffix to resolve a cross-workspace hostname collision, so do not infer a Blueprint name from the URL or slug. For example, a service displayed as `Customer API` could have `immutableName: api` and `slug: api-abcd`; its manifest must use `name: api`. This exposes the existing identity contract without changing matching behavior.
+The compiler now keeps each entry's name as typed and gives it one resource name (`nameBlueprintServices`, `blueprint_service_names.go`). The plan, the claims, the references and the writes all use that one. An entry's service is the first of these, and no service answers for two entries:
+
+1. **The one this Blueprint manages under that name.** Each sync records the entry's name on the service (`app.bex.co/blueprint-service-name`), so a rename in the dashboard changes nothing, even when another service takes the old name.
+2. **One this Blueprint manages that no sync has recorded a name on**, by the old rule: its resource name. This is every service last synced before 2026-12-30. Its file may spell the name in another case or with other spaces, and the service may have been renamed. When two entries share that resource name, the one the service shows wins.
+3. **The workspace's service that shows the name.** If another Blueprint manages it, the sync is refused as before.
+4. **A new service.** It takes the usual resource name, or, where that is held, the same name with a 4-character suffix made from the typed name, so a plan and its apply agree.
+
+What follows from it:
+
+- Changing an entry from `web` to `Web` is a new service, and the old one leaves the Blueprint and keeps running, as for any other rename in a file.
+- `fromService` reads the entry with exactly that name, then the workspace's service that shows it. If there is neither, the resource name decides, so files written before the change keep working. Two entries that share one leave such a reference unresolved.
+- Two entries are duplicates only when their names are equal as typed. Validate, preview, plan and apply share the check on REST, GraphQL, MCP and the CLI.
+- A generated Blueprint gives each service the name it shows, and `requiredManualEnvVars`, `plan.services` and the matched resources use names as typed.
+- `immutableName` no longer says what to write in a file, so the dashboard's service header dropped its **Blueprint name** (w4/121).
+
+A database and a Key Value already followed this rule. Env groups, projects and environments are told apart by case but lose outer spaces wherever bex names them, and a build source's name allows neither. A file that lists both `a` and `" a "` is therefore still refused for these four ([w6/534](../.pm/w6/534.md)). What Render's sync does beside a resource whose name differs only in case or spaces is unread: reading it takes a write there.
+
+Tests: `blueprint_service_names_test.go` pins every shape a managed service can have, and `blueprint_service_names_pg_test.go` runs the rule through the composed server.
 
 ### Env groups renamed outside the file (w8-routine/382, 2026-11-21)
 
@@ -514,7 +531,7 @@ No Render staff answer, Render-run test or Render-side observation settles a ren
 - While a group is renamed, the Blueprint's `resources[]` still lists it by its id, under the name it has now since w36/m950.
 - Claims start with the first sync after this change. A group renamed before its Blueprint's first sync since then is still matched by name.
 
-Services do not have the gap. A dashboard rename changes a service's label, not the `immutableName` its file's `name` matches ([Service display labels and Blueprint names](#service-display-labels-and-blueprint-names-w4121)), so the next plan is unchanged and no copy is created. The label is kept, since it is not Blueprint-defined configuration. The production walk on 2026-11-21 confirmed `no_changes` after a service rename.
+Services do not have the gap. A Blueprint finds a service it manages by the name its file gave it, whatever the dashboard calls it since ([A service is the one its name shows](#a-service-is-the-one-its-name-shows-w6518-2026-12-30)), so the next plan is unchanged and no copy is created. The label is kept, since it is not Blueprint-defined configuration. The production walk on 2026-11-21 confirmed `no_changes` after a service rename.
 
 ### Postgres and Key Value renamed outside the file (w33/m959, 2026-12-10)
 

@@ -799,8 +799,9 @@ type parsedEnvGroup struct {
 // once into the mutable env store (never spec.Env, so a dashboard edit wins).
 type parsedService struct {
 	req CreateRequest
-	// displayName is the label a free-form Blueprint name keeps, "" when the
-	// name already is a resource name (w5/m150).
+	// displayName is the entry's name as typed when req.Name, its resource
+	// name, is another ("" otherwise): the label a service the apply creates
+	// takes (w5/m150).
 	displayName   string
 	fields        map[string]BlueprintField
 	databaseRefs  []bexEnvVar       // resolved after database IDs are known
@@ -1080,14 +1081,23 @@ func (s *Service) DeployStack(ctx context.Context, req DeployRequest) (StackResu
 // deployStack is the unauthorized core; DeployStack authorizes once before
 // parsing and applying the stack.
 func (s *Service) deployStack(ctx context.Context, req DeployRequest) (StackResult, error) {
-	st, ir, err := s.compileStack(ctx, req)
+	// A deploy with repo is its Blueprint's, which finds its services as a sync
+	// of that Blueprint does.
+	manager := ""
+	if req.Repo != "" {
+		var err error
+		if manager, err = s.deployRegistration(ctx, req); err != nil {
+			return StackResult{}, err
+		}
+	}
+	snap := s.newWorkspaceSnapshot(ctx)
+	st, ir, err := s.compileStack(ctx, req, manager, snap)
 	if err != nil {
 		return StackResult{}, err
 	}
 	if err := s.requireBlueprintBuildSourceKeyGrants(ctx, st); err != nil {
 		return StackResult{}, err
 	}
-	snap := s.newWorkspaceSnapshot(ctx)
 	plan, _, err := s.blueprintActionPlan(ctx, ir, st, "", snap)
 	if err != nil {
 		return StackResult{}, err
@@ -4124,15 +4134,16 @@ func (s *Service) preflightBlueprintEnv(ctx context.Context, st parsedStack) err
 }
 
 // compileStack parses + fully validates + env-resolves a render.yaml into the
-// ordered resource set, with no writes and no cluster access — the
-// all-or-nothing gate and the single strict source-to-apply preparation
-// boundary. Every per-entry problem is reported with the offending name so the
-// caller can list it; the whole parse fails on the first error (w1/m24 DoD:
-// nothing half-created). It returns both views so callers needing resource
-// inventory never recompile a manifest that has already passed the canonical
-// compiler.
-func (s *Service) compileStack(ctx context.Context, req DeployRequest) (parsedStack, BlueprintIR, error) {
-	source, ir, problems, err := s.compileBlueprint(ctx, req.Manifest, req.resourceSuffix)
+// ordered resource set, with no writes — the all-or-nothing gate and the single
+// strict source-to-apply preparation boundary. It reads the workspace's
+// services alone, through snap, to name each one the file declares as Blueprint
+// blueprintID finds it (compileBlueprintIn). Every per-entry problem is
+// reported with the offending name so the caller can list it; the whole parse
+// fails on the first error (w1/m24 DoD: nothing half-created). It returns both
+// views so callers needing resource inventory never recompile a manifest that
+// has already passed the canonical compiler.
+func (s *Service) compileStack(ctx context.Context, req DeployRequest, blueprintID string, snap *workspaceSnapshot) (parsedStack, BlueprintIR, error) {
+	source, ir, problems, err := s.compileBlueprintIn(ctx, req.Manifest, req.resourceSuffix, blueprintID, snap)
 	if err != nil {
 		return parsedStack{}, BlueprintIR{}, err
 	}
@@ -4141,7 +4152,10 @@ func (s *Service) compileStack(ctx context.Context, req DeployRequest) (parsedSt
 	}
 	var declaredNames map[string]string
 	if req.acceptDeclaredServicePrompts {
-		declaredNames = source.declaredServiceNames
+		declaredNames = make(map[string]string, len(source.declaredServiceNames))
+		for copyName, name := range source.declaredServiceNames {
+			declaredNames[source.services.resource(copyName)] = name
+		}
 	}
 	st, err := parseCompiledStack(blueprintParseOverrides{
 		repo: req.Repo, branch: req.Branch, containing: req.ContainingSource,
@@ -4153,7 +4167,7 @@ func (s *Service) compileStack(ctx context.Context, req DeployRequest) (parsedSt
 	if err := refuseUnknownManualEnvVars(requiredManualEnvVarsFromStack(st, nil), req.ManualEnvVars, "a sync: false variable that bexYaml leaves without a value"); err != nil {
 		return parsedStack{}, BlueprintIR{}, err
 	}
-	if err := validateBlueprintEnvVarValues(st, req.EnvVarValues, declaredNames); err != nil {
+	if err := validateBlueprintEnvVarValues(st, req.EnvVarValues, declaredNames, source.services); err != nil {
 		return parsedStack{}, BlueprintIR{}, err
 	}
 	return st, ir, nil
@@ -4162,7 +4176,7 @@ func (s *Service) compileStack(ctx context.Context, req DeployRequest) (parsedSt
 // validateBlueprintEnvVarValues rejects values that do not name a sync:false
 // prompt before any write. parseService has already attached matching values to
 // its seed-once work; validation deliberately never reports the supplied values.
-func validateBlueprintEnvVarValues(st parsedStack, values map[string]string, declaredNames map[string]string) error {
+func validateBlueprintEnvVarValues(st parsedStack, values map[string]string, declaredNames map[string]string, names blueprintServiceNames) error {
 	if len(values) == 0 {
 		return nil
 	}
@@ -4174,7 +4188,7 @@ func validateBlueprintEnvVarValues(st parsedStack, values map[string]string, dec
 	matched := make(map[string]promptMatch, len(values))
 	mark := func(kind BlueprintResourceKind, target, declared string, keys []string) error {
 		for _, key := range keys {
-			candidates := blueprintEnvVarCandidates(kind, target, declared, key)
+			candidates := blueprintEnvVarCandidates(kind, target, declared, key, names)
 			var targetValue, declaredValue *string
 			for _, candidate := range candidates {
 				value, ok := values[candidate.key]
@@ -4224,6 +4238,7 @@ type blueprintParseOverrides struct {
 	envVarValues         map[string]string
 	resourceKind         BlueprintResourceKind
 	declaredServiceNames map[string]string
+	serviceNames         blueprintServiceNames // parseCompiledStack sets it from its source
 	blueprintUpdate      bool
 }
 
@@ -4252,8 +4267,10 @@ type blueprintPromptKey struct {
 
 // blueprintEnvVarCandidates returns the same ordered keys for prompt lookup
 // and validation. Both scoped forms of the managed name precede declaration
-// aliases and the bare key.
-func blueprintEnvVarCandidates(kind BlueprintResourceKind, target, declared, key string) []blueprintPromptKey {
+// aliases and the bare key. A service's managed name is the one its entry has,
+// which every surface names a prompt by (requiredManualEnvVarsFromStack), and
+// then its resource name, unless that is another entry's name (w6/518).
+func blueprintEnvVarCandidates(kind BlueprintResourceKind, target, declared, key string, names blueprintServiceNames) []blueprintPromptKey {
 	if kind == BlueprintResourceBuildSource {
 		candidates := []blueprintPromptKey{
 			{key: BlueprintBuildSourceEnvVarValueKey(target, key)},
@@ -4264,9 +4281,15 @@ func blueprintEnvVarCandidates(kind BlueprintResourceKind, target, declared, key
 		}
 		return append(candidates, blueprintPromptKey{key: key})
 	}
-	candidates := []blueprintPromptKey{
-		{key: BlueprintServiceEnvVarValueKey(target, key)},
-		{key: BlueprintEnvVarValueKey(target, key)},
+	var candidates []blueprintPromptKey
+	typed := cmp.Or(names.typed[target], target)
+	for _, name := range slices.Compact([]string{typed, target}) {
+		if name != typed && names.declared[name] != "" {
+			continue
+		}
+		candidates = append(candidates,
+			blueprintPromptKey{key: BlueprintServiceEnvVarValueKey(name, key)},
+			blueprintPromptKey{key: BlueprintEnvVarValueKey(name, key)})
 	}
 	if declared != "" && declared != target {
 		candidates = append(candidates,
@@ -4282,7 +4305,7 @@ func blueprintEnvVarCandidates(kind BlueprintResourceKind, target, declared, key
 }
 
 func (o blueprintParseOverrides) envVarValue(target, key string) (string, bool) {
-	for _, candidate := range blueprintEnvVarCandidates(o.resourceKind, target, o.declaredServiceNames[target], key) {
+	for _, candidate := range blueprintEnvVarCandidates(o.resourceKind, target, o.declaredServiceNames[target], key, o.serviceNames) {
 		if v, ok := o.envVarValues[candidate.key]; ok {
 			return v, true
 		}
@@ -4427,6 +4450,7 @@ func blueprintSourceCIDR(source string) string {
 // as validation) use this directly so no later helper can parse the submitted
 // YAML again with different semantics.
 func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSource, ir BlueprintIR) (parsedStack, error) {
+	overrides.serviceNames = source.services
 	fieldsByResource := blueprintFieldsByResource(ir)
 	m, err := decodeCompiledBlueprintManifest(source)
 	if err != nil {
@@ -4513,7 +4537,7 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 	for _, a := range services {
 		decl := a.value
 		if !isKeyValueType(a.value.Type) {
-			decl.Name = blueprintResourceSlug(decl.Name)
+			decl.Name = source.services.resource(decl.Name)
 		}
 		if isKeyValueType(a.value.Type) {
 			kv, err := parseKeyValue(decl)
@@ -4527,7 +4551,11 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 			st.keyValues = append(st.keyValues, kv)
 			continue
 		}
-		displayName, err := serviceNameLabel(a.value.Name)
+		err := core.CheckTypedName("name", a.value.Name)
+		displayName := ""
+		if a.value.Name != decl.Name {
+			displayName = a.value.Name
+		}
 		var req CreateRequest
 		var se serviceEnv
 		if err == nil {
@@ -4571,7 +4599,7 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 	for i := range st.buildSources {
 		b := &st.buildSources[i]
 		for j := range b.refVars {
-			slugRefNames(&b.refVars[j].bexEnvVar)
+			source.services.nameServiceRef(&b.refVars[j].bexEnvVar)
 		}
 		svc, err := idx.classifyRefs(b.svc, b.refVars)
 		if err != nil {
@@ -4579,11 +4607,11 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 		}
 		b.svc = svc
 	}
-	// Every service's references are named by slug before any is classified:
+	// Every service's references are named by resource before any is classified:
 	// a copy of a sibling's reference takes the sibling's entry as it stands.
 	for _, p := range pendings {
 		for i := range p.refVars {
-			slugRefNames(&p.refVars[i].bexEnvVar)
+			source.services.nameServiceRef(&p.refVars[i].bexEnvVar)
 		}
 	}
 	for _, p := range pendings {
@@ -5878,14 +5906,13 @@ func manifestType(t, runtime string) (string, error) {
 // omitted field can preserve an existing value (except buildFilter, whose
 // documented omission semantics clear it).
 //
-// appsByName is the workspace's Apps keyed by manifest name
+// appsByName is the workspace's Apps keyed by resource name
 // (workspaceSnapshot.services), the resolution the plan used, so the service
-// it updates is the one the plan named: never another workspace's, nor one
-// only displayed under the name (w5/m133). carriers is the workspace's
-// build-source carriers (workspaceSnapshot.carriers): the stop-mark
-// assessment's siblings beside services, since the sweeper marks carriers
-// too. It returns the App it wrote, which the stack's next by-name verbs
-// address through stackServiceTarget.
+// it updates is the one the plan named, never another workspace's (w5/m133).
+// carriers is the workspace's build-source carriers
+// (workspaceSnapshot.carriers): the stop-mark assessment's siblings beside
+// services, since the sweeper marks carriers too. It returns the App it wrote,
+// which the stack's next by-name verbs address through stackServiceTarget.
 func (s *Service) applyStackService(ctx context.Context, req CreateRequest, fields map[string]BlueprintField, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App) (AppView, *appv1alpha1.App, error) {
 	if err := s.claimBlueprintResourceName(ctx, store.BlueprintClaimService, req.Name); err != nil {
 		return AppView{}, nil, err

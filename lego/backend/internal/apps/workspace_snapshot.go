@@ -17,10 +17,8 @@ limitations under the License.
 package apps
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -218,14 +216,15 @@ func (snap *workspaceSnapshot) serviceDeleting(ctx context.Context, name string)
 	return snap.deletingServices[name], nil
 }
 
-// services keys the workspace's Apps by the name a manifest declares them
-// under: the one resolution a Blueprint's plan and its apply share, so the
-// apply updates the object the plan names (w5/m133).
+// services keys the workspace's Apps by resource name: the one resolution a
+// Blueprint's plan and its apply share, so the apply updates the object the
+// plan names (w5/m133). Which of them a file's entry is, by the name it shows,
+// the compile has settled by then (nameBlueprintServices, w6/518).
 //
-//   - The key is the manifest-facing name (core.AppPublicName), never the
-//     object name or a displayed name: store-managed Apps carry a tenant
-//     prefix (CRName), and keying by object name reported live services as
-//     fresh creates in the plan an approver reviews (round-21 finding 7).
+//   - The key is core.AppPublicName, never the object name: store-managed Apps
+//     carry a tenant prefix (CRName), and keying by object name reported live
+//     services as fresh creates in the plan an approver reviews (round-21
+//     finding 7).
 //   - Only the workspace's own Apps count, whatever else the caller can reach;
 //     a request with no workspace counts only Apps no workspace owns.
 //   - Of a name's copies, the one in its workspace's own namespace answers; a
@@ -272,7 +271,6 @@ func (snap *workspaceSnapshot) services(ctx context.Context) (map[string]*appv1a
 			byName[name] = app
 		}
 	}
-	aliasLegacyResourceNames(byName)
 	snap.serviceMap = byName
 	return byName, nil
 }
@@ -342,24 +340,4 @@ func (snap *workspaceSnapshot) freeKeyValueSlots(ctx context.Context) ([]core.Fr
 		return nil, err
 	}
 	return snap.keyValueFreeSlots, nil
-}
-
-// aliasLegacyResourceNames lets a Blueprint keep finding a service created
-// before w4/385 or w6/465 changed the name mapping: it is labelled with the
-// old name ("resource" or "resource-<hash>" for a name with no Latin letters,
-// accents dropped otherwise), while its display name now maps to a different
-// one. Without the alias the plan would create a second service and orphan the
-// first. An unlabelled service is its own typed name: one kept unchanged before
-// w8/230 ("my--app") now maps elsewhere ("my-app"). A name the new mapping
-// already owns is never displaced.
-func aliasLegacyResourceNames(byName map[string]*appv1alpha1.App) {
-	for name, app := range maps.Clone(byName) {
-		label := cmp.Or(app.Spec.DisplayName, name)
-		if !slices.Contains(legacyBlueprintResourceSlugs(label), name) {
-			continue
-		}
-		if current := blueprintResourceSlug(label); current != name && byName[current] == nil {
-			byName[current] = app
-		}
-	}
 }

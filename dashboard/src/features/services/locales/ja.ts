@@ -104,9 +104,6 @@ const jaServices: Record<string, string> = {
     "このサービスにはインスタンスが 1 つしかありません。スケールアップすると、別のインスタンスにも SSH 接続できます。",
   "services.shellInstanceUnavailable": "{instance} は利用できません。",
   "services.shellInstanceConnected": "現在は {instance} に接続しています。",
-  "services.colBlueprintName": "Blueprint 名",
-  "services.blueprintNameHelp":
-    "Blueprint マニフェストの services[].name には、この変更できない名前を使用してください。表示名や公開ホスト名は異なる場合があります。",
   "services.colSlug": "スラッグ",
   "services.instancesSuspended": "0（再開すると {n}）",
   "services.instancesSleeping": "0（復帰すると {n}）",

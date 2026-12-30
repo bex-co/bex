@@ -672,9 +672,9 @@ func TestASyncRefusesARenamedEnvGroupLeavingAProtectedEnvironment(t *testing.T) 
 	}
 }
 
-// Services were never matched by their label: a dashboard rename leaves the
-// Blueprint name (immutableName) the file matches, so the plan is unchanged
-// and no second service appears (ADR049 § Service display labels).
+// A Blueprint finds a service it manages by the name its file gave it, so a
+// dashboard rename leaves the plan unchanged and no second service appears
+// (ADR049 § A service is the one its name shows).
 func TestASyncAfterAServiceRenameKeepsTheService(t *testing.T) {
 	svc, _, ctx, bpID := renamedGroupBlueprint(t)
 	if _, err := svc.SetDisplayName(ctx, "web", "renamed-web"); err != nil {

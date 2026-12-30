@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -193,7 +194,10 @@ func (st parsedStack) hasWorkspaceHostRefs() bool {
 	return false
 }
 
-// declaredServiceNames is the set of the file's service names.
+// typedName is the service's name as its file spells it.
+func (svc parsedService) typedName() string { return cmp.Or(svc.displayName, svc.req.Name) }
+
+// declaredServiceNames is the set of the file's services, by resource name.
 func (st parsedStack) declaredServiceNames() map[string]bool {
 	declared := make(map[string]bool, len(st.services))
 	for _, svc := range st.services {

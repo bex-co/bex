@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"strconv"
+	"strings"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -130,10 +131,11 @@ func suffixedResourceName(name string) string {
 }
 
 // withNameSuffix joins base and suffix, truncating base so the result fits
-// the resource-name cap.
+// the resource-name cap, and never to one that ends in a hyphen: a name with a
+// run of them routes nowhere (slugKeepsName).
 func withNameSuffix(base, suffix string) string {
 	if maxBase := appv1alpha1.MaxResourceNameLength - len(suffix); len(base) > maxBase {
-		base = base[:maxBase]
+		base = strings.TrimRight(base[:maxBase], "-")
 	}
 	return base + suffix
 }

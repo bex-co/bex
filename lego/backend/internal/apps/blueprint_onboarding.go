@@ -499,9 +499,8 @@ func requiredManualEnvVarsFromStack(parsed parsedStack, actions []BlueprintPlanA
 		if createdServices != nil && !createdServices[svc.req.Name] {
 			continue
 		}
-		serviceName := cmp.Or(svc.displayName, svc.req.Name)
 		for _, key := range svc.promptKeys {
-			out = append(out, ManualEnvVar{ServiceType: manualEnvVarServiceType(svc.req.Type), ServiceName: serviceName, Key: key})
+			out = append(out, ManualEnvVar{ServiceType: manualEnvVarServiceType(svc.req.Type), ServiceName: svc.typedName(), Key: key})
 		}
 	}
 	return out
@@ -798,14 +797,12 @@ func refuseUnknownManualEnvVars(required, supplied []ManualEnvVar, known string)
 }
 
 // manualEnvVarValueKey is v's DeployRequest.EnvVarValues key. A service is
-// keyed by its resource slug: a plan recorded before w6/193 stored the slug
-// directly, and blueprintResourceSlug is idempotent, so those in-flight plans
-// still approve.
+// keyed by the name its file gives it (w6/518).
 func manualEnvVarValueKey(v ManualEnvVar) string {
 	if v.ServiceType == "buildSource" {
 		return BlueprintBuildSourceEnvVarValueKey(v.ServiceName, v.Key)
 	}
-	return BlueprintServiceEnvVarValueKey(blueprintResourceSlug(v.ServiceName), v.Key)
+	return BlueprintServiceEnvVarValueKey(v.ServiceName, v.Key)
 }
 
 // manualEnvVarValues keys the supplied values as DeployRequest.EnvVarValues
