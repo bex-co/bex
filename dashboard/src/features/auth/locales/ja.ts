@@ -11,6 +11,9 @@ const jaAuth: Record<string, string> = {
   "auth.forgotPasswordTitle": "パスワードをリセット",
   "auth.forgotPasswordSubtitle":
     "アカウントのメールアドレスを入力すると、ワンタイムのアクセスコードが届きます",
+  "auth.forgotPasswordSignedInSubtitle":
+    "このブラウザーは {email} としてログインしているため、このパスワードのリセットを続行できません。先にログアウトしてから、メールで届くコードを使って、このアカウントまたは別のアカウントのパスワードをリセットしてください。",
+  "auth.forgotPasswordSignOut": "ログアウトしてパスワードをリセット",
   "auth.resetPasswordTitle": "新しいパスワードを設定",
   "auth.registerResetPassword": "パスワードを再設定または設定",
   "auth.verificationTitle": "メールアドレスを確認",

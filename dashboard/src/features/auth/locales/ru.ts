@@ -11,6 +11,9 @@ const ruAuth: Record<string, string> = {
   "auth.forgotPasswordTitle": "Сброс пароля",
   "auth.forgotPasswordSubtitle":
     "Введите адрес эл. почты вашего аккаунта, чтобы получить одноразовый код доступа",
+  "auth.forgotPasswordSignedInSubtitle":
+    "В этом браузере выполнен вход как {email}, поэтому этот сброс пароля нельзя продолжить. Сначала выйдите, затем сбросьте пароль этого или другого аккаунта с помощью кода из письма.",
+  "auth.forgotPasswordSignOut": "Выйти и сбросить пароль",
   "auth.resetPasswordTitle": "Задайте новый пароль",
   "auth.registerResetPassword": "Сбросить или задать пароль",
   "auth.verificationTitle": "Подтвердите адрес эл. почты",

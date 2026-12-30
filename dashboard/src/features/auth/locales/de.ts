@@ -11,6 +11,9 @@ const deAuth: Record<string, string> = {
   "auth.forgotPasswordTitle": "Setze dein Passwort zurück",
   "auth.forgotPasswordSubtitle":
     "Gib die E-Mail-Adresse deines Kontos ein, um einen einmaligen Zugangscode zu erhalten",
+  "auth.forgotPasswordSignedInSubtitle":
+    "Dieser Browser ist als {email} angemeldet, daher kann dieses Zurücksetzen des Passworts nicht fortgesetzt werden. Melde dich zuerst ab und setze dann das Passwort dieses oder eines anderen Kontos mit einem Code per E-Mail zurück.",
+  "auth.forgotPasswordSignOut": "Abmelden und Passwort zurücksetzen",
   "auth.resetPasswordTitle": "Neues Passwort festlegen",
   "auth.registerResetPassword": "Passwort zurücksetzen oder festlegen",
   "auth.verificationTitle": "Bestätige deine E-Mail-Adresse",

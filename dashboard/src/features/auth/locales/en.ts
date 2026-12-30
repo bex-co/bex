@@ -20,7 +20,7 @@ const enAuth: Record<string, TranslationEntry> = {
   "auth.alreadySignedInTitle": {
     message: "Already signed in",
     description:
-      "Login and registration pages: heading in place of the form once the browser is signed in, usually as another account in another tab",
+      "Login, registration and forgot-password pages: heading in place of the form once the browser is signed in, usually as another account in another tab",
   },
   "auth.loginSignedInSubtitle": {
     message:
@@ -41,6 +41,17 @@ const enAuth: Record<string, TranslationEntry> = {
   "auth.forgotPasswordSubtitle": {
     message: "Enter the email for your account to get a one-time access code",
     description: "Forgot-password page hero subtitle",
+  },
+  "auth.forgotPasswordSignedInSubtitle": {
+    message:
+      "This browser is signed in as {email}, so this password reset can't continue. Sign out first, then reset the password of this account or another one with an emailed code.",
+    description:
+      'Forgot-password page: why it has no form, above the buttons "Continue as {email}" and "Sign out and reset password"; {email} is the account signed in to this browser, which may be the one whose password was forgotten',
+  },
+  "auth.forgotPasswordSignOut": {
+    message: "Sign out and reset password",
+    description:
+      "Forgot-password page: button that signs this browser out and opens the reset form",
   },
   "auth.resetPasswordTitle": {
     message: "Set a new password",

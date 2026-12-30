@@ -6,19 +6,22 @@ import type { AuthPageShellProps } from "@/features/auth/components/auth-page-sh
 import { ChooseAccount } from "@/features/auth/components/choose-account";
 
 /**
- * In place of a sign-in or sign-up form that Kratos takes nothing from any
- * more, since another tab signed the browser in. The person decides who goes
- * on, so that an app never gets the other tab's account without a word.
+ * In place of a sign-in, sign-up or reset form that Kratos takes nothing from,
+ * since the browser is signed in, usually by another tab. The person decides who
+ * goes on, so that an app never gets the other tab's account without a word.
  */
 export function AlreadySignedIn({
   email,
   why,
+  switchAccountLabel,
   search,
   features,
 }: Pick<AuthPageShellProps, "features"> & {
   email: string;
   /** What `email` being signed in means for the form. */
   why: string;
+  /** "Use another account" unless given. */
+  switchAccountLabel?: string;
   /** What the form was for. */
   search: { login_challenge?: string; next?: string };
 }) {
@@ -34,6 +37,7 @@ export function AlreadySignedIn({
       features={features}
       email={email}
       switchAccountUrl={currentHrefWith(search)}
+      switchAccountLabel={switchAccountLabel}
       onContinue={() =>
         window.location.assign(
           search.login_challenge

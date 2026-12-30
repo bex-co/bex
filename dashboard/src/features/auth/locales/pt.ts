@@ -11,6 +11,9 @@ const ptAuth: Record<string, string> = {
   "auth.forgotPasswordTitle": "Redefina sua senha",
   "auth.forgotPasswordSubtitle":
     "Insira o e-mail da sua conta para receber um código de acesso de uso único",
+  "auth.forgotPasswordSignedInSubtitle":
+    "Este navegador está conectado como {email}, por isso esta redefinição de senha não pode continuar. Saia primeiro e depois redefina a senha desta conta ou de outra com um código enviado por e-mail.",
+  "auth.forgotPasswordSignOut": "Sair e redefinir a senha",
   "auth.resetPasswordTitle": "Defina uma nova senha",
   "auth.registerResetPassword": "Redefinir ou criar uma senha",
   "auth.verificationTitle": "Verifique seu e-mail",

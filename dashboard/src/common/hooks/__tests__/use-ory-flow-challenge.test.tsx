@@ -417,22 +417,58 @@ describe("useOryFlow, a reset that an app's sign-in began", () => {
     expect(asked().map(isFlow)).toEqual([true, false]);
   });
 
-  it("loads the app's address for someone signed in", async () => {
-    kratos.mockImplementation(() =>
-      json({ error: { id: "session_already_available" } }, 400),
-    );
+  describe("in a browser that is signed in", () => {
+    const email = "ada@example.com";
+    const signedIn = (whoami: () => Response) =>
+      kratos.mockImplementation(({ pathname }) =>
+        pathname === "/sessions/whoami"
+          ? whoami()
+          : json({ error: { id: "session_already_available" } }, 400),
+      );
 
-    open(APP);
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(APP));
-    expect(navigate).not.toHaveBeenCalled();
+    it.each([
+      ["an app's", APP],
+      ["one without an app", undefined],
+    ])("names the account and goes nowhere, %s", async (_whose, returnTo) => {
+      signedIn(() => json({ identity: { traits: { email } } }));
 
-    open();
-    await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith(
-        expect.objectContaining({ href: "/" }),
-      ),
-    );
-    expect(replace).toHaveBeenCalledTimes(1);
+      const result = open(returnTo);
+
+      await waitFor(() =>
+        expect(result.current).toEqual({ signedInAs: email }),
+      );
+      expect(replace).not.toHaveBeenCalled();
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it("does not call the form after it expired", async () => {
+      signedIn(() => json({ identity: { traits: { email } } }));
+      inEntry("expired");
+      const result = open();
+      await waitFor(() => expect(result.current).toBeTruthy());
+
+      kratos.mockImplementation(() => json(FLOW));
+      const next = open();
+
+      await waitFor(() => expect(next.current).toMatchObject(FLOW));
+      expect(next.current).toHaveProperty("ui.messages", undefined);
+    });
+
+    it("goes on where the account owes its second factor", async () => {
+      signedIn(() => json({ error: { id: "session_aal2_required" } }, 403));
+
+      open(APP);
+      await waitFor(() => expect(replace).toHaveBeenCalledWith(APP));
+      expect(navigate).not.toHaveBeenCalled();
+
+      open();
+      await waitFor(() =>
+        expect(navigate).toHaveBeenCalledWith(
+          expect.objectContaining({ href: "/" }),
+        ),
+      );
+      expect(replace).toHaveBeenCalledTimes(1);
+    });
   });
 
   // Kratos names the flow in the page's address, after the code and at the

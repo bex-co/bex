@@ -10,6 +10,9 @@ const zhAuth: Record<string, string> = {
     "此浏览器已登录 {email}，因此无法继续这次注册。如果使用其他账户，此账户会退出登录，你需要用新的验证码重新注册。",
   "auth.forgotPasswordTitle": "重置你的密码",
   "auth.forgotPasswordSubtitle": "输入账户邮箱以获取一次性访问代码",
+  "auth.forgotPasswordSignedInSubtitle":
+    "此浏览器已登录 {email}，因此无法继续这次密码重置。请先退出登录，再用邮件中的验证码重置此账户或其他账户的密码。",
+  "auth.forgotPasswordSignOut": "退出登录并重置密码",
   "auth.resetPasswordTitle": "设置新密码",
   "auth.registerResetPassword": "重置或设置密码",
   "auth.verificationTitle": "验证你的邮箱",

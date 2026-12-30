@@ -14,19 +14,21 @@ export function UseAnotherAccountButton({
   signingOut,
   disabled,
   variant,
+  children,
 }: ReturnType<typeof useSwitchAccount> &
-  Pick<ComponentProps<typeof Button>, "variant">) {
+  Pick<ComponentProps<typeof Button>, "variant" | "children">) {
   const { t } = useTranslations();
   return (
     <Button
       type="button"
       variant={variant}
+      className="h-auto min-h-9 whitespace-normal"
       aria-busy={signingOut}
       disabled={disabled}
       onClick={signOut}
     >
       {signingOut && <Loader2 className="animate-spin" />}
-      {t("auth.consentUseAnotherAccount")}
+      {children ?? t("auth.consentUseAnotherAccount")}
     </Button>
   );
 }
@@ -38,11 +40,13 @@ export function UseAnotherAccountButton({
 export function ChooseAccount({
   email,
   switchAccountUrl,
+  switchAccountLabel,
   onContinue,
   ...page
 }: Pick<AuthPageShellProps, "title" | "subtitle" | "features"> & {
   email: string;
   switchAccountUrl: string | undefined;
+  switchAccountLabel?: string;
   onContinue: () => void;
 }) {
   const { t } = useTranslations();
@@ -58,7 +62,9 @@ export function ChooseAccount({
         >
           <EmailText>{t("auth.consentContinueAs", { email })}</EmailText>
         </Button>
-        <UseAnotherAccountButton {...switchAccount} variant="outline" />
+        <UseAnotherAccountButton {...switchAccount} variant="outline">
+          {switchAccountLabel}
+        </UseAnotherAccountButton>
       </div>
     </AuthPageShell>
   );

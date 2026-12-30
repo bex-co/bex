@@ -6,6 +6,7 @@ import { useOryConfig } from "@/common/lib/ory/config";
 import { oryRecoveryFormOverrides } from "@/common/lib/ory/auth-form-overrides";
 import { AuthWidgetSkeleton } from "@/common/components/auth-route-skeletons";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { AlreadySignedIn } from "@/features/auth/components/already-signed-in";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
 
 /**
@@ -17,6 +18,9 @@ import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
  * A reset begun from an app's sign-in goes on to it after the password: Kratos
  * hands the flow's `return_to` on to that settings flow, and the sign-in's
  * address asks someone signed in for nothing but the approval.
+ *
+ * Kratos resets no password in a browser that is signed in, not even that
+ * account's own. The page then says so, and signing out leads back to it.
  */
 export default function ForgotPasswordPage() {
   const search = useSearch({ from: "/auth/forgot-password" });
@@ -25,6 +29,19 @@ export default function ForgotPasswordPage() {
   });
   const { t } = useTranslations();
   const oryConfig = useOryConfig();
+
+  if (flow && "signedInAs" in flow) {
+    return (
+      <AlreadySignedIn
+        email={flow.signedInAs}
+        why={t("auth.forgotPasswordSignedInSubtitle", {
+          email: flow.signedInAs,
+        })}
+        switchAccountLabel={t("auth.forgotPasswordSignOut")}
+        search={search}
+      />
+    );
+  }
 
   return (
     <AuthPageShell

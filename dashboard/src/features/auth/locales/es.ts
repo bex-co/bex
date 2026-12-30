@@ -11,6 +11,9 @@ const esAuth: Record<string, string> = {
   "auth.forgotPasswordTitle": "Restablece tu contraseña",
   "auth.forgotPasswordSubtitle":
     "Introduce el correo de tu cuenta para recibir un código de acceso de un solo uso",
+  "auth.forgotPasswordSignedInSubtitle":
+    "En este navegador hay una sesión iniciada como {email}, por lo que este restablecimiento de contraseña no puede continuar. Cierra primero la sesión y luego restablece la contraseña de esta cuenta o de otra con un código enviado por correo.",
+  "auth.forgotPasswordSignOut": "Cerrar sesión y restablecer la contraseña",
   "auth.resetPasswordTitle": "Establece una nueva contraseña",
   "auth.registerResetPassword": "Restablecer o crear una contraseña",
   "auth.verificationTitle": "Verifica tu correo",

@@ -21,6 +21,11 @@ import { purposeOf, type Flow } from "@/common/lib/ory/flow-submit";
 import { KRATOS_PUBLIC_URL } from "@/common/lib/ory/config";
 import { safeNext } from "@/common/lib/safe-next";
 import { appSignInChallenge, EMPTY_LOGIN_SEARCH } from "@/common/lib/auth/auth";
+import {
+  fetchSession,
+  invalidateSessionCache,
+} from "@/common/server-fn/session";
+import { sessionTraitEmail } from "@/features/onboarding/lib/email-verification";
 
 type OryFlowMap = {
   login: LoginFlow;
@@ -176,6 +181,10 @@ function isUnanswered(err: unknown): boolean {
 /** Why an app's request (a `login_challenge`) has no form to show. */
 export type NoFlow = "unavailable" | "ended";
 
+/** Why a reset has no form to show: Kratos resets no password in a browser that
+ *  is signed in, here as this account. */
+export type SignedIn = { signedInAs: string };
+
 /**
  * Creates a fresh flow via AJAX. Kratos's `/self-service/{kind}/browser`
  * endpoints return the flow as JSON (no redirect) when called via fetch —
@@ -266,6 +275,8 @@ function bootstrapViaKratos(
  * - Hydra no longer takes the `loginChallenge`, or does not know it → `"ended"`.
  *   Only the app can ask again, and a sign-in here would end at the dashboard
  *   without a word to it.
+ * - A reset in a browser that is signed in → `SignedIn`. Going on to `returnTo`
+ *   would look as if the password had been reset.
  *
  * `returnTo` must NOT be this page's own URL: Kratos short-circuits flow
  * creation when a valid session exists (`session_already_available`) and
@@ -290,6 +301,11 @@ export function useOryFlow<K extends "login" | "registration">(
   flowIdFromUrl: string | undefined,
   options?: UseOryFlowOptions,
 ): OryFlowMap[K] | NoFlow | null;
+export function useOryFlow(
+  kind: "recovery",
+  flowIdFromUrl: string | undefined,
+  options?: Pick<UseOryFlowOptions, "returnTo">,
+): RecoveryFlow | SignedIn | null;
 export function useOryFlow<K extends keyof OryFlowMap>(
   kind: K,
   flowIdFromUrl: string | undefined,
@@ -299,8 +315,10 @@ export function useOryFlow<K extends keyof OryFlowMap>(
   kind: K,
   flowIdFromUrl: string | undefined,
   { returnTo = "/", loginChallenge, aal }: UseOryFlowOptions = {},
-): OryFlowMap[K] | NoFlow | null {
-  const [flow, setFlow] = useState<OryFlowMap[K] | NoFlow | null>(null);
+): OryFlowMap[K] | NoFlow | SignedIn | null {
+  const [flow, setFlow] = useState<OryFlowMap[K] | NoFlow | SignedIn | null>(
+    null,
+  );
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -356,6 +374,25 @@ export function useOryFlow<K extends keyof OryFlowMap>(
         ? window.location.replace(safeReturnTo)
         : void navigate({ to: "/", href: safeReturnTo, replace: true });
     const handBackToKratos = () => bootstrapViaKratos(kind, ask);
+    // Kratos gives no flow to a browser that is signed in. A reset says so, if
+    // the account can be named: one that owes its second factor cannot, and is
+    // asked for that on the way.
+    const goOnSignedIn = async () => {
+      if (kind === "recovery") {
+        invalidateSessionCache();
+        const now = await fetchSession();
+        if (cancelled) return;
+        const email =
+          now === "unknown" ? undefined : sessionTraitEmail(now.session);
+        if (email) {
+          // The page says why there is no form, so the next form need not.
+          dropFromEntry(kind);
+          setFlow({ signedInAs: email });
+          return;
+        }
+      }
+      goToReturnTo();
+    };
 
     async function load() {
       // Both an app's request (an OAuth2 authorization in progress,
@@ -420,7 +457,7 @@ export function useOryFlow<K extends keyof OryFlowMap>(
             // would already have been asked for by `aal`, because the session
             // fetch knows — this hook no longer probes for it (w4/m17).
             if (loginChallenge) handBackToKratos();
-            else goToReturnTo();
+            else await goOnSignedIn();
             return;
           }
           if (id === "session_aal1_required") {
@@ -469,7 +506,7 @@ export function useOryFlow<K extends keyof OryFlowMap>(
         if (id === "session_already_available") {
           // The retry without the return address met the live session this
           // browser holds: signed in, nothing to prove.
-          goToReturnTo();
+          await goOnSignedIn();
           return;
         }
         if (id === "session_inactive") {

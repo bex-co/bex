@@ -11,6 +11,9 @@ const koAuth: Record<string, string> = {
   "auth.forgotPasswordTitle": "비밀번호 재설정",
   "auth.forgotPasswordSubtitle":
     "계정의 이메일을 입력하면 일회용 액세스 코드를 받을 수 있습니다",
+  "auth.forgotPasswordSignedInSubtitle":
+    "이 브라우저는 {email} 계정으로 로그인되어 있어 이 비밀번호 재설정을 계속할 수 없습니다. 먼저 로그아웃한 다음 이메일로 받은 코드로 이 계정이나 다른 계정의 비밀번호를 재설정하세요.",
+  "auth.forgotPasswordSignOut": "로그아웃하고 비밀번호 재설정",
   "auth.resetPasswordTitle": "새 비밀번호 설정",
   "auth.registerResetPassword": "비밀번호 재설정 또는 설정",
   "auth.verificationTitle": "이메일 인증",

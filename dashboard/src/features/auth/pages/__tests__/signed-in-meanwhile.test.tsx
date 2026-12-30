@@ -7,9 +7,9 @@ import {
   signInNodes,
 } from "@/test/kratos-flow";
 
-// The sign-in and sign-up pages with their real form, flow hook and Ory client,
-// in a browser that another tab signed in; Kratos, the router and the sign-out
-// are the test's.
+// The sign-in, sign-up and forgot-password pages with their real form, flow hook
+// and Ory client, in a browser that another tab signed in; Kratos, the router and
+// the sign-out are the test's.
 const navigate = vi.fn();
 const endBrowserSession = vi.fn<() => Promise<void>>();
 let search: { login_challenge?: string; next?: string };
@@ -30,6 +30,7 @@ vi.mock("@/common/lib/ory/logout", () => ({
   endBrowserSession: () => endBrowserSession(),
 }));
 
+import ForgotPasswordPage from "@/features/auth/pages/forgot-password-page";
 import LoginPage from "@/features/auth/pages/login-page";
 import RegisterPage from "@/features/auth/pages/register-page";
 
@@ -48,8 +49,9 @@ function openAt(path: string) {
   });
 }
 
-/** Kratos v26.2.0 in that browser: it gives `form`, and `refuse` answers each
- *  submit. `whoami` is what it says about the browser. */
+/** Kratos v26.2.0 in that browser: it gives `form`, or none where that is a
+ *  Response, and `refuse` answers each submit. `whoami` is what it says about the
+ *  browser. */
 function kratos(
   form: () => object,
   refuse: () => object,
@@ -58,7 +60,9 @@ function kratos(
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (init?.method === "POST")
       return Response.json(refuse(), { status: 400 });
-    return url.endsWith("/sessions/whoami") ? whoami() : Response.json(form());
+    if (url.endsWith("/sessions/whoami")) return whoami();
+    const given = form();
+    return given instanceof Response ? given : Response.json(given);
   });
 }
 
@@ -343,5 +347,98 @@ describe("a password in a browser signed in meanwhile", () => {
       await screen.findByTestId("ory/form/node/input/password"),
     ).toBeInTheDocument();
     expect(screen.queryByText("Already signed in")).not.toBeInTheDocument();
+  });
+});
+
+describe("a reset in a browser that is signed in", () => {
+  const CODE_STEP = [
+    node("default", "csrf_token", "hidden", "csrf-1"),
+    node("code", "code", "text"),
+    node("code", "method", "submit", "code"),
+  ];
+  const SIGN_OUT = "Sign out and reset password";
+
+  beforeEach(() => {
+    openAt("/auth/forgot-password?here=1");
+    window.sessionStorage.clear();
+    window.history.replaceState(null, "");
+    // Kratos gives a reset only to a browser that nobody is signed in to, and
+    // the other tab's sign-in ended the form that was drawn before.
+    kratos(
+      () =>
+        session
+          ? Response.json(
+              { error: { id: "session_already_available", code: 400 } },
+              { status: 400 },
+            )
+          : kratosFlow("recovery", "sent_email", CODE_STEP),
+      () => ({ error: { id: "security_csrf_violation", code: 403 } }),
+    );
+  });
+
+  it("names the account after the right code, and signs nobody out by itself", async () => {
+    const page = render(<ForgotPasswordPage />);
+    await screen.findByTestId("ory/form/node/input/code");
+    session = OTHER;
+    fireEvent.change(oryField("code"), { target: { value: "123456" } });
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledExactlyOnceWith(
+        "/auth/forgot-password?here=1&flow=expired",
+      ),
+    );
+    // The browser opens that address, and the hook keeps its mark.
+    page.unmount();
+    window.history.replaceState(
+      { oryFlow: { kind: "recovery", id: "expired" } },
+      "",
+    );
+    assign.mockReset();
+    render(<ForgotPasswordPage />);
+
+    expect(await heading()).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This browser is signed in as ada@example.com, so this password reset can't continue.",
+    );
+    expect(endBrowserSession).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the dashboard", {}, "/"],
+    [
+      "the app that began it",
+      { login_challenge: "challenge-1" },
+      "/auth/login?login_challenge=challenge-1",
+    ],
+  ])("goes on to %s as that account on a click", async (_to, from, href) => {
+    search = from;
+    session = OTHER;
+    render(<ForgotPasswordPage />);
+    await heading();
+
+    click("Continue as ada@example.com");
+
+    expect(assign).toHaveBeenCalledExactlyOnceWith(href);
+    expect(endBrowserSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["", {}],
+    ["&login_challenge=challenge-1", { login_challenge: "challenge-1" }],
+  ])("opens the same reset signed out (%s)", async (app, from) => {
+    search = from;
+    session = OTHER;
+    render(<ForgotPasswordPage />);
+    await heading();
+
+    click(SIGN_OUT);
+
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledExactlyOnceWith(
+        `/auth/forgot-password?here=1${app}`,
+      ),
+    );
+    expect(endBrowserSession).toHaveBeenCalledOnce();
   });
 });
