@@ -813,6 +813,7 @@ These five are correctly filed and correctly blocked — they are not stale and 
 - [ ] **526** — [MCP by-id writes relay Render's 404 for a missing service or Blueprint in a workspace, and `get_metrics` its own](526.md) (~45m) ← from w6/500 (2026-12-30): with a workspace named, selected or the only one, they answer `NOT_FOUND: service not found`, where Render's lookup relays `received response code 404: not found: service: <id>`
 - [ ] **527** — [Below Pro, `filters/http` lists no host and `filters/path` no path, as Render's do](527.md) (~45m) ← from w6/502 (2026-12-30)
 - [ ] **528** — [On Pro, a request read with a blank `host` or `path` answers as Render's does](528.md) (~30m) ← from w6/502 (2026-12-30)
+- [ ] **529** — [A metrics stream's `status_code` is the code itself for every code](529.md) (~1h) ← from the edge's `bex.61` pin (2026-12-30)
 
 - [x] **167** — **DONE 2026-12-28** — [Do the routines still need `agent-4c-8g`? Measure a week of their CPU and memory, then recommend a template per routine](done/167.md) ← all 18 automations stay on `agent-4c-8g`: the smaller size saves at most $0.67 a month and risks an out-of-memory end; decided under the user's delegation of 2026-12-28, recorded in ADR105
 - [x] **180** — **DONE 2026-12-28** — [Customers Checkout created before w6/m628 still bill the cardholder's name, not the workspace's](done/180.md) ← they keep it, and no live Customer was renamed; decided under the user's delegation of 2026-12-28
