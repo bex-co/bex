@@ -44,6 +44,11 @@ describe("dockerImageProblem", () => {
     "127.0.0.1/x:1",
     "[::1]:5000/x:1",
     "[fe80::1]/x:1",
+    "[0:0:0:0:0:0:0:1]/x:1",
+    "[::ffff:10.0.0.1]/x:1",
+    "[64:ff9b::a9fe:a9fe]/x:1",
+    "[2002:7f00:1::1]/x:1",
+    "[fec0::1]/x:1",
   ])("marks %s as a private host", (ref) => {
     expect(dockerImageProblem(ref)).toBe("privateHost");
   });
@@ -58,6 +63,8 @@ describe("dockerImageProblem", () => {
     `nginx:1.27@sha256:${"a".repeat(64)}`,
     `myregistry.example.com:5000/team/app:v2@sha256:${"a".repeat(64)}`,
     "8.8.8.8/x:1",
+    "fdmirror.example.com/x:1",
+    "[2606:4700:4700::1111]/x:1",
   ])("accepts %s", (ref) => {
     expect(dockerImageProblem(ref)).toBeNull();
     expect(isValidDockerImageRef(ref)).toBe(true);

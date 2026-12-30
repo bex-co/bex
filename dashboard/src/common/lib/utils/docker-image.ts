@@ -64,11 +64,68 @@ function unsafeIPv4(host: string): boolean {
   });
 }
 
+// Eight 16-bit groups of an IPv6 literal (without brackets), or null. A
+// dotted IPv4 tail (::ffff:127.0.0.1) is two groups.
+function parseIPv6Groups(host: string): number[] | null {
+  let text = host.toLowerCase();
+  const tail = /:(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (tail) {
+    const value = ipv4Value(tail[1]);
+    if (value === null) return null;
+    text = `${text.slice(0, tail.index)}:${((value >>> 16) & 0xffff).toString(16)}:${(value & 0xffff).toString(16)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const toGroups = (side: string) =>
+    side === "" ? [] : side.split(":");
+  const head = toGroups(halves[0]);
+  const rest = halves.length === 2 ? toGroups(halves[1]) : [];
+  if (halves.length === 1 && head.length !== 8) return null;
+  if (halves.length === 2 && head.length + rest.length > 7) return null;
+  const groups = [
+    ...head,
+    ...Array(halves.length === 2 ? 8 - head.length - rest.length : 0).fill(
+      "0",
+    ),
+    ...rest,
+  ];
+  if (groups.length !== 8) return null;
+  const numbers = groups.map((g) =>
+    /^[0-9a-f]{1,4}$/.test(g) ? Number.parseInt(g, 16) : NaN,
+  );
+  return numbers.every((n) => !Number.isNaN(n)) ? numbers : null;
+}
+
+// Mirrors UnsafeOriginIP for IPv6: loopback, unique-local, link-local,
+// site-local, multicast, and the special-purpose prefixes (the transition
+// ranges embed an IPv4 target), with an IPv4-mapped address judged as the
+// IPv4 address it carries.
 function unsafeIPv6(host: string): boolean {
-  const h = host.toLowerCase();
-  if (h === "::" || h === "::1") return true;
-  // fe80::/10 link-local, fc00::/7 unique-local, ff00::/8 multicast.
-  return /^fe[89ab]/.test(h) || /^f[cd]/.test(h) || h.startsWith("ff");
+  const groups = parseIPv6Groups(host);
+  // Not a whole IPv6 literal: a DNS name that merely starts like one
+  // (fc…, fd…, ff…) is a hostname, not an address.
+  if (groups === null) return false;
+  const [a, b, c, d, e, f, g, h] = groups;
+  const zeros = (...xs: number[]) => xs.every((x) => x === 0);
+  if (zeros(a, b, c, d, e, f)) return true; // ::/96, with :: and ::1
+  if (zeros(a, b, c, d, f) && e === 0xffff) return true; // ::ffff:0:0:0/96 SIIT
+  if ((a & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((a & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local
+  if ((a & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((a & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (a === 0x64 && b === 0xff9b && zeros(c, d, e, f)) return true; // 64:ff9b::/96 NAT64
+  if (a === 0x64 && b === 0xff9b && c === 1) return true; // 64:ff9b:1::/48 local-use NAT64
+  if (a === 0x100 && zeros(b, c, d)) return true; // 100::/64 discard-only
+  if (a === 0x2001 && b === 0) return true; // 2001::/32 Teredo
+  if (a === 0x2001 && b === 2 && c === 0) return true; // 2001:2::/48 benchmarking
+  if (a === 0x2001 && b === 0x0db8) return true; // 2001:db8::/32 documentation
+  if (a === 0x3fff && b < 0x1000) return true; // 3fff::/20 documentation
+  if (a === 0x5f00) return true; // 5f00::/16 SRv6
+  if (a === 0x2002) return true; // 2002::/16 6to4
+  if (zeros(a, b, c, d, e) && f === 0xffff) {
+    return unsafeIPv4(`${g >> 8}.${g & 0xff}.${h >> 8}.${h & 0xff}`);
+  }
+  return false;
 }
 
 function unsafeRegistryHost(ref: string): boolean {
