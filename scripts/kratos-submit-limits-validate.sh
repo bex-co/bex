@@ -81,9 +81,10 @@ routes_of() {
     .match + "|" + ([.middlewares[].name] | join(",")) + "|" + ([.services[] | .name + ":" + ((.port // .kind) | tostring)] | join(","))'
 }
 
-# has() before any read of .spec.tls: yq creates a key a path reads.
-ingressroutes="$(yq -N 'select(.kind == "IngressRoute") | .metadata.name + "|" + (.spec.entryPoints | join(",")) + "|" + (if (.spec | has("tls")) then (.spec.tls.secretName // "by-sni") else "no-tls" end)' <<<"$render" | sort)"
-want_ingressroutes="kratos-dashboard|websecure|by-sni"$'\n'"kratos-submits-http|web|no-tls"$'\n'"kratos-submits|websecure|$cert"$'\n'"kratos-token-exchange-http|web|no-tls"$'\n'"kratos-token-exchange|websecure|$cert"
+# has() before any read of .spec.tls: yq creates a key a path reads. No `if`:
+# the yq gitops.yml pins (4.44.6) cannot parse one, though a newer yq does.
+ingressroutes="$(yq -N 'select(.kind == "IngressRoute") | .metadata.name + "|" + (.spec.entryPoints | join(",")) + "|tls=" + (.spec | has("tls") | tostring) + "|" + (.spec.tls.secretName // "")' <<<"$render" | sort)"
+want_ingressroutes="kratos-dashboard|websecure|tls=true|"$'\n'"kratos-submits-http|web|tls=false|"$'\n'"kratos-submits|websecure|tls=true|$cert"$'\n'"kratos-token-exchange-http|web|tls=false|"$'\n'"kratos-token-exchange|websecure|tls=true|$cert"
 [ "$ingressroutes" = "$want_ingressroutes" ] \
   || bad "the chart's IngressRoutes are '$(tr '\n' ' ' <<<"$ingressroutes")' (want '$(tr '\n' ' ' <<<"$want_ingressroutes")': websecure on Kratos's certificate and web, which Kratos's own Ingress also serves; the dashboard's host on websecure alone, on its own certificate by SNI)"
 
