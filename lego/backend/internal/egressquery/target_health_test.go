@@ -18,13 +18,16 @@ package egressquery
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
@@ -365,6 +368,85 @@ func TestAnSNIRollOnPrometheus(t *testing.T) {
 				t.Fatalf("promtool: %v\n%s", err, out)
 			}
 		})
+	}
+}
+
+// TestARollBillsTheSameWhateverItsPodsCallACodeOnPrometheus: in an edge roll
+// an old pod's series of a router name each code as the app sent it, and a new
+// pod's name some by their class (bex.61, core.RequestStatusLabel). The hour
+// bills what the pods counted, the same as if both named the codes alike, and
+// so do the hour after and the reads of the charts.
+func TestARollBillsTheSameWhateverItsPodsCallACodeOnPrometheus(t *testing.T) {
+	promtool, err := exec.LookPath("promtool")
+	if err != nil {
+		testenv.Skip(t, "promtool not on PATH")
+	}
+	spec := App("srv-one", []string{"r@kubernetes"}, false)[0]
+	// perStep is what each pod counts for a code between two scrapes.
+	perStep := map[string]int{"200": 1000, "404": 100, "402": 7, "418": 20, "451": 3, "500": 50, "520": 11}
+	own := func(code string) string { return code }
+	// The old pod drains at step 310 of the hour that begins at step 240, and
+	// the new one is first scraped at step 300 with what it counted since its
+	// start, two steps' worth. A third runs all along.
+	pods := func(newName func(string) string) string {
+		series := map[string]string{}
+		for i, pod := range []struct {
+			rollPod
+			name    func(string) string
+			counted func(step int) int // in steps' worth of bytes
+		}{
+			{rollPod{name: "old", scrape: func(i int) (bool, bool) { return i <= 312, true }, start: func(int) int { return 0 }, drained: func(i int) int { return i / 312 }},
+				own, func(i int) int { return min(i, 310) }},
+			{rollPod{name: "new", scrape: func(i int) (bool, bool) { return i >= 300, true }, start: func(int) int { return 4470 }, drained: func(int) int { return 0 }},
+				newName, func(i int) int { return i - 298 }},
+			{steadyPod("steady", 0), own, func(i int) int { return i }},
+		} {
+			rates := map[string]int{}
+			for code, rate := range perStep {
+				rates[pod.name(code)] += rate
+			}
+			for code, rate := range rates {
+				one := pod.rollPod
+				one.bytes = func(step int) int { return rate * pod.counted(step) }
+				maps.Copy(series, one.series(fmt.Sprintf("10.0.0.%d", i+1), spec, fmt.Sprintf(`router="r@kubernetes",code=%q`, code)))
+			}
+		}
+		var b strings.Builder
+		for _, name := range slices.Sorted(maps.Keys(series)) {
+			fmt.Fprintf(&b, "      - series: '%s'\n        values: '%s'\n", name, series[name])
+		}
+		return b.String()
+	}
+	const step = 1191 // every code's
+	// The old pod counts 69 steps' worth between its first scrape in the hour
+	// and its last, the new pod its whole counter at the hour's end, and the
+	// steady one an hour's 240.
+	hour := step * (69 + (480 - 298) + 240)
+	var b strings.Builder
+	b.WriteString("rule_files: []\nevaluation_interval: 15s\ntests:\n")
+	for _, newName := range []func(string) string{own, core.RequestStatusLabel} {
+		fmt.Fprintf(&b, "  - interval: 15s\n    input_series:\n%s    promql_expr_test:\n", pods(newName))
+		for _, c := range []struct {
+			expr string
+			at   int
+			want int
+		}{
+			{Health(spec, 3600), 7200, 1},
+			{"round(" + Billed(spec, 3600) + ")", 7200, hour},
+			// Ten minutes past the roll, both running pods for their whole length.
+			{"round(" + Billed(spec, 600) + ")", 7200, step * 2 * 40},
+			{"round(" + IncreaseOrZero(spec, 600) + ")", 7200, step * 2 * 40},
+			{"round(" + ExactDelta(spec, 600) + ")", 7200, step * 2 * 40},
+		} {
+			fmt.Fprintf(&b, "      - expr: '%s'\n        eval_time: %ds\n        exp_samples:\n          - labels: '{}'\n            value: %d\n", c.expr, c.at, c.want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "codes.yml")
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(promtool, "test", "rules", path).CombinedOutput(); err != nil {
+		t.Fatalf("promtool: %v\n%s", err, out)
 	}
 }
 

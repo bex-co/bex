@@ -1146,6 +1146,11 @@ func TestPromQueryFor(t *testing.T) {
 	if want := `histogram_quantile(0.9, sum(rate(traefik_router_request_duration_seconds_bucket{router=~"^(default-web-web-onbex-co@kubernetes)$",code=~"^(4..|500|502)$"}[60s])) by (le))`; mixed != want {
 		t.Errorf("http_latency mixed statusCodes:\n got %q\nwant %q", mixed, want)
 	}
+	// The counters name 418 by its class from bex.61 on, and by itself before.
+	unlisted := promQueryFor(RequestMetricsRequest{Namespace: "default", App: "web", Routers: []string{"default-web-web-onbex-co@kubernetes"}, Metric: MetricHTTPRequests, Resolution: 60 * time.Second, StatusCodes: []string{"418"}})
+	if want := `sum(increase(traefik_router_requests_total{router=~"^(default-web-web-onbex-co@kubernetes)$",code=~"^(418|4xx)$"}[60s]))`; unlisted != want {
+		t.Errorf("http_requests of a code a class stands for:\n got %q\nwant %q", unlisted, want)
+	}
 	// Ungrouped http_requests: increase over the step (same step as query_range).
 	ungrouped := promQueryFor(RequestMetricsRequest{Namespace: "default", App: "web", Routers: []string{"default-web-web-onbex-co@kubernetes"}, Metric: MetricHTTPRequests, Resolution: 45 * time.Second})
 	if want := `sum(increase(traefik_router_requests_total{router=~"^(default-web-web-onbex-co@kubernetes)$"}[45s]))`; ungrouped != want {
@@ -1226,6 +1231,10 @@ func TestCodesMatcherAndNormalization(t *testing.T) {
 	}
 }
 
+// TestMultiValueStatusCodeOnPrometheus: the counters answer a filter of status
+// codes by the listed codes themselves, and one a class stands for (0026 of
+// deploy/traefik/traefik-patches) by its class, whose requests a filter of the
+// whole class counts too.
 func TestMultiValueStatusCodeOnPrometheus(t *testing.T) {
 	promtool, err := exec.LookPath("promtool")
 	if err != nil {
@@ -1249,6 +1258,8 @@ func TestMultiValueStatusCodeOnPrometheus(t *testing.T) {
 		{"500", "0+1x4"},  // increase over 60s = 4
 		{"502", "0+3x4"},  // increase over 60s = 12
 		{"503", "0+5x4"},  // increase over 60s = 20
+		{"4xx", "0+6x4"},  // increase over 60s = 24
+		{"5xx", "0+7x4"},  // increase over 60s = 28
 	} {
 		fmt.Fprintf(&b, "      - series: 'traefik_router_requests_total{router=%q,code=%q}'\n        values: '%s'\n", router, s.code, s.values)
 	}
@@ -1257,10 +1268,14 @@ func TestMultiValueStatusCodeOnPrometheus(t *testing.T) {
 		codes []string
 		want  float64
 	}{
-		{[]string{"5xx"}, 36},
-		{[]string{"4xx", "5xx"}, 44},
+		{[]string{"5xx"}, 64},
+		{[]string{"4xx", "5xx"}, 96},
 		{[]string{"500", "502"}, 16},
-		{[]string{"4xx", "500", "502"}, 24},
+		{[]string{"4xx", "500", "502"}, 48},
+		{[]string{"404"}, 8},
+		{[]string{"418"}, 24},
+		{[]string{"404", "520"}, 36},
+		{nil, 136},
 	} {
 		fmt.Fprintf(&b, "      - expr: 'round(%s)'\n        eval_time: 1m\n        exp_samples:\n          - labels: '{}'\n            value: %g\n", query(tc.codes...), tc.want)
 	}

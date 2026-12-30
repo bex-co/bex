@@ -37,6 +37,40 @@ tests:
               summary: "Traefik is serving >5% 5xx responses"
               description: "Over 5% of edge requests have been 5xx for >10m (with meaningful traffic). Debug: kubectl -n traefik logs deploy/traefik; check upstream service health and recent deploys."
 
+  # The edge names a code outside its listed ones by its class (5xx, 4xx), which
+  # the alert reads as it reads the codes of the class.
+  - name: 5xx ratio counts a class's answers
+    interval: 1m
+    input_series:
+      - series: 'traefik_service_requests_total{code="5xx", service="web@kubernetes"}'
+        values: "0+60x30"
+      - series: 'traefik_service_requests_total{code="4xx", service="web@kubernetes"}'
+        values: "0+60x30"
+    promql_expr_test:
+      - expr: 'round(sum(rate(traefik_service_requests_total{code=~"5.."}[5m])), 0.01)'
+        eval_time: 15m
+        exp_samples:
+          - labels: "{}"
+            value: 1
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: TraefikHigh5xxRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Traefik is serving >5% 5xx responses"
+              description: "Over 5% of edge requests have been 5xx for >10m (with meaningful traffic). Debug: kubectl -n traefik logs deploy/traefik; check upstream service health and recent deploys."
+  - name: 5xx ratio leaves another class out
+    interval: 1m
+    input_series:
+      - series: 'traefik_service_requests_total{code="4xx", service="web@kubernetes"}'
+        values: "0+60x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: TraefikHigh5xxRate
+        exp_alerts: []
+
   # EdgeMemoryNearLimit: a pod whose RSS is past 80% of its limit for 5m fires,
   # one at 50% does not, however much page cache its working set counts.
   - name: edge memory near its limit

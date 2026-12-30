@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -67,6 +68,53 @@ func TestRequestLabelQueries(t *testing.T) {
 		if got := lokiRequestQueryFor(tc.req, ""); got != tc.want {
 			t.Errorf("%s:\n got  %s\n want %s", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestStatusCodeDiscoveryNamesTheCodesOfAClass: the edge's counters name some
+// codes by their class, and discovery answers the codes the request log holds
+// under it. A class stays where the log has none of its lines or no answer.
+func TestStatusCodeDiscoveryNamesTheCodesOfAClass(t *testing.T) {
+	svc := newService(nil, nil, sampleApp("web"), ingressFor("web", "web", "web.example.com"))
+	counted := []string{"200", "404", "4xx", "5xx"}
+	svc.MetricsFilterValuesSource = func(context.Context, MetricsFilterValuesRequest) ([]string, error) { return counted, nil }
+	var asked []HTTPFilterValuesRequest
+	var held []string
+	var down error
+	fromLog := func(_ context.Context, req HTTPFilterValuesRequest) (HTTPFilterValues, error) {
+		asked = append(asked, req)
+		return HTTPFilterValues{Hosts: []string{"web.example.com"}, StatusCodes: held}, down
+	}
+	for _, tc := range []struct {
+		name    string
+		counted []string
+		log     HTTPFilterValuesSource
+		held    []string
+		down    error
+		want    []string
+		asks    int
+	}{
+		{"the codes of a class", []string{"200", "404", "4xx", "5xx"}, fromLog, []string{"418", "451", "520"}, nil, []string{"200", "404", "418", "451", "520"}, 1},
+		{"a class the log has no line of", []string{"200", "4xx", "5xx"}, fromLog, []string{"418"}, nil, []string{"200", "418", "5xx"}, 1},
+		{"no class, no read of the log", []string{"200", "404"}, fromLog, nil, nil, []string{"200", "404"}, 0},
+		{"a log that does not answer", []string{"200", "4xx"}, fromLog, nil, errors.New("loki is down"), []string{"200", "4xx"}, 1},
+		{"no log", []string{"200", "4xx"}, nil, nil, nil, []string{"200", "4xx"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			asked, counted, held, down, svc.HTTPFilterValuesSource = nil, tc.counted, tc.held, tc.down, tc.log
+			got, err := svc.MetricsFilters(context.Background(), MetricsFiltersQuery{Resources: []string{"web"}, OutputFilters: []string{filterFieldStatusCode}})
+			if err != nil || len(got) != 1 || !slices.Equal(got[0].Values, tc.want) {
+				t.Errorf("status codes = %+v, %v; want %v", got, err, tc.want)
+			}
+			if len(asked) != tc.asks {
+				t.Fatalf("%d reads of the log, want %d", len(asked), tc.asks)
+			}
+			for _, req := range asked {
+				if want := `{namespace="default", app="web", type="request", status=~"[1-9]xx"} | json request_host="RequestHost", request_status="DownstreamStatus" | line_format "{{with .request_host}}{{.}}{{end}}"`; lokiHTTPFilterValuesQueryFor(req) != want {
+					t.Errorf("the log is asked\n     %s\nwant %s", lokiHTTPFilterValuesQueryFor(req), want)
+				}
+			}
+		})
 	}
 }
 
@@ -269,6 +317,10 @@ func TestRequestReadsNameEveryCodeAndMethodOnPinnedStores(t *testing.T) {
 		got, err = NewLokiHTTPFilterValuesSource(lokiBase, hc)(ctx, HTTPFilterValuesRequest{Namespace: ns, App: "web", Start: start, End: end, StatusCodes: []string{"450", "5xx"}})
 		if want := []string{"450", "500", "520"}; err != nil || !slices.Equal(got.StatusCodes, want) {
 			t.Errorf("filtered status codes %v, %v; want %v", got.StatusCodes, err, want)
+		}
+		got, err = NewLokiHTTPFilterValuesSource(lokiBase, hc)(ctx, HTTPFilterValuesRequest{Namespace: ns, App: "web", Start: start, End: end, lines: sharedLines})
+		if want := []string{"250", "418", "450", "520", "700", "999"}; err != nil || !slices.Equal(got.StatusCodes, want) {
+			t.Errorf("status codes under a class label %v, %v; want %v", got.StatusCodes, err, want)
 		}
 		paths, err := NewLokiPathFilterSuggestionsSource(lokiBase, hc)(ctx, PathFilterSuggestionsRequest{Namespace: ns, App: "web", Start: start, End: end, StatusCodes: []string{"418", "200"}})
 		if slices.Sort(paths); err != nil || !slices.Equal(paths, []string{"/200", "/418"}) {

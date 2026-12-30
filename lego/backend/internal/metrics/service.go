@@ -500,6 +500,8 @@ type HTTPFilterValuesRequest struct {
 	Hosts       []string
 	StatusCodes []string
 	Limit       int
+	// lines narrows the read to one kind of status label (request_labels.go).
+	lines requestLines
 }
 
 // HTTPFilterValues holds the distinct observed hosts and status codes
@@ -2493,7 +2495,9 @@ func (s *Service) discoverHTTPFilterValues(
 			if err != nil {
 				return nil, nil, err
 			}
-			for _, v := range vals {
+			for _, v := range s.ownStatusCodes(ctx, vals, HTTPFilterValuesRequest{
+				Namespace: t.namespace, App: t.name, Start: clampedStart, End: end, Limit: lokiHTTPFilterValuesLimit,
+			}) {
 				if v != "" {
 					codeSet[v] = struct{}{}
 				}

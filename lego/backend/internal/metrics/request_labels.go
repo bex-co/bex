@@ -19,6 +19,7 @@ package metrics
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -38,6 +39,9 @@ import (
 // ever, and, when the window has any, the streams of a shared label, line by
 // line. A status filter that names a code of a class label is one read of both
 // kinds of stream, line by line.
+//
+// Traefik's own counters name an answer's code by the same labels and have no
+// line to read, so what is read from them alone names a class.
 
 // requestLines is which of a service's request streams a read by status code
 // or method covers.
@@ -212,4 +216,25 @@ func hasRequestStreams(ctx context.Context, req RequestMetricsRequest, hc *http.
 		return false, fmt.Errorf("decode loki response: %w", err)
 	}
 	return len(values.Data) > 0, nil
+}
+
+// ownStatusCodes are the codes that values, the `code` labels of a service's
+// counters, stand for: a code itself, and in place of a class the codes req's
+// request lines hold under it. A class stays where the log holds none or does
+// not answer.
+func (s *Service) ownStatusCodes(ctx context.Context, values []string, req HTTPFilterValuesRequest) []string {
+	classes := core.RequestStatusClasses()
+	if s.HTTPFilterValuesSource == nil || !slices.ContainsFunc(values, func(v string) bool { return slices.Contains(classes, v) }) {
+		return values
+	}
+	req.lines = sharedLines
+	got, err := s.HTTPFilterValuesSource(ctx, req)
+	if err != nil {
+		log.Printf("metrics: status codes of %s/%s by class only: %v", req.Namespace, req.App, err)
+		return values
+	}
+	named := func(v string) bool {
+		return slices.ContainsFunc(got.StatusCodes, func(code string) bool { return core.RequestStatusLabel(code) == v })
+	}
+	return append(slices.DeleteFunc(slices.Clone(values), named), got.StatusCodes...)
 }

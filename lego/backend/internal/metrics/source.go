@@ -598,7 +598,9 @@ func promQueryFor(req RequestMetricsRequest) string {
 	}
 	counters := requestCounters
 	sel := []string{selector}
-	if c := codesMatcher(req.StatusCodes); c != "" {
+	// The counters keep no line to read a code from, so one that a class
+	// stands for is answered by its class.
+	if c, _ := statusLabelPattern(req.StatusCodes); c != "" {
 		sel = append(sel, fmt.Sprintf(`code=~%q`, c))
 	}
 	matchers := strings.Join(sel, ",")
@@ -628,7 +630,9 @@ func promQueryFor(req RequestMetricsRequest) string {
 // ADR029 points its Ingress at the shared static-server (w4/m113). The router
 // series carry `code`, `method` and `le` as the service series do (verified
 // 2026-09-18 against the production Prometheus's /api/v1/series), and the
-// request log attributes a line by the same Ingress.
+// request log attributes a line by the same Ingress. From bex.61 `code` takes
+// the values of the request log's `status` label (core.RequestStatusLabel,
+// deploy/traefik/traefik-patches/0026), and a gRPC answer's its gRPC status.
 var requestCounters = struct{ requests, duration string }{
 	requests: "traefik_router_requests_total",
 	duration: "traefik_router_request_duration_seconds_bucket",

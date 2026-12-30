@@ -610,12 +610,12 @@ func NewLokiHTTPFilterValuesSource(base string, hc *http.Client) HTTPFilterValue
 	}
 }
 
-// lokiFilteredRequestLines selects an App's request lines under a status
-// filter, with fields extracted from each. fields holds the line's own code
-// (lokiOwnStatus) where the filter names one a class label stands for.
-func lokiFilteredRequestLines(namespace, app string, statusCodes []string, fields string) string {
-	q := lokiRequestSelector(namespace, app, RequestMetricsRequest{StatusCodes: statusCodes}.labelMatchers()...) + " | json " + fields
-	if _, own := statusLabelPattern(statusCodes); own != "" {
+// lokiFilteredRequestLines selects the request lines of req's App under its
+// status filter, with fields extracted from each. fields holds the line's own
+// code (lokiOwnStatus) where the filter names one a class label stands for.
+func lokiFilteredRequestLines(req RequestMetricsRequest, fields string) string {
+	q := lokiRequestSelector(req.Namespace, req.App, req.labelMatchers()...) + " | json " + fields
+	if _, own := statusLabelPattern(req.StatusCodes); own != "" {
 		q += fmt.Sprintf(" | %s=~%q", lokiOwnStatus, own)
 	}
 	return q
@@ -627,7 +627,8 @@ func lokiFilteredRequestLines(namespace, app string, statusCodes []string, field
 // projecting each line to its RequestHost (empty when absent, never "<no value>").
 // Each line's own code comes back as a label of its stream.
 func lokiHTTPFilterValuesQueryFor(req HTTPFilterValuesRequest) string {
-	q := lokiFilteredRequestLines(req.Namespace, req.App, req.StatusCodes, fmt.Sprintf(`%s="RequestHost", %s=%q`, lokiLabelRequestHost, lokiOwnStatus, core.RequestStatusField))
+	lines := RequestMetricsRequest{Namespace: req.Namespace, App: req.App, StatusCodes: req.StatusCodes, GroupBy: "status", lines: req.lines}
+	q := lokiFilteredRequestLines(lines, fmt.Sprintf(`%s="RequestHost", %s=%q`, lokiLabelRequestHost, lokiOwnStatus, core.RequestStatusField))
 	if f := lokiOrFilter(lokiLabelRequestHost, req.Hosts); f != "" {
 		q += " | " + f
 	}
@@ -644,7 +645,7 @@ func lokiPathSuggestionsQueryFor(req PathFilterSuggestionsRequest) string {
 	if _, own := statusLabelPattern(req.StatusCodes); own != "" {
 		fields += fmt.Sprintf(", %s=%q", lokiOwnStatus, core.RequestStatusField)
 	}
-	q := lokiFilteredRequestLines(req.Namespace, req.App, req.StatusCodes, fields)
+	q := lokiFilteredRequestLines(RequestMetricsRequest{Namespace: req.Namespace, App: req.App, StatusCodes: req.StatusCodes}, fields)
 	if f := lokiOrFilter(lokiLabelRequestHost, req.Hosts); f != "" {
 		q += " | " + f
 	}
