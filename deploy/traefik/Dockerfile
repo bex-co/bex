@@ -336,6 +336,16 @@
 # whatever its Connection says, and leaves an Upgrade that holds "h2c" out
 # with its HTTP2-Settings (w8-routine/572).
 #
+# patches/0043-net-http-read-a-request-s-host-two-faults-in-one-header-and-a-body-of-its-length-as-render-s-edge-does.patch
+# reads a request's host as Cloudflare does: one that nginx refuses, "a,b" say,
+# gets the 400 page, one whose port is no number that page with a ray, and one
+# whose port is empty, 0 or past 65535 a 403, where each reached Traefik's
+# router. Over HTTP/2 the first fault of a request's fields answers it, so a
+# field that would reset the stream changes nothing after one the front refuses,
+# an empty field name ends the connection, and a request is served once its body
+# has its declared length, whether or not the client has ended the stream
+# (w8-routine/573).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
