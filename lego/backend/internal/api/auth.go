@@ -836,7 +836,11 @@ func (a *oryAuth) whoami(r *http.Request) (core.Identity, signins.Session, error
 	// requests that carry the same ones ask it the same question.
 	cookie, token := r.Header.Get("Cookie"), r.Header.Get("X-Session-Token")
 	asked := sha256.Sum256([]byte(cookie + "\x00" + token))
-	answer, err := a.whoamis.Do(r.Context(), string(asked[:]), func(ctx context.Context) (whoamiAnswer, error) {
+	// The request waits for its whoami to end, whether or not its caller stayed:
+	// its admission slot then covers the whole call, and a refused session is
+	// charged to its source. The wait is at most two client timeouts: the whoami
+	// in flight when it arrived, and its own.
+	answer, err := a.whoamis.Do(context.WithoutCancel(r.Context()), string(asked[:]), func(ctx context.Context) (whoamiAnswer, error) {
 		return a.askKratos(ctx, cookie, token)
 	})
 	switch {

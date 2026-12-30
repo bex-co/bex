@@ -229,7 +229,10 @@ func (a *oryAuth) keyAccessToken(r *http.Request, key presentedKey) (token strin
 	if _, known := k.known.Get(key.hash); !known && k.failures.Bucket(key.clientID).Tokens() < 1 {
 		return "", false, a.shedKey(r, errShedKeyID)
 	}
-	token, err = core.SingleFlight(r.Context(), &k.group, key.hash, func(ctx context.Context) (string, error) {
+	// The request waits for the exchange to end, at most the client's timeout,
+	// whether or not its caller stayed: its admission slot then covers the whole
+	// call, and a refused key is charged to its source.
+	token, err = core.SingleFlight(context.WithoutCancel(r.Context()), &k.group, key.hash, func(ctx context.Context) (string, error) {
 		return k.exchange(ctx, key)
 	})
 	if err != nil {

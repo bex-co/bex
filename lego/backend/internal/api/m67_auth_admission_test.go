@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
@@ -385,54 +386,135 @@ func TestPerCredentialInflightBudgetIsIndependentOfGlobalPool(t *testing.T) {
 	}
 }
 
-// A slot is held for as long as Hydra works on the introspection, not for as
-// long as its caller waits, and the verdict is charged to the source either
-// way: the pool counts the calls Hydra really has.
-func TestAnIntrospectionKeepsItsSlotWhenItsCallerLeaves(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	hydra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.PostFormValue("token") == "refused-token" {
-			close(started)
-			<-release
-			_, _ = fmt.Fprint(w, `{"active":false}`)
+// signInChecks are the upstream calls an admission slot covers, each with a
+// request whose credential heldSignIns holds and then refuses.
+var signInChecks = []struct {
+	name    string
+	refused func() *http.Request
+}{
+	{"token introspection", func() *http.Request { return bearerRequest("refused-token", "203.0.113.90") }},
+	{"API key exchange", func() *http.Request {
+		return bearerRequest(apikeys.BearerKey(keyClientA, "refused-secret"), "203.0.113.90")
+	}},
+	{"session whoami", func() *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/v1/services", nil)
+		r.Header.Set("X-Session-Token", "refused-session")
+		r.RemoteAddr = "203.0.113.90:40000"
+		return r
+	}},
+}
+
+// heldSignIns stands in for Hydra and Kratos. It answers the credential of a
+// signInChecks request only once answer is called, with a refusal, and counts
+// those calls in held. It accepts any other token at once.
+func heldSignIns(t *testing.T) (url string, held *atomic.Int32, answer func()) {
+	t.Helper()
+	held = &atomic.Int32{}
+	release := make(chan struct{})
+	answer = sync.OnceFunc(func() { close(release) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.PostFormValue("token") != "refused-token" && r.PostFormValue("client_secret") != "refused-secret" && r.Header.Get("X-Session-Token") != "refused-session" {
+			_, _ = fmt.Fprint(w, `{"active":true,"sub":"machine-1","client_id":"machine-1"}`)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"active":true,"sub":"machine-1","client_id":"machine-1"}`)
+		held.Add(1)
+		<-release
+		if r.URL.Path != "/admin/oauth2/introspect" {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+		_, _ = fmt.Fprint(w, `{"active":false,"error":"invalid_client"}`)
 	}))
-	defer hydra.Close()
-	releaseOnce := sync.OnceFunc(func() { close(release) })
-	defer releaseOnce()
-	const budget = 60
-	adm := NewAuthAdmission(budget, budget, 1, 0)
-	gate := newOryAuth(hydra.URL, "", "", "", "", false, adm, nil, nil, "").middleware(echoIdentity)
-	status := func(r *http.Request) int {
-		w := httptest.NewRecorder()
-		gate.ServeHTTP(w, r)
-		return w.Code
-	}
+	t.Cleanup(srv.Close)
+	t.Cleanup(answer) // before Close, which waits for the calls still held
+	return srv.URL, held, answer
+}
 
-	refused := bearerRequest("refused-token", "203.0.113.90")
-	leaving, leave := context.WithCancel(context.Background())
-	defer leave()
-	left := make(chan struct{})
-	go func() {
-		status(refused.WithContext(leaving))
-		close(left)
-	}()
-	<-started
-	leave()
-	time.Sleep(50 * time.Millisecond) // a slot given back early would be free by now
-	if got := status(bearerRequest("good-token", "203.0.113.91")); got != http.StatusTooManyRequests {
-		t.Errorf("a request while Hydra still works on the only slot's call = %d, want 429", got)
-	}
+// A slot is held for as long as Hydra or Kratos works on the call, not for as
+// long as its caller waits, and the verdict is charged to the source either
+// way: the pool counts the calls they really have. A caller that leaves takes
+// nothing from one that waits for the same credential.
+func TestASignInCheckKeepsItsSlotWhenItsCallerLeaves(t *testing.T) {
+	for _, check := range signInChecks {
+		t.Run(check.name, func(t *testing.T) {
+			url, held, answer := heldSignIns(t)
+			const budget = 60
+			adm := NewAuthAdmission(budget, budget, 2, 0)
+			gate := newOryAuth(url, url, "", url, "", false, adm, nil, nil, "").middleware(echoIdentity)
+			status := func(r *http.Request) int {
+				w := httptest.NewRecorder()
+				gate.ServeHTTP(w, r)
+				return w.Code
+			}
 
-	releaseOnce()
-	<-left
-	if tokens := adm.failures.Bucket(adm.sourceKey(refused)).Tokens(); tokens > budget-0.5 {
-		t.Errorf("the refused token left its source %.2f failures of %d, want it charged one", tokens, budget)
+			leaving, leave := context.WithCancel(context.Background())
+			defer leave()
+			left, stayed := make(chan int, 1), make(chan int, 1)
+			go func() { left <- status(check.refused().WithContext(leaving)) }()
+			waitUntil(t, func() bool { return held.Load() == 1 })
+			go func() { stayed <- status(check.refused()) }()
+			waitUntil(t, func() bool { return len(adm.inflight) == 2 })
+			leave()
+			time.Sleep(50 * time.Millisecond) // a slot given back early would be free by now
+			if got := status(bearerRequest("good-token", "203.0.113.91")); got != http.StatusTooManyRequests {
+				t.Errorf("a request while both slots' calls are unanswered = %d, want 429", got)
+			}
+
+			answer()
+			<-left
+			if got := <-stayed; got != http.StatusUnauthorized {
+				t.Errorf("the request that stayed = %d, want the refusal, 401", got)
+			}
+			if tokens := adm.failures.Bucket(adm.sourceKey(check.refused())).Tokens(); tokens > budget-1.5 {
+				t.Errorf("two refused requests left their source %.2f failures of %d, want both charged", tokens, budget)
+			}
+			if got := status(bearerRequest("good-token", "203.0.113.91")); got != http.StatusOK {
+				t.Errorf("a request after the answer = %d, want 200", got)
+			}
+		})
 	}
-	if got := status(bearerRequest("good-token", "203.0.113.91")); got != http.StatusOK {
-		t.Errorf("a request after Hydra answered = %d, want 200", got)
+}
+
+// A slot has a time limit of its own, because its request waits whether or not
+// its caller does: a call that is never answered ends at the gate's client
+// timeout, for the request that started it and for one that waits behind it.
+func TestASignInCheckThatIsNeverAnsweredGivesItsSlotBack(t *testing.T) {
+	for _, check := range signInChecks {
+		t.Run(check.name, func(t *testing.T) {
+			url, held, _ := heldSignIns(t)
+			adm := NewAuthAdmission(60, 60, 2, 0)
+			auth := newOryAuth(url, url, "", url, "", false, adm, nil, nil, "")
+			if limit := auth.client.Timeout; limit <= 0 || limit > 5*time.Second {
+				t.Fatalf("the gate's upstream calls end after %s, want a limit of at most 5s", limit)
+			}
+			auth.client.Timeout = 200 * time.Millisecond
+			gate := auth.middleware(echoIdentity)
+
+			gone, leave := context.WithCancel(context.Background())
+			defer leave()
+			codes := make(chan int, 2)
+			send := func() {
+				w := httptest.NewRecorder()
+				gate.ServeHTTP(w, check.refused().WithContext(gone))
+				codes <- w.Code
+			}
+			go send()
+			waitUntil(t, func() bool { return held.Load() == 1 })
+			go send()
+			leave()
+			for range 2 {
+				select {
+				case got := <-codes:
+					if got != http.StatusServiceUnavailable {
+						t.Errorf("a request whose call was never answered = %d, want 503", got)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("a request still holds its slot long after its call's time limit")
+				}
+			}
+			if got := len(adm.inflight); got != 0 {
+				t.Errorf("%d slots are still held, want none", got)
+			}
+		})
 	}
 }
 
