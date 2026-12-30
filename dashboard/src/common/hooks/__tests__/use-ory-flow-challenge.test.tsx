@@ -145,7 +145,7 @@ describe("useOryFlow, a page that waits for a code", () => {
   type Shown = { current: ReturnType<typeof load>["current"] };
   /** What the form shows above its fields. */
   const words = ({ current }: Shown) =>
-    current && current !== "unavailable"
+    current && typeof current !== "string"
       ? current.ui.messages?.map(({ text }) => text)
       : null;
 
