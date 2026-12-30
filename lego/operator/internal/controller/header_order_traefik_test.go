@@ -496,9 +496,9 @@ type h2Conn struct {
 	fr   *http2.Framer
 }
 
-// h2Dial opens an HTTP/2 connection to tlsBase for probe.onbex.co, its
-// preface and settings written.
-func h2Dial(t *testing.T, tlsBase string) h2Conn {
+// h2DialRaw opens a connection to tlsBase for probe.onbex.co that has agreed on
+// HTTP/2 and sent nothing of it.
+func h2DialRaw(t *testing.T, tlsBase string) net.Conn {
 	t.Helper()
 	conn, err := tls.Dial("tcp", strings.TrimPrefix(tlsBase, "https://"),
 		&tls.Config{InsecureSkipVerify: true, ServerName: "probe.onbex.co", NextProtos: []string{"h2"}})
@@ -509,6 +509,14 @@ func h2Dial(t *testing.T, tlsBase string) h2Conn {
 		_ = conn.Close()
 		t.Fatalf("negotiated %q, want h2", p)
 	}
+	return conn
+}
+
+// h2Dial opens an HTTP/2 connection to tlsBase for probe.onbex.co, its
+// preface and settings written.
+func h2Dial(t *testing.T, tlsBase string) h2Conn {
+	t.Helper()
+	conn := h2DialRaw(t, tlsBase)
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	fr := http2.NewFramer(conn, conn)
 	fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
