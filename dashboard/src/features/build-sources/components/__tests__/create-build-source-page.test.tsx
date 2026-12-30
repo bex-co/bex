@@ -479,6 +479,30 @@ describe("CreateBuildSourcePage", () => {
     expect(mockClearNameTaken).toHaveBeenCalled();
   });
 
+  // w3-routine/334
+  it("keeps what was set for an image's other tag, and starts afresh for another image", async () => {
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage initialProjectId="prj-1" />);
+    const name = () => screen.getByLabelText(/^Name/);
+    const enter = async (value: string) => {
+      const field = screen.getByLabelText("Image URL");
+      await user.clear(field);
+      await user.type(field, value);
+    };
+    // Named before it has a source: the first one takes it.
+    await user.type(await screen.findByLabelText(/^Name/), "backend");
+    await user.click(screen.getByRole("tab", { name: /Existing Image/i }));
+    await enter("ghcr.io/acme/web:1");
+    await user.click(screen.getByLabelText(/api-web/));
+    await enter("ghcr.io/acme/web:2");
+    expect(name()).toHaveValue("backend");
+    expect(screen.getByLabelText(/api-web/)).toBeChecked();
+
+    await enter("ghcr.io/acme/worker:1");
+    expect(name()).toHaveValue("worker");
+    expect(screen.getByLabelText(/api-web/)).not.toBeChecked();
+  });
+
   // w2/m863: Render looks a typed branch up before it creates, refuses one
   // the repository lacks, and saves the repository's spelling.
   it("refuses a branch the repository lacks, then creates with the repository's spelling", async () => {

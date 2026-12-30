@@ -1,7 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoView } from "@/features/services/hooks/use-repos";
-import type { SourceTab } from "@/features/services/components/service-source-picker";
 
 // Names the availability check reports taken, each with its free suggestion.
 const takenNames = new Map<string, string>();
@@ -26,12 +25,7 @@ function repo(fullName: string): RepoView {
   };
 }
 
-interface Source {
-  tab: SourceTab;
-  selectedRepo: RepoView | null;
-  gitUrl: string;
-  image: string;
-}
+type Source = Parameters<typeof useServiceNameDraft>[0];
 
 const EMPTY: Source = {
   tab: "github",
@@ -102,6 +96,38 @@ describe("useServiceNameDraft", () => {
     act(() => result.current.editName("my-web"));
     rerender({ ...EMPTY, selectedRepo: repo("acme/api-service") });
     expect(result.current.name).toBe("api-service");
+  });
+
+  // w3-routine/334
+  it("fills in another image's or Build Source's name over a typed one, and keeps it for another tag", () => {
+    const image = (name: string): Source => ({
+      ...EMPTY,
+      tab: "image",
+      image: name,
+    });
+    const { result, rerender } = renderDraft(image("acme/web:1"));
+    act(() => result.current.editName("typed"));
+    rerender(image("acme/web:2"));
+    expect(result.current.name).toBe("typed");
+    rerender(image("acme/worker:1"));
+    expect(result.current.name).toBe("worker");
+
+    const linked = (id: string): Source => ({
+      ...EMPTY,
+      tab: "build-source",
+      buildSourceId: id,
+      selectedBuildSource: {
+        id,
+        name: `name of ${id}`,
+        source: "",
+        kind: "git",
+        nativeRuntime: null,
+      },
+    });
+    rerender(linked("bds-old"));
+    act(() => result.current.editName("typed"));
+    rerender(linked("bds-new"));
+    expect(result.current.name).toBe("name of bds-new");
   });
 
   it("swaps a taken auto-filled name for the free suggestion, never a typed one", () => {

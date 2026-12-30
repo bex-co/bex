@@ -167,7 +167,7 @@ const buildSourcesState: {
     branch?: string | null;
     /** The git source's Render region, which an option once carried. */
     region?: string | null;
-    nativeRuntime: "node" | null;
+    nativeRuntime: "node" | "python" | null;
   }>;
   loading: boolean;
   error: Error | undefined;
@@ -2770,6 +2770,44 @@ describe("NewServicePage for another repository", () => {
     // A name refused for the last repository is not this one's.
     expect(clearNameConflict).toHaveBeenCalled();
   });
+
+  // w3-routine/334: the image is typed into the page, so its tag can be wrong
+  // once the form below is filled in.
+  it("keeps an image's settings while its tag is corrected, and starts afresh for another image", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("tab", { name: /Existing Image/i }),
+    );
+    const field = screen.getByPlaceholderText("docker.io/library/nginx:latest");
+    const enter = async (image: string) => {
+      await user.clear(field);
+      await user.type(field, image);
+    };
+    await enter("ghcr.io/acme/web:1.27");
+    await openAdvanced(user);
+    await user.type(screen.getByLabelText(/^Name/), "-site");
+    await user.type(screen.getByLabelText(/^Docker Command/), "serve");
+    await user.type(screen.getByLabelText(/^Health Check Path/), "/old");
+    await user.type(screen.getByLabelText("Variable 1 key"), "OLD_KEY");
+    const values = () =>
+      [/^Name/, /^Docker Command/, /^Health Check Path/, "Variable 1 key"].map(
+        (label) => screen.getByLabelText<HTMLInputElement>(label).value,
+      );
+    const typed = ["web-site", "serve", "/old", "OLD_KEY"];
+    expect(values()).toEqual(typed);
+
+    // The stand-in cannot read a "private" image.
+    await enter("ghcr.io/acme/web:private");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /No public image found/,
+    );
+    await enter("ghcr.io/acme/web:1.28");
+    expect(values()).toEqual(typed);
+
+    await enter("ghcr.io/acme/worker:1");
+    expect(values()).toEqual(["worker", "", "", ""]);
+  });
 });
 
 describe("NewServicePage plan region while the catalog loads (w4/329)", () => {
@@ -2948,6 +2986,52 @@ describe("NewServicePage Build Source tab (w2/m612 t003)", () => {
     } finally {
       forget();
     }
+  });
+
+  // w3-routine/334: a Python service was created to run `npm start`.
+  it("starts another Build Source on its own Start Command, with no Health Check Path, and keeps both for the same one", async () => {
+    buildSourcesState.sources.push({
+      ...buildSourcesState.sources[0],
+      id: "bds-python",
+      name: "Mono Python",
+      nativeRuntime: "python",
+    });
+    create.mockResolvedValue({ id: "srv-bds-py", deployId: "dep-bds-py" });
+    const user = userEvent.setup();
+    renderPage("/?type=web_service");
+    await user.click(await screen.findByRole("tab", { name: "Build source" }));
+    const pick = async (name: RegExp) => {
+      await user.click(screen.getByRole("combobox", { name: "Build source" }));
+      await user.click(await screen.findByRole("option", { name }));
+    };
+    const start = () => screen.getByLabelText("Start Command");
+    const health = () => screen.getByLabelText(/^Health Check Path/);
+
+    await pick(/Mono Node/);
+    await openAdvanced(user);
+    await user.type(start(), " -- --old");
+    await user.type(health(), "/old");
+    await pick(/Mono Node/);
+    expect(start()).toHaveValue("npm start -- --old");
+    expect(health()).toHaveValue("/old");
+
+    clearNameConflict.mockClear();
+    await pick(/Mono Python/);
+    expect(screen.getByLabelText(/^Name/)).toHaveValue("Mono Python");
+    expect(start()).toHaveValue("gunicorn app:app");
+    expect(health()).toHaveValue("");
+    // A name refused for the last Build Source is not this one's.
+    expect(clearNameConflict).toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          buildSourceId: "bds-python",
+          startCommand: "gunicorn app:app",
+          healthCheckPath: undefined,
+        }),
+      ),
+    );
   });
 
   it("hides Start Command and submits optional dockerCommand for an image Build Source", async () => {

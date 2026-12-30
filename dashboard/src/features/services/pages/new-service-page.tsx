@@ -87,10 +87,9 @@ import {
   servicePlanSlotCount,
 } from "@/features/services/lib/instance-type";
 import { FreePlanNote } from "@/common/components/free-plan-note";
-import {
-  useImageCheck,
-  type ImageCheck,
-  type ImageCheckStatus,
+import type {
+  ImageCheck,
+  ImageCheckStatus,
 } from "@/features/services/hooks/use-image-check";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
@@ -148,7 +147,7 @@ export function NewServicePage({
     fillFromPage,
     setTab,
     setServiceType,
-    selectBuildSource,
+    imageCheck,
     buildSources,
     build,
     name,
@@ -178,13 +177,6 @@ export function NewServicePage({
   if (chosen && !revealed) setRevealed(true);
 
   const shape = buildShape(form);
-  // Render's isDeployableImage (w1/m673): the image is read from its registry
-  // as it is typed, and Deploy waits for a deployable answer.
-  const imageCheck = useImageCheck({
-    image: form.image,
-    credentialId: form.registryCredentialId,
-    enabled: shape.isImageSource,
-  });
   const imageHeld = shape.isImageSource && imageCheck.status !== "deployable";
   const fieldErrors = createFormErrors(form);
   const createCopy = serviceTypeCreateCopy(form.serviceType);
@@ -292,7 +284,6 @@ export function NewServicePage({
         <CreateForm>
           <ServiceSourceField
             form={form}
-            set={set}
             setSource={(patch) => {
               // Another source brings its own name.
               clearNameConflict();
@@ -303,7 +294,6 @@ export function NewServicePage({
               clearNameConflict();
               setTab(tab);
             }}
-            selectBuildSource={selectBuildSource}
             buildSources={buildSources}
             shape={shape}
             imageCheck={imageCheck}
@@ -499,11 +489,9 @@ function missingCommandFieldId(form: NewServiceForm, shape: BuildShape) {
  */
 function ServiceSourceField({
   form,
-  set,
   setSource,
   fillFromPage,
   setTab,
-  selectBuildSource,
   buildSources,
   shape,
   imageCheck,
@@ -511,11 +499,9 @@ function ServiceSourceField({
   clearImageRefusal,
 }: {
   form: NewServiceForm;
-  set: NewServiceFormState["set"];
   setSource: NewServiceFormState["setSource"];
   fillFromPage: NewServiceFormState["fillFromPage"];
   setTab: NewServiceFormState["setTab"];
-  selectBuildSource: NewServiceFormState["selectBuildSource"];
   buildSources: NewServiceFormState["buildSources"];
   shape: BuildShape;
   imageCheck: ImageCheck;
@@ -560,8 +546,8 @@ function ServiceSourceField({
                   },
                   serverError: imageRefusal,
                   registryCredentialId: form.registryCredentialId,
-                  onRegistryCredentialChange: (registryCredentialId) =>
-                    set({ registryCredentialId }),
+                  onRegistryCredentialChange: (imageRegistryCredentialId) =>
+                    setSource({ imageRegistryCredentialId }),
                   check: { state: imageCheck, messages: "create" },
                 }
           }
@@ -573,7 +559,7 @@ function ServiceSourceField({
                 failed={buildSources.error !== undefined}
                 value={form.buildSourceId ?? ""}
                 selected={form.selectedBuildSource ?? null}
-                onValueChange={selectBuildSource}
+                onValueChange={(buildSourceId) => setSource({ buildSourceId })}
               />
             )
           }

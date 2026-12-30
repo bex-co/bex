@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoView } from "@/features/services/hooks/use-repos";
+import type { ServiceType } from "@/features/services/lib/create-context";
 import type { GitRuntime } from "@/features/services/lib/runtime";
 
 const instanceTypesState: {
@@ -20,7 +21,7 @@ const buildSourcesMock: {
     kind: "git" | "image";
     branch?: string | null;
     region?: string | null;
-    nativeRuntime: "node" | null;
+    nativeRuntime: "node" | "python" | null;
   }>;
   loading: boolean;
   error: Error | undefined;
@@ -49,6 +50,10 @@ vi.mock("@/features/services/hooks/use-service-name-draft", () => ({
     editName: vi.fn(),
     acceptSuggestion: vi.fn(),
   }),
+}));
+
+vi.mock("@/features/services/hooks/use-image-check", async () => ({
+  useImageCheck: (await import("@/test/image-check")).fakeUseImageCheck,
 }));
 
 let detectionFailure = false;
@@ -428,18 +433,145 @@ describe("useNewServiceForm Build Source selection (w2/m612)", () => {
         region: "oregon",
         nativeRuntime: "node",
       },
+      {
+        id: "bds-python",
+        name: "Mono Python",
+        source: "https://github.com/acme/mono",
+        kind: "git",
+        branch: "main",
+        nativeRuntime: "python",
+      },
+      {
+        id: "bds-image",
+        name: "Prebuilt",
+        source: "nginx:1.27",
+        kind: "image",
+        nativeRuntime: null,
+      },
     ];
   });
 
-  it("prefills native start command on Build Source select and resets tab when switching to static_site", () => {
-    const { result } = renderHook(() => useNewServiceForm({}));
+  const renderOn = (buildSourceId: string, type?: ServiceType) => {
+    const { result } = renderHook(() => useNewServiceForm({ type }));
     act(() => result.current.setTab("build-source"));
-    act(() => result.current.selectBuildSource("bds-node"));
+    act(() => result.current.setSource({ buildSourceId }));
+    return result;
+  };
+  const PYTHON_START = "gunicorn app:app";
+
+  it("prefills native start command on Build Source select and resets tab when switching to static_site", () => {
+    const result = renderOn("bds-node");
     expect(result.current.form.selectedBuildSource?.id).toBe("bds-node");
     expect(result.current.form.buildSourceStartCommand).toBe("npm start");
 
     act(() => result.current.setServiceType("static_site"));
     expect(result.current.form.tab).toBe("github");
+  });
+
+  // w3-routine/334: a Python service was created to run `npm start`.
+  it("starts another Build Source on its own Start Command and no settings, and keeps them for the same one", () => {
+    const result = renderOn("bds-node");
+    act(() =>
+      result.current.set({
+        buildSourceStartCommand: "node old.js",
+        healthCheckPath: "/old",
+      }),
+    );
+    act(() => result.current.setSource({ buildSourceId: "bds-node" }));
+    act(() => result.current.setTab("github"));
+    act(() => result.current.setTab("build-source"));
+    expect(result.current.form).toMatchObject({
+      buildSourceStartCommand: "node old.js",
+      healthCheckPath: "/old",
+    });
+
+    for (const [buildSourceId, startCommand] of [
+      ["bds-python", PYTHON_START],
+      ["bds-image", ""],
+      ["bds-node", "npm start"],
+    ]) {
+      act(() => result.current.setSource({ buildSourceId }));
+      expect(result.current.form).toMatchObject({
+        buildSourceStartCommand: startCommand,
+        healthCheckPath: "",
+      });
+    }
+  });
+
+  it("keeps a cleared Start Command empty", () => {
+    const result = renderOn("bds-node");
+    act(() => result.current.set({ buildSourceStartCommand: "" }));
+    expect(result.current.form.buildSourceStartCommand).toBe("");
+  });
+
+  it("gives a cron job its Build Source's own Command, over nothing set before", () => {
+    const result = renderOn("", "cron_job");
+    act(() => result.current.set({ schedule: "0 1 * * *" }));
+    act(() => result.current.setSource({ buildSourceId: "bds-node" }));
+    expect(result.current.form).toMatchObject({
+      schedule: "0 1 * * *",
+      command: "npm start",
+    });
+    act(() => result.current.setSource({ buildSourceId: "bds-python" }));
+    expect(result.current.form.command).toBe(PYTHON_START);
+
+    // A repository's Command has no default.
+    act(() => result.current.setTab("github"));
+    expect(result.current.form.command).toBe("");
+  });
+});
+
+// w3-routine/334. The stand-in cannot read a "private" image without a
+// credential.
+describe("useNewServiceForm Existing Image", () => {
+  const renderImage = (image: string) => {
+    const { result } = renderHook(() => useNewServiceForm({}));
+    act(() => result.current.setTab("image"));
+    act(() => result.current.setSource({ image }));
+    return result;
+  };
+  const SETTINGS = { imageCommand: "serve", healthCheckPath: "/old" };
+
+  it("keeps the settings for another tag, and starts afresh for another image", () => {
+    const result = renderImage("ghcr.io/acme/web:1");
+    act(() => result.current.set(SETTINGS));
+    act(() => result.current.setSource({ image: "ghcr.io/acme/web:2" }));
+    expect(result.current.form).toMatchObject(SETTINGS);
+
+    act(() => result.current.setSource({ image: "ghcr.io/acme/worker:1" }));
+    expect(result.current.form).toMatchObject({
+      imageCommand: "",
+      healthCheckPath: "",
+    });
+  });
+
+  it("keeps the settings and the credential of an image that could not be read for the one that corrects it", () => {
+    const result = renderImage("ghcr.io/acme/private-wbe:1");
+    act(() => result.current.set(SETTINGS));
+    expect(result.current.imageCheck.status).toBe("failed");
+    act(() => result.current.setSource({ image: "ghcr.io/acme/private-web" }));
+    act(() => result.current.setSource({ imageRegistryCredentialId: "rgc-1" }));
+    expect(result.current.imageCheck.status).toBe("deployable");
+    const read = { ...SETTINGS, registryCredentialId: "rgc-1" };
+    expect(result.current.form).toMatchObject(read);
+
+    act(() => result.current.setSource({ image: "ghcr.io/acme/private-api" }));
+    expect(result.current.form).toMatchObject({
+      healthCheckPath: "",
+      registryCredentialId: "rgc-1",
+    });
+  });
+
+  it("leaves a repository's Root Directory with its tab", () => {
+    const { result } = renderHook(() => useNewServiceForm({}));
+    act(() => result.current.setTab("git"));
+    act(() => result.current.setRootDir("apps/web"));
+    act(() => result.current.setTab("image"));
+    act(() => result.current.setSource({ image: "nginx" }));
+    act(() => result.current.setTab("build-source"));
+    act(() => result.current.setSource({ buildSourceId: "bds-node" }));
+    act(() => result.current.setTab("git"));
+    expect(result.current.form.rootDir).toBe("apps/web");
   });
 });
 

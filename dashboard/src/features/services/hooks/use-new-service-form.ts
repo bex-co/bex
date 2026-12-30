@@ -6,6 +6,7 @@ import {
   defaultStartCommand,
   useBuildSources,
 } from "@/features/services/hooks/use-build-sources";
+import { useImageCheck } from "@/features/services/hooks/use-image-check";
 import {
   useRepoField,
   type FormSource,
@@ -35,21 +36,25 @@ import type {
 interface SourceFields extends FormSource {
   serviceType: ServiceType;
   image: string;
+  /** Chosen beside the image, to read it: a corrected image keeps it. */
+  imageRegistryCredentialId: string;
   buildSourceId: string;
 }
 
 /** The plain fields below the source — those with no rule beyond "hold a value
- *  for this repository". */
+ *  for this source". */
 interface PlainFields {
   imageCommand: string;
-  buildSourceStartCommand: string;
+  /** Null, as `command` is, until the customer changes it: the form shows the
+   *  Build Source's own. */
+  buildSourceStartCommand: string | null;
   buildSourceDockerCommand: string;
   registryCredentialId: string;
   dockerContext: string;
   planOverride: string | null;
   autoDeploy: boolean;
   schedule: string;
-  command: string;
+  command: string | null;
   publishPath: string;
   staticBuildCommand: string;
   buildFilterPaths: string[];
@@ -68,7 +73,7 @@ interface PlainFields {
  * All create-form state behind one value and two setters: `setSource` for what
  * the service is made from, `set` for its settings.
  *
- * Every setting belongs to the chosen repository (useRepoField), so another one
+ * Every setting belongs to the chosen source (useRepoField), so another one
  * starts them all afresh, as Render's form does (w3-routine/332). The coupled
  * subsets keep their own hooks — the four build fields bound by the runtime
  * rule (useBuildRuntimeFields), the name/availability/suggestion chain
@@ -86,6 +91,7 @@ export function useNewServiceForm(search: NewServiceSearch) {
     selectedRepo: null,
     gitUrl: "",
     image: "",
+    imageRegistryCredentialId: "",
     buildSourceId: "",
   });
   const setSource = useCallback(
@@ -96,7 +102,7 @@ export function useNewServiceForm(search: NewServiceSearch) {
 
   const [start] = useState<PlainFields>(() => ({
     imageCommand: "",
-    buildSourceStartCommand: "",
+    buildSourceStartCommand: null,
     buildSourceDockerCommand: "",
     registryCredentialId: "",
     dockerContext: "",
@@ -106,7 +112,7 @@ export function useNewServiceForm(search: NewServiceSearch) {
     // Job deep-links ?type=cron_job), matching Render's cron form. Harmless for
     // other types, which never read schedule.
     schedule: initialType === "cron_job" ? "*/5 * * * *" : "",
-    command: "",
+    command: null,
     publishPath: "",
     staticBuildCommand: "",
     buildFilterPaths: [],
@@ -120,7 +126,22 @@ export function useNewServiceForm(search: NewServiceSearch) {
     projectId: search.projectId ?? null,
     environmentId: search.environmentId ?? null,
   }));
-  const { value: fields, update } = useRepoField(source, { start });
+  const { tab, selectedRepo, gitUrl } = source;
+  // An image or a Build Source has no Branch, Root Directory or build of its
+  // own to set, so it takes none that was set for a repository.
+  const repoSource: FormSource = { tab, selectedRepo, gitUrl };
+  // Render's isDeployableImage (w1/m673): the image is read from its registry
+  // as it is typed, and Deploy waits for a deployable answer.
+  const imageCheck = useImageCheck({
+    image: source.image,
+    credentialId: source.imageRegistryCredentialId,
+    enabled: tab === "image",
+  });
+  const checkedSource: FormSource = {
+    ...source,
+    imageDeployable: imageCheck.status === "deployable",
+  };
+  const { value: fields, update } = useRepoField(checkedSource, { start });
   const set = useCallback(
     (
       patch:
@@ -132,46 +153,28 @@ export function useNewServiceForm(search: NewServiceSearch) {
       })),
     [update],
   );
-  const build = useBuildRuntimeFields(source);
+  const build = useBuildRuntimeFields(repoSource);
 
   const buildSourcesState = useBuildSources(
-    source.serviceType !== "static_site" && source.tab === "build-source",
+    source.serviceType !== "static_site" && tab === "build-source",
   );
   const selectedBuildSource =
     buildSourcesState.sources.find((s) => s.id === source.buildSourceId) ??
     null;
-
-  const forCronJob = source.serviceType === "cron_job";
-  const selectBuildSource = useCallback(
-    (id: string) => {
-      setSource({ buildSourceId: id });
-      const next = buildSourcesState.sources.find((s) => s.id === id);
-      if (!next?.nativeRuntime) return;
-      const fallback = defaultStartCommand(next);
-      set((current) => {
-        const patch: Partial<PlainFields> = {};
-        if (!current.buildSourceStartCommand.trim()) {
-          patch.buildSourceStartCommand = fallback;
-        }
-        if (forCronJob && !current.command.trim()) patch.command = fallback;
-        return patch;
-      });
-    },
-    [buildSourcesState.sources, forCronJob, set, setSource],
-  );
+  const ownStartCommand =
+    tab === "build-source" && selectedBuildSource
+      ? defaultStartCommand(selectedBuildSource)
+      : "";
 
   const name = useServiceNameDraft({
-    tab: source.tab,
-    selectedRepo: source.selectedRepo,
-    gitUrl: source.gitUrl,
-    image: source.image,
+    ...checkedSource,
     selectedBuildSource,
   });
 
   const { branch, setBranch, rootDir, setRootDir, fillFromPage } =
-    useSourceBranchAndFolder(source);
+    useSourceBranchAndFolder(repoSource);
 
-  const pickedRepo = source.tab === "github" ? source.selectedRepo : null;
+  const pickedRepo = tab === "github" ? selectedRepo : null;
   const detectedRuntime = useRepoRuntimeDetection({
     repo: pickedRepo?.htmlUrl ?? null,
     branch,
@@ -201,6 +204,12 @@ export function useNewServiceForm(search: NewServiceSearch) {
   const form: NewServiceForm = {
     ...source,
     ...fields,
+    buildSourceStartCommand: fields.buildSourceStartCommand ?? ownStartCommand,
+    command: fields.command ?? ownStartCommand,
+    registryCredentialId:
+      tab === "image"
+        ? source.imageRegistryCredentialId
+        : fields.registryCredentialId,
     branch,
     rootDir,
     selectedBuildSource,
@@ -264,7 +273,7 @@ export function useNewServiceForm(search: NewServiceSearch) {
     fillFromPage,
     setTab,
     setServiceType,
-    selectBuildSource,
+    imageCheck,
     buildSources: buildSourcesState,
     build,
     name,

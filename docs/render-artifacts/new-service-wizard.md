@@ -73,7 +73,13 @@ Render's public bundle gives both create forms a React key made of the source, s
 | New service | service type, then the Build Source, repository or image, then the pasted link's branch and folder | `NewServiceSourceCode-yGIp3FAK.js`; the fields' defaults are in `FieldWithLabel-BTXvdiZg.js` |
 | New Build Source | the repository and the pasted link's branch and folder, or the image | `NewArtifactSource-jAKLV6KW.js` |
 
-bex's forms follow the repository the same way (`dashboard/src/features/services/hooks/use-repo-field.ts`). Its URL is typed into the page rather than confirmed with Render's **Connect**, so another spelling of the URL, one half typed and a change of tab keep what was set. A service's type is not part of bex's key: the draft survives a switch of type (w6/045).
+bex's forms follow the repository the same way (`dashboard/src/features/services/hooks/use-repo-field.ts`), and the Build Source and the image since w3-routine/334. A URL or an image is typed into the page rather than confirmed with Render's **Connect**, so some changes that mount a new form on Render keep what was set on bex:
+
+- another spelling of the same URL or image, one half typed, and a change of tab;
+- another tag or digest of the same image, though Render's key holds the whole image URL;
+- an image that could not be deployed, for the one that corrects it, on the service forms. Render opens its form only on an image that can be deployed. New Build Source does not check its image, so there any other name is another image.
+
+The credential chosen beside an image stays with the field. A service's type is not part of bex's key: the draft survives a switch of type (w6/045).
 
 ## The Advanced section (read 2026-11-25, w4/m651 t001)
 

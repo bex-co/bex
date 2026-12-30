@@ -39,6 +39,16 @@ const git = (gitUrl: string): FormSource => ({
   gitUrl,
 });
 const IMAGE: FormSource = { ...github(), tab: "image" };
+const image = (name: string, imageDeployable?: boolean): FormSource => ({
+  ...IMAGE,
+  image: name,
+  imageDeployable,
+});
+const buildSource = (buildSourceId: string): FormSource => ({
+  ...github(),
+  tab: "build-source",
+  buildSourceId,
+});
 const URL = "https://github.com/acme/app";
 const OTHER_URL = "https://github.com/acme/other";
 
@@ -140,5 +150,79 @@ describe("useRepoField", () => {
     form.to(git(`${URL}/tree/next`));
     form.to(git(URL));
     expect(form.fields()).toEqual(START);
+  });
+
+  // w3-routine/334
+  it("starts afresh for another Build Source, for good, and gives the first one what was set before it", () => {
+    const form = renderFields(buildSource(""));
+    form.set({ command: "make" });
+    form.to(buildSource("bds-old"));
+    expect(form.fields().command).toBe("make");
+    form.to(github());
+    form.to(buildSource("bds-old"));
+    expect(form.fields().command).toBe("make");
+
+    form.to(buildSource("bds-new"));
+    expect(form.fields()).toEqual(START);
+    form.to(buildSource("bds-old"));
+    expect(form.fields()).toEqual(START);
+  });
+
+  it.each([undefined, true])(
+    "keeps the fields for an image's other tags and spellings, and hides them for another image (deployable: %s)",
+    (deployable) => {
+      const form = renderFields(image("nginx:1.27", deployable));
+      form.set({ command: "make" });
+      for (const same of [
+        "nginx",
+        "library/nginx:1.28",
+        " docker.io/library/nginx:1.27 ",
+        "index.docker.io/library/nginx",
+        `nginx@sha256:${"a".repeat(64)}`,
+        // Half typed, or cleared, it names no other.
+        "nginx:",
+        "",
+      ]) {
+        form.to(image(same, deployable));
+        expect(form.fields().command, same).toBe("make");
+      }
+      for (const other of [
+        "acme/nginx:1.27",
+        "ghcr.io/library/nginx:1.27",
+        "nginx-unprivileged:1.27",
+      ]) {
+        form.to(image(other, deployable));
+        expect(form.fields(), other).toEqual(START);
+      }
+      form.to(image("nginx:1.27", deployable));
+      expect(form.fields().command).toBe("make");
+    },
+  );
+
+  it("gives what was set beside an image that cannot be deployed to the one that corrects it", () => {
+    const form = renderFields(image("acme/ap:1", false));
+    form.set({ command: "make" });
+    form.to(image("acme/app:1", false));
+    form.to(image("acme/app:1", true));
+    expect(form.fields().command).toBe("make");
+    // A tag that cannot be: still the same image's.
+    form.to(image("acme/app:2", false));
+    form.set({ keys: ["A"] });
+    form.to(image("acme/app:3", true));
+    expect(form.fields()).toEqual({ command: "make", keys: ["A"] });
+
+    form.to(image("acme/other:1", false));
+    expect(form.fields()).toEqual(START);
+    form.to(image("acme/other:1", true));
+    expect(form.fields()).toEqual(START);
+  });
+
+  it("keeps what was named before an image while the image is typed", () => {
+    const form = renderFields(image(""));
+    form.set({ command: "make" });
+    for (const typed of ["a", "acme", "acme/app"]) {
+      form.to(image(typed));
+      expect(form.fields().command).toBe("make");
+    }
   });
 });

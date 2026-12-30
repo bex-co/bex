@@ -11,26 +11,23 @@ import type { BuildSourceOption } from "@/features/services/hooks/use-build-sour
 /**
  * The create-service name field: auto-filled from the chosen source, checked
  * for availability, and swapped to a free name when the derived one is taken.
- * A typed name stays while its repository does (`useRepoField`).
+ * A typed name stays while its source does (`useRepoField`).
  *
  * The three steps are order-dependent — the auto-fill sets `name`, the
  * availability check reads it, and the swap reacts to that check — so they are
  * kept in one hook rather than spread across the form.
  */
 export function useServiceNameDraft({
-  tab,
-  selectedRepo,
-  gitUrl,
-  image,
   selectedBuildSource = null,
+  ...source
 }: FormSource & {
-  image: string;
   selectedBuildSource?: BuildSourceOption | null;
 }) {
+  const { tab, selectedRepo, gitUrl, image } = source;
   const [filledName, setFilledName] = useState("");
   const { value: typedName, update: updateTypedName } = useRepoField<
     string | null
-  >({ tab, selectedRepo, gitUrl }, { start: null });
+  >(source, { start: null });
   const nameEdited = typedName !== null;
   const name = typedName ?? filledName;
 

@@ -1,20 +1,28 @@
 import { useCallback, useState } from "react";
+import { parseDockerImageRef } from "@/common/lib/utils/docker-image";
 import { parseGitHubPage } from "@/common/lib/utils/git-url";
+import { canonicalRegistryHost } from "@/features/registry-credentials/lib/credential-fields";
 import type { SourceTab } from "@/features/services/components/service-source-picker";
 import type { RepoView } from "@/features/services/hooks/use-repos";
 import { sameRepo } from "@/features/services/lib/repo";
 
-/** Where a create form's code comes from. */
+/** Where a create form's code comes from. A field that only a repository has
+ *  leaves the image and the Build Source out. */
 export interface FormSource {
   tab: SourceTab;
   selectedRepo: RepoView | null;
   gitUrl: string;
+  image?: string;
+  /** Whether the image's registry said that it can be deployed; left out by a
+   *  form that does not ask. */
+  imageDeployable?: boolean;
+  buildSourceId?: string;
 }
 
-/** What a field holds, and the repository it holds it for. */
+/** What a field holds, and the source it holds it for. */
 interface Draft<T> {
-  /** Empty for a value set before the form had a repository. */
-  repo: string;
+  /** As `originOf` names it; empty for a value set before the form had one. */
+  origin: string;
   value: T;
   /** The customer's own, which nothing the form reads replaces. */
   typed: boolean;
@@ -25,14 +33,31 @@ type Drafts<T> = Partial<Record<SourceTab, Draft<T>>>;
 
 const TABS: SourceTab[] = ["github", "git", "image", "build-source"];
 
-/** The repository a source names; empty while it names none. */
-function repoOf({ tab, selectedRepo, gitUrl }: FormSource): string {
-  if (tab === "github") return selectedRepo?.cloneUrl ?? "";
-  // An image or a Build Source has no repository to follow: what is set beside
-  // one stays with its tab.
-  if (tab !== "git") return tab;
-  const url = gitUrl.trim();
-  return sameRepo(url, url) ? url : "";
+/** The repository, image or Build Source a form is on; empty while its open
+ *  tab names none. */
+function originOf(source: FormSource): string {
+  switch (source.tab) {
+    case "github":
+      return source.selectedRepo?.cloneUrl ?? "";
+    case "git": {
+      const url = source.gitUrl.trim();
+      return sameRepo(url, url) ? url : "";
+    }
+    case "image":
+      return imageName(source.image ?? "");
+    case "build-source":
+      return source.buildSourceId ?? "";
+  }
+}
+
+/** An image without its tag or digest, which name a version of it, and in one
+ *  spelling: `nginx:1.27` is `docker.io/library/nginx`. */
+function imageName(image: string): string {
+  const ref = parseDockerImageRef(image);
+  if (!ref) return "";
+  const host = canonicalRegistryHost(ref.host);
+  const official = host === "docker.io" && ref.path.length === 1;
+  return [host, ...(official ? ["library"] : []), ...ref.path].join("/");
 }
 
 /** The repository a pasted link to one of its branches or folders names. */
@@ -41,26 +66,26 @@ function linkedRepo({ tab, gitUrl }: FormSource): string {
   return page?.file === false ? page.repo : "";
 }
 
-function isFor(draft: Draft<unknown>, repo: string): boolean {
-  return draft.repo === "" || draft.repo === repo || sameRepo(draft.repo, repo);
+function isFor({ origin }: Draft<unknown>, other: string): boolean {
+  return origin === "" || origin === other || sameRepo(origin, other);
 }
 
 /** The tab whose draft `tab` uses: its own, or else one set on another tab
- *  before the form had a repository, which the first source takes. */
+ *  before the form had a source, which the first one takes. */
 function holderOf(drafts: Drafts<unknown>, tab: SourceTab): SourceTab {
   if (drafts[tab]) return tab;
-  return TABS.find((other) => drafts[other]?.repo === "") ?? tab;
+  return TABS.find((other) => drafts[other]?.origin === "") ?? tab;
 }
 
-/** The draft a source shows. A URL that names no repository, as one being
+/** The draft a source shows. A URL or an image that names none, as one being
  *  retyped, still shows the last one's. */
 function shownDraft<T>(
   drafts: Drafts<T>,
   tab: SourceTab,
-  repo: string,
+  origin: string,
 ): Draft<T> | undefined {
   const draft = drafts[holderOf(drafts, tab)];
-  return draft && (repo === "" || isFor(draft, repo)) ? draft : undefined;
+  return draft && (origin === "" || isFor(draft, origin)) ? draft : undefined;
 }
 
 function withDraft<T>(
@@ -73,9 +98,13 @@ function withDraft<T>(
 
 /**
  * A create form's field, or group of fields, that belongs to the chosen
- * repository. Another repository starts it afresh, as Render's forms do (it
- * keys them by repository), and what was set for this one stays while it does,
- * however its URL is spelled and whichever tab was open in between.
+ * repository, image or Build Source. Another one starts it afresh, as Render's
+ * forms do (it keys them by source), and what was set for this one stays while
+ * it does, however it is spelled and whichever tab was open in between.
+ *
+ * Another tag is the same image. An image that cannot be deployed is no source
+ * yet, as Render opens its form only on one that can be: what is set beside a
+ * mistyped image goes with the corrected one.
  */
 export function useRepoField<T>(
   source: FormSource,
@@ -93,15 +122,16 @@ export function useRepoField<T>(
   },
 ) {
   const { tab } = source;
-  const repo = repoOf(source);
+  const origin = originOf(source);
+  const imageDeployable = tab === "image" ? source.imageDeployable : undefined;
   const [drafts, setDrafts] = useState<Drafts<T>>(() =>
     linked === undefined
       ? {}
-      : { git: { repo: source.gitUrl, value: linked, typed: false } },
+      : { git: { origin: source.gitUrl, value: linked, typed: false } },
   );
 
   // Adjusted during render (React's "storing information from previous
-  // renders"), so no commit shows one repository's value on another.
+  // renders"), so no commit shows one source's value on another.
   const holder = holderOf(drafts, tab);
   const held = drafts[holder];
   const link = linkedRepo(source);
@@ -110,14 +140,21 @@ export function useRepoField<T>(
   const relinked =
     held !== undefined &&
     link !== "" &&
-    (held.repo === "" ? namedByLink : sameRepo(held.repo, link));
-  if (held && tab === "github" && repo !== "" && held.repo !== repo) {
-    // Picking another repository drops the last one's value for good. A URL
-    // only hides it: typing ".git" passes through other repositories' names.
+    (held.origin === "" ? namedByLink : sameRepo(held.origin, link));
+  const picked = tab === "github" || tab === "build-source";
+  if (
+    held &&
+    origin !== "" &&
+    held.origin !== origin &&
+    (picked || (held.origin === "" && imageDeployable))
+  ) {
+    // The first source takes what was set before it. Picking another from a
+    // list then drops the last one's value for good, and typing one only hides
+    // it: ".git" passes through other repositories' names.
     setDrafts({
       ...drafts,
       [holder]: undefined,
-      github: held.repo === "" ? { ...held, repo } : undefined,
+      [tab]: held.origin === "" ? { ...held, origin } : undefined,
     });
   } else if (relinked) {
     setDrafts({ ...drafts, [holder]: undefined });
@@ -127,19 +164,22 @@ export function useRepoField<T>(
   const update = useCallback(
     (next: (value: T) => T) => {
       setDrafts((current) => {
-        const draft = shownDraft(current, tab, repo);
+        const draft = shownDraft(current, tab, origin);
         const value = next(draft ? draft.value : start);
-        const owner = repo || (draft?.repo ?? "");
+        const owner =
+          origin === "" || imageDeployable === false
+            ? (draft?.origin ?? "")
+            : origin;
         return withDraft(
           current,
           tab,
           owner === "" && value === start
             ? undefined
-            : { repo: owner, value, typed: true },
+            : { origin: owner, value, typed: true },
         );
       });
     },
-    [tab, repo, start],
+    [tab, origin, imageDeployable, start],
   );
 
   /** The form read a value for a repository of one of the Git tabs. */
@@ -149,12 +189,16 @@ export function useRepoField<T>(
         const own = current[gitTab];
         return own?.typed && isFor(own, readRepo)
           ? current
-          : withDraft(current, gitTab, { repo: readRepo, value, typed: false });
+          : withDraft(current, gitTab, {
+              origin: readRepo,
+              value,
+              typed: false,
+            });
       });
     },
     [],
   );
 
-  const shown = shownDraft(drafts, tab, repo);
+  const shown = shownDraft(drafts, tab, origin);
   return { value: shown ? shown.value : start, update, fill };
 }

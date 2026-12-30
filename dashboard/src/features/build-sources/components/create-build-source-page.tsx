@@ -172,8 +172,12 @@ export function CreateBuildSourcePage({
 
   const [source, setSourceFields] = useState(NO_SOURCE);
   const [start] = useState(() => initialFormFields(initialProjectId));
-  // Another repository starts the form afresh, as Render's does (w3-routine/332).
-  const { value: fields, update } = useRepoField(source, { start });
+  // Another repository or image starts the form afresh, as Render's does
+  // (w3-routine/332).
+  const { value: fields, update } = useRepoField(
+    { ...source, image: source.imageUrl },
+    { start },
+  );
   const { branch, setBranch, rootDir, setRootDir, fillFromPage } =
     useSourceBranchAndFolder(source);
   const form: CreateBuildSourceFormState = {
