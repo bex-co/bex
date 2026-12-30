@@ -219,18 +219,20 @@ describe("SandboxGroupSettingsPage: the name row (w1/m760)", () => {
     await user.type(input, "  renamed  ");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
+    // The field closes last: the answer is in the cache, and so in the head and
+    // the lists, before the save is through.
     await waitFor(() =>
-      expect(
-        screen.getByRole("heading", { level: 1, name: "renamed" }),
-      ).toBeInTheDocument(),
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
+        "renamed",
+      ),
     );
+    expect(
+      screen.getByRole("heading", { level: 1, name: "renamed" }),
+    ).toBeInTheDocument();
     expect(sent).toContain("UpdateSandboxGroupName");
     expect(
       within(screen.getByRole("list", { name: "groups" })).getByText("renamed"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
-      "renamed",
-    );
     expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
     expect(toasts.success).toHaveBeenCalledWith("Saved the name");
     // The route loader re-runs, for the document title.
