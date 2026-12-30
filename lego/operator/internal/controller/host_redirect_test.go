@@ -240,25 +240,8 @@ func TestHostRedirectChainsInboundIPAllowListsBeforeTheRedirect(t *testing.T) {
 					WorkspaceIPAllowList:   []string{"192.0.2.0/24"},
 				},
 			}
-			var deleteOrderErr error
-			deletedMiddlewares := []string{}
-			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
-				Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-					if obj.GetObjectKind().GroupVersionKind() == traefikHTTPMiddlewareGVK {
-						mwRef := traefikMiddlewareRef(obj.GetNamespace(), obj.GetName())
-						deletedMiddlewares = append(deletedMiddlewares, obj.GetName())
-						for _, ingName := range []string{app.Name, hostRedirectIngressName(app.Name)} {
-							ing := &networkingv1.Ingress{}
-							if err := c.Get(ctx, types.NamespacedName{Name: ingName, Namespace: app.Namespace}, ing); err == nil {
-								if strings.Contains(ing.Annotations[traefikRouterMiddlewaresAnnotation], mwRef) {
-									deleteOrderErr = apierrors.NewBadRequest("middleware " + obj.GetName() + " deleted while still referenced by Ingress " + ingName)
-								}
-							}
-						}
-					}
-					return c.Delete(ctx, obj, opts...)
-				},
-			}).Build()
+			writes := &middlewareWrites{}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).WithInterceptorFuncs(writes.funcs()).Build()
 			r := &AppReconciler{
 				Client:              cl,
 				Scheme:              scheme,
@@ -320,8 +303,8 @@ func TestHostRedirectChainsInboundIPAllowListsBeforeTheRedirect(t *testing.T) {
 			if err := tc.reconcile(ctx, r, app, hosts); err != nil {
 				t.Fatalf("reconcile phase 2: %v", err)
 			}
-			if deleteOrderErr != nil {
-				t.Fatal(deleteOrderErr)
+			if writes.orderErr != nil {
+				t.Fatal(writes.orderErr)
 			}
 			if err := cl.Get(ctx, types.NamespacedName{Name: hostRedirectIngressName("svc"), Namespace: "default"}, redirectIng); err != nil {
 				t.Fatalf("get redirect Ingress after clear: %v", err)
@@ -337,26 +320,120 @@ func TestHostRedirectChainsInboundIPAllowListsBeforeTheRedirect(t *testing.T) {
 					t.Errorf("Middleware %q should be deleted after rule removal, got %v", mwName, err)
 				}
 			}
-			if len(deletedMiddlewares) < 3 {
-				t.Fatalf("expected 3 middleware deletions observed by interceptor, got %v", deletedMiddlewares)
+			if len(writes.deleted) < 3 {
+				t.Fatalf("expected 3 middleware deletions observed by interceptor, got %v", writes.deleted)
 			}
+		})
+	}
+}
 
-			// Phase 3 (static site): suspending with active IP rules leaves no stale refs on redirect Ingress.
-			if tc.appType == appv1alpha1.TypeStaticSite {
-				app.Spec.IPAllowListEntries = []appv1alpha1.IPAllowEntry{{CIDR: "203.0.113.0/24"}}
-				if err := tc.reconcile(ctx, r, app, hosts); err != nil {
-					t.Fatalf("reconcile re-enable allowlist: %v", err)
+// middlewareWrites records the Middlewares a test's client creates and
+// deletes, and a delete of one that an Ingress still names.
+type middlewareWrites struct {
+	created, deleted []string
+	orderErr         error
+}
+
+func (w *middlewareWrites) funcs() interceptor.Funcs {
+	return interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if obj.GetObjectKind().GroupVersionKind() == traefikHTTPMiddlewareGVK {
+				w.created = append(w.created, obj.GetName())
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if obj.GetObjectKind().GroupVersionKind() == traefikHTTPMiddlewareGVK {
+				w.deleted = append(w.deleted, obj.GetName())
+				ingresses := &networkingv1.IngressList{}
+				if err := c.List(ctx, ingresses, client.InNamespace(obj.GetNamespace())); err != nil {
+					return err
 				}
-				app.Spec.Suspended = true
-				if err := tc.reconcile(ctx, r, app, hosts); err != nil {
-					t.Fatalf("reconcile suspended static site: %v", err)
+				for _, ing := range ingresses.Items {
+					if strings.Contains(ing.Annotations[traefikRouterMiddlewaresAnnotation], traefikMiddlewareRef(obj.GetNamespace(), obj.GetName())) {
+						w.orderErr = apierrors.NewBadRequest("middleware " + obj.GetName() + " deleted while still referenced by Ingress " + ing.Name)
+					}
 				}
-				if err := cl.Get(ctx, types.NamespacedName{Name: hostRedirectIngressName("svc"), Namespace: "default"}, redirectIng); err != nil {
-					t.Fatalf("get suspended redirect Ingress: %v", err)
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+	}
+}
+
+// A static site's serving and redirect Ingresses name the same IP rules while
+// it is suspended as while it runs, whichever backend answers for it, and
+// follow a change to them. A suspend and a resume create no Middleware, which
+// Traefik could read after the Ingress that names it.
+func TestSuspendedStaticSiteKeepsItsIPRules(t *testing.T) {
+	for _, tc := range []struct {
+		name, activator, suspendedBackend string
+	}{
+		{"activator", "bex-activator", activatorAliasName("svc")},
+		{"no activator", "", staticServerAliasName("svc")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			scheme := newHostRedirectScheme()
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "svc", Namespace: "default"},
+				Spec: appv1alpha1.AppSpec{
+					Type:                   appv1alpha1.TypeStaticSite,
+					Expose:                 true,
+					Hosts:                  []string{"example.com", "www.example.com"},
+					HostRedirects:          map[string]string{"www.example.com": "example.com"},
+					IPAllowListEntries:     []appv1alpha1.IPAllowEntry{{CIDR: "203.0.113.0/24"}},
+					EnvironmentIPAllowList: []string{"198.51.100.0/24"},
+					WorkspaceIPAllowList:   []string{"192.0.2.0/24"},
+				},
+			}
+			writes := &middlewareWrites{}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).WithInterceptorFuncs(writes.funcs()).Build()
+			r := &AppReconciler{
+				Client: cl, Scheme: scheme, BaseDomain: "onbex.co", ClusterIssuer: "letsencrypt-prod", HTTPSRedirect: true,
+				StaticServerService: "bex-static-server", StaticServerPort: 8080,
+				ActivatorService: tc.activator, ActivatorPort: 8888,
+			}
+			converge := func(step, backend string, ipRules []string, marker ...string) {
+				t.Helper()
+				if reason, err := r.convergeStaticRouting(ctx, app, []string{"svc.onbex.co", "example.com", "www.example.com"}); err != nil {
+					t.Fatalf("%s: %s: %v", step, reason, err)
 				}
-				if got := redirectIng.Annotations[traefikRouterMiddlewaresAnnotation]; got != wantCleared {
-					t.Fatalf("suspended static redirect Ingress middlewares = %q, want %q", got, wantCleared)
+				for name, chain := range map[string][]string{
+					"svc":                          slices.Concat([]string{"svc-https"}, ipRules, marker),
+					hostRedirectIngressName("svc"): slices.Concat(ipRules, []string{"svc-host-redirects"}),
+				} {
+					ing := &networkingv1.Ingress{}
+					if err := cl.Get(ctx, types.NamespacedName{Name: name, Namespace: "default"}, ing); err != nil {
+						t.Fatalf("%s: get Ingress %s: %v", step, name, err)
+					}
+					if got := ing.Spec.Rules[0].HTTP.Paths[0].Backend.Service.Name; got != backend {
+						t.Errorf("%s: Ingress %s leads to %q, want %q", step, name, got, backend)
+					}
+					for i := range chain {
+						chain[i] = traefikMiddlewareRef("default", chain[i])
+					}
+					if got, want := ing.Annotations[traefikRouterMiddlewaresAnnotation], strings.Join(chain, ","); got != want {
+						t.Errorf("%s: Ingress %s middlewares = %q, want %q", step, name, got, want)
+					}
 				}
+			}
+			converge("running", staticServerAliasName("svc"), []string{"svc-ip-allow", "svc-env-ip-allow", "svc-ws-ip-allow"}, "svc-static-site")
+
+			writes.created = nil
+			app.Spec.Suspended = true
+			converge("suspended", tc.suspendedBackend, []string{"svc-ip-allow", "svc-env-ip-allow", "svc-ws-ip-allow"})
+			app.Spec.EnvironmentIPAllowList = nil
+			converge("rule cleared while suspended", tc.suspendedBackend, []string{"svc-ip-allow", "svc-ws-ip-allow"})
+			if want := []string{"svc-env-ip-allow"}; !slices.Equal(writes.deleted, want) {
+				t.Errorf("Middlewares deleted = %v, want %v", writes.deleted, want)
+			}
+			if writes.orderErr != nil {
+				t.Error(writes.orderErr)
+			}
+			app.Spec.Suspended = false
+			converge("resumed", staticServerAliasName("svc"), []string{"svc-ip-allow", "svc-ws-ip-allow"}, "svc-static-site")
+			if len(writes.created) != 0 {
+				t.Errorf("Middlewares created by a suspend and a resume = %v, want none", writes.created)
 			}
 		})
 	}

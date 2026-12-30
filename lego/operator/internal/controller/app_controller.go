@@ -6353,24 +6353,33 @@ func staticHostMissing(app *appv1alpha1.App, hosts []string) bool {
 }
 
 // convergeStaticRouting points a static site's hosts at the shared
-// static-server, behind its IP allow-list, or, while suspended, at the
-// activator's suspended responder. It serves whichever revision is active, so
-// it also runs while a newer build is pending or failed (holdPendingArtifact).
-// On error it returns the r.fail reason for the caller.
+// static-server or, while suspended, at the activator's suspended responder,
+// behind its IP allow-list either way. It serves whichever revision is
+// active, so it also runs while a newer build is pending or failed
+// (holdPendingArtifact). On error it returns the r.fail reason for the caller.
 func (r *AppReconciler) convergeStaticRouting(ctx context.Context, app *appv1alpha1.App, hosts []string) (string, error) {
 	if app.Spec.Suspended {
 		if _, err := r.reconcileWebsocketMeterMiddleware(ctx, app, false); err != nil {
 			return "MiddlewareCleanupFailed", err
 		}
-		if !r.suspendedRoutable(app) {
-			return r.reconcileStaticIngress(ctx, app, hosts, nil)
-		}
-		activatorSvc, err := r.reconcileActivatorAlias(ctx, app)
+		// The IP rules alone: the static-site marker is for a published file.
+		mwNames, stale, err := r.ensureIPAllowListMiddlewares(ctx, app)
 		if err != nil {
-			return "ActivatorAliasFailed", err
+			return reasonMiddlewareFailed, err
 		}
-		if err := r.reconcileIngress(ctx, app, hosts, activatorSvc, int32(r.ActivatorPort), nil); err != nil {
-			return reasonIngressFailed, err
+		if r.suspendedRoutable(app) {
+			activatorSvc, err := r.reconcileActivatorAlias(ctx, app)
+			if err != nil {
+				return "ActivatorAliasFailed", err
+			}
+			if err := r.reconcileIngress(ctx, app, hosts, activatorSvc, int32(r.ActivatorPort), mwNames); err != nil {
+				return reasonIngressFailed, err
+			}
+		} else if reason, err := r.reconcileStaticIngress(ctx, app, hosts, mwNames); err != nil {
+			return reason, err
+		}
+		if err := r.deleteOwnedMiddlewares(ctx, app, stale); err != nil {
+			return reasonMiddlewareFailed, err
 		}
 		return "", nil
 	}

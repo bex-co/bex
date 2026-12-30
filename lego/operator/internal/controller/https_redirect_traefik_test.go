@@ -370,7 +370,9 @@ func testHTTPSHoldsTheBody(t *testing.T, tlsBase string, reached <-chan struct{}
 // x-render-origin-server, server and cf-ray end to end, and the Vary of each
 // answer to a request naming gzip and to one naming no encoding: none on a
 // web service's, as on Render (w8-routine/542), and Accept-Encoding on an
-// owner-suspended static site's GET and HEAD alone. Opt-in: needs Docker.
+// owner-suspended static site's GET and HEAD alone. A route whose IP rules
+// name other addresses than the client's answers the edge's 403 instead.
+// Opt-in: needs Docker.
 func TestSuspendedHeadersOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the suspended routes on the deployed Traefik release")
@@ -384,6 +386,7 @@ func TestSuspendedHeadersOnTheDeployedTraefik(t *testing.T) {
 		wantPostCache string
 		wantGetVary   string
 		wantPage      string
+		ipRules       []string
 	}{
 		{
 			name:          "owner-suspended web service",
@@ -425,9 +428,19 @@ func TestSuspendedHeadersOnTheDeployedTraefik(t *testing.T) {
 			wantGetVary:   "",
 			wantPage:      notserving.PlatformSuspendedPage,
 		},
+		{
+			name:    "suspended web service with IP rules",
+			typ:     appv1alpha1.TypeWebService,
+			ipRules: []string{"203.0.113.0/24"},
+		},
+		{
+			name:    "suspended static site with IP rules",
+			typ:     appv1alpha1.TypeStaticSite,
+			ipRules: []string{"203.0.113.0/24"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			app := appWithAllowList("probe", nil, tc.typ)
+			app := appWithAllowList("probe", tc.ipRules, tc.typ)
 			app.Spec.Suspended = true
 			if tc.platform {
 				app.Annotations = map[string]string{appv1alpha1.AnnotationFreeHoursSuspended: "2026-11"}
@@ -471,6 +484,13 @@ func TestSuspendedHeadersOnTheDeployedTraefik(t *testing.T) {
 					body, _ := io.ReadAll(resp.Body)
 					_ = resp.Body.Close()
 					h := resp.Header
+					if tc.ipRules != nil {
+						if resp.StatusCode != http.StatusForbidden || h.Get("X-Render-Routing") != "" || h.Get("Rndr-Id") != "" ||
+							(m.method != http.MethodHead && string(body) != "Forbidden") {
+							t.Errorf("%s %q = %d %v %q, want the edge's 403 with no x-render-routing or rndr-id", m.method, acceptEncoding, resp.StatusCode, h, body)
+						}
+						continue
+					}
 					if resp.StatusCode != http.StatusServiceUnavailable {
 						t.Fatalf("%s %q: status = %d, want 503", m.method, acceptEncoding, resp.StatusCode)
 					}
