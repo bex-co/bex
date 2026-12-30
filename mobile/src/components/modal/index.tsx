@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { isSwipe } from "@/components/app-drawer/app-drawer-gestures";
+import { CoveredContext } from "@/components/covered";
 import { focusedField } from "@/components/text-input";
 import { SessionCover, useSessionClosed } from "@/features/auth/session-cover";
 
@@ -48,7 +49,7 @@ const WINDOW_FOCUS_MS = 200;
  * takes it again a moment after `onShow`, which itself can come too early.
  *
  * While the session is closed it is covered like the app below it, and Back
- * leaves the app.
+ * leaves the app. A cover over the page it belongs to does not reach it.
  */
 export function Modal({
   children,
@@ -91,9 +92,11 @@ export function Modal({
           onShow?.(event);
         }}
       >
-        <SafeAreaProvider {...swipeTaker.panHandlers}>
-          <SessionCover>{children}</SessionCover>
-        </SafeAreaProvider>
+        <CoveredContext.Provider value={false}>
+          <SafeAreaProvider {...swipeTaker.panHandlers}>
+            <SessionCover>{children}</SessionCover>
+          </SafeAreaProvider>
+        </CoveredContext.Provider>
       </NativeModal>
     </View>
   );

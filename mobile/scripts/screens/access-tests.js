@@ -11,6 +11,7 @@ const {
   connection,
   everyGrant,
   fixture,
+  grantsWith,
   healthyAnswers,
   inboxData,
   inputs,
@@ -928,9 +929,14 @@ test("a check that fails covers the screen, and a later one gives it back", asyn
       (node) =>
         node.type === "View" && node.props.accessibilityElementsHidden === true,
     ).length === 1 && accessTitle(f) === unconfirmed();
+  const search = () => inputs(f)[0].props;
   try {
+    search().onFocus();
+    assert.ok(world.focusedField);
     await connection("offline");
     assert.ok(covered(), "offline");
+    assert.equal(world.focusedField, null, "nobody sees what is typed");
+    assert.equal(search().editable, false);
     assert.ok(treeText(f.root).includes(translate("access.offline")));
     await connection("online");
     const before = reads.histories.length;
@@ -946,8 +952,50 @@ test("a check that fails covers the screen, and a later one gives it back", asyn
     await f.reply("MobileWorkspaceAccess", accessData());
     assert.ok(!covered());
     assertLogsKept(f);
+    assert.notEqual(search().editable, false);
+    assert.equal(world.focusedField, null, "only a tap opens the keyboard");
   } finally {
     await f.close();
+  }
+});
+test("a page that is covered leaves the keyboard to a field over it and to another page", async (t) => {
+  evenWaits(t);
+  const app = await openWork(t);
+  const { f } = app;
+  const keepsKeyboard = (field) => {
+    field.props.onFocus();
+    const typing = world.focusedField;
+    assert.ok(typing);
+    return (message) => {
+      assert.equal(world.focusedField, typing, message);
+      assert.notEqual(field.props.editable, false, message);
+    };
+  };
+  try {
+    // The composer is a modal over the Sessions page.
+    const composerKeeps = keepsKeyboard(taskInput(f));
+    await app.poll();
+    await app.outage(31);
+    assert.equal(accessTitle(f), unconfirmed());
+    composerKeeps("over a covered page");
+    await app.poll();
+    await app.say("MobileViewerCapabilities", GRANTED);
+    composerKeeps("over an open one");
+
+    // Status is in front, and Sessions alone cannot be confirmed.
+    await app.back();
+    await app.tab("index");
+    const searchKeeps = keepsKeyboard(
+      inputs(f).find((field) => field.props.testID === "resource-search"),
+    );
+    const partly = grantsWith({ can_operate: "unavailable" });
+    await app.poll();
+    await app.say("MobileViewerCapabilities", { data: partly });
+    assert.equal(f.observed.access.allows("can_view"), true);
+    assert.equal(f.observed.access.allows("can_operate"), false);
+    searchKeeps("before another page");
+  } finally {
+    await app.close();
   }
 });
 test("an unchanged access check renders no consumer; the badge updates and access still expires", async (t) => {

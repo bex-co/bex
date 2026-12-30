@@ -12,7 +12,7 @@ const React = require("react");
 // Before `loadApp`, whose "./config" would also replace rxjs's own.
 require("@apollo/client/react");
 const { expoFetch } = require("../expo-fetch");
-const { focusEffect, nativeText } = require("../load-app");
+const { focusEffect, nativeText, nativeTextInput } = require("../load-app");
 const {
   clearTimers,
   createRoot,
@@ -188,10 +188,7 @@ const adapters = {
     AccessibilityInfo: { announceForAccessibility: () => undefined },
     PanResponder: { create: () => ({ panHandlers: {} }) },
     Modal: "Modal",
-    TextInput: Object.assign((props) => h("TextInput", props), {
-      State: { currentlyFocusedInput: () => null },
-    }),
-    Keyboard: { dismiss: () => world.native.push("keyboard closed") },
+    TextInput: nativeTextInput(world),
     BackHandler: {
       // As on the phone, the newest listener that answers true is the last.
       addEventListener: (_, listener) => {
@@ -644,6 +641,7 @@ async function launch() {
   world.app = {
     useAuth,
     Modal: require("../../src/components/modal").Modal,
+    ...require("../../src/components/text-input"),
     useForegroundPollInterval: require("../../src/common/hooks/use-recovery")
       .useForegroundPollInterval,
     AppLayout: require("../../app/(app)/_layout").default,
@@ -1083,6 +1081,8 @@ const fresh = () => ({
   Screen: undefined,
   Page: undefined,
   type: undefined,
+  /** The field that has the keyboard: see `nativeTextInput`. */
+  focusedField: null,
   server: undefined,
   inFlight: [],
   redraw: undefined,

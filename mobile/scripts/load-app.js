@@ -47,6 +47,28 @@ exports.nativeText = {
   unstable_TextAncestorContext: TextAncestor,
 };
 
+/**
+ * React Native's `TextInput`, as far as the keyboard goes: `onFocus` is the tap
+ * that opens it, and `world.focusedField` the field that has it. A field that is
+ * not editable takes none, and `blur` does nothing to a field without it.
+ */
+exports.nativeTextInput = (world) =>
+  Object.assign(
+    ({ ref, ...props }) => {
+      const [field] = React.useState(() => ({
+        blur: () => {
+          if (world.focusedField === field) world.focusedField = null;
+        },
+      }));
+      React.useImperativeHandle(ref, () => field);
+      const onFocus = () => {
+        if (props.editable !== false) world.focusedField = field;
+      };
+      return React.createElement("TextInput", { ...props, onFocus });
+    },
+    { State: { currentlyFocusedInput: () => world.focusedField } },
+  );
+
 /** Expo Router's `useFocusEffect`, over the test's own `useIsFocused`. */
 exports.focusEffect = (useIsFocused) => (effect) => {
   const focused = useIsFocused();

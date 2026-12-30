@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
-import { BackHandler, Keyboard } from "react-native";
+import { BackHandler } from "react-native";
 import { useNetworkState } from "@/common/apollo/network-state";
 import { RecoveryHoldContext } from "@/common/hooks/use-recovery";
 import { Covered } from "@/components/covered";
@@ -23,8 +23,6 @@ export function SessionCover({ children }: { children: ReactNode }) {
   const held = useContext(RecoveryHoldContext);
   useEffect(() => {
     if (!closed) return;
-    // It would type into the covered field, and suggest words from it.
-    Keyboard.dismiss();
     // Back leaves the app: it must not close a page that nobody sees.
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
       BackHandler.exitApp();

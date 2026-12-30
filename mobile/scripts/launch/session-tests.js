@@ -277,17 +277,22 @@ function Draft() {
     pollInterval: world.app.useForegroundPollInterval(),
   });
   world.type = setText;
+  const { Modal, TextInput } = world.app;
   return h(
     React.Fragment,
     null,
     h("Text", null, `page ${text}`),
     h(
-      world.app.Modal,
+      Modal,
       { onRequestClose: () => world.native.push("closed the modal") },
       h("Text", null, `modal ${text}`),
+      h(TextInput, { value: text }),
     ),
+    h(TextInput, { value: text, autoCorrect: false }),
   );
 }
+/** The modal's field and the page's. */
+const fields = (a) => a.views((node) => node.type === "TextInput");
 const OPEN = "status of tea-b loaded page fix the build modal fix the build";
 const noAnswer = {
   "a 500": () => html(500),
@@ -304,13 +309,22 @@ const clock = (t) => {
   mockClock(t);
   evenWaits(t);
 };
-/** Types on a page, then lets the token end while no refresh is answered. */
-async function closed(t, run, answer = noAnswer["a 500"]) {
+/**
+ * Types on a page, then lets the token end while no refresh is answered.
+ * `typesIn` is the field that has the keyboard then.
+ */
+async function closed(
+  t,
+  run,
+  { answer = noAnswer["a 500"], typesIn = 0 } = {},
+) {
   seed();
   world.Page = Draft;
   await launched(async (a) => {
     await a.finish();
     await React.act(async () => world.type("fix the build"));
+    fields(a)[typesIn].props.onFocus();
+    assert.ok(world.focusedField);
     assert.equal(a.screen(), OPEN);
     t.mock.timers.setTime(Date.now() + HOUR);
     world.server["/token"] = answer;
@@ -364,7 +378,6 @@ test("a closed session covers its pages, asks for a token alone, and opens where
       async (a) => {
         assert.equal(a.screen(), UNANSWERED);
         assert.ok(!a.screens.some((s) => /Restricted|redirect/.test(s)));
-        assert.ok(world.native.includes("keyboard closed"));
         const mounted = world.stackMounts;
         assert.deepEqual(await watch(t, a, 100), [1, 2, 4, 8, 16, 32, 62, 92]);
         assert.deepEqual(
@@ -382,7 +395,41 @@ test("a closed session covers its pages, asks for a token alone, and opens where
         assert.ok(a.count("MobileResourceStatus") > read, "the polls go on");
         assert.equal(a.screen(), OPEN);
       },
-      answer,
+      { answer },
+    );
+});
+test("a closed session takes the keyboard from the field that had it, and nothing is typed into what it covers", async (t) => {
+  clock(t);
+  for (const typesIn of [0, 1])
+    await closed(
+      t,
+      async (a) => {
+        const open = [
+          { value: "fix the build", editable: true, autoCorrect: undefined },
+          { value: "fix the build", editable: true, autoCorrect: false },
+        ];
+        const now = () =>
+          fields(a).map(
+            ({ props: { value, editable = true, autoCorrect } }) => ({
+              value,
+              editable,
+              autoCorrect,
+            }),
+          );
+        assert.equal(world.focusedField, null);
+        now().forEach((field, index) => {
+          assert.equal(field.editable, false);
+          assert.equal(field.value, open[index].value);
+          // Android's keyboard lets go of a field when this changes.
+          assert.notEqual(field.autoCorrect, open[index].autoCorrect);
+        });
+        world.server["/token"] = newServer()["/token"];
+        await a.press(said.retry);
+        await a.finish();
+        assert.deepEqual(now(), open);
+        assert.equal(world.focusedField, null, "only a tap opens it again");
+      },
+      { typesIn },
     );
 });
 test("what a closed session covers is neither seen nor read out, in the app and in a modal", async (t) => {

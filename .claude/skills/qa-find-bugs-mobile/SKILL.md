@@ -166,7 +166,7 @@ Everything here goes over adb, so a locked Mac or an open password dialog does n
 
    `type` says `typed` only when the focused field holds the whole text, which takes up to a minute on a busy Mac. It exits 1 when a part is missing, when it could not look, or when no text field has the focus: tap the field and type again before you call it the app's fault.
 
-   `read` also prints a page that lies behind a cover, such as the app's "Access not confirmed": a screenshot tells which one a person sees. In a Chrome tab opened beside another, `read` can lose the page's fields, and then `type` refuses: run `adb … shell am force-stop com.android.chrome` and open the page again. The kind of tab that the app's sign-in opens did not do this. `read` fails while the screen keeps changing, as a busy live log does: take a screenshot then. **Never run `uiautomator dump` yourself.** It prints the password that Chrome's form holds in plain text, although the screen shows dots; `read` hides it.
+   In a Chrome tab opened beside another, `read` can lose the page's fields, and then `type` refuses: run `adb … shell am force-stop com.android.chrome` and open the page again. The kind of tab that the app's sign-in opens did not do this. `read` fails while the screen keeps changing, as a busy live log does: take a screenshot then. **Never run `uiautomator dump` yourself.** It prints the password that Chrome's form holds in plain text, although the screen shows dots; `read` hides it.
 
    `qa-mobile.py`'s other commands drive the iOS simulator, whatever `QA_ANDROID_SERIAL` says. The largest text is `adb … shell settings put system font_scale 2.0`; TalkBack without a finger is in `mobile/e2e/m9-side-drawer.md`.
 

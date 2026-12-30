@@ -1,9 +1,14 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
+
+/** Whether a cover lies over this part of the screen. */
+export const CoveredContext = createContext(false);
 
 /**
  * Keeps a page mounted, with everything typed and scrolled. While there is a
- * `by`, that covers the page, and nothing of the page is seen or read out.
+ * `by`, that covers the page, and nothing of the page is seen, read out or typed
+ * into (see `TextInput`). A `Modal` of the page has a window of its own over the
+ * cover, and stays as it is.
  */
 export function Covered({
   by,
@@ -13,6 +18,7 @@ export function Covered({
   children: ReactNode;
 }) {
   const covered = Boolean(by);
+  const around = useContext(CoveredContext);
   return (
     <>
       {/* Not collapsable: to add this view later would move the native ones
@@ -24,7 +30,9 @@ export function Covered({
         accessibilityElementsHidden={covered}
         importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
       >
-        {children}
+        <CoveredContext.Provider value={covered || around}>
+          {children}
+        </CoveredContext.Provider>
       </View>
       {covered ? <View style={styles.cover}>{by}</View> : null}
     </>

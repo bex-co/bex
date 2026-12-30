@@ -9,7 +9,12 @@ const React = require("react");
 const { ApolloClient, ApolloLink, InMemoryCache } = require("@apollo/client");
 const { ApolloProvider } = require("@apollo/client/react");
 const { Observable } = require("rxjs");
-const { compileReactNative, focusEffect, nativeText } = require("../load-app");
+const {
+  compileReactNative,
+  focusEffect,
+  nativeText,
+  nativeTextInput,
+} = require("../load-app");
 const {
   createRoot,
   loadApp,
@@ -108,9 +113,7 @@ const adapters = {
     View: "View",
     ...nativeText,
     Pressable: "Pressable",
-    TextInput: Object.assign((props) => h("TextInput", props), {
-      State: { currentlyFocusedInput: () => world.focusedField },
-    }),
+    TextInput: nativeTextInput(world),
     Keyboard: {
       addListener: () => ({ remove: () => undefined }),
       dismiss: () => undefined,
