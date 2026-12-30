@@ -324,8 +324,10 @@ func testHTTPSHoldsTheBody(t *testing.T, tlsBase string, reached <-chan struct{}
 			if resp.StatusCode != http.StatusOK || string(body) != heldEcho || resp.Close {
 				t.Fatalf("%d %q Connection %q; want the app's %q on a kept connection", resp.StatusCode, body, resp.Header.Get("Connection"), heldEcho)
 			}
-			// Render's proxy stamps the request once its body has come.
-			if start, _ := strconv.ParseInt(resp.Header.Get("X-Seen-Request-Start"), 10, 64); start < restAt {
+			// Render's proxy stamps the request once its body has come. The
+			// edge's clock may be a little behind this one; a stamp from before
+			// the body's end is over 500 ms early.
+			if start, _ := strconv.ParseInt(resp.Header.Get("X-Seen-Request-Start"), 10, 64); start < restAt-(100*time.Millisecond).Microseconds() {
 				t.Errorf("X-Request-Start %d names a moment before the body's end was sent (%d)", start, restAt)
 			}
 		})
