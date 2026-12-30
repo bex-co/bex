@@ -70,8 +70,22 @@ func ValidProvider(p string) bool {
 // SecretPath is where a workspace's metrics stream token is kept in OpenBao.
 func SecretPath(workspaceID string) string { return "metrics-streams/" + workspaceID }
 
-// SecretKey is the key of the token inside that entry.
-const SecretKey = "token"
+// SecretKey is the key of the token inside that entry; secretProviderKey and
+// secretURLKey are those of the destination it was saved for.
+const (
+	SecretKey         = "token"
+	secretProviderKey = "provider"
+	secretURLKey      = "url"
+)
+
+// tokenFor reads the token out of the OpenBao entry of a stream that sends to
+// provider at url, as logstreams.TokenFor does for a log stream's endpoint.
+func tokenFor(entry map[string]string, provider, url string) (token string, ok bool) {
+	if savedURL, named := entry[secretURLKey]; named && (savedURL != url || entry[secretProviderKey] != provider) {
+		return "", false
+	}
+	return entry[SecretKey], true
+}
 
 // Store is the Service's seam to the control-plane store; nil means off (503).
 type Store interface {
@@ -111,6 +125,10 @@ func (s *Service) configured() bool { return s.Store != nil && s.Secret != nil }
 
 func unavailable() error {
 	return core.Unavailable("metrics streams are not configured on this platform")
+}
+
+func errDatadogNeedsToken() error {
+	return fmt.Errorf("%w: token (a Datadog organization API key) is required for DATADOG", core.ErrBadRequest)
 }
 
 // CheckURL validates a stream URL: https only, with a public host (the
@@ -226,15 +244,9 @@ func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, erro
 	}
 	url := strings.TrimSpace(rawURL)
 	keep := had && cur.HasToken && provider == cur.Provider && url == cur.URL
-	hasToken := keep
-	switch {
-	case in.Token != nil && *in.Token != "":
-		hasToken = true
-	case !keep:
-		hasToken = false
-	}
-	if provider == ProviderDatadog && !hasToken {
-		return View{}, fmt.Errorf("%w: token (a Datadog organization API key) is required for DATADOG", core.ErrBadRequest)
+	supplied := in.Token != nil && *in.Token != ""
+	if provider == ProviderDatadog && !supplied && !keep {
+		return View{}, errDatadogNeedsToken()
 	}
 	if _, err := CheckURLForm(rawURL); err != nil {
 		return View{}, err
@@ -246,13 +258,21 @@ func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, erro
 	if err != nil {
 		return View{}, err
 	}
+	ctx, cancel := logstreams.SaveContext(ctx)
+	defer cancel()
 	path := SecretPath(ws)
+	keep = keep && !supplied && s.tokenIsFor(ctx, path, provider, url)
+	hasToken := supplied || keep
 	switch {
-	case in.Token != nil && *in.Token != "":
-		if err := s.Secret.Put(ctx, path, map[string]string{SecretKey: *in.Token}); err != nil {
+	case supplied:
+		entry := map[string]string{SecretKey: *in.Token, secretProviderKey: provider, secretURLKey: url}
+		if err := s.Secret.Put(ctx, path, entry); err != nil {
 			return View{}, fmt.Errorf("store metrics stream token: %w", err)
 		}
-	case !keep:
+	case keep:
+	case provider == ProviderDatadog:
+		return View{}, errDatadogNeedsToken()
+	default:
 		if err := s.Secret.Delete(ctx, path); err != nil {
 			return View{}, fmt.Errorf("remove metrics stream token: %w", err)
 		}
@@ -267,6 +287,18 @@ func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, erro
 	}
 	s.RecordAllowedWrite(ctx, verb, core.RelCanManage, ws, "", "")
 	return View{OwnerID: ws, Provider: row.Provider, URL: row.URL, HasToken: row.HasToken}, nil
+}
+
+// tokenIsFor reports whether the token stored at path was saved for provider
+// at url. One that cannot be read is taken to be: a save that changes no
+// destination does not need OpenBao, and the exporter checks the entry itself.
+func (s *Service) tokenIsFor(ctx context.Context, path, provider, url string) bool {
+	entry, err := s.Secret.Get(ctx, path)
+	if err != nil {
+		return true
+	}
+	token, ok := tokenFor(entry, provider, url)
+	return ok && token != ""
 }
 
 // Delete removes the workspace's stream and its token, which stops the export.

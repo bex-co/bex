@@ -220,7 +220,9 @@ func (s *Service) putOwnerFetched(ctx context.Context, ws string, in OwnerInput)
 			}
 		}
 	}
-	hasToken, err := s.writeToken(ctx, ws, OwnerResource, in.Token, had && cur.HasToken && endpoint == cur.Endpoint)
+	ctx, cancel := SaveContext(ctx)
+	defer cancel()
+	hasToken, err := s.writeToken(ctx, ws, OwnerResource, endpoint, in.Token, had && cur.HasToken && endpoint == cur.Endpoint)
 	if err != nil {
 		return OwnerView{}, err
 	}
@@ -248,18 +250,18 @@ func (s *Service) PutOwner(ctx context.Context, ownerID string, in OwnerInput) (
 	return s.putOwnerFetched(ctx, ws, in)
 }
 
-// writeToken stores a supplied token, keeps the stored one when keep holds and
-// none was supplied, and otherwise removes it. It reports whether a token is
-// stored afterwards.
-func (s *Service) writeToken(ctx context.Context, ws, resourceID string, token *string, keep bool) (bool, error) {
+// writeToken stores a supplied token with the endpoint it is for, keeps the
+// stored one when keep holds, none was supplied and it is for endpoint, and
+// otherwise removes it. It reports whether a token is stored afterwards.
+func (s *Service) writeToken(ctx context.Context, ws, resourceID, endpoint string, token *string, keep bool) (bool, error) {
 	path := SecretPath(ws, resourceID)
 	switch {
 	case token != nil && *token != "":
-		if err := s.Secret.Put(ctx, path, map[string]string{SecretKey: *token}); err != nil {
+		if err := s.Secret.Put(ctx, path, map[string]string{SecretKey: *token, secretEndpointKey: endpoint}); err != nil {
 			return false, fmt.Errorf("store log stream token: %w", err)
 		}
 		return true, nil
-	case keep:
+	case keep && s.tokenIsFor(ctx, path, endpoint):
 		return true, nil
 	default:
 		if err := s.Secret.Delete(ctx, path); err != nil {
@@ -267,6 +269,18 @@ func (s *Service) writeToken(ctx context.Context, ws, resourceID string, token *
 		}
 		return false, nil
 	}
+}
+
+// tokenIsFor reports whether the token stored at path was saved for endpoint.
+// One that cannot be read is taken to be: a save that changes no destination
+// does not need OpenBao, and the forwarder checks the entry itself.
+func (s *Service) tokenIsFor(ctx context.Context, path, endpoint string) bool {
+	entry, err := s.Secret.Get(ctx, path)
+	if err != nil {
+		return true
+	}
+	token, ok := TokenFor(entry, endpoint)
+	return ok && token != ""
 }
 
 // DeleteOwner removes the workspace's default stream and its token. Admin
@@ -445,7 +459,9 @@ func (s *Service) putResourceFetched(ctx context.Context, ws, id string, in Reso
 			return ResourceView{}, err
 		}
 	}
-	hasToken, err := s.writeToken(ctx, ws, id, in.Token, had && cur.HasToken && endpoint != "" && endpoint == cur.Endpoint)
+	ctx, cancel := SaveContext(ctx)
+	defer cancel()
+	hasToken, err := s.writeToken(ctx, ws, id, endpoint, in.Token, had && cur.HasToken && endpoint != "" && endpoint == cur.Endpoint)
 	if err != nil {
 		return ResourceView{}, err
 	}

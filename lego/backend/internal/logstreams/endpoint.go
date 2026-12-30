@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/types/netutil"
@@ -56,8 +57,32 @@ func SecretPath(workspaceID, resourceID string) string {
 	return "log-streams/" + workspaceID + "/" + resourceID
 }
 
-// SecretKey is the key of the token inside that entry.
-const SecretKey = "token"
+// SecretKey is the key of the token inside that entry, and secretEndpointKey
+// that of the endpoint it was saved for.
+const (
+	SecretKey         = "token"
+	secretEndpointKey = "endpoint"
+)
+
+// TokenFor reads the token out of the OpenBao entry of a stream that sends to
+// endpoint, "" when the entry holds none. ok is false for an entry saved for
+// another endpoint: a save writes the entry and then the row, so a reader can
+// find one without the other (ADR129 D4). An entry that names no endpoint was
+// written before entries did, and is the stream's. The key's presence says
+// so, not its value: a default may store a token with an empty endpoint.
+func TokenFor(entry map[string]string, endpoint string) (token string, ok bool) {
+	if savedFor, named := entry[secretEndpointKey]; named && savedFor != endpoint {
+		return "", false
+	}
+	return entry[SecretKey], true
+}
+
+// SaveContext is what a stream's save writes its token, its row and its audit
+// row on. It outlives the request, so a caller who leaves midway does not
+// leave one without the others, and it ends by itself.
+func SaveContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+}
 
 // Resolver answers a host's addresses; net.DefaultResolver in production.
 type Resolver func(ctx context.Context, host string) ([]net.IP, error)

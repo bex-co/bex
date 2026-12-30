@@ -104,7 +104,7 @@ type Forwarder struct {
 	dir     Directory
 	senders map[string]*Sender
 	pollers map[string]context.CancelFunc
-	tokens  map[string]string // last good token by SecretPath, kept through an OpenBao outage
+	tokens  map[string]lastToken // by SecretPath, kept through an OpenBao outage
 	wg      sync.WaitGroup
 	once    sync.Once
 }
@@ -120,6 +120,10 @@ type override struct {
 	drop bool
 	spec Spec
 }
+
+// lastToken is the last token read for a stream, and the endpoint of the row
+// it was read for: it goes to no other.
+type lastToken struct{ endpoint, token string }
 
 func (f *Forwarder) now() time.Time {
 	if f.Now != nil {
@@ -190,11 +194,11 @@ func (f *Forwarder) Sync(ctx context.Context) {
 	}
 	plan := map[string]*workspacePlan{}
 	wanted := map[string]Spec{}
-	live := map[string]string{}
+	live := map[string]lastToken{}
 	for _, r := range rows {
-		spec := Spec{Workspace: r.WorkspaceID, Endpoint: r.Endpoint}
+		spec, held := Spec{Workspace: r.WorkspaceID, Endpoint: r.Endpoint}, false
 		if r.HasToken {
-			spec.Token = f.token(ctx, r.WorkspaceID, r.ResourceID, live)
+			spec.Token, held = f.token(ctx, r, live)
 		}
 		p := plan[r.WorkspaceID]
 		if p == nil {
@@ -203,11 +207,13 @@ func (f *Forwarder) Sync(ctx context.Context) {
 		}
 		switch {
 		case r.ResourceID == logstreams.OwnerResource:
-			if Deliverable(r.Endpoint) {
+			if Deliverable(r.Endpoint) && !held {
 				p.def = &spec
 				wanted[spec.key()] = spec
 			}
-		case r.Setting == logstreams.SettingDrop:
+		case r.Setting == logstreams.SettingDrop || held:
+			// A held override stays in the plan: without one its lines would
+			// follow the default.
 			p.overrides[r.ResourceID] = override{drop: true}
 		case Deliverable(r.Endpoint):
 			p.overrides[r.ResourceID] = override{spec: spec}
@@ -266,20 +272,34 @@ func (p *workspacePlan) streams() bool {
 	return false
 }
 
-// token reads a stream's token, keeping the last good one when OpenBao fails.
-func (f *Forwarder) token(ctx context.Context, ws, resourceID string, live map[string]string) string {
-	path := logstreams.SecretPath(ws, resourceID)
-	data, err := f.Tokens.Get(ctx, path)
-	if err != nil {
-		f.Metrics.sourceError("tokens")
-		f.mu.RLock()
-		prev := f.tokens[path]
-		f.mu.RUnlock()
-		live[path] = prev
-		return prev
+// token reads a stream's token. While OpenBao fails, or holds a token saved
+// for another endpoint, that is the last one read for this row's endpoint;
+// with none, held says to send the stream nothing until its own can be read.
+// A forwarder that has read no token since it started, because OpenBao is
+// down, sends the lines without one.
+func (f *Forwarder) token(ctx context.Context, r store.LogStreamSetting, live map[string]lastToken) (token string, held bool) {
+	path := logstreams.SecretPath(r.WorkspaceID, r.ResourceID)
+	entry, err := f.Tokens.Get(ctx, path)
+	if err == nil {
+		if token, ok := logstreams.TokenFor(entry, r.Endpoint); ok {
+			live[path] = lastToken{r.Endpoint, token}
+			return token, false
+		}
 	}
-	live[path] = data[logstreams.SecretKey]
-	return live[path]
+	f.Metrics.sourceError("tokens")
+	f.mu.RLock()
+	last, read := f.tokens[path]
+	f.mu.RUnlock()
+	if err != nil && !read {
+		return "", false
+	}
+	// Kept when held too, so the stream stays held if OpenBao fails next.
+	live[path] = last
+	if last.endpoint != r.Endpoint {
+		log.Printf("log-forwarder: %s: no token for the stream's endpoint, sending it nothing", path)
+		return "", true
+	}
+	return last.token, false
 }
 
 // reader is how far one workspace's lines have been read: a cursor for each of

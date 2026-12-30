@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -129,8 +130,16 @@ type Exporter struct {
 
 	startedAt time.Time
 	locks     lockTotals
-	mu        sync.Mutex        // guards tokens
-	tokens    map[string]string // last good token by workspace, kept through an OpenBao outage
+	mu        sync.Mutex             // guards tokens
+	tokens    map[destination]string // last good token, kept through an OpenBao outage
+}
+
+// destination is where a stream sends. The last good tokens are kept by it, so
+// one read for a destination goes to no other.
+type destination struct{ workspace, provider, url string }
+
+func destinationOf(r store.MetricsStreamSetting) destination {
+	return destination{r.WorkspaceID, r.Provider, r.URL}
 }
 
 // ExporterMetrics are the exporter's delivery counters. Labels are bounded
@@ -201,6 +210,7 @@ func (e *Exporter) Tick(ctx context.Context) {
 		log.Printf("metrics-exporter: read settings: %v", err)
 		return
 	}
+	e.forgetTokens(rows)
 	var wg sync.WaitGroup
 	for _, row := range rows {
 		wg.Add(1)
@@ -214,23 +224,42 @@ func (e *Exporter) Tick(ctx context.Context) {
 	wg.Wait()
 }
 
+// forgetTokens drops the last good token of every destination that rows no
+// longer send a token to.
+func (e *Exporter) forgetTokens(rows []store.MetricsStreamSetting) {
+	live := map[destination]bool{}
+	for _, r := range rows {
+		live[destinationOf(r)] = r.HasToken
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	maps.DeleteFunc(e.tokens, func(d destination, _ string) bool { return !live[d] })
+}
+
+// token reads a stream's token. While OpenBao fails, or holds a token saved
+// for another destination, that is the last one read for this row's; with
+// none, it is an error and the stream is sent nothing.
 func (e *Exporter) token(ctx context.Context, row store.MetricsStreamSetting) (string, error) {
 	if !row.HasToken {
 		return "", nil
 	}
 	// Read before locking: every workspace's push reads its token at once, and
 	// a slow OpenBao must not make each wait for the ones before it.
-	data, err := e.Tokens.Get(ctx, SecretPath(row.WorkspaceID))
+	entry, err := e.Tokens.Get(ctx, SecretPath(row.WorkspaceID))
+	token, own := tokenFor(entry, row.Provider, row.URL)
+	if err == nil && !own {
+		err = errors.New("the stored token is for another destination")
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if err == nil && data[SecretKey] != "" {
+	if err == nil && token != "" {
 		if e.tokens == nil {
-			e.tokens = map[string]string{}
+			e.tokens = map[destination]string{}
 		}
-		e.tokens[row.WorkspaceID] = data[SecretKey]
-		return data[SecretKey], nil
+		e.tokens[destinationOf(row)] = token
+		return token, nil
 	}
-	if last, ok := e.tokens[row.WorkspaceID]; ok && err != nil {
+	if last, ok := e.tokens[destinationOf(row)]; ok && err != nil {
 		return last, nil
 	}
 	e.Metrics.failure("token")
