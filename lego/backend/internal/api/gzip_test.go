@@ -224,6 +224,15 @@ func TestClientAcceptsGzip(t *testing.T) {
 		"deflate":           false,
 		"x-gzip":            false,
 		" gzip ;q=1.0":      true,
+		"gzip;q=0.5":        true,
+		// An explicit q=0 refusal is honored, and a duplicate entry
+		// cannot override it.
+		"gzip;q=0":       false,
+		"gzip;q=0, br":   false,
+		"gzip, gzip;q=0": false,
+		"gzip;q=0, gzip": false,
+		"gzip;q=0;q=1":   false,
+		"gzip;q=bogus":   false,
 	}
 	for header, want := range cases {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -233,6 +242,11 @@ func TestClientAcceptsGzip(t *testing.T) {
 		if got := clientAcceptsGzip(r); got != want {
 			t.Errorf("clientAcceptsGzip(%q) = %v, want %v", header, got, want)
 		}
+	}
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header["Accept-Encoding"] = []string{"gzip;q=0", "gzip"}
+	if clientAcceptsGzip(r) {
+		t.Errorf("clientAcceptsGzip(gzip refused on one line, offered bare on the next) = true, want false")
 	}
 }
 

@@ -903,6 +903,12 @@ func TestNegotiateCoding(t *testing.T) {
 		"*": "", "*;q=0.5": "", "br;q=0, *": "", "gzip;q=0, *": "", "identity, *": "",
 		"*;q=0": "", "br;q=": "", "br;q=NaN": "", "br;q=-1": "", "gzip;q=NaN": "", "brotli": "",
 		"br;q=0, gzip;q=0": "", "gzip;q=0, deflate": "",
+		// A duplicate entry cannot override an explicit refusal: repeated
+		// codings (and repeated q parameters) take the conservative
+		// minimum weight, as the edgecache sibling reads them.
+		"br;q=0, br": "", "br, br;q=0": "", "br;q=0, br, gzip": "gzip",
+		"gzip;q=0, gzip": "", "br;q=1;q=0": "", "br;q=0;q=1": "",
+		"br;q=0.5, br;q=0.9, gzip;q=0.7": "gzip",
 	} {
 		if got := negotiateCoding(http.Header{"Accept-Encoding": {offer}}); got != want {
 			t.Errorf("negotiateCoding(%q) = %q, want %q", offer, got, want)
@@ -913,6 +919,9 @@ func TestNegotiateCoding(t *testing.T) {
 	}
 	if got := negotiateCoding(http.Header{"Accept-Encoding": {"gzip", "br"}}); got != "br" {
 		t.Errorf("br offered on a second Accept-Encoding line = %q, want br", got)
+	}
+	if got := negotiateCoding(http.Header{"Accept-Encoding": {"br;q=0", "br"}}); got != "" {
+		t.Errorf("br refused on one line and offered bare on the next = %q, want identity", got)
 	}
 }
 

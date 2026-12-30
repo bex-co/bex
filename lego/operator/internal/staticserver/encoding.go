@@ -186,16 +186,19 @@ func compressionOf(contentType string) compression {
 // whatever it says of any coding (captured 2026-12-29 on vue and hugo
 // .onrender.com, w8-routine/557). An unparseable weight counts as zero, so a
 // malformed offer gets the always-acceptable identity representation.
+// Duplicate entries take the conservative minimum weight, as the edgecache
+// sibling reads them, so an explicit q=0 refusal is never overridden by a
+// later bare repetition of the coding.
 func negotiateCoding(header http.Header) string {
-	var brQ, gzipQ float64
+	brQ, gzipQ := -1.0, -1.0
 	for _, line := range header.Values("Accept-Encoding") {
 		for member := range strings.SplitSeq(line, ",") {
 			coding, params, _ := strings.Cut(member, ";")
 			switch strings.ToLower(strings.TrimSpace(coding)) {
 			case codingBrotli:
-				brQ = qvalue(params)
+				brQ = minQ(brQ, qvalue(params))
 			case codingGzip, "x-gzip":
-				gzipQ = qvalue(params)
+				gzipQ = minQ(gzipQ, qvalue(params))
 			}
 		}
 	}
@@ -209,20 +212,31 @@ func negotiateCoding(header http.Header) string {
 }
 
 // qvalue extracts the weight from an Accept-Encoding member's parameters:
-// 1 when absent, 0 when malformed or out of range.
+// 1 when absent, 0 when malformed or out of range. Repeated q parameters
+// take the conservative minimum, as the edgecache sibling reads them.
 func qvalue(params string) float64 {
+	q := 1.0
 	for param := range strings.SplitSeq(params, ";") {
 		name, value, _ := strings.Cut(param, "=")
 		if !strings.EqualFold(strings.TrimSpace(name), "q") {
 			continue
 		}
-		q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		if err != nil || !(q >= 0 && q <= 1) {
+		v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if err != nil || !(v >= 0 && v <= 1) {
 			return 0
 		}
+		q = min(q, v)
+	}
+	return q
+}
+
+// minQ is the conservative minimum of a coding's weights so far (negatives
+// mean unseen) and its latest entry's weight.
+func minQ(seen, q float64) float64 {
+	if seen < 0 || q < seen {
 		return q
 	}
-	return 1
+	return seen
 }
 
 // varyAcceptEncoding records that the file response being prepared in hdr

@@ -26,6 +26,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -74,17 +75,46 @@ func gzipHandler(next http.Handler, varyOnCompress bool) http.Handler {
 	})
 }
 
-// clientAcceptsGzip reports whether the request's Accept-Encoding lists gzip
-// (ignoring any q-value; a q=0 refusal is rare and the cost of honoring the
-// coarse check is nil).
+// clientAcceptsGzip reports whether the request's Accept-Encoding lists
+// gzip with a non-zero weight. An explicit q=0 refusal is honored:
+// duplicate entries (and repeated q parameters) take the conservative
+// minimum weight, as the edge tiers read them, so a later bare repetition
+// cannot override a refusal. A malformed weight counts as zero.
 func clientAcceptsGzip(r *http.Request) bool {
-	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
-		token := strings.TrimSpace(strings.SplitN(part, ";", 2)[0])
-		if strings.EqualFold(token, "gzip") {
-			return true
+	q := -1.0
+	for _, line := range r.Header.Values("Accept-Encoding") {
+		for _, part := range strings.Split(line, ",") {
+			token, params, _ := strings.Cut(part, ";")
+			if !strings.EqualFold(strings.TrimSpace(token), "gzip") {
+				continue
+			}
+			if v := gzipQValue(params); q < 0 || v < q {
+				q = v
+			}
 		}
 	}
-	return false
+	return q > 0
+}
+
+// gzipQValue extracts the weight from one gzip entry's parameters: 1 when
+// absent, 0 when malformed or out of range; repeated q parameters take the
+// conservative minimum.
+func gzipQValue(params string) float64 {
+	q := 1.0
+	for _, param := range strings.Split(params, ";") {
+		name, value, _ := strings.Cut(param, "=")
+		if !strings.EqualFold(strings.TrimSpace(name), "q") {
+			continue
+		}
+		v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if err != nil || !(v >= 0 && v <= 1) {
+			return 0
+		}
+		if v < q {
+			q = v
+		}
+	}
+	return q
 }
 
 func statusForbidsBody(code int) bool {
