@@ -603,6 +603,58 @@ func TestBuildReachFollowsTheEnvironmentsBoundary(t *testing.T) {
 	}
 }
 
+// kpack builds get no build reach: neither half of a grant selects a pod that
+// carries kpack's build label, and both select the App's own build.
+func TestBuildReachSelectsNoKpackBuildPod(t *testing.T) {
+	ctx := context.Background()
+	app := reachApp("web", wsA)
+	svc := reachService("api", wsA, appv1alpha1.TypePrivateService, "starter")
+	r, cl := reachReconciler(t, app, svc)
+	if err := r.reconcileBuildReach(ctx, app, reachBuildNs, true); err != nil {
+		t.Fatal(err)
+	}
+	policies := listPolicies(t, cl)
+	ours := buildPod(app)
+	kpacks := endpoint{ns: ours.ns, labels: maps.Clone(ours.labels)}
+	kpacks.labels["kpack.io/build"] = "web-build-1"
+
+	postgres := endpoint{ns: wsA, labels: map[string]string{cnpgClusterLabel: "dpg-one", labelWorkspace: wsA}}
+	for _, tc := range []struct {
+		name string
+		dst  endpoint
+		port int
+	}{
+		{"Postgres", postgres, pgPort},
+		{"private service", servingPod(svc), 8080},
+	} {
+		if !policyAllows(t, policies, ours, tc.dst, tc.port) {
+			t.Errorf("the App's build must reach its workspace's %s", tc.name)
+		}
+		if policyAllows(t, policies, kpacks, tc.dst, tc.port) {
+			t.Errorf("a kpack build pod must not reach the workspace's %s", tc.name)
+		}
+	}
+
+	// Each half holds on its own.
+	selects := func(np networkingv1.NetworkPolicy, src endpoint) bool {
+		if np.Namespace == reachBuildNs {
+			return selectorMatches(t, np.Spec.PodSelector, src.labels)
+		}
+		return peerMatches(t, np.Spec.Ingress[0].From[0], np.Namespace, src)
+	}
+	if len(policies) != 3 {
+		t.Fatalf("got %d policies, want the egress half and two ingress halves", len(policies))
+	}
+	for _, np := range policies {
+		if !selects(np, ours) {
+			t.Errorf("%s/%s does not select the App's build", np.Namespace, np.Name)
+		}
+		if selects(np, kpacks) {
+			t.Errorf("%s/%s selects a kpack build pod", np.Namespace, np.Name)
+		}
+	}
+}
+
 // NotIn with no values is invalid, so a workspace with nothing isolated gets no
 // such clause, and an environment isolated through any one kind of resource is
 // excluded.

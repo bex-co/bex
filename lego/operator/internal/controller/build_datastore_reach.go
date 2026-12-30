@@ -525,7 +525,7 @@ func (r *AppReconciler) reconcileBuildReach(ctx context.Context, app *appv1alpha
 		return err
 	}
 	targets := buildReachTargets(app, exclusions)
-	sources := build.AppBuildPodLabels(app.Name, string(app.UID), app.Labels[labelWorkspace])
+	sources := build.AppBuildPodSelector(app.Name, string(app.UID), app.Labels[labelWorkspace])
 	grants := []buildReachGrant{{ingress: buildIngressPolicyName(app.Name), targets: targets, ports: buildReachPorts()}}
 	if len(services) > 0 {
 		grants = append(grants, buildReachGrant{ingress: buildServiceIngressPolicyName(app.Name),
@@ -549,7 +549,7 @@ func (r *AppReconciler) reconcileBuildReach(ctx context.Context, app *appv1alpha
 			})
 		}
 		egress.Spec = networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchLabels: sources},
+			PodSelector: sources,
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
 			Egress:      rules,
 		}
@@ -568,7 +568,7 @@ func (r *AppReconciler) reconcileBuildReach(ctx context.Context, app *appv1alpha
 				Ingress: []networkingv1.NetworkPolicyIngressRule{{
 					From: []networkingv1.NetworkPolicyPeer{{
 						NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{corev1.LabelMetadataName: buildNs}},
-						PodSelector:       &metav1.LabelSelector{MatchLabels: sources},
+						PodSelector:       &sources,
 					}},
 					Ports: g.ports,
 				}},

@@ -3254,17 +3254,23 @@ func AppBuildSelector(name, appUID string) client.MatchingLabels {
 	return sel
 }
 
-// AppBuildPodLabels are the labels that select exactly one App lifetime's build
-// pods in its workspace (w8/m129): the App's name and globally-unique UID, the
-// build component, and the owning workspace. All four are operator-authored on
-// the pod template (buildLabels); a tenant can set none of them, so a network
-// policy keyed on this set cannot be widened by tenant input.
-func AppBuildPodLabels(name, appUID, workspace string) map[string]string {
-	return map[string]string{
-		appv1alpha1.LabelBuild:   name,
-		execution.LabelAppUID:    appUID,
-		execution.LabelComponent: buildComponent,
-		execution.LabelWorkspace: workspace,
+// AppBuildPodSelector selects exactly one App lifetime's native and Dockerfile
+// build pods in its workspace (w8/m129): the App's name and globally-unique UID,
+// the build component, and the owning workspace. All four are operator-authored
+// on the pod template (buildLabels); a tenant can set none of them, so a network
+// policy keyed on this set cannot be widened by tenant input. kpack's build pods
+// are never selected: a buildpack build gets no build reach (w1/121).
+func AppBuildPodSelector(name, appUID, workspace string) metav1.LabelSelector {
+	return metav1.LabelSelector{
+		MatchLabels: map[string]string{
+			appv1alpha1.LabelBuild:   name,
+			execution.LabelAppUID:    appUID,
+			execution.LabelComponent: buildComponent,
+			execution.LabelWorkspace: workspace,
+		},
+		MatchExpressions: []metav1.LabelSelectorRequirement{{
+			Key: kpackBuildLabel, Operator: metav1.LabelSelectorOpDoesNotExist,
+		}},
 	}
 }
 

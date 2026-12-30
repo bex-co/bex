@@ -45,6 +45,9 @@ const (
 	kpackSucceededCondition   = "Succeeded"
 	kpackServiceAccountPrefix = "bex-kpack-"
 	kpackPurposeLabel         = "app.bex.co/kpack-purpose"
+	// kpackBuildLabel is on every pod kpack creates; the bex-kpack-build-pods
+	// admission policy requires it.
+	kpackBuildLabel = "kpack.io/build"
 )
 
 var (
