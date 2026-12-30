@@ -72,6 +72,17 @@ func TestUnsafeOriginIPSpecialPurposeRanges(t *testing.T) {
 		"2001:db8::1",       // documentation
 		"2002:a00:1::",      // 6to4 embedding 10.0.0.1
 		"::ffff:198.18.0.1", // IPv4-mapped form of a blocked range
+		"192.88.99.1",       // 6to4 relay anycast
+		"::a00:1",           // IPv4-compatible form of 10.0.0.1
+		"::ffff:0:a00:1",    // IPv4-translated (SIIT) form of 10.0.0.1
+		"64:ff9b:1::a00:1",  // local-use NAT64 embedding 10.0.0.1
+		"64:ff9b:1:ffff::1", // local-use NAT64 (upper end of the /48)
+		"2001:2::1",         // benchmarking
+		"3fff::1",           // documentation
+		"3fff:fff:ffff::1",  // documentation (upper end of the /20)
+		"5f00::1",           // SRv6 segment identifiers
+		"fec0::1",           // site-local
+		"feff::1",           // site-local (upper end of the /10)
 	}
 	for _, raw := range blocked {
 		ip := net.ParseIP(raw)
@@ -87,6 +98,9 @@ func TestUnsafeOriginIPSpecialPurposeRanges(t *testing.T) {
 		"1.0.0.1", "192.0.1.1", "192.0.3.1", "198.17.255.255", "198.20.0.1",
 		"198.51.101.1", "203.0.114.1", "223.255.255.255",
 		"2001:db9::1", "2003::1", "2606:4700::1111",
+		"192.88.98.255", "192.88.100.1", "::ffff:1.1.1.1", "::1:0:0:1",
+		"::fffe:0:0:1", "::ffff:1:0:1", "64:ff9b:2::1", "2001:2:1::1",
+		"3ffe::1", "3fff:1000::1", "5eff::1", "5f01::1",
 	} {
 		ip := net.ParseIP(raw)
 		if ip == nil {
@@ -210,7 +224,8 @@ func TestWebhookDashboardVectors(t *testing.T) {
 	for _, raw := range []string{
 		"127.255.255.254", "172.31.255.255", "100.64.0.1", "198.18.0.1", "224.0.0.1",
 		"255.255.255.255", "::", "ff02::1", "fd00::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1",
-		"64:ff9b::7f00:1",
+		"64:ff9b::7f00:1", "192.88.99.1", "::7f00:1", "::ffff:0:7f00:1", "64:ff9b:1::7f00:1",
+		"2001:2::1", "3fff::1", "5f00::1", "fec0::1",
 	} {
 		if ip := net.ParseIP(raw); ip == nil || !netutil.UnsafeOriginIP(ip) {
 			t.Errorf("UnsafeOriginIP(%s) = false; the form flags it", raw)
@@ -218,6 +233,7 @@ func TestWebhookDashboardVectors(t *testing.T) {
 	}
 	for _, raw := range []string{
 		"8.8.8.8", "172.15.0.1", "172.32.0.1", "100.63.255.255", "11.0.0.1", "2606:4700::1111", "::ffff:8.8.8.8",
+		"192.88.100.1", "64:ff9b:2::1", "2001:2:1::1", "3fff:1000::1", "5f01::1",
 	} {
 		if ip := net.ParseIP(raw); ip == nil || netutil.UnsafeOriginIP(ip) {
 			t.Errorf("UnsafeOriginIP(%s) = true; the form accepts it", raw)

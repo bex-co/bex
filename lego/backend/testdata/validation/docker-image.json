@@ -45,6 +45,7 @@
   {"input": "10.0.0.1/app", "valid": false},
   {"input": "172.16.0.1/app", "valid": false},
   {"input": "192.168.1.1:5000/app", "valid": false},
+  {"input": "192.88.99.1/app", "valid": false, "why": "the deprecated 6to4 relay range"},
   {"input": "100.64.0.1/app", "valid": false, "why": "CGNAT"},
   {"input": "169.254.169.254/app", "valid": false, "why": "the instance metadata address"},
   {"input": "0.0.0.0/app", "valid": false},

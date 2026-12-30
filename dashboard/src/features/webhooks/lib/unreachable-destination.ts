@@ -32,6 +32,7 @@ const V4_PREFIXES: Array<[string, number]> = [
   ["172.16.0.0", 12],
   ["192.0.0.0", 24],
   ["192.0.2.0", 24],
+  ["192.88.99.0", 24],
   ["192.168.0.0", 16],
   ["198.18.0.0", 15],
   ["198.51.100.0", 24],
@@ -95,14 +96,20 @@ function parseV6(host: string): number[] | null {
 function unsafeV6(groups: number[]): boolean {
   const [a, b, c, d, e, f, g, h] = groups;
   const zeros = (...xs: number[]) => xs.every((x) => x === 0);
-  if (zeros(a, b, c, d, e, f, g) && (h === 0 || h === 1)) return true; // :: and ::1
+  if (zeros(a, b, c, d, e, f)) return true; // ::/96, with :: and ::1
+  if (zeros(a, b, c, d, f) && e === 0xffff) return true; // ::ffff:0:0:0/96 SIIT
   if ((a & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((a & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local
   if ((a & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
   if ((a & 0xff00) === 0xff00) return true; // ff00::/8 multicast
   if (a === 0x64 && b === 0xff9b && zeros(c, d, e, f)) return true; // 64:ff9b::/96 NAT64
+  if (a === 0x64 && b === 0xff9b && c === 1) return true; // 64:ff9b:1::/48 local-use NAT64
   if (a === 0x100 && zeros(b, c, d)) return true; // 100::/64 discard-only
   if (a === 0x2001 && b === 0) return true; // 2001::/32 Teredo
+  if (a === 0x2001 && b === 2 && c === 0) return true; // 2001:2::/48 benchmarking
   if (a === 0x2001 && b === 0xdb8) return true; // documentation
+  if (a === 0x3fff && b < 0x1000) return true; // 3fff::/20 documentation
+  if (a === 0x5f00) return true; // 5f00::/16 SRv6
   if (a === 0x2002) return true; // 6to4
   // An IPv4-mapped answer is judged as the IPv4 address it carries.
   if (zeros(a, b, c, d, e) && f === 0xffff) {

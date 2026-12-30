@@ -106,6 +106,7 @@ function isUnsafeIPv4(a: number, b: number, c: number): boolean {
   if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / metadata
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 private
   if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24, 192.0.2.0/24
+  if (a === 192 && b === 88 && c === 99) return true; // 192.88.99.0/24 6to4 relay
   if (a === 192 && b === 168) return true; // 192.168.0.0/16 private
   if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmarking
   if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 TEST-NET-2
@@ -152,22 +153,26 @@ function parseCanonicalIPv6(raw: string): number[] | null {
 
 // Mirrors lego/types/netutil/ssrf.go UnsafeOriginIP for canonical IPv6.
 function isUnsafeIPv6(g: number[]): boolean {
-  const zero0to4 =
-    g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
-  // Unspecified (::) and loopback (::1).
-  if (zero0to4 && g[5] === 0 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) {
-    return true;
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0) {
+    // IPv4-compatible ::/96, with unspecified (::) and loopback (::1).
+    if (g[4] === 0 && g[5] === 0) return true;
+    // IPv4-translated ::ffff:0:0:0/96 (SIIT).
+    if (g[4] === 0xffff && g[5] === 0) return true;
+    // IPv4-mapped ::ffff:0:0/96.
+    if (g[4] === 0 && g[5] === 0xffff) {
+      return isUnsafeIPv4(g[6] >> 8, g[6] & 0xff, g[7] >> 8);
+    }
   }
-  // IPv4-mapped IPv6 (::ffff:0:0/96).
-  if (zero0to4 && g[5] === 0xffff) {
-    return isUnsafeIPv4(g[6] >> 8, g[6] & 0xff, g[7] >> 8);
-  }
-  // Unique local fc00::/7, link-local unicast fe80::/10, multicast ff00::/8.
+  // Unique local fc00::/7, link-local unicast fe80::/10, site-local fec0::/10,
+  // multicast ff00::/8.
   if ((g[0] & 0xfe00) === 0xfc00) return true;
   if ((g[0] & 0xffc0) === 0xfe80) return true;
+  if ((g[0] & 0xffc0) === 0xfec0) return true;
   if ((g[0] & 0xff00) === 0xff00) return true;
-  // Special-purpose prefixes: 64:ff9b::/96 (NAT64), 100::/64 (discard),
-  // 2001::/32 (Teredo), 2001:db8::/32 (docs), 2002::/16 (6to4).
+  // Special-purpose prefixes: 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64),
+  // 100::/64 (discard), 2001::/32 (Teredo), 2001:2::/48 (benchmarking),
+  // 2001:db8::/32 and 3fff::/20 (docs), 2002::/16 (6to4), 5f00::/16 (SRv6).
+  if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 1) return true;
   if (
     g[0] === 0x0064 &&
     g[1] === 0xff9b &&
@@ -180,7 +185,10 @@ function isUnsafeIPv6(g: number[]): boolean {
   }
   if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
   if (g[0] === 0x2001 && (g[1] === 0x0000 || g[1] === 0x0db8)) return true;
+  if (g[0] === 0x2001 && g[1] === 2 && g[2] === 0) return true;
   if (g[0] === 0x2002) return true;
+  if (g[0] === 0x3fff && g[1] < 0x1000) return true;
+  if (g[0] === 0x5f00) return true;
   return false;
 }
 

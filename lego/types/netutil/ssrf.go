@@ -54,21 +54,33 @@ func mustPrefix(cidr string) net.IPNet {
 // Teredo / 6to4) can embed a private IPv4 target inside a "public-looking"
 // v6 answer. Kept deliberately separate from egressmeter's nonPublicPrefixes:
 // that list decides what traffic is NOT BILLED, this one decides what may
-// not be dialled — changing one must never silently change the other.
+// not be dialled — changing one must never silently change the other. The SSH
+// gateway's proxies refuse the same ranges from a list of their own: add a
+// range to both, with a sample in TestRefusedAddressListsAgree
+// (lego/backend/internal/sshgateway). The dashboard's forms mirror this list
+// too (static-rule-validation.ts, unreachable-destination.ts).
 var specialPurposePrefixes = []net.IPNet{
 	mustPrefix("0.0.0.0/8"),       // "this network" (IsUnspecified matches only 0.0.0.0 itself)
 	mustPrefix("100.64.0.0/10"),   // RFC 6598 shared CGNAT space
 	mustPrefix("192.0.0.0/24"),    // IETF protocol assignments
 	mustPrefix("192.0.2.0/24"),    // TEST-NET-1
+	mustPrefix("192.88.99.0/24"),  // 6to4 relay anycast (deprecated)
 	mustPrefix("198.18.0.0/15"),   // benchmarking
 	mustPrefix("198.51.100.0/24"), // TEST-NET-2
 	mustPrefix("203.0.113.0/24"),  // TEST-NET-3
 	mustPrefix("240.0.0.0/4"),     // reserved, incl. 255.255.255.255 broadcast
+	mustPrefix("::/96"),           // IPv4-compatible (deprecated, embeds an IPv4 target)
+	mustPrefix("::ffff:0:0:0/96"), // IPv4-translated (SIIT, embeds an IPv4 target)
 	mustPrefix("64:ff9b::/96"),    // NAT64 well-known prefix (embeds an IPv4 target)
+	mustPrefix("64:ff9b:1::/48"),  // NAT64 local-use prefix (embeds an IPv4 target)
 	mustPrefix("100::/64"),        // discard-only
 	mustPrefix("2001::/32"),       // Teredo (embeds an IPv4 target)
+	mustPrefix("2001:2::/48"),     // benchmarking
 	mustPrefix("2001:db8::/32"),   // documentation
 	mustPrefix("2002::/16"),       // 6to4 (embeds an IPv4 target)
+	mustPrefix("3fff::/20"),       // documentation
+	mustPrefix("5f00::/16"),       // SRv6 segment identifiers
+	mustPrefix("fec0::/10"),       // site-local (deprecated)
 }
 
 // UnsafeOriginIP reports whether ip must not be dialled as an outbound webhook
