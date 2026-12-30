@@ -10,7 +10,7 @@ import {
   viewerCapabilities,
 } from "@/test/mocks/capabilities";
 import { UnsavedChangesProvider } from "@/common/providers/unsaved-changes-provider";
-import { press } from "@/test/press";
+import { leaveDisabled, press } from "@/test/press";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => {
   const actual =
@@ -1759,5 +1759,38 @@ describe("DiskSection: where the keyboard goes (w3-routine/327)", () => {
     await user.type(dialog.getByRole("textbox"), "sudo delete disk /var/data");
     await press(user, dialog.getByRole("button", { name: /delete disk/i }));
     await waitFor(() => expect(button("Add Disk")).toHaveFocus());
+  });
+
+  it("a refused delete goes back to Delete disk (w3-routine/331)", async () => {
+    const user = userEvent.setup();
+    mockUseDisk.mockReturnValue(attached);
+    let refuse: () => void = () => undefined;
+    mockDeleteDisk.mockImplementation(() => {
+      mockBusy.mockReturnValue(true);
+      return new Promise<boolean>((resolve) => {
+        refuse = () => {
+          mockBusy.mockReturnValue(false);
+          resolve(false);
+        };
+      });
+    });
+    const section = () => (
+      <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />
+    );
+    const { rerender } = render(section());
+
+    await press(user, button("Delete disk"));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    await user.type(
+      dialog.getByRole("textbox"),
+      "sudo delete disk /var/data{Enter}",
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    rerender(section());
+    leaveDisabled();
+    expect(document.body).toHaveFocus();
+    await act(async () => refuse());
+    rerender(section());
+    expect(button("Delete disk")).toHaveFocus();
   });
 });

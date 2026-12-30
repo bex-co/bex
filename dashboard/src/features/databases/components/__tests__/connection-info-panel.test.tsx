@@ -5,6 +5,7 @@ import { ConnectionInfoPanel } from "@/features/databases/components/connection-
 import { DatastoreConnectionsPreview } from "@/common/components/datastore-overview-previews";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
+import { leaveDisabled, press } from "@/test/press";
 import { CONVERGING_POLL_INTERVAL_MS } from "@/common/lib/polling";
 import type { ConnectionInfoView } from "@/features/databases/types";
 
@@ -235,6 +236,52 @@ describe("ConnectionInfoPanel", () => {
     expect(
       screen.getByText("Couldn't load connection info"),
     ).toBeInTheDocument();
+  });
+
+  // Reveal is off while the strings are read, then Hide takes its place
+  // (w3-routine/331).
+  it("keeps the keyboard in the card through Reveal, a refusal and Hide", async () => {
+    const user = userEvent.setup();
+    reveal.mockImplementation(() => void (state.loading = true));
+    hide.mockImplementation(() => void (state.info = null));
+    const card = () => (
+      <ConnectionInfoPanel id="db" isPublic poolerEnabled={false} />
+    );
+    const { rerender } = render(card());
+    const revealButton = () =>
+      screen.getByRole("button", { name: "Reveal connection info" });
+    expect(document.body).toHaveFocus();
+
+    const pressReveal = async (answer: Partial<typeof state>) => {
+      await press(user, revealButton());
+      rerender(card());
+      leaveDisabled();
+      expect(document.body).toHaveFocus();
+      Object.assign(state, { loading: false }, answer);
+      rerender(card());
+    };
+    await pressReveal({ error: new Error("forbidden") });
+    expect(revealButton()).toHaveFocus();
+
+    await pressReveal({
+      error: undefined,
+      info: {
+        password: "s3cretpw",
+        internalConnectionString: "postgresql://u:s3cretpw@db-rw:5432/db",
+        externalConnectionString: "postgresql://u:s3cretpw@x.db.bex.co/db",
+        psqlCommand: "PGPASSWORD=s3cretpw psql -h x.db.bex.co -U u db",
+        serverCaCertificate: "",
+        readReplicaConnectionStrings: [],
+      },
+    });
+    expect(screen.getByRole("button", { name: "Show password" })).toHaveFocus();
+
+    await press(
+      user,
+      screen.getByRole("button", { name: "Hide connection info" }),
+    );
+    rerender(card());
+    expect(revealButton()).toHaveFocus();
   });
 
   // w4/m95: the external string pins sslmode=verify-full against a private

@@ -1,7 +1,16 @@
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
+import { press } from "@/test/press";
 
 /** Minimal always-successful save handler. */
 function ok() {
@@ -566,6 +575,7 @@ describe("EditableFieldRow", () => {
       );
 
       await user.click(screen.getByRole("button", { name: "Edit branch" }));
+      expect(screen.getByRole("combobox", { name: "Branch" })).toHaveFocus();
       await user.click(screen.getByRole("button", { name: "Cancel" }));
 
       expect(screen.getByRole("combobox", { name: "Branch" })).toHaveValue(
@@ -574,13 +584,16 @@ describe("EditableFieldRow", () => {
       expect(screen.getByRole("button", { name: "Edit branch" })).toHaveFocus();
     });
 
-    it("never moves focus on mount, on save, or into a row that became disabled", async () => {
+    it("never moves focus on mount, away from where the person put it while the save ran, or into a row that became disabled", async () => {
       const user = userEvent.setup();
+      let finishSave: (saved: boolean) => void = () => undefined;
       const props = {
         label: "Health Check Path",
         value: "/healthz",
         editLabel: "Edit health check path",
-        onSave: ok(),
+        onSave: vi.fn(
+          () => new Promise<boolean>((resolve) => (finishSave = resolve)),
+        ),
       };
       const { rerender } = render(
         <>
@@ -592,7 +605,7 @@ describe("EditableFieldRow", () => {
         screen.getByRole("button", { name: "Edit health check path" }),
       ).not.toHaveFocus();
 
-      // A successful save is not a cancellation: no focus hand-off.
+      // The person goes elsewhere while the save runs, and stays there.
       await user.click(
         screen.getByRole("button", { name: "Edit health check path" }),
       );
@@ -602,9 +615,13 @@ describe("EditableFieldRow", () => {
       );
       await user.click(screen.getByRole("button", { name: "Save changes" }));
       expect(props.onSave).toHaveBeenCalledWith("/healthz/v2");
+      const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+      act(() => elsewhere.focus());
+      await act(async () => finishSave(true));
       expect(
         screen.getByRole("button", { name: "Edit health check path" }),
-      ).not.toHaveFocus();
+      ).toBeEnabled();
+      expect(elsewhere).toHaveFocus();
 
       // Cancel on a row that lost edit rights renders no pencil, so nothing
       // is focused, and re-enabling it later does not steal focus.
@@ -629,6 +646,152 @@ describe("EditableFieldRow", () => {
         </>,
       );
       expect(screen.getByRole("button", { name: "Elsewhere" })).toHaveFocus();
+    });
+  });
+
+  // The control and Save turn off while the save runs, then Save leaves with
+  // the edit, and the next Tab would start at the top of the page.
+  describe("a save returns the keyboard to the row (w3-routine/331)", () => {
+    const button = (name: string) => screen.getByRole("button", { name });
+    const options = () => [
+      { value: "default", label: "Use workspace default" },
+      { value: "none", label: "No notifications" },
+    ];
+
+    /** A settings row over a server that answers when the test says so. */
+    function SavedRow({
+      onAnswer,
+      ...props
+    }: {
+      onAnswer: (answer: (saved: boolean) => void) => void;
+    } & Partial<Parameters<typeof EditableFieldRow>[0]>) {
+      const [busy, setBusy] = useState(false);
+      return (
+        <EditableFieldRow
+          label="Health Check Path"
+          value="/healthz"
+          editLabel="Edit"
+          {...props}
+          busy={busy}
+          onSave={() => {
+            setBusy(true);
+            return new Promise<boolean>((resolve) =>
+              onAnswer((saved) => {
+                setBusy(false);
+                resolve(saved);
+              }),
+            );
+          }}
+        />
+      );
+    }
+
+    function renderRow(
+      props: Partial<Parameters<typeof EditableFieldRow>[0]> = {},
+    ) {
+      let answer: (saved: boolean) => void = () => undefined;
+      render(<SavedRow {...props} onAnswer={(next) => (answer = next)} />);
+      return {
+        user: userEvent.setup(),
+        answer: (saved: boolean) => act(async () => answer(saved)),
+      };
+    }
+
+    it("a finished one to Edit, from Save or from Enter in the field", async () => {
+      const { user, answer } = renderRow();
+      await press(user, button("Edit"));
+      await user.keyboard("/v2");
+      await press(user, button("Save changes"));
+      await answer(true);
+      expect(button("Edit")).toHaveFocus();
+
+      await user.keyboard("{Enter}/v3{Enter}");
+      await answer(true);
+      expect(button("Edit")).toHaveFocus();
+    });
+
+    it("a refused one to the field, which keeps the draft", async () => {
+      const { user, answer } = renderRow();
+      await press(user, button("Edit"));
+      await user.keyboard("/v2");
+      await press(user, button("Save changes"));
+      expect(document.body).toHaveFocus();
+      await answer(false);
+      const field = screen.getByRole("textbox", { name: "Health Check Path" });
+      expect(field).toHaveFocus();
+      expect(field).toHaveValue("/v2");
+    });
+
+    it.each([
+      ["answered while the dialog is on screen", false],
+      ["answered once it is gone", true],
+    ])("a confirmed one to Edit, %s", async (_when, late) => {
+      const { user, answer } = renderRow({
+        confirm: { title: () => "Redeploy?", body: "It restarts." },
+      });
+      await press(user, button("Edit"));
+      await user.keyboard("/v2");
+      await press(user, button("Save changes"));
+      const dialog = await screen.findByRole("alertdialog");
+      await press(
+        user,
+        within(dialog).getByRole("button", { name: "Save changes" }),
+      );
+      const gone = () =>
+        waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      if (late) await gone();
+      await answer(true);
+      await gone();
+      await waitFor(() => expect(button("Edit")).toHaveFocus());
+    });
+
+    it("a select's to Edit, and the dialog its choice opens to the select", async () => {
+      const { user, answer } = renderRow({
+        value: "default",
+        options: options(),
+        confirmDraft: {
+          opens: (_from, to) => to === "none",
+          title: "Turn off?",
+          body: "Nothing is sent.",
+          confirmLabel: "Turn off",
+        },
+      });
+      const select = screen.getByRole("combobox", {
+        name: "Health Check Path",
+      });
+      await press(user, button("Edit"));
+      expect(select).toHaveFocus();
+      await user.click(select);
+      await user.click(
+        await screen.findByRole("option", { name: "No notifications" }),
+      );
+      const dialog = await screen.findByRole("alertdialog");
+      await press(
+        user,
+        within(dialog).getByRole("button", { name: "Turn off" }),
+      );
+      await waitFor(() => expect(select).toHaveFocus());
+
+      await press(user, button("Save changes"));
+      await answer(true);
+      expect(button("Edit")).toHaveFocus();
+    });
+
+    it("a refresh leaves the focus on Cancel when the caller builds its options anew", async () => {
+      const row = () => (
+        <EditableFieldRow
+          label="Notifications"
+          value="default"
+          editLabel="Edit"
+          options={options()}
+          onSave={ok()}
+        />
+      );
+      const { rerender } = render(row());
+      await press(userEvent.setup(), button("Edit"));
+      act(() => button("Cancel").focus());
+      rerender(row());
+      expect(button("Cancel")).toHaveFocus();
     });
   });
 

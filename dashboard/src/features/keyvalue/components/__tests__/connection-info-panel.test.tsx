@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { ConnectionInfoPanel } from "@/features/keyvalue/components/connection-info-panel";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
+import { leaveDisabled, press } from "@/test/press";
 import type { KeyValueConnectionInfoView } from "@/features/keyvalue/types";
 
 const PERMISSIVE = mockCapabilities();
@@ -398,6 +399,52 @@ describe("ConnectionInfoPanel", () => {
     expect(
       screen.getByText("Couldn't load connection info"),
     ).toBeInTheDocument();
+  });
+
+  // Reveal is off while the strings are read, then Hide takes its place
+  // (w3-routine/331).
+  it("keeps the keyboard in the card through Reveal, a refusal and Hide", async () => {
+    const user = userEvent.setup();
+    reveal.mockImplementation(() => void (state.loading = true));
+    hide.mockImplementation(() => void (state.info = null));
+    const card = () => (
+      <ConnectionInfoPanel id="kv" name="cache" internalAuth isPublic />
+    );
+    const { rerender } = render(card());
+    const revealButton = () =>
+      screen.getByRole("button", { name: "Reveal connection info" });
+    expect(document.body).toHaveFocus();
+
+    const pressReveal = async (answer: Partial<typeof state>) => {
+      await press(user, revealButton());
+      rerender(card());
+      leaveDisabled();
+      expect(document.body).toHaveFocus();
+      Object.assign(state, { loading: false }, answer);
+      rerender(card());
+    };
+    await pressReveal({ error: new Error("forbidden") });
+    expect(revealButton()).toHaveFocus();
+
+    await pressReveal({
+      error: undefined,
+      info: {
+        internalConnectionString: "redis://kv:6379",
+        externalConnectionString: "rediss://kv:s3cr3t@kv.kv.bex.co:6379",
+        cliCommand: " REDISCLI_AUTH=s3cr3t valkey-cli --user kv",
+        externalCertificate: "publiclyTrusted",
+      },
+    });
+    expect(
+      screen.getByRole("button", { name: "Copy Internal Key Value URL" }),
+    ).toHaveFocus();
+
+    await press(
+      user,
+      screen.getByRole("button", { name: "Hide connection info" }),
+    );
+    rerender(card());
+    expect(revealButton()).toHaveFocus();
   });
 
   // w5/m268: Render's Info → Connections "Enable Internal Authentication",

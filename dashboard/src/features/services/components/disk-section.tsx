@@ -739,10 +739,16 @@ function DeleteDiskButton({
   const { t } = useTranslations();
   const [open, setOpen] = useState(false);
   const phrase = diskSudoPhrase("delete", disk);
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useFocusNext();
+  const confirmDelete = async () => {
+    if (!(await onDelete(disk.id))) focusNext(() => deleteRef.current);
+  };
   return (
     <>
       <PermissionTooltip reason={deleteReason}>
         <Button
+          ref={deleteRef}
           variant="destructive"
           size="sm"
           onClick={() => {
@@ -760,7 +766,7 @@ function DeleteDiskButton({
         description={t("services.diskDeleteWarning")}
         phrase={phrase}
         confirmLabel={t("services.diskDeleteConfirm")}
-        onConfirm={() => void onDelete(disk.id)}
+        onConfirm={() => void confirmDelete()}
         pending={busy}
       />
     </>

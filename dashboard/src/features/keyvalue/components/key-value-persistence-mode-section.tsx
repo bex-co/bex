@@ -8,6 +8,7 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
@@ -52,6 +53,8 @@ export function KeyValuePersistenceModeSection({
     to: string;
   } | null>(null);
   const [editRevision, setEditRevision] = useState(0);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useFocusNext();
   const confirming = useRef(false);
   const modeKnown = PERSISTENCE_MODES.some((known) => known === mode);
   const confirmationCurrent = pending?.id === id && pending.from === mode;
@@ -76,6 +79,7 @@ export function KeyValuePersistenceModeSection({
       if (await save(pending.to)) {
         setPending(null);
         setEditRevision((revision) => revision + 1);
+        focusNext(() => editRef.current);
       }
     } finally {
       confirming.current = false;
@@ -120,6 +124,7 @@ export function KeyValuePersistenceModeSection({
             hint={hint}
             value={mode}
             editLabel={t("keyvalue.persistenceEdit")}
+            editRef={editRef}
             busy={saving}
             disabled={!modeKnown || createDenied || inMemory}
             disabledReason={createReason}
@@ -129,7 +134,6 @@ export function KeyValuePersistenceModeSection({
         )}
       </CardContent>
       <ConfirmDialog
-        key={`${id}:${name}:${mode}:${pending?.from}:${pending?.to}`}
         open={pending !== null && confirmationCurrent}
         onOpenChange={(open) => {
           if (!open && !saving) setPending(null);
@@ -142,6 +146,7 @@ export function KeyValuePersistenceModeSection({
         phrase={keyValueClearPhrase(name)}
         pending={saving}
         closeOnConfirm={false}
+        returnFocusRef={editRef}
         onConfirm={() => void confirmSave()}
       />
     </Card>

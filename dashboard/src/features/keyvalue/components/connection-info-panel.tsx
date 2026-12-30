@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Eye, Loader2 } from "lucide-react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
@@ -15,6 +15,7 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@/common/components/ui/alert";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
@@ -66,6 +67,13 @@ export function ConnectionInfoPanel({
 }) {
   const { t } = useTranslations();
   const { info, loading, error, reveal, hide } = useConnectionInfo(id);
+  // Reveal and the strings replace each other: the keyboard goes to the
+  // strings' first button, and back to Reveal.
+  const stringsRef = useRef<HTMLDivElement>(null);
+  const revealRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useFocusNext();
+  const firstButton = () =>
+    stringsRef.current?.querySelector("button") ?? revealRef.current;
   // Revealing the strings, which carry the password, is the same rule as the
   // header's Connect (w9/m84, w4/m594).
   const gate = useConnectionRevealGate("keyValue", id);
@@ -91,7 +99,7 @@ export function ConnectionInfoPanel({
         <InternalAuthSection id={id} name={name} enabled={internalAuth} />
 
         {info ? (
-          <>
+          <div ref={stringsRef} className="space-y-4">
             <RevealedInfo
               info={info}
               isPublic={isPublic}
@@ -101,15 +109,26 @@ export function ConnectionInfoPanel({
             {closedNote ? (
               <p className="text-sm text-muted-foreground">{closedNote}</p>
             ) : null}
-            <Button variant="outline" size="sm" onClick={hide}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                hide();
+                focusNext(firstButton);
+              }}
+            >
               {t("keyvalue.connHide")}
             </Button>
-          </>
+          </div>
         ) : (
           <PermissionTooltip reason={gate.reason}>
             <Button
+              ref={revealRef}
               wrap
-              onClick={() => void reveal()}
+              onClick={() => {
+                void reveal();
+                focusNext(firstButton);
+              }}
               disabled={loading || gate.disabled}
             >
               {loading ? <Loader2 className="animate-spin" /> : <Eye />}

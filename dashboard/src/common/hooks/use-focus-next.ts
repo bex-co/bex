@@ -18,7 +18,9 @@ function focusLost(): boolean {
  * Call the returned function when the button is pressed, or when its save is
  * answered, with the control that follows it. That control gets the focus once
  * it is on the page and enabled, unless the person has moved the focus
- * elsewhere by then. Nothing else moves the focus: no load and no refresh.
+ * elsewhere by then. Nothing else moves the focus: no load and no refresh. The
+ * hook looks after each render of its own component, so call it in the one
+ * whose state or props turn that control on.
  *
  * `opening` is for a component that a press put on the page: its first control.
  */

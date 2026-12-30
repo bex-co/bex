@@ -7,6 +7,7 @@ import {
   type HTMLAttributes,
   type HTMLInputTypeAttribute,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Loader2, Pencil } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
@@ -28,6 +29,7 @@ import {
 } from "@/common/components/gated-control";
 import { isEnterPress } from "@/common/lib/confirm-on-enter";
 import { cn } from "@/common/lib/utils/utils";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
 import {
@@ -81,6 +83,9 @@ export interface EditableFieldRowProps {
   /** aria-label for the pencil Edit button (required — a11y + tests key off it).
    *  The input/select takes its accessible name from `label`. */
   editLabel: string;
+  /** The pencil, for a caller that closes the row itself and then puts the
+   *  keyboard back there. */
+  editRef?: RefObject<HTMLButtonElement | null>;
   placeholder?: string;
   /** The text input's type, such as `email`, which opens a phone's email
    *  keyboard. Not for a `command`, whose control is a textarea. */
@@ -165,8 +170,9 @@ const trimDraft = (draft: string) => draft.trim();
  * pencil is pressed. A pencil Edit button
  * enables and focuses that same control and swaps the pencil for Cancel + "Save
  * changes", Save staying disabled until the draft actually differs. Cancel (and
- * Escape) restores the value and the disabled state, and returns keyboard
- * focus to the pencil (w4/293). Rebuild-affecting fields
+ * Escape) restores the value and the disabled state. Cancel and a finished save
+ * return the keyboard to the pencil, a refused save to the control (w4/293,
+ * w3-routine/331). Rebuild-affecting fields
  * pass a `confirm` dialog that runs — and can be dismissed — before onSave fires.
  *
  * One component, three variants: pass `options` for the select variant (the
@@ -182,6 +188,7 @@ export function EditableFieldRow({
   optional = false,
   value,
   editLabel,
+  editRef,
   placeholder,
   type,
   inputMode,
@@ -219,11 +226,9 @@ export function EditableFieldRow({
   const inputRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const comboboxRef = useRef<HTMLDivElement>(null);
-  const editButtonRef = useRef<HTMLButtonElement>(null);
-  // Set only by an explicit Cancel/Escape so the post-render effect returns
-  // focus to the restored pencil — never on mount, a server refresh, or a
-  // save (w4/293).
-  const restoreFocusRef = useRef(false);
+  const ownEditRef = useRef<HTMLButtonElement>(null);
+  const editButtonRef = editRef ?? ownEditRef;
+  const focusNext = useFocusNext();
   const disabled = disabledProp || gated != null;
   const editable = !disabled;
   // The disabled control always shows the persisted value; the draft only
@@ -231,30 +236,31 @@ export function EditableFieldRow({
   // clobbers an in-progress edit.
   const shown = editing ? draft : value;
 
+  const variant = options ? "select" : comboboxOptions ? "combobox" : "input";
+  const control = useCallback(
+    () =>
+      variant === "select"
+        ? triggerRef.current
+        : variant === "combobox"
+          ? (comboboxRef.current?.querySelector("input") ?? null)
+          : inputRef.current,
+    [variant],
+  );
+
   // Focus (and select, for inputs) the control once editing enables it.
   useEffect(() => {
     if (!editing) return;
-    if (options) triggerRef.current?.focus();
-    else {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [editing, options]);
+    const opened = control();
+    opened?.focus();
+    if (opened && !(opened instanceof HTMLButtonElement)) opened.select();
+  }, [editing, control]);
 
-  // Cancel disables the focused control and unmounts Cancel/Save, which would
-  // drop keyboard focus to <body>; hand it to this row's restored pencil once
-  // it is mounted. A disabled row renders no pencil, so focus stays put.
+  // An input left alone shows its start again; a textarea stays where the
+  // typing scrolled it.
   useEffect(() => {
-    if (editing) return;
-    // An input left alone shows its start again; a textarea stays where the
-    // typing scrolled it.
-    if (inputRef.current) {
-      inputRef.current.scrollTop = 0;
-      inputRef.current.scrollLeft = 0;
-    }
-    if (!restoreFocusRef.current) return;
-    restoreFocusRef.current = false;
-    editButtonRef.current?.focus();
+    if (editing || !inputRef.current) return;
+    inputRef.current.scrollTop = 0;
+    inputRef.current.scrollLeft = 0;
   }, [editing]);
 
   const normalized = normalize(draft);
@@ -290,16 +296,6 @@ export function EditableFieldRow({
   // An open row with a change it has not saved, and is not saving, holds a
   // navigation to another path with Render's Discard unsaved changes? (w3/118);
   // Keep editing returns to this control.
-  const variant = options ? "select" : comboboxOptions ? "combobox" : "input";
-  const control = useCallback(
-    (): HTMLElement | null =>
-      variant === "select"
-        ? triggerRef.current
-        : variant === "combobox"
-          ? (comboboxRef.current?.querySelector("input") ?? null)
-          : inputRef.current,
-    [variant],
-  );
   useUnsavedChangesWarning(
     editing && isDirty && !busy && !saving,
     label,
@@ -335,16 +331,18 @@ export function EditableFieldRow({
   }
 
   function cancel() {
-    restoreFocusRef.current = true;
     setDraft(value);
     setEditing(false);
     onDraftChange?.(null);
+    focusNext(() => editButtonRef.current);
   }
 
   async function persist() {
     setConfirming(false);
     setSaving(true);
     const ok = await onSave(normalized).finally(() => setSaving(false));
+    // A refused save goes back to the control, which its error describes.
+    focusNext(() => (ok ? editButtonRef.current : control()));
     if (ok) {
       setEditing(false);
       onDraftChange?.(null);
@@ -578,6 +576,8 @@ export function EditableFieldRow({
           cancelLabel={t("services.editRowCancel")}
           confirmLabel={confirmDraft.confirmLabel}
           destructive={false}
+          // The option chosen left with the list.
+          returnFocusRef={triggerRef}
           onConfirm={() => {
             draftBeforeConfirmRef.current = null;
           }}
@@ -605,6 +605,8 @@ export function EditableFieldRow({
             "max-h-[40dvh] overflow-y-auto whitespace-pre-wrap",
             severalLines && "text-left",
           )}
+          // Back once the save is done; until then the button that was pressed.
+          returnFocusRef={editButtonRef}
           onConfirm={() => void persist()}
         />
       )}

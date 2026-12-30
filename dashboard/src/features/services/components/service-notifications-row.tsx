@@ -40,7 +40,6 @@ export function ServiceNotificationsRow({
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
   const current = notificationsToSend || "default";
-  // Stable identity so the row's focus effect doesn't re-run on every render.
   const options = useMemo(() => {
     const levelKey =
       workspaceLevel && workspaceLevel in LEVEL_LABEL_KEYS

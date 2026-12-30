@@ -1582,9 +1582,14 @@ export function EnvironmentEditor({
   const openFileContent = useStableHandler((rowID: string) => {
     if (!createDenied) setContentRowID(rowID);
   });
-  const toggleReveal = useStableHandler((kind: RevealKind, name: string) => {
-    if (!sensitiveDenied) reveals.toggle(kind, name);
-  });
+  const toggleReveal = useStableHandler(
+    (kind: RevealKind, name: string, button: HTMLElement) => {
+      if (sensitiveDenied) return;
+      reveals.toggle(kind, name);
+      // It is off while the value loads.
+      focusNext(() => button);
+    },
+  );
   const readReveal = useStableHandler(readFresh);
 
   return (
@@ -1766,6 +1771,7 @@ export function EnvironmentEditor({
                 revealReason={sensitiveReason}
                 loadingValue={loadingRows.includes(loadKey("env", row.id))}
                 onLoadValue={loadEnvValue}
+                focusNext={focusNext}
                 onRowChange={changeEnvRow}
                 onPasteEntries={pasteEnvRow}
               />
@@ -2440,7 +2446,7 @@ const SensitiveViewItem = memo(function SensitiveViewItem({
   revealReason?: string;
   /** Say the next Blueprint sync writes the file's value back (w4/m741). */
   blueprintNote?: boolean;
-  onToggle: (kind: RevealKind, name: string) => void;
+  onToggle: (kind: RevealKind, name: string, button: HTMLElement) => void;
   /** Reads the value afresh to copy it; null when it could not. */
   onRead: (kind: RevealKind, name: string) => Promise<string | null>;
 }) {
@@ -2502,7 +2508,7 @@ const SensitiveViewItem = memo(function SensitiveViewItem({
                 name,
               },
             )}
-            onClick={() => onToggle(kind, name)}
+            onClick={(event) => onToggle(kind, name, event.currentTarget)}
           >
             {loading ? (
               <Loader2 className="animate-spin" />
@@ -2600,6 +2606,7 @@ const EnvDraftItem = memo(function EnvDraftItem({
   revealReason,
   loadingValue,
   onLoadValue,
+  focusNext,
   onRowChange,
   onPasteEntries,
 }: {
@@ -2621,6 +2628,9 @@ const EnvDraftItem = memo(function EnvDraftItem({
    * when it may not or could not be read.
    */
   onLoadValue: (row: EnvDraftRow) => Promise<string | null>;
+  /** The card's, not one per row: a button pressed in another row since then
+   *  is where the keyboard belongs. */
+  focusNext: ReturnType<typeof useFocusNext>;
   onRowChange: (rowID: string, update: Partial<EnvDraftRow>) => void;
   /** A .env pasted into the row's Key field, which replaces the row. */
   onPasteEntries: (rowID: string, entries: DotenvEntry[]) => void;
@@ -2651,6 +2661,9 @@ const EnvDraftItem = memo(function EnvDraftItem({
     setShown(true);
     void loadValue();
   };
+  const generateRef = useRef<HTMLButtonElement>(null);
+  const copyRef = useRef<HTMLButtonElement>(null);
+  const revealRef = useRef<HTMLButtonElement>(null);
   const copy = useCopyValue(row.key.trim());
   // A value the row holds is written in the click itself; a saved one is
   // loaded first and stays masked (w1/255).
@@ -2812,6 +2825,7 @@ const EnvDraftItem = memo(function EnvDraftItem({
             <div className="flex items-start gap-1">
               {empty ? (
                 <Button
+                  ref={generateRef}
                   size="sm"
                   variant="outline"
                   // A 44 px target where it is the icon alone.
@@ -2831,6 +2845,7 @@ const EnvDraftItem = memo(function EnvDraftItem({
                       value: generateEnvValue(),
                       valueChanged: true,
                     });
+                    focusNext(() => copyRef.current);
                   }}
                 >
                   {generateFace}
@@ -2841,6 +2856,7 @@ const EnvDraftItem = memo(function EnvDraftItem({
                     reason={unreadable ? revealReason : undefined}
                   >
                     <Button
+                      ref={copyRef}
                       size="icon"
                       variant="ghost"
                       disabled={unreadable}
@@ -2858,6 +2874,7 @@ const EnvDraftItem = memo(function EnvDraftItem({
                     reason={unreadable ? revealReason : undefined}
                   >
                     <Button
+                      ref={revealRef}
                       size="icon"
                       variant="ghost"
                       disabled={unreadable || loadingValue}
@@ -2875,7 +2892,15 @@ const EnvDraftItem = memo(function EnvDraftItem({
                                 : "services.envHide",
                             )
                       }
-                      onClick={masked ? show : () => setShown(false)}
+                      onClick={() => {
+                        if (!masked) return setShown(false);
+                        show();
+                        // Off while the value loads; an empty one offers
+                        // Generate in its place.
+                        focusNext(
+                          () => revealRef.current ?? generateRef.current,
+                        );
+                      }}
                     >
                       {loadingValue ? (
                         <Loader2 className="animate-spin" />

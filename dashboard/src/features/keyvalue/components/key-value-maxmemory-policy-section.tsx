@@ -43,7 +43,6 @@ export function KeyValueMaxmemoryPolicySection({
   );
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
-  // Stable identity so EditableFieldRow's focus effect doesn't re-run each render.
   const options = useMemo(
     () =>
       MAXMEMORY_POLICIES.map((p) => ({

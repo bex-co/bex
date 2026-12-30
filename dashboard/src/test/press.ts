@@ -9,4 +9,16 @@ export async function press(
 ) {
   act(() => button.focus());
   await user.keyboard("{Enter}");
+  leaveDisabled();
+}
+
+/** Takes the focus from a button that turned off while it had it, as a browser
+ *  does by the next frame. jsdom leaves it there, and its `blur()` skips a
+ *  disabled button (w3-routine/331). */
+export function leaveDisabled() {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLButtonElement) || !focused.disabled) return;
+  focused.disabled = false;
+  act(() => focused.blur());
+  focused.disabled = true;
 }

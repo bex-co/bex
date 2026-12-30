@@ -30,6 +30,7 @@ import {
 import { Button } from "@/common/components/ui/button";
 import { Badge } from "@/common/components/ui/badge";
 import { PanelCenteredState } from "@/common/components/panel-states";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
 import {
@@ -818,6 +819,7 @@ export function LinkedEnvGroupContents({
     { env: revealEnv, file: revealFile },
     revealFailed,
   );
+  const focusNext = useFocusNext();
   const [viewingFile, setViewingFile] = useState<string | null>(null);
   const lists = useCompactEnvLists(0, false, {
     env: envVarKeys.length,
@@ -935,10 +937,12 @@ export function LinkedEnvGroupContents({
               loading={reveals.busy("env", key)}
               revealDisabled={sensitiveDenied}
               revealReason={sensitiveReason}
-              onToggle={() => {
+              onToggle={(button) => {
                 if (sensitiveDenied) return;
                 setRefusal(null);
                 reveals.toggle("env", key);
+                // It is off while the value loads.
+                focusNext(() => button);
               }}
               onRead={() => readEnvForCopy(key)}
             />
@@ -1074,7 +1078,7 @@ function LinkedEnvVarRow({
   loading: boolean;
   revealDisabled: boolean;
   revealReason?: string;
-  onToggle: () => void;
+  onToggle: (button: HTMLElement) => void;
   onRead: () => Promise<string | null>;
 }) {
   const { t } = useTranslations();
@@ -1113,7 +1117,8 @@ function LinkedEnvVarRow({
             type="button"
             size="icon"
             variant="ghost"
-            disabled={loading || copying || revealDisabled}
+            // Not off while it copies: that would take the keyboard from it.
+            disabled={loading || revealDisabled}
             aria-label={t("services.envCopyValueOne", { name })}
             title={revealDisabled ? undefined : t("services.envCopyValue")}
             onClick={() => void handleCopy()}
@@ -1150,7 +1155,7 @@ function LinkedEnvVarRow({
                       : "services.envShowSecret",
                   )
             }
-            onClick={onToggle}
+            onClick={(event) => onToggle(event.currentTarget)}
           >
             {loading ? (
               <Loader2 className="animate-spin" />

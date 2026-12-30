@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -12,6 +12,7 @@ import { ProjectSettingsPage } from "@/features/projects/pages/project-settings-
 import { Route as SettingsRoute } from "../project.$projectId.settings";
 import type { ProjectView } from "@/features/projects/hooks/use-projects";
 import { ProjectSettingsPageSkeleton } from "@/common/components/route-skeletons";
+import { press } from "@/test/press";
 import i18n from "@/i18n/init";
 
 const projectsState: {
@@ -144,6 +145,53 @@ describe("ProjectSettingsPage ?edit=name", () => {
     expect(input).toHaveAccessibleDescription(/up to 100 characters/);
     await user.type(input, "{Enter}");
     expect(rename).not.toHaveBeenCalled();
+  });
+});
+
+// Edit gives way to the field and its two buttons, and they to Edit.
+describe("ProjectSettingsPage: where the keyboard goes (w3-routine/331)", () => {
+  const button = (name: string) => screen.getByRole("button", { name });
+
+  async function open() {
+    projectsState.projects = [storefront];
+    const user = userEvent.setup();
+    renderSettingsPage();
+    await press(user, await screen.findByRole("button", { name: "Edit" }));
+    const field = screen.getByRole("textbox", { name: "Project Name" });
+    expect(field).toHaveFocus();
+    return { user, field };
+  }
+
+  it("Cancel and Escape put it back on Edit", async () => {
+    const { user } = await open();
+    await press(user, button("Cancel"));
+    expect(button("Edit")).toHaveFocus();
+    await user.keyboard("{Enter}{Escape}");
+    expect(button("Edit")).toHaveFocus();
+  });
+
+  it("a finished save puts it back on Edit", async () => {
+    rename.mockResolvedValue(true);
+    const { user } = await open();
+    await user.keyboard("-v2");
+    await press(user, button("Save"));
+    expect(rename).toHaveBeenCalledOnce();
+    expect(button("Edit")).toHaveFocus();
+  });
+
+  it("a refused save puts it on the field", async () => {
+    let refuse: () => void = () => undefined;
+    rename.mockImplementation(
+      () => new Promise((resolve) => (refuse = () => resolve(false))),
+    );
+    const { user, field } = await open();
+    await user.keyboard("-v2");
+    await press(user, button("Save"));
+    // Save turns off while the name is saved, which this hook's stand-in does
+    // not say.
+    act(() => button("Save").blur());
+    await act(async () => refuse());
+    expect(field).toHaveFocus();
   });
 });
 

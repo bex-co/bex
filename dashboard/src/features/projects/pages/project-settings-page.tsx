@@ -1,5 +1,5 @@
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   doomedResourceNames,
   type DoomedResourceIds,
@@ -24,6 +24,7 @@ import {
   isInvalidLabel,
   isValidLabel,
 } from "@/common/lib/utils/resource-label";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useRenameProject } from "@/features/projects/hooks/use-rename-project";
 import { projectResourceCount } from "@/features/projects/lib/resource-count";
@@ -50,6 +51,9 @@ export function ProjectSettingsPage() {
   const { rename, busy: renaming } = useRenameProject();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const nameRef = useRef<HTMLInputElement>(null);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useFocusNext();
   // The removed project-page rename dialog's rule (w21/036): a name the label
   // rule refuses reads inline and is never sent.
   const canSave = isValidLabel(draft) && draft.trim() !== project?.name;
@@ -87,15 +91,21 @@ export function ProjectSettingsPage() {
     setEditing(true);
   }
 
+  function stopEdit() {
+    setEditing(false);
+    focusNext(() => editRef.current);
+  }
+
   async function handleSave() {
     const trimmed = draft.trim();
     if (!project || !trimmed || trimmed === project.name) {
-      setEditing(false);
+      stopEdit();
       return;
     }
     // The hook republishes the route loader after re-reading the saved name
     // (w4/m186); invalidating here too would race that ordering.
-    if (await rename(projectId, trimmed)) setEditing(false);
+    if (await rename(projectId, trimmed)) stopEdit();
+    else focusNext(() => nameRef.current);
   }
 
   async function handleDelete() {
@@ -140,6 +150,7 @@ export function ProjectSettingsPage() {
             <div className="space-y-2">
               <div className="flex items-center gap-2">
                 <Input
+                  ref={nameRef}
                   aria-labelledby="project-name-card-title"
                   aria-invalid={isInvalidLabel(draft)}
                   aria-describedby={
@@ -151,7 +162,7 @@ export function ProjectSettingsPage() {
                   autoComplete="off"
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && canSave) void handleSave();
-                    if (e.key === "Escape") setEditing(false);
+                    if (e.key === "Escape") stopEdit();
                   }}
                 />
                 <Button
@@ -172,7 +183,7 @@ export function ProjectSettingsPage() {
                   variant="ghost"
                   aria-label={t("projects.createCancel")}
                   disabled={renaming}
-                  onClick={() => setEditing(false)}
+                  onClick={stopEdit}
                 >
                   <X />
                 </Button>
@@ -188,7 +199,12 @@ export function ProjectSettingsPage() {
                 readOnly
                 className="flex-1"
               />
-              <Button variant="outline" size="sm" onClick={startEdit}>
+              <Button
+                ref={editRef}
+                variant="outline"
+                size="sm"
+                onClick={startEdit}
+              >
                 <Pencil />
                 {t("projects.editNameButton")}
               </Button>

@@ -4747,4 +4747,73 @@ describe("ServiceEnvironmentEditor: where the keyboard goes (w3-routine/327)", (
     await press(user, card.getByRole("button", { name: "Delete" }));
     expect(card.getByRole("button", { name: "Delete BETA" })).toHaveFocus();
   });
+
+  // Reveal is off while the value loads (w3-routine/331).
+  describe("Reveal", () => {
+    const button = (name: string) => screen.getByRole("button", { name });
+    const answers = new Map<string, (value: string) => void>();
+    const answer = (key: string, value: string) =>
+      act(async () => answers.get(key)!(value));
+
+    async function reveal(
+      user: ReturnType<typeof userEvent.setup>,
+      name: string,
+    ) {
+      await press(user, button(`Reveal ${name}`));
+      expect(button(`Reveal ${name}`)).toBeDisabled();
+      expect(document.body).toHaveFocus();
+    }
+
+    beforeEach(() => {
+      answers.clear();
+      const held = (name: string) =>
+        new Promise<string>((resolve) => answers.set(name, resolve));
+      revealEnv.mockImplementation(held);
+      revealFile.mockImplementation(held);
+    });
+
+    it("keeps it once the value is there, for a variable and a secret file", async () => {
+      const user = userEvent.setup();
+      renderEditor();
+      await varsCard();
+      for (const name of ["ALPHA", "token.txt"]) {
+        await reveal(user, name);
+        await answer(name, "shown");
+        expect(button(`Hide ${name}`)).toHaveFocus();
+      }
+    });
+
+    it("leaves it on the last one pressed, or where the person went", async () => {
+      const user = userEvent.setup();
+      renderEditor();
+      await varsCard();
+      await reveal(user, "ALPHA");
+      await reveal(user, "BETA");
+      await answer("ALPHA", "one");
+      await answer("BETA", "two");
+      expect(button("Hide BETA")).toHaveFocus();
+
+      await reveal(user, "token.txt");
+      act(() => button("Copy ALPHA").focus());
+      await answer("token.txt", "three");
+      expect(button("Hide token.txt")).toBeEnabled();
+      expect(button("Copy ALPHA")).toHaveFocus();
+    });
+
+    it("in Edit too, or puts it on Generate when the value is empty", async () => {
+      const user = userEvent.setup();
+      renderEditor();
+      await press(user, await editVars());
+      await reveal(user, "ALPHA");
+      await reveal(user, "BETA");
+      await answer("ALPHA", "one");
+      await answer("BETA", "");
+      expect(button("Generate BETA")).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(button("Copy BETA")).toHaveFocus();
+
+      await press(user, button("Hide ALPHA"));
+      expect(button("Reveal ALPHA")).toHaveFocus();
+    });
+  });
 });

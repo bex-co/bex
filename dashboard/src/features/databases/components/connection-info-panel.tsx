@@ -13,6 +13,7 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@/common/components/ui/alert";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { downloadTextFile } from "@/common/lib/download-file";
 import { withNodes } from "@/common/lib/i18n-placeholder";
@@ -57,6 +58,13 @@ export function ConnectionInfoPanel({
 }) {
   const { t } = useTranslations();
   const { info, loading, error, reveal, hide } = useConnectionInfo(id);
+  // Reveal and the strings replace each other: the keyboard goes to the
+  // strings' first button, and back to Reveal.
+  const stringsRef = useRef<HTMLDivElement>(null);
+  const revealRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useFocusNext();
+  const firstButton = () =>
+    stringsRef.current?.querySelector("button") ?? revealRef.current;
   // Revealing the strings, which carry the password, is the same rule as the
   // header's Connect (w9/m84, w4/m594).
   const gate = useConnectionRevealGate("database", id);
@@ -98,24 +106,33 @@ export function ConnectionInfoPanel({
         ) : null}
 
         {info ? (
-          <>
+          <div ref={stringsRef} className="space-y-4">
             <RevealedInfo
               id={id}
               info={info}
               isPublic={isPublic}
               poolerEnabled={poolerEnabled}
             />
-            <Button variant="outline" size="sm" onClick={hide}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                hide();
+                focusNext(firstButton);
+              }}
+            >
               {t("databases.connHide")}
             </Button>
-          </>
+          </div>
         ) : (
           <PermissionTooltip reason={gate.reason}>
             <Button
+              ref={revealRef}
               wrap
               onClick={() => {
                 readWhilePublic.current = isPublic;
                 void reveal();
+                focusNext(firstButton);
               }}
               disabled={loading || gate.disabled}
             >

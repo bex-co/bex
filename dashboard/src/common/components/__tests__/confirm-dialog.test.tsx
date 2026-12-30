@@ -197,6 +197,20 @@ describe("ConfirmDialog focus return", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("returns focus to the opener each time it is pressed (w3-routine/331)", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const opener = screen.getByRole("button", { name: "Suspend service" });
+    opener.focus();
+    for (let time = 0; time < 2; time++) {
+      await user.keyboard("{Enter}");
+      expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(opener).toHaveFocus();
+    }
+  });
+
   // The menu closes as its item opens the dialog, so the item is gone by then.
   it("returns focus to the menu's button when a menu item opened it", async () => {
     function MenuHarness() {

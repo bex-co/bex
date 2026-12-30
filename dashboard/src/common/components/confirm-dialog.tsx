@@ -195,10 +195,11 @@ export function ConfirmDialog({
   const handleCloseAutoFocus = (event: Event) => {
     if (trigger !== undefined) return; // Radix restores to its Trigger.
     event.preventDefault();
-    [returnFocusRef?.current, ...openersRef.current]
-      .find((target) => target?.isConnected)
-      ?.focus();
+    const openers = [returnFocusRef?.current, ...openersRef.current];
+    // Before the focus moves: the opener is remembered again as it does, for
+    // the next time it is pressed.
     openersRef.current = [];
+    openers.find((target) => target?.isConnected)?.focus();
   };
   // Render's phrase field has `autoFocus`, so the user can type at once
   // (w6/492). That attribute is not enough here: when a dropdown menu opens the

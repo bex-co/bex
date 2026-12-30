@@ -13,6 +13,7 @@ import { ADMIN_ONLY_REASON, adminOnlyAs } from "@/test/mocks/admin-only";
 import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 import { FAKE } from "@/features/services/lib/__tests__/oidc-fakes";
 import { MASKED_VALUE } from "@/features/services/lib/environment-draft";
+import { press } from "@/test/press";
 
 const toastSuccess = vi.fn();
 const toastError = vi.fn();
@@ -371,6 +372,24 @@ describe("EnvGroupsPanel linked-group read-only tables (w35/m1084)", () => {
     ]);
     expect(within(row).queryByText("postgres://db/app")).toBeNull();
     expect(within(row).getAllByText(MASKED_VALUE)).toHaveLength(2);
+  });
+
+  it("Show secret and Copy value keep the keyboard while the value loads (w3-routine/331)", async () => {
+    backend.holdVarReads = true;
+    const { user } = setupUser();
+    renderPanel();
+    const row = within(await waitFor(() => groupRow("shared-prod")));
+    const button = (name: string) => row.getByRole("button", { name });
+
+    for (const [name, then] of [
+      ["Show secret for API_KEY", "Hide secret for API_KEY"],
+      ["Copy value for DB_URL", "Copy value for DB_URL"],
+    ]) {
+      await press(user, button(name));
+      await waitFor(() => expect(backend.heldVarReads).toHaveLength(1));
+      backend.heldVarReads.splice(0).forEach((respond) => respond());
+      await waitFor(() => expect(button(then)).toHaveFocus());
+    }
   });
 
   it("reveals only the clicked linked group when two groups share a key name", async () => {

@@ -1,7 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { KeyValuePersistenceModeSection } from "@/features/keyvalue/components/key-value-persistence-mode-section";
+import { press } from "@/test/press";
 
 const save = vi.fn();
 let hookState = {
@@ -206,4 +207,31 @@ it("keeps a rejected destructive save open for retry", async () => {
   );
   expect(save).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+// The save asks in a dialog of the card's own, which then draws the row anew.
+it("puts the keyboard back on Save when the dialog is cancelled, and on Edit once it saved (w3-routine/331)", async () => {
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  const section = () => (
+    <KeyValuePersistenceModeSection id="red-abc" name="cache" />
+  );
+  const { rerender } = render(section());
+  save.mockImplementation(async (next: string) => {
+    hookState.mode = next;
+    rerender(section());
+    return true;
+  });
+  await selectMode(user, "Off");
+  await user.keyboard("{Escape}");
+  const saveButton = screen.getByRole("button", { name: "Save changes" });
+  await waitFor(() => expect(saveButton).toHaveFocus());
+
+  await press(user, saveButton);
+  await user.keyboard("sudo clear key value cache{Enter}");
+  expect(save).toHaveBeenCalledExactlyOnceWith("off");
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Edit persistence mode" }),
+    ).toHaveFocus(),
+  );
 });
