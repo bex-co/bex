@@ -946,7 +946,11 @@ func TestAJobsLinesNameNoInstance(t *testing.T) {
 	if frames == 0 {
 		t.Fatalf("SSE tail sent no job line:\n%s", tail.Body.String())
 	}
-	srv := revalidationTestServer(svc)
+	tailEnded := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(tailEnded)
+		mux.ServeHTTP(w, r.WithContext(core.WithIdentity(r.Context(), core.Identity{Subject: "alice", Method: "session"})))
+	}))
 	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource="+jobLogID+"&startTime="+start, nil)
 	if err != nil {
 		srv.Close()
@@ -956,6 +960,13 @@ func TestAJobsLinesNameNoInstance(t *testing.T) {
 	_, frame, err := conn.ReadMessage()
 	_ = conn.Close()
 	srv.Close()
+	// srv.Close waits for no WebSocket handler, so a store read the tail has in
+	// flight would be counted below as an instance filter's.
+	select {
+	case <-tailEnded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the WS tail did not end after its client closed")
+	}
 	var l renderLog
 	if err != nil || json.Unmarshal(frame, &l) != nil {
 		t.Fatalf("WS tail frame %s: %v", frame, err)
