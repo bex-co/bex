@@ -66,42 +66,45 @@ type devinRoute uint8
 
 const (
 	// devinAsMCPGo is a POST bex reads as mcp-go does, as /mcp reads every
-	// POST: on /mcp/cloud-agents, a request in the 2026-07-28 protocol that
-	// Devin's entry serves and bex does not yet, answered as before (w37/090).
+	// POST.
 	devinAsMCPGo devinRoute = iota
 	// devinAnswered is a POST refused for its headers, or answered by the
 	// 2026-07-28 entry.
 	devinAnswered
 	// devinTransport is a POST whose body the handshake transport reads next.
 	devinTransport
+	// devinModern is a request that passed the 2026-07-28 entry's ladder,
+	// which that entry serves next (serveDevinModern).
+	devinModern
 )
 
 // routeDevinPost reads a POST's headers as Devin's server does, answers
-// what it refuses, and says how it goes on.
-func routeDevinPost(w http.ResponseWriter, h http.Header, body []byte) devinRoute {
+// what it refuses, and says how it goes on, with the request the
+// 2026-07-28 entry read for devinModern.
+func routeDevinPost(w http.ResponseWriter, h http.Header, body []byte) (devinRoute, *pyValue) {
 	contentType, typed := devinHeader(h, "Content-Type")
 	// Sixteen bytes that fold to it are sixteen ASCII characters, as
 	// Python's str.lower reads them.
 	if !typed || len(contentType) < len("application/json") || !strings.EqualFold(contentType[:len("application/json")], "application/json") {
 		writeDevinBare(w, http.StatusBadRequest, "Invalid Content-Type header")
-		return devinAnswered
+		return devinAnswered, nil
 	}
 	if version, ok := devinHeader(h, mcpProtocolVersionHeader); ok && !slices.Contains(devinHandshakeVersions, version) {
-		if answerDevinModern(w, h, body) {
-			return devinAsMCPGo
+		if message, serves := answerDevinModern(w, h, body); serves {
+			return devinModern, message
 		}
-		return devinAnswered
+		return devinAnswered, nil
 	}
 	if json, sse := devinAccepts(h); !json || !sse {
 		writeDevinRefusal(w, http.StatusNotAcceptable, jsonrpc.CodeInvalidRequest, "Not Acceptable: Client must accept both application/json and text/event-stream")
-		return devinAnswered
+		return devinAnswered, nil
 	}
 	types, _, _ := strings.Cut(contentType, ";")
 	if !slices.ContainsFunc(strings.Split(types, ","), func(t string) bool { return pyStrip(t) == "application/json" }) {
 		writeDevinRefusal(w, http.StatusUnsupportedMediaType, jsonrpc.CodeInvalidRequest, "Unsupported Media Type: Content-Type must be application/json")
-		return devinAnswered
+		return devinAnswered, nil
 	}
-	return devinTransport
+	return devinTransport, nil
 }
 
 // devinHeader is the first value of a header, as Starlette's headers.get
@@ -199,18 +202,18 @@ func writeDevinRefusal(w http.ResponseWriter, status int, code int64, words stri
 //     Mcp-Name, decoded from its =?base64?…?= form, other than the name or
 //     uri when there is one, -32020; a version other than 2026-07-28, -32022.
 //
-// A request that passes in 2026-07-28 Devin's server serves; bex does not
-// yet, so answerDevinModern reports it, and it is answered as before
-// (devinAsMCPGo).
-func answerDevinModern(w http.ResponseWriter, h http.Header, body []byte) (serves bool) {
+// A request that passes in 2026-07-28 Devin's server serves, and so does
+// bex (serveDevinModern): answerDevinModern returns it, as json.loads read
+// it.
+func answerDevinModern(w http.ResponseWriter, h http.Header, body []byte) (request *pyValue, serves bool) {
 	if json, sse := devinAccepts(h); !json || !sse {
 		writeDevinBare(w, http.StatusNotAcceptable, "")
-		return false
+		return nil, false
 	}
 	message, ok := pyJSONLoads(body)
 	if !ok {
 		writeDevinModernError(w, nil, jsonrpc.CodeParseError, "Parse error", "")
-		return false
+		return nil, false
 	}
 	const invalidBody = "Body must be a single JSON-RPC request or notification object"
 	if _, hasID := message.member("id"); message.kind == pyDict && !hasID {
@@ -223,17 +226,17 @@ func answerDevinModern(w http.ResponseWriter, h http.Header, body []byte) (serve
 		default:
 			writeDevinBare(w, http.StatusAccepted, "")
 		}
-		return false
+		return nil, false
 	}
 	if len(devinModel("", "", message, []devinField{devinVersion, devinID(false), devinMethod, devinParams})) > 0 {
 		writeDevinModernError(w, nil, jsonrpc.CodeInvalidRequest, invalidBody, "")
-		return false
+		return nil, false
 	}
 	id := message.byKey["id"]
 	for _, name := range []string{mcpProtocolVersionHeader, "Mcp-Method", "Mcp-Name"} {
 		if len(h.Values(name)) > 1 {
 			writeDevinModernError(w, id, mcp.CodeHeaderMismatch, strings.ToLower(name)+" header appears more than once", "")
-			return false
+			return nil, false
 		}
 	}
 	params, _ := message.member("params")
@@ -243,9 +246,9 @@ func answerDevinModern(w http.ResponseWriter, h http.Header, body []byte) (serve
 	named, nameBearing := devinNameBearing[message.byKey["method"].text]
 	name, _ := params.member(named)
 	nameBearing = nameBearing && !name.null()
-	refuse := func(code int64, words string) bool {
+	refuse := func(code int64, words string) (*pyValue, bool) {
 		writeDevinModernError(w, id, code, words, "")
-		return false
+		return nil, false
 	}
 	switch {
 	case meta == nil || meta.kind != pyDict:
@@ -269,14 +272,14 @@ func answerDevinModern(w http.ResponseWriter, h http.Header, body []byte) (serve
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte("Internal Server Error"))
-		return false
+		return nil, false
 	case nameBearing && !devinNameHeaderIs(h, name):
 		return refuse(mcp.CodeHeaderMismatch, "mcp-name header does not match the request body's "+pythonRepr(named)+" parameter")
 	case version.text != devinModernVersion:
 		writeDevinUnsupported(w, id, version.text)
-		return false
+		return nil, false
 	}
-	return true
+	return message, true
 }
 
 // devinNameBearing are the methods whose Mcp-Name header names a member of
@@ -331,8 +334,9 @@ func writeDevinUnsupported(w http.ResponseWriter, id *pyValue, requested string)
 }
 
 // writeDevinModernError writes a JSON-RPC error as the 2026-07-28 entry does
-// (_write): HTTP 400, application/json, json.dumps' compact bytes with
-// ensure_ascii, and the id after the error when it is null.
+// (_write): the HTTP status its code maps to (devinModernStatus),
+// application/json, json.dumps' compact bytes with ensure_ascii, and the id
+// after the error when it is null. data is JSON in those bytes, "" for none.
 func writeDevinModernError(w http.ResponseWriter, id *pyValue, code int64, words, data string) {
 	failure := `{"code":` + strconv.FormatInt(code, 10) + `,"message":` + pyJSONQuote(words)
 	if data != "" {
@@ -340,15 +344,44 @@ func writeDevinModernError(w http.ResponseWriter, id *pyValue, code int64, words
 	}
 	failure += "}"
 	answer := `{"jsonrpc":"2.0","error":` + failure + `,"id":null}`
-	switch {
-	case id != nil && id.kind == pyInt:
-		answer = `{"jsonrpc":"2.0","id":` + id.text + `,"error":` + failure + `}`
-	case id != nil:
-		answer = `{"jsonrpc":"2.0","id":` + pyJSONQuote(id.text) + `,"error":` + failure + `}`
+	if id != nil {
+		answer = `{"jsonrpc":"2.0","id":` + string(devinModernID(id)) + `,"error":` + failure + `}`
 	}
+	writeDevinModernJSON(w, devinModernStatus(code), []byte(answer))
+}
+
+// devinModernID is a request's id as json.dumps writes it back: an int's
+// digits, or a str in pyJSONQuote's bytes.
+func devinModernID(id *pyValue) []byte {
+	if id.kind == pyInt {
+		return []byte(id.text)
+	}
+	return []byte(pyJSONQuote(id.text))
+}
+
+// writeDevinModernJSON writes an answer of the 2026-07-28 entry that is no
+// event stream: status, application/json, and the answer, with the API's
+// no-store (TestMCPAnswersAreNoStore).
+func writeDevinModernJSON(w http.ResponseWriter, status int, answer []byte) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusBadRequest)
-	_, _ = w.Write([]byte(answer))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(answer)
+}
+
+// devinModernStatus is the HTTP status the 2026-07-28 entry answers an
+// error with, by its code (shared/inbound.py ERROR_CODE_HTTP_STATUS): 404
+// for -32601, 400 for the codes a request's own fault raises, and 200 for
+// any other.
+func devinModernStatus(code int64) int {
+	switch code {
+	case jsonrpc.CodeMethodNotFound:
+		return http.StatusNotFound
+	case jsonrpc.CodeParseError, jsonrpc.CodeInvalidRequest, jsonrpc.CodeInvalidParams,
+		mcp.CodeHeaderMismatch, mcp.CodeMissingRequiredClientCapabilities, mcp.CodeUnsupportedProtocolVersion:
+		return http.StatusBadRequest
+	}
+	return http.StatusOK
 }
 
 // pyJSONDepthLimit is how deep Python's json.loads nests arrays and objects

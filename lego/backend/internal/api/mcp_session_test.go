@@ -517,10 +517,7 @@ func TestMCPPostRefusalsAreMCPGosInEverySession(t *testing.T) {
 	parseError := `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"request body is not valid json"}}` + "\n"
 	contentType := "Invalid content type: must be 'application/json'\n"
 	version := "Unsupported protocol version: 2025-01-01\n"
-	for path, h := range map[string]http.Handler{
-		"/mcp":               srv.mcpHTTPHandler(),
-		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
-	} {
+	for path, h := range map[string]http.Handler{"/mcp": srv.mcpHTTPHandler()} {
 		for _, session := range []string{"", newMCPSessionID(), "abc"} {
 			post := func(body string, header ...string) *httptest.ResponseRecorder {
 				m := map[string]string{mcpSessionHeader: session}
@@ -604,9 +601,9 @@ func TestMCPPostRefusalsAreMCPGosInEverySession(t *testing.T) {
 // session (w37/065, replayed on mcp-go with render-mcp-server 7466ded's
 // transport options): 400 application/json with mcp-go's code, sentence, data,
 // id and newline, and 202 for a client's empty response. An initialize in it
-// opens no session. /mcp/cloud-agents answers what Devin's 2026-07-28 entry
-// answers (TestMCPDevinHeaderAnswers), and as /mcp the requests that entry
-// serves, which bex does not yet (devin).
+// opens no session, and the requests Devin's 2026-07-28 entry serves are
+// refused alike. /mcp/cloud-agents answers what that entry answers
+// (TestMCPDevinHeaderAnswers, TestMCPDevinModernAnswers).
 func TestMCPSessionlessProtocolAnswersMCPGos(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	const v = mcpSessionlessProtocol
@@ -627,10 +624,7 @@ func TestMCPSessionlessProtocolAnswersMCPGos(t *testing.T) {
 	noMeta := "missing or invalid _meta field io.modelcontextprotocol/protocolVersion"
 	responses := "client-to-server responses are not supported in protocol version 2026-07-28: server-initiated requests were replaced by multi round-trip requests"
 	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
-	for path, h := range map[string]http.Handler{
-		"/mcp":               srv.mcpHTTPHandler(),
-		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
-	} {
+	for path, h := range map[string]http.Handler{"/mcp": srv.mcpHTTPHandler()} {
 		for _, session := range []string{"", newMCPSessionID(), "abc"} {
 			for _, c := range []struct {
 				name, body string
@@ -667,9 +661,6 @@ func TestMCPSessionlessProtocolAnswersMCPGos(t *testing.T) {
 				{"an exponent id", list("1e3", v), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("1000", v)},
 				{"a version in markup", list("1", "<x>"), []string{"Mcp-Protocol-Version", "<x>"}, http.StatusBadRequest, unsupported("1", `\u003cx\u003e`)},
 			} {
-				if path == cloudAgentsMountPath && !strings.HasSuffix(c.name, "Devin's entry serves") {
-					continue
-				}
 				m := map[string]string{mcpSessionHeader: session}
 				for i := 0; i+1 < len(c.header); i += 2 {
 					m[c.header[i]] = c.header[i+1]

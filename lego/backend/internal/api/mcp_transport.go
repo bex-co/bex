@@ -110,7 +110,7 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 		answer := &mcpAnswerWriter{ResponseWriter: w}
 		ctx, page := withMCPListingPage(r.Context())
 		r = r.WithContext(ctx)
-		listing := &mcpListingWriter{ResponseWriter: answer, page: page, gzip: clientAcceptsGzip(r), devin: served.devin}
+		listing := &mcpListingWriter{ResponseWriter: answer, page: page, gzip: clientAcceptsGzip(r), devin: served.devin, modern: served.modern()}
 		switch {
 		case served.devin:
 			func() {

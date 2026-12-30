@@ -1014,8 +1014,9 @@ var (
 // mcp.deepwiki.com on 2026-12-30). FastMCP serves prompts/*, resources/list,
 // resources/templates/list, resources/read and logging/setLevel, and has no
 // handler for resources/subscribe, resources/unsubscribe or
-// completion/complete. Each request meets the Python SDK's request models in
-// its order (server/runner.py ServerRunner._on_request): a requestState that
+// completion/complete, nor on the handshake transport for server/discover.
+// Each request meets the Python SDK's request models in its order
+// (server/runner.py ServerRunner._on_request): a requestState that
 // is not null first on prompts/get and resources/read, as on tools/call; then
 // the wire model; a method with no handler then answers -32601 "Method not
 // found"; then the version-free model, which adds inputResponses to
@@ -1060,6 +1061,9 @@ var (
 		"resources/unsubscribe":    {model: devinURIModel},
 		"logging/setLevel":         {model: devinSetLevelModel, answer: devinConstant(`{}`)},
 		"completion/complete":      {model: devinCompletionModel},
+		// The handshake transport reads server/discover's params as ping's
+		// before it finds no such method there (w37/m1155/t005).
+		"server/discover": {model: devinPingModel},
 	}
 )
 
@@ -1149,22 +1153,28 @@ func readDevinMessage(w http.ResponseWriter, body []byte) (devinMessage, bool) {
 	if kind == devinUnread {
 		return refuse(jsonrpc.CodeInvalidParams, devinValidationError(errs))
 	}
-	read := devinMessage{kind: kind, value: value}
+	read := devinMessage{kind: kind, value: value, message: devinMCPMessage(value)}
+	if kind != devinRequest {
+		// A notification is no request whatever id it carries.
+		read.message.ID = nil
+	}
+	return read, true
+}
+
+// devinMCPMessage is the message value holds, its members under their exact
+// names.
+func devinMCPMessage(value *pyValue) mcpMessage {
 	raw := func(key string) json.RawMessage {
 		if member, ok := value.member(key); ok {
 			return member.raw
 		}
 		return nil
 	}
-	read.message = mcpMessage{JSONRPC: raw("jsonrpc"), ID: raw("id"), Params: raw("params"), Result: raw("result"), Error: raw("error")}
+	message := mcpMessage{JSONRPC: raw("jsonrpc"), ID: raw("id"), Params: raw("params"), Result: raw("result"), Error: raw("error")}
 	if method, ok := value.member("method"); ok && method.kind == pyStr {
-		read.message.Method = method.text
+		message.Method = method.text
 	}
-	if kind != devinRequest {
-		// A notification is no request whatever id it carries.
-		read.message.ID = nil
-	}
-	return read, true
+	return message
 }
 
 // readRequest reads the params of a request for a method bex serves as
@@ -1455,6 +1465,13 @@ func withDevinCapabilities(answer []byte) []byte {
 // once: what the go-sdk refuses before it answers on its stream, it answers
 // within the request's first milliseconds, and that is written as
 // mcpGoAnswerWriter writes it.
+//
+// A request Devin's 2026-07-28 entry serves (served.modernID) is answered as
+// that entry answers it instead (handle_modern_request): as JSON when the
+// answer comes first, with the status its code maps to; on an event stream
+// from the first notification, or from the first ping when 15 s pass
+// before either, each event in json.dumps' bytes (devinModernBytes); and
+// with a bare ": ping" comment after each 15 s with no event.
 type devinAnswerWriter struct {
 	next   http.ResponseWriter
 	served mcpServed
@@ -1466,6 +1483,7 @@ type devinAnswerWriter struct {
 	pass   *mcpGoAnswerWriter // the go-sdk's answer that is no event stream
 
 	stop, stopped chan struct{}
+	quiet         chan struct{} // an event was written, which a modern answer's next ping waits for 15 s after
 }
 
 type devinAnswerState uint8
@@ -1479,21 +1497,27 @@ const (
 
 // newDevinAnswerWriter starts the pings, every every, which finish stops.
 func newDevinAnswerWriter(next http.ResponseWriter, served mcpServed, every time.Duration) *devinAnswerWriter {
-	w := &devinAnswerWriter{next: next, served: served, header: http.Header{}, stop: make(chan struct{}), stopped: make(chan struct{})}
+	w := &devinAnswerWriter{
+		next: next, served: served, header: http.Header{},
+		stop: make(chan struct{}), stopped: make(chan struct{}), quiet: make(chan struct{}, 1),
+	}
 	go w.ping(every)
 	return w
 }
 
 func (w *devinAnswerWriter) ping(every time.Duration) {
 	defer close(w.stopped)
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
+	timer := time.NewTimer(every)
+	defer timer.Stop()
 	for {
 		select {
 		case <-w.stop:
 			return
-		case now := <-ticker.C:
+		case <-w.quiet:
+			timer.Reset(every)
+		case now := <-timer.C:
 			w.pingAt(now)
+			timer.Reset(every)
 		}
 	}
 }
@@ -1506,9 +1530,14 @@ func (w *devinAnswerWriter) pingAt(now time.Time) {
 	if w.state == devinAnswerPending {
 		w.startLocked()
 	}
-	if w.state == devinAnswerStreaming {
-		_ = w.writeLocked(devinPing(now)) // the go-sdk meets a client gone at its own next write
+	if w.state != devinAnswerStreaming {
+		return
 	}
+	ping := devinPing(now)
+	if w.served.modern() {
+		ping = []byte(devinModernPing)
+	}
+	_ = w.writeLocked(ping) // the go-sdk meets a client gone at its own next write
 }
 
 // startLocked sends Devin's stream's status and headers.
@@ -1540,29 +1569,56 @@ func (w *devinAnswerWriter) WriteHeader(code int) {
 func (w *devinAnswerWriter) Write(b []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	n := len(b)
+	message, event := goSDKEvent(b)
+	answer := event && bytes.HasPrefix(message, []byte(mcpAnswerHead))
 	if w.state == devinAnswerPending {
 		mediaType, _, _ := mime.ParseMediaType(w.header.Get("Content-Type"))
-		if mediaType != "text/event-stream" || w.status != 0 && w.status != http.StatusOK {
+		switch {
+		case mediaType != "text/event-stream" || w.status != 0 && w.status != http.StatusOK:
 			w.passLocked()
-		} else {
+		case w.served.modern() && answer:
+			// Before a notification or a ping: as JSON.
+			w.state = devinAnswerSent
+			json, status := w.served.devinModernBytes(message)
+			writeDevinModernJSON(w.next, status, json)
+			return n, nil
+		default:
 			w.startLocked()
 		}
 	}
 	if w.state == devinAnswerPassed {
 		return w.pass.Write(b)
 	}
-	if message, ok := bytes.CutPrefix(b, []byte("event: message\ndata: ")); ok {
-		if message, ok = bytes.CutSuffix(message, []byte("\n\n")); ok && !bytes.ContainsAny(message, "\r\n") {
-			if bytes.HasPrefix(message, []byte(mcpAnswerHead)) {
-				w.state = devinAnswerSent
-			}
-			b = devinEvent(w.served.devinBytes(message))
+	if event {
+		if answer {
+			w.state = devinAnswerSent
 		}
+		if w.served.modern() {
+			message, _ = w.served.devinModernBytes(message)
+			select {
+			case w.quiet <- struct{}{}:
+			default:
+			}
+		} else {
+			message = w.served.devinBytes(message)
+		}
+		b = devinEvent(message)
 	}
 	if err := w.writeLocked(b); err != nil {
 		return 0, err
 	}
-	return len(b), nil
+	return n, nil
+}
+
+// goSDKEvent is the message of the one event b holds as the go-sdk writes
+// it, and whether b is one.
+func goSDKEvent(b []byte) ([]byte, bool) {
+	message, ok := bytes.CutPrefix(b, []byte("event: message\ndata: "))
+	if ok {
+		message, ok = bytes.CutSuffix(message, []byte("\n\n"))
+	}
+	return message, ok && !bytes.ContainsAny(message, "\r\n")
 }
 
 // passLocked writes the go-sdk's answer, which is no event stream, as

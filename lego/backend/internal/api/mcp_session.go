@@ -125,12 +125,17 @@ func mcpSessionFrom(ctx context.Context) string {
 // with 202 in any session; and, after the session, a notification
 // acknowledged with 202 and a request read as Devin's request models read it
 // (devinMessage.dispatch), and answered on Devin's event stream (w37/087). A
-// request in 2026-07-28 that Devin's entry serves is read as /mcp reads it.
+// request that Devin's 2026-07-28 entry serves is served as there, with no
+// session (serveDevinModern, w37/m1155).
 func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byte) (*http.Request, mcpServed, bool) {
-	var route devinRoute // devinAsMCPGo
+	route := devinAsMCPGo
 	if at.path == cloudAgentsMountPath {
-		if route = routeDevinPost(w, r.Header, body); route == devinAnswered {
+		var modern *pyValue
+		switch route, modern = routeDevinPost(w, r.Header, body); route {
+		case devinAnswered:
 			return r, mcpServed{}, false
+		case devinModern:
+			return serveDevinModern(w, r, modern)
 		}
 	}
 	version := r.Header.Get(mcpProtocolVersionHeader)
@@ -310,7 +315,13 @@ type mcpServed struct {
 	// devin reports a request /mcp/cloud-agents read as Devin's server reads
 	// it, which it answers on Devin's event stream (devinAnswerWriter).
 	devin bool
+	// modernID, when set, is the id of a request Devin's 2026-07-28 entry
+	// serves, as it writes it back, which is answered as there.
+	modernID []byte
 }
+
+// modern reports a request answered as Devin's 2026-07-28 entry answers it.
+func (s mcpServed) modern() bool { return s.modernID != nil }
 
 // serveAsMCPGo reads a request for a method bex serves as mcp-go's
 // dispatcher reads it into the method's request type (readMCPGo). One the

@@ -1,0 +1,352 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// devinModernAnswers are the rows of testdata/devin_mcp_modern_answers.json:
+// requests that passed the 2026-07-28 entry's ladder, posted to Devin's MCP
+// server on mcp.deepwiki.com/mcp (DeepWiki 4.0.2) with no token on
+// 2026-12-30 (w37/m1155/t001), and Devin's answers, as devinHeaderAnswer
+// holds them. Its answers of its own tools are not among them.
+func devinModernAnswers(t *testing.T) []devinHeaderAnswer {
+	raw, err := os.ReadFile("testdata/devin_mcp_modern_answers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []devinHeaderAnswer
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+var devinInstructions = regexp.MustCompile(`,"instructions":"(?:[^"\\]|\\.)*"`)
+
+// devinAsBex is an answer of Devin's with bex's server info in place of
+// Devin's, and without the instructions Devin's server/discover sends,
+// which /mcp/cloud-agents has none of.
+func devinAsBex(answer string) string {
+	answer = strings.ReplaceAll(answer, `{"name":"DeepWiki","version":"4.0.2"}`, `{"name":"`+mcpServerName+`","version":"`+mcpVersion+`"}`)
+	return devinInstructions.ReplaceAllString(answer, "")
+}
+
+// modernHeader is the header of a request Claude Code 2.1.358 sends after a
+// served discovery, for method (read on loopback, 2026-12-30).
+func modernHeader(method, name string) map[string]string {
+	h := map[string]string{mcpProtocolVersionHeader: mcpSessionlessProtocol, "Mcp-Method": method, mcpSessionHeader: ""}
+	if name != "" {
+		h["Mcp-Name"] = name
+	}
+	return h
+}
+
+// claudeCodeMeta is Claude Code 2.1.358's envelope, as it sends it on every
+// request (read on loopback, 2026-12-30).
+const claudeCodeMeta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"claude-code",` +
+	`"title":"Claude Code","version":"2.1.358","description":"Anthropic's agentic coding tool","websiteUrl":"https://claude.com/claude-code"},` +
+	`"io.modelcontextprotocol/clientCapabilities":{"roots":{"listChanged":true},"elicitation":{"form":{},"url":{}},"extensions":{"io.modelcontextprotocol/tasks":{}}}`
+
+// /mcp/cloud-agents answers each request Devin's 2026-07-28 entry served
+// live as it did (w37/m1155): server/discover its discovery result with
+// bex's server info, the prompt and resource lists empty, prompts/get and
+// resources/read FastMCP's refusals, an unknown tool Devin's tool error, and
+// a method 2026-07-28 does not define, ping and initialize among them, or one
+// Devin's server has no handler for, 404 -32601, each refusal of its request
+// models 400 -32602, every answer application/json in json.dumps' bytes,
+// whatever the session, and none issued. /mcp keeps mcp-go's refusal of each
+// (w37/065).
+func TestMCPDevinModernAnswers(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	cloud, plain := srv.mcpToolsetHTTPHandler(ToolsetCloudAgents), srv.mcpHTTPHandler()
+	rows := devinModernAnswers(t)
+	if len(rows) < 80 {
+		t.Fatalf("%d rows, want w37/m1155/t001's 80", len(rows))
+	}
+	for _, row := range rows {
+		want := row
+		want.Answer = devinAsBex(row.Answer)
+		for _, session := range []string{"", newMCPSessionID(), "abc"} {
+			rec := httptest.NewRecorder()
+			cloud.ServeHTTP(rec, row.request(t, session))
+			if rec.Code != want.Status || rec.Header().Get("Content-Type") != want.ContentType || rec.Body.String() != want.Answer || rec.Header().Get(mcpSessionHeader) != "" {
+				t.Errorf("%.200q in session %q = %d %q %.300q (session %q),\n want Devin's %d %q %.300q", row.Body, session,
+					rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), rec.Header().Get(mcpSessionHeader), want.Status, want.ContentType, want.Answer)
+			}
+		}
+		r := row.request(t, newMCPSessionID())
+		r.URL.Path = "/mcp"
+		rec := httptest.NewRecorder()
+		plain.ServeHTTP(rec, r)
+		var refusal struct{ Error jsonrpc.Error }
+		if rec.Code != http.StatusBadRequest || json.Unmarshal(rec.Body.Bytes(), &refusal) != nil ||
+			refusal.Error.Code != mcp.CodeUnsupportedProtocolVersion && refusal.Error.Code != jsonrpc.CodeInvalidRequest {
+			t.Errorf("/mcp %.200q = %d %.300q, want mcp-go's 400 refusal", row.Body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// modernAnswer is the result of a JSON answer at the 2026-07-28 entry, its
+// members in their order, and the answer.
+func modernAnswer(t *testing.T, rec *httptest.ResponseRecorder) (keys []string, result json.RawMessage) {
+	t.Helper()
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Header().Get(mcpSessionHeader) != "" {
+		t.Fatalf("answer = %d %v %.300q, want 200 application/json and no session", rec.Code, rec.Header(), rec.Body.String())
+	}
+	if body := rec.Body.String(); strings.ContainsFunc(body, func(r rune) bool { return r > '~' }) {
+		t.Errorf("answer %.300q holds a character json.dumps escapes", body)
+	}
+	members, ok := mcpObjectMembers(rec.Body.Bytes())
+	if !ok || len(members) != 3 || members[0].key != "jsonrpc" || members[1].key != "id" || members[2].key != "result" {
+		t.Fatalf("answer %.300q is no result", rec.Body.String())
+	}
+	result = members[2].value
+	resultMembers, _ := mcpObjectMembers(result)
+	for _, m := range resultMembers {
+		keys = append(keys, m.key)
+	}
+	return keys, result
+}
+
+// keysOf are an object's member names in their order.
+func keysOf(raw json.RawMessage) []string {
+	members, _ := mcpObjectMembers(raw)
+	var keys []string
+	for _, m := range members {
+		keys = append(keys, m.key)
+	}
+	return keys
+}
+
+// tools/list and tools/call are served in 2026-07-28 with no session, in the
+// shapes Devin's entry answers them live (w37/m1155/t001):
+//
+//   - tools/list: cacheScope "private", resultType "complete", the tools,
+//     ttlMs 0, then _meta with the server info, every tool whatever the
+//     cursor, each with its members in the wire model's sorted order;
+//   - tools/call: content, isError, resultType, structuredContent when the
+//     tool has some, then _meta, as FastMCP answers a result its handler
+//     sets no _meta on (the oracle's structured tool; Devin's own wrap
+//     theirs, which puts _meta first), each content block's members sorted.
+//
+// The calls are Claude Code's, its envelope and progress token included.
+func TestMCPDevinModernTools(t *testing.T) {
+	srv, _, first, _ := soleWorkspaceServer(t)
+	h := srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)
+	serverInfo := `{"io.modelcontextprotocol/serverInfo":{"name":"bex","version":"0.1.0"}}`
+	names := handshakeToolNames(t, srv)
+	for i, params := range []string{claudeCodeMeta + `,"com.anthropic/tool-search":{}}`, claudeCodeMeta + `},"cursor":"abc"`, claudeCodeMeta + `},"cursor":null`} {
+		header := modernHeader("tools/list", "")
+		header[mcpSessionHeader] = []string{"", "abc", newMCPSessionID()}[i] // read by nothing
+		rec := postMCP(t, h, `{"method":"tools/list","params":{`+params+`},"jsonrpc":"2.0","id":2}`, header)
+		keys, result := modernAnswer(t, rec)
+		if !slices.Equal(keys, []string{"cacheScope", "resultType", "tools", "ttlMs", "_meta"}) {
+			t.Errorf("tools/list result members = %v, want Devin's", keys)
+		}
+		var listed struct {
+			CacheScope, ResultType string
+			TTLMs                  *int `json:"ttlMs"`
+			Tools                  []json.RawMessage
+			Meta                   json.RawMessage `json:"_meta"`
+		}
+		_ = json.Unmarshal(result, &listed)
+		if listed.CacheScope != "private" || listed.ResultType != "complete" || listed.TTLMs == nil || *listed.TTLMs != 0 || string(listed.Meta) != serverInfo {
+			t.Errorf("tools/list result = %.300s, want Devin's hints and bex's server info", result)
+		}
+		var got []string
+		for _, tool := range listed.Tools {
+			keys := keysOf(tool)
+			if !slices.IsSorted(keys) || slices.ContainsFunc(keys, func(k string) bool {
+				return !slices.Contains([]string{"_meta", "annotations", "description", "icons", "inputSchema", "name", "outputSchema", "title"}, k)
+			}) {
+				t.Errorf("tool members = %v, want the wire model's, sorted", keys)
+			}
+			var named struct{ Name string }
+			_ = json.Unmarshal(tool, &named)
+			got = append(got, named.Name)
+		}
+		if !slices.Equal(got, names) {
+			t.Errorf("tools/list %s lists %d tools %v, want the %d of the handshake transport", params, len(got), got, len(names))
+		}
+	}
+
+	for _, c := range []struct {
+		name, arguments string
+		keys            []string
+		isError         bool
+	}{
+		{"list_workspaces", `{}`, []string{"content", "isError", "resultType", "_meta"}, false},
+		{"get_agent_session_capabilities", `{"workspaceId":"` + first.ID + `"}`, []string{"content", "isError", "resultType", "structuredContent", "_meta"}, false},
+		{"list_agent_sessions", `{"workspaceId":"` + first.ID + `","limit":"x"}`, []string{"content", "isError", "resultType", "_meta"}, true},
+	} {
+		body := `{"method":"tools/call","params":{"name":"` + c.name + `","arguments":` + c.arguments + `,` + claudeCodeMeta + `,"claudecode/toolUseId":"toolu_1","progressToken":4}},"jsonrpc":"2.0","id":4}`
+		keys, result := modernAnswer(t, postMCP(t, h, body, modernHeader("tools/call", c.name)))
+		var called struct {
+			Content []json.RawMessage
+			IsError *bool
+			Meta    json.RawMessage `json:"_meta"`
+		}
+		_ = json.Unmarshal(result, &called)
+		if !slices.Equal(keys, c.keys) || called.IsError == nil || *called.IsError != c.isError || string(called.Meta) != serverInfo ||
+			len(called.Content) == 0 || !slices.Equal(keysOf(called.Content[0]), []string{"text", "type"}) {
+			t.Errorf("tools/call %s = %v %.400s, want Devin's shape, isError %v", c.name, keys, result, c.isError)
+		}
+	}
+}
+
+// handshakeToolNames are the tools /mcp/cloud-agents lists in a session in
+// 2025-06-18.
+func handshakeToolNames(t *testing.T, srv *Server) []string {
+	t.Helper()
+	rec := postMCP(t, srv.mcpToolsetHTTPHandler(ToolsetCloudAgents), mcpToolsListBody, nil)
+	message, ok := devinStreamMessage(rec)
+	var listed struct {
+		Result struct{ Tools []struct{ Name string } }
+	}
+	if !ok || json.Unmarshal([]byte(message), &listed) != nil || len(listed.Result.Tools) < 41 {
+		t.Fatalf("tools/list in 2025-06-18 = %d %.300q, want Devin's stream with the tools", rec.Code, rec.Body.String())
+	}
+	var names []string
+	for _, tool := range listed.Result.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+// goSDKWrite writes message to w as the go-sdk writes an event of its
+// stream.
+func goSDKWrite(t *testing.T, w http.ResponseWriter, message string) {
+	t.Helper()
+	if _, err := w.Write([]byte("event: message\ndata: " + message + "\n\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The 2026-07-28 entry answers as JSON when the answer comes first, with the
+// status its error code maps to, and commits an event stream on the first
+// notification, or with a bare ping once 15 s pass before either, each
+// event in json.dumps' bytes (handle_modern_request; the oracle's progress
+// tool and its 16-second tool on loopback, 2026-12-30, the same SDK as
+// Devin's in the same mode).
+func TestMCPDevinModernStream(t *testing.T) {
+	const info = `"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"bex","version":"0.1.0"}}`
+	served := mcpServed{method: "tools/call", devin: true, modernID: []byte(`"a"`)}
+	answer := `{"jsonrpc":"2.0","id":"bex-mcp-go-id-1","result":{"content":[{"type":"text","text":"\u003c\u00e9"}]}}`
+	devinAnswer := `{"jsonrpc":"2.0","id":"a","result":{"content":[{"text":"<\u00e9","type":"text"}],"isError":false,"resultType":"complete",` + info + `}}`
+	start := func(every time.Duration) (*httptest.ResponseRecorder, *devinAnswerWriter) {
+		rec := httptest.NewRecorder()
+		w := newDevinAnswerWriter(rec, served, every)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		return rec, w
+	}
+	stream := func(t *testing.T, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if h := rec.Header(); h.Get("Content-Type") != "text/event-stream" || h.Get("Cache-Control") != "no-store, no-transform" || h.Get("X-Accel-Buffering") != "no" {
+			t.Errorf("stream header = %v, want Devin's", h)
+		}
+	}
+
+	t.Run("answer first", func(t *testing.T) {
+		rec, w := start(time.Hour)
+		goSDKWrite(t, w, answer)
+		w.finish()
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != devinAnswer {
+			t.Errorf("answer = %d %v %q,\n want Devin's JSON %q", rec.Code, rec.Header(), rec.Body.String(), devinAnswer)
+		}
+	})
+	t.Run("an error first", func(t *testing.T) {
+		for code, status := range map[int64]int{jsonrpc.CodeMethodNotFound: 404, jsonrpc.CodeInvalidParams: 400, jsonrpc.CodeInternalError: 200} {
+			rec, w := start(time.Hour)
+			goSDKWrite(t, w, `{"jsonrpc":"2.0","id":1,"error":{"code":`+strconv.FormatInt(code, 10)+`,"message":"m\u00e9"}}`)
+			w.finish()
+			want := `{"jsonrpc":"2.0","id":"a","error":{"code":` + strconv.FormatInt(code, 10) + `,"message":"m\u00e9"}}`
+			if rec.Code != status || rec.Body.String() != want {
+				t.Errorf("error %d = %d %q, want %d %q", code, rec.Code, rec.Body.String(), status, want)
+			}
+		}
+	})
+	t.Run("a notification first", func(t *testing.T) {
+		rec, w := start(time.Hour)
+		goSDKWrite(t, w, `{"jsonrpc":"2.0","method":"notifications/progress","params":{"message":"half","progress":1,"progressToken":"p","total":2}}`)
+		goSDKWrite(t, w, answer)
+		w.finish()
+		stream(t, rec)
+		want := "event: message\r\ndata: " + `{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"p","progress":1.0,"total":2.0,"message":"half"}}` +
+			"\r\n\r\nevent: message\r\ndata: " + devinAnswer + "\r\n\r\n"
+		if rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Errorf("stream = %d %q,\n want Devin's %q", rec.Code, rec.Body.String(), want)
+		}
+	})
+	t.Run("quiet", func(t *testing.T) {
+		rec, w := start(20 * time.Millisecond)
+		time.Sleep(70 * time.Millisecond)
+		goSDKWrite(t, w, answer)
+		w.finish()
+		stream(t, rec)
+		body := rec.Body.String()
+		pings, rest, _ := strings.Cut(body, "event: message")
+		if rest == "" || pings == "" || strings.ReplaceAll(pings, ": ping\r\n\r\n", "") != "" || "event: message"+rest != "event: message\r\ndata: "+devinAnswer+"\r\n\r\n" {
+			t.Errorf("stream after quiet = %q, want bare pings, then Devin's answer", body)
+		}
+	})
+}
+
+// The HTTP status of each error code at the 2026-07-28 entry
+// (shared/inbound.py ERROR_CODE_HTTP_STATUS, MCP Python SDK 2.3.0): 404 for
+// -32601, 400 for a request's own faults, and 200 for the rest.
+func TestMCPDevinModernStatus(t *testing.T) {
+	for code, status := range map[int64]int{
+		jsonrpc.CodeParseError: 400, jsonrpc.CodeInvalidRequest: 400, jsonrpc.CodeInvalidParams: 400, mcp.CodeHeaderMismatch: 400,
+		mcp.CodeMissingRequiredClientCapabilities: 400, mcp.CodeUnsupportedProtocolVersion: 400, jsonrpc.CodeMethodNotFound: 404,
+		jsonrpc.CodeInternalError: 200, -32000: 200, -32042: 200, 1: 200,
+	} {
+		if got := devinModernStatus(code); got != status {
+			t.Errorf("code %d answers %d, want Devin's %d", code, got, status)
+		}
+	}
+}
+
+// pyJSONDumps writes what Go's encoders write as json.dumps does with
+// ensure_ascii: <, > and & as they are, every character past ~ as \u
+// escapes, a pair of them past U+FFFF, and the controls by their letters
+// where Python has one.
+func TestPyJSONDumps(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"a":"\u003c\u003e\u0026","b":[1,"é😀\u2028"]}`:   `{"a":"<>&","b":[1,"\u00e9\ud83d\ude00\u2028"]}`,
+		`["\b\f\n\r\t\u0000\u001f\u007f\"\\/"]`:           `["\b\f\n\r\t\u0000\u001f\u007f\"\\/"]`,
+		`{"plain":"text","n":-1.5e+21,"t":true,"z":null}`: `{"plain":"text","n":-1.5e+21,"t":true,"z":null}`,
+	} {
+		if got := string(pyJSONDumps([]byte(in))); got != want {
+			t.Errorf("pyJSONDumps(%s) = %s, want %s", in, got, want)
+		}
+	}
+}

@@ -48,10 +48,11 @@ type mcpEncodedListing struct {
 	mu       sync.Mutex
 	deflated map[int][]byte // json from a tool on, by that tool's index: one entry a tool at most
 	devin    map[int][]byte // the same, in Devin's server's bytes
+	modern   map[int][]byte // the same, as Devin's 2026-07-28 entry writes it
 }
 
 func encodeMCPListing(tools []*mcp.Tool) (*mcpEncodedListing, error) {
-	l := &mcpEncodedListing{tools: tools, deflated: map[int][]byte{}, devin: map[int][]byte{}}
+	l := &mcpEncodedListing{tools: tools, deflated: map[int][]byte{}, devin: map[int][]byte{}, modern: map[int][]byte{}}
 	for i, tool := range tools {
 		if i > 0 {
 			l.json = append(l.json, ',')
@@ -91,6 +92,26 @@ func (p *mcpListingPage) deflate() []byte { return p.cached(p.listing.deflated, 
 
 // devinJSON is json as Devin's MCP server writes it (devinEncoded).
 func (p *mcpListingPage) devinJSON() []byte { return p.cached(p.listing.devin, devinEncoded) }
+
+// devinModernJSON is json as Devin's 2026-07-28 entry writes it, each tool
+// through its wire model (devinModernTool).
+func (p *mcpListingPage) devinModernJSON() []byte {
+	return p.cached(p.listing.modern, func([]byte) []byte {
+		l := p.listing
+		var out []byte
+		for i := p.first; i < len(l.starts); i++ {
+			end := len(l.json)
+			if i+1 < len(l.starts) {
+				end = l.starts[i+1] - 1 // before the comma
+			}
+			if i > p.first {
+				out = append(out, ',')
+			}
+			out = append(out, devinModernTool(l.json[l.starts[i]:end])...)
+		}
+		return out
+	})
+}
 
 // cached is of(json), kept in by.
 func (p *mcpListingPage) cached(by map[int][]byte, of func([]byte) []byte) []byte {
@@ -208,9 +229,10 @@ func mcpGoListCursor(next mcp.MethodHandler) mcp.MethodHandler {
 // without them, in Devin's server's bytes when devin is set.
 type mcpListingWriter struct {
 	http.ResponseWriter
-	page  *atomic.Pointer[mcpListingPage]
-	gzip  bool // the client takes gzip
-	devin bool
+	page   *atomic.Pointer[mcpListingPage]
+	gzip   bool // the client takes gzip
+	devin  bool
+	modern bool // in the bytes of Devin's 2026-07-28 entry
 }
 
 func (w *mcpListingWriter) Write(b []byte) (int, error) {
@@ -226,13 +248,17 @@ func (w *mcpListingWriter) Write(b []byte) (int, error) {
 	w.page.Store(nil)
 	head, tail := b[:at+len(array)], b[at+len(array):]
 	tools := page.json()
-	if w.devin {
+	switch {
+	case w.modern:
+		tools = page.devinModernJSON()
+	case w.devin:
 		tools = page.devinJSON()
 	}
 	parts := [][]byte{head, tools, tail}
 	// As withGzip does, which leaves an encoded answer alone: JSON is
-	// compressed and an event stream is not.
-	if w.gzip && strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+	// compressed and an event stream is not. A modern answer's JSON is
+	// withGzip's to compress, as it is not mcp-go's.
+	if w.gzip && !w.modern && strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
 		w.Header().Set("Content-Encoding", "gzip")
 		parts = gzipAround(head, page.json(), page.deflate(), tail)
 	}
