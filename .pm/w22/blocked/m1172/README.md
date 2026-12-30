@@ -1,6 +1,6 @@
 # w22 · m1172 — An agent session's sandbox clones without file contents, so its first model request comes about 40 s sooner
 
-**Worker:** worker22 **Goal:** the agent starts working about half a minute sooner on every turn: the driver clones history without file contents and reads the delivery baseline from the clone, and the boot is timed by phase so the next step is chosen from data. **Status:** blocked (t001, t002, t003, t005, t006 done in `9bcfb28684`, which bex-api and the agent image have run on production since 2026-12-15T10:08Z; t004 read 91 turns on 2026-12-22: definition of done points 2 and 3 do not hold, the clone keeps every file under 1 MiB since `db5fc041e7`, and its 7-day reading waits for a pin that carries it)
+**Worker:** worker22 **Goal:** the agent starts working about half a minute sooner on every turn: the driver clones history without file contents and reads the delivery baseline from the clone, and the boot is timed by phase so the next step is chosen from data. **Status:** blocked (t001 to t006 done, in `9bcfb28684` and `db5fc041e7`; t004 read the 7 days from 2026-12-22T22:40Z on 2026-12-30: definition of done points 1 and 2 hold, but point 3's mints per turn rose with the agent's own Git commands, not the clone, and whether that closes the milestone is the user's call; then t007)
 
 ## Tasks (in order)
 
@@ -9,7 +9,7 @@
 | [t001](done/t001.md) | The driver clones with `--filter=blob:none`, falling back to a full clone when the remote refuses a filter — **DONE** | 2h | — |
 | [t002](done/t002.md) | The delivery baseline comes from the clone's own refs instead of 2–3 `ls-remote` calls — **DONE** | 1h | t001 |
 | [t003](done/t003.md) | `bex_agent_session_boot_seconds{phase}` times the clone, the checkout, setup and the first model request — **DONE** | 1h | — |
-| [t004](t004.md) | Production before and after: time to the first model request, and git credential mints per turn | 45m | t001, t002, t003 |
+| [t004](done/t004.md) | Production before and after: time to the first model request, and git credential mints per turn — **DONE** | 45m | t001, t002, t003 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
 | [t007](t007.md) | Closeout | 10m | t006 |
@@ -108,3 +108,49 @@ Total: **7 tasks, ~5h50m**.
 - **t004 step 3, the switch: `db5fc041e7`.** The driver clones with `--filter=blob:limit=1m`, not the `blob:limit=100k` this README and ADR047 named. Counted on this repository with the agent image's git 2.39.5 over a set of those commands (ten `show --stat`, the 7-day `log --name-only --diff-filter=AMCR`, `log --stat -50`, a `log -S` and a `blame`), a blobless clone made 452 on-demand fetches, `blob:limit=100k` 35 and `blob:limit=1m` none. 100k still fetched for 26 of the last 50 commits, because this repository's board files, locales and largest sources are 100 KiB to 1 MiB. The clone grows from 110 MiB to 257 MiB, 10.4 s to 17.4 s on 2 CPUs (full: 831 MiB, 21.4 s), so the next read also says what it added to the boot. [ADR047 § w22/m1172](../../../../docs/ADR047-cloud-coding-agent-sessions.md#w22m1172--a-session-clones-without-file-contents-and-its-boot-is-timed-by-phase-2026-12-15) records it.
 - **Remaining gate:** ``pin must carry `db5fc041e7` `` and `date gate: 2026-12-30T12:00Z`, 7 days after the earliest the pin can reach production. The 7 days start when bex-api first runs a pin carrying `db5fc041e7` and the agent image built with it; park again if fewer have passed.
 - **Next (t004, then t007):** read over those 7 days, as above, Git credential mints per turn (turns that ran `git blame` apart) against point 3, `bex_agent_session_boot_seconds{phase}` against the turns, and sandbox running → first model request. Point 2 also needs w22/116, or the user's acceptance of the clone alone's ~40 s through `/unblock w22`.
+
+## Unblock record (2026-12-30T12:25Z)
+
+- **Finding (verified, `/loopx w22`):** the gate cleared. Production's pin `d0abfb805cce` (pin commit `91ce38c120`) carries `db5fc041e7`, and the date gate 2026-12-30T12:00Z has passed.
+  - The first pin carrying it is `ef22e67e8d9f` (pin commit `c4a373050d`, 2026-12-22T22:33Z). bex-api first ran its image (`bex-operator@sha256:52555a41…`) at 22:40Z, and the first sandbox on its agent image (`bex-agent-sandbox@sha256:0a2f2cd8…`) ran at 23:01Z. Read from Prometheus's `kube_pod_container_info`: GitHub holds no deploy run from before 2026-12-23T12:05Z.
+  - So t004's 7 days are 2026-12-22T22:40Z to 2026-12-29T22:40Z, complete at 2026-12-30T12:00Z, and whole in bex-db and Prometheus: 290 turns of 240 sessions.
+- **[w22/m1216](../m1216/README.md)'s snapshot boot ran for nearly all of them.** Its pin `93e023a28f2b`, carrying `ed4eeb79af`, reached bex-api and the sandboxes at 2026-12-23T05:41Z. From then 275 of the 290 turns booted from a repository snapshot, whose clone-only build has the same `blob:limit=1m` filter, and 5 cloned a repository with no build yet. Only the first 7 hours booted from the 1 MiB clone itself: 10 turns.
+- **Method, the same as on 2026-12-22.** Run again over the 7 days to 2026-12-15T02:30Z, it gives every before figure back to the decimal. A second reading covers the 7 days from 2026-12-23T05:41Z, the whole week the snapshot boot ran.
+
+| | before: 7 days to 2026-12-15T02:30Z, 259 turns | blobless: 2026-12-20T07:00Z to 2026-12-22T10:08Z, 91 turns | 1 MiB clone: 2026-12-22T22:40Z to 2026-12-23T05:41Z, 10 turns | t004's 7 days from 2026-12-22T22:40Z, 290 turns | 7 days from 2026-12-23T05:41Z, 290 turns | definition of done |
+| --- | --- | --- | --- | --- | --- | --- |
+| sandbox running → first model request, larger repository, p50 / p90 | 66.4 s / 71.9 s (200 turns) | 40.2 s / 43.1 s (64) | 49.8 s / 52.1 s (8) | 27.3 s / 40.7 s (223) | 26.9 s / 36.5 s (223) | point 2, at most 30 s / 40 s: **met** over the snapshot boot's 7 days |
+| the same, smaller repository, p50 / p90 | 30.9 s / 32.4 s (59) | 26.4 s / 28.6 s (17) | 24.6 s / 24.8 s (2) | 17.4 s / 22.8 s (56) | 16.7 s / 21.2 s (56) | |
+| the same, every turn, p50 / p90 | 64.5 s / 71.2 s | 39.6 s / 43.2 s | 48.8 s / 51.7 s | 20.7 s / 37.7 s | 20.5 s / 34.6 s | |
+| prompt accepted → first model request, p50 / p90 | 69.2 s / 95.9 s | 43.6 s / 47.2 s | 53.2 s / 55.5 s | 26.5 s / 45.0 s | 26.2 s / 42.4 s | point 2, at most 35 s: **met** |
+| prompt accepted → sandbox running, p50 | 4.0 s | 3.7 s | 3.8 s | 3.3 s | 3.3 s | |
+| Git credential mints per turn: before the first model request / after it | 9.2 / 14.6 | 5.9 / 269.0 | 3.0 / 17.7 | 3.9 / 22.5 | 4.0 / 22.7 | |
+| mints per turn: Git / `gh` / all | 23.8 / 7.8 / 31.5 | 274.9 / 9.7 / 284.6 | 20.7 / 5.3 / 26.0 | 26.5 / 11.2 / 37.7 | 26.7 / 11.3 / 38.0 | point 3, no more than before: **not met** |
+
+- **Other repositories:** 11 turns on two other repositories in bex's fixture workspaces, 8.5 s p50.
+- **What the 1 MiB clone added:** about 5 s to a boot that clones. `clone` averaged 43.0 s over the 10 clone boots before the snapshot boot arrived, where the blobless clone averaged 38.0 s; 2 were under 30 s and all 10 under 60 s. On the larger repository, sandbox running → first model request was 49.8 s p50 over 8 turns, where it was 40.2 s. The 2-CPU measure on 2026-12-22 predicted this: 10.4 s to 17.4 s.
+- **`bex_agent_session_boot_seconds{phase,source}`**, from the raw counters of 172 bex-api pods, with their resets:
+
+  | boots | `clone` | `checkout` | `setup` | `first_model_request` |
+  | --- | --- | --- | --- | --- |
+  | 10 with no `source` (before `ed4eeb79af`) | 43.0 s | 1.6 s | 0.04 s | 0.66 s |
+  | 7 `clone` | 10.1 s | 0.51 s | 0.03 s | 2.5 s |
+  | 283 `snapshot` | — | 23.0 s | 0.04 s | 0.65 s |
+  | 54 `none` (no repository) | — | — | 0.84 s | 2.7 s |
+
+  - Matched to the turns by time, each of the 290 turns has its sample: 10 with no `source`, 275 `snapshot` and 5 `clone`. Point 3's second half holds.
+  - The other 64 samples are turns of sessions no longer in bex-db, 54 of them with no repository. The QA user's `bex-canary` created 37 sessions in the window, and none of them is left.
+  - A snapshot boot has no `clone` phase by design: its `checkout` includes the driver starting and the fetch of the latest code. That 23 s is now the boot, and it is w22/m1216's to read.
+- **No on-demand fetches.** No turn minted more than 137 Git credentials; under the blobless clone, the 12 busiest minted 716 to 1,959 each. The snapshot boot was replayed against GitHub: a day-old `--filter=blob:limit=1m` clone of the default branch at `b22bb08fac`, then the session's fetch of the current base by its id, then a checkout. The 7-day `git log --name-only --diff-filter=AMCR`, `git log --stat -50` and `git show --stat` made 0 on-demand fetches with git 2.39.5, the agent image's (Debian bookworm), and 0 with git 2.54, which also ran a 7-day `git log -S`. A blobless clone of the same history made 1,609 for that `log --diff-filter` command.
+- **Where the rise comes from: the agent's own commands.**
+  - Git mints before the first model request fell from 9.2 to 3.9 a turn: a snapshot boot makes one `ls-remote` and one fetch.
+  - After it, they rose from 14.6 to 22.5. Count the runs of 10 or more mints less than 8 s apart. During the agent's own loops over `git ls-remote`, `git fetch` or `git push`, those runs held 9.1 mints a turn (2,627), against 2.6 before (680). One such loop is `for b in $(git ls-remote origin 'refs/heads/bex-agent/*' …); do git ls-remote --heads origin $b; done`. During its other fetches and pushes they held 2.7 a turn (786), against 0.3 before (84).
+  - `gh` read mints rose from 7.8 to 11.2 a turn, as the agent ran `gh` 5.3 times a turn where it ran it 3.0 times.
+  - 6 runs, 152 mints (0.5 a turn), came while no network command of the agent's ran. Two of them came during a checkout and the 7-day rename log, which the replay does not make fetch, so they stay unexplained.
+- **Turns that ran `git blame`:** 1 of 290, with 54 Git mints. The other 289 averaged 26.4.
+- **Against the definition of done.**
+  - Point 1 holds: the driver tests.
+  - Point 2 holds over the 7 days w22/m1216's snapshot boot has run: 26.9 s p50 and 36.5 s p90 on the larger repository, and 26.2 s p50 from prompt accepted to the first model request. Over t004's own 7 days from 2026-12-22T22:40Z, the p90 is 40.7 s, 0.7 s over. That comes from the 8 turns that booted from the 1 MiB clone before the snapshot boot arrived: the clone alone does not reach point 2 (49.8 s p50).
+  - Point 3 does not hold as written: a turn mints 26.5 Git credentials where it minted 23.8, and 37.7 in all where it minted 31.5. The cause it guards against, on-demand fetches of file contents, adds no measurable mints. The rise is the agent's own network commands and `gh` calls, which no clone filter changes. Its second half, a boot sample for every turn, holds.
+- **Remaining gate (the user, through `/unblock w22`):** how to read point 3. Either it asks that the clone add no mints, which the evidence above shows, and the milestone closes. Or it asks for no more mints a turn than before, whatever the agent runs. Then the milestone waits for an item that lowers the mints of the agent's own requests. The one mechanism named so far is reusing one GitHub token for a session's Git requests (§ Source + Goal linkage, "Not filed (2026-12-14)"). That changes a security mechanism, so only the user can ask for it. Nothing else in this milestone is left to implement.
+- **Next:** t007 on the first answer, or the item the user names on the second.
