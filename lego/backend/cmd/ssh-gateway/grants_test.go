@@ -22,11 +22,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
-	"errors"
-	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,16 +32,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/bex-co/bex/lego/backend/internal/sshgateway/dbrole"
+	"github.com/bex-co/bex/lego/backend/internal/dbrole"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
-
-const waitTestRole = "bex_ssh_gw_wait_test"
 
 // gatewayProcess is main in a child process of this test binary.
 type gatewayProcess struct {
@@ -171,30 +165,24 @@ func TestGatewayMainInAChild(t *testing.T) {
 	main()
 }
 
-// waitTestRoleURI creates the gateway's role for a test and returns an empty
-// database's URI as a superuser and as that role. As in production, its schema
-// is open to nobody but the roles it is granted to.
-func waitTestRoleURI(t *testing.T) (admin, scoped string) {
+// waitingLogin is an empty database's URI as a superuser, and the gateway's role
+// for a test with the URI that logs in as it. As in production, the schema is
+// open to nobody but the roles it is granted to.
+func waitingLogin(t *testing.T) (admin string, role dbrole.Role, scoped string) {
 	t.Helper()
 	ctx := context.Background()
-	testenv.FreshRole(t, waitTestRole)
 	admin = testenv.EmptyDatabase(t)
 	db, err := pgxpool.New(ctx, admin)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	password := fmt.Sprintf("%x", time.Now().UnixNano())
-	if _, err := db.Exec(ctx, "REVOKE ALL ON SCHEMA public FROM PUBLIC; CREATE ROLE "+waitTestRole+
-		" LOGIN PASSWORD '"+password+"' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT"); err != nil {
+	if _, err := db.Exec(ctx, "REVOKE ALL ON SCHEMA public FROM PUBLIC"); err != nil {
 		t.Fatal(err)
 	}
-	u, err := url.Parse(admin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.User = url.UserPassword(waitTestRole, password)
-	return admin, u.String()
+	role = dbrole.SSHGateway
+	role.Name, scoped = testenv.NewLogin(t, admin)
+	return admin, role, scoped
 }
 
 // A release rolls the gateway and bex-api together (w33/m1199). The new gateway
@@ -202,7 +190,7 @@ func waitTestRoleURI(t *testing.T) (admin, scoped string) {
 // is alive and not Ready through both; once bex-api granted, it serves.
 func TestGatewayWaitsForItsReleasesTablesAndGrants(t *testing.T) {
 	ctx := context.Background()
-	admin, scoped := waitTestRoleURI(t)
+	admin, role, scoped := waitingLogin(t)
 	g := startGateway(t, scoped)
 	g.becomes(t, "/healthz", http.StatusOK)
 	g.staysWaiting(t, "before the migrations")
@@ -220,7 +208,7 @@ func TestGatewayWaitsForItsReleasesTablesAndGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := dbrole.GrantMissing(ctx, pool, waitTestRole); err != nil {
+	if _, err := role.GrantMissing(ctx, pool); err != nil {
 		t.Fatalf("grant, as bex-api does: %v", err)
 	}
 	g.becomes(t, "/readyz", http.StatusOK)
@@ -243,7 +231,7 @@ func TestGatewayWaitsForItsReleasesTablesAndGrants(t *testing.T) {
 // ran (w33/m1199/t006).
 func TestGatewayWaitsForAMigrationThatNeedsNoGrant(t *testing.T) {
 	ctx := context.Background()
-	admin, scoped := waitTestRoleURI(t)
+	admin, role, scoped := waitingLogin(t)
 	if err := store.Migrate(admin); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +240,7 @@ func TestGatewayWaitsForAMigrationThatNeedsNoGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := dbrole.GrantMissing(ctx, db, waitTestRole); err != nil {
+	if _, err := role.GrantMissing(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	// The older release's schema, as far as the gateway can tell.
@@ -275,25 +263,9 @@ func TestGatewayWaitsForAMigrationThatNeedsNoGrant(t *testing.T) {
 // A waiting gateway that a newer release or a rollback replaces ends at once: it
 // holds no session to drain.
 func TestAWaitingGatewayEndsAtSIGTERM(t *testing.T) {
-	_, scoped := waitTestRoleURI(t)
+	_, _, scoped := waitingLogin(t)
 	g := startGateway(t, scoped)
 	g.becomes(t, "/healthz", http.StatusOK)
 	g.staysWaiting(t, "with no tables")
 	g.stops(t)
-}
-
-// Waiting helps neither a refused password nor another answer it cannot read as
-// "not yet": the gateway returns it, and main exits with it.
-func TestWaitForReleaseReturnsWhatWaitingCannotFix(t *testing.T) {
-	calls := 0
-	refused := &pgconn.PgError{Code: "28P01"}
-	err := waitForRelease(context.Background(), func(ctx context.Context) error {
-		if calls++; calls < 3 {
-			return &dbrole.MissingError{Privileges: []string{"public.x:SELECT"}}
-		}
-		return refused
-	}, time.Millisecond)
-	if !errors.Is(err, refused) || calls != 3 {
-		t.Errorf("waitForRelease = %v after %d checks, want %v at the third", err, calls, refused)
-	}
 }

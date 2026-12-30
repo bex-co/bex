@@ -62,6 +62,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/billing"
 	"github.com/bex-co/bex/lego/backend/internal/cliauth"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/dbrole"
 	"github.com/bex-co/bex/lego/backend/internal/deploys"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
@@ -96,7 +97,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/settingsguard"
 	"github.com/bex-co/bex/lego/backend/internal/signins"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
-	"github.com/bex-co/bex/lego/backend/internal/sshgateway/dbrole"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/tenancy"
 	"github.com/bex-co/bex/lego/backend/internal/twofactor"
@@ -1038,32 +1038,35 @@ func openControlPlaneDB(ctx context.Context, cpDBURI string) *pgxpool.Pool {
 	if err := store.CheckOwnership(ctx, pool); err != nil {
 		log.Fatalf("bex-api: %v", err)
 	}
-	grantSSHGateway(ctx, pool)
+	grantDBRoles(ctx, pool)
 	return pool
 }
 
-// sshGatewayRole is a variable for its test: roles belong to the whole Postgres
-// server, and other tests start bex-api on the same one.
-var sshGatewayRole = dbrole.Role
+// dbRoles is a variable for its test: roles belong to the whole Postgres server,
+// and other tests start bex-api on the same one.
+var dbRoles = dbrole.Roles()
 
-// grantSSHGateway gives the SSH gateway's role what this release's tables add,
-// as soon as they exist: the gateway rolls beside bex-api and is not Ready
-// before it has them (w33/m1199). The API serves without it, so a failure is
-// logged and not fatal: the gateway then says what it misses, and the deploy's
-// own step (scripts/ops/ssh-gateway-db-role.sh) grants it.
-func grantSSHGateway(ctx context.Context, pool *pgxpool.Pool) {
+// grantDBRoles gives the logins of the SSH gateway, the S3 gateway and the log
+// forwarder what this release's tables add, as soon as they exist: those programs
+// roll beside bex-api and are not Ready before they have it (w33/m1199). The API
+// serves without it, so a failure is logged and not fatal: the program then says
+// what it misses, and the deploy's own step
+// (scripts/ops/control-plane-db-role.sh) grants it.
+func grantDBRoles(ctx context.Context, pool *pgxpool.Pool) {
 	// GrantMissing waits for any other pod's, and a node that died in one would
 	// hold this start up for as long as Postgres keeps its connection.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	granted, err := dbrole.GrantMissing(ctx, pool, sshGatewayRole)
-	switch {
-	case errors.Is(err, dbrole.ErrNoRole):
-		log.Printf("bex-api: no database role %s to grant to: scripts/ops/ssh-gateway-db-role.sh creates it", sshGatewayRole)
-	case err != nil:
-		log.Printf("bex-api: ERROR: %v", err)
-	case len(granted) > 0:
-		log.Printf("bex-api: granted the SSH gateway's role %s", strings.Join(granted, ", "))
+	for _, role := range dbRoles {
+		granted, err := role.GrantMissing(ctx, pool)
+		switch {
+		case errors.Is(err, dbrole.ErrNoRole):
+			log.Printf("bex-api: no database role %s to grant to: scripts/ops/control-plane-db-role.sh %s creates it", role.Name, role.Program)
+		case err != nil:
+			log.Printf("bex-api: ERROR: %v", err)
+		case len(granted) > 0:
+			log.Printf("bex-api: granted database role %s %s", role.Name, strings.Join(granted, ", "))
+		}
 	}
 }
 

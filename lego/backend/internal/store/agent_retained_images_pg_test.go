@@ -698,7 +698,7 @@ func TestPGATurnIsReadAsSavingBesideItsOwnSavingRow(t *testing.T) {
 }
 
 // The SSH gateway's scoped database role reads agent_session_turns and no other
-// table (sshgateway/dbrole, ADR035), and it calls AgentSessionTurns. That read
+// table (dbrole/ssh-gateway.sql, ADR035), and it calls AgentSessionTurns. That read
 // must stay join-free: run under a role that holds SELECT on that one table, it
 // still answers (with the retention as recorded), while the API's
 // retention-aware read, which derives "saving" from the retained image's row, is

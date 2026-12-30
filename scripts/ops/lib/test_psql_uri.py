@@ -98,7 +98,7 @@ class RunPsqlTest(unittest.TestCase):
             self.assertEqual((arguments[0], password), (URI_WITHOUT_PASSWORD, "p@x"))
 
     def test_the_gateway_role_script_connects_through_it(self):
-        result = self.run_with_stubs("bash", str(ROOT / "scripts/ops/ssh-gateway-db-role.sh"), GRANTS_ONLY="1", BEX_CP_ADMIN_URI=URI)
+        result = self.run_with_stubs("bash", str(ROOT / "scripts/ops/control-plane-db-role.sh"), "ssh-gateway", GRANTS_ONLY="1", BEX_CP_ADMIN_URI=URI)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_no_password_in_the_arguments()
         self.assertIn("GRANT SELECT ON agent_session_turns TO bex_ssh_gateway", self.psql_runs()[0][2])

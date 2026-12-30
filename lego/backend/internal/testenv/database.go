@@ -58,6 +58,37 @@ func FreshRole(t testing.TB, name string) {
 	})
 }
 
+// NewLogin creates a role that may log in and has no privilege, under a name of
+// its own on uri's server, and returns the name and uri as that role. When t ends
+// it is dropped, with what it was granted in uri's database.
+func NewLogin(t testing.TB, uri string) (role, loginURI string) {
+	t.Helper()
+	ctx := context.Background()
+	u, err := url.Parse(uri)
+	if err != nil {
+		t.Fatalf("parse the test database's URI: %v", err)
+	}
+	admin, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	stamp := time.Now().UnixNano()
+	role = fmt.Sprintf("bex_login_%d_%d", os.Getpid(), stamp)
+	password := fmt.Sprintf("%x", stamp)
+	name := pgx.Identifier{role}.Sanitize()
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+name+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '"+password+"'"); err != nil {
+		t.Fatalf("create a login: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(ctx, "DROP OWNED BY "+name+"; DROP ROLE "+name); err != nil {
+			t.Errorf("drop the login %s: %v", role, err)
+		}
+	})
+	u.User = url.UserPassword(role, password)
+	return role, u.String()
+}
+
 func serverURI(t testing.TB) string {
 	t.Helper()
 	uri := os.Getenv("BEX_TEST_DB_URI")

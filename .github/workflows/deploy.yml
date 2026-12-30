@@ -1581,8 +1581,8 @@ jobs:
       # a rollout that does not converge, or a Secret or ConfigMap read at start
       # that changed, as steps above can change bex-smtp (operator-pins.sh).
       # The order is the release's: bex-api migrates the schema and grants the
-      # gateway's role what the release adds, and a new gateway pod is not Ready
-      # before that (scripts/gitops-validate.sh pins it).
+      # logins of the programs beside it what the release adds, and a new gateway
+      # pod is not Ready before that (scripts/gitops-validate.sh pins it).
       # if: always(): the rollout must be checked even when earlier idempotent
       # steps fail (e.g. kubelet TLS cert expiry blocking exec/port-forward).
       - name: roll bex onto the freshly-pushed image
@@ -1599,10 +1599,12 @@ jobs:
           }
           bash scripts/ops/operator-pins.sh operator || not_on_pin bex-controller-manager
           bash scripts/ops/operator-pins.sh api || not_on_pin bex-api
-          # Reconcile the gateway's role to THIS release's exact dbrole.sql, which
-          # also takes back what the release dropped, without rotating the
-          # credential/Secret (w5/m72).
-          GRANTS_ONLY=1 bash scripts/ops/ssh-gateway-db-role.sh
+          # Reconcile each login to THIS release's exact grants
+          # (lego/backend/internal/dbrole), which also takes back what the
+          # release dropped, without rotating a credential/Secret (w5/m72).
+          GRANTS_ONLY=1 bash scripts/ops/control-plane-db-role.sh ssh-gateway
+          GRANTS_ONLY=1 bash scripts/ops/control-plane-db-role.sh s3gw
+          GRANTS_ONLY=1 bash scripts/ops/control-plane-db-role.sh log-forwarder
           # The old gateway pods drain: they keep their open SSH and Shell
           # sessions for up to an hour (w6/m482, ADR035 § Sessions across a
           # gateway release). Terminating pods are not counted as replicas, so

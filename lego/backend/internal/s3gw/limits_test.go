@@ -36,7 +36,7 @@ import (
 // replica is a second bex-s3 pod: its own limiters and in-flight accounting over the same
 // database and Wasabi.
 func (p *pgRig) replica() *pgRig {
-	svc := objectstorage.NewService(p.PG, p.stores())
+	svc := objectstorage.NewService(p.Own, p.stores())
 	g := New(Config{Service: svc, Keys: p.keys, Base: p.gw.cfg.Base, Now: func() time.Time { return p.now }})
 	q := *p
 	q.gw = g

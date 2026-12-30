@@ -226,7 +226,8 @@ func TestUntilShutdownDrainWindow(t *testing.T) {
 }
 
 // TestReadinessHandler pins the probe contract both probes are configured
-// against: 200 "ok" before StartDraining, 503 "draining" after, idempotent.
+// against: 200 "ok" before StartDraining, 503 "draining" after, idempotent, and
+// 503 "starting" while a process waits for what it needs to serve.
 func TestReadinessHandler(t *testing.T) {
 	ready := &Readiness{}
 	srv := &http.Server{Addr: freeAddr(t), Handler: ready.Handler(), ReadHeaderTimeout: time.Second}
@@ -241,8 +242,17 @@ func TestReadinessHandler(t *testing.T) {
 	if code, body := get(t, client, url); code != http.StatusOK || body != "ok" {
 		t.Fatalf("before draining = %d %q, want 200 ok", code, body)
 	}
+	ready.StartWaiting()
+	if code, body := get(t, client, url); code != http.StatusServiceUnavailable || body != "starting" {
+		t.Fatalf("while waiting = %d %q, want 503 starting", code, body)
+	}
+	ready.Started()
+	if code, body := get(t, client, url); code != http.StatusOK || body != "ok" {
+		t.Fatalf("once started = %d %q, want 200 ok", code, body)
+	}
 	ready.StartDraining()
 	ready.StartDraining() // idempotent
+	ready.Started()       // a start that ends after SIGTERM makes nothing Ready
 	if code, body := get(t, client, url); code != http.StatusServiceUnavailable || body != "draining" {
 		t.Fatalf("after draining = %d %q, want 503 draining", code, body)
 	}

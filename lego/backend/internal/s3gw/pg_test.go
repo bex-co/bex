@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/dbrole"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/fakes3"
@@ -63,7 +64,10 @@ func (a *auditLog) byVerb(verb string) []core.AuditEvent {
 // a fake Wasabi per region, with access keys and OpenBao in memory.
 type pgRig struct {
 	*rig
-	PG    *store.PGStore
+	PG *store.PGStore
+	// Own is the store the gateway serves from, under the database login it has in
+	// production: a query outside dbrole/s3gw.sql fails the test that makes it.
+	Own   *store.PGStore
 	Pool  *pgxpool.Pool
 	Svc   *objectstorage.Service
 	Fakes map[objectstorage.Region]*fakes3.Server
@@ -113,11 +117,30 @@ func newPGRig(t *testing.T) *pgRig {
 		p.Fakes[region] = fake
 	}
 	p.Stores = p.stores()
-	p.Svc = objectstorage.NewService(pg, p.Stores)
+	p.Own = ownStore(t, uri, pg)
+	p.Svc = objectstorage.NewService(p.Own, p.Stores)
 	p.gw.cfg.Service = p.Svc
 	p.gw.cfg.Base = &core.Base{Authz: g.authz, Audit: p.Audit}
 	p.gw.wireAudit()
 	return p
+}
+
+// ownStore is a store on uri's database under a login with the gateway's grants.
+func ownStore(t *testing.T, uri string, admin *store.PGStore) *store.PGStore {
+	t.Helper()
+	ctx := context.Background()
+	role := dbrole.S3Gateway
+	var loginURI string
+	role.Name, loginURI = testenv.NewLogin(t, uri)
+	if _, err := role.GrantMissing(ctx, admin.Pool); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(ctx, loginURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return store.NewPGStore(pool)
 }
 
 // bucketNames reads a ListBuckets answer's names.

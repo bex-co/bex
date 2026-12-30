@@ -269,7 +269,7 @@ func TestListingsAreRateCappedAndTheirResponseBytesAreCountedAsEgress(t *testing
 	p.bucket("rate", objectstorage.Oregon)
 	p.putKeys(k, "rate", "a", "b", "c")
 	p.gw.limits = newRequestLimits()
-	p.Svc.SetUsageSink(p.PG)
+	p.Svc.SetUsageSink(p.Own)
 	ok, refused := 0, 0
 	for i := 0; i < 12; i++ {
 		rec, doc := p.do(p.signed(k, "GET", "/rate?list-type=2", nil))

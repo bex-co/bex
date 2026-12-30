@@ -83,7 +83,7 @@ spec:
             # §116): the gateway connects as the scoped `bex_ssh_gateway` role
             # (key lookup + its own session/nonce/audit rows only) via its OWN
             # Secret, NOT bex-api's full-privilege bex-db-app. The Secret is
-            # installed out of band by scripts/ops/ssh-gateway-db-role.sh (never
+            # installed out of band by scripts/ops/control-plane-db-role.sh (never
             # committed). The gateway does not migrate or own the schema — bex-api
             # (on bex-db-app) does, and grants this role what a release adds —
             # so it needs no DDL privilege.

@@ -58,7 +58,7 @@ class RealTree(unittest.TestCase):
         self.assertRegex(errors, r"(?m)^lego/backend/internal/store/\w+\.go:\d+ embeds lego/backend/internal/store/"
                                  r"migrations/\S+\.sql and \d+ more, .* add the line !backend/internal/store/"
                                  r"migrations/\*\.sql$")
-        self.assertIn("embeds lego/backend/internal/sshgateway/dbrole/dbrole.sql, which", errors)
+        self.assertIn("embeds lego/backend/internal/dbrole/ssh-gateway.sql, which", errors)
 
     def test_every_program_of_the_image_is_read(self):
         dockerfile = (guard.CONTEXT / "Dockerfile").read_text()

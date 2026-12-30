@@ -42,10 +42,11 @@ done
 # second roll for the same image: of the operator, a second leader handover and
 # fleet sweep (w5/196); of the others, 110 rolls a week (w33/m1199). The order is
 # the release's: bex-api migrates before the grants, and the gateway needs both.
-deploy_waits="$(sed -nE 's/^ *(GRANTS_ONLY=1) bash scripts\/ops\/ssh-gateway-db-role\.sh.*/\1/p
+deploy_waits="$(sed -nE 's/^ *GRANTS_ONLY=1 bash scripts\/ops\/control-plane-db-role\.sh (ssh-gateway|s3gw|log-forwarder)$/grants:\1/p
   s/^ *bash scripts\/ops\/operator-pins\.sh (operator|api|ssh-gateway|dashboard)( .*)?$/\1/p' .github/workflows/deploy.yml | paste -sd' ' -)"
-if [ "$deploy_waits" != "operator api GRANTS_ONLY=1 ssh-gateway dashboard" ]; then
-  echo "FAIL: deploy workflow waits for '$deploy_waits', want 'operator api GRANTS_ONLY=1 ssh-gateway dashboard' (scripts/ops/operator-pins.sh, w33/m1199)" >&2
+want_waits="operator api grants:ssh-gateway grants:s3gw grants:log-forwarder ssh-gateway dashboard"
+if [ "$deploy_waits" != "$want_waits" ]; then
+  echo "FAIL: deploy workflow waits for '$deploy_waits', want '$want_waits' (scripts/ops/operator-pins.sh, scripts/ops/control-plane-db-role.sh, w33/m1199)" >&2
   fail=1
 fi
 # control_plane_restarts < WORKFLOW: its restarts of anything but Argo CD and

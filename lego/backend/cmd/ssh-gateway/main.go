@@ -47,6 +47,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/authz"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/dbrole"
 	"github.com/bex-co/bex/lego/backend/internal/proxyproto"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
@@ -54,7 +55,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/agentattach"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/agentcred"
-	"github.com/bex-co/bex/lego/backend/internal/sshgateway/dbrole"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/egressproxy"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/modelproxy"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/nativessh"
@@ -255,12 +255,7 @@ func main() {
 		log.Fatalf("ssh gateway: database config: %v", err)
 	}
 	defer pool.Close()
-	if err := waitForRelease(readyCtx, func(ctx context.Context) error {
-		if err := dbrole.CheckRequiredPrivileges(ctx, pool); err != nil {
-			return err
-		}
-		return store.CheckMigrated(ctx, pool)
-	}, releasePoll); err != nil {
+	if err := dbrole.SSHGateway.WaitForRelease(readyCtx, pool, releasePoll); err != nil {
 		if readyCtx.Err() != nil {
 			log.Printf("ssh gateway: stopped while it waited for its database")
 			return
@@ -272,9 +267,9 @@ func main() {
 	// checking are DDL/authority operations reserved for bex-api, which runs on
 	// the full-privilege app role; the gateway connects as bex_ssh_gateway — a
 	// role scoped to key lookup + its own session/nonce/audit rows (see
-	// scripts/ops/ssh-gateway-db-role.sh) — which by design cannot run them. A
+	// scripts/ops/control-plane-db-role.sh) — which by design cannot run them. A
 	// release rolls the gateway beside bex-api, which migrates the schema and
-	// then grants this role what dbrole.sql adds. The preflight above checks the
+	// then grants this role what ssh-gateway.sql adds. The preflight above checks the
 	// DEPLOYED role against every current method, and the schema's version against
 	// the newest migration, and waits for both before any listener starts. So a
 	// missing table, column or grant is a pod that is not Ready and says why,
@@ -1261,34 +1256,9 @@ func intEnvAllowNegative(name string, fallback int) int {
 	return n
 }
 
-// releasePoll is how often a waiting gateway looks again. The readiness probe
-// adds up to 5 s of its own. A variable for the tests.
-var releasePoll = 2 * time.Second
-
-// waitForRelease runs check until it passes, while waiting can still make it
-// pass, and logs each new thing it waits for. It returns what waiting cannot
-// fix, or ctx's error.
-func waitForRelease(ctx context.Context, check func(context.Context) error, poll time.Duration) error {
-	logged := ""
-	for {
-		err := check(ctx)
-		if err == nil || !dbrole.WaitCanFix(err) {
-			return err
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err.Error() != logged {
-			logged = err.Error()
-			log.Printf("ssh gateway: not Ready until its database has this release's migrations and grants: %v", err)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(poll):
-		}
-	}
-}
+// releasePoll is how often a waiting gateway looks again. A variable for the
+// tests.
+var releasePoll = dbrole.ReleasePoll
 
 // newCredentialMux routes the agent listener: the Git proxy (with the PR
 // verbs under it), shared files, structured results and the child-session

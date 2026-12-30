@@ -13,7 +13,8 @@ metadata:
   annotations:
     # Beside bex-api, which runs the migrations this server's writes need. A wave
     # earlier, new pods could not write what they served until bex-api rolled:
-    # neither the monthly egress budget nor the bill would have it.
+    # neither the monthly egress budget nor the bill would have it. A new pod is
+    # not Ready before those migrations and its login's grants (/readyz).
     argocd.argoproj.io/sync-wave: "1"
   labels:
     app.kubernetes.io/name: bex-s3
@@ -106,7 +107,10 @@ spec:
             - name: AWS_EC2_METADATA_DISABLED
               value: "true"
             # The control plane's database, OpenFGA and Kratos' admin API: what
-            # an S3 request is authorized with, as bex-api does.
+            # an S3 request is authorized with, as bex-api does. This is bex-api's
+            # own login, so an install needs no extra step. An overlay can name a
+            # login that holds only this program's grants instead:
+            # docs/runbooks/control-plane-db-logins.md.
             - name: BEX_CP_DB_URI
               valueFrom:
                 secretKeyRef:
@@ -143,8 +147,9 @@ spec:
                 name: bex-object-storage
                 optional: true
           # /healthz and /readyz are on the 9090 listener, not on :8080, where
-          # every path belongs to a bucket. Readiness flips to 503 on SIGTERM and
-          # the pod keeps serving through the drain window.
+          # every path belongs to a bucket. Readiness is 503 until the database is
+          # ready for this release, and again from SIGTERM on, while the pod keeps
+          # serving through the drain window.
           readinessProbe:
             httpGet:
               path: /readyz

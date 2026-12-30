@@ -47,15 +47,24 @@ import (
 // one probe both point at would make the kubelet restart a pod that is merely
 // draining. One Readiness is shared by every server in the process; the first
 // server to begin draining flips it for all of them (the pod is one endpoint).
+//
+// A process that cannot serve yet, because it waits for its database, answers
+// 503 from StartWaiting to Started: alive, and not Ready.
 type Readiness struct {
-	draining atomic.Bool
+	waiting, draining atomic.Bool
 }
+
+// StartWaiting makes the handler answer 503 until Started.
+func (r *Readiness) StartWaiting() { r.waiting.Store(true) }
+
+// Started ends StartWaiting. It does not undo StartDraining.
+func (r *Readiness) Started() { r.waiting.Store(false) }
 
 // StartDraining makes the handler answer 503 from now on. Idempotent.
 func (r *Readiness) StartDraining() { r.draining.Store(true) }
 
-// Handler serves GET /readyz: 200 "ok" while ready, 503 "draining" after
-// StartDraining. Regular request handling is unaffected either way — the whole
+// Handler serves GET /readyz: 200 "ok" while ready, 503 "starting" between
+// StartWaiting and Started, 503 "draining" after StartDraining. Regular request handling is unaffected either way — the whole
 // point of the drain window is that real requests keep succeeding while the
 // probe says "stop routing new work here".
 func (r *Readiness) Handler() http.Handler {
@@ -63,6 +72,11 @@ func (r *Readiness) Handler() http.Handler {
 		if r.draining.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte("draining"))
+			return
+		}
+		if r.waiting.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("starting"))
 			return
 		}
 		w.WriteHeader(http.StatusOK)

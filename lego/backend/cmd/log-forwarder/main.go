@@ -38,16 +38,19 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/dbrole"
 	"github.com/bex-co/bex/lego/backend/internal/logforward"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/metricsstream"
 	"github.com/bex-co/bex/lego/backend/internal/secrets"
+	"github.com/bex-co/bex/lego/backend/internal/serve"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -143,7 +146,14 @@ func main() {
 		go exporter.Run(ctx)
 	}
 
-	probe := &http.Server{Addr: probeAddr, Handler: probeMux(registry), ReadHeaderTimeout: 5 * time.Second}
+	ready := &serve.Readiness{}
+	ready.StartWaiting()
+	go func() {
+		if err := readyWithRelease(ctx, pool, ready, dbrole.ReleasePoll); err != nil {
+			log.Fatalf("log-forwarder: database preflight: %v", err)
+		}
+	}()
+	probe := &http.Server{Addr: probeAddr, Handler: probeMux(registry, ready), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := probe.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("log-forwarder: probe server: %v", err)
@@ -156,15 +166,31 @@ func main() {
 	_ = probe.Shutdown(shutdown)
 }
 
+// readyWithRelease makes the pod Ready once its database has this release's
+// migrations and its login every privilege of log-forwarder.sql, and returns what
+// waiting cannot fix. The forwarder does not wait for it: the old pod is gone
+// before this one starts (Recreate), so a wait would stop every stream, where a
+// missing grant stops only the query that needs it. The pod that is not Ready
+// says what it misses.
+func readyWithRelease(ctx context.Context, pool *pgxpool.Pool, ready *serve.Readiness, poll time.Duration) error {
+	err := dbrole.LogForwarder.WaitForRelease(ctx, pool, poll)
+	if err == nil {
+		ready.Started()
+	} else if ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
 // probeMux serves /healthz, /readyz and /metrics.
-func probeMux(registry *prometheus.Registry) http.Handler {
+func probeMux(registry *prometheus.Registry, ready *serve.Readiness) http.Handler {
 	mux := http.NewServeMux()
 	ok := func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	}
 	mux.HandleFunc("GET /healthz", ok)
-	mux.HandleFunc("GET /readyz", ok)
+	mux.Handle("GET /readyz", ready.Handler())
 	mux.Handle("GET /metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	return mux
 }

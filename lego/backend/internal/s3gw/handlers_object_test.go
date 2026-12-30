@@ -564,7 +564,7 @@ func TestAReadIsBilledByTheBytesItSent(t *testing.T) {
 	k := p.newKey(objectstorage.KeyPermissionReadWrite, 0)
 	p.bucket("bkt", objectstorage.Oregon)
 	p.put(k, "/bkt/o", 100)
-	p.Svc.SetUsageSink(p.PG)
+	p.Svc.SetUsageSink(p.Own)
 	whole, _ := p.do(p.signed(k, "GET", "/bkt/o", nil))
 	ranged := p.signed(k, "GET", "/bkt/o", nil)
 	ranged.Header.Set("Range", "bytes=0-9")

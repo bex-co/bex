@@ -11,9 +11,10 @@ metadata:
   annotations:
     # Beside bex-api, which runs the migrations its settings queries need. A
     # wave earlier, a release that changes them left this one replica reading
-    # no settings, and sending nothing, until bex-api rolled. It has no grants
-    # to wait for (it uses bex-api's role) and reads its settings again every
-    # 30 s, so it needs no readiness gate as the SSH gateway has (w33/m1199).
+    # no settings, and sending nothing, until bex-api rolled. It reads its
+    # settings again every 30 s. The pod is Ready once its database has the
+    # release's migrations and its login's grants, as the SSH gateway is
+    # (w33/m1199), but it forwards before that: the old pod is already gone.
     argocd.argoproj.io/sync-wave: "1"
   labels:
     app.kubernetes.io/name: bex-log-forwarder
@@ -70,6 +71,9 @@ spec:
           env:
             - name: GOMEMLIMIT
               value: 400MiB
+            # bex-api's own login, so an install needs no extra step. An overlay
+            # can name a login that holds only this program's grants instead:
+            # docs/runbooks/control-plane-db-logins.md.
             - name: BEX_CP_DB_URI
               valueFrom:
                 secretKeyRef:

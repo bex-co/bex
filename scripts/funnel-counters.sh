@@ -17,7 +17,7 @@
 #
 # Config mirrors the sibling scripts, no new mechanism:
 #   BEX_CP_DB_URI        direct psql connection string; unset -> kubectl exec
-#                        into the CNPG primary (ssh-gateway-db-role.sh's modes)
+#                        into the CNPG primary (control-plane-db-role.sh's modes)
 #   BEX_SYSTEM_NAMESPACE (bex-system), BEX_CP_DB_CLUSTER (bex-db),
 #   BEX_CP_DB_NAME (bex) CNPG exec-mode coordinates
 #   KRATOS_ADMIN_URL     direct Kratos admin origin (dev-env forwards it to
@@ -61,7 +61,7 @@ wait_http() {
 }
 
 # run_sql — SQL on stdin, unaligned tuple rows on stdout. Same two admin modes
-# as ssh-gateway-db-role.sh: a direct URI, else kubectl exec into the CNPG
+# as control-plane-db-role.sh: a direct URI, else kubectl exec into the CNPG
 # primary as the local postgres superuser.
 run_sql() {
   if [[ -n "${BEX_CP_DB_URI:-}" ]]; then

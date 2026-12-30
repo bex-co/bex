@@ -31,6 +31,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -43,12 +44,12 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/authz"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/dbrole"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/s3gw"
 	"github.com/bex-co/bex/lego/backend/internal/secrets"
 	"github.com/bex-co/bex/lego/backend/internal/serve"
 	"github.com/bex-co/bex/lego/backend/internal/store"
-	"github.com/bex-co/bex/lego/backend/internal/tenancy"
 	"github.com/bex-co/bex/lego/backend/internal/twofactor"
 	"github.com/bex-co/bex/lego/backend/internal/workspaces"
 )
@@ -61,30 +62,64 @@ func main() {
 	if err != nil {
 		log.Fatalf("bex-s3: %v", err)
 	}
+	if err := run(ctx, cfg, listen{s3: s3gw.Addr, probes: s3gw.ProbeAddr, drain: drainWindow, poll: dbrole.ReleasePoll}); err != nil {
+		log.Fatalf("bex-s3: %v", err)
+	}
+}
+
+// listen is where and how run serves; the tests give their own.
+type listen struct {
+	s3, probes  string
+	drain, poll time.Duration
+}
+
+// run serves until ctx ends and the last stream has finished. An error is one
+// that a restart may fix.
+func run(ctx context.Context, cfg *config, on listen) error {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
+
+	// Probes answer from here on, so a gateway that still waits for its database
+	// is alive and not Ready instead of restarted.
+	ready := &serve.Readiness{}
+	ready.StartWaiting()
+	probe := probeServer(on.probes, ready, registry)
+	probeDone := make(chan error, 1)
+	go func() { probeDone <- probe.ListenAndServe() }()
 
 	var gw *s3gw.Gateway
 	if reason := cfg.degradedReason(); reason != "" {
 		log.Printf("bex-s3: %s; serving 503 until it is installed", reason)
 		gw = s3gw.NewDegraded()
 	} else {
+		pool, err := store.NewControlPlanePool(ctx, cfg.DBURI, store.ConsumerPoolConns)
+		if err != nil {
+			return fmt.Errorf("database config: %w", err)
+		}
+		defer pool.Close()
+		// The login may hold what s3gw.sql grants and nothing else. A table, column
+		// or grant it lacks is a pod that is not Ready and says why, while the old
+		// pods serve, never one failed request in a hundred.
+		if err := dbrole.S3Gateway.WaitForRelease(ctx, pool, on.poll); err != nil {
+			if ctx.Err() != nil {
+				log.Printf("bex-s3: stopped while it waited for its database")
+				return nil
+			}
+			return fmt.Errorf("database preflight: %w", err)
+		}
 		var finish func()
-		gw, finish = build(ctx, cfg, registry)
+		gw, finish = build(ctx, cfg, registry, store.NewPGStore(pool))
 		defer finish()
 	}
 
-	ready := &serve.Readiness{}
-	public := s3gw.NewServer(s3gw.Addr, gw)
-	probe := probeServer(s3gw.ProbeAddr, ready, registry)
-	probeDone := make(chan error, 1)
-	go func() { probeDone <- probe.ListenAndServe() }()
-	log.Printf("bex-s3: S3 on %s, probes and metrics on %s", s3gw.Addr, s3gw.ProbeAddr)
+	public := s3gw.NewServer(on.s3, gw)
+	log.Printf("bex-s3: S3 on %s, probes and metrics on %s", on.s3, on.probes)
+	ready.Started()
 
 	// The S3 listener keeps serving through the drain window while readiness
 	// says draining, then Shutdown waits for every stream to finish, up to the
 	// stream deadline plus a margin that fits the pod's grace period.
-	err = runUntilStopped(ctx, public, ready, drainWindow)
+	err := runUntilStopped(ctx, public, ready, on.drain)
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Printf("bex-s3: serve: %v", err)
 	}
@@ -94,6 +129,7 @@ func main() {
 	if err := <-probeDone; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Printf("bex-s3: probe server: %v", err)
 	}
+	return nil
 }
 
 // runUntilStopped serves srv until ctx ends and then drains it: readiness flips to
@@ -123,31 +159,23 @@ const (
 const openBaoRole = "bex-s3gw"
 
 // build wires the S3 surface over the control plane, OpenFGA, OpenBao, Kratos
-// and Wasabi. It returns what to call once the server has drained: it writes the
-// last of the meters and closes the database pool.
-func build(ctx context.Context, cfg *config, registry *prometheus.Registry) (*s3gw.Gateway, func()) {
-	pool, err := store.NewControlPlanePool(ctx, cfg.DBURI, store.ConsumerPoolConns)
-	if err != nil {
-		log.Fatalf("bex-s3: database config: %v", err)
-	}
-	st := store.NewPGStore(pool)
-
-	authzChecker := authz.NewOpenFGAChecker(cfg.OpenFGAURL, cfg.OpenFGAToken)
+// and Wasabi. It returns what to call once the server has drained, which writes
+// the last of the meters.
+//
+// What st is wired to is what the gateway's database login must be able to do
+// (dbrole/s3gw.sql). The Base gets no workspace resolver: a request names its
+// key's workspace in every call, so nothing resolves one from a membership.
+func build(ctx context.Context, cfg *config, registry *prometheus.Registry, st *store.PGStore) (*s3gw.Gateway, func()) {
 	// Billing: a write that grows what a workspace under billing enforcement
 	// stores is refused, as bex-api refuses it (ADR112 D3, w22/m1211).
-	base := &core.Base{Namespace: cfg.Namespace, Authz: authzChecker, Audit: st, Billing: st}
-	var granter store.MembershipGranter
-	if g, ok := authzChecker.(store.MembershipGranter); ok {
-		granter = g
-	}
-	base.Workspace = tenancy.NewTenantService(st, granter)
+	base := &core.Base{Namespace: cfg.Namespace, Authz: authz.NewOpenFGAChecker(cfg.OpenFGAURL, cfg.OpenFGAToken), Audit: st, Billing: st}
 
 	// The workspace's login requirements (two-factor, Google login, an org's
 	// login methods) hold for an S3 key as they do for an SSH key. They need
 	// Kratos' admin API; without it a workspace that requires one fails closed.
 	// The same API says whether a key's creator has verified their email.
 	var emailVerification func(context.Context, string) (human, verified bool, err error)
-	tf := twofactor.Config{Settings: st, Sessions: st, Metrics: twofactor.NewMetrics(registry)}
+	tf := twofactor.Config{Settings: st, Metrics: twofactor.NewMetrics(registry)}
 	if cfg.KratosAdminURL != "" {
 		ids := workspaces.NewKratosIdentities(cfg.KratosAdminURL)
 		tf.Enrollment, tf.Google, tf.Passwords = ids, ids, ids
@@ -157,11 +185,7 @@ func build(ctx context.Context, cfg *config, registry *prometheus.Registry) (*s3
 
 	svc := objectstorage.NewService(st, objectstorage.NewStores(cfg.ObjectStorage))
 	svc.SetUsageSink(st)
-	finishMeter := runMeter(ctx, svc)
-	finish := func() {
-		finishMeter()
-		pool.Close()
-	}
+	finish := runMeter(ctx, svc)
 	keys := accessKeys(cfg, st)
 	metrics := s3gw.NewMetrics(registry, svc.StreamLoad)
 	return s3gw.New(s3gw.Config{Service: svc, Keys: keys, Base: base, EmailVerification: emailVerification, TrustedProxies: cfg.TrustedProxies, Metrics: metrics}), finish

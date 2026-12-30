@@ -19,15 +19,11 @@ package dbrole
 import (
 	"context"
 	"errors"
-	"fmt"
-	"net/url"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -40,23 +36,14 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
-// dbrole_integration_test.go is w7/m56/t005: the durable proof of the gateway's
+// ssh_gateway_test.go is w7/m56/t005: the durable proof of the gateway's
 // least-privilege database boundary (docs/ADR035-ssh.md §116). It provisions the
-// scoped role from the SAME dbrole.sql the production script applies, runs the
+// scoped role from the SAME ssh-gateway.sql the production script applies, runs the
 // gateway's whole Store surface under it (every operation must succeed), and
 // asserts that reads on billing/usage/credential/app tables are refused BY
 // POSTGRES (SQLSTATE 42501), not merely unexercised by Go. A future migration or
 // store change that silently widens the gateway's needs, or a grant that silently
 // widens its reach, fails here.
-//
-// Gated on BEX_TEST_DB_URI (a superuser connection, used to migrate + create the
-// role) — run unconditionally in CI against the ephemeral Postgres.
-//
-// The role name is fixed, and roles belong to the server rather than to one
-// database: no other package creates it, and the test drops it before it ends,
-// so the next run, against a database of its own on the same server, can
-// create it again (w22/m1209).
-const gatewayTestRole = "bex_ssh_gw_test"
 
 // sensitiveTables are control-plane tables the gateway has no business reading;
 // a SELECT on each must be refused for the scoped role. Chosen to span the risk
@@ -73,83 +60,19 @@ var sensitiveTables = []string{
 }
 
 func TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest(t *testing.T) {
-	dbURI := os.Getenv("BEX_TEST_DB_URI")
-	if dbURI == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
 	ctx := context.Background()
-	// Registered first, so it runs after every other cleanup: a role left
-	// behind keeps its grants on this database, and a later run against
-	// another one cannot drop it.
-	t.Cleanup(func() {
-		conn, err := pgx.Connect(context.Background(), dbURI)
-		if err != nil {
-			t.Errorf("check the role was dropped: %v", err)
-			return
-		}
-		defer func() { _ = conn.Close(context.Background()) }()
-		var left bool
-		if err := conn.QueryRow(context.Background(), `SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)`, gatewayTestRole).Scan(&left); err != nil || left {
-			t.Errorf("role %s outlived the test (check error: %v)", gatewayTestRole, err)
-		}
-	})
-
-	if err := store.Migrate(dbURI); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	admin, err := pgxpool.New(ctx, dbURI)
-	if err != nil {
-		t.Fatalf("admin pool: %v", err)
-	}
-	// Closed after the cleanups below, which drop the role and the seeded
-	// rows through it: a deferred Close would run before them.
-	t.Cleanup(admin.Close)
-
-	// (Re)create the role fresh and apply the shipped grant DDL. DROP OWNED BY
-	// clears the prior run's privileges so DROP ROLE cannot fail on a dependency.
-	const pw = "gw_test_pw"
-	recreate := `DO $$ BEGIN
-		IF EXISTS (SELECT FROM pg_roles WHERE rolname = '` + gatewayTestRole + `') THEN
-			EXECUTE 'DROP OWNED BY ` + gatewayTestRole + `';
-			EXECUTE 'DROP ROLE ` + gatewayTestRole + `';
-		END IF;
-	END $$;`
-	if _, err := admin.Exec(ctx, recreate); err != nil {
-		t.Fatalf("drop role: %v", err)
-	}
-	if _, err := admin.Exec(ctx, `CREATE ROLE `+gatewayTestRole+
-		` LOGIN PASSWORD '`+pw+`' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`); err != nil {
-		t.Fatalf("create role: %v", err)
-	}
-	if _, err := admin.Exec(ctx, roleGrants(roleGrantsSQL, gatewayTestRole)); err != nil {
-		t.Fatalf("apply grants: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = admin.Exec(context.Background(), `DROP OWNED BY `+gatewayTestRole)
-		_, _ = admin.Exec(context.Background(), `DROP ROLE IF EXISTS `+gatewayTestRole)
-	})
-
-	// Connect AS the scoped role.
-	scopedURI, err := swapUserInfo(dbURI, gatewayTestRole, pw)
-	if err != nil {
-		t.Fatalf("build scoped uri: %v", err)
-	}
-	scoped, err := pgxpool.New(ctx, scopedURI)
-	if err != nil {
-		t.Fatalf("scoped pool: %v", err)
-	}
-	defer scoped.Close()
+	role, admin, scoped := login(t, SSHGateway)
 	st := store.NewPGStore(scoped)
-	if err := CheckRequiredPrivileges(ctx, scoped); err != nil {
+	if err := SSHGateway.check(ctx, scoped); err != nil {
 		t.Fatalf("gateway privilege preflight under scoped role: %v", err)
 	}
-	if _, err := admin.Exec(ctx, "REVOKE SELECT ON agent_session_turns FROM "+gatewayTestRole); err != nil {
+	if _, err := admin.Exec(ctx, "REVOKE SELECT ON agent_session_turns FROM "+role.Name); err != nil {
 		t.Fatalf("revoke turn privilege: %v", err)
 	}
-	if err := CheckRequiredPrivileges(ctx, scoped); err == nil || !strings.Contains(err.Error(), "agent_session_turns:SELECT") {
+	if err := SSHGateway.check(ctx, scoped); err == nil || !strings.Contains(err.Error(), "agent_session_turns:SELECT") {
 		t.Fatalf("privilege preflight after turn grant revoke = %v, want actionable missing privilege", err)
 	}
-	if _, err := admin.Exec(ctx, "GRANT SELECT ON agent_session_turns TO "+gatewayTestRole); err != nil {
+	if _, err := admin.Exec(ctx, "GRANT SELECT ON agent_session_turns TO "+role.Name); err != nil {
 		t.Fatalf("restore turn privilege: %v", err)
 	}
 
@@ -170,19 +93,9 @@ func TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest(t *testing.T) {
 		t.Errorf("APIKeyCreator under scoped role = %v, %v, want no key", isKey, err)
 	}
 
-	// Unique per run — the CI Postgres is shared and additive across runs, and the
-	// scoped role deliberately cannot DELETE ssh_sessions, so a fixed id would
-	// collide on re-run. Admin cleans the seeded rows up afterward.
-	runID := fmt.Sprintf("%d", time.Now().UnixNano())
-	sessID, nonce := "sess-m56-"+runID, "nonce-m56-"+runID
-	t.Cleanup(func() {
-		_, _ = admin.Exec(context.Background(), `DELETE FROM ssh_sessions WHERE id = $1`, sessID)
-		_, _ = admin.Exec(context.Background(), `DELETE FROM shell_ticket_nonces WHERE nonce = $1`, nonce)
-	})
-
 	// StartSSHSession (INSERT ssh_sessions) + EndSSHSession (SELECT+UPDATE).
 	sess := store.SSHSessionAudit{
-		ID: sessID, Subject: "user:test", WorkspaceID: "tea-test",
+		ID: "sess-m56", Subject: "user:test", WorkspaceID: "tea-test",
 		ServiceID: "srv-test", InstanceID: "inst-test", RemoteAddress: "10.0.0.1", StartedAt: time.Now().UTC(),
 	}
 	if err := st.StartSSHSession(ctx, sess); err != nil {
@@ -195,7 +108,7 @@ func TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest(t *testing.T) {
 	exercised["EndSSHSession"] = true
 
 	// ClaimShellNonce (DELETE expired + INSERT shell_ticket_nonces).
-	if claimed, err := st.ClaimShellNonce(ctx, nonce, time.Now().Add(time.Minute)); err != nil {
+	if claimed, err := st.ClaimShellNonce(ctx, "nonce-m56", time.Now().Add(time.Minute)); err != nil {
 		t.Errorf("ClaimShellNonce under scoped role: %v", err)
 	} else if !claimed {
 		t.Errorf("ClaimShellNonce should claim a fresh nonce")
@@ -216,11 +129,10 @@ func TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest(t *testing.T) {
 	// under its derived id, twice: the retry records nothing and still needs no
 	// read privilege (ON CONFLICT names no target).
 	shellEv := core.AuditEvent{
-		ID: "aud-m451" + runID, Caller: "user:test", CallerMethod: core.MethodSSH, Verb: core.AuditVerbStartShell,
+		ID: "aud-m451", Caller: "user:test", CallerMethod: core.MethodSSH, Verb: core.AuditVerbStartShell,
 		Resource: core.WorkspaceObject("tea-test"), Target: core.ServiceTarget("srv-test"), Outcome: core.AuditAllowed,
 		At: time.Now().UTC(), SourceIP: "10.0.0.1", UserAgent: "Mozilla/5.0", InstanceID: "inst-test",
 	}
-	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), `DELETE FROM audit_events WHERE id = $1`, shellEv.ID) })
 	for range 2 {
 		if err := st.Record(ctx, shellEv); err != nil {
 			t.Errorf("shell audit Record under scoped role: %v", err)
@@ -306,7 +218,7 @@ func TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest(t *testing.T) {
 		for i := 0; i < surface.NumMethod(); i++ {
 			name := surface.Method(i).Name
 			if !exercised[name] {
-				t.Errorf("%s method %q is not exercised under the scoped role — add it (and any grant it needs to dbrole.sql), "+
+				t.Errorf("%s method %q is not exercised under the scoped role — add it (and any grant it needs to ssh-gateway.sql), "+
 					"so a new gateway DB dependency can't silently escape the least-privilege proof", surface.Name(), name)
 			}
 		}
@@ -319,19 +231,10 @@ func permDenied(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "42501"
 }
 
-// swapUserInfo returns dbURI with its userinfo replaced by user:password — the
-// scoped-role connection string derived from the admin one.
-func swapUserInfo(dbURI, user, password string) (string, error) {
-	u, err := url.Parse(dbURI)
-	if err != nil {
-		return "", err
-	}
-	u.User = url.UserPassword(user, password)
-	return u.String(), nil
-}
-
-// grantTestRole is for the tests of GrantMissing, apart from gatewayTestRole.
+// grantTestRole is for the tests of GrantMissing.
 const grantTestRole = "bex_ssh_gw_grant_test"
+
+var grantTest = Role{Name: grantTestRole, Program: SSHGateway.Program, grants: SSHGateway.grants}
 
 // grantRole returns a superuser pool on a migrated database of the test's own,
 // on whose server grantTestRole does not exist yet.
@@ -359,11 +262,11 @@ func createGrantRole(t *testing.T, db *pgxpool.Pool) {
 
 func roleLacks(t *testing.T, db *pgxpool.Pool) []string {
 	t.Helper()
-	required, err := requiredPrivileges()
+	required, err := SSHGateway.requiredPrivileges()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var missing *MissingError
+	var missing *missingError
 	if err := checkPrivileges(context.Background(), db, grantTestRole, required); errors.As(err, &missing) {
 		return missing.Privileges
 	} else if err != nil {
@@ -375,7 +278,7 @@ func roleLacks(t *testing.T, db *pgxpool.Pool) []string {
 func TestGrantMissingGrantsAReleaseOnceAndNothingWithoutTheRole(t *testing.T) {
 	ctx := context.Background()
 	db := grantRole(t)
-	if granted, err := GrantMissing(ctx, db, grantTestRole); !errors.Is(err, ErrNoRole) || granted != nil {
+	if granted, err := grantTest.GrantMissing(ctx, db); !errors.Is(err, ErrNoRole) || granted != nil {
 		t.Fatalf("GrantMissing without the role = %v, %v, want ErrNoRole", granted, err)
 	}
 	createGrantRole(t, db)
@@ -388,7 +291,7 @@ func TestGrantMissingGrantsAReleaseOnceAndNothingWithoutTheRole(t *testing.T) {
 	results := make(chan result, 4)
 	for range cap(results) {
 		go func() {
-			granted, err := GrantMissing(ctx, db, grantTestRole)
+			granted, err := grantTest.GrantMissing(ctx, db)
 			results <- result{granted, err}
 		}()
 	}
@@ -413,7 +316,7 @@ func TestGrantMissingGrantsAReleaseOnceAndNothingWithoutTheRole(t *testing.T) {
 	if _, err := db.Exec(ctx, "REVOKE SELECT ON agent_session_turns FROM "+grantTestRole); err != nil {
 		t.Fatal(err)
 	}
-	if granted, err := GrantMissing(ctx, db, grantTestRole); err != nil || !reflect.DeepEqual(granted, []string{"public.agent_session_turns:SELECT"}) {
+	if granted, err := grantTest.GrantMissing(ctx, db); err != nil || !reflect.DeepEqual(granted, []string{"public.agent_session_turns:SELECT"}) {
 		t.Errorf("GrantMissing of one new grant = %v, %v", granted, err)
 	}
 	if lacks := roleLacks(t, db); lacks != nil {
@@ -428,18 +331,19 @@ func TestAnOlderReleaseNeverTakesBackAGrant(t *testing.T) {
 	db := grantRole(t)
 	createGrantRole(t, db)
 	const added = "GRANT SELECT ON agent_session_turns TO __ROLE__;\n"
-	older := strings.Replace(roleGrantsSQL, added, "", 1)
-	if older == roleGrantsSQL {
-		t.Fatalf("dbrole.sql no longer holds %q", added)
+	older := grantTest
+	older.grants = strings.Replace(older.grants, added, "", 1)
+	if older.grants == SSHGateway.grants {
+		t.Fatalf("ssh-gateway.sql no longer holds %q", added)
 	}
 
-	if _, err := grantMissing(ctx, db, grantTestRole, older); err != nil {
+	if _, err := older.GrantMissing(ctx, db); err != nil {
 		t.Fatalf("the older release's grants: %v", err)
 	}
 	if lacks := roleLacks(t, db); !reflect.DeepEqual(lacks, []string{"public.agent_session_turns:SELECT"}) {
 		t.Fatalf("after the older release the role lacks %v, want the newer grant alone", lacks)
 	}
-	if _, err := GrantMissing(ctx, db, grantTestRole); err != nil {
+	if _, err := grantTest.GrantMissing(ctx, db); err != nil {
 		t.Fatalf("the newer release's grants: %v", err)
 	}
 	// The older pod restarts, first with nothing to do, then with a grant of
@@ -448,7 +352,7 @@ func TestAnOlderReleaseNeverTakesBackAGrant(t *testing.T) {
 		if _, err := db.Exec(ctx, revoke); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := grantMissing(ctx, db, grantTestRole, older); err != nil {
+		if _, err := older.GrantMissing(ctx, db); err != nil {
 			t.Fatalf("the older release's pod after the newer one: %v", err)
 		}
 		if lacks := roleLacks(t, db); lacks != nil {

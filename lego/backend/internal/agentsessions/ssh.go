@@ -31,7 +31,7 @@ import (
 // SSHSessionReader is the resolver's minimal database dependency: read one
 // session row by id. *store.PGStore satisfies it. Deliberately narrower than the
 // feature Store — the gateway resolver needs no lifecycle or transcript surface,
-// matching the SELECT-only agent_sessions grant (ADR054 D7, dbrole.sql).
+// matching the SELECT-only agent_sessions grant (ADR054 D7, dbrole/ssh-gateway.sql).
 type SSHSessionReader interface {
 	GetAgentSession(ctx context.Context, id string) (store.AgentSession, error)
 }

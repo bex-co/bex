@@ -194,8 +194,8 @@ func (p *pgRig) stallingStore(takes, sends int) (reached <-chan struct{}) {
 		<-r.Context().Done()
 	}))
 	p.t.Cleanup(srv.Close)
-	p.Svc = objectstorage.NewService(p.PG, storesAt(func(objectstorage.Region) string { return srv.URL }))
-	p.Svc.SetUsageSink(p.PG)
+	p.Svc = objectstorage.NewService(p.Own, storesAt(func(objectstorage.Region) string { return srv.URL }))
+	p.Svc.SetUsageSink(p.Own)
 	p.gw.cfg.Service = p.Svc
 	return at
 }

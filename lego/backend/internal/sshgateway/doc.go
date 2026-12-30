@@ -23,8 +23,8 @@ limitations under the License.
 // authorization seam, and the terminal helpers. Each transport is its own
 // sub-package — nativessh (public-key SSH), webshell (Browser Web Shell
 // WebSocket), sandboxsse (sandbox exec over SSE), agentcred (pod-bound git
-// credential broker) — plus dbrole (the least-privilege DB grant surface) and
-// gatewaytest (shared test fakes). cmd/ssh-gateway wires ONE limiter and ONE
+// credential broker) — plus gatewaytest (shared test fakes). The process's
+// least-privilege database login is internal/dbrole's. cmd/ssh-gateway wires ONE limiter and ONE
 // nonce guard into every transport so session caps and ticket single-use hold
 // process-wide, not per feature.
 package sshgateway
