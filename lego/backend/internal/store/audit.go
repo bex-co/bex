@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -104,7 +105,8 @@ type AuditRow struct {
 	LoginMethodsFrom *string
 	LoginMethodsTo   *string
 	// SourceIP and UserAgent are where the actor acted from (migration 0283,
-	// w9/m450); empty on rows no request of the actor caused and older rows.
+	// w9/m450); empty on rows no request of the actor caused, on older rows and
+	// on those ClearAuditSources reached.
 	SourceIP  string
 	UserAgent string
 	// InstanceID is the service instance a shell session ran on (migration
@@ -316,8 +318,8 @@ func (s *PGStore) ListAuditEvents(ctx context.Context, workspaceID string, filte
 	return out, rows.Err()
 }
 
-// PurgeAuditEvents deletes rows older than before — the retention sweep
-// (internal/audit, BEX_AUDIT_RETENTION_DAYS) calls this, mirroring
+// PurgeAuditEvents deletes every row older than before, the log's own
+// retention (internal/audit, BEX_AUDIT_EVENT_RETENTION_DAYS), mirroring
 // CompactUsage's atomic, idempotent delete.
 func (s *PGStore) PurgeAuditEvents(ctx context.Context, before time.Time) (int64, error) {
 	tag, err := s.Pool.Exec(ctx, `DELETE FROM audit_events WHERE at < $1`, before)
@@ -325,4 +327,52 @@ func (s *PGStore) PurgeAuditEvents(ctx context.Context, before time.Time) (int64
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// PurgeUnlistedAuditEvents deletes the rows older than before that no audit log
+// lists: a deleted workspace's or organization's, an agent session's, and a
+// refusal's that named no workspace. The default workspace has no tenants row
+// and is never deleted, so its rows stay. The recursive term steps the
+// (workspace_id, at) index from one key to the next, so the sweep reads one
+// entry per log and not every row a log keeps.
+func (s *PGStore) PurgeUnlistedAuditEvents(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		WITH RECURSIVE logs AS (
+		    (SELECT workspace_id FROM audit_events ORDER BY workspace_id LIMIT 1)
+		    UNION ALL
+		    SELECT (SELECT a.workspace_id FROM audit_events a WHERE a.workspace_id > logs.workspace_id ORDER BY a.workspace_id LIMIT 1)
+		    FROM logs WHERE logs.workspace_id IS NOT NULL
+		)
+		DELETE FROM audit_events e USING logs
+		WHERE e.workspace_id = logs.workspace_id AND e.at < $1
+		  AND logs.workspace_id <> $2
+		  AND NOT EXISTS (SELECT 1 FROM tenants t WHERE t.id = logs.workspace_id)
+		  AND NOT EXISTS (SELECT 1 FROM organizations o WHERE o.id = logs.workspace_id)`,
+		before, core.DefaultTenant)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// ClearAuditSources empties the client address and user agent of the rows older
+// than before, which stay in the log without them (ADR086).
+func (s *PGStore) ClearAuditSources(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE audit_events SET source_ip = NULL, user_agent = NULL
+		WHERE at < $1 AND (source_ip IS NOT NULL OR user_agent IS NOT NULL)`, before)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// OldestAuditEvent is the time of the oldest row stored, zero when none is.
+func (s *PGStore) OldestAuditEvent(ctx context.Context) (time.Time, error) {
+	var at time.Time
+	err := s.Pool.QueryRow(ctx, `SELECT at FROM audit_events ORDER BY at LIMIT 1`).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return at, err
 }

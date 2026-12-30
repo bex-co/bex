@@ -254,7 +254,7 @@ The dashboard itself never uses OAuth — it authenticates with its Kratos sessi
 
   **Refusal.** One coded `insufficient_token_scope` (Render's errorCode since 2026-11; `INSUFFICIENT_SCOPE` until w2/068) (403 wrapping `ErrForbidden`, `params.required` = the missing capability) on REST, GraphQL, and MCP — the same shape as the relation-level gate. Unclassified operations fail closed as `write`.
 
-  **Scope-decision audit.** Every class **refusal** is recorded (`api.ScopeClass`) with subject, OAuth client id, accepted audience, normalized scopes, operation (surface + name), and outcome. Allows are not recorded (volume: the relation-level write/deny path already covers successful authorization). Fields are length-bounded at the write seam; bearer tokens, tickets, and introspection bodies are never stored. Rows ride `BEX_AUDIT_RETENTION_DAYS`.
+  **Scope-decision audit.** Every class **refusal** is recorded (`api.ScopeClass`) with subject, OAuth client id, accepted audience, normalized scopes, operation (surface + name), and outcome. Allows are not recorded (volume: the relation-level write/deny path already covers successful authorization). Fields are length-bounded at the write seam; bearer tokens, tickets, and introspection bodies are never stored. Rows stay as long as every audit row ([ADR006](ADR006-bex-api.md) § Audit log).
 
 - **How an agent gets a client id: Render's pre-registered ids, bex's own for clients Render has none for, and no registration (user direction 2026-12-01: "Render parity 最重要", "Render parity matters most"; implementation w4/m743; registration closed 2026-12-22, w4/m629).**
 

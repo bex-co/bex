@@ -40,10 +40,13 @@ import (
 
 // AuditStore is the Service's seam to the control-plane store — the read and
 // retention slice; the write side is core.AuditSink (*store.PGStore
-// satisfies both, but this Service only ever calls these two).
+// satisfies both, but this Service only ever calls these).
 type AuditStore interface {
 	ListAuditEvents(ctx context.Context, workspaceID string, filter store.AuditFilter) ([]store.AuditRow, error)
 	PurgeAuditEvents(ctx context.Context, before time.Time) (int64, error)
+	PurgeUnlistedAuditEvents(ctx context.Context, before time.Time) (int64, error)
+	ClearAuditSources(ctx context.Context, before time.Time) (int64, error)
+	OldestAuditEvent(ctx context.Context) (time.Time, error)
 	PurgeSSHSessions(ctx context.Context, before time.Time) (int64, error)
 	PurgeCLITelemetryEvents(ctx context.Context, before time.Time) (int64, error)
 	PurgeProductAnalytics(ctx context.Context, before time.Time) (int64, error)
@@ -67,13 +70,20 @@ type Service struct {
 	// subject; a deleted user's identity is gone, so its rows answer the usr-
 	// id alone. Nil resolves no email.
 	Emails EmailLookup
-	// RetentionDays is how long an event survives before the sweep purges it
-	// (BEX_AUDIT_RETENTION_DAYS). <1 means DefaultRetentionDays.
+	// RetentionDays is how long the sweep keeps SSH session metadata, CLI
+	// telemetry, product analytics, an event no log lists, and an event's client
+	// address and user agent (BEX_AUDIT_RETENTION_DAYS). <1 means
+	// DefaultRetentionDays.
 	RetentionDays int
+	// EventRetentionDays is how long it keeps the event itself
+	// (BEX_AUDIT_EVENT_RETENTION_DAYS). <1 means RetentionDays where that is
+	// set, so an operator who chose one keeps it for the events too, and
+	// DefaultEventRetentionDays otherwise.
+	EventRetentionDays int
 
-	// sweptBefore is the cutoff of this process's last successful sweep of the
-	// events: no row older than it is stored. Nil until one succeeds.
-	sweptBefore atomic.Pointer[time.Time]
+	// logBegins is when the log began at this process's last successful sweep of
+	// the events: no row older than it is stored. Nil until one succeeds.
+	logBegins atomic.Pointer[time.Time]
 }
 
 // EmailLookup resolves identity subjects to their current emails in one
@@ -569,16 +579,19 @@ func checkRenderWindow(since, until, now, firstDay time.Time) error {
 }
 
 // firstDay is the UTC day the log begins on, for checkRenderWindow. Render's
-// is a fixed day; bex's is the one its last sweep deleted up to (w6/475). It is
-// read from that sweep and not from the clock, which passes a row's retention
-// up to a sweep before the row is deleted, and longer when a sweep fails: a
-// window that still holds a row is listed. Zero until a sweep succeeds.
+// is a fixed day; bex's is the one of the oldest row its last sweep left, or
+// the one that sweep deleted up to when it left none (w6/475). It is read from
+// that sweep and not from the clock, which passes a row's retention up to a
+// sweep before the row is deleted, and longer when a sweep fails: a window that
+// still holds a row is listed. It is read from the rows and not from the
+// retention, which can be longer than the rows go back: a shorter one deleted
+// them before it was raised (w6/498). Zero until a sweep succeeds.
 func (s *Service) firstDay() time.Time {
-	swept := s.sweptBefore.Load()
-	if swept == nil {
+	begins := s.logBegins.Load()
+	if begins == nil {
 		return time.Time{}
 	}
-	return swept.Truncate(24 * time.Hour)
+	return begins.UTC().Truncate(24 * time.Hour)
 }
 
 // List returns ownerID's audit trail — newest-first unless
@@ -670,11 +683,15 @@ func (s *Service) list(ctx context.Context, key string, visibleFrom time.Time, f
 	return out, nil
 }
 
-// DefaultRetentionDays is the default retention window (t002): 90 days
-// matches Render's documented minimum audit-log retention
-// (render.com/docs/audit-logs), a reasonable bex default absent its own
-// compliance requirement.
-const DefaultRetentionDays = 90
+// DefaultRetentionDays is the default of Service.RetentionDays, and
+// DefaultEventRetentionDays that of EventRetentionDays. Render documents "at
+// least the last 90 days" of audit log events (render.com/docs/audit-logs) and
+// still listed one 147 days old on 2026-12-30 (w6/498), the oldest its account
+// holds, so its own limit is not known; a year covers what was read.
+const (
+	DefaultRetentionDays      = 90
+	DefaultEventRetentionDays = 365
+)
 
 // RetentionInterval is the sweep cadence — daily, the same cadence usage's
 // compaction loop (w8/m4) uses for its retention pass.
@@ -701,37 +718,56 @@ func (s *Service) RunWithInterval(ctx context.Context, interval time.Duration) {
 	}
 }
 
+// eventRetentionDays is EventRetentionDays with its defaults applied.
+func (s *Service) eventRetentionDays() int {
+	switch {
+	case s.EventRetentionDays >= 1:
+		return s.EventRetentionDays
+	case s.RetentionDays >= 1:
+		return s.RetentionDays
+	default:
+		return DefaultEventRetentionDays
+	}
+}
+
 func (s *Service) purge(ctx context.Context) {
 	days := s.RetentionDays
 	if days < 1 {
 		days = DefaultRetentionDays
 	}
-	before := s.Now().UTC().AddDate(0, 0, -days)
-	events, err := s.Store.PurgeAuditEvents(ctx, before)
-	if err != nil {
-		log.Printf("audit: purge events before %s: %v", before.Format(time.RFC3339), err)
+	now := s.Now().UTC()
+	before, eventsBefore := now.AddDate(0, 0, -days), now.AddDate(0, 0, -s.eventRetentionDays())
+	sweep := func(what string, before time.Time, run func(context.Context, time.Time) (int64, error)) bool {
+		n, err := run(ctx, before)
+		if err != nil {
+			log.Printf("audit: %s before %s: %v", what, before.Format(time.RFC3339), err)
+			return false
+		}
+		if n > 0 {
+			log.Printf("audit: %s before %s: %d rows", what, before.Format(time.RFC3339), n)
+		}
+		return true
+	}
+	if !sweep("purge events", eventsBefore, s.Store.PurgeAuditEvents) ||
+		!sweep("purge events no log lists", before, s.Store.PurgeUnlistedAuditEvents) ||
+		!sweep("clear event sources", before, s.Store.ClearAuditSources) {
 		return
 	}
-	s.sweptBefore.Store(&before)
-	sessions, err := s.Store.PurgeSSHSessions(ctx, before)
+	begins, err := s.Store.OldestAuditEvent(ctx)
 	if err != nil {
-		log.Printf("audit: purge SSH sessions before %s: %v", before.Format(time.RFC3339), err)
+		log.Printf("audit: read the oldest event: %v", err)
 		return
 	}
-	telemetry, err := s.Store.PurgeCLITelemetryEvents(ctx, before)
-	if err != nil {
-		log.Printf("audit: purge CLI telemetry events before %s: %v", before.Format(time.RFC3339), err)
+	if begins.IsZero() {
+		begins = eventsBefore
+	}
+	s.logBegins.Store(&begins)
+	if !sweep("purge SSH sessions", before, s.Store.PurgeSSHSessions) ||
+		!sweep("purge CLI telemetry events", before, s.Store.PurgeCLITelemetryEvents) ||
+		!sweep("purge product analytics", before, s.Store.PurgeProductAnalytics) {
 		return
 	}
-	product, err := s.Store.PurgeProductAnalytics(ctx, before)
-	if err != nil {
-		log.Printf("audit: purge product analytics before %s: %v", before.Format(time.RFC3339), err)
-		return
-	}
-	if events+sessions+telemetry+product > 0 {
-		log.Printf("audit: purged %d events, %d SSH sessions, %d CLI telemetry events, and %d product analytics rows older than %s", events, sessions, telemetry, product, before.Format(time.RFC3339))
-	}
-	tombstonesBefore := s.Now().UTC().Add(-store.ProjectionTombstoneRetention)
+	tombstonesBefore := now.Add(-store.ProjectionTombstoneRetention)
 	if _, err := s.Store.PruneProjectionTombstones(ctx, tombstonesBefore); err != nil {
 		log.Printf("audit: prune projection tombstones before %s: %v", tombstonesBefore.Format(time.RFC3339), err)
 	}

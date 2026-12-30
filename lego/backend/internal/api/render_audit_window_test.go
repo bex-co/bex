@@ -284,9 +284,12 @@ func (s *sweptAuditStore) PurgeAuditEvents(_ context.Context, before time.Time) 
 // lists windows older than the log (read live on Render 2026-12-28, w6/475).
 // Render names the day its log begins, last of the window's refusals and
 // before a zero limit, the direction, the plan and the workspace or
-// organization. bex's day is the one its last sweep deleted up to, so a window
-// that holds a row no sweep has deleted yet lists it: before the first sweep,
-// after one that failed, and between two.
+// organization. bex's day is the one of the oldest row its last sweep left, or
+// the one it deleted up to when it left none, so a window that holds a row no
+// sweep has deleted yet lists it: before the first sweep, after one that
+// failed, and between two. A retention longer than the rows go back, as one
+// raised after a shorter one deleted them, promises none of the days between
+// (w6/498).
 func TestRenderAuditLogListsRefuseAWindowBeforeTheLogBegins(t *testing.T) {
 	const hour, day = time.Hour, 24 * time.Hour
 	// The first sweep deletes up to 2026-09-29T08:34:30Z, 90 days back.
@@ -315,6 +318,7 @@ func TestRenderAuditLogListsRefuseAWindowBeforeTheLogBegins(t *testing.T) {
 		s := &server{plan: plan, now: auditWindowNow}
 		s.st = &sweptAuditStore{windowedAuditStore: windowedAuditStore{fakeOrganizationAuditStore{&fakeAuditStore{rows: rows}}}}
 		s.svc, s.validated, s.plain = auditServerOver(t, plan, s.st, func() time.Time { return s.now })
+		s.svc.EventRetentionDays = 90
 		return s
 	}
 	sweep := func(s *server) {
@@ -377,4 +381,16 @@ func TestRenderAuditLogListsRefuseAWindowBeforeTheLogBegins(t *testing.T) {
 	pro.now = pro.now.Add(hour)
 	sweep(pro)
 	refuses("after the next sweep", pro, window(9*hour, 11*hour), begins("2026-09-30"))
+
+	raised := serve("pro")
+	sweep(raised)
+	raised.svc.EventRetentionDays = 365
+	sweep(raised)
+	refuses("after the retention was raised", raised, old, begins("2026-09-29"))
+	refuses("after the retention was raised", raised, window(-80*day, -79*day), begins("2026-09-29"))
+	lists("the first day after the retention was raised", raised, window(-20*day, day), 0)
+	raised.now = raised.now.Add(30 * day)
+	sweep(raised)
+	lists("a month on", raised, window(0, day), 0)
+	refuses("a month on", raised, old, begins("2026-09-29"))
 }

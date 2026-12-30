@@ -58,14 +58,16 @@ type fakeStore struct {
 	purgeErr       error
 	purgeCalls     int
 
+	unlistedBefore, clearedBefore time.Time
+	oldest                        time.Time
+
 	gotSessionPurgeBefore time.Time
 	sessionPurgeN         int64
 	sessionPurgeErr       error
 	sessionPurgeCalls     int
 
-	telemetryPurgeCalls int
-	productPurgeCalls   int
-	productPurgeBefore  time.Time
+	telemetryPurgeBefore time.Time
+	productPurgeBefore   time.Time
 
 	tombstonePruneBefore time.Time
 }
@@ -85,6 +87,24 @@ func (f *fakeStore) PurgeAuditEvents(_ context.Context, before time.Time) (int64
 	return f.purgeN, f.purgeErr
 }
 
+func (f *fakeStore) PurgeUnlistedAuditEvents(_ context.Context, before time.Time) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unlistedBefore = before
+	return 0, nil
+}
+
+func (f *fakeStore) ClearAuditSources(_ context.Context, before time.Time) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clearedBefore = before
+	return 0, nil
+}
+
+func (f *fakeStore) OldestAuditEvent(context.Context) (time.Time, error) {
+	return f.oldest, nil
+}
+
 func (f *fakeStore) PurgeSSHSessions(_ context.Context, before time.Time) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -96,7 +116,7 @@ func (f *fakeStore) PurgeSSHSessions(_ context.Context, before time.Time) (int64
 func (f *fakeStore) PurgeCLITelemetryEvents(_ context.Context, before time.Time) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.telemetryPurgeCalls++
+	f.telemetryPurgeBefore = before
 	return 0, nil
 }
 
@@ -441,41 +461,46 @@ func TestListPropagatesStoreError(t *testing.T) {
 	}
 }
 
-// TestPurgeUsesDefaultRetention proves an unset/invalid RetentionDays falls
-// back to DefaultRetentionDays (90) rather than purging with a zero/negative
-// window (which would delete everything or nothing depending on the SQL
-// driver's handling of a zero time.Time).
-func TestPurgeUsesDefaultRetention(t *testing.T) {
+// TestPurgeRetentions holds the sweep to its two retentions: an event's own, a
+// year by default, and the one of everything else, 90 days by default, an
+// event's client address and user agent and the events no log lists included. An
+// operator who set only BEX_AUDIT_RETENTION_DAYS keeps it for the events too, as
+// before the events had their own (w6/498). An unset or invalid one never
+// purges with a zero or negative window.
+func TestPurgeRetentions(t *testing.T) {
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
-	fs := &fakeStore{}
-	svc := &Service{Base: &core.Base{Clock: func() time.Time { return now }}, Store: fs}
-
-	svc.purge(context.Background())
-
-	want := now.AddDate(0, 0, -DefaultRetentionDays)
-	if !fs.gotPurgeBefore.Equal(want) {
-		t.Errorf("purge before = %s, want %s (now - %d default days)", fs.gotPurgeBefore, want, DefaultRetentionDays)
-	}
-	if !fs.gotSessionPurgeBefore.Equal(want) {
-		t.Errorf("SSH-session purge before = %s, want %s", fs.gotSessionPurgeBefore, want)
-	}
-}
-
-// TestPurgeUsesConfiguredRetention proves a caller-set RetentionDays actually
-// changes the purge boundary, not just the default.
-func TestPurgeUsesConfiguredRetention(t *testing.T) {
-	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
-	fs := &fakeStore{}
-	svc := &Service{Base: &core.Base{Clock: func() time.Time { return now }}, Store: fs, RetentionDays: 7}
-
-	svc.purge(context.Background())
-
-	want := now.AddDate(0, 0, -7)
-	if !fs.gotPurgeBefore.Equal(want) {
-		t.Errorf("purge before = %s, want %s (now - 7 configured days)", fs.gotPurgeBefore, want)
-	}
-	if !fs.gotSessionPurgeBefore.Equal(want) {
-		t.Errorf("SSH-session purge before = %s, want %s", fs.gotSessionPurgeBefore, want)
+	for _, tc := range []struct {
+		name                     string
+		retention, events        int
+		wantEvents, wantTheOther int
+	}{
+		{"neither set", 0, 0, 365, 90},
+		{"invalid", -1, -1, 365, 90},
+		{"the general one, shorter", 7, 0, 7, 7},
+		{"the general one, longer than a year", 730, 0, 730, 730},
+		{"the events' own", 0, 400, 400, 90},
+		{"both", 30, 180, 180, 30},
+		{"events shorter than the rest", 90, 30, 30, 90},
+	} {
+		fs := &fakeStore{}
+		svc := &Service{Base: &core.Base{Clock: func() time.Time { return now }}, Store: fs, RetentionDays: tc.retention, EventRetentionDays: tc.events}
+		svc.purge(context.Background())
+		for _, got := range []struct {
+			what   string
+			before time.Time
+			days   int
+		}{
+			{"events", fs.gotPurgeBefore, tc.wantEvents},
+			{"events no log lists", fs.unlistedBefore, tc.wantTheOther},
+			{"event sources", fs.clearedBefore, tc.wantTheOther},
+			{"SSH sessions", fs.gotSessionPurgeBefore, tc.wantTheOther},
+			{"CLI telemetry", fs.telemetryPurgeBefore, tc.wantTheOther},
+			{"product analytics", fs.productPurgeBefore, tc.wantTheOther},
+		} {
+			if want := now.AddDate(0, 0, -got.days); !got.before.Equal(want) {
+				t.Errorf("%s: %s swept before %s, want %s (%d days)", tc.name, got.what, got.before, want, got.days)
+			}
+		}
 	}
 }
 
@@ -539,7 +564,6 @@ func TestRunWithIntervalSweepsOnStartupAndOnTick(t *testing.T) {
 func (f *fakeStore) PurgeProductAnalytics(_ context.Context, before time.Time) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.productPurgeCalls++
 	f.productPurgeBefore = before
 	return 0, nil
 }
@@ -560,16 +584,6 @@ func TestPurgePrunesProjectionTombstonesOnTheirOwnWindow(t *testing.T) {
 	s.purge(context.Background())
 	if want := now.Add(-store.ProjectionTombstoneRetention); !st.tombstonePruneBefore.Equal(want) {
 		t.Fatalf("tombstone prune before=%s, want %s", st.tombstonePruneBefore, want)
-	}
-}
-
-func TestPurgeIncludesProductAnalyticsRetention(t *testing.T) {
-	st := &fakeStore{}
-	now := time.Date(2026, 9, 11, 0, 0, 0, 0, time.UTC)
-	s := &Service{Base: &core.Base{Clock: func() time.Time { return now }}, Store: st, RetentionDays: 30}
-	s.purge(context.Background())
-	if st.productPurgeCalls != 1 || !st.productPurgeBefore.Equal(now.AddDate(0, 0, -30)) {
-		t.Fatalf("product purge calls=%d before=%s", st.productPurgeCalls, st.productPurgeBefore)
 	}
 }
 

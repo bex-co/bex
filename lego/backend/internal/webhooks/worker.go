@@ -219,8 +219,7 @@ type Worker struct {
 
 const (
 	// DefaultRetentionDays is how long a delivered/exhausted delivery row is kept
-	// for the dashboard's history view. Matches the audit log's 90-day default
-	// (BEX_AUDIT_RETENTION_DAYS) — the two are read side by side.
+	// for the dashboard's history view.
 	DefaultRetentionDays = 90
 	// defaultRetentionKeepPerEndpoint bounds an endpoint's terminal history
 	// independently of age.

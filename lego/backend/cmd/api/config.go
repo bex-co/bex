@@ -256,6 +256,8 @@ type Config struct {
 	UsageRetentionSet                bool
 	AuditRetention                   int // BEX_AUDIT_RETENTION_DAYS; valid only when AuditRetentionSet
 	AuditRetentionSet                bool
+	AuditEventRetention              int // BEX_AUDIT_EVENT_RETENTION_DAYS; valid only when AuditEventRetentionSet
+	AuditEventRetentionSet           bool
 	WebhookBackoff                   []time.Duration // BEX_WEBHOOK_BACKOFF (dev/verification knob)
 	WebhookRetention                 int             // BEX_WEBHOOK_RETENTION_DAYS (w1/m67 F3)
 	WebhookKeep                      int             // BEX_WEBHOOK_RETENTION_KEEP
@@ -740,6 +742,8 @@ func (p *parser) controlPlane(cfg *Config, now time.Time) {
 	}
 	cfg.UsageRetention, cfg.UsageRetentionSet = p.positiveInt("BEX_USAGE_RETENTION_MONTHS", usage.DefaultRetentionMonths)
 	cfg.AuditRetention, cfg.AuditRetentionSet = p.positiveInt("BEX_AUDIT_RETENTION_DAYS", audit.DefaultRetentionDays)
+	cfg.AuditEventRetention, cfg.AuditEventRetentionSet = p.positiveInt("BEX_AUDIT_EVENT_RETENTION_DAYS",
+		fmt.Sprintf("BEX_AUDIT_RETENTION_DAYS where set, else %d", audit.DefaultEventRetentionDays))
 
 	// Stripe (w7/m47–m50, ADR040): the gate resolves before any secondary
 	// knob so a deployment with no runtime key stays completely inert.

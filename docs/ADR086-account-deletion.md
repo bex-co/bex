@@ -127,8 +127,8 @@ The opaque deleted marker is `deleted:<own-id>`. It retains event correlation bu
 | `tenant_invites.email` | delete pending invites addressed to the account; anonymize accepted history | same-email registration must not inherit an old invitation or retained PII |
 | `registry_credentials.created_by`, `webhook_endpoints.created_by` | anonymize for surviving workspace; cascade otherwise | workspace resources continue without exposing subject |
 | `audit_events.caller` and email-valued `target_name` | anonymize | retain security history with identity and address severed |
-| `audit_events.caller_method`, `.oauth_client_id` | retain for the audit retention window | method is a category; OAuth application provenance does not restore the anonymized human caller |
-| `audit_events.source_ip`, `.user_agent` | retain for the audit retention window; the 90-day sweep purges them with the row | where an action came from is security history (w9-routine/m450), kept as `ssh_sessions.remote_address` is; with the caller anonymized the row names no account, and the address and agent leave with the row when `BEX_AUDIT_RETENTION_DAYS` passes |
+| `audit_events.caller_method`, `.oauth_client_id` | retain with the row | method is a category; OAuth application provenance does not restore the anonymized human caller |
+| `audit_events.source_ip`, `.user_agent` | retain for the audit retention window; the 90-day sweep clears them, and the row stays without them | where an action came from is security history (w9-routine/m450), kept as `ssh_sessions.remote_address` is; with the caller anonymized the row names no account, and the address and agent are gone when `BEX_AUDIT_RETENTION_DAYS` passes (see the 2026-12-30 amendment) |
 | `billing_export_issues.actor` | retain on account deletion; workspace cascade on workspace deletion | internal control-plane callers supply an operator label for financial repair provenance; it is not an authenticated customer identity binding |
 | `egress_attack_windows.actor`, `.withdrawn_by`, `egress_attack_window_changes.actor` | retain on account deletion; workspace cascade on workspace deletion | the bex operator who declared, extended or withdrew a DDoS attack window over the internal control-plane API ([ADR023](ADR023-usage-metering.md#bandwidth-served-to-a-ddos-attack-is-not-billed-w4m709)); an operator label on a billing record, not a customer identity binding |
 | Hydra API-key clients marked `bex.co/created-by` | unbind from workspace/OpenFGA, then delete | remove subject-owned machine credentials safely |
@@ -155,8 +155,8 @@ The following SQL tables deliberately survive tenant deletion:
 
 | table | retention and reason |
 | --- | --- |
-| `audit_events` | security history; startup and daily audit sweeps use `BEX_AUDIT_RETENTION_DAYS` (90 days by default); account deletion anonymizes identity/address fields |
-| `ssh_sessions` | operational history under the same audit retention sweep; account deletion anonymizes subject |
+| `audit_events` | security history; the startup and daily audit sweeps delete a deleted workspace's or organization's rows after `BEX_AUDIT_RETENTION_DAYS` (90 days by default), and a living one's after `BEX_AUDIT_EVENT_RETENTION_DAYS` (365 days by default); account deletion anonymizes identity fields in every kept row |
+| `ssh_sessions` | operational history under the same sweep, after `BEX_AUDIT_RETENTION_DAYS`; account deletion anonymizes subject |
 | `cli_telemetry_events` | diagnostics under the same retention sweep; account deletion deletes the subject's rows, including linkable installation identifiers |
 | `workspace_creation_attempts` | provisional workspace IDs precede tenant existence, so no tenant FK is possible; retain provider correlations for financial compensation and retry, anonymize account fields, and sweep terminal rows after 30 days (batches of 100). The 15-minute cleaner runs when workspace billing is configured; disabling it pauses reclamation |
 | `billing_agent_model_writeoffs` | agent-model bad debt (ADR091 D10): one row per written-off invoice, holding the Stripe customer id, workspace id, usage month and amounts. It is kept as a debt record after the workspace is deleted, deleted when the invoice is later paid, and purged 7 years after the write-off by the billing worker's daily retention pass. See the amendment below |
@@ -165,6 +165,13 @@ The following SQL tables deliberately survive tenant deletion:
 _Amended 2026-11-05 by [ADR091](ADR091-agent-model-pricing.md) D10 (w10/m14 t014):_ an invoice written off as uncollectible records its agent-model share in `billing_agent_model_writeoffs` (Stripe customer id, workspace id, usage month, amounts; no email, name or card data). The row is not deleted with the workspace or account: it is the record of a debt, and a future D10.6 check may use it to refuse a new workspace for the same payer. It is deleted when the invoice is paid and purged 7 years after the write-off (`store.AgentModelWriteOffRetention`, run by the billing worker's daily retention pass, which runs while Stripe dunning is enabled).
 
 _Amended 2026-11-05 (w10/m14 t015, ADR091 D10.6):_ the write-off row also keeps the Stripe fingerprint of the card whose charge of the written-off invoice failed, else the Customer's default card (`card_fingerprint`, nullable; never logged). While the row exists, binding a card with that fingerprint in any workspace is refused, including after the debtor's workspace or account is deleted. A fingerprint identifies a card number only within bex's Stripe account; it is not card data and carries no name, email or number.
+
+_Amended 2026-12-30 (w6/498):_ an audit log keeps its rows for 365 days (`BEX_AUDIT_EVENT_RETENTION_DAYS`), as Render still lists rows older than 90. What this ADR promised for 90 days keeps its 90 days (`BEX_AUDIT_RETENTION_DAYS`):
+
+- An older row stays without its client address and user agent, which the daily sweep clears. The privacy policy on bex.co (read 2026-12-30, effective 2026-12-26) names IP addresses in server logs and gives no time limit, so the limit is this ADR's own.
+- A row no log lists is deleted: a deleted workspace's or organization's, an agent session's, and a refusal's that named no workspace.
+
+Account deletion has no age limit: it anonymizes the caller, the service event actor and an email-valued target name in every row still stored.
 
 ### Dashboard behavior
 

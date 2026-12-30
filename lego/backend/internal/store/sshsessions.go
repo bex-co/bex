@@ -112,8 +112,9 @@ func (s *PGStore) AgentSessionSSHActivity(ctx context.Context, resourceID string
 }
 
 // PurgeSSHSessions applies the platform audit-retention window to SSH session
-// metadata as well as ordinary audit_events. Remote addresses and target ids
-// must not become an indefinitely retained second audit trail.
+// metadata, the one an audit event's own client address keeps
+// (ClearAuditSources). Remote addresses and target ids must not become an
+// indefinitely retained second audit trail.
 func (s *PGStore) PurgeSSHSessions(ctx context.Context, before time.Time) (int64, error) {
 	tag, err := s.Pool.Exec(ctx, `DELETE FROM ssh_sessions WHERE started_at < $1`, before)
 	if err != nil {

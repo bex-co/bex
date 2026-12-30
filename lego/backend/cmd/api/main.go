@@ -444,10 +444,11 @@ func main() {
 	usageSvc.Exclusive = st.RunExclusive
 	go usageSvc.Run(ctx)
 
-	// Audit log retention (w4/m10 + w2/m39): purges audit_events and SSH
-	// session metadata older than BEX_AUDIT_RETENTION_DAYS daily, same
-	// cadence/shape as usage's compaction loop above. The write side is
-	// base.Audit (wired above); this Service is the read verb + sweep only.
+	// Audit log retention (w4/m10 + w2/m39 + w6/498): a daily sweep, same
+	// cadence/shape as usage's compaction loop above, of audit_events
+	// (BEX_AUDIT_EVENT_RETENTION_DAYS) and of the shorter-lived rest
+	// (BEX_AUDIT_RETENTION_DAYS). The write side is base.Audit (wired above);
+	// this Service is the read verb + sweep only.
 	auditSvc := &audit.Service{Base: base, Store: st, UserIDs: st}
 	// A person's email in the log (w9/m450) comes from Kratos' admin API;
 	// unset, rows answer the usr- id alone.
@@ -456,6 +457,9 @@ func main() {
 	}
 	if cfg.AuditRetentionSet {
 		auditSvc.RetentionDays = cfg.AuditRetention
+	}
+	if cfg.AuditEventRetentionSet {
+		auditSvc.EventRetentionDays = cfg.AuditEventRetention
 	}
 	deps.Audit = auditSvc
 	go auditSvc.Run(ctx)

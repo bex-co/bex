@@ -110,7 +110,8 @@ export function AuditEventRow({ event }: AuditEventRowProps) {
       </TableCell>
       {/* Where the actor acted from: the address, and the client in short
           with the full user agent on hover. A row no request of the actor
-          caused (the system's own) has neither. */}
+          caused (the system's own) has neither, nor does one older than bex
+          keeps them (ADR086). */}
       <TableCell className="text-muted-foreground max-w-[12rem] truncate text-sm">
         {event.sourceIp || event.userAgent ? (
           <>

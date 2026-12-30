@@ -50,6 +50,21 @@ func (f *fakeAuditStore) ListAuditEvents(_ context.Context, workspaceID string, 
 }
 
 func (f *fakeAuditStore) PurgeAuditEvents(context.Context, time.Time) (int64, error) { return 0, nil }
+
+func (f *fakeAuditStore) PurgeUnlistedAuditEvents(context.Context, time.Time) (int64, error) {
+	return 0, nil
+}
+func (f *fakeAuditStore) ClearAuditSources(context.Context, time.Time) (int64, error) { return 0, nil }
+
+func (f *fakeAuditStore) OldestAuditEvent(context.Context) (time.Time, error) {
+	var oldest time.Time
+	for _, r := range f.rows {
+		if oldest.IsZero() || r.At.Before(oldest) {
+			oldest = r.At
+		}
+	}
+	return oldest, nil
+}
 func (f *fakeAuditStore) PurgeSSHSessions(context.Context, time.Time) (int64, error) {
 	return 0, nil
 }

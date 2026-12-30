@@ -72,7 +72,8 @@ var auditLogGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// REST's actorDeleted (w9/099): the person has deleted their account.
 		"actorDeleted": gqlutil.Typed(graphql.NewNonNull(graphql.Boolean), func(e Event) any { return e.actorDeleted() }),
 		// Where the actor acted from, REST's metadata.source_ip and
-		// metadata.user_agent; null on a row no request of the actor caused.
+		// metadata.user_agent; null on a row no request of the actor caused and
+		// on one past Service.RetentionDays, which the sweep clears (ADR086).
 		"sourceIp":  gqlutil.OptionalStrField(func(e Event) any { return e.SourceIP }),
 		"userAgent": gqlutil.OptionalStrField(func(e Event) any { return e.UserAgent }),
 		// The instance a shell session ran on, REST's metadata.instance

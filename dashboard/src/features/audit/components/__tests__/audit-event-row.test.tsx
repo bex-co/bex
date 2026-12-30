@@ -169,3 +169,26 @@ describe("AuditEventRow actor (w9/101)", () => {
     expect(cell).toHaveTextContent(/^Unknown$/);
   });
 });
+
+describe("AuditEventRow source (w9/m450)", () => {
+  it.each([
+    [
+      "both",
+      { sourceIp: "203.0.113.7", userAgent: "curl/8.7.1" },
+      "203.0.113.7curl",
+    ],
+    ["the address alone", { sourceIp: "203.0.113.7" }, "203.0.113.7"],
+    // A row past ADR086's 90 days has neither (w6/498).
+    ["neither", {}, "—"],
+  ])("shows %s", (_, source, want) => {
+    render(
+      <table>
+        <tbody>
+          <AuditEventRow event={event(source)} />
+        </tbody>
+      </table>,
+    );
+    const cell = within(screen.getByRole("row")).getAllByRole("cell")[2]!;
+    expect(cell.textContent).toContain(want);
+  });
+});

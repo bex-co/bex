@@ -226,7 +226,8 @@ func renderMetadata(e Event) map[string]string {
 		md["outcome"] = "denied"
 	}
 	// Where the actor acted from, in Render's own keys (w9/m450): present only
-	// on a row the actor's own request caused.
+	// on a row the actor's own request caused, until the sweep clears it at
+	// Service.RetentionDays (ADR086).
 	if e.SourceIP != "" {
 		md["source_ip"] = e.SourceIP
 	}

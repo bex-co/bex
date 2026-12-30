@@ -28,7 +28,7 @@ import (
 )
 
 var tenantScopeRetention = map[string]string{
-	"audit_events.workspace_id":                     "retain:security audit history; audit.Service.Run invokes PurgeAuditEvents daily/startup with the configured retention (90 days by default)",
+	"audit_events.workspace_id":                     "retain:security audit history; audit.Service.Run invokes PurgeUnlistedAuditEvents daily/startup, which deletes a deleted workspace's rows at the configured retention (90 days by default)",
 	"ssh_sessions.workspace_id":                     "retain:security session history; audit.Service.Run invokes PurgeSSHSessions with the same retention",
 	"cli_telemetry_events.workspace_id":             "retain:operational telemetry; audit.Service.Run invokes PurgeCLITelemetryEvents with the same retention",
 	"workspace_creation_attempts.workspace_id":      "retain:provisional workspace IDs precede tenants; ExpireWorkspaceCreationAttempts removes terminal finalized/expired rows after 30 days when the Stripe workspace cleaner is enabled",
