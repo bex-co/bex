@@ -1697,6 +1697,14 @@ func (m *sandboxMemoryStore) labelValues(_ context.Context, ns, label string, q 
 	return vals, nil
 }
 
+// oneDayStart is the latest whole second, no later than t, from which a window
+// of length d stays within one UTC day. A day label's values are read once for
+// each day the window touches (readByDay), so a test that counts those reads
+// takes its window from here and counts the same at any time of day.
+func oneDayStart(t time.Time, d time.Duration) time.Time {
+	return earlier(t.UTC(), dayEnd(utcDay(t)).Add(-d)).Truncate(time.Second)
+}
+
 func renderLogLabel(l renderLog, name string) string {
 	for _, lbl := range l.Labels {
 		if lbl.Name == name {
@@ -1805,7 +1813,8 @@ func subscribeLines(t *testing.T, baseURL, transport, path string, wantCount int
 func TestMultiGroupSandboxLogsHistoryValuesPaginationAndLiveStream(t *testing.T) {
 	ws := "tea-m1047"
 	ns := ws + sbxSandboxs
-	baseTime := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
+	// The bounded reads below run from 2 s before baseTime to 10 s after it.
+	baseTime := oneDayStart(time.Now().Add(-10*time.Minute), 12*time.Second).Add(2 * time.Second)
 
 	store := &sandboxMemoryStore{}
 	// Unselected / hidden lines before, during, and after the selected window

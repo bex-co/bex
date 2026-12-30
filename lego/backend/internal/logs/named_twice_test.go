@@ -212,7 +212,7 @@ func TestLogsTrimScopeValues(t *testing.T) {
 func TestMultiGroupSandboxRepeatedSelectorsAndLimits(t *testing.T) {
 	ws := "tea-m1047-dup"
 	ns := ws + sbxSandboxs
-	baseTime := time.Now().UTC().Add(-20 * time.Second).Truncate(time.Second)
+	baseTime := oneDayStart(time.Now().Add(-20*time.Second), time.Minute)
 	store := &sandboxMemoryStore{}
 	store.add(ns, sbxOneSel, "info", baseTime.Add(time.Second), "dup-g1")
 	store.add(ns, sbxTwoSel, "error", baseTime.Add(2*time.Second), "dup-g2")
