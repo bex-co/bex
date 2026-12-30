@@ -354,6 +354,16 @@
 # from its last whole DATA frame, so a slow client's 1 MiB frame lost its
 # request (w8-routine/574).
 #
+# patches/0045-net-http-httputil-open-a-websocket-and-name-its-answer-as-render-s-edge-does.patch
+# opens a WebSocket with a web service, which the edge plugin marks, as Render's
+# proxy does: the app reads a GET of version 13 with no body and a key of the
+# edge's, a client whose handshake is none a 400 or a 405, and the client the
+# 101 Render's edge writes. An answer that is no 101 to a request with an
+# Upgrade names the origin's fields as that proxy names them over HTTP/1.1, a
+# WebSocket's with no Rndr-Id, and neither Connection nor Upgrade counts against
+# the 256 header fields. Render's edge cuts such an answer's body at 1,024
+# bytes, and bex passes it on whole (w8-routine/576).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

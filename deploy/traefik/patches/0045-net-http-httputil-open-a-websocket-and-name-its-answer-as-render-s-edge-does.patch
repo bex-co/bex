@@ -1,0 +1,1095 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 23:53:21 -0800
+Subject: [PATCH] net/http, httputil: open a WebSocket and name its answer as
+ Render's edge does
+
+Render's proxy opens a WebSocket of its own with the app and one with the
+client once the app has taken it, and Cloudflare asks that proxy over HTTP/1.1
+for any request with an Upgrade. So the app reads a GET of version 13 with no
+body and a Sec-WebSocket-Key of the proxy's; a client whose handshake is none
+reads the proxy's 400 or 405; the 101 reads Date, the handshake's fields, the
+app's, cf-cache-status, Server and CF-RAY; and an answer that is no 101 names
+the origin's fields by Go's canonical names, a WebSocket's with no Rndr-Id or
+X-Render-Origin-Server (go-httpbin.onrender.com, 2026-12-30, bex
+w8-routine/576). Go's ReverseProxy passed the client's handshake on and wrote
+the 101 sorted by name.
+
+The edge plugin marks the answer to a WebSocket's handshake with a web service
+("Edge WebSocket"); one with no mark is passed on as before. A 101 no longer
+carries the "Connection: keep-alive" the plugin marks an HTTP/1.0 answer with,
+and neither Connection nor Upgrade counts against the 256 header fields.
+
+Render's proxy passes on 1,024 bytes of a refusal's body, which this does not:
+it is for bex's user to sign off (docs/ADR018/services-lifecycle.md).
+---
+ src/net/http/edgeorder.go                     |   8 +-
+ src/net/http/edgerefusal.go                   |   6 +-
+ src/net/http/edgeupgrade_test.go              | 186 +++++++++++
+ src/net/http/httputil/edgewebsocket.go        | 113 +++++++
+ src/net/http/httputil/edgewebsocket_test.go   | 289 ++++++++++++++++++
+ src/net/http/httputil/reverseproxy.go         |  31 +-
+ src/net/http/internal/http2/edgeorder.go      |   2 +-
+ src/net/http/internal/http2/server.go         |   2 +-
+ src/net/http/internal/httpcommon/edgeorder.go |  82 ++++-
+ .../http/internal/httpcommon/edgewebsocket.go |  82 +++++
+ src/net/http/request.go                       |   7 +
+ src/net/http/server.go                        |   4 +-
+ 12 files changed, 793 insertions(+), 19 deletions(-)
+ create mode 100644 src/net/http/edgeupgrade_test.go
+ create mode 100644 src/net/http/httputil/edgewebsocket.go
+ create mode 100644 src/net/http/httputil/edgewebsocket_test.go
+ create mode 100644 src/net/http/internal/httpcommon/edgewebsocket.go
+
+diff --git a/src/net/http/edgeorder.go b/src/net/http/edgeorder.go
+index 0e684b6a..f722e14d 100644
+--- a/src/net/http/edgeorder.go
++++ b/src/net/http/edgeorder.go
+@@ -19,7 +19,10 @@ import (
+ // edge would decode its body, with the fields that edge adds where places
+ // puts them (httpcommon.EdgeCoding), or in the order its origin lists
+ // (httpcommon.EdgeOriginOrder, w8-routine/537), less the field that lists it.
+-func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra extraHeader, transcoded bool, places httpcommon.EdgePlaces) {
++// upgrade is whether the request asked for another protocol, and h names an
++// answer to a WebSocket's handshake with a web service
++// (httpcommon.EdgeWebSocketKey).
++func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra extraHeader, upgrade, transcoded bool, places httpcommon.EdgePlaces) {
+ 	origin, originKey := httpcommon.EdgeOriginOrder(h)
+ 	fields := make([]httpcommon.EdgeField, 0, len(h)+3)
+ 	for k, vv := range h {
+@@ -47,7 +50,8 @@ func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra
+ 			add(string(extraHeaderKeys[i]), v)
+ 		}
+ 	}
+-	for _, f := range httpcommon.EdgeOrder(fields, h[httpcommon.EdgeOrderKey], origin, transcoded, places) {
++	ask := httpcommon.EdgeAsk{Upgrade: upgrade, WebSocket: upgrade && httpcommon.EdgeWebSocket(h)}
++	for _, f := range httpcommon.EdgeOrder(fields, h[httpcommon.EdgeOrderKey], origin, ask, transcoded, places) {
+ 		// As Header.WriteSubset writes a field line.
+ 		for _, v := range f.Values {
+ 			bw.WriteString(f.Key)
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index a2c1b473..444cb1cb 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -348,8 +348,8 @@ func edgeLooped(values []string) bool {
+ }
+ 
+ // edgeFields counts r's header fields as Cloudflare counts them: Host, and
+-// each line of every other, Transfer-Encoding too, which the server takes
+-// out of Header.
++// each line of every other but Connection and Upgrade (bex w8-routine/576),
++// Transfer-Encoding too, which the server takes out of Header.
+ func edgeFields(r *Request) int {
+ 	n := len(r.TransferEncoding)
+ 	if r.Host != "" {
+@@ -358,7 +358,7 @@ func edgeFields(r *Request) int {
+ 	for _, values := range r.Header {
+ 		n += len(values)
+ 	}
+-	return n
++	return n - len(r.Header["Connection"]) - len(r.Header["Upgrade"])
+ }
+ 
+ // edgeRay is a CF-Ray as bex's edge mints one: 16 lowercase hex digits,
+diff --git a/src/net/http/edgeupgrade_test.go b/src/net/http/edgeupgrade_test.go
+new file mode 100644
+index 00000000..a0690602
+--- /dev/null
++++ b/src/net/http/edgeupgrade_test.go
+@@ -0,0 +1,186 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	. "net/http"
++	"slices"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++)
++
++// An answer that is no 101 to a request with an Upgrade reads its fields as
++// Render's hosts wrote them on 2026-12-30 (go-httpbin.onrender.com's
++// /response-headers, /gzip and /deflate, vue.onrender.com and a host no service
++// owns, to "Upgrade: foo" and "Upgrade: websocket", docs/render-artifacts/
++// edge-headers.md § The answer to a WebSocket's handshake, bex w8-routine/576):
++// the origin's by Go's canonical names, and cf-cache-status after them but
++// where an ETag that is no quoted tag and an Accept-Ranges both went. The
++// answer to a WebSocket's handshake with a web service, which the edge plugin
++// marks "Edge WebSocket", has no Rndr-Id or X-Render-Origin-Server besides, and
++// ends with a Server of the edge's own unless the app sent one. The mark says
++// nothing to a request that asked for no other protocol.
++func TestEdgeNamesAnAnswerToAnUpgrade(t *testing.T) {
++	set := func(h Header, kv ...string) {
++		for i := 0; i < len(kv); i += 2 {
++			h[kv[i]] = append(h[kv[i]], kv[i+1])
++		}
++	}
++	app := func(h Header) {
++		set(h, "Server", "cloudflare", "Cf-Ray", "0123456789abcdef-FRA", "Cf-Cache-Status", "DYNAMIC",
++			"Rndr-Id", "0123abcd-4567-89ab", "Content-Type", "application/json",
++			"Access-Control-Allow-Origin", "*", "Alpha", "2", "Content-Language", "en", "Zeta", "1")
++	}
++	decoded := func(h Header) { set(h, "Edge Decoded", "1", "Vary", "Accept-Encoding") }
++	for _, row := range []struct {
++		what, method string
++		server       string // what the plugin names the app's Server
++		header       func(h Header)
++		foo          string // after the lead; the mark's three fields too
++		websocket    string
++	}{
++		{"JSON whose ETag Cloudflare weakened, gzipped", "GET", "Render",
++			func(h Header) {
++				decoded(h)
++				set(h, "etag", `W/"e"`, "Content-Encoding", "gzip")
++				h["accept-ranges"] = nil
++			},
++			"Access-Control-Allow-Origin Alpha Etag Content-Language Rndr-Id Server Vary X-Render-Origin-Server Zeta cf-cache-status Content-Encoding CF-RAY",
++			"Access-Control-Allow-Origin Alpha Etag Content-Language Vary Zeta cf-cache-status Content-Encoding Server CF-RAY"},
++		{"the same with a Server of the app's", "GET", "mine",
++			func(h Header) {
++				decoded(h)
++				set(h, "etag", `W/"e"`, "Content-Encoding", "gzip")
++				h["accept-ranges"] = nil
++			},
++			"Access-Control-Allow-Origin Alpha Etag Content-Language Rndr-Id Server Vary X-Render-Origin-Server Zeta cf-cache-status Content-Encoding CF-RAY",
++			"Access-Control-Allow-Origin Alpha Etag Content-Language Server Vary Zeta cf-cache-status Content-Encoding CF-RAY"},
++		{"JSON whose ETag and Accept-Ranges Cloudflare dropped", "GET", "Render",
++			func(h Header) { decoded(h); h["etag"] = nil; h["accept-ranges"] = nil },
++			"cf-cache-status Access-Control-Allow-Origin Alpha Content-Language Rndr-Id Server Vary X-Render-Origin-Server Zeta CF-RAY",
++			"cf-cache-status Access-Control-Allow-Origin Alpha Content-Language Vary Zeta Server CF-RAY"},
++		{"JSON whose ETag Cloudflare dropped", "GET", "Render",
++			func(h Header) { decoded(h); h["etag"] = nil },
++			"Access-Control-Allow-Origin Alpha Content-Language Rndr-Id Server Vary X-Render-Origin-Server Zeta cf-cache-status CF-RAY",
++			"Access-Control-Allow-Origin Alpha Content-Language Vary Zeta cf-cache-status Server CF-RAY"},
++		{"an image", "GET", "Render",
++			func(h Header) { set(h, "Etag", `"e"`, "Accept-Ranges", "bytes") },
++			"Accept-Ranges Access-Control-Allow-Origin Alpha Content-Language Etag Rndr-Id Server X-Render-Origin-Server Zeta cf-cache-status CF-RAY",
++			"Accept-Ranges Access-Control-Allow-Origin Alpha Content-Language Etag Zeta cf-cache-status Server CF-RAY"},
++		{"an answer the app encoded, decoded", "GET", "Render",
++			func(h Header) { set(h, "Edge Encoded", "deflate", "vary", "accept-encoding") },
++			"Access-Control-Allow-Origin Alpha vary Content-Language Rndr-Id Server X-Render-Origin-Server Zeta cf-cache-status CF-RAY",
++			"Access-Control-Allow-Origin Alpha vary Content-Language Zeta cf-cache-status Server CF-RAY"},
++		{"the same chunked, and gzipped again", "GET", "Render",
++			func(h Header) {
++				set(h, "Edge Encoded", "deflate", "Edge Unsized", "1", "vary", "accept-encoding", "Content-Encoding", "gzip")
++			},
++			"Access-Control-Allow-Origin Alpha vary Content-Language Rndr-Id Server X-Render-Origin-Server Zeta cf-cache-status Content-Encoding CF-RAY",
++			"Access-Control-Allow-Origin Alpha vary Content-Language Zeta cf-cache-status Content-Encoding Server CF-RAY"},
++		{"an answer the app encoded, passed on", "GET", "Render",
++			func(h Header) { set(h, "Edge Encoded", "gzip", "vary", "accept-encoding", "Content-Encoding", "gzip") },
++			"Access-Control-Allow-Origin Alpha Content-Encoding Content-Language Rndr-Id Server X-Render-Origin-Server Zeta cf-cache-status vary CF-RAY",
++			"Access-Control-Allow-Origin Alpha Content-Encoding Content-Language Zeta cf-cache-status vary Server CF-RAY"},
++		{"a font, which only Cloudflare encodes", "GET", "Render",
++			func(h Header) {
++				set(h, "Edge Sniffed", "1", "etag", `W/"e"`, "Content-Encoding", "gzip")
++				h["accept-ranges"] = nil
++			},
++			"Etag Access-Control-Allow-Origin Alpha Content-Language Rndr-Id Server X-Render-Origin-Server Zeta cf-cache-status Content-Encoding CF-RAY",
++			"Etag Access-Control-Allow-Origin Alpha Content-Language Zeta cf-cache-status Content-Encoding Server CF-RAY"},
++		{"a HEAD's", "HEAD", "Render",
++			func(h Header) { set(h, "Vary", "Accept-Encoding", "etag", `W/"e"`); h["accept-ranges"] = nil },
++			"Access-Control-Allow-Origin Alpha Etag Content-Language Rndr-Id Server Vary X-Render-Origin-Server Zeta cf-cache-status CF-RAY",
++			"Access-Control-Allow-Origin Alpha Etag Content-Language Vary Zeta cf-cache-status Server CF-RAY"},
++		{"a HEAD's whose ETag and Accept-Ranges Cloudflare dropped", "HEAD", "Render",
++			func(h Header) { set(h, "Vary", "Accept-Encoding"); h["etag"] = nil; h["accept-ranges"] = nil },
++			"cf-cache-status Access-Control-Allow-Origin Alpha Content-Language Rndr-Id Server Vary X-Render-Origin-Server Zeta CF-RAY",
++			"cf-cache-status Access-Control-Allow-Origin Alpha Content-Language Vary Zeta Server CF-RAY"},
++	} {
++		for _, ask := range []struct {
++			upgrade string
++			marked  bool
++			want    string
++		}{{"foo", false, row.foo}, {"websocket", true, row.websocket}} {
++			l := edgeReadListeners[0]
++			addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
++				app(w.Header())
++				w.Header()["X-Render-Origin-Server"] = []string{row.server}
++				if ask.marked {
++					w.Header()["Edge WebSocket"] = []string{"1"}
++				}
++				row.header(w.Header())
++			}))
++			answer, _, _ := edgeReadAll(t, l, addr, edgeRequestLine(row.method+" / HTTP/1.1", "Upgrade: "+ask.upgrade, "Connection: close"), 10*time.Second)
++			_, _, names, _ := edgeAnswerParts(answer)
++			names = slices.DeleteFunc(names, func(name string) bool {
++				return name == "Date" || name == "Content-Type" || name == "Content-Length" || name == "Connection"
++			})
++			if got := strings.Join(names, " "); got != ask.want {
++				t.Errorf("%s to %s:\n got %q\nwant %q", row.what, ask.upgrade, got, ask.want)
++			}
++			if strings.Contains(answer, "Edge ") {
++				t.Errorf("%s to %s: %q; want no line of the edge's marks", row.what, ask.upgrade, answer)
++			}
++		}
++	}
++
++	for _, row := range []struct {
++		what, upgrade string
++		header        Header
++		want          string
++	}{
++		{"a static site's", "foo", Header{"Edge Origin Order": {"X-Order"}, "X-Order": {"cache-control, cf-cache-status, Etag, Rndr-Id, Vary"},
++			"Cache-Control": {"max-age=0"}, "Cf-Cache-Status": {"HIT"}, "Etag": {`"e"`}, "Rndr-Id": {"i"}, "Vary": {"Accept-Encoding"}, "Cf-Ray": {"r"}},
++			"Cache-Control cf-cache-status Etag Rndr-Id Vary CF-RAY"},
++		{"a static site's", "websocket", Header{"Edge Origin Order": {"X-Order"}, "X-Order": {"cache-control, cf-cache-status, Etag, Rndr-Id, Vary"},
++			"Cache-Control": {"max-age=0"}, "Cf-Cache-Status": {"HIT"}, "Etag": {`"e"`}, "Rndr-Id": {"i"}, "Vary": {"Accept-Encoding"}, "Cf-Ray": {"r"}},
++			"Cache-Control cf-cache-status Etag Rndr-Id Vary CF-RAY"},
++		{"the unknown host's", "websocket", Header{"X-Render-Routing": {"no-server"}, "X-Content-Type-Options": {"nosniff"}, "Cf-Cache-Status": {"DYNAMIC"}, "Server": {"cloudflare"}, "Cf-Ray": {"r"}},
++			"X-Content-Type-Options X-Render-Routing cf-cache-status Server CF-RAY"},
++		{"Cloudflare's own", "websocket", Header{"Edge Order": {"Location", "Vary", "CF-RAY"}, "Location": {"/"}, "Vary": {"accept-encoding"}, "Cf-Ray": {"r"}},
++			"Location Vary CF-RAY"},
++		{"a web service's to no Upgrade, marked", "", Header{"Edge WebSocket": {"1"}, "Rndr-Id": {"i"}, "X-Render-Origin-Server": {"Render"}, "Etag": {`"e"`}, "Server": {"cloudflare"}, "Cf-Ray": {"r"}},
++			"etag rndr-id Server x-render-origin-server CF-RAY"},
++	} {
++		l := edgeReadListeners[0]
++		addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
++			for key, values := range row.header {
++				w.Header()[key] = values
++			}
++		}))
++		fields := []string{"Connection: close"}
++		if row.upgrade != "" {
++			fields = append(fields, "Upgrade: "+row.upgrade)
++		}
++		answer, _, _ := edgeReadAll(t, l, addr, edgeRequestLine("GET / HTTP/1.1", fields...), 10*time.Second)
++		_, _, names, _ := edgeAnswerParts(answer)
++		names = slices.DeleteFunc(names, func(name string) bool { return name == "Date" || name == "Content-Length" || name == "Connection" })
++		if got := strings.Join(names, " "); got != row.want {
++			t.Errorf("%s to %q:\n got %q\nwant %q", row.what, row.upgrade, got, row.want)
++		}
++	}
++}
++
++// Neither Connection nor Upgrade counts against the 256 header fields Render's
++// edge passes on: 256 with both beside them get the 520 of a cut-short escape,
++// and one more gets the empty 400 (go-httpbin.onrender.com,
++// 2026-12-30, bex w8-routine/572, w8-routine/576).
++func TestEdgeCountsNoConnectionOrUpgrade(t *testing.T) {
++	l := edgeReadListeners[2] // over TLS, where the escape gets the 520
++	addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) { t.Error("the Handler served it") }))
++	for n, want := range map[int]string{256: "HTTP/1.1 520 <none>", 257: "HTTP/1.1 400 Bad Request"} {
++		fields := []string{"Connection: close", "Upgrade: websocket"}
++		for i := range n - 2 { // Host and User-Agent are edgeRequestLine's
++			fields = append(fields, "X-H"+strconv.Itoa(i)+": v")
++		}
++		answer, _, _ := edgeReadAll(t, l, addr, edgeRequestLine("GET /100% HTTP/1.1", fields...), 10*time.Second)
++		if status, _, _, _ := edgeAnswerParts(answer); status != want {
++			t.Errorf("%d fields beside Connection and Upgrade: %q, want %q", n, status, want)
++		}
++	}
++}
+diff --git a/src/net/http/httputil/edgewebsocket.go b/src/net/http/httputil/edgewebsocket.go
+new file mode 100644
+index 00000000..997b3058
+--- /dev/null
++++ b/src/net/http/httputil/edgewebsocket.go
+@@ -0,0 +1,113 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httputil
++
++import (
++	"bufio"
++	"crypto/rand"
++	"crypto/sha1"
++	"encoding/base64"
++	"io"
++	"net/http"
++	"net/http/internal/httpcommon"
++	"time"
++
++	"golang.org/x/net/http/httpguts"
++)
++
++// An edgeHandshake is a WebSocket's handshake with a web service as Render's
++// proxy makes it: that proxy opens a WebSocket of its own with the app, and
++// one with the client once the app has taken it. So the app reads a GET with
++// no body, version 13 and a Sec-WebSocket-Key of the proxy's, whatever the
++// client's method, body, version and key, and a client whose handshake is not
++// one is told so only after the app has answered with a 101
++// (go-httpbin.onrender.com, 2026-12-30, docs/render-artifacts/edge-headers.md
++// § The answer to a WebSocket's handshake, bex w8-routine/576).
++//
++// Render's proxy passes on 1,024 bytes of the answer of an app that refuses
++// the WebSocket, and bex the whole of it (docs/ADR018/services-lifecycle.md,
++// edge headers (23)).
++type edgeHandshake struct {
++	// key is the Sec-WebSocket-Key the app is asked with.
++	key string
++}
++
++// newEdgeHandshake returns the handshake to make for a request the edge plugin
++// has marked h, the header of the answer to, for, or nil.
++func newEdgeHandshake(h http.Header) *edgeHandshake {
++	if !httpcommon.EdgeWebSocket(h) {
++		return nil
++	}
++	var nonce [16]byte
++	rand.Read(nonce[:])
++	return &edgeHandshake{key: base64.StdEncoding.EncodeToString(nonce[:])}
++}
++
++// ask makes out, the request to the app, the handshake's. It reads the body to
++// its end first, as Render's edge does ahead of the app: what is left of one
++// on the connection would read as the client's first frames once it is
++// hijacked. A body that does not come whole returns its error.
++func (e *edgeHandshake) ask(out *http.Request) error {
++	if out.Body != nil {
++		if _, err := io.Copy(io.Discard, out.Body); err != nil {
++			return err
++		}
++		out.Body = nil
++	}
++	out.Method = http.MethodGet
++	out.ContentLength = 0
++	delete(out.Header, "Sec-Websocket-Key")
++	delete(out.Header, "Sec-Websocket-Version")
++	// Spelled as RFC 6455 spells them, for an app that reads no other.
++	out.Header["Sec-WebSocket-Key"] = []string{e.key}
++	out.Header["Sec-WebSocket-Version"] = []string{"13"}
++	return nil
++}
++
++// refuse answers in as Render's proxy does when the app has opened the
++// WebSocket and in is no handshake, and reports whether it did.
++func (e *edgeHandshake) refuse(rw http.ResponseWriter, in *http.Request) bool {
++	key, err := base64.StdEncoding.DecodeString(in.Header.Get("Sec-Websocket-Key"))
++	code := http.StatusBadRequest
++	switch {
++	case in.Method != http.MethodGet:
++		code = http.StatusMethodNotAllowed
++	case err != nil || len(key) != 16 || !httpguts.HeaderValuesContainsToken(in.Header["Sec-Websocket-Version"], "13"):
++	default:
++		return false
++	}
++	rw.Header().Set("Sec-Websocket-Version", "13")
++	http.Error(rw, http.StatusText(code), code)
++	return true
++}
++
++// accept is the Sec-WebSocket-Accept to answer the client of in with: that of
++// its own key once the app has answered the edge's with app, and app itself,
++// which the client then refuses, when that is no answer to it.
++func (e *edgeHandshake) accept(in *http.Request, app string) string {
++	if app != webSocketAccept(e.key) {
++		return app
++	}
++	return webSocketAccept(in.Header.Get("Sec-Websocket-Key"))
++}
++
++// webSocketAccept is the Sec-WebSocket-Accept that answers key (RFC 6455
++// section 4.2.2).
++func webSocketAccept(key string) string {
++	sum := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
++	return base64.StdEncoding.EncodeToString(sum[:])
++}
++
++// write writes the 101 that opens the WebSocket with the client of in to bw,
++// which keeps an error for its Flush: app is the header the app answered with,
++// and h the one the handlers set.
++func (e *edgeHandshake) write(bw *bufio.Writer, in *http.Request, app, h http.Header) {
++	bw.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
++	date := time.Now().UTC().Format(http.TimeFormat)
++	for _, f := range httpcommon.EdgeWebSocketOrder(app, date, h.Get("Cf-Ray"), e.accept(in, app.Get("Sec-Websocket-Accept"))) {
++		http.Header{f.Key: f.Values}.Write(bw)
++	}
++	bw.WriteString("\r\n")
++}
+diff --git a/src/net/http/httputil/edgewebsocket_test.go b/src/net/http/httputil/edgewebsocket_test.go
+new file mode 100644
+index 00000000..7f3c67a2
+--- /dev/null
++++ b/src/net/http/httputil/edgewebsocket_test.go
+@@ -0,0 +1,289 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httputil
++
++import (
++	"bufio"
++	"encoding/base64"
++	"fmt"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"slices"
++	"strings"
++	"testing"
++	"testing/iotest"
++	"time"
++)
++
++const (
++	edgeClientNonce  = "dGhlIHNhbXBsZSBub25jZQ==" // RFC 6455 section 1.3's, and its answer
++	edgeClientAccept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
++)
++
++// edgeAsked is what the app of edgeWebSocketEdge read of a request.
++type edgeAsked struct {
++	method, body string
++	length       int64
++	header       http.Header
++}
++
++// edgeWebSocketEdge serves a proxy to an app that opens a WebSocket at /ws, an
++// echo, with extra beside the handshake's fields, and answers any other path
++// 200 with what it was sent. mark is whether the edge plugin marks the answer to
++// a WebSocket's handshake. It returns the proxy's address and what the app read.
++func edgeWebSocketEdge(t *testing.T, mark bool, accept func(key string) string, extra string) (string, <-chan edgeAsked) {
++	t.Helper()
++	asked := make(chan edgeAsked, 8)
++	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		body, _ := io.ReadAll(r.Body)
++		asked <- edgeAsked{r.Method, string(body), r.ContentLength, r.Header.Clone()}
++		if r.URL.Path != "/ws" {
++			w.Header().Set("X-App", "1")
++			io.WriteString(w, strings.Repeat("x", 3000))
++			if r.URL.Path == "/stream" {
++				w.(http.Flusher).Flush()
++				<-r.Context().Done()
++			}
++			return
++		}
++		conn, brw, err := w.(http.Hijacker).Hijack()
++		if err != nil {
++			t.Error(err)
++			return
++		}
++		defer conn.Close()
++		fmt.Fprintf(brw, "HTTP/1.1 101 Web Socket Protocol Handshake\r\nX-Zeta: 1\r\nUpgrade: WebSocket\r\nSec-WebSocket-Accept: %s\r\n%sConnection: Upgrade\r\n\r\n",
++			accept(r.Header.Get("Sec-WebSocket-Key")), extra)
++		brw.Flush()
++		io.Copy(conn, brw)
++	}))
++	t.Cleanup(app.Close)
++	u, _ := url.Parse(app.URL)
++	proxy := &ReverseProxy{Rewrite: func(pr *ProxyRequest) { pr.SetURL(u) }}
++	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		h := w.Header()
++		h.Set("Rndr-Id", "0123abcd-4567-89ab")
++		h.Set("Cf-Ray", "0123456789abcdef-FRA")
++		if mark && r.Header.Get("Upgrade") == "websocket" {
++			h["Edge WebSocket"] = []string{"1"}
++		}
++		if r.URL.Path == "/cut" {
++			r.Body = io.NopCloser(io.MultiReader(strings.NewReader("he"), iotest.ErrReader(io.ErrUnexpectedEOF)))
++		}
++		if r.ProtoMinor == 0 {
++			h.Set("Connection", "keep-alive") // the edge plugin's mark
++		}
++		proxy.ServeHTTP(w, r)
++	}))
++	t.Cleanup(edge.Close)
++	return edge.Listener.Addr().String(), asked
++}
++
++func edgeWebSocketDial(t *testing.T, addr, request string) (net.Conn, *bufio.Reader) {
++	t.Helper()
++	conn, err := net.Dial("tcp", addr)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { conn.Close() })
++	conn.SetDeadline(time.Now().Add(10 * time.Second))
++	io.WriteString(conn, strings.ReplaceAll(request, "\n", "\r\n"))
++	return conn, bufio.NewReader(conn)
++}
++
++// edgeHead reads an answer's header block, less the Date's value.
++func edgeHead(t *testing.T, br *bufio.Reader) string {
++	t.Helper()
++	var head strings.Builder
++	for {
++		line, err := br.ReadString('\n')
++		if err != nil {
++			t.Fatalf("the answer ends in its header: %q, %v", head.String()+line, err)
++		}
++		if strings.HasPrefix(line, "Date: ") {
++			if _, err := time.Parse(http.TimeFormat, strings.TrimSpace(line[6:])); err != nil {
++				t.Errorf("%q: %v", line, err)
++			}
++			line = "Date\r\n"
++		}
++		if line == "\r\n" {
++			return head.String()
++		}
++		head.WriteString(strings.ReplaceAll(line, "\r\n", "\n"))
++	}
++}
++
++const edgeOpens = "GET /ws HTTP/1.1\nHost: a\nConnection: Upgrade\nUpgrade: websocket\nSec-WebSocket-Version: 13\nSec-WebSocket-Key: " + edgeClientNonce + "\n"
++
++// The edge opens a WebSocket of its own with a web service, and the client's
++// once the app has taken it: the app reads a key of the edge's, and the client
++// the answer to its own, in a 101 that reads as Render's hosts write it, over
++// HTTP/1.0 too, where the edge plugin's mark of a connection it keeps is no
++// part of it (bex w8-routine/576).
++func TestReverseProxyOpensAWebSocketOfItsOwn(t *testing.T) {
++	const (
++		lead = "HTTP/1.1 101 Switching Protocols\nDate\nConnection: upgrade\nUpgrade: websocket\nSec-WebSocket-Accept: " + edgeClientAccept + "\n"
++		last = "cf-cache-status: DYNAMIC\nServer: cloudflare\nCF-RAY: 0123456789abcdef-FRA\n"
++	)
++	for _, row := range []struct{ what, request, extra, want string }{
++		{"a client's", edgeOpens + "\n", "", lead + "X-Zeta: 1\n" + last},
++		{"HTTP/1.0", strings.Replace(edgeOpens, "HTTP/1.1", "HTTP/1.0", 1) + "\n", "", lead + "X-Zeta: 1\n" + last},
++		{"an app with fields of the edge's, a subprotocol and cookies", edgeOpens + "Sec-WebSocket-Protocol: chat\n\n",
++			"Date: x\r\nCf-Ray: x\r\nCf-Cache-Status: HIT\r\nRndr-Id: x\r\nSet-Cookie: a=1\r\nSec-WebSocket-Protocol: chat\r\nSec-WebSocket-Extensions: e\r\nSet-Cookie: b=2\r\nAlpha: 1\r\n",
++			lead + "Sec-WebSocket-Protocol: chat\nSec-WebSocket-Extensions: e\nAlpha: 1\nSet-Cookie: a=1\nSet-Cookie: b=2\nX-Zeta: 1\n" + last},
++		{"an app with a Server", edgeOpens + "\n", "Server: uvicorn\r\n",
++			lead + "Server: cloudflare\nX-Zeta: 1\ncf-cache-status: DYNAMIC\nCF-RAY: 0123456789abcdef-FRA\n"},
++	} {
++		addr, asked := edgeWebSocketEdge(t, true, webSocketAccept, row.extra)
++		conn, br := edgeWebSocketDial(t, addr, row.request)
++		if got := edgeHead(t, br); got != row.want {
++			t.Errorf("%s:\n got %q\nwant %q", row.what, got, row.want)
++		}
++		io.WriteString(conn, "ping")
++		echo := make([]byte, 4)
++		if _, err := io.ReadFull(br, echo); err != nil || string(echo) != "ping" {
++			t.Errorf("%s: echo %q, %v; want ping", row.what, echo, err)
++		}
++		app := <-asked
++		key, err := base64.StdEncoding.DecodeString(app.header.Get("Sec-WebSocket-Key"))
++		if err != nil || len(key) != 16 || app.header.Get("Sec-WebSocket-Key") == edgeClientNonce || len(app.header["Sec-Websocket-Key"]) != 1 {
++			t.Errorf("%s: the app read the key %q; want one of 16 bytes of the edge's", row.what, app.header["Sec-Websocket-Key"])
++		}
++	}
++}
++
++// The app is asked for a WebSocket with a GET of version 13 and no body,
++// whatever the client sent; its refusal reaches the client whole, a HEAD's with
++// no body, and the client's next request is served.
++func TestReverseProxyAsksForAWebSocketWithAGet(t *testing.T) {
++	const upgrade = " HTTP/1.1\nHost: a\nConnection: Upgrade\nUpgrade: websocket\n"
++	for _, row := range []struct{ what, request string }{
++		{"a GET with no key or version", "GET /no" + upgrade + "\n"},
++		{"a POST with a body", "POST /no" + upgrade + "Sec-WebSocket-Version: 8\nContent-Length: 5\n\nhello"},
++		{"a chunked PUT with a trailer", "PUT /no" + upgrade + "Transfer-Encoding: chunked\nTrailer: X-T\n\n5\nhello\n0\nX-T: 1\n\n"},
++		{"a HEAD of a stream", "HEAD /stream" + upgrade + "\n"},
++	} {
++		addr, asked := edgeWebSocketEdge(t, true, webSocketAccept, "")
++		conn, br := edgeWebSocketDial(t, addr, row.request)
++		method, _, _ := strings.Cut(row.request, " ")
++		res, err := http.ReadResponse(br, &http.Request{Method: method})
++		if err != nil {
++			t.Errorf("%s: %v", row.what, err)
++			continue
++		}
++		body, err := io.ReadAll(res.Body)
++		want := 3000
++		if method == "HEAD" {
++			want = 0
++		}
++		if res.StatusCode != 200 || len(body) != want || err != nil || res.Header.Get("X-App") != "1" {
++			t.Errorf("%s: %d with %d bytes, %v; want the app's 200 with %d", row.what, res.StatusCode, len(body), err, want)
++		}
++		app := <-asked
++		if app.method != "GET" || app.body != "" || app.length != 0 || !slices.Equal(app.header["Sec-Websocket-Version"], []string{"13"}) ||
++			len(app.header["Sec-Websocket-Key"]) != 1 || app.header.Get("Upgrade") != "websocket" || app.header.Get("Connection") != "Upgrade" ||
++			app.header.Get("Content-Length")+app.header.Get("Trailer") != "" {
++			t.Errorf("%s: the app read %+v; want a GET with no body, version 13 and a key", row.what, app)
++		}
++		io.WriteString(conn, "GET /next HTTP/1.1\r\nHost: a\r\n\r\n")
++		if res, err = http.ReadResponse(br, nil); err != nil || res.StatusCode != 200 {
++			t.Errorf("%s: the next request: %v, %v; want 200", row.what, res, err)
++		}
++	}
++}
++
++// A client whose handshake is none reads the 400 or the 405 Render's proxy gives
++// it once the app has opened the WebSocket, and its next request is served.
++func TestReverseProxyRefusesABadHandshake(t *testing.T) {
++	const upgrade = " HTTP/1.1\nHost: a\nConnection: Upgrade\nUpgrade: websocket\n"
++	const key, version = "Sec-WebSocket-Key: " + edgeClientNonce + "\n", "Sec-WebSocket-Version: 13\n"
++	for _, row := range []struct {
++		what, request string
++		code          int
++	}{
++		{"no key", "GET /ws" + upgrade + version + "\n", 400},
++		{"a short key", "GET /ws" + upgrade + version + "Sec-WebSocket-Key: YWJj\n\n", 400},
++		{"a key with a byte behind it", "GET /ws" + upgrade + version + "Sec-WebSocket-Key: " + edgeClientNonce + "!\n\n", 400},
++		{"no version", "GET /ws" + upgrade + key + "\n", 400},
++		{"version 8", "GET /ws" + upgrade + key + "Sec-WebSocket-Version: 8\n\n", 400},
++		{"a POST", "POST /ws" + upgrade + key + version + "Content-Length: 0\n\n", 405},
++	} {
++		addr, asked := edgeWebSocketEdge(t, true, webSocketAccept, "")
++		conn, br := edgeWebSocketDial(t, addr, row.request)
++		res, err := http.ReadResponse(br, nil)
++		if err != nil {
++			t.Errorf("%s: %v", row.what, err)
++			continue
++		}
++		body, _ := io.ReadAll(res.Body)
++		if res.StatusCode != row.code || string(body) != http.StatusText(row.code)+"\n" || res.Header.Get("Sec-WebSocket-Version") != "13" || res.Header.Get("X-Zeta") != "" {
++			t.Errorf("%s: %d %q %v; want %d and its text, version 13 and none of the app's fields", row.what, res.StatusCode, body, res.Header, row.code)
++		}
++		if app := <-asked; app.header.Get("Sec-WebSocket-Version") != "13" {
++			t.Errorf("%s: the app read version %q, want 13", row.what, app.header.Get("Sec-WebSocket-Version"))
++		}
++		io.WriteString(conn, "GET /next HTTP/1.1\r\nHost: a\r\n\r\n")
++		if res, err = http.ReadResponse(br, nil); err != nil || res.StatusCode != 200 {
++			t.Errorf("%s: the next request: %v, %v; want 200", row.what, res, err)
++		}
++	}
++	// Two versions, 13 among them, are a handshake.
++	addr, _ := edgeWebSocketEdge(t, true, webSocketAccept, "")
++	_, br := edgeWebSocketDial(t, addr, edgeOpens+"Sec-WebSocket-Version: 8\n\n")
++	if head := edgeHead(t, br); !strings.HasPrefix(head, "HTTP/1.1 101 ") {
++		t.Errorf("versions 13 and 8: %q, want 101", head)
++	}
++}
++
++// An app that does not answer the edge's key has its own Sec-WebSocket-Accept,
++// or none, passed on, never one that would tell the client it had.
++func TestReverseProxyPassesAWrongAcceptOn(t *testing.T) {
++	addr, _ := edgeWebSocketEdge(t, true, func(string) string { return "wrong" }, "")
++	_, br := edgeWebSocketDial(t, addr, edgeOpens+"\n")
++	if head := edgeHead(t, br); !strings.Contains(head, "\nSec-WebSocket-Accept: wrong\n") {
++		t.Errorf("%q; want the app's Sec-WebSocket-Accept", head)
++	}
++	addr, _ = edgeWebSocketEdge(t, true, func(string) string { return "" }, "")
++	_, br = edgeWebSocketDial(t, addr, edgeOpens+"\n")
++	if head := edgeHead(t, br); strings.Contains(head, "Accept") {
++		t.Errorf("%q; want no Sec-WebSocket-Accept", head)
++	}
++}
++
++// Where the plugin does not mark it, a host that is no web service, a WebSocket
++// is the client's own: its method, body and key reach the app, and the answer to
++// that key the client.
++func TestReverseProxyPassesAnUnmarkedWebSocketOn(t *testing.T) {
++	addr, asked := edgeWebSocketEdge(t, false, webSocketAccept, "")
++	_, br := edgeWebSocketDial(t, addr, strings.Replace(edgeOpens, "HTTP/1.1", "HTTP/1.0", 1)+"\n")
++	head := edgeHead(t, br)
++	if !strings.HasPrefix(head, "HTTP/1.1 101 ") || !strings.Contains(head, edgeClientAccept) || strings.Count(head, "Connection:") != 1 || !strings.Contains(head, "Rndr-Id: 0123abcd-4567-89ab\n") {
++		t.Errorf("%q; want the app's 101 with one Connection and the edge's Rndr-Id", head)
++	}
++	if app := <-asked; app.header.Get("Sec-WebSocket-Key") != edgeClientNonce {
++		t.Errorf("the app read the key %q, want the client's", app.header.Get("Sec-WebSocket-Key"))
++	}
++	addr, asked = edgeWebSocketEdge(t, false, webSocketAccept, "")
++	edgeWebSocketDial(t, addr, "POST /no HTTP/1.1\nHost: a\nUpgrade: websocket\nConnection: Upgrade\nContent-Length: 5\n\nhello")
++	if app := <-asked; app.method != "POST" || app.body != "hello" {
++		t.Errorf("the app read %+v; want the client's POST", app)
++	}
++}
++
++// A WebSocket's handshake whose body does not come whole asks the app for
++// nothing: what is left of the body never reads as the client's frames.
++func TestReverseProxyAsksNothingWithACutBody(t *testing.T) {
++	addr, asked := edgeWebSocketEdge(t, true, webSocketAccept, "")
++	_, br := edgeWebSocketDial(t, addr, strings.Replace(edgeOpens, "GET /ws", "POST /cut", 1)+"Content-Length: 5\n\nhello")
++	if res, err := http.ReadResponse(br, nil); err != nil || res.StatusCode != http.StatusBadGateway {
++		t.Errorf("%v, %v; want the proxy's 502", res, err)
++	}
++	if len(asked) != 0 {
++		t.Errorf("the app read %+v; want no request", <-asked)
++	}
++}
+diff --git a/src/net/http/httputil/reverseproxy.go b/src/net/http/httputil/reverseproxy.go
+index 8ef3256c..9c36e72c 100644
+--- a/src/net/http/httputil/reverseproxy.go
++++ b/src/net/http/httputil/reverseproxy.go
+@@ -523,6 +523,16 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 		}
+ 	}
+ 
++	// bex (w8-routine/576): the edge opens a WebSocket of its own with a web
++	// service, as Render's proxy does.
++	handshake := newEdgeHandshake(rw.Header())
++	if handshake != nil {
++		if err := handshake.ask(outreq); err != nil {
++			p.getErrorHandler()(rw, outreq, err)
++			return
++		}
++	}
++
+ 	if outreq.Method == "CONNECT" {
+ 		// We cannot handle CONNECT requests.
+ 		// (Perhaps we should just send a 405 and never call ErrorHandler?
+@@ -593,9 +603,18 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 		if !p.modifyResponse(rw, res, outreq) {
+ 			return
+ 		}
+-		p.handleUpgradeResponse(rw, outreq, res)
++		if handshake != nil && handshake.refuse(rw, req) {
++			res.Body.Close()
++			return
++		}
++		p.handleUpgradeResponse(rw, req, outreq, res, handshake)
+ 		return
+ 	}
++	if handshake != nil && req.Method == http.MethodHead {
++		// The app was asked for a body no HEAD's answer carries.
++		res.Body.Close()
++		res.Body = http.NoBody
++	}
+ 
+ 	removeHopByHopHeaders(res.Header)
+ 
+@@ -877,7 +896,7 @@ func upgradeType(h http.Header) string {
+ 	return h.Get("Upgrade")
+ }
+ 
+-func (p *ReverseProxy) handleUpgradeResponse(rw http.ResponseWriter, req *http.Request, res *http.Response) {
++func (p *ReverseProxy) handleUpgradeResponse(rw http.ResponseWriter, in, req *http.Request, res *http.Response, handshake *edgeHandshake) {
+ 	reqUpType := upgradeType(req.Header)
+ 	resUpType := upgradeType(res.Header)
+ 	if !ascii.IsPrint(resUpType) { // We know reqUpType is ASCII, it's checked by the caller.
+@@ -920,11 +939,17 @@ func (p *ReverseProxy) handleUpgradeResponse(rw http.ResponseWriter, req *http.R
+ 	}
+ 	defer conn.Close()
+ 
++	// bex: the Connection the edge plugin marks an answer it keeps an HTTP/1.0
++	// connection after with is no part of a 101 (w8-routine/576).
++	delete(rw.Header(), "Connection")
++	app := res.Header
+ 	copyHeader(rw.Header(), res.Header)
+ 
+ 	res.Header = rw.Header()
+ 	res.Body = nil // so res.Write only writes the headers; we have res.Body in backConn above
+-	if err := res.Write(brw); err != nil {
++	if handshake != nil {
++		handshake.write(brw.Writer, in, app, rw.Header())
++	} else if err := res.Write(brw); err != nil {
+ 		p.getErrorHandler()(rw, req, fmt.Errorf("response write: %v", err))
+ 		return
+ 	}
+diff --git a/src/net/http/internal/http2/edgeorder.go b/src/net/http/internal/http2/edgeorder.go
+index a4505044..28704140 100644
+--- a/src/net/http/internal/http2/edgeorder.go
++++ b/src/net/http/internal/http2/edgeorder.go
+@@ -37,7 +37,7 @@ func encodeEdgeHeaders(enc *hpack.Encoder, w *writeResHeaders) {
+ 	add("Date", w.date)
+ 	add("Content-Type", w.contentType)
+ 	add("Content-Length", w.contentLength)
+-	for _, f := range httpcommon.EdgeOrder(fields, w.h[httpcommon.EdgeOrderKey], origin, w.edgeTranscoded, w.edgePlaces) {
++	for _, f := range httpcommon.EdgeOrder(fields, w.h[httpcommon.EdgeOrderKey], origin, httpcommon.EdgeAsk{}, w.edgeTranscoded, w.edgePlaces) {
+ 		k, _ := httpcommon.LowerHeader(f.Key)
+ 		isTE := k == "transfer-encoding"
+ 		for _, v := range f.Values {
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index 1dbc7b0b..165b1241 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -2672,7 +2672,7 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
+ 
+ 		endStream := (rws.handlerDone && !rws.hasTrailers() && len(p) == 0) || isHeadResp
+ 		// bex: for the order Render's hosts write it in (w8-routine/536).
+-		edgeTranscoded, edgePlaces := httpcommon.EdgeCoding(rws.snapHeader, rws.req.Method, true, bodyAllowedForStatus(rws.status))
++		edgeTranscoded, edgePlaces := httpcommon.EdgeCoding(rws.snapHeader, rws.req.Method, true, false, bodyAllowedForStatus(rws.status))
+ 		err = rws.conn.writeHeaders(rws.stream, &writeResHeaders{
+ 			streamID:      rws.stream.id,
+ 			httpResCode:   rws.status,
+diff --git a/src/net/http/internal/httpcommon/edgeorder.go b/src/net/http/internal/httpcommon/edgeorder.go
+index c76af2fc..f9db53d8 100644
+--- a/src/net/http/internal/httpcommon/edgeorder.go
++++ b/src/net/http/internal/httpcommon/edgeorder.go
+@@ -114,6 +114,24 @@ func EdgeOriginOrder(h map[string][]string) (order []string, key string) {
+ 	return order, key
+ }
+ 
++// EdgeAsk is what a request asked for, as far as it decides how Render's edge
++// writes its answer.
++type EdgeAsk struct {
++	// Upgrade: another protocol, over HTTP/1. Cloudflare asks Render's proxy
++	// over HTTP/1.1 then, where it asks over HTTP/2 otherwise, so the
++	// origin's fields read as that proxy, a Go server, names them there, by
++	// Go's canonical key ("Etag", "Rndr-Id"), and not in lower case
++	// (go-httpbin.onrender.com, vue.onrender.com and a host no service owns,
++	// to "Upgrade: foo" and "Upgrade: websocket", 2026-12-30, bex
++	// w8-routine/576).
++	Upgrade bool
++	// WebSocket: a WebSocket, of a web service, whose answer that is no 101
++	// comes with no Rndr-Id and no X-Render-Origin-Server, its Server the
++	// edge's own, written after its cf-cache-status, unless the app sent one
++	// (the same).
++	WebSocket bool
++}
++
+ // An EdgeField is a header field of an answer: its key, or the name to write
+ // it under, and its values.
+ type EdgeField struct {
+@@ -189,6 +207,19 @@ func edgeOriginName(key string, cacheHeld bool) string {
+ 	return name
+ }
+ 
++// edgeUpgradeName is the name Render's hosts write the field key of an answer
++// Render's origin sent under when the request asked for another protocol
++// (EdgeAsk.Upgrade): Go's canonical key, but for Cloudflare's own fields.
++func edgeUpgradeName(key string) string {
++	switch key {
++	case "Cf-Cache-Status", "Cf-Ray":
++		return edgeSpelling[key]
++	case EdgeOwnEtagKey:
++		return "Etag"
++	}
++	return key
++}
++
+ // edgeListedCacheControl is the name Render's hosts write the Cache-Control of
+ // an answer whose origin lists it as name (EdgeOriginOrder) under:
+ // "cache-control" where the origin lists it so, a stored copy Cloudflare has
+@@ -216,6 +247,11 @@ var (
+ 	edgeLastPassedOn   = []string{EdgeOwnVaryKey, "Cf-Cache-Status", "Cf-Ray"}
+ 	edgeLastFields     = []string{"Cf-Cache-Status", "Server", "Cf-Ray"}
+ 	edgeLastOrigin     = []string{"Cf-Ray"}
++	// The first two to a request that asked for another protocol, where the
++	// Vary of an answer the app encoded follows its cf-cache-status (bex
++	// w8-routine/576).
++	edgeLastUpgradeTranscoded = []string{"Cf-Cache-Status", EdgeOwnVaryKey, EdgeOwnEtagKey, "Content-Encoding", "Cf-Ray"}
++	edgeLastUpgradePassedOn   = []string{"Cf-Cache-Status", EdgeOwnVaryKey, "Cf-Ray"}
+ )
+ 
+ // EdgePlaces holds, for each field Cloudflare adds to an answer through
+@@ -276,7 +312,14 @@ func (p EdgePlaces) of(key string) string {
+ // weak ETag takes the Content-Length's, ahead of Cloudflare's other fields, or
+ // with none the Accept-Ranges' (the same on font/ttf, 32 shapes, 2026-12-29,
+ // bex w8-routine/568).
+-func edgePlaces(h map[string][]string, method string, http2, own bool) (p EdgePlaces) {
++//
++// To a request that asked for another protocol (upgrade) its Vary takes the
++// first place left, and its cf-cache-status the third, a HEAD's the fourth, so
++// it follows the origin's fields but where an ETag that is no quoted tag and
++// an Accept-Ranges both went (go-httpbin.onrender.com, 39 shapes to "Upgrade:
++// foo" and "Upgrade: websocket", 3 or 4 times each, 2026-12-30, bex
++// w8-routine/576).
++func edgePlaces(h map[string][]string, method string, http2, upgrade, own bool) (p EdgePlaces) {
+ 	etag, rewritten := h[EdgeOwnEtagKey]
+ 	_, noRanges := h[EdgeNoRangesKey]
+ 	_, encoded := h[EdgeEncodedKey]
+@@ -322,6 +365,9 @@ func edgePlaces(h map[string][]string, method string, http2, own bool) (p EdgePl
+ 	if unsized {
+ 		vary--
+ 	}
++	if upgrade {
++		status, vary = status+2, 0
++	}
+ 	p.Status, p.Vary = place(status), place(vary)
+ 	return p
+ }
+@@ -351,8 +397,9 @@ func edgePlaces(h map[string][]string, method string, http2, own bool) (p EdgePl
+ // Render's proxy sends them, but for those Cloudflare spells itself
+ // (edgeOriginName, bex w8-routine/538), and Cache-Control as an origin that
+ // lists its order spells it there (edgeListedCacheControl); every other
+-// answer's read as edgeSpelling spells them, or as Go's canonical key.
+-func EdgeOrder(fields []EdgeField, order, origin []string, transcoded bool, places EdgePlaces) []EdgeField {
++// answer's read as edgeSpelling spells them, or as Go's canonical key. What the
++// request asked for (ask) changes the names, and to a WebSocket the fields too.
++func EdgeOrder(fields []EdgeField, order, origin []string, ask EdgeAsk, transcoded bool, places EdgePlaces) []EdgeField {
+ 	// The rest go by name in lower case, as Render's proxy sends them, but
+ 	// for those places moves.
+ 	place := func(key string) string { return cmp.Or(places.of(key), key) }
+@@ -379,6 +426,9 @@ func EdgeOrder(fields []EdgeField, order, origin []string, transcoded bool, plac
+ 			cacheHeld = edgeCacheHeld(fields[i].Values)
+ 		}
+ 		spell = func(key string) string { return edgeOriginName(key, cacheHeld) }
++		if ask.Upgrade {
++			spell = edgeUpgradeName
++		}
+ 	}
+ 	out := make([]EdgeField, 0, len(fields))
+ 	add := func(name string, vv []string) {
+@@ -406,17 +456,30 @@ func EdgeOrder(fields []EdgeField, order, origin []string, transcoded bool, plac
+ 				switch key := textproto.CanonicalMIMEHeaderKey(name); key {
+ 				case "Cf-Ray":
+ 				case "Cache-Control":
++					if ask.Upgrade {
++						name = key
++					}
+ 					add(edgeListedCacheControl(name), take(key))
+ 				default:
+ 					add(spell(key), take(key))
+ 				}
+ 			}
+ 			keys = edgeLastOrigin
++		case passedOn && ask.Upgrade && transcoded:
++			keys = edgeLastUpgradeTranscoded
++		case passedOn && ask.Upgrade:
++			keys = edgeLastUpgradePassedOn
+ 		case passedOn && transcoded:
+ 			keys = edgeLastTranscoded
+ 		case passedOn:
+ 			keys = edgeLastPassedOn
+ 		}
++		if ask.WebSocket && len(origin) == 0 {
++			take("Rndr-Id")
++			if server := take("X-Render-Origin-Server"); len(server) > 0 && server[0] == edgeNoOriginServer {
++				keys = slices.Insert(slices.Clone(keys), len(keys)-1, "Server")
++			}
++		}
+ 		for _, key := range keys {
+ 			if passedOn && places.of(key) != "" {
+ 				continue // among the origin's
+@@ -432,6 +495,10 @@ func EdgeOrder(fields []EdgeField, order, origin []string, transcoded bool, plac
+ 	return append(out, last...)
+ }
+ 
++// edgeNoOriginServer is the X-Render-Origin-Server of an app that sent no
++// Server, as bex's edge plugin and Render's proxy name it.
++const edgeNoOriginServer = "Render"
++
+ // edgeCompareFold compares a and b as strings.Compare compares them in
+ // lower case.
+ func edgeCompareFold(a, b string) int {
+@@ -444,16 +511,17 @@ func edgeCompareFold(a, b string) int {
+ }
+ 
+ // EdgeCoding reports what the coding of the answer h to a request with method
+-// over HTTP/2 if http2, whose status allows a body if bodyAllowed, does to the
+-// order of its header (EdgeOrder): whether the Content-Encoding it carries is
++// over HTTP/2 if http2, which asked for another protocol if upgrade, whose
++// status allows a body if bodyAllowed, does to the order of its header
++// (EdgeOrder): whether the Content-Encoding it carries is
+ // Cloudflare's own, as Cloudflare decodes the body (EdgeTranscodes), encodes
+ // it itself (EdgeEncodesItself) or names the coding of a HEAD's it would
+ // decode (EdgeRecodesHead), and where the fields Cloudflare adds go.
+-func EdgeCoding(h map[string][]string, method string, http2, bodyAllowed bool) (transcoded bool, places EdgePlaces) {
++func EdgeCoding(h map[string][]string, method string, http2, upgrade, bodyAllowed bool) (transcoded bool, places EdgePlaces) {
+ 	head, own := method == "HEAD", EdgeEncodesItself(h)
+ 	transcoded = own || EdgeTranscodes(h, !head && bodyAllowed)
+ 	if head || transcoded {
+-		places = edgePlaces(h, method, http2, own)
++		places = edgePlaces(h, method, http2, upgrade, own)
+ 	}
+ 	return transcoded || head && EdgeRecodesHead(h), places
+ }
+diff --git a/src/net/http/internal/httpcommon/edgewebsocket.go b/src/net/http/internal/httpcommon/edgewebsocket.go
+new file mode 100644
+index 00000000..e26293e9
+--- /dev/null
++++ b/src/net/http/internal/httpcommon/edgewebsocket.go
+@@ -0,0 +1,82 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httpcommon
++
++import (
++	"slices"
++
++	"golang.org/x/net/http/httpguts"
++)
++
++// EdgeWebSocketKey is the Header key under which bex's edge plugin marks the
++// answer to a WebSocket's handshake with a web service, before the app
++// answers. The proxy asks the app for the WebSocket itself then, as Render's
++// proxy does (httputil's edgeHandshake), and the server writes an answer that
++// is no 101 as EdgeAsk.WebSocket says. Like EdgeOrderKey the key holds a
++// space, so no client or app can send it and no writer sends it on (bex
++// w8-routine/576).
++const EdgeWebSocketKey = "Edge WebSocket"
++
++// EdgeWebSocket reports whether h carries EdgeWebSocketKey.
++func EdgeWebSocket(h map[string][]string) bool { return len(h[EdgeWebSocketKey]) > 0 }
++
++// EdgeWebSocketOrder returns the fields of the 101 that opens a WebSocket with
++// a web service, in the order and spelling Render's hosts write them: Date and
++// the handshake's own, the app's, its cf-cache-status, Server and CF-RAY
++// (go-httpbin.onrender.com's /websocket/echo, 2026-12-30, bex w8-routine/576).
++// app is the header the app answered with, and ray and accept the CF-RAY and
++// the Sec-WebSocket-Accept to write.
++//
++// Render's proxy writes the app's fields in the order of a Go map, which moves
++// from one answer to the next; bex writes them by name. Date, the framing and
++// the fields Cloudflare writes itself are never the app's, but the app's Server
++// keeps its place, as in an answer that is no 101 (EdgeOrder). It carries no
++// Rndr-Id.
++func EdgeWebSocketOrder(app map[string][]string, date, ray, accept string) []EdgeField {
++	out := []EdgeField{
++		{"Date", []string{date}},
++		{"Connection", []string{"upgrade"}},
++		{"Upgrade", []string{"websocket"}},
++	}
++	if accept != "" {
++		out = append(out, EdgeField{"Sec-WebSocket-Accept", []string{accept}})
++	}
++	for _, f := range [...]EdgeField{
++		{"Sec-WebSocket-Protocol", app["Sec-Websocket-Protocol"]},
++		{"Sec-WebSocket-Extensions", app["Sec-Websocket-Extensions"]},
++	} {
++		if len(f.Values) > 0 {
++			out = append(out, f)
++		}
++	}
++	keys := make([]string, 0, len(app))
++	for key := range app {
++		switch key {
++		case "Date", "Connection", "Upgrade", "Sec-Websocket-Accept", "Sec-Websocket-Protocol", "Sec-Websocket-Extensions",
++			"Content-Length", "Transfer-Encoding", "Trailer", "Cf-Cache-Status", "Cf-Ray", "Rndr-Id":
++		default:
++			if httpguts.ValidHeaderFieldName(key) {
++				keys = append(keys, key)
++			}
++		}
++	}
++	slices.Sort(keys)
++	server := EdgeField{"Server", []string{"cloudflare"}}
++	for _, key := range keys {
++		if key == "Server" {
++			out = append(out, server)
++			continue
++		}
++		out = append(out, EdgeField{key, app[key]})
++	}
++	out = append(out, EdgeField{"cf-cache-status", []string{"DYNAMIC"}})
++	if _, ok := app["Server"]; !ok {
++		out = append(out, server)
++	}
++	if ray != "" {
++		out = append(out, EdgeField{"CF-RAY", []string{ray}})
++	}
++	return out
++}
+diff --git a/src/net/http/request.go b/src/net/http/request.go
+index cad19826..c61c12a3 100644
+--- a/src/net/http/request.go
++++ b/src/net/http/request.go
+@@ -382,6 +382,12 @@ type Request struct {
+ 	// whatever answers it: its first Transfer-Encoding field is "identity",
+ 	// or it has more than one (edgeFrame).
+ 	edgeLast bool
++
++	// edgeUpgrade reports that the request asks for another protocol: it
++	// has an Upgrade the edge passes on (edgeUpgrades). The server names the
++	// fields of its answer as Render's edge names them then (bex,
++	// w8-routine/576).
++	edgeUpgrade bool
+ }
+ 
+ // Context returns the request's context. To change the context, use
+@@ -1253,6 +1259,7 @@ func readRequestLimit(b *bufio.Reader, maxHeaders int64, edge bool) (req *Reques
+ 			return nil, err
+ 		}
+ 		req.edgeBadValue = req.edgeBadValue || badValue
++		req.edgeUpgrade = req.Header.has("Upgrade")
+ 	} else {
+ 		mimeHeader, err := readMIMEHeader(tp, math.MaxInt64, maxHeaders)
+ 		if err != nil {
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index 911a9e93..b510a2ee 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -1641,8 +1641,8 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 
+ 	writeStatusLine(w.conn.bufw, code, w.statusBuf[:])
+ 	// bex: in the order Render's hosts write it (w8-routine/526).
+-	transcoded, places := httpcommon.EdgeCoding(header, w.conn.lastMethod, false, bodyAllowedForStatus(code))
+-	writeEdgeHeader(w.conn.bufw, cw.header, excludeHeader, setHeader, transcoded, places)
++	transcoded, places := httpcommon.EdgeCoding(header, w.conn.lastMethod, false, w.req.edgeUpgrade, bodyAllowedForStatus(code))
++	writeEdgeHeader(w.conn.bufw, cw.header, excludeHeader, setHeader, w.req.edgeUpgrade, transcoded, places)
+ 	w.conn.bufw.Write(crlf)
+ }
+ 
