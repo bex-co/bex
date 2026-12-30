@@ -354,8 +354,9 @@ func mcpJSONEmpty(raw json.RawMessage) bool {
 //   - a numeric id no float64 holds: -32600 "Invalid request id";
 //   - a jsonrpc other than "2.0", or none: -32600 "Invalid JSON-RPC version";
 //   - a notification, a message with no id or a null one, whatever its
-//     method: -32700 "Failed to parse notification" when its params are no
-//     object, and otherwise 202, unless bex serves the method;
+//     method: -32700 "Failed to parse notification" when mcp-go cannot read its
+//     params (mcpGoReadsNotification), and otherwise 202, unless bex serves the
+//     method;
 //   - a request that carries a result, which mcp-go takes for an answer to a
 //     request of its own: 202;
 //   - a request for a method bex does not serve: -32601 "Method <m> not found",
@@ -388,7 +389,7 @@ func (m mcpMessage) answerUnserved(w http.ResponseWriter, session string) bool {
 	case version != "2.0":
 		return refuse(id, jsonrpc.CodeInvalidRequest, "Invalid JSON-RPC version")
 	case id == nil:
-		if params := bytes.TrimSpace(m.Params); !mcpJSONNull(params) && params[0] != '{' {
+		if !mcpGoReadsNotification(m.Params) {
 			return refuse(nil, jsonrpc.CodeParseError, "Failed to parse notification")
 		}
 		if slices.Contains(mcpNotificationMethods, m.Method) {

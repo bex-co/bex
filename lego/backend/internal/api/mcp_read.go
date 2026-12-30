@@ -41,30 +41,37 @@ import (
 //   - a member matches a field by its exact name, else by strings.EqualFold;
 //     a member that matches none is skipped, and a later one that matches the
 //     same field reads into it again;
-//   - a value of the wrong kind is refused, and the first refusal in the
-//     message is the one reported; null is never refused;
+//   - a value of the wrong kind is refused, and so is a number past a
+//     float64's range anywhere in a value read into an any (w37/097). The
+//     first refusal in the message is the one reported, but for a tools/call's
+//     arguments, which are read after the rest of its params; null is never
+//     refused;
 //   - a refusal names the request type and the path of names as the message
 //     spells them, "json: cannot unmarshal array into Go struct field
 //     ListToolsRequest.params of type mcp.PaginatedParams", and a refusal at
 //     the top of a value an UnmarshalJSON method reads names no field:
-//     "... into Go value of type mcp.params".
+//     "... into Go value of type mcp.params". One below the top of a map such
+//     a method reads names no type: "... into Go struct field .x of type
+//     float64".
 
 // mcpGoKind is what a Go type of mcp-go's accepts from JSON.
 type mcpGoKind int
 
 const (
-	mcpGoAny    mcpGoKind = iota // any, json.RawMessage, a type whose UnmarshalJSON keeps any value
+	mcpGoRaw    mcpGoKind = iota // json.RawMessage, a type whose UnmarshalJSON keeps any value
 	mcpGoString                  // string and the string types (mcp.Cursor, mcp.IconTheme)
 	mcpGoBool
 	mcpGoInt64
 	mcpGoStruct
-	mcpGoMap   // a map of values mcpGoAny accepts
-	mcpGoSlice // elem's
+	mcpGoMap    // map[string]any
+	mcpGoRawMap // a map of values mcpGoRaw accepts
+	mcpGoSlice  // elem's
 	// mcpGoMeta is *mcp.Meta, whose UnmarshalJSON reads the value into a
 	// map[string]any.
 	mcpGoMeta
 	// mcpGoParams is mcp.CallToolParams, whose UnmarshalJSON reads the value
-	// into its own struct type, named params.
+	// into its own struct type, named params, and then its arguments into an
+	// any.
 	mcpGoParams
 )
 
@@ -97,7 +104,8 @@ func mcpGoF(name string, shape *mcpGoShape) mcpGoField { return mcpGoField{name,
 
 var (
 	mcpGoStringShape = &mcpGoShape{kind: mcpGoString, name: "string"}
-	mcpGoAnyShape    = &mcpGoShape{kind: mcpGoAny}
+	mcpGoRawShape    = &mcpGoShape{kind: mcpGoRaw}
+	mcpGoFloatShape  = &mcpGoShape{name: "float64"} // what a number in an any is read into
 	mcpGoMapShape    = &mcpGoShape{kind: mcpGoMap, name: "map[string]interface {}", pointer: true}
 	mcpGoMetaShape   = &mcpGoShape{kind: mcpGoMeta, name: "map[string]interface {}", pointer: true}
 	mcpGoEmpty       = mcpGoPointer(mcpGoStructOf("struct {}"))
@@ -140,10 +148,10 @@ var mcpGoRequests = func() map[string]*mcpGoShape {
 	)
 	call := &mcpGoShape{kind: mcpGoParams, name: "mcp.params", elem: mcpGoStructOf("params",
 		mcpGoF("name", mcpGoStringShape),
-		mcpGoF("arguments", mcpGoAnyShape),
+		mcpGoF("arguments", mcpGoRawShape),
 		meta,
 		mcpGoF("task", mcpGoPointer(mcpGoStructOf("mcp.TaskParams", mcpGoF("ttl", &mcpGoShape{kind: mcpGoInt64, name: "int64", pointer: true})))),
-		mcpGoF("inputResponses", &mcpGoShape{kind: mcpGoMap, name: "mcp.InputResponses", pointer: true}),
+		mcpGoF("inputResponses", &mcpGoShape{kind: mcpGoRawMap, name: "mcp.InputResponses", pointer: true}),
 		mcpGoF("requestState", mcpGoStringShape),
 	)}
 	method := mcpGoF("method", mcpGoStringShape)
@@ -211,18 +219,19 @@ type mcpGoFault struct {
 
 // Error is Go 1.27's UnmarshalTypeError.Error for the fault.
 func (f *mcpGoFault) Error() string {
-	if len(f.path) == 0 {
-		return "json: cannot unmarshal " + f.value + " into Go value of type " + f.shape.name
-	}
 	tokens := make([]string, len(f.path))
 	for i, token := range f.path {
 		tokens[i] = mcpJSONPointerEscaper.Replace(token)
 	}
-	into := "Go struct field "
-	if last := tokens[len(tokens)-1]; strings.TrimRight(last, "0123456789") == "" {
-		into = "" // an index into an array
+	field := strings.Join(tokens, ".")
+	if len(f.path) == 0 || f.root == "" && field == "" {
+		return "json: cannot unmarshal " + f.value + " into Go value of type " + f.shape.name
 	}
-	return "json: cannot unmarshal " + f.value + " into " + into + f.root + "." + strings.Join(tokens, ".") + " of type " + f.shape.name
+	into := "Go struct field "
+	if last := field[strings.LastIndexByte(field, '.')+1:]; last != "" && strings.TrimRight(last, "0123456789") == "" {
+		into = "" // what looks like an index into an array
+	}
+	return "json: cannot unmarshal " + f.value + " into " + into + f.root + "." + field + " of type " + f.shape.name
 }
 
 // mcpJSONPointerEscaper escapes a token of the JSON pointer Go 1.27 writes a
@@ -263,7 +272,7 @@ func (rd mcpGoReader) check(shape *mcpGoShape, raw json.RawMessage, path []strin
 		return &mcpGoFault{value: value, root: rd.root, path: path, shape: shape}
 	}
 	switch shape.kind {
-	case mcpGoAny:
+	case mcpGoRaw:
 		return nil
 	case mcpGoString:
 		if kind != "string" {
@@ -280,15 +289,19 @@ func (rd mcpGoReader) check(shape *mcpGoShape, raw json.RawMessage, path []strin
 		if _, err := strconv.ParseInt(string(raw), 10, 64); err != nil {
 			return refuse("number " + string(raw))
 		}
-	case mcpGoMap:
+	case mcpGoMap, mcpGoRawMap:
 		if kind != "object" {
 			return refuse(kind)
 		}
+		if shape.kind == mcpGoMap {
+			return rd.checkAny(raw, path)
+		}
 	case mcpGoMeta:
+		// Meta.UnmarshalJSON's own Unmarshal refuses it, from its top.
 		if kind != "object" {
-			// Meta.UnmarshalJSON's own Unmarshal refuses it, at its top.
 			return &mcpGoFault{value: kind, shape: shape}
 		}
+		return mcpGoReader{}.checkAny(raw, nil)
 	case mcpGoSlice:
 		if kind != "array" {
 			return refuse(kind)
@@ -302,10 +315,49 @@ func (rd mcpGoReader) check(shape *mcpGoShape, raw json.RawMessage, path []strin
 		}
 	case mcpGoParams:
 		// CallToolParams.UnmarshalJSON reads the value with an Unmarshal of its
-		// own, whose refusals name its struct and the path from it.
-		return mcpGoReader{root: shape.elem.name}.checkStruct(shape.elem, raw, nil, &mcpGoShape{kind: mcpGoStruct, name: shape.name})
+		// own, whose refusals name its struct and the path from it, and then
+		// the last of its arguments with another.
+		if fault := (mcpGoReader{root: shape.elem.name}).checkStruct(shape.elem, raw, nil, &mcpGoShape{kind: mcpGoStruct, name: shape.name}); fault != nil {
+			return fault
+		}
+		if arguments := mcpGoMerge(shape.elem, []json.RawMessage{raw}).fields["arguments"]; arguments.set() {
+			return mcpGoReader{}.checkAny(arguments.raw, nil)
+		}
 	case mcpGoStruct:
 		return rd.checkStruct(shape, raw, path, shape)
+	}
+	return nil
+}
+
+// checkAny reports the first number in raw, a value read into an any, that no
+// float64 holds.
+func (rd mcpGoReader) checkAny(raw json.RawMessage, path []string) *mcpGoFault {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	return rd.checkNextAny(decoder, path)
+}
+
+// checkNextAny is checkAny for the decoder's next value, in one pass over
+// it: raw is valid JSON, so encoding/json has bounded how deep it nests.
+func (rd mcpGoReader) checkNextAny(decoder *json.Decoder, path []string) *mcpGoFault {
+	token, _ := decoder.Token()
+	switch token := token.(type) {
+	case json.Number:
+		if _, err := token.Float64(); err != nil {
+			return &mcpGoFault{value: "number " + token.String(), root: rd.root, path: path, shape: mcpGoFloatShape}
+		}
+	case json.Delim: // { or [, whose end the last Token reads
+		for i := 0; decoder.More(); i++ {
+			name := strconv.Itoa(i)
+			if token == '{' {
+				key, _ := decoder.Token()
+				name, _ = key.(string)
+			}
+			if fault := rd.checkNextAny(decoder, append(path, name)); fault != nil {
+				return fault
+			}
+		}
+		_, _ = decoder.Token()
 	}
 	return nil
 }
@@ -325,6 +377,31 @@ func (rd mcpGoReader) checkStruct(shape *mcpGoShape, raw json.RawMessage, path [
 		}
 	}
 	return nil
+}
+
+// mcpGoReadsNotification reports whether mcp-go reads a notification's params
+// (mcp/types.go NotificationParams.UnmarshalJSON): none, or an object whose
+// members an any holds. A requestId may also be a number past a float64's
+// range, when RequestId reads it.
+func mcpGoReadsNotification(params json.RawMessage) bool {
+	if mcpJSONNull(params) {
+		return true
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(params, &fields) != nil {
+		return false
+	}
+	for name, value := range fields {
+		if name == "requestId" && mcpJSONKind(value) == "number" {
+			if _, ok := mcpGoNumberID(json.Number(value)); ok {
+				continue
+			}
+		}
+		if (mcpGoReader{}).checkAny(value, nil) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // mcpGoRead is a served request as mcp-go reads it.
@@ -355,7 +432,7 @@ var mcpGoSDKFields = map[string][]string{
 
 // mcpGoEnvelope is the message's members HandleMessage reads, jsonrpc and id
 // into a struct of its own, the same way.
-var mcpGoEnvelope = mcpGoStructOf("", mcpGoF("jsonrpc", mcpGoAnyShape), mcpGoF("id", mcpGoAnyShape), mcpGoF("method", mcpGoAnyShape), mcpGoF("params", mcpGoAnyShape))
+var mcpGoEnvelope = mcpGoStructOf("", mcpGoF("jsonrpc", mcpGoRawShape), mcpGoF("id", mcpGoRawShape), mcpGoF("method", mcpGoRawShape), mcpGoF("params", mcpGoRawShape))
 
 // readMCPGo reads message, a request for one of mcpRequestMethods, as mcp-go's
 // dispatcher does.
@@ -456,9 +533,9 @@ func mcpGoMerge(shape *mcpGoShape, raws []json.RawMessage) *mcpGoValue {
 		null := mcpJSONNull(raw)
 		switch {
 		case shape.kind != mcpGoStruct:
-			if null && (shape.pointer || shape.kind == mcpGoAny) {
+			if null && (shape.pointer || shape.kind == mcpGoRaw) {
 				value.raw = nil
-				if shape.kind == mcpGoAny {
+				if shape.kind == mcpGoRaw {
 					value.raw = raw
 				}
 			} else if !null {

@@ -726,6 +726,8 @@ func TestMCPUnreadableMessagesAnswerMCPGos(t *testing.T) {
 			{"an escaped string id", `{"jsonrpc":"2.0","id":"\u0061<","method":"no/such"}`, answer(`"a\u003c"`, "-32601", "Method no/such not found"), false},
 			{"a notification whose params are no object", `{"jsonrpc":"2.0","method":"no/such","params":"x"}`, answer("null", "-32700", notification), false},
 			{"a notification bex serves whose params are no object", `{"jsonrpc":"2.0","method":"notifications/cancelled","params":1}`, answer("null", "-32700", notification), false},
+			{"a notification whose params hold a number past a float64's range", `{"jsonrpc":"2.0","method":"notifications/initialized","params":{"_meta":{"x":[1e400]}}}`, answer("null", "-32700", notification), false},
+			{"a notification whose requestId is past a float64's range", `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1e400}}`, "", false},
 			{"a notification with null params", `{"jsonrpc":"2.0","method":"no/such","params":null}`, "", false},
 			{"a request with a result", `{"jsonrpc":"2.0","id":1,"method":"no/such","result":1}`, "", false},
 			{"a request bex serves with a result", `{"jsonrpc":"2.0","id":{},"method":"tools/list","result":{}}`, "", false},
@@ -907,6 +909,17 @@ func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
 			row{"tools/call", `{"name":"x","task":{"ttl":"1"}}`, "1", "string into Go struct field params.task.ttl of type int64", "x"},
 			row{"tools/call", `{"name":"x","inputResponses":[]}`, "1", "array into Go struct field params.inputResponses of type mcp.InputResponses", "refused"},
 			row{"tools/call", `{"name":"x","requestState":{}}`, "1", "object into Go struct field params.requestState of type string", "requestState"},
+			// A number past a float64's range, wherever mcp-go reads an any (w37/097).
+			row{"tools/call", `{"name":"x","arguments":{"a":1e400}}`, "1", "number 1e400 into Go struct field .a of type float64", "x"},
+			row{"tools/call", `{"name":"x","arguments":{"a":{"b/c":[0,-1E400]}}}`, "1", "number -1E400 into .a.b~1c.1 of type float64", "x"},
+			row{"tools/call", `{"name":"x","arguments":{"a":{"":1e400}}}`, "1", "number 1e400 into Go struct field .a. of type float64", "x"},
+			row{"tools/call", `{"name":"x","arguments":{"a":1e400,"a":1}}`, "1", "number 1e400 into Go struct field .a of type float64", "x"},
+			row{"tools/call", `{"name":"x","arguments":{"a":1` + strings.Repeat("0", 309) + `}}`, "1", "number 1" + strings.Repeat("0", 309) + " into Go struct field .a of type float64", "x"},
+			row{"tools/call", `{"name":"x","arguments":1e400}`, "1", "number 1e400 into Go value of type float64", "refused"},
+			row{"tools/call", `{"name":"` + e.tool + `","arguments":{"a":1e400},"_meta":{"progressToken":1e401}}`, "1", "number 1e401 into Go struct field .progressToken of type float64", "refused"},
+			row{"tools/call", `{"arguments":{"a":1e400},"name":1}`, "1", "number into Go struct field params.name of type string", "refused"},
+			row{"ping", `{"_meta":{"progressToken":1e400}}`, "1", "number 1e400 into Go struct field .progressToken of type float64", "refused"},
+			row{"initialize", `{"capabilities":{"experimental":{"x":1e400}}}`, "1", "number 1e400 into Go struct field InitializeRequest.params.capabilities.experimental.x of type float64", "refused"},
 			row{"tools/list", `{"cursor":1}`, `"<"`, "number into Go struct field ListToolsRequest.params.cursor of type mcp.Cursor", "refused"},
 			row{"tools/list", `{"CURSOR":1,"cursor":"x"}`, "1", "number into Go struct field ListToolsRequest.params.CURSOR of type mcp.Cursor", "listed"},
 			row{"initialize", `{"protocolVersion":1}`, "1", "number into Go struct field InitializeRequest.params.protocolVersion of type string", "refused"},
@@ -962,7 +975,7 @@ func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
 		// arguments, the tool answering them. /mcp/cloud-agents refuses
 		// arguments that are no object and a requestState, as Devin does.
 		for _, params := range []string{`{"name":"` + e.tool + `","arguments":"x"}`, `{"name":"` + e.tool + `","task":{"ttl":5},"requestState":"s","inputResponses":{"a":1}}`,
-			`{"name":"` + e.tool + `","_meta":null,"x":[]}`} {
+			`{"name":"` + e.tool + `","_meta":null,"x":[]}`, `{"name":"` + e.tool + `","arguments":{"a":1e400},"arguments":{},"x":1e400}`} {
 			rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`, nil)
 			want := `{"jsonrpc":"2.0","id":1,"result":{"content":`
 			if path == cloudAgentsMountPath && strings.Contains(params, `"arguments":"x"`) {

@@ -624,6 +624,40 @@ func mcpReplayRows() []mcpReplayRow {
 			}
 		}
 	}
+	// A number past a float64's range (w37/097): refused wherever mcp-go reads
+	// an any, by the path to the first, a call's arguments after the rest of
+	// its params and only the last of two; and served where mcp-go keeps the
+	// value as it was sent or does not read it. Two that Devin's server reads,
+	// where the mcp-go of its side of the replay cannot, are in
+	// TestMCPUnparsableParamsAnswerMCPGos.
+	for _, params := range []string{
+		`"arguments":{"a":1e400}`, `"arguments":{"a":-1E+400}`, `"arguments":{"a":1.7976931348623159e308}`,
+		`"arguments":{"a":1.7976931348623157e308}`, `"arguments":{"a":1e-400}`, `"arguments":{"a":"1e400"}`, `"arguments":1e400`, `"arguments":[1,1e400]`,
+		`"arguments":[[],[{}],"]",{"[":"{"},[2,[1e400]]]`, `"arguments":{"a":{"b":[{"c":1e400}]}}`, `"arguments":{"a":[0,1e400]}`, `"arguments":{"12":1e400}`,
+		`"arguments":{"a.5":1e400}`, `"arguments":{"5.a":1e400}`, `"arguments":{"":1e400}`, `"arguments":{"a":{"":1e400}}`, `"arguments":{"":{"a":1e400}}`,
+		`"arguments":{"a/b~c.d":1e400}`, `"arguments":{"\u0061<\u2028\"":1e400}`, `"arguments":{"\ud800":1e400}`, `"arguments":{"a":1e400,"b":1e401}`,
+		`"arguments":{"a":1e400},"arguments":{}`, `"arguments":{"a":1e400},"arguments":null`, `"arguments":{},"ARGUMENTS":{"a":1e400}`,
+		`"arguments":{"a":1e400},"_meta":{"b":1e401}`, `"arguments":{"a":1e400},"task":1`, `"_meta":{"b":1e401},"task":1`, `"task":1,"_meta":{"b":1e401}`,
+		`"_meta":{"b":1e401},"_meta":{}`, `"_meta":{"a":[1e400]}`, `"_META":{"a":1e400}`, `"_meta":{"progressToken":1e400}`,
+		`"inputResponses":{"a":1e400}`, `"task":{"x":1e400}`, `"x":1e400`,
+	} {
+		add("tools/call with "+params, call(`{"name":"list_workspaces",`+params+`}`))
+	}
+	add("tools/call two params, the first with 1e400", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"arguments":{"a":1e400}},"params":{"name":"list_workspaces"}}`)
+	for _, params := range []string{`{"cursor":"x","_meta":{"x":[[1e400]]}}`, `{"cursor":1e400}`, `{"x":1e400}`} {
+		add("tools/list "+params, list(params))
+	}
+	for _, capabilities := range []string{`"experimental":{"x":1e400}`, `"experimental":{"x":{"y":[1e400]}}`, `"extensions":{"x/y":1e400}`, `"extensions":{"":1e400}`,
+		`"extensions":{"x":1e400},"extensions":{"x":1}`, `"sampling":{"x":1e400}`} {
+		add("initialize with "+capabilities, initialize(`{"protocolVersion":"2025-06-18","capabilities":{`+capabilities+`},"clientInfo":{"name":"t","version":"0"}}`))
+	}
+	// A notification's params are read into an any too, but for a requestId.
+	for _, params := range []string{`{"x":1e400}`, `{"_meta":{"x":[1e400]}}`, `{"x":1e-400}`, `{"x":1e400,"x":1}`, `{"requestId":1e400}`, `{"requestId":{"a":1e400}}`,
+		`{"requestId":1` + strings.Repeat("0", 309) + `.5}`, `{"REQUESTID":1e400}`, `{"requestId":7,"reason":1e400}`} {
+		for _, method := range []string{"notifications/cancelled", "no/such"} {
+			add(method+" "+params, `{"jsonrpc":"2.0","method":"`+method+`","params":`+params+`}`)
+		}
+	}
 	// The rows Devin's server answered live (TestMCPDevinAnswers, w37/m1154):
 	// mcp-go's answers on /mcp, and Devin's on /mcp/cloud-agents.
 	for _, row := range devinAnswers() {
@@ -647,15 +681,7 @@ func mcpReplayRows() []mcpReplayRow {
 // mcpReplayLeft are the rows where bex still answers otherwise, by the
 // endpoint and the row, each with the item that owns it. A row named here that
 // comes to agree fails the replay, so the list stays true.
-var mcpReplayLeft = map[string]string{
-	// A number past a float64's range in the params, which mcp-go refuses as
-	// unparsable and /mcp reads (w37/097).
-	`/mcp Devin's {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_wiki_structure","arguments":{"repoName":1e400}}}`:  "w37/097",
-	`/mcp Devin's {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_wiki_structure","arguments":{"repoName":-1e400}}}`: "w37/097",
-	`/mcp Devin's {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"no_such_tool","_meta":{"x":1e400}}}`:                    "w37/097",
-	`/mcp Devin's {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"no_such_tool","_meta":{"progressToken":1e400}}}`:        "w37/097",
-	`/mcp Devin's {"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"progressToken":1e400}}}`:                                    "w37/097",
-}
+var mcpReplayLeft = map[string]string{}
 
 // TestMCPServedMethodsReplayMCPGo replays every row on mcp-go and on bex's two
 // endpoints, each in a session of its own, and fails on each row where they
