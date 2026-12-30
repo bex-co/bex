@@ -761,7 +761,14 @@ func (s *Service) followDynamicScope(ctx context.Context, q LogQuery, initial []
 	ctx = core.WithAuditVerb(ctx, AuditVerbFollowLogs)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	followerEmit, followerBeat := serializedWriters(emit, heartbeat)
+	// The tail writes its connection's keepalive itself: one from each follower
+	// would be up to maxLogResources of them an interval.
+	out := &tailWriter{cancel: cancel}
+	stopKeepalive := out.keepAlive(ctx, s.tailHeartbeatInterval(), heartbeat)
+	defer stopKeepalive()
+	followerEmit := func(e LogEntry) error {
+		return out.do(func() error { return emit(e) })
+	}
 	done := make(chan projectFollowEnd)
 	active := map[string]*projectFollower{}
 	running, started := 0, 0
@@ -776,7 +783,7 @@ func (s *Service) followDynamicScope(ctx context.Context, q LogQuery, initial []
 		fq.pace = newTailPace(size, started)
 		started++
 		go func() {
-			done <- projectFollowEnd{f: f, err: s.followLogs(fctx, fq, followerEmit, followerBeat)}
+			done <- projectFollowEnd{f: f, err: s.followLogs(fctx, fq, followerEmit, nil)}
 		}()
 	}
 	stopAll := func() {
@@ -796,9 +803,6 @@ func (s *Service) followDynamicScope(ctx context.Context, q LogQuery, initial []
 	q.noReplay, q.requestsFrom, q.liveFrom = true, time.Time{}, time.Time{}
 	rescope := time.NewTicker(s.projectRescopeInterval())
 	defer rescope.Stop()
-	// A scope with no resource has no follower to keep the stream alive.
-	beat := time.NewTicker(s.tailHeartbeatInterval())
-	defer beat.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -840,12 +844,6 @@ func (s *Service) followDynamicScope(ctx context.Context, q LogQuery, initial []
 				if !want[id] {
 					f.cancel()
 					delete(active, id)
-				}
-			}
-		case <-beat.C:
-			if len(active) == 0 {
-				if err := followerBeat(); err != nil {
-					return err
 				}
 			}
 		}

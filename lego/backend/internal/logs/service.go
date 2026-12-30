@@ -89,10 +89,13 @@ const DefaultTailRelistInterval = 2 * time.Second
 // poll cadence (plus shipper ingest) behind the request it records.
 const DefaultRequestPollInterval = 2 * time.Second
 
-// DefaultTailHeartbeatInterval keeps a quiet tail well inside the shortest idle
-// cutoff between bex-api and a client: Cloudflare, in front of api.bex.co, ends
-// a proxied response that sends nothing for 100 seconds.
-const DefaultTailHeartbeatInterval = 25 * time.Second
+// DefaultTailHeartbeatInterval is how often a tail writes a keepalive. It
+// bounds how long a closed tail still holds its subscription slot: over HTTP/3
+// and HTTP/1.1 Cloudflare keeps its request to bex-api open once the client has
+// gone, and ends it at the next write (one is enough, measured on production,
+// w3-routine/339). It also keeps a quiet tail well inside the 100 seconds after
+// which Cloudflare ends a proxied response that sends nothing.
+const DefaultTailHeartbeatInterval = 5 * time.Second
 
 // The log labels Render's clients filter and discover by (`list_log_label_values`'s
 // enum). Each maps onto a stream label the shipper attaches — except LabelHost,
@@ -318,9 +321,10 @@ type Service struct {
 	// attach to new ones (w1/m146). 0 = DefaultTailRelistInterval; tests shrink
 	// it.
 	TailRelistInterval time.Duration
-	// TailHeartbeatInterval is how often an app tail writes a transport
-	// keepalive, so a quiet stream is not cut by a proxy on the way to the
-	// client (w1/m146). 0 = DefaultTailHeartbeatInterval; tests shrink it.
+	// TailHeartbeatInterval is how often a tail writes a transport keepalive,
+	// so a quiet stream is not cut by a proxy on the way to the client
+	// (w1/m146) and a closed one ends soon (w3-routine/339).
+	// 0 = DefaultTailHeartbeatInterval; tests shrink it.
 	TailHeartbeatInterval time.Duration
 	// RequestPollInterval is how often the subscribe stream's store poll
 	// looks for new request lines (w4/m237). 0 = DefaultRequestPollInterval;
@@ -3046,9 +3050,10 @@ func (s *Service) tailHeartbeatInterval() time.Duration {
 	return DefaultTailHeartbeatInterval
 }
 
-// tailWriter is a build tail's writer: its lines and its transport keepalive
-// go out under one lock, so a keepalive never lands inside a frame, and the
-// first write that fails ends the tail (cancel) and answers every later write.
+// tailWriter is the writer of a build tail or of a scope's
+// (followDynamicScope): its lines and its transport keepalive go out under one
+// lock, so a keepalive never lands inside a frame, and the first write that
+// fails ends the tail (cancel) and answers every later write.
 type tailWriter struct {
 	mu     sync.Mutex
 	err    error
