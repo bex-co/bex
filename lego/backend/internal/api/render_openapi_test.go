@@ -382,6 +382,64 @@ func TestRenderRequestValidatorRejectsBeforeSideEffects(t *testing.T) {
 	}
 }
 
+// An operation that declares no body still refuses one, but an empty chunked
+// body (length unknown, zero bytes) is no body: it reaches the handler, which
+// finds nothing to read.
+func TestRenderBodylessOperationTakesAnEmptyChunkedBodyAsNone(t *testing.T) {
+	reached := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/services/{serviceId}/deploys/{deployId}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		if data, err := io.ReadAll(r.Body); len(data) != 0 || err != nil || r.ContentLength != 0 {
+			t.Errorf("handler read body %q (length %d, err %v), want none", data, r.ContentLength, err)
+		}
+		reached++
+		w.WriteHeader(http.StatusNoContent)
+	})
+	h, err := newRenderRequestValidator(mux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name    string
+		body    string
+		chunked bool
+		want    int
+	}{
+		{name: "no body", want: http.StatusNoContent},
+		{name: "empty chunked body", chunked: true, want: http.StatusNoContent},
+		{name: "chunked body", body: `{}`, chunked: true, want: http.StatusBadRequest},
+		{name: "Content-Length body", body: `{}`, want: http.StatusBadRequest},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reached = 0
+			var body io.Reader
+			if tt.body != "" || tt.chunked {
+				body = strings.NewReader(tt.body)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/services/srv-a/deploys/dep-a/cancel", body)
+			if tt.chunked {
+				req.ContentLength = -1
+				req.TransferEncoding = []string{"chunked"}
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if tt.want == http.StatusNoContent {
+				if w.Code != tt.want || reached != 1 {
+					t.Fatalf("status = %d, handler reached %d times, want %d once: %s", w.Code, reached, tt.want, w.Body.String())
+				}
+				return
+			}
+			if w.Code != tt.want || reached != 0 || !strings.Contains(w.Body.String(), "request body is not allowed for this operation") {
+				t.Fatalf("status = %d, handler reached %d times: %s, want the body-not-allowed 400", w.Code, reached, w.Body.String())
+			}
+			// The byte read to tell an empty body from one is not lost.
+			if rest, _ := io.ReadAll(req.Body); string(rest) != tt.body {
+				t.Fatalf("refused body left as %q, want %q", rest, tt.body)
+			}
+		})
+	}
+}
+
 func TestRenderRequestValidatorAcceptsExtensionsAndPreservesInput(t *testing.T) {
 	mutations := 0
 	h := newOpenAPITestHandler(t, &mutations)

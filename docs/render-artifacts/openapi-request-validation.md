@@ -116,7 +116,7 @@ Two OpenAPI-inventory-guarded tests prevent schema-vs-struct drift and validator
 
 Kin validates declared path/query/body types, required fields, enums, formats, patterns, ranges, and media types with format validation enabled, default injection disabled, and fail-fast errors. Because kin's `explode=false` query decoder validates only the first repeated key, the gate precomputes every operation's `form`/`explode=false` array query parameters (`name` included since w6/414, and `renderCommaListQueryCompatibility` rewrites) and joins repeated keys on the validation clone before calling kin so every repeated value is checked while the handler receives the unmodified request (w5/199). Render splits a repeated-key (`explode`) array filter's values at commas too on `list-deploys`' `status`, `list-disks`' `diskId` and `serviceId` and `list-resource-log-streams`' filters, so the gate sends each piece there to kin as a value of its own (`renderExplodedCommaLists`, w6/414). The wrapper separately rejects:
 
-- a body on an operation with no request body;
+- a body on an operation with no request body (a chunked body of zero bytes is no body, and reaches the handler as `http.NoBody`);
 - query names absent from the path/operation parameters and reviewed query-extension map;
 - top-level or nested JSON fields absent from the existing typed Go request;
 - a JSON key, at any depth, that spells a property its schema declares in another letter case (`request body field "ROLE" must be spelled "role"`), since Go's decoder would take it for that property: a handler decodes only values kin checked;

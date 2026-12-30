@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -1872,7 +1873,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		v.next.ServeHTTP(w, r)
 		return
 	}
-	if operationHasNoBody(route) && requestHasBody(r) {
+	if strayBody(route, r) {
 		core.WriteErrStatus(w, http.StatusBadRequest, "request body is not allowed for this operation")
 		return
 	}
@@ -2173,6 +2174,27 @@ func operationHasNoBody(route *routers.Route) bool {
 
 func requestHasBody(r *http.Request) bool {
 	return r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0
+}
+
+// strayBody reports a body on an operation that declares none. A body of
+// unknown length that holds no bytes, such as an empty chunked body, is no
+// body: the request goes on with none. A byte read to find out is put back for
+// whoever reads the body next.
+func strayBody(route *routers.Route, r *http.Request) bool {
+	if !operationHasNoBody(route) || !requestHasBody(r) {
+		return false
+	}
+	if r.ContentLength > 0 {
+		return true
+	}
+	var first [1]byte
+	n, err := io.ReadFull(r.Body, first[:])
+	if n == 0 && errors.Is(err, io.EOF) {
+		r.Body, r.GetBody, r.ContentLength, r.TransferEncoding = http.NoBody, nil, 0, nil
+		return false
+	}
+	r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(first[:n]), r.Body))
+	return true
 }
 
 // unknownRenderQuery returns the request's query names the operation does not
