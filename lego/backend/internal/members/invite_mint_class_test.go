@@ -162,6 +162,9 @@ func (f *fakeOrgInviteStore) AcceptOrganizationInvite(_ context.Context, ref sto
 		if (ref.Token != "" && inv.Token != ref.Token) || (ref.Token == "" && id != ref.ID) {
 			continue
 		}
+		if ref.Token == "" && !strings.EqualFold(inv.Email, email) {
+			return store.OrganizationInvite{}, false, store.ErrNotFound
+		}
 		if inv.AcceptedAt != nil {
 			return store.OrganizationInvite{}, false, store.ErrInviteAlreadyAccepted
 		}

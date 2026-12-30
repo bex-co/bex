@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -861,7 +860,8 @@ func (s *PGStore) GetOrganizationInviteByToken(ctx context.Context, token string
 // emailed token or by its id, when email, the caller's verified address, is
 // the one invited, as AcceptInvite does a workspace invite (w10/m1104). An
 // unknown token or id is ErrNotFound, a used one ErrInviteAlreadyAccepted, a
-// lapsed one ErrInviteExpired, another address ErrInviteEmailMismatch. An org
+// lapsed one ErrInviteExpired, another address ErrInviteEmailMismatch by token
+// and ErrNotFound by id, whatever the invite's state (InviteRef.refuse). An org
 // whose primary goes with an accepted account deletion is ending and seats no
 // one (ErrWorkspaceDeleting). Someone already in the org keeps their role; the
 // returned invite carries the role they hold, and joined says whether they are
@@ -875,26 +875,25 @@ func (s *PGStore) AcceptOrganizationInvite(ctx context.Context, ref InviteRef, s
 		if err := refuseDeletingSubject(ctx, tx, subject); err != nil {
 			return err
 		}
-		// The org's row comes before its invite's: the org's end deletes both.
-		var orgID string
-		if err := tx.QueryRow(ctx, `SELECT organization_id FROM organization_invites WHERE `+where, key).Scan(&orgID); err != nil {
+		// Read twice, as in AcceptInvite: first so that only its addressee waits
+		// for the org, then again under the org's lock. The org's row comes
+		// before its invite's: the org's end deletes both.
+		read := func(lock string) (OrganizationInvite, error) {
+			inv, err := scanOrganizationInvite(tx.QueryRow(ctx, `SELECT `+organizationInviteColumns+` FROM organization_invites WHERE `+where+lock, key))
+			if err != nil {
+				return inv, err
+			}
+			return inv, ref.refuse(inv.Email, email, inv.AcceptedAt, inv.ExpiresAt)
+		}
+		if inv, err = read(""); err != nil {
 			return err
 		}
-		o, err := lockOrganization(ctx, tx, orgID)
+		o, err := lockOrganization(ctx, tx, inv.OrganizationID)
 		if err != nil {
 			return err
 		}
-		if inv, err = scanOrganizationInvite(tx.QueryRow(ctx, `SELECT `+organizationInviteColumns+` FROM organization_invites
-			WHERE `+where+` FOR UPDATE`, key)); err != nil {
+		if inv, err = read(" FOR UPDATE"); err != nil {
 			return err
-		}
-		switch {
-		case inv.AcceptedAt != nil:
-			return ErrInviteAlreadyAccepted
-		case !inv.ExpiresAt.After(time.Now()):
-			return ErrInviteExpired
-		case !strings.EqualFold(inv.Email, email):
-			return ErrInviteEmailMismatch
 		}
 		if err := refuseDeletingTenant(ctx, tx, o.PrimaryWorkspaceID); err != nil {
 			return err

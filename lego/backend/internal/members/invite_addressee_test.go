@@ -36,9 +36,9 @@ import (
 
 // invite_addressee_test.go is w10/m1104: as on Render, an invite joins only
 // the person it was sent to, and only when they accept it. Accepting an
-// invite signed in as another email is one refusal on every surface, with
-// Render's sentence; the invitee reads their own pending invites and accepts
-// one by id.
+// invite signed in as another email is one refusal on every surface, Render's
+// sentence by token and an invalid invite by id; the invitee reads their own
+// pending invites and accepts one by id.
 
 // Well-formed capabilities built by expression, so no literal looks like a key.
 var (
@@ -164,10 +164,11 @@ func mcpCall(t *testing.T, s *Service, ctx context.Context, tool string, args ma
 }
 
 // TestInviteForAnotherEmailIsRefusedOnEverySurface is DoD 2: an account signed
-// in with another email gets INVITE_EMAIL_MISMATCH and Render's sentence for a
+// in with another email gets INVITE_EMAIL_MISMATCH and Render's sentence by
+// token, and by id the INVITE_INVALID of an id that names nothing, for a
 // workspace invite on REST, GraphQL and MCP and for an org invite on GraphQL
-// and MCP, by token and by id, and nothing is written: no membership, no
-// tuple, the invite still pending.
+// and MCP, and nothing is written: no membership, no tuple, the invite still
+// pending.
 func TestInviteForAnotherEmailIsRefusedOnEverySurface(t *testing.T) {
 	carol := ctxAs("carol", "carol@example.com")
 	calls := map[string]func(s *Service) surfaceCall{
@@ -207,11 +208,15 @@ func TestInviteForAnotherEmailIsRefusedOnEverySurface(t *testing.T) {
 			st := addresseeFixture()
 			s, g, orgTuples := addresseeService(st)
 			got := call(s)
-			if got.code != InviteErrorEmailMismatch || got.msg != InviteEmailMismatchMessage {
-				t.Errorf("answer = %q %q, want %s with Render's sentence", got.code, got.msg, InviteErrorEmailMismatch)
+			want := surfaceCall{code: InviteErrorEmailMismatch, msg: InviteEmailMismatchMessage, status: http.StatusForbidden}
+			if strings.HasSuffix(name, "by id") {
+				want = surfaceCall{code: InviteErrorInvalid, msg: "invite is invalid", status: http.StatusNotFound}
 			}
-			if strings.HasPrefix(name, "REST") && got.status != http.StatusForbidden {
-				t.Errorf("REST status = %d, want 403", got.status)
+			if got.code != want.code || got.msg != want.msg {
+				t.Errorf("answer = %q %q, want %q %q", got.code, got.msg, want.code, want.msg)
+			}
+			if strings.HasPrefix(name, "REST") && got.status != want.status {
+				t.Errorf("REST status = %d, want %d", got.status, want.status)
 			}
 			if _, joined := st.members["carol"]; joined {
 				t.Error("another email joined the workspace")

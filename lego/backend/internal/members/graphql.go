@@ -438,7 +438,8 @@ func (s *Service) workspaceGraphQLMutation() graphql.Fields {
 		},
 		// acceptWorkspaceInvite joins the caller by the emailed token or by
 		// the id of one of their viewerWorkspaceInvites (w10/m1104); only the
-		// invited email may: another is INVITE_EMAIL_MISMATCH.
+		// invited email may: another is INVITE_EMAIL_MISMATCH by token and
+		// INVITE_INVALID by id.
 		"acceptWorkspaceInvite": &graphql.Field{
 			Type: acceptedInviteGQLType,
 			Args: graphql.FieldConfigArgument{

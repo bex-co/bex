@@ -312,13 +312,16 @@ func (f *fakeStore) RefreshInvite(_ context.Context, _, id, token string, expire
 }
 
 // AcceptInvite mirrors PGStore.AcceptInvite: the invite named by token or id,
-// refused unless email is its address (case-insensitive, w10/m1104).
+// refused unless email is its address (case-insensitive, w10/m1104), and by id
+// as one that does not exist.
 func (f *fakeStore) AcceptInvite(_ context.Context, ref store.InviteRef, subject, email string) (store.Invite, error) {
 	for id, inv := range f.invites {
 		if (ref.Token != "" && inv.Token != ref.Token) || (ref.Token == "" && id != ref.ID) {
 			continue
 		}
 		switch {
+		case ref.Token == "" && !strings.EqualFold(inv.Email, email):
+			return store.Invite{}, fmt.Errorf("invite: %w", store.ErrNotFound)
 		case inv.AcceptedAt != nil:
 			return store.Invite{}, store.ErrInviteAlreadyAccepted
 		case time.Now().After(inv.ExpiresAt):

@@ -224,7 +224,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "accept_workspace_invite",
 		Title:       "Accept workspace invite",
-		Description: "Join the workspace an invite names, at its role, by the emailed token or by its inviteId. Only the invited email may accept: another account is refused INVITE_EMAIL_MISMATCH. API keys cannot call this tool. Returns the workspace and your role in it; authorizationPending: true means the role is still being applied.",
+		Description: "Join the workspace an invite names, at its role, by the emailed token or by its inviteId. Only the invited email may accept: another account is refused INVITE_EMAIL_MISMATCH by token and INVITE_INVALID by inviteId. API keys cannot call this tool. Returns the workspace and your role in it; authorizationPending: true means the role is still being applied.",
 		Annotations: mcputil.NonDestructiveAnnotations(false, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in acceptInviteRefArgs) (*mcp.CallToolResult, AcceptedInviteView, error) {
 		acc, err := s.AcceptInvite(ctx, InviteRef{Token: in.Token, ID: in.InviteID})

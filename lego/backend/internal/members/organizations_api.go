@@ -396,7 +396,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "accept_organization_invite",
 		Title:       "Accept organization invite",
-		Description: "Join the organization an invite names, at its role, by the emailed token or by its inviteId. Only the invited email may accept: another account is refused INVITE_EMAIL_MISMATCH. API keys cannot call this tool. Returns the organization and your role; joined is false when you already belonged to it.",
+		Description: "Join the organization an invite names, at its role, by the emailed token or by its inviteId. Only the invited email may accept: another account is refused INVITE_EMAIL_MISMATCH by token and INVITE_INVALID by inviteId. API keys cannot call this tool. Returns the organization and your role; joined is false when you already belonged to it.",
 		Annotations: mcputil.NonDestructiveAnnotations(false, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in acceptInviteRefArgs) (*mcp.CallToolResult, AcceptedOrganizationInviteView, error) {
 		acc, err := s.AcceptOrganizationInvite(ctx, InviteRef{Token: in.Token, ID: in.InviteID})

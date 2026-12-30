@@ -171,7 +171,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// emailed token or by its id from the caller's pending invites
 	// (w10/m1104). Not workspace-scoped: the invite names the workspace; the
 	// caller may not (yet) be a member of it. Only the invited email may
-	// accept: another account is a 403 INVITE_EMAIL_MISMATCH.
+	// accept: another account is a 403 INVITE_EMAIL_MISMATCH by token and a
+	// 404 INVITE_INVALID by id.
 	mux.HandleFunc("POST /v1/invites/accept", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Token    string `json:"token"`

@@ -7,7 +7,7 @@
 ```
 srv-c185th5c2rvvnhbfiltg
 └┬┘ └────────┬─────────┘
- │           └ 20-char xid: k-sortable (time-ordered), non-guessable, lowercase base32-hex (0-9a-v)
+ │           └ 20-char xid: k-sortable (time-ordered), unique, not a secret, lowercase base32-hex (0-9a-v)
  └ 2-4 char type prefix (a letter, then letters or digits), Render-style
 ```
 
@@ -97,7 +97,8 @@ Render mints cron jobs under the `crn-` prefix (`^crn-[a-z0-9]{20}$`: Terraform 
 - **Render parity.** bex-api is Render-compatible ([ADR006-bex-api.md](ADR006-bex-api.md)); a Render-targeting client expects `srv-…`, `tea-…`. Matching the prefixes is free compatibility.
 - **DNS-/k8s-name safe → hyphen, not underscore.** bex ids flow into URLs, hostnames, and Kubernetes object names. A hyphen is legal in a DNS-1123 label; an **underscore is not** (RFC 952/1123 forbid `_` in hostnames, and k8s object names are DNS-1123). This is the decisive reason bex does **not** use Stripe's `tea_…` form — however nice underscores are for double-click-to-select, an underscore id cannot be a hostname or a k8s name. The guard test asserts every minted id is a valid DNS-1123 label, so this can't regress.
 - **Typed + greppable.** The prefix says what an id refers to at a glance and in logs (`grep srv-`), and lets an adapter route or reject by kind (`id.KindOf`).
-- **xid, not UUID.** [xid](https://github.com/rs/xid) is k-sortable (embeds a timestamp, so ids sort by creation time — friendly to Postgres b-tree locality), non-guessable, URL-safe (lowercase base32-hex, no padding), and 20 chars (vs UUID's 36 with hyphens). A random UUID is none of typed, sortable, or Render-shaped.
+- **xid, not UUID.** [xid](https://github.com/rs/xid) is k-sortable (embeds a timestamp, so ids sort by creation time — friendly to Postgres b-tree locality), unique without coordination, URL-safe (lowercase base32-hex, no padding), and 20 chars (vs UUID's 36 with hyphens). A random UUID is none of typed, sortable, or Render-shaped.
+- **An id is a name, not a secret.** Holding one grants nothing, and no check may rely on an id being hard to guess: a lookup by id authorizes its caller, and whatever must be secret (an invite's link, a deploy hook's URL) carries a random token of its own.
 
 ## Minted vs derived ids
 

@@ -87,12 +87,12 @@ beforeEach(() => {
   mocks.query.mockResolvedValue({ data: {} });
 });
 
-function mismatch() {
+function invalid() {
   return new CombinedGraphQLErrors({
     errors: [
       {
-        message: "This invite was sent to a different email address.",
-        extensions: { code: "INVITE_EMAIL_MISMATCH" },
+        message: "invite is invalid",
+        extensions: { code: "INVITE_INVALID" },
       },
     ],
   });
@@ -159,17 +159,22 @@ describe("pending invite dialog", () => {
     expect(onDone).toHaveBeenCalledOnce();
   });
 
-  it("shows Render's sentence when the signed-in email is not the invited one", async () => {
-    mocks.acceptWorkspace.mockRejectedValueOnce(mismatch());
+  // The dialog accepts by id, which names nothing to anyone but the invitee:
+  // someone who switched accounts in another tab, or an invite revoked since.
+  it("shows Render's catch-all when the invite is not the signed-in email's", async () => {
+    mocks.acceptWorkspace.mockRejectedValueOnce(invalid());
     renderDialog();
     await userEvent.click(
       await screen.findByRole("button", { name: "Join workspace" }),
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This invite was sent to a different email address. Please switch accounts to accept the invite.",
+      "We’re sorry. We weren’t able to add you to this team. Try again?",
     );
     expect(
       screen.getByRole("button", { name: "Join workspace" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Switch accounts" }),
     ).toBeEnabled();
   });
 

@@ -72,9 +72,10 @@ const (
 	// member, which is how inviting an existing admin at the default role used to
 	// demote them (w1/m82).
 	InviteErrorAlreadyMember = "MEMBER_ALREADY_EXISTS"
-	// InviteErrorEmailMismatch refuses accepting an invite addressed to
-	// another email (w10/m1104): as on Render, an invite joins only the person
-	// it was sent to, and its message is Render's own sentence.
+	// InviteErrorEmailMismatch refuses accepting, by its emailed token, an
+	// invite addressed to another email (w10/m1104): as on Render, an invite
+	// joins only the person it was sent to, and its message is Render's own
+	// sentence. By its id such an invite is InviteErrorInvalid.
 	InviteErrorEmailMismatch = "INVITE_EMAIL_MISMATCH"
 )
 
@@ -230,8 +231,8 @@ type MembersStore interface {
 	RefreshInvite(ctx context.Context, tenantID, id, token string, expiresAt time.Time) (store.Invite, error)
 	// AcceptInvite redeems one invite, by its emailed token or its id, for
 	// subject whose verified email is email; another address is
-	// store.ErrInviteEmailMismatch (w10/m1104). Plan and seat guards run at
-	// redemption.
+	// store.ErrInviteEmailMismatch by token and store.ErrNotFound by id
+	// (w10/m1104). Plan and seat guards run at redemption.
 	AcceptInvite(ctx context.Context, ref store.InviteRef, subject, email string) (store.Invite, error)
 	// PendingInvitesForEmail lists the outstanding invites addressed to email:
 	// what the invitee's dialog offers (w10/m1104).
@@ -1193,9 +1194,10 @@ func (s *Service) ListReceivedInvites(ctx context.Context) ([]ReceivedInviteView
 // invitee's click is the only way in: signing in redeems nothing, and an
 // account signed in with another email is refused INVITE_EMAIL_MISMATCH with
 // Render's sentence, so a forwarded or leaked link no longer lets anyone else
-// join. The gate is "an authenticated, onboarded caller", not membership of
-// the joined workspace, which is what's being established. Plan/seat guards
-// run at redemption in the store.
+// join; by id it is refused INVITE_INVALID, as an id that names nothing. The
+// gate is "an authenticated, onboarded caller", not membership of the joined
+// workspace, which is what's being established. Plan/seat guards run at
+// redemption in the store.
 func (s *Service) AcceptInvite(ctx context.Context, ref InviteRef) (AcceptedInviteView, error) {
 	// Redeeming an invite establishes a durable workspace membership that
 	// outlives the caller's credential; a workspace-bound API key or a

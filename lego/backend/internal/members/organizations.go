@@ -561,9 +561,10 @@ func (s *Service) ListReceivedOrganizationInvites(ctx context.Context) ([]Receiv
 // the token its email carried or by its id from their pending invites, when
 // it was sent to the caller's verified email, as AcceptInvite does a
 // workspace invite (w10/m1104): another account is refused
-// INVITE_EMAIL_MISMATCH with Render's sentence. A used link answers
-// INVITE_ALREADY_ACCEPTED and a lapsed one INVITE_EXPIRED. Someone already in
-// the org keeps their role. The redemption is the org's AcceptOrgInviteEvent.
+// INVITE_EMAIL_MISMATCH with Render's sentence, or INVITE_INVALID by id. A used
+// link answers INVITE_ALREADY_ACCEPTED and a lapsed one INVITE_EXPIRED. Someone
+// already in the org keeps their role. The redemption is the org's
+// AcceptOrgInviteEvent.
 func (s *Service) AcceptOrganizationInvite(ctx context.Context, ref InviteRef) (AcceptedOrganizationInviteView, error) {
 	// Redeeming an org invite establishes a durable organization membership that
 	// outlives the caller's credential; a workspace-bound API key or a

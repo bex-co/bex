@@ -77,6 +77,25 @@ func (r InviteRef) where() (string, string) {
 	return "id = $1", r.ID
 }
 
+// refuse says why the invite r names, sent to addressee, does not let the
+// account with this email in, or nil. An id is not a secret (ADR020), so to
+// anyone but the addressee it answers as an id that names nothing. Whoever
+// holds the emailed token is told each refusal by name.
+func (r InviteRef) refuse(addressee, email string, acceptedAt *time.Time, expiresAt time.Time) error {
+	theirs := strings.EqualFold(addressee, email)
+	switch {
+	case !theirs && r.Token == "":
+		return pgx.ErrNoRows // classify's ErrNotFound, as for an unknown id
+	case acceptedAt != nil:
+		return ErrInviteAlreadyAccepted
+	case !expiresAt.After(time.Now()):
+		return ErrInviteExpired
+	case !theirs:
+		return ErrInviteEmailMismatch
+	}
+	return nil
+}
+
 // members.go is the write side of workspace membership the w4/m12 team surface
 // drives: role changes and removals on existing tenant_members rows, and the
 // tenant_invites lifecycle (an email is invited, then accepted into a
@@ -571,10 +590,11 @@ func (s *PGStore) CreatorKeyBindings(ctx context.Context, tenantID, creator stri
 // invited: as on Render, an invite joins only its addressee, so a forwarded or
 // leaked link no longer lets another account join (ErrInviteEmailMismatch).
 // Named refusals rather than a silent no-op: an unknown token or id is
-// ErrNotFound, an already-accepted or expired invite is ErrConflict (the caller
-// can say WHY it failed), and a workspace whose current plan cannot seat the
-// invite is ErrInvitePlanLimit. The token lookup is by sha256(token): only the
-// hash is at rest (w1/041).
+// ErrNotFound, and so is an id whose invite was sent to someone else, whatever
+// its state (InviteRef.refuse); an already-accepted or expired invite is
+// ErrConflict (the caller can say WHY it failed), and a workspace whose current
+// plan cannot seat the invite is ErrInvitePlanLimit. The token lookup is by
+// sha256(token): only the hash is at rest (w1/041).
 func (s *PGStore) AcceptInvite(ctx context.Context, ref InviteRef, subject, email string) (Invite, error) {
 	var accepted Invite
 	where, key := ref.where()
@@ -591,17 +611,10 @@ func (s *PGStore) AcceptInvite(ctx context.Context, ref InviteRef, subject, emai
 		// moves to another workspace.
 		read := func(lock string) (Invite, error) {
 			inv, err := scanInvite(tx.QueryRow(ctx, `SELECT `+inviteColumns+` FROM tenant_invites WHERE `+where+lock, key))
-			switch {
-			case err != nil:
+			if err != nil {
 				return inv, err // pgx.ErrNoRows → classify's ErrNotFound below
-			case inv.AcceptedAt != nil:
-				return inv, ErrInviteAlreadyAccepted
-			case time.Now().After(inv.ExpiresAt):
-				return inv, ErrInviteExpired
-			case !strings.EqualFold(inv.Email, email):
-				return inv, ErrInviteEmailMismatch
 			}
-			return inv, nil
+			return inv, ref.refuse(inv.Email, email, inv.AcceptedAt, inv.ExpiresAt)
 		}
 		inv, err := read("")
 		if err != nil {

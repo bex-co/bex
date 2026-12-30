@@ -285,8 +285,8 @@ func TestOrganizationStorePG(t *testing.T) {
 	if err != nil || len(pending) != 1 || pending[0].Role != OrgRoleOwner {
 		t.Fatalf("pending org invites = %+v %v, want the one to owner2", pending, err)
 	}
-	if _, _, err := st.AcceptOrganizationInvite(ctx, InviteRef{ID: pending[0].ID}, owner2, "someone-else@example.test"); !errors.Is(err, ErrInviteEmailMismatch) {
-		t.Fatalf("accept as another email = %v, want ErrInviteEmailMismatch", err)
+	if _, _, err := st.AcceptOrganizationInvite(ctx, InviteRef{ID: pending[0].ID}, owner2, "someone-else@example.test"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("accept by id as another email = %v, want ErrNotFound", err)
 	}
 	if _, err := st.GetOrganizationMember(ctx, f.org.ID, owner2); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a refused accept made owner2 a member: %v", err)
