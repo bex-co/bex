@@ -71,6 +71,16 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            # Listen on the node's internal address alone, as etcd-metrics does.
+            # It is also this host-network Pod's own address, which Prometheus
+            # scrapes and the kubelet probes. `kubectl port-forward` dials
+            # localhost, so it needs this set back to :9091 (the kind matrices).
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: BEX_EGRESS_METRICS_ADDR
+              value: $(HOST_IP):9091
             # Empty means cluster-wide Pod discovery. The meter applies the
             # node selector itself and retains each Pod's namespace in its
             # resource key; setting this to default drops per-workspace Apps.

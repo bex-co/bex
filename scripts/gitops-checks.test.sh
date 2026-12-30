@@ -555,6 +555,19 @@ refuses $nodes "bex-api's pods must carry app.kubernetes.io/name: bex-api" \
 refuses $nodes "bex-activator's pods must carry app.bex.co/component: activator" \
   '(select(.kind == "Deployment" and .metadata.name == "bex-activator") | .spec.template.metadata.labels."app.bex.co/component") = "wake"'
 
+listens=egress-meter-listens-where-prometheus-scrapes
+meter_spec="($meter | .spec.template.spec)"
+meter_env="($meter_spec | .containers[0].env)"
+listen_addr="(${meter_env}[] | select(.name == \"BEX_EGRESS_METRICS_ADDR\"))"
+for edit in "del($listen_addr)" "($listen_addr | .value) = \":9091\"" "$meter_env |= reverse" \
+  "($meter_spec | .containers[0].ports[0].containerPort) = 9092" "del($meter_spec | .hostNetwork)" "del($meter)"; do
+  refuses $listens "the egress meter must listen on its node's internal address" "$edit"
+done
+scrape_values='(select(.kind == "Application" and .metadata.name == "prometheus") | .spec.source.helm.values)'
+for edit in 'sub("job_name: bex-egress-meter"; "job_name: egress")' 'sub("replacement: [^\n]*:9091"; "replacement: egress-meter:9091")'; do
+  refuses $listens "must scrape the egress meter at its Pod's address" "$scrape_values |= $edit" prod-apps
+done
+
 fits=edge-connections-fit-load-balancer
 rule_pack='(select(.kind == "ConfigMap" and .metadata.name == "prometheus-alerting-rules") | .data["alerting_rules.yml"])'
 refuses $fits "at half of lb11's limit, it is 'bex:edge_open_connections > 5000'" \

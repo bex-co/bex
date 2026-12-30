@@ -222,8 +222,10 @@ kind load docker-image --name "$CLUSTER_NAME" "$OPERATOR_IMAGE" "$PROXY_IMAGE" "
 k create namespace system --dry-run=client -o yaml | k apply -f - >/dev/null
 k apply -k "$ROOT/lego/operator/config/egress-meter" >/dev/null
 k -n system set image daemonset/egress-meter "egress-meter=${OPERATOR_IMAGE}" >/dev/null
+# The meter listens on its node's internal address; start_forward dials
+# localhost, so here it listens on every address.
 k -n system patch daemonset egress-meter --type=strategic -p \
-  '{"spec":{"template":{"spec":{"containers":[{"name":"egress-meter","imagePullPolicy":"IfNotPresent"}]}}}}' >/dev/null
+  '{"spec":{"template":{"spec":{"containers":[{"name":"egress-meter","imagePullPolicy":"IfNotPresent","env":[{"name":"BEX_EGRESS_METRICS_ADDR","value":":9091"}]}]}}}}' >/dev/null
 
 k -n default delete pod -l egress-gw-matrix --ignore-not-found --wait=true >/dev/null
 k -n "$BUILD_NS" delete pod -l egress-gw-matrix --ignore-not-found --wait=true >/dev/null 2>&1 || true

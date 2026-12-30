@@ -231,8 +231,10 @@ kubectl --context "$CONTEXT" kustomize "$ROOT/lego/operator/config/kv-sni-proxy"
 kubectl --context "$CONTEXT" -n system set image daemonset/egress-meter "egress-meter=${OPERATOR_IMAGE}"
 kubectl --context "$CONTEXT" -n system set image daemonset/pg-sni-proxy "pg-sni-proxy=${OPERATOR_IMAGE}"
 kubectl --context "$CONTEXT" -n system set image daemonset/kv-sni-proxy "kv-sni-proxy=${OPERATOR_IMAGE}"
+# The meter listens on its node's internal address; the port-forwards below dial
+# localhost, so here it listens on every address.
 kubectl --context "$CONTEXT" -n system patch daemonset egress-meter --type=strategic -p \
-  '{"spec":{"template":{"spec":{"nodeSelector":{"meter-test-enabled":"true"},"containers":[{"name":"egress-meter","imagePullPolicy":"IfNotPresent"}]}}}}'
+  '{"spec":{"template":{"spec":{"nodeSelector":{"meter-test-enabled":"true"},"containers":[{"name":"egress-meter","imagePullPolicy":"IfNotPresent","env":[{"name":"BEX_EGRESS_METRICS_ADDR","value":":9091"}]}]}}}}'
 kubectl --context "$CONTEXT" -n system patch daemonset pg-sni-proxy --type=strategic -p \
   '{"spec":{"template":{"spec":{"containers":[{"name":"pg-sni-proxy","imagePullPolicy":"IfNotPresent"}]}}}}'
 kubectl --context "$CONTEXT" -n system patch daemonset kv-sni-proxy --type=strategic -p \
