@@ -8322,6 +8322,30 @@ dashboards:
                  "legendFormat": "{{plan}}"
                 }
               ]
+            },
+            {
+             "id": 18,
+             "type": "timeseries",
+             "title": "HA Postgres node failover check: passes that cannot read the Leases",
+             "description": "Passes a second in which the operator could not read the Leases that show a dead node under an HA database. Above the red line for 15 minutes DatabaseNodeFailoverBlind warns: a node's failure then waits about 2 minutes for CloudNativePG's failover. No data is healthy: no pass has failed since the operator started, or no database has high availability.",
+             "gridPos": { "h": 8, "w": 24, "x": 0, "y": 72 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "ops",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.05 } ] }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum(rate(bex_database_node_failovers_total{job=\"bex-operator\",outcome=\"leases_unreadable\"}[2m]))",
+                 "legendFormat": "failed passes a second"
+                }
+              ]
             }
           ]
         }

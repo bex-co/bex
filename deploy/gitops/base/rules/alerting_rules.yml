@@ -2421,6 +2421,27 @@ groups:
           summary: "Postgres {{ $labels.namespace }}/{{ $labels.cnpg_io_cluster }} has a standby but has had no primary for 3 minutes"
           description: "The failover has not finished: writes fail, and nothing promotes the standby. Read where it stands: kubectl -n {{ $labels.namespace }} get cluster.postgresql.cnpg.io {{ $labels.cnpg_io_cluster }} -o jsonpath='{.status.phase} {.status.currentPrimary} {.status.targetPrimary}'. Do not delete the standby's Pod or volume: it may be the only copy left. Runbook: docs/runbooks/postgres-failover-stalled.md"
 
+      # bex's own failover of an HA database whose node dies (w6/510, ADR009
+      # § A node that hangs or loses its network) needs the Leases. A pass that
+      # cannot read them counts once: about one a second when the API server
+      # refuses, one in 5 s when it does not answer. After each, the check
+      # watches for 15 s before it may act, so at one in 20 s (0.05) it is
+      # blind most of the time. An API server leaving in a roll stopped the
+      # kubelets connected to it for up to 146 s (ADR009): three of them, even
+      # back to back, stay under 15 minutes. The window spans the 15 to 30 s
+      # without a sample when the operator restarts. ADR009 says why the other
+      # outcomes do not warn. No page: CloudNativePG still fails the database
+      # over.
+      - alert: DatabaseNodeFailoverBlind
+        expr: |
+          sum(rate(bex_database_node_failovers_total{job="bex-operator",outcome="leases_unreadable"}[2m])) > 0.05
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The operator cannot see a failed node under an HA database"
+          description: "For 15 minutes the operator has failed to read the Leases that show a dead node, so an HA database whose node dies now waits about 2 minutes for CloudNativePG's failover instead of about 30 s for bex's. The log has the error: {type=\"platform\", service=\"operator\"} |= \"the operator cannot read the Leases\". If it says forbidden, compare the live grants with lego/operator/config/node-leases/rbac.yaml (list, in kube-node-lease) and the ClusterRole's get on leases: kubectl auth can-i list leases.coordination.k8s.io -n kube-node-lease --as system:serviceaccount:bex-system:bex-controller-manager. If it timed out, look at the API servers. Runbook: docs/ADR009-postgresql-management.md#a-node-that-hangs-or-loses-its-network-w6m1094"
+
       # Per-MEMBER seal detection off the openbao per-pod telemetry
       # scrape (vault_core_unsealed=0 ⇒ sealed). Not readiness: a sealed
       # member is Running and not Ready, but so is one that fails for

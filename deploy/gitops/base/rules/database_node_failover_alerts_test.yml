@@ -1,0 +1,98 @@
+# w6/510: the node failover check of HA databases that cannot read the Leases
+# for 15 minutes warns, whether the API server refuses it or does not answer,
+# and an operator that restarts neither delays nor ends the warning. A
+# control-plane roll and the check's other outcomes do not warn. Samples are
+# 15 s apart, as Prometheus scrapes the operator. The series keeps its labels
+# over a restart, because Prometheus scrapes the operator's Service, and it
+# exists only once a pass has failed.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+tests:
+  # The Role in kube-node-lease is lost at 5m, the operator restarts at 40m,
+  # and the Role is back at 50m.
+  - name: a refused read warns after 15 minutes, across a restart, until the grant is back
+    interval: 15s
+    input_series:
+      - series: bex_database_node_failovers_total{job="bex-operator",instance="metrics:8080",outcome="leases_unreadable"}
+        values: _x20 7+15x139 _x2 4+15x37 559x80
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DatabaseNodeFailoverBlind
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: DatabaseNodeFailoverBlind
+        exp_alerts: &blind
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "The operator cannot see a failed node under an HA database"
+              description: "For 15 minutes the operator has failed to read the Leases that show a dead node, so an HA database whose node dies now waits about 2 minutes for CloudNativePG's failover instead of about 30 s for bex's. The log has the error: {type=\"platform\", service=\"operator\"} |= \"the operator cannot read the Leases\". If it says forbidden, compare the live grants with lego/operator/config/node-leases/rbac.yaml (list, in kube-node-lease) and the ClusterRole's get on leases: kubectl auth can-i list leases.coordination.k8s.io -n kube-node-lease --as system:serviceaccount:bex-system:bex-controller-manager. If it timed out, look at the API servers. Runbook: docs/ADR009-postgresql-management.md#a-node-that-hangs-or-loses-its-network-w6m1094"
+      - eval_time: 40m
+        alertname: DatabaseNodeFailoverBlind
+        exp_alerts: *blind
+      - eval_time: 41m
+        alertname: DatabaseNodeFailoverBlind
+        exp_alerts: *blind
+      - eval_time: 42m
+        alertname: DatabaseNodeFailoverBlind
+        exp_alerts: *blind
+      - eval_time: 50m
+        alertname: DatabaseNodeFailoverBlind
+        exp_alerts: *blind
+      - eval_time: 53m
+        alertname: DatabaseNodeFailoverBlind
+        exp_alerts: []
+
+  # Each pass waits 5 s for its answer, so a scrape sees three more. The
+  # operator restarts at 10m, before the 15 minutes are over.
+  - name: reads that time out warn too, and a restart does not start the 15 minutes again
+    interval: 15s
+    input_series:
+      - series: bex_database_node_failovers_total{job="bex-operator",instance="metrics:8080",outcome="leases_unreadable"}
+        values: 1+3x39 _x2 2+3x60
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="DatabaseNodeFailoverBlind",alertstate="firing"}[14m])
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS{alertname="DatabaseNodeFailoverBlind"}
+        eval_time: 17m
+        exp_samples:
+          - labels: ALERTS{alertname="DatabaseNodeFailoverBlind",alertstate="firing",severity="warning"}
+            value: 1
+
+  # Three API servers leave one after the other. Each stops every read for
+  # 150 s, the longest a roll has stopped a kubelet (146 s, ADR009), and the
+  # next follows a minute later. The second also costs the operator its
+  # election, so it restarts.
+  - name: a control-plane roll is seen and does not warn
+    interval: 15s
+    input_series:
+      - series: bex_database_node_failovers_total{job="bex-operator",instance="metrics:8080",outcome="leases_unreadable"}
+        values: _x20 5+15x9 140x3 155+15x4 _x2 8+15x3 53x3 68+15x9 203x160
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="DatabaseNodeFailoverBlind",alertstate="pending"}[50m]) > bool 5
+        eval_time: 50m
+        exp_samples:
+          - labels: '{alertname="DatabaseNodeFailoverBlind",alertstate="pending",severity="warning"}'
+            value: 1
+      - expr: count_over_time(ALERTS{alertname="DatabaseNodeFailoverBlind",alertstate="firing"}[50m])
+        eval_time: 50m
+        exp_samples: []
+
+  # One lost read a minute leaves the check most of its time. The outcomes of
+  # faults that it saw are no blindness, however many there are.
+  - name: a stray failed read and the check's other outcomes do not warn
+    interval: 15s
+    input_series:
+      - series: bex_database_node_failovers_total{job="bex-operator",instance="metrics:8080",outcome="leases_unreadable"}
+        values: 1x3 2x3 3x3 4x3 5x3 6x3 7x3 8x3 9x3 10x3 11x3 12x3 13x3 14x3 15x3 16x3 17x3 18x3 19x3 20x3 21x3 22x3 23x3 24x3 25x3 26x3 27x3 28x3 29x3 30x3
+      - series: bex_database_node_failovers_total{job="bex-operator",instance="metrics:8080",outcome="several_nodes_silent"}
+        values: 1+15x120
+      - series: bex_database_node_failovers_total{job="bex-operator",instance="metrics:8080",outcome="primary_answers"}
+        values: 1+15x120
+      - series: bex_database_node_failovers_total{job="bex-operator",instance="metrics:8080",outcome="started"}
+        values: 1+15x120
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="DatabaseNodeFailoverBlind"}[30m])
+        eval_time: 30m
+        exp_samples: []
