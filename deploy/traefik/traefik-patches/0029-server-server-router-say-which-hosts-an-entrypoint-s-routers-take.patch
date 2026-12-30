@@ -1,0 +1,291 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 10:43:53 -0800
+Subject: [PATCH] server, server/router: say which hosts an entrypoint's
+ routers take
+
+bex's Go server answers a request whose path ends in a cut-short escape (/100%)
+itself, since no handler here could read it, and Render's edge answers the host
+of such a request first: error 1001 or 1003 on port 80 for one it does not serve
+(bex w8-routine/584). Which hosts are served only the routers know.
+
+An entrypoint's server now asks them (patches/0050's Server.EdgeTakesHost): a
+host is taken when one of the entrypoint's routers takes a request for "/" of
+it, so the answer is the one a request for "/" gets. Only the routers' rules
+read the request, not its own path, and no middleware or service does.
+---
+ pkg/muxer/http/mux.go                 |  6 ++
+ pkg/server/edgehost_test.go           | 84 +++++++++++++++++++++++++++
+ pkg/server/router/edgeunknown_test.go | 57 ++++++++++++++++--
+ pkg/server/router/router.go           | 20 ++++++-
+ pkg/server/server_entrypoint_tcp.go   | 18 ++++++
+ 5 files changed, 178 insertions(+), 7 deletions(-)
+ create mode 100644 pkg/server/edgehost_test.go
+
+diff --git a/pkg/muxer/http/mux.go b/pkg/muxer/http/mux.go
+index 7bdbb87b..67eda2ee 100644
+--- a/pkg/muxer/http/mux.go
++++ b/pkg/muxer/http/mux.go
+@@ -65,6 +65,12 @@ func (m *Muxer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 	m.defaultHandler.ServeHTTP(rw, req)
+ }
+ 
++// Takes reports whether one of the routes takes req (bex w8-routine/584).
++func (m *Muxer) Takes(req *http.Request) bool {
++	req, err := withRoutingPath(req)
++	return err == nil && slices.ContainsFunc(m.routes, func(r *route) bool { return r.matchers.match(req) })
++}
++
+ // SetDefaultHandler sets the muxer default handler.
+ func (m *Muxer) SetDefaultHandler(handler http.Handler) {
+ 	m.defaultHandler = handler
+diff --git a/pkg/server/edgehost_test.go b/pkg/server/edgehost_test.go
+new file mode 100644
+index 00000000..aa97831a
+--- /dev/null
++++ b/pkg/server/edgehost_test.go
+@@ -0,0 +1,84 @@
++package server
++
++import (
++	"io"
++	"net"
++	"net/http"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/config/static"
++	"github.com/traefik/traefik/v3/pkg/middlewares/requestdecorator"
++	tcprouter "github.com/traefik/traefik/v3/pkg/server/router/tcp"
++)
++
++// edgeRoutes is an entrypoint's handler whose routes take app.example.
++type edgeRoutes struct {
++	http.Handler
++	asked *[]string
++}
++
++func (r edgeRoutes) TakesHost(req *http.Request) bool {
++	host := requestdecorator.GetCanonicalHost(req.Context())
++	*r.asked = append(*r.asked, req.Method+" "+host+req.URL.Path)
++	return host == "app.example"
++}
++
++// bex: an entrypoint's server asks its routes, in place of any handler, about
++// the host of a request whose path does not parse, and answers one none of them
++// takes as Render's edge does, with Cloudflare's error 1001 or 1003, where it
++// answers the host ahead of the escape its end cuts short (w8-routine/584).
++// Before a configuration came there are no routes to ask, and every host is
++// taken.
++func TestEntrypointAsksItsRoutesForAHost(t *testing.T) {
++	epConfig := &static.EntryPointsTransport{}
++	epConfig.SetDefaults()
++	entryPoint, err := NewTCPEntryPoint(t.Context(), "", &static.EntryPoint{
++		Address:          ":0",
++		Transport:        epConfig,
++		ForwardedHeaders: &static.ForwardedHeaders{},
++		HTTP2:            &static.HTTP2Config{},
++	}, nil, nil)
++	require.NoError(t, err)
++
++	handler := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(http.StatusTeapot) })
++	var asked []string
++	for _, step := range []struct {
++		name    string
++		handler http.Handler
++		want    map[string]string // by the request's target and host
++		asked   []string
++	}{
++		{"no routes to ask", handler, map[string]string{"/%e a.b": "400 400 Bad Request"}, nil},
++		{"routes", edgeRoutes{handler, &asked}, map[string]string{
++			"/%e App.example:81": "400 400 Bad Request",
++			"/a/%e a.b":          "409 error code: 1001\n",
++			"/%e 127.0.0.1":      "403 error code: 1003\n",
++			"/ a.b":              "418 ",
++		}, []string{"GET app.example/", "GET a.b/", "GET 127.0.0.1/"}},
++	} {
++		router, err := tcprouter.NewRouter(nil)
++		require.NoError(t, err)
++		router.SetHTTPHandler(step.handler)
++		conn, err := startEntrypoint(t, entryPoint, router)
++		require.NoError(t, err)
++		_ = conn.Close()
++
++		asked = nil
++		for request, want := range step.want {
++			target, host, _ := strings.Cut(request, " ")
++			conn, err := net.Dial("tcp", entryPoint.listener.Addr().String())
++			require.NoError(t, err)
++			_, err = conn.Write([]byte("GET " + target + " HTTP/1.0\r\nHost: " + host + "\r\n\r\n"))
++			require.NoError(t, err)
++			answer, err := io.ReadAll(conn)
++			require.NoError(t, err)
++			_ = conn.Close()
++			head, body, _ := strings.Cut(string(answer), "\r\n\r\n")
++			assert.Equal(t, want, strings.Fields(head)[1]+" "+body, "%s: %s", step.name, request)
++		}
++		assert.ElementsMatch(t, step.asked, asked, step.name)
++	}
++}
+diff --git a/pkg/server/router/edgeunknown_test.go b/pkg/server/router/edgeunknown_test.go
+index bef866d0..a5b1c857 100644
+--- a/pkg/server/router/edgeunknown_test.go
++++ b/pkg/server/router/edgeunknown_test.go
+@@ -16,6 +16,16 @@ import (
+ 	traefiktls "github.com/traefik/traefik/v3/pkg/tls"
+ )
+ 
++// edgeManager builds the handlers of conf's routers.
++func edgeManager(t *testing.T, conf *runtime.Configuration) *Manager {
++	t.Helper()
++	parser, err := httpmuxer.NewSyntaxParser()
++	require.NoError(t, err)
++	tlsManager := traefiktls.NewManager(nil)
++	tlsManager.UpdateConfigs(t.Context(), nil, map[string]traefiktls.Options{"default": {}}, nil)
++	return NewManager(conf, &mockServiceManager{}, &mockMiddlewareBuilder{}, nil, tlsManager, parser, []string{})
++}
++
+ // bex: a host that no router names, on an entrypoint with routers and on one
+ // with none, gets the answer Render's edge gives a host it does not serve, not
+ // "404 page not found" (w8-routine/577): over plain HTTP Cloudflare's error
+@@ -31,11 +41,7 @@ func TestUnknownHost(t *testing.T) {
+ 			"app": {Service: &dynamic.Service{LoadBalancer: &dynamic.ServersLoadBalancer{Servers: []dynamic.Server{{URL: "http://localhost:8080"}}}}},
+ 		},
+ 	}
+-	parser, err := httpmuxer.NewSyntaxParser()
+-	require.NoError(t, err)
+-	tlsManager := traefiktls.NewManager(nil)
+-	tlsManager.UpdateConfigs(t.Context(), nil, map[string]traefiktls.Options{"default": {}}, nil)
+-	manager := NewManager(conf, &mockServiceManager{}, &mockMiddlewareBuilder{}, nil, tlsManager, parser, []string{})
++	manager := edgeManager(t, conf)
+ 
+ 	for _, tls := range []bool{false, true} {
+ 		for entryPoint, handler := range manager.BuildHandlers(t.Context(), []string{"web", "empty"}, tls) {
+@@ -82,3 +88,44 @@ func TestUnknownHost(t *testing.T) {
+ 		}
+ 	}
+ }
++
++// bex: an entrypoint's handler says which hosts its routers take a request for
++// "/" of, those of the entrypoint and of TLS or not alone, and one with no router
++// takes none (w8-routine/584).
++func TestTakesHost(t *testing.T) {
++	router := func(entryPoint, rule string) *runtime.RouterInfo {
++		return &runtime.RouterInfo{Router: &dynamic.Router{EntryPoints: []string{entryPoint}, Rule: rule, Service: "app"}}
++	}
++	secure := router("web", "Host(`secure.example`)")
++	secure.TLS = &dynamic.RouterTLSConfig{}
++	manager := edgeManager(t, &runtime.Configuration{
++		Routers: map[string]*runtime.RouterInfo{
++			"wild":   router("web", "Host(`*.wild.example`)"),
++			"names":  router("web", "HostRegexp(`^.+\\.b\\.example$`)"),
++			"path":   router("web", "Host(`path.example`) && PathPrefix(`/a`)"),
++			"method": router("web", "Host(`get.example`) && Method(`GET`)"),
++			"secure": secure,
++			"other":  router("other", "Host(`other.example`)"),
++		},
++		Services: map[string]*runtime.ServiceInfo{
++			"app": {Service: &dynamic.Service{LoadBalancer: &dynamic.ServersLoadBalancer{Servers: []dynamic.Server{{URL: "http://localhost:8080"}}}}},
++		},
++	})
++	for _, tls := range []bool{false, true} {
++		handlers := manager.BuildHandlers(t.Context(), []string{"web", "empty"}, tls)
++		for host, want := range map[string]bool{
++			"x.wild.example": !tls, "X.wild.example.:81": !tls, "a.b.example": !tls, "get.example": !tls, "secure.example": tls,
++			"wild.example": false, "path.example": false, "other.example": false, "a.b": false, "127.0.0.1": false,
++		} {
++			for entryPoint, handler := range handlers {
++				req := httptest.NewRequest(http.MethodGet, "/", nil)
++				req.Host = host
++				taken := false
++				requestdecorator.New(nil).ServeHTTP(nil, req, func(_ http.ResponseWriter, req *http.Request) {
++					taken = handler.(interface{ TakesHost(req *http.Request) bool }).TakesHost(req)
++				})
++				assert.Equal(t, want && entryPoint == "web", taken, "%s, TLS %v: %s", entryPoint, tls, host)
++			}
++		}
++	}
++}
+diff --git a/pkg/server/router/router.go b/pkg/server/router/router.go
+index b1d032c7..6cf87261 100644
+--- a/pkg/server/router/router.go
++++ b/pkg/server/router/router.go
+@@ -170,6 +170,21 @@ func (m *Manager) ParseRouterTree() {
+ // HTTP (bex w8-routine/577).
+ var unknownHost = http.HandlerFunc(http.EdgeServeUnknownHost)
+ 
++// entryPointHandler is the handler of an entrypoint, with its routes, or nil for
++// one with none.
++type entryPointHandler struct {
++	http.Handler
++	routes *httpmuxer.Muxer
++}
++
++// TakesHost reports whether one of the entrypoint's routes takes the host of
++// req, a request for "/", which unknownHost answers otherwise. The entrypoint's
++// server asks it before it answers a request whose path does not parse (bex
++// w8-routine/584).
++func (h entryPointHandler) TakesHost(req *http.Request) bool {
++	return h.routes != nil && h.routes.Takes(req)
++}
++
+ // BuildHandlers Builds handler for all entry points.
+ func (m *Manager) BuildHandlers(rootCtx context.Context, entryPoints []string, tls bool) map[string]http.Handler {
+ 	entryPointHandlers := make(map[string]http.Handler)
+@@ -221,7 +236,7 @@ func (m *Manager) BuildHandlers(rootCtx context.Context, entryPoints []string, t
+ 			logger.Error().Err(err).Send()
+ 			continue
+ 		}
+-		entryPointHandlers[entryPointName] = defaultHandler
++		entryPointHandlers[entryPointName] = entryPointHandler{Handler: defaultHandler}
+ 	}
+ 
+ 	return entryPointHandlers
+@@ -297,7 +312,8 @@ func (m *Manager) buildEntryPointHandler(ctx context.Context, entryPointName str
+ 		return recovery.New(ctx, next)
+ 	})
+ 
+-	return chain.Then(muxer)
++	handler, err := chain.Then(muxer)
++	return entryPointHandler{Handler: handler, routes: muxer}, err
+ }
+ 
+ func (m *Manager) buildRouterHandler(ctx context.Context, entryPointName, routerName string, routerConfig *runtime.RouterInfo) (http.Handler, error) {
+diff --git a/pkg/server/server_entrypoint_tcp.go b/pkg/server/server_entrypoint_tcp.go
+index 2ce61319..be9b799f 100644
+--- a/pkg/server/server_entrypoint_tcp.go
++++ b/pkg/server/server_entrypoint_tcp.go
+@@ -742,6 +742,23 @@ type httpServer struct {
+ 	Switcher  *middlewares.HTTPHandlerSwitcher
+ }
+ 
++// takesHost reports whether one of the routes switcher holds takes a request for
++// "/" of req's host. net/http asks it about a request it answers itself, a
++// cut-short escape (/100%) say, since Render's edge answers the host first (bex
++// w8-routine/584). Only the routes' rules read req, whose own path may be none:
++// no handler does. A handler with no routes to ask takes every host.
++func takesHost(switcher *middlewares.HTTPHandlerSwitcher, decorator *requestdecorator.RequestDecorator, req *http.Request) bool {
++	routes, ok := switcher.GetHandler().(interface{ TakesHost(req *http.Request) bool })
++	if !ok {
++		return true
++	}
++	root := req.WithContext(req.Context())
++	root.URL = &url.URL{Path: "/"}
++	taken := false
++	decorator.ServeHTTP(nil, root, func(_ http.ResponseWriter, root *http.Request) { taken = routes.TakesHost(root) })
++	return taken
++}
++
+ func newHTTPServer(ctx context.Context, ln net.Listener, configuration *static.EntryPoint, withH2c bool, reqDecorator *requestdecorator.RequestDecorator) (*httpServer, error) {
+ 	if configuration.HTTP2.MaxConcurrentStreams < 0 {
+ 		return nil, errors.New("max concurrent streams value must be greater than or equal to zero")
+@@ -903,6 +920,7 @@ func newHTTPServer(ctx context.Context, ln net.Listener, configuration *static.E
+ 		IdleTimeout:         time.Duration(configuration.Transport.RespondingTimeouts.IdleTimeout),
+ 		ReadHeaderTimeout:   time.Duration(configuration.Transport.RespondingTimeouts.ReadHeaderTimeout),
+ 		ReadGapTimeout:      time.Duration(configuration.Transport.RespondingTimeouts.ReadGapTimeout),
++		EdgeTakesHost:       func(req *http.Request) bool { return takesHost(httpSwitcher, reqDecorator, req) },
+ 		MaxHeaderBytes:      configuration.HTTP.MaxHeaderBytes,
+ 		MaxHeaderValueCount: configuration.HTTP.MaxHeaderValueCount,
+ 		HTTP2: &http.HTTP2Config{

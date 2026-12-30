@@ -395,6 +395,15 @@
 # the client stayed. The kernel says what the client acknowledged, so one that
 # reads slowly keeps its connection (w8-routine/582).
 #
+# patches/0050-net-http-answer-the-host-of-a-request-with-a-cut-short-escape-first-and-give-that-escape-s-400-no-length-as-render-s-edge-does.patch
+# has the server ask the routes (Server.EdgeTakesHost) about the host of a
+# request it answers itself, so that on port 80 a cut-short escape or too many
+# header fields for a host the edge does not serve reads error 1001 or 1003, as
+# any other request for it does. It reads the host of an absolute-form target
+# whose path does not parse, gives the escape's plain-text 400 once the body has
+# come and with no length, and answers an address ahead of PURGE's 400
+# (w8-routine/584).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -595,6 +604,11 @@
 # HTTP/2 connection and patch 0009 the WebSockets it ends in a drain
 # (w8-routine/582).
 #
+# traefik-patches/0029-server-server-router-say-which-hosts-an-entrypoint-s-routers-take.patch
+# has an entrypoint's server ask its routers whether one takes a request for "/"
+# of a host, for patches/0050. Their rules alone read the request, no middleware
+# or service (w8-routine/584).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
@@ -654,9 +668,9 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
       git apply --check "$patch" && git apply "$patch" || { echo "$patch does not apply" >&2; exit 1; }; \
     done
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/ ./pkg/server/router/tcp/ ./pkg/server/service/ ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
+    go vet ./pkg/codecbudget/ ./pkg/muxer/http/ ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/ ./pkg/server/router/tcp/ ./pkg/server/service/ ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
     && go test ./pkg/codecbudget/ ./pkg/server/router/ ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
-    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestTLSConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown' ./pkg/server/ ./pkg/server/router/tcp/ \
+    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestTLSConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown|TestEntrypointAsksItsRoutesForAHost' ./pkg/server/ ./pkg/server/router/tcp/ \
     && go test -run 'ResponseGapTimeout|TestDisableHTTP2|TestKeepConnectionWhenSameConfiguration' ./pkg/server/service/
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
