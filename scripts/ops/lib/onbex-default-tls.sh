@@ -13,8 +13,11 @@ readonly ONBEX_TLS_MIN_VALIDITY_DAYS=14
 readonly ONBEX_TLS_MIN_VALIDITY_SECONDS=$((ONBEX_TLS_MIN_VALIDITY_DAYS * 86400))
 
 onbex_tls_certificate_details() {
-  printf '%s' "$1" | openssl x509 \
-    -noout -subject -issuer -dates -ext subjectAltName 2>/dev/null
+  printf '%s' "$1" | openssl x509 -noout -subject -issuer -dates 2>/dev/null
+  # Not -ext subjectAltName, which LibreSSL's x509 (macOS's /usr/bin/openssl)
+  # lacks: the SAN's header and value lines as -text prints them under both.
+  printf '%s' "$1" | openssl x509 -noout -text 2>/dev/null \
+    | sed -n 's/^ *//; /^X509v3 Subject Alternative Name:/{p;n;s/^ *//;p;}'
 }
 
 # onbex_tls_has_wildcard_san DETAILS [ZONE]: the leaf names exactly *.ZONE

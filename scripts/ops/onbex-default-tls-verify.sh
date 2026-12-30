@@ -27,8 +27,13 @@ done
 
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-if ! openssl s_client -connect "$address:443" -servername "$host" \
-  -verify_return_error -showcerts </dev/null >"$tmp/handshake" 2>"$tmp/handshake.err"; then
+# Written to pass under LibreSSL too, macOS's /usr/bin/openssl. Stdin is an
+# empty pipe, not </dev/null: macOS's poll() answers /dev/null with POLLNVAL,
+# and LibreSSL's s_client then prints "poll error" and exits 1 after a good
+# handshake. -verify 10 is there because LibreSSL's -verify_return_error aborts
+# on an untrusted chain only beside -verify.
+if ! printf '' | openssl s_client -connect "$address:443" -servername "$host" \
+  -verify 10 -verify_return_error -showcerts >"$tmp/handshake" 2>"$tmp/handshake.err"; then
   # OpenSSL names its failed lookup BIO_lookup_ex, LibreSSL getaddrinfo: no
   # record answered, as for *.onbex.run on 2026-12-30 (w22/182), so no
   # certificate was ever offered.
@@ -46,12 +51,16 @@ openssl x509 -in "$tmp/leaf.crt" -noout >/dev/null 2>&1 || {
   echo "error: $host returned no parseable leaf certificate" >&2
   exit 1
 }
-openssl x509 -in "$tmp/leaf.crt" -checkhost "$host" -noout >/dev/null 2>&1 || {
+leaf_certificate="$(<"$tmp/leaf.crt")"
+certificate_details="$(onbex_tls_certificate_details "$leaf_certificate")"
+# Not x509 -checkhost: LibreSSL has none, and OpenSSL 3.0's prints "does NOT
+# match" but exits 0. Matching the SAN by hand is sound only because the
+# hostname check at the top limits $host to one label under $zone, so a leaf
+# covers it with a SAN of exactly $host or *.$zone and nothing else.
+grep -Eiq "DNS:(${host//./\\.}|\\*\\.${zone//./\\.})([,[:space:]]|\$)" <<<"$certificate_details" || {
   echo "error: the fallback certificate does not cover $host" >&2
   exit 1
 }
-leaf_certificate="$(<"$tmp/leaf.crt")"
-certificate_details="$(onbex_tls_certificate_details "$leaf_certificate")"
 onbex_tls_has_wildcard_san "$certificate_details" "$zone" || {
   echo "error: $host is trusted but the fallback leaf lacks the exact *.$zone SAN" >&2
   exit 1
