@@ -1,0 +1,401 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 12:34:08 -0800
+Subject: [PATCH] net/http: leave the fragment of a request's target out, and
+ refuse a byte past ASCII in one, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A request target has no fragment, but a client that does not cut one off an
+address sends it, and Render's edge, Cloudflare, serves such a request: its
+front, nginx, reads the target up to the first "#", so /a?q=1#b is /a?q=1 for
+the app, port 80's redirect and every answer of the edge's own, over HTTP/1 and
+HTTP/2 alike. The fragment may hold a space, a "?" and any escape. The front
+answers its 400 page to a "#" with no path ahead of it (#a, *#, http://a.b#c)
+and to one that cuts an escape of the path short (/%4#a), and Cloudflare its
+empty 400 to a control byte in the fragment, as to one anywhere else in the
+target (go-httpbin.onrender.com and wc3v.onrender.com, 2026-12-30 20:21-20:36
+UTC, bex w8-routine/587, docs/render-artifacts/edge-headers.md § A target's
+fragment). That empty 400 answers a byte past ASCII anywhere in the target too,
+UTF-8 or not, which the same requests showed.
+
+Go parses a target with the "#" in its path or its query: Traefik answered the
+first with an empty 400 (denyFragment), so that no route's rule reads a path the
+app reads otherwise, and passed the second on. A byte past ASCII reached the
+app.
+
+httpcommon.EdgeTarget, which both servers read a target with before they parse
+it, now cuts the fragment, so no Handler sees a "#".
+---
+ src/net/http/edgeread.go                      |  2 +-
+ src/net/http/edgeread_test.go                 |  3 +
+ src/net/http/edgerefusal.go                   |  2 +-
+ src/net/http/edgerequest.go                   |  4 +-
+ src/net/http/edgerequest_test.go              | 61 +++++++++++++++++--
+ src/net/http/internal/http2/api.go            |  2 +-
+ src/net/http/internal/http2/edgevalue_test.go | 16 +++++
+ .../http/internal/httpcommon/edgetarget.go    | 45 ++++++++++----
+ .../internal/httpcommon/edgetarget_test.go    | 56 +++++++++++++++++
+ src/net/http/request.go                       |  2 +-
+ 10 files changed, 169 insertions(+), 24 deletions(-)
+ create mode 100644 src/net/http/internal/httpcommon/edgetarget_test.go
+
+diff --git a/src/net/http/edgeread.go b/src/net/http/edgeread.go
+index 1b8afa38..3f322634 100644
+--- a/src/net/http/edgeread.go
++++ b/src/net/http/edgeread.go
+@@ -56,7 +56,7 @@ type edgeUnread struct {
+ 	// refused is an HTTP/0.9 request the front refuses, any method but GET
+ 	// or a target it does not take: the 400 page alone.
+ 	refused bool
+-	// silent is an HTTP/0.9 request whose target holds a control byte, to
++	// silent is an HTTP/0.9 request whose target holds an EdgeBadByte, to
+ 	// which Cloudflare writes nothing at all over plain HTTP to a port
+ 	// other than an HTTPS one (bex w8-routine/m997).
+ 	silent bool
+diff --git a/src/net/http/edgeread_test.go b/src/net/http/edgeread_test.go
+index 62f6cce9..f953a6c7 100644
+--- a/src/net/http/edgeread_test.go
++++ b/src/net/http/edgeread_test.go
+@@ -215,10 +215,13 @@ func TestEdgeAnswersHTTP09Request(t *testing.T) {
+ 			{"GET / http/1.1\r\nHost: probe.onbex.co\r\n\r\n", page},
+ 			{"GET /a b\r\n", page},
+ 			{"GET /  \r\n", page},
++			{"GET /a#b c\r\n", page},
++			{"GET /a#%zz\r\n", page},
+ 			{"POST /\r\n", edgeBadRequestPage},
+ 			{"HEAD /\r\n", edgeBadRequestPage},
+ 			{"FOO /\r\n", edgeBadRequestPage},
+ 			{"GET /%zz\r\n", edgeBadRequestPage},
++			{"GET /%4#a\r\n", edgeBadRequestPage},
+ 			{"GET /a%00b\r\n", edgeBadRequestPage},
+ 			{"GET /../\r\n", edgeBadRequestPage},
+ 		} {
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index 953167ae..b6cff3a8 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -83,7 +83,7 @@ const (
+ // before the connection closes, as nginx does (edgeTeardown). A header
+ // field whose value held a control byte gets Cloudflare's empty 400, with
+ // neither Server nor Content-Type, after those and ahead of PURGE (bex
+-// w8-routine/516), as does a control byte in the target or a space in its
++// w8-routine/516), as does an EdgeBadByte in the target or a space in its
+ // query; the connection closes when the request declares a body. Ahead of
+ // that, once the front's refusals, TRACE's 405 and the plain-HTTP page are
+ // past, a transfer coding beside a Content-Length gets the front's 400 page
+diff --git a/src/net/http/edgerequest.go b/src/net/http/edgerequest.go
+index 0861b7bf..7096db9a 100644
+--- a/src/net/http/edgerequest.go
++++ b/src/net/http/edgerequest.go
+@@ -45,10 +45,10 @@ func edgeRequestLine(line string) (method, target, proto string, minor int, unre
+ 		}
+ 		switch {
+ 		case next == len(rest):
+-			// No version: HTTP/0.9, a control byte in its target read
++			// No version: HTTP/0.9, an EdgeBadByte in its target read
+ 			// as Cloudflare's front reads one.
+ 			target, _ := httpcommon.EdgeTarget(rest[:sp])
+-			return "", "", "", 0, &edgeUnread{http09: true, silent: strings.ContainsFunc(rest[:sp], httpcommon.EdgeControl),
++			return "", "", "", 0, &edgeUnread{http09: true, silent: strings.ContainsFunc(rest[:sp], httpcommon.EdgeBadByte),
+ 				refused: method != "GET" || !edgeHTTP09Target(target)}
+ 		case rest[next] == 'H':
+ 			minor, code := edgeVersion(rest[next:])
+diff --git a/src/net/http/edgerequest_test.go b/src/net/http/edgerequest_test.go
+index bb61c768..37724fbd 100644
+--- a/src/net/http/edgerequest_test.go
++++ b/src/net/http/edgerequest_test.go
+@@ -154,11 +154,11 @@ func TestEdgeRefusesRequestLineAsNginx(t *testing.T) {
+ 	}
+ }
+ 
+-// A space in the query or a control byte anywhere in the target gets
+-// Cloudflare's empty 400 once its front has read the request, on a
+-// connection it keeps, as a control byte in a header field's value does.
+-// An HTTP/0.9 request whose target holds a control byte gets nothing at all
+-// over plain HTTP, and its page elsewhere.
++// A space in the query, or a control byte or one past ASCII anywhere in the
++// target, its fragment included, gets Cloudflare's empty 400 once its front
++// has read the request, on a connection it keeps, as a control byte in a
++// header field's value does. An HTTP/0.9 request whose target holds such a
++// byte gets nothing at all over plain HTTP, and its page elsewhere.
+ func TestEdgeRefusesTargetAfterTheFront(t *testing.T) {
+ 	var mu sync.Mutex
+ 	var seen []edgeSeen
+@@ -171,6 +171,12 @@ func TestEdgeRefusesTargetAfterTheFront(t *testing.T) {
+ 			"GET /a\x01b HTTP/1.1",
+ 			"GET /a\x7fb HTTP/1.1",
+ 			"GET /a?x=\x1b HTTP/1.1",
++			"GET /é HTTP/1.1",
++			"GET /a?x=\xe9 HTTP/1.1",
++			"GET /a#\x01 HTTP/1.1",
++			"GET /a?x=1#b\xff HTTP/1.1",
++			"GET /a?x=1 y#b HTTP/1.1",
++			"GET /a\x80%4 HTTP/1.1",
+ 		} {
+ 			answers, bodies, got := edgeServe(t, l, addr, edgeRequestLine(line)+edgeRequestLine("GET /next HTTP/1.1", "Connection: close"), &mu, &seen)
+ 			if len(answers) != 2 || answers[0].StatusCode != 400 || bodies[0] != "" || answers[0].Close ||
+@@ -183,7 +189,7 @@ func TestEdgeRefusesTargetAfterTheFront(t *testing.T) {
+ 	for _, l := range edgeReadListeners {
+ 		addr := edgeReadServer(t, l, edgeEcho(&mu, &seen))
+ 		want := map[string]string{"plain HTTP": "", "plain HTTP to port 443": edgePlainHTTPPage, "TLS": edgeForbiddenPage}[l.name]
+-		for _, request := range []string{"GET /a\tb\r\n", "GET /headers\tHTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n"} {
++		for _, request := range []string{"GET /a\tb\r\n", "GET /é\r\n", "GET /a#\xe9\r\n", "GET /headers\tHTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n"} {
+ 			if answer, _, closed := edgeReadAll(t, l, addr, request, 10*time.Second); answer != want || !closed {
+ 				t.Errorf("%s: %q: %q, closed %v; want %q alone", l.name, request, answer, closed, want)
+ 			}
+@@ -191,6 +197,49 @@ func TestEdgeRefusesTargetAfterTheFront(t *testing.T) {
+ 	}
+ }
+ 
++// A request whose target has a fragment is served as the one without it,
++// whatever Cloudflare's front reads in the fragment, so no Handler sees a "#"
++// (bex w8-routine/587).
++func TestEdgeLeavesTheFragmentOut(t *testing.T) {
++	run(t, testEdgeLeavesTheFragmentOut, []testMode{http1Mode, https1Mode, http2Mode})
++}
++func testEdgeLeavesTheFragmentOut(t *testing.T, mode testMode) {
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
++		w.Header().Set("X-Seen", r.RequestURI+" "+r.URL.String())
++	}))
++	for target, want := range map[string]string{
++		"/a#b": "/a", "/a#": "/a", "/#": "/", "/#a": "/", "/a##b": "/a", "/a?q=1#b": "/a?q=1", "/a?q=1#b?c": "/a?q=1", "/a?#b": "/a?", "/a#?q=1": "/a",
++		"/a#/../x": "/a", "/a#%00": "/a", "/a#%zz": "/a", "/a#%4": "/a", "/a?q=%4#b": "/a?q=%4", "/a?q=%#b": "/a?q=%", "/%41#b": "/%41", "/a%23b#c": "/a%23b",
++		"/a#b c": "/a", "/a?q#b c": "/a?q", "/a b#c": "/a%20b", "//a#b": "//a",
++	} {
++		if mode != http2Mode {
++			res, _ := edgeDo(t, cst, "GET", cst.ts.URL+target, nil)
++			if got, want := res.Header.Get("X-Seen"), cst.ts.URL+want; got != want+" "+want {
++				t.Errorf("GET %s%s: %d, the Handler saw %q, want %q", cst.ts.URL, target, res.StatusCode, got, want)
++			}
++		}
++		if strings.HasPrefix(target, "//") {
++			continue // the client reads a host there
++		}
++		res, _ := edgeDo(t, cst, "GET", target, nil)
++		if got := res.Header.Get("X-Seen"); got != want+" "+want {
++			t.Errorf("GET %s: %d, the Handler saw %q, want %q", target, res.StatusCode, got, want)
++		}
++	}
++	// The front refuses these, for what stands beside the "#" or ahead of it.
++	for _, target := range []string{"/%#", "/a%4#", "/a%4#b", "/%e#a", "/a%#%41", "/%4#1", "/%zz#a", "/a%4?x#a"} {
++		res, body := edgeDo(t, cst, "GET", target, nil)
++		wantEdgeAnswer(t, mode, "GET "+target, res, body, false, false)
++	}
++	if mode == http2Mode {
++		return // its client sends no such :path
++	}
++	for _, target := range []string{"#a", "#", "#/a", "?a#b", "a#b", "a/#b", "*#", "http://a.example#", "http://a.example#a", "http://a.example#/a", "http://a.example?x/#a", "http#://a.example/", "http://#a", "http://a.example/%4#a"} {
++		res, body := edgeDo(t, cst, "GET", target, nil)
++		wantEdgeAnswer(t, mode, "GET "+target, res, body, false, false)
++	}
++}
++
+ // A body is framed as Cloudflare's front frames it: its first
+ // Transfer-Encoding field decides, "chunked" in any case is a chunked body,
+ // an HTTP/1.0 request's too, "identity" no transfer coding, and anything
+diff --git a/src/net/http/internal/http2/api.go b/src/net/http/internal/http2/api.go
+index 355f2069..a26df054 100644
+--- a/src/net/http/internal/http2/api.go
++++ b/src/net/http/internal/http2/api.go
+@@ -155,7 +155,7 @@ type ServerRequest struct {
+ 	// (bex, w8-routine/m993).
+ 	EdgeRefusal httpcommon.EdgeRefusal
+ 	// EdgeBadValue reports that a field's value holds a control byte, or
+-	// the :path one or a space in its query (bex, w8-routine/566).
++	// the :path an EdgeBadByte or a space in its query (bex, w8-routine/566).
+ 	EdgeBadValue bool
+ 	// EdgeBothLengths reports a transfer coding beside a Content-Length,
+ 	// which the edge answers in place of the Handler (bex, w8-routine/569).
+diff --git a/src/net/http/internal/http2/edgevalue_test.go b/src/net/http/internal/http2/edgevalue_test.go
+index adb57fae..2adae9cb 100644
+--- a/src/net/http/internal/http2/edgevalue_test.go
++++ b/src/net/http/internal/http2/edgevalue_test.go
+@@ -201,6 +201,8 @@ func testServerReadsFieldsAsRendersEdge(t *testing.T) {
+ 		{"a path above the root and cut short, then a reset", edgeFront, cat(method, scheme, host, h{":path", "/../a%", "X-Upper", "1"})},
+ 		{"a path cut short, then a reset", edgeReset, cat(method, scheme, host, h{":path", "/%e", "X-Upper", "1"})},
+ 		{"a control byte in the path, then a reset", edgeReset, cat(method, scheme, host, h{":path", "/a\x01", "X-Upper", "1"})},
++		{"a fragment, then a reset", edgeReset, cat(method, scheme, host, h{":path", "/x#%zz", "X-Upper", "1"})},
++		{"a fragment that cuts an escape short, then a reset", edgeFront, cat(method, scheme, host, h{":path", "/%e#a", "X-Upper", "1"})},
+ 		{"a scheme that is none, then a reset", edgeFront, cat(method, h{":scheme", "1x"}, host, path, h{"X-Upper", "1"})},
+ 		{"an authority that is none, then a reset", edgeFront, cat(method, scheme, h{":authority", "a b"}, path, h{"X-Upper", "1"})},
+ 		{"a Host that is none, then a reset", edgeFront, with("host", "a,b", "X-Upper", "1")},
+@@ -217,6 +219,18 @@ func testServerReadsFieldsAsRendersEdge(t *testing.T) {
+ 		{"a control byte, then a reset", edgeReset, with("x-v", ctl, "X-Upper", "1")},
+ 		{"a port that is none, then a reset", edgeReset, cat(method, scheme, h{":authority", "a.example:x"}, path, h{"X-Upper", "1"})},
+ 
++		// A target's fragment, and its bytes past ASCII (bex w8-routine/587).
++		{"a fragment alone", edgeFront, cat(method, scheme, host, h{":path", "#a"})},
++		{"an asterisk and a fragment", edgeFront, cat(method, scheme, host, h{":path", "*#"})},
++		{"a URL and a fragment", edgeFront, cat(method, scheme, host, h{":path", "https://a.example/x#a"})},
++		{"a fragment that cuts an escape short", edgeFront, cat(method, scheme, host, h{":path", "/%4#a"})},
++		{"a climb and a fragment, then a reset", edgeFront, cat(method, scheme, host, h{":path", "/../#a", "X-Upper", "1"})},
++		{"a control byte in a fragment", edgeEmpty, cat(method, scheme, host, h{":path", "/x#\x01"})},
++		{"a byte past ASCII in a fragment", edgeEmpty, cat(method, scheme, host, h{":path", "/x#é"})},
++		{"a byte past ASCII in the path", edgeEmpty, cat(method, scheme, host, h{":path", "/\xe9"})},
++		{"one in the query", edgeEmpty, cat(method, scheme, host, h{":path", "/x?é"})},
++		{"a NUL in a fragment", edgeReset, cat(method, scheme, host, h{":path", "/x#\x00"})},
++
+ 		// A host (bex w8-routine/573).
+ 		{"two names", edgeFront, cat(method, scheme, h{":authority", "a,b"}, path)},
+ 		{"a Host of two names beside an authority", edgeFront, with("host", "a,b")},
+@@ -299,6 +313,8 @@ func testServerReadsFieldsAsRendersEdge(t *testing.T) {
+ 		{"one whose value holds a control byte", with("x y", ctl), nil},
+ 		{"300 of one", with(many...), nil},
+ 		{"a path after a field", cat(method, scheme, host, h{"x-a", "1"}, path), http.Header{"X-A": {"1"}}},
++		{"a fragment", cat(method, scheme, host, h{":path", "/x#a b"}), nil},
++		{"a query and a fragment", cat(method, scheme, host, h{":path", "/x?q=%4#a?b"}), http.Header{"*": {"GET", "a.example", "/x?q=%4"}}},
+ 		{"every pseudo-header after a field", cat(h{"x-a", "1"}, good), http.Header{"X-A": {"1"}}},
+ 		{"the scheme foo", cat(method, h{":scheme", "foo"}, host, path), nil},
+ 		{"the scheme HTTPS", cat(method, h{":scheme", "HTTPS"}, host, path), nil},
+diff --git a/src/net/http/internal/httpcommon/edgetarget.go b/src/net/http/internal/httpcommon/edgetarget.go
+index d793d764..c2c4a6b8 100644
+--- a/src/net/http/internal/httpcommon/edgetarget.go
++++ b/src/net/http/internal/httpcommon/edgetarget.go
+@@ -9,9 +9,10 @@ import (
+ 	"strings"
+ )
+ 
+-// EdgeControl reports whether r is a control byte Cloudflare's front reads in
+-// a request, one but a NUL or a CR.
+-func EdgeControl(r rune) bool { return r < ' ' && r != 0 && r != '\r' || r == 0x7f }
++// EdgeBadByte reports whether r, in a target, is one Cloudflare's front reads
++// and Cloudflare then refuses: a control byte, but a NUL or a CR, which the
++// front refuses itself, or one past ASCII, UTF-8 or not (bex w8-routine/587).
++func EdgeBadByte(r rune) bool { return r < ' ' && r != 0 && r != '\r' || r >= 0x7f }
+ 
+ // EdgeTargetHost is the host an absolute-form target names, with its port, and
+ // reports whether Cloudflare's front reads target: a path, "*", or a scheme,
+@@ -27,23 +28,25 @@ func EdgeTargetHost(target string) (host string, ok bool) {
+ 	return host, ReadEdgeHost(host) != EdgeHostRefused
+ }
+ 
+-// EdgeTarget is target as Render's app receives it, a space in its path
+-// sent on as %20, and reports whether Cloudflare refuses it once its front
+-// has read it, with the empty 400 it gives a control byte in a header
+-// field's value: a space in the query, or a control byte anywhere. Such a
+-// byte is escaped too, so the target parses, and no Handler sees it (bex
+-// w8-routine/m997, and over HTTP/2 w8-routine/566).
++// EdgeTarget is target as Render's app receives it, with no fragment
++// (edgeFragment) and a space in its path sent on as %20, and reports whether
++// Cloudflare refuses it once its front has read it, with the empty 400 it
++// gives a control byte in a header field's value: a space in the query, or an
++// EdgeBadByte anywhere, the fragment included. Such a byte is escaped too, so
++// the target parses, and no Handler sees it (bex w8-routine/m997, and over
++// HTTP/2 w8-routine/566).
+ func EdgeTarget(target string) (string, bool) {
+-	if !strings.ContainsFunc(target, func(r rune) bool { return r == ' ' || EdgeControl(r) }) {
++	if !strings.ContainsFunc(target, func(r rune) bool { return r == ' ' || r == '#' || EdgeBadByte(r) }) {
+ 		return target, false
+ 	}
++	target, fragment := edgeFragment(target)
++	refused, query := strings.ContainsFunc(fragment, EdgeBadByte), false
+ 	var b strings.Builder
+-	refused, query := false, false
+ 	for i := 0; i < len(target); i++ {
+ 		switch c := target[i]; {
+ 		case c == ' ' && !query:
+ 			b.WriteString("%20")
+-		case c == ' ' || EdgeControl(rune(c)):
++		case c == ' ' || EdgeBadByte(rune(c)):
+ 			refused = true
+ 			b.WriteString("%" + strconv.FormatUint(uint64(c)|0x100, 16)[1:])
+ 		default:
+@@ -53,3 +56,21 @@ func EdgeTarget(target string) (string, bool) {
+ 	}
+ 	return b.String(), refused
+ }
++
++// edgeFragment cuts target at its first "#", since Cloudflare's front leaves the
++// fragment out (bex w8-routine/587). A target the front refuses stays whole, and
++// then does not parse or names no host: one with a NUL or a CR in its fragment,
++// with no path ahead of it ("#a", "http://a.b#c"), or whose "#" cuts an escape
++// of the path short ("/%4#a").
++func edgeFragment(target string) (read, fragment string) {
++	read, fragment, _ = strings.Cut(target, "#")
++	path := read
++	if !strings.HasPrefix(path, "/") {
++		_, path, _ = strings.Cut(path, "://")
++	}
++	if !strings.Contains(path, "/") || strings.ContainsAny(fragment, "\x00\r") ||
++		!strings.Contains(path, "?") && strings.Contains(path[max(len(path)-2, 0):], "%") {
++		return target, ""
++	}
++	return read, fragment
++}
+diff --git a/src/net/http/internal/httpcommon/edgetarget_test.go b/src/net/http/internal/httpcommon/edgetarget_test.go
+new file mode 100644
+index 00000000..7103227e
+--- /dev/null
++++ b/src/net/http/internal/httpcommon/edgetarget_test.go
+@@ -0,0 +1,56 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httpcommon
++
++import (
++	"net/url"
++	"testing"
++)
++
++// A target as Render's app receives it, and whether Cloudflare refuses it once
++// its front has read it (go-httpbin.onrender.com, 2026-12-30, bex
++// w8-routine/587).
++func TestEdgeTarget(t *testing.T) {
++	for _, tt := range []struct {
++		target, want string
++		refused      bool
++	}{
++		{"/a", "/a", false}, {"/a%23b", "/a%23b", false}, {"*", "*", false}, {"", "", false},
++		{"/a b?c", "/a%20b?c", false}, {"/a?b c", "/a?b%20c", true}, {"/a\t", "/a%09", true}, {"/a?\x7f", "/a?%7f", true},
++		{"/é", "/%c3%a9", true}, {"/a?\xe9", "/a?%e9", true}, {"/\x80%4", "/%80%4", true},
++
++		{"/#", "/", false}, {"/a#b", "/a", false}, {"/a##b", "/a", false}, {"/a?q=1#b?c", "/a?q=1", false}, {"/a#?b c", "/a", false}, {"/a b#c d", "/a%20b", false},
++		{"/a?b c#d", "/a?b%20c", true}, {"/a#\x01", "/a", true}, {"/a?b#\x7f", "/a?b", true}, {"/a#é", "/a", true},
++		{"/a?q=%#b", "/a?q=%", false}, {"/a?q=%4#b", "/a?q=%4", false}, {"/%41#b", "/%41", false}, {"/a#%", "/a", false},
++		{"https://a.b/#c", "https://a.b/", false}, {"x://a.b/c?d://#e", "x://a.b/c?d://", false},
++	} {
++		if got, refused := EdgeTarget(tt.target); got != tt.want || refused != tt.refused {
++			t.Errorf("%q: %q, refused %v; want %q, %v", tt.target, got, refused, tt.want, tt.refused)
++		}
++	}
++	// The front's own refusals stay such.
++	for _, target := range []string{"#", "#a", "#/a", "?a#b", "a#b", "a/#b", "*#", "*#a", "/%#", "/%4#", "/%e#a", "/a%#%41", "/%zz#a", "/%4#\x01", "/a#\x00", "/a#b\rc", "/a?b#\x00", "/\x00#a",
++		"https://a.b#", "https://a.b#c", "https://a.b#/c", "https://a.b?c/#d", "https://a.b/%4#c", "https#://a.b/", "https://#a", "https:#a", "https:/a#b"} {
++		got, _ := EdgeTarget(target)
++		if _, err := url.ParseRequestURI(got); err != nil && UnparsedTarget(got) == BadTarget {
++			continue
++		}
++		if _, ok := EdgeTargetHost(got); ok {
++			t.Errorf("%q: read as %q", target, got)
++		}
++	}
++}
++
++// Whether the front refuses a :path, by its path alone and not by its fragment.
++func TestEdgeRefusesPath(t *testing.T) {
++	for target, want := range map[string]bool{
++		"/": false, "/a#b": false, "/#/../": false, "/a#%zz": false, "/a#%00": false, "/..#/a": false, "/a?%zz#b": false, "/%e": false, "/é": false, "/a#\x01": false,
++		"": true, "#": true, "a#b": true, "*#": true, "/../#a": true, "/a/../../#b": true, "/%2e%2e/#x": true, "/%00#a": true, "/%zz#a": true, "/%e#a": true, "/%#": true, "/../%4": true,
++	} {
++		if got := EdgeRefusesPath(target); got != want {
++			t.Errorf("%q refused: %v, want %v", target, got, want)
++		}
++	}
++}
+diff --git a/src/net/http/request.go b/src/net/http/request.go
+index 4f1bd970..083176cf 100644
+--- a/src/net/http/request.go
++++ b/src/net/http/request.go
+@@ -355,7 +355,7 @@ type Request struct {
+ 	// edgeBadValue reports that a header field's value held a control
+ 	// byte, a field the server left out, so it answers the request as
+ 	// Cloudflare does in place of the Handler (bex, w8-routine/516), and
+-	// so does a control byte in the target or a space in its query (bex,
++	// so does an EdgeBadByte in the target or a space in its query (bex,
+ 	// w8-routine/m997).
+ 	edgeBadValue bool
+ 

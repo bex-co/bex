@@ -404,6 +404,12 @@
 # come and with no length, and answers an address ahead of PURGE's 400
 # (w8-routine/584).
 #
+# patches/0051-net-http-leave-the-fragment-of-a-target-out-and-refuse-a-byte-past-ascii-in-one-as-render-s-edge-does.patch
+# cuts a request's target at its first "#" before it is parsed, over HTTP/1 and
+# HTTP/2, so no handler or app sees a fragment, where Traefik answered /a#b with
+# an empty 400 and passed /a?q=1#b on; and answers a byte past ASCII in a target
+# with Cloudflare's empty 400, as a control byte in one (w8-routine/587).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
