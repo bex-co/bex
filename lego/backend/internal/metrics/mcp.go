@@ -57,9 +57,9 @@ type getMetricsArgs struct {
 	Quantiles           []float64 `json:"quantiles,omitempty" jsonschema:"http_latency percentiles 0..1 to read together — the percentile 'All' overlay (e.g. [0.5,0.9,0.99]); each returned series carries a quantile label so the overlaid percentiles stay distinct"`
 	Percentage          bool      `json:"percentage,omitempty" jsonschema:"report cpu_usage and memory_usage as a percentage of each instance's limit. Only applies to those two metric types; other types in the same call are read in their own units."`
 	// HTTPHost/HTTPPath are Render's spellings; Host/Path are legacy bex aliases.
-	HTTPHost string `json:"httpHost,omitempty" jsonschema:"filter http_requests/http_latency to one request Host — Render's MCP spelling; read from the request logs. Other metric types in the same call are read unfiltered"`
+	HTTPHost string `json:"httpHost,omitempty" jsonschema:"filter http_requests/http_latency to one request Host — Render's MCP spelling; read from the request logs. Needs the Pro plan: below it http_requests answers no series. Other metric types in the same call are read unfiltered"`
 	Host     string `json:"host,omitempty" jsonschema:"legacy bex alias of httpHost; ignored when httpHost is also set"`
-	HTTPPath string `json:"httpPath,omitempty" jsonschema:"filter http_requests/http_latency to one request Path (supports * wildcards such as /api/*) — Render's MCP spelling; read from the request logs. Other metric types in the same call are read unfiltered"`
+	HTTPPath string `json:"httpPath,omitempty" jsonschema:"filter http_requests/http_latency to one request Path (supports * wildcards such as /api/*) — Render's MCP spelling; read from the request logs. Needs the Pro plan: below it http_requests answers no series. Other metric types in the same call are read unfiltered"`
 	Path     string `json:"path,omitempty" jsonschema:"legacy bex alias of httpPath; ignored when httpPath is also set"`
 	// CPUUsageAggregationMethod is REST's aggregationMethod on the cpu read,
 	// which Render's own MCP server sends it to when the call names one
@@ -71,7 +71,7 @@ type getMetricsArgs struct {
 	// AggregateHTTPRequestCountsBy groups http_requests by statusCode or by
 	// request host (the host breakdown reads the request-log store). Like the
 	// cpu aggregation, it reaches that one read only (mcpReadScope).
-	AggregateHTTPRequestCountsBy string `json:"aggregateHttpRequestCountsBy,omitempty" jsonschema:"Field to aggregate http_requests by: host (one series per request host) or statusCode. When not specified, returns total request counts. Only applies to the http_requests metric type; other types in the same call are read unaggregated."`
+	AggregateHTTPRequestCountsBy string `json:"aggregateHttpRequestCountsBy,omitempty" jsonschema:"Field to aggregate http_requests by: host (one series per request host; below the Pro plan the total) or statusCode. When not specified, returns total request counts. Only applies to the http_requests metric type; other types in the same call are read unaggregated."`
 	// Instance is a bex extension (w5/m89, w34/m589): public instance ids from
 	// m87 (or raw pod names) for services and Key Value. Omit for all
 	// instances; unresolved ids yield an empty series, never a broaden. A
@@ -176,11 +176,6 @@ func groupsByHost(groupBy string) bool {
 	return groupBy == groupByHost || groupBy == groupByStatusHost
 }
 
-// groupsByStatus reports whether a breakdown has a status code axis.
-func groupsByStatus(groupBy string) bool {
-	return groupBy == groupByStatus || groupBy == groupByStatusHost
-}
-
 // requestGroupBy maps Render's MCP request-count breakdown,
 // `aggregateHttpRequestCountsBy` (`statusCode|host`), onto MetricQuery.GroupBy.
 // REST's `aggregateBy` maps onto the same values (parseRESTGroupBy), refused
@@ -234,9 +229,10 @@ type mcpReadScope struct {
 	hosts, paths   []string
 }
 
-// forMetric is q with the arguments that reach metric's read.
+// forMetric is q with the arguments that reach metric's read, which answers as
+// REST's.
 func (sc mcpReadScope) forMetric(q MetricQuery, metric string) MetricQuery {
-	q.Metric = metric
+	q.Metric, q.restAnswer = metric, true
 	q.AggregationMethod = ""
 	if metric == MetricCPU {
 		q.AggregationMethod = sc.cpuAggregation
@@ -575,7 +571,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				var series []MetricSeries
 				var data []renderMetricSeries
 				read := scope.forMetric(q, metricIDFor(metricType))
-				read.restAnswer = true
 				if metricType == renderActiveConnections {
 					series, err = s.activeConnections(ctx, read, id)
 				} else if read.Metric == MetricBandwidth {

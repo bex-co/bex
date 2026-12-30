@@ -506,7 +506,7 @@ func (s *Service) serveAuditLogs(w http.ResponseWriter, r *http.Request, id stri
 	}
 	events, err := read(filter)
 	if err != nil {
-		core.WriteErr(w, renderPlanRefusal(err))
+		core.WriteErr(w, core.RESTPlanRefusal(err, planRefusal))
 		return
 	}
 	if err := s.resolveActors(r.Context(), events); err != nil {
@@ -516,13 +516,6 @@ func (s *Service) serveAuditLogs(w http.ResponseWriter, r *http.Request, id stri
 	core.WriteJSON(w, http.StatusOK, toAuditLogList(events))
 }
 
-// renderPlanRefusal is the plan gate's refusal in Render's sentence (read
-// live 2026-12-27, w6/451), its code and params kept. GraphQL, the
-// dashboard's read, keeps bex's words, which name the plan to move to.
-func renderPlanRefusal(err error) error {
-	var coded *core.CodedError
-	if errors.As(err, &coded) && coded.Code == core.PlanFeatureRequiredCode {
-		return core.NewBadRequestError(coded.Code, "audit logs not available for this plan", coded.Params)
-	}
-	return err
-}
+// planRefusal is Render's REST refusal of the audit logs below Pro (read live
+// 2026-12-27, w6/451).
+const planRefusal = "audit logs not available for this plan"

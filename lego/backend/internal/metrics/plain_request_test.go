@@ -56,7 +56,7 @@ func plainService(t *testing.T, history *routerHistoryFake, hosts ...string) (*S
 		}
 		asked = append(asked, read)
 		labels := map[string]string{}
-		if groupsByStatus(req.GroupBy) {
+		if strings.Contains(req.GroupBy, groupByStatus) {
 			labels[sourceStatusCodeLabel] = "200"
 		}
 		if groupsByHost(req.GroupBy) {

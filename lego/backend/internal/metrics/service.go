@@ -225,6 +225,10 @@ type MetricQuery struct {
 	Hosts   []string
 	Paths   []string
 	GroupBy string // request group-by: "status" | "method" | "host" | "status,host" | "" (checkGroupBy)
+	// blankHost and blankPath mark a blank `host` or `path` a REST read names,
+	// which Hosts and Paths leave out. They count below Pro alone
+	// (requestFiltersInPlan, w6/502).
+	blankHost, blankPath bool
 	// Instances selects public instance ids (m87) for cpu/memory and their
 	// limit series. Empty means all instances. Oversized/blank values error;
 	// unresolved selectors yield an empty result rather than broadening (w5/m89).
@@ -883,10 +887,11 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 			return nil, err
 		}
 	}
-	if err := s.requireRequestFilters(ctx, app.Labels[core.LabelTenant], q); err != nil {
+	q, none, err := s.requestFiltersInPlan(ctx, app.Labels[core.LabelTenant], q)
+	if err != nil {
 		return nil, err
 	}
-	if q.statusCodeMatchesNone || q.nanQuantilesOnly() || q.restAnswer && q.Metric == MetricInstanceCount && instancesNotCounted(app.Spec.Type) {
+	if none || q.statusCodeMatchesNone || q.nanQuantilesOnly() || q.restAnswer && q.Metric == MetricInstanceCount && instancesNotCounted(app.Spec.Type) {
 		return []MetricSeries{}, nil
 	}
 	// Nothing an App owns predates it: a service recreated under a deleted
@@ -1004,18 +1009,30 @@ func checkMetricFilters(q MetricQuery) (MetricQuery, error) {
 	return q, checkInstanceFilter(q.Metric, q.Instances)
 }
 
-// requireRequestFilters refuses, below Pro, a read whose filters
-// checkMetricFilters has normalized and that narrows requests to a host or a
-// path or breaks them down by host (w37/m924). A status-code filter and a
-// status or method breakdown stay open on every plan, as do the filter
-// value reads (MetricsFilters, PathFilterSuggestions). A plain read asked for
-// no host: it leaves the label out below Pro (plainRequestMetric).
-func (s *Service) requireRequestFilters(ctx context.Context, workspace string, q MetricQuery) error {
-	byHost := groupsByHost(q.GroupBy) && q.plain == nil
-	if len(q.Hosts) == 0 && len(q.Paths) == 0 && !byHost {
-		return nil
+// requestFiltersInPlan is q, its filters normalized (checkMetricFilters), as
+// the workspace's plan answers it. Requests narrowed to a host or a path, or
+// broken down by host, are Pro and higher (w37/m924). Below Pro GraphQL
+// refuses them, and REST and MCP get_metrics answer as Render's REST does
+// (read live 2026-12-30, w6/502), whose requests then name no host or path:
+// no filter keeps one (none) but a blank host, which keeps them all, and a
+// breakdown by host is by its other value alone. A status-code filter and a
+// status or method breakdown are open on every plan, as are the filter value
+// reads (MetricsFilters, PathFilterSuggestions).
+func (s *Service) requestFiltersInPlan(ctx context.Context, workspace string, q MetricQuery) (_ MetricQuery, none bool, err error) {
+	byPath := len(q.Paths) > 0 || q.blankPath && q.Metric == MetricHTTPRequests
+	if len(q.Hosts) == 0 && !byPath && !groupsByHost(q.GroupBy) {
+		return q, false, nil
 	}
-	return s.RequirePlanFeature(ctx, workspace, core.FeatureRequestFilters)
+	plan, ok, err := s.WorkspacePlanOf(ctx, workspace)
+	if err != nil || !ok || core.PlanAllows(plan, core.FeatureRequestFilters) {
+		return q, false, err
+	}
+	if !q.restAnswer {
+		return q, false, core.NewPlanFeatureError("", plan, core.FeatureRequestFilters)
+	}
+	none = byPath || len(q.Hosts) > 0 && !q.blankHost
+	q.Hosts = nil
+	return q.withoutHost(), none, nil
 }
 
 // dropPointsBefore removes the points timestamped before an App's creation and

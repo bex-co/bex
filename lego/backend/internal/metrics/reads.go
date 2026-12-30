@@ -69,12 +69,11 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggre
 	if err := checkFanOut(len(resolved.IDs), 1); err != nil {
 		return nil, err
 	}
-	q.reads = len(resolved.IDs)
+	q.reads, q.restAnswer = len(resolved.IDs), true
 	if len(resolved.IDs) == 0 {
 		return nil, s.checkEmptyMetricRead(ctx, resolved.WorkspaceID, q)
 	}
 	skip := skipsUnreadable(resolved, scope)
-	q.restAnswer = true
 	var all []MetricSeries
 	var services []string
 	var reads [][]MetricSeries

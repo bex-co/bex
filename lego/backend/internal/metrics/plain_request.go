@@ -138,21 +138,13 @@ func (q MetricQuery) hostLines() int {
 
 // plainRequestMetric reads one of a plain read's breakdowns (plainBreakdowns).
 // One by host has Loki scan at most its share of maxHostLines, and is refused
-// past it (errTooManyHostLines). Below Pro, whose requests cannot be broken
-// down by host (requireRequestFilters), the series carry no host, as on
-// Render's Hobby. Nor do they while the log store does not answer.
+// past it (errTooManyHostLines). The series carry no host below Pro
+// (requestFiltersInPlan), nor while the log store does not answer.
 func (s *Service) plainRequestMetric(ctx context.Context, q MetricQuery, app *appv1alpha1.App) ([]MetricSeries, error) {
 	if !groupsByHost(q.GroupBy) {
 		return s.requestMetric(ctx, q, app)
 	}
 	hostless := q.withoutHost()
-	if err := s.RequirePlanFeature(ctx, app.Labels[core.LabelTenant], core.FeatureRequestFilters); err != nil {
-		var coded *core.CodedError
-		if errors.As(err, &coded) && coded.Code == core.PlanFeatureRequiredCode {
-			return s.requestMetric(ctx, hostless, app)
-		}
-		return nil, err
-	}
 	q.plain.once.Do(func() { q.plain.onlyHost = s.onlyHost(ctx, app, q.Start) })
 	if host := q.plain.onlyHost; host != "" {
 		series, err := s.requestMetric(ctx, hostless, app)
@@ -170,11 +162,12 @@ func (s *Service) plainRequestMetric(ctx context.Context, q MetricQuery, app *ap
 	return s.counterRequestMetric(ctx, hostless, app)
 }
 
-// withoutHost is q, a breakdown by host, broken down by its other value alone.
+// withoutHost is q, a breakdown by host broken down by its other value alone.
 func (q MetricQuery) withoutHost() MetricQuery {
-	if groupsByStatus(q.GroupBy) {
+	switch q.GroupBy {
+	case groupByStatusHost:
 		q.GroupBy = groupByStatus
-	} else {
+	case groupByHost:
 		q.GroupBy = ""
 	}
 	return q

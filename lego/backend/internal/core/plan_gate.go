@@ -18,6 +18,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -182,6 +183,18 @@ func planFeatureRefusal(field, plan string, feature PlanFeature) (string, map[st
 		params["field"] = field
 	}
 	return msg, params
+}
+
+// RESTPlanRefusal is err, the refusal of a feature the workspace plan does not
+// include, in sentence, Render's REST words for it, with its code and params.
+// Any other err is as it was. GraphQL keeps PlanFeatureMessage, which names
+// the plan to move to.
+func RESTPlanRefusal(err error, sentence string) error {
+	var coded *CodedError
+	if errors.As(err, &coded) && coded.Code == PlanFeatureRequiredCode {
+		return NewBadRequestError(coded.Code, sentence, coded.Params)
+	}
+	return err
 }
 
 // PlanAllows reports whether plan includes feature. An unknown plan is treated

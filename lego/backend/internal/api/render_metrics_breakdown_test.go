@@ -85,8 +85,10 @@ func requestLogOf(at time.Time, lines map[string][]requestLine) metrics.RequestM
 // without aggregateBy, read live 2026-12-28 with the reference account's
 // Render CLI login, read-only: with none, a series for each host and status
 // code, labelled with both and the resource; a breakdown, what it names alone,
-// two services' lines together. A Hobby workspace's carry no host, and a path
-// filter leaves the host alone.
+// two services' lines together. A path filter leaves the host alone. A Hobby
+// workspace's requests name no host or path (read live 2026-12-30, w6/502): a
+// breakdown by host is by its other value alone, no filter keeps one but a
+// blank host, and http-latency is refused.
 func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 	const web, other = "srv-aaaaaaaaaaaaaaaaaaaa", "srv-bbbbbbbbbbbbbbbbbbbb"
 	now := currentHour()
@@ -131,7 +133,12 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		return strings.Join(out, "\n")
 	}
 	pro, proServer := server(store.PlanPro, requestLog)
-	hobby, hobbyServer := server(store.PlanHobby, requestLog)
+	hobby, hobbyServer := server(store.PlanHobby, func(ctx context.Context, req metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
+		if len(req.Hosts) > 0 || len(req.Paths) > 0 || strings.Contains(req.GroupBy, "host") {
+			t.Errorf("below Pro the log was read by host or path: %+v", req)
+		}
+		return requestLog(ctx, req)
+	})
 	logDown, _ := server(store.PlanPro, func(context.Context, metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
 		return nil, errors.New("loki: status 503")
 	})
@@ -158,6 +165,7 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 	}
 	hostless := []string{"resource=" + web + " statusCode=200 = 4", "resource=" + web + " statusCode=301 = 1", "resource=" + web + " statusCode=503 = 1"}
 	byStatus := []string{"statusCode=200 = 4", "statusCode=301 = 1", "statusCode=503 = 1"}
+	total := []string{" = 6"}
 	byHost := []string{"host=web.example.com = 4", "host=www.example.com = 2"}
 	for _, tc := range []struct {
 		name string
@@ -175,6 +183,17 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		{"plain with a path", pro, "http-requests?path=/&resource=" + web, []string{"host=web.example.com resource=" + web + " = 4", "host=www.example.com resource=" + web + " = 2"}},
 		{"plain below Pro", hobby, "http-requests?resource=" + web, hostless},
 		{"by status code below Pro", hobby, "http-requests?aggregateBy=statusCode&resource=" + web, byStatus},
+		{"by host below Pro", hobby, "http-requests?aggregateBy=host&resource=" + web, total},
+		{"by host of two below Pro", hobby, "http-requests?aggregateBy=host&resource=" + web + "&resource=" + other, []string{" = 11"}},
+		{"by both below Pro", hobby, "http-requests?aggregateBy=host&aggregateBy=statusCode&resource=" + web, byStatus},
+		{"of a host below Pro", hobby, "http-requests?host=web.example.com&resource=" + web, nil},
+		{"of a host and status code below Pro", hobby, "http-requests?host=web.example.com&statusCode=200&resource=" + web, nil},
+		{"of a host by host below Pro", hobby, "http-requests?host=web.example.com&aggregateBy=host&resource=" + web, nil},
+		{"of a path below Pro", hobby, "http-requests?path=/&resource=" + web, nil},
+		{"of a path by status code below Pro", hobby, "http-requests?path=/*&aggregateBy=statusCode&resource=" + web, nil},
+		{"of a blank host below Pro", hobby, "http-requests?host=&resource=" + web, hostless},
+		{"of a blank host and another below Pro", hobby, "http-requests?host=&host=web.example.com&resource=" + web, hostless},
+		{"of a blank path below Pro", hobby, "http-requests?path=&resource=" + web, nil},
 		// Traefik's counter answers in the log's place, and has no host.
 		{"plain with the log store down", logDown, "http-requests?resource=" + web, hostless},
 
@@ -200,6 +219,21 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		check(tc.name+": GET "+tc.read, onREST(tc.h, tc.read), tc.want...)
 	}
 
+	// Below Pro http-latency is refused in Render's words, whatever it names,
+	// beside bex's params.
+	for _, query := range []string{"", "&host=web.example.com", "&path=/", "&aggregateBy=host", "&aggregationMethod=AVG"} {
+		read := "/v1/metrics/http-latency?quantile=0.5&resource=" + web + query
+		rec := do(t, hobby, http.MethodGet, read, testToken, "")
+		var got struct {
+			Message string
+			Params  map[string]string
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusBadRequest ||
+			got.Message != "query is not allowed for plan: Hobby" || got.Params["feature"] != "latencyMetrics" {
+			t.Errorf("GET %s below Pro = %d %s, want Render's plan refusal", read, rec.Code, rec.Body)
+		}
+	}
+
 	// MCP get_metrics relays REST's series.
 	person := core.Identity{Subject: "client-1", Method: core.MethodSession, Human: true}
 	for _, tc := range []struct {
@@ -211,6 +245,9 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "statusCode"}, byStatus},
 		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}, byHost},
 		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}}, hostless},
+		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}, total},
+		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}, "httpHost": "web.example.com"}, nil},
+		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}, "httpPath": "/*"}, nil},
 	} {
 		tc.args["resourceId"] = web
 		failed, body := callResult(t, mcpSessionIdentity(t, tc.srv, person), "get_metrics", tc.args)
@@ -237,5 +274,12 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 			t.Fatalf("GraphQL %s = %s, want its series", query, rec.Body)
 		}
 		check("GraphQL "+query, render(got.Data.Metrics.Series), want...)
+	}
+	// Below Pro it refuses what the dashboard then disables.
+	for _, query := range []string{`aggregateBy: ["HOST"], filters: [%s]`, `filters: [%s, {field: "HOST", values: ["web.example.com"]}]`, `filters: [%s, {field: "PATH", values: ["/*"]}]`} {
+		body, _ := json.Marshal(map[string]string{"query": `{ metrics(query: {name: "HTTP_REQUESTS", ` + fmt.Sprintf(query, `{field: "RESOURCE", values: ["`+web+`"]}`) + `}) { series { unit } } }`})
+		if rec := do(t, hobby, http.MethodPost, "/graphql", testToken, string(body)); !strings.Contains(rec.Body.String(), core.PlanFeatureRequiredCode) {
+			t.Errorf("GraphQL %s below Pro = %s, want PLAN_FEATURE_REQUIRED", query, rec.Body)
+		}
 	}
 }

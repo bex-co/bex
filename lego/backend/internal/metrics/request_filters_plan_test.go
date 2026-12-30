@@ -19,7 +19,6 @@ package metrics
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -35,9 +34,11 @@ import (
 // w37/m924: Render makes filtering request metrics by host or path, and
 // grouping them by host, Pro-and-higher features
 // (render.com/docs/service-metrics; its dashboard disables Host, Path and
-// Group by Host below Pro). Every surface refuses them on Hobby with
-// PLAN_FEATURE_REQUIRED requestFilters, whether the scope names the service,
-// a project holding it or an empty project; status-code filters and the other
+// Group by Host below Pro). On Hobby GraphQL, the dashboard's read, refuses
+// them with PLAN_FEATURE_REQUIRED requestFilters, and REST and MCP answer as
+// Render's REST does (w6/502): a filter keeps no request, so nothing is read,
+// and a breakdown by host is the total. The scope may name the service, a
+// project holding it or an empty project. Status-code filters and the other
 // breakdowns stay open, and Pro is unchanged.
 
 const requestFiltersRefusal = "bad request: request metrics by host or path require the Pro plan or higher; this workspace is on Hobby"
@@ -66,23 +67,25 @@ func planScopeService(plan string, empty bool, reads *int) *Service {
 
 func TestRequestFiltersFollowThePlan(t *testing.T) {
 	gated := map[string]refusal{
+		"GraphQL HOST":        gqlRefusal(`{ metrics(query: {name: "HTTP_REQUESTS", filters: [%s, {field: "HOST", values: ["web.onbex.co"]}]}) { series { unit } } }`),
+		"GraphQL PATH":        gqlRefusal(`{ metrics(query: {name: "HTTP_REQUESTS", filters: [%s, {field: "PATH", values: ["/api/*"]}]}) { series { unit } } }`),
+		"GraphQL aggregateBy": gqlRefusal(`{ metrics(query: {name: "HTTP_REQUESTS", aggregateBy: ["HOST"], filters: [%s]}) { series { unit } } }`),
+	}
+	empty := map[string]refusal{
 		"REST host":              restRefusal("/v1/metrics/http-requests", "host=web.onbex.co"),
 		"REST path":              restRefusal("/v1/metrics/http-requests", "path=/api/*"),
-		"REST aggregateBy host":  restRefusal("/v1/metrics/http-requests", "aggregateBy=host"),
-		"GraphQL HOST":           gqlRefusal(`{ metrics(query: {name: "HTTP_REQUESTS", filters: [%s, {field: "HOST", values: ["web.onbex.co"]}]}) { series { unit } } }`),
-		"GraphQL PATH":           gqlRefusal(`{ metrics(query: {name: "HTTP_REQUESTS", filters: [%s, {field: "PATH", values: ["/api/*"]}]}) { series { unit } } }`),
-		"GraphQL aggregateBy":    gqlRefusal(`{ metrics(query: {name: "HTTP_REQUESTS", aggregateBy: ["HOST"], filters: [%s]}) { series { unit } } }`),
+		"REST host beside codes": restRefusal("/v1/metrics/http-requests", "statusCode=500&host=web.onbex.co"),
 		"MCP httpHost":           mcpRefusal(map[string]any{"metricTypes": []string{"http_request_count"}, "httpHost": "web.onbex.co"}),
 		"MCP httpPath":           mcpRefusal(map[string]any{"metricTypes": []string{"http_request_count"}, "httpPath": "/api/*"}),
-		"MCP aggregate by host":  mcpRefusal(map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}),
-		"REST host beside codes": restRefusal("/v1/metrics/http-requests", "statusCode=500&host=web.onbex.co"),
 	}
 	open := map[string]refusal{
 		"REST statusCode":               restRefusal("/v1/metrics/http-requests", "statusCode=500"),
+		"REST aggregateBy host":         restRefusal("/v1/metrics/http-requests", "aggregateBy=host"),
 		"REST aggregateBy statusCode":   restRefusal("/v1/metrics/http-requests", "aggregateBy=statusCode"),
 		"REST blank host and path":      restRefusal("/v1/metrics/http-requests", "host=&path="),
 		"GraphQL STATUS_CODE":           gqlRefusal(`{ metrics(query: {name: "HTTP_REQUESTS", filters: [%s, {field: "STATUS_CODE", values: ["500"]}]}) { series { unit } } }`),
 		"GraphQL aggregateBy METHOD":    gqlRefusal(`{ metrics(query: {name: "HTTP_REQUESTS", aggregateBy: ["METHOD"], filters: [%s]}) { series { unit } } }`),
+		"MCP aggregate by host":         mcpRefusal(map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}),
 		"MCP aggregate by statusCode":   mcpRefusal(map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "statusCode"}),
 		"REST filters/path":             restRefusal("/v1/metrics/filters/path", "path=/api/*&host=web.onbex.co"),
 		"GraphQL metricsFilters HOST":   gqlRefusal(`{ metricsFilters(query: {type: "HTTP", filters: [%s], outputFilters: ["HOST"]}) { values { field } } }`),
@@ -102,6 +105,15 @@ func TestRequestFiltersFollowThePlan(t *testing.T) {
 					t.Errorf("Pro %s refused with %q", name, got)
 				}
 			}
+			for name, probe := range empty {
+				reads := 0
+				if got := probe(t, planScopeService("hobby", scope.empty, &reads), i); got != "" || reads != 0 {
+					t.Errorf("Hobby %s = %q and reached a request source %d times, want an answer of nothing read", name, got, reads)
+				}
+				if got := probe(t, planScopeService("pro", scope.empty, &reads), i); got != "" || !scope.empty && reads == 0 {
+					t.Errorf("Pro %s = %q and reached a request source %d times, want its read", name, got, reads)
+				}
+			}
 			for name, probe := range open {
 				reads := 0
 				if got := probe(t, planScopeService("hobby", scope.empty, &reads), i); got != "" {
@@ -112,25 +124,10 @@ func TestRequestFiltersFollowThePlan(t *testing.T) {
 	}
 }
 
-// The refusal is the coded one each surface gives every plan gate: REST's
-// code and params, GraphQL's error and MCP's code prefix.
+// The refusal is the coded one GraphQL gives every plan gate.
 func TestRequestFiltersRefusalIsCoded(t *testing.T) {
 	reads := 0
-	svc := planScopeService("hobby", false, &reads)
-
-	rec := serveREST(svc, "/v1/metrics/http-requests?resource=web&path=/api/*")
-	var body struct {
-		Code    string         `json:"code"`
-		Message string         `json:"message"`
-		Params  map[string]any `json:"params"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusBadRequest ||
-		body.Code != core.PlanFeatureRequiredCode || body.Message != requestFiltersRefusal ||
-		body.Params["feature"] != "requestFilters" || body.Params["plan"] != "hobby" || body.Params["requiredPlan"] != "pro" {
-		t.Errorf("REST = %d %s, want 400 PLAN_FEATURE_REQUIRED requestFilters", rec.Code, rec.Body)
-	}
-
-	schema, err := gqlSchema(svc)
+	schema, err := gqlSchema(planScopeService("hobby", false, &reads))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,12 +136,6 @@ func TestRequestFiltersRefusalIsCoded(t *testing.T) {
 	if len(res.Errors) != 1 || res.Errors[0].Message != requestFiltersRefusal ||
 		res.Errors[0].Extensions["code"] != core.PlanFeatureRequiredCode || res.Errors[0].Extensions["feature"] != "requestFilters" {
 		t.Errorf("GraphQL = %+v, want PLAN_FEATURE_REQUIRED requestFilters", res.Errors)
-	}
-
-	call, err := mcpSession(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics",
-		Arguments: map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage", "http_request_count"}, "httpHost": "web.onbex.co"}})
-	if err != nil || !call.IsError || !strings.HasPrefix(rendertest.MCPText(t, call), core.PlanFeatureRequiredCode) {
-		t.Errorf("MCP = %v %q, want the whole call refused with PLAN_FEATURE_REQUIRED", err, rendertest.MCPText(t, call))
 	}
 	if reads != 0 {
 		t.Errorf("a refused read reached a request source %d times", reads)

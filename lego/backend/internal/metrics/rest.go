@@ -90,11 +90,12 @@ var datastoreMetricPaths = map[string]string{
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// Every route is a read, and its lookups of a service share the Lists
 	// in flight and list it once for the whole read (core.AppLookups). Each
-	// answers a region outside Render's in Render's words.
+	// answers a region outside Render's, and a plan gate, in Render's words.
 	handle := func(path string, read func(*http.Request) (any, error)) {
 		mux.HandleFunc("GET /v1/metrics/"+path, core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 			res, err := read(r.WithContext(core.WithAppLookups(r.Context(), &s.appLookups)))
-			return res, savedsearch.RESTUnknownRegion(restInstancesTooLong(err))
+			err = core.RESTPlanRefusal(restInstancesTooLong(err), hobbyRefusal)
+			return res, savedsearch.RESTUnknownRegion(err)
 		}))
 	}
 	for seg, metric := range metricPaths {
@@ -132,6 +133,10 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// Render's hourly bandwidth by traffic source (w8/190, bandwidth_sources.go).
 	handle("bandwidth-sources", s.bandwidthSources)
 }
+
+// hobbyRefusal is Render's REST refusal of http-latency below Pro, which is on
+// Hobby (read live 2026-12-30, w6/502).
+const hobbyRefusal = "query is not allowed for plan: Hobby"
 
 // metricScopeFromQuery is Render's resource/project/environment/region scope,
 // with `service` an alias of `resource` (namedByBoth is what a read of both
@@ -995,11 +1000,12 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 	q := MetricQuery{
 		StatusCodes:           statusCodes,
 		statusCodeMatchesNone: statusNone,
-		// host/path are parsed only so Metrics can refuse them (see MetricQuery.Hosts).
-		Hosts:      nonEmptyValues(v["host"]),
-		Paths:      nonEmptyValues(v["path"]),
-		Percentage: v.Get("percentage") == "true",
-		Instances:  v["instance"],
+		blankHost:             slices.Contains(v["host"], ""),
+		blankPath:             slices.Contains(v["path"], ""),
+		Hosts:                 nonEmptyValues(v["host"]),
+		Paths:                 nonEmptyValues(v["path"]),
+		Percentage:            v.Get("percentage") == "true",
+		Instances:             v["instance"],
 	}
 
 	start, end, resolution, err := parseTimeWindow(v)

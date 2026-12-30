@@ -32,8 +32,8 @@ import (
 // checkEmptyMetricRead refuses, for a scope with no resource to read, what a
 // read of q.Metric refuses past authorization: the window, the arguments,
 // the percentiles (w34-routine/033) and the step, then the workspace plan's
-// latency gate and host and path gate (w37/m924), in the per-resource
-// read's order — an invalid read answers its own 400 on any plan.
+// latency gate and host and path gate (requestFiltersInPlan), in the
+// per-resource read's order — an invalid read answers its own 400 on any plan.
 func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q MetricQuery) error {
 	var err error
 	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
@@ -57,7 +57,8 @@ func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q 
 			return err
 		}
 	}
-	return s.requireRequestFilters(ctx, workspace, q)
+	_, _, err = s.requestFiltersInPlan(ctx, workspace, q)
+	return err
 }
 
 // checkMetricNonPlanArgs runs every non-plan validation from
