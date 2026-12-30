@@ -240,3 +240,144 @@ func TestHTTP2FrameCutShortOnTheDeployedTraefik(t *testing.T) {
 		ends(t, c, 0, send(t, c, []byte(http2.ClientPreface), false), 2*gap)
 	})
 }
+
+// TestHTTP2ClientWithNoWindowOnTheDeployedTraefik is w8-routine/578's
+// actual-proxy gate. On bex's Traefik build, with the 60 s an answer waits for a
+// window, four times the tenant entrypoints' readGapTimeout, scaled down, a
+// client that opens no window for the rest of an answer has its stream reset
+// with PROTOCOL_ERROR that long after the last byte that went out, or that the
+// app sent, whether the stream's window is shut or the connection's, and the
+// app's connection ends with it, as on Render's edge; the connection serves on.
+// bex.62 holds each stream open, and fails it. Opt-in: needs Docker.
+func TestHTTP2ClientWithNoWindowOnTheDeployedTraefik(t *testing.T) {
+	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
+		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to stop reading HTTP/2 answers of the deployed Traefik build")
+	}
+	const gap, stall = time.Second, 4 * time.Second
+	const pieces = 6
+	sent, ended := make(chan time.Time, 1), make(chan time.Time, 1)
+	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/big":
+			_, _ = rw.Write(make([]byte, 1<<20))
+		case "/stream":
+			for range pieces {
+				_, _ = io.WriteString(rw, "a piece of it")
+				_ = http.NewResponseController(rw).Flush()
+				time.Sleep(gap)
+			}
+			sent <- time.Now().Add(-gap)
+			<-req.Context().Done()
+			ended <- time.Now()
+		default:
+			_, _ = rw.Write(make([]byte, 2000))
+		}
+	})
+	dockerArgs, traefikArgs := tenantEdgeArgs(t)
+	_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
+		label: "window-h2", chain: []string{"probe-https"}, tls: true,
+		middlewares: tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec}),
+		readyPath:   "/", readyStatus: http.StatusMovedPermanently,
+		dockerArgs: dockerArgs, traefikArgs: append(traefikArgs, "--entryPoints.websecure.transport.respondingTimeouts.readGapTimeout="+gap.String()),
+	})
+	for _, row := range []struct {
+		name, path string
+		window     uint32 // the client's for a stream
+		bytes      int    // what comes ahead of the reset
+	}{
+		{"a stream's window", "/", 100, 100},
+		{"no window at all", "/", 0, 0},
+		{"the connection's window", "/big", 1 << 21, 65535},
+		{"the edge's own answer", "/%zz", 0, 0},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			c := h2Dial(t, tlsBase)
+			defer func() { _ = c.conn.Close() }()
+			c.setWindow(t, row.window)
+			_ = c.conn.SetWriteDeadline(time.Now().Add(time.Minute))
+			c.request(t, 3, true, "GET", row.path)
+			n, last, reset := c.untilReset(t, stall/2)
+			if n != row.bytes || reset {
+				t.Fatalf("%d bytes came, a reset %v; want %d and none yet", n, reset, row.bytes)
+			}
+			if err := c.fr.WritePing(false, [8]byte{1}); err != nil {
+				t.Fatal(err)
+			}
+			if row.window == 100 { // a byte more, and its time again
+				if err := c.fr.WriteWindowUpdate(3, 1); err != nil {
+					t.Fatal(err)
+				}
+				if n, last, reset = c.untilReset(t, stall/2+gap); n != 1 || reset {
+					t.Fatalf("%d bytes came for a window of 1, a reset %v", n, reset)
+				}
+			}
+			n, _, reset = c.untilReset(t, 2*stall)
+			if after := time.Since(last); n != 0 || !reset || after < stall-gap/10 || after > stall+gap {
+				t.Fatalf("%d bytes more, a reset %v %v after the last, want one after %v", n, reset, after, stall)
+			}
+			if err := c.fr.WriteWindowUpdate(0, 1<<20); err != nil {
+				t.Fatal(err)
+			}
+			c.setWindow(t, 1<<20)
+			_ = c.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+			c.request(t, 5, true, "GET", "/")
+			c.answer(t, 5, "a request after the reset")
+		})
+	}
+	t.Run("an app that keeps sending", func(t *testing.T) {
+		t.Parallel()
+		c := h2Dial(t, tlsBase)
+		defer func() { _ = c.conn.Close() }()
+		c.setWindow(t, 1)
+		c.request(t, 3, true, "GET", "/stream")
+		n, _, reset := c.untilReset(t, pieces*gap+2*stall)
+		if n != 1 || !reset {
+			t.Fatalf("%d bytes came, a reset %v; want 1 and one", n, reset)
+		}
+		if after := time.Since(<-sent); after < stall-gap/5 || after > stall+gap {
+			t.Errorf("reset %v after the app's last piece, want %v", after, stall)
+		}
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Error("the app's connection stayed open")
+		}
+	})
+}
+
+// setWindow gives each stream of the client's a window of n bytes.
+func (c h2Conn) setWindow(t *testing.T, n uint32) {
+	t.Helper()
+	if err := c.fr.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: n}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// untilReset reads the one answer on its way for as long as wait, or to its
+// reset with PROTOCOL_ERROR, and returns the bytes that came and when the last
+// did.
+func (c h2Conn) untilReset(t *testing.T, wait time.Duration) (n int, last time.Time, reset bool) {
+	t.Helper()
+	_ = c.conn.SetReadDeadline(time.Now().Add(wait))
+	for {
+		f, err := c.fr.ReadFrame()
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return n, last, false
+		}
+		if err != nil {
+			t.Fatalf("after %d bytes: %v", n, err)
+		}
+		switch f := f.(type) {
+		case *http2.MetaHeadersFrame:
+			last = time.Now()
+		case *http2.DataFrame:
+			n, last = n+len(f.Data()), time.Now()
+		case *http2.RSTStreamFrame:
+			if f.ErrCode != http2.ErrCodeProtocol {
+				t.Fatalf("%v (%v), want PROTOCOL_ERROR", f, f.ErrCode)
+			}
+			return n, last, true
+		}
+	}
+}

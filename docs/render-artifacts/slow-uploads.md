@@ -298,3 +298,39 @@ So a frame has no time of its own, only its silence: 30 s from its last byte whi
 **bex's edge** reads each row as Render's does since its Traefik build's `bex.58` (`0044` in [ADR022](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)). The 15 s are the entrypoint's `readGapTimeout` and the 30 s twice that. After a `GOAWAY` it ends the connection a second later, as after any.
 
 **Walked on production** on 2026-12-30 beside `go-httpbin.onrender.com` in the same minutes ([w8-routine/574](../../.pm/w8-routine/done/574.md), pinned in `fc49e71a51`), 27 connections to a disposable web service of the same image, by each frame that ended a stream or a connection and its time to within a second: 3 read as Render's on `bex.57` (06:18 UTC) and 26 on `bex.58` (06:51 UTC, two minutes after the push), both slow bodies served among them. The other is a client that stops reading its answer, whose stream Render's edge resets after 60 s ([w8-routine/578](../../.pm/w8-routine/578.md)). A connection that sent nothing over HTTP/2 ended at 400.2 s, and one with half a frame's header 380 s after its answer at 410.3 s, as Render's did.
+
+## A client that stops reading its answer (w8-routine/578)
+
+**Captured:** 2026-12-30 11:43–12:14 UTC on `go-httpbin.onrender.com` and `httpbin-1.onrender.com` (web services) and `wc3v.onrender.com` (a static site), 75 HTTP/2 connections whose frames were written by hand over TLS and 11 over HTTP/1.1. An HTTP/2 client says how many bytes it takes: its `SETTINGS` give each stream a window, the connection has one of 65,535 bytes beside it, and `WINDOW_UPDATE` opens either further.
+
+| The client, with an answer of 2,000 bytes unless the row says otherwise | Render's edge |
+| --- | --- |
+| gives the stream 100 bytes, or none, and no more | those bytes at once, and `RST_STREAM` `PROTOCOL_ERROR` 60.0 s after them, or after the header when none went out; a request 10 s later is served on the connection, which ends 400 s after its last stream, as an idle one does |
+| the same, and a `PING` each 20 s, or a window opened on the connection alone | the same at 60.0 s |
+| opens 100 bytes each 40 s, by `WINDOW_UPDATE` or its `SETTINGS`, or 1 byte each 50 s | each at once, and the reset 60.0 s after the last |
+| gives the stream 2 MiB and the connection no more than its 65,535, for 1 MiB | the same 60.0 s after the 65,535th byte |
+| gives no window to the edge's own `400` page, an app's `404`, a static site's file or its `404` | the same |
+| gives 1 byte to an app that sends a byte a second for 9 s | the reset 60.0 s after the app's last byte, not after its second, which found no window |
+| the same, to an app that goes on sending, about 840 bytes a second | no reset in the 290 s it was read |
+
+So the 60 s count from the last byte that went out, or that came from the app since: the edge reads on into its own buffers. An app that is silent for 60 s with its answer unfinished was not read.
+
+One timer serves the connection. It is set for the stream that was the last to come to wait, and resets those before it with it:
+
+| Streams that wait, each from the second named | Render's edge |
+| --- | --- |
+| two, from 0 s and 30 s, for their own windows or the connection's | both reset at 90 s; a `PING`, a window on the connection or another stream's answer at 40 s changes nothing |
+| three, from 0 s, 20 s and 40 s | all at 100 s; with the last served at 45 s, the other two at 80 s |
+| two, from 0 s and 58 s, the second served at 63 s | the first at 63 s |
+| two, and any frame of the client's once the first's 60 s are over: a `PING` or a window at 65 s, a request at 80 s | the first at once, the other at its own time |
+
+**A client that opens its windows and does not read its socket** fills the socket's buffers first. Its receive buffer was 4 KiB and the answer 1 MiB:
+
+| The client | Render's edge |
+| --- | --- |
+| over HTTP/2 begins to read 50 s to 120 s after the request, 12 connections | the whole answer |
+| over HTTP/2 begins at 122 s to 200 s, 10 connections | what its socket held, and the end with no TLS close |
+| over HTTP/2 reads 16 KiB each 40 s | the whole answer |
+| over HTTP/1.1 reads 5,000 bytes, and then nothing until 50 s to 900 s after the request, 10 connections | the whole answer |
+
+So over HTTP/2 the connection ends 120–122 s after its client last read, and over HTTP/1.1 nothing ended one in 15 minutes.

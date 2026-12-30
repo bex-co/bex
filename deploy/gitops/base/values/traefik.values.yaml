@@ -116,7 +116,9 @@ securityContext:
 # name the two that bex's Traefik build adds (deploy/traefik, ADR022 § Bounded
 # request reading at the tenant edge). Over HTTP/2 readGapTimeout bounds a
 # request's headers too, and a client that stops in the middle of any other
-# frame with no request open gets twice that, Render's 30 s (w8-routine/574).
+# frame with no request open gets twice that, Render's 30 s (w8-routine/574),
+# and an answer whose client opens no window for it four times that, Render's
+# 60 s, after which its stream is reset (w8-routine/578).
 #
 # Render's edge ends a request whose app has started no answer within 100
 # minutes with Cloudflare's 524 (w37/063, docs/render-artifacts/slow-uploads.md
@@ -302,14 +304,15 @@ image:
   # series names its status code by the set that labels the request log, and
   # over TLS a host the connection's certificate does not name, and on port 80
   # one no route names, gets Cloudflare's answer to a host Render does not
-  # serve (w8-routine/577)
+  # serve (w8-routine/577), and over HTTP/2 an answer whose client opens no
+  # window for 60 s has its stream reset (w8-routine/578)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.62-4de229ba767d. The chart uses the version before
+  # traefik-3.7.17-bex.63-a908ec699b71. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:39f836a53535f61007e8a591193ca09334300cda443606de627272dcb488df02
+  tag: v3.7.17@sha256:f205ef2fd9786d270f2523856452e433c51e36fd5538b44710287aed6a1a0aa9
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
