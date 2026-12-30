@@ -380,6 +380,14 @@
 # last byte that went out, or that the app sent, which ReverseProxy has the
 # kernel say (w8-routine/578).
 #
+# patches/0048-net-http-httputil-offer-no-websocket-extension-join-cookie-lines-and-refuse-too-many-fields-as-render-s-edge-does.patch
+# has the WebSocket the edge opens with a web service offer the app no
+# extension, so none is compressed, and name Go's User-Agent where the client
+# names none; joins the lines of a Cookie into one over HTTP/1 too; and answers
+# a request with more header fields than the server keeps, Traefik's 500, with
+# Cloudflare's empty 400 on a kept connection, where Go wrote a 431
+# (w8-routine/580).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

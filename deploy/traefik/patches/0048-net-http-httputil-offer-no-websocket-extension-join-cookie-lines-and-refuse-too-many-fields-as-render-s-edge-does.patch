@@ -1,0 +1,743 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 05:29:08 -0800
+Subject: [PATCH] net/http, httputil: offer no WebSocket extension, join Cookie
+ lines and refuse too many fields as Render's edge does
+
+The WebSocket Render's proxy opens with a web service's app offers no
+extension, whatever the client offers, so no app compresses one, and names
+"Go-http-client/1.1" when the client names no User-Agent. ReverseProxy passed
+the client's Sec-WebSocket-Extensions on where the edge makes the handshake
+itself (edgeHandshake).
+
+Cloudflare hands the lines of a Cookie on as one, joined with "; ", over
+HTTP/1 as over HTTP/2, where Go's server joined them over HTTP/2 alone. It
+answers a request with more than 256 header fields with an empty 400 and keeps
+the connection, however many come, where the server answered one past
+MaxHeaderValueCount, Traefik's 500, with a 431 ahead of every handler. The
+server now reads such a request to its end, keeps no more fields than before
+but for those that decide an answer Cloudflare gives first, and answers it as
+Cloudflare does. The lines Cloudflare does not count, as Connection's, or
+counts as one, as Cookie's, no longer count against the limit.
+
+(go-httpbin.onrender.com, 2026-12-30, bex w8-routine/580)
+---
+ src/net/http/edgemany_internal_test.go        |  32 ++++
+ src/net/http/edgemany_test.go                 | 144 ++++++++++++++++++
+ src/net/http/edgeonce_test.go                 |   2 +-
+ src/net/http/edgeread.go                      |  42 +++--
+ src/net/http/edgerefusal.go                   |   2 +-
+ src/net/http/httputil/edgewebsocket.go        |   9 ++
+ src/net/http/httputil/edgewebsocket_test.go   |  38 ++++-
+ src/net/http/internal/http2/edgemany_test.go  |  45 ++++++
+ src/net/http/internal/http2/edgevalue.go      |  25 +++
+ src/net/http/internal/http2/edgevalue_test.go |  89 +++++++++++
+ src/net/http/internal/http2/frame.go          |   7 +-
+ src/net/http/internal/http2/server.go         |   5 +-
+ .../http/internal/httpcommon/edgerefusal.go   |  12 ++
+ src/net/http/request.go                       |   7 +-
+ src/net/http/serve_test.go                    |   4 +-
+ 15 files changed, 442 insertions(+), 21 deletions(-)
+ create mode 100644 src/net/http/edgemany_internal_test.go
+ create mode 100644 src/net/http/edgemany_test.go
+ create mode 100644 src/net/http/internal/http2/edgemany_test.go
+
+diff --git a/src/net/http/edgemany_internal_test.go b/src/net/http/edgemany_internal_test.go
+new file mode 100644
+index 00000000..d66e16ca
+--- /dev/null
++++ b/src/net/http/edgemany_internal_test.go
+@@ -0,0 +1,32 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http
++
++import (
++	"bufio"
++	"net/textproto"
++	"strconv"
++	"strings"
++	"testing"
++)
++
++// However many header fields a request has, the server keeps no more than its
++// limit and those that decide an answer Cloudflare gives first (bex
++// w8-routine/580).
++func TestEdgeKeepsNoMoreFieldsThanItsLimit(t *testing.T) {
++	var block strings.Builder
++	for i := range 5000 {
++		block.WriteString("X-" + strconv.Itoa(i) + ": v\r\nX-One: v\r\n")
++	}
++	block.WriteString("CDN-Loop: a\r\nIf-Match: b\r\nHost: c\r\n\r\n")
++	h, _, tooMany, err := readEdgeHeader(textproto.NewReader(bufio.NewReader(strings.NewReader(block.String()))), 500)
++	n := 0
++	for _, values := range h {
++		n += len(values)
++	}
++	if err != nil || !tooMany || n != 503 || h.get("Cdn-Loop")+h.get("If-Match")+h.get("Host") != "abc" {
++		t.Errorf("%d fields kept of 10003, too many %v, %v; want 503, the last three among them", n, tooMany, err)
++	}
++}
+diff --git a/src/net/http/edgemany_test.go b/src/net/http/edgemany_test.go
+new file mode 100644
+index 00000000..99f1ec4c
+--- /dev/null
++++ b/src/net/http/edgemany_test.go
+@@ -0,0 +1,144 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	. "net/http"
++	"reflect"
++	"slices"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++)
++
++// edgeManyLines is n lines of a header, "%" in line their number.
++func edgeManyLines(n int, line string) []string {
++	lines := make([]string, n)
++	for i := range lines {
++		lines[i] = strings.ReplaceAll(line, "%", strconv.Itoa(i))
++	}
++	return lines
++}
++
++// Cloudflare hands the lines of a Cookie on as one, joined with "; ", an empty
++// one too, as Go's server reads them over HTTP/2, and every other repeated
++// field line by line (go-httpbin.onrender.com, 2026-12-30, bex
++// w8-routine/580).
++func TestEdgeJoinsCookieLines(t *testing.T) {
++	var got Header
++	l := edgeReadListeners[0]
++	addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) { got = r.Header.Clone() }))
++	for _, row := range []struct {
++		lines []string
++		want  Header
++	}{
++		{[]string{"Cookie: a=b", "Cookie: c=d"}, Header{"Cookie": {"a=b; c=d"}}},
++		{[]string{"Cookie: a=b;", "X-A: 1", "cookie:   c=d ; e=f  ", "COOKIE: g"}, Header{"Cookie": {"a=b;; c=d ; e=f; g"}, "X-A": {"1"}}},
++		{[]string{"Cookie: a=1", "Cookie:", "Cookie", "Cookie: b=2"}, Header{"Cookie": {"a=1; ; ; b=2"}}},
++		{[]string{"Cookie:", "Cookie: c=d"}, Header{"Cookie": {"; c=d"}}},
++		{[]string{"Cookie : a=b", "Cookie: c=d"}, Header{"Cookie": {"c=d"}}},
++		{[]string{"Cookie: a=b"}, Header{"Cookie": {"a=b"}}},
++		{[]string{"Cookie:"}, Header{"Cookie": {""}}},
++		{[]string{"X-A: 1", "X-A: 2"}, Header{"X-A": {"1", "2"}}},
++	} {
++		got = nil
++		edgeReadAll(t, l, addr, edgeRequestLine("GET / HTTP/1.1", append(row.lines, "Connection: close")...), 10*time.Second)
++		row.want["Connection"], row.want["User-Agent"] = []string{"close"}, []string{"probe"}
++		if !reflect.DeepEqual(got, row.want) {
++			t.Errorf("%q: the Handler read %q, want %q", row.lines, got, row.want)
++		}
++	}
++}
++
++// A request with more header fields than the server keeps (500) gets the empty
++// 400 Cloudflare gives past 256, on a kept connection, where Go's server wrote
++// a 431 and closed it, and the refusals Cloudflare gives ahead of it come ahead
++// of it still. The lines Cloudflare does not count are read however many come
++// (go-httpbin.onrender.com, 520 of each, 2026-12-30, bex w8-routine/580).
++func TestEdgeRefusesMoreFieldsThanItKeeps(t *testing.T) {
++	const next = "Date Content-Length Connection Server Cache-Control CF-RAY"
++	many := func(fields ...string) []string { return append(edgeManyLines(520, "X-H%: v"), fields...) }
++	for _, l := range []edgeReadListener{edgeReadListeners[0], edgeReadListeners[2]} {
++		served := 0
++		var got Header
++		addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
++			if served++; r.URL.Path != "/next" {
++				got = r.Header.Clone()
++			}
++		}))
++		// ask returns the first answer to request and what the Handler
++		// served of it and of the one behind it.
++		ask := func(request string) (status string, names []string, body string, closed bool, n int) {
++			served = 0
++			answer, _, _ := edgeReadAll(t, l, addr, request+edgeRequestLine("GET /next HTTP/1.1", "Connection: close"), 10*time.Second)
++			first, rest, _ := strings.Cut(answer[1:], "HTTP/1.1 ")
++			status, _, names, body = edgeAnswerParts(answer[:1] + first)
++			return strings.TrimPrefix(status, "HTTP/1.1 "), names, body, rest == "", served
++		}
++		for _, row := range []struct {
++			what, request string
++			status, names string // "" for the names of a front's page
++			body          string
++			closed        bool
++		}{
++			{"501 with its Host", edgeRequestLine("GET / HTTP/1.1", edgeManyLines(499, "X-H%: v")...), "400 Bad Request", next, "", false},
++			{"520", edgeRequestLine("GET / HTTP/1.1", many()...), "400 Bad Request", next, "", false},
++			{"520 of one name", edgeRequestLine("GET / HTTP/1.1", edgeManyLines(520, "X-H: v")...), "400 Bad Request", next, "", false},
++			{"520 with no colon", edgeRequestLine("GET / HTTP/1.1", edgeManyLines(520, "abc")...), "400 Bad Request", next, "", false},
++			{"a method Cloudflare does not pass", edgeRequestLine("FOO / HTTP/1.1", many()...), "400 Bad Request", next, "", false},
++			{"a cut-short escape", edgeRequestLine("GET /100% HTTP/1.1", many()...), "400 Bad Request", next, "", false},
++			{"a WebSocket", edgeRequestLine("GET / HTTP/1.1", many("Upgrade: websocket")...), "400 Bad Request", next, "", false},
++			{"a body", edgeRequestLine("POST / HTTP/1.1", many("Content-Length: 3")...) + "abc", "400 Bad Request", next, "", false},
++			{"Connection: close", edgeRequestLine("GET / HTTP/1.1", many("Connection: close")...), "400 Bad Request", next, "", true},
++			{"a control byte", edgeRequestLine("GET / HTTP/1.1", many("X-C: a\x01b")...), "400 Bad Request", "Date Content-Length Connection CF-RAY", "", false},
++			{"CDN-Loop", edgeRequestLine("GET / HTTP/1.1", many("CDN-Loop: cloudflare; loops=16")...), "403 Forbidden", "", "error code: 1000\n", false},
++			{"PURGE", edgeRequestLine("PURGE / HTTP/1.1", many()...), "400 Bad Request", "", edgeBadRequestPage, false},
++			{"TRACE", edgeRequestLine("TRACE / HTTP/1.1", many()...), "405 Method Not Allowed", "", edgeNotAllowedPage, true},
++			{"a target that does not parse", edgeRequestLine("GET /50%off HTTP/1.1", many()...), "400 Bad Request", "", edgeBadRequestPage, true},
++			{"a climb above the root", edgeRequestLine("GET /../a HTTP/1.1", many()...), "400 Bad Request", "", edgeBadRequestPage, true},
++			{"an unknown coding", edgeRequestLine("POST / HTTP/1.1", many("Transfer-Encoding: gzip")...), "501 Not Implemented", "", edgeNotImplementedPage, true},
++			{"a field read once, twice", edgeRequestLine("GET / HTTP/1.1", many("If-Modified-Since: a", "If-Modified-Since: b")...), "400 Bad Request", "", edgeBadRequestPage, true},
++			{"a second Host", edgeRequestLine("GET / HTTP/1.1", many("Host: b.example")...), "400 Bad Request", "", edgeBadRequestPage, true},
++		} {
++			status, names, body, closed, n := ask(row.request)
++			want := 1 // the request behind it
++			if row.closed {
++				want = 0
++			}
++			if status != row.status || row.names != "" && !slices.Equal(names, strings.Fields(row.names)) || body != row.body || closed != row.closed || n != want {
++				t.Errorf("%s: %s: %q with %q and %q, closed %v, %d served; want %q with %q and %q, closed %v, %d served",
++					l.name, row.what, status, names, body, closed, n, row.status, row.names, row.body, row.closed, want)
++			}
++		}
++
++		cookies := strings.Join(edgeManyLines(520, "a%=b"), "; ")
++		for _, row := range []struct {
++			lines []string
++			want  Header
++		}{
++			{edgeManyLines(498, "X-H: v"), Header{"X-H": edgeManyLines(498, "v")}},
++			{append(edgeManyLines(520, "Cookie: a%=b"), edgeManyLines(497, "X-H: v")...), Header{"Cookie": {cookies}, "X-H": edgeManyLines(497, "v")}},
++			{edgeManyLines(520, "Connection: x"), nil},
++			{edgeManyLines(520, "TE: x"), nil},
++			{edgeManyLines(520, "TE: a\x01b"), nil},
++			{edgeManyLines(520, "Keep-Alive: x"), nil},
++			{edgeManyLines(520, "Upgrade: foo%"), Header{"Upgrade": {"foo0"}, "Connection": {"Upgrade"}}},
++			{edgeManyLines(520, "b@d%: x"), nil},
++			{edgeManyLines(520, ": x"), nil},
++			{append([]string{"X-A: 1"}, edgeManyLines(520, " x")...), Header{"X-A": {"1"}}},
++		} {
++			got = nil
++			status, _, _, _, n := ask(edgeRequestLine("GET / HTTP/1.1", row.lines...))
++			if row.want == nil {
++				row.want = Header{}
++			}
++			row.want["User-Agent"] = []string{"probe"}
++			if status != "200 OK" || n != 2 || !reflect.DeepEqual(got, row.want) {
++				t.Errorf("%s: %d lines of %q: %q, %d served, and the Handler read %d fields; want 200 and %d", l.name, len(row.lines), row.lines[len(row.lines)-1], status, n, len(got), len(row.want))
++			}
++		}
++	}
++}
+diff --git a/src/net/http/edgeonce_test.go b/src/net/http/edgeonce_test.go
+index e6bb3261..d220700b 100644
+--- a/src/net/http/edgeonce_test.go
++++ b/src/net/http/edgeonce_test.go
+@@ -114,7 +114,7 @@ func TestEdgeServesARepeatOfAnyOtherField(t *testing.T) {
+ 	}{
+ 		{"Range", []string{"Range: bytes=0-1", "Range: bytes=0-1"}, 2},
+ 		{"User-Agent", []string{"User-Agent: a", "User-Agent: b"}, 3}, // edgeRequestLine adds one
+-		{"Cookie", []string{"Cookie: a=1", "Cookie: b=2"}, 2},
++		{"Cookie", []string{"Cookie: a=1", "Cookie: b=2"}, 1},         // joined (bex w8-routine/580)
+ 		{"Accept", []string{"Accept: a/b", "Accept: c/d"}, 2},
+ 		{"Accept-Encoding", []string{"Accept-Encoding: identity", "Accept-Encoding: identity"}, 2},
+ 		{"Referer", []string{"Referer: https://a/", "Referer: https://b/"}, 2},
+diff --git a/src/net/http/edgeread.go b/src/net/http/edgeread.go
+index 7c0a9106..1b8afa38 100644
+--- a/src/net/http/edgeread.go
++++ b/src/net/http/edgeread.go
+@@ -112,6 +112,9 @@ func edgeHTTP09Target(target string) bool {
+ //     (httpcommon.EdgeReadsOnce) gets the 400 page, a line whose value is
+ //     left out and a line with no colon counted, a line left out not
+ //     (bex w8-routine/544).
++//   - The lines of Cookie are one field, joined with "; ", as Cloudflare
++//     passes them on and Go's server reads them over HTTP/2 (bex
++//     w8-routine/580).
+ //
+ // No line that names an EdgeFramingField, or continues one, is left out, so
+ // a request is never served as if that field had not been sent. The request
+@@ -120,8 +123,14 @@ func edgeHTTP09Target(target string) bool {
+ // Transfer-Encoding, and for a Connection the empty 400, after which the
+ // connection closes.
+ //
+-// maxHeaders bounds the fields read, as textproto's reader bounds them.
+-func readEdgeHeader(tp *textproto.Reader, maxHeaders int64) (h Header, badValue bool, err error) {
++// maxHeaders bounds the fields kept, those Cloudflare counts against the 256
++// it passes on: past it, tooMany, a field that decides nothing
++// (httpcommon.EdgeKeepsField) is left out, and Cloudflare's empty 400 is the
++// answer, where textproto's reader refused the block with a 431. The lines
++// Cloudflare counts as one, a Cookie's and an Upgrade's, or not at all, as a
++// Connection's and any it leaves out, are read however many come (bex
++// w8-routine/580).
++func readEdgeHeader(tp *textproto.Reader, maxHeaders int64) (h Header, badValue, tooMany bool, err error) {
+ 	h = make(Header)
+ 	framing := false  // whether the last line names, or continues, an EdgeFramingField
+ 	var once []string // the fields read once that a line has named
+@@ -130,7 +139,7 @@ func readEdgeHeader(tp *textproto.Reader, maxHeaders int64) (h Header, badValue
+ 	for {
+ 		line, err := tp.ReadLine()
+ 		if err != nil {
+-			return nil, false, err
++			return nil, false, false, err
+ 		}
+ 		if line == "" {
+ 			if cut {
+@@ -142,26 +151,26 @@ func readEdgeHeader(tp *textproto.Reader, maxHeaders int64) (h Header, badValue
+ 			if option != "" {
+ 				h["Connection"] = []string{option}
+ 			}
+-			return h, badValue, nil
++			if cookies := h["Cookie"]; len(cookies) > 1 {
++				h["Cookie"] = []string{strings.Join(cookies, "; ")}
++			}
++			return h, badValue, tooMany, nil
+ 		}
+ 		if strings.ContainsAny(line, "\x00\r") {
+-			return nil, false, badStringError("NUL or CR in a header line", "")
+-		}
+-		if maxHeaders--; maxHeaders < 0 {
+-			return nil, false, errTooLarge
++			return nil, false, false, badStringError("NUL or CR in a header line", "")
+ 		}
+ 		name, value, _ := strings.Cut(line, ":")
+ 		framing = httpcommon.EdgeFramingField(name) || framing && (line[0] == ' ' || line[0] == '\t')
+ 		if !httpguts.ValidHeaderFieldName(name) {
+ 			if framing {
+-				return nil, false, badStringError("unreadable framing field", name)
++				return nil, false, false, badStringError("unreadable framing field", name)
+ 			}
+ 			continue
+ 		}
+ 		key := textproto.CanonicalMIMEHeaderKey(name)
+ 		if httpcommon.EdgeReadsOnce(key) {
+ 			if slices.Contains(once, key) {
+-				return nil, false, badStringError("a repeated field the edge reads once", name)
++				return nil, false, false, badStringError("a repeated field the edge reads once", name)
+ 			}
+ 			once = append(once, key)
+ 		}
+@@ -169,9 +178,9 @@ func readEdgeHeader(tp *textproto.Reader, maxHeaders int64) (h Header, badValue
+ 		if !httpguts.ValidHeaderFieldValue(value) {
+ 			switch key {
+ 			case "Content-Length", "Host":
+-				return nil, false, badStringError("unreadable framing field", name)
++				return nil, false, false, badStringError("unreadable framing field", name)
+ 			case "Transfer-Encoding":
+-				return nil, false, &unsupportedTEError{"unsupported transfer encoding: " + strconv.Quote(value)}
++				return nil, false, false, &unsupportedTEError{"unsupported transfer encoding: " + strconv.Quote(value)}
+ 			case "Connection":
+ 				cut = true
+ 			case "Expect", "Te", "Keep-Alive":
+@@ -189,6 +198,15 @@ func readEdgeHeader(tp *textproto.Reader, maxHeaders int64) (h Header, badValue
+ 				h[key] = []string{value}
+ 			}
+ 		default:
++			if key != "Cookie" || !h.has(key) {
++				maxHeaders--
++			}
++			if maxHeaders < 0 {
++				tooMany = true
++				if !httpcommon.EdgeKeepsField(key) {
++					continue
++				}
++			}
+ 			h[key] = append(h[key], value)
+ 		}
+ 	}
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index e23648b5..44661751 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -180,7 +180,7 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 		code, body = StatusForbidden, edgeLoopBody
+ 		edgeCodedRefusal(h, "text/plain; charset=UTF-8")
+ 		edgeReadBody(r)
+-	case edgeFields(r) > edgeMaxFields:
++	case refusal == httpcommon.TooManyFields, edgeFields(r) > edgeMaxFields:
+ 		body = ""
+ 		h.Set("Cache-Control", "private, no-store")
+ 		order = edgeFieldsOrder
+diff --git a/src/net/http/httputil/edgewebsocket.go b/src/net/http/httputil/edgewebsocket.go
+index 997b3058..b927f8ca 100644
+--- a/src/net/http/httputil/edgewebsocket.go
++++ b/src/net/http/httputil/edgewebsocket.go
+@@ -26,6 +26,10 @@ import (
+ // (go-httpbin.onrender.com, 2026-12-30, docs/render-artifacts/edge-headers.md
+ // § The answer to a WebSocket's handshake, bex w8-routine/576).
+ //
++// That WebSocket offers the app no extension, whatever the client offers, so
++// no app compresses one (permessage-deflate), and names Go's own User-Agent
++// when the client names none (the same host and day, bex w8-routine/580).
++//
+ // Render's proxy passes on 1,024 bytes of the answer of an app that refuses
+ // the WebSocket, and bex the whole of it (docs/ADR018/services-lifecycle.md,
+ // edge headers (23)).
+@@ -60,6 +64,11 @@ func (e *edgeHandshake) ask(out *http.Request) error {
+ 	out.ContentLength = 0
+ 	delete(out.Header, "Sec-Websocket-Key")
+ 	delete(out.Header, "Sec-Websocket-Version")
++	delete(out.Header, "Sec-Websocket-Extensions")
++	delete(out.Header, "Sec-WebSocket-Extensions") // as Traefik respells it
++	if out.Header.Get("User-Agent") == "" {
++		out.Header.Set("User-Agent", "Go-http-client/1.1")
++	}
+ 	// Spelled as RFC 6455 spells them, for an app that reads no other.
+ 	out.Header["Sec-WebSocket-Key"] = []string{e.key}
+ 	out.Header["Sec-WebSocket-Version"] = []string{"13"}
+diff --git a/src/net/http/httputil/edgewebsocket_test.go b/src/net/http/httputil/edgewebsocket_test.go
+index a3e690ee..132ca4f8 100644
+--- a/src/net/http/httputil/edgewebsocket_test.go
++++ b/src/net/http/httputil/edgewebsocket_test.go
+@@ -65,7 +65,13 @@ func edgeWebSocketEdge(t *testing.T, mark bool, accept func(key string) string,
+ 	t.Cleanup(app.Close)
+ 	u, _ := url.Parse(app.URL)
+ 	proxy := &ReverseProxy{
+-		Rewrite: func(pr *ProxyRequest) { pr.SetURL(u) },
++		Rewrite: func(pr *ProxyRequest) {
++			pr.SetURL(u)
++			if offer := pr.Out.Header["Sec-Websocket-Extensions"]; pr.In.URL.Path == "/respelled" {
++				pr.Out.Header["Sec-WebSocket-Extensions"] = offer // as Traefik does
++				delete(pr.Out.Header, "Sec-Websocket-Extensions")
++			}
++		},
+ 		ModifyResponse: func(res *http.Response) error {
+ 			if res.StatusCode != http.StatusSwitchingProtocols {
+ 				res.Header.Set("X-Read-As", res.Request.Method)
+@@ -165,6 +171,36 @@ func TestReverseProxyOpensAWebSocketOfItsOwn(t *testing.T) {
+ 	}
+ }
+ 
++// The app is offered no extension, so it compresses no WebSocket, and reads
++// Go's User-Agent where the client names none, as from Render's proxy, and
++// every other field as the client sent it. Where the plugin does not mark the
++// answer, both stay the client's (bex w8-routine/580).
++func TestReverseProxyOffersNoExtension(t *testing.T) {
++	const upgrade = " HTTP/1.1\nHost: a\nConnection: Upgrade\nUpgrade: websocket\nSec-WebSocket-Protocol: a, b\nCookie: c=d\n"
++	const offer = "Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\n"
++	for _, row := range []struct {
++		what, request string
++		mark          bool
++		offered       []string
++		agent         []string
++	}{
++		{"an offer", "GET /no" + upgrade + offer + "User-Agent: me\n\n", true, nil, []string{"me"}},
++		{"two offers", "GET /no" + upgrade + offer + "sec-websocket-extensions: x\nUser-Agent: me\n\n", true, nil, []string{"me"}},
++		{"an offer Traefik respells", "GET /respelled" + upgrade + offer + "User-Agent: me\n\n", true, nil, []string{"me"}},
++		{"no User-Agent", "GET /no" + upgrade + "\n", true, nil, []string{"Go-http-client/1.1"}},
++		{"an empty User-Agent", "GET /no" + upgrade + "User-Agent:\n\n", true, nil, []string{"Go-http-client/1.1"}},
++		{"no mark", "GET /no" + upgrade + offer + "\n", false, []string{"permessage-deflate; client_max_window_bits"}, nil},
++	} {
++		addr, asked := edgeWebSocketEdge(t, row.mark, webSocketAccept, "")
++		edgeWebSocketDial(t, addr, row.request)
++		h := (<-asked).header
++		if !slices.Equal(h["Sec-Websocket-Extensions"], row.offered) || !slices.Equal(h["User-Agent"], row.agent) ||
++			h.Get("Sec-Websocket-Protocol") != "a, b" || h.Get("Cookie") != "c=d" {
++			t.Errorf("%s: the app read %q; want the extensions %q, the User-Agent %q and the rest as sent", row.what, h, row.offered, row.agent)
++		}
++	}
++}
++
+ // The app is asked for a WebSocket with a GET of version 13 and no body,
+ // whatever the client sent; its refusal reaches the client whole, a HEAD's with
+ // no body, and the client's next request is served.
+diff --git a/src/net/http/internal/http2/edgemany_test.go b/src/net/http/internal/http2/edgemany_test.go
+new file mode 100644
+index 00000000..c1183008
+--- /dev/null
++++ b/src/net/http/internal/http2/edgemany_test.go
+@@ -0,0 +1,45 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2
++
++import (
++	"bytes"
++	"strconv"
++	"testing"
++
++	"golang.org/x/net/http2/hpack"
++)
++
++// However many fields a request has, the server's framer keeps no more than its
++// limit and those that decide an answer Cloudflare gives first, a pseudo-header
++// that follows them among them (bex w8-routine/580).
++func TestFramerKeepsNoMoreFieldsThanItsLimit(t *testing.T) {
++	var block, buf bytes.Buffer
++	enc := hpack.NewEncoder(&block)
++	for i := range 1500 {
++		enc.WriteField(hpack.HeaderField{Name: "x-" + strconv.Itoa(i), Value: "v"})
++	}
++	last := []string{"cdn-loop", "if-match", "host", ":path"}
++	for _, name := range last {
++		enc.WriteField(hpack.HeaderField{Name: name, Value: "/"})
++	}
++	fr := NewFramer(&buf, &buf)
++	fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
++	fr.MaxHeaderValueCount, fr.edgeServer = 500, true
++	fr.WriteHeaders(HeadersFrameParam{StreamID: 1, BlockFragment: block.Bytes(), EndStream: true, EndHeaders: true})
++	f, err := fr.ReadFrame()
++	if err != nil {
++		t.Fatal(err)
++	}
++	mh := f.(*MetaHeadersFrame)
++	if n := len(mh.Fields); n != 504 || !mh.edge.tooMany || mh.Truncated {
++		t.Fatalf("%d fields kept of 1504, too many %v, cut short %v; want 504", n, mh.edge.tooMany, mh.Truncated)
++	}
++	for i, name := range last {
++		if got := mh.Fields[500+i].Name; got != name {
++			t.Errorf("field %d is %s, want %s", 500+i, got, name)
++		}
++	}
++}
+diff --git a/src/net/http/internal/http2/edgevalue.go b/src/net/http/internal/http2/edgevalue.go
+index a08b9fb1..2aee8a0e 100644
+--- a/src/net/http/internal/http2/edgevalue.go
++++ b/src/net/http/internal/http2/edgevalue.go
+@@ -37,6 +37,31 @@ type edgeRead struct {
+ 	faults  bool // not all are as HTTP/2 has them: edgeReadFaults reads them
+ 	refused bool // the front's 400 page is the answer, whatever follows
+ 	hangUp  bool // and the connection ends after it
++	counted int  // the fields edgeCounts has counted
++	tooMany bool // more than the server keeps
++}
++
++// edgeCounts counts hf, the next field of the block, among those Cloudflare
++// counts against the 256 it passes on, and reports whether the server keeps it:
++// past limit, only one that decides an answer Cloudflare gives ahead of its
++// empty 400 to too many (httpcommon.EdgeKeepsField), a control byte in a value
++// among them, where Go's framer cut the block short for a 431. The fields
++// Cloudflare joins into one, cookie, or leaves out are not counted
++// (go-httpbin.onrender.com, 520 of each, 2026-12-30, bex w8-routine/580).
++func (mh *MetaHeadersFrame) edgeCounts(hf hpack.HeaderField, limit int) (keep bool) {
++	switch hf.Name {
++	case "cookie", "te", "connection", "keep-alive", "upgrade", "transfer-encoding":
++		return true
++	}
++	if !validWireHeaderFieldName(hf.Name) { // a pseudo-header's too
++		return true
++	}
++	mh.edge.counted++
++	if mh.edge.counted <= limit {
++		return true
++	}
++	mh.edge.tooMany = true
++	return httpcommon.EdgeKeepsField(textproto.CanonicalMIMEHeaderKey(hf.Name)) || !httpguts.ValidHeaderFieldValue(hf.Value)
+ }
+ 
+ // edgeReadField reads hf, the next field of the block after mh.Fields, and
+diff --git a/src/net/http/internal/http2/edgevalue_test.go b/src/net/http/internal/http2/edgevalue_test.go
+index f12656cb..adb57fae 100644
+--- a/src/net/http/internal/http2/edgevalue_test.go
++++ b/src/net/http/internal/http2/edgevalue_test.go
+@@ -497,3 +497,92 @@ func testServerResetsAFaultInATrailer(t *testing.T) {
+ 		}
+ 	}
+ }
++
++// A request with more fields than the server keeps (500) gets the empty 400
++// Cloudflare gives past 256, on a connection that serves on, where Go's server
++// wrote a 431, and the refusals Cloudflare gives ahead of it come ahead of it
++// still. The fields Cloudflare does not count, or joins into one, are read
++// however many come (go-httpbin.onrender.com, 520 of each, 2026-12-30, bex
++// w8-routine/580).
++func TestServerRefusesMoreFieldsThanItKeeps(t *testing.T) {
++	synctest.Test(t, testServerRefusesMoreFieldsThanItKeeps)
++}
++func testServerRefusesMoreFieldsThanItKeeps(t *testing.T) {
++	var got http.Header
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) { got = r.Header.Clone() })
++	defer st.Close()
++	st.greet()
++	id := uint32(0xffffffff)
++	request := func(method, path string, header []string) {
++		id += 2
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeaderRaw(append([]string{":method", method, ":scheme", "https", ":authority", "a.example", ":path", path}, header...)...),
++			EndStream:     true,
++			EndHeaders:    true,
++		})
++	}
++	many := func(n int, name, value string, more ...string) (header []string) {
++		for range n {
++			header = append(header, name, value)
++		}
++		return append(header, more...)
++	}
++	for _, tt := range []struct {
++		name, method, path string
++		header             []string
++		want               string // of wantEdgeAnswer, or "" for the empty 400 to too many
++	}{
++		{"501", "GET", "/", many(501, "x-h", "v"), ""},
++		{"a method Cloudflare does not pass", "FOO", "/", many(520, "x-h", "v"), ""},
++		{"a cut-short escape", "GET", "/100%", many(520, "x-h", "v"), ""},
++		{"a name with an @ and an Upgrade beside them", "GET", "/", many(520, "x-h", "v", "b@d", "x", "upgrade", "foo"), ""},
++		{"a control byte", "GET", "/", many(520, "x-h", "v", "x-c", "a\x01b"), edgeEmpty},
++		{"TRACE", "TRACE", "/", many(520, "x-h", "v"), "405"},
++		{"an unknown coding", "GET", "/", many(520, "x-h", "v", "transfer-encoding", "gzip"), "501"},
++		{"a target that does not parse", "GET", "/50%off", many(520, "x-h", "v"), edgeFront},
++		{"a field read once, twice", "GET", "/", many(520, "x-h", "v", "if-match", "a", "if-match", "a"), edgeFront},
++		{"a Host that is none", "GET", "/", many(520, "x-h", "v", "host", "a b"), edgeFront},
++		{"a second path", "GET", "/", many(520, "x-h", "v", ":path", "/"), edgeFront},
++		{"an upper-case name", "GET", "/", many(520, "x-h", "v", "X-Upper", "1"), edgeReset},
++	} {
++		t.Log(tt.name)
++		request(tt.method, tt.path, tt.header)
++		if tt.want != "" {
++			st.wantEdgeAnswer(id, tt.want, false)
++		} else {
++			st.wantHeaders(wantHeader{streamID: id, endStream: true, header: http.Header{":status": {"400"}, "content-length": {"0"}, "server": {"cloudflare"}, "cache-control": {"private, no-store"}}})
++		}
++		st.wantIdle()
++		if got != nil {
++			t.Fatalf("%s: the Handler served %v", tt.name, got)
++		}
++	}
++	// Error 1000 comes ahead of it too.
++	request("GET", "/", many(520, "x-h", "v", "cdn-loop", "cloudflare; loops=16"))
++	st.wantHeaders(wantHeader{streamID: id, header: http.Header{":status": {"403"}}})
++	st.wantData(wantData{streamID: id, endStream: true, size: 17})
++
++	cookie := strings.TrimSuffix(strings.Repeat("a=b; ", 520), "; ")
++	for _, tt := range []struct {
++		name   string
++		header []string
++		want   http.Header
++	}{
++		{"500", many(500, "x-h", "v"), http.Header{"X-H": many(500, "v", "v")[:500]}},
++		{"cookies", many(520, "cookie", "a=b", "x-a", "1"), http.Header{"Cookie": {cookie}, "X-A": {"1"}}},
++		{"te", many(520, "te", "x"), http.Header{}},
++		{"connection", many(520, "connection", "x"), http.Header{}},
++		{"keep-alive", many(520, "keep-alive", "x"), http.Header{}},
++		{"upgrade", many(520, "upgrade", "foo"), http.Header{}},
++		{"transfer-encoding", many(520, "transfer-encoding", "chunked"), http.Header{}},
++		{"names a name may not be", many(520, "b@d", "x"), http.Header{}},
++	} {
++		request("GET", "/", tt.header)
++		st.wantHeaders(wantHeader{streamID: id, endStream: true, header: http.Header{":status": {"200"}}})
++		if !reflect.DeepEqual(got, tt.want) {
++			t.Errorf("520 of %s: the Handler read %d fields, want %d", tt.name, len(got), len(tt.want))
++		}
++		got = nil
++	}
++}
+diff --git a/src/net/http/internal/http2/frame.go b/src/net/http/internal/http2/frame.go
+index 8b443b1c..0e474761 100644
+--- a/src/net/http/internal/http2/frame.go
++++ b/src/net/http/internal/http2/frame.go
+@@ -1795,7 +1795,9 @@ func (fr *Framer) readMetaFrame(hf *HeadersFrame) (Frame, error) {
+ 			size = uint32(len(hf.Value)-fieldCount+1) + uint32(fieldCount)*hpack.HeaderField{}.Size()
+ 		} else {
+ 			budget = &headers
+-			budget.count++
++			if !fr.edgeServer {
++				budget.count++
++			}
+ 			size = hf.Size()
+ 		}
+ 		if countLimit := fr.maxHeaderValueCount(); (countLimit > 0 && budget.count > countLimit) || size > budget.remainSize {
+@@ -1809,6 +1811,9 @@ func (fr *Framer) readMetaFrame(hf *HeadersFrame) (Frame, error) {
+ 		if invalid != nil {
+ 			return // bex: counted, for the block's size
+ 		}
++		if fr.edgeServer && !mh.edgeCounts(hf, fr.maxHeaderValueCount()) {
++			return // bex
++		}
+ 
+ 		mh.Fields = append(mh.Fields, hf)
+ 	})
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index 8ecd2402..a3a47bde 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -2094,7 +2094,7 @@ func (st *stream) processTrailerHeaders(f *MetaHeadersFrame) error {
+ 	if f.edge.faults { // bex: none reaches a Handler
+ 		return sc.countError("trailers_fault", streamError(st.id, ErrCodeProtocol))
+ 	}
+-	if f.Truncated {
++	if f.Truncated || f.edge.tooMany { // bex: the block of a request alone passes the count
+ 		return sc.countError("trailers_too_large", streamError(st.id, ErrCodeProtocol))
+ 	}
+ 	if st.trailer != nil {
+@@ -2230,6 +2230,9 @@ func (sc *serverConn) newWriterAndRequest(st *stream, f *MetaHeadersFrame) (*res
+ 	if refusal != httpcommon.NoEdgeRefusal && req.EdgeRefusal != httpcommon.BadTarget {
+ 		req.EdgeRefusal = refusal
+ 	}
++	if f.edge.tooMany && req.EdgeRefusal == httpcommon.NoEdgeRefusal {
++		req.EdgeRefusal = httpcommon.TooManyFields
++	}
+ 	req.EdgeBadValue = req.EdgeBadValue || badValue
+ 	req.EdgeBothLengths = bothLengths
+ 	req.EdgeHost = httpcommon.ReadEdgeHost(rp.Authority)
+diff --git a/src/net/http/internal/httpcommon/edgerefusal.go b/src/net/http/internal/httpcommon/edgerefusal.go
+index 0c3498a1..67bbbcf5 100644
+--- a/src/net/http/internal/httpcommon/edgerefusal.go
++++ b/src/net/http/internal/httpcommon/edgerefusal.go
+@@ -26,8 +26,20 @@ const (
+ 	// BadCoding: Cloudflare's own 501 page, for a transfer coding it does
+ 	// not know. Over HTTP/1 the server answers it as it reads the request.
+ 	BadCoding
++	// TooManyFields: more header fields than the server keeps
++	// (EdgeKeepsField), which are more than Cloudflare passes on: its empty
++	// 400, unless the request meets a refusal that comes ahead of it.
++	TooManyFields
+ )
+ 
++// EdgeKeepsField reports whether the server keeps a field, by its canonical
++// name, of a request that has more of them than it keeps (net/http's
++// Server.MaxHeaderValueCount): one that decides an answer Cloudflare gives
++// ahead of its empty 400 to too many (bex w8-routine/580).
++func EdgeKeepsField(key string) bool {
++	return key == "Cdn-Loop" || EdgeFramingField(key) || EdgeReadsOnce(key)
++}
++
+ // UnparsedTarget is the refusal for target, which url.ParseRequestURI
+ // refused: CutEscape when completing the escape at its end makes it parse,
+ // and BadTarget otherwise.
+diff --git a/src/net/http/request.go b/src/net/http/request.go
+index c61c12a3..1caaa9b0 100644
+--- a/src/net/http/request.go
++++ b/src/net/http/request.go
+@@ -1254,11 +1254,14 @@ func readRequestLimit(b *bufio.Reader, maxHeaders int64, edge bool) (req *Reques
+ 		// Expect and an If-Modified-Since among them, with its 400 page
+ 		// ahead of TRACE's 405 (w8-routine/516, w8-routine/534,
+ 		// w8-routine/544).
+-		var badValue bool
+-		if req.Header, badValue, err = readEdgeHeader(tp, maxHeaders); err != nil {
++		var badValue, tooMany bool
++		if req.Header, badValue, tooMany, err = readEdgeHeader(tp, maxHeaders); err != nil {
+ 			return nil, err
+ 		}
+ 		req.edgeBadValue = req.edgeBadValue || badValue
++		if tooMany && req.edgeRefusal == httpcommon.NoEdgeRefusal {
++			req.edgeRefusal = httpcommon.TooManyFields
++		}
+ 		req.edgeUpgrade = req.Header.has("Upgrade")
+ 	} else {
+ 		mimeHeader, err := readMIMEHeader(tp, math.MaxInt64, maxHeaders)
+diff --git a/src/net/http/serve_test.go b/src/net/http/serve_test.go
+index 38ed3f65..4904acd5 100644
+--- a/src/net/http/serve_test.go
++++ b/src/net/http/serve_test.go
+@@ -3467,7 +3467,7 @@ func testRequestHeaderValueCountLimit(t *testing.T, mode testMode) {
+ 					req.Header.Add(fmt.Sprintf("X-Header-%d", i), "val")
+ 				}
+ 			},
+-			wantStatus: 431,
++			wantStatus: 400, // bex: 431, but for Render's edge (w8-routine/580)
+ 		},
+ 		{
+ 			name:  "comma separated values count as one",
+@@ -3489,7 +3489,7 @@ func testRequestHeaderValueCountLimit(t *testing.T, mode testMode) {
+ 					req.Header.Add("X-Repeated", "val")
+ 				}
+ 			},
+-			wantStatus: 431,
++			wantStatus: 400, // bex: 431, but for Render's edge (w8-routine/580)
+ 		},
+ 		{
+ 			// Comma separated Trailer values are counted as multiple, because
