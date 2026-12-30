@@ -17,6 +17,7 @@ let session: object | null;
 let invalidate: () => Promise<void>;
 vi.mock("@tanstack/react-router", async (orig) => ({
   ...(await orig<typeof import("@tanstack/react-router")>()),
+  Link: (await import("@/test/mocks/router-link")).PlainLink,
   useLoaderData: () => [],
   useNavigate: () => navigate,
   useRouteContext: () => ({ session }),
@@ -347,6 +348,16 @@ describe("a password in a browser signed in meanwhile", () => {
       await screen.findByTestId("ory/form/node/input/password"),
     ).toBeInTheDocument();
     expect(screen.queryByText("Already signed in")).not.toBeInTheDocument();
+
+    // Nothing asks for a sign-out but the click, and the app is kept after it.
+    expect(endBrowserSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Logout"));
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledExactlyOnceWith(
+        "/auth/login?here=1&login_challenge=challenge-1",
+      ),
+    );
+    expect(endBrowserSession).toHaveBeenCalledOnce();
   });
 });
 

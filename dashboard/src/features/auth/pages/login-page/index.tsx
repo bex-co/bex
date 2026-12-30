@@ -8,7 +8,7 @@ import {
 import { Login } from "@ory/elements-react/theme";
 import { useOryFlow, clearStoredOryFlow } from "@/common/hooks/use-ory-flow";
 import { useOryConfig } from "@/common/lib/ory/config";
-import { oryAuthFormOverrides } from "@/common/lib/ory/auth-form-overrides";
+import { oryLoginFormOverrides } from "@/common/lib/ory/login-form-overrides";
 import { appSignInPath } from "@/common/lib/auth/auth";
 import { safeNext } from "@/common/lib/safe-next";
 import { stashAuthNext, clearAuthNext } from "@/features/auth/lib/auth-next";
@@ -103,7 +103,7 @@ export default function LoginPage() {
         <Login
           flow={flow}
           config={oryConfig}
-          components={oryAuthFormOverrides}
+          components={oryLoginFormOverrides}
           onValidationError={onValidationError}
           onSuccess={async () => {
             clearStoredOryFlow("login");

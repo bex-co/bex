@@ -1,4 +1,5 @@
 import type { UiNode, UiText } from "@ory/client-fetch";
+import { ACCOUNT_SETTINGS_PATH } from "@/common/lib/account-settings-anchors";
 import { appSignInChallenge } from "@/common/lib/auth/auth";
 import { nextFromReturnTo } from "@/common/lib/safe-next";
 import { parseBody } from "./json-body";
@@ -28,6 +29,12 @@ export function isFlow(answer: unknown): answer is Flow {
 }
 
 /**
+ * Kratos's own address for a change to the account, made too long after the
+ * sign-in, that waits for the password. Account Settings is where it was made.
+ */
+const PENDING_SAVE = /^[^?#]*\/self-service\/settings\?/;
+
+/**
  * What the form is for, as its page's address says it. The address can have lost
  * both: Kratos names only the flow when it sends the browser on to a second
  * factor, or from a reset to Account Settings.
@@ -38,7 +45,9 @@ export function isFlow(answer: unknown): answer is Flow {
 export function purposeOf(
   flow: Pick<Flow, "oauth2_login_challenge" | "return_to"> | undefined,
 ): { login_challenge?: string; next?: string } {
-  const next = nextFromReturnTo(flow?.return_to, window.location.origin);
+  const next = PENDING_SAVE.test(flow?.return_to ?? "")
+    ? ACCOUNT_SETTINGS_PATH
+    : nextFromReturnTo(flow?.return_to, window.location.origin);
   const resetFor = appSignInChallenge(next);
   return {
     login_challenge: flow?.oauth2_login_challenge ?? resetFor,
