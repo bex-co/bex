@@ -95,6 +95,18 @@ kubectl -n bex-capi delete machine <machine> --wait=false   # the Machine is nam
 
 drain-guard releases its hook at once when no App runs on the node. If one does, it moves the App first ([drain-guard](drain-guard.md)). The MachineSet then creates a replacement from the pool's current `KubeadmConfigTemplate` (on 2026-12-25 it was `Ready` with every DaemonSet pod running about two minutes after the delete). When the template itself is the cause, a replacement comes up the same way: fix the template, and let `app-cluster.yml` apply it, before you replace the node.
 
+## Changing containerd's egress table in place
+
+**The user approved this for the tenant pools on 2026-12-30, and every tenant node's file equals its pool's template.** Ask again before another change to a running node. Replacing a tenant node restarts its customers' instances and changes their outbound address, which is the node's own until [ADR125](../ADR125-stable-tenant-egress.md) ships. Loading the table does neither. What the table does: [ADR022 § Image pulls from the node network](../ADR022-tenant-isolation.md#image-pulls-from-the-node-network-w5171).
+
+One node at a time, as root on the node, and the next only once every check passed:
+
+1. Check that `/etc/bex-containerd-egress.nft` is the text an earlier template wrote, and take the new text from the pool's live `KubeadmConfigTemplate`. Leave a build node alone while a build runs on it.
+2. Keep the old file, and check both with `nft -c -f`. Then arm the way back: a `systemd-run --on-active=15min` unit that puts the old file back and loads it. A wrong table stops every new pull on a node that stays `Ready`.
+3. Put the new file in place and load it with `nft -f`, which swaps the table in one transaction. Restart nothing: containerd's drop-in loads the same file at its next start.
+4. Have containerd's daemon pull three images the node does not hold (`ctr --namespace <a throwaway one> images pull`; with `--local`, ctr pulls by itself, outside the chain): one from ghcr.io and one from another public registry, both through `127.0.0.1:30501`, and one from Zot through `127.0.0.1:30500`. A pull from a private address (`--plain-http 10.96.0.1:443/none/none:1`) must be refused and move a reject counter. Every Pod keeps its start time.
+5. Only then stop the unit's timer, and remove what you put on the node.
+
 ## If the fence is down
 
 Nothing is tainted and no Machine is stamped. A failed node's stateless services still move after 45 s. Its stateful ones wait for CAPI to replace the Machine, as before m779. A Machine created while the fence is down stays on the 10-minute joining check, which is the safe default. Restore it first:
