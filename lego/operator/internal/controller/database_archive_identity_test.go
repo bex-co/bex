@@ -17,6 +17,9 @@ limitations under the License.
 package controller
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -162,6 +165,157 @@ func TestBackupPurgeTargetsOnlyThisDatabasesPrefixes(t *testing.T) {
 			t.Errorf("export %s of %s/%s is below no purge prefix %v", key, db.Namespace, db.Name, databaseArchivePrefixes(db))
 		}
 	}
+}
+
+// A Database rebuilt in place was restored from a copy of its own archive,
+// kept as <server name>-src, and that copy goes with it when it is deleted.
+// Every other recovery source is another database's archive, so it adds
+// nothing to the purge and is no reason to run one.
+func TestBackupPurgeCoversOnlyTheCopyADatabaseWasRebuiltFrom(t *testing.T) {
+	const own = "tea-ws1-dpg-orders"
+	database := func(namespace string, rec *appv1alpha1.DatabaseRecovery) *appv1alpha1.Database {
+		return &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: "dpg-orders", Namespace: namespace},
+			Spec:       appv1alpha1.DatabaseSpec{Recovery: rec},
+		}
+	}
+	for _, tc := range []struct {
+		name           string
+		namespace      string // "tea-ws1" when empty
+		source, server string
+		wantCopy       bool
+	}{
+		{name: "its own copy", source: "dpg-orders", server: own + "-src", wantCopy: true},
+		{name: "its own per-major copy", source: "dpg-orders", server: own + "-pg17-src", wantCopy: true},
+		{name: "its own copy in the apps namespace", namespace: defaultAppsNamespace, source: "dpg-orders", server: "dpg-orders-src", wantCopy: true},
+
+		{name: "a point-in-time restore", source: "dpg-live", server: "tea-ws1-dpg-live"},
+		{name: "a point-in-time restore of an upgraded database", source: "dpg-live", server: "tea-ws1-dpg-live-pg17"},
+		{name: "a point-in-time restore with no server name", source: "dpg-live"},
+		{name: "a source whose own name ends in -src", source: "dpg-live-src", server: "tea-ws1-dpg-live-src"},
+		{name: "a source named like this database's copy", source: "dpg-orders-src", server: own + "-src"},
+		{name: "another database's copy", source: "dpg-live", server: "tea-ws1-dpg-live-src"},
+		{name: "another database's copy under its own name", source: "dpg-orders", server: "tea-ws1-dpg-live-src"},
+		{name: "a longer name that shares its prefix", source: "dpg-orders", server: own + "2-src"},
+		{name: "a shorter name that shares its prefix", source: "dpg-orders", server: "tea-ws1-dpg-order-src"},
+		{name: "the same name in another workspace", source: "dpg-orders", server: "tea-ws2-dpg-orders-src"},
+		{name: "the same name in the apps namespace", source: "dpg-orders", server: "dpg-orders-src"},
+		{name: "a suffix after -src", source: "dpg-orders", server: own + "-src-pg17"},
+		{name: "a major no archive carries", source: "dpg-orders", server: own + "-pg1-src"},
+		{name: "a bare suffix", source: "dpg-orders", server: "-src"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			namespace := tc.namespace
+			if namespace == "" {
+				namespace = "tea-ws1"
+			}
+			restored := database(namespace, &appv1alpha1.DatabaseRecovery{SourceDatabase: tc.source, SourceBackupServerName: tc.server})
+			want := databaseArchivePrefixes(database(namespace, nil))
+			if tc.wantCopy {
+				want = append(want, tc.server)
+			}
+			got := databaseArchivePrefixes(restored)
+			slices.Sort(want)
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Errorf("purge set = %v, want %v", got, want)
+			}
+			// Backups off, no archive of its own yet and no exports: only the
+			// copy can be a reason to purge.
+			if got := databaseHasArchive(restored); got != tc.wantCopy {
+				t.Errorf("databaseHasArchive = %v, want %v", got, tc.wantCopy)
+			}
+		})
+	}
+}
+
+// The purge Job's own script, run against a stub aws, deletes from a shared
+// bucket the deleted database's objects and no other's. `aws s3 rm
+// --recursive` deletes every key that starts with the URL it is given, so a
+// prefix without its closing slash would reach a longer name too.
+func TestBackupPurgeScriptLeavesEveryOtherDatabasesObjects(t *testing.T) {
+	const store = "s3://backups/postgres"
+	r := &DatabaseReconciler{Backup: BackupStore{DestinationPath: store, EndpointURL: "https://s3.example", S3Secret: "backup-creds"}}
+	rebuilt := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-orders", Namespace: "tea-ws1", UID: "uid-1"},
+		Spec: appv1alpha1.DatabaseSpec{Recovery: &appv1alpha1.DatabaseRecovery{
+			SourceDatabase: "dpg-orders", SourceBackupServerName: "tea-ws1-dpg-orders-src",
+		}},
+		Status: appv1alpha1.DatabaseStatus{BackupsEnabled: true, BackupServerName: "tea-ws1-dpg-orders"},
+	}
+	// Restored from the live dpg-orders at a point in time.
+	restored := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-copy", Namespace: "tea-ws1", UID: "uid-2"},
+		Spec: appv1alpha1.DatabaseSpec{Recovery: &appv1alpha1.DatabaseRecovery{
+			SourceDatabase: "dpg-orders", SourceBackupServerName: "tea-ws1-dpg-orders",
+		}},
+		Status: appv1alpha1.DatabaseStatus{BackupsEnabled: true, BackupServerName: "tea-ws1-dpg-copy"},
+	}
+	bucket := []string{
+		"tea-ws1-dpg-orders/base/1/data.tar.gz",
+		"tea-ws1-dpg-orders-pg18/wals/1.gz",
+		"tea-ws1-dpg-orders-src/base/1/data.tar.gz",
+		"logical-exports/tea-ws1-dpg-orders/exp-1/dump.tar.gz",
+
+		"tea-ws1-dpg-copy/base/1/data.tar.gz",
+
+		"tea-ws1-dpg-orders2/base/1/data.tar.gz",
+		"tea-ws1-dpg-orders2-src/base/1/data.tar.gz",
+		"tea-ws1-dpg-orders-src2/base/1/data.tar.gz",
+		"tea-ws1-dpg-live/base/1/data.tar.gz",
+		"tea-ws1-dpg-live-src/base/1/data.tar.gz",
+		"tea-ws2-dpg-orders/base/1/data.tar.gz",
+		"tea-ws2-dpg-orders-src/base/1/data.tar.gz",
+		"dpg-orders-src/base/1/data.tar.gz",
+		"logical-exports/tea-ws1-dpg-live/exp-1/dump.tar.gz",
+	}
+	for _, tc := range []struct {
+		name string
+		db   *appv1alpha1.Database
+		want []string
+	}{
+		{name: "a rebuilt database takes its copy with it", db: rebuilt, want: bucket[:4]},
+		{name: "a point-in-time restore leaves its live source", db: restored, want: bucket[4:5]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			urls := purgedURLs(t, r.dbBackupPurgeJob(tc.db))
+			var deleted []string
+			for _, key := range bucket {
+				if slices.ContainsFunc(urls, func(url string) bool { return strings.HasPrefix(store+"/"+key, url) }) {
+					deleted = append(deleted, key)
+				}
+			}
+			if !slices.Equal(deleted, tc.want) {
+				t.Errorf("the purge deletes %v, want %v", deleted, tc.want)
+			}
+		})
+	}
+}
+
+// purgedURLs runs the purge Job's container command with a stub aws and
+// returns the URL of every `aws s3 rm --recursive` it makes.
+func purgedURLs(t *testing.T, job *batchv1.Job) []string {
+	t.Helper()
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	stub := "#!/bin/sh\n[ \"$1 $2 $4\" = 's3 rm --recursive' ] || exit 64\necho \"$3\" >>\"$CALLS\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "aws"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	container := job.Spec.Template.Spec.Containers[0]
+	cmd := exec.Command(container.Command[0], append(slices.Clone(container.Command[1:]), container.Args...)...)
+	cmd.Env = []string{"PATH=" + dir, "CALLS=" + calls}
+	for name, value := range purgeJobEnv(job) {
+		cmd.Env = append(cmd.Env, name+"="+value)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("purge script: %v\n%s", err, out)
+	}
+	out, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Fields(string(out))
 }
 
 func uniqueStrings(in []string) []string {

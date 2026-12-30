@@ -394,20 +394,28 @@ func TestDatabaseDeletionDoesNotStampStalledInWindow(t *testing.T) {
 // BackupsEnabled off but leaves the archive (pinned by status.backupServerName)
 // and the logical exports in the store, so deleting the database still runs
 // the purge, logical exports included, and the workspace's backup credential
-// the purge runs with is deleted only after it. A database that never had
-// backups or exports starts no purge.
+// the purge runs with is deleted only after it. So does the copy a rebuild
+// restored a database from. A database that never had backups or exports
+// starts no purge, one restored from another database's backups included.
 func TestDatabaseDeletionPurgesWhatADowngradeLeftBehind(t *testing.T) {
 	const tenant, source, secretName = "tea-00000000000000000222", "default", "bex-db-backup-s3"
 	for _, tc := range []struct {
 		name      string
 		status    appv1alpha1.DatabaseStatus
+		recovery  *appv1alpha1.DatabaseRecovery
 		wantPurge bool
 	}{
 		{name: "downgraded to Free", status: appv1alpha1.DatabaseStatus{BackupServerName: tenant + "-dpg-gone-pg17"}, wantPurge: true},
 		{name: "exports only", status: appv1alpha1.DatabaseStatus{Exports: []appv1alpha1.DatabaseExportStatus{
 			{ID: "exp-c185th5c2rvvnhbfiltg", Phase: appv1alpha1.DatabaseExportAvailable},
 		}}, wantPurge: true},
+		{name: "rebuilt from its own copy", recovery: &appv1alpha1.DatabaseRecovery{
+			SourceDatabase: "dpg-gone", SourceBackupServerName: tenant + "-dpg-gone-src",
+		}, wantPurge: true},
 		{name: "never backed up"},
+		{name: "restored from another database, never backed up", recovery: &appv1alpha1.DatabaseRecovery{
+			SourceDatabase: "dpg-live", SourceBackupServerName: tenant + "-dpg-live",
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -422,7 +430,7 @@ func TestDatabaseDeletionPurgesWhatADowngradeLeftBehind(t *testing.T) {
 					Name: "dpg-gone", Namespace: tenant, UID: "uid-dpg-gone", Labels: map[string]string{labelWorkspace: tenant},
 					Finalizers: []string{dbFinalizer}, DeletionTimestamp: &now,
 				},
-				Spec:   appv1alpha1.DatabaseSpec{Plan: "free"},
+				Spec:   appv1alpha1.DatabaseSpec{Plan: "free", Recovery: tc.recovery},
 				Status: tc.status,
 			}
 			credential := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: tenant,
@@ -462,7 +470,11 @@ func TestDatabaseDeletionPurgesWhatADowngradeLeftBehind(t *testing.T) {
 				t.Fatalf("no purge Job for a database whose archive outlived its backups: %v", jobErr)
 			}
 			prefixes := strings.Fields(purgeJobEnv(&job)["PREFIXES"])
-			for _, want := range []string{tenant + "-dpg-gone", tenant + "-dpg-gone-pg17", "logical-exports/" + tenant + "-dpg-gone"} {
+			wants := []string{tenant + "-dpg-gone", tenant + "-dpg-gone-pg17", "logical-exports/" + tenant + "-dpg-gone"}
+			if tc.recovery != nil {
+				wants = append(wants, tc.recovery.SourceBackupServerName)
+			}
+			for _, want := range wants {
 				if !slices.Contains(prefixes, want) {
 					t.Errorf("purge PREFIXES %v miss %q: it would stay in the store", prefixes, want)
 				}

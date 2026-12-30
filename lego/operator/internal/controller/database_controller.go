@@ -393,17 +393,48 @@ func databaseBackupServerNames(db *appv1alpha1.Database) (current, target string
 	return current, target
 }
 
+// databaseArchiveGenerations are the server names a Database archives under by
+// its own name: its archive base, then one per PostgreSQL major.
+func databaseArchiveGenerations(db *appv1alpha1.Database) []string {
+	base := databaseArchiveBase(db.Namespace, db.Name)
+	names := make([]string, 0, len(dbArchiveMajors)+1)
+	names = append(names, base)
+	for _, major := range dbArchiveMajors {
+		names = append(names, versionedBackupServerName(base, major))
+	}
+	return names
+}
+
+// databaseRestoredCopy is the archive copy this Database was rebuilt from, or
+// "" when there is none. A rebuild in place restores a Database from a copy of
+// its own archive, kept as <server name>-src because barman archives only into
+// an empty <server name>. The copy belongs to this Database alone, so its
+// recovery must name the Database itself and one of its own generations plus
+// "-src". Any other recovery source is another Database's archive.
+func databaseRestoredCopy(db *appv1alpha1.Database) string {
+	rec := db.Spec.Recovery
+	if rec == nil || rec.SourceDatabase != db.Name {
+		return ""
+	}
+	generation, isCopy := strings.CutSuffix(rec.SourceBackupServerName, "-src")
+	if !isCopy || !slices.Contains(databaseArchiveGenerations(db), generation) {
+		return ""
+	}
+	return rec.SourceBackupServerName
+}
+
 // databaseArchivePrefixes lists every archive prefix a Database may own, so the
-// delete-time purge clears its own history and nothing else's: the generation it
-// is archiving into right now (the status pin, which is authoritative even when
-// it predates the current derivation), every per-major generation of its
-// archive base, and its logical exports (logicalExportObjectKey): on Render a
-// deleted database's backups and exports go with it (w5/222). Order is stable
-// and the result is deduplicated.
+// delete-time purge clears its own history and nothing else's: every generation
+// of its archive base, the generation it is archiving into right now (the
+// status pin, which is authoritative even when it predates the current
+// derivation), the copy it was rebuilt from (databaseRestoredCopy), and its
+// logical exports (logicalExportObjectKey): on Render a deleted database's
+// backups and exports go with it (w5/222). Order is stable and the result is
+// deduplicated.
 func databaseArchivePrefixes(db *appv1alpha1.Database) []string {
 	base := databaseArchiveBase(db.Namespace, db.Name)
-	prefixes := make([]string, 0, len(dbArchiveMajors)+3)
-	seen := make(map[string]bool, len(dbArchiveMajors)+3)
+	prefixes := make([]string, 0, len(dbArchiveMajors)+4)
+	seen := make(map[string]bool, len(dbArchiveMajors)+4)
 	add := func(p string) {
 		if p == "" || seen[p] {
 			return
@@ -411,11 +442,11 @@ func databaseArchivePrefixes(db *appv1alpha1.Database) []string {
 		seen[p] = true
 		prefixes = append(prefixes, p)
 	}
-	add(base)
-	for _, major := range dbArchiveMajors {
-		add(versionedBackupServerName(base, major))
+	for _, generation := range databaseArchiveGenerations(db) {
+		add(generation)
 	}
 	add(db.Status.BackupServerName)
+	add(databaseRestoredCopy(db))
 	if base != "" { // an empty base would name every database's exports
 		add(logicalExportsPrefix + "/" + base)
 	}
@@ -425,9 +456,11 @@ func databaseArchivePrefixes(db *appv1alpha1.Database) []string {
 // databaseHasArchive reports whether the backup store may hold anything of
 // this Database's. A downgrade to Free turns BackupsEnabled off but leaves the
 // archive it wrote, and the status pin and export records with it, so those
-// count too; a database that never had backups or exports has nothing to purge.
+// count too, as does the copy a rebuild restored it from; a database that never
+// had backups or exports has nothing to purge.
 func databaseHasArchive(db *appv1alpha1.Database) bool {
-	return db.Status.BackupsEnabled || db.Status.BackupServerName != "" || len(db.Status.Exports) > 0
+	return db.Status.BackupsEnabled || db.Status.BackupServerName != "" || len(db.Status.Exports) > 0 ||
+		databaseRestoredCopy(db) != ""
 }
 
 // barmanCloudPlugin builds the CNPG-I reference used for both a Cluster's WAL
@@ -3070,7 +3103,8 @@ func (r *DatabaseReconciler) dbDeletionPending(ctx context.Context, db *appv1alp
 // dbBackupPurgeJob constructs the durable terminal Job that recursively deletes
 // the database's own object-store prefixes (databaseArchivePrefixes): its
 // barman archive base, every per-major generation of it, the generation it is
-// currently archiving into, and its logical exports.
+// currently archiving into, the copy it was rebuilt from, and its logical
+// exports.
 func (r *DatabaseReconciler) dbBackupPurgeJob(db *appv1alpha1.Database) *batchv1.Job {
 	deadline := int64((15 * time.Minute) / time.Second)
 	backoff := int32(3)
