@@ -198,3 +198,16 @@ export function diskSizeError(sizeGB: number): Reason | null {
     ? null
     : "services.diskSizeRange";
 }
+
+/**
+ * Why a disk of `currentGB` cannot grow to the size typed, in Render's words
+ * and the order its Disk page checks: a blank field, like any other text that
+ * is no number, is not an integer.
+ */
+export function diskGrowError(text: string, currentGB: number): Reason | null {
+  const sizeGB = text.trim() === "" ? NaN : Number(text);
+  if (!Number.isInteger(sizeGB)) return "services.diskSizeInteger";
+  if (sizeGB < currentGB) return "services.diskSizeMin";
+  if (sizeGB > DISK_MAX_SIZE_GB) return "services.diskSizeAboveMax";
+  return null;
+}

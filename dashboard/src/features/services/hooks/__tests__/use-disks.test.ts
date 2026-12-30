@@ -16,7 +16,10 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@/common/hooks/use-translations", () => ({
-  useTranslations: () => ({ t: (k: string) => k }),
+  useTranslations: () => ({
+    t: (k: string, values?: Record<string, unknown>) =>
+      values ? `${k} ${JSON.stringify(values)}` : k,
+  }),
 }));
 
 import {
@@ -278,5 +281,24 @@ describe("useDiskMutations.addDisk", () => {
 
     expect(result.current.addError).toBe("capabilities.actionAdminOnly");
     expect(toast.error).toHaveBeenCalledWith("capabilities.actionAdminOnly");
+  });
+});
+
+// Render's Disk page answers a grow with "Updating disk size to N GB."
+// (w3-routine/325).
+describe("useDiskMutations.growDisk", () => {
+  it("names the new size once the grow is accepted", async () => {
+    const mutate = vi.fn().mockResolvedValue({ data: { updateDisk: { id: "dsk-1" } } });
+    mockUseMutation.mockReturnValue([mutate]);
+    const { result } = renderHook(() => useDiskMutations("srv-1", async () => {}));
+
+    await act(async () => {
+      expect(await result.current.growDisk("dsk-1", 25)).toBe(true);
+    });
+
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({ variables: { id: "dsk-1", sizeGB: 25 } });
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+      'services.diskResizeSuccess {"size":"25"}',
+    );
   });
 });

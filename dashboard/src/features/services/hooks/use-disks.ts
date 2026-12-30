@@ -194,7 +194,8 @@ export function useDiskMutations(
     async (
       // Resolves to what the write answers of the deploy it started.
       action: () => Promise<StartedDeploy | null | undefined>,
-      keys: SavedKeys,
+      // The toast's texts, and the values they name.
+      { values, ...keys }: SavedKeys & { values?: Record<string, string> },
       onError?: (message: string) => void,
     ) => {
       setBusy(true);
@@ -204,7 +205,7 @@ export function useDiskMutations(
         if (saved?.latestDeployId)
           void refreshServer(client, serviceId).catch(() => undefined);
         await refetch();
-        toast.success(t(savedKey(keys, saved)));
+        toast.success(t(savedKey(keys, saved), values));
         return true;
       } catch (error) {
         const message = adminOnlyErrorMessage(
@@ -258,7 +259,10 @@ export function useDiskMutations(
           });
           return data?.updateDisk;
         },
-        { success: "services.diskResizeSuccess" },
+        {
+          success: "services.diskResizeSuccess",
+          values: { size: String(sizeGB) },
+        },
       ),
     [run, updateDiskMutation],
   );

@@ -1483,6 +1483,8 @@ const jaServices: Record<string, string> = {
   "services.diskSizeHint":
     "サイズは後から増やせますが、減らすことはできません。用途に合う最小の値から始めることをおすすめします。",
   "services.diskSizeRange": "{min}〜{max} の整数（GB）を入力してください。",
+  "services.diskSizeInteger": "整数で入力してください。",
+  "services.diskSizeMin": "サイズは {min} GB 以上にしてください。",
   "services.diskSizeAboveMax":
     "1 TB を超えるサイズについては、{support}ください。",
   "services.diskSizeChip": "{size} GB",
@@ -1492,7 +1494,8 @@ const jaServices: Record<string, string> = {
   "services.diskGrowAction": "サイズを増やす",
   "services.diskGrowHint":
     "サイズを増やしてもダウンタイムは発生せず、追加したストレージは数秒以内に利用可能になります。ディスクを小さくすることはできません。",
-  "services.diskResizeSuccess": "ディスクのサイズを増やしました。",
+  "services.diskResizeSuccess":
+    "ディスクのサイズを {size} GB に更新しています。",
   "services.diskDeleteAction": "ディスクを削除",
   "services.diskDeleteTitle": "このディスクを削除しますか？",
   "services.diskDeleteWarning":

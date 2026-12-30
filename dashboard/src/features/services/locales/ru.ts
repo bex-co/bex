@@ -1483,6 +1483,8 @@ const ruServices: Record<string, string> = {
   "services.diskSizeHint":
     "Размер можно увеличить позже, но нельзя уменьшить. Рекомендуем начать с наименьшего значения, подходящего для вашей задачи.",
   "services.diskSizeRange": "Укажите целое число ГБ от {min} до {max}.",
+  "services.diskSizeInteger": "Должно быть целое число.",
+  "services.diskSizeMin": "Размер должен быть не меньше {min} ГБ.",
   "services.diskSizeAboveMax": "Для размера больше 1 ТБ {support}.",
   "services.diskSizeChip": "{size} ГБ",
   "services.diskAddSuccess": "Диск подключён.",
@@ -1490,7 +1492,7 @@ const ruServices: Record<string, string> = {
   "services.diskGrowAction": "Увеличить размер",
   "services.diskGrowHint":
     "Увеличение размера не вызывает простоя, а добавленное место становится доступно в течение нескольких секунд. Уменьшить диск нельзя.",
-  "services.diskResizeSuccess": "Размер диска увеличен.",
+  "services.diskResizeSuccess": "Размер диска изменяется на {size} ГБ.",
   "services.diskDeleteAction": "Удалить диск",
   "services.diskDeleteTitle": "Удалить этот диск?",
   "services.diskDeleteWarning":

@@ -1459,6 +1459,8 @@ const koServices: Record<string, string> = {
   "services.diskSizeHint":
     "나중에 크기를 늘릴 수는 있지만 줄일 수는 없습니다. 사용 사례에 맞는 가장 작은 값으로 시작하는 것을 권장합니다.",
   "services.diskSizeRange": "{min}~{max} 사이의 정수(GB)를 입력하세요.",
+  "services.diskSizeInteger": "정수여야 합니다.",
+  "services.diskSizeMin": "크기는 {min} GB 이상이어야 합니다.",
   "services.diskSizeAboveMax": "1TB보다 큰 크기는 {support}하세요.",
   "services.diskSizeChip": "{size} GB",
   "services.diskAddSuccess": "디스크를 연결했습니다.",
@@ -1467,7 +1469,8 @@ const koServices: Record<string, string> = {
   "services.diskGrowAction": "크기 늘리기",
   "services.diskGrowHint":
     "크기를 늘려도 다운타임이 발생하지 않으며, 추가된 스토리지는 몇 초 안에 사용할 수 있습니다. 디스크는 절대 줄일 수 없습니다.",
-  "services.diskResizeSuccess": "디스크 크기를 늘렸습니다.",
+  "services.diskResizeSuccess":
+    "디스크 크기를 {size} GB로 업데이트하는 중입니다.",
   "services.diskDeleteAction": "디스크 삭제",
   "services.diskDeleteTitle": "이 디스크를 삭제할까요?",
   "services.diskDeleteWarning":

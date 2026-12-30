@@ -1520,6 +1520,8 @@ const esServices: Record<string, string> = {
     "Puedes aumentar el tamaño más adelante, pero no reducirlo. Te recomendamos empezar con el valor más bajo que sirva para tu caso de uso.",
   "services.diskSizeRange":
     "Introduce un número entero de GB entre {min} y {max}.",
+  "services.diskSizeInteger": "Debe ser un número entero.",
+  "services.diskSizeMin": "El tamaño debe ser de al menos {min} GB.",
   "services.diskSizeAboveMax": "Para tamaños superiores a 1 TB, {support}.",
   "services.diskSizeChip": "{size} GB",
   "services.diskAddSuccess": "Disco conectado.",
@@ -1528,7 +1530,7 @@ const esServices: Record<string, string> = {
   "services.diskGrowAction": "Aumentar tamaño",
   "services.diskGrowHint":
     "Aumentar el tamaño no causa tiempo de inactividad, y el almacenamiento añadido está disponible en pocos segundos. Un disco nunca se puede reducir.",
-  "services.diskResizeSuccess": "Tamaño del disco aumentado.",
+  "services.diskResizeSuccess": "Actualizando el tamaño del disco a {size} GB.",
   "services.diskDeleteAction": "Eliminar disco",
   "services.diskDeleteTitle": "¿Eliminar este disco?",
   "services.diskDeleteWarning":

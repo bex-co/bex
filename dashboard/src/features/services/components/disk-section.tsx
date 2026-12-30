@@ -61,6 +61,7 @@ import {
   DISK_MAX_SIZE_GB,
   DISK_MIN_SIZE_GB,
   diskAttachIneligibleReason,
+  diskGrowError,
   diskMountPathError,
   diskSizeError,
   opensDiskUpgradeDialog,
@@ -465,20 +466,21 @@ function AttachedDisk({
   updateReason?: string;
 }) {
   const { t } = useTranslations();
-  // Null until the user edits the input, so out-of-band disk.sizeGB updates
-  // from polling stay live while clean without clobbering an active draft
-  // (w35/m827).
-  const [draftSize, setDraftSize] = useState<number | null>(null);
+  // The field's text as typed, so a blank one is not a 0. Null until the user
+  // edits the input, so out-of-band disk.sizeGB updates from polling stay live
+  // while clean without clobbering an active draft (w35/m827).
+  const [draftSize, setDraftSize] = useState<string | null>(null);
   // Render keeps both fields inert until you press Edit, so the size box is
   // never a live control you can nudge by accident on a page you opened to read.
   // Growing a volume is irreversible — you cannot shrink it back — so the extra
   // click is the point, not friction to design away.
   const [editing, setEditing] = useState(false);
-  const size = editing && draftSize !== null ? draftSize : disk.sizeGB;
-  const isDirty = editing && draftSize !== null && draftSize !== disk.sizeGB;
+  const sizeText = draftSize ?? String(disk.sizeGB);
+  const isDirty = Number(sizeText) !== disk.sizeGB;
   // Render's Disk page stops a grow at 1 TB too, so a disk support raised
   // past it cannot be grown here at all.
-  const overCap = editing && size > DISK_MAX_SIZE_GB;
+  const sizeProblem = editing ? diskGrowError(sizeText, disk.sizeGB) : null;
+  const canGrow = isDirty && !sizeProblem && !mutations.busy && !updateReason;
 
   const sizeInputRef = useRef<HTMLInputElement>(null);
   const sizeControl = useCallback(() => sizeInputRef.current, []);
@@ -493,8 +495,22 @@ function AttachedDisk({
     setEditing(false);
   };
 
+  const grow = async () => {
+    if (!canGrow) return;
+    if (await mutations.growDisk(disk.id, Number(sizeText))) stopEditing();
+  };
+
   return (
-    <div className="space-y-6">
+    // noValidate: the field names its own problem, in the user's language,
+    // instead of the browser's bubble.
+    <form
+      noValidate
+      className="space-y-6"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void grow();
+      }}
+    >
       <ConfigRow
         label={t("services.diskMountPathLabel")}
         help={t("services.diskMountPathHint")}
@@ -526,26 +542,30 @@ function AttachedDisk({
             // API, the store, and the CRD would each refuse anyway.
             min={disk.sizeGB}
             max={DISK_MAX_SIZE_GB}
-            disabled={!editing || mutations.busy}
-            value={size}
+            disabled={!editing}
+            // Not disabled while it saves: Enter leaves the keyboard here.
+            readOnly={mutations.busy}
+            value={sizeText}
             onChange={(e) => {
-              const next = Number(e.target.value);
-              setDraftSize(next === disk.sizeGB ? null : next);
+              const next = e.target.value;
+              setDraftSize(next === String(disk.sizeGB) ? null : next);
             }}
-            aria-invalid={overCap}
-            aria-describedby={overCap ? "disk-grow-error" : undefined}
+            aria-invalid={sizeProblem !== null}
+            aria-describedby={sizeProblem ? "disk-grow-error" : undefined}
           />
-          <span className="text-sm text-muted-foreground">
+          <span className="shrink-0 text-sm text-muted-foreground">
             {t("services.diskSizeUnit")}
           </span>
         </div>
-        {overCap ? (
+        {sizeProblem ? (
           <p
             id="disk-grow-error"
             role="alert"
             className="mt-2 text-sm text-destructive"
           >
-            {withSupport((values) => t("services.diskSizeAboveMax", values))}
+            {withSupport((values) =>
+              t(sizeProblem, { ...values, min: String(disk.sizeGB) }),
+            )}
           </p>
         ) : null}
         {canCreate ? (
@@ -553,6 +573,7 @@ function AttachedDisk({
             {editing ? (
               <>
                 <Button
+                  type="button"
                   variant="ghost"
                   size="sm"
                   onClick={stopEditing}
@@ -561,20 +582,7 @@ function AttachedDisk({
                   {t("common.cancel")}
                 </Button>
                 <PermissionTooltip reason={updateReason}>
-                  <Button
-                    size="sm"
-                    onClick={async () => {
-                      if (updateReason) return;
-                      if (await mutations.growDisk(disk.id, size))
-                        stopEditing();
-                    }}
-                    disabled={
-                      mutations.busy ||
-                      size <= disk.sizeGB ||
-                      overCap ||
-                      !!updateReason
-                    }
-                  >
+                  <Button type="submit" size="sm" disabled={!canGrow}>
                     {t("services.diskGrowAction")}
                   </Button>
                 </PermissionTooltip>
@@ -582,6 +590,7 @@ function AttachedDisk({
             ) : (
               <PermissionTooltip reason={updateReason}>
                 <Button
+                  type="button"
                   variant="ghost"
                   size="sm"
                   disabled={!!updateReason}
@@ -601,7 +610,7 @@ function AttachedDisk({
       <p className="text-sm text-muted-foreground">
         {t("services.diskGrowHint")}
       </p>
-    </div>
+    </form>
   );
 }
 

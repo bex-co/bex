@@ -28,6 +28,7 @@ const mockRestoreStatus = vi.fn();
 const mockRefetchHealth = vi.fn();
 const mockAddDisk = vi.fn();
 const mockGrowDisk = vi.fn();
+const mockBusy = vi.fn();
 const mockDeleteDisk = vi.fn();
 const mockRestoreSnapshot = vi.fn();
 
@@ -52,7 +53,7 @@ vi.mock("@/features/services/hooks/use-disks", () => ({
     restoreSnapshot: mockRestoreSnapshot,
     addError: null,
     clearAddError: vi.fn(),
-    busy: false,
+    busy: mockBusy(),
   }),
 }));
 
@@ -150,6 +151,7 @@ beforeEach(() => {
   mockRestoreStatus.mockReturnValue(null);
   mockRefetchHealth.mockResolvedValue(undefined);
   mockAddDisk.mockResolvedValue(true);
+  mockBusy.mockReturnValue(false);
   mockRestoreSnapshot.mockResolvedValue(true);
   mockUseDatastoreMetrics.mockReturnValue({
     series: [],
@@ -405,6 +407,95 @@ describe("DiskSection", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /increase size/i }));
     expect(mockGrowDisk).toHaveBeenCalledWith("dsk-1", 1000);
+  });
+
+  // Render's edit form checks the size as you type and names what is wrong
+  // under the field (w3-routine/325).
+  describe("the size typed", () => {
+    async function editSize(text: string) {
+      const user = userEvent.setup();
+      mockUseDisk.mockReturnValue(attached);
+      mockGrowDisk.mockResolvedValue(true);
+      const section = () => (
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />
+      );
+      const { rerender } = render(section());
+      await user.click(screen.getByRole("button", { name: /edit/i }));
+      const size = screen.getByLabelText(/^size$/i);
+      await user.clear(size);
+      if (text) await user.type(size, text);
+      return { user, size, rerender: () => rerender(section()) };
+    }
+
+    it.each([
+      ["1.5", "Must be an integer."],
+      ["", "Must be an integer."],
+      ["0", "Size must be at least 10 GB."],
+      ["2", "Size must be at least 10 GB."],
+      ["1001", "For sizes larger than 1 TB, please contact support."],
+    ])("refuses %j with its reason, by Enter too", async (text, reason) => {
+      const { user, size } = await editSize(text);
+
+      expect(size).toHaveValue(text === "" ? null : Number(text));
+      expect(size).toBeInvalid();
+      expect(size).toHaveAccessibleDescription(reason);
+      expect(screen.getByRole("alert")).toHaveTextContent(reason);
+      expect(
+        screen.getByRole("button", { name: /increase size/i }),
+      ).toBeDisabled();
+
+      await user.type(size, "{Enter}");
+      expect(mockGrowDisk).not.toHaveBeenCalled();
+      expect(size).toBeEnabled();
+    });
+
+    it("says nothing about the current size, and sends nothing", async () => {
+      const { user, size } = await editSize("10");
+
+      expect(size).toBeValid();
+      expect(size).not.toHaveAccessibleDescription();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /increase size/i }),
+      ).toBeDisabled();
+
+      await user.type(size, "{Enter}");
+      expect(mockGrowDisk).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the button", false],
+      ["Enter", true],
+    ])("grows the disk once from %s", async (_, byEnter) => {
+      const { user, size } = await editSize("11");
+      expect(size).toBeValid();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      if (byEnter) await user.type(size, "{Enter}");
+      else
+        await user.click(
+          screen.getByRole("button", { name: /increase size/i }),
+        );
+
+      expect(mockGrowDisk).toHaveBeenCalledExactlyOnceWith("dsk-1", 11);
+      await waitFor(() => expect(size).toBeDisabled());
+    });
+
+    it("sends no second write while the first is on its way", async () => {
+      const { user, size, rerender } = await editSize("11");
+      mockBusy.mockReturnValue(true);
+      rerender();
+
+      await user.keyboard("2{Enter}");
+      expect(mockGrowDisk).not.toHaveBeenCalled();
+      // The keyboard stays in the field, which keeps the size being saved.
+      expect(size).toHaveFocus();
+      expect(size).toHaveValue(11);
+    });
   });
 
   // A disk support raised past 1 TB cannot be grown from the page, as on

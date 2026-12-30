@@ -5192,6 +5192,16 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Create form: the disk size is not a whole number in bex-api's range",
   },
+  "services.diskSizeInteger": {
+    message: "Must be an integer.",
+    description:
+      "Disk page: the new size is blank or not a whole number (Render's words)",
+  },
+  "services.diskSizeMin": {
+    message: "Size must be at least {min} GB.",
+    description:
+      "Disk page: the new size is below the disk's current size, {min} (Render's words)",
+  },
   "services.diskSizeAboveMax": {
     message: "For sizes larger than 1 TB, please {support}.",
     description:
@@ -5220,8 +5230,8 @@ const enServices: Record<string, TranslationEntry> = {
     description: "Grow helper text in Render's wording",
   },
   "services.diskResizeSuccess": {
-    message: "Disk size increased.",
-    description: "Toast after a successful grow",
+    message: "Updating disk size to {size} GB.",
+    description: "Toast after a grow is accepted (Render's words)",
   },
   "services.diskDeleteAction": {
     message: "Delete disk",

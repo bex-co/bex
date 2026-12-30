@@ -1300,6 +1300,8 @@ const zhServices: Record<string, string> = {
   "services.diskSizeHint":
     "容量之后可以增加，但无法减少。建议从满足需求的最小值开始。",
   "services.diskSizeRange": "请输入 {min} 到 {max} 之间的整数（GB）。",
+  "services.diskSizeInteger": "必须是整数。",
+  "services.diskSizeMin": "容量不能小于 {min} GB。",
   "services.diskSizeAboveMax": "如需大于 1 TB 的容量，请{support}。",
   "services.diskSizeChip": "{size} GB",
   "services.diskAddSuccess": "磁盘已挂载。",
@@ -1307,7 +1309,7 @@ const zhServices: Record<string, string> = {
   "services.diskGrowAction": "增加容量",
   "services.diskGrowHint":
     "增加容量不会造成停机，新增的存储空间会在几秒内可用。磁盘永远无法缩小。",
-  "services.diskResizeSuccess": "磁盘容量已增加。",
+  "services.diskResizeSuccess": "正在将磁盘容量更新为 {size} GB。",
   "services.diskDeleteAction": "删除磁盘",
   "services.diskDeleteTitle": "删除此磁盘？",
   "services.diskDeleteWarning":

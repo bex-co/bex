@@ -1513,6 +1513,8 @@ const ptServices: Record<string, string> = {
     "Você pode aumentar o tamanho depois, mas não pode diminuí-lo. Recomendamos começar com o menor valor que atenda ao seu caso de uso.",
   "services.diskSizeRange":
     "Insira um número inteiro de GB entre {min} e {max}.",
+  "services.diskSizeInteger": "Deve ser um número inteiro.",
+  "services.diskSizeMin": "O tamanho deve ser de pelo menos {min} GB.",
   "services.diskSizeAboveMax": "Para tamanhos maiores que 1 TB, {support}.",
   "services.diskSizeChip": "{size} GB",
   "services.diskAddSuccess": "Disco anexado.",
@@ -1521,7 +1523,8 @@ const ptServices: Record<string, string> = {
   "services.diskGrowAction": "Aumentar tamanho",
   "services.diskGrowHint":
     "O aumento de tamanho não causa downtime, e o armazenamento adicional fica disponível em poucos segundos. Um disco nunca pode ser reduzido.",
-  "services.diskResizeSuccess": "Tamanho do disco aumentado.",
+  "services.diskResizeSuccess":
+    "Atualizando o tamanho do disco para {size} GB.",
   "services.diskDeleteAction": "Excluir disco",
   "services.diskDeleteTitle": "Excluir este disco?",
   "services.diskDeleteWarning":

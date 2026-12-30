@@ -69,6 +69,22 @@ DOM evidence: headings `["Recent Metrics", "Disk Usage", "Disk Configuration", "
 
 **bex (w1/m693):** a Free web service, private service or background worker's Disk tab is its description under that dialog, with bex's name; its One-off jobs line came with w6/m999. It reads no disk. A paid service's tab, and a type that cannot have a disk (which says so whatever its plan), are unchanged. bex-api still refuses a disk on Free on every surface (`TestFreeServiceGetsNoShellTicketOrDiskOnAnySurface`).
 
+## Changing the size (w3-routine/325)
+
+**Read** 2026-12-29 from Render's public dashboard bundle (the form in `index-D8BgFBVb.js`; its size rules in `FieldWithLabel-BTXvdiZg.js` and its number stepper in `NumberStepper-81BKs4Y4.js`, both of the build before, as the newer two answered 404). Disk Configuration is one form: Enter submits it, and it checks the size as you type. The first rule broken is named under the field, in this order:
+
+| Size | What Render says |
+| --- | --- |
+| not a whole number, or no number at all | "Must be an integer" |
+| below the current size | "Size must be at least {current} GB" |
+| over 1000 | the 1 TB line above |
+
+- A blank field says "Must be an integer" too. The rules also hold "Size is required", but the stepper turns a blank field into `NaN`, so that line never shows (the rules run through yup 1, 2026-12-29).
+- "Save changes" is off while the size is wrong or is the current one.
+- An accepted size closes the form with the toast "Updating disk size to **N GB**."
+
+**bex (w3-routine/325):** the same rules in the same order (`diskGrowError`, `dashboard/src/features/services/lib/disk.ts`), the same words with a full stop, Enter, and the toast. The button keeps bex's label, "Increase size". On a disk already past 1 TB the support line shows as soon as Edit is pressed (w4/732), where Render waits for a change.
+
 ## Recent Metrics (w37/018)
 
 **Read** 2026-12-10 and verified 2026-12-13 from Render's public dashboard bundle (`index-C1TLYQNg.js` and `metrics-nvF-N9iM.js`, crawled from `dashboard.render.com` without sign-in): the Disk tab's Recent Metrics card (`Ave`, formerly `ibe`) reads `DISK_USAGE` and `DISK_CAPACITY` over `Bt("2d")`, the card's own 48-hour state. It is titled **"Recent Metrics"** with the note **"Showing metrics for the past 48 hours. [View all metrics.]"** (linking to the service's Metrics tab), has no range picker and no range in the Disk URL, and holds one chart: **"Disk Usage"**, subtitled **"Size"** and `<sizeGB> GB`, keying lines by `INSTANCE`, with a clock icon over **"No data captured in the past 48 hours"** when empty (Render's own string repeats "the"). It passes its uPlot chart no `onSelectRange`: a drag zooms only uPlot's own view (`drag.setScale`), a double-click resets it, and the card's "Reset zoom" button never shows.

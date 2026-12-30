@@ -1517,6 +1517,8 @@ const deServices: Record<string, string> = {
   "services.diskSizeHint":
     "Du kannst die Größe später erhöhen, aber nicht verringern. Wir empfehlen, mit dem niedrigsten Wert zu beginnen, der zu deinem Anwendungsfall passt.",
   "services.diskSizeRange": "Gib eine ganze Zahl von {min} bis {max} GB ein.",
+  "services.diskSizeInteger": "Muss eine ganze Zahl sein.",
+  "services.diskSizeMin": "Die Größe muss mindestens {min} GB betragen.",
   "services.diskSizeAboveMax": "Für Größen über 1 TB bitte {support}.",
   "services.diskSizeChip": "{size} GB",
   "services.diskAddSuccess": "Disk angebunden.",
@@ -1524,7 +1526,7 @@ const deServices: Record<string, string> = {
   "services.diskGrowAction": "Größe erhöhen",
   "services.diskGrowHint":
     "Die Vergrößerung verursacht keine Downtime, und der zusätzliche Speicher steht innerhalb weniger Sekunden zur Verfügung. Eine Disk kann nie verkleinert werden.",
-  "services.diskResizeSuccess": "Disk-Größe erhöht.",
+  "services.diskResizeSuccess": "Disk-Größe wird auf {size} GB geändert.",
   "services.diskDeleteAction": "Disk löschen",
   "services.diskDeleteTitle": "Diese Disk löschen?",
   "services.diskDeleteWarning":
