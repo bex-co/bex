@@ -80,7 +80,9 @@ const (
 // those rows.
 //
 // A field a request's Connection names reaches the app (testConnection). The
-// bex.55 build fails those rows. Opt-in: needs Docker.
+// bex.55 build fails those rows. The host a request names is read as
+// Cloudflare reads it (testHost). The bex.56 build fails those rows.
+// Opt-in: needs Docker.
 func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send requests Go cannot read to the deployed Traefik build")
@@ -125,6 +127,7 @@ func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	t.Run("HTTP/1.0 with no host", e.testNoHost)
 	t.Run("a repeated field the front reads once", e.testReadOnce)
 	t.Run("what a request's Connection does", e.testConnection)
+	t.Run("the host a request names", e.testHost)
 	t.Run("the end of a lingered connection", func(t *testing.T) {
 		e.testLingerEnd(t, fmt.Sprintf("bex-%s-it-%d", "unread-request", os.Getpid()))
 	})

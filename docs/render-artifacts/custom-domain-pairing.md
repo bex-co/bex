@@ -62,7 +62,7 @@ Read-only `curl` from outside both edges, with the probe path `/m966-probe/path?
 | `HEAD https://` | `301`, the `Content-Type`, no body, `DYNAMIC` | `301`, `BYPASS`, `vary: accept-encoding`; the first of a path names the body's `Content-Length`, as over `http://` |
 | `POST`/`PUT`/`OPTIONS`/`DELETE https://` | `307`, no body, `DYNAMIC` | `307`, no body, `DYNAMIC` (`PUT` adds `vary: accept-encoding`) |
 | `Host: WWW.AutoCentriRomanord.COM` | `http`: `301` to `https://www.autocentriromanord.com/…`, in lower case; `https`: `301` to the canonical host | `https`: `301` to the canonical host |
-| `Host: …:443` (https), `Host: …:80` (http) | the port is dropped; the same hops | — |
+| `Host: …:443` (https), `Host: …:80` (http) | the port is dropped; the same hops. Any other port is dropped on the `https://` hop and kept on the `http://` one, `:443` too (2026-12-30, [edge-headers.md](edge-headers.md#a-requests-host-w8-routine573)) | — |
 | `/a%2Fb/c;d?x=%zz&y=1+2&&z` | kept byte for byte | — |
 
 Every redirect carries `server: cloudflare` and a `cf-ray`, and none carries `rndr-id`. The order of its fields, and the lower-case `location` of the `https://` hop, are in [edge-headers.md § A redirect's `Vary`](edge-headers.md#a-redirects-vary-w8-routine549). Render's unpaired HTTP→HTTPS redirect also names the host in lower case: `Host: HTTPBIN.OnRender.COM` on `http://httpbin.onrender.com/headers?Q=1` answered `301` to `https://httpbin.onrender.com/headers?Q=1`.

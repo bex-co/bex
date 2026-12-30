@@ -826,9 +826,26 @@ A request with two faults gets the answer of the one its fields show first, a ps
 - Two `:authority`, and a name that is `host`, `content-length`, `transfer-encoding` or `connection` but for a byte it may not hold, get the `400` page, as over HTTP/1 ([§ A request the edge cannot read](#a-request-the-edge-cannot-read-w8-routine516), ADR018 edge-headers (20)): a field that says where a request goes is never left out unread.
 - Trailers end the connection on Render's edge ([above](#after-an-answer-that-comes-at-once-over-http2-w8-routine561)), and bex passes them on, so an app that reads them can.
 - `CONNECT` with a path, which reads `error code: 1045` on Render, gets Traefik's empty `501`, as over HTTP/1.1, and the `400` page beside a transfer coding ([w8-routine/498](../../.pm/w8-routine/blocked/498.md)).
-- A request with two faults, an empty field name, a host that nginx refuses and Go takes (`a,b`), one with a port, and a body that has its whole length and no end read other answers ([w8-routine/573](../../.pm/w8-routine/573.md)).
+- A request with two faults, an empty field name, a host that nginx refuses and Go takes (`a,b`), one with a port, and a body that has its whole length and no end read other answers until `bex.57` ([below](#the-first-fault-and-a-body-of-its-length-over-http2-w8-routine573)).
 
 **Walked on production** on 2026-12-30 01:51–01:53 UTC ([w8-routine/569](../../.pm/w8-routine/done/569.md)), once Argo rolled the tenant Traefik onto `bex.54` (pinned in `5fa69e707b`, 10 of 10 fresh connections serving a request with a `connection: close` from 01:51:22 UTC): the 297 requests to a disposable Free web service in `bex-canary` of the `mccutchen/go-httpbin:2.26.0` image and to `go-httpbin.onrender.com` in the same minutes read 260 alike by status, field names in order, page, reset and the next stream, where 48 did before the roll. The app received the same request in 88 of the 89 that reached both, the one apart a `http2-settings` field, which bex left out until `bex.56` ([below](#what-a-requests-connection-does-w8-routine572)). Of the 37 that differ 9 are the first row above, 1 the trailers, 4 `CONNECT` and 21 those of w8-routine/573; one is a body too short beside a control byte, whose empty `400` comes at once on both unless the body came first, and one a host that neither edge serves.
+
+### The first fault, and a body of its length, over HTTP/2 (w8-routine/573)
+
+**Captured:** 2026-12-30 04:28–04:30 UTC on `go-httpbin.onrender.com`, frames written by hand over TLS, 230 requests with one fault or two in either order and 41 with a body, each followed on its connection by a `FOO` on the next stream, which was served unless a row says otherwise.
+
+| Request | Render's answer |
+| --- | --- |
+| a fault the front answers as it reads the field, and after it any that resets the stream (an upper-case letter, a NUL, a CR, an LF or a colon in a name; a NUL, a CR or an LF in a value) or an empty name: a method, a path, a scheme or a host that is none, a pseudo-header it does not know or a second one but `:authority`, a second `If-None-Match` or `Content-Length` | the `400` page, and nothing for the rest |
+| one of those that reset the stream, and after it anything | `RST_STREAM` `PROTOCOL_ERROR` alone |
+| what shows only at the block's end or carries a ray, whatever its place, beside one that resets the stream: a missing pseudo-header, a `content-length` that is none, a transfer coding, `TRACE`, `PURGE`, a `CDN-Loop` past 16, a control byte, `/%e`, a port that is none | `RST_STREAM` `PROTOCOL_ERROR` |
+| an empty field name, first, last or in a trailer, unless a row above came first | `GOAWAY` `PROTOCOL_ERROR`, and the connection ends, a request in flight with it |
+| a pseudo-header with no value, and after it a fault that resets the stream, or an empty name | the `400` page, then `GOAWAY` `PROTOCOL_ERROR` |
+| the whole `content-length` in `DATA` with no `END_STREAM`, `0` with no `DATA` too, whether or not the request names a `Trailer` | served at once, and after the answer an empty `END_STREAM`, 60,000 bytes more, a `RST_STREAM` or a `WINDOW_UPDATE` draws no frame. 40 such streams left open count against no limit |
+| the same, and a byte more before the answer, with the first, 1 s later while the app works, or on `FOO` | the `400` page with a ray, at once |
+| the same, and a byte more once the app's answer has begun and not ended | `RST_STREAM` `INTERNAL_ERROR` |
+
+**bex answered** on `bex.56` a fault that resets the stream wherever it stood, an empty name with that reset, and a request with a length once its stream had ended, so a byte more got the page however late it came. **bex answers** these rows as Render's hosts do since the build's `bex.57` index, whose patch `0043` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) asks what came before such a fault, and ends a body at its length. `TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik` pins them, and `bex.56` fails it. One difference stays: a request that names a `Trailer` waits for its stream's end, since bex passes trailers on, and trailers that come once a request has been answered draw no frame, where Render's edge ends the connection for any.
 
 ### What a request's `Connection` does (w8-routine/572)
 
@@ -853,6 +870,25 @@ A request with two faults gets the answer of the one its fields show first, a ps
 
 - A `Connection` whose value holds a control byte closes the connection after the empty `400`, which Render keeps: a field that says where a request ends is never read in part ([§ A request the edge cannot read](#a-request-the-edge-cannot-read-w8-routine516), ADR018 edge-headers (20)).
 - A WebSocket reaches the app with `X-Forwarded-Proto: wss`, where Render's edge sends `https` ([w8-routine/575](../../.pm/w8-routine/575.md)), and its `101`, or the answer of an app that refuses it, reads otherwise ([w8-routine/576](../../.pm/w8-routine/576.md)).
+
+### A request's host (w8-routine/573)
+
+**Captured:** 2026-12-30 04:27–04:32 UTC on `go-httpbin.onrender.com`, whose `/anything` echoes the `Host` its app received, 78 hosts and each byte between two letters, over HTTP/1.1 on TLS, on port 80 and as plain HTTP to port 443, as an `:authority` over HTTP/2 and in an absolute-form target. "The `400` page" is the front's 155 bytes with `CF-RAY: -`.
+
+| Host | Render's answer |
+| --- | --- |
+| a byte other than a letter, a digit and `.-_:[]` (`a,b`, `a+b`, `a%b`, `a~b`, `0x80`), two dots in a row, or nothing ahead of the port (`:443`, `::1`, `.`) | the `400` page, to a `TRACE` too, on every port, and for the host of an absolute-form target, where a user name (`u@<host>`) gets it too |
+| a port that is no number (`:abc`, `:-1`, `:443:443`, `:4_3`), or a bracket that holds no IPv6 address (`[::1`, `[1.2.3.4]`, `a[b`, `[::1]x`) | that page with a real `CF-RAY`, after `TRACE`'s `405`, the `501` page and the plain-HTTP page, and ahead of `PURGE`, `FOO`, error `1000`, a control byte's empty `400`, 300 fields and `/%e`. A body the request declares, a chunked one too, is waited for up to 5 s; no `100 Continue` |
+| an empty port, `0`, or one past 65535 | `403` with `Date`, `Content-Length: 57`, `Connection`, `Cache-Control`, `Referrer-Policy`, `Expires` and `CF-RAY`, no `Server`, and the 57 bytes `Cloudflare encountered an error processing this request: `. It comes after the row above and a control byte's empty `400` and ahead of the rest, on a kept connection, at once, after a `100 Continue` to a client that asks for one |
+| any other port over HTTPS (`:80`, `:0080`, `:8080`) | served, and the app receives the host in lower case with that port. `:443`, `:00443` too, is left out |
+| any other port on port 80 | the redirect, its `Location` with the port, `:443` and `:00443` too. `:80` and `:0080` are left out |
+| one of these on a www/apex pair's redirecting half, over HTTPS | the hop to the canonical host, with no port (`www.autocentriromanord.com`, 04:43 UTC) |
+| an absolute-form target | the `Host` field decides over TLS, and the target's port nothing |
+
+A static site (`wc3v.onrender.com`) reads the same. **bex answered** on `bex.56` a host its front refuses and one whose port is none by the name alone, the unknown host's `404` or the app's own; over HTTPS a port other than 443 with the redirect to the host with no port; `:443` with the app, which received it; and the redirect of port 80 with every port left out. **bex answers** these rows as Render's hosts do since the build's `bex.57` index, whose patch `0043` reads the host (`httpcommon.ReadEdgeHost`), and the edge plugin's redirect of the same day. `TestUnreadRequestsOnTheDeployedTraefik` and `TestHTTPSRedirectOnTheDeployedTraefik` pin them, and `bex.56` with the plugin before it fails both. These differences stay:
+
+- The host of an absolute-form target decides on bex, with its port, as RFC 9112 section 3.2.2 asks, and Render's edge goes by the `Host`: a field that says where a request goes is never left out unread ([§ A request the edge cannot read](#a-request-the-edge-cannot-read-w8-routine516), ADR018 edge-headers (20)).
+- A host with a dot at its end (`<host>.`), an IP address, and a file of a static site asked for with a port read other answers ([w8-routine/577](../../.pm/w8-routine/577.md)).
 
 ## A field the edge reads once (w8-routine/544)
 

@@ -18,6 +18,7 @@ package controller
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"fmt"
@@ -53,7 +54,8 @@ import (
 // DYNAMIC with no rndr-id. A POST that waits to send its body reads 100
 // Continue, then the 307 once it is sent (w8-routine/m997). Over HTTPS the
 // app reads a request only once its body has arrived, with its
-// Content-Length and no Expect (w8-routine/525). Opt-in: needs Docker.
+// Content-Length and no Expect (w8-routine/525). A port in the request's host
+// is read as on Render (testRedirectReadsThePort). Opt-in: needs Docker.
 func TestHTTPSRedirectOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the redirect on the deployed Traefik release")
@@ -81,6 +83,7 @@ func TestHTTPSRedirectOnTheDeployedTraefik(t *testing.T) {
 func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passedStatus string, passedRndrID bool) {
 	reached := make(chan struct{}, 1)
 	origin := heldOrigin(reached, func(rw http.ResponseWriter, req *http.Request) {
+		rw.Header().Set("X-Seen-Host", req.Host+" "+req.Header.Get("X-Forwarded-Host"))
 		_, _ = io.WriteString(rw, "app "+req.Method)
 	})
 	dockerArgs, traefikArgs := tenantEdgeArgs(t)
@@ -98,7 +101,7 @@ func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passed
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Host = "probe.onbex.co"
+		req.Host = cmp.Or(header.Get("Host"), "probe.onbex.co")
 		maps.Copy(req.Header, header)
 		resp, err := transport.RoundTrip(req)
 		if err != nil {
@@ -209,6 +212,10 @@ func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passed
 		edge(t, resp, "DYNAMIC", false)
 	})
 
+	testRedirectReadsThePort(t, func(url, host string) *http.Response {
+		resp, _ := send(t, http.MethodGet, url, http.Header{"Host": {host}})
+		return resp
+	}, base, tlsBase)
 	testHTTPSHoldsTheBody(t, tlsBase, reached)
 
 	for _, method := range []string{http.MethodGet, http.MethodPost} {

@@ -19,7 +19,7 @@ deployment:
     - name: bex-client-ip-headers-plugin
       configMap:
         # Content-hashed like the egress plugin above (w8/m123).
-        name: bex-client-ip-headers-plugin-7g8md94fmk
+        name: bex-client-ip-headers-plugin-5ch7fd87h2
     - name: bex-s3-metadata-case-plugin
       configMap:
         # Content-hashed like the two above (w21/113): the S3 gateway's route
@@ -291,14 +291,16 @@ image:
   # it (w8-routine/569), and a client that pings keeps its idle connection
   # (w8-routine/570), and over HTTP/1.1 a field that a request's Connection
   # names reaches the app, and a WebSocket opens whatever it says
-  # (w8-routine/572)
+  # (w8-routine/572), and a request's host, the first of two faults over
+  # HTTP/2 and a body as long as it declares are read as there
+  # (w8-routine/573)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.56-b262ba1e7662. The chart uses the version before
+  # traefik-3.7.17-bex.57-c041a6a49725. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:cac231654523b917fdc401c4f1c548f516dee36e21f86dd92fd39506c744fb82
+  tag: v3.7.17@sha256:e54f8acd46af4ca8a9262aa2dc0d1ba8f181f046d230e9725d9c32e71671a62e
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

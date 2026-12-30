@@ -526,10 +526,16 @@ func h2Dial(t *testing.T, tlsBase string) h2Conn {
 // set. header is name and value pairs.
 func (c h2Conn) request(t *testing.T, stream uint32, end bool, method, path string, header ...string) {
 	t.Helper()
+	c.requestTo(t, stream, end, method, "probe.onbex.co", path, header...)
+}
+
+// requestTo is request with its :authority.
+func (c h2Conn) requestTo(t *testing.T, stream uint32, end bool, method, authority, path string, header ...string) {
+	t.Helper()
 	var block bytes.Buffer
 	enc := hpack.NewEncoder(&block)
 	enc.SetMaxDynamicTableSize(0) // each block stands alone on its connection
-	pairs := slices.Concat([]string{":method", method, ":scheme", "https", ":authority", "probe.onbex.co", ":path", path}, header)
+	pairs := slices.Concat([]string{":method", method, ":scheme", "https", ":authority", authority, ":path", path}, header)
 	for i := 0; i+1 < len(pairs); i += 2 {
 		_ = enc.WriteField(hpack.HeaderField{Name: pairs[i], Value: pairs[i+1]})
 	}

@@ -801,9 +801,12 @@ func peerIP(remoteAddr string) net.IP {
 //
 // Like that middleware, it reads the scheme from the TLS state, overridden
 // by X-Forwarded-Proto, which the entrypoint's sanitizer sets from the TLS
-// state in place of a caller's (setForwarded). The Location drops any port,
-// so HTTPS whose Host names a port other than 443 redirects too, and names
-// the host in lower case, as Render's does (captured 2026-12-11).
+// state in place of a caller's (setForwarded). The Location names the host in
+// lower case, as Render's does (captured 2026-12-11), and keeps a port other
+// than 80. HTTPS is served whatever port its Host names, and the app reads the
+// host in lower case and with that port, but for 443 (captured 2026-12-30,
+// w8-routine/573). A Host whose port is none never gets here: bex's Traefik
+// build answers it (its patch 0043).
 //
 // On the redirecting half of a www/apex pair (canonical), an HTTPS request
 // goes on to the canonical host the same way: Render answers http://www.x/p
@@ -847,15 +850,26 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.staticSite && staticSiteFieldsRefused(w, r) {
 		return
 	}
-	host, port := r.Host, ""
+	plain := plainHTTP(r)
+	host, port, own := strings.ToLower(r.Host), "", "443"
+	if plain {
+		own = "80"
+	}
 	if i := strings.LastIndexByte(host, ':'); i > strings.LastIndexByte(host, ']') {
 		host, port = host[:i], host[i+1:]
 	}
-	host = strings.ToLower(host)
-	if !plainHTTP(r) && (port == "" || port == "443") {
+	named := host // with a port that is not the scheme's own
+	if port != "" && strings.TrimLeft(port, "0") != own {
+		named += ":" + port
+	}
+	if !plain {
 		if target, ok := h.canonical[host]; ok {
 			h.redirect(w, r, host, target)
 			return
+		}
+		if r.Host != named {
+			r.Host = named
+			r.Header.Set("X-Forwarded-Host", named)
 		}
 		if h.fallback {
 			// Traefik's proxy adds the activator's headers to these; it
@@ -886,7 +900,7 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.next.ServeHTTP(answer, r)
 		return
 	}
-	h.redirect(w, r, host, host)
+	h.redirect(w, r, host, named)
 }
 
 // redirect answers r, a request to the host from, with Render's redirect to

@@ -179,6 +179,9 @@ func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 // (w8-routine/569). bex.53 answered the first with a 400 of Go's own, reset the
 // stream for most of the others, and ended the connection for a frame on a
 // stream no request opened.
+//
+// The first fault of a request answers it, and its body is whole at its
+// Content-Length (testFirstFaultAndWholeBody). bex.56 fails those rows.
 // Opt-in: needs Docker.
 func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -186,6 +189,12 @@ func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 	}
 	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		_, _ = io.Copy(io.Discard, req.Body)
+		if req.URL.Path == "/slow" {
+			select {
+			case <-req.Context().Done():
+			case <-time.After(1500 * time.Millisecond):
+			}
+		}
 		var got []string
 		for _, name := range []string{"Connection", "Keep-Alive", "Proxy-Connection", "Te", "Transfer-Encoding", "Upgrade", "X Named", "X-Named"} {
 			if _, ok := req.Header[name]; ok {
@@ -261,10 +270,10 @@ func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 		}
 	}
 	// A body of 3 bytes that is not as long as it declares.
-	for _, length := range []string{"2", "5"} {
+	for length, early := range map[string]string{"1": "400", "5": ""} {
 		for _, method := range []string{"POST", "FOO"} {
-			if at, after := h2BodyExchange(t, tlsBase, method, "/x", []string{"content-length", length}, 3); at != "" || after != "400" {
-				t.Errorf("%s, 3 bytes for %s: %q before its body's end and %q after it, want none and 400", method, length, at, after)
+			if at, after := h2BodyExchange(t, tlsBase, method, "/x", []string{"content-length", length}, 3); at != early || after != "400" {
+				t.Errorf("%s, 3 bytes for %s: %q before its body's end and %q after it, want %q and 400", method, length, at, after, early)
 			}
 		}
 	}
@@ -284,6 +293,7 @@ func TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 	if got[":status"] != "200" || got["x-got"] != "X-Named" {
 		t.Errorf("a request with an HTTP/1 one's fields: status %s, and the app read %q, want 200 and X-Named alone", got[":status"], got["x-got"])
 	}
+	testFirstFaultAndWholeBody(t, tlsBase)
 }
 
 // h2StreamReset is what h2BodyExchange gives for a request the edge answers

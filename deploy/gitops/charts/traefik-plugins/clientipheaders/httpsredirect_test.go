@@ -99,7 +99,11 @@ func TestHTTPSRedirectReadsTheSchemeAndHostAsTraefikDoes(t *testing.T) {
 		{"a WebSocket over plain HTTP redirects", "/ws", "probe.onbex.co", "ws", "https://probe.onbex.co/ws"},
 		{"the edge's http overrides the TLS state", "https://probe.onbex.co/x", "", "http", "https://probe.onbex.co/x"},
 		{"http drops port 80", "/x?q=1", "probe.onbex.co:80", "", "https://probe.onbex.co/x?q=1"},
-		{"https on another port goes to 443", "https://probe.onbex.co:8443/x", "", "", "https://probe.onbex.co/x"},
+		{"http drops port 0080", "/x", "probe.onbex.co:0080", "", "https://probe.onbex.co/x"},
+		{"http keeps port 443", "/x", "Probe.onbex.co:443", "", "https://probe.onbex.co:443/x"},
+		{"http keeps another port", "/x", "probe.onbex.co:8080", "", "https://probe.onbex.co:8080/x"},
+		{"https on port 80 passes through", "https://probe.onbex.co/x", "probe.onbex.co:80", "", ""},
+		{"https on another port passes through", "https://probe.onbex.co:8443/x", "", "", ""},
 		{"an absolute-form target keeps its path", "http://probe.onbex.co/a/b?c=%2F", "", "", "https://probe.onbex.co/a/b?c=%2F"},
 		{"an empty query mark is kept", "/x?", "probe.onbex.co", "", "https://probe.onbex.co/x?"},
 		{"an absolute-form target with no path goes to the root", "http://probe.onbex.co?q=1", "", "", "https://probe.onbex.co/?q=1"},
@@ -123,6 +127,41 @@ func TestHTTPSRedirectReadsTheSchemeAndHostAsTraefikDoes(t *testing.T) {
 		}
 		if passed || rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != tc.want {
 			t.Errorf("%s: passed %v, %d Location %q; want 301 to %q", tc.name, passed, rec.Code, rec.Header().Get("Location"), tc.want)
+		}
+	}
+}
+
+// w8-routine/573: an app reads its host in lower case and with the port the
+// client named, but for HTTPS's own, as on Render (captured 2026-12-30), and
+// X-Forwarded-Host says the same.
+func TestHTTPSRedirectPassesTheHostAsRendersEdgeDoes(t *testing.T) {
+	for host, want := range map[string]string{
+		"probe.onbex.co":         "probe.onbex.co",
+		"Probe.OnBex.co":         "probe.onbex.co",
+		"probe.onbex.co:443":     "probe.onbex.co",
+		"Probe.onbex.co:000443":  "probe.onbex.co",
+		"probe.onbex.co:80":      "probe.onbex.co:80",
+		"probe.onbex.co:0080":    "probe.onbex.co:0080",
+		"Probe.onbex.co:8080":    "probe.onbex.co:8080",
+		"probe.onbex.co:":        "probe.onbex.co", // an absolute-form target's
+		"[2001:DB8::1]:443":      "[2001:db8::1]",
+		"[2001:db8::1]:8443":     "[2001:db8::1]:8443",
+		"probe.onbex.co:4430":    "probe.onbex.co:4430",
+		"www.probe.onbex.co:443": "www.probe.onbex.co",
+	} {
+		var got []string
+		h, err := New(context.Background(), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			got = append(r.Header.Values("X-Forwarded-Host"), r.Host)
+		}), &Config{HTTPSRedirect: true}, "https")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodGet, "https://probe.onbex.co/x", nil)
+		r.Host = host
+		r.Header.Set("X-Forwarded-Host", host)
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		if len(got) != 2 || got[0] != want || got[1] != want {
+			t.Errorf("%s: the app reads %q; want %q in both", host, got, want)
 		}
 	}
 }
@@ -470,7 +509,8 @@ func TestDropRndrIDKeepsHTTPRedirectSemantics(t *testing.T) {
 // (captured 2026-12-11): plain HTTP goes to HTTPS on its own host first, and
 // HTTPS on to the canonical host, each with 301 for GET and HEAD and 307 for
 // every other method, Go's http.Redirect answer, the path and raw query kept
-// byte for byte, the host in lower case and any port dropped. Each reads
+// byte for byte and the host in lower case. The first hop keeps a port other
+// than 80, and the second drops any (captured 2026-12-30). Each reads
 // DYNAMIC with the request's cf-ray and no Rndr-Id.
 func TestRedirectHostsSendHTTPSToTheCanonicalHost(t *testing.T) {
 	config := &Config{HTTPSRedirect: true, RedirectHosts: map[string]string{"www.example.com": "example.com", "Pair.Example.ORG": "www.pair.example.org"}}
@@ -491,7 +531,9 @@ func TestRedirectHostsSendHTTPSToTheCanonicalHost(t *testing.T) {
 		{"an uppercase host over http names it in lower case", http.MethodGet, "/Path?Q=1", "WWW.Example.COM", "", 301, "https://www.example.com/Path?Q=1"},
 		{"an explicit :443", http.MethodGet, "https://www.example.com/x?q=1", "www.example.com:443", "", 301, "https://example.com/x?q=1"},
 		{"an explicit :80", http.MethodGet, "/x?q=1", "www.example.com:80", "", 301, "https://www.example.com/x?q=1"},
-		{"https on another port goes to 443 on the same host", http.MethodGet, "https://www.example.com:8443/x", "", "", 301, "https://www.example.com/x"},
+		{"https on another port", http.MethodGet, "https://www.example.com:8443/x", "", "", 301, "https://example.com/x"},
+		{"https on port 80", http.MethodGet, "https://www.example.com/x", "www.example.com:80", "", 301, "https://example.com/x"},
+		{"http on another port", http.MethodGet, "/x", "www.example.com:8080", "", 301, "https://www.example.com:8080/x"},
 		{"the edge's http wins over TLS", http.MethodGet, "https://www.example.com/x", "", "http", 301, "https://www.example.com/x"},
 		{"a bare root", http.MethodGet, "https://www.example.com/", "", "", 301, "https://example.com/"},
 		{"a configured name in mixed case", http.MethodGet, "https://pair.example.org/x", "", "", 301, "https://www.pair.example.org/x"},
