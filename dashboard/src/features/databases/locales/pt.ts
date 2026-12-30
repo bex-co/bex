@@ -395,7 +395,7 @@ const ptDatabases: Record<string, string> = {
     "Não foi possível carregar estas credenciais. Atualize a página para tentar novamente.",
   "databases.networkingTitle": "Rede",
   "databases.accessAllowListHint":
-    "Salvar regras CIDR ativa o acesso externo para os IPs de origem correspondentes. Salvar uma lista vazia bloqueia as conexões externas. O acesso interno não muda.",
+    "Salvar regras CIDR ativa o acesso externo para os IPs de origem correspondentes. Salvar uma lista vazia bloqueia as conexões externas. O acesso interno não muda. As regras também valem para consultas pelo servidor MCP: uma consulta recusada informa o endereço a adicionar.",
   "databases.accessAllowListInternalOnly":
     "As conexões externas estão desativadas. Salve uma ou mais regras de IP para ativar o acesso.",
   "databases.accessAllowListEmpty":

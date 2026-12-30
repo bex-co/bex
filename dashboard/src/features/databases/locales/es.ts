@@ -393,7 +393,7 @@ const esDatabases: Record<string, string> = {
     "Lo sentimos, no pudimos cargar estas credenciales. Recarga la página para intentarlo de nuevo.",
   "databases.networkingTitle": "Redes",
   "databases.accessAllowListHint":
-    "Guardar reglas CIDR habilita el acceso externo para las IP de origen que coincidan. Guardar una lista vacía bloquea las conexiones externas. El acceso interno no cambia.",
+    "Guardar reglas CIDR habilita el acceso externo para las IP de origen que coincidan. Guardar una lista vacía bloquea las conexiones externas. El acceso interno no cambia. Las reglas también se aplican a las consultas a través del servidor MCP: una consulta rechazada indica la dirección que debes añadir.",
   "databases.accessAllowListInternalOnly":
     "Las conexiones externas están deshabilitadas. Guarda una o más reglas de IP para habilitar el acceso.",
   "databases.accessAllowListEmpty":

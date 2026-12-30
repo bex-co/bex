@@ -1279,8 +1279,9 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessAllowListHint": {
     message:
-      "Saving CIDR rules enables external access for matching source IPs. Saving an empty list blocks external connections. Internal access is unchanged.",
-    description: "Access panel IP allowlist helper text",
+      "Saving CIDR rules enables external access for matching source IPs. Saving an empty list blocks external connections. Internal access is unchanged. The rules also apply to queries through the MCP server: a refused query names the address to add.",
+    description:
+      "Access panel IP allowlist helper text. The last sentence: an MCP query to a database whose rules do not admit the MCP server is refused, and the refusal names the entry to add",
   },
   "databases.accessAllowListInternalOnly": {
     message:

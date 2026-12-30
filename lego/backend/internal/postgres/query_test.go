@@ -220,10 +220,9 @@ func TestQueryInputGuards(t *testing.T) {
 	}
 }
 
-// TestMCPQueryToolAdvertised asserts the tool is exposed under Render's exact
-// name with the postgresId + sql arguments — the drop-in-compat contract.
-func TestMCPQueryToolAdvertised(t *testing.T) {
-	svc, _ := newService()
+// advertisedQueryTool is query_render_postgres as svc's MCP server lists it.
+func advertisedQueryTool(t *testing.T, svc *Service) *mcp.Tool {
+	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
 	svc.RegisterMCP(srv)
 	ctx := context.Background()
@@ -241,15 +240,20 @@ func TestMCPQueryToolAdvertised(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tools: %v", err)
 	}
-	var tool *mcp.Tool
-	for _, tl := range res.Tools {
-		if tl.Name == "query_render_postgres" {
-			tool = tl
+	for _, tool := range res.Tools {
+		if tool.Name == "query_render_postgres" {
+			return tool
 		}
 	}
-	if tool == nil {
-		t.Fatal("query_render_postgres not advertised")
-	}
+	t.Fatal("query_render_postgres not advertised")
+	return nil
+}
+
+// TestMCPQueryToolAdvertised asserts the tool is exposed under Render's exact
+// name with the postgresId + sql arguments — the drop-in-compat contract.
+func TestMCPQueryToolAdvertised(t *testing.T) {
+	svc, _ := newService()
+	tool := advertisedQueryTool(t, svc)
 	// Render's argument names must be present in the input schema.
 	schema, _ := json.Marshal(tool.InputSchema)
 	for _, want := range []string{"postgresId", "sql"} {

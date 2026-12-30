@@ -338,7 +338,7 @@ const zhDatabases: Record<string, string> = {
   "databases.credentialsUnread": "抱歉，无法加载这些凭据。请刷新页面后重试。",
   "databases.networkingTitle": "网络",
   "databases.accessAllowListHint":
-    "保存 CIDR 规则后，匹配的来源 IP 可从外部连接。保存空列表将禁止外部连接。内部访问不受影响。",
+    "保存 CIDR 规则后，匹配的来源 IP 可从外部连接。保存空列表将禁止外部连接。内部访问不受影响。规则同样适用于通过 MCP 服务器进行的查询：查询被拒绝时，返回的信息会指明需要添加的地址。",
   "databases.accessAllowListInternalOnly":
     "外部连接已禁用。保存一条或多条 IP 规则可启用外部访问。",
   "databases.accessAllowListEmpty": "暂无 IP 规则。保存空列表将禁止外部连接。",

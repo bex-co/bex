@@ -378,7 +378,7 @@ const koDatabases: Record<string, string> = {
     "이 자격 증명을 불러오지 못했습니다. 새로고침 후 다시 시도해 보세요.",
   "databases.networkingTitle": "네트워킹",
   "databases.accessAllowListHint":
-    "CIDR 규칙을 저장하면 일치하는 소스 IP의 외부 액세스가 활성화됩니다. 빈 목록을 저장하면 외부 연결이 차단됩니다. 내부 액세스는 변경되지 않습니다.",
+    "CIDR 규칙을 저장하면 일치하는 소스 IP의 외부 액세스가 활성화됩니다. 빈 목록을 저장하면 외부 연결이 차단됩니다. 내부 액세스는 변경되지 않습니다. 규칙은 MCP 서버를 통한 쿼리에도 적용되며, 거부된 쿼리의 응답에 추가할 주소가 표시됩니다.",
   "databases.accessAllowListInternalOnly":
     "외부 연결이 비활성화되어 있습니다. 액세스를 활성화하려면 IP 규칙을 하나 이상 저장하세요.",
   "databases.accessAllowListEmpty":

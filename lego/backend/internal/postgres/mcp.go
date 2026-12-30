@@ -286,7 +286,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "query_render_postgres",
 		Title:       "Query Postgres",
-		Description: "Run a read-only SQL query against a managed Postgres database and return its rows as a JSON array of objects keyed by column name. The statement runs inside a read-only transaction with a 10-second server-side timeout; writes, DDL and multi-statement input are rejected. At most 5 MB of JSON is returned: past it, the rows that fit come back followed by a notice saying how many.",
+		Description: "Run a read-only SQL query against a managed Postgres database and return its rows as a JSON array of objects keyed by column name. The statement runs inside a read-only transaction with a 10-second server-side timeout; writes, DDL and multi-statement input are rejected. At most 5 MB of JSON is returned: past it, the rows that fit come back followed by a notice saying how many. " + mcpAllowlistNote(s.MCPEgressIPs),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in queryPostgresArgs) (*mcp.CallToolResult, any, error) {
 		res, err := s.Query(ctx, in.PostgresID, in.SQL)
 		if err != nil {

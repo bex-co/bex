@@ -384,7 +384,7 @@ const jaDatabases: Record<string, string> = {
     "申し訳ありませんが、これらの認証情報を読み込めませんでした。ページを更新してもう一度お試しください。",
   "databases.networkingTitle": "ネットワーク",
   "databases.accessAllowListHint":
-    "CIDR ルールを保存すると、一致する送信元 IP からの外部アクセスが有効になります。空のリストを保存すると外部接続がブロックされます。内部アクセスは変更されません。",
+    "CIDR ルールを保存すると、一致する送信元 IP からの外部アクセスが有効になります。空のリストを保存すると外部接続がブロックされます。内部アクセスは変更されません。ルールは MCP サーバー経由のクエリにも適用され、拒否されたクエリの応答には追加すべきアドレスが示されます。",
   "databases.accessAllowListInternalOnly":
     "外部接続は無効です。アクセスを有効にするには、IP ルールを 1 つ以上保存してください。",
   "databases.accessAllowListEmpty":

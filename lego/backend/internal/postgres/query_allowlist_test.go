@@ -143,6 +143,27 @@ func TestMCPAllowlistAdvice(t *testing.T) {
 	}
 }
 
+// TestMCPQueryDescriptionNamesTheEntry: the tool says that the allowlists
+// apply, and with the addresses known names the entries a restricted database
+// needs, so an agent can ask for them before a query is refused.
+func TestMCPQueryDescriptionNamesTheEntry(t *testing.T) {
+	const levels = "The inbound IP allowlists of the database, its environment and its workspace apply: "
+	for _, tc := range []struct {
+		egress []string
+		want   string
+	}{
+		{nil, levels + "if one of them blocks all external connections, the query is refused."},
+		{[]string{"203.0.113.7"}, levels + "the query is refused unless each one that restricts access admits this MCP server, 203.0.113.7/32."},
+		{[]string{"203.0.113.7", "2001:db8::7"}, levels + "the query is refused unless each one that restricts access admits this MCP server, 203.0.113.7/32, 2001:db8::7/128."},
+	} {
+		svc, _ := newService()
+		svc.MCPEgressIPs = addrs(t, tc.egress...)
+		if got := advertisedQueryTool(t, svc).Description; !strings.HasSuffix(got, " "+tc.want) {
+			t.Errorf("egress %v: description %q, want it to end %q", tc.egress, got, tc.want)
+		}
+	}
+}
+
 // setDatabaseAccess sets a seeded database's external access as a write of
 // public and ipAllowList leaves it.
 func setDatabaseAccess(t *testing.T, svc *Service, name string, public bool, cidrs ...string) {
@@ -326,30 +347,39 @@ func TestSQLConsoleIgnoresMCPAllowlist(t *testing.T) {
 }
 
 // TestMCPQueryAllowlistIntegration is the definition of done against a real
-// PostgreSQL (BEX_TEST_DB_URI): the same database is refused while private
-// and while its allowlist misses a known egress address, and answers its rows
-// once 0.0.0.0/0 is allowed with the addresses unknown, as production runs.
+// PostgreSQL (BEX_TEST_DB_URI), with one address known, as production runs:
+// the same database is refused while private and while its allowlist misses
+// the address, names the entry to add, and answers its rows once that entry is
+// added. One open to everyone answers them with the address known or not.
 func TestMCPQueryAllowlistIntegration(t *testing.T) {
 	uri := testDBURI(t)
 	svc, _ := newService()
 	seedDatabaseAt(t, svc, "live-acl-db", uri)
-	query := func(egress []string) string {
-		t.Helper()
-		svc.MCPEgressIPs = addrs(t, egress...)
-		return mcpQueryText(t, mcpQueryWire(t, svc, `{"postgresId":"live-acl-db","sql":"SELECT 41 + 1 AS answer"}`))
-	}
-
-	setDatabaseAccess(t, svc, "live-acl-db", false)
-	if got := query(nil); got != wantBlocked+wantUnknownAdvice {
-		t.Fatalf("private => %q", got)
-	}
-	setDatabaseAccess(t, svc, "live-acl-db", true, "203.0.113.0/24")
-	if got := query([]string{"203.0.113.7", "2001:db8::7"}); got != "Error connecting to database: refused by the database's IP allowlist\n\n"+
-		wantRestricted+wantFixedPrefix+"2001:db8::7/128." {
-		t.Fatalf("missed egress address => %q", got)
-	}
-	setDatabaseAccess(t, svc, "live-acl-db", true, "0.0.0.0/0")
-	if got := query(nil); got != `[{"answer":42}]` {
-		t.Fatalf("0.0.0.0/0 => %q, want the row", got)
+	const (
+		row   = `[{"answer":42}]`
+		entry = "203.0.113.7/32"
+	)
+	known := []string{"203.0.113.7"}
+	for _, step := range []struct {
+		name   string
+		egress []string
+		public bool
+		cidrs  []string
+		want   string
+	}{
+		{"private", known, false, nil, wantBlocked + wantFixedPrefix + entry + "."},
+		{"restricted", known, true, []string{"198.51.100.0/24"},
+			"Error connecting to database: refused by the database's IP allowlist\n\n" + wantRestricted + wantFixedPrefix + entry + "."},
+		{"the entry added", known, true, []string{"198.51.100.0/24", entry}, row},
+		{"open to everyone", known, true, []string{"0.0.0.0/0"}, row},
+		{"no saved rules", known, true, nil, row},
+		{"private, address unknown", nil, false, nil, wantBlocked + wantUnknownAdvice},
+		{"open to everyone, address unknown", nil, true, []string{"0.0.0.0/0"}, row},
+	} {
+		svc.MCPEgressIPs = addrs(t, step.egress...)
+		setDatabaseAccess(t, svc, "live-acl-db", step.public, step.cidrs...)
+		if got := mcpQueryText(t, mcpQueryWire(t, svc, `{"postgresId":"live-acl-db","sql":"SELECT 41 + 1 AS answer"}`)); got != step.want {
+			t.Fatalf("%s\n got %q\nwant %q", step.name, got, step.want)
+		}
 	}
 }

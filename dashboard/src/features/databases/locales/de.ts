@@ -389,7 +389,7 @@ const deDatabases: Record<string, string> = {
     "Diese Zugangsdaten konnten leider nicht geladen werden. Lade die Seite neu, um es noch einmal zu versuchen.",
   "databases.networkingTitle": "Netzwerk",
   "databases.accessAllowListHint":
-    "Das Speichern von CIDR-Regeln aktiviert den externen Zugriff für passende Quell-IPs. Das Speichern einer leeren Liste blockiert externe Verbindungen. Der interne Zugriff bleibt unverändert.",
+    "Das Speichern von CIDR-Regeln aktiviert den externen Zugriff für passende Quell-IPs. Das Speichern einer leeren Liste blockiert externe Verbindungen. Der interne Zugriff bleibt unverändert. Die Regeln gelten auch für Abfragen über den MCP-Server: Eine abgelehnte Abfrage nennt die Adresse, die du hinzufügen musst.",
   "databases.accessAllowListInternalOnly":
     "Externe Verbindungen sind deaktiviert. Speichere eine oder mehrere IP-Regeln, um den Zugriff zu aktivieren.",
   "databases.accessAllowListEmpty":

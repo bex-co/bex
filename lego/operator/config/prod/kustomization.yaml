@@ -348,6 +348,20 @@ patches:
         value:
           name: BEX_EDGE_IPV4
           value: 49.12.20.236
+      # The entry a user adds to a database's inbound IP rules so that MCP's
+      # query_render_postgres may read it, as Render's MCP server names its own
+      # addresses (docs/ADR009-postgresql-management.md § query_render_postgres
+      # honors the IP allowlist). Everyone who adds it admits whatever connects
+      # from it, so it is the load balancer's IPv4 above, the one address of
+      # bex's that no connection starts from: the load balancer only accepts
+      # connections and reaches the nodes from its private address, and no node,
+      # pod or egress address is it. Users keep the entry for good: never name
+      # an address here that anything connects from.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_MCP_EGRESS_IPS
+          value: 49.12.20.236
       # w4/m717 (ADR125 D12): route GraphQL isDeployableImage external registry
       # checks through bex-image-pull-proxy so pre-create checks leave from the
       # same published outbound IPs as operator verification and kubelet pulls.

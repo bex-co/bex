@@ -42,7 +42,8 @@ import (
 // section is its Info page's Networking card, as on Render (w6/m1096).
 
 // MCPEgressIPsEnv is bex-api's counterpart of Render's MCP_EGRESS_IPS: the
-// addresses its MCP server connects to databases from, comma-separated.
+// addresses its MCP server connects to databases from, comma-separated. Since
+// bex-api connects in-cluster, they are only the entries that admit it.
 const MCPEgressIPsEnv = "BEX_MCP_EGRESS_IPS"
 
 // mcpAllowlistLayer is one inbound IP allowlist an external connection to a
@@ -140,7 +141,7 @@ func (l mcpAllowlistLayer) advice(egress []netip.Addr) string {
 	var missing []string
 	for _, ip := range egress {
 		if !slices.ContainsFunc(allowed, func(prefix netip.Prefix) bool { return prefix.Contains(ip) }) {
-			missing = append(missing, netip.PrefixFrom(ip, ip.BitLen()).String())
+			missing = append(missing, addrBlock(ip))
 		}
 	}
 	if len(missing) == 0 {
@@ -151,6 +152,27 @@ func (l mcpAllowlistLayer) advice(egress []netip.Addr) string {
 		advice += " The MCP server can connect from any address listed, so add all of them."
 	}
 	return advice
+}
+
+// addrBlock is the allowlist entry that admits ip alone: its /32 or /128.
+func addrBlock(ip netip.Addr) string {
+	return netip.PrefixFrom(ip, ip.BitLen()).String()
+}
+
+// mcpAllowlistNote is what query_render_postgres' description says of the
+// allowlists, so an agent knows the entry a restricted database needs before
+// a query is refused.
+func mcpAllowlistNote(egress []netip.Addr) string {
+	const levels = "The inbound IP allowlists of the database, its environment and its workspace apply: "
+	if len(egress) == 0 {
+		return levels + "if one of them blocks all external connections, the query is refused."
+	}
+	blocks := make([]string, 0, len(egress))
+	for _, ip := range egress {
+		blocks = append(blocks, addrBlock(ip))
+	}
+	return levels + "the query is refused unless each one that restricts access admits this MCP server, " +
+		strings.Join(blocks, ", ") + "."
 }
 
 // refusal is what query_render_postgres answers when the layer does not admit

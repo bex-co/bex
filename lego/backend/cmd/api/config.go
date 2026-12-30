@@ -99,9 +99,11 @@ type Config struct {
 	// databases from. Set, query_render_postgres refuses a database whose IP
 	// allowlist, or its environment's or workspace's, misses any of them and
 	// names the missing /32 or /128 blocks, as Render's hosted server does.
-	// Unset (production: bex-api queries in-cluster, and has no stable
-	// external address until ADR125), only an empty allowlist is refused. Anything but distinct plain IPv4 or IPv6
-	// addresses refuses startup, as Render's server does.
+	// bex-api queries in-cluster and never connects from them, so an address
+	// here is only the entry that admits MCP. Production names its edge load
+	// balancer's IPv4, which no connection starts from. Unset, only an empty
+	// allowlist is refused. Anything but distinct plain IPv4 or IPv6 addresses
+	// refuses startup, as Render's server does.
 	MCPEgressIPs []netip.Addr
 	// BEX_PUBLIC_IMAGE_REGISTRIES ("true" unless "false") accepts images from
 	// any public registry, as on Render (w5/171). A cluster whose nodes do not
