@@ -255,12 +255,17 @@ func main() {
 		log.Fatalf("ssh gateway: database config: %v", err)
 	}
 	defer pool.Close()
-	if err := waitForGrants(readyCtx, func(ctx context.Context) error { return dbrole.CheckRequiredPrivileges(ctx, pool) }, grantsPoll); err != nil {
+	if err := waitForRelease(readyCtx, func(ctx context.Context) error {
+		if err := dbrole.CheckRequiredPrivileges(ctx, pool); err != nil {
+			return err
+		}
+		return store.CheckMigrated(ctx, pool)
+	}, releasePoll); err != nil {
 		if readyCtx.Err() != nil {
 			log.Printf("ssh gateway: stopped while it waited for its database")
 			return
 		}
-		log.Fatalf("ssh gateway: database privilege preflight: %v", err)
+		log.Fatalf("ssh gateway: database preflight: %v", err)
 	}
 	// The gateway is a least-privilege CONSUMER of the control-plane store, not
 	// its owner (w7/m56, docs/ADR035-ssh.md §116). Migrating and ownership-
@@ -270,9 +275,10 @@ func main() {
 	// scripts/ops/ssh-gateway-db-role.sh) — which by design cannot run them. A
 	// release rolls the gateway beside bex-api, which migrates the schema and
 	// then grants this role what dbrole.sql adds. The preflight above checks the
-	// DEPLOYED role against every current method and waits for both before any
-	// listener starts, so a missing table or grant is a pod that is not Ready
-	// and says why, never a user's first broken conversation stream.
+	// DEPLOYED role against every current method, and the schema's version against
+	// the newest migration, and waits for both before any listener starts. So a
+	// missing table, column or grant is a pod that is not Ready and says why,
+	// never a user's first broken conversation stream.
 	st := store.NewPGStore(pool)
 
 	keyPEM, err := os.ReadFile(hostKeyPath)
@@ -1255,14 +1261,14 @@ func intEnvAllowNegative(name string, fallback int) int {
 	return n
 }
 
-// grantsPoll is how often a waiting gateway looks again. The readiness probe
+// releasePoll is how often a waiting gateway looks again. The readiness probe
 // adds up to 5 s of its own. A variable for the tests.
-var grantsPoll = 2 * time.Second
+var releasePoll = 2 * time.Second
 
-// waitForGrants runs check until it passes, while waiting can still make it
+// waitForRelease runs check until it passes, while waiting can still make it
 // pass, and logs each new thing it waits for. It returns what waiting cannot
 // fix, or ctx's error.
-func waitForGrants(ctx context.Context, check func(context.Context) error, poll time.Duration) error {
+func waitForRelease(ctx context.Context, check func(context.Context) error, poll time.Duration) error {
 	logged := ""
 	for {
 		err := check(ctx)
@@ -1274,7 +1280,7 @@ func waitForGrants(ctx context.Context, check func(context.Context) error, poll 
 		}
 		if err.Error() != logged {
 			logged = err.Error()
-			log.Printf("ssh gateway: not Ready until its database has this release's tables and grants: %v", err)
+			log.Printf("ssh gateway: not Ready until its database has this release's migrations and grants: %v", err)
 		}
 		select {
 		case <-ctx.Done():

@@ -26,11 +26,13 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // registers the pgx5:// driver
 	"github.com/golang-migrate/migrate/v4/source/iofs"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -57,6 +59,38 @@ func Migrate(uri string) error {
 	defer func() { _, _ = m.Close() }()
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("controlplane: migrate: %w", err)
+	}
+	return nil
+}
+
+// newestMigration is the version of the newest migration this build carries.
+func newestMigration() (int64, error) {
+	files, err := migrationsFS.ReadDir("migrations") // sorted by name
+	if err != nil {
+		return 0, fmt.Errorf("controlplane: load embedded migrations: %w", err)
+	}
+	version, _, _ := strings.Cut(files[len(files)-1].Name(), "_")
+	return strconv.ParseInt(version, 10, 64)
+}
+
+// CheckMigrated returns an error while the database lacks a migration this
+// build carries. A process that reads the store and may not migrate it (the SSH
+// gateway) waits for bex-api with it: its queries may name a column only the
+// newest migration adds, which no table or privilege check sees (w33/m1199). A
+// schema a newer release migrated passes.
+func CheckMigrated(ctx context.Context, pool *pgxpool.Pool) error {
+	newest, err := newestMigration()
+	if err != nil {
+		return err
+	}
+	var version int64
+	var dirty bool // while that migration runs, and after it failed
+	err = pool.QueryRow(ctx, `SELECT version, dirty FROM schema_migrations`).Scan(&version, &dirty)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("controlplane: read the schema's version: %w", err)
+	}
+	if version < newest || (version == newest && dirty) {
+		return fmt.Errorf("controlplane: the schema is at migration %d (unfinished: %t), this release needs %d", version, dirty, newest)
 	}
 	return nil
 }

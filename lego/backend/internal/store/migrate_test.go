@@ -35,6 +35,56 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
+// A consumer of a release (the SSH gateway) waits while the schema lacks one of
+// its migrations or is still running the newest, and passes on a schema that a
+// newer release migrated: a rollback's gateway must start.
+func TestCheckMigratedNeedsEveryMigrationOfTheBuild(t *testing.T) {
+	ctx := context.Background()
+	uri := testenv.EmptyDatabase(t)
+	db, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := CheckMigrated(ctx, db); err == nil {
+		t.Error("a database never migrated passes")
+	}
+	if err := Migrate(uri); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckMigrated(ctx, db); err != nil {
+		t.Errorf("right after Migrate: %v", err)
+	}
+	newest, err := newestMigration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		version int64
+		dirty   bool
+		passes  bool
+	}{
+		{"the older release's schema", newest - 1, false, false},
+		{"the newest migration runs, or failed", newest, true, false},
+		{"a newer release's schema", newest + 1, false, true},
+		{"a newer release migrates", newest + 1, true, true},
+	} {
+		if _, err := db.Exec(ctx, "UPDATE schema_migrations SET version = $1, dirty = $2", tc.version, tc.dirty); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckMigrated(ctx, db); (err == nil) != tc.passes {
+			t.Errorf("%s: CheckMigrated = %v, want it to pass: %t", tc.name, err, tc.passes)
+		}
+	}
+	if _, err := db.Exec(ctx, "TRUNCATE schema_migrations"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckMigrated(ctx, db); err == nil {
+		t.Error("a schema with no version passes")
+	}
+}
+
 func TestDomainClaimMigrationVerifiesExistingDomains(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {

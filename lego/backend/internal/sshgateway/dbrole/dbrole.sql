@@ -15,6 +15,10 @@
 -- Referencing public.* tables requires schema USAGE.
 GRANT USAGE ON SCHEMA public TO __ROLE__;
 
+-- The schema's version, one row that golang-migrate keeps and no tenant's data: a
+-- new gateway is not Ready before its release's migrations (store.CheckMigrated).
+GRANT SELECT ON schema_migrations TO __ROLE__;
+
 -- Authenticate the SSH caller and resolve their workspace + membership. These are
 -- READ-ONLY and are what the SSH authorization path (apps.ResolveSSHSession ->
 -- AuthorizeApp -> the workspace resolver) needs; the gateway cannot write them.

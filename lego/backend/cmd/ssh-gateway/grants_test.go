@@ -167,7 +167,7 @@ func TestGatewayMainInAChild(t *testing.T) {
 		t.Skip("run by the tests below")
 	}
 	os.Args = []string{"ssh-gateway"}
-	grantsPoll = 50 * time.Millisecond
+	releasePoll = 50 * time.Millisecond
 	main()
 }
 
@@ -237,6 +237,41 @@ func TestGatewayWaitsForItsReleasesTablesAndGrants(t *testing.T) {
 	g.stops(t)
 }
 
+// Most releases add a column to a table the gateway may already read, and no
+// grant. The new gateway waits for that migration too: its queries can name the
+// column. On 2026-12-29 one was Ready seconds before its release's migration
+// ran (w33/m1199/t006).
+func TestGatewayWaitsForAMigrationThatNeedsNoGrant(t *testing.T) {
+	ctx := context.Background()
+	admin, scoped := waitTestRoleURI(t)
+	if err := store.Migrate(admin); err != nil {
+		t.Fatal(err)
+	}
+	db, err := pgxpool.New(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := dbrole.GrantMissing(ctx, db, waitTestRole); err != nil {
+		t.Fatal(err)
+	}
+	// The older release's schema, as far as the gateway can tell.
+	if _, err := db.Exec(ctx, "UPDATE schema_migrations SET version = version - 1"); err != nil {
+		t.Fatal(err)
+	}
+	g := startGateway(t, scoped)
+	g.becomes(t, "/healthz", http.StatusOK)
+	g.staysWaiting(t, "before the newest migration")
+	if !strings.Contains(g.output(), "the schema is at migration") {
+		t.Errorf("the gateway does not say what it waits for:\n%s", g.output())
+	}
+	if _, err := db.Exec(ctx, "UPDATE schema_migrations SET version = version + 1"); err != nil {
+		t.Fatal(err)
+	}
+	g.becomes(t, "/readyz", http.StatusOK)
+	g.stops(t)
+}
+
 // A waiting gateway that a newer release or a rollback replaces ends at once: it
 // holds no session to drain.
 func TestAWaitingGatewayEndsAtSIGTERM(t *testing.T) {
@@ -249,16 +284,16 @@ func TestAWaitingGatewayEndsAtSIGTERM(t *testing.T) {
 
 // Waiting helps neither a refused password nor another answer it cannot read as
 // "not yet": the gateway returns it, and main exits with it.
-func TestWaitForGrantsReturnsWhatWaitingCannotFix(t *testing.T) {
+func TestWaitForReleaseReturnsWhatWaitingCannotFix(t *testing.T) {
 	calls := 0
 	refused := &pgconn.PgError{Code: "28P01"}
-	err := waitForGrants(context.Background(), func(ctx context.Context) error {
+	err := waitForRelease(context.Background(), func(ctx context.Context) error {
 		if calls++; calls < 3 {
 			return &dbrole.MissingError{Privileges: []string{"public.x:SELECT"}}
 		}
 		return refused
 	}, time.Millisecond)
 	if !errors.Is(err, refused) || calls != 3 {
-		t.Errorf("waitForGrants = %v after %d checks, want %v at the third", err, calls, refused)
+		t.Errorf("waitForRelease = %v after %d checks, want %v at the third", err, calls, refused)
 	}
 }
