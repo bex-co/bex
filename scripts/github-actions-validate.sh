@@ -53,8 +53,7 @@
 # 17. Whole sparse checkouts: a job whose checkout lists single paths lists
 #     every script its steps run, and every script those run.
 # 18. No cache beside a credential: a credentialed job restores no Actions cache.
-# 19. No tests beside a signing identity: a job with `id-token: write` runs no
-#     `go test`.
+# 19. No tests beside a credential: a credentialed job runs no test suite.
 #
 # Setting WORKFLOWS_DIR overrides the scanned tree; the self-test
 # (github-actions-validate.test.sh) points it at fixtures to exercise the
@@ -819,10 +818,12 @@ fi
 # job holding a credential sets `cache-mode: none`, which GitHub enforces, or
 # turns the cache off in each action that would restore one.
 #
-# 19. No tests beside a signing identity. `go test` runs code that no release
-# contains: the test files and the modules only they import. So a job that may
-# sign (`id-token: write`, its own or the workflow's) runs no `go test`; a job
-# without that permission does, and the signing job `needs` it.
+# 19. No tests beside a credential. A test suite runs code that nothing shipped
+# contains: the test files and the packages only they load. So a job holding a
+# credential runs none (TESTS lists the runners); a job without one does, and
+# the credentialed job `needs` it. A script's own self-test (`*.test.sh`,
+# `python3 -m unittest`) loads no package, so a job may run it before it uses
+# that script.
 tool_pin_violations() {
   local files=() wf
   for wf in $(collect_workflow_files); do
@@ -844,11 +845,16 @@ if len(rows) != 1 or not re.fullmatch(r"moby/buildkit:v\d+\.\d+\.\d+@sha256:[0-9
 PIN = rows[0]["committed"]
 
 SECRET = re.compile(r"\$\{\{[^}]*\bsecrets\b")
-HEADER_WRITE = re.compile(r"^  [A-Za-z0-9_-]+:\s*write\b|^permissions:\s*write-all\b")
-JOB_CREDENTIAL = re.compile(r"^    environment:|^      [A-Za-z0-9_-]+:\s*write\b|^    permissions:\s*write-all\b")
+WRITES = re.compile(r"^(?:  |      )[A-Za-z0-9_-]+:\s*write\b|^(?:    )?permissions:\s*write-all\b")
 FETCH = re.compile(r"(?<![\w./-])(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx|npm\s+(?:exec|x))(?=\s|$)")
-SIGNS = re.compile(r"^(?:  |      )id-token:\s*write\b|^(?:    )?permissions:\s*write-all\b")
-GO_TEST = re.compile(r"(?<![\w./-])go\s+(?:-C[ =]\S+\s+)?test(?![\w-])")
+# A runner by its name, on PATH or in node_modules/.bin, with the flags that may
+# stand before its `test`.
+TESTS = re.compile(r"""(?:(?<![\w./-])|(?<=/\.bin/))(?:
+    (?:go|cargo|make)\s+(?:-C[ =]?\S+\s+|[-+]\S+\s+)*test
+  | (?:yarn|npm|pnpm)\s+(?:(?:run|workspace\s+\S+|--?(?:C|cwd|dir|filter|prefix|workspace)\s+\S+|-\S+)\s+)*test
+  | node\s+(?:[^\s;&|]+\s+)*--test
+  | jest | vitest | pytest | playwright
+)(?![\w-])""", re.X)
 # The input that turns off the cache an action restores by default.
 CACHE_SWITCH = {
     "actions/setup-go": "cache",
@@ -973,23 +979,23 @@ for path in files:
         if "buildx-stable-1" in line:
             print(f"{path}:{number}: names the moving moby/buildkit:buildx-stable-1 tag; boot the helper-buildkit pin {PIN}")
     header, parsed = jobs(lines)
-    header_credential = any(SECRET.search(code(l)) or HEADER_WRITE.match(l) for _, l in header)
     for name, _, body in parsed:
-        credential = header_credential or any(
-            SECRET.search(code(l)) or JOB_CREDENTIAL.match(l) for _, l in body)
+        # A job's own permissions replace the workflow's.
+        own_permissions = any(l.startswith("    permissions:") for _, l in body)
+        credential = (
+            any(WRITES.match(l) for _, l in (body if own_permissions else header))
+            or any(l.startswith("    environment:") for _, l in body)
+            or any(SECRET.search(code(l)) for _, l in header + body))
         if credential:
             for number, line in body:
                 if FETCH.search(code(line)):
                     print(f"{path}:{number}: job {name}: holds a credential but fetches an unlocked package at run time; install it from a lockfile with npm ci and run the installed binary")
+                if TESTS.search(code(line)):
+                    print(f"{path}:{number}: job {name}: holds a credential but runs tests; run them in a job without one, which this one needs")
             if (cache_mode(body, "    ") or cache_mode(header, "")) != "none":
                 for start, step in steps(body):
                     if restores_cache(step):
                         print(f"{path}:{start}: job {name}: holds a credential but restores an Actions cache; set cache-mode: none on the job")
-        own_permissions = any(l.startswith("    permissions:") for _, l in body)
-        if any(SIGNS.match(l) for _, l in (body if own_permissions else header)):
-            for number, line in body:
-                if GO_TEST.search(code(line)):
-                    print(f"{path}:{number}: job {name}: may sign (id-token: write) but runs go test; run the tests in a job without that permission, which this one needs")
         earlier = {}
         for start, step in steps(body):
             text = "\n".join(code(l) for _, l in step)
@@ -1016,7 +1022,7 @@ PY
 }
 tool_pin_problems="$(tool_pin_violations)"
 if [ -n "$tool_pin_problems" ]; then
-  echo "FAIL: a credentialed job fetches an unlocked package or restores an Actions cache, a signing job runs tests, or a buildx builder is not the reviewed BuildKit pin (checks 12, 13, 18 and 19):" >&2
+  echo "FAIL: a credentialed job fetches an unlocked package, restores an Actions cache or runs tests, or a buildx builder is not the reviewed BuildKit pin (checks 12, 13, 18 and 19):" >&2
   printf '%s\n' "$tool_pin_problems" >&2
   exit 1
 fi
@@ -1167,7 +1173,7 @@ fi
 # The remaining checks pin the canonical tree's reviewed inventory + deploy.yml
 # wiring; they don't apply to a fixture dir, so stop here under an override.
 if [ "$canonical_tree" -eq 0 ]; then
-  echo "PASS: third-party refs SHA-pinned, Node 20 absent, hosted-runner contract, credential boundary, public-fork isolation, production-secret confinement, locked credentialed tools without an Actions cache, signing jobs without tests, pinned BuildKit and bounded jobs (when requested) intact (fixture: $WORKFLOWS_DIR)"
+  echo "PASS: third-party refs SHA-pinned, Node 20 absent, hosted-runner contract, credential boundary, public-fork isolation, production-secret confinement, locked credentialed tools without an Actions cache or tests, pinned BuildKit and bounded jobs (when requested) intact (fixture: $WORKFLOWS_DIR)"
   exit 0
 fi
 
@@ -1278,4 +1284,4 @@ if [ "$(grep -RhE '^    runs-on: (ubuntu-24\.04-arm|ubuntu-latest)[[:space:]]*$'
   exit 1
 fi
 
-echo "PASS: third-party actions SHA-pinned, reviewed inventory current, Node 20 absent, Gitleaks + supersession wiring intact, admin.conf fetchers host-key pinned with valid kubeconfig lifetimes, GitHub-hosted runner contract, bounded uncredentialed jobs, credential boundary, public-fork isolation, production-secret confinement, locked credentialed tools without an Actions cache, signing jobs without tests and pinned BuildKit intact"
+echo "PASS: third-party actions SHA-pinned, reviewed inventory current, Node 20 absent, Gitleaks + supersession wiring intact, admin.conf fetchers host-key pinned with valid kubeconfig lifetimes, GitHub-hosted runner contract, bounded uncredentialed jobs, credential boundary, public-fork isolation, production-secret confinement, locked credentialed tools without an Actions cache or tests and pinned BuildKit intact"

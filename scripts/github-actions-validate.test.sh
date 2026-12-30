@@ -545,22 +545,31 @@ assert "setup-node without a cache passes" 0 "$(cache_job "$RELEASE" actions/set
 # GREEN: a job without a credential, a test suite's, keeps its cache.
 assert "a cache in an uncredentialed job passes" 0 "$(cache_job '' actions/setup-go)"
 
-# --- check 19: no tests in a job that may sign -------------------------------
+# --- check 19: no tests beside a credential ----------------------------------
 SIGNS='    permissions:\n      contents: read\n      id-token: write\n'
-test_job() { # <job lines, the permissions included> [run value]
+READS='    permissions:\n      contents: read\n'
+test_job() { # <job lines, the credential included> [run value]
   printf 'jobs:\n  x:\n    runs-on: %s\n%b    steps:\n      - run: %b' "$ARM" "$1" "${2:-go test ./...}"
 }
-# RED: the permission is the job's own or the workflow's, in either form.
-assert "go test in a signing job fails" 1 "$(test_job "$SIGNS")" "ci.yml:8: job x: may sign (id-token: write) but runs go test"
-assert "go test in a write-all release job fails" 1 "$(test_job "$RELEASE    permissions: write-all\n")" "but runs go test"
-assert "go test under a signing workflow fails" 1 "$(printf 'permissions:\n  id-token: write\n%s' "$(test_job '')")" "but runs go test"
-assert "go test inside a script block fails" 1 "$(test_job "$SIGNS" '|\n          cd lego/cli && GOWORK=off go test -race ./...')" "ci.yml:9: job x"
-assert "go -C <dir> test fails" 1 "$(test_job "$SIGNS" 'go -C lego/cli test ./...')" "but runs go test"
-# GREEN: a job without the permission tests, also under a workflow that has it,
-# and a signing job builds.
-assert "go test in a job that cannot sign passes" 0 "$(test_job '    permissions:\n      contents: read\n')"
-assert "a job's own permissions win over the workflow's" 0 "$(printf 'permissions:\n  id-token: write\n%s' "$(test_job '    permissions:\n      contents: read\n')")"
-assert "go build in a signing job passes" 0 "$(test_job "$SIGNS" '|\n          # go test ran in another job\n          go build ./cmd/test')"
+# RED: each kind of credential, the job's own or the workflow's.
+assert "tests in a write-token job fail" 1 "$(test_job "$PUSHES")" "ci.yml:7: job x: holds a credential but runs tests"
+assert "tests in a signing job fail" 1 "$(test_job "$SIGNS")" "but runs tests"
+assert "tests in an environment job fail" 1 "$(test_job "$READS$RELEASE")" "but runs tests"
+assert "tests in a secret-holding job fail" 1 "$(test_job "$READS"'    env:\n      T: ${{ secrets.PRODUCTION_TOKEN }}\n')" "but runs tests"
+assert "tests under a workflow that may write fail" 1 "$(printf 'permissions:\n  contents: write\n%s' "$(test_job '')")" "but runs tests"
+assert "tests under a workflow's secret fail" 1 "$(printf 'env:\n  T: ${{ secrets.PRODUCTION_TOKEN }}\n%s' "$(test_job "$READS")")" "but runs tests"
+# RED: each runner, and the forms a step writes it in.
+for run in 'go -C lego/cli test ./...' 'make -C lego/operator test' 'cargo test --locked' 'yarn test' 'yarn test:unit' 'yarn --cwd dashboard test' \
+  'npm run test:integration' 'pnpm -r test' 'node --require ./setup.js --test a.js' 'node_modules/.bin/jest' 'yarn vitest run' 'python3 -m pytest' \
+  'npx playwright test' '|\n          cd lego/cli && GOWORK=off go test -race ./...'; do
+  assert "'$run' beside a credential fails" 1 "$(test_job "$RELEASE" "$run")" "but runs tests"
+done
+# GREEN: a job without a credential tests, also under a workflow that may write;
+# a credentialed job builds, and tests its own script before it uses the token.
+assert "tests in a job without a credential pass" 0 "$(test_job "$READS")"
+assert "a job's own permissions win over the workflow's" 0 "$(printf 'permissions:\n  id-token: write\n%s' "$(test_job "$READS")")"
+assert "a build in a release job passes" 0 "$(test_job "$RELEASE$SIGNS" '|\n          # go test ran in another job\n          go build ./cmd/test\n          yarn build && test -d dist')"
+assert "a script's self-test beside issues: write passes" 0 "$(test_job '    permissions:\n      issues: write\n' '|\n          bash scripts/ci-red-streak.test.sh\n          python3 -m unittest scripts/test_ci_red_streak.py')"
 
 # --- check 13: every buildx builder boots the reviewed BuildKit pin ---------
 BUILDX='docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1'

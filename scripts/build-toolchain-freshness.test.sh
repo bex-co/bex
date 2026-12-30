@@ -870,8 +870,8 @@ assert_stdout "the issue says rust-line-bump.yml moves the Rust pin" \
   "$SCRIPT" issue-body "$tmp/rust/report.json"
 
 # Each bump workflow is the one writer for its line: main-only, no secret,
-# contents:write on the commit job alone, and it pushes only after both smoke
-# builds and the checks pass.
+# contents:write on the commit job alone, which runs no test and pushes only
+# after both smoke builds and the test job pass.
 for line in go rust; do
 bump_wf="$root/.github/workflows/$line-line-bump.yml"
 python3 - "$bump_wf" "$line" <<'PYCHECK' && echo "ok: $line-line-bump.yml writes only after its smoke builds and checks" || fails=$((fails + 1))
@@ -891,11 +891,17 @@ for job in jobs:
     if "github.ref == 'refs/heads/main'" not in job and name in ("plan", "bump"):
         problems.append(f"{name} is not main-only")
 bump = next((job for job in jobs if job.startswith("bump:")), "")
-if "needs: [plan, smoke-arm64, smoke-amd64]" not in bump:
-    problems.append("bump must need plan and both smoke builds")
-order = [bump.find(s) for s in (f"{line}-apply", "toolchain-freshness.py validate", "image-pin-validate.sh", "go test ./internal/build/", "git push")]
+if "needs: [plan, smoke-arm64, smoke-amd64, test]" not in bump:
+    problems.append("bump must need plan, both smoke builds and the test job")
+order = [bump.find(s) for s in (f"{line}-apply", '!= "$TESTED"', "git push")]
 if -1 in order or order != sorted(order):
-    problems.append("bump must apply, validate, run the pin guard and the build tests, then push")
+    problems.append("bump must apply, compare with what the test job tested, then push")
+test = next((job for job in jobs if job.startswith("test:")), "")
+order = [test.find(s) for s in (f"{line}-apply", "toolchain-freshness.py validate", "image-pin-validate.sh", "go test ./internal/build/")]
+if -1 in order or order != sorted(order):
+    problems.append("test must apply, validate, then run the pin guard and the build tests")
+if "persist-credentials: false" not in test:
+    problems.append("test must keep no token in its checkout")
 if "lego/operator/internal/build/native.go lego/operator/internal/build/toolchain-freshness.json " not in bump:
     problems.append("bump must refuse a diff beyond native.go and the inventory")
 plan = next((job for job in jobs if job.startswith("plan:")), "")
@@ -910,6 +916,43 @@ if f"group: {line}-line-bump" not in text:
 if problems:
     sys.exit(f"FAIL: {line}-line-bump.yml: " + "; ".join(problems))
 PYCHECK
+
+# The test and bump jobs' own apply steps, each run in a checkout of one commit:
+# bump goes on with the change that was tested, and with no other.
+line_env "$line" python3 - "$bump_wf" "$line" "$tmp/$line" "$root" <<'PYSTEPS' && echo "ok: $line-line-bump.yml pushes only the change it tested" || fails=$((fails + 1))
+import os, re, shutil, subprocess, sys, textwrap
+from pathlib import Path
+text, line, fixture, root = Path(sys.argv[1]).read_text(), sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4])
+repo, runner = fixture / "repo", fixture / "runner"
+(repo / "scripts/lib").mkdir(parents=True)
+runner.mkdir()
+for name in ("native.go", "inv.json"):
+    shutil.copy(fixture / f"{name}.orig", repo / name)
+shutil.copy(fixture / "pin.go", repo)
+shutil.copy(root / "scripts/lib/toolchain-freshness.py", repo / "scripts/lib")
+env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+env |= {"FRESHNESS_ROOT": str(repo), "FRESHNESS_INVENTORY": str(repo / "inv.json"), "RUNNER_TEMP": str(runner),
+        "GITHUB_OUTPUT": str(runner / "output"), "PYTHONDONTWRITEBYTECODE": "1", "PLAN": (fixture / "bump.json").read_text()}
+def git(*args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=repo, env=env, check=True)
+git("init", "-q")
+git("add", ".")
+git("commit", "-q", "-m", "x")
+def apply(job, now, tested=""):
+    step = re.search(rf"(?ms)^  {job}:\n.*?^      - name: Rewrite the native .*?^        run: \|\n(.*?)(?=^      - |^  \S|\Z)", text)
+    git("checkout", "-q", "--", ".")
+    return subprocess.run(["bash", "-e", "-c", textwrap.dedent(step[1])], cwd=repo, capture_output=True, text=True,
+                          env=env | {"FRESHNESS_NOW": now, "TESTED": tested})
+ran = apply("test", "2026-12-30T00:00:00Z")
+output = (runner / "output").read_text()
+assert ran.returncode == 0 and re.fullmatch(r"diff=[0-9a-f]{64}\n", output), f"test: {ran}, output {output!r}"
+tested = output.strip().removeprefix("diff=")
+same = apply("bump", "2026-12-30T00:00:00Z", tested)
+assert same.returncode == 0, f"bump refused the tested change: {same}"
+for now, hashed in (("2026-12-30T00:00:01Z", tested), ("2026-12-30T00:00:00Z", "")):
+    other = apply("bump", now, hashed)
+    assert other.returncode == 1 and "::error::" in other.stdout, f"bump took an untested change: {other}"
+PYSTEPS
 done
 
 if [ "$fails" -ne 0 ]; then

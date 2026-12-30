@@ -6,11 +6,12 @@ name: Go line bump
 # docs/ADR060 D7). Every three hours it compares go.dev's newest stable release
 # with the GOLANG_VERSION of the pinned image. Once the official
 # golang:<line>-bookworm index carries that release on linux/amd64 and
-# linux/arm64, both architectures build a module declaring it offline, and the
-# bump job rewrites the pin (still by digest) and its inventory entry, runs the
+# linux/arm64, both architectures build a module declaring it offline. The test
+# job rewrites the pin (still by digest) and its inventory entry, and runs the
 # inventory validation, the image digest-pin guard and the operator's build
-# package tests, and pushes the commit to main. deploy.yml picks it up like
-# any deployable commit and runs every suite before production gets it. A new
+# package tests. The bump job, the only one that may write, then makes the same
+# change itself and pushes it to main. deploy.yml picks it up like any
+# deployable commit and runs every suite before production gets it. A new
 # digest with the same Go (a Debian rebuild) stays a reviewed change through
 # build-toolchain-freshness.yml. Public registry metadata and github.token
 # only.
@@ -36,6 +37,7 @@ jobs:
       plan: ${{ steps.plan.outputs.plan }}
       image: ${{ steps.plan.outputs.image }}
       release: ${{ steps.plan.outputs.release }}
+      now: ${{ steps.plan.outputs.now }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +62,8 @@ jobs:
             echo "plan=$(jq -c . "$RUNNER_TEMP/go.json")" >> "$GITHUB_OUTPUT"
             echo "image=$(jq -r .image "$RUNNER_TEMP/go.json")" >> "$GITHUB_OUTPUT"
             echo "release=$(jq -r .latest "$RUNNER_TEMP/go.json")" >> "$GITHUB_OUTPUT"
+            # The inventory records when, so both applies below take this time.
+            echo "now=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           fi
 
   smoke-arm64:
@@ -96,16 +100,16 @@ jobs:
           RELEASE: ${{ needs.plan.outputs.release }}
         run: bash scripts/go-line-smoke.sh "$IMAGE" "$RELEASE"
 
-  bump:
-    needs: [plan, smoke-arm64, smoke-amd64]
-    if: github.ref == 'refs/heads/main' && needs.plan.outputs.image != ''
-    permissions:
-      contents: write
+  # The tests run third-party modules, so they get a job that can write nothing
+  # (github-actions-validate.sh check 19). bump takes no file from it, only the
+  # hash of the change it tested.
+  test:
+    needs: plan
+    if: needs.plan.outputs.image != ''
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    # Takes no file from a cache another job wrote (github-actions-validate.sh
-    # check 18).
-    cache-mode: none
+    timeout-minutes: 15
+    outputs:
+      diff: ${{ steps.apply.outputs.diff }}
     env:
       # As operator-test.yml: the module resolves standalone, as the release
       # image compiles it.
@@ -119,6 +123,7 @@ jobs:
           sparse-checkout: |
             /*
             !/.pm/
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lego/operator/go.mod
@@ -127,22 +132,52 @@ jobs:
         id: apply
         env:
           PLAN: ${{ needs.plan.outputs.plan }}
+          FRESHNESS_NOW: ${{ needs.plan.outputs.now }}
         run: |
           printf '%s\n' "$PLAN" > "$RUNNER_TEMP/go.json"
           python3 scripts/lib/toolchain-freshness.py go-apply "$RUNNER_TEMP/go.json"
-          if git diff --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet; then
+            echo "diff=$(git diff --full-index | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           fi
       - name: Pin checks and the build package tests
-        if: steps.apply.outputs.changed == 'true'
+        if: steps.apply.outputs.diff != ''
         run: |
           python3 scripts/lib/toolchain-freshness.py validate
           bash scripts/image-pin-validate.sh
           cd lego/operator && go test ./internal/build/
+
+  bump:
+    needs: [plan, smoke-arm64, smoke-amd64, test]
+    if: github.ref == 'refs/heads/main' && needs.test.outputs.diff != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    # Takes no file from a cache another job wrote (github-actions-validate.sh
+    # check 18).
+    cache-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - name: Rewrite the native Go pin as the test job did
+        env:
+          PLAN: ${{ needs.plan.outputs.plan }}
+          FRESHNESS_NOW: ${{ needs.plan.outputs.now }}
+          TESTED: ${{ needs.test.outputs.diff }}
+        run: |
+          printf '%s\n' "$PLAN" > "$RUNNER_TEMP/go.json"
+          python3 scripts/lib/toolchain-freshness.py go-apply "$RUNNER_TEMP/go.json"
+          if [ "$(git diff --full-index | sha256sum | cut -d' ' -f1)" != "$TESTED" ]; then
+            echo "::error::go-apply made another change here than the one the test job tested"
+            exit 1
+          fi
       - name: Push to main
-        if: steps.apply.outputs.changed == 'true'
         env:
           RELEASE: ${{ needs.plan.outputs.release }}
           IMAGE: ${{ needs.plan.outputs.image }}

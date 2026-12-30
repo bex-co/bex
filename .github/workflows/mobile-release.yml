@@ -103,8 +103,40 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/check-production-schema.js
 
+  # Store builds reach real users — never on red checks. The tests, and the
+  # packages only they load, run here, where no credential is.
+  test:
+    needs: authorize
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: enable corepack
+        run: corepack enable
+      - name: install dependencies
+        run: yarn install --frozen-lockfile
+      - name: format, typecheck, lint, unit tests, Expo config
+        run: yarn test
+
   release:
-    needs: [authorize, production-schema]
+    needs: [authorize, production-schema, test]
     runs-on: ubuntu-24.04-arm
     # Main-only deployment rule over environment-scoped credentials; no manual
     # gate (#ENV-REVIEWERS).
@@ -142,11 +174,11 @@ jobs:
             echo "tag $VERSION, app.json $APP_VERSION, package.json $PACKAGE_VERSION differ — run yarn bump and /land first" >&2
             exit 1
           fi
+      # eas-cli reads the app's config through these packages. --ignore-scripts:
+      # the only install script among them is unrs-resolver's, which eslint
+      # loads and the app does not.
       - name: install dependencies
-        run: yarn install --frozen-lockfile
-      # Store builds reach real users — never on red checks.
-      - name: format, typecheck, lint, unit tests, Expo config
-        run: yarn test
+        run: yarn install --frozen-lockfile --ignore-scripts
       # The exact eas-cli graph tools/eas/package-lock.json records, each
       # tarball checked against its integrity hash. --ignore-scripts: its only
       # install scripts are protobufjs's version notice and the optional
