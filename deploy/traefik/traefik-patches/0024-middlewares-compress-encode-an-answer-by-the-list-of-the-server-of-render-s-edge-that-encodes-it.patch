@@ -1,0 +1,743 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 15:53:42 -0800
+Subject: [PATCH] middlewares/compress: encode an answer by the list of the
+ server of Render's edge that encodes it
+
+Two servers of Render's edge encode a web service's answers, each by a list
+of types of its own (go-httpbin.onrender.com's /response-headers of 330 types,
+2026-12-29, bex w8-routine/568, docs/render-artifacts/edge-headers.md).
+Render's proxy encodes the types of its list for Cloudflare, with a Vary of
+Accept-Encoding. Cloudflare decodes that for a client that does not take it,
+encodes again only a type on Cloudflare's list, and encodes one of that list
+the proxy left as the app wrote it itself: a font, an icon, a JSON:API or
+GeoJSON document, WebAssembly, a web app's manifest.
+
+The middleware had one list and took it for the proxy's. An included content
+type now names the server whose list it is on in a parameter, "text/csv;
+encoder=proxy" or "font/ttf; encoder=cloudflare", and one that names neither
+is on both, so a list with no parameters reads as before.
+
+- An answer of a type only Cloudflare encodes is gzipped for a client that
+  takes gzip, from the 50 bytes Cloudflare starts at, with no Vary of its type,
+  no length, a weak ETag and no Accept-Ranges, a Range's too, and reads as the
+  app wrote it to any other client and under no-transform. Its HEAD names that
+  gzip. It is marked for Go's server as a stream typed by its first piece is,
+  which Cloudflare encodes itself too, and a HEAD's with no length of the app's
+  as an answer the app encoded with none is (patches/0039).
+- An answer of a type only the proxy encodes carries its Vary to every client
+  and reads in no coding to one that takes gzip and no Brotli, which Cloudflare
+  decodes it for.
+- A type is read as Render's edge reads it, up to the first ";", whatever
+  follows it, and in the case the app wrote.
+
+gzipStatuses, which marks each answer the gzip handler is not to encode, now
+decides by the type too, so the handler's own filter takes every type.
+---
+ pkg/middlewares/compress/budget.go      |   4 +-
+ pkg/middlewares/compress/budget_test.go |   2 +-
+ pkg/middlewares/compress/compress.go    |  59 +++-----
+ pkg/middlewares/compress/frame.go       |  34 +++--
+ pkg/middlewares/compress/notransform.go |   4 +-
+ pkg/middlewares/compress/sniff.go       |   6 +-
+ pkg/middlewares/compress/sniff_test.go  |   2 +-
+ pkg/middlewares/compress/status.go      |  10 +-
+ pkg/middlewares/compress/types.go       |  98 +++++++++++++
+ pkg/middlewares/compress/types_test.go  | 174 ++++++++++++++++++++++++
+ pkg/middlewares/compress/vary.go        |  42 +++---
+ pkg/middlewares/compress/vary_test.go   |   9 +-
+ 12 files changed, 355 insertions(+), 89 deletions(-)
+ create mode 100644 pkg/middlewares/compress/types.go
+ create mode 100644 pkg/middlewares/compress/types_test.go
+
+diff --git a/pkg/middlewares/compress/budget.go b/pkg/middlewares/compress/budget.go
+index 42049fa0..cf3f0487 100644
+--- a/pkg/middlewares/compress/budget.go
++++ b/pkg/middlewares/compress/budget.go
+@@ -2,7 +2,6 @@ package compress
+ 
+ import (
+ 	"io"
+-	"mime"
+ 	"net/http"
+ 	"strconv"
+ 
+@@ -78,8 +77,7 @@ func (w *gzipStatusWriter) mayGzip() bool {
+ 	if n, err := strconv.Atoi(h.Get(contentLength)); err == nil && n > 0 && n < w.minSize {
+ 		return false
+ 	}
+-	mediaType, _, err := mime.ParseMediaType(h.Get(contentType))
+-	return err != nil || w.answer.compressible(mediaType)
++	return true
+ }
+ 
+ // budgetedGzip makes the gzip handler's writers: the light one for an answer
+diff --git a/pkg/middlewares/compress/budget_test.go b/pkg/middlewares/compress/budget_test.go
+index acdb1fa3..fa4c4c2b 100644
+--- a/pkg/middlewares/compress/budget_test.go
++++ b/pkg/middlewares/compress/budget_test.go
+@@ -178,7 +178,7 @@ func TestWhatTakesRoom(t *testing.T) {
+ 		{desc: "a page", body: long, takes: true},
+ 		{desc: "a page with its length", body: long, sized: true, takes: true},
+ 		{desc: "a 404", status: http.StatusNotFound, body: long, takes: true},
+-		{desc: "a type that does not parse", contentType: "text/html;;", body: long, takes: true},
++		{desc: "a type whose parameters do not parse", contentType: "text/html;;", body: long, takes: true},
+ 		{desc: "an image", contentType: "image/png", body: long},
+ 		{desc: "a short page with its length", body: short, sized: true},
+ 		{desc: "a 500", status: http.StatusInternalServerError, body: long},
+diff --git a/pkg/middlewares/compress/compress.go b/pkg/middlewares/compress/compress.go
+index 547a04a0..24a31eb1 100644
+--- a/pkg/middlewares/compress/compress.go
++++ b/pkg/middlewares/compress/compress.go
+@@ -26,10 +26,13 @@ var defaultSupportedEncodings = []string{gzipName, brotliName, zstdName}
+ 
+ // Compress is a middleware that allows to compress the response.
+ type compress struct {
+-	next            http.Handler
+-	name            string
+-	excludes        []string
+-	includes        []string
++	next     http.Handler
++	name     string
++	excludes []string
++	includes []string
++	// types are the included types Render's proxy and Cloudflare each
++	// encode (bex w8-routine/568, types.go).
++	types           encodedTypes
+ 	minSize         int
+ 	encodings       []string
+ 	defaultEncoding string
+@@ -60,13 +63,15 @@ func New(ctx context.Context, next http.Handler, conf dynamic.Compress, name str
+ 	}
+ 
+ 	var includes []string
++	var types encodedTypes
+ 	for _, v := range conf.IncludedContentTypes {
+-		mediaType, _, err := mime.ParseMediaType(v)
++		mediaType, params, err := mime.ParseMediaType(v)
+ 		if err != nil {
+ 			return nil, fmt.Errorf("parsing included media type: %w", err)
+ 		}
+ 
+ 		includes = append(includes, mediaType)
++		types.add(mediaType, params)
+ 	}
+ 
+ 	minSize := defaultMinSize
+@@ -93,6 +98,7 @@ func New(ctx context.Context, next http.Handler, conf dynamic.Compress, name str
+ 		name:               name,
+ 		excludes:           excludes,
+ 		includes:           includes,
++		types:              types,
+ 		minSize:            minSize,
+ 		encodings:          conf.Encodings,
+ 		defaultEncoding:    conf.DefaultEncoding,
+@@ -139,7 +145,7 @@ func (c *compress) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 	// (w8-routine/522), or Cloudflare's when the app encoded it
+ 	// (w8-routine/528), and its framing Render's edge's (w8-routine/531).
+ 	req = nameWorkspace(rw, req)
+-	vw := newVaryWriter(rw, c.compressible, req)
++	vw := newVaryWriter(rw, c, req)
+ 	defer vw.setVary(http.StatusOK)
+ 	rw = vw
+ 
+@@ -211,41 +217,18 @@ func (c *compress) chooseHandler(typ string, rw http.ResponseWriter, req *http.R
+ 	handler.ServeHTTP(rw, req)
+ }
+ 
+-// compressible reports whether the middleware compresses an answer of
+-// mediaType, as its encoding handlers decide by its Content-Type (bex,
+-// w8-routine/522).
+-func (c *compress) compressible(mediaType string) bool {
+-	if len(c.includes) > 0 {
+-		return slices.Contains(c.includes, mediaType)
+-	}
+-	return !slices.Contains(c.excludes, mediaType)
+-}
+-
+ // newGzipHandler returns the gzip handler. It leaves Accept-Ranges to
+ // varyWriter, which drops it where Render's edge does (bex w8-routine/548,
+-// etag.go).
++// etag.go), and the types it encodes to gzipStatuses, which marks every answer
++// it does not (bex w8-routine/568, types.go).
+ func (c *compress) newGzipHandler() (http.Handler, error) {
+-	var wrapper func(http.Handler) http.HandlerFunc
+-	var err error
+-
+-	if len(c.includes) > 0 {
+-		wrapper, err = gzhttp.NewWrapper(
+-			gzhttp.EnableZstd(false),
+-			gzhttp.Implementation(budgetedGzip),
+-			gzhttp.ContentTypes(c.includes),
+-			gzhttp.MinSize(c.minSize),
+-			gzhttp.KeepAcceptRanges(),
+-		)
+-	} else {
+-		wrapper, err = gzhttp.NewWrapper(
+-			gzhttp.EnableZstd(false),
+-			gzhttp.Implementation(budgetedGzip),
+-			gzhttp.ExceptContentTypes(c.excludes),
+-			gzhttp.MinSize(c.minSize),
+-			gzhttp.KeepAcceptRanges(),
+-		)
+-	}
+-
++	wrapper, err := gzhttp.NewWrapper(
++		gzhttp.EnableZstd(false),
++		gzhttp.Implementation(budgetedGzip),
++		gzhttp.ContentTypeFilter(gzhttp.CompressAllContentTypeFilter),
++		gzhttp.MinSize(c.minSize),
++		gzhttp.KeepAcceptRanges(),
++	)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("new gzip wrapper: %w", err)
+ 	}
+diff --git a/pkg/middlewares/compress/frame.go b/pkg/middlewares/compress/frame.go
+index 899337b9..e06c75ea 100644
+--- a/pkg/middlewares/compress/frame.go
++++ b/pkg/middlewares/compress/frame.go
+@@ -25,12 +25,13 @@ import (
+ // Vary it gives Accept-Encoding when the client does not take Brotli, and
+ // out of one the app sent with none, so that Go's server writes no length of
+ // its own, and out of an answer the app encoded that the gzip handler
+-// encoded again once the proxy had decoded it (bex w8-routine/540), or a
+-// stream it typed by its first piece (bex w8-routine/552). A
+-// partial answer (Content-Range) keeps its length, and so does any answer to
+-// a GET with a Range (bex w8-routine/548, etag.go). A suspended
+-// service's answer, which carries no Rndr-Id, as Render's carries none,
+-// keeps the activator's length, as Render's does.
++// encoded again once the proxy had decoded it (bex w8-routine/540), a stream
++// it typed by its first piece (bex w8-routine/552), or an answer of a type
++// only Cloudflare encodes (bex w8-routine/568). A partial answer
++// (Content-Range) keeps its length, and so does any answer to a GET with a
++// Range that Render's proxy encodes (bex w8-routine/548, etag.go). A suspended
++// service's answer, which carries no Rndr-Id, as Render's carries none, keeps
++// the activator's length, as Render's does.
+ 
+ // rndrID is the field the edge plugin gives every answer it passes on
+ // through a web service's route before the app answers, and takes off a
+@@ -46,6 +47,12 @@ const rndrID = "Rndr-Id"
+ // server writes it to none.
+ const edgeDecodedKey = "Edge Decoded"
+ 
++// edgeUnsizedKey is the key under which a HEAD's answer Cloudflare names the
++// gzip of is marked when the app named no length: Go's server places
++// Cloudflare's fields by it (patches/0039), as in an answer the app encoded,
++// which bex's proxy marks so (pkg/proxy/httputil, bex w8-routine/563).
++const edgeUnsizedKey = "Edge Unsized"
++
+ // frame leaves the length out of an answer with code, the header h as it
+ // stands, whose Vary lists the type's Accept-Encoding when listed, where
+ // Render's edge passes it on with none.
+@@ -63,15 +70,22 @@ func (w *varyWriter) frame(h http.Header, code int, listed bool) {
+ 		// A partial answer keeps its length and both fields.
+ 		decoded = len(h["Content-Range"]) == 0
+ 	}
+-	// A stream the proxy left as the app wrote it, which Cloudflare gzips
+-	// itself (bex w8-routine/552).
+-	gzipped := len(h[edgeSniffedKey]) > 0 && h.Get(contentEncoding) != ""
++	_, sized := h[contentLength]
++	// An answer the proxy left as the app wrote it, which Cloudflare gzips
++	// itself, or names the gzip of to a HEAD (bex w8-routine/552,
++	// w8-routine/568): the marks have Go's server write it so.
++	gzipped := h.Get(contentEncoding) != "" && w.leftToCloudflare(h)
++	if gzipped {
++		h[edgeSniffedKey] = []string{"1"}
++		if w.head && !sized {
++			h[edgeUnsizedKey] = []string{"1"}
++		}
++	}
+ 	if decoded && bodyAllowed(code) || decodedApp(h) || gzipped {
+ 		weakenETag(h)
+ 	}
+ 	// The app's answer of no length, which the gzip handler holds until it
+ 	// has a body, is not given the length of what it holds.
+-	_, sized := h[contentLength]
+ 	unsized := !sized && !w.head && bodyAllowed(code) && h.Get(contentEncoding) == ""
+ 	if decoded || unsized || recoded(h) || gzipped {
+ 		// A key with no value: Go's server writes no length of its own.
+diff --git a/pkg/middlewares/compress/notransform.go b/pkg/middlewares/compress/notransform.go
+index 6962a0a8..8c86b285 100644
+--- a/pkg/middlewares/compress/notransform.go
++++ b/pkg/middlewares/compress/notransform.go
+@@ -17,10 +17,10 @@ import (
+ 
+ // cloudflareEncodes reports whether the coding a client reads on h is one
+ // Cloudflare gives it, not Render's proxy: that of an answer the app encoded,
+-// of a stream the proxy left as the app wrote it, and of any other to a
++// of one the proxy left as the app wrote it (types.go), and of any other to a
+ // client that does not take the proxy's Brotli.
+ func (w *varyWriter) cloudflareEncodes(h http.Header) bool {
+-	return len(h[edgeEncodedKey]) > 0 || len(h[edgeSniffedKey]) > 0 ||
++	return len(h[edgeEncodedKey]) > 0 || w.leftToCloudflare(h) ||
+ 		!w.asClient && !takesCoding(w.acceptEncoding, brotliName)
+ }
+ 
+diff --git a/pkg/middlewares/compress/sniff.go b/pkg/middlewares/compress/sniff.go
+index 27bb02bd..c0adcab2 100644
+--- a/pkg/middlewares/compress/sniff.go
++++ b/pkg/middlewares/compress/sniff.go
+@@ -48,8 +48,10 @@ type typeWriter struct {
+ const sniffLen = 512
+ 
+ // edgeSniffedKey is the key under which typeWriter marks a stream it typed by
+-// its first piece. It holds a space, so no client or app can send it and Go's
+-// server writes it to none.
++// its first piece, and frame an answer of a type only Cloudflare encodes that
++// the edge gzipped (bex w8-routine/568): Render's proxy leaves both as the app
++// wrote them and Cloudflare encodes them itself. It holds a space, so no client
++// or app can send it and Go's server writes it to none.
+ const edgeSniffedKey = "Edge Sniffed"
+ 
+ // typeAnswers has next answer through a typeWriter.
+diff --git a/pkg/middlewares/compress/sniff_test.go b/pkg/middlewares/compress/sniff_test.go
+index ab99facd..2733c56c 100644
+--- a/pkg/middlewares/compress/sniff_test.go
++++ b/pkg/middlewares/compress/sniff_test.go
+@@ -352,7 +352,7 @@ func TestLaggingStreamHeader(t *testing.T) {
+ 		{desc: "a JSON under no-transform", contentType: jsonType, cacheControl: "no-transform", body: text, acceptEncoding: "gzip", status: http.StatusOK, wantVary: varied},
+ 		{desc: "a JSON 500 after an empty write", contentType: jsonType, emptyWrite: true, body: text, acceptEncoding: "gzip", status: http.StatusInternalServerError, wantVary: varied},
+ 		{desc: "a JSON with its length after an empty write", contentType: jsonType, sized: true, emptyWrite: true, body: text, acceptEncoding: "gzip", status: http.StatusOK, wantEncoding: gzipName, wantVary: varied},
+-		{desc: "a type that does not parse", contentType: "application/json;;", body: text, acceptEncoding: "gzip", status: http.StatusOK},
++		{desc: "a type whose parameters do not parse", contentType: "application/json;;", body: text, acceptEncoding: "gzip", status: http.StatusOK, wantEncoding: gzipName, wantVary: varied},
+ 		{desc: "a JSON the app encoded and the proxy decoded", contentType: jsonType, decoded: true, body: text, acceptEncoding: "gzip", status: http.StatusOK, wantEncoding: gzipName, wantVary: []string{cloudflareVary}},
+ 	} {
+ 		t.Run(test.desc, func(t *testing.T) {
+diff --git a/pkg/middlewares/compress/status.go b/pkg/middlewares/compress/status.go
+index 1afe047a..7e3d3820 100644
+--- a/pkg/middlewares/compress/status.go
++++ b/pkg/middlewares/compress/status.go
+@@ -82,16 +82,16 @@ func gzippedStatus(code int) bool {
+ // Nor does it gzip an answer the app encoded and the proxy decoded that has
+ // no type: Render's proxy types no encoded body, and Cloudflare gzips by the
+ // type (bex w8-routine/540), where the gzip handler would sniff it. Nor one
+-// Cloudflare would encode itself whose Cache-Control lists no-transform (bex
+-// w8-routine/555, notransform.go).
++// whose type is not on the list of the server that would encode it, or whose
++// Cache-Control lists no-transform where that is Cloudflare (bex
++// w8-routine/555, w8-routine/568, types.go).
+ func (w *gzipStatusWriter) decide(code int) {
+ 	if w.decided {
+ 		return
+ 	}
+ 	w.decided = true
+ 	h := w.Header()
+-	if !gzippedStatus(code) || len(h[edgeEncodedKey]) > 0 && len(h[contentType]) == 0 ||
+-		noTransform(h) && w.answer != nil && w.answer.cloudflareEncodes(h) {
++	if !gzippedStatus(code) || w.answer != nil && !w.answer.edgeEncodes(h) {
+ 		h[gzhttp.HeaderNoCompression] = []string{"1"}
+ 	}
+ }
+@@ -155,7 +155,7 @@ func (w *gzipStatusWriter) FlushError() error {
+ func (w *gzipStatusWriter) sendHeader() error {
+ 	w.begun = true
+ 	h := w.Header()
+-	if w.answer != nil && w.answer.typeCompressed(h) {
++	if w.answer != nil {
+ 		w.charge()
+ 		if w.mayGzip() {
+ 			h.Set(contentEncoding, gzipName)
+diff --git a/pkg/middlewares/compress/types.go b/pkg/middlewares/compress/types.go
+new file mode 100644
+index 00000000..db6f413d
+--- /dev/null
++++ b/pkg/middlewares/compress/types.go
+@@ -0,0 +1,98 @@
++package compress
++
++import (
++	"mime"
++	"net/http"
++	"slices"
++	"strconv"
++	"strings"
++)
++
++// bex (w8-routine/568): two servers of Render's edge encode a web service's
++// answers, each by a list of types of its own. Render's proxy encodes the types
++// of its list for Cloudflare, and names Accept-Encoding in their Vary. Cloudflare
++// decodes that for a client that does not take it, and encodes again only a
++// type of Cloudflare's list, and one of that list the proxy left as the app
++// wrote it: with no Vary, a HEAD's too, and as the app wrote it, length, ETag
++// and Accept-Ranges included, for a client it does not encode it for
++// (go-httpbin.onrender.com's /response-headers of 330 types, 2026-12-29). JSON
++// is on both lists, text/csv only on the proxy's and font/ttf only on
++// Cloudflare's.
++//
++// An included content type names the one whose list it is on in a parameter,
++// "text/csv; encoder=proxy" or "font/ttf; encoder=cloudflare"; one that names
++// neither is on both. Without included types, both encode every type the
++// middleware does not exclude.
++const (
++	encoderParam      = "encoder"
++	encoderProxy      = "proxy"
++	encoderCloudflare = "cloudflare"
++)
++
++// cloudflareMinSize is the shortest body, by its Content-Length, Cloudflare
++// encodes of those Render's proxy left as the app wrote them: 50 bytes, for
++// gzip too (go-httpbin.onrender.com's /base64 of 40 to 80 bytes of six types).
++const cloudflareMinSize = 50
++
++// encodedTypes are the types each server of Render's edge encodes.
++type encodedTypes struct {
++	proxy, cloudflare []string
++}
++
++// add puts mediaType, included with params, on the lists it is on.
++func (t *encodedTypes) add(mediaType string, params map[string]string) {
++	encoder := params[encoderParam]
++	if encoder != encoderCloudflare {
++		t.proxy = append(t.proxy, mediaType)
++	}
++	if encoder != encoderProxy {
++		t.cloudflare = append(t.cloudflare, mediaType)
++	}
++}
++
++// encodes reports whether list, one of the middleware's, holds the type of the
++// answer h, as Render's edge reads it: what comes ahead of the first ";",
++// whatever follows it, in the case the app wrote it, so "application/x-mpegURL"
++// is not "application/x-mpegurl".
++func (c *compress) encodes(list []string, h http.Header) bool {
++	if len(c.includes) == 0 {
++		mediaType, _, err := mime.ParseMediaType(h.Get(contentType))
++		return err == nil && !slices.Contains(c.excludes, mediaType)
++	}
++	mediaType, _, _ := strings.Cut(h.Get(contentType), ";")
++	return slices.Contains(list, strings.Trim(mediaType, " \t"))
++}
++
++// proxyType reports whether Render's proxy encodes answers of h's type.
++func (w *varyWriter) proxyType(h http.Header) bool {
++	return w.compress.encodes(w.compress.types.proxy, h)
++}
++
++// cloudflareType reports whether Cloudflare encodes answers of h's type.
++func (w *varyWriter) cloudflareType(h http.Header) bool {
++	return w.compress.encodes(w.compress.types.cloudflare, h)
++}
++
++// leftToCloudflare reports whether Render's proxy leaves h as the app wrote
++// it, in no coding, and Cloudflare encodes it itself for a client that takes
++// one: a stream typeWriter typed by its first piece, and an answer of a type
++// only Cloudflare encodes.
++func (w *varyWriter) leftToCloudflare(h http.Header) bool {
++	return len(h[edgeSniffedKey]) > 0 ||
++		len(h[edgeEncodedKey]) == 0 && !w.proxyType(h) && w.cloudflareType(h)
++}
++
++// edgeEncodes reports whether Render's edge encodes the body of h, whose status it
++// encodes, for a client that takes a coding: Cloudflare by its own list, and
++// not under no-transform (notransform.go) or, where it reads the app's own
++// length, a short one; or Render's proxy by its.
++func (w *varyWriter) edgeEncodes(h http.Header) bool {
++	if !w.cloudflareEncodes(h) {
++		return w.proxyType(h)
++	}
++	if noTransform(h) || !w.cloudflareType(h) {
++		return false
++	}
++	n, err := strconv.Atoi(h.Get(contentLength))
++	return err != nil || n >= cloudflareMinSize || !w.leftToCloudflare(h)
++}
+diff --git a/pkg/middlewares/compress/types_test.go b/pkg/middlewares/compress/types_test.go
+new file mode 100644
+index 00000000..46f02193
+--- /dev/null
++++ b/pkg/middlewares/compress/types_test.go
+@@ -0,0 +1,174 @@
++package compress
++
++import (
++	"cmp"
++	"compress/gzip"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strconv"
++	"strings"
++	"testing"
++
++	"github.com/klauspost/compress/gzhttp"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/testhelpers"
++)
++
++// TestTypesOfEachServer pins an answer by which server of Render's edge
++// encodes its type, as go-httpbin.onrender.com's /response-headers and /base64
++// read on 2026-12-29 (bex w8-routine/568). One only Cloudflare encodes
++// (font/ttf) is gzipped for a client that takes gzip, a browser and a Range
++// among them, with no Vary, no length, a weak ETag and no Accept-Ranges, from
++// 50 bytes, and its HEAD names that gzip; to any other client, under
++// no-transform or at a status Cloudflare does not gzip it reads as the app wrote
++// it. One only Render's proxy encodes (text/csv) carries the proxy's Vary to
++// every client, and one that takes gzip and no Brotli, for which Cloudflare
++// decodes it, reads it in no coding. A type is read in the case the app wrote.
++func TestTypesOfEachServer(t *testing.T) {
++	const (
++		strong  = `"v"`
++		weak    = `W/"v"`
++		browser = "gzip, deflate, br, zstd"
++		font    = "font/ttf"
++		csv     = "text/csv; charset=utf-8"
++	)
++	testCases := []struct {
++		desc, method, acceptEncoding, contentType string
++		ranged, noTransform                       bool
++		status                                    int
++		// length is the body's, 400 when unset, and unsized has the app
++		// name none.
++		length  int
++		unsized bool
++		// appCoding marks the answer as one the app encoded, and
++		// passedCoding is the Content-Encoding the proxy left of it.
++		appCoding, passedCoding string
++
++		wantGzip    bool
++		wantETag    string
++		wantVary    string
++		wantFraming string
++	}{
++		{desc: "a font to gzip", contentType: font, acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantFraming: framedChunked},
++		{desc: "a font to a browser", contentType: font, acceptEncoding: browser, wantGzip: true, wantETag: weak, wantFraming: framedChunked},
++		{desc: "a font to br", contentType: font, acceptEncoding: "br", wantETag: strong, wantFraming: framedLength},
++		{desc: "a font to no coding", contentType: font, wantETag: strong, wantFraming: framedLength},
++		{desc: "a font to any coding", contentType: font, acceptEncoding: "*", wantETag: strong, wantFraming: framedLength},
++		{desc: "a font to a POST", method: http.MethodPost, contentType: font, acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantFraming: framedChunked},
++		{desc: "a font for a Range the app ignores", ranged: true, contentType: font, acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantFraming: framedChunked},
++		{desc: "a font for a Range the app ignores, to no coding", ranged: true, contentType: font, wantETag: strong, wantFraming: framedLength},
++		{desc: "a font under no-transform", noTransform: true, contentType: font, acceptEncoding: "gzip", wantETag: strong, wantFraming: framedLength},
++		{desc: "a font under no-transform, to a browser", noTransform: true, contentType: font, acceptEncoding: browser, wantETag: strong, wantFraming: framedLength},
++		{desc: "a font at a 404", status: http.StatusNotFound, contentType: font, acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantFraming: framedChunked},
++		{desc: "a font at a 500", status: http.StatusInternalServerError, contentType: font, acceptEncoding: "gzip", wantETag: strong, wantFraming: framedLength},
++		{desc: "a font of 49 bytes", length: 49, contentType: font, acceptEncoding: "gzip", wantETag: strong, wantFraming: framedLength},
++		{desc: "a font of 50 bytes", length: 50, contentType: font, acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantFraming: framedChunked},
++		{desc: "a font of no length", unsized: true, contentType: font, acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantFraming: framedChunked},
++		{desc: "a font of no length, to no coding", unsized: true, contentType: font, wantETag: strong, wantFraming: framedChunked},
++		{desc: "a font the app gzipped", contentType: font, acceptEncoding: "gzip", appCoding: "gzip", passedCoding: "gzip", wantETag: strong, wantVary: cloudflareVary, wantFraming: framedLength},
++		{desc: "a font in no br, to gzip", contentType: font, acceptEncoding: "gzip", appCoding: "br", wantGzip: true, wantETag: weak, wantVary: cloudflareVary, wantFraming: framedChunked},
++
++		{desc: "HEAD of a font to gzip", method: http.MethodHead, contentType: font, acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantFraming: framedNone},
++		{desc: "HEAD of a font to a browser", method: http.MethodHead, contentType: font, acceptEncoding: browser, wantGzip: true, wantETag: weak, wantFraming: framedNone},
++		{desc: "HEAD of a font for a Range", method: http.MethodHead, ranged: true, contentType: font, acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantFraming: framedNone},
++		{desc: "HEAD of a font of no length", method: http.MethodHead, unsized: true, contentType: font, acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantFraming: framedNone},
++		{desc: "HEAD of a font of 49 bytes", method: http.MethodHead, length: 49, contentType: font, acceptEncoding: "gzip", wantETag: strong, wantFraming: framedLength},
++		{desc: "HEAD of a font to no coding", method: http.MethodHead, contentType: font, wantETag: strong, wantFraming: framedLength},
++		{desc: "HEAD of a font under no-transform", method: http.MethodHead, noTransform: true, contentType: font, acceptEncoding: "gzip", wantETag: strong, wantFraming: framedLength},
++		{desc: "HEAD of a font at a 500", method: http.MethodHead, status: http.StatusInternalServerError, contentType: font, acceptEncoding: "gzip", wantETag: strong, wantFraming: framedLength},
++
++		{desc: "CSV to gzip", contentType: csv, acceptEncoding: "gzip", wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "CSV to no coding", contentType: csv, wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "CSV to a browser", contentType: csv, acceptEncoding: browser, wantGzip: true, wantETag: strong, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "CSV to a browser, under no-transform", noTransform: true, contentType: csv, acceptEncoding: browser, wantGzip: true, wantETag: strong, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "CSV for a Range the app ignores", ranged: true, contentType: csv, acceptEncoding: "gzip", wantGzip: true, wantETag: strong, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "CSV in no br, to a browser", contentType: csv, acceptEncoding: browser, appCoding: "br", wantETag: strong, wantVary: cloudflareVary, wantFraming: framedLength},
++		{desc: "HEAD of CSV to gzip", method: http.MethodHead, contentType: csv, acceptEncoding: "gzip", wantETag: weak, wantVary: acceptEncoding, wantFraming: framedNone},
++
++		{desc: "a type of both, 49 bytes to gzip", length: 49, contentType: "application/json", acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "a type whose parameters do not parse", contentType: "application/json;;", acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "a type in the case of the list", contentType: "application/x-mpegurl", acceptEncoding: "gzip", wantGzip: true, wantETag: weak, wantFraming: framedChunked},
++		{desc: "a type of Cloudflare's in another case", contentType: "application/x-mpegURL", acceptEncoding: "gzip", wantETag: strong, wantFraming: framedLength},
++		{desc: "a type of both in another case, to a browser", contentType: "Text/HTML", acceptEncoding: browser, wantETag: strong, wantFraming: framedLength},
++	}
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			t.Parallel()
++
++			body := strings.Repeat("0123456789", 40)[:cmp.Or(test.length, 400)]
++			next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++				h := rw.Header()
++				h.Set(contentType, test.contentType)
++				h.Set("Accept-Ranges", "bytes")
++				h.Set("ETag", strong)
++				if test.noTransform {
++					h.Set("Cache-Control", "no-transform")
++				}
++				if test.appCoding != "" {
++					h[edgeEncodedKey] = []string{test.appCoding}
++				}
++				if test.passedCoding != "" {
++					h.Set(contentEncoding, test.passedCoding)
++				}
++				if !test.unsized {
++					h.Set(contentLength, strconv.Itoa(len(body)))
++				}
++				rw.WriteHeader(cmp.Or(test.status, http.StatusOK))
++				_, _ = io.WriteString(rw, body)
++			})
++			handler := frameEdge(t, next, func(*http.Request) bool { return false })
++			var left http.Header
++			edge := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++				handler.ServeHTTP(rw, req)
++				left = rw.Header()
++			}))
++			defer edge.Close()
++
++			req := testhelpers.MustNewRequest(cmp.Or(test.method, http.MethodGet), edge.URL, nil)
++			if test.acceptEncoding != "" {
++				req.Header.Set(acceptEncoding, test.acceptEncoding)
++			}
++			if test.ranged {
++				req.Header.Set("Range", "bytes=0-9")
++			}
++			rt := &http.Transport{DisableCompression: true}
++			t.Cleanup(rt.CloseIdleConnections)
++			resp, err := rt.RoundTrip(req)
++			require.NoError(t, err)
++			got, err := io.ReadAll(resp.Body)
++			require.NoError(t, err)
++			resp.Body = io.NopCloser(strings.NewReader(string(got)))
++			edge.Close()
++
++			wantEncoding := test.passedCoding
++			if test.wantGzip {
++				wantEncoding = gzipName
++			}
++			assert.Equal(t, wantEncoding, resp.Header.Get(contentEncoding))
++			assert.Equal(t, test.wantETag, resp.Header.Get("ETag"))
++			assert.Equal(t, test.wantETag == strong, resp.Header.Get("Accept-Ranges") == "bytes", "Accept-Ranges beside its ETag")
++			assert.Equal(t, test.wantVary, strings.Join(resp.Header.Values(vary), "|"))
++			assert.Equal(t, test.wantFraming, framing(t, resp))
++			assert.NotContains(t, resp.Header, gzhttp.HeaderNoCompression)
++
++			// The marks Go's server orders the header by: one Cloudflare
++			// encodes itself, and a HEAD's of no length (patches/0039).
++			own := test.wantGzip && test.appCoding == "" && test.wantVary == ""
++			assert.Equal(t, own, len(left[edgeSniffedKey]) > 0, "marked as one Cloudflare encodes itself")
++			assert.Equal(t, own && test.unsized && test.method == http.MethodHead, len(left[edgeUnsizedKey]) > 0, "marked as one of no length")
++
++			if test.method == http.MethodHead {
++				return
++			}
++			if test.wantGzip {
++				zr, err := gzip.NewReader(strings.NewReader(string(got)))
++				require.NoError(t, err)
++				got, err = io.ReadAll(zr)
++				require.NoError(t, err)
++			}
++			assert.Equal(t, body, string(got), "the app's bytes")
++		})
++	}
++}
+diff --git a/pkg/middlewares/compress/vary.go b/pkg/middlewares/compress/vary.go
+index dbf5c059..f45c4688 100644
+--- a/pkg/middlewares/compress/vary.go
++++ b/pkg/middlewares/compress/vary.go
+@@ -2,7 +2,6 @@ package compress
+ 
+ import (
+ 	"bufio"
+-	"mime"
+ 	"net"
+ 	"net/http"
+ 	"slices"
+@@ -44,8 +43,10 @@ import (
+ type varyWriter struct {
+ 	http.ResponseWriter
+ 
+-	compressible func(mediaType string) bool
+-	head         bool
++	// compress is the middleware, whose types say which answers Render's edge
++	// encodes (types.go).
++	compress *compress
++	head     bool
+ 	// acceptEncoding is the request's, which says whether Render's edge
+ 	// decodes its proxy's Brotli for the client (bex w8-routine/531,
+ 	// frame.go).
+@@ -78,9 +79,9 @@ const (
+ 	cloudflareVary    = "accept-encoding"
+ )
+ 
+-func newVaryWriter(rw http.ResponseWriter, compressible func(string) bool, req *http.Request) *varyWriter {
++func newVaryWriter(rw http.ResponseWriter, c *compress, req *http.Request) *varyWriter {
+ 	return &varyWriter{
+-		ResponseWriter: rw, compressible: compressible, head: req.Method == http.MethodHead,
++		ResponseWriter: rw, compress: c, head: req.Method == http.MethodHead,
+ 		acceptEncoding: req.Header[acceptEncodingHeader], asClient: asksAsClient(req), handlerVary: -1,
+ 	}
+ }
+@@ -112,13 +113,6 @@ func (w *varyWriter) vary(code int) {
+ 				values = append(values, cloudflareVary)
+ 			}
+ 		}
+-		// bex (w8-routine/540): Cloudflare names the gzip it would give
+-		// the body of a HEAD's answer it decodes, the proxy having taken
+-		// the app's coding out, to a client that takes gzip, but not under
+-		// no-transform (bex w8-routine/555, notransform.go).
+-		if w.headGzip && h.Get(contentEncoding) == "" && gzippedStatus(code) && w.typeCompressed(h) && !noTransform(h) {
+-			h.Set(contentEncoding, gzipName)
+-		}
+ 	} else if len(h[edgeSniffedKey]) == 0 && w.varies(h) && w.proxyEncodes() {
+ 		listed = true
+ 		values = append(values, acceptEncoding)
+@@ -126,6 +120,14 @@ func (w *varyWriter) vary(code int) {
+ 			h.Set(contentEncoding, brotliName)
+ 		}
+ 	}
++	// bex: Cloudflare names the gzip it would give the body of a HEAD's answer
++	// to a client that takes gzip, one it decodes, the proxy having taken the
++	// app's coding out (w8-routine/540), and one Render's proxy left as the app
++	// wrote it (w8-routine/568), where a GET's would be gzipped.
++	if w.headGzip && h.Get(contentEncoding) == "" && gzippedStatus(code) &&
++		(len(h[edgeEncodedKey]) > 0 || w.leftToCloudflare(h)) && w.edgeEncodes(h) {
++		h.Set(contentEncoding, gzipName)
++	}
+ 	// bex: and the framing Render's edge gives it (w8-routine/531).
+ 	w.frame(h, code, listed)
+ 	if len(values) == 0 {
+@@ -135,22 +137,14 @@ func (w *varyWriter) vary(code int) {
+ 	h[vary] = values
+ }
+ 
+-// typeCompressed reports whether the answer has a type the middleware
+-// compresses.
+-func (w *varyWriter) typeCompressed(h http.Header) bool {
+-	mediaType, _, err := mime.ParseMediaType(h.Get(contentType))
+-	return err == nil && w.compressible(mediaType)
+-}
+-
+ // varies reports whether the answer's Vary lists Accept-Encoding.
+ func (w *varyWriter) varies(h http.Header) bool {
+-	mediaType, _, err := mime.ParseMediaType(h.Get(contentType))
+-	if err != nil {
+-		// No type, or one no handler compresses by: an encoding handler
+-		// encodes it only when it sniffs text in its body.
++	if h.Get(contentType) == "" {
++		// An encoding handler encodes an answer with no type only when it
++		// sniffs text in its body.
+ 		return w.handlerVary >= 0 && h.Get(contentEncoding) != ""
+ 	}
+-	return w.compressible(mediaType)
++	return w.proxyType(h)
+ }
+ 
+ func (w *varyWriter) WriteHeader(code int) {
+diff --git a/pkg/middlewares/compress/vary_test.go b/pkg/middlewares/compress/vary_test.go
+index 08faad28..d4c7c2de 100644
+--- a/pkg/middlewares/compress/vary_test.go
++++ b/pkg/middlewares/compress/vary_test.go
+@@ -22,8 +22,9 @@ import (
+ // a list of the types Render's edge compresses and a 48-byte floor
+ // (lego/operator/internal/controller/edge_compression.go).
+ var bexEdgeCompress = dynamic.Compress{
+-	Encodings:            []string{gzipName},
+-	IncludedContentTypes: []string{"text/html", "text/plain", "application/json", "image/svg+xml"},
++	Encodings: []string{gzipName},
++	IncludedContentTypes: []string{"text/html", "text/plain", "application/json", "image/svg+xml",
++		"text/csv; encoder=proxy", "font/ttf; encoder=cloudflare", "application/x-mpegurl; encoder=cloudflare"},
+ 	MinResponseBodyBytes: 48,
+ }
+ 
+@@ -69,7 +70,9 @@ func TestVaryByType(t *testing.T) {
+ 		{desc: "no type, empty", acceptEncoding: "gzip"},
+ 		{desc: "no type, an empty 500", acceptEncoding: "gzip", status: http.StatusInternalServerError},
+ 		{desc: "no type, a 304", acceptEncoding: "gzip", status: http.StatusNotModified},
+-		{desc: "a type that does not parse", acceptEncoding: "gzip", contentType: "text/html;;", body: text},
++		// go-httpbin.onrender.com's /response-headers of text/html;;
++		// (2026-12-29, w8-routine/568).
++		{desc: "a type whose parameters do not parse", acceptEncoding: "gzip", contentType: "text/html;;", body: text, wantEncoding: gzipName, wantVary: []string{acceptEncoding}},
+ 		// A body with no type gets the type Go's server sniffs, text/plain
+ 		// here, and that type's Vary (w8-routine/530, sniff_test.go).
+ 		{desc: "no type, text encoded", acceptEncoding: "gzip", body: text, wantEncoding: gzipName, wantVary: []string{acceptEncoding}},

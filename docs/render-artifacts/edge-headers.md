@@ -436,6 +436,39 @@ No public app answered a `403`, `201` or `410` with a body; the documentation se
 
 **bex answered** with Traefik's compress middleware, whose gzip handler (klauspost's `gzhttp`) encoded every answer of a listed type over the 48-byte floor whatever its status. **bex answers** as Render's edge does since the tenant edge runs the build's `bex.18` index, whose Traefik patch `traefik-patches/0006` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) marks an answer whose first final status is not `200`, `403` or `404` with `gzhttp`'s `No-Gzip-Compression`, which the gzip handler reads as an answer to pass on as it came and takes out of the header. `TestEdgeCompressionOnTheDeployedTraefik` pins it on a web service's chain for a `201`, `302`, `401`, `403`, `404`, `405`, `406`, `410`, `418`, `500` and `503`. A client that takes Brotli reads Render's `302` as `br` and bex's as the app wrote it, as bex's edge offers no Brotli (signed-off difference (3) of [ADR018 § Deploys](../ADR018/deploys.md)).
 
+## Which types are encoded (w8-routine/568)
+
+**Captured:** 2026-12-29 23:40–23:55 UTC on `go-httpbin.onrender.com`, over HTTP/1.1 and HTTP/2: `/response-headers?Content-Type=…` with a body of about 540 bytes for 330 types and 11 other spellings of them, to `gzip`, `br` and no `Accept-Encoding`; 318 further shapes of six of the types (an `ETag`, `Accept-Ranges`, a `Range`, a `HEAD`, `no-transform`, the app's own `Vary` and `Content-Encoding`); and `/base64` bodies of 40 to 80 bytes.
+
+Two servers encode an answer, each by a list of its own:
+
+| On whose list | Types | `gzip` | `br` or a browser's | no `Accept-Encoding` |
+| --- | --- | --- | --- | --- |
+| both | `text/html`, `text/plain`, `text/css`, `text/javascript`, `application/javascript`, `application/x-javascript`, `text/xml`, `application/xml`, `application/rss+xml`, `application/json`, `image/svg+xml`, `text/markdown` | the proxy's Brotli, decoded and gzipped by Cloudflare | the proxy's Brotli | decoded |
+| Render's proxy's alone | `text/csv`, `text/vtt`, `application/atom+xml` | decoded, in no coding | the proxy's Brotli | decoded |
+| Cloudflare's alone | the 39 below | gzipped by Cloudflare | Brotli of Cloudflare's | as the app wrote it |
+| neither | the other 276, `application/problem+json`, `application/graphql-response+json`, `application/x-ndjson`, `application/hal+json`, `application/yaml`, `text/calendar`, `text/event-stream`, `application/protobuf`, `application/pdf`, `font/woff`, `font/woff2` and `image/png` among them | as the app wrote it | as the app wrote it | as the app wrote it |
+
+Every answer of a type on the proxy's list reads the proxy's `vary: Accept-Encoding`, and no other answer does. Cloudflare's 39 alone are `application/vnd.api+json`, `application/ld+json`, `application/geo+json`, `application/graphql+json`, `application/manifest+json`, `application/xhtml+xml`, `application/x-protobuf`, `application/wasm`, `application/javascript-binast`, `application/x-perl`, `application/x-httpd-cgi`, `font/ttf`, `font/otf`, `font/x-woff`, `application/vnd.ms-fontobject`, `application/eot`, `application/font`, `application/font-sfnt`, `application/font-woff`, `application/ttf`, `application/x-ttf`, `application/otf`, `application/x-otf`, `application/truetype`, `application/opentype`, `application/x-opentype`, `image/x-icon`, `image/vnd.microsoft.icon`, `text/x-component`, `text/x-markdown`, `text/x-script`, `text/x-java-source`, `text/js`, `text/richtext`, `multipart/bag`, `multipart/mixed`, `text/vnd.turbo-stream.html`, `application/vnd.apple.mpegurl` and `application/x-mpegurl`. Its [documentation](https://developers.cloudflare.com/speed/optimization/content/compression/) lists the first 36, and neither the last three nor `text/markdown`.
+
+A type is read up to its first `;`, whatever follows, and in the case the app wrote: `Text/HTML`, `Font/TTF` and `application/x-mpegURL` are on neither list.
+
+| An answer only Cloudflare encodes | Render |
+| --- | --- |
+| to a client that takes `gzip` or `br`, to a `GET`, a `POST`, a `PUT` and a `DELETE`, and to a `GET` with a `Range` the app ignores | encoded by Cloudflare: no `vary` but the app's own, no length, a strong `ETag` weak and no `Accept-Ranges` |
+| to `*`, `deflate`, `zstd`, `gzip;q=0` or no `Accept-Encoding`, and to every client under `Cache-Control: no-transform` | the app's bytes, length, `ETag` and `Accept-Ranges` |
+| under 50 bytes by its `Content-Length`, to `gzip` and `br` alike | as the app wrote it |
+| a `HEAD`'s, where a `GET`'s would be encoded, with a length of the app's from 50 or none | `Content-Encoding: gzip` (or `br`), and the rest as a `GET`'s; under 50, as the app wrote it |
+
+What Cloudflare gzips of the proxy's Brotli goes by the length of that Brotli, 50 bytes too: of 11 JSON bodies of 40 to 80 bytes of English text, `gzip` read the three whose Brotli is 50 or longer gzipped, one of 50 bytes among them, and the others in no coding, two of 51 and 52 bytes among them.
+
+A `HEAD`'s fields go by the rule of [§ An answer's `ETag` and `Accept-Ranges`](#an-answers-etag-and-accept-ranges-w8-routine548) but for the `Content-Encoding`'s place, which it has none of. The places left are those of the `ETag`, the `Content-Length`, as if it stood after the app's other fields, and the `Accept-Ranges`: the weak `ETag` takes the one after the strong one's, ahead of Cloudflare's other fields where that is the `Content-Length`'s, and of those left `cf-cache-status` the second over HTTP/1.1 and the third over HTTP/2. All 32 shapes (each kind of `ETag`, `Accept-Ranges` or none, a length or none, each protocol) read so, in 254 of 256 reads.
+
+**bex answered** by one list for both servers. It left 35 of Cloudflare's 39 in no coding, and gave the other four, `application/wasm`, `application/ld+json`, `application/manifest+json` and `application/xhtml+xml`, the proxy's `Vary`; it gzipped `text/csv` and `application/atom+xml` for a client that takes gzip alone, and gave `text/vtt` no `Vary`. **bex answers** as the tables say, with gzip for each Brotli (signed-off difference (3) of [ADR018 § Deploys](../ADR018/deploys.md)), since the tenant edge runs the build's `bex.53` index and the operator lists each type by the server that encodes it (`edgeCompressedTypes`, `lego/operator/internal/controller/edge_compression.go`). The build's Traefik patch `traefik-patches/0024` and Go patch `0039` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) read the two lists. `TestEdgeCompressionOnTheDeployedTraefik`, `TestVaryOnTheDeployedTraefik`, `TestETagOnTheDeployedTraefik` and the two header-order tests pin it. These differences stay:
+
+- `application/problem+json`, `application/graphql-response+json` and `application/x-ndjson`, which Render's edge encodes for nobody, are gzipped, with the proxy's `Vary` ([w8-routine/571](../../.pm/w8-routine/571.md)).
+- bex gzips an answer of a type on the proxy's list from 48 bytes of its own, where Cloudflare goes by the length of a Brotli body bex does not make ([ADR018 § Deploys](../ADR018/deploys.md), small responses).
+
 ## An answer with no type (w8-routine/530)
 
 **Captured:** 2026-12-26 19:34–20:41 UTC on `httpbin-1.onrender.com` (gunicorn) and `httpbin.onrender.com` (uvicorn), `curl` 8.5.0 over HTTP/2 and HTTP/1.1, with `Accept-Encoding: gzip`, `br`, `gzip, br` and none.

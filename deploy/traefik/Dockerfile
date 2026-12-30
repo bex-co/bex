@@ -304,6 +304,11 @@
 # reset the stream, whose id the server now notes. A control byte in Expect, TE
 # or Keep-Alive leaves the field out, over HTTP/1 too (w8-routine/566).
 #
+# patches/0039-net-http-place-the-fields-of-a-head-of-a-type-only-render-s-edge-encodes-as-that-edge-does.patch
+# gives the fields Render's edge adds to a HEAD's answer it would encode itself,
+# a font's, which traefik-patches/0024 marks, the places they read there: that
+# answer has no Content-Encoding the edge took out (w8-routine/568).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -473,6 +478,14 @@
 # has the proxy mark an answer the app encoded that came with no
 # Content-Length, chunked or to a HEAD, under a key no server writes, for Go's
 # server (patches/0037, w8-routine/563).
+#
+# traefik-patches/0024-middlewares-compress-encode-an-answer-by-the-list-of-the-server-of-render-s-edge-that-encodes-it.patch
+# has the compress middleware read from an included content type's "encoder"
+# parameter which server of Render's edge encodes it, Render's proxy or
+# Cloudflare, or with none both: a font or a JSON:API document, which only
+# Cloudflare encodes, is gzipped with no Vary and its HEAD names that gzip, and
+# CSV, which only the proxy encodes, reads in no coding to a client that takes
+# gzip and no Brotli (w8-routine/568).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
