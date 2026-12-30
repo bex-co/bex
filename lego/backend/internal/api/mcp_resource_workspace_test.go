@@ -404,6 +404,30 @@ func renderResourceNotFound(resourceID string) string {
 	return "resource " + resourceID + " was not found"
 }
 
+// renderMetricTypes are the metric types Render's get_metrics accepts.
+var renderMetricTypes = []string{
+	"cpu_usage", "memory_usage", "http_request_count", "active_connections", "instance_count", "http_latency",
+	"cpu_limit", "cpu_target", "memory_limit", "memory_target", "bandwidth_usage",
+}
+
+// renderMetricsNotFoundFor is Render's get_metrics answer when its REST read
+// of metricType is a 404, copied from the hosted server, read live for each of
+// its metric types with a srv-, crn-, dpg- or red- id that exists nowhere
+// (2026-12-30, w6/526), rather than from bex's renderMetricReads.
+func renderMetricsNotFoundFor(metricType string) string {
+	read := map[string]string{
+		"http_request_count": "HTTP metrics API",
+		"active_connections": "connections metrics API",
+		"instance_count":     "instance count metrics API",
+		"http_latency":       "response time metrics API",
+		"bandwidth_usage":    "bandwidth usage metrics API",
+	}[metricType]
+	if read == "" {
+		read = "API"
+	}
+	return "failed to get metrics: failed to fetch " + metricType + " metrics: " + read + " returned status 404"
+}
+
 // get_metrics, the one tool Render registers with resourceId, answers Render's
 // sentence when the call names a workspace and a resourceId nothing the
 // caller can view holds (w37/008, w37/025): a typed id no resource has, a bex
@@ -547,23 +571,23 @@ func TestMCPMetricsResourceCheckKeepsTheToolsAnswer(t *testing.T) {
 	}
 
 	// A session-selected workspace runs no resource check, so both typed ids and
-	// plain names keep the tool's own NOT_FOUND answer.
+	// plain names answer the read's 404 (w6/526).
 	selecting := mcpSelectingSession(t, srv, person)
 	selectWorkspace(t, selecting, first.ID)
 	for _, id := range []string{unknown, "nope"} {
 		args = map[string]any{"resourceId": id, "metricTypes": []any{"cpu_usage"}}
-		if isErr, text := callResult(t, selecting, "get_metrics", args); !isErr || gates(text) || text != "NOT_FOUND: service not found" {
-			t.Errorf("get_metrics %v with %s selected = error=%t %q, want NOT_FOUND: service not found", args, first.ID, isErr, text)
+		if isErr, text := callResult(t, selecting, "get_metrics", args); !isErr || text != renderMetricsNotFoundFor("cpu_usage") {
+			t.Errorf("get_metrics %v with %s selected = error=%t %q, want the read's 404", args, first.ID, isErr, text)
 		}
 	}
 
 	// Calls with no workspaceId (sole-workspace callers and multi-workspace callers)
-	// keep their own answers rather than Render's named-workspace sentence.
+	// do not answer Render's named-workspace sentence either.
 	for _, caller := range []core.Identity{{Subject: "solo", Method: "session", Human: true}, keyOf("key-1")} {
 		soloCS := mcpSessionIdentity(t, srv, caller)
 		args = map[string]any{"resourceId": "nope", "metricTypes": []any{"cpu_usage"}}
-		if isErr, text := callResult(t, soloCS, "get_metrics", args); !isErr || gates(text) || text != "NOT_FOUND: service not found" {
-			t.Errorf("%s: get_metrics %v without workspaceId = error=%t %q, want NOT_FOUND: service not found", caller.Subject, args, isErr, text)
+		if isErr, text := callResult(t, soloCS, "get_metrics", args); !isErr || text != renderMetricsNotFoundFor("cpu_usage") {
+			t.Errorf("%s: get_metrics %v without workspaceId = error=%t %q, want the read's 404", caller.Subject, args, isErr, text)
 		}
 	}
 	args = map[string]any{"resourceId": "nope", "metricTypes": []any{"cpu_usage"}}

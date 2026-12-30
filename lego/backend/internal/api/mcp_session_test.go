@@ -238,9 +238,14 @@ func TestMCPSelectedWorkspaceIsHeldToRendersHandlers(t *testing.T) {
 		{"trigger_deploy", map[string]any{"serviceId": secondServiceID}},
 		{"suspend_service", map[string]any{"serviceId": secondServiceID}},
 		{"get_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)}},
+		{"update_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey), "autoSync": false}},
 	} {
-		if failed, got := callResult(t, cs, c.tool, c.args); !failed || got != sentence {
-			t.Errorf("%s %v with %s selected = error=%t %q, want Render's sentence", c.tool, c.args, first.ID, failed, got)
+		want := sentence
+		if c.tool == "update_blueprint" { // pkg/blueprint/tools.go wraps its lookup's every error
+			want = "The Blueprint could not be retrieved: " + sentence + ". This call did not update it or start planning."
+		}
+		if failed, got := callResult(t, cs, c.tool, c.args); !failed || got != want {
+			t.Errorf("%s %v with %s selected = error=%t %q, want %q", c.tool, c.args, first.ID, failed, got, want)
 		}
 	}
 	requireEnv(t, cl, "second-web", second.ID, "A", "")

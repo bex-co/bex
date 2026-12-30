@@ -353,7 +353,7 @@ func TestMCPGetMetricsKeepsApplicableSeries(t *testing.T) {
 	}{
 		{"web", []string{"http_latency"}, 2, "invalid httpLatencyQuantile"},
 		{pgID, []string{"unknown"}, 0.5, "invalid metric type"},
-		{"dpg-missing", []string{"cpu_target"}, 0.5, "not found"},
+		{"dpg-missing", []string{"cpu_target"}, 0.5, "failed to fetch cpu_target metrics: API returned status 404"},
 	} {
 		result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
 			Name:      "get_metrics",

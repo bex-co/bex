@@ -39,6 +39,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
+	"github.com/bex-co/bex/lego/backend/internal/secrets"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -409,7 +410,7 @@ func (o mcpWorkspaceGate) noWorkspaceRefusal(ctx context.Context, tool string, a
 	if err != nil || found {
 		return o.noWorkspaceFor(tool), false
 	}
-	return mcpLookupNotFoundRefusal(tool, lookup.arg, id), true
+	return mcpLookupNotFoundRefusal(tool, lookup.arg, id, mcpBoolTrue(args["replace"])), true
 }
 
 // canViewLookupResource reports whether a live resource named by (arg, id)
@@ -468,18 +469,23 @@ func (o mcpWorkspaceGate) checkViewableOwner(ctx context.Context, owner string) 
 
 // mcpLookupNotFoundRefusal is Render's API lookup 404 as tool's handler
 // answers it (render-mcp-server 7466ded, pkg/client/client.go
-// ErrorFromResponse): the tools of each kind read the same REST route,
-// GET /services/{id} or GET /blueprints/{id}, whose answers get_service and
-// get_blueprint relay (read live 2026-12-30, w6/500). update_blueprint wraps
-// the Blueprint's in pkg/blueprint/tools.go:208.
-func mcpLookupNotFoundRefusal(tool, arg, id string) error {
+// ErrorFromResponse), and as tool answers it in a workspace: the tools of each
+// kind read the same REST route, GET /services/{id} or GET /blueprints/{id},
+// whose answers get_service and get_blueprint relay (read live 2026-12-30,
+// w6/500), but for update_environment_variables, which reads the service's
+// variables first unless it replaces them. update_blueprint wraps the
+// Blueprint's.
+func mcpLookupNotFoundRefusal(tool, arg, id string, replace bool) error {
 	missing := mcputil.MissingService(id)
-	if arg == "blueprintId" {
+	switch {
+	case arg == "blueprintId":
 		missing = mcputil.MissingByID(id)
+	case tool == "update_environment_variables":
+		missing = secrets.MissingUpdatedService(id, replace)
 	}
 	err := mcputil.RelayedRefusal(core.NotFoundSentence(missing))
 	if tool == "update_blueprint" {
-		return fmt.Errorf("The Blueprint could not be retrieved: %w. This call did not update it or start planning.", err)
+		return apps.BlueprintNotRetrieved(err)
 	}
 	return err
 }
@@ -493,7 +499,7 @@ func (o mcpWorkspaceGate) noWorkspaceFor(tool string) error {
 	case "get_metrics":
 		return fmt.Errorf("failed to get metrics: failed to get workspace: %w", o.noWorkspace())
 	case "update_blueprint":
-		return fmt.Errorf("The Blueprint could not be retrieved: %w. This call did not update it or start planning.", o.noWorkspace())
+		return apps.BlueprintNotRetrieved(o.noWorkspace())
 	}
 	return o.noWorkspace()
 }
@@ -721,8 +727,9 @@ func (r *mcpToolRegistry) read(ctx context.Context, session *mcp.ServerSession) 
 // resource, and each Render handler reads the workspace itself: the
 // blueprint by-id tools, trigger_deploy, the cron run tools, suspend and
 // resume and the two environment-variable tools compare the resource's owner
-// with validate.WorkspaceMatches, so they keep the sentence, and so do bex's
-// own tools, as Render's writes do. get_metrics only requires a workspace and
+// with validate.WorkspaceMatches, so they keep the sentence, which
+// update_blueprint wraps as it does its lookup's 404, and so do bex's own
+// tools, as Render's writes do. get_metrics only requires a workspace and
 // reads the resource with the caller's credential (render-mcp-server cec23e4
 // pkg/metrics/repo.go:78-82), so a resource in another of the caller's
 // workspaces is served (w37/m990).
@@ -730,7 +737,11 @@ func (o mcpWorkspaceGate) requireCallResource(ctx context.Context, tool string, 
 	if !named && tool == "get_metrics" {
 		return nil
 	}
-	return o.requireNamedResource(ctx, arguments, workspaceID, tool == "get_metrics")
+	err := o.requireNamedResource(ctx, arguments, workspaceID, tool == "get_metrics")
+	if err != nil && !named && tool == "update_blueprint" {
+		return apps.BlueprintNotRetrieved(err)
+	}
+	return err
 }
 
 // mcpSelectionReadsByID reports whether a call that runs in the session's

@@ -255,7 +255,7 @@ func TestMCPAbsentIDNamesItsKind(t *testing.T) {
 			"create_postgres_user", "delete_postgres_user", "create_postgres_credential", "delete_postgres_credential", "create_postgres_export",
 		},
 		"Key Value not found": {"update_key_value", "suspend_keyvalue", "resume_keyvalue", "enable_keyvalue_internal_auth"},
-		"service not found":   {"restart_service", "suspend_service", "trigger_deploy", "cancel_deploy", "run_cron_job", "link_env_group"},
+		"service not found":   {"restart_service", "cancel_deploy", "link_env_group"},
 		"invite not found":    {"revoke_workspace_invite", "resend_workspace_invite"},
 		"member not found":    {"change_workspace_member_role", "remove_workspace_member"},
 		"SSH key not found":   {"delete_ssh_key"},
@@ -266,20 +266,29 @@ func TestMCPAbsentIDNamesItsKind(t *testing.T) {
 		}
 	}
 
-	// Render's by-id reads relay its REST route's 404, which names the id, and
-	// no kind for a Postgres or a Blueprint (w6/500).
+	// Render's by-id tools relay its REST route's 404, which names the id, and
+	// no kind for a Postgres or a Blueprint (w6/500, w6/526).
 	relayed := map[string]string{
 		"get_service":                "service: " + absent[ids.Service],
 		"list_environment_variables": "service: " + absent[ids.Service],
+		"trigger_deploy":             "service: " + absent[ids.Service],
+		"suspend_service":            "service: " + absent[ids.Service],
+		"resume_service":             "service: " + absent[ids.Service],
+		"run_cron_job":               "service: " + absent[ids.Service],
+		"cancel_cron_job_run":        "service: " + absent[ids.Service],
 		"get_deploy":                 "deploy " + absent[ids.Deploy] + " for service " + absent[ids.Service],
 		"get_postgres":               absent[ids.Postgres],
 		"query_render_postgres":      absent[ids.Postgres],
 		"get_key_value":              "redisDB: " + absent[ids.KeyValue],
 		"get_blueprint":              absent[ids.Blueprint],
+		"plan_blueprint":             absent[ids.Blueprint],
+		"approve_blueprint":          absent[ids.Blueprint],
+		"update_blueprint":           absent[ids.Blueprint],
 	}
 	for tool, missing := range relayed {
 		want[tool] = "received response code 404: not found: " + missing
 	}
+	want["update_blueprint"] = "The Blueprint could not be retrieved: " + want["update_blueprint"] + ". This call did not update it or start planning."
 
 	// By-id tools that refuse the call before they look the id up.
 	refusedFirst := map[string]string{

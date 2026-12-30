@@ -372,19 +372,21 @@ func TestRenderMCPCronJobNonCronAndSuspendedRefusals(t *testing.T) {
 	t.Run("nonexistent and unauthorized services never leak type or suspension state", func(t *testing.T) {
 		web := managedApp("web", "srv-web")
 		svc, _ := newService(nil, web)
+		// Render's two tools relay its 404 (w6/526); bex's own say it their way.
+		const relayed, own = "received response code 404: not found: service: srv-missing", "NOT_FOUND: service not found"
 		for _, call := range []struct {
 			tool string
 			args map[string]any
+			want string
 		}{
-			{"run_cron_job", map[string]any{"serviceId": "srv-missing"}},
-			{"cancel_cron_job_run", map[string]any{"serviceId": "srv-missing"}},
-			{"cancel_cron_job_run", map[string]any{"serviceId": "srv-missing", "runId": "crr-00000000000000000000"}},
-			{"list_cron_job_runs", map[string]any{"serviceId": "srv-missing"}},
-			{"get_cron_job_run", map[string]any{"serviceId": "srv-missing", "runId": "crr-00000000000000000000"}},
+			{"run_cron_job", map[string]any{"serviceId": "srv-missing"}, relayed},
+			{"cancel_cron_job_run", map[string]any{"serviceId": "srv-missing"}, relayed},
+			{"cancel_cron_job_run", map[string]any{"serviceId": "srv-missing", "runId": "crr-00000000000000000000"}, relayed},
+			{"list_cron_job_runs", map[string]any{"serviceId": "srv-missing"}, own},
+			{"get_cron_job_run", map[string]any{"serviceId": "srv-missing", "runId": "crr-00000000000000000000"}, own},
 		} {
-			got := callAppsMCPError(t, svc, call.tool, call.args)
-			if got != "NOT_FOUND: service not found" {
-				t.Errorf("%s(missing) = %q, want NOT_FOUND: service not found", call.tool, got)
+			if got := callAppsMCPError(t, svc, call.tool, call.args); got != call.want {
+				t.Errorf("%s(missing) = %q, want %q", call.tool, got, call.want)
 			}
 		}
 

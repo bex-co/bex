@@ -83,8 +83,11 @@ func renderNoWorkspaceFor(tool string) string {
 // GET /blueprints/{id}, relayed (render-mcp-server pkg/client/client.go
 // ErrorFromResponse), as get_service, list_environment_variables and
 // get_blueprint answered it live (2026-12-30, w6/500). update_blueprint wraps
-// it in pkg/blueprint/tools.go:207-209. An id that is not made of an id's
-// characters is not repeated (ADR006).
+// it in pkg/blueprint/tools.go:207-209. update_environment_variables, unless it
+// replaces them, reads the service's variables first, whose 404 names a service
+// only for an id that starts as a service's (GET /services/{id}/env-vars, read
+// live 2026-12-30, w6/526). An id that is not made of an id's characters is not
+// repeated (ADR006).
 func renderLookupNotFoundFor(tool, id string) string {
 	repeated := ""
 	if core.IDCharacters.MatchString(id) {
@@ -95,6 +98,10 @@ func renderLookupNotFoundFor(tool, id string) string {
 		return "received response code 404: not found" + repeated
 	case "update_blueprint":
 		return "The Blueprint could not be retrieved: received response code 404: not found" + repeated + ". This call did not update it or start planning."
+	case "update_environment_variables":
+		if !strings.HasPrefix(id, "srv") && !strings.HasPrefix(id, "crn") {
+			return "received response code 404: not found: resource not found" + repeated
+		}
 	}
 	return "received response code 404: not found: service" + repeated
 }
@@ -942,10 +949,11 @@ func twoWorkspacesServer(t *testing.T) (srv *Server, base *core.Base, first, sec
 	secondDB.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "read1"}}
 	secondWeb := appWithID("second-web", second.ID, secondServiceID)
 	secondWeb.Spec.Env = []appv1alpha1.EnvVar{{Name: "SECOND_ONLY", Value: "secret"}}
+	firstCron := appWithID("first-cron", first.ID, firstCronID)
+	firstCron.Spec.Type, firstCron.Spec.Schedule = appv1alpha1.TypeCronJob, "0 * * * *"
 	base = &core.Base{
 		Client: fakeClient(
-			appWithID("first-web", first.ID, firstServiceID),
-			appWithID("first-cron", first.ID, firstCronID),
+			appWithID("first-web", first.ID, firstServiceID), firstCron,
 			secondWeb, secondDB, ownedKV(secondKeyValueID, second.ID),
 		),
 		Namespace: "default",
@@ -954,9 +962,9 @@ func twoWorkspacesServer(t *testing.T) (srv *Server, base *core.Base, first, sec
 	}
 	srv = NewServer(base, Deps{
 		WorkspaceStore: st,
-		BlueprintsStore: &blueprintFixtureStore{rows: map[string]store.Blueprint{
+		BlueprintsStore: &blueprintPlanFixtureStore{blueprintFixtureStore: &blueprintFixtureStore{rows: map[string]store.Blueprint{
 			secondBlueprintKey: {ID: secondBlueprintKey, TenantID: second.ID, Name: "stack", Repo: "https://github.com/acme/stack", Branch: "main", Path: "render.yaml", Status: store.BlueprintStatusInSync},
-		}},
+		}}},
 		DeployStore:     &deployFilterStore{},
 		Secrets:         newMemSecretStore(),
 		PodLogs:         staticLogs(map[string][]string{}),
@@ -987,6 +995,7 @@ const (
 	nowhereKeyValueID  = "red-c0000000000000000000"
 	nowhereBlueprintID = "exs-c0000000000000000000"
 	nowhereDeployID    = "dep-c0000000000000000000"
+	nowhereCronRunID   = "crr-c0000000000000000000"
 )
 
 // TestMCPInfersNoWorkspaceFromANamedResource is Render's live read of its
@@ -1065,11 +1074,15 @@ func TestMCPInfersNoWorkspaceFromANamedResource(t *testing.T) {
 // TestRenderMCPByIDToolsAnswerAMissingResource is Render's live read of its
 // hosted MCP server's by-id read tools (2026-12-30, w6/500): each relays its
 // REST read's 404, in the same words with no workspace selected, one named and
-// one selected, for a caller with several workspaces and with one. A resource
-// the caller may not see answers as one that exists nowhere, and an id that is
-// not made of an id's characters, which Render repeats, is left out (ADR006).
+// one selected, for a caller with several workspaces and with one. Its by-id
+// writes make the same lookups first (render-mcp-server bb083ca; the writes
+// were not called, w6/526). get_metrics answers its status alone, once a
+// workspace is chosen, and names the id for one the call names. A resource the
+// caller may not see answers as one that exists nowhere, and an id that is not
+// made of an id's characters, which Render repeats, is left out (ADR006).
 func TestRenderMCPByIDToolsAnswerAMissingResource(t *testing.T) {
 	srv, _, first, _ := twoWorkspacesServer(t)
+	variables := []any{map[string]any{"key": "A", "value": "b"}}
 	const relayed = "received response code 404: not found"
 	type args = map[string]any
 	for _, caller := range []struct {
@@ -1119,6 +1132,29 @@ func TestRenderMCPByIDToolsAnswerAMissingResource(t *testing.T) {
 			{"get_key_value", args{"keyValueId": "red-A<b"}, ": redisDB", false},
 			{"get_blueprint", args{"blueprintId": " " + nowhereBlueprintID}, ": " + nowhereBlueprintID, false},
 			{"get_blueprint", args{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)}, ": " + ids.BlueprintPublicID(secondBlueprintKey), true},
+			// The writes.
+			{"trigger_deploy", args{"serviceId": nowhereServiceID}, ": service: " + nowhereServiceID, false},
+			{"trigger_deploy", args{"serviceId": secondServiceID}, ": service: " + secondServiceID, true},
+			{"trigger_deploy", args{"serviceId": "srv-A<b"}, ": service", false},
+			{"suspend_service", args{"serviceId": " " + nowhereServiceID}, ": service: " + nowhereServiceID, false},
+			{"suspend_service", args{"serviceId": secondServiceID}, ": service: " + secondServiceID, true},
+			{"resume_service", args{"serviceId": " " + nowhereServiceID}, ": service: " + nowhereServiceID, false},
+			{"resume_service", args{"serviceId": secondServiceID}, ": service: " + secondServiceID, true},
+			{"run_cron_job", args{"serviceId": nowhereServiceID}, ": service: " + nowhereServiceID, false},
+			{"run_cron_job", args{"serviceId": secondServiceID}, ": service: " + secondServiceID, true},
+			{"cancel_cron_job_run", args{"serviceId": nowhereServiceID}, ": service: " + nowhereServiceID, false},
+			{"cancel_cron_job_run", args{"serviceId": secondServiceID}, ": service: " + secondServiceID, true},
+			{"cancel_cron_job_run", args{"serviceId": nowhereServiceID, "runId": nowhereCronRunID}, ": service: " + nowhereServiceID, false},
+			{"update_environment_variables", args{"serviceId": " " + nowhereServiceID, "envVars": variables}, ": service: " + nowhereServiceID, false},
+			{"update_environment_variables", args{"serviceId": secondServiceID, "envVars": variables, "deploy": false}, ": service: " + secondServiceID, true},
+			{"update_environment_variables", args{"serviceId": "no-such-service", "envVars": variables}, ": resource not found: no-such-service", false},
+			{"update_environment_variables", args{"serviceId": "no-such-service", "envVars": variables, "replace": true}, ": service: no-such-service", false},
+			{"plan_blueprint", args{"blueprintId": " " + nowhereBlueprintID}, ": " + nowhereBlueprintID, false},
+			{"plan_blueprint", args{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)}, ": " + ids.BlueprintPublicID(secondBlueprintKey), true},
+			{"approve_blueprint", args{"blueprintId": " " + nowhereBlueprintID}, ": " + nowhereBlueprintID, false},
+			{"approve_blueprint", args{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)}, ": " + ids.BlueprintPublicID(secondBlueprintKey), true},
+			{"update_blueprint", args{"blueprintId": " " + nowhereBlueprintID, "autoSync": false}, ": " + nowhereBlueprintID, false},
+			{"update_blueprint", args{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey), "autoSync": false}, ": " + ids.BlueprintPublicID(secondBlueprintKey), true},
 		} {
 			if tc.hidden && !caller.hides {
 				continue
@@ -1126,10 +1162,48 @@ func TestRenderMCPByIDToolsAnswerAMissingResource(t *testing.T) {
 			if caller.named {
 				tc.args["workspaceId"] = first.ID
 			}
-			if failed, got := callResult(t, cs, tc.tool, tc.args); !failed || got != relayed+tc.want {
-				t.Errorf("a caller %s: %s %v = error=%t %q, want %q", caller.name, tc.tool, tc.args, failed, got, relayed+tc.want)
+			want := relayed + tc.want
+			if tc.tool == "update_blueprint" {
+				want = "The Blueprint could not be retrieved: " + want + ". This call did not update it or start planning."
+			}
+			if failed, got := callResult(t, cs, tc.tool, tc.args); !failed || got != want {
+				t.Errorf("a caller %s: %s %v = error=%t %q, want %q", caller.name, tc.tool, tc.args, failed, got, want)
 			}
 		}
+
+		missing := []string{nowhereServiceID, "crn-c0000000000000000000", nowherePostgresID, nowherePostgresID + "-ro-read1", nowhereKeyValueID, "no-such-service", nowhereDeployID}
+		if caller.hides {
+			missing = append(missing, secondServiceID, secondPostgresID, secondKeyValueID)
+		}
+		for _, id := range missing {
+			for _, metricType := range renderMetricTypes {
+				// Render reads the metrics in turn and answers the first's refusal.
+				call := args{"resourceId": id, "metricTypes": []any{metricType, "cpu_usage"}}
+				want := renderMetricsNotFoundFor(metricType)
+				switch {
+				case caller.named:
+					call["workspaceId"] = first.ID
+					want = renderResourceNotFound(id)
+				case !caller.hides && !caller.selected:
+					want = renderNoWorkspaceFor("get_metrics")
+				}
+				if failed, got := callResult(t, cs, "get_metrics", call); !failed || got != want {
+					t.Errorf("a caller %s: get_metrics %v = error=%t %q, want %q", caller.name, call, failed, got, want)
+				}
+			}
+		}
+	}
+}
+
+// TestRenderMCPCancelRelaysOnlyTheServices404 holds a missing cron run to its
+// own words: relayed as the service's 404, it would tell an agent that the
+// service it named is gone (w6/526).
+func TestRenderMCPCancelRelaysOnlyTheServices404(t *testing.T) {
+	srv, _, _, _ := twoWorkspacesServer(t)
+	cs := mcpSelectingSession(t, srv, core.Identity{Subject: "solo", Method: "session", Human: true})
+	failed, got := callResult(t, cs, "cancel_cron_job_run", map[string]any{"serviceId": firstCronID, "runId": nowhereCronRunID})
+	if want := "cron run \"" + nowhereCronRunID + "\" was not found"; !failed || !strings.Contains(got, want) {
+		t.Errorf("cancel_cron_job_run of a missing run = error=%t %q, want %q", failed, got, want)
 	}
 }
 
@@ -1477,10 +1551,11 @@ func TestMCPNoWorkspaceByIDLookupAnswersRendersError(t *testing.T) {
 					t.Errorf("%s(padded viewable id) = error=%t %q, want %q", tool, isErr, got, paddedWant)
 				}
 			}
-			for _, replace := range []bool{false, true} {
-				args := serviceCall("update_environment_variables", missingServiceID, map[string]any{"replace": replace})
-				if isErr, got := callResult(t, cs, "update_environment_variables", args); !isErr || got != renderLookupNotFoundFor("update_environment_variables", missingServiceID) {
-					t.Errorf("update_environment_variables(replace=%t, missing) = error=%t %q, want the 404", replace, isErr, got)
+			// Replacing them, it reads the service first, as the others do.
+			for _, absent := range []string{missingServiceID, "nope"} {
+				args := serviceCall("update_environment_variables", absent, map[string]any{"replace": true})
+				if isErr, got := callResult(t, cs, "update_environment_variables", args); !isErr || got != renderLookupNotFoundFor("trigger_deploy", absent) {
+					t.Errorf("update_environment_variables(replace, %q) = error=%t %q, want the service's 404", absent, isErr, got)
 				}
 			}
 			// The tools with no blank or datastore check of their own look a

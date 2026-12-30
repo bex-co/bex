@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
 // withRenderNotFound answers a REST route's not-found of a resource the route
@@ -131,14 +132,9 @@ func sandboxPortsNotFound(pathValue) (int, string) {
 var serviceNotFound = kindNotFound("service", "id")
 
 // variablesServiceNotFound is a service's variable and secret file routes'
-// answer: an id Render reads as a service's, one starting `srv` or `crn`, is
-// serviceNotFound, and any other `not found: resource not found: <id>`.
+// answer.
 func variablesServiceNotFound(at pathValue) (int, string) {
-	id := at("id")
-	if strings.HasPrefix(id, "srv") || strings.HasPrefix(id, "crn") {
-		return serviceNotFound(at)
-	}
-	return http.StatusNotFound, "not found: resource not found" + core.RepeatedID(": ", id)
+	return http.StatusNotFound, mcputil.MissingVariablesService(at("id"))
 }
 
 // kindNotFound is `not found: <kind>: <the wildcard's value>`.

@@ -299,12 +299,32 @@ func mcpMetricsError(err error, metricType string) error {
 		return refused.argument
 	}
 	if errors.As(err, new(bandwidthNotAService)) {
-		// Render's server forwards REST's 404 as its status alone, and the
-		// whole call fails (pkg/metrics/repo.go getBandwidthUsage and
-		// GetMetrics, tools.go, w6/318).
-		return core.NotFoundSentence(fmt.Sprintf("failed to get metrics: failed to fetch %s metrics: bandwidth usage metrics API returned status 404", metricType))
+		return renderMetricNotFound(metricType)
 	}
 	return err
+}
+
+// renderMetricReads names the read Render's get_metrics makes of each metric
+// in the error it answers for a status that is not 200 (render-mcp-server
+// pkg/metrics/repo.go); every other metric's is "API".
+var renderMetricReads = map[string]string{
+	MetricHTTPRequests:      "HTTP metrics API",
+	renderActiveConnections: "connections metrics API",
+	MetricInstanceCount:     "instance count metrics API",
+	MetricHTTPLatency:       "response time metrics API",
+	MetricBandwidth:         "bandwidth usage metrics API",
+}
+
+// renderMetricNotFound is Render's get_metrics answer when its REST read of
+// metricType is a 404: the status alone, and the whole call fails, on the
+// first of metricTypes for a resource that does not exist (read live
+// 2026-12-22 and, for each metric type, 2026-12-30, w6/318, w6/526).
+func renderMetricNotFound(metricType string) error {
+	read, ok := renderMetricReads[metricIDFor(metricType)]
+	if !ok {
+		read = "API"
+	}
+	return core.NotFoundSentence(fmt.Sprintf("failed to get metrics: failed to fetch %s metrics: %s returned status 404", metricType, read))
 }
 
 func (s *Service) mcpMetricReadError(q MetricQuery, err error) error {
@@ -347,9 +367,10 @@ func namesScope(scope savedsearch.ScopeRequest) bool {
 // non-blank resourceId with no typed prefix in an explicitly named workspace
 // (w37/025): Render's validateMetricsResourceWorkspace looks up any
 // non-prefixed resourceId and answers "resource <id> was not found" when none
-// is found. Typed ids and prefixes are already decided by the workspace gate;
-// calls with a session-selected or omitted workspace, legacy resource arrays,
-// and project or environment scopes keep their own answers.
+// is found. Typed ids and prefixes are already decided by the workspace gate.
+// A call with a session-selected or omitted workspace answers
+// renderMetricNotFound, and legacy resource arrays and project or environment
+// scopes, bex's own, keep their answers.
 func namedMetricsResourceNotFound(ctx context.Context, in getMetricsArgs, byScope bool, err error) bool {
 	if !mcputil.NamedWorkspace(ctx) || byScope || !errors.Is(err, core.ErrNotFound) {
 		return false
@@ -522,6 +543,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				return nil
 			},
 		})
+		if strings.TrimSpace(in.ResourceID) != "" && errors.As(err, new(*notFoundNamed)) {
+			return nil, nil, renderMetricNotFound(in.MetricTypes[0])
+		}
 		if err != nil {
 			return nil, nil, err
 		}

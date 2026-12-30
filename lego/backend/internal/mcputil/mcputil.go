@@ -183,10 +183,37 @@ func RelayedMissing(err error, missing string) error {
 	return RelayedRefusal(core.NotFoundSentence(missing))
 }
 
+// RelayedMissingKind is RelayedMissing for a tool that finds the resource of
+// one kind it names (core.NotFoundResource) and then acts on it: only that
+// resource's own 404 is relayed, so one of a cron run or a build the call names
+// too keeps its words.
+func RelayedMissingKind(err error, kind, missing string) error {
+	if core.NotFoundResource(err) != kind {
+		return err
+	}
+	return RelayedMissing(err, missing)
+}
+
+// RelayedMissingService is RelayedMissingKind for the service id names.
+func RelayedMissingService(err error, id string) error {
+	return RelayedMissingKind(err, "service", MissingService(id))
+}
+
 // MissingService is Render's REST read of one service's 404 for id, which is
 // repeated when it is made of an id's characters (core.RepeatedID), as in the
-// two below.
+// three below.
 func MissingService(id string) string { return "not found: service" + core.RepeatedID(": ", id) }
+
+// MissingVariablesService is Render's REST read of one service's environment
+// variables' or secret files' 404 for id: MissingService for an id it reads as
+// a service's, one starting srv or crn, and "resource not found" for any other
+// (read live 2026-12-25 and 2026-12-30, w6/409, w6/526).
+func MissingVariablesService(id string) string {
+	if strings.HasPrefix(id, "srv") || strings.HasPrefix(id, "crn") {
+		return MissingService(id)
+	}
+	return "not found: resource not found" + core.RepeatedID(": ", id)
+}
 
 // MissingKeyValue is Render's REST read of one Key Value's 404 for id.
 func MissingKeyValue(id string) string { return "not found: redisDB" + core.RepeatedID(": ", id) }

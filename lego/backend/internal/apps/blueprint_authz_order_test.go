@@ -226,14 +226,14 @@ func TestBlueprintMCPAndUpdateAuthzOrder(t *testing.T) {
 			assertDeniedAudit(t, sink, "foreign update_blueprint("+tc.label+")", AuditVerbUpdateBlueprint)
 		}
 
-		// 3. Authorized caller on nonexistent exs-... ID gets NOT_FOUND (not 400),
+		// 3. Authorized caller on nonexistent exs-... ID gets the 404 (not 400),
 		// and under HeldWrites records zero allowed audit rows.
 		for _, tc := range badPatches {
 			sink.events = nil
 			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "update_blueprint", Arguments: tc.args(missingExs)})
 			msg := mcpAppsCallText(res, err)
-			if !strings.Contains(msg, "NOT_FOUND") || strings.Contains(msg, tc.want) {
-				t.Errorf("nonexistent update_blueprint(%s) => %q, want NOT_FOUND (not %q)", tc.label, msg, tc.want)
+			if !strings.Contains(msg, "received response code 404: not found: "+missingExs) || strings.Contains(msg, tc.want) {
+				t.Errorf("nonexistent update_blueprint(%s) => %q, want the 404 (not %q)", tc.label, msg, tc.want)
 			}
 		}
 		sink.events = nil

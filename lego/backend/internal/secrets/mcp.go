@@ -179,6 +179,17 @@ func updateEnvVarsServiceID(raw string) (string, error) {
 	return id, nil
 }
 
+// MissingUpdatedService is the 404 update_environment_variables relays for id,
+// which names no service: that of the first read Render's handler makes
+// (render-mcp-server pkg/service/tools.go updateEnvVars), the service's
+// variables, to merge the new ones into them, or with replace the service.
+func MissingUpdatedService(id string, replace bool) string {
+	if replace {
+		return mcputil.MissingService(id)
+	}
+	return mcputil.MissingVariablesService(id)
+}
+
 // environmentMCPError keeps the same stable domain code visible when the MCP
 // SDK serializes an error to text. REST exposes code and GraphQL exposes
 // extensions.code; without this wrapper MCP would retain only Error().
@@ -318,7 +329,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			clampNonBuildableRebuild: saveMode == SaveModeRebuild,
 		})
 		if err != nil {
-			return nil, nil, refusalAsSent(err, in.EnvVars)
+			return nil, nil, mcputil.RelayedMissingKind(refusalAsSent(err, in.EnvVars), "service", MissingUpdatedService(id, in.Replace))
 		}
 		if saveMode == SaveModeOnly { // Render's sentence for deploy:false (#293)
 			return mcputil.RenderPlainText("Environment variables updated. No deploy was triggered; " +

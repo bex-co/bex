@@ -922,8 +922,9 @@ func checkRESTMetricArgs(q MetricQuery, agg restAggregation, resources []string)
 }
 
 // notFoundNamed is the 404 of a resource a /metrics read names, kept with the
-// name the read gave it. GraphQL and MCP answer the 404 as it is, and REST in
-// Render's sentence (restNotFound).
+// name the read gave it. REST answers it in Render's sentence (restNotFound),
+// and so does MCP get_metrics for its resourceId (renderMetricNotFound).
+// GraphQL answers the 404 as it is.
 type notFoundNamed struct {
 	name string
 	err  error

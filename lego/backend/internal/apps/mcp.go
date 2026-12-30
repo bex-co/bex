@@ -1407,7 +1407,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in runCronJobArgs) (*mcp.CallToolResult, runCronJobResult, error) {
 		run, canceled, err := s.TriggerCronRun(withMCPCronRules(ctx), in.ServiceID, in.CancelActiveRun)
 		if err != nil {
-			return nil, runCronJobResult{}, err
+			return nil, runCronJobResult{}, mcputil.RelayedMissingService(err, in.ServiceID)
 		}
 		out := runCronJobResult{Run: toRenderCronJobRun(run)}
 		if canceled != nil {
@@ -1474,7 +1474,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			run, err = s.CancelCronRun(withMCPCronRules(ctx), in.ServiceID, *in.RunID)
 		}
 		if err != nil {
-			return nil, cancelCronJobRunResult{}, err
+			return nil, cancelCronJobRunResult{}, mcputil.RelayedMissingService(err, in.ServiceID)
 		}
 		return nil, cancelCronJobRunResult{ServiceID: in.ServiceID, Canceled: true, Run: toRenderCronJobRun(run)}, nil
 	})

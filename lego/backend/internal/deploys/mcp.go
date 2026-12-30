@@ -223,7 +223,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		p.invalid = cmp.Or(clearErr, modeErr, p.invalid)
 		d, err := s.Trigger(core.WithSettleDeployRow(core.WithConfirm(ctx, in.Confirm)), in.ServiceID, p)
 		if err != nil {
-			return nil, renderDeploy{}, err
+			return nil, renderDeploy{}, mcputil.RelayedMissingService(err, in.ServiceID)
 		}
 		// A deploy waiting behind the one in progress is REST's 202 Queued
 		// (w8/378): the text is Render's sentence, and structuredContent still

@@ -1323,6 +1323,22 @@ func (in updateBlueprintArgs) checkSettings() error {
 	return nil
 }
 
+// BlueprintNotRetrieved is err, from update_blueprint's lookup of its
+// Blueprint, as Render's handler words it (render-mcp-server
+// pkg/blueprint/tools.go updateBlueprint).
+func BlueprintNotRetrieved(err error) error {
+	return fmt.Errorf("The Blueprint could not be retrieved: %w. This call did not update it or start planning.", err)
+}
+
+// updateLookupError is err, from update_blueprint's lookup of bpID, with a 404
+// in Render's words.
+func updateLookupError(err error, bpID string) error {
+	if !errors.Is(err, core.ErrNotFound) {
+		return err
+	}
+	return BlueprintNotRetrieved(mcputil.RelayedMissing(err, mcputil.MissingByID(bpID)))
+}
+
 func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArgs) (*mcp.CallToolResult, updateBlueprintResult, error) {
 	bpID, err := s.parseMCPBlueprintID(ctx, AuditVerbUpdateBlueprint, core.RelCanCreate, in.BlueprintID)
 	if err != nil {
@@ -1336,12 +1352,12 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 	// ("apps.registerOnboardingMCP.func5") would be the verb recorded.
 	scoped, storageID, err := s.blueprintScopeAs(ctx, AuditVerbUpdateBlueprint, core.RelCanCreate, bpID, owner)
 	if err != nil {
-		return nil, updateBlueprintResult{}, err
+		return nil, updateBlueprintResult{}, updateLookupError(err, bpID)
 	}
 	tenantID := s.resolveTenantID(scoped)
 	stored, err := s.Blueprints.GetBlueprint(scoped, storageID, tenantID)
 	if err != nil {
-		return nil, updateBlueprintResult{}, store.MapError(err)
+		return nil, updateBlueprintResult{}, updateLookupError(store.MapError(err), bpID)
 	}
 	if err := in.checkSettings(); err != nil {
 		return nil, updateBlueprintResult{}, err
@@ -1434,7 +1450,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 			return nil, BlueprintPlanResult{}, err
 		}
 		res, err := s.PlanBlueprint(ctx, bpID, core.NamedWorkspace(ctx))
-		return nil, res, err
+		return nil, res, mcputil.RelayedMissingKind(err, "blueprint", mcputil.MissingByID(bpID))
 	}, checkMCPBlueprintID)
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "approve_blueprint",
@@ -1453,7 +1469,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 			return nil, ApprovedSync{}, err
 		}
 		res, err := s.approveBlueprintAsSent(ctx, bpID, core.NamedWorkspace(ctx), in.SyncID, supplied)
-		return nil, res, err
+		return nil, res, mcputil.RelayedMissingKind(err, "blueprint", mcputil.MissingByID(bpID))
 	}, func(in approveBlueprintArgs) error {
 		if _, err := mcpBlueprintID(in.BlueprintID); err != nil {
 			return err

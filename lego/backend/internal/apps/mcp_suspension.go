@@ -83,7 +83,7 @@ func (s *Service) suspendServiceMCP(ctx context.Context, in serviceConfirmArgs) 
 	}
 	v, changed, err := s.suspend(core.WithSettleDeployRow(core.WithConfirm(ctx, in.Confirm)), id, true)
 	if err != nil {
-		return suspensionResult{}, err
+		return suspensionResult{}, mcputil.RelayedMissingService(err, id)
 	}
 	if !changed {
 		return alreadySuspendedResult(v), nil
@@ -105,7 +105,7 @@ func (s *Service) resumeServiceMCP(ctx context.Context, in serviceArgs) (suspens
 	}
 	v, resumed, err := s.resumeService(core.WithSettleDeployRow(ctx), id, resumeMCP)
 	if err != nil {
-		return suspensionResult{}, err
+		return suspensionResult{}, mcputil.RelayedMissingService(err, id)
 	}
 	if !resumed {
 		return newSuspensionResult(v, suspensionNotSuspended,
