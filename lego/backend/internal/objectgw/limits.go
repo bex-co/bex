@@ -139,6 +139,7 @@ type Limits struct {
 	bucketBytes, workspaceBytes       *core.KeyedRateLimiter[string]
 	inflight                          chan struct{}
 	bucketOpen, workspaceOpen         *openCounter
+	deciding                          sync.Mutex // held by Admit from its clock read to its answer
 	now                               func() time.Time
 }
 
@@ -207,6 +208,12 @@ func (l *Limits) Admit(bucketID, workspaceID string) (release func(), refusal *R
 		return nil, replicaBusy
 	}
 	releaseAll := func() { <-l.inflight }
+	// One decision at a time, on a clock read under the lock: a rate.Limiter
+	// takes a token back exactly only when nobody reserved from it in between,
+	// and one handed a time before its last refills that interval twice. Without
+	// it a flood of refusals admits more than the caps, or locks a bucket out.
+	l.deciding.Lock()
+	defer l.deciding.Unlock()
 	now := l.now()
 	// All-or-nothing, as core.ReserveEach contracts for every multi-bucket
 	// limiter: a workspace refusal must not spend the bucket's token. The

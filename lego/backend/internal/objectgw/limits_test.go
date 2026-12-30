@@ -17,8 +17,11 @@ limitations under the License.
 package objectgw
 
 import (
+	"math"
 	"net/http"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -262,6 +265,40 @@ func TestAnOpenPlaceRefusalSpendsNoRequestToken(t *testing.T) {
 		t.Errorf("once the place freed: refused %+v, want admitted — the place refusal spent the request token", refusal)
 	} else {
 		release()
+	}
+}
+
+// TestAFloodIsAdmittedAtExactlyTheRequestCap: refusals that race each other
+// neither mint request tokens nor lose them, so a flood gets the burst plus the
+// rate and no more or less. Each reading of the clock is 100 microseconds after
+// the one before, so 64,000 requests are 6.4 seconds of a flood.
+func TestAFloodIsAdmittedAtExactlyTheRequestCap(t *testing.T) {
+	const workers, each, step = 32, 2000, 100 * time.Microsecond
+	lim := NewLimits(LimitConfig{
+		BucketRequestsPerSecond: 50, BucketRequestBurst: 100,
+		WorkspaceRequestsPerSecond: 1000, WorkspaceRequestBurst: 1000,
+		BucketBytesPerSecond: 1 << 20, BucketByteBurst: 1 << 20,
+		WorkspaceBytesPerSecond: 1 << 20, WorkspaceByteBurst: 1 << 20,
+		BucketInFlight: workers, WorkspaceInFlight: workers, MaxInFlight: workers,
+	})
+	base := time.Now()
+	var readings, admitted atomic.Int64
+	lim.now = func() time.Time { return base.Add(time.Duration(readings.Add(1)) * step) }
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for range each {
+				if release, refusal := lim.Admit("b", "w"); refusal == nil {
+					admitted.Add(1)
+					release()
+				}
+			}
+		})
+	}
+	wg.Wait()
+	want := 100 + 50*(workers*each*step).Seconds()
+	if got := float64(admitted.Load()); math.Abs(got-want) > 1 {
+		t.Errorf("a flood of %d requests over %v: %v admitted, want the cap's %v", workers*each, workers*each*step, got, want)
 	}
 }
 
