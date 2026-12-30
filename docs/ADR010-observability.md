@@ -972,6 +972,15 @@ The **Platform availability** dashboard's **Durable log delivery** row separates
 
   With eight threads, 1 core used more CPU than 500m and was no faster. The machine was busy with other work, so runs of one row differ by up to a factor of two.
 
+- **After the roll,** commit `fa6850d16e`, the same instance beside the same node's new shipper:
+
+  | Lines written at once | Readable before | Readable after | Alloy's CPU before | After |
+  | --- | --- | --- | --- | --- |
+  | 1,500 | 2.8 s | 0.8 s | 0.50 s | 0.22 s |
+  | 9,000, of which 6,000 are kept | 10.2, 10.8 and 10.9 s | 2.2, 2.2 and 2.8 s | 2.1 to 2.2 s | 0.65 to 0.89 s |
+
+  The CPU includes the shipper's other work and the reading of its metrics. The roll took 8 minutes for 20 nodes. A writer on five of them numbered its lines, five a second, from before the roll to after it: Loki holds every number once.
+
 - **What it can take from services.** The request stays 25m, so nothing is scheduled differently and on a busy node the shipper's share is still that of 25m. At worst, with a flood on every node at once, each shipper uses 0.3 of a core more than it could before: 6 cores over 20 nodes of 4 to 16 cores each, from what other pods leave idle.
 
 **Counter evidence.** Activity records combine 15m increases with a first-positive check for lazily created series. That fallback requires a successful scrape now and a marker already collected 15m ago: Alloy configuration success or Loki process start time. These markers were admitted with this monitoring rollout; older Alloy `up` history alone cannot turn a historical positive counter into a new incident. The first 15m of target/marker observation relies on increases, so a first positive sample without a baseline can be missed. Resets, failures entirely between scrapes, or loss of Prometheus can also hide activity. Ordinary measured increases remain visible within their lookback during scrape loss. A first-positive-only observation still requires current successful collection and can become UNKNOWN on target loss. These panels report observed evidence, not exact event counts or complete loss accounting.
