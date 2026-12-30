@@ -585,19 +585,21 @@ func TestReplicaRestartTouchesOnlyTargetReplicaAcrossSurfaces(t *testing.T) {
 	}
 }
 
-func TestPrimaryOnlyMutationsRefuseReplicaIDWithNamed400AfterAuthz(t *testing.T) {
-	svc, primaryID, eastID := newReplicaTestService(t)
-	sink := &webhookAuditSink{}
-	svc.Audit = sink
-	ctx := ctxAs("user-a")
+// replicaCall is one Service verb called with the id of a Postgres or of one
+// of its read replicas.
+type replicaCall struct {
+	name string
+	call func(context.Context, string) error
+}
+
+// primaryOnlyReplicaCalls is every write only a primary takes, by verb.
+// TestEveryPostgresVerbClassifiesReplicaIDs fails for one that is missing.
+func primaryOnlyReplicaCalls(svc *Service) []replicaCall {
 	// A replica's name is the one field a PATCH changes on it (w6/m1160):
 	// any other field, alone or beside a name, is the primary's.
 	newName, plan := "renamed", "basic-4gb"
 
-	cases := []struct {
-		name string
-		call func(context.Context, string) error
-	}{
+	return []replicaCall{
 		{"UpdatePostgres", func(ctx context.Context, target string) error {
 			_, err := svc.UpdatePostgres(ctx, target, PostgresPatch{Plan: &plan})
 			return err
@@ -608,6 +610,10 @@ func TestPrimaryOnlyMutationsRefuseReplicaIDWithNamed400AfterAuthz(t *testing.T)
 		}},
 		{"SetPlan", func(ctx context.Context, target string) error {
 			_, err := svc.SetPlan(ctx, target, "basic-4gb")
+			return err
+		}},
+		{"SetPlanDryRun", func(ctx context.Context, target string) error {
+			_, err := svc.SetPlanDryRun(ctx, target, "basic-4gb")
 			return err
 		}},
 		{"SetIPAllowList", func(ctx context.Context, target string) error {
@@ -663,7 +669,21 @@ func TestPrimaryOnlyMutationsRefuseReplicaIDWithNamed400AfterAuthz(t *testing.T)
 			_, err := svc.SetLogicalReplication(ctx, LogicalReplicationRequest{Database: target, Enable: true})
 			return err
 		}},
+		// A read-only console query dials the replica instead
+		// (replicaAnswerCalls).
+		{"ExecuteQuery", func(ctx context.Context, target string) error {
+			_, err := svc.ExecuteQuery(ctx, target, "DELETE FROM t", true)
+			return err
+		}},
 	}
+}
+
+func TestPrimaryOnlyMutationsRefuseReplicaIDWithNamed400AfterAuthz(t *testing.T) {
+	svc, primaryID, eastID := newReplicaTestService(t)
+	sink := &webhookAuditSink{}
+	svc.Audit = sink
+	ctx := ctxAs("user-a")
+	cases := primaryOnlyReplicaCalls(svc)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1002,10 +1022,8 @@ func TestReplicaSharedStateReadsResolveToPrimary(t *testing.T) {
 // create sibling already refuses a replica id with the named primary-only
 // 400. Their answers carry no per-node field. The per-node dial reads
 // (insights, query, extensions) dial the replica instance itself under a
-// replica id — never the primary's rows under the replica's name. Logs and
-// recovery keep answering 404 for a replica id, deliberately: resolving one
-// to the primary would present the primary's log stream or recovery window
-// as the replica's.
+// replica id — never the primary's rows under the replica's name. Logs read
+// the replica's pods (#605), and recovery answers the primary's window (#614).
 func TestReplicaExportAndParameterReadsResolveToPrimary(t *testing.T) {
 	svc, primaryID, eastID := newReplicaTestService(t)
 	seedReplicaSecrets(t, svc, primaryID)
