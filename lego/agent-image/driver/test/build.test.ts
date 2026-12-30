@@ -270,6 +270,34 @@ test("a clone-only build clones with the session filter and runs no step", async
   );
 });
 
+// ADR111 D1 (ADR047 § w22/m1172 says so too): a build with setup steps clones
+// with the same filter, and its scrub keeps the image a partial clone.
+test("a build with a setup step clones with the session filter too", async (t) => {
+  const { remote, cwd, repoUrl } = await httpRemote(t);
+  const { root } = await tempConfig();
+  const status = await build({
+    cwd,
+    repoUrl,
+    repository: "acme/widgets",
+    repoEnvironment: { setup: [{ name: "deps", run: "touch ran" }], checks: [] },
+    statusPath: path.join(root, "run", "status.json"),
+    sessionLogPath: path.join(root, "log", "session.jsonl"),
+    prRecordPath: path.join(root, "run", "pull-request.json"),
+    resultRecordPath: path.join(root, "run", "result.json"),
+    secretValues: new Map(),
+  });
+  assert.equal(status.state, "succeeded");
+  assert.ok(existsSync(path.join(cwd, "ran")), "the step did not run");
+  assert.equal(
+    git(cwd, ["config", "remote.origin.partialclonefilter"]),
+    "blob:limit=1048576",
+  );
+  assert.equal(git(cwd, ["config", "remote.origin.promisor"]), "true");
+  assert.deepEqual(missingObjects(cwd), [
+    git(remote, ["rev-parse", "main~1:large.bin"]),
+  ]);
+});
+
 test("a step that exits non-zero fails the build setup_failed, naming it, with the steps so far", async () => {
   const { config } = await buildFixture([
     { name: "ok", run: "head -c 3000 /dev/zero | tr '\\0' b" },
