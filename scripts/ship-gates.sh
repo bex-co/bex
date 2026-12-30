@@ -302,8 +302,10 @@
 # wrote the whole context again, 334,000 tokens at the mean, and 682 of those
 # waits were several calls chained in one request; of the 4,781 that followed a
 # wait of 2 to 4.8 minutes, 5 did.
-# --stop ends the recorded run, detached or not, with every suite it started,
-# waits up to two minutes for that and prints the status: exit 0 when no run is
+# --stop ends the recorded run, detached or not, with every suite it started and
+# all those started (scripts/lib/suite-groups.sh; a closed terminal and Ctrl-C
+# do the same to a run in it), waits up to two minutes for that and prints the
+# status: exit 0 when no run is
 # left, also when none was running, and 2 while one still is. The run is then
 # state=failed, exit=143. It sends TERM to pid=, which does the same by hand;
 # a KILL there would leave a detached gate running.
@@ -820,7 +822,9 @@ except OSError as exc:
     sys.exit(127)' "$@"
 }
 
-gate_pid=$$
+# How the suites start and how a stopped gate ends them; sets gate_pid.
+# shellcheck source=lib/suite-groups.sh
+. "$root/scripts/lib/suite-groups.sh"
 tree=""
 lock=""
 throwaway=""
@@ -840,27 +844,29 @@ gitops_pid=""
 edge_pid=""
 driver_pid=""
 interrupted=0
-on_signal() {
-  local sig=$1 code=$2 pid
+on_signal() { # <exit status>
+  local pid
+  # A suite being started is recorded first; start_suite then calls this again.
+  [ -z "$suite_starting" ] || { suite_starting=$1; return 0; }
   trap - INT TERM HUP
   interrupted=1
-  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid"; do
-    [ -z "$pid" ] || kill "-$sig" "$pid" 2>/dev/null || true
-  done
-  # A background subshell ignores SIGINT, and the operator tests, Go lint and
-  # gates 32, 34, 35 and 36 stop on TERM.
-  for pid in "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid" "$edge_pid" "$driver_pid"; do
+  # The operator tests and gates 32, 34, 35 and 36, which start_apart started,
+  # end what they started themselves, test containers included.
+  for pid in "$operator_pid" "$scripts_pid" "$gitops_pid" "$edge_pid" "$driver_pid"; do
     [ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null || true
   done
-  exit "$code"
+  signal_suites TERM
+  exit "$1"
 }
 release_tree() {
   # Keep the detached candidate and its lock until any still-running suite
   # has finished using them, including on an interrupted check.
   local pid deps_state=""
+  [ "$interrupted" = 0 ] || end_suites
   for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid" "$edge_pid" "$driver_pid"; do
     [ -z "$pid" ] || wait "$pid" || true
   done
+  [ -z "$suite_marks" ] || rm -rf "$suite_marks"
   # Backstop teardown for backend-test-deps (e.g. if run_backend_checks was
   # killed before its own EXIT trap ran, or on a throwaway worktree before
   # $throwaway is deleted so the hashed stack name still resolves).
@@ -888,10 +894,9 @@ release_tree() {
   [ -z "${security_out:-}" ] || rm -f "$security_out"
 }
 trap 'rc=$?; release_tree; status_finish "$rc"' EXIT
-trap 'on_signal INT 130' INT
-trap 'on_signal TERM 143' TERM
-# A closed terminal stops the gate as TERM does.
-trap 'on_signal TERM 129' HUP
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+trap 'on_signal 129' HUP # a closed terminal
 common_dir() { (cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd -P) 2>/dev/null; }
 # Every input hash a suite ever passed leaves a verdict file, and one past the
 # TTL can never be reused (suite_cache_read checks its age), so each run
@@ -1374,7 +1379,7 @@ run_mobile_checks() (
   }
   rm -f "$install_log"
   (cd mobile && yarn codegen)
-  git diff --exit-code -- mobile/src/generated-graphql >&2 || {
+  git --no-pager diff --exit-code -- mobile/src/generated-graphql >&2 || {
     echo "ship-gates: the app's GraphQL types are stale (above): run \`yarn codegen\` in mobile/ and amend" >&2
     exit 1
   }
@@ -1388,7 +1393,8 @@ run_mobile_checks() (
 
 # A suite subshell runs a long step as a background child and waits for it, so
 # its TERM trap stops the step at once; a foreground child would hold the trap
-# until it exits. child_pid names the child for that trap.
+# until it exits. child_pid names the child for that trap. The body of such a
+# suite is { }: a ( ) one would run a process below the one the trap is for.
 run_in_dir() { # <dir> <command...>
   local dir=$1 rc=0
   shift
@@ -1399,7 +1405,7 @@ run_in_dir() { # <dir> <command...>
   return "$rc"
 }
 
-run_backend_checks() (
+run_backend_checks() {
   deps_active=0
   types_pid=""
   sub_interrupted=0
@@ -1499,7 +1505,7 @@ run_backend_checks() (
   fi
   # Incremental passes must not extend the lifetime of packages we reused.
   suite_cache_write backend last "$stamp"
-)
+}
 
 run_dashboard_checks() (
   echo "ship-gates: dashboard, its GraphQL schema or its image's settings changed — running its lint (typecheck, eslint, knip) and tests${dashboard_built:+, then the built server}" >&2
@@ -1548,7 +1554,7 @@ run_dashboard_checks() (
 # merge base does not have, then deadcode on the modules it touches. The pinned
 # tools are built as `make golangci-lint deadcode` builds them, once per
 # version, into a directory every checkout's gate shares.
-run_go_lint_checks() (
+run_go_lint_checks() {
   child_pid=""
   trap '[ -z "$child_pid" ] || kill -TERM "$child_pid" 2>/dev/null; exit 143' TERM
   tools="$go_tools_dir/$({
@@ -1581,11 +1587,12 @@ run_go_lint_checks() (
     fi
   done <<<"$go_lint_plan"
   exit "$failed"
-)
+}
 
-# Started only in the background (run_operator_checks KEY &), so its body is
-# the background job itself and the TERM the gate sends on a signal reaches the
-# traps below; a ( ) body would run one process further down, out of reach.
+# Started only in the background (start_apart run_operator_checks KEY), so its
+# body is the background job itself and the TERM the gate sends on a signal
+# reaches the traps below; a ( ) body would run one process further down, out of
+# reach.
 run_operator_checks() {
   work=$(mktemp -d)
   child_pid="" packages_pid="" shard_pids=""
@@ -1636,7 +1643,7 @@ run_operator_checks() {
   # tests have ended. The tests do not have it, so no process one leaves behind
   # can keep it (w34-routine/594).
   exec 9>>"$(python3 -B scripts/heavy_lock.py --path)"
-  python3 -B scripts/heavy_lock.py --fd 9 "the operator tests ship-gates runs in $PWD"
+  run_in_dir . python3 -B scripts/heavy_lock.py --fd 9 "the operator tests ship-gates runs in $PWD"
   started=$SECONDS
   if [ -n "$packages" ]; then
     # shellcheck disable=SC2086 # one package per word
@@ -1752,7 +1759,7 @@ if [ -n "$analytics_changed" ]; then
   if ! suite_cache_hit analytics "$analytics_key"; then
     require_disk_space
     analytics_db="bex-ship-gates-analytics-$$"
-    run_analytics_checks "$analytics_key" &
+    start_suite analytics run_analytics_checks "$analytics_key"
     analytics_pid=$!
   fi
 fi
@@ -1762,7 +1769,7 @@ if [ -n "$cli_changed" ]; then
   cli_key=$(suite_cache_key cli "$cli_mode")
   if ! suite_cache_hit cli "$cli_key"; then
     require_disk_space
-    run_cli_checks "$cli_key" &
+    start_suite cli run_cli_checks "$cli_key"
     cli_pid=$!
   fi
 fi
@@ -1770,7 +1777,7 @@ if [ -n "$native_changed" ]; then
   native_key=$(suite_cache_key native)
   if ! suite_cache_hit native "$native_key"; then
     require_disk_space
-    run_native_checks "$native_key" &
+    start_suite native run_native_checks "$native_key"
     native_pid=$!
   fi
 fi
@@ -1779,7 +1786,7 @@ if [ -n "$backend_changed" ]; then
   backend_deps_tree="$tree"
   backend_deps_state=$(mktemp)
   printf 'down\n' >"$backend_deps_state"
-  run_backend_checks &
+  start_suite backend run_backend_checks
   backend_pid=$!
 fi
 if [ -n "$dashboard_changed" ]; then
@@ -1788,7 +1795,7 @@ if [ -n "$dashboard_changed" ]; then
   dashboard_key=$(suite_cache_key dashboard "${dashboard_built:+built }$dashboard_settings")
   if ! suite_cache_hit dashboard "$dashboard_key"; then
     require_disk_space
-    run_dashboard_checks "$dashboard_key" &
+    start_suite dashboard run_dashboard_checks "$dashboard_key"
     dashboard_pid=$!
   fi
 fi
@@ -1796,7 +1803,7 @@ if [ -n "$mobile_changed" ]; then
   mobile_key=$(suite_cache_key mobile)
   if ! suite_cache_hit mobile "$mobile_key"; then
     require_disk_space
-    run_mobile_checks "$mobile_key" &
+    start_suite mobile run_mobile_checks "$mobile_key"
     mobile_pid=$!
   fi
 fi
@@ -1804,13 +1811,13 @@ if [ -n "$operator_changed" ]; then
   operator_key=$(suite_cache_key operator)
   if ! suite_cache_hit operator "$operator_key"; then
     require_disk_space
-    run_operator_checks "$operator_key" &
+    start_apart run_operator_checks "$operator_key" </dev/null
     operator_pid=$!
   fi
 fi
 if [ -n "$go_lint_plan" ]; then
   require_disk_space
-  run_go_lint_checks &
+  start_suite go_lint run_go_lint_checks
   go_lint_pid=$!
 fi
 # Gate 32: its static checks judge HEAD's whole tree, so they run on every
@@ -1818,21 +1825,21 @@ fi
 if [ -n "$scripts_changed" ]; then
   scripts_args=(--timeout "$step_timeout")
   [ "$own_reused" = 0 ] || scripts_args+=(--no-tests)
-  python3 -B scripts/scripts_gate.py "${scripts_args[@]}" "$base" <<<"$all_changed" &
+  start_apart python3 -B scripts/scripts_gate.py "${scripts_args[@]}" "$base" <<<"$all_changed"
   scripts_pid=$!
 fi
 if [ -n "$gitops_changed" ]; then
-  python3 -B scripts/gitops_gate.py --timeout "$step_timeout" "$base" <<<"$all_changed" &
+  start_apart python3 -B scripts/gitops_gate.py --timeout "$step_timeout" "$base" <<<"$all_changed"
   gitops_pid=$!
 fi
 if [ -n "$edge_changed" ]; then
   require_disk_space
-  BEX_EDGE_TESTS_TIMEOUT=$step_timeout bash scripts/edge-tests.sh &
+  start_apart env BEX_EDGE_TESTS_TIMEOUT="$step_timeout" bash scripts/edge-tests.sh </dev/null
   edge_pid=$!
 fi
 if [ -n "$driver_changed" ]; then
   require_disk_space
-  bash scripts/agent-driver-tests.sh &
+  start_apart bash scripts/agent-driver-tests.sh </dev/null
   driver_pid=$!
 fi
 # Every suite runs to its end, so the output ends with whichever took longest,

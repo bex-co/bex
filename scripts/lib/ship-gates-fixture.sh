@@ -27,6 +27,18 @@ fail() {
   echo "FAIL: $*" >&2
   exit 1
 }
+within() { # <seconds> <command...>
+  local end=$((SECONDS + $1))
+  shift
+  until "$@"; do
+    [ "$SECONDS" -lt "$end" ] || return 1
+    /bin/sleep 0.05
+  done
+}
+# Whether no heavy analysis of a gate here has the lock.
+lock_free() {
+  python3 -c 'import fcntl, sys; fcntl.flock(open(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$BEX_HEAVY_LOCK_FILE" 2>/dev/null
+}
 # What GitHub answers the gate's request for CI: for each workflow it asks
 # about, the runs in <dir>/<workflow>.json, or in <dir>/every.json. A file that
 # holds null is a workflow GitHub does not know.
@@ -97,7 +109,7 @@ cp "$root/scripts/docs-links-validate.sh" "$root/scripts/adr018-owners.py" "$roo
 cp "$root/scripts/go_lint_gate.py" "$root/scripts/heavy_lock.py" "$root/scripts/envtest_procs.py" "$repo/scripts/"
 # The gate sources its ~/.local/toolchains lookup, docker isolation and image pulls from scripts/lib/.
 mkdir -p "$repo/scripts/lib"
-cp "$root/scripts/lib/toolchains-path.sh" "$root/scripts/lib/helm-isolated.sh" "$root/scripts/lib/docker-pull.sh" "$root/scripts/lib/parity_ledger_owners.py" "$repo/scripts/lib/"
+cp "$root/scripts/lib/toolchains-path.sh" "$root/scripts/lib/helm-isolated.sh" "$root/scripts/lib/docker-pull.sh" "$root/scripts/lib/suite-groups.sh" "$root/scripts/lib/parity_ledger_owners.py" "$repo/scripts/lib/"
 # Gate 24 reads the board, the ADR018 sections and the three Render ledgers.
 mkdir -p "$repo/.pm/w9/done" "$repo/docs/ADR018" "$repo/docs/render-artifacts"
 echo '# Owner' | tee "$repo/.pm/w9/001.md" >"$repo/.pm/w9/002.md"
@@ -531,11 +543,6 @@ case "\$*" in
     [ "\$BEX_TEST_REQUIRE_DEPS:\$BEX_TEST_DB_URI:\$GOWORK" = 1::off ] || exit 1 ;;
 esac
 echo "\${PWD#$tmp/tree/} CI=\${CI:-} KUBECONFIG=\${KUBECONFIG:-} go \$*" >>"$tmp/cli.log"
-if [ "\$*" = 'test -count=1 -timeout 60m -p 4 -exec /stub/testdb example/db' ] && [ -e "$tmp/backend-blocks" ]; then
-  touch "$tmp/backend-blocked"
-  /bin/sleep 30
-  exit 0
-fi
 if [ "\$*" = 'test -count=1 -timeout 60m -p 4 -exec /stub/testdb example/db' ] && [ -e "$tmp/check-overlap" ]; then
   [ "\${BEX_TEST_DB_URI:-}" = stub ] || exit 1
   "$tmp/overlap" backend dashboard || exit 1

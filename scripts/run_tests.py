@@ -141,7 +141,8 @@ SLOWEST = {"scripts/clusterapi-validate.test.sh": 306, "scripts/ship-gates.test.
 SLOW = {"scripts/render-version-drift.test.sh": 67, "scripts/ops/wait-capi-rollout.test.sh": 52,
         "scripts/render-pricing-drift.test.sh": 49, "scripts/ops/operator-pins.test.sh": 45,
         "scripts/ops/tenant-view-liveness.test.sh": 43, "scripts/ops/test_bao_init.py": 40,
-        "scripts/test_ci_test_inputs.py": 38, "scripts/github-actions-validate.test.sh": 38}
+        "scripts/ship-gates.stop.test.sh": 45, "scripts/test_ci_test_inputs.py": 38,
+        "scripts/github-actions-validate.test.sh": 38}
 SECONDS = 4
 # scripts.yml's test job runs its checks, ShellCheck among them, for about this many seconds more than its other
 # jobs take to start their tests: the last shard, which that job runs, holds that much less (w37/094).

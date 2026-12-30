@@ -82,22 +82,14 @@ op_control_planes() { # those still running; a zombie has ended
     case "$(ps -o stat= -p "$pid")" in "" | Z*) ;; *) echo "$pid" ;; esac
   done
 }
-lock_free() {
-  python3 -c 'import fcntl, sys; fcntl.flock(open(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$BEX_HEAVY_LOCK_FILE" 2>/dev/null
-}
 op_started() { [ "$(op_ran "shard lego")$(op_ran "packages GOFLAGS")$(op_ran control-plane)" = 415 ]; }
 op_ended() { [ -z "$(op_control_planes)" ] && lock_free && [ -z "$(find "$tmp/op-tmp" -name controller.test)" ]; }
-within() { # <seconds> <command>
-  local end=$((SECONDS + $1))
-  until "$2"; do
-    [ "$SECONDS" -lt "$end" ] || return 1
-    /bin/sleep 0.05
-  done
-}
-mkdir -p "$tmp/op-tmp"
+mkdir -p "$tmp/op-tmp" "$op/internal/controller/testdata"
 for sig in TERM HUP KILL; do
   touch "$tmp/operator-blocks"
-  op_push lego/operator/internal/leaf/leaf.go "// interrupted by $sig"
+  # No Go file, so no lint runs beside them: a stopped gate signals its group,
+  # and only ship-gates.stop.test.sh tests that, in a container.
+  op_push lego/operator/internal/controller/testdata/stop.txt "interrupted by $sig"
   (TMPDIR="$tmp/op-tmp" op_gate HEAD~1) &
   op_wrapper=$!
   within 20 op_started || {
@@ -901,34 +893,6 @@ rm -f "$tmp/deps-no-exec"
 grep -q "printed no BEX_TEST_DB_EXEC" "$tmp/err" || fail "missing testdb error: $(cat "$tmp/err")"
 grep -q "go test -count=1 -p" "$tmp/cli.log" && fail "integration packages ran without testdb: $(cat "$tmp/cli.log")"
 grep -qxF "deps down" "$tmp/cli.log" || fail "a gate without testdb did not tear down deps: $(cat "$tmp/cli.log")"
-
-# 5. SIGTERM during backend suite tears down deps and releases the lock.
-rm -f "$tmp/cli.log" "$tmp/deps-detail.log" "$tmp/backend-blocked"
-touch "$tmp/backend-blocks"
-(BEX_TEST_KEEP_DEPS_ON_FAIL=1 cli_gate HEAD~1) &
-sig_wrapper_pid=$!
-# Up to a minute: the gate's whole start comes first, and a shared host at load
-# 130 once took longer than the 5 seconds this allowed.
-for _ in $(seq 1 1200); do
-  [ -e "$tmp/backend-blocked" ] && break
-  /bin/sleep 0.05
-done
-[ -e "$tmp/backend-blocked" ] || {
-  kill -TERM "$sig_wrapper_pid" 2>/dev/null || true
-  wait "$sig_wrapper_pid" 2>/dev/null || true
-  rm -f "$tmp/backend-blocks"
-  fail "backend suite did not reach blocking go test for SIGTERM test"
-}
-real_gate_pid=$(cat "$tmp/tree.lock/pid" 2>/dev/null || true)
-[ -n "$real_gate_pid" ] || fail "ship-gates.sh did not record its pid in tree.lock/pid"
-grep -q "owner=${real_gate_pid}$" "$tmp/deps-detail.log" || fail "ship-gates.sh did not pass BEX_TEST_OWNER_PID=$real_gate_pid to backend-test-deps.sh: $(cat "$tmp/deps-detail.log")"
-kill -TERM "$real_gate_pid" 2>/dev/null || true
-sig_rc=0
-wait "$sig_wrapper_pid" || sig_rc=$?
-rm -f "$tmp/backend-blocks" "$tmp/backend-blocked"
-[ "$sig_rc" -ne 0 ] || fail "SIGTERM gate run unexpectedly succeeded"
-grep -qxF "deps down" "$tmp/cli.log" || fail "SIGTERM did not tear down backend-test-deps: $(cat "$tmp/cli.log")"
-[ ! -e "$tmp/tree.lock" ] || fail "SIGTERM left the worktree lock behind"
 
 # Local Node/Go toolchain auto-detection (w36/001): when npx, yarn, or go is
 # absent from PATH, ship-gates.sh appends the newest valid
