@@ -749,7 +749,7 @@ Its header reads in the order an answer to a client that names no coding does ([
 | a request line nginx cannot read: `hello`, `G@T /`, a tab or a leading space, `HTTP/1`, `HTTP/01.1`, `HTTP/1.1x`, `HTTP/0.9`, `HTTP/0.8`; `CONNECT %zz:443`; an HTTP/1.1 request with no `Host`, and any request with an empty `Host` or one that is not a host (`a b`), after a good one too; a repeated `Content-Length`, one that agrees included, and one that is not a length (`abc`, `-1`, `+3`, `3, 3`, empty); a NUL or a bare CR anywhere in a field line | the 155-byte `400` page of [§ A path that decodes to a NUL](#a-path-that-decodes-to-a-nul-w8-routine488), with `Server: cloudflare`, `Date`, `Content-Type: text/html`, `Content-Length: 155`, `Connection: close` and `CF-RAY: -`, in that order; a `HEAD` gets the header alone. The connection closes at once, a declared body unread. The same on every port. |
 | a transfer coding nginx does not support: `gzip`, `gzip, chunked`, `chunked, chunked`, an empty one | the same, with nginx's 163-byte `501 Not Implemented` page |
 | a version whose major number is past 1: `HTTP/2.0`, `HTTP/3.0`, `HTTP/9`, `HTTP/9.9`, `HTTP/10.0` | the same, with the 185-byte `505 HTTP Version Not Supported` page |
-| HTTP/0.9, a request line with no version: `GET /`, and `GET / http/1.1`, whose last word nginx reads as part of the target | a page alone, with no status line, and the connection closed: over HTTPS the 151-byte `403 Forbidden` page, on port 443 the plain-HTTP page of [§ Plain HTTP sent to port 443](#plain-http-sent-to-port-443-w8-routine512), on port 80 the 57 bytes `Cloudflare encountered an error processing this request: `. `POST /`, `HEAD /`, `FOO /` and `GET /%zz` get the `400` page alone. |
+| HTTP/0.9, a request line with no version: `GET /`, and `GET / http/1.1`, whose last word nginx reads as part of the target | a page alone, with no status line, and the connection closed: over HTTPS the 151-byte `403 Forbidden` page, on port 443 the plain-HTTP page of [§ Plain HTTP sent to port 443](#plain-http-sent-to-port-443-w8-routine512), on port 80 the 57 bytes `Cloudflare encountered an error processing this request: `. `POST /`, `HEAD /`, `FOO /` and `GET /%zz` get the `400` page alone. Read whole in [§ An HTTP/0.9 request](#an-http09-request-w8-routine589). |
 | empty lines ahead of the request line (`\r\n`, `\n`, six `\r\n`) | served |
 | two `Host` fields | served for the first, which the service receives |
 | a field whose name holds a byte a name may not (`X Y`, a space before the colon, `X@Y`, `X(Y`, a control byte), one with an empty name (`: v`), a line that begins with a space, the first or a folded one, whose text the field before it does not get | served, without that line |
@@ -811,6 +811,29 @@ The `403` comes after the front's refusals (a NUL, `get`, `/%zz`, a climb, `OPTI
 - An HTTP/1.0 request that asks for keep-alive keeps its connection after port 80's redirect and the host-less `403` since the build's `bex.13` index, as on Render ([§ An HTTP/1.0 request that asks for keep-alive](#an-http10-request-that-asks-for-keep-alive-w8-routine524), [w8-routine/524](../../.pm/w8-routine/done/524.md)); and after an answer passed on with a length or no body since `bex.22` and the edge plugin of [w8-routine/532](../../.pm/w8-routine/done/532.md).
 - Over HTTPS Render's edge writes `100 Continue` itself and holds a request until its body arrives, sending it on with a `Content-Length`, and so does bex's edge since [w8-routine/525](../../.pm/w8-routine/done/525.md), up to 8 MiB a request ([§ A request's body over HTTPS](#a-requests-body-over-https-w8-routine525)).
 - The answers bex writes through Go's response writer, an app's, port 80's redirect, the empty `400` of a control byte and the edge plugin's front pages, read in Render's order since the build's `bex.16` index ([§ The order of an answer's header](#the-order-of-an-answers-header-w8-routine526), [w8-routine/526](../../.pm/w8-routine/done/526.md)).
+
+### An HTTP/0.9 request (w8-routine/589)
+
+**Captured:** 2026-12-30 22:13–22:18 UTC on `go-httpbin.onrender.com`, about 3,100 request lines by hand over TLS, on port 80 and as plain HTTP to port 443. A line with no version is an HTTP/0.9 request, which no client of today sends. The front reads a line's method, then its target, then its version, and answers the first it cannot read.
+
+| Line | Render's answer |
+| --- | --- |
+| a method that holds anything but `A`–`Z`, `_` and `-` (`get /`, `G1T /`); a target that is neither a path nor a scheme, `://`, a host and a path or nothing (`foo`, `#a`, `?a`, `*`, `a:b`, `http:/x`, `1x://<host>/`, `http://<host>#a`, `http://<host>?x`, `http://<host>:x/`, `http://a_b/`); a NUL or a CR anywhere in a target | the `400` page in the front's header, with `CF-RAY: -`, and the header alone for a `HEAD`, on every port: with no version, with `HTTP/1.1`, and with a version past 1, ahead of its `505` page |
+| `GET http://<host>` with nothing after it | the same. A space ahead of the line's end, and the front reads it |
+| no version, and any method but `GET`; a path the front refuses in any request (`/%zz`, `/../`, `/a%00`, `/%e?a`, `/%e#a`); a host that is none (`http://a..b/`, `http:///x`, `http://:80/`) | the `400` page alone, on every port, for a `HEAD` too |
+| any other `GET` with no version: `/`, `/a#b c`, `/%e`, `/a b`, `/a?b%zz`, `http://a.b/` | over TLS the `403` page alone, on port 80 the 57 bytes, on port 443 the plain-HTTP page |
+| one whose target Cloudflare refuses once the front has read it: a space in the query, a control byte or a byte past ASCII | on port 80 nothing at all; the same as the row above on the others |
+| one that names a host the connection's certificate names: `http://<host>/a`, `x://<host>.:0/`, `https://<another of onrender.com>/` | over TLS too what port 80 answers, the 57 bytes or nothing |
+
+About one in 60 of the 57-byte answers reads `error code: 1003` and a line end instead, whatever the target (4 of 264 at 22:55 UTC).
+
+Brackets that hold no address (`http://[a]/`) are a host the edge does not serve ([§ A host the edge does not serve](#a-host-the-edge-does-not-serve-w8-routine577)): with `HTTP/1.1` the `403` page over TLS and error `1003` on port 80.
+
+**bex answered** the first row with the `400` page alone when no version followed, or, for `*`, `a:b`, `http:/x` and `http://a_b/`, with the page of a line it reads, and with the `505` page ahead of a version past 1. It gave `/%e` the `400` page, a space in the query the 57 bytes, and a host it serves the `403` page over TLS. `http://a_b/` with `HTTP/1.1` read as a host it does not serve, and `http://[a]/`, which Go does not parse, the `400` page.
+
+**bex answers** these rows as Render's hosts do since the build's `bex.68` index, whose patch `0052` reads a target as the front does before it looks at the version ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/589](../../.pm/w8-routine/589.md)). `TestUnreadRequestsOnTheDeployedTraefik` pins them, and `bex.67` fails them.
+
+What still differs is [w8-routine/592](../../.pm/w8-routine/592.md)'s: the front answers what it refuses at the end of that line, where bex waits for the end of the header.
 
 ### A control byte over HTTP/2 (w8-routine/566)
 
@@ -1011,7 +1034,7 @@ A name longer than 255 bytes, its port left out, gets the `403` of a port that i
 | another the certificate names | the `Host`, with its port | the target's host, with no port |
 | any other, or one with a dot at its end | the target's host, with no port and no dot | the same |
 
-The target's host is read so whether its path parses or not: `http://a.b/%e` reads `a.b`'s answer, ahead of a `Host` whose port is none, and `http://<host>/%e` the cut-short escape's (18:27–18:29 UTC, w8-routine/584). The front reads no other shape than a scheme, `://`, a host and a path or nothing. Its `400` page answers `http://<host>?x=1`, `http://<host>#a`, `http://<host>%e`, `http:///x`, `http:/x`, `http:x` and `http://u@<host>/`.
+The target's host is read so whether its path parses or not: `http://a.b/%e` reads `a.b`'s answer, ahead of a `Host` whose port is none, and `http://<host>/%e` the cut-short escape's (18:27–18:29 UTC, w8-routine/584). The front reads no other shape than a scheme, `://`, a host and a path or nothing. Its `400` page answers `http://<host>?x=1`, `http://<host>#a`, `http://<host>%e`, `http:///x`, `http:/x`, `http:x`, `http://u@<host>/` and `http://a_b/`, though a `Host` may hold a `_`.
 
 **bex answered** over TLS with the app whatever the connection's server name was; with a dot at the end, the app, which read it so; and any host no route names with Traefik's `404 page not found`, with no `cf-ray`, on either port. An absolute-form target's host decided, with its port.
 

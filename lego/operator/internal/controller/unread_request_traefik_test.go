@@ -82,7 +82,8 @@ const (
 //
 // A field a request's Connection names reaches the app (testConnection). The
 // bex.55 build fails those rows. The host a request names is read as
-// Cloudflare reads it (testHost). The bex.56 build fails those rows.
+// Cloudflare reads it (testHost). The bex.56 build fails those rows. A line's
+// target is read before its version. The bex.67 build fails those rows.
 // Opt-in: needs Docker.
 func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -171,6 +172,18 @@ func (e *unreadEdge) testPages(t *testing.T) {
 		{unreadRequest("POST /post HTTP/1.1", "Transfer-Encoding: gzip"), "501 Not Implemented", notImplementedPage, false},
 		{unreadRequest("GET / HTTP/2.0"), "505 HTTP Version Not Supported", versionPage, false},
 		{unreadRequest("GET / HTTP/9"), "505 HTTP Version Not Supported", versionPage, false},
+		// The front reads a line's method and target before its version, or
+		// that it has none (w8-routine/589).
+		{"GET foo\r\n", "400 Bad Request", badRequestPage, false},
+		{"GET *\r\n", "400 Bad Request", badRequestPage, false},
+		{"GET http:/x\r\n", "400 Bad Request", badRequestPage, false},
+		{"GET http://probe.onbex.co#a\r\n", "400 Bad Request", badRequestPage, false},
+		{"GET /a\x00b\r\n", "400 Bad Request", badRequestPage, false},
+		{"get /\r\n", "400 Bad Request", badRequestPage, false},
+		{"HEAD foo\r\n", "400 Bad Request", badRequestPage, true},
+		{unreadRequest("GET foo HTTP/2.0"), "400 Bad Request", badRequestPage, false},
+		{unreadRequest("get / HTTP/9"), "400 Bad Request", badRequestPage, false},
+		{unreadRequest("GET http://a_b/ HTTP/1.1"), "400 Bad Request", badRequestPage, false},
 	} {
 		want := row.page
 		if row.head {
@@ -200,13 +213,23 @@ func isFrontPage(answer, status, body string) bool {
 }
 
 func (e *unreadEdge) testHTTP09(t *testing.T) {
-	pages := map[string]string{"web": "Cloudflare encountered an error processing this request: ", "websecure": forbiddenPage, "plain HTTP to websecure": plainHTTPPage}
+	const text = "Cloudflare encountered an error processing this request: "
+	pages := map[string]string{"web": text, "websecure": forbiddenPage, "plain HTTP to websecure": plainHTTPPage}
+	// A target that names a host the edge serves reads over TLS what port 80
+	// does, and one with a space in its query nothing there (w8-routine/589).
+	named := map[string]string{"web": text, "websecure": text, "plain HTTP to websecure": plainHTTPPage}
+	query := map[string]string{"websecure": forbiddenPage, "plain HTTP to websecure": plainHTTPPage}
 	for _, l := range e.listeners {
 		for _, row := range []struct{ request, want string }{
 			{"GET /\r\n", pages[l.name]},
 			{"GET / http/1.1\r\nHost: probe.onbex.co\r\n\r\n", pages[l.name]},
 			{"POST /\r\n", badRequestPage},
 			{"GET /%zz\r\n", badRequestPage},
+			{"GET /%e\r\n", pages[l.name]},
+			{"GET /a?b c\r\n", query[l.name]},
+			{"GET http://probe.onbex.co/a\r\n", named[l.name]},
+			{"GET http://probe.onbex.co \r\n", named[l.name]},
+			{"GET http://a..b/\r\n", badRequestPage},
 		} {
 			if answer, closed := rawExchange(t, l.addr, l.tls, row.request); answer != row.want || !closed {
 				t.Errorf("%s: %q: %q, closed %v; want %q alone and the connection closed", l.name, row.request, answer, closed, row.want)
