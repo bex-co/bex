@@ -528,8 +528,8 @@ type fileResponseWriter struct {
 	// body with the edge's empty 416 (serveObject).
 	refuseEmpty bool
 	// r, class and revalidated are the request, the file's compression and
-	// its edgeRevalidated, for the order of the answer's fields
-	// (listFileOrder).
+	// whether Render's edge has revalidated its copy (edgeCopy), for the
+	// order of the answer's fields (listFileOrder).
 	r           *http.Request
 	class       compression
 	revalidated bool

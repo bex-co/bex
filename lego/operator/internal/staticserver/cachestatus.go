@@ -28,9 +28,10 @@ import (
 // Every answer the static server sends reports how Render's CDN would have
 // answered it, in CF-Cache-Status (w4/m703, captured on Render's static sites
 // 2026-11-27): a published file reads MISS when this request fetched it from
-// the origin and HIT when it came from the pod's cache, but MISS to any request
-// with an Upgrade, "websocket" or another protocol, which Render's CDN never
-// answers from a stored copy (captured 2026-12-30, w8-routine/580); the empty
+// the origin or is the first for it under its host and path, which Render's CDN
+// stores each apart (edgeCopy), and HIT after that, but MISS to any request with
+// an Upgrade, "websocket" or another protocol, which the CDN never answers from
+// a stored copy (captured 2026-12-30, w8-routine/580); the empty
 // 200 for a path that is not UTF-8 or too long reads MISS (serveEmptyMiss); any
 // other answer to a GET or HEAD, a missing file's 404 (its 404.html page too),
 // a route redirect, an error and the suspended site's 503, reads BYPASS, but a
@@ -41,7 +42,7 @@ import (
 //
 // A revision's objects never change, so the cache never expires one, where
 // Render's CDN revalidates a file after 300 seconds and reports EXPIRED once;
-// only the spelling of its Cache-Control follows (edgeRevalidated). No answer
+// only the spelling of its Cache-Control follows (edgeCopyLife). No answer
 // carries the Age Render's HIT does either.
 
 // defaultCacheStatus is the status of an answer to method that is not a
@@ -53,8 +54,8 @@ func defaultCacheStatus(method string) string {
 	return "DYNAMIC"
 }
 
-// fileCacheStatus is a published file's status: MISS or HIT by whether it
-// came from the cache, whatever its Cache-Control says. Render's edge stores
+// fileCacheStatus is a published file's status: MISS or HIT by whether Render's
+// edge would have it stored, whatever its Cache-Control says. That edge stores
 // every file of a static site for 300 seconds, one under no-store, no-cache,
 // private or a zero lifetime too: 247 such files of 163 sites read MISS or
 // EXPIRED, then HIT, and none BYPASS (captured 2026-12-29, w8-routine/564).
@@ -64,7 +65,7 @@ func defaultCacheStatus(method string) string {
 // Accept-Encoding, a CDN-Cache-Control that forbids storing, and an expired
 // Expires unless the Cache-Control names a lifetime above zero. A HEAD, a 304
 // and a 206 read as the file they answer for.
-func fileCacheStatus(cached bool, hdr http.Header) string {
+func fileCacheStatus(stored bool, hdr http.Header) string {
 	ttl, status := cachepolicy.ResponseTTL(http.StatusOK, hdr)
 	if ttl <= 0 { // see whether anything but the Cache-Control opts it out
 		rest := maps.Clone(hdr)
@@ -74,7 +75,7 @@ func fileCacheStatus(cached bool, hdr http.Header) string {
 	if ttl <= 0 {
 		return status
 	}
-	if cached {
+	if stored {
 		return "HIT"
 	}
 	return "MISS"

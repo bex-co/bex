@@ -387,14 +387,10 @@ func TestPeersRouteByTheObjectAPathNames(t *testing.T) {
 		t.Fatal("no path splits its owners")
 	}
 	origin.objs[key(strings.TrimPrefix(p, "/"))] = Object{Body: []byte("f"), ContentType: "text/plain"}
-	for i, path := range []string{p, p + "%09", p + "%20", p + "%0a"} {
+	for _, path := range []string{p, p + "%09", p + "%20", p + "%0a"} {
 		res, body := getVia(t, pool[0], path, nil)
-		want := "HIT"
-		if i == 0 {
-			want = "MISS"
-		}
-		if res.StatusCode != http.StatusOK || string(body) != "f" || res.Header.Get("Cf-Cache-Status") != want {
-			t.Errorf("GET %s via replica 0 = %d %q %s, want 200 f %s", path, res.StatusCode, body, res.Header.Get("Cf-Cache-Status"), want)
+		if res.StatusCode != http.StatusOK || string(body) != "f" {
+			t.Errorf("GET %s via replica 0 = %d %q, want 200 f", path, res.StatusCode, body)
 		}
 	}
 	if n := origin.gets[key(strings.TrimPrefix(p, "/"))]; n != 1 {

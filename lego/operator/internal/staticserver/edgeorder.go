@@ -123,6 +123,7 @@ func listOwnOrder(hdr http.Header) {
 // the file's Cache-Control names: 57 files of eleven sites read HIT until 296
 // seconds after their MISS and EXPIRED from 304 on, those a header rule gives
 // max-age=86400 or 31536000 among them (captured 2026-12-29, w8-routine/559).
+// This server's copies never expire, and read HIT all along (cachestatus.go).
 const edgeCopyLife = 300 * time.Second
 
 // revalidatedCacheControl is how the list names the Cache-Control of a copy
@@ -133,17 +134,10 @@ const edgeCopyLife = 300 * time.Second
 // Traefik build's patch 0034).
 const revalidatedCacheControl = "cache-control"
 
-// edgeRevalidated reports whether Cloudflare would have revalidated a copy of
-// obj stored when this server fetched it. This server never expires its own,
-// which reads HIT all along (cachestatus.go).
-func edgeRevalidated(obj Object) bool {
-	return time.Since(time.Unix(0, obj.fetched)) >= edgeCopyLife
-}
-
 // listFileOrder lists the order of the answer with code to r for a file,
 // its 404.html page included, of compression class, which this server sent in
 // coding ("" for identity), as Cloudflare's cache writes it, from a copy it
-// has revalidated or not (edgeRevalidated):
+// has revalidated or not (edgeCopy):
 //
 //   - Cache-Control first, as revalidatedCacheControl on a stored copy it has
 //     revalidated. A stored copy (HIT) then reads its Age, and its

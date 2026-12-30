@@ -702,7 +702,8 @@ func (orderSite) Resolve(string) (staticserver.Site, bool) {
 // to the first HEAD of a path it names its body's Content-Length too, and to
 // the next none (w8-routine/556). A request with an Upgrade reads a stored file
 // as one just fetched, and port 80's redirect with no Vary and its length to
-// every HEAD (w8-routine/580). Opt-in: needs Docker.
+// every HEAD (w8-routine/580). A file reads MISS once under each host, port and
+// path the edge passes on (w8-routine/581). Opt-in: needs Docker.
 func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of a static site's answers on the deployed Traefik build")
@@ -812,6 +813,20 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		if !slices.Equal(got.names, row.want) || got.header.Get("Cf-Cache-Status") != row.status || got.header.Get("Content-Length") != row.length {
 			t.Errorf("%s: %s, cf-cache-status %q, Content-Length %q:\n got %q\nwant %s, %q, %q", row.what, got.status,
 				got.header.Get("Cf-Cache-Status"), got.header.Get("Content-Length"), got.names, row.status, row.length, row.want)
+		}
+	}
+
+	// The edge leaves a host's case and port 443 out, and a path's escapes in.
+	for i, row := range []struct{ host, path, status string }{
+		{"a.example", "/favicon.ico", "MISS"}, {"a.example", "/favicon.ico", "HIT"},
+		{"A.Example", "/favicon.ico", "HIT"}, {"a.example:443", "/favicon.ico", "HIT"},
+		{"a.example:8081", "/favicon.ico", "MISS"}, {"a.example:8081", "/favicon.ico", "HIT"},
+		{"a.example", "/%2Ffavicon.ico", "MISS"}, {"a.example", "/%2ffavicon.ico", "HIT"},
+		{"a.example", "//favicon%2Eico", "HIT"}, {"a.example", "/", "MISS"}, {"a.example", "/index.html", "MISS"},
+	} {
+		answers, _ := keepAliveExchange(t, tlsBase, "GET "+row.path+" HTTP/1.1\r\nHost: "+row.host+"\r\nConnection: close\r\n\r\n")
+		if len(answers) != 1 || answers[0].header.Get("Cf-Cache-Status") != row.status {
+			t.Errorf("#%d %s%s: %+v, want one answer that reads %s", i, row.host, row.path, answers, row.status)
 		}
 	}
 

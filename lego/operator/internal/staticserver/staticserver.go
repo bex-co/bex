@@ -141,11 +141,8 @@ type Object struct {
 	// object is fetched (w4/341); a cached object is hashed once for all its
 	// revalidations.
 	etag string
-	// fetched is when the store sent the object (UnixNano: every entry of
-	// the cache's index holds one), a cached one's age (edgeRevalidated).
-	fetched int64
 	// cached marks an object get read from the cache rather than fetched
-	// for this request (cachestatus.go). The cache never stores it set.
+	// for this request (edgeCopy). The cache never stores it set.
 	cached bool
 	// negative marks a cached confirmed miss. A revision prefix is immutable,
 	// so "this key does not exist" is as permanent as any object within the
@@ -317,9 +314,10 @@ type Handler struct {
 	// manifests, when set (UseManifests), has each revision's manifest read
 	// before its objects are asked of the store (manifest.go).
 	manifests bool
-	// missMarks are the missing paths whose next HEAD reads Render's
-	// origin's own answer (missmark.go).
-	missMarks *missMarks
+	// edgeCopies are the files Render's edge would hold a copy of
+	// (edgemarks.go), and missMarks the missing paths whose next HEAD reads
+	// Render's origin's own answer (missmark.go).
+	edgeCopies, missMarks *edgeMarks
 }
 
 // New builds a Handler over a Resolver and Origin. cacheBytes caps the in-memory
@@ -339,7 +337,8 @@ func New(resolver Resolver, origin Origin, cacheBytes int64) *Handler {
 		external:      newExternalProxy(netutil.UnsafeOriginIP),
 		streams:       newFetchGate(defaultMaxStreams, 0, defaultMaxSiteStreams),
 		clientStreams: newKeyedLimiter(defaultMaxClientStreams),
-		missMarks:     newMissMarks(maxMissMarks),
+		edgeCopies:    newEdgeMarks(maxEdgeCopies),
+		missMarks:     newEdgeMarks(maxMissMarks),
 	}
 }
 
@@ -641,7 +640,7 @@ func isExternalRewrite(act routeAction, target *url.URL) bool {
 // HEAD instead (takeMissMark).
 func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Site, requestPath string) {
 	noteOutcome(r, outcomeNotFound)
-	if h.takeMissMark(r, site, requestPath) {
+	if h.takeMissMark(r, site) {
 		serveMarkedHead(w, r)
 		return
 	}
@@ -800,7 +799,8 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	hdr := w.Header()
 	servedType := contentType(servedPath, obj.ContentType)
 	setFileHeaders(hdr, site, requestPath, servedType, obj)
-	hdr.Set(cachepolicy.StatusHeader, fileCacheStatus(obj.cached && r.Header.Get("Upgrade") == "", hdr))
+	stored, revalidated := h.edgeCopy(r, site, obj.cached)
+	hdr.Set(cachepolicy.StatusHeader, fileCacheStatus(stored, hdr))
 	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
 	class := encodingCandidate(hdr)
 
@@ -811,7 +811,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// (encodeBody only weakens it, which the weak comparison ignores), so this
 	// is the 304 http.ServeContent would answer below.
 	if inm := r.Header.Values("If-None-Match"); len(inm) > 0 && cachepolicy.NoneMatch(strings.Join(inm, ","), tag) {
-		writeNotModified(w, r, class, edgeRevalidated(obj))
+		writeNotModified(w, r, class, revalidated)
 		noteOutcome(r, outcomeNotModified)
 		return
 	}
@@ -857,7 +857,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 		content = body.reader()
 	}
 	fw := &fileResponseWriter{ResponseWriter: w, size: body.size(), etag: tag, lastModified: lastModified, cacheControl: hdr.Values("Cache-Control"), ranged: ranged, refuseEmpty: refuseEmpty,
-		r: r, class: class, revalidated: edgeRevalidated(obj)}
+		r: r, class: class, revalidated: revalidated}
 
 	// ServeContent serves byte ranges; HEAD gets headers only. The zero
 	// modtime keeps If-Modified-Since from ever answering 304, and
@@ -1210,7 +1210,6 @@ func (h *Handler) fetchKey(ctx context.Context, appID, key, ck string, size int6
 		}
 		// A streamed object caches its metadata only; its bytes stay in the
 		// store.
-		obj.fetched = time.Now().UnixNano()
 		h.cache.put(appID, ck, obj)
 		return obj, nil
 	})

@@ -17,7 +17,6 @@ limitations under the License.
 package staticserver
 
 import (
-	"hash/maphash"
 	"net/http"
 	"sync"
 
@@ -39,58 +38,16 @@ import (
 // only answers its next HEAD as its first.
 const maxMissMarks = 1 << 14
 
-// missMarks is the set of marked paths, by a hash of their cache keys, in a
-// ring of the order they were marked in.
-type missMarks struct {
-	mu   sync.Mutex
-	seed maphash.Seed
-	// slot is a marked hash's place in ring, and next the place the next
-	// mark overwrites.
-	slot map[uint64]int
-	ring []uint64
-	next int
-}
-
-func newMissMarks(n int) *missMarks {
-	return &missMarks{seed: maphash.MakeSeed(), slot: map[uint64]int{}, ring: make([]uint64, n)}
-}
-
-// mark marks key, overwriting the oldest mark once the ring is full.
-func (m *missMarks) mark(key string) {
-	k := maphash.String(m.seed, key)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, marked := m.slot[k]; marked {
-		return
-	}
-	if old := m.ring[m.next]; m.slot[old] == m.next {
-		delete(m.slot, old)
-	}
-	m.ring[m.next], m.slot[k] = k, m.next
-	m.next = (m.next + 1) % len(m.ring)
-}
-
-// take clears key's mark, and reports whether it had one.
-func (m *missMarks) take(key string) bool {
-	k := maphash.String(m.seed, key)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, marked := m.slot[k]; !marked {
-		return false
-	}
-	delete(m.slot, k)
-	return true
-}
-
-// takeMissMark reports whether r is a HEAD of a requestPath of site marked by
+// takeMissMark reports whether r is a HEAD of a missing path of site marked by
 // an answer since its last such HEAD, clearing the mark; any other request of
-// the missing path marks it, but one with an Upgrade, which Render's CDN does
-// not read (captured 2026-12-30, w8-routine/580).
-func (h *Handler) takeMissMark(r *http.Request, site Site, requestPath string) bool {
+// the path marks it, but one with an Upgrade, which Render's CDN does not read
+// (captured 2026-12-30, w8-routine/580). Each host has marks of its own
+// (edgeKey).
+func (h *Handler) takeMissMark(r *http.Request, site Site) bool {
 	if r.Header.Get("Upgrade") != "" {
 		return false
 	}
-	key := site.cacheKey(requestPath)
+	key := edgeKey(r, site)
 	if r.Method == http.MethodHead && h.missMarks.take(key) {
 		return true
 	}

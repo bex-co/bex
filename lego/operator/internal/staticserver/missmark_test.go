@@ -26,12 +26,12 @@ import (
 // clears its mark once, and once the ring is full a new mark overwrites the
 // oldest, but not a path's newer mark where a taken one stood.
 func TestMissMarksKeepTheNewestWithinTheirBound(t *testing.T) {
-	m := newMissMarks(3)
+	m := newEdgeMarks(3)
 	m.mark("a")
 	m.mark("b")
 	m.mark("b")
-	if len(m.slot) != 2 {
-		t.Fatalf("marked %d paths, want 2: b marked twice keeps one place", len(m.slot))
+	if len(m.marks) != 2 {
+		t.Fatalf("marked %d paths, want 2: b marked twice keeps one place", len(m.marks))
 	}
 	if !m.take("a") || m.take("a") {
 		t.Fatal("a take cleared no mark, or the same mark twice")
@@ -42,8 +42,8 @@ func TestMissMarksKeepTheNewestWithinTheirBound(t *testing.T) {
 	if !m.take("a") || m.take("b") || !m.take("c") || !m.take("d") {
 		t.Fatalf("want a, c and d marked and b overwritten")
 	}
-	if len(m.slot) != 0 {
-		t.Fatalf("%d marks left after taking every one", len(m.slot))
+	if len(m.marks) != 0 {
+		t.Fatalf("%d marks left after taking every one", len(m.marks))
 	}
 
 	// A flood of missing paths holds no more than the bound.
@@ -51,7 +51,7 @@ func TestMissMarksKeepTheNewestWithinTheirBound(t *testing.T) {
 	for i := range maxMissMarks + 100 {
 		do(h, http.MethodGet, fmt.Sprintf("/flood-%d", i))
 	}
-	if n := len(h.missMarks.slot); n != maxMissMarks {
+	if n := len(h.missMarks.marks); n != maxMissMarks {
 		t.Fatalf("a flood left %d marks, want the bound %d", n, maxMissMarks)
 	}
 }

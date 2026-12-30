@@ -29,8 +29,9 @@ import (
 )
 
 // w4/m703: every answer reads the CF-Cache-Status Render's static sites
-// report (captured 2026-11-27): a file MISS when this request fetched it and
-// HIT from the cache, HEAD, 304 and 206 as the file, and BYPASS for a missing
+// report (captured 2026-11-27): a file MISS when this request fetched it or is
+// the first for it at its path (w8-routine/581), and HIT after that, HEAD, 304
+// and 206 as the file, and BYPASS for a missing
 // file, the 404.html page, a route redirect and an error, but MISS for a HEAD
 // of a missing path answered since its last such HEAD (w8-routine/547);
 // DYNAMIC for any other method. A header rule naming the header changes
@@ -60,9 +61,11 @@ func TestEveryAnswerReadsRendersCacheStatus(t *testing.T) {
 	}{
 		{http.MethodGet, "/", nil, 200, "MISS"},
 		{http.MethodGet, "/", nil, 200, "HIT"},
-		{http.MethodHead, "/index.html", nil, 200, "HIT"},
+		{http.MethodHead, "/index.html", nil, 200, "MISS"},
+		{http.MethodGet, "/index.html", nil, 200, "HIT"},
 		{http.MethodHead, "/favicon.ico", nil, 200, "MISS"},
 		{http.MethodGet, "/favicon.ico", http.Header{"Range": {"bytes=0-3"}}, 206, "HIT"},
+		{http.MethodGet, "/app/deep/link", nil, 200, "MISS"},
 		{http.MethodGet, "/app/deep/link", nil, 200, "HIT"},
 		// w8-routine/580: Render's CDN answers no request with an Upgrade
 		// from its stored copy, which still answers the next.
@@ -107,7 +110,7 @@ func TestBareNotFoundAndSPAFallbackReadTheirStatus(t *testing.T) {
 		key("index.html"): {Body: []byte("<h1>home</h1>"), ContentType: "text/html"},
 	})
 	for i, tc := range []struct{ path, status string }{
-		{"/missing.png", "BYPASS"}, {"/deep/link", "MISS"}, {"/other/link", "HIT"},
+		{"/missing.png", "BYPASS"}, {"/deep/link", "MISS"}, {"/deep/link", "HIT"}, {"/other/link", "MISS"},
 	} {
 		if got := do(h, http.MethodGet, tc.path).Header().Get("Cf-Cache-Status"); got != tc.status {
 			t.Errorf("#%d %s: %q, want %s", i, tc.path, got, tc.status)
