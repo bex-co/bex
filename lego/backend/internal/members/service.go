@@ -1470,11 +1470,18 @@ func (s *Service) endTurnsWithoutCreate(ctx context.Context, workspaceID, subjec
 // durable row remains queued. A role changed again concurrently is safe: the
 // conditional acknowledgement cannot delete the newer desired role.
 func (s *Service) reconcileQueuedRole(ctx context.Context, tenantID, subject, role string) (pending bool, err error) {
-	if err := s.reconcileExactRole(ctx, tenantID, "user:"+subject, role); err != nil {
-		if saveErr := s.failQueuedRole(ctx, tenantID, subject, role, err); saveErr != nil {
-			return true, errors.Join(err, fmt.Errorf("record role reconciliation failure: %w", saveErr))
+	err = s.reconcileExactRole(ctx, tenantID, "user:"+subject, role)
+	return s.settleQueuedRole(ctx, tenantID, subject, role, err)
+}
+
+// settleQueuedRole acknowledges the outbox row when what it asked for is done,
+// and with a reconcileErr records the failure and leaves the row for a retry.
+func (s *Service) settleQueuedRole(ctx context.Context, tenantID, subject, role string, reconcileErr error) (pending bool, err error) {
+	if reconcileErr != nil {
+		if saveErr := s.failQueuedRole(ctx, tenantID, subject, role, reconcileErr); saveErr != nil {
+			return true, errors.Join(reconcileErr, fmt.Errorf("record role reconciliation failure: %w", saveErr))
 		}
-		return true, err
+		return true, reconcileErr
 	}
 	if err := s.completeQueuedRole(ctx, tenantID, subject, role); err != nil {
 		return true, err
@@ -1533,6 +1540,11 @@ func (s *Service) logQueuedRoleFailure(ctx context.Context, tenantID, subject, r
 // ReconcilePendingRoles claims and repairs one bounded batch of durable role
 // intents. Claim leases plus conditional acknowledgement make this safe across
 // multiple bex-api replicas and crashes between the OpenFGA write and DB ack.
+//
+// A repaired role ends the turns it may not start, as ChangeRole does, and the
+// row is acknowledged only after that, so a failure to end them is retried with
+// it. A row does not say what the role was before, and need not: a member whose
+// role could start no turn has none running.
 func (s *Service) reconcilePendingRoles(ctx context.Context, limit int) error {
 	queue, ok := s.Store.(RoleReconciliationStore)
 	if !ok {
@@ -1543,7 +1555,11 @@ func (s *Service) reconcilePendingRoles(ctx context.Context, limit int) error {
 		return err
 	}
 	for _, row := range rows {
-		if _, err := s.reconcileQueuedRole(ctx, row.TenantID, row.Subject, row.Role); err != nil {
+		err := s.reconcileExactRole(ctx, row.TenantID, "user:"+row.Subject, row.Role)
+		if err == nil {
+			err = s.endTurnsWithoutCreate(ctx, row.TenantID, row.Subject, row.Role)
+		}
+		if _, err = s.settleQueuedRole(ctx, row.TenantID, row.Subject, row.Role, err); err != nil {
 			log.Printf("members: queued role reconciliation %s/%s=%s: %v", row.TenantID, row.Subject, row.Role, err)
 			if errors.Is(err, context.Canceled) {
 				return err

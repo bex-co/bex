@@ -1042,6 +1042,86 @@ func TestChangeRoleRetriesAFailedEndOfTurns(t *testing.T) {
 	}
 }
 
+// A role the background repair applies ends the same turns ChangeRole would
+// have, once it has settled: those of a member whose new role may start none.
+func TestTheRoleRepairEndsTheTurnsAMemberMayNoLongerStart(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		ends     bool
+	}{
+		{"developer", "contributor", true},
+		{"admin", "billing", true},
+		{"admin", "developer", false},
+		{"viewer", "developer", false},
+		{"developer", "admin", false},
+	} {
+		t.Run(tc.from+" to "+tc.to, func(t *testing.T) {
+			s, st, g, sessions := roleChangeLeftToTheRepair(t, tc.from, tc.to)
+			settled := false
+			sessions.onEnd = func() {
+				settled = !g.tuples[key(tc.from, "tea-1", "user:bob")] && g.tuples[key(tc.to, "tea-1", "user:bob")]
+			}
+			if err := s.reconcilePendingRoles(context.Background(), 100); err != nil {
+				t.Fatal(err)
+			}
+			if !g.tuples[key(tc.to, "tea-1", "user:bob")] || len(st.queued) != 0 {
+				t.Fatalf("the repair did not settle the role: tuples %v, queued %v", g.tuples, st.queued)
+			}
+			var want [][]string
+			if tc.ends {
+				want = [][]string{{"bob"}}
+			}
+			if !reflect.DeepEqual(sessions.starters, want) || settled != tc.ends {
+				t.Errorf("turns ended for %v (role settled %v), want %v", sessions.starters, settled, want)
+			}
+		})
+	}
+}
+
+// The repair keeps its row until the turns have ended too.
+func TestTheRoleRepairRetriesAFailedEndOfTurns(t *testing.T) {
+	s, st, _, sessions := roleChangeLeftToTheRepair(t, "developer", "viewer")
+	sessions.endErr = errors.New("database unavailable")
+	if err := s.reconcilePendingRoles(context.Background(), 100); err != nil {
+		t.Fatal(err)
+	}
+	if row := st.queued[roleQueueKey("tea-1", "bob")]; row.Role != "viewer" || row.Attempts != 2 {
+		t.Fatalf("queued = %+v, want bob's viewer row kept with both failures counted", st.queued)
+	}
+	sessions.endErr = nil
+	if err := s.reconcilePendingRoles(context.Background(), 100); err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{"bob"}, {"bob"}}; !reflect.DeepEqual(sessions.starters, want) || len(st.queued) != 0 {
+		t.Fatalf("turns ended for %v with %v still queued, want %v and nothing queued", sessions.starters, st.queued, want)
+	}
+}
+
+// roleChangeLeftToTheRepair changes bob's role while OpenFGA refuses the write,
+// which leaves the committed role queued and every turn running, then lets
+// OpenFGA recover.
+func roleChangeLeftToTheRepair(t *testing.T, from, to string) (*Service, *queuedFakeStore, *fakeGranter, *recordingSessions) {
+	t.Helper()
+	st := newQueuedFakeStore(store.PlanScale)
+	st.seedMember("admin-1", "admin")
+	st.seedMember("bob", from)
+	g := newFakeGranter()
+	g.tuples[key(core.RelCanManage, "tea-1", "user:admin-1")] = true // caller authorization
+	g.tuples[key(from, "tea-1", "user:bob")] = true
+	g.revokeErr = errors.New("openfga unavailable")
+	s := svc(st, g, nil, g)
+	sessions := &recordingSessions{g: g, st: st.fakeStore}
+	s.Sessions = sessions
+	if _, err := s.ChangeRole(ctxWith("admin-1"), "tea-1", "bob", to); err == nil {
+		t.Fatal("a role change OpenFGA refused was reported as done")
+	}
+	if len(st.queued) != 1 || len(sessions.starters) != 0 {
+		t.Fatalf("after the refused write: queued %v, turns ended for %v; want one queued role and none", st.queued, sessions.starters)
+	}
+	g.revokeErr = nil
+	return s, st, g, sessions
+}
+
 // TestPendingRoleReconciliationRefusesCallerCanManage pins round-19 #3's veto:
 // while the CALLER's own role intent has not converged into OpenFGA (the row is
 // committed, the stale higher tuple still answers fresh checks), the members
@@ -1091,6 +1171,8 @@ func TestAcceptedInviteRetainsDurableRoleRepairUntilOpenFGASucceeds(t *testing.T
 	g.tuples[key("admin", "tea-1", "user:bob")] = true
 	g.revokeErr = errors.New("openfga unavailable")
 	s := svc(st, g, nil, g)
+	sessions := &recordingSessions{g: g, st: st.fakeStore}
+	s.Sessions = sessions
 
 	view, err := s.AcceptInvite(ctxAs("bob", "bob@example.com"), InviteRef{Token: "redeem-me"})
 	if err != nil {
@@ -1118,6 +1200,9 @@ func TestAcceptedInviteRetainsDurableRoleRepairUntilOpenFGASucceeds(t *testing.T
 	}
 	if !g.tuples[key("developer", "tea-1", "user:bob")] {
 		t.Fatal("desired developer role missing after durable reconciliation")
+	}
+	if len(sessions.starters) != 0 {
+		t.Fatalf("an accepted invite ended the turns of %v", sessions.starters)
 	}
 }
 
