@@ -183,13 +183,17 @@ func TestPGCronRunsBetweenRebuildsTheRunsALogWindowHolds(t *testing.T) {
 	if err := s.InsertServiceEventFacts(ctx, facts); err != nil {
 		t.Fatalf("insert facts: %v", err)
 	}
-	between := func(since, end time.Time, forward bool, limit int) []appv1alpha1.CronRun {
+	search := func(since, end time.Time, forward bool, limit int, dropped CronRunLinesDropped) []appv1alpha1.CronRun {
 		t.Helper()
-		got, err := s.CronRunsBetween(ctx, appID, since, end, forward, limit)
+		got, err := s.CronRunsBetween(ctx, appID, since, end, forward, limit, dropped)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
+	}
+	between := func(since, end time.Time, forward bool, limit int) []appv1alpha1.CronRun {
+		t.Helper()
+		return search(since, end, forward, limit, CronRunLinesDropped{})
 	}
 	names := func(runs []appv1alpha1.CronRun) []string {
 		out := make([]string, len(runs))
@@ -201,10 +205,11 @@ func TestPGCronRunsBetweenRebuildsTheRunsALogWindowHolds(t *testing.T) {
 
 	// Each run comes back as status carried it, but for what its facts do not
 	// keep: a run let go of before its end has no status, and the memory limit
-	// an OOM-killed run names is not read.
-	want := slices.Clone(runs)
+	// an OOM-killed run names is not read. The run that never started writes no
+	// line, so it is not among them.
+	want := slices.Delete(slices.Clone(runs), 3, 4)
 	want[2].Status = ""
-	want[4].MemoryLimit = ""
+	want[3].MemoryLimit = ""
 	got := between(hour.Add(-time.Hour), time.Time{}, true, 100)
 	if len(got) != len(want) {
 		t.Fatalf("the hour's runs = %v, want %v", names(got), names(want))
@@ -228,6 +233,28 @@ func TestPGCronRunsBetweenRebuildsTheRunsALogWindowHolds(t *testing.T) {
 		for _, forward := range []bool{true, false} {
 			if got := names(between(hour.Add(c.since), hour.Add(c.end), forward, 100)); !slices.Equal(got, c.want) {
 				t.Errorf("%s, forward %v = %v, want %v", c.name, forward, got, c.want)
+			}
+		}
+	}
+	// The runs whose every line in the window the read's filters drop stay away
+	// (w3-routine/341).
+	for _, c := range []struct {
+		name    string
+		dropped CronRunLinesDropped
+		want    []string
+	}{
+		{"every ending", CronRunLinesDropped{Endings: []string{appv1alpha1.CronRunSucceeded, appv1alpha1.CronRunFailed, appv1alpha1.CronRunCanceled}, ExitCodes: []int32{3}},
+			[]string{"web-29960000", "web-29960001", "web-29960002", "web-29960004"}},
+		{"all but the failures", CronRunLinesDropped{Starts: true, Endings: []string{appv1alpha1.CronRunSucceeded, appv1alpha1.CronRunCanceled}},
+			[]string{"web-29960001", "web-29960004"}},
+		{"all but the failures that name no exit status", CronRunLinesDropped{Starts: true, Endings: []string{appv1alpha1.CronRunSucceeded, appv1alpha1.CronRunCanceled}, ExitCodes: []int32{3}},
+			[]string{"web-29960004"}},
+		{"all but an exit with status 3", CronRunLinesDropped{Starts: true, Endings: []string{appv1alpha1.CronRunSucceeded, appv1alpha1.CronRunFailed, appv1alpha1.CronRunCanceled}, ExitCodes: []int32{1, 2, 137}},
+			[]string{"web-29960001"}},
+	} {
+		for _, forward := range []bool{true, false} {
+			if got := names(search(hour.Add(-time.Hour), time.Time{}, forward, 100, c.dropped)); !slices.Equal(got, c.want) {
+				t.Errorf("%s dropped, forward %v = %v, want %v", c.name, forward, got, c.want)
 			}
 		}
 	}
@@ -345,7 +372,7 @@ func TestPGTouchingCronRunsAreListedInTheOrderTheyRan(t *testing.T) {
 			// The runs read back from their facts carry the moments the operator
 			// recorded, and the times the runs list and the meter read.
 			recorded := []appv1alpha1.CronRun{first, second}
-			got, err := s.CronRunsBetween(ctx, appID, base, time.Time{}, true, 100)
+			got, err := s.CronRunsBetween(ctx, appID, base, time.Time{}, true, 100, CronRunLinesDropped{})
 			if err != nil || len(got) != 2 {
 				t.Fatalf("runs read back = %+v (%v), want two", got, err)
 			}

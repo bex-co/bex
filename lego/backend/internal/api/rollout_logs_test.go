@@ -328,7 +328,7 @@ func (f *letGoCronRuns) CronRunRecord(context.Context, string, string) (store.Cr
 	return store.CronRunRecord{}, false, nil
 }
 
-func (f *letGoCronRuns) CronRunsBetween(_ context.Context, appID string, _, _ time.Time, _ bool, _ int) ([]appv1alpha1.CronRun, error) {
+func (f *letGoCronRuns) CronRunsBetween(_ context.Context, appID string, _, _ time.Time, _ bool, _ int, _ store.CronRunLinesDropped) ([]appv1alpha1.CronRun, error) {
 	f.asked = append(f.asked, appID)
 	if appID != f.appID {
 		return nil, nil

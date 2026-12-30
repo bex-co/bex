@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +40,7 @@ import (
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w6/m1166: Render's read of a web service answers its rollout's lines,
@@ -738,7 +740,9 @@ func TestACronRunsEndingNamesHowItEnded(t *testing.T) {
 // their run lines from the runs' facts, as Render's log carries every run's
 // for as long as it keeps the logs. The source is asked for the read's own
 // window, direction and limit; a run both name reads its lines once, from
-// status; a source that fails reads status alone.
+// status; a source that fails reads status alone. It is also told the lines the
+// read's filters drop, and is asked nothing when they drop them all
+// (w3-routine/341).
 func TestACronJobsLetGoRunsReadTheirLines(t *testing.T) {
 	base := time.Date(2026, 12, 24, 17, 0, 0, 0, time.UTC)
 	app, _ := cronApp(base)
@@ -755,14 +759,15 @@ func TestACronJobsLetGoRunsReadTheirLines(t *testing.T) {
 		since, end time.Time
 		forward    bool
 		limit      int
+		dropped    store.CronRunLinesDropped
 	}
 	var calls []call
 	var sourceErr error
 	svc := newService(nil, app)
 	loki := newFrontendLoki(t)
 	svc.History = NewLokiSource(loki.srv.URL, loki.srv.Client())
-	svc.CronRuns = func(_ context.Context, resource string, since, end time.Time, forward bool, limit int) ([]appv1alpha1.CronRun, error) {
-		calls = append(calls, call{resource, since, end, forward, limit})
+	svc.CronRuns = func(_ context.Context, resource string, since, end time.Time, forward bool, limit int, dropped store.CronRunLinesDropped) ([]appv1alpha1.CronRun, error) {
+		calls = append(calls, call{resource, since, end, forward, limit, dropped})
 		if sourceErr != nil {
 			return nil, sourceErr
 		}
@@ -779,12 +784,24 @@ func TestACronJobsLetGoRunsReadTheirLines(t *testing.T) {
 	if got := read(yesterday, yesterdayEnd, url.Values{"instance": {""}}); !slices.Equal(got, want) {
 		t.Fatalf("the day before's instance= = %q\nwant the let-go runs' lines %q", got, want)
 	}
-	if len(calls) != 1 || calls[0].resource != cronLinesRes || !calls[0].since.Equal(yesterday) || !calls[0].end.Equal(yesterdayEnd) || !calls[0].forward || calls[0].limit < 100 {
+	if len(calls) != 1 || calls[0].resource != cronLinesRes || !calls[0].since.Equal(yesterday) || !calls[0].end.Equal(yesterdayEnd) || !calls[0].forward || calls[0].limit < 100 || !reflect.DeepEqual(calls[0].dropped, store.CronRunLinesDropped{}) {
 		t.Errorf("the source was asked %+v, want the read's resource, window, direction and limit once", calls)
 	}
 	calls = nil
 	if got := read(yesterday, yesterdayEnd, url.Values{"instance": {""}, "direction": {"backward"}}); len(got) != len(want) || len(calls) != 1 || calls[0].forward {
 		t.Errorf("a backward read = %q, asking %+v; want the same lines, the source asked for the newest", got, calls)
+	}
+
+	calls = nil
+	failed := store.CronRunLinesDropped{Starts: true, Endings: []string{appv1alpha1.CronRunSucceeded, appv1alpha1.CronRunCanceled}}
+	if got := read(yesterday, yesterdayEnd, url.Values{"instance": {""}, "text": {"Failed"}}); !slices.Equal(got, want[3:]) || len(calls) != 1 || !reflect.DeepEqual(calls[0].dropped, failed) {
+		t.Errorf("a search for Failed = %q, asking %+v\nwant %q, asking once for the failures alone", got, calls, want[3:])
+	}
+	calls = nil
+	for _, filters := range []url.Values{{"instance": {""}, "text": {"disk full"}}, {"instance": {""}, "level": {"error"}}} {
+		if got := read(yesterday, yesterdayEnd, filters); len(got) != 0 || len(calls) != 0 {
+			t.Errorf("%v, which no run line matches = %q, asking %+v; want none and no read of the source", filters, got, calls)
+		}
 	}
 
 	// Status's runs read their lines once, beside none of the day before's.
@@ -800,6 +817,106 @@ func TestACronJobsLetGoRunsReadTheirLines(t *testing.T) {
 	}
 	if got := read(yesterday, yesterdayEnd, url.Values{"instance": {""}}); len(got) != 0 {
 		t.Errorf("a failing source's day before = %q, want none", got)
+	}
+}
+
+// What a read tells the source its filters drop is what they drop of the lines
+// its runs would write, however a run ended (w3-routine/341).
+func TestTheRunLinesAReadDropsAreTheOnesItsFiltersDrop(t *testing.T) {
+	started := time.Date(2026, 12, 30, 17, 0, 0, 0, time.UTC)
+	var runs []appv1alpha1.CronRun
+	add := func(status, reason string, code *int32) {
+		runs = append(runs, appv1alpha1.CronRun{Name: "job-1", Status: status, FailureReason: reason, ExitCode: code,
+			StartedAt: started.Format(time.RFC3339), FinishedAt: started.Add(time.Minute).Format(time.RFC3339)})
+	}
+	add(appv1alpha1.CronRunSucceeded, "", nil)
+	add(appv1alpha1.CronRunCanceled, "", nil)
+	for _, reason := range []string{"", appv1alpha1.CronRunReasonNonZeroExit, appv1alpha1.CronRunReasonOOMKilled, appv1alpha1.CronRunReasonEvicted,
+		appv1alpha1.CronRunReasonDeadlineExceeded, appv1alpha1.CronRunReasonImagePullFailed} {
+		add(appv1alpha1.CronRunFailed, reason, nil)
+		for _, code := range []int32{0, 1, 3, 13, 137, 255} {
+			add(appv1alpha1.CronRunFailed, reason, &code)
+		}
+	}
+	for _, q := range []LogQuery{
+		{},
+		{Search: []string{"started"}},
+		{Search: []string{"finished"}},
+		{Search: []string{"failed"}},
+		{Search: []string{"/run failed$/"}},
+		{Search: []string{"exited with status 3"}},
+		{Search: []string{"/status 1/", "canceled"}},
+		{Search: []string{"nothing a run writes"}},
+		{Level: []string{"error"}},
+		{Level: []string{"error"}, negated: []string{LabelLevel}},
+	} {
+		q, narrates := q.normalized().narrating()
+		if !narrates {
+			t.Fatalf("%q %q narrates no line", q.Search, q.Level)
+		}
+		dropped, keeps := q.cronRunLinesDropped()
+		kept := false
+		for _, run := range runs {
+			lines := cronRunLines([]appv1alpha1.CronRun{run})
+			if len(lines) != 2 {
+				t.Fatalf("%+v writes %d lines, want its start and its ending", run, len(lines))
+			}
+			ending := slices.Contains(dropped.Endings, run.Status)
+			if run.FailureReason == appv1alpha1.CronRunReasonNonZeroExit && run.ExitCode != nil {
+				ending = slices.Contains(dropped.ExitCodes, *run.ExitCode)
+			}
+			for i, told := range []bool{dropped.Starts, ending} {
+				keep := q.keepFilters(lines[i])
+				kept = kept || keep
+				if keep == told {
+					t.Errorf("%q %q: %q is kept %v, and the source is told it is dropped %v", q.Search, q.Level, lines[i].Message, keep, told)
+				}
+			}
+		}
+		if keeps != kept {
+			t.Errorf("%q %q keeps a run line %v, reported %v", q.Search, q.Level, kept, keeps)
+		}
+	}
+}
+
+// A search of an app's lines whose scan runs out of time still reads the run
+// lines of the part it covered, so following its pages finds each once
+// (w3-routine/341).
+func TestASearchCutShortKeepsItsRunLines(t *testing.T) {
+	base := time.Date(2026, 12, 24, 17, 0, 0, 0, time.UTC)
+	app, _ := cronApp(base)
+	svc := newService(nil, app)
+	since, end := base.Add(-time.Minute), base.Add(10*time.Minute)
+	edge := base.Add(90 * time.Second) // after the second run ended
+	svc.History = func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+		if q.Since.Before(edge) && q.End.After(edge) {
+			return nil, &ScanIncompleteError{ScannedTo: edge}
+		}
+		return nil, nil
+	}
+	for _, direction := range []string{DirectionForward, DirectionBackward} {
+		q := LogQuery{Types: []string{LogTypeApp}, Search: []string{"cron job run"}, Direction: direction, Since: since, End: end}
+		var got []string
+		pages := 0
+		for more := true; more && pages < 5; pages++ {
+			page, err := svc.queryLogPage(context.Background(), []string{cronLinesRes}, q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range page.Entries {
+				got = append(got, e.Message)
+			}
+			more = page.HasMore
+			q.Since, _ = time.Parse(time.RFC3339Nano, page.NextStartTime)
+			q.End, _ = time.Parse(time.RFC3339Nano, page.NextEndTime)
+		}
+		want := []string{rendersRunStarted, rendersRunSucceeded, rendersRunStarted, runFailedLine, rendersRunStarted}
+		if direction == DirectionBackward {
+			slices.Reverse(want)
+		}
+		if !slices.Equal(got, want) || pages != 2 {
+			t.Errorf("%s: %d pages read %q\nwant two reading %q", direction, pages, got, want)
+		}
 	}
 }
 

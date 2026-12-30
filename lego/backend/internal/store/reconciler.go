@@ -1050,15 +1050,8 @@ func cronRunFactsWithImage(appID string, run appv1alpha1.CronRun, defaultImage s
 	if !ok {
 		return facts
 	}
-	status := ""
-	switch run.Status {
-	case appv1alpha1.CronRunSucceeded:
-		status = EventStatusSucceeded
-	case appv1alpha1.CronRunFailed:
-		status = EventStatusFailed
-	case appv1alpha1.CronRunCanceled:
-		status = EventStatusCanceled
-	default:
+	status := cronRunFactStatus(run.Status)
+	if status == "" {
 		return facts
 	}
 	ended := ServiceEventFact{

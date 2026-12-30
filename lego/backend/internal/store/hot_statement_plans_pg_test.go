@@ -57,7 +57,9 @@ func (n planNode) walk(visit func(planNode)) {
 // disk meter's cursor all of usage_hourly (w22/109), the quarantine pass every
 // pending row to move the few with an expired attempt (w22/110), and the
 // coverage reads every workspace's month of evidence or every window of the
-// last 49 hours against every stream (w22/107). A small table makes a
+// last 49 hours against every stream (w22/107). So does a read of a cron job's
+// run lines, which a wrong guess of how many runs touch would have read every
+// run fact twice for (w3-routine/341). A small table makes a
 // sequential scan the right choice, so the tables are seeded the way
 // production's are skewed and analyzed first: one workspace holds nearly every
 // recorded model request, inventory holds weeks of five-minute buckets,
@@ -211,8 +213,19 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			coverageServices, from, to)
 	}
 	coverageHealth(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), coverageClosed.Add(-60*time.Hour))
+	// A week of a cron job that runs every minute.
+	cronFrom := inventoryFrom
+	cronJob, err := s.CreateApp(ctx, App{TenantID: busy.ID, Name: "plans-cron", Image: "nginx:1", Branch: "main", Port: 80, Replicas: 1, Tier: "starter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO service_event_facts (source_key, app_id, fact_type, at, status)
+		SELECT 'cron:' || $2::text || ':job-' || m || f.phase, $2, f.fact_type, $1::timestamptz + (m + f.after) * interval '1 minute', f.status
+		FROM generate_series(1, 7*24*60) m,
+		     (VALUES (':started', 'cron_job_run_started', 0, ''), (':ended', 'cron_job_run_ended', 1, 'succeeded')) f(phase, fact_type, after, status)`,
+		cronFrom, cronJob.ID)
 	exec(`ANALYZE agent_sessions, agent_model_usage_events, product_inventory_batches, usage_hourly, usage_monthly,
-		usage_source_streams, usage_source_health`)
+		usage_source_streams, usage_source_health, service_event_facts`)
 	coverageHealth(coverageClosed.Add(-60*time.Hour), coverageClosed)
 	sweepMonth := literals(inventoryFrom.AddDate(0, 2, 0).Format(time.RFC3339), inventoryFrom.AddDate(0, 2, 19).Format(time.RFC3339))
 	// The emitter's outbox metrics an hour after the last seeded window, with
@@ -328,6 +341,16 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			args:     fleetCoverage,
 			lookups:  []indexLookup{{"usage_source_health", "usage_source_health_window_idx", "window_start"}},
 			unsorted: true,
+		},
+		{
+			// A search of a cron job's log for the runs that failed.
+			name: "cron_run_lines", types: "text, timestamptz, timestamptz, bigint, boolean, text[], integer[]", sql: cronRunsBetweenNewestFirst,
+			args: literals(cronJob.ID, cronFrom.Format(time.RFC3339), cronFrom.AddDate(0, 0, 7).Format(time.RFC3339), "101", "true", "{succeeded,canceled}", "{}"),
+			lookups: []indexLookup{
+				{"service_event_facts", "service_event_facts_app_at_idx", "app_id"},
+				{"service_event_facts", "service_event_facts_pkey", "source_key"},
+			},
+			boundedSubplans: "each ending the read keeps looks up its run's start by primary key, and the read stops at its limit of them",
 		},
 	} {
 		prepared, executed := c.name, c.name

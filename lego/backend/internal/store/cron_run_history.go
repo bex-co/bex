@@ -57,9 +57,21 @@ type CronRunHistory interface {
 	// started or finished line falls in a log read's window [since, end] (a
 	// zero end is open): those of the oldest limit of these lines when forward,
 	// else of the newest, and maybe a few runs beside them, so the caller judges
-	// each line by its window. A log read writes the run lines of the runs
-	// status has let go of from these (w6/393).
-	CronRunsBetween(ctx context.Context, appID string, since, end time.Time, forward bool, limit int) ([]appv1alpha1.CronRun, error)
+	// each line by its window. The limit counts the lines dropped leaves alone,
+	// so a search's page is short only when its window has no more. A run that
+	// never started writes no line and is not among them. A log read writes the
+	// run lines of the runs status has let go of from these (w6/393).
+	CronRunsBetween(ctx context.Context, appID string, since, end time.Time, forward bool, limit int, dropped CronRunLinesDropped) ([]appv1alpha1.CronRun, error)
+}
+
+// CronRunLinesDropped names the run lines a log read's filters drop, by the
+// fact each is written from (w3-routine/341). The zero value drops none.
+type CronRunLinesDropped struct {
+	Starts bool
+	// Endings are run statuses, as status.runs names them. A failure whose line
+	// names its exit status goes by ExitCodes instead.
+	Endings   []string
+	ExitCodes []int32
 }
 
 // CronRunsOldestFirst is a copy of a cron job's runs in the order they ran. No
@@ -162,14 +174,21 @@ LIMIT 1`
 // cronRunsBetweenFormat reads the run facts whose log line can fall in a read's
 // window [$2, $3] by the app_at index, $4 of them and a few more from the end
 // %[1]s orders first, then each one's run whole, its two facts by primary key,
-// so a run with one fact outside the window still reads both. The log read
-// places the lines (cronRunLines, lego/backend/internal/logs) and keeps those
-// in its window. A line can be held to the close of its fact's second, a start
-// by the ending of another run in it, so a fact a second before the window opens
-// can still write a line in it. The few more, past any one second's facts at
-// each end, make up for those that do not and bring the ending that holds a
-// start the limit falls on. The open upper bound is 'infinity' rather than an
-// OR, which a generic plan would keep as a filter instead of an index bound.
+// so a run with one fact outside the window still reads both. A fact counts
+// only when it writes a line the read keeps: not one its filters drop ($5 to
+// $7, CronRunLinesDropped), nor the ending of a run that never started.
+//
+// The log read places the lines (cronRunLines, lego/backend/internal/logs) and
+// keeps those in its window. A line can be held to the close of its fact's
+// second, a start by the ending of another run in it, so a fact a second before
+// the window opens can still write a line in it, and each run comes with those
+// that ended in the second it started in. The few more, past any one second's
+// facts at each end, make up for the facts whose line falls outside.
+//
+// The open upper bound is 'infinity' rather than an OR, which a generic plan
+// would keep as a filter instead of an index bound. Each lookup of one fact is a
+// scalar subquery or a LATERAL with a LIMIT, never a join the planner may read
+// the whole table for.
 const cronRunsBetweenFormat = `
 WITH hit AS MATERIALIZED (
   SELECT f.source_key, f.fact_type
@@ -177,17 +196,39 @@ WITH hit AS MATERIALIZED (
   WHERE f.app_id = $1
     AND f.fact_type IN ('` + string(EventFactCronRunStarted) + `', '` + string(EventFactCronRunEnded) + `')
     AND f.at >= $2::timestamptz - interval '1 second' AND f.at <= COALESCE($3::timestamptz, 'infinity')
+    AND CASE
+      WHEN f.fact_type = '` + string(EventFactCronRunStarted) + `' THEN NOT $5::boolean
+      WHEN f.reason_code = '` + EventReasonNonZeroExit + `' AND f.exit_code IS NOT NULL THEN f.exit_code <> ALL($7::integer[])
+      ELSE f.status <> ALL($6::text[])
+    END
+    AND (f.fact_type = '` + string(EventFactCronRunStarted) + `' OR (
+      SELECT TRUE FROM service_event_facts s
+      WHERE s.source_key = left(f.source_key, -length(':` + cronRunEnded + `')) || ':` + cronRunStarted + `'))
   ORDER BY f.at %[1]s, f.source_key %[1]s
   LIMIT $4 + 8
-), run AS (
+), counted AS (
   SELECT DISTINCT left(h.source_key, -length(CASE h.fact_type
     WHEN '` + string(EventFactCronRunStarted) + `' THEN ':` + cronRunStarted + `' ELSE ':` + cronRunEnded + `' END)) AS key
   FROM hit h
+), run AS (
+  SELECT key FROM counted
+  UNION
+  SELECT left(b.source_key, -length(':` + cronRunEnded + `'))
+  FROM counted c
+  CROSS JOIN LATERAL (
+    SELECT date_trunc('second', f.at) AS second FROM service_event_facts f WHERE f.source_key = c.key || ':` + cronRunStarted + `' LIMIT 1
+  ) s
+  CROSS JOIN LATERAL (
+    SELECT f.source_key FROM service_event_facts f
+    WHERE f.app_id = $1 AND f.fact_type = '` + string(EventFactCronRunEnded) + `'
+      AND f.at >= s.second AND f.at < s.second + interval '1 second'
+    LIMIT 8
+  ) b
 )
 SELECT r.key, s.at, e.at, e.container_started_at, COALESCE(e.status, ''), COALESCE(e.reason_code, ''), e.exit_code
 FROM run r
-LEFT JOIN service_event_facts s ON s.source_key = r.key || ':` + cronRunStarted + `'
-LEFT JOIN service_event_facts e ON e.source_key = r.key || ':` + cronRunEnded + `'
+LEFT JOIN LATERAL (SELECT f.at FROM service_event_facts f WHERE f.source_key = r.key || ':` + cronRunStarted + `' LIMIT 1) s ON TRUE
+LEFT JOIN LATERAL (SELECT f.* FROM service_event_facts f WHERE f.source_key = r.key || ':` + cronRunEnded + `' LIMIT 1) e ON TRUE
 ORDER BY COALESCE(s.at, e.at), r.key`
 
 var (
@@ -195,7 +236,7 @@ var (
 	cronRunsBetweenOldestFirst = fmt.Sprintf(cronRunsBetweenFormat, "ASC")
 )
 
-func (s *PGStore) CronRunsBetween(ctx context.Context, appID string, since, end time.Time, forward bool, limit int) ([]appv1alpha1.CronRun, error) {
+func (s *PGStore) CronRunsBetween(ctx context.Context, appID string, since, end time.Time, forward bool, limit int, dropped CronRunLinesDropped) ([]appv1alpha1.CronRun, error) {
 	if limit < 1 {
 		return nil, nil
 	}
@@ -207,7 +248,12 @@ func (s *PGStore) CronRunsBetween(ctx context.Context, appID string, since, end 
 	if !end.IsZero() {
 		upper = &end
 	}
-	rows, err := s.Pool.Query(ctx, query, appID, since, upper, limit)
+	// Never nil: x <> ALL(NULL) is NULL, which would drop every fact.
+	endings := make([]string, 0, len(dropped.Endings))
+	for _, status := range dropped.Endings {
+		endings = append(endings, cronRunFactStatus(status))
+	}
+	rows, err := s.Pool.Query(ctx, query, appID, since, upper, limit, dropped.Starts, endings, append([]int32{}, dropped.ExitCodes...))
 	if err != nil {
 		return nil, fmt.Errorf("cron runs of %s in [%s, %s]: %w", appID, since, end, err)
 	}
@@ -248,6 +294,20 @@ func cronRunStatus(status string) string {
 		return appv1alpha1.CronRunFailed
 	case EventStatusCanceled:
 		return appv1alpha1.CronRunCanceled
+	}
+	return ""
+}
+
+// cronRunFactStatus is a run status as its cron_job_run_ended fact records it;
+// "" for a run that has not ended.
+func cronRunFactStatus(status string) string {
+	switch status {
+	case appv1alpha1.CronRunSucceeded:
+		return EventStatusSucceeded
+	case appv1alpha1.CronRunFailed:
+		return EventStatusFailed
+	case appv1alpha1.CronRunCanceled:
+		return EventStatusCanceled
 	}
 	return ""
 }

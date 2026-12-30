@@ -1519,20 +1519,29 @@ func (q LogQuery) storeReads() []LogQuery {
 	return []LogQuery{build, rest}
 }
 
-// queryHistory is one durable-store read of an App's lines, with a build
-// read's platform progress lines (synthesizeProgress). A build type beside app
-// or request types is read as storeReads' parts, at once, each to q's limit,
-// merged in time order and cut to the limit, as queryLogPage merges several
-// resources. A part whose scan ran out of time bounds the whole: lines of the
-// other part beyond its edge are dropped, so the next page repeats none.
+// queryHistory is one durable-store read of an App's lines, with the platform's
+// narrated ones (synthesizeProgress), which a scan that ran out of time carries
+// too: the next page starts at its edge and would not read them. A build type
+// beside app or request types is read as storeReads' parts, at once, each to
+// q's limit, merged in time order and cut to the limit, as queryLogPage merges
+// several resources. A part whose scan ran out of time bounds the whole: lines
+// of the other part beyond its edge are dropped, so the next page repeats none.
 func (s *Service) queryHistory(ctx context.Context, ns string, q LogQuery, resource string, pc progressContext) ([]LogEntry, error) {
-	reads := q.storeReads()
-	if len(reads) == 1 {
-		entries, err := s.History(ctx, ns, reads[0])
+	read := func(part LogQuery) ([]LogEntry, error) {
+		entries, err := s.History(ctx, ns, part)
+		var partial *ScanIncompleteError
+		if errors.As(err, &partial) {
+			partial.Entries = s.synthesizeProgress(ctx, part, resource, pc, partial.Entries)
+			return nil, err
+		}
 		if err != nil {
 			return nil, err
 		}
-		return s.synthesizeProgress(ctx, reads[0], resource, pc, entries), nil
+		return s.synthesizeProgress(ctx, part, resource, pc, entries), nil
+	}
+	reads := q.storeReads()
+	if len(reads) == 1 {
+		return read(reads[0])
 	}
 	type result struct {
 		entries []LogEntry
@@ -1544,13 +1553,7 @@ func (s *Service) queryHistory(ctx context.Context, ns string, q LogQuery, resou
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			entries, err := s.History(ctx, ns, part)
-			var partial *ScanIncompleteError
-			if errors.As(err, &partial) {
-				partial.Entries = s.synthesizeProgress(ctx, part, resource, pc, partial.Entries)
-			} else if err == nil {
-				entries = s.synthesizeProgress(ctx, part, resource, pc, entries)
-			}
+			entries, err := read(part)
 			results[i] = result{entries, err}
 		}()
 	}

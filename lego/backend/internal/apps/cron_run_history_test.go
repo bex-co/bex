@@ -84,7 +84,7 @@ func (f *fakeCronRunHistory) CronRunRecord(_ context.Context, appID, runID strin
 }
 
 // CronRunsBetween is the logs service's read; the apps service makes none.
-func (f *fakeCronRunHistory) CronRunsBetween(context.Context, string, time.Time, time.Time, bool, int) ([]appv1alpha1.CronRun, error) {
+func (f *fakeCronRunHistory) CronRunsBetween(context.Context, string, time.Time, time.Time, bool, int, store.CronRunLinesDropped) ([]appv1alpha1.CronRun, error) {
 	return nil, errors.New("the apps service reads no log window")
 }
 

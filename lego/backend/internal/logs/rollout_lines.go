@@ -131,19 +131,25 @@ func cronRunEnding(run appv1alpha1.CronRun) string {
 // CronRunSource lists a cron job's runs, as status.runs carried them, whose
 // started or finished line falls in [since, end] (a zero end is open): those of
 // the oldest limit of these lines when forward, else of the newest, and maybe a
-// few runs beside them. The resource key is the public crn- id, the store's
-// app_id.
-type CronRunSource func(ctx context.Context, resource string, since, end time.Time, forward bool, limit int) ([]appv1alpha1.CronRun, error)
+// few runs beside them. The limit counts the lines dropped leaves. The resource
+// key is the public crn- id, the store's app_id.
+type CronRunSource func(ctx context.Context, resource string, since, end time.Time, forward bool, limit int, dropped store.CronRunLinesDropped) ([]appv1alpha1.CronRun, error)
 
 // cronRunsRead is a cron job's runs whose lines a windowed read of q can
 // keep: status.runs, and the runs it has let go of, read from their facts
-// (w6/393), status's record winning by Job name. A source error reads
-// status.runs alone: narration never breaks a read.
+// (w6/393), status's record winning by Job name. One read of the source fills
+// the page, since it counts only the lines q keeps, and a q that keeps no run
+// line makes none. A source error reads status.runs alone: narration never
+// breaks a read.
 func (s *Service) cronRunsRead(ctx context.Context, q LogQuery, resource string, pc progressContext) []appv1alpha1.CronRun {
 	if s.CronRuns == nil || pc.serviceType != appv1alpha1.TypeCronJob {
 		return pc.runs
 	}
-	past, err := s.CronRuns(ctx, resource, q.readFrom(), q.End, q.Direction == DirectionForward, int(lokiLimit(q)))
+	dropped, keeps := q.cronRunLinesDropped()
+	if !keeps {
+		return pc.runs
+	}
+	past, err := s.CronRuns(ctx, resource, q.readFrom(), q.End, q.Direction == DirectionForward, int(lokiLimit(q)), dropped)
 	if err != nil {
 		return pc.runs
 	}
@@ -154,6 +160,35 @@ func (s *Service) cronRunsRead(ctx context.Context, q LogQuery, resource string,
 		}
 	}
 	return runs
+}
+
+// maxExitStatus is the highest status a Linux container exits with.
+const maxExitStatus = 255
+
+// cronRunLinesDropped names the run lines q's text and level filters drop
+// (keepFilters), and reports whether they keep any. Each line cronRunLines can
+// write is judged once, as written. q's level filter is compiled (narrating).
+func (q LogQuery) cronRunLinesDropped() (dropped store.CronRunLinesDropped, keeps bool) {
+	if len(q.Search) == 0 && q.levelFilter == nil {
+		return dropped, true
+	}
+	drops := func(line string) bool {
+		kept := q.keepFilters(rolloutEntry("", time.Time{}, line))
+		keeps = keeps || kept
+		return !kept
+	}
+	dropped.Starts = drops(styled(renderlog.PlatformStep, cronRunStartedLine))
+	for _, status := range []string{appv1alpha1.CronRunSucceeded, appv1alpha1.CronRunFailed, appv1alpha1.CronRunCanceled} {
+		if drops(cronRunEnding(appv1alpha1.CronRun{Status: status})) {
+			dropped.Endings = append(dropped.Endings, status)
+		}
+	}
+	for code := range int32(maxExitStatus + 1) {
+		if drops(cronRunEnding(appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonNonZeroExit, ExitCode: &code})) {
+			dropped.ExitCodes = append(dropped.ExitCodes, code)
+		}
+	}
+	return dropped, keeps
 }
 
 // appCronRuns is a cron job's run history, nil for every other App.
