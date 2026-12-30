@@ -111,7 +111,9 @@ func (s *Service) DetectRepoRuntime(ctx context.Context, ownerID, repoURL, branc
 		if cached, ok := s.runtimeDetectionMemo().Get(cacheKey); ok {
 			return cached, nil
 		}
-		probe, err := s.probeRepoTree(ctx, target)
+		// The probe answers every caller waiting on it, so it does not end with
+		// the one that started it; probeRepoTree bounds it.
+		probe, err := s.probeRepoTree(context.WithoutCancel(ctx), target)
 		if err != nil {
 			return RuntimeDetection{}, err
 		}

@@ -832,6 +832,45 @@ func TestEpochBumpDuringRTTDiscardsStalePut(t *testing.T) {
 	}
 }
 
+// Requests with the same token share one introspection, which goes on when the
+// request that started it is cancelled.
+func TestASharedIntrospectionGoesOnWhenItsFirstCallerLeaves(t *testing.T) {
+	hydra, started, release, calls := blockingHydra(t, "human-a", "client-a")
+	adm := NewAuthAdmission(60, 60, 8, 0)
+	auth := newOryAuth(hydra.URL, "", "", "", "", false, adm, nil, nil, "")
+
+	leaving, leave := context.WithCancel(context.Background())
+	defer leave()
+	left := make(chan struct{})
+	go func() {
+		_, _ = auth.introspect(introspectReq().WithContext(leaving), "shared-token")
+		close(left)
+	}()
+	<-started
+	type answer struct {
+		id  core.Identity
+		err error
+	}
+	stayed := make(chan answer, 1)
+	go func() {
+		id, err := auth.introspect(introspectReq(), "shared-token")
+		stayed <- answer{id, err}
+	}()
+	waitUntil(t, func() bool { return len(adm.inflight) == 2 })
+	time.Sleep(20 * time.Millisecond) // let it join the call in flight
+
+	leave()
+	time.Sleep(20 * time.Millisecond) // a cancelled call would end here
+	close(release)
+	if got := <-stayed; got.err != nil || got.id.Subject != "human-a" {
+		t.Errorf("the request that stayed = %+v, %v; want human-a", got.id, got.err)
+	}
+	<-left
+	if got := calls.Load(); got != 1 {
+		t.Errorf("Hydra was asked %d times, want once", got)
+	}
+}
+
 func TestInvalidateEvictsOnlyTheRevokedOAuthCredential(t *testing.T) {
 	auth := newOryAuth("http://unused", "", "", "", "", false, nil, nil, nil, "")
 	expires := time.Now().Add(time.Minute)

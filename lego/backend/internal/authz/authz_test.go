@@ -19,6 +19,7 @@ package authz
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -286,6 +287,66 @@ func TestCheckAfterRevokeDoesNotJoinAPreRevokeInflightCall(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("post-revoke check joined the pre-revoke inflight call instead of asking upstream")
+	}
+}
+
+// A check, and the store lookup every first check shares, belong to all the
+// callers waiting on them: the one that started it leaves at once with its own
+// error, and the others get OpenFGA's answer.
+func TestASharedCheckGoesOnWhenItsFirstCallerLeaves(t *testing.T) {
+	for _, tc := range []struct{ name, held, other string }{
+		{name: "the same check", held: "/stores/store-1/check", other: "user:a"},
+		{name: "another check waiting for the store", held: "/stores", other: "user:b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked atomic.Int32
+			started, release := make(chan struct{}), make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == tc.held && asked.Add(1) == 1 {
+					close(started)
+					<-release
+				}
+				if r.URL.Path == "/stores" {
+					_, _ = fmt.Fprint(w, `{"stores":[{"id":"store-1","name":"bex"}]}`)
+					return
+				}
+				_, _ = fmt.Fprint(w, `{"allowed":true}`)
+			}))
+			defer srv.Close()
+			releaseOnce := sync.OnceFunc(func() { close(release) })
+			defer releaseOnce()
+			chk := NewOpenFGAChecker(srv.URL, "")
+
+			leaving, leave := context.WithCancel(context.Background())
+			defer leave()
+			left := make(chan error, 1)
+			go func() {
+				_, err := chk.Check(leaving, "user:a", core.RelCanView, "workspace:tea-a")
+				left <- err
+			}()
+			<-started
+			stayed := make(chan error, 1)
+			go func() {
+				ok, err := chk.Check(context.Background(), tc.other, core.RelCanView, "workspace:tea-a")
+				if err == nil && !ok {
+					err = fmt.Errorf("denied")
+				}
+				stayed <- err
+			}()
+			time.Sleep(20 * time.Millisecond) // let it join the call in flight
+
+			leave()
+			if err := <-left; !errors.Is(err, context.Canceled) {
+				t.Errorf("the caller that left = %v, want context.Canceled", err)
+			}
+			releaseOnce()
+			if err := <-stayed; err != nil {
+				t.Errorf("the caller that stayed = %v, want allowed", err)
+			}
+			if got := asked.Load(); got != 1 {
+				t.Errorf("OpenFGA was asked %s %d times, want once", tc.held, got)
+			}
+		})
 	}
 }
 

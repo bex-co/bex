@@ -17,13 +17,16 @@ limitations under the License.
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -379,6 +382,57 @@ func TestPerCredentialInflightBudgetIsIndependentOfGlobalPool(t *testing.T) {
 	}
 	for _, release := range uReleases {
 		release()
+	}
+}
+
+// A slot is held for as long as Hydra works on the introspection, not for as
+// long as its caller waits, and the verdict is charged to the source either
+// way: the pool counts the calls Hydra really has.
+func TestAnIntrospectionKeepsItsSlotWhenItsCallerLeaves(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	hydra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.PostFormValue("token") == "refused-token" {
+			close(started)
+			<-release
+			_, _ = fmt.Fprint(w, `{"active":false}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"active":true,"sub":"machine-1","client_id":"machine-1"}`)
+	}))
+	defer hydra.Close()
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	defer releaseOnce()
+	const budget = 60
+	adm := NewAuthAdmission(budget, budget, 1, 0)
+	gate := newOryAuth(hydra.URL, "", "", "", "", false, adm, nil, nil, "").middleware(echoIdentity)
+	status := func(r *http.Request) int {
+		w := httptest.NewRecorder()
+		gate.ServeHTTP(w, r)
+		return w.Code
+	}
+
+	refused := bearerRequest("refused-token", "203.0.113.90")
+	leaving, leave := context.WithCancel(context.Background())
+	defer leave()
+	left := make(chan struct{})
+	go func() {
+		status(refused.WithContext(leaving))
+		close(left)
+	}()
+	<-started
+	leave()
+	time.Sleep(50 * time.Millisecond) // a slot given back early would be free by now
+	if got := status(bearerRequest("good-token", "203.0.113.91")); got != http.StatusTooManyRequests {
+		t.Errorf("a request while Hydra still works on the only slot's call = %d, want 429", got)
+	}
+
+	releaseOnce()
+	<-left
+	if tokens := adm.failures.Bucket(adm.sourceKey(refused)).Tokens(); tokens > budget-0.5 {
+		t.Errorf("the refused token left its source %.2f failures of %d, want it charged one", tokens, budget)
+	}
+	if got := status(bearerRequest("good-token", "203.0.113.91")); got != http.StatusOK {
+		t.Errorf("a request after Hydra answered = %d, want 200", got)
 	}
 }
 

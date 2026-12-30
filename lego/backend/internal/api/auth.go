@@ -610,9 +610,14 @@ func (a *oryAuth) introspect(r *http.Request, token string) (core.Identity, erro
 		return core.Identity{}, err
 	}
 	defer release()
-	// Coalesce concurrent misses for the same token into one Hydra call.
+	// Coalesce concurrent misses for the same token into one Hydra call, which
+	// does not end with the request that started it. Every request waits for the
+	// call to end, whether or not its caller stayed, so its admission slot
+	// covers the whole call and a refused token is charged to its source.
 	_, err, _ = a.group.Do(token, func() (any, error) {
-		return nil, a.introspectUpstream(ctx, token)
+		callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), core.LoadTimeout)
+		defer cancel()
+		return nil, a.introspectUpstream(callCtx, token)
 	})
 	if err != nil {
 		a.metrics.observeIntrospectionMiss(missError)

@@ -85,7 +85,7 @@ func (o *openfgaChecker) checkMissed(ctx context.Context, key, subject, relation
 	// revoke completed must not join a call issued before it, whose answer
 	// predates the revoke and would be handed back as this caller's decision.
 	epoch := o.revokeGeneration()
-	v, err, _ := o.group.Do(strconv.FormatUint(epoch, 10)+"\x00"+key, func() (any, error) {
+	return core.SingleFlight(ctx, &o.group, strconv.FormatUint(epoch, 10)+"\x00"+key, func(ctx context.Context) (bool, error) {
 		// An identical check may have cached its positive and left the group
 		// since this caller's miss. A revoke evicts what it invalidates, so a
 		// hit here is as current as a hit in Check.
@@ -98,10 +98,6 @@ func (o *openfgaChecker) checkMissed(ctx context.Context, key, subject, relation
 		}
 		return allowed, err
 	})
-	if err != nil {
-		return false, err
-	}
-	return v.(bool), nil
 }
 
 // revokeGeneration snapshots the revocation counter. Taken before the upstream
@@ -342,7 +338,7 @@ func (o *openfgaChecker) store(ctx context.Context) (string, error) {
 	if id != "" {
 		return id, nil
 	}
-	v, err, _ := o.group.Do("\x00store", func() (any, error) {
+	return core.SingleFlight(ctx, &o.group, "\x00store", func(ctx context.Context) (string, error) {
 		var out struct {
 			Stores []struct {
 				ID   string `json:"id"`
@@ -362,8 +358,4 @@ func (o *openfgaChecker) store(ctx context.Context) (string, error) {
 		}
 		return "", core.Err(`openfga store "bex" not found — run scripts/ops/authz-model.sh`)
 	})
-	if err != nil {
-		return "", err
-	}
-	return v.(string), nil
 }

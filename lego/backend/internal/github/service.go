@@ -1849,6 +1849,8 @@ func (s *Service) publicCommitMemo() *core.TTLCache[cachedPublicCommit] {
 
 // memoPublicCommit is the public lookups' cache: one read per key in flight,
 // bounded by publicCommitResolveTimeout, its answer kept for the TTL it names.
+// The answer serves every caller of the key, in any workspace, so the read does
+// not end with the caller that started it.
 func (s *Service) memoPublicCommit(ctx context.Context, key string, read func(context.Context) (cachedPublicCommit, time.Duration)) cachedPublicCommit {
 	if cached, hit := s.publicCommitMemo().Get(key); hit {
 		return cached
@@ -1857,7 +1859,7 @@ func (s *Service) memoPublicCommit(ctx context.Context, key string, read func(co
 		if cached, hit := s.publicCommitMemo().Get(key); hit {
 			return cached, nil
 		}
-		ctx, cancel := context.WithTimeout(ctx, publicCommitResolveTimeout)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publicCommitResolveTimeout)
 		defer cancel()
 		entry, ttl := read(ctx)
 		s.publicCommitMemo().Put(key, entry, time.Now().Add(ttl))
