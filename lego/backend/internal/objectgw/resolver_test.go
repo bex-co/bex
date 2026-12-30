@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -276,6 +277,36 @@ func TestGuessingHostsCostsAtMostTheLookupRate(t *testing.T) {
 	}
 	if _, err := c.Lookup(t.Context(), fmt.Sprintf("pub-%020d.%s", 99, testBaseDomain)); !errors.Is(err, ErrBusy) {
 		t.Errorf("a new guess during the flood = %v, want ErrBusy", err)
+	}
+}
+
+// TestAGuessFloodCostsExactlyTheLookupRate: guesses that race each other
+// neither mint lookup tokens nor lose them, so a flood of distinct hosts costs
+// bex-api exactly the burst plus the rate. A guess handed an older clock
+// reading than the limiter's last rewinds it and refills the same interval
+// twice, so racing guesses would be admitted past the cap.
+func TestAGuessFloodCostsExactlyTheLookupRate(t *testing.T) {
+	const workers, each, step = 32, 1000, 100 * time.Microsecond
+	up := &countingResolver{fn: func(string) (Bucket, error) { return Bucket{}, errors.New("upstream down") }}
+	c := NewCachedResolver(up)
+	c.guesses = rate.NewLimiter(LookupsPerSecond, LookupBurst)
+	base := time.Now()
+	var readings atomic.Int64
+	c.now = func() time.Time { return base.Add(time.Duration(readings.Add(1)) * step) }
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Go(func() {
+			for i := range each {
+				host := fmt.Sprintf("guess-%d-%d.example.com", w, i)
+				_, _ = c.Lookup(context.Background(), host)
+			}
+		})
+	}
+	wg.Wait()
+	const total = workers * each
+	want := float64(LookupBurst) + float64(LookupsPerSecond)*((total-1)*step).Seconds()
+	if got := float64(up.calls.Load()); math.Abs(got-want) > 1 {
+		t.Errorf("a flood of %d guesses: %v upstream calls, want the cap's %v", total, got, want)
 	}
 }
 

@@ -144,6 +144,10 @@ type CachedResolver struct {
 
 	mu      sync.Mutex
 	entries map[string]lookupEntry
+	// deciding serializes guess and renewal decisions on a clock read under
+	// the lock, as objectgw's Admit and s3gw's limiter do: a limiter handed a
+	// time before its last rewinds and refills the same interval twice.
+	deciding sync.Mutex
 }
 
 type lookupEntry struct {
@@ -176,7 +180,10 @@ func (c *CachedResolver) Lookup(ctx context.Context, host string) (Bucket, error
 		limiter = c.renewals
 	}
 	v, err, _ := c.flight.Do(key, func() (any, error) {
-		if !limiter.AllowN(c.now(), 1) {
+		c.deciding.Lock()
+		allowed := limiter.AllowN(c.now(), 1)
+		c.deciding.Unlock()
+		if !allowed {
 			return nil, ErrBusy
 		}
 		// One caller's cancellation must not cancel the callers sharing the call.

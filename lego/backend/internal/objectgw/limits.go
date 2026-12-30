@@ -139,7 +139,7 @@ type Limits struct {
 	bucketBytes, workspaceBytes       *core.KeyedRateLimiter[string]
 	inflight                          chan struct{}
 	bucketOpen, workspaceOpen         *openCounter
-	deciding                          sync.Mutex // held by Admit from its clock read to its answer
+	deciding                          sync.Mutex // held by Admit and Charge from their clock read to their answer
 	now                               func() time.Time
 }
 
@@ -269,6 +269,12 @@ func (l *Limits) Charge(bucketID, workspaceID string, n int64) {
 	if n <= 0 {
 		return
 	}
+	// One charge at a time, on a clock read under the lock, as in Admit: a
+	// charge handed a time before the byte limiter's last would rewind it and
+	// refill the same interval at the next charge, minting bandwidth the cap
+	// never granted.
+	l.deciding.Lock()
+	defer l.deciding.Unlock()
 	now := l.now()
 	l.bucketBytes.Bucket(bucketID).ReserveN(now, int(min(n, int64(l.cfg.BucketByteBurst))))
 	l.workspaceBytes.Bucket(workspaceID).ReserveN(now, int(min(n, int64(l.cfg.WorkspaceByteBurst))))
