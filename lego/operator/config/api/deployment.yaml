@@ -737,14 +737,13 @@ spec:
                   name: bex-agent-platform-model
                   key: meta-api-key
                   optional: true
-            # Login-time invite redemption requires a Kratos-VERIFIED email
-            # (w1/040, closing w1/m53's V1 window: an attacker who registered
-            # with a victim's not-yet-signed-up invited address could otherwise
-            # claim their invite on first login). Safe to enforce now that the
-            # dashboard's /auth/verification page completes the verification
-            # loop (w4/008); the token link path is unaffected — its capability
-            # is the unguessable token, not an email claim
-            # (docs/ADR024-members.md § Email verification).
+            # Reading or accepting one's invites requires a Kratos-VERIFIED
+            # email (w1/040, w1/m53). Since w10/m1104 an invite, by its emailed
+            # token or by its id, is joined only by the account it was sent to,
+            # so that address must be proven theirs. Safe to enforce now that
+            # the dashboard's /auth/verification page completes the
+            # verification loop (w4/008) (docs/ADR024-members.md § The
+            # invitee's verified email).
             - name: BEX_REQUIRE_VERIFIED_INVITE_EMAIL
               value: "1"
             # w1/m68 F3 (round-5): every IP-keyed budget in bex-api — the m67
