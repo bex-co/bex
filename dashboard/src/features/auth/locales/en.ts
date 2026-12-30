@@ -17,10 +17,16 @@ const enAuth: Record<string, TranslationEntry> = {
     message: "Enter your details to get started",
     description: "Registration page hero subtitle",
   },
-  "auth.registerSignedInTitle": {
+  "auth.alreadySignedInTitle": {
     message: "Already signed in",
     description:
-      "Registration page: heading in place of the form once the browser is signed in, usually as another account in another tab",
+      "Login and registration pages: heading in place of the form once the browser is signed in, usually as another account in another tab",
+  },
+  "auth.loginSignedInSubtitle": {
+    message:
+      "This browser is signed in as {email}, so this sign-in can't continue. If you use another account, this one is signed out and you sign in again.",
+    description:
+      'Login page: why the password was not taken, above the buttons "Continue as {email}" and "Use another account"; {email} is the account signed in to this browser',
   },
   "auth.registerSignedInSubtitle": {
     message:
@@ -752,7 +758,7 @@ const enAuth: Record<string, TranslationEntry> = {
   "auth.signedInMeanwhile": {
     message: "This browser is already signed in. Please reload the page.",
     description:
-      "Sign-up: the form's message when Kratos takes no submit because the browser was signed in meanwhile, in another tab (bex message 4100009). Shown when the page cannot name the account",
+      "Sign-in and sign-up: the form's message when Kratos takes no submit because the browser was signed in meanwhile, in another tab (bex message 4100009). Shown when the page cannot name the account",
   },
   "auth.securityKeyNameMissing": {
     message: "Please enter the name of the security key and try again.",

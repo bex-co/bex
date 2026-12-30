@@ -3,7 +3,9 @@ const jaAuth: Record<string, string> = {
   "auth.loginSubtitle": "アカウントにログインしてください",
   "auth.registerTitle": "アカウントを作成",
   "auth.registerSubtitle": "詳細を入力して始めましょう",
-  "auth.registerSignedInTitle": "すでにログインしています",
+  "auth.alreadySignedInTitle": "すでにログインしています",
+  "auth.loginSignedInSubtitle":
+    "このブラウザーは {email} としてログインしているため、このログインを続行できません。別のアカウントを使用すると、このアカウントはログアウトされ、もう一度ログインすることになります。",
   "auth.registerSignedInSubtitle":
     "このブラウザーは {email} としてログインしているため、この登録を続行できません。別のアカウントを使用すると、このアカウントはログアウトされ、新しいコードでもう一度登録することになります。",
   "auth.forgotPasswordTitle": "パスワードをリセット",

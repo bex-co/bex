@@ -1,7 +1,8 @@
-import type { UiText } from "@ory/client-fetch";
+import type { Session, UiText } from "@ory/client-fetch";
 import { appSignInPath } from "@/common/lib/auth/auth";
+import { sessionTraitEmail } from "@/features/onboarding/lib/email-verification";
 import { isFlow, refusedSubmit, submitOf, type Flow } from "./flow-submit";
-import { readJson } from "./json-body";
+import { parseBody, readJson } from "./json-body";
 
 /**
  * A submit nobody answers ends, and the form says so. Kratos v26.2.0 asks Hydra
@@ -32,7 +33,13 @@ import { readJson } from "./json-body";
  *   so.
  * - The browser was signed in since the form was drawn, in another tab. A
  *   sign-up's code gets it, however right it is: the form says so, and the
- *   sign-up page then names the account and the ways on.
+ *   page then names the account and the ways on.
+ *
+ * A sign-in gets that second error on its form, as a sentence for developers
+ * under the id of any refusal without one of its own. Who is signed in tells
+ * which refusal it is. When it is the account of the email just typed, the
+ * page goes on to where the sign-in was for; for any other the form says so,
+ * as a sign-up's does.
  *
  * The form goes on with the flow it shows, not with one read back: to give a
  * flow that an app began, Kratos asks Hydra too.
@@ -55,6 +62,36 @@ const signedInMeanwhileMessage: UiText = {
   type: "error",
   text: "This browser is already signed in. Please reload the page.",
 };
+
+/** Kratos's id for a refusal that has none of its own. */
+const GENERAL_REFUSAL_MESSAGE_ID = 4000001;
+
+/** Whether Kratos gave this sign-in its general refusal. Everyone signed in
+ *  gets that, unless Kratos asked them for the password again (`refresh`). */
+function refusedInGeneral({ refresh, ui }: Flow): boolean {
+  return (
+    !refresh &&
+    !!ui.messages?.some(({ id }) => id === GENERAL_REFUSAL_MESSAGE_ID)
+  );
+}
+
+/** Whether the password form was sent for the session's own account. Kratos
+ *  finds an account by its email in this way too. */
+function isOwnSignIn(
+  session: unknown,
+  submittedBody: BodyInit | null | undefined,
+): boolean {
+  const { method, identifier } = (parseBody(submittedBody) ?? {}) as {
+    method?: unknown;
+    identifier?: unknown;
+  };
+  return (
+    method === "password" &&
+    typeof identifier === "string" &&
+    identifier.trim().toLowerCase() ===
+      sessionTraitEmail(session as Session | undefined)?.toLowerCase()
+  );
+}
 
 /**
  * How long a submit may take, a sign-up's two for the email step together. It
@@ -92,6 +129,13 @@ export function createUnansweredSubmitFetch(
 ): typeof fetch {
   let shown: Flow | undefined;
 
+  const whoami = (origin: string, init: RequestInit | undefined) =>
+    fetchFn(`${origin}/sessions/whoami`, {
+      headers: { Accept: "application/json" },
+      credentials: init?.credentials,
+      signal: init?.signal,
+    }).catch(() => undefined);
+
   return async (input, init) => {
     const submit = submitOf(input, init);
     const limited = submit
@@ -112,6 +156,24 @@ export function createUnansweredSubmitFetch(
       return sendTo(appSignInPath(challenge));
     if (form && error.id === "session_already_available")
       return refusedSubmit(form, init?.body, signedInMeanwhileMessage);
+    if (
+      submit?.kind === "login" &&
+      isFlow(answer) &&
+      refusedInGeneral(answer)
+    ) {
+      const session = await whoami(submit.origin, limited);
+      if (session?.ok && isOwnSignIn(await readJson(session), init?.body)) {
+        const app = answer.oauth2_login_challenge;
+        return sendTo(app ? appSignInPath(app) : (answer.return_to ?? "/"));
+      }
+      // A 403 is a session that owes its second factor. Only the form that asks
+      // for that factor still goes on with one.
+      if (
+        session?.ok ||
+        (session?.status === 403 && answer.requested_aal !== "aal2")
+      )
+        return refusedSubmit(answer, init?.body, signedInMeanwhileMessage);
+    }
     if (response && response.status < 500) {
       // The login page's loader reads an `api` flow, on the server too.
       if (isFlow(answer) && answer.type === "browser") shown = answer;
@@ -125,12 +187,8 @@ export function createUnansweredSubmitFetch(
     // A `refresh` asks someone signed in for the password again, so there a
     // session says nothing about the submit.
     if (response && challenge && !form.refresh) {
-      const whoami = await fetchFn(`${submit.origin}/sessions/whoami`, {
-        headers: { Accept: "application/json" },
-        credentials: limited?.credentials,
-        signal: limited?.signal,
-      }).catch(() => undefined);
-      if (whoami?.ok) return sendTo(appSignInPath(challenge));
+      const session = await whoami(submit.origin, limited);
+      if (session?.ok) return sendTo(appSignInPath(challenge));
     }
     return refusedSubmit(form, init?.body, unansweredMessage);
   };

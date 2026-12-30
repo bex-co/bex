@@ -3,7 +3,9 @@ const esAuth: Record<string, string> = {
   "auth.loginSubtitle": "Inicia sesión en tu cuenta",
   "auth.registerTitle": "Crea tu cuenta",
   "auth.registerSubtitle": "Introduce tus datos para empezar",
-  "auth.registerSignedInTitle": "Ya hay una sesión iniciada",
+  "auth.alreadySignedInTitle": "Ya hay una sesión iniciada",
+  "auth.loginSignedInSubtitle":
+    "En este navegador hay una sesión iniciada como {email}, por lo que este inicio de sesión no puede continuar. Si usas otra cuenta, se cerrará esa sesión y volverás a iniciar sesión.",
   "auth.registerSignedInSubtitle":
     "En este navegador hay una sesión iniciada como {email}, por lo que este registro no puede continuar. Si usas otra cuenta, se cerrará esa sesión y volverás a registrarte con un código nuevo.",
   "auth.forgotPasswordTitle": "Restablece tu contraseña",

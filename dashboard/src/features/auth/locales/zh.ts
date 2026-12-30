@@ -3,7 +3,9 @@ const zhAuth: Record<string, string> = {
   "auth.loginSubtitle": "登录你的账户",
   "auth.registerTitle": "创建你的账户",
   "auth.registerSubtitle": "输入你的信息以开始使用",
-  "auth.registerSignedInTitle": "已登录",
+  "auth.alreadySignedInTitle": "已登录",
+  "auth.loginSignedInSubtitle":
+    "此浏览器已登录 {email}，因此无法继续这次登录。如果使用其他账户，此账户会退出登录，你需要重新登录。",
   "auth.registerSignedInSubtitle":
     "此浏览器已登录 {email}，因此无法继续这次注册。如果使用其他账户，此账户会退出登录，你需要用新的验证码重新注册。",
   "auth.forgotPasswordTitle": "重置你的密码",

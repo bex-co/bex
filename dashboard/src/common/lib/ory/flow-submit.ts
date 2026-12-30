@@ -10,6 +10,10 @@ export type Flow = {
   active?: string;
   /** Set on a login that asks someone signed in for the password again. */
   refresh?: boolean;
+  /** `aal2` on a login that asks for the second factor. */
+  requested_aal?: string;
+  /** Where the page that opened the flow goes on after it. */
+  return_to?: string;
   /** Hydra's, when an app's sign-in began the flow. */
   oauth2_login_challenge?: string;
   ui: { nodes: UiNode[]; messages?: UiText[]; [key: string]: unknown };

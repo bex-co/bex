@@ -14,16 +14,20 @@ import { safeNext } from "@/common/lib/safe-next";
 import { stashAuthNext, clearAuthNext } from "@/features/auth/lib/auth-next";
 import { LoginWidgetSkeleton } from "@/common/components/route-skeletons";
 import { useRememberSsoProviders } from "@/features/auth/hooks/use-remember-sso-providers";
+import { useSignedInMeanwhile } from "@/features/auth/hooks/use-signed-in-meanwhile";
+import { useRootContext } from "@/common/hooks/use-root-context";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { invalidateSessionCache } from "@/common/server-fn/session";
 import { getClient } from "@/common/apollo/client";
 import { forgetTabAccount } from "@/common/lib/ory/tab-account";
+import { AlreadySignedIn } from "@/features/auth/components/already-signed-in";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
 import { AuthorizationEnded } from "@/features/auth/components/authorization-ended";
 import { AuthorizationUnavailable } from "@/features/auth/components/authorization-unavailable";
 import { useAuthFeatures } from "@/features/auth/components/auth-page-shell/auth-features";
 import { JoinSentence } from "@/features/invites/join-sentence";
 import { useSignedOutInviteName } from "@/features/invites/use-signed-out-invite";
+import { sessionTraitEmail } from "@/features/onboarding/lib/email-verification";
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -41,6 +45,9 @@ export default function LoginPage() {
   });
   useRememberSsoProviders(flow);
   const { t } = useTranslations();
+  const signedInAs = sessionTraitEmail(useRootContext().session);
+  const { signedInMeanwhile, onValidationError } =
+    useSignedInMeanwhile("login");
   const authFeatures = useAuthFeatures();
   const oryConfig = useOryConfig();
   // With an invite pending in the tab, the page names it, as Render's
@@ -67,6 +74,17 @@ export default function LoginPage() {
   if (flow === "ended") {
     return <AuthorizationEnded features={authFeatures} />;
   }
+  // Not for everyone signed in: an app can ask them for the password again.
+  if (signedInMeanwhile && signedInAs) {
+    return (
+      <AlreadySignedIn
+        email={signedInAs}
+        why={t("auth.loginSignedInSubtitle", { email: signedInAs })}
+        features={authFeatures}
+        search={search}
+      />
+    );
+  }
 
   return (
     <AuthPageShell
@@ -85,6 +103,7 @@ export default function LoginPage() {
           flow={flow}
           config={oryConfig}
           components={oryAuthFormOverrides}
+          onValidationError={onValidationError}
           onSuccess={async () => {
             clearStoredOryFlow("login");
             clearAuthNext();

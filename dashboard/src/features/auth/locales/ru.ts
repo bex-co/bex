@@ -3,7 +3,9 @@ const ruAuth: Record<string, string> = {
   "auth.loginSubtitle": "Войдите в свой аккаунт",
   "auth.registerTitle": "Создайте аккаунт",
   "auth.registerSubtitle": "Введите свои данные, чтобы начать",
-  "auth.registerSignedInTitle": "Вход уже выполнен",
+  "auth.alreadySignedInTitle": "Вход уже выполнен",
+  "auth.loginSignedInSubtitle":
+    "В этом браузере выполнен вход как {email}, поэтому этот вход нельзя продолжить. Если использовать другой аккаунт, из этого будет выполнен выход, и вы войдёте заново.",
   "auth.registerSignedInSubtitle":
     "В этом браузере выполнен вход как {email}, поэтому эту регистрацию нельзя продолжить. Если использовать другой аккаунт, из этого будет выполнен выход, и вы зарегистрируетесь заново с новым кодом.",
   "auth.forgotPasswordTitle": "Сброс пароля",

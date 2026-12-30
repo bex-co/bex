@@ -1,31 +1,26 @@
-import { useLoaderData, useRouter, useSearch } from "@tanstack/react-router";
+import { useLoaderData, useSearch } from "@tanstack/react-router";
 import { FlowType } from "@ory/client-fetch";
 import { Registration } from "@ory/elements-react/theme";
 import { useOryFlow, clearStoredOryFlow } from "@/common/hooks/use-ory-flow";
-import { EmailText } from "@/common/components/email-address";
 import { useOryConfig } from "@/common/lib/ory/config";
 import { oryRegistrationFormOverrides } from "@/common/lib/ory/registration-form-overrides";
-import { SIGNED_IN_MEANWHILE_MESSAGE_ID } from "@/common/lib/ory/submit-unanswered";
-import { appSignInPath } from "@/common/lib/auth/auth";
-import { currentHref, safeNext } from "@/common/lib/safe-next";
 import { trackEvent } from "@/common/lib/telemetry";
-import { invalidateSessionCache } from "@/common/server-fn/session";
 import { stashAuthNext } from "@/features/auth/lib/auth-next";
 import { RegistrationWidgetSkeleton } from "@/common/components/route-skeletons";
 import { useRememberSsoProviders } from "@/features/auth/hooks/use-remember-sso-providers";
+import { useSignedInMeanwhile } from "@/features/auth/hooks/use-signed-in-meanwhile";
 import { useRootContext } from "@/common/hooks/use-root-context";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { AlreadySignedIn } from "@/features/auth/components/already-signed-in";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
 import { AuthorizationEnded } from "@/features/auth/components/authorization-ended";
 import { AuthorizationUnavailable } from "@/features/auth/components/authorization-unavailable";
-import { ChooseAccount } from "@/features/auth/components/choose-account";
 import { useAuthFeatures } from "@/features/auth/components/auth-page-shell/auth-features";
 import { JoinSentence } from "@/features/invites/join-sentence";
 import { useSignedOutInviteName } from "@/features/invites/use-signed-out-invite";
 import { sessionTraitEmail } from "@/features/onboarding/lib/email-verification";
 
 export default function RegisterPage() {
-  const router = useRouter();
   const search = useSearch({ from: "/auth/sign-up" });
   const ssoProviders = useLoaderData({ from: "/auth/sign-up" });
   const flow = useOryFlow("registration", search.flow, {
@@ -35,6 +30,7 @@ export default function RegisterPage() {
   useRememberSsoProviders(flow);
   const { t } = useTranslations();
   const signedInAs = sessionTraitEmail(useRootContext().session);
+  const { onValidationError } = useSignedInMeanwhile("registration");
   const authFeatures = useAuthFeatures();
   const oryConfig = useOryConfig();
   // A signed-out invitee's emailed link lands here (w10/m1207); the page
@@ -48,28 +44,15 @@ export default function RegisterPage() {
     return <AuthorizationEnded features={authFeatures} />;
   }
 
-  // Kratos takes no step of a sign-up once another tab signed the browser in,
-  // not even the right code. The person decides who goes on, so that an app
-  // never gets the other tab's account without a word.
+  // Kratos takes no step of a sign-up from someone signed in, so this page says
+  // so when it is opened for an app as well.
   if (flow && signedInAs) {
     return (
-      <ChooseAccount
-        title={t("auth.registerSignedInTitle")}
-        subtitle={
-          <EmailText role="alert" className="break-words">
-            {t("auth.registerSignedInSubtitle", { email: signedInAs })}
-          </EmailText>
-        }
-        features={authFeatures}
+      <AlreadySignedIn
         email={signedInAs}
-        switchAccountUrl={currentHref()}
-        onContinue={() =>
-          window.location.assign(
-            search.login_challenge
-              ? appSignInPath(search.login_challenge)
-              : safeNext(search.next),
-          )
-        }
+        why={t("auth.registerSignedInSubtitle", { email: signedInAs })}
+        features={authFeatures}
+        search={search}
       />
     );
   }
@@ -92,18 +75,7 @@ export default function RegisterPage() {
           flow={flow}
           config={oryConfig}
           components={oryRegistrationFormOverrides}
-          onValidationError={async ({ flow: refused }) => {
-            if (
-              refused.ui.messages?.some(
-                ({ id }) => id === SIGNED_IN_MEANWHILE_MESSAGE_ID,
-              )
-            ) {
-              // The sign-up is over, and the root route learns who is signed in.
-              clearStoredOryFlow("registration");
-              invalidateSessionCache();
-              await router.invalidate();
-            }
-          }}
+          onValidationError={onValidationError}
           onSuccess={(event) => {
             clearStoredOryFlow("registration");
             // ADR075 D3/D8: the sign-up holds a session now, and Elements

@@ -3,7 +3,9 @@ const koAuth: Record<string, string> = {
   "auth.loginSubtitle": "계정에 로그인하세요",
   "auth.registerTitle": "계정 만들기",
   "auth.registerSubtitle": "시작하려면 정보를 입력하세요",
-  "auth.registerSignedInTitle": "이미 로그인되어 있습니다",
+  "auth.alreadySignedInTitle": "이미 로그인되어 있습니다",
+  "auth.loginSignedInSubtitle":
+    "이 브라우저는 {email} 계정으로 로그인되어 있어 이 로그인을 계속할 수 없습니다. 다른 계정을 사용하면 이 계정은 로그아웃되고 다시 로그인하게 됩니다.",
   "auth.registerSignedInSubtitle":
     "이 브라우저는 {email} 계정으로 로그인되어 있어 이 가입을 계속할 수 없습니다. 다른 계정을 사용하면 이 계정은 로그아웃되고 새 코드로 다시 가입하게 됩니다.",
   "auth.forgotPasswordTitle": "비밀번호 재설정",
