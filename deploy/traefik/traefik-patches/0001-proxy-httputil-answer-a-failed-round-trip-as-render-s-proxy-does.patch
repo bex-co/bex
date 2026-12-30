@@ -30,8 +30,8 @@ keep ComputeStatusCode's classes.
  pkg/proxy/fast/proxy_test.go         |   4 +-
  pkg/proxy/httputil/edgeerror_test.go | 156 +++++++++++++++++++++++++++
  pkg/proxy/httputil/proxy.go          |  21 ++++
- pkg/proxy/httputil/proxy_test.go     |   3 +-
- 4 files changed, 182 insertions(+), 2 deletions(-)
+ pkg/proxy/httputil/proxy_test.go     |   5 +-
+ 4 files changed, 184 insertions(+), 2 deletions(-)
  create mode 100644 pkg/proxy/httputil/edgeerror_test.go
 
 diff --git a/pkg/proxy/fast/proxy_test.go b/pkg/proxy/fast/proxy_test.go
@@ -253,16 +253,21 @@ index 8cc975d..a56960b 100644
  	if _, werr := w.Write([]byte(statusText(statusCode))); werr != nil {
  		logger.Debug().Err(werr).Msg("Error while writing status code")
 diff --git a/pkg/proxy/httputil/proxy_test.go b/pkg/proxy/httputil/proxy_test.go
-index 398e9bf..c0ac548 100644
+index 398e9bf..7a434ae 100644
 --- a/pkg/proxy/httputil/proxy_test.go
 +++ b/pkg/proxy/httputil/proxy_test.go
-@@ -209,7 +209,8 @@ func TestProxy_ConnectRejected(t *testing.T) {
+@@ -206,10 +206,13 @@ func TestProxy_ConnectRejected(t *testing.T) {
+ 
+ 			if test.http2 {
+ 				assert.Equal(t, 2, res.ProtoMajor)
++				// bex: the server's own answer (w8-routine/569).
++				assert.Equal(t, http.StatusBadRequest, res.StatusCode)
  			} else {
  				assert.Equal(t, 1, res.ProtoMajor)
++				// bex: the empty 502 of Render's proxy (w8-routine/517).
++				assert.Equal(t, http.StatusBadGateway, res.StatusCode)
  			}
 -			assert.Equal(t, http.StatusInternalServerError, res.StatusCode)
-+			// bex: the empty 502 of Render's proxy (w8-routine/517).
-+			assert.Equal(t, http.StatusBadGateway, res.StatusCode)
  			assert.False(t, backendCalled.Load())
  		})
  	}

@@ -309,6 +309,19 @@
 # a font's, which traefik-patches/0024 marks, the places they read there: that
 # answer has no Content-Encoding the edge took out (w8-routine/568).
 #
+# patches/0040-net-http-read-the-fields-of-an-http-2-request-as-render-s-edge-does.patch
+# has Go's HTTP/2 server read a request's fields as Cloudflare's front does. It
+# leaves out Connection, Keep-Alive, Proxy-Connection, Upgrade, TE, a
+# Transfer-Encoding of "chunked" or "identity" and a field whose name holds a
+# byte a name may not, where the server answered the first with a 400 of its own
+# and reset the stream for the last. It answers a request with no path or host,
+# a pseudo-header it does not know, a host or a length that is none, an unknown
+# transfer coding or one beside a Content-Length, and a body that is not its
+# length, with the front's pages, and serves a connection on that sends a frame
+# on a stream no request opened. A second :authority, and a name that is Host,
+# Content-Length, Transfer-Encoding or Connection but for such a byte, get the
+# 400 page, where Render's edge serves the request (w8-routine/569).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
