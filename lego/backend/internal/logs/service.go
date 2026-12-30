@@ -343,6 +343,10 @@ type Service struct {
 	// derived from deploy rows, merged into explicit type=build reads and the
 	// live build tail. nil => no synthesis (byte-identical prior behavior).
 	DeployProgress DeployProgressSource
+	// DeployReads, when wired beside DeployProgress, read the deploys of a
+	// history read's window, and those a filter names, however many are newer.
+	// nil => a history read narrates the deploys DeployProgress lists.
+	DeployReads *DeployReads
 	// CronRuns, when wired, reads a cron job's runs that status.runs has let
 	// go of, so a read writes their run lines too (w6/393). nil => a read
 	// writes the lines of status.runs alone.
@@ -1090,16 +1094,24 @@ func (q LogQuery) excludesPod(pod string) bool {
 
 // scopeToDeploy turns q.Deploy into the Jobs to drop: every other deploy's
 // build and pre-deploy Jobs, named from its release generation as the operator
-// names them. It fails open — no source, a failed read, or a deploy not among
-// the service's recent rows leaves the read as the window alone cut it — because
-// a missing scope costs a stray line while a wrong one would hide real output.
+// names them. It fails open — no source, a failed read, or a deploy the service
+// does not have leaves the read as the window alone cut it, and a deploy past
+// the first batch of those open in the window keeps its lines — because a
+// missing scope costs a stray line while a wrong one would hide real output.
 func (s *Service) scopeToDeploy(ctx context.Context, resource string, app *appv1alpha1.App, q *LogQuery) {
-	if q.Deploy == "" || s.DeployProgress == nil {
+	if q.Deploy == "" {
 		return
 	}
-	rows, err := s.DeployProgress(ctx, resource, time.Time{})
+	rows, err := s.deploysOfReleases(ctx, resource, *q)
 	if err != nil {
 		return
+	}
+	if s.DeployReads != nil {
+		beside, _, err := s.DeployReads.InWindow(ctx, resource, deployWindow(q.readFrom(), q.End, q.Direction == DirectionForward))
+		if err != nil {
+			return
+		}
+		rows = append(rows, beside...)
 	}
 	isBS := core.IsBuildSource(app)
 	target := slices.IndexFunc(rows, func(d DeployProgress) bool { return matchesDeployFilter(*q, isBS, d.ID) })
@@ -1115,6 +1127,9 @@ func (s *Service) scopeToDeploy(ctx context.Context, resource string, app *appv1
 	// hook has such Jobs to name.
 	hooked := strings.TrimSpace(app.Spec.InitialDeployHook) != "" || app.Status.InitialDeployHook != nil
 	seen := map[int64]bool{rows[target].Generation: true}
+	if hook := app.Status.InitialDeployHook; hook != nil {
+		rows = append(rows, DeployProgress{Generation: hook.Generation}) // which may have closed long before the window
+	}
 	for _, d := range rows {
 		if d.Generation <= 0 || seen[d.Generation] {
 			continue
@@ -1323,12 +1338,14 @@ func (q LogQuery) keepInstant(ts string, at time.Time) bool {
 	return true
 }
 
-// keepProgressLine reports whether a deploy row's platform line belongs in q's
-// window: the query's filters, except that a finished row's closing-earned
+// keepProgressLine reports whether a deploy row's platform line belongs in a
+// tail of q: the query's filters, except that a finished row's closing-earned
 // lines (the first-exit verdict pair, which closingLines suppresses in favor
 // of the timeline) are judged by the close for the lower bound, so a tail
 // that attached after run 1 exited still shows the failure a full read shows.
-// Pure relaxation: any line keep accepts still passes.
+// Pure relaxation: any line keep accepts still passes. A history read has none
+// (keep): the verdict is on the page that holds its moment, and a page after
+// it would repeat it (w3-routine/345).
 func (q LogQuery) keepProgressLine(d DeployProgress, e LogEntry, closingEarned bool) bool {
 	if !q.keepFilters(e) {
 		return false
@@ -1371,14 +1388,12 @@ func (s *Service) Logs(ctx context.Context, name string, tail int64) ([]LogEntry
 		q.Types = []string{LogTypeBuild}
 		q.noRequest = true
 		q.Limit = tail
-		nq := q.normalized()
-		builds, _ := s.buildIndexOf(ctx, resource, q.App, true)
-		entries, err := s.queryHistory(ctx, app.Namespace, nq, resource, newProgressContext(app))
+		entries, err := s.queryHistory(ctx, app.Namespace, q.normalized(), resource, newProgressContext(app))
 		var partial *ScanIncompleteError
 		if errors.As(err, &partial) {
 			entries, err = partial.Entries, nil
 		}
-		return setLogResource(builds.label(entries), resource), err
+		return setLogResource(entries, resource), err
 	}
 	if s.History != nil {
 		// Durable history: the unfiltered tail-N read is a limit-only query.
@@ -1446,8 +1461,7 @@ func (s *Service) QueryLogs(ctx context.Context, q LogQuery) ([]LogEntry, error)
 	}
 	q = q.normalized()
 	s.scopeToDeploy(ctx, resource, app, &q)
-	builds, err := s.scopeToBuilds(ctx, resource, isBuildSource, &q)
-	if err != nil {
+	if err := s.scopeToBuilds(ctx, resource, isBuildSource, &q); err != nil {
 		return nil, err
 	}
 	// Pre-deploy step logs (w1/m33): a distinct LIVE source (the migration Job's
@@ -1469,11 +1483,7 @@ func (s *Service) QueryLogs(ctx context.Context, q LogQuery) ([]LogEntry, error)
 		// The store applies every filter (labels + line) server-side and returns
 		// oldest-first, capped at q.Limit.
 		entries, err := s.queryHistory(ctx, appNS, q, resource, newProgressContext(app))
-		var partial *ScanIncompleteError
-		if errors.As(err, &partial) {
-			partial.Entries = builds.label(partial.Entries)
-		}
-		return labelHistory(builds.label(entries), err, resource)
+		return labelHistory(entries, err, resource)
 	}
 	if q.needsStore() {
 		return nil, core.ErrLogStoreUnavailable
@@ -1521,78 +1531,35 @@ func (q LogQuery) storeReads() []LogQuery {
 
 // queryHistory is one durable-store read of an App's lines, with the platform's
 // narrated ones (synthesizeProgress), which a scan that ran out of time carries
-// too: the next page starts at its edge and would not read them. A build type
+// too: the next page starts at its edge and would not read them. A read that
+// reached its bound of deploys ends at its edge the same way. A build type
 // beside app or request types is read as storeReads' parts, at once, each to
-// q's limit, merged in time order and cut to the limit, as queryLogPage merges
-// several resources. A part whose scan ran out of time bounds the whole: lines
-// of the other part beyond its edge are dropped, so the next page repeats none.
+// q's limit (mergeReads), and narrated once.
 func (s *Service) queryHistory(ctx context.Context, ns string, q LogQuery, resource string, pc progressContext) ([]LogEntry, error) {
-	read := func(part LogQuery) ([]LogEntry, error) {
-		entries, err := s.History(ctx, ns, part)
-		var partial *ScanIncompleteError
-		if errors.As(err, &partial) {
-			partial.Entries = s.synthesizeProgress(ctx, part, resource, pc, partial.Entries)
-			return nil, err
-		}
-		if err != nil {
-			return nil, err
-		}
-		return s.synthesizeProgress(ctx, part, resource, pc, entries), nil
-	}
-	reads := q.storeReads()
-	if len(reads) == 1 {
-		return read(reads[0])
-	}
-	type result struct {
-		entries []LogEntry
-		err     error
-	}
-	results := make([]result, len(reads))
+	parts := q.storeReads()
+	reads := make([]resourceRead, len(parts))
 	var wg sync.WaitGroup
-	for i, part := range reads {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			entries, err := read(part)
-			results[i] = result{entries, err}
-		}()
+	for i, part := range parts {
+		wg.Go(func() { reads[i].entries, reads[i].err = s.History(ctx, ns, part) })
 	}
 	wg.Wait()
-	forward := q.Direction == DirectionForward
-	var all []LogEntry
-	var edge *time.Time
-	for _, r := range results {
-		entries, err := r.entries, r.err
-		var partial *ScanIncompleteError
-		if errors.As(err, &partial) {
-			entries, err = partial.Entries, nil
-			if to := partial.ScannedTo; edge == nil || (forward && to.Before(*edge)) || (!forward && to.After(*edge)) {
-				edge = &to
-			}
-		}
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, entries...)
+	entries, edge, err := q.mergeReads(reads)
+	if err != nil {
+		return nil, err
 	}
+	scanned := q
 	if edge != nil {
-		all = slices.DeleteFunc(all, func(e LogEntry) bool {
-			t, err := time.Parse(time.RFC3339Nano, e.Timestamp)
-			if err != nil {
-				return false
-			}
-			if forward {
-				return !t.Before(*edge)
-			}
-			return t.Before(*edge)
-		})
+		scanned = q.scannedTo(*edge)
 	}
-	sort.SliceStable(all, func(i, j int) bool { return core.TimestampLess(all[i].Timestamp, all[j].Timestamp) })
-	all = q.capToLimit(all)
+	entries, deployEdge := s.synthesizeProgress(ctx, scanned, resource, pc, entries)
+	if !deployEdge.IsZero() {
+		edge = &deployEdge
+	}
+	entries = q.capToLimit(entries)
 	if edge != nil {
-		return nil, &ScanIncompleteError{Entries: all, ScannedTo: *edge}
+		return nil, &ScanIncompleteError{Entries: entries, ScannedTo: *edge}
 	}
-	return all, nil
+	return entries, nil
 }
 
 // queryDatastoreLogs is the one datastore-scoped core read behind the REST,
@@ -1921,10 +1888,8 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fro
 	if s.LabelValues == nil {
 		return nil, core.ErrLogStoreUnavailable
 	}
-	if len(q.Build) > 0 {
-		if _, err := s.scopeToBuilds(ctx, resource, isBuildSource, &q); err != nil {
-			return nil, err
-		}
+	if err := s.scopeToBuilds(ctx, resource, isBuildSource, &q); err != nil {
+		return nil, err
 	}
 	if q.noRequest && label == LabelStatusCode {
 		// A request-only label: a plan without HTTP request logs has none to
@@ -1964,11 +1929,11 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fro
 	if err != nil || !nq.byDay {
 		return found, err // statusCode, host and path: the window's own lines
 	}
-	// The labels a deploy's narrated lines carry (progressLabelValues).
-	found = append(found, s.progressLabelValues(ctx, nq, resource, newProgressContext(app), label)...)
 	if label == LabelInstance {
 		return s.appInstanceValues(ctx, app, resource, found), nil
 	}
+	// The type of a deploy's narrated build lines, placed at the first of them.
+	found = append(found, progressLabelValues(s.readBuildDeploys(ctx, nq, resource, newProgressContext(app), true).lines, label)...)
 	if q.noRequest {
 		found = slices.DeleteFunc(found, func(v labelValue) bool { return v.value == LogTypeRequest })
 	}
@@ -1996,17 +1961,19 @@ func (s *Service) appInstanceValues(ctx context.Context, app *appv1alpha1.App, r
 // buildLabelValues lists the builds of an App's build lines that nq reads, as
 // a /logs read labels them: a build Job pod's build (buildIndex) and a
 // platform line's own (progressLabelValues), each at the day of the first
-// line that names it.
+// line that names it. A window with more deploys than a read looks at
+// (maxDeployBatches) lists the newest ones' builds.
 func (s *Service) buildLabelValues(ctx context.Context, app *appv1alpha1.App, resource string, isBuildSource bool, nq LogQuery) ([]labelValue, error) {
 	pods, err := s.storeValues(ctx, app.Namespace, LabelInstance, nq)
 	if err != nil {
 		return nil, err
 	}
-	index, err := s.buildIndexOf(ctx, resource, nq.App, isBuildSource)
-	if err != nil {
-		return nil, err
+	deploys := s.readBuildDeploys(ctx, nq, resource, newProgressContext(app), false)
+	if deploys.err != nil {
+		return nil, deploys.err
 	}
-	values := s.progressLabelValues(ctx, nq, resource, newProgressContext(app), LabelBuild)
+	index := newBuildIndex(nq.App, deploys.rows, isBuildSource)
+	values := progressLabelValues(deploys.lines, LabelBuild)
 	for _, pod := range pods {
 		if build := index.buildOf(pod.value); build != "" {
 			values = append(values, labelValue{value: build, day: pod.day, at: pod.at})
@@ -2199,10 +2166,8 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	// A tail follows the build pods themselves, whether or not a store is
 	// wired.
 	q.scopeToBuildLines(true)
-	if len(q.Build) > 0 {
-		if _, err := s.scopeToBuilds(ctx, resource, isBuildSource, &q); err != nil {
-			return err
-		}
+	if err := s.scopeToBuilds(ctx, resource, isBuildSource, &q); err != nil {
+		return err
 	}
 	if err := q.compileLevelFilter(); err != nil {
 		return err
@@ -3340,7 +3305,7 @@ func (s *Service) awaitBuildPod(ctx context.Context, q LogQuery, resource string
 		if len(pods) > 0 && len(q.includeJobs) < len(q.Build) {
 			// A named build whose deploy waits for another one to finish has no
 			// release, and so no Job to select, until that deploy runs.
-			_, _ = s.scopeToBuilds(ctx, resource, isBuildSource, &q)
+			_ = s.scopeToBuilds(ctx, resource, isBuildSource, &q)
 		}
 		var active []corev1.Pod
 		waiting := false

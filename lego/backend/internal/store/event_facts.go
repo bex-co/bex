@@ -631,6 +631,10 @@ func (s *PGStore) BuiltDeployIDs(ctx context.Context, appID string, limit int) (
 	return out, classify("built deploy ids", rows.Err())
 }
 
+// buildStartedKeySuffix ends the source key of a deploy's build_started fact,
+// after `deploy:` and the deploy's id.
+const buildStartedKeySuffix = ":build_started"
+
 const builtDeployIDsSQL = `
 SELECT deploy_id
 FROM service_event_facts

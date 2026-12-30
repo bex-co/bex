@@ -22,7 +22,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -219,38 +218,18 @@ func includeJobsMatcher(q LogQuery) string {
 	return fmt.Sprintf("%s=~%q", lokiLabelFor(LabelInstance), jobPodPattern(q.includeJobs))
 }
 
-// scopeToBuilds is an App read's build attribution: the index that labels its
-// build lines, and q's build filter resolved to the Jobs of the builds it
-// names (q.includeJobs). Only a read of build lines needs either. Labels are
-// best-effort, so a failed read of the deploy rows labels nothing; a filter
-// cannot resolve without them, and answers the error rather than another
-// build's lines or an empty page that would read as "no such build".
-func (s *Service) scopeToBuilds(ctx context.Context, resource string, isBuildSource bool, q *LogQuery) (buildIndex, error) {
-	if !q.includesBuild() {
-		return nil, nil
+// scopeToBuilds resolves q's build filter to the Jobs of the builds it names
+// (q.includeJobs), from their deploys' rows. Without those it cannot resolve,
+// and answers the error rather than another build's lines or an empty page that
+// would read as "no such build".
+func (s *Service) scopeToBuilds(ctx context.Context, resource string, isBuildSource bool, q *LogQuery) error {
+	if len(q.Build) == 0 || !q.includesBuild() {
+		return nil
 	}
-	index, err := s.buildIndexOf(ctx, resource, q.App, isBuildSource)
+	rows, err := s.deploysOfReleases(ctx, resource, *q)
 	if err != nil {
-		if len(q.Build) > 0 {
-			return nil, fmt.Errorf("resolve the build filter: %w", err)
-		}
-		return nil, nil
+		return fmt.Errorf("resolve the build filter: %w", err)
 	}
-	if len(q.Build) > 0 {
-		q.includeJobs = index.jobsOf(q.Build)
-	}
-	return index, nil
-}
-
-// buildIndexOf indexes the build Jobs of app (its CR name) from the deploy
-// rows of resource (its public id). nil without a deploy source.
-func (s *Service) buildIndexOf(ctx context.Context, resource, app string, isBuildSource bool) (buildIndex, error) {
-	if s.DeployProgress == nil {
-		return nil, nil
-	}
-	rows, err := s.DeployProgress(ctx, resource, time.Time{})
-	if err != nil {
-		return nil, err
-	}
-	return newBuildIndex(app, rows, isBuildSource), nil
+	q.includeJobs = newBuildIndex(q.App, rows, isBuildSource).jobsOf(q.Build)
+	return nil
 }

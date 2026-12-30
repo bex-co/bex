@@ -2189,7 +2189,7 @@ func buildLifecycleFacts(open Deploy, newStatus string, observed *buildWindow, r
 		ended = observed.finish.UTC()
 	}
 	facts := []ServiceEventFact{{
-		SourceKey: "deploy:" + open.ID + ":build_started",
+		SourceKey: "deploy:" + open.ID + buildStartedKeySuffix,
 		AppID:     open.AppID,
 		Type:      EventFactBuildStarted,
 		At:        at,

@@ -169,18 +169,39 @@ func lokiOutOfTime(ctx context.Context, hc *http.Client, base, namespace string,
 	}
 }
 
-// ScanIncompleteError reports a history read that ran out of time before
-// covering its whole window. Entries are every match in the covered part, and
-// ScannedTo is where coverage stops. A backward read covered [ScannedTo, end]
-// and a forward read covered [start, ScannedTo). The adapters turn it into an
-// honest page (hasMore, with the cursor at ScannedTo) rather than an error.
+// ScanIncompleteError reports a history read that stopped before covering its
+// whole window: its scan ran out of time, or it looked at as many deploys as
+// one read may (maxDeployBatches). Entries are every match in the covered part,
+// and ScannedTo is where coverage stops. A backward read covered
+// [ScannedTo, end] and a forward read covered [start, ScannedTo). The adapters
+// turn it into an honest page (hasMore, with the cursor at ScannedTo) rather
+// than an error.
 type ScanIncompleteError struct {
 	Entries   []LogEntry
 	ScannedTo time.Time
 }
 
 func (e *ScanIncompleteError) Error() string {
-	return fmt.Sprintf("log search covered only up to %s before its time budget ran out", e.ScannedTo.UTC().Format(time.RFC3339))
+	return fmt.Sprintf("log search covered only up to %s before its budget ran out", e.ScannedTo.UTC().Format(time.RFC3339))
+}
+
+// inScan reports whether e lies in the part of q's window that a read which
+// stopped at edge covered (ScanIncompleteError.ScannedTo). A line with an
+// unparseable moment stays, as in keep.
+func (q LogQuery) inScan(e LogEntry, edge time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+	return err != nil || at.Before(edge) == (q.Direction == DirectionForward)
+}
+
+// scannedTo is q over the part of its window that a read which stopped at edge
+// covered.
+func (q LogQuery) scannedTo(edge time.Time) LogQuery {
+	if q.Direction == DirectionForward {
+		q.End = edge.Add(-time.Nanosecond)
+	} else {
+		q.Since = edge
+	}
+	return q
 }
 
 // lokiScansLines reports whether q carries a line filter, which can only be

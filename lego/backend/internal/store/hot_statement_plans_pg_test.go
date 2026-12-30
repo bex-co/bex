@@ -59,7 +59,8 @@ func (n planNode) walk(visit func(planNode)) {
 // coverage reads every workspace's month of evidence or every window of the
 // last 49 hours against every stream (w22/107). So does a read of a cron job's
 // run lines, which a wrong guess of how many runs touch would have read every
-// run fact twice for (w3-routine/341). A small table makes a
+// run fact twice for (w3-routine/341), and of the deploys of a page of a
+// service's log (w3-routine/345). A small table makes a
 // sequential scan the right choice, so the tables are seeded the way
 // production's are skewed and analyzed first: one workspace holds nearly every
 // recorded model request, inventory holds weeks of five-minute buckets,
@@ -224,8 +225,20 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 		FROM generate_series(1, 7*24*60) m,
 		     (VALUES (':started', 'cron_job_run_started', 0, ''), (':ended', 'cron_job_run_ended', 1, 'succeeded')) f(phase, fact_type, after, status)`,
 		cronFrom, cronJob.ID)
+	// A month of a service deployed every four minutes, each with a build.
+	deploysFrom := inventoryFrom
+	deployed, err := s.CreateApp(ctx, App{TenantID: busy.ID, Name: "plans-deploys", Image: "nginx:1", Branch: "main", Port: 80, Replicas: 1, Tier: "starter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO deploys (id, app_id, trigger, image, generation, status, created_at, started_at, finished_at)
+		SELECT $3 || m, $2, 'manual', 'nginx:1', m, 'deactivated', c.at, c.at, c.at + interval '50 seconds'
+		FROM generate_series(1, 30*24*15) m, LATERAL (SELECT $1::timestamptz + m * interval '4 minutes' AS at) c`,
+		deploysFrom, deployed.ID, "dep-plans-"+stamp+"-")
+	exec(`INSERT INTO service_event_facts (source_key, app_id, fact_type, at, deploy_id)
+		SELECT 'deploy:' || id || $2, app_id, 'build_started', created_at, id FROM deploys WHERE app_id = $1`, deployed.ID, buildStartedKeySuffix)
 	exec(`ANALYZE agent_sessions, agent_model_usage_events, product_inventory_batches, usage_hourly, usage_monthly,
-		usage_source_streams, usage_source_health, service_event_facts`)
+		usage_source_streams, usage_source_health, service_event_facts, deploys`)
 	coverageHealth(coverageClosed.Add(-60*time.Hour), coverageClosed)
 	sweepMonth := literals(inventoryFrom.AddDate(0, 2, 0).Format(time.RFC3339), inventoryFrom.AddDate(0, 2, 19).Format(time.RFC3339))
 	// The emitter's outbox metrics an hour after the last seeded window, with
@@ -247,6 +260,9 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			coverageClosed.Format(time.RFC3339), workspaceID)
 	}
 	fleetCoverage := literals(usageSettledBefore(coverageClosed).Format(time.RFC3339), coverageClosed.Format(time.RFC3339))
+
+	const deployWindowTypes = "text, timestamptz, timestamptz, timestamptz, bigint"
+	deployWindow := literals(deployed.ID, deploysFrom.AddDate(0, 0, 23).Format(time.RFC3339), deploysFrom.AddDate(0, 0, 30).Format(time.RFC3339)) + ", NULL, 101"
 
 	lastBucket := inventoryFrom.Add(12095 * productInventoryInterval)
 	for _, c := range []struct {
@@ -351,6 +367,25 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 				{"service_event_facts", "service_event_facts_pkey", "source_key"},
 			},
 			boundedSubplans: "each ending the read keeps looks up its run's start by primary key, and the read stops at its limit of them",
+		},
+		{
+			// The newest page of a service's log, a week of it.
+			name: "deploys_in_window", types: deployWindowTypes, sql: deploysLastFinishedFirstSQL, args: deployWindow,
+			lookups: []indexLookup{
+				{"deploys", "deploys_app_open_idx", "app_id"},
+				{"service_event_facts", "service_event_facts_pkey", "source_key"},
+			},
+			unsorted:        true,
+			boundedSubplans: "each deploy of the batch looks up its build by primary key",
+		},
+		{
+			name: "deploys_in_window_forward", types: deployWindowTypes, sql: deploysFirstCreatedFirstSQL, args: deployWindow,
+			lookups: []indexLookup{
+				{"deploys", "deploys_app_open_idx", "app_id"},
+				{"service_event_facts", "service_event_facts_pkey", "source_key"},
+			},
+			unsorted:        true,
+			boundedSubplans: "each deploy of the batch looks up its build by primary key",
 		},
 	} {
 		prepared, executed := c.name, c.name

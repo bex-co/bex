@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -2106,7 +2107,8 @@ func rowEnd(d DeployProgress, pc progressContext) time.Time {
 // reached the store, name the same line. Every other line, and every deploy
 // whose build wrote nothing after it closed, keeps its moment.
 func (s *Service) closeAfterBuild(ctx context.Context, q LogQuery, pc progressContext, d DeployProgress, lines []LogEntry, earned map[string]bool) []LogEntry {
-	if len(earned) == 0 || !stoppedMidBuild(d, pc) || (!q.End.IsZero() && d.FinishedAt.After(q.End)) {
+	if !stoppedMidBuild(d, pc) || (!q.End.IsZero() && d.FinishedAt.After(q.End)) || !q.placesHeld(d) ||
+		!slices.ContainsFunc(lines, func(e LogEntry) bool { return earned[logID(e)] && q.keepFilters(e) }) {
 		return lines
 	}
 	last := s.buildLineAfterClose(ctx, q, pc, d)
@@ -2123,6 +2125,19 @@ func (s *Service) closeAfterBuild(ctx context.Context, q LogQuery, pc progressCo
 		held[i].Timestamp, held[i].idStamp = at.Add(shift).UTC().Format(time.RFC3339Nano), e.Timestamp
 	}
 	return held
+}
+
+// placesHeld reports whether q's answer depends on how long d's closing lines
+// are held (closeAfterBuild). A read of lines always does. A label's values
+// (byDay) take a line's day alone, so theirs does only where the hold can cross
+// a bound of the window or a midnight.
+func (q LogQuery) placesHeld(d DeployProgress) bool {
+	if !q.byDay {
+		return true
+	}
+	last := d.FinishedAt.Add(buildStopWindow + closeAfterBuildStep)
+	crosses := func(at time.Time) bool { return !at.Before(d.FinishedAt) && !at.After(last) }
+	return crosses(q.readFrom()) || crosses(q.End) || crosses(utcDay(last))
 }
 
 // buildLineAfterClose is the moment of the last line d's build Job wrote in the
@@ -2190,107 +2205,84 @@ func keepsPhase(e LogEntry, builds, rollout bool) bool {
 // entries: a build's lines when the query asks for build logs (the same
 // condition under which the store selector includes build streams), a
 // rollout's when it reads them (readsRollout), when a source is wired and no
-// positive filter excludes unlabeled lines. Additive by design: a source
-// error degrades to the plain read (narration must never break a log query),
-// and it runs only on the store-backed path — a missing Loki still reports
-// buildStoreUnavailable, so platform lines never masquerade as a successful
-// empty build history.
-func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource string, pc progressContext, entries []LogEntry) []LogEntry {
+// positive filter excludes unlabeled lines. The entries that are build lines
+// take the build of the deploy that ran them (buildIndex), which was open as
+// they were written. edge is where a read that reached its bound of deploys
+// stopped (readDeploys), as ScanIncompleteError's ScannedTo, or zero; no line
+// beyond it is kept. Additive by design: a source error degrades to the plain
+// read (narration must never break a log query), and it runs only on the
+// store-backed path — a missing Loki still reports buildStoreUnavailable, so
+// platform lines never masquerade as a successful empty build history.
+func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource string, pc progressContext, entries []LogEntry) (merged []LogEntry, edge time.Time) {
 	q, narrates := q.narrating()
-	build, rollout := q.includesBuild(), q.readsRollout()
-	if !(build || rollout) || !narrates {
-		return entries
+	rollout := q.readsRollout()
+	if !(q.includesBuild() || rollout) || !narrates {
+		return entries, time.Time{}
 	}
-	merged := entries
+	merged = entries
 	if rollout {
 		for _, e := range cronRunLines(s.cronRunsRead(ctx, q, resource, pc)) {
-			if q.keepProgressLine(DeployProgress{}, e, false) {
+			if q.keep(e) {
 				merged = append(merged, e)
 			}
 		}
-	}
-	var rows []DeployProgress
-	if s.DeployProgress != nil {
-		// A source error reads no deploy's lines: narration never breaks a read.
-		rows, _ = s.DeployProgress(ctx, resource, q.End)
-	}
-	isBS := pc.isBuildSource()
-	for i, d := range rows {
-		// Skip rows that ended before the window opened; per-line keep()
-		// applies the exact bounds below. The row can earn lines after close:
-		// its primary URL block, port confirmation, hook, or a canceled
-		// build's verdict held until after its last line (closeAfterBuild).
-		if ended := rowEnd(d, pc); !q.Since.IsZero() && !ended.IsZero() && ended.Before(q.Since) {
-			continue
-		}
-		builds := build && q.keepPod(store.DeployBuildID(d.ID)) && matchesDeployFilter(q, isBS, d.ID)
-		if !builds && !rollout {
-			continue
-		}
-		rowLines, earned := rowProgress(d, pc, i == 0)
-		if builds {
-			rowLines = s.closeAfterBuild(ctx, q, pc, d, rowLines, earned)
-		}
-		for _, e := range rowLines {
-			if keepsPhase(e, builds, rollout) && q.keepProgressLine(d, e, earned[logID(e)]) {
-				merged = append(merged, e)
-			}
+		if len(merged) > len(entries) {
+			sortByMoment(merged)
 		}
 	}
-	if len(merged) == len(entries) {
-		return entries
+	deploys := s.readDeploys(ctx, q, resource, pc, merged)
+	if q.includesBuild() {
+		merged = newBuildIndex(q.App, deploys.rows, pc.isBuildSource()).label(merged)
 	}
-	sort.SliceStable(merged, func(i, j int) bool { return core.TimestampLess(merged[i].Timestamp, merged[j].Timestamp) })
-	return q.capToLimit(merged)
+	if len(deploys.lines) > 0 {
+		merged = append(merged, deploys.lines...)
+		sortByMoment(merged)
+	}
+	if !deploys.edge.IsZero() {
+		merged = slices.DeleteFunc(merged, func(e LogEntry) bool { return !q.inScan(e, deploys.edge) })
+	}
+	return merged, deploys.edge
 }
 
-// progressLabelValues lists the values label takes on the synthetic build
-// progress and initial-deploy-hook lines q's window keeps (a rollout's lines
-// list none, as Render's `label=type&instance=` lists no type for them,
-// w6/m1166), so LogLabelValues on a type=build (or build-filtered) read
-// discovers their type, and no instance, as a build line names none
-// (scopeToBuildLines); a level's values are Render's fixed list
-// (renderListedValues). Each value is placed at its first kept line
-// (labelValue), so one read of the deploys serves every day of a day-ordered
-// discovery. Best-effort: a DeployProgress error adds nothing so Loki
-// discovery still works.
-func (s *Service) progressLabelValues(ctx context.Context, q LogQuery, resource string, pc progressContext, label string) []labelValue {
+// sortByMoment orders entries oldest first, those of one moment as they are.
+func sortByMoment(entries []LogEntry) {
+	sort.SliceStable(entries, func(i, j int) bool { return core.TimestampLess(entries[i].Timestamp, entries[j].Timestamp) })
+}
+
+// readBuildDeploys reads the deploys whose build lines a value discovery of q
+// finds in its window (lokiRange), and those lines: the first line forward
+// when first is set, else the newest deploys' (maxDeployBatches).
+func (s *Service) readBuildDeploys(ctx context.Context, q LogQuery, resource string, pc progressContext, first bool) deployRead {
 	q, narrates := q.narrating()
-	if s.DeployProgress == nil || !q.includesBuild() || !narrates {
-		return nil
+	if !q.includesBuild() || !narrates {
+		return deployRead{}
 	}
 	start, end := lokiRange(q, time.Now())
 	if start.After(end) {
-		return nil
+		return deployRead{}
 	}
-	rows, err := s.DeployProgress(ctx, resource, q.End)
-	if err != nil {
-		return nil
+	q.Types, q.Since, q.End = []string{LogTypeBuild}, start, end
+	q.Direction, q.Limit = DirectionBackward, math.MaxInt64
+	if first {
+		q.Direction, q.Limit = DirectionForward, 1
 	}
-	// Label-values discovery keeps a platform line a read of the window
-	// [start, end] with the query's text and level keeps, as /logs does
-	// (w4/m883).
-	window := LogQuery{Since: start, End: end, Search: q.Search, TextMode: q.TextMode, textMatchers: q.textMatchers,
-		Level: q.Level, levelFilter: q.levelFilter, negated: q.negated}
-	isBS := pc.isBuildSource()
+	return s.readDeploys(ctx, q, resource, pc, nil)
+}
+
+// progressLabelValues lists the values label takes on lines, the synthetic
+// build progress and initial-deploy-hook lines a discovery's window keeps
+// (readBuildDeploys; a rollout's lines list none, as Render's
+// `label=type&instance=` lists no type for them, w6/m1166), so LogLabelValues
+// on a type=build (or build-filtered) read discovers their type and their
+// build, and no instance, as a build line names none (scopeToBuildLines); a
+// level's values are Render's fixed list (renderListedValues). Each value is
+// placed at its first line (labelValue).
+func progressLabelValues(lines []LogEntry, label string) []labelValue {
 	var out []labelValue
-	for i, d := range rows {
-		if d.ID == "" {
-			continue
-		}
-		if ended := rowEnd(d, pc); !ended.IsZero() && ended.Before(start) {
-			continue
-		}
-		if !q.keepPod(store.DeployBuildID(d.ID)) || !matchesDeployFilter(q, isBS, d.ID) {
-			continue
-		}
-		rowLines, earned := rowProgress(d, pc, i == 0)
-		rowLines = s.closeAfterBuild(ctx, q, pc, d, rowLines, earned)
-		for _, e := range rowLines {
-			if v := e.Labels[label]; v != "" && isBuildLine(e) && window.keepProgressLine(d, e, earned[logID(e)]) {
-				at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
-				out = append(out, labelValue{value: v, day: utcDay(at), at: at})
-			}
+	for _, e := range lines {
+		if v := e.Labels[label]; v != "" {
+			at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
+			out = append(out, labelValue{value: v, day: utcDay(at), at: at})
 		}
 	}
 	return firstPlacings(out)

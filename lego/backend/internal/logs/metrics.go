@@ -39,7 +39,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Namespace: "bex", Subsystem: "api", Name: "logs_page_duration_seconds",
 			Help: "Duration of one logs history page read (REST, GraphQL, MCP, project views) by query shape: " +
 				"window (1h, 1d, 7d, 30d: the span read, up to), type (default, app, request, build, predeploy, mixed, other), " +
-				"filter (none, label, line: path or host, text), direction, and result (ok, partial: the scan budget cut it, error).",
+				"filter (none, label, line: path or host, text), direction, and result (ok, partial: a scan budget or the bound on deploys cut it, error).",
 			Buckets: core.RequestDurationBuckets,
 		}, []string{"window", "type", "filter", "direction", "result"}),
 	}
@@ -48,7 +48,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 }
 
 // observePage records one page read of q that took took and ended in err (nil
-// when it answered), partial when a scan budget cut its window.
+// when it answered), partial when a scan budget or the bound on deploys
+// (maxDeployBatches) cut its window.
 func (m *Metrics) observePage(q LogQuery, partial bool, err error, took time.Duration) {
 	if m == nil {
 		return

@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"slices"
-	"sort"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -196,10 +195,44 @@ func (s *Service) lineBeyond(ctx context.Context, resources []string, q LogQuery
 // took the sum of every resource's store latency (w3/m505).
 const maxConcurrentLogReads = 8
 
-// resourceRead is one resource's part of a page read.
+// resourceRead is one resource's part of a page read, or one part of an App's
+// (LogQuery.storeReads).
 type resourceRead struct {
 	entries []LogEntry
 	err     error
+}
+
+// covered is the lines r found and, when it stopped before the end of its
+// window (*ScanIncompleteError), where.
+func (r resourceRead) covered() (entries []LogEntry, edge *time.Time, err error) {
+	var partial *ScanIncompleteError
+	if errors.As(r.err, &partial) {
+		return partial.Entries, &partial.ScannedTo, nil
+	}
+	return r.entries, nil, r.err
+}
+
+// mergeReads merges reads, the parts of one read of q, in time order. The least
+// covered part bounds the whole at edge: lines beyond it are dropped, so the
+// page after it repeats none. edge is nil when every part is whole. The first
+// part that failed fails the read.
+func (q LogQuery) mergeReads(reads []resourceRead) (all []LogEntry, edge *time.Time, err error) {
+	forward := q.Direction == DirectionForward
+	for _, r := range reads {
+		entries, to, err := r.covered()
+		if err != nil {
+			return nil, nil, err
+		}
+		if to != nil && (edge == nil || (forward && to.Before(*edge)) || (!forward && to.After(*edge))) {
+			edge = to
+		}
+		all = append(all, entries...)
+	}
+	if edge != nil {
+		all = slices.DeleteFunc(all, func(e LogEntry) bool { return !q.inScan(e, *edge) })
+	}
+	sortByMoment(all)
+	return all, edge, nil
 }
 
 // readEach reads q from every resource, at most maxConcurrentLogReads at a
@@ -244,8 +277,7 @@ type logPage struct {
 // error here: its covered part is a valid page, and hasMore with the cursor at
 // the coverage edge lets the caller page on into the rest of the window
 // instead of a week-long search dying at the HTTP write deadline (w4/m140).
-// Across several resources, the least-covered one bounds the page, and lines
-// beyond that edge are dropped so the next page does not repeat them.
+// Across several resources, the least-covered one bounds the page (mergeReads).
 func (s *Service) queryLogPage(ctx context.Context, resources []string, q LogQuery) (_ logPage, err error) {
 	started, partial := time.Now(), false
 	defer func() { s.Metrics.observePage(q, partial, err, time.Since(started)) }()
@@ -267,38 +299,15 @@ func (s *Service) queryLogPage(ctx context.Context, resources []string, q LogQue
 	probe := q
 	probe.Limit, probe.probe = n.Limit+1, true
 	reads := s.readEach(ctx, resources, probe)
-	var all []LogEntry
-	var edge *time.Time
-	filled := false
-	for _, r := range reads {
-		entries, err := r.entries, r.err
-		var partial *ScanIncompleteError
-		if errors.As(err, &partial) {
-			entries, err = partial.Entries, nil
-			if to := partial.ScannedTo; edge == nil || (forward && to.Before(*edge)) || (!forward && to.After(*edge)) {
-				edge = &to
-			}
-		}
-		if err != nil {
-			return logPage{}, err
-		}
-		filled = filled || int64(len(entries)) > n.Limit
-		all = append(all, entries...)
+	all, edge, err := n.mergeReads(reads)
+	if err != nil {
+		return logPage{}, err
 	}
 	partial = edge != nil
-	if edge != nil {
-		all = slices.DeleteFunc(all, func(e LogEntry) bool {
-			t, err := time.Parse(time.RFC3339Nano, e.Timestamp)
-			if err != nil {
-				return false
-			}
-			if forward {
-				return !t.Before(*edge)
-			}
-			return t.Before(*edge)
-		})
-	}
-	sort.SliceStable(all, func(i, j int) bool { return core.TimestampLess(all[i].Timestamp, all[j].Timestamp) })
+	filled := slices.ContainsFunc(reads, func(r resourceRead) bool {
+		entries, _, _ := r.covered()
+		return int64(len(entries)) > n.Limit
+	})
 	entries := n.capToLimit(all) // the limit is a total across resources, not per resource
 	dropped := len(entries) < len(all)
 	page := logPage{Entries: entries, HasMore: dropped || filled}

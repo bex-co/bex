@@ -1764,57 +1764,85 @@ func wireNewServerMemberWorkspaces(base *core.Base, d Deps) {
 // wireNewServerDeployProgress gives the logs service its platform progress
 // lines from the deploy store.
 func wireNewServerDeployProgress(logSvc *logs.Service, d Deps) {
-	if d.DeployStore != nil {
-		// Platform progress lines (w1/m48): adapt the deploy store into the logs
-		// domain's own shape — newest-first, coarse created-before bound, page-
-		// capped; the logs service applies the exact window per line.
-		ds := d.DeployStore
-		// w4/m110 t004: the narrator must not claim a build the Events tab has
-		// no record of, and a deploy row's timestamps cannot tell a build from
-		// a reuse rollout. Optional capability — a store without it (tests,
-		// CR-only mode) simply narrates no builds rather than fabricating them.
-		builtIDs, _ := ds.(interface {
-			BuiltDeployIDs(ctx context.Context, appID string, limit int) (map[string]bool, error)
-		})
-		logSvc.DeployProgress = func(ctx context.Context, resource string, end time.Time) ([]logs.DeployProgress, error) {
-			rows, err := ds.ListDeploys(ctx, resource, store.DeployFilter{CreatedBefore: end, Limit: core.MaxPageLimit})
-			if err != nil {
-				return nil, err
-			}
-			built := map[string]bool{}
-			if builtIDs != nil {
-				if got, err := builtIDs.BuiltDeployIDs(ctx, resource, core.MaxPageLimit); err != nil {
-					// Provenance, not content: a failed lookup must not fail the
-					// log read. Narrate the rollout instead of inventing a build.
-					log.Printf("logs: build evidence for %s: %v", resource, err)
-				} else {
-					built = got
-				}
-			}
-			out := make([]logs.DeployProgress, 0, len(rows))
-			readAt := time.Now()
-			at := func(t *time.Time) time.Time {
-				if t == nil {
-					return time.Time{}
-				}
-				return *t
-			}
-			for _, r := range rows {
-				var deactivatedAt time.Time
-				if r.Status == store.DeployDeactivated {
-					deactivatedAt = r.UpdatedAt
-				}
-				out = append(out, logs.DeployProgress{ID: r.ID, Generation: r.Generation, Status: r.Status, Image: store.PublicImageRef(r.Image), PlatformImage: store.PlatformImage(r.Image), Rollback: r.Trigger == store.TriggerRollback, Repo: r.Repo, Branch: r.Branch, Commit: r.Commit, FailureReason: r.FailureReason, DetectedHTTPPort: r.DetectedHTTPPort, DeactivatedAt: deactivatedAt, CreatedAt: r.CreatedAt, Built: built[r.ID],
-					StartedAt: at(r.StartedAt), FinishedAt: at(r.FinishedAt), PortScanSince: at(r.PortScanSince), PortScanUntil: at(r.PortScanUntil),
-					PortScanFound: r.PortScanFound, PortScanFoundAt: at(r.PortScanFoundAt), TimedOut: r.End.TimedOutSeconds > 0, ExitCode: r.End.ExitCode, OOMKilled: r.End.OOMKilled,
-					RolloutStartedAt: at(r.Rollout.StartedAt), AppStartedAt: r.Rollout.AppStarts, AppRestarts: instanceRestarts(r.Rollout.AppRestarts), StartCommand: r.Rollout.Command, InstanceAnnounces: r.Rollout.InstanceAnnounces, WebConcurrencyDefault: r.Rollout.WebConcurrency, FirstExitAt: at(r.Rollout.FirstExitAt), FirstExitCode: r.Rollout.FirstExitCode, LiveURLs: r.LiveURLs, CloneLines: r.CloneLines, CloneAccessLost: r.CloneAccessLost, CloneStartedAt: at(r.CloneStartedAt), CloneCheckedOutAt: at(r.CloneCheckedOutAt), CloneCheckoutOutput: r.CloneCheckoutOutput, RollbackRuntimeNote: r.RollbackRuntimeNote,
-					PreDeploy: logs.PreDeployRun{Status: r.PreDeployStatus, StartedAt: at(r.PreDeployRun.StartedAt), ContainerStartedAt: at(r.PreDeployRun.ContainerStartedAt), FinishedAt: at(r.PreDeployRun.FinishedAt),
-						Command: r.PreDeployRun.Command, Native: r.PreDeployRun.Native, ExitCode: r.PreDeployRun.ExitCode, OOMKilled: r.PreDeployRun.OOMKilled},
-					QueuedWaits: queuedWaits(r.QueuedWaits), Unpublished: unpublished(r.Unpublished), ReadAt: readAt})
-			}
-			return out, nil
-		}
+	if d.DeployStore == nil {
+		return
 	}
+	// Platform progress lines (w1/m48): adapt the deploy store into the logs
+	// domain's own shape — newest-first, coarse created-before bound, page-
+	// capped; the logs service applies the exact window per line.
+	ds := d.DeployStore
+	// w4/m110 t004: the narrator must not claim a build the Events tab has
+	// no record of, and a deploy row's timestamps cannot tell a build from
+	// a reuse rollout. Optional capability — a store without it (tests,
+	// CR-only mode) simply narrates no builds rather than fabricating them.
+	builtIDs, _ := ds.(interface {
+		BuiltDeployIDs(ctx context.Context, appID string, limit int) (map[string]bool, error)
+	})
+	logSvc.DeployProgress = func(ctx context.Context, resource string, end time.Time) ([]logs.DeployProgress, error) {
+		rows, err := ds.ListDeploys(ctx, resource, store.DeployFilter{CreatedBefore: end, Limit: core.MaxPageLimit})
+		if err != nil {
+			return nil, err
+		}
+		built := map[string]bool{}
+		if builtIDs != nil {
+			if got, err := builtIDs.BuiltDeployIDs(ctx, resource, core.MaxPageLimit); err != nil {
+				// Provenance, not content: a failed lookup must not fail the
+				// log read. Narrate the rollout instead of inventing a build.
+				log.Printf("logs: build evidence for %s: %v", resource, err)
+			} else {
+				built = got
+			}
+		}
+		deploys := make([]store.LogDeploy, len(rows))
+		for i, r := range rows {
+			deploys[i] = store.LogDeploy{Deploy: r, Built: built[r.ID]}
+		}
+		return deployProgress(deploys), nil
+	}
+	// A history read's own deploys, however many are newer (w3-routine/345).
+	windowed, ok := ds.(interface {
+		DeploysInWindow(ctx context.Context, appID string, w store.DeployWindow) ([]store.LogDeploy, time.Time, error)
+		DeploysOfReleases(ctx context.Context, appID string, deployIDs []string, generations ...int64) ([]store.LogDeploy, error)
+	})
+	if !ok {
+		return
+	}
+	logSvc.DeployReads = &logs.DeployReads{
+		InWindow: func(ctx context.Context, resource string, w store.DeployWindow) ([]logs.DeployProgress, time.Time, error) {
+			rows, reached, err := windowed.DeploysInWindow(ctx, resource, w)
+			return deployProgress(rows), reached, err
+		},
+		OfReleases: func(ctx context.Context, resource string, deployIDs []string, generations ...int64) ([]logs.DeployProgress, error) {
+			rows, err := windowed.DeploysOfReleases(ctx, resource, deployIDs, generations...)
+			return deployProgress(rows), err
+		},
+	}
+}
+
+// deployProgress is rows, read now, in the logs domain's shape.
+func deployProgress(rows []store.LogDeploy) []logs.DeployProgress {
+	out := make([]logs.DeployProgress, 0, len(rows))
+	readAt := time.Now()
+	at := func(t *time.Time) time.Time {
+		if t == nil {
+			return time.Time{}
+		}
+		return *t
+	}
+	for _, r := range rows {
+		var deactivatedAt time.Time
+		if r.Status == store.DeployDeactivated {
+			deactivatedAt = r.UpdatedAt
+		}
+		out = append(out, logs.DeployProgress{ID: r.ID, Generation: r.Generation, Status: r.Status, Image: store.PublicImageRef(r.Image), PlatformImage: store.PlatformImage(r.Image), Rollback: r.Trigger == store.TriggerRollback, Repo: r.Repo, Branch: r.Branch, Commit: r.Commit, FailureReason: r.FailureReason, DetectedHTTPPort: r.DetectedHTTPPort, DeactivatedAt: deactivatedAt, CreatedAt: r.CreatedAt, Built: r.Built,
+			StartedAt: at(r.StartedAt), FinishedAt: at(r.FinishedAt), PortScanSince: at(r.PortScanSince), PortScanUntil: at(r.PortScanUntil),
+			PortScanFound: r.PortScanFound, PortScanFoundAt: at(r.PortScanFoundAt), TimedOut: r.End.TimedOutSeconds > 0, ExitCode: r.End.ExitCode, OOMKilled: r.End.OOMKilled,
+			RolloutStartedAt: at(r.Rollout.StartedAt), AppStartedAt: r.Rollout.AppStarts, AppRestarts: instanceRestarts(r.Rollout.AppRestarts), StartCommand: r.Rollout.Command, InstanceAnnounces: r.Rollout.InstanceAnnounces, WebConcurrencyDefault: r.Rollout.WebConcurrency, FirstExitAt: at(r.Rollout.FirstExitAt), FirstExitCode: r.Rollout.FirstExitCode, LiveURLs: r.LiveURLs, CloneLines: r.CloneLines, CloneAccessLost: r.CloneAccessLost, CloneStartedAt: at(r.CloneStartedAt), CloneCheckedOutAt: at(r.CloneCheckedOutAt), CloneCheckoutOutput: r.CloneCheckoutOutput, RollbackRuntimeNote: r.RollbackRuntimeNote,
+			PreDeploy: logs.PreDeployRun{Status: r.PreDeployStatus, StartedAt: at(r.PreDeployRun.StartedAt), ContainerStartedAt: at(r.PreDeployRun.ContainerStartedAt), FinishedAt: at(r.PreDeployRun.FinishedAt),
+				Command: r.PreDeployRun.Command, Native: r.PreDeployRun.Native, ExitCode: r.PreDeployRun.ExitCode, OOMKilled: r.PreDeployRun.OOMKilled},
+			QueuedWaits: queuedWaits(r.QueuedWaits), Unpublished: unpublished(r.Unpublished), ReadAt: readAt})
+	}
+	return out
 }
 
 // preCascadePurgers is the workspace teardown's pre-cascade order: the API
