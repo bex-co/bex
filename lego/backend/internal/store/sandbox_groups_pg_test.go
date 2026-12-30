@@ -430,6 +430,13 @@ func TestSandboxGroupMembersPG(t *testing.T) {
 	if members, _ = st.SandboxGroupMembers(ctx, ws); members[a].LeaseUntil != nil {
 		t.Fatalf("lease after clear = %v, want none", members[a].LeaseUntil)
 	}
+	// A create that settles just after its sandbox was suspended takes no slot.
+	if err := st.SetSandboxSlotLease(ctx, ws, a, &later); err != nil {
+		t.Fatal(err)
+	}
+	if members, _ = st.SandboxGroupMembers(ctx, ws); members[a].LeaseUntil != nil {
+		t.Fatalf("lease renewed after a clear = %v, want none", members[a].LeaseUntil)
+	}
 
 	// Prune: young rows survive, and so does a row with a live lease; an old,
 	// unleased row that is not in the live list goes.

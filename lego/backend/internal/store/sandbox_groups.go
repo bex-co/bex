@@ -570,11 +570,13 @@ func sandboxGroupMembers(ctx context.Context, q sandboxQuerier, workspaceID stri
 }
 
 // SetSandboxSlotLease replaces a sandbox's slot reservation: until nil clears
-// it (a suspended sandbox holds no slot), a time renews it. No binding row, no
-// effect.
+// it (a suspended sandbox holds no slot), a time renews it. A time gives none
+// to a sandbox whose reservation was cleared: a create that settles just after
+// its sandbox was suspended takes no slot back. No binding row, no effect.
 func (s *PGStore) SetSandboxSlotLease(ctx context.Context, workspaceID, sandboxID string, until *time.Time) error {
 	_, err := s.Pool.Exec(ctx, `
-		UPDATE sandbox_group_members SET lease_until = $3 WHERE workspace_id = $1 AND sandbox_id = $2`,
+		UPDATE sandbox_group_members SET lease_until = $3
+		WHERE workspace_id = $1 AND sandbox_id = $2 AND ($3::timestamptz IS NULL OR lease_until IS NOT NULL)`,
 		workspaceID, sandboxID, until)
 	return err
 }

@@ -95,7 +95,9 @@ type fakeOpenSandbox struct {
 	// createListed closes OpenSandbox lists nothing, then the box is listed
 	// Pending until createReady closes. readyStatus/readyBody then fail it
 	// instead, deleting the box, as the server does on its pod-ready timeout;
-	// a box a terminate deleted meanwhile fails the same way.
+	// a box that failed or that a terminate deleted meanwhile fails the same
+	// way. One that runs already answers the state it is in, suspended too
+	// (deploy/opensandbox/patches/server-create-suspended.py).
 	createListed, createReady chan struct{}
 	readyStatus               int
 	readyBody                 string
@@ -247,24 +249,25 @@ func (f *fakeOpenSandbox) create(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.nextID++
 	id := fmt.Sprintf("os-new-%d", f.nextID)
-	f.boxes[id] = &fakeBox{state: "Running", metadata: maps.Clone(body.Metadata), created: time.Now(), image: body.Image.URI, env: maps.Clone(body.Env), entrypoint: slices.Clone(body.Entrypoint), volumes: slices.Clone(body.Volumes)}
+	box := &fakeBox{state: "Running", metadata: maps.Clone(body.Metadata), created: time.Now(), image: body.Image.URI, env: maps.Clone(body.Env), entrypoint: slices.Clone(body.Entrypoint), volumes: slices.Clone(body.Volumes)}
+	f.boxes[id] = box
 	f.calls = append(f.calls, "create "+id)
-	lost := f.createLost
 	if ready != nil {
-		f.boxes[id].state = "Pending"
+		box.state = "Pending"
 	}
 	f.mu.Unlock()
 	if ready != nil {
 		<-ready
 		f.mu.Lock()
-		box, alive := f.boxes[id]
+		_, alive := f.boxes[id]
 		status, failure = f.readyStatus, f.readyBody
-		switch {
-		case !alive:
+		if !alive || (status == 0 && box.state == "Failed") {
 			status, failure = http.StatusGatewayTimeout, podReadyTimeoutCode
+		}
+		switch {
 		case status != 0:
 			delete(f.boxes, id)
-		default:
+		case box.state == "Pending":
 			box.state = "Running"
 		}
 		f.mu.Unlock()
@@ -274,17 +277,24 @@ func (f *fakeOpenSandbox) create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	f.mu.Lock()
+	lost, answer := f.createLost, osSandbox{ID: id}
+	answer.Status = f.view(id, box).Status
+	f.mu.Unlock()
 	if lost {
 		conn, _, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			f.t.Errorf("hijack the create: %v", err)
 			return
 		}
+		// A cut answer, and not only a close: the race detector then sees that
+		// what the test did before it comes first.
+		_, _ = conn.Write([]byte("HTTP/1.1 201 Created\r\n"))
 		_ = conn.Close()
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
-	_, _ = fmt.Fprintf(w, `{"id":%q,"status":{"state":"Running"}}`, id)
+	_ = json.NewEncoder(w).Encode(answer)
 }
 
 // count is how many boxes are in one of the states.

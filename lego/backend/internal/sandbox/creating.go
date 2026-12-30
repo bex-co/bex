@@ -246,11 +246,11 @@ func (s *Service) finishCreate(ctx context.Context, p *pendingCreate) {
 		if row.Metadata[metadataPublicID] != p.id {
 			continue
 		}
-		switch mapOpenSandboxStatus(row.Status.State) {
-		case StatusRunning:
+		switch {
+		case hasRun(row):
 			s.settleCreate(ctx, p.ws, p.key, row, manualCause(ctx))
 			return
-		case StatusCreating:
+		case mapOpenSandboxStatus(row.Status.State) == StatusCreating:
 			log.Printf("sandbox: create of %s failed (%v) while OpenSandbox still starts it; the sweep settles it", p.id, err)
 			return
 		}
@@ -258,9 +258,18 @@ func (s *Service) finishCreate(ctx context.Context, p *pendingCreate) {
 	s.failCreate(ctx, p.ws, p.key, p.creating, err)
 }
 
-// settleCreate settles a create whose sandbox runs, once across replicas. When
-// a terminate ended the sandbox during its create, or the sweep failed it,
-// what the create made is removed instead.
+// hasRun reports whether raw is in a state only a sandbox that has run reaches,
+// so that its create settles. A by-id read shows a sandbox running up to a
+// second before its create is answered, and minutes before the sweep settles
+// one no replica waits for, so it can be suspended by then: failing the create
+// would delete it with its disk (w6/536).
+func hasRun(raw osSandbox) bool {
+	return store.SandboxHasRun(canonicalMeterPhase(raw.Status.State))
+}
+
+// settleCreate settles a create whose sandbox has run, once across replicas.
+// When a terminate ended the sandbox during its create, or the sweep failed
+// it, what the create made is removed instead.
 func (s *Service) settleCreate(ctx context.Context, ws, key string, raw osSandbox, cause lifecycleCause) {
 	id := canonicalID(raw)
 	settled, err := s.Records.SettleSandboxCreate(ctx, ws, id)
@@ -295,8 +304,9 @@ func (s *Service) settleCreate(ctx context.Context, ws, key string, raw osSandbo
 	s.endCreate(ctx, ws, key, box)
 }
 
-// settleCreated is what follows a create whose sandbox runs: its slot's lease
-// shortens to the list's lag, it is metered from now, and it records ready.
+// settleCreated is what follows a create whose sandbox has run: its slot's
+// lease shortens to the list's lag, it is metered from now, and it records
+// ready.
 //
 // A terminate can end the sandbox as soon as the create has settled, so the
 // running sample here can land after the terminate's own. A terminate records
@@ -313,7 +323,33 @@ func (s *Service) settleCreated(ctx context.Context, ws string, raw osSandbox, c
 			return
 		}
 	}
-	s.recordLifecycle(ctx, ws, id, LifecycleReady, cause)
+	s.recordLifecycleAt(ctx, ws, id, LifecycleReady, cause, s.readyAt(ctx, ws, raw))
+}
+
+// readyAt is when a sandbox whose create settles started, for its ready event:
+// when OpenSandbox says it reached its state, or now when it does not say. A
+// suspend can come first, up to a second before the create is answered and
+// minutes before a sweep settles it, so the event is dated ahead of whatever
+// was recorded since. After the suspend, it would hide the suspension's
+// completion (settleLifecycle pairs the latest event).
+func (s *Service) readyAt(ctx context.Context, ws string, raw osSandbox) time.Time {
+	at := s.Now()
+	if reached := raw.transitionAt(); reached != nil && reached.Before(at) && raw.Created != nil && reached.After(*raw.Created) {
+		at = *reached
+	}
+	if s.Lifecycle == nil {
+		return at
+	}
+	events, err := s.Lifecycle.SandboxLifecycleEvents(ctx, ws, canonicalID(raw))
+	if err != nil {
+		log.Printf("sandbox: read the events of %s before its ready event: %v", canonicalID(raw), err)
+	}
+	for _, e := range events {
+		if e.LifecycleType != LifecycleCreated && !e.At.After(at) {
+			at = e.At.Add(-time.Microsecond) // the store's resolution
+		}
+	}
+	return at
 }
 
 // meterTerminated closes the meter of a sandbox that has ended, so it is
@@ -408,9 +444,9 @@ func (s *Service) dropHolds(ctx context.Context, ws string, box Sandbox) {
 
 // settleCreates settles the creates of one workspace no replica is waiting
 // for any more, as a bex-api restart leaves them, from the sweep's complete
-// list: a sandbox OpenSandbox lists running is settled, and one that is not
-// running by its record's deadline is failed. A sandbox a terminate ended
-// during its create is terminated once OpenSandbox lists it.
+// list: a sandbox OpenSandbox lists running, or suspended since, is settled,
+// and one that has not run by its record's deadline is failed. A sandbox a
+// terminate ended during its create is terminated once OpenSandbox lists it.
 func (s *Service) settleCreates(ctx context.Context, key store.SandboxTenantKey, rows []osSandbox) {
 	if s.Records == nil {
 		return
@@ -444,7 +480,7 @@ func (s *Service) settleCreates(ctx context.Context, key store.SandboxTenantKey,
 			if ok || due {
 				s.endCreate(ctx, ws, key.APIKey, box)
 			}
-		case ok && mapOpenSandboxStatus(raw.Status.State) == StatusRunning:
+		case ok && hasRun(raw):
 			s.settleCreate(ctx, ws, key.APIKey, raw, systemCause)
 		case due:
 			s.failCreate(ctx, ws, key.APIKey, box, fmt.Errorf("not running at the create's deadline %s", r.CreatingUntil.UTC().Format(time.RFC3339)))

@@ -33,30 +33,34 @@ import (
 // it stopped nor for time before it ran, and no time it ran is lost.
 
 // duringRead runs asked before OpenSandbox gets bex's next read, and answered
-// once it has answered it and before bex sees the answer. What changes a
-// sandbox takes OpenSandbox verbTime, so a verb's sample is later than its
-// lookup's.
+// once it has answered it and before bex sees the answer; created is answered
+// for the next create. What changes a sandbox takes OpenSandbox verbTime, so a
+// verb's sample is later than its lookup's.
 type duringRead struct {
 	http.RoundTripper
-	pass            func(time.Duration)
-	asked, answered func()
+	pass                     func(time.Duration)
+	asked, answered, created func()
 }
 
 const verbTime = 10 * time.Millisecond
 
 func (d *duringRead) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Method != http.MethodGet {
-		if r.URL.Path != "/sandboxes" { // a create goes on beside its request
-			d.pass(verbTime)
-		}
-		return d.RoundTripper.RoundTrip(r)
+	create := r.Method == http.MethodPost && r.URL.Path == "/sandboxes"
+	var asked, answered func()
+	switch {
+	case r.Method == http.MethodGet:
+		asked, answered = d.asked, d.answered
+		d.asked, d.answered = nil, nil // the calls they make pass
+	case !create: // a create goes on beside its request
+		d.pass(verbTime)
 	}
-	asked, answered := d.asked, d.answered
-	d.asked, d.answered = nil, nil // the calls they make pass
 	if asked != nil {
 		asked()
 	}
 	resp, err := d.RoundTripper.RoundTrip(r)
+	if create {
+		answered, d.created = d.created, nil
+	}
 	if err != nil || answered == nil {
 		return resp, err
 	}

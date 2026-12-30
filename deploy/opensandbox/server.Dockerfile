@@ -59,6 +59,8 @@ RUN grep -qx "opensandbox-server==${OPENSANDBOX_SERVER_VERSION}" /tmp/opensandbo
 # - w8-routine/m989: a resume carries the BatchSandbox's bex.co/sandbox-https
 #   label into the Pod template, so the resumed Pod's TCP 443 reaches the
 #   credential broker exactly when bex-api's stamp ahead of the resume says so.
+# - w6/536: a create answers for a sandbox that was suspended before the create
+#   saw it running, instead of deleting it with its disk 5 minutes later.
 COPY patches/server-execd-installer-bex-exec.py /tmp/server-execd-installer-bex-exec.py
 RUN python3 /tmp/server-execd-installer-bex-exec.py \
     && rm /tmp/server-execd-installer-bex-exec.py
@@ -80,6 +82,9 @@ RUN python3 /tmp/server-shared-claim-read-only.py \
 COPY patches/server-resume-template-labels.py /tmp/server-resume-template-labels.py
 RUN python3 /tmp/server-resume-template-labels.py \
     && rm /tmp/server-resume-template-labels.py
+COPY patches/server-create-suspended.py /tmp/server-create-suspended.py
+RUN python3 /tmp/server-create-suspended.py \
+    && rm /tmp/server-create-suspended.py
 
 # Run as non-root; the server binds a high port and needs no privileges.
 RUN useradd --create-home --uid 10001 opensandbox

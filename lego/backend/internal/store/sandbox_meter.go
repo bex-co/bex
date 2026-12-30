@@ -160,9 +160,9 @@ func loadSandboxMeterState(ctx context.Context, tx pgx.Tx, workspaceID, sandboxI
 // terminated, whatever phase it saw, so the sandbox is charged for nothing.
 var ErrSandboxCreateEnded = errors.New("the sandbox was terminated during its create")
 
-// phaseAfterRunning reports whether a cursor's phase is one that only a sandbox
-// that has run reaches, so no terminate ended it during its create.
-func phaseAfterRunning(phase string) bool {
+// SandboxHasRun reports whether phase is one that only a sandbox that has run
+// reaches.
+func SandboxHasRun(phase string) bool {
 	return phase == "running" || phase == "resuming" || retainsImage(phase)
 }
 
@@ -206,7 +206,7 @@ func (s *PGStore) ObserveSandboxMeter(ctx context.Context, obs SandboxMeterObser
 		return err
 	}
 	ended := false
-	if obs.Phase != "terminated" && !phaseAfterRunning(prior.phase) {
+	if obs.Phase != "terminated" && !SandboxHasRun(prior.phase) {
 		if ended, err = sandboxCreateEnded(ctx, tx, obs.WorkspaceID, obs.SandboxID); err != nil {
 			return err
 		}
