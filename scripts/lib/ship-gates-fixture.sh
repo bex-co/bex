@@ -179,7 +179,7 @@ cp "$root/.github/workflows/"{cli,backend,operator,mobile}-test.yml "$repo/.gith
 mkdir -p "$repo/lego/backend/internal/"{leaf,unit,db}
 echo 'package leaf' >"$repo/lego/backend/internal/leaf/leaf.go"
 echo 'package db // BEX_TEST_DB_URI' >"$repo/lego/backend/internal/db/db_test.go"
-printf 'steps:\n  - run: |\n      image=postgres:17@sha256:%s\n' "$(printf '0123456789abcdef%.0s' 1 2 3 4)" >"$repo/.github/workflows/gitops.yml"
+printf 'env:\n  YQ_VERSION: 4.44.6\nsteps:\n  - run: |\n      image=postgres:17@sha256:%s\n' "$(printf '0123456789abcdef%.0s' 1 2 3 4)" >"$repo/.github/workflows/gitops.yml"
 mkdir -p "$repo/lego/types" "$repo/lego/backend"
 echo stub >"$repo/lego/types/doc.txt"
 echo stub >"$repo/lego/backend/doc.txt"
@@ -348,9 +348,15 @@ case "\$1 \$2" in
   "env GOVERSION") echo "go1.26.7 X:stub"; exit 0 ;;
   "install "*)
     echo "install GOTOOLCHAIN=\${GOTOOLCHAIN:-} \$2" >>"$tmp/generated.log"
-    tool=\${2##*/}
-    printf '#!/bin/sh\ncat "\$4"\n' >"\$GOBIN/\${tool%@*}" # fga model transform --file MODEL
-    chmod +x "\$GOBIN/\${tool%@*}"
+    tool=\${2%@*}
+    case "\$tool" in
+      */yq/v4) # Go names it yq, not v4
+        tool=yq
+        [ ! -e "$tmp/yq-build-fails" ] || { echo "go: no yq (stub)" >&2; exit 1; }
+        printf '#!/bin/sh\necho pinned yq %s\n' "\${2#*@}" >"\$GOBIN/yq" ;;
+      *) printf '#!/bin/sh\ncat "\$4"\n' >"\$GOBIN/\${tool##*/}" ;; # fga model transform --file MODEL
+    esac
+    chmod +x "\$GOBIN/\${tool##*/}"
     exit 0 ;;
   "list -deps")
     echo "go-list \${PWD#*/tree/}" >>"$tmp/generated.log"

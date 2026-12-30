@@ -54,6 +54,7 @@
 #     every script its steps run, and every script those run.
 # 18. No cache beside a credential: a credentialed job restores no Actions cache.
 # 19. No tests beside a credential: a credentialed job runs no test suite.
+# 20. One yq: every workflow that installs yq installs the same version.
 #
 # Setting WORKFLOWS_DIR overrides the scanned tree; the self-test
 # (github-actions-validate.test.sh) points it at fixtures to exercise the
@@ -1170,6 +1171,21 @@ if [ -n "$sparse_problems" ]; then
   exit 1
 fi
 
+# 20. One yq. ship-gates.sh reads a push's YAML with the version gitops.yml
+# pins, so one that another workflow installs could still refuse the push.
+yq_pins="$(awk ' # <version> TAB <file>:<line> of each yq a workflow pins or fetches
+  /^ *#/ { next }
+  match($0, /YQ_VERSION(: *|=)/) { print substr($0, RSTART + RLENGTH) "\t" FILENAME ":" FNR; next }
+  /mikefarah\/yq/ && !/\/download\/v\$\{YQ_VERSION\}\// {
+    version = match($0, /\/download\/v[0-9.]+\//) ? substr($0, RSTART + 11, RLENGTH - 12) : "no version"
+    print version "\t" FILENAME ":" FNR
+  }' "$WORKFLOWS_DIR"/*.yml)"
+if [ "$(cut -f1 <<<"$yq_pins" | sort -u | wc -l)" -gt 1 ]; then
+  echo "FAIL: workflows install different versions of yq; give each the one gitops.yml pins, which ship-gates.sh uses too (check 20):" >&2
+  printf '%s\n' "$yq_pins" >&2
+  exit 1
+fi
+
 # The remaining checks pin the canonical tree's reviewed inventory + deploy.yml
 # wiring; they don't apply to a fixture dir, so stop here under an override.
 if [ "$canonical_tree" -eq 0 ]; then
@@ -1223,6 +1239,10 @@ if ! grep -Fqx '  SHELLCHECK_VERSION: 0.11.0' .github/workflows/scripts.yml \
   || ! grep -Fqx '  SHELLCHECK_LINUX_ARM64_SHA256: 12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588' .github/workflows/scripts.yml \
   || ! grep -Fq 'shellcheck-v${SHELLCHECK_VERSION}.linux.aarch64.tar.xz' .github/workflows/scripts.yml; then
   echo "FAIL: scripts workflow must checksum-pin its rootless ShellCheck install" >&2
+  exit 1
+fi
+if ! grep -Eqx '  YQ_VERSION: [0-9]+\.[0-9]+\.[0-9]+' .github/workflows/gitops.yml; then
+  echo "FAIL: gitops.yml must pin yq in a line \`  YQ_VERSION: X.Y.Z\`, which ship-gates.sh reads (check 20)" >&2
   exit 1
 fi
 if grep -Fq 'hashicorp/setup-terraform@' .github/workflows/infra.yml \

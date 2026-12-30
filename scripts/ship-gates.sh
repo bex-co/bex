@@ -277,6 +277,9 @@
 # another's compiled (w36/055). A test finds its files from its package
 # directory, which go test runs it in: under -trimpath, runtime.Caller names no
 # file on disk.
+# Gates 30, 32 and 34 read YAML with the yq version gitops.yml pins, not the
+# caller's. It is built once per version, beside the worktrees, for every
+# checkout's gate; when it cannot be, they warn and use the caller's.
 # BEX_SHIP_GATES_TREE overrides the worktree path.
 #
 #   bash scripts/ship-gates.sh [--fixes-red-main] <base-ref>   # e.g. origin/main
@@ -975,6 +978,51 @@ prepare_tree
 DOCS_LINKS_ROOT="$PWD" bash scripts/docs-links-validate.sh >&2
 # Gate 20: credential-holding jobs run scripts only from scripts/ops/.
 python3 -B scripts/ops_boundary_guard.py >&2
+
+# Prints the path of a pinned tool, built once per version into the directory
+# every checkout's gate shares, and renamed into place, as another gate may be
+# building it too. Fails when the tool cannot be built.
+shared_go_tool() ( # <package> <version> [Go toolchain to build it with]
+  name=$1
+  [[ ! ${name##*/} =~ ^v[0-9]+$ ]] || name=${name%/*} # Go names no binary after a major version
+  name=${name##*/}
+  tool="$go_tools_dir/$name-$2${3:+-$3}"
+  if [ ! -x "$tool" ]; then
+    echo "ship-gates: building the pinned $name into $tool" >&2
+    build=$(mktemp -d)
+    trap 'rm -rf "$build"' EXIT
+    if ! { bounded "$step_timeout" env GOBIN="$build" ${3:+GOTOOLCHAIN="$3"} bash "$tree/lego/operator/hack/go-install.sh" "$1@$2" >&2 \
+      && mkdir -p "$go_tools_dir" && cp "$build/$name" "$tool.$$" && mv -f "$tool.$$" "$tool"; }; then
+      echo "ship-gates: could not build $1@$2 (above)" >&2
+      exit 1
+    fi
+  fi
+  echo "$tool"
+)
+
+# Prints a directory that holds only the yq CI runs, for gates 30, 32 and 34. A
+# newer one on the caller's PATH accepts expressions CI's refuses: five pushes
+# passed here with one and turned main red (fde3a5a436 fixed the last).
+pinned_yq() (
+  version=$(sed -n 's/^  YQ_VERSION: //p' .github/workflows/gitops.yml)
+  [ -n "$version" ] || { # Go would install the latest
+    echo "ship-gates: no YQ_VERSION in .github/workflows/gitops.yml" >&2
+    exit 1
+  }
+  tool=$(shared_go_tool github.com/mikefarah/yq/v4 "v$version") || exit 1
+  # Linked by a rename, and once: another gate may be running it.
+  [ -x "$tool.bin/yq" ] || { mkdir -p "$tool.bin" && ln -sf "$tool" "$tool.bin/.yq.$$" && mv -f "$tool.bin/.yq.$$" "$tool.bin/yq"; } || exit 1
+  echo "$tool.bin"
+)
+yq_dir=""
+if [ -n "$traefik_plugins_changed$scripts_changed$gitops_changed" ]; then
+  if yq_dir=$(pinned_yq); then
+    export PATH="$yq_dir:$PATH"
+  else # not the push's fault
+    echo "ship-gates: warning: without the yq gitops.yml pins (above), this run uses $(command -v yq || echo none); CI may refuse what it accepts" >&2
+  fi
+fi
+
 # Gate 30: Traefik mounts each edge plugin by the name its files hash to.
 if [ -n "$traefik_plugins_changed" ]; then
   bash scripts/traefik-plugin-configmap-guard.sh
@@ -1226,23 +1274,6 @@ fi
 # suites read, so the checks end before a suite starts. A push whose suites are
 # reused runs them too: a clean rebase can leave a copy stale.
 
-# Prints the path of a pinned tool, built once per version into the directory
-# every checkout's gate shares, and renamed into place, as another gate may be
-# building it too. A tool that cannot be built fails the gate.
-shared_go_tool() ( # <package> <version> [Go toolchain to build it with]
-  tool="$go_tools_dir/${1##*/}-$2${3:+-$3}"
-  if [ ! -x "$tool" ]; then
-    echo "ship-gates: building the pinned ${1##*/} into $tool" >&2
-    build=$(mktemp -d)
-    trap 'rm -rf "$build"' EXIT
-    if ! { bounded "$step_timeout" env GOBIN="$build" ${3:+GOTOOLCHAIN="$3"} bash "$tree/lego/operator/hack/go-install.sh" "$1@$2" >&2 \
-      && mkdir -p "$go_tools_dir" && cp "$build/${1##*/}" "$tool.$$" && mv -f "$tool.$$" "$tool"; }; then
-      echo "ship-gates: could not build $1@$2 (above), so what it generates is unchecked" >&2
-      exit 1
-    fi
-  fi
-  echo "$tool"
-)
 changed_lines() { # <copy from before> <path> — each line that differs, after its file's name
   { diff -rNU0 "$1" "$2" || [ $? = 1 ]; } \
     | awk '/^(diff |--- |@@ )/ { next } /^\+\+\+ / { file = $2; next } { print file ": " $0 }'
@@ -1842,7 +1873,7 @@ if [ -n "$scripts_changed" ]; then
   scripts_pid=$!
 fi
 if [ -n "$gitops_changed" ]; then
-  start_apart python3 -B scripts/gitops_gate.py --timeout "$step_timeout" "$base" <<<"$all_changed"
+  start_apart python3 -B scripts/gitops_gate.py --timeout "$step_timeout" --yq-dir "$yq_dir" "$base" <<<"$all_changed"
   gitops_pid=$!
 fi
 if [ -n "$edge_changed" ]; then

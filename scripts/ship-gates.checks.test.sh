@@ -15,6 +15,7 @@ commit docs
 rm -f "$tmp/yarn.log"
 gate HEAD~1 || fail "a docs-only push failed the gate: $(cat "$tmp/err")"
 [ ! -e "$tmp/yarn.log" ] || fail "a push without dashboard changes ran yarn: $(cat "$tmp/yarn.log")"
+[ ! -e "$tmp/generated.log" ] || fail "a push no GitOps check reads built a tool: $(cat "$tmp/generated.log")"
 # Gate 19 checks committed links even when only the target moves. A local
 # repair must not hide a broken commit, or a local edit break a good one.
 mkdir -p "$repo/.pm/w8/done"
@@ -176,16 +177,18 @@ git -C "$repo" reset -q --hard "$pre_gate32"
 
 # Gate 34: a push that breaks a GitOps check blocks with its message, and one
 # that touches nothing the checks read starts none (scripts/test_gitops_gate.py
-# tests the comparison with the merge base and what only warns).
+# tests the comparison with the merge base and what only warns). They read YAML
+# with the yq gitops.yml pins, whatever yq the caller's PATH holds.
 mkdir -p "$tmp/gitopsbin"
-for tool in kubectl helm yq ssh-keygen sha256sum promtool; do printf '#!/bin/sh\nexit 0\n' >"$tmp/gitopsbin/$tool"; done
+for tool in kubectl helm ssh-keygen sha256sum promtool; do printf '#!/bin/sh\nexit 0\n' >"$tmp/gitopsbin/$tool"; done
+printf '#!/bin/sh\necho the yq of the caller\n' >"$tmp/gitopsbin/yq"
 chmod +x "$tmp/gitopsbin/"*
 gitops_gate() { PATH="$tmp/gitopsbin:$PATH" gate "$@"; }
 cp "$root/scripts/gitops_gate.py" "$repo/scripts/"
 { printf 'on:\n  push:\n    paths:\n      - "deploy/**"\n      - "docs/**"\n'; cat "$repo/.github/workflows/gitops.yml"; } >"$tmp/gitops.yml"
 cp "$tmp/gitops.yml" "$repo/.github/workflows/gitops.yml"
 printf 'echo "rules $1" >>"%s"\n' "$tmp/gitops.log" >"$repo/scripts/gitops-alert-rules.sh"
-printf 'echo "validate $PWD" >>"%s"\n! grep -r REFUSED deploy/gitops || { echo "FAIL: the manifest is refused"; exit 1; }\n' \
+printf 'echo "validate $PWD, $(yq --version)" >>"%s"\n! grep -r REFUSED deploy/gitops || { echo "FAIL: the manifest is refused"; exit 1; }\n' \
   "$tmp/gitops.log" >"$repo/scripts/gitops-validate.sh"
 commit gate34-checks
 echo more >>"$repo/docs/notes.md"
@@ -196,12 +199,23 @@ gitops_gate HEAD~1 || fail "a docs push failed gate 34: $(cat "$tmp/err")"
 echo 'kind: A' >"$repo/deploy/gitops/base/app.yaml"
 commit gate34-manifest
 gitops_gate HEAD~1 || fail "a good manifest failed gate 34: $(cat "$tmp/err")"
-[ "$(sort "$tmp/gitops.log")" = "$(printf 'rules --changed\nvalidate %s' "$tmp/tree")" ] \
-  || fail "gate 34 did not run both scripts in the tree at HEAD: $(cat "$tmp/gitops.log")"
+[ "$(sort "$tmp/gitops.log")" = "$(printf 'rules --changed\nvalidate %s, pinned yq v4.44.6' "$tmp/tree")" ] \
+  || fail "gate 34 did not run both scripts in the tree at HEAD, with the pinned yq: $(cat "$tmp/gitops.log")"
+# A yq that cannot be built is not the push's fault: the caller's stands in.
+rm -r "$tmp/go-lint-tools"
+touch "$tmp/yq-build-fails"
+rm "$tmp/gitops.log"
+gitops_gate HEAD~1 || fail "a yq that cannot be built refused a push: $(cat "$tmp/err")"
+grep -qx "validate $tmp/tree, the yq of the caller" "$tmp/gitops.log" || fail "gate 34 did not use the caller's yq: $(cat "$tmp/gitops.log")"
+grep -q "could not build github.com/mikefarah/yq/v4@v4.44.6" "$tmp/err" && grep -q "warning: without the yq gitops.yml pins (above), this run uses $tmp/gitopsbin/yq" "$tmp/err" \
+  || fail "the yq that stood in was not named: $(cat "$tmp/err")"
+rm "$tmp/yq-build-fails"
 echo 'kind: REFUSED' >"$repo/deploy/gitops/base/app.yaml"
 commit gate34-broken
 if gitops_gate HEAD~1; then fail "a broken manifest passed gate 34"; fi
 grep -q "FAIL: the manifest is refused" "$tmp/err" || fail "gate 34 did not show the check's message: $(cat "$tmp/err")"
+grep -qF "run it with: PATH=\"$tmp/go-lint-tools/yq-v4.44.6.bin:\$PATH\" GITOPS_RULES_JOB=1 bash " "$tmp/err" \
+  || fail "gate 34's command would use another yq: $(cat "$tmp/err")"
 grep -q "ship-gates: ok" "$tmp/err" && fail "a refused gate 34 still reported ok"
 git -C "$repo" reset -q --hard "$pre_gate32"
 git -C "$repo" branch -q -D gate32-main

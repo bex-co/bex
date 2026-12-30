@@ -124,6 +124,9 @@ class Gate(unittest.TestCase):
         self.assertIn(f"run it with: GITOPS_RULES_JOB=1 bash {gitops_gate.VALIDATE}", err)
         self.assertIn("  ==> volumes\n  got 3, want 4\n  FAIL: the volume is wrong\n", err)
         self.assertNotIn("earlier", err)
+        code, err = self.gate("--yq-dir", "/pinned yq")
+        self.assertEqual(code, 1, err)
+        self.assertIn(f'run it with: PATH="/pinned yq:$PATH" GITOPS_RULES_JOB=1 bash {gitops_gate.VALIDATE}', err)
         self.assertEqual(self.git("worktree", "list").count("\n"), 1, "the base's worktree was left")
 
     def test_a_check_that_crashes_without_a_message_refuses_the_push(self):

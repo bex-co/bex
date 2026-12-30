@@ -27,7 +27,7 @@ what this machine cannot check: a missing tool, a network or a run that ends in 
 the push, and the rest of gitops.yml: the plugins' tests, the Docker cases and the checks' self-tests. A check
 that greps a whole tree for a word (platform-deprecations-validate.sh) does not widen the trigger to it.
 
-  python3 -B scripts/gitops_gate.py [--timeout SECONDS] BASE < changed-paths
+  python3 -B scripts/gitops_gate.py [--timeout SECONDS] [--yq-dir DIR] BASE < changed-paths
 
 Exit 0 pass (warnings on stderr), 1 refused, 2 unusable.
 """
@@ -120,9 +120,11 @@ def show(output: str, chosen: list[int]) -> None:
     sys.stderr.flush()
 
 
-def refused(argv: list[str], output: str, repo: pathlib.Path, base: Base, runner: Runner) -> bool:
+def refused(argv: list[str], output: str, repo: pathlib.Path, base: Base, runner: Runner, yq_dir: str) -> bool:
     """Whether a failure is the push's own, judged at the merge base; says why."""
     by_hand = " ".join(["GITOPS_RULES_JOB=1", *argv] if argv[1] == VALIDATE else argv)
+    if yq_dir:  # with the caller's own yq the same command may pass
+        by_hand = f'PATH="{yq_dir}:$PATH" {by_hand}'
     base_output, tree = "", None
     try:
         if base.has(argv[1]):
@@ -152,6 +154,7 @@ def refused(argv: list[str], output: str, repo: pathlib.Path, base: Base, runner
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--timeout", type=float, default=900, help="the longest one run may take")
+    parser.add_argument("--yq-dir", default="", help="the directory of CI's yq, which ship-gates.sh put first on PATH")
     parser.add_argument("base")
     args = parser.parse_args(argv)
     repo, paths = pathlib.Path.cwd(), sys.stdin.read().split()
@@ -193,7 +196,7 @@ def main(argv: list[str]) -> int:
                 say(f"warning: {command[1]} did not end in {args.timeout:g}s, so it checked nothing; gitops.yml runs it "
                     "after the push")
             elif code not in (0, NETWORK_FAILED):
-                failed |= refused(command, output, repo, base, runner)
+                failed |= refused(command, output, repo, base, runner, args.yq_dir)
     finally:
         base.close()
     if not failed:

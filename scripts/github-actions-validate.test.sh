@@ -630,6 +630,25 @@ assert "output of a later step fails" 1 "$(prepull "$BUILDKIT_PIN" after)" \
 assert "output of another job's step fails" 1 "$(printf 'jobs:\n  a:\n    runs-on: %s\n    steps:\n      - id: buildkit\n        env:\n          BUILDKIT_IMAGE: %s\n        run: docker pull "$BUILDKIT_IMAGE"\n  b:\n    runs-on: %s\n    steps:\n      - uses: %s\n        with:\n          driver-opts: image=${{ steps.buildkit.outputs.image }}' "$ARM" "$BUILDKIT_PIN" "$ARM" "$BUILDX")" \
   "job b: driver-opts image=\${{ steps.buildkit.outputs.image }} names no earlier step"
 
+# --- check 20: every workflow installs the same yq ----------------------------
+# RED: another version in any of the workflows that install one, by its line.
+yq_pin="$(sed -n 's/^  YQ_VERSION: //p' "$root/.github/workflows/gitops.yml")"
+yq_workflows=(acceptance clusterapi-validate edge-test gitops sign-in-acceptance)
+mkdir "$tmp/yq"
+for i in "${!yq_workflows[@]}"; do
+  sed -E "s#(YQ_VERSION(=|: )|yq/releases/download/v)${yq_pin//./\\.}#\\10.0.$i#" \
+    "$root/.github/workflows/${yq_workflows[i]}.yml" >"$tmp/yq/${yq_workflows[i]}.yml"
+done
+yq_err="$(WORKFLOWS_DIR="$tmp/yq" "$SCRIPT" 2>&1 >/dev/null)" && yq_err="it passed"
+for i in "${!yq_workflows[@]}"; do
+  if grep -qF "0.0.$i"$'\t'"$tmp/yq/${yq_workflows[i]}.yml:" <<<"$yq_err"; then
+    echo "ok: another yq in ${yq_workflows[i]}.yml is refused"
+  else
+    echo "FAIL: another yq in ${yq_workflows[i]}.yml — not refused by its line: $yq_err" >&2
+    fails=$((fails + 1))
+  fi
+done
+
 # GREEN: the real canonical tree passes end-to-end (inventory + deploy wiring).
 if "$SCRIPT" >/dev/null 2>&1; then
   echo "ok: real tree passes"
