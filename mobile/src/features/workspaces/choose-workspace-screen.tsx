@@ -1,5 +1,5 @@
 import { StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView } from "@/components/safe-area-view";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWindowControls } from "@/common/hooks/use-window-controls";
 import {

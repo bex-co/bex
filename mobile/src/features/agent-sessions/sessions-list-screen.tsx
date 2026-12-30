@@ -8,7 +8,7 @@ import {
 } from "react-native";
 import { CARD_INSET, HEADER_SCALE, Label } from "@/components/label";
 import { Text } from "@/components/text";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView } from "@/components/safe-area-view";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";

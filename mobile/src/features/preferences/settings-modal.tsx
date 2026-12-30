@@ -11,10 +11,8 @@ import {
 import { Modal } from "@/components/modal";
 import { INITIALS_SCALE, Label } from "@/components/label";
 import { Text } from "@/components/text";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaView } from "@/components/safe-area-view";
 import { Icon, type IconName } from "@/components/icon";
 import Constants from "expo-constants";
 import {

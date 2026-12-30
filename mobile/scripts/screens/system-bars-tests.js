@@ -110,6 +110,58 @@ test("on Android the tab bar keeps clear of the notch and of the system's button
     await turn(UPRIGHT);
   }
 });
+test("on Android a page is laid out clear of the bars and the notch from the start", async (t) => {
+  t.after(() => turn(UPRIGHT));
+  const { SafeAreaView } = require("../../src/components/safe-area-view");
+  const native = adapters["react-native"];
+  const upright = { ...UPRIGHT, top: 50, bottom: 24 };
+  const edges = ["top", "right", "bottom", "left"];
+  const pages = () => [
+    h(SafeAreaView, { key: "all" }),
+    h(SafeAreaView, { key: "tab", edges: ["top", "left", "right"] }),
+    h(SafeAreaView, { key: "dialog", style: { flex: 1, padding: 16 } }),
+    h(SafeAreaView, {
+      key: "sides",
+      edges: ["bottom"],
+      style: [{ paddingHorizontal: 8 }, { paddingBottom: 4 }],
+    }),
+  ];
+  native.Platform = { OS: "android" };
+  await turn(upright);
+  // Its own view is told of the bars once it is on the screen, and then moves.
+  const f = await fixture(pages);
+  const paddings = () =>
+    f.root.container.children.map((page) => {
+      const style = styleOf(page);
+      return [
+        page.type,
+        ...edges.map(
+          (edge) => style[`padding${edge[0].toUpperCase()}${edge.slice(1)}`],
+        ),
+      ];
+    });
+  assert.deepEqual(paddings(), [
+    ["View", 50, 0, 24, 0],
+    ["View", 50, 0, 0, 0],
+    ["View", 66, 16, 40, 16],
+    ["View", 0, 8, 28, 8],
+  ]);
+  await turn({ ...SIDEWAYS, top: 24, left: 52, right: 48 });
+  assert.deepEqual(paddings(), [
+    ["View", 24, 48, 0, 52],
+    ["View", 24, 48, 0, 52],
+    ["View", 40, 64, 16, 68],
+    ["View", 0, 8, 4, 8],
+  ]);
+  // An iPhone measures and lays out in one step, also where a page is moved.
+  native.Platform = { OS: "ios" };
+  await f.update(pages);
+  assert.deepEqual(
+    f.root.container.children.map(({ type }) => type),
+    Array(4).fill("SafeAreaView"),
+  );
+  await f.close();
+});
 test("Android leaves the strip behind its buttons to the app", () => {
   const { plugins } = require("../../app.json").expo;
   const [, options] = plugins.find(([name]) => name === "expo-navigation-bar");

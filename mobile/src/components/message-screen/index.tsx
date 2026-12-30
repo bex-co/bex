@@ -5,7 +5,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView } from "@/components/safe-area-view";
 import { useWindowControls } from "@/common/hooks/use-window-controls";
 import { Label } from "@/components/label";
 import { gutter, space, useTheme } from "@/common/theme";

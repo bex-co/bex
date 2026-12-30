@@ -6,7 +6,7 @@ import {
   StyleSheet,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView } from "@/components/safe-area-view";
 import { CARD_INSET, Label } from "@/components/label";
 import { Modal } from "@/components/modal";
 import { Text } from "@/components/text";

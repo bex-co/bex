@@ -85,7 +85,11 @@ function KeyValueDetail({
     pollInterval: useForegroundPollInterval(),
   });
   const { error } = useLastAnswer(query);
-  const { owned, shown: keyValue } = useWorkspaceItem({
+  const {
+    owned,
+    shown: keyValue,
+    header,
+  } = useWorkspaceItem({
     typename: "KeyValue",
     id: keyValueId,
     item: query.data?.keyValue,
@@ -241,12 +245,11 @@ function KeyValueDetail({
     <DatastoreDetailLayout
       key={keyValueId}
       title={
-        shownName(resource?.name, resource?.id) || t("datastores.keyValue")
+        shownName(header?.name, header && keyValueId) ||
+        t("datastores.keyValue")
       }
       subtitle={
-        keyValue?.version
-          ? `Valkey ${keyValue.version}`
-          : t("datastores.keyValue")
+        header?.version ? `Valkey ${header.version}` : t("datastores.keyValue")
       }
       status={status}
       details={[

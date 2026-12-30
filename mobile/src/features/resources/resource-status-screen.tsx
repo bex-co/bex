@@ -11,7 +11,7 @@ import {
 import { CARD_INSET, Label, NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
 import { TextInput } from "@/components/text-input";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView } from "@/components/safe-area-view";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";

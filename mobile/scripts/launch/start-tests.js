@@ -9,6 +9,7 @@ const {
   access,
   appState,
   html,
+  iconFont,
   json,
   launched,
   lost,
@@ -101,6 +102,9 @@ test("an app built again still looks for a session it lost, and still ends a ref
     assert.ok(!a.requests.some(({ name }) => name.startsWith("Mobile")));
     assert.equal(storedSession(), null);
   });
+});
+test("the icons' font is asked for before the first page, whose icons it would push in later", () => {
+  assert.ok(iconFont.asked);
 });
 test("a launch keeps the discovery document for the next one", async () => {
   seed({ document: null });

@@ -1,6 +1,7 @@
 // Links and the workspace on screen: which page a link, an alert or a button opens.
 const {
   world,
+  adapters,
   agentSetup,
   appState,
   confirmAction,
@@ -13,6 +14,8 @@ const {
   itemRow,
   label,
   lifecycleRows,
+  lines,
+  lost,
   modals,
   openApp,
   openDrawerLayout,
@@ -21,6 +24,7 @@ const {
   plainTabs,
   press,
   serviceRow,
+  statusAnswer,
   translate,
   treeText,
   workspaceData,
@@ -28,10 +32,14 @@ const {
 const { test } = require("../harness");
 const assert = require("node:assert/strict");
 const React = require("react");
+const { gql } = require("@apollo/client");
 const { CombinedGraphQLErrors } = require("@apollo/client/errors");
 const {
   SessionsListScreen,
 } = require("../../src/features/agent-sessions/sessions-list-screen");
+const {
+  ResourceStatusScreen,
+} = require("../../src/features/resources/resource-status-screen");
 
 test("a workspace switch closes an open detail, whether a tap or a link opened it", async () => {
   for (const how of ["tap", "link", "cold link"]) {
@@ -245,6 +253,125 @@ test("a service opened from its list waits for no owner check, and its logs ask 
   } finally {
     await layout.close();
     globalThis.fetch = realFetch;
+  }
+});
+/** Status over one item of each kind, all of them named `name`. */
+const statusOf = (name) => {
+  const row = (typename, id) => ({
+    ...itemRow(typename, id, "tea-a"),
+    name,
+    displayName: name,
+    projectId: null,
+  });
+  return {
+    ...statusAnswer(),
+    services: [row("Service", "srv-a")],
+    databases: [row("Database", "dpg-a")],
+    keyValues: [row("KeyValue", "red-a")],
+  };
+};
+/** The page in front of Status: the two lines at its top. */
+const header = ({ root }) =>
+  lines(
+    root.container.queryAll(({ type }) => type === "SafeAreaView").at(-1),
+  ).slice(0, 2);
+const ROWS = {
+  "/services/srv-a": {
+    read: ["MobileServiceSupervision", "service"],
+    listed: () => ["orders", translate("vocabulary.serviceType.web_service")],
+    unknown: () => [translate("service.title"), translate("resources.service")],
+  },
+  "/services/srv-a/logs": {
+    read: ["MobileServiceSupervision", "service"],
+    listed: () => [translate("logs.title"), "orders"],
+    unknown: () => [translate("logs.title"), "srv-a"],
+  },
+  "/databases/dpg-a": {
+    read: ["MobilePostgresLifecycle", "database"],
+    listed: () => ["orders", "PostgreSQL 17"],
+    unknown: () => Array(2).fill(translate("datastores.postgres")),
+  },
+  "/key-values/red-a": {
+    read: ["MobileKeyValueLifecycle", "keyValue"],
+    listed: () => ["orders", "Valkey 17"],
+    unknown: () => Array(2).fill(translate("datastores.keyValue")),
+  },
+};
+/** The app with Status open, which `status` answers. */
+async function openFromStatus(status, changes) {
+  world.tabs = () => h(ResourceStatusScreen);
+  return openLayout({
+    ...healthyAnswers(),
+    ...datastoreAnswers(),
+    MobileResourceStatus: () => status,
+    ...changes,
+  });
+}
+test("a page opened from Status has its row's name and type in the first picture, and the server's after that", async (t) => {
+  t.after(() => (world.tabs = plainTabs));
+  for (const [url, { read, listed }] of Object.entries(ROWS)) {
+    const [name, field] = read;
+    const [, , id] = url.split("/");
+    const { typename } = DETAILS.find((detail) => detail.url === url);
+    for (const renamed of [true, false]) {
+      const app = await openFromStatus(statusOf("orders"), {
+        [name]: () =>
+          renamed ? { [field]: itemRow(typename, id, "tea-a") } : lost(),
+      });
+      try {
+        await app.tap(url);
+        assert.deepEqual(header(app), listed(), url);
+        await app.answer();
+        // Without an answer the row is still the last that is known.
+        const now = renamed ? "Private item" : "orders";
+        assert.deepEqual(
+          header(app),
+          listed().map((line) => (line === "orders" ? now : line)),
+          url,
+        );
+      } finally {
+        await app.close();
+      }
+    }
+  }
+});
+test("a page never shows what is stored of another workspace's item, and has general words where nothing is stored", async (t) => {
+  const native = adapters["react-native"];
+  const { Text } = native;
+  t.after(() => (native.Text = Text));
+  const drawn = [];
+  native.Text = (props) => {
+    drawn.push([props.children].flat(Infinity).join(""));
+    return Text(props);
+  };
+  for (const [url, { unknown }] of Object.entries(ROWS)) {
+    const [, , id] = url.split("/");
+    const { typename, title } = DETAILS.find((detail) => detail.url === url);
+    for (const ownerId of ["tea-a", "tea-b", null]) {
+      const app = await openLayout(healthyAnswers());
+      try {
+        const { cache } = world.notificationClient;
+        const row = itemRow(typename, id, ownerId);
+        if (ownerId)
+          cache.writeFragment({
+            id: cache.identify(row),
+            fragment: gql`fragment Row on ${typename} {
+              ownerId name displayName type runtime version
+            }`,
+            data: row,
+          });
+        await app.tap(url);
+        // In no picture, not only in the last one.
+        const own = ownerId === "tea-a";
+        assert.equal(drawn.includes("Private item"), own, `${url} ${ownerId}`);
+        if (!ownerId) assert.deepEqual(header(app), unknown(), url);
+        if (ownerId === "tea-b")
+          assert.ok(app.text().includes(translate(title)), url);
+      } finally {
+        await app.close();
+        drawn.length = 0;
+      }
+    }
   }
 });
 test("a page opens in front of Settings and the drawer, whether a link or an alert opened it", async () => {

@@ -87,7 +87,11 @@ function PostgresDetail({
     pollInterval: useForegroundPollInterval(),
   });
   const { error } = useLastAnswer(query);
-  const { owned, shown: database } = useWorkspaceItem({
+  const {
+    owned,
+    shown: database,
+    header,
+  } = useWorkspaceItem({
     typename: "Database",
     id: databaseId,
     item: query.data?.database,
@@ -250,11 +254,12 @@ function PostgresDetail({
     <DatastoreDetailLayout
       key={databaseId}
       title={
-        shownName(resource?.name, resource?.id) || t("datastores.postgres")
+        shownName(header?.name, header && databaseId) ||
+        t("datastores.postgres")
       }
       subtitle={
-        database?.version
-          ? `PostgreSQL ${database.version}`
+        header?.version
+          ? `PostgreSQL ${header.version}`
           : t("datastores.postgres")
       }
       status={status}

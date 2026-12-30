@@ -4,7 +4,7 @@ import { useQuery } from "@apollo/client/react";
 import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
 import { CARD_INSET, Label, NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView } from "@/components/safe-area-view";
 import { Icon } from "@/components/icon";
 import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
@@ -100,7 +100,11 @@ function ServiceDetail({
     pollInterval,
   });
   const { error: serviceError } = useLastAnswer(serviceQuery);
-  const { owned, shown: service } = useWorkspaceItem({
+  const {
+    owned,
+    shown: service,
+    header,
+  } = useWorkspaceItem({
     typename: "Service",
     id: serviceId,
     item: serviceQuery.data?.service,
@@ -126,8 +130,8 @@ function ServiceDetail({
   });
   const { timeline } = activity;
   const serviceName = shownName(
-    service?.displayName || service?.name,
-    service?.id,
+    header?.displayName || header?.name,
+    header && serviceId,
   );
   const anyError = serviceError || activity.error;
   const initialLoading =
@@ -146,7 +150,7 @@ function ServiceDetail({
         subtitle={tokenLabel(
           t,
           "serviceType",
-          service?.type || service?.runtime || t("resources.service"),
+          header?.type || header?.runtime || t("resources.service"),
         )}
       />
       <DashboardScrollView

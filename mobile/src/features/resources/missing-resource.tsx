@@ -38,6 +38,16 @@ export function MissingResourceBoundary({
   return children(setMissingId);
 }
 
+/** What an item's page says at its top, by type. The list on Status stores it. */
+const HEADER_FIELDS = {
+  Service: "name displayName type runtime",
+  Database: "name version",
+  KeyValue: "name version",
+  AgentSession: "",
+};
+type HeaderField = "name" | "displayName" | "type" | "runtime" | "version";
+type Header<Item> = Pick<Item, Extract<keyof Item, HeaderField>>;
+
 /**
  * `owned`: the item is known to belong to the workspace on screen. Nothing of it
  * may be shown, read or acted on before. bex-api answers an id from any
@@ -46,6 +56,9 @@ export function MissingResourceBoundary({
  *
  * `shown`: the item as it was last read. A read that failed has no data, and
  * must not take the page away, nor the result of an action on it.
+ *
+ * `header`: what the top of the page says of it. Until the item is read, that is
+ * what the list that led here has stored, if the item is `owned`.
  */
 export function useWorkspaceItem<
   Item extends { id: string | null; ownerId: string | null },
@@ -62,16 +75,23 @@ export function useWorkspaceItem<
   item: Item | null | undefined;
   error: unknown;
   onMissing: OnMissing;
-}): { owned: boolean; shown: Item | undefined } {
+}): {
+  owned: boolean;
+  shown: Item | undefined;
+  header: Header<Item> | undefined;
+} {
   const workspaceId = useWorkspace().selected?.id;
   const { cache } = useApolloClient();
   // The list that led here named the owner already: no wait for the item.
-  const owner = item
-    ? item.ownerId
-    : cache.readFragment<{ ownerId: string | null }>({
+  const stored = item
+    ? undefined
+    : cache.readFragment<Header<Item> & { ownerId: string | null }>({
         id: cache.identify({ __typename: typename, id }),
-        fragment: gql`fragment ${typename}Owner on ${typename} { ownerId }`,
-      })?.ownerId;
+        fragment: gql`fragment ${typename}Header on ${typename} {
+          ownerId ${HEADER_FIELDS[typename]}
+        }`,
+      });
+  const owner = item ? item.ownerId : stored?.ownerId;
   const missing =
     isUnavailableItemError(error) ||
     (item === null && !error) ||
@@ -82,8 +102,6 @@ export function useWorkspaceItem<
   const last = useRef<Item | undefined>(undefined);
   if (item) last.current = item;
   const owned = !missing && owner !== undefined && owner === workspaceId;
-  return {
-    owned,
-    shown: owned && last.current?.id === id ? last.current : undefined,
-  };
+  const shown = owned && last.current?.id === id ? last.current : undefined;
+  return { owned, shown, header: (shown ?? (owned && stored)) || undefined };
 }

@@ -78,6 +78,12 @@ module.exports = defineConfig([
                 "Import Text from \"@/components/text\": React Native's own is cut off when the phone's text size changes while the app is open.",
             },
             {
+              name: "react-native-safe-area-context",
+              importNames: ["SafeAreaView"],
+              message:
+                'Import SafeAreaView from "@/components/safe-area-view": on Android the library\'s own first shows the page under the status bar.',
+            },
+            {
               name: "react-native",
               importNames: ["Modal"],
               message:

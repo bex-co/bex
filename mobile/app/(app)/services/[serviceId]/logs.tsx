@@ -9,7 +9,7 @@ import {
   View,
 } from "react-native";
 import { Text } from "@/components/text";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView } from "@/components/safe-area-view";
 import { mobileConfig } from "@/features/auth/config";
 import { authManager } from "@/features/auth/auth-provider";
 import { AccessBoundary } from "@/features/capabilities/access-required-screen";
@@ -88,7 +88,7 @@ function ServiceLogs({
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
   });
-  const { owned, shown } = useWorkspaceItem({
+  const { owned, shown, header } = useWorkspaceItem({
     typename: "Service",
     id: serviceId,
     item: query.data?.service,
@@ -117,7 +117,7 @@ function ServiceLogs({
     >
       <DetailHeader
         title={t("logs.title")}
-        subtitle={shownName(shown?.displayName || shown?.name, serviceId)}
+        subtitle={shownName(header?.displayName || header?.name, serviceId)}
       />
       {owned ? (
         <KeyboardAvoidingView behavior="padding" style={styles.viewer}>

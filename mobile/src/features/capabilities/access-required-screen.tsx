@@ -1,7 +1,7 @@
 import { StyleSheet } from "react-native";
 import { Text } from "@/components/text";
 import { Fragment, useRef, type ReactNode } from "react";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView } from "@/components/safe-area-view";
 import { Button } from "@/components/button";
 import { Covered } from "@/components/covered";
 import { DashboardCard } from "@/components/dashboard-card";

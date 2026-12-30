@@ -203,7 +203,12 @@ const adapters = {
     Circle: "Circle",
     Path: "Path",
   },
-  "@expo/vector-icons/Ionicons": { __esModule: true, default: "Ionicons" },
+  "@expo/vector-icons/Ionicons": {
+    __esModule: true,
+    default: Object.assign((props) => h("Ionicons", props), {
+      loadFont: async () => undefined,
+    }),
+  },
   "expo-navigation-bar": { NavigationBar: "NavigationBar" },
   "expo-secure-store": {
     getItemAsync: async () => null,

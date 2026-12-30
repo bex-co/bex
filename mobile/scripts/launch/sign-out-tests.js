@@ -27,6 +27,7 @@ const {
 const { mockClock, test } = require("../harness");
 const assert = require("node:assert/strict");
 const React = require("react");
+const { gql } = require("@apollo/client");
 
 test("the first sign-in after a sign-out asks which account to use, after a restart too", async () => {
   seed({ workspace: null });
@@ -48,6 +49,36 @@ test("the first sign-in after a sign-out asks which account to use, after a rest
     await signOut();
     await a.finish();
     assert.equal(await signIn(a), "select_account");
+  });
+});
+test("nothing that was read of a workspace is left when the sign-in screen opens", async () => {
+  seed();
+  await launched(async (a) => {
+    await a.finish();
+    const {
+      apolloClient: { cache },
+    } = require("../../src/common/apollo/apollo-client");
+    const { authManager } = require("../../src/features/auth/auth-provider");
+    cache.writeFragment({
+      id: "Service:srv-a",
+      fragment: gql`
+        fragment Row on Service {
+          ownerId
+          name
+        }
+      `,
+      data: { __typename: "Service", ownerId: "tea-b", name: "Private item" },
+    });
+    assert.match(JSON.stringify(cache.extract()), /Private item/);
+    let left;
+    const stop = authManager.subscribe(() => {
+      if (authManager.getState().status === "signedOut")
+        left ??= cache.extract();
+    });
+    await signOut();
+    assert.equal(await a.finish(), "redirect /sign-in");
+    stop();
+    assert.deepEqual(left, {});
   });
 });
 test("a phone that cannot keep the choice of account still signs out and in", async () => {

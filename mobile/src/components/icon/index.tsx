@@ -3,6 +3,10 @@ import type { ComponentProps } from "react";
 // eslint-disable-next-line no-restricted-imports -- the one place that wraps it
 import Ionicons from "@expo/vector-icons/Ionicons";
 
+// An icon takes no room until its font is there, and then moves what is beside
+// it. Asked for as the app starts, the font is there before the first page.
+void Ionicons.loadFont().catch(() => undefined);
+
 type IoniconsProps = ComponentProps<typeof Ionicons>;
 export type IconName = IoniconsProps["name"];
 

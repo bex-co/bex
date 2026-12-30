@@ -48,6 +48,7 @@ const AppState = {
     return { remove: () => appListeners.delete(listener) };
   },
 };
+const iconFont = { asked: false };
 const Platform = {
   OS: "ios",
   select: (values) => values[Platform.OS] ?? values.default,
@@ -214,7 +215,12 @@ const adapters = {
   },
   "./theme-provider": { ThemeProvider: passThrough },
   "./language-provider": { LanguageProvider: passThrough },
-  "@expo/vector-icons/Ionicons": { __esModule: true, default: "Ionicons" },
+  "@expo/vector-icons/Ionicons": {
+    __esModule: true,
+    default: Object.assign((props) => h("Ionicons", props), {
+      loadFont: async () => void (iconFont.asked = true),
+    }),
+  },
   "expo-router": {
     router: {
       replace: () => undefined,
@@ -1102,6 +1108,7 @@ resetToLoaded(
 
 module.exports = {
   world,
+  iconFont,
   AppBehindInvite,
   DISCOVER,
   DISCOVERY_KEY,
