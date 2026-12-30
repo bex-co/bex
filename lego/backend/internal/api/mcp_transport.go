@@ -728,20 +728,28 @@ var mcpGoInitializeResult = []string{"_meta", "protocolVersion", "capabilities",
 // orderMCPGoInitializeResult writes an initialize answer's result members in
 // mcp-go's order.
 func orderMCPGoInitializeResult(answer []byte) []byte {
-	members, ok := mcpObjectMembers(answer)
-	if !ok {
-		return answer
-	}
 	rank := func(m mcpGoMember) int {
 		if i := slices.Index(mcpGoInitializeResult, m.key); i >= 0 {
 			return i
 		}
 		return len(mcpGoInitializeResult)
 	}
+	return editMCPResult(answer, func(result []mcpGoMember) []mcpGoMember {
+		slices.SortStableFunc(result, func(a, b mcpGoMember) int { return rank(a) - rank(b) })
+		return result
+	})
+}
+
+// editMCPResult is answer with its result's members as edit leaves them; an
+// answer with no result object is as it was.
+func editMCPResult(answer []byte, edit func([]mcpGoMember) []mcpGoMember) []byte {
+	members, ok := mcpObjectMembers(answer)
+	if !ok {
+		return answer
+	}
 	for i, member := range members {
 		if result, ok := mcpObjectMembers(member.value); member.key == "result" && ok {
-			slices.SortStableFunc(result, func(a, b mcpGoMember) int { return rank(a) - rank(b) })
-			members[i].value = mcpObject(result)
+			members[i].value = mcpObject(edit(result))
 		}
 	}
 	return mcpObject(members)

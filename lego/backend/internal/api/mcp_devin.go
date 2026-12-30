@@ -967,14 +967,125 @@ var (
 		return pyUnionOf(sampling(pyUnionOf(text, image, audio)), sampling(pyUnionOf(block, pyListOf(block))), roots, elicit)
 	}()
 
+	// devinInputResponses are the inputResponses of a tools/call, a
+	// prompts/get or a resources/read.
+	devinInputResponses = pyOpt("inputResponses", pyNullable(pyDictOf(devinInputResponse)))
+
 	devinCallModel = pyModelOf(
 		pyReq("name", pyStrSchema),
 		pyOpt("arguments", pyDictOrNone),
 		pyOpt("_meta", pyRequestMeta),
 		pyOpt("task", pyNullable(pyModelOf(pyOpt("ttl", pyNullable(pyIntSchema))))),
-		pyOpt("inputResponses", pyNullable(pyDictOf(devinInputResponse))),
+		devinInputResponses,
 	)
 )
+
+// The methods Devin's server serves beyond initialize, ping and the tools,
+// which /mcp/cloud-agents answers itself as that server answers them, with no
+// prompt, resource or resource template to offer (w37/088, read live on
+// mcp.deepwiki.com on 2026-12-30). FastMCP serves prompts/*, resources/list,
+// resources/templates/list, resources/read and logging/setLevel, and has no
+// handler for resources/subscribe, resources/unsubscribe or
+// completion/complete. Each request meets the Python SDK's request models in
+// its order (server/runner.py ServerRunner._on_request): a requestState that
+// is not null first on prompts/get and resources/read, as on tools/call; then
+// the wire model; a method with no handler then answers -32601 "Method not
+// found"; then the version-free model, which adds inputResponses to
+// prompts/get and resources/read; then the handler, whose answers are FastMCP
+// 4's (server/mixins/mcp_operations.py).
+type devinOwnMethod struct {
+	// model is the request models' params, nullable when they may be missing.
+	model *pySchema
+	// input reports a method whose requestState is refused first.
+	input bool
+	// answer is the handler's result or refusal; nil for a method FastMCP has
+	// no handler for.
+	answer func(params *pyValue) (json.RawMessage, *jsonrpc.Error)
+}
+
+var (
+	// pyWireMeta is the wire model's _meta, which takes a null progressToken
+	// that the version-free model refuses (mcp_types/_v2025_11_25 Meta).
+	pyWireMeta           = pyNullable(pyModelOf(pyOpt("progressToken", pyNullable(pyUnionOf(pyStrSchema, pyIntSchema)))))
+	pyStrDictOrNone      = pyNullable(pyDictOf(pyStrSchema))
+	devinURIModel        = pyModelOf(pyReq("uri", pyStrSchema), pyOpt("_meta", pyWireMeta))
+	devinGetPromptModel  = pyModelOf(pyReq("name", pyStrSchema), pyOpt("arguments", pyStrDictOrNone), pyOpt("_meta", pyRequestMeta), devinInputResponses)
+	devinReadModel       = pyModelOf(pyReq("uri", pyStrSchema), pyOpt("_meta", pyRequestMeta), devinInputResponses)
+	devinSetLevelModel   = pyModelOf(pyReq("level", pyLiteralOf("alert", "critical", "debug", "emergency", "error", "info", "notice", "warning")), pyOpt("_meta", pyRequestMeta))
+	devinCompletionModel = pyModelOf(
+		pyOpt("_meta", pyWireMeta),
+		pyReq("argument", pyModelOf(pyReq("name", pyStrSchema), pyReq("value", pyStrSchema))),
+		pyOpt("context", pyNullable(pyModelOf(pyOpt("arguments", pyStrDictOrNone)))),
+		pyReq("ref", pyUnionOf(
+			pyModelOf(pyReq("name", pyStrSchema), pyOpt("title", pyStrOrNone), pyReq("type", pyLiteralOf("ref/prompt"))),
+			pyModelOf(pyReq("type", pyLiteralOf("ref/resource")), pyReq("uri", pyStrSchema)),
+		)),
+	)
+
+	devinOwnMethods = map[string]devinOwnMethod{
+		"prompts/list":             {model: devinListModel, answer: devinConstant(`{"prompts":[]}`)},
+		"prompts/get":              {model: devinGetPromptModel, input: true, answer: devinUnknownPrompt},
+		"resources/list":           {model: devinListModel, answer: devinConstant(`{"resources":[]}`)},
+		"resources/templates/list": {model: devinListModel, answer: devinConstant(`{"resourceTemplates":[]}`)},
+		"resources/read":           {model: devinReadModel, input: true, answer: devinUnknownResource},
+		"resources/subscribe":      {model: devinURIModel},
+		"resources/unsubscribe":    {model: devinURIModel},
+		"logging/setLevel":         {model: devinSetLevelModel, answer: devinConstant(`{}`)},
+		"completion/complete":      {model: devinCompletionModel},
+	}
+)
+
+// devinConstant is a handler that answers result whatever the params.
+func devinConstant(result string) func(*pyValue) (json.RawMessage, *jsonrpc.Error) {
+	return func(*pyValue) (json.RawMessage, *jsonrpc.Error) { return json.RawMessage(result), nil }
+}
+
+// devinUnknownPrompt is FastMCP's refusal of a prompt it does not have, the
+// name as Python's repr writes it.
+func devinUnknownPrompt(params *pyValue) (json.RawMessage, *jsonrpc.Error) {
+	return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "Unknown prompt: " + pythonRepr(params.byKey["name"].text)}
+}
+
+// devinUnknownResource is FastMCP's refusal of a resource it does not have,
+// the uri as Python's repr writes it and as it is in data (SEP-2164).
+func devinUnknownResource(params *pyValue) (json.RawMessage, *jsonrpc.Error) {
+	uri := params.byKey["uri"].text
+	data, _ := json.Marshal(struct {
+		URI string `json:"uri"`
+	}{uri})
+	return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "Resource not found: " + pythonRepr(uri), Data: data}
+}
+
+// serve answers a request for the method with params (nil when missing).
+func (o devinOwnMethod) serve(method string, params *pyValue) (json.RawMessage, *jsonrpc.Error) {
+	switch {
+	case o.input && devinStatefulRequest(params):
+		return nil, devinExpiredRequestState
+	case params == nil && !o.model.nullable, params != nil && !o.model.holds(params):
+		return nil, devinInvalidParams
+	case o.answer == nil:
+		return nil, devinMethodNotFound(method)
+	}
+	return o.answer(params)
+}
+
+// devinStatefulRequest reports params whose requestState is not null, which
+// Devin's server refuses before it reads anything else (devinExpiredRequestState).
+func devinStatefulRequest(params *pyValue) bool {
+	state, ok := params.member("requestState")
+	return ok && !state.null()
+}
+
+// devinMethodNotFound is Devin's refusal of a method its server does not
+// serve, the method as data.
+func devinMethodNotFound(method string) *jsonrpc.Error {
+	data, _ := json.Marshal(method)
+	return &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "Method not found", Data: data}
+}
+
+// devinServerCapabilities are what Devin's server advertises at initialize,
+// whatever the protocol version and the client's capabilities.
+var devinServerCapabilities = json.RawMessage(`{"logging":{},"prompts":{"listChanged":true},"resources":{"subscribe":false,"listChanged":true},"tools":{"listChanged":true}}`)
 
 var (
 	// devinInvalidParams is the refusal of params the request model does not
@@ -1001,7 +1112,7 @@ func readDevinMessage(w http.ResponseWriter, body []byte) (devinMessage, bool) {
 	refuse := func(code int64, words string) (devinMessage, bool) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(devinErrorMessage(nil, &jsonrpc.Error{Code: code, Message: words}))
+		_, _ = w.Write(devinAnswerMessage(nil, nil, &jsonrpc.Error{Code: code, Message: words}))
 		return devinMessage{}, false
 	}
 	value, fault := parsePyJSON(body)
@@ -1042,7 +1153,7 @@ func (d devinMessage) readRequest() (mcpGoRead, *jsonrpc.Error) {
 	params, _ := d.value.member("params")
 	switch method := d.message.Method; method {
 	case "tools/call":
-		if state, ok := params.member("requestState"); ok && !state.null() {
+		if devinStatefulRequest(params) {
 			return mcpGoRead{}, devinExpiredRequestState
 		}
 		if params.null() || !devinCallModel.holds(params) {
@@ -1080,13 +1191,14 @@ func (d devinMessage) readRequest() (mcpGoRead, *jsonrpc.Error) {
 
 // dispatch answers a message Devin's transport read as its server does: a
 // notification with 202, whatever its method, since no notification bex
-// serves changes what it answers; a request for a method bex does not serve
-// with -32601 "Method not found" and the method as data; and params the
-// method's request model refuses with its refusal, before any tool is looked
-// up. Each refusal is written on Devin's event stream (writeDevinError), and
-// a refused initialize opens no session. Otherwise it reports how the go-sdk
-// is to read the request, as Devin's server read it (readRequest), and that
-// its answer is written on Devin's stream.
+// serves changes what it answers; a request for one of devinOwnMethods as
+// that server answers it with nothing to offer; a request for a method
+// neither serves with -32601 "Method not found" and the method as data; and
+// params the method's request model refuses with its refusal, before any tool
+// is looked up. Each answer is written on Devin's event stream
+// (writeDevinAnswer), and a refused initialize opens no session. Otherwise it
+// reports how the go-sdk is to read the request, as Devin's server read it
+// (readRequest), and that its answer is written on Devin's stream.
 func (d *devinMessage) dispatch(w http.ResponseWriter) (mcpServed, bool) {
 	if d.kind == devinNotification {
 		answerDevinAccepted(w)
@@ -1094,14 +1206,19 @@ func (d *devinMessage) dispatch(w http.ResponseWriter) (mcpServed, bool) {
 	}
 	m := d.message
 	id, _ := m.dispatchedID()
+	if own, ok := devinOwnMethods[m.Method]; ok {
+		params, _ := d.value.member("params")
+		result, refusal := own.serve(m.Method, params)
+		writeDevinAnswer(w, id, result, refusal)
+		return mcpServed{}, false
+	}
 	if !slices.Contains(mcpRequestMethods, m.Method) {
-		method, _ := json.Marshal(m.Method)
-		writeDevinError(w, id, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "Method not found", Data: method})
+		writeDevinAnswer(w, id, nil, devinMethodNotFound(m.Method))
 		return mcpServed{}, false
 	}
 	read, refusal := d.readRequest()
 	if refusal != nil {
-		writeDevinError(w, id, refusal)
+		writeDevinAnswer(w, id, nil, refusal)
 		return mcpServed{}, false
 	}
 	served := m.served(read)
@@ -1163,25 +1280,27 @@ func setDevinStreamHeader(h http.Header) {
 	h.Set("Connection", "keep-alive")
 }
 
-// writeDevinError answers a request with a JSON-RPC error as Devin's server
-// writes one: HTTP 200, one event, and id as it writes the request's back.
-func writeDevinError(w http.ResponseWriter, id any, refusal *jsonrpc.Error) {
+// writeDevinAnswer answers a request with result, or with refusal when it is
+// set, as Devin's server writes an answer: HTTP 200, one event, and id as it
+// writes the request's back.
+func writeDevinAnswer(w http.ResponseWriter, id any, result json.RawMessage, refusal *jsonrpc.Error) {
 	setDevinStreamHeader(w.Header())
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(devinEvent(devinErrorMessage(id, refusal)))
+	_, _ = w.Write(devinEvent(devinAnswerMessage(id, result, refusal)))
 }
 
-// devinErrorMessage is a JSON-RPC error in Devin's server's bytes, with no
-// newline.
-func devinErrorMessage(id any, refusal *jsonrpc.Error) []byte {
+// devinAnswerMessage is a JSON-RPC answer in Devin's server's bytes, with no
+// newline: its error when refusal is set, and otherwise its result.
+func devinAnswerMessage(id any, result json.RawMessage, refusal *jsonrpc.Error) []byte {
 	var b bytes.Buffer
 	encoder := json.NewEncoder(&b)
 	encoder.SetEscapeHTML(false)
 	_ = encoder.Encode(struct {
-		JSONRPC string         `json:"jsonrpc"`
-		ID      any            `json:"id"`
-		Error   *jsonrpc.Error `json:"error"`
-	}{"2.0", id, refusal})
+		JSONRPC string          `json:"jsonrpc"`
+		ID      any             `json:"id"`
+		Result  json.RawMessage `json:"result,omitempty"`
+		Error   *jsonrpc.Error  `json:"error,omitempty"`
+	}{"2.0", id, result, refusal})
 	return devinEncoded(bytes.TrimSuffix(b.Bytes(), []byte("\n")))
 }
 
@@ -1257,9 +1376,27 @@ var devinEscapes = map[rune]string{'"': `\"`, '\\': `\\`, '\b': `\b`, '\f': `\f`
 
 // devinBytes is a message the go-sdk wrote for the request as Devin's server
 // writes it: the request's id, the result as mcpGoResult has it, whose
-// members Devin's server writes in the same order, and its bytes.
+// members Devin's server writes in the same order, an initialize result with
+// Devin's capabilities, and its bytes.
 func (s mcpServed) devinBytes(message []byte) []byte {
-	return devinEncoded(s.mcpGoResult(s.withID(message)))
+	message = s.mcpGoResult(s.withID(message))
+	if s.method == "initialize" {
+		message = withDevinCapabilities(message)
+	}
+	return devinEncoded(message)
+}
+
+// withDevinCapabilities is an initialize answer with the capabilities Devin's
+// server advertises in place of the go-sdk's (w37/088).
+func withDevinCapabilities(answer []byte) []byte {
+	return editMCPResult(answer, func(result []mcpGoMember) []mcpGoMember {
+		for i := range result {
+			if result[i].key == "capabilities" {
+				result[i].value = devinServerCapabilities
+			}
+		}
+		return result
+	})
 }
 
 // devinAnswerWriter writes the go-sdk's answer to a request on

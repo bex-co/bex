@@ -370,7 +370,9 @@ func TestMCPUncodedErrorAnswersInternalError(t *testing.T) {
 // 200 with the request's own id, 202 for a message without one, and with no
 // session still the 404 that tells the client to initialize. /mcp/cloud-agents
 // answers Devin's -32601 "Method not found" instead, the method as data, on
-// Devin's event stream.
+// Devin's event stream, and serves the prompts, resources, logging and
+// completion methods Devin's server serves as it does (devinOwnMethods,
+// TestMCPDevinAnswers).
 func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
 	srv := fullyWiredServer()
 	for path, h := range map[string]http.Handler{
@@ -399,6 +401,9 @@ func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
 			{`1`, "server/discover", `\"server/discover\" requires protocol version 2026-07-28 or later`},
 			{`1`, "subscriptions/listen", `\"subscriptions/listen\" requires protocol version 2026-07-28 or later`},
 		} {
+			if _, own := devinOwnMethods[c.method]; own && path == cloudAgentsMountPath {
+				continue
+			}
 			want := `{"jsonrpc":"2.0","id":` + c.id + `,"error":{"code":-32601,"message":"` + c.message + `"}}`
 			if path == cloudAgentsMountPath {
 				// Devin's words for a method its server does not serve, the

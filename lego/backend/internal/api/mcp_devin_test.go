@@ -45,8 +45,11 @@ import (
 // kind alone, since the tools differ: "result", "tool error", "tools", or
 // "result <protocolVersion>". An answer under HTTP 200 is the message of the
 // one event Devin's stream carries (devinEvent), which every row's was when
-// w37/087 read them all again on 2026-12-30 and added the last 100: ids and
-// methods with characters Go's encoders escape.
+// w37/087 read them all again on 2026-12-30 and added 100: ids and methods
+// with characters Go's encoders escape. w37/088 added the last 756 the same
+// day, each answer in full: the prompts, resources, logging and completion
+// methods, each field of their request models given each kind of value,
+// names and uris that exercise Python's repr, and ids.
 type devinAnswer struct {
 	Body   string
 	Status int
@@ -92,20 +95,19 @@ func devinResultKind(result json.RawMessage) string {
 // event stream: an unknown method's -32601, its request models' refusal of
 // initialize, ping, tools/list and tools/call params, input responses among
 // them, byte for byte, and a result of the same kind with the id in the
-// same bytes. A refused initialize opens no session. /mcp answers each of
-// them as mcp-go does (TestMCPServedMethodsReplayMCPGo replays them on both
-// endpoints).
+// same bytes; and the prompts, resources, logging and completion methods
+// (devinOwnMethods) byte for byte, results included. A refused initialize
+// opens no session. /mcp answers each of them as mcp-go does
+// (TestMCPServedMethodsReplayMCPGo replays them on both endpoints).
 //
-// Left, each named in ADR094 D1: the methods Devin's server serves and
-// /mcp/cloud-agents does not (prompts, resources, logging, completions),
-// which answer -32601; a served request whose params hold NaN or Infinity,
-// which bex answers its parse error.
+// Left, named in ADR094 D1: a served request whose params hold NaN or
+// Infinity, which bex answers its parse error.
 func TestMCPDevinAnswers(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	h := srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)
 	rows := devinAnswers()
-	if len(rows) < 998 {
-		t.Fatalf("%d rows, want w37/m1154/t001's and w37/087's", len(rows))
+	if len(rows) < 1754 {
+		t.Fatalf("%d rows, want w37/m1154/t001's, w37/087's and w37/088's", len(rows))
 	}
 	for _, row := range rows {
 		rec := postMCP(t, h, row.Body, nil)
@@ -144,6 +146,33 @@ func TestMCPDevinAnswers(t *testing.T) {
 		}
 		if strings.Contains(row.Body, `"initialize"`) && validMCPSessionID(rec.Header().Get(mcpSessionHeader)) != strings.Contains(row.Answer, `"result":"result `) {
 			t.Errorf("%q issued session %q, want one only for an initialize Devin serves", row.Body, rec.Header().Get(mcpSessionHeader))
+		}
+	}
+}
+
+// /mcp/cloud-agents declares at initialize what Devin's server declares, in
+// its bytes, whatever the protocol version asked and the client's
+// capabilities (read live on mcp.deepwiki.com on 2026-12-30, the four
+// versions bex speaks and one it does not, each with and without its version
+// header): logging, prompts and resources beside the tools, which it answers
+// as that server does with none to offer (devinOwnMethods, TestMCPDevinAnswers).
+func TestMCPDevinCapabilities(t *testing.T) {
+	const devin = `{"logging":{},"prompts":{"listChanged":true},"resources":{"subscribe":false,"listChanged":true},"tools":{"listChanged":true}}`
+	srv, _, _, _ := soleWorkspaceServer(t)
+	h := srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)
+	for _, version := range []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "1999-01-01"} {
+		for _, capabilities := range []string{`{}`, `{"roots":{"listChanged":true},"sampling":{},"elicitation":{}}`} {
+			body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + version + `","capabilities":` + capabilities + `,"clientInfo":{"name":"t","version":"0"}}}`
+			rec := postMCP(t, h, body, map[string]string{mcpSessionHeader: ""})
+			message, _ := devinStreamMessage(rec)
+			var answer struct {
+				Result struct {
+					Capabilities json.RawMessage
+				}
+			}
+			if json.Unmarshal([]byte(message), &answer) != nil || string(answer.Result.Capabilities) != devin {
+				t.Errorf("%s = %d %.300q, want Devin's capabilities %s", body, rec.Code, rec.Body.String(), devin)
+			}
 		}
 	}
 }

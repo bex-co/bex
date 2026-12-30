@@ -205,20 +205,15 @@ func TestMCPInitializeAnswersRendersInstructions(t *testing.T) {
 	}
 }
 
-// Both endpoints declare tools and nothing else, as mcp-go declares for
-// Render's server (w34-routine/560). The go-sdk adds logging by default, and
-// prompts or resources as soon as one is registered: bex answers those methods
-// "not supported" (mcpRefusedMethods), so a feature that registers one fails
-// here until its methods are served.
+// /mcp declares tools and nothing else, as mcp-go declares for Render's
+// server (w34-routine/560). The go-sdk adds logging by default, and prompts or
+// resources as soon as one is registered: bex answers those methods "not
+// supported" (mcpRefusedMethods), so a feature that registers one fails here
+// until its methods are served. /mcp/cloud-agents declares what Devin's
+// server declares (TestMCPDevinCapabilities).
 func TestMCPInitializeDeclaresOnlyTools(t *testing.T) {
-	srv := fullyWiredServer()
-	for path, h := range map[string]http.Handler{
-		"/mcp":               srv.mcpHTTPHandler(),
-		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
-	} {
-		if got := string(initializeMCP(t, h).Capabilities); got != `{"tools":{"listChanged":true}}` {
-			t.Errorf("%s initialize declares %s, want only tools", path, got)
-		}
+	if got := string(initializeMCP(t, fullyWiredServer().mcpHTTPHandler()).Capabilities); got != `{"tools":{"listChanged":true}}` {
+		t.Errorf("/mcp initialize declares %s, want only tools", got)
 	}
 }
 

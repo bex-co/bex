@@ -110,7 +110,9 @@ func mcpGoReplayServer(instructions string, tools []string, noWorkspace bool) ht
 // Devin's server read it. A request that server refuses (an unknown method,
 // params its request model does not hold) goes to mcp-go as one mcp-go
 // answers with the request's id, and gets the refusal in place of mcp-go's
-// answer, with no session for an initialize. A tool it does not serve is a
+// answer, with no session for an initialize; so does one for a method Devin's
+// server serves and mcp-go does not (devinOwnMethods), with its answer there
+// (w37/088). A tool it does not serve is a
 // tool result with the refusal's id, naming the tool mcp-go read
 // (mcpUnknownCloudAgentsTool, w37/082). Devin's server has no no-workspace
 // refusal, so Render's is answered without the sentence that points at
@@ -122,6 +124,7 @@ func mcpGoAsDevin(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var refusal *jsonrpc.Error
+		var result json.RawMessage
 		notification := false
 		version := r.Header.Get(mcpProtocolVersionHeader)
 		asDevin := r.Method == http.MethodPost && version < mcpSessionlessProtocol && !mcpUnknownProtocolVersion(version)
@@ -144,6 +147,10 @@ func mcpGoAsDevin(h http.Handler) http.Handler {
 				return
 			case read.kind == devinNotification:
 				body, notification = []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`), true
+			case devinOwnMethods[m.Method].model != nil:
+				params, _ := read.value.member("params")
+				result, refusal = devinOwnMethods[m.Method].serve(m.Method, params)
+				body = canonical([]byte(`"ping"`), "")
 			case !slices.Contains(mcpRequestMethods, m.Method):
 				refusal = &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "Method not found", Data: method}
 				body = canonical([]byte(`"ping"`), "")
@@ -164,8 +171,11 @@ func mcpGoAsDevin(h http.Handler) http.Handler {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		answer := func(message []byte) []byte {
-			if refusal != nil {
+			switch {
+			case refusal != nil:
 				return devinRefusalAnswer(message, refusal)
+			case result != nil:
+				return devinResultAnswer(message, result)
 			}
 			return cloudAgentsNoWorkspaceAnswer(devinUnknownToolAnswer(message))
 		}
@@ -260,14 +270,25 @@ func cloudAgentsNoWorkspaceAnswer(message []byte) []byte {
 // server refuses, whether mcp-go ran it, refused its tool or could not read
 // it.
 func devinRefusalAnswer(message []byte, refusal *jsonrpc.Error) []byte {
+	refused, _ := json.Marshal(refusal)
+	return devinMemberAnswer(message, "error", refused)
+}
+
+// devinResultAnswer is result in place of mcp-go's answer to a request for a
+// method Devin's server serves and mcp-go does not (devinOwnMethods).
+func devinResultAnswer(message []byte, result json.RawMessage) []byte {
+	return devinMemberAnswer(message, "result", result)
+}
+
+// devinMemberAnswer is an answer with mcp-go's id and value under key.
+func devinMemberAnswer(message []byte, key string, value json.RawMessage) []byte {
 	var answer struct {
 		ID json.RawMessage `json:"id"`
 	}
 	if json.Unmarshal(message, &answer) != nil || answer.ID == nil {
 		return message
 	}
-	refused, _ := json.Marshal(refusal)
-	return []byte(`{"jsonrpc":"2.0","id":` + string(answer.ID) + `,"error":` + string(refused) + "}\n")
+	return []byte(`{"jsonrpc":"2.0","id":` + string(answer.ID) + `,"` + key + `":` + string(value) + "}\n")
 }
 
 // mcpReplayRow is one POST of the replay, sent after the session's DELETE
