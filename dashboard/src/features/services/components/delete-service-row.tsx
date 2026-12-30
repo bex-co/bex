@@ -181,7 +181,6 @@ export function DeleteServiceRow({ service }: DeleteServiceRowProps) {
           value={confirmation}
           onValueChange={setConfirmation}
           hideLabel
-          autoFocus
         />
         {failure ? (
           <p role="alert" className="text-destructive text-sm">

@@ -77,8 +77,8 @@ describe("ProtectedConfirmationDialog", () => {
     );
   });
 
-  // The field is focused on open, so a phrase left from the last refusal
-  // would let Enter alone retry the next one.
+  // The field is focused on open (w6/492), so a phrase left from the last
+  // refusal would let Enter alone retry the next one.
   it("opens empty for the next refusal of the same phrase", async () => {
     const user = userEvent.setup();
     const onConfirm = vi.fn(async () => {});
@@ -92,6 +92,7 @@ describe("ProtectedConfirmationDialog", () => {
     rerender(<ProtectedConfirmationDialog {...props} />);
 
     expect(screen.getByLabelText("Sudo Command")).toHaveValue("");
+    expect(screen.getByLabelText("Sudo Command")).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(onConfirm).not.toHaveBeenCalled();
   });

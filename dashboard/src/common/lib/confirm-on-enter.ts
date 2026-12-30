@@ -1,12 +1,19 @@
-import { createContext, type KeyboardEvent } from "react";
+import { createContext, type KeyboardEvent, type RefObject } from "react";
 
 /**
- * Presses the confirm button of the ConfirmDialog around a phrase field. It
- * is undefined outside one, where the field's owner says what Enter runs.
+ * What a ConfirmDialog gives the phrase field among its children. It is
+ * undefined outside one, where the field's owner says what Enter runs and
+ * whether the field takes focus.
  */
-export const PressConfirmContext = createContext<(() => void) | undefined>(
-  undefined,
-);
+export const PhraseFieldContext = createContext<
+  | {
+      /** Presses the dialog's confirm button. */
+      pressConfirm: () => void;
+      /** The field, which the dialog focuses as it opens. */
+      fieldRef: RefObject<HTMLInputElement | null>;
+    }
+  | undefined
+>(undefined);
 
 /** Enter, unless it accepts the text an input method is composing (229 in Safari). */
 export function isEnterPress(event: KeyboardEvent): boolean {

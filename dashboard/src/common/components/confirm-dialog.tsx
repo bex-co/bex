@@ -23,7 +23,7 @@ import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   confirmOnEnter,
-  PressConfirmContext,
+  PhraseFieldContext,
 } from "@/common/lib/confirm-on-enter";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { cn } from "@/common/lib/utils/utils.ts";
@@ -48,8 +48,9 @@ import { cn } from "@/common/lib/utils/utils.ts";
  *      resolves.
  *   3. **Phrase-gated** — additionally pass `phrase`; confirm stays disabled
  *      until the user types it exactly. For actions that destroy data and leave
- *      no second signal that they happened. Enter in the field, or in a
- *      SudoCommandField passed as children, presses confirm.
+ *      no second signal that they happened. The field, or a SudoCommandField
+ *      passed as children, has the focus when the dialog opens, and Enter in it
+ *      presses confirm.
  *
  * `ProtectedConfirmationDialog` stays separate: its phrase is issued by the
  * server and it is part of an API handshake, not a local are-you-sure.
@@ -120,12 +121,6 @@ export interface ConfirmDialogProps {
    * element focused when the dialog opened (w4/408).
    */
   returnFocusRef?: RefObject<HTMLElement | null>;
-  /**
-   * What takes focus on open instead of Cancel, such as a phrase field. An
-   * `autoFocus` field is not enough when a dropdown menu opens the dialog: the
-   * closing menu still traps focus, takes it back, and Cancel gets it (w1/292).
-   */
-  initialFocusRef?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -136,12 +131,9 @@ export interface ConfirmDialogProps {
 const FOOTER_BUTTON_WRAPS =
   "max-sm:h-auto max-sm:min-h-9 max-sm:whitespace-normal";
 
-/**
- * The button of the menu `item` was in. The menu closes as its item opens a
- * dialog, so the item is gone when the dialog hands focus back.
- */
-function menuButtonOf(item: HTMLElement | null): HTMLElement | null {
-  const label = item?.closest("[role=menu]")?.getAttribute("aria-labelledby");
+/** The button of the menu `item` is in, which Radix names the menu after. */
+function menuButtonOf(item: HTMLElement): HTMLElement | null {
+  const label = item.closest("[role=menu]")?.getAttribute("aria-labelledby");
   return label ? document.getElementById(label) : null;
 }
 
@@ -166,7 +158,6 @@ export function ConfirmDialog({
   titleClassName,
   closeOnConfirm = true,
   returnFocusRef,
-  initialFocusRef,
 }: ConfirmDialogProps) {
   const { t } = useTranslations();
   const [typed, setTyped] = useState("");
@@ -174,6 +165,7 @@ export function ConfirmDialog({
   // The button's own path, so a disabled confirm stays one: a click on a
   // disabled button does nothing.
   const pressConfirm = () => confirmRef.current?.click();
+  const phraseFieldRef = useRef<HTMLInputElement>(null);
 
   // Focus return for the controlled-without-trigger shape (w4/408): Radix
   // restores focus only to its own Trigger, so a dialog opened from the
@@ -181,8 +173,9 @@ export function ConfirmDialog({
   // opener as the dialog opens and hand focus back to it (or to
   // returnFocusRef, or to the button of the menu it was in) unless it has left
   // the page — a successful Delete that navigates away keeps normal navigation
-  // focus.
-  const openerRef = useRef<HTMLElement | null>(null);
+  // focus. A menu closes as its item opens the dialog, and may replace the item
+  // while it fades out, so its button is looked up here, not on close (w6/492).
+  const openersRef = useRef<(HTMLElement | null)[]>([]);
   useEffect(() => {
     if (open || trigger !== undefined) return;
     // While closed, remember the last element the user focused: activating
@@ -192,7 +185,7 @@ export function ConfirmDialog({
     const remember = () => {
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== document.body) {
-        openerRef.current = active;
+        openersRef.current = [active, menuButtonOf(active)];
       }
     };
     document.addEventListener("focusin", remember);
@@ -202,15 +195,19 @@ export function ConfirmDialog({
   const handleCloseAutoFocus = (event: Event) => {
     if (trigger !== undefined) return; // Radix restores to its Trigger.
     event.preventDefault();
-    const target = returnFocusRef?.current ?? openerRef.current;
-    openerRef.current = null;
-    if (target?.isConnected) target.focus();
-    else menuButtonOf(target)?.focus();
+    [returnFocusRef?.current, ...openersRef.current]
+      .find((target) => target?.isConnected)
+      ?.focus();
+    openersRef.current = [];
   };
+  // Render's phrase field has `autoFocus`, so the user can type at once
+  // (w6/492). That attribute is not enough here: when a dropdown menu opens the
+  // dialog, the closing menu still traps focus, takes it back, and Cancel gets
+  // it (w1/292).
   const handleOpenAutoFocus = (event: Event) => {
-    if (!initialFocusRef?.current) return; // Radix focuses Cancel.
+    if (!phraseFieldRef.current) return; // Radix focuses Cancel.
     event.preventDefault();
-    initialFocusRef.current.focus();
+    phraseFieldRef.current.focus();
   };
   const gateOpen = phrase === undefined || sudoCommandMatches(typed, phrase);
 
@@ -250,13 +247,16 @@ export function ConfirmDialog({
         {notice}
         <AlertDialogDescription>{description}</AlertDialogDescription>
       </AlertDialogHeader>
-      <PressConfirmContext value={pressConfirm}>{children}</PressConfirmContext>
+      <PhraseFieldContext value={{ pressConfirm, fieldRef: phraseFieldRef }}>
+        {children}
+      </PhraseFieldContext>
       {phrase !== undefined ? (
         <div className="space-y-2">
           <Label htmlFor="confirm-dialog-phrase">
             {t("common.confirmPhrasePrompt", { phrase })}
           </Label>
           <Input
+            ref={phraseFieldRef}
             id="confirm-dialog-phrase"
             // The phrase doubles as the placeholder so it is visible in the
             // field itself, not only in the label above it.
@@ -265,6 +265,8 @@ export function ConfirmDialog({
             onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => confirmOnEnter(e, pressConfirm)}
             autoComplete="off"
+            // A phone's keyboard would start the command with a capital.
+            autoCapitalize="none"
             spellCheck={false}
             className="font-mono"
           />

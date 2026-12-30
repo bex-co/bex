@@ -1,5 +1,5 @@
 import { shownName } from "@/common/lib/utils/shown-name";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useState, type ReactNode } from "react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -37,9 +37,6 @@ export interface SuspendServiceDialogOptions extends ServiceLifecycleControlProp
    *  the dialog is closed: Settings' button always, a row only while its menu
    *  is open (w22/135). The open dialog asks either way. */
   asking: boolean;
-  /** Where focus returns on close, when the control that opened the dialog is
-   *  gone by then (a menu item). */
-  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 export interface SuspendServiceDialog {
@@ -69,7 +66,6 @@ export function useSuspendServiceDialog({
   pending,
   onRun,
   asking,
-  returnFocusRef,
 }: SuspendServiceDialogOptions): SuspendServiceDialog {
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
@@ -92,7 +88,6 @@ export function useSuspendServiceDialog({
   // item turning into Resume when someone else suspends the service.
   const permissionReason = reason("suspend");
   const [typed, setTyped] = useState("");
-  const phraseField = useRef<HTMLInputElement>(null);
   // The phrase a protected environment issued for the open confirmation; it
   // replaces Render's own until the dialog closes.
   const [storedRequired, setRequired] = useState<{
@@ -184,8 +179,6 @@ export function useSuspendServiceDialog({
           !!confirmBlocked || !sudoCommandMatches(typed, expected)
         }
         onConfirm={() => void runSuspend()}
-        initialFocusRef={phraseField}
-        returnFocusRef={returnFocusRef}
       >
         <SudoCommandField
           id="service-suspend-confirm"
@@ -198,7 +191,6 @@ export function useSuspendServiceDialog({
           value={typed}
           onValueChange={setTyped}
           hideLabel
-          inputRef={phraseField}
         />
         <ConfirmGateStatus reason={confirmBlocked} />
       </ConfirmDialog>

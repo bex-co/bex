@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -13,6 +13,27 @@ import {
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
+
+// Radix keeps a closed menu or dialog while its live animation name differs
+// from the open one's; jsdom runs no animation and its styles are not live.
+function mockFadeOut() {
+  const read = window.getComputedStyle;
+  return vi
+    .spyOn(window, "getComputedStyle")
+    .mockImplementation((element, pseudo) =>
+      Object.defineProperty(read(element, pseudo), "animationName", {
+        configurable: true,
+        get: () => element.getAttribute("data-state") ?? "none",
+      }),
+    );
+}
+
+/** Ends the fade-out of `element`, which then leaves the page. */
+function endFadeOut(element: HTMLElement) {
+  const event = new Event("animationend", { bubbles: true });
+  fireEvent(element, Object.assign(event, { animationName: "closed" }));
+  expect(element).not.toBeInTheDocument();
+}
 
 // Each behavior is asserted once, here at the primitive. The migrated call
 // sites keep their own tests for their own logic; re-asserting the dialog's
@@ -213,10 +234,10 @@ describe("ConfirmDialog focus return", () => {
   });
 });
 
-// w6/471: Render's typed confirmations are forms, so Enter in the field runs
-// the command once it matches. What must hold is that Enter never confirms
-// anything the button would not.
-describe("ConfirmDialog Enter in the phrase field", () => {
+// Render's phrase field has the focus when its dialog opens (w6/492), and its
+// dialog is a form, so Enter there runs the command once it matches (w6/471).
+// What must hold is that Enter never confirms anything the button would not.
+describe("ConfirmDialog phrase field", () => {
   const PHRASE = "sudo delete disk";
   const onConfirm = vi.fn();
   afterEach(() => onConfirm.mockReset());
@@ -260,6 +281,74 @@ describe("ConfirmDialog Enter in the phrase field", () => {
     ["the dialog's own field", OwnField],
     ["a SudoCommandField in its children", CallersField],
   ])("%s", (_, Dialog) => {
+    const openers: Record<
+      string,
+      (setOpen: (open: true) => void) => ReactNode
+    > = {
+      "the caller's button": (setOpen) => (
+        <button onClick={() => setOpen(true)}>Delete disk</button>
+      ),
+      // Its menu is still closing, and still traps focus, as the dialog opens.
+      "a menu item": (setOpen) => (
+        <DropdownMenu>
+          <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem onSelect={() => setOpen(true)}>
+              Delete disk
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ),
+    };
+    function Opened({ by }: { by: string }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          {openers[by](setOpen)}
+          <Dialog open={open} onOpenChange={setOpen} />
+        </>
+      );
+    }
+
+    it.each(Object.keys(openers))(
+      "takes the typing at once when %s opens the dialog",
+      async (by) => {
+        const user = userEvent.setup();
+        render(<Opened by={by} />);
+        await user.tab();
+        await user.keyboard("{Enter}");
+        if (by === "a menu item") await user.keyboard("{Enter}");
+
+        const field = await screen.findByRole("textbox");
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+        expect(field).toHaveFocus();
+        // On Cancel, this Enter would have closed the dialog.
+        await user.keyboard("{Enter}");
+        expect(field).toBeInTheDocument();
+        expect(onConfirm).not.toHaveBeenCalled();
+
+        await user.keyboard(`${PHRASE}{Enter}`);
+        expect(onConfirm).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("takes the typing at once when the dialog's own trigger opens it", async () => {
+      const user = userEvent.setup();
+      render(
+        <Dialog open={undefined} trigger={<button>Delete disk</button>} />,
+      );
+      await user.click(screen.getByRole("button", { name: "Delete disk" }));
+      expect(screen.getByRole("textbox")).toHaveFocus();
+    });
+
+    it("keeps a phone's keyboard from starting the command with a capital", () => {
+      render(<Dialog />);
+      expect(screen.getByRole("textbox")).toHaveAttribute(
+        "autocapitalize",
+        "none",
+      );
+    });
+
     it("does nothing before the phrase matches, then confirms once", async () => {
       const user = userEvent.setup();
       render(<Dialog closeOnConfirm={false} />);
@@ -330,17 +419,7 @@ describe("ConfirmDialog Enter in the phrase field", () => {
 
   // The closed dialog stays on screen until its fade-out ends, still focused.
   it("confirms once when pressed again while the dialog fades out", async () => {
-    // Radix keeps a closed dialog while its live animation name differs from
-    // the open one's; jsdom runs no animation and its styles are not live.
-    const read = window.getComputedStyle;
-    const styles = vi
-      .spyOn(window, "getComputedStyle")
-      .mockImplementation((element, pseudo) =>
-        Object.defineProperty(read(element, pseudo), "animationName", {
-          configurable: true,
-          get: () => element.getAttribute("data-state") ?? "none",
-        }),
-      );
+    const styles = mockFadeOut();
     try {
       const user = userEvent.setup();
       const { rerender } = render(<CallersField closeOnConfirm={false} />);
@@ -370,7 +449,66 @@ describe("ConfirmDialog Enter in the phrase field", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it("runs what a SudoCommandField outside a dialog says, not the form around it", async () => {
+  // A row's menu replaces its Suspend item as it closes, once it stops asking
+  // whether the action is allowed.
+  it("keeps what is typed while the menu that opened it fades out, and returns to its button", async () => {
+    function FadingMenu() {
+      const [menuOpen, setMenuOpen] = useState(false);
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+            <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem
+                key={menuOpen ? "ready" : "checking"}
+                onSelect={() => setOpen(true)}
+              >
+                Delete disk
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <OwnField open={open} onOpenChange={setOpen} />
+        </>
+      );
+    }
+    const styles = mockFadeOut();
+    const user = userEvent.setup();
+    try {
+      render(<FadingMenu />);
+      await user.click(screen.getByRole("button", { name: "Actions" }));
+      const menu = screen.getByRole("menu");
+      await user.click(screen.getByRole("menuitem"));
+      await user.keyboard("sudo delete");
+      expect(menu).toBeInTheDocument();
+
+      endFadeOut(menu);
+      // Radix hands the focus back a task after the menu is gone.
+      await new Promise((resolve) => setTimeout(resolve));
+      await user.keyboard(" disk");
+      expect(screen.getByRole("textbox")).toHaveValue(PHRASE);
+
+      const dialog = screen.getByRole("alertdialog");
+      await user.keyboard("{Escape}");
+      endFadeOut(dialog);
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Actions" })).toHaveFocus(),
+      );
+    } finally {
+      styles.mockRestore();
+    }
+  });
+
+  it("leaves the focus on Cancel when there is no phrase to type", () => {
+    render(
+      <OwnField phrase={undefined}>
+        <input aria-label="Name" />
+      </OwnField>,
+    );
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+
+  it("leaves a SudoCommandField outside a dialog to its owner: its focus, its Enter", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     render(
@@ -385,6 +523,8 @@ describe("ConfirmDialog Enter in the phrase field", () => {
         />
       </form>,
     );
+    // A card on a page, as the workspace and account deletes are.
+    expect(document.body).toHaveFocus();
     await user.type(screen.getByRole("textbox"), "{Enter}");
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onSubmit).not.toHaveBeenCalled();

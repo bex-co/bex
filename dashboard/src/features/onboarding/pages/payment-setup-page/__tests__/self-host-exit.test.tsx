@@ -142,12 +142,10 @@ describe("SelfHostExit", () => {
       screen.getByRole("button", { name: "Delete this account and self-host" }),
     );
 
-    await user.type(
-      screen.getByRole("textbox"),
-      "sudo delete my accoun{Enter}",
-    );
+    // The dialog opens with the field focused (w6/492).
+    await user.keyboard("sudo delete my accoun{Enter}");
     expect(remove).not.toHaveBeenCalled();
-    await user.type(screen.getByRole("textbox"), "t{Enter}{Enter}");
+    await user.keyboard("t{Enter}{Enter}");
     expect(remove).toHaveBeenCalledOnce();
   });
 

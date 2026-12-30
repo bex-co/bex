@@ -254,7 +254,6 @@ function DeleteCredentialDialog({
         value={typed}
         onValueChange={setTyped}
         hideLabel
-        autoFocus
       />
     </ConfirmDialog>
   );

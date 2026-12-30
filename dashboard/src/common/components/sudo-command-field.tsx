@@ -1,11 +1,11 @@
-import { type Ref, useContext } from "react";
+import { useContext } from "react";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { en } from "@/i18n";
 import {
   confirmOnEnter,
-  PressConfirmContext,
+  PhraseFieldContext,
 } from "@/common/lib/confirm-on-enter";
 import {
   aroundPlaceholder,
@@ -22,9 +22,10 @@ export interface SudoCommandFieldProps {
   value: string;
   onValueChange: (value: string) => void;
   inputClassName?: string;
-  /** The input, for a dialog that focuses it on open. */
-  inputRef?: Ref<HTMLInputElement>;
-  /** Focus the input on mount, as a page given over to the phrase does. */
+  /**
+   * Focus the input on mount, as a page given over to the phrase does. Inside
+   * a ConfirmDialog leave it out: the dialog focuses the field.
+   */
   autoFocus?: boolean;
   /** Keep "Sudo Command" for screen readers only, as Render's org
    *  Security dialogs do (w1/m792). */
@@ -53,14 +54,13 @@ export function SudoCommandField({
   value,
   onValueChange,
   inputClassName,
-  inputRef,
   autoFocus,
   hideLabel,
   disabled,
   onEnter,
 }: SudoCommandFieldProps) {
   const { t } = useTranslations();
-  const pressConfirm = useContext(PressConfirmContext);
+  const dialog = useContext(PhraseFieldContext);
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
@@ -70,12 +70,15 @@ export function SudoCommandField({
         {t("common.sudoCommandLabel")}
       </Label>
       <Input
-        ref={inputRef}
+        ref={dialog?.fieldRef}
         id={id}
         value={value}
         onChange={(e) => onValueChange(e.target.value)}
-        onKeyDown={(e) => confirmOnEnter(e, onEnter ?? pressConfirm)}
+        onKeyDown={(e) => confirmOnEnter(e, onEnter ?? dialog?.pressConfirm)}
         autoComplete="off"
+        // A phone's keyboard would start the command with a capital.
+        autoCapitalize="none"
+        spellCheck={false}
         autoFocus={autoFocus}
         placeholder={phrase}
         className={inputClassName}

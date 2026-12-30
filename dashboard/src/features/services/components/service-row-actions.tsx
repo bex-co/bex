@@ -1,5 +1,5 @@
 import { shownName } from "@/common/lib/utils/shown-name";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Loader2, MoreHorizontal, Pause, Play } from "lucide-react";
 import { Button } from "@/common/components/ui/button.tsx";
 import {
@@ -76,7 +76,6 @@ export function ServiceRowActions({
       ? storedProtectedConfirm
       : null;
   const [menuOpen, setMenuOpen] = useState(false);
-  const menuTrigger = useRef<HTMLButtonElement>(null);
   const move = useResourceMoveController({
     onClosePanel: () => setMenuOpen(false),
   });
@@ -91,7 +90,6 @@ export function ServiceRowActions({
     pending,
     onRun,
     asking: menuOpen,
-    returnFocusRef: menuTrigger,
   });
   const lifecycleReason = suspend.reason(lifecycleAction);
   const busy = suspend.busy || checking || move.busy;
@@ -140,7 +138,6 @@ export function ServiceRowActions({
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
-            ref={menuTrigger}
             variant="ghost"
             size="icon-sm"
             disabled={busy}
