@@ -359,4 +359,18 @@ So the 120 s count from the last time the edge's socket took a byte, as nginx's 
 
 **bex held** each of those connections for the 200 s to 420 s it was read, on production's `bex.64` (16:11–16:33 UTC, a disposable web service of the same image). **bex's edge** closes them since its Traefik build's `bex.65` (`0049` in [ADR022](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)), the 120 s eight times the entrypoint's `readGapTimeout`. Its server asks the kernel what the client has acknowledged while a write waits. A write itself goes on only once a third of the socket's buffer is free, up to 1 MB of it, so that a write's own deadline would cut a client that is only slow: on production one that read 4 KiB a second had no write go on for 172 s.
 
-**The load balancer's steps.** On production the edge's client is the load balancer, which holds megabytes of an answer for a client that reads slowly, and takes more in steps as that client reads. A paced answer, 1 MB a second, showed them (16:34 UTC): 213 KB to a client with a receive buffer of 4 KiB, 262 KB to one of 64 KiB and 262 KB to 393 KB to one of 6 MB. HAProxy in front of a sender that logged its own acknowledgements, 150 ms from its client, takes the same steps. So a client that reads less than one of them in 120 s is one that takes nothing: about 2 KiB to 3 KiB a second, as with a desktop's buffer on Render.
+**The load balancer's steps.** On production the edge's client is the load balancer, which holds megabytes of an answer for a client that reads slowly, and takes more in steps as that client reads. A paced answer, 1 MB a second, showed them (16:34 UTC): 213 KB to a client with a receive buffer of 4 KiB, 262 KB to one of 64 KiB and 262 KB to 393 KB to one of 6 MB. HAProxy in front of a sender that logged its own acknowledgements, 150 ms from its client, takes steps of that size too. It also tells a client that does not read nothing of the end, not even one that sends a `PING`, so the app's side timed it there.
+
+**Walked on production** on 2026-12-30 beside `go-httpbin.onrender.com` in the same minutes ([w8-routine/582](../../.pm/w8-routine/done/582.md), pinned in `f73a8f51a8`), 15 connections with 4 MiB or more to read, by whether each was closed or kept for 300 s: 7 read as Render's on `bex.64` (16:26 and 17:00 UTC) and 14 on `bex.65` (17:18 UTC, five minutes after the push). The other, a client with a desktop's buffer that reads 2 KiB a second, was closed at 127 s on Render and kept on bex, and in a later run closed there too, at 128 s.
+
+| The client, on production's `bex.65` | The app's connection |
+| --- | --- |
+| reads nothing, with a receive buffer of 4 KiB, 64 KiB or its own, 4 connections, or sends a `PING` each 5 s | closed at 121.7 s |
+| reads nothing until 100 s, and then all it can | kept |
+| reads 1, 2 or 4 KiB a second, or 16 KiB each 40 s, with a receive buffer of 4 KiB | kept for 600 s; for 285 s at 4 KiB, not read further |
+| reads 1 KiB each 5 s, with a receive buffer of 4 KiB | closed at 412 s, where Render's edge kept the connection for 600 s |
+| reads 8 MiB and then 1 KiB or 2 KiB a second, with a desktop's receive buffer | closed at 126 s and 128 s; in another run 2 KiB a second was kept for 285 s |
+| the same, and then 4 KiB or 8 KiB a second | kept for the 285 s it was read |
+| reads nothing over HTTP/1.1 | kept for 600 s |
+
+So a client that reads some 200 bytes a second is one that takes nothing for 120 s to bex's edge, and not to Render's: [w8-routine/585](../../.pm/w8-routine/blocked/585.md) puts that to the user.
