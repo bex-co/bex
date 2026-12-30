@@ -3,6 +3,9 @@ const koAuth: Record<string, string> = {
   "auth.loginSubtitle": "계정에 로그인하세요",
   "auth.registerTitle": "계정 만들기",
   "auth.registerSubtitle": "시작하려면 정보를 입력하세요",
+  "auth.registerSignedInTitle": "이미 로그인되어 있습니다",
+  "auth.registerSignedInSubtitle":
+    "이 브라우저는 {email} 계정으로 로그인되어 있어 이 가입을 계속할 수 없습니다. 다른 계정을 사용하면 이 계정은 로그아웃되고 새 코드로 다시 가입하게 됩니다.",
   "auth.forgotPasswordTitle": "비밀번호 재설정",
   "auth.forgotPasswordSubtitle":
     "계정의 이메일을 입력하면 일회용 액세스 코드를 받을 수 있습니다",
@@ -205,6 +208,8 @@ const koAuth: Record<string, string> = {
   "auth.submitThrottled":
     "시도 횟수가 너무 많습니다. 몇 분 후에 다시 시도하세요.",
   "auth.submitUnanswered": "응답이 오지 않았습니다. 잠시 후 다시 시도하세요.",
+  "auth.signedInMeanwhile":
+    "이 브라우저는 이미 로그인되어 있습니다. 페이지를 새로고침하세요.",
   "auth.securityKeyNameMissing": "보안 키 이름을 입력하고 다시 시도하세요.",
   "auth.accountTwoFactorRequiredTitle": "2단계 인증이 필요합니다",
   "auth.accountTwoFactorRequiredBody":

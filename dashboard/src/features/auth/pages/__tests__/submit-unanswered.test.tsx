@@ -15,6 +15,7 @@ vi.mock("@tanstack/react-router", async (orig) => ({
   ...(await orig<typeof import("@tanstack/react-router")>()),
   useLoaderData: () => [],
   useNavigate: () => vi.fn(),
+  useRouteContext: () => ({ session: null }),
   useRouter: () => ({}),
   useSearch: () => ({ login_challenge: "challenge-1" }),
   Link: ({ to, children }: { to: string; children: ReactNode }) => (

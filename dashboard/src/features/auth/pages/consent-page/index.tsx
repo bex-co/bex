@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps } from "react";
+import { useEffect, useState } from "react";
 import { getRouteApi } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -23,12 +23,15 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/common/components/ui/tooltip";
-import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
-import { useSignOutTo } from "@/common/hooks/use-sign-out";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
 import { AuthorizationUnavailable } from "@/features/auth/components/authorization-unavailable";
+import {
+  ChooseAccount,
+  UseAnotherAccountButton,
+} from "@/features/auth/components/choose-account";
+import { useSwitchAccount } from "@/features/auth/hooks/use-switch-account";
 import { useDeviceCode } from "@/features/auth/lib/device-code";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import {
@@ -85,36 +88,6 @@ function consentErrorCopy(
   }
 }
 
-/** useSignOutTo for the buttons here, which need the page's script, unlike the
- * decision's form: until it runs they are disabled, so that no tap is lost. */
-function useSwitchAccount(url: string | undefined) {
-  const { signOut, signingOut } = useSignOutTo(url);
-  const hydrated = useIsHydrated();
-  return { signOut, signingOut, disabled: signingOut || !hydrated };
-}
-
-function UseAnotherAccountButton({
-  signOut,
-  signingOut,
-  disabled,
-  variant,
-}: ReturnType<typeof useSwitchAccount> &
-  Pick<ComponentProps<typeof Button>, "variant">) {
-  const { t } = useTranslations();
-  return (
-    <Button
-      type="button"
-      variant={variant}
-      aria-busy={signingOut}
-      disabled={disabled}
-      onClick={signOut}
-    >
-      {signingOut && <Loader2 className="animate-spin" />}
-      {t("auth.consentUseAnotherAccount")}
-    </Button>
-  );
-}
-
 /**
  * The account that grants the access, as Render's consent page shows it, with
  * its "Sign out and use a different account" button beside it.
@@ -165,47 +138,6 @@ function ConsentAccount({
         </Tooltip>
       )}
     </div>
-  );
-}
-
-/**
- * Which account goes on, for a client that asked (`screen_hint=select_account`).
- * The mobile app asks on the first sign-in after its Log out: that ends the
- * app's own session and leaves the browser's, which would otherwise offer the
- * previous account's Approve at once.
- */
-function ChooseAccount({
-  consent,
-  onContinue,
-}: {
-  consent: ConsentView;
-  onContinue: () => void;
-}) {
-  const { t } = useTranslations();
-  const switchAccount = useSwitchAccount(consent.switchAccountUrl);
-  return (
-    <AuthPageShell
-      title={t("auth.consentChooseAccountTitle")}
-      subtitle={t("auth.consentChooseAccountSubtitle", {
-        client: consent.clientName,
-      })}
-    >
-      <div className="grid gap-3">
-        <Button
-          type="button"
-          className="h-auto min-h-9 whitespace-normal break-all"
-          disabled={switchAccount.disabled}
-          onClick={onContinue}
-        >
-          <EmailText>
-            {t("auth.consentContinueAs", {
-              email: consent.account.email ?? "",
-            })}
-          </EmailText>
-        </Button>
-        <UseAnotherAccountButton {...switchAccount} variant="outline" />
-      </div>
-    </AuthPageShell>
   );
 }
 
@@ -289,7 +221,11 @@ export default function ConsentPage() {
     return <ConsentError error={consentError} loading={needsDocumentLoad} />;
   }
 
-  // A page that comes back after a failed decision was past this step.
+  // A client can ask which account goes on (`screen_hint=select_account`). The
+  // mobile app does on the first sign-in after its Log out: that ends the app's
+  // own session and leaves the browser's, which would otherwise offer the
+  // previous account's Approve at once. A page that comes back after a failed
+  // decision was past this step.
   if (
     consent.chooseAccount &&
     !accountChosen &&
@@ -299,7 +235,12 @@ export default function ConsentPage() {
   ) {
     return (
       <ChooseAccount
-        consent={consent}
+        title={t("auth.consentChooseAccountTitle")}
+        subtitle={t("auth.consentChooseAccountSubtitle", {
+          client: consent.clientName,
+        })}
+        email={consent.account.email}
+        switchAccountUrl={consent.switchAccountUrl}
         onContinue={() => setAccountChosen(true)}
       />
     );

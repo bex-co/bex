@@ -3,6 +3,9 @@ const jaAuth: Record<string, string> = {
   "auth.loginSubtitle": "アカウントにログインしてください",
   "auth.registerTitle": "アカウントを作成",
   "auth.registerSubtitle": "詳細を入力して始めましょう",
+  "auth.registerSignedInTitle": "すでにログインしています",
+  "auth.registerSignedInSubtitle":
+    "このブラウザーは {email} としてログインしているため、この登録を続行できません。別のアカウントを使用すると、このアカウントはログアウトされ、新しいコードでもう一度登録することになります。",
   "auth.forgotPasswordTitle": "パスワードをリセット",
   "auth.forgotPasswordSubtitle":
     "アカウントのメールアドレスを入力すると、ワンタイムのアクセスコードが届きます",
@@ -211,6 +214,8 @@ const jaAuth: Record<string, string> = {
     "試行回数が多すぎます。数分後にもう一度お試しください。",
   "auth.submitUnanswered":
     "応答がありませんでした。しばらくしてから、もう一度お試しください。",
+  "auth.signedInMeanwhile":
+    "このブラウザーはすでにログインしています。ページを再読み込みしてください。",
   "auth.securityKeyNameMissing":
     "セキュリティキーの名前を入力して、もう一度お試しください。",
   "auth.accountTwoFactorRequiredTitle": "二要素認証が必要です",

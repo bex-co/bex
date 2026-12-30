@@ -9,6 +9,7 @@ import { Login } from "@ory/elements-react/theme";
 import { useOryFlow, clearStoredOryFlow } from "@/common/hooks/use-ory-flow";
 import { useOryConfig } from "@/common/lib/ory/config";
 import { oryAuthFormOverrides } from "@/common/lib/ory/auth-form-overrides";
+import { appSignInPath } from "@/common/lib/auth/auth";
 import { safeNext } from "@/common/lib/safe-next";
 import { stashAuthNext, clearAuthNext } from "@/features/auth/lib/auth-next";
 import { LoginWidgetSkeleton } from "@/common/components/route-skeletons";
@@ -54,7 +55,7 @@ export default function LoginPage() {
   // A sign-in a client began (the CLI, an agent) comes back to this page with
   // its challenge.
   const comeBackTo = search.login_challenge
-    ? `/auth/login?login_challenge=${encodeURIComponent(search.login_challenge)}`
+    ? appSignInPath(search.login_challenge)
     : search.next;
   useEffect(() => {
     stashAuthNext(comeBackTo);

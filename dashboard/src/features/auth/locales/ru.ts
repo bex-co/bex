@@ -3,6 +3,9 @@ const ruAuth: Record<string, string> = {
   "auth.loginSubtitle": "Войдите в свой аккаунт",
   "auth.registerTitle": "Создайте аккаунт",
   "auth.registerSubtitle": "Введите свои данные, чтобы начать",
+  "auth.registerSignedInTitle": "Вход уже выполнен",
+  "auth.registerSignedInSubtitle":
+    "В этом браузере выполнен вход как {email}, поэтому эту регистрацию нельзя продолжить. Если использовать другой аккаунт, из этого будет выполнен выход, и вы зарегистрируетесь заново с новым кодом.",
   "auth.forgotPasswordTitle": "Сброс пароля",
   "auth.forgotPasswordSubtitle":
     "Введите адрес эл. почты вашего аккаунта, чтобы получить одноразовый код доступа",
@@ -213,6 +216,8 @@ const ruAuth: Record<string, string> = {
   "auth.submitThrottled":
     "Слишком много попыток. Повторите попытку через несколько минут.",
   "auth.submitUnanswered": "Ответ не пришёл. Повторите попытку чуть позже.",
+  "auth.signedInMeanwhile":
+    "В этом браузере уже выполнен вход. Перезагрузите страницу.",
   "auth.securityKeyNameMissing":
     "Введите название ключа безопасности и повторите попытку.",
   "auth.accountTwoFactorRequiredTitle":

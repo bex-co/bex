@@ -1,4 +1,5 @@
 import type { UiText } from "@ory/client-fetch";
+import { appSignInPath } from "@/common/lib/auth/auth";
 import { isFlow, refusedSubmit, submitOf, type Flow } from "./flow-submit";
 import { readJson } from "./json-body";
 
@@ -23,9 +24,15 @@ import { readJson } from "./json-body";
  *   other change in the dashboard does (ory-toast.tsx).
  *
  * Kratos can also answer with an error in place of the form. Ory Elements takes
- * every 400 for a form, and shows nothing for one without. That is what a wrong
- * code or password gets, and a request for a code, once Hydra's time for the
- * app's request is over: the page goes to the same address, which says so.
+ * every 400 for a form, and shows nothing for one without. Kratos v26.2.0 has
+ * two of them:
+ *
+ * - Hydra's time for the app's request is over. A wrong code or password gets
+ *   it, and a request for a code: the page goes to the same address, which says
+ *   so.
+ * - The browser was signed in since the form was drawn, in another tab. A
+ *   sign-up's code gets it, however right it is: the form says so, and the
+ *   sign-up page then names the account and the ways on.
  *
  * The form goes on with the flow it shows, not with one read back: to give a
  * flow that an app began, Kratos asks Hydra too.
@@ -38,6 +45,15 @@ const unansweredMessage: UiText = {
   id: SUBMIT_UNANSWERED_MESSAGE_ID,
   type: "error",
   text: "No answer came back. Please try again in a moment.",
+};
+
+/** bex's id for the message (see SUBMIT_THROTTLED_MESSAGE_ID). */
+export const SIGNED_IN_MEANWHILE_MESSAGE_ID = 4100009;
+
+const signedInMeanwhileMessage: UiText = {
+  id: SIGNED_IN_MEANWHILE_MESSAGE_ID,
+  type: "error",
+  text: "This browser is already signed in. Please reload the page.",
 };
 
 /**
@@ -59,17 +75,13 @@ function sendTo(url: string): Response {
   );
 }
 
-/** The login page's address for the app's request, which says when it is over. */
-const toAppRequest = (challenge: string) =>
-  sendTo(`/auth/login?${new URLSearchParams({ login_challenge: challenge })}`);
+/** The error that Kratos gave in place of the form. */
+type FlowlessError = { id?: string; details?: { status_code?: number } };
 
 /** Whether Hydra answered Kratos that it does not take the app's request: the
  *  error then has Hydra's status, a 5xx or none when Hydra is down. */
-function refusedByHydra(answer: unknown): boolean {
-  const { error } = (answer ?? {}) as {
-    error?: { details?: { status_code?: number } };
-  };
-  const status = error?.details?.status_code ?? 0;
+function refusedByHydra({ details }: FlowlessError): boolean {
+  const status = details?.status_code ?? 0;
   return status >= 400 && status < 500;
 }
 
@@ -95,7 +107,11 @@ export function createUnansweredSubmitFetch(
     const answer = response && (await readJson(response));
     const form = submit && shown?.id === submit.flowId ? shown : undefined;
     const challenge = form?.oauth2_login_challenge;
-    if (challenge && refusedByHydra(answer)) return toAppRequest(challenge);
+    const error = (answer as { error?: FlowlessError } | null)?.error ?? {};
+    if (challenge && refusedByHydra(error))
+      return sendTo(appSignInPath(challenge));
+    if (form && error.id === "session_already_available")
+      return refusedSubmit(form, init?.body, signedInMeanwhileMessage);
     if (response && response.status < 500) {
       // The login page's loader reads an `api` flow, on the server too.
       if (isFlow(answer) && answer.type === "browser") shown = answer;
@@ -114,7 +130,7 @@ export function createUnansweredSubmitFetch(
         credentials: limited?.credentials,
         signal: limited?.signal,
       }).catch(() => undefined);
-      if (whoami?.ok) return toAppRequest(challenge);
+      if (whoami?.ok) return sendTo(appSignInPath(challenge));
     }
     return refusedSubmit(form, init?.body, unansweredMessage);
   };

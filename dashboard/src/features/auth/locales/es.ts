@@ -3,6 +3,9 @@ const esAuth: Record<string, string> = {
   "auth.loginSubtitle": "Inicia sesión en tu cuenta",
   "auth.registerTitle": "Crea tu cuenta",
   "auth.registerSubtitle": "Introduce tus datos para empezar",
+  "auth.registerSignedInTitle": "Ya hay una sesión iniciada",
+  "auth.registerSignedInSubtitle":
+    "En este navegador hay una sesión iniciada como {email}, por lo que este registro no puede continuar. Si usas otra cuenta, se cerrará esa sesión y volverás a registrarte con un código nuevo.",
   "auth.forgotPasswordTitle": "Restablece tu contraseña",
   "auth.forgotPasswordSubtitle":
     "Introduce el correo de tu cuenta para recibir un código de acceso de un solo uso",
@@ -218,6 +221,8 @@ const esAuth: Record<string, string> = {
     "Demasiados intentos. Vuelve a intentarlo en unos minutos.",
   "auth.submitUnanswered":
     "No llegó ninguna respuesta. Vuelve a intentarlo en un momento.",
+  "auth.signedInMeanwhile":
+    "En este navegador ya hay una sesión iniciada. Vuelve a cargar la página.",
   "auth.securityKeyNameMissing":
     "Introduce el nombre de la llave de seguridad y vuelve a intentarlo.",
   "auth.accountTwoFactorRequiredTitle":

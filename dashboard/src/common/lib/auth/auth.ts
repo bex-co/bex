@@ -15,6 +15,11 @@ export const EMPTY_LOGIN_SEARCH = {
   aal: undefined,
 } as const;
 
+/** The login page's address for an app's sign-in (Hydra's `login_challenge`): it
+ *  goes on with it, or says that it is over. */
+export const appSignInPath = (challenge: string): string =>
+  `/auth/login?${new URLSearchParams({ login_challenge: challenge })}`;
+
 /**
  * What `requireAuth` reads off the root route's context — narrowed from the
  * real `RouterContext` rather than restated, so the guard provably reads what

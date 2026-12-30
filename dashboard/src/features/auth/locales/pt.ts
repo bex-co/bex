@@ -3,6 +3,9 @@ const ptAuth: Record<string, string> = {
   "auth.loginSubtitle": "Entre na sua conta",
   "auth.registerTitle": "Crie sua conta",
   "auth.registerSubtitle": "Insira seus dados para começar",
+  "auth.registerSignedInTitle": "Você já está conectado",
+  "auth.registerSignedInSubtitle":
+    "Este navegador está conectado como {email}, por isso este cadastro não pode continuar. Se você usar outra conta, esta será desconectada e você fará o cadastro novamente com um novo código.",
   "auth.forgotPasswordTitle": "Redefina sua senha",
   "auth.forgotPasswordSubtitle":
     "Insira o e-mail da sua conta para receber um código de acesso de uso único",
@@ -215,6 +218,8 @@ const ptAuth: Record<string, string> = {
     "Muitas tentativas. Tente novamente em alguns minutos.",
   "auth.submitUnanswered":
     "Nenhuma resposta chegou. Tente novamente daqui a pouco.",
+  "auth.signedInMeanwhile":
+    "Este navegador já está conectado a uma conta. Recarregue a página.",
   "auth.securityKeyNameMissing":
     "Insira o nome da chave de segurança e tente novamente.",
   "auth.accountTwoFactorRequiredTitle":

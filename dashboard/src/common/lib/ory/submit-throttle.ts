@@ -21,8 +21,8 @@ import { isFlow, refusedSubmit, submitOf } from "./flow-submit";
 
 /**
  * bex's id for the message. Kratos leaves the 41xxxxx range to integrations
- * (4100008 is submit-unanswered.ts's, the others are bex-api's Kratos web
- * hooks'), so no Kratos message and no Ory translation shares it;
+ * (4100008 and 4100009 are submit-unanswered.ts's, the others are bex-api's
+ * Kratos web hooks'), so no Kratos message and no Ory translation shares it;
  * `ory-message-text.ts` words it.
  */
 export const SUBMIT_THROTTLED_MESSAGE_ID = 4100003;

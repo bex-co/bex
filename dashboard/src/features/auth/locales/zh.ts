@@ -3,6 +3,9 @@ const zhAuth: Record<string, string> = {
   "auth.loginSubtitle": "登录你的账户",
   "auth.registerTitle": "创建你的账户",
   "auth.registerSubtitle": "输入你的信息以开始使用",
+  "auth.registerSignedInTitle": "已登录",
+  "auth.registerSignedInSubtitle":
+    "此浏览器已登录 {email}，因此无法继续这次注册。如果使用其他账户，此账户会退出登录，你需要用新的验证码重新注册。",
   "auth.forgotPasswordTitle": "重置你的密码",
   "auth.forgotPasswordSubtitle": "输入账户邮箱以获取一次性访问代码",
   "auth.resetPasswordTitle": "设置新密码",
@@ -184,6 +187,7 @@ const zhAuth: Record<string, string> = {
     "该账户的邮箱地址尚未验证。请在提供商处验证后重试，或使用邮箱地址注册。",
   "auth.submitThrottled": "尝试次数过多。请几分钟后再试。",
   "auth.submitUnanswered": "没有收到响应。请稍后重试。",
+  "auth.signedInMeanwhile": "此浏览器已登录账户。请重新加载页面。",
   "auth.securityKeyNameMissing": "请输入安全密钥名称，然后重试。",
   "auth.accountTwoFactorRequiredTitle": "必须启用双重身份验证",
   "auth.accountTwoFactorRequiredBody":

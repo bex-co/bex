@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withholdAnswers } from "@/test/withhold-answers";
 import { sanitizedFlowFetch } from "../sanitize-flow-nodes";
-import { SUBMIT_UNANSWERED_MESSAGE_ID } from "../submit-unanswered";
+import {
+  SIGNED_IN_MEANWHILE_MESSAGE_ID,
+  SUBMIT_UNANSWERED_MESSAGE_ID,
+} from "../submit-unanswered";
 
 // The pages' own forms are in features/auth/pages/__tests__/submit-unanswered.test.tsx,
 // Account Settings' in features/auth/pages/settings-page/__tests__/unanswered-save.test.tsx.
@@ -182,6 +185,36 @@ describe("a 500 for an app's sign-in", () => {
     expect(asked).not.toContain("/sessions/whoami");
   });
 });
+
+// Kratos v26.2.0 to a sign-up's code, however right, once another tab signed in.
+it.each([
+  ["a sign-up", {}],
+  ["an app's sign-up", { oauth2_login_challenge: CHALLENGE }],
+])(
+  "says so on %s when the browser was signed in meanwhile",
+  async (_w, app) => {
+    kratos["/self-service/registration"] = () =>
+      json({ error: { id: "session_already_available", code: 400 } }, 400);
+
+    const response = await submit(
+      "registration",
+      flow([node("default", "traits.email", ""), node("code", "code")], app),
+      { method: "code", code: "123456", traits: { email: "dev@example.com" } },
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      id: "f-1",
+      ui: {
+        nodes: [
+          { attributes: { name: "traits.email", value: "dev@example.com" } },
+          { attributes: { name: "code" } },
+        ],
+        messages: [{ id: SIGNED_IN_MEANWHILE_MESSAGE_ID, type: "error" }],
+      },
+    });
+  },
+);
 
 describe("an app's request that Hydra no longer takes", () => {
   /** Kratos v26.2.0's error, with the status that Hydra answered it. */

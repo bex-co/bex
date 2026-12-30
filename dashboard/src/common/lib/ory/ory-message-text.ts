@@ -5,14 +5,17 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { conjunctionList } from "@/common/lib/format/language";
 import { PROVIDER_UNVERIFIED_MESSAGE_ID } from "@/common/lib/ory/sign-up-code";
 import { SUBMIT_THROTTLED_MESSAGE_ID } from "@/common/lib/ory/submit-throttle";
-import { SUBMIT_UNANSWERED_MESSAGE_ID } from "@/common/lib/ory/submit-unanswered";
+import {
+  SIGNED_IN_MEANWHILE_MESSAGE_ID,
+  SUBMIT_UNANSWERED_MESSAGE_ID,
+} from "@/common/lib/ory/submit-unanswered";
 
 /**
  * bex's own messages that need no more than their id, by that id: the edge's
  * refusal of a submit past its budget (submit-throttle.ts), a submit nobody
- * answered (submit-unanswered.ts) and the refusals of
- * bex-api's Kratos web hooks (`lego/backend/internal/settingsguard`) that this
- * dashboard's pages can meet.
+ * answered or one from a browser signed in meanwhile (submit-unanswered.ts) and
+ * the refusals of bex-api's Kratos web hooks
+ * (`lego/backend/internal/settingsguard`) that this dashboard's pages can meet.
  * Kratos leaves the 41xxxxx range to web hooks, so Ory Elements has no
  * translation for them and would show their English `text`; the dashboard words
  * them itself.
@@ -20,6 +23,7 @@ import { SUBMIT_UNANSWERED_MESSAGE_ID } from "@/common/lib/ory/submit-unanswered
 const BEX_MESSAGES: ReadonlyMap<number, string> = new Map([
   [SUBMIT_THROTTLED_MESSAGE_ID, "auth.submitThrottled"],
   [SUBMIT_UNANSWERED_MESSAGE_ID, "auth.submitUnanswered"],
+  [SIGNED_IN_MEANWHILE_MESSAGE_ID, "auth.signedInMeanwhile"],
   // An email change, attached to the profile form's `traits.email` node.
   [4100001, "auth.emailChangeOff"],
   // Linking a provider before the email is verified.

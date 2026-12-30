@@ -3,6 +3,9 @@ const deAuth: Record<string, string> = {
   "auth.loginSubtitle": "Melde dich bei deinem Konto an",
   "auth.registerTitle": "Erstelle dein Konto",
   "auth.registerSubtitle": "Gib deine Daten ein, um loszulegen",
+  "auth.registerSignedInTitle": "Bereits angemeldet",
+  "auth.registerSignedInSubtitle":
+    "Dieser Browser ist als {email} angemeldet, daher kann diese Registrierung nicht fortgesetzt werden. Wenn du ein anderes Konto verwendest, wird dieses abgemeldet und du registrierst dich mit einem neuen Code noch einmal.",
   "auth.forgotPasswordTitle": "Setze dein Passwort zurück",
   "auth.forgotPasswordSubtitle":
     "Gib die E-Mail-Adresse deines Kontos ein, um einen einmaligen Zugangscode zu erhalten",
@@ -217,6 +220,8 @@ const deAuth: Record<string, string> = {
     "Zu viele Versuche. Bitte versuche es in ein paar Minuten erneut.",
   "auth.submitUnanswered":
     "Es kam keine Antwort. Bitte versuche es gleich noch einmal.",
+  "auth.signedInMeanwhile":
+    "Dieser Browser ist bereits angemeldet. Bitte lade die Seite neu.",
   "auth.securityKeyNameMissing":
     "Das Feld „Name des Sicherheitsschlüssels“ muss ausgefüllt werden.",
   "auth.accountTwoFactorRequiredTitle":

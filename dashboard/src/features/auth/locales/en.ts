@@ -17,6 +17,17 @@ const enAuth: Record<string, TranslationEntry> = {
     message: "Enter your details to get started",
     description: "Registration page hero subtitle",
   },
+  "auth.registerSignedInTitle": {
+    message: "Already signed in",
+    description:
+      "Registration page: heading in place of the form once the browser is signed in, usually as another account in another tab",
+  },
+  "auth.registerSignedInSubtitle": {
+    message:
+      "This browser is signed in as {email}, so this sign-up can't continue. If you use another account, this one is signed out and you sign up again with a new code.",
+    description:
+      'Registration page: why the emailed code was not taken, above the buttons "Continue as {email}" and "Use another account"; {email} is the account signed in to this browser',
+  },
   "auth.forgotPasswordTitle": {
     message: "Reset your password",
     description: "Forgot-password page hero title",
@@ -555,12 +566,12 @@ const enAuth: Record<string, TranslationEntry> = {
   "auth.consentContinueAs": {
     message: "Continue as {email}",
     description:
-      "Consent page step: keep the account this browser is signed in with; {email} is that account",
+      "Consent page step, and a sign-up in a browser that is signed in: keep the account this browser is signed in with; {email} is that account",
   },
   "auth.consentUseAnotherAccount": {
     message: "Use another account",
     description:
-      "Consent page step: sign the browser out and sign in with another account",
+      "Consent page step, and a sign-up in a browser that is signed in: sign the browser out and sign in or up with another account",
   },
   "auth.consentWrongUserTitle": {
     message: "Signed in as the wrong account",
@@ -737,6 +748,11 @@ const enAuth: Record<string, TranslationEntry> = {
     message: "No answer came back. Please try again in a moment.",
     description:
       "Sign-in, sign-up with its password step, recovery and verification: the form's message when nobody answered a submit in time (bex message 4100008). The submit may have done its work, so it must not say that it failed",
+  },
+  "auth.signedInMeanwhile": {
+    message: "This browser is already signed in. Please reload the page.",
+    description:
+      "Sign-up: the form's message when Kratos takes no submit because the browser was signed in meanwhile, in another tab (bex message 4100009). Shown when the page cannot name the account",
   },
   "auth.securityKeyNameMissing": {
     message: "Please enter the name of the security key and try again.",
