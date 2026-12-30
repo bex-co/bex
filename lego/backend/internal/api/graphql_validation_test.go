@@ -494,12 +494,17 @@ var strictScalarValues = map[*graphql.Scalar]struct{ taken, refused []string }{
 	graphql.Boolean: {taken: []string{`true`, `false`, `null`}, refused: []string{`"bogus"`, `"false"`, `"0"`, `1`, `{}`}},
 	graphql.Int: {taken: []string{`2`, `0`, `-3`, `2.0`, `1e2`, `null`},
 		refused: []string{`1.5`, `-0.5`, `1e-9`, `true`, `false`, `"2"`, `""`, `{}`, `[1]`}},
+	graphql.Float: {taken: []string{`1.5`, `-0.5`, `2`, `0`, `1e2`, `null`},
+		refused: []string{`true`, `false`, `"1.5"`, `""`, `{}`, `[1.5]`}},
+	graphql.String: {taken: []string{`"a"`, `""`, `"2"`, `"true"`, `"map[a:1]"`, `null`},
+		refused: []string{`{"a": 1}`, `{}`, `["a", "b"]`, `[]`, `123`, `1.5`, `true`, `false`}},
 }
 
-// TestGraphQLRefusesAWrongValueForEveryStrictVariable is w2/118 and
-// w3-routine/326: graphql-go reads a string variable for a Boolean as true, so
-// setMaintenanceMode took {enabled: "bogus"} as "on", and cuts the fraction
-// off one for an Int. Every argument of every query and mutation that reaches
+// TestGraphQLRefusesAWrongValueForEveryStrictVariable is w2/118,
+// w3-routine/326 and w3-routine/330: graphql-go reads a string variable for a
+// Boolean as true, so setMaintenanceMode took {enabled: "bogus"} as "on", cuts
+// the fraction off one for an Int, reads true as the Float 1, and prints an
+// object for a String. Every argument of every query and mutation that reaches
 // one of strictScalars refuses what that scalar does not take.
 func TestGraphQLRefusesAWrongValueForEveryStrictVariable(t *testing.T) {
 	srv, _ := scopedKeyServer(t)
@@ -559,13 +564,16 @@ func TestGraphQLNamesTheMisreadVariable(t *testing.T) {
 	const (
 		disk       = `mutation($v: Int) { updateDisk(id: "d", sizeGB: $v) { id } }`
 		service    = `mutation($v: ServiceDiskInput) { createService(name: "w", disk: $v) { id } }`
+		rename     = `mutation($v: String) { updateDisk(id: "d", name: $v) { id } }`
+		disconnect = `mutation($v: Float) { disconnectGit(installationId: $v) }`
 		automation = `mutation($v: AgentAutomationInput!) { createAgentAutomation(ownerId: "tea-a", input: $v) { __typename } }`
 		schedule   = `{"triggers": [{"type": "schedule", "schedule": {"frequency": "hour", "timezone": "UTC", "minute": %s}}]}`
 	)
 	minute := func(raw string) string { return fmt.Sprintf(schedule, raw) }
-	intIn := func(place string) string {
-		return `Variable "$v" has an invalid value.` + "\n" + place + `Expected type "Int".`
+	refusal := func(place, typ string) string {
+		return `Variable "$v" has an invalid value.` + "\n" + place + `Expected type "` + typ + `".`
 	}
+	intIn := func(place string) string { return refusal(place, "Int") }
 	inMinute := intIn(`In field "triggers": In element #1: In field "schedule": In field "minute": `)
 	for _, c := range []struct{ name, doc, vars, want string }{
 		{"argument", disk, `{"v": 1.5}`, intIn("")},
@@ -591,7 +599,12 @@ func TestGraphQLNamesTheMisreadVariable(t *testing.T) {
 		{"nested, whole", automation, `{"v": ` + minute(`2.0`) + `}`, ""},
 		{"nested, null", automation, `{"v": ` + minute(`null`) + `}`, ""},
 		{"boolean", `mutation($v: MaintenanceModeInput!) { setMaintenanceMode(id: "web", maintenanceMode: $v) { id } }`, `{"v": {"enabled": "bogus"}}`,
-			`Variable "$v" has an invalid value.` + "\n" + `In field "enabled": Expected type "Boolean".`},
+			refusal(`In field "enabled": `, "Boolean")},
+		{"string, an object", rename, `{"v": {"a": 1}}`, refusal("", "String")},
+		{"string, in an input field", service, `{"v": {"name": {"a": 1}, "mountPath": "/d"}}`, refusal(`In field "name": `, "String")},
+		{"string, in a list", `query($v: [String!]) { __typename }`, `{"v": ["a", 2]}`, refusal("In element #2: ", "String")},
+		{"float, a boolean", disconnect, `{"v": true}`, refusal("", "Float")},
+		{"float, in an input field", automation, `{"v": {"template": {"maxSpendUSD": true}}}`, refusal(`In field "template": In field "maxSpendUSD": `, "Float")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			vars, _ := decodedJSON(t, c.vars).(map[string]any)
@@ -607,45 +620,57 @@ func TestGraphQLNamesTheMisreadVariable(t *testing.T) {
 	}
 }
 
-// TestAFractionalDiskSizeIsRefusedOnEverySurface runs w3-routine/326's
-// request: growing a 1 GB disk to 1.5 GB answered success at 1 on GraphQL
-// alone.
-func TestAFractionalDiskSizeIsRefusedOnEverySurface(t *testing.T) {
+// TestAWrongDiskSettingIsRefusedOnEverySurface runs the requests of
+// w3-routine/326 and w3-routine/330: on GraphQL alone, growing a 1 GB disk to
+// 1.5 GB answered success at 1, and the name {"a": 1} was saved as "map[a:1]".
+func TestAWrongDiskSettingIsRefusedOnEverySurface(t *testing.T) {
 	c := newContractHarness(t)
 	id := c.fixtureID(kindDisk)
-	grow := func(size string) (sizeGB any, refusal string) {
-		t.Helper()
-		rec := do(t, c.h, http.MethodPost, "/graphql", testToken,
-			fmt.Sprintf(`{"query":"mutation($id: String!, $n: Int) { updateDisk(id: $id, sizeGB: $n) { sizeGB } }","variables":{"id":%q,"n":%s}}`, id, size))
-		var out struct {
-			Data struct {
-				UpdateDisk map[string]any `json:"updateDisk"`
-			} `json:"data"`
-			Errors []struct{ Message string } `json:"errors"`
+	for _, setting := range []struct {
+		field, typ  string
+		refused     []string
+		taken       string
+		takenAnswer any
+	}{
+		{field: "sizeGB", typ: "Int", refused: []string{`1.5`, `true`, `"2"`, `3000000000`}, taken: `2.0`, takenAnswer: 2.0},
+		{field: "name", typ: "String", refused: []string{`{"a": 1}`, `["a", "b"]`, `123`, `true`}, taken: `"renamed"`, takenAnswer: "renamed"},
+	} {
+		update := func(value string) (answer any, refusal string) {
+			t.Helper()
+			rec := do(t, c.h, http.MethodPost, "/graphql", testToken,
+				fmt.Sprintf(`{"query":"mutation($id: String!, $v: %[2]s) { updateDisk(id: $id, %[1]s: $v) { %[1]s } }","variables":{"id":%[3]q,"v":%[4]s}}`,
+					setting.field, setting.typ, id, value))
+			var out struct {
+				Data struct {
+					UpdateDisk map[string]any `json:"updateDisk"`
+				} `json:"data"`
+				Errors []struct{ Message string } `json:"errors"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatalf("%d %s: %v", rec.Code, rec.Body, err)
+			}
+			for _, e := range out.Errors {
+				refusal += e.Message
+			}
+			return out.Data.UpdateDisk[setting.field], refusal
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatalf("%d %s: %v", rec.Code, rec.Body, err)
+		want := fmt.Sprintf("Variable \"$v\" has an invalid value.\nExpected type %q.", setting.typ)
+		for _, value := range setting.refused {
+			if got, refusal := update(value); refusal != want {
+				t.Errorf("GraphQL %s %s = %v, refusal %q", setting.field, value, got, refusal)
+			}
+			if rec := do(t, c.h, http.MethodPatch, "/v1/disks/"+id, testToken, fmt.Sprintf(`{%q:%s}`, setting.field, value)); rec.Code != http.StatusBadRequest {
+				t.Errorf("REST %s %s = %d %s", setting.field, value, rec.Code, rec.Body)
+			}
+			res, err := c.mcp.CallTool(t.Context(), &mcp.CallToolParams{Name: "update_disk",
+				Arguments: map[string]any{"diskId": id, setting.field: json.RawMessage(value)}})
+			if err != nil || !res.IsError {
+				t.Errorf("MCP %s %s = %+v (%v)", setting.field, value, res, err)
+			}
 		}
-		for _, e := range out.Errors {
-			refusal += e.Message
+		if got, refusal := update(setting.taken); got != setting.takenAnswer || refusal != "" {
+			t.Errorf("GraphQL %s %s = %v, refusal %q", setting.field, setting.taken, got, refusal)
 		}
-		return out.Data.UpdateDisk["sizeGB"], refusal
-	}
-	for _, size := range []string{`1.5`, `true`, `"2"`, `3000000000`} {
-		if got, refusal := grow(size); refusal != "Variable \"$n\" has an invalid value.\nExpected type \"Int\"." {
-			t.Errorf("GraphQL sizeGB %s = %v, refusal %q", size, got, refusal)
-		}
-		if rec := do(t, c.h, http.MethodPatch, "/v1/disks/"+id, testToken, `{"sizeGB":`+size+`}`); rec.Code != http.StatusBadRequest {
-			t.Errorf("REST sizeGB %s = %d %s", size, rec.Code, rec.Body)
-		}
-		res, err := c.mcp.CallTool(t.Context(), &mcp.CallToolParams{Name: "update_disk",
-			Arguments: map[string]any{"diskId": id, "sizeGB": json.RawMessage(size)}})
-		if err != nil || !res.IsError {
-			t.Errorf("MCP sizeGB %s = %+v (%v)", size, res, err)
-		}
-	}
-	if got, refusal := grow(`2.0`); got != 2.0 || refusal != "" {
-		t.Errorf("GraphQL sizeGB 2.0 = %v, refusal %q", got, refusal)
 	}
 }
 

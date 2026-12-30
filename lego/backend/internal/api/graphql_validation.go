@@ -226,14 +226,19 @@ func nullInputFields(arg *ast.Argument, fields []string, vars map[string]any) []
 // graphql-go does, each with the decoded JSON it takes. A literal in the
 // document is already held to its type, but a variable is coerced: Boolean
 // takes any string but "", "0" and "false" (and any number but 0) as true, so
-// {enabled: "bogus"} enabled maintenance mode (w2/118), and Int cuts a
-// fraction off, so a disk grown to 1.5 GB answered success at 1 (w3-routine/326).
-// REST and MCP refuse both.
+// {enabled: "bogus"} enabled maintenance mode (w2/118); Int cuts a fraction
+// off, so a disk grown to 1.5 GB answered success at 1 (w3-routine/326); Float
+// takes true as 1; and String prints whatever it is given, so a disk was named
+// "map[a:1]" (w3-routine/330). REST and MCP refuse them all.
 var strictScalars = map[*graphql.Scalar]func(any) bool{
-	graphql.Boolean: func(v any) bool { _, ok := v.(bool); return ok },
+	graphql.Boolean: isA[bool],
+	graphql.String:  isA[string],
+	graphql.Float:   isA[float64],
 	// 2.0 and 1e2 are whole. graphql-go refuses one outside 32 bits.
 	graphql.Int: func(v any) bool { n, ok := v.(float64); return ok && n == math.Trunc(n) },
 }
+
+func isA[T any](v any) bool { _, ok := v.(T); return ok }
 
 // scalarVariableErrors refuses a variable that reaches one of strictScalars
 // with a value it does not take, in every argument and input field, through
