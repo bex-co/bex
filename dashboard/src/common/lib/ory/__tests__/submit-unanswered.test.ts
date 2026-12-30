@@ -182,3 +182,39 @@ describe("a 500 for an app's sign-in", () => {
     expect(asked).not.toContain("/sessions/whoami");
   });
 });
+
+describe("an app's request that Hydra no longer takes", () => {
+  /** Kratos v26.2.0's error, with the status that Hydra answered it. */
+  const error = (code: number, hydra: number) => () =>
+    json({ error: { code, details: { status_code: hydra } } }, code);
+  const app = flow([], { oauth2_login_challenge: CHALLENGE });
+
+  it.each([
+    ["a wrong code", "registration", app, error(400, 401)],
+    ["a wrong password", "login", app, error(400, 401)],
+    ["a request Hydra forgot", "login", app, error(400, 404)],
+    [
+      "the right password, asked for again",
+      "login",
+      { ...app, refresh: true },
+      error(500, 401),
+    ],
+  ])(
+    "goes to the page that says so after %s",
+    async (_what, kind, form, no) => {
+      kratos[`/self-service/${kind}`] = no;
+
+      const response = await submit(kind, form);
+
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({
+        redirect_browser_to: `/auth/login?login_challenge=${CHALLENGE}`,
+      });
+    },
+  );
+
+  it("is not over when Hydra itself fails", async () => {
+    kratos["/self-service/login"] = error(500, 503);
+    await expectUnanswered(await submit("login", app));
+  });
+});

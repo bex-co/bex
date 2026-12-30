@@ -22,6 +22,11 @@ import { readJson } from "./json-body";
  * - A Save in Account Settings: its toast says that nobody knows, as every
  *   other change in the dashboard does (ory-toast.tsx).
  *
+ * Kratos can also answer with an error in place of the form. Ory Elements takes
+ * every 400 for a form, and shows nothing for one without. That is what a wrong
+ * code or password gets, and a request for a code, once Hydra's time for the
+ * app's request is over: the page goes to the same address, which says so.
+ *
  * The form goes on with the flow it shows, not with one read back: to give a
  * flow that an app began, Kratos asks Hydra too.
  */
@@ -54,6 +59,20 @@ function sendTo(url: string): Response {
   );
 }
 
+/** The login page's address for the app's request, which says when it is over. */
+const toAppRequest = (challenge: string) =>
+  sendTo(`/auth/login?${new URLSearchParams({ login_challenge: challenge })}`);
+
+/** Whether Hydra answered Kratos that it does not take the app's request: the
+ *  error then has Hydra's status, a 5xx or none when Hydra is down. */
+function refusedByHydra(answer: unknown): boolean {
+  const { error } = (answer ?? {}) as {
+    error?: { details?: { status_code?: number } };
+  };
+  const status = error?.details?.status_code ?? 0;
+  return status >= 400 && status < 500;
+}
+
 /** `onAnswer` is called for each submit that did get one, with its flow kind. */
 export function createUnansweredSubmitFetch(
   fetchFn: typeof fetch,
@@ -73,32 +92,30 @@ export function createUnansweredSubmitFetch(
     } catch (err) {
       failure = err;
     }
+    const answer = response && (await readJson(response));
+    const form = submit && shown?.id === submit.flowId ? shown : undefined;
+    const challenge = form?.oauth2_login_challenge;
+    if (challenge && refusedByHydra(answer)) return toAppRequest(challenge);
     if (response && response.status < 500) {
-      const answer = await readJson(response);
       // The login page's loader reads an `api` flow, on the server too.
       if (isFlow(answer) && answer.type === "browser") shown = answer;
       if (submit) onAnswer?.(submit.kind, answer);
       return response;
     }
-    if (!submit || shown?.id !== submit.flowId) {
+    if (!submit || !form) {
       if (response) return response;
       throw failure;
     }
-    const challenge = shown.oauth2_login_challenge;
     // A `refresh` asks someone signed in for the password again, so there a
     // session says nothing about the submit.
-    if (response && challenge && !shown.refresh) {
+    if (response && challenge && !form.refresh) {
       const whoami = await fetchFn(`${submit.origin}/sessions/whoami`, {
         headers: { Accept: "application/json" },
         credentials: limited?.credentials,
         signal: limited?.signal,
       }).catch(() => undefined);
-      if (whoami?.ok) {
-        return sendTo(
-          `/auth/login?${new URLSearchParams({ login_challenge: challenge })}`,
-        );
-      }
+      if (whoami?.ok) return toAppRequest(challenge);
     }
-    return refusedSubmit(shown, init?.body, unansweredMessage);
+    return refusedSubmit(form, init?.body, unansweredMessage);
   };
 }

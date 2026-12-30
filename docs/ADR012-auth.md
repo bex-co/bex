@@ -105,6 +105,7 @@ The dashboard itself never uses OAuth — it authenticates with its Kratos sessi
   - **The sign-in and sign-up pages say when the app's request is over (2026-12-29, w42-routine/104).** Hydra takes a request for 30 minutes, and the emailed code of a sign-up is good for 60. A code entered in between made the account, and the person chose a password and landed on the dashboard in the browser's page, while the app heard nothing. Until then a refused challenge fell back to the dashboard's own sign-in without a word (w4/m9). Now the page is **Authorization expired**, "Start the connection again from the app that sent you here.", as the consent page says, with **Go home**. Someone signed in, so also whoever has just signed up, reads first that the account is ready.
 
     - **It covers** the login and sign-up addresses with a challenge that Hydra refuses, for every client: after a late code (the password comes first, so the account is complete) or a late password, when the page is loaded again after the half hour, and with a request Hydra does not know. The next request from the app needs one **Approve**, and no form.
+    - **A form left open until then (2026-12-30, w42-routine/107).** Kratos answers its next submit (a wrong code or password, an email, a request for a new code) with an error in place of the form: a 400, with Hydra's status in `details.status_code`. Ory Elements takes every 400 for a form, and showed nothing. The browser now goes to the login page's address for the request, which is this page ([submit-unanswered.ts](../dashboard/src/common/lib/ory/submit-unanswered.ts)). So does the right password where an app asks for it again (`prompt=login`), which used to end on "No answer came back. Please try again in a moment."
     - **No longer limit and no link to the app.** Hydra's limit and the code's stay as they are. Hydra answers nothing about a request that is over, not even which client asked, so the dashboard has no address to offer that the server vouches for.
     - **An old address of the sign-in page,** one with a challenge that a bookmark or a password manager kept, shows the same page, and **Go home** leads to the form.
 
@@ -112,7 +113,7 @@ The dashboard itself never uses OAuth — it authenticates with its Kratos sessi
 
     - **It covers** a sign-up and a password reset at the emailed code, and a sign-in at its second factor, with an app's request or without one.
     - **Kratos decides whether the flow goes on.** It gives a flow only to the browser that began it, and only while it lasts (an hour). The page also compares the request the flow is for with the one in the address. If the flow cannot go on, the form starts afresh and says "The interaction expired. Please try again."
-    - **Hydra ends an app's request sooner,** after 30 minutes. A page loaded again after that starts afresh in the same way, as the dashboard's own sign-up.
+    - **Hydra ends an app's request sooner,** after 30 minutes. A page loaded again after that is **Authorization expired** (above).
     - **When nobody answers for the request,** the page is **Authorization unavailable**, and **Try again** goes on with the flow.
     - **The password page after the code keeps the app in the same way** (§9e, w42-routine/106).
 

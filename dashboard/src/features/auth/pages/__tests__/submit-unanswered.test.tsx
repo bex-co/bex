@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   kratosFlow,
   kratosNode as node,
@@ -127,4 +127,29 @@ it("the sign-up form says that no answer came, then that the account exists", as
     "123456",
     "123456",
   ]);
+});
+
+// Kratos v26.2.0 once Hydra no longer takes the app's request: an error in place
+// of the form, which Ory Elements shows nothing for.
+it("the sign-up form goes to the page that says the app's request is over, after a wrong code", async () => {
+  const assign = vi.fn();
+  const { origin, href } = window.location;
+  vi.stubGlobal("location", { origin, href, assign });
+  kratos(flow("registration", "sent_email", CODE_STEP), {
+    error: {
+      code: 400,
+      reason: "Unable to get OAuth 2.0 Login Challenge.",
+      details: { status_code: 401 },
+    },
+  });
+  render(<RegisterPage />);
+  await screen.findByTestId("ory/form/node/input/code");
+
+  type("code", "123456");
+
+  await waitFor(() =>
+    expect(assign).toHaveBeenCalledExactlyOnceWith(
+      "/auth/login?login_challenge=challenge-1",
+    ),
+  );
 });
