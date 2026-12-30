@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 )
 
 // ADR047 D12: an Idempotency-Key is honored for every keyed send,
@@ -119,13 +121,14 @@ func TestAKeyedSendCoversItsInlineSecretNames(t *testing.T) {
 	}
 }
 
-// A retry that says the same thing another way is the same message: the order
-// of egressAllowlist and secretNames, and outputRequired's default spelled out.
+// A retry that says the same thing another way is the same message: padding
+// around the prompt and the model, the order of egressAllowlist and
+// secretNames, and outputRequired's default spelled out.
 func TestAKeyedSendIgnoresHowTheSameRequestIsSpelled(t *testing.T) {
 	e := newQueueEnv(t)
 	request := func() SteerRequest {
 		return SteerRequest{SessionID: e.id, Prompt: "report", IdempotencyKey: str("k-spelled"),
-			EgressAllowlist: []string{"b.example.com", "a.example.com"}, OutputSchema: map[string]any{"type": "object"},
+			Model: "gpt-5", EgressAllowlist: []string{"b.example.com", "a.example.com"}, OutputSchema: map[string]any{"type": "object"},
 			SessionSecretsInput: SessionSecretsInput{SecretNames: []string{"TWO", "ONE"}}}
 	}
 	first, err := e.svc.Steer(caller("alice"), request())
@@ -134,6 +137,7 @@ func TestAKeyedSendIgnoresHowTheSameRequestIsSpelled(t *testing.T) {
 	}
 	yes, no := true, false
 	same := request()
+	same.Prompt, same.Model = "  report\n", " gpt-5 "
 	same.EgressAllowlist, same.SecretNames, same.OutputRequired = []string{"a.example.com", "b.example.com"}, []string{"ONE", "TWO"}, &yes
 	retry, err := e.svc.Steer(caller("alice"), same)
 	if err != nil || retry.Queued == nil || retry.Queued.ID != first.Queued.ID {
@@ -146,6 +150,37 @@ func TestAKeyedSendIgnoresHowTheSameRequestIsSpelled(t *testing.T) {
 	}
 	if got := e.pending(t); len(got) != 1 {
 		t.Fatalf("the retries queued a duplicate: %v", got)
+	}
+}
+
+// The digest a keyed send records is a stored format, as a create's is
+// (TestCreateKeepsItsStoredDigests has the rule for editing a text). Each is
+// read back from what Steer stored, after its validation.
+func TestAKeyedSendKeepsItsStoredDigest(t *testing.T) {
+	enableMetaRoute(t)
+	e := newQueueEnv(t)
+	muse, _ := agentsession.LookupAgentProfile("muse")
+	in := e.input("")
+	in.AgentConfig = museInput().AgentConfig
+	fixed, err := e.svc.Create(caller("alice"), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		req  SteerRequest
+		text string
+	}{
+		"only a prompt":             {SteerRequest{SessionID: e.id, Prompt: "report"}, `{"p":"report","r":{}}`},
+		"a fixed model spelled out": {SteerRequest{SessionID: fixed.ID, Prompt: "report", Model: muse.Model}, `{"p":"report","r":{"model":"` + muse.Model + `"}}`},
+	} {
+		tc.req.IdempotencyKey = str("k-stored")
+		if _, err := e.svc.Steer(caller("alice"), tc.req); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		sent, err := e.pg.FindKeyedAgentSessionSend(context.Background(), tc.req.SessionID, "k-stored")
+		if want := storedDigest(tc.text); err != nil || sent.RequestHash != want {
+			t.Errorf("%s: Steer recorded digest %s, %v; want %s, that of %s", name, sent.RequestHash, err, want, tc.text)
+		}
 	}
 }
 
