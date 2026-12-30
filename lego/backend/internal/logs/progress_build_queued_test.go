@@ -39,7 +39,7 @@ import (
 // `==> Build queued` line (for both service builds and Build Source builds) so
 // their build logs open with Render's clone or cache line; deploys created
 // before the cutoff keep theirs. Active queued-wait reasons still narrate
-// while queued and vanish once the deploy starts; non-built deploys keep
+// while queued and vanish once the deploy starts; a rollback to an image keeps
 // `==> Deploy queued`.
 func TestBuildQueuedOmittedAfterCutoffAndKeptBefore(t *testing.T) {
 	const (
@@ -183,9 +183,9 @@ func TestBuildQueuedOmittedAfterCutoffAndKeptBefore(t *testing.T) {
 			pc:   progressContext{serviceType: appv1alpha1.TypeBuildSource, wait: wsWait},
 			want: []string{wsWaitLine},
 		},
-		"prebuilt image deploy after cutoff keeps Deploy queued": {
+		"rollback to a prebuilt image after cutoff keeps Deploy queued": {
 			d: DeployProgress{
-				ID: "dep-image", Status: "live", Image: "docker.io/library/nginx:1.27",
+				ID: "dep-image", Status: "live", Rollback: true, Image: "docker.io/library/nginx:1.27",
 				CreatedAt: after, StartedAt: after.Add(2 * time.Second), FinishedAt: after.Add(10 * time.Second),
 			},
 			pc:   progressContext{serviceType: appv1alpha1.TypeWebService},

@@ -122,7 +122,7 @@ func TestPreDeployLinesFollowRendersLogByOutcomeLaunchAndServiceType(t *testing.
 		{"a prebuilt image's step", with(stepDeploy(), func(d *DeployProgress) {
 			d.Built, d.Commit, d.Image, d.PreDeploy.Native = false, "", "docker.io/library/node:22", false
 		}), progressContext{serviceType: appv1alpha1.TypeWebService},
-			slices.Concat([]string{"==> Deploy queued", "==> Deploying image docker.io/library/node:22", rendersStepStart}, exited)},
+			slices.Concat([]string{rendersStepStart}, exited)},
 		{"a private service's step", stepDeploy(), progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypePrivateService},
 			slices.Concat(built, []string{rendersStepStart, rendersStepRunning}, exited)},
 		{"a background worker's step", stepDeploy(), progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeBackgroundWorker},
@@ -130,6 +130,10 @@ func TestPreDeployLinesFollowRendersLogByOutcomeLaunchAndServiceType(t *testing.
 		{"a step that passed, then the rollout", stepPassed(), web,
 			slices.Concat(built, []string{rendersStepStart, rendersStepRunning, rendersStepComplete,
 				rendersDeploying, rendersWebConc1, rendersRunning, rendersLive})},
+		{"a prebuilt image's step that passed, then its rollout", with(stepPassed(), func(d *DeployProgress) {
+			d.Built, d.Commit, d.Image, d.StartCommand, d.PreDeploy.Native = false, "", "docker.io/library/node:22", "", false
+		}), progressContext{serviceType: appv1alpha1.TypeWebService},
+			[]string{rendersStepStart, rendersStepComplete, rendersStarting, rendersWebConc1, rendersLive}},
 		{"a passing step whose rollout still runs", with(stepPassed(), func(d *DeployProgress) {
 			d.Status, d.FinishedAt, d.RolloutStartedAt, d.AppStartedAt = "update_in_progress", time.Time{}, time.Time{}, nil
 		}), web, slices.Concat(built, []string{rendersStepStart, rendersStepRunning, rendersStepComplete})},
@@ -169,8 +173,7 @@ func TestPreDeployLinesFollowRendersLogByOutcomeLaunchAndServiceType(t *testing.
 			d.FailureReason = appv1alpha1.PreDeployCouldNotStartPrefix + `the program "release" does not exist in this image` + appv1alpha1.PreDeployNeverRanSuffix
 			d.PreDeploy.Command, d.PreDeploy.Native, d.PreDeploy.ContainerStartedAt, d.PreDeploy.ExitCode = "release", false, time.Time{}, nil
 		}), progressContext{serviceType: appv1alpha1.TypeWebService},
-			[]string{"==> Deploy queued", "==> Deploying image docker.io/library/node:22", "==> Starting pre-deploy: release",
-				rendersStepFailed, rendersExited128, rendersTroubleshoot}},
+			[]string{"==> Starting pre-deploy: release", rendersStepFailed, rendersExited128, rendersTroubleshoot}},
 		{"a program that is not executable closes with status 128", failedWith(
 			appv1alpha1.PreDeployCouldNotStartPrefix+`the program "./migrate" is not executable in this image`+appv1alpha1.PreDeployNeverRanSuffix,
 			func(r *PreDeployRun) { r.Native, r.ContainerStartedAt, r.ExitCode = false, time.Time{}, nil }), web,

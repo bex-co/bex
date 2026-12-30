@@ -1051,21 +1051,17 @@ func TestQueryLogsProgressTerminalLineIsTypeAware(t *testing.T) {
 	const repo = "https://github.com/bex-co/bex"
 	for _, c := range []struct {
 		svcType string
-		repo    string // "" is image-backed: Deploy queued / Deploying image
+		repo    string // "" is image-backed: no build lines
 		want    []string
 	}{
 		{appv1alpha1.TypeStaticSite, repo, []string{
 			"==> Build queued", "==> Building from " + repo + "@24b25a6", "==> Your site is live 🎉"}},
 		{appv1alpha1.TypeWebService, repo, []string{
 			"==> Build queued", "==> Building from " + repo + "@24b25a6", rendersLive}},
-		{appv1alpha1.TypeWebService, "", []string{
-			"==> Deploy queued", "==> Deploying image busybox:latest", rendersLive}},
-		{"", "", []string{ // an empty spec.type is a web service
-			"==> Deploy queued", "==> Deploying image busybox:latest", rendersLive}},
-		{appv1alpha1.TypePrivateService, "", []string{
-			"==> Deploy queued", "==> Deploying image busybox:latest", rendersLive}},
-		{appv1alpha1.TypeBackgroundWorker, "", []string{
-			"==> Deploy queued", "==> Deploying image busybox:latest", rendersLive}},
+		{appv1alpha1.TypeWebService, "", []string{rendersStarting, rendersLive}},
+		{"", "", []string{rendersStarting, rendersLive}}, // an empty spec.type is a web service
+		{appv1alpha1.TypePrivateService, "", []string{rendersStarting, rendersLive}},
+		{appv1alpha1.TypeBackgroundWorker, "", []string{rendersStarting, rendersLive}},
 		{appv1alpha1.TypeCronJob, "", []string{
 			"==> Deploy queued", "==> Deploying image busybox:latest", rendersLive}},
 	} {
@@ -1087,7 +1083,7 @@ func TestQueryLogsProgressTerminalLineIsTypeAware(t *testing.T) {
 			if c.repo != "" {
 				deploy.Commit, deploy.Built = "24b25a6f00d1c0ffee", true
 			} else {
-				deploy.Image = "busybox:latest"
+				deploy.Image, deploy.RolloutStartedAt = "busybox:latest", deploy.StartedAt.Add(time.Second)
 			}
 			svc.DeployProgress = func(_ context.Context, _ string, _ time.Time) ([]DeployProgress, error) {
 				return []DeployProgress{deploy}, nil

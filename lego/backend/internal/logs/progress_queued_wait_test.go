@@ -35,22 +35,22 @@ import (
 // w22/073: on production pin 6cd8f5d7e37c, otari-render-template's deploy log
 // read "==> Waiting for linked database dpg-… to become available" while its
 // release waited for the Postgres its Blueprint created, then lost the line
-// once the deploy started, and dated "==> Deploying image" to when the wait
+// once the deploy started, and dated the deploy's opening line to when the wait
 // began. The control plane now keeps each wait on the deploy's row, and the
 // operator starts a held release when it leaves the wait.
 
 const (
-	heldImage    = "docker.io/mzdotai/otari:0.2.0"
-	heldDBLine   = "==> Waiting for linked database dpg-otari to become available"
-	heldKVLine   = "==> Waiting for linked Key Value red-otari to become available"
-	heldDeployed = "==> Deploying image " + heldImage
+	heldImage  = "docker.io/mzdotai/otari:0.2.0"
+	heldDBLine = "==> Waiting for linked database dpg-otari to become available"
+	heldKVLine = "==> Waiting for linked Key Value red-otari to become available"
 )
 
 var (
 	heldCreated = time.Date(2026, 12, 11, 4, 44, 16, 0, time.UTC)
 	// heldLeft is when the release left its wait: the database was Ready at
 	// 04:46:01 and the Deployment was created at 04:46:05.
-	heldLeft = time.Date(2026, 12, 11, 4, 46, 5, 0, time.UTC)
+	heldLeft    = time.Date(2026, 12, 11, 4, 46, 5, 0, time.UTC)
+	heldRollout = heldLeft.Add(200 * time.Millisecond)
 )
 
 func heldWait(code string, param, value string) QueuedWait {
@@ -65,7 +65,7 @@ func heldWait(code string, param, value string) QueuedWait {
 func heldRow() DeployProgress {
 	return DeployProgress{
 		ID: "dep-otari-1", Generation: 1, Status: "live", Image: heldImage,
-		CreatedAt: heldCreated, StartedAt: heldLeft, FinishedAt: heldLeft.Add(42 * time.Second),
+		CreatedAt: heldCreated, StartedAt: heldLeft, RolloutStartedAt: heldRollout, FinishedAt: heldLeft.Add(42 * time.Second),
 		QueuedWaits: []QueuedWait{
 			heldWait(appv1alpha1.DeployReasonWaitingDatabase, "database", "dpg-otari"),
 			heldWait(appv1alpha1.DeployReasonWaitingKeyValue, "keyvalue", "red-otari"),
@@ -83,8 +83,8 @@ type stampedLine struct{ at, message string }
 
 // TestHeldDeployKeepsItsWaitLinesOnEveryLogSurface reads the otari deploy after
 // it went live, over REST, GraphQL and MCP: the wait lines stay at the
-// deploy's creation, where a tail read them, and "==> Deploying image" is
-// dated to when the release left the wait. An image deploy builds nothing, so
+// deploy's creation, where a tail read them, and Render's `==> Starting
+// service...` is dated to the rollout, after the release left the wait. An image deploy builds nothing, so
 // they are app lines (w6/m1166). An older deploy keeps its waits
 // too: the App's current Ready condition describes only the newest.
 func TestHeldDeployKeepsItsWaitLinesOnEveryLogSurface(t *testing.T) {
@@ -104,12 +104,11 @@ func TestHeldDeployKeepsItsWaitLinesOnEveryLogSurface(t *testing.T) {
 			svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 			svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return tc.rows, nil }
 
-			created, left := heldCreated.Format(time.RFC3339Nano), heldLeft.Format(time.RFC3339Nano)
+			created := heldCreated.Format(time.RFC3339Nano)
 			want := []stampedLine{
-				{created, "==> Deploy queued"},
 				{created, heldDBLine},
 				{created, heldKVLine},
-				{left, heldDeployed},
+				{heldRollout.Format(time.RFC3339Nano), rendersStarting},
 				{heldLeft.Add(42 * time.Second).Format(time.RFC3339Nano), rendersLive},
 			}
 			rest := restAppLines(t, svc, since)
@@ -152,7 +151,7 @@ func TestQueuedWaitLinesAreWrittenOnce(t *testing.T) {
 // TestTailSendsAHeldDeploysWaitLineOnce follows the otari deploy from its
 // queue to live: the wait line goes out once while it waits and never again,
 // and a tail that attaches after the deploy started still sends it, before
-// "==> Deploying image".
+// `==> Starting service...`.
 func TestTailSendsAHeldDeploysWaitLineOnce(t *testing.T) {
 	ctx := context.Background()
 	app := otariApp()
@@ -164,7 +163,7 @@ func TestTailSendsAHeldDeploysWaitLineOnce(t *testing.T) {
 	}}
 	svc := newService(nil, app)
 	row := heldRow()
-	row.Status, row.StartedAt, row.FinishedAt, row.QueuedWaits = "queued", time.Time{}, time.Time{}, nil
+	row.Status, row.StartedAt, row.RolloutStartedAt, row.FinishedAt, row.QueuedWaits = "queued", time.Time{}, time.Time{}, time.Time{}, nil
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
 		return []DeployProgress{row}, nil
 	}
@@ -194,7 +193,7 @@ func TestTailSendsAHeldDeploysWaitLineOnce(t *testing.T) {
 	if err := svc.Client.Update(ctx, &cur); err != nil {
 		t.Fatal(err)
 	}
-	row.Status, row.StartedAt = "update_in_progress", heldLeft
+	row.Status, row.StartedAt, row.RolloutStartedAt = "update_in_progress", heldLeft, heldRollout
 	if err := tail.emitReached(ctx, emit); err != nil {
 		t.Fatal(err)
 	}
@@ -207,10 +206,10 @@ func TestTailSendsAHeldDeploysWaitLineOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want := []string{"==> Deploy queued", heldDBLine, heldDeployed, rendersLive}; !slices.Equal(sent, want) {
+	if want := []string{heldDBLine, rendersStarting, rendersLive}; !slices.Equal(sent, want) {
 		t.Fatalf("tail sent %q, want %q, each once", sent, want)
 	}
-	if want := []string{"==> Deploy queued", heldDBLine, heldDeployed}; !slices.Equal(late, want) {
+	if want := []string{heldDBLine, rendersStarting}; !slices.Equal(late, want) {
 		t.Fatalf("a tail attached after the start sent %q, want %q", late, want)
 	}
 }

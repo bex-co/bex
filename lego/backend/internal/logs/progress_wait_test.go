@@ -434,7 +434,7 @@ func TestRollbackNarratesTheRestoredImage(t *testing.T) {
 	svc := newService(nil, app)
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	row := buildLessRow()
-	row.Image = "zot.example/ws/web:gen-1@sha256:f825b7"
+	row.Image, row.Rollback = "zot.example/ws/web:gen-1@sha256:f825b7", true
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
 		return []DeployProgress{row}, nil
 	}
@@ -544,7 +544,7 @@ func TestQueuedImageDeployNarratesDatastoreWait(t *testing.T) {
 				}}, nil
 			}
 			got := buildNarration(t, svc, "umami")
-			want := []string{"==> Deploy queued", tc.want}
+			want := []string{tc.want}
 			if !slices.Equal(got, want) {
 				t.Fatalf("narration = %v, want %v", got, want)
 			}
@@ -602,7 +602,7 @@ func TestQueuedDeployNarratesServiceWait(t *testing.T) {
 					}}, nil
 				}
 				got := buildNarration(t, svc, "langfuse")
-				want := []string{"==> Deploy queued", tc.want}
+				want := []string{tc.want}
 				if !slices.Equal(got, want) {
 					t.Fatalf("narration = %v, want %v", got, want)
 				}

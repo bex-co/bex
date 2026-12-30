@@ -91,6 +91,7 @@ func TestDeploySourceProgressHistoryKeepsEachDeploysOwnSource(t *testing.T) {
 		ID: "dep-image", AppID: "web", Status: store.DeployLive,
 		Image:     img,
 		CreatedAt: *at(60), StartedAt: at(62), FinishedAt: at(80),
+		Rollout: store.DeployRollout{StartedAt: at(63)},
 	}
 	depLegacy := store.Deploy{
 		ID: "dep-legacy", AppID: "web", Status: store.DeployDeactivated,
@@ -153,8 +154,7 @@ func TestDeploySourceProgressHistoryKeepsEachDeploysOwnSource(t *testing.T) {
 		!slices.Contains(msgs, deployingLine) {
 		t.Fatalf("dep-repo-b after image switch = %q", msgs)
 	}
-	if msgs := messages(onRepoA[depImage.ID]); !slices.Contains(msgs, "==> Deploy queued") ||
-		!slices.Contains(msgs, "==> Deploying image "+img) {
+	if msgs := messages(onRepoA[depImage.ID]); msgs[0] != renderlog.PlatformStep.Line("Starting service...") {
 		t.Fatalf("dep-image while App on repoA = %q", msgs)
 	}
 	if msgs := messages(onRepoA[depLegacy.ID]); !slices.Contains(msgs, "==> Building from "+repoA+"@2222222") {

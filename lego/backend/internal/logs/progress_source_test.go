@@ -125,7 +125,7 @@ func TestProgressLinesPreservePerDeploySourceAcrossSwitches(t *testing.T) {
 		}
 	})
 
-	t.Run("prebuilt image to Git switch keeps Deploy queued and Deploying image", func(t *testing.T) {
+	t.Run("prebuilt image to Git switch keeps Starting service... and IDs", func(t *testing.T) {
 		for _, tc := range []struct {
 			name     string
 			status   string
@@ -137,15 +137,15 @@ func TestProgressLinesPreservePerDeploySourceAcrossSwitches(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				row := DeployProgress{
 					ID: "dep-img-then-git", Status: tc.status, Image: img,
-					CreatedAt: at(0), StartedAt: at(2), FinishedAt: tc.finished,
+					CreatedAt: at(0), StartedAt: at(2), RolloutStartedAt: at(3), FinishedAt: tc.finished,
 				}
 				beforeMsgs, beforeIDs := messagesAndIDs(progressLines(row, progressContext{serviceType: appv1alpha1.TypeWebService}))
 				afterMsgs, afterIDs := messagesAndIDs(progressLines(row, progressContext{repo: repoA, branch: "main", serviceType: appv1alpha1.TypeWebService}))
 				if !slices.Equal(beforeMsgs, afterMsgs) || !slices.Equal(beforeIDs, afterIDs) {
 					t.Fatalf("image->Git switch altered historical lines/IDs:\nbefore=%q %q\nafter =%q %q", beforeMsgs, beforeIDs, afterMsgs, afterIDs)
 				}
-				if !slices.Contains(afterMsgs, "==> Deploy queued") || !slices.Contains(afterMsgs, "==> Deploying image "+img) {
-					t.Fatalf("expected image deploy lines, got %q", afterMsgs)
+				if len(afterMsgs) == 0 || afterMsgs[0] != rendersStarting {
+					t.Fatalf("got %q, want it to open %q", afterMsgs, rendersStarting)
 				}
 			})
 		}

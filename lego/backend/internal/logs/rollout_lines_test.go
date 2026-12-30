@@ -283,7 +283,7 @@ func TestEachLineOfADeployKeepsItsPhase(t *testing.T) {
 		return out
 	}
 	rollback := nativeRollout("live")
-	rollback.Built, rollback.Commit, rollback.Image = false, "", "registry.bex.co/web@sha256:abc"
+	rollback.Built, rollback.Commit, rollback.Image, rollback.Rollback = false, "", "registry.bex.co/web@sha256:abc", true
 	got := types(rollback, web)
 	for _, line := range []string{"==> Deploy queued", "==> Deploying image registry.bex.co/web@sha256:abc", rendersWebConc1, rendersLive} {
 		if got[line] != LogTypeApp {

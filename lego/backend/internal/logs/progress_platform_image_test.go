@@ -30,7 +30,7 @@ import (
 // runs it. No read of such a deploy names it (core.GitBacked, w10/m373), so
 // its log names no `<workspace>/<workspace>-<service>:gen-N@sha256:…` either:
 // Render's `==> Deploying...` opens its rollout. An image-backed service's
-// deploys keep naming the image the user configured.
+// rollback keeps naming the image the user configured.
 func TestAGitBackedDeployThatRanNoBuildNamesNoArtifact(t *testing.T) {
 	const artifact = "tea-ws/tea-ws-web:gen-1@sha256:4575b4172a9f6736e0db5f68dcb4cb40c25b21a67001b89a0fa19c934b0d58cb"
 	web := progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeWebService}
@@ -71,7 +71,7 @@ func TestAGitBackedDeployThatRanNoBuildNamesNoArtifact(t *testing.T) {
 		{"a restart whose pre-deploy step passed opens the rollout after it", reusing(stepPassed()),
 			web, []string{"==> Deploy queued", rendersStepStart, rendersStepRunning, rendersStepComplete, rendersDeploying, rendersWebConc1, rendersLive}},
 		{"an image-backed service's rollback still names its image", reuse(func(d *DeployProgress) {
-			d.Commit, d.Image, d.PlatformImage, d.StartCommand = "", "docker.io/traefik/whoami:v1.10.3", false, ""
+			d.Commit, d.Image, d.PlatformImage, d.Rollback, d.StartCommand = "", "docker.io/traefik/whoami:v1.10.3", false, true, ""
 		}), progressContext{serviceType: appv1alpha1.TypeWebService},
 			[]string{"==> Deploy queued", "==> Deploying image docker.io/traefik/whoami:v1.10.3", rendersWebConc1, rendersLive}},
 	} {

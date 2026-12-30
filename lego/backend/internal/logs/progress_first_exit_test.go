@@ -336,7 +336,7 @@ func TestFirstExitVerdictSuppressionAndFallbacks(t *testing.T) {
 				d.FirstExitAt, d.FirstExitCode = run1Exit, &exit1
 				d.ExitCode = &exit2
 			}),
-			[]string{"==> Deploy queued", "==> Deploying image docker.io/library/busybox:1.36", rendersWebConc1, rendersExited1, rendersTroubleshoot},
+			[]string{rendersStarting, rendersWebConc1, rendersExited1, rendersTroubleshoot},
 		},
 		{
 			"FinishedAt in same second as FirstExitAt clamps verdict to FinishedAt",

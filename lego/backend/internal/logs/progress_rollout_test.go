@@ -32,8 +32,10 @@ import (
 
 // Render's rollout lines (w32/m560), restated so the tests pin the wire text:
 // the bytes Render's log API returns (w32/m576), from ivanseibel/tretta's and
-// kush252/Sentry-AI's captures.
+// kush252/Sentry-AI's captures, and rendersStarting is from bex's own read of a
+// prebuilt image's deploy on 2026-12-28 (w32/085).
 const (
+	rendersStarting  = "\x1b[0;34m\x1b[1m==> \x1b[0m\x1b[1mStarting service...\x1b[0m"
 	rendersDeploying = "\x1b[0;34m\x1b[1m==> \x1b[0m\x1b[1mDeploying...\x1b[0m"
 	rendersWebConc1  = "\x1b[0;34m\x1b[1m==> \x1b[0m\x1b[1mSetting WEB_CONCURRENCY=1 by default, based on available CPUs in the instance\x1b[0m"
 	rendersRunning   = "\x1b[32m\x1b[1m==>\x1b(B\x1b[m \x1b[1mRunning 'npm start'\x1b(B\x1b[m"
@@ -109,10 +111,10 @@ func TestRolloutLinesFollowRendersLogByServiceTypeAndOutcome(t *testing.T) {
 			slices.Concat(built, []string{rendersDeploying, rendersWebConc1, rendersLive})},
 		{"a web service that sets its own WEB_CONCURRENCY", with(nativeRollout("live"), func(d *DeployProgress) { d.WebConcurrencyDefault = 0 }), web,
 			slices.Concat(built, []string{rendersDeploying, rendersRunning, rendersLive})},
-		{"a prebuilt image keeps its own rollout line", with(nativeRollout("live"), func(d *DeployProgress) {
+		{"a prebuilt image", with(nativeRollout("live"), func(d *DeployProgress) {
 			d.Built, d.Commit, d.Image, d.StartCommand = false, "", "docker.io/library/nginx:1.27", ""
 		}), progressContext{serviceType: appv1alpha1.TypeWebService},
-			[]string{"==> Deploy queued", "==> Deploying image docker.io/library/nginx:1.27", rendersWebConc1, rendersLive}},
+			[]string{rendersStarting, rendersWebConc1, rendersLive}},
 		{"a static site", with(nativeRollout("live"), noRecord),
 			progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeStaticSite},
 			slices.Concat(built, []string{"==> Your site is live 🎉"})},
@@ -197,7 +199,7 @@ func TestRolloutLinesQuoteTheCommandAtItsRecordedStarts(t *testing.T) {
 	second := firstAppStart.Add(3 * time.Second)
 	d.AppStartedAt = []time.Time{firstAppStart, second}
 	var got []string
-	for _, e := range rolloutLines(d, true, true, rolloutPhase) {
+	for _, e := range rolloutLines(d, deployingLine, true, rolloutPhase) {
 		got = append(got, e.Timestamp+" "+e.Message)
 	}
 	stamp := func(t time.Time) string { return t.Format(time.RFC3339Nano) + " " }
@@ -220,7 +222,7 @@ func TestRolloutLinesKeepTheirOrderWithinASecond(t *testing.T) {
 	d := nativeRollout("live")
 	d.RolloutStartedAt = d.StartedAt
 	d.AppStartedAt = []time.Time{d.StartedAt.Truncate(time.Second)}
-	lines := rolloutLines(d, true, true, rolloutPhase)
+	lines := rolloutLines(d, deployingLine, true, rolloutPhase)
 	if len(lines) != 3 {
 		t.Fatalf("lines = %v, want three", lines)
 	}

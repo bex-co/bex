@@ -102,6 +102,7 @@ func TestProgressLinesRollbackRuntimeNarration(t *testing.T) {
 			ID:         "dep-rb-img",
 			Generation: 6,
 			Status:     "live",
+			Rollback:   true,
 			Image:      "docker.io/library/nginx:1.27",
 			CreatedAt:  base,
 			StartedAt:  base.Add(time.Second),

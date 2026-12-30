@@ -23,15 +23,15 @@ import (
 	"time"
 )
 
-// TestImageRestartWithUnknownStartNarratesNoStartBanner is the w4/m156 log
-// half: the image Restart whose container logged "Starting up" at 03:14:55
-// used to be narrated "==> Deploying image" at 03:15:08 — the live observation
-// stamped as its start, after the app had already started. A deploy whose
-// start is unknown now gets no start banner at all, while its queued and live
-// lines stay. A restart builds nothing, so they are app lines, read by
-// type=app beside the application's own (w6/m1166). An observed start keeps
-// its banner at exactly that instant.
-func TestImageRestartWithUnknownStartNarratesNoStartBanner(t *testing.T) {
+// TestImageRestartOpensAtItsObservedRollout is the w4/m156 log half: the image
+// Restart whose container logged "Starting up" at 03:14:55 used to be narrated
+// as starting at 03:15:08 — the live observation stamped as its start, after
+// the app had already started. A deploy whose rollout nobody observed gets no
+// opening line at all, only its live line, and an observed one opens with
+// Render's `==> Starting service...` at exactly that instant. A restart builds
+// nothing, so they are app lines, read by type=app beside the application's own
+// (w6/m1166).
+func TestImageRestartOpensAtItsObservedRollout(t *testing.T) {
 	const image = "traefik/whoami:v1.10.1"
 	created := time.Date(2026, 10, 3, 3, 14, 52, 339929000, time.UTC)
 	finished := time.Date(2026, 10, 3, 3, 15, 8, 748639000, time.UTC)
@@ -62,17 +62,15 @@ func TestImageRestartWithUnknownStartNarratesNoStartBanner(t *testing.T) {
 	}
 
 	got := read(restart)
-	want := []string{"==> Deploy queued", rendersLive}
-	if !slices.Equal(messages(got), want) {
-		t.Fatalf("unknown-start narration = %v, want %v", messages(got), want)
+	if want := []string{rendersLive}; !slices.Equal(messages(got), want) {
+		t.Fatalf("unknown-start narration = %q, want %q", messages(got), want)
 	}
 
-	observed := time.Date(2026, 10, 3, 3, 14, 53, 0, time.UTC)
-	restart.StartedAt = observed
+	observed := time.Date(2026, 10, 3, 3, 14, 53, 400000000, time.UTC)
+	restart.StartedAt, restart.RolloutStartedAt = observed.Truncate(time.Second), observed
 	got = read(restart)
-	i := slices.Index(messages(got), "==> Deploying image "+image)
-	if i < 0 || got[i].Timestamp != observed.Format(time.RFC3339Nano) {
-		t.Fatalf("observed-start narration = %v, want the image banner at %s", got, observed)
+	if want := []string{rendersStarting, rendersLive}; !slices.Equal(messages(got), want) || got[0].Timestamp != observed.Format(time.RFC3339Nano) {
+		t.Fatalf("observed-start narration = %v, want %q opening at %s", got, want, observed)
 	}
 }
 

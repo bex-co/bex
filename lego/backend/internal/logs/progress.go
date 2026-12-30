@@ -69,6 +69,10 @@ type DeployProgress struct {
 	// of such a deploy names it (core.GitBacked, w10/m373), so its log does
 	// not either (w32/127).
 	PlatformImage bool
+	// Rollback reports that the deploy restores an earlier one
+	// (store.TriggerRollback). What Render's log says of a rollback to an
+	// image is unread (w32/085), so its opening lines stay bex's own.
+	Rollback bool
 	// Repo and Branch are the Git source saved on this deploy row (w32/m608),
 	// never borrowed from the current App once recorded. Empty on image
 	// deploys, rollbacks, restarts, and pre-migration rows.
@@ -976,15 +980,18 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 	case !built:
 		opening = rolloutPhase
 	}
+	startsService := !built && startsImage(d, repo, pc.serviceType)
 	var out []LogEntry
 	add := func(t time.Time, msg string) { out = append(out, opening.platform(owner, t, msg)) }
 	if !d.CreatedAt.IsZero() {
-		if built {
-			if d.CreatedAt.Before(buildQueuedCutoff) {
-				add(d.CreatedAt, "==> Build queued")
-			}
-		} else {
+		switch {
+		case startsService:
+			// Render's log of an image's deploy has no line before
+			// `==> Starting service...` (w6/504).
+		case !built:
 			add(d.CreatedAt, "==> Deploy queued")
+		case d.CreatedAt.Before(buildQueuedCutoff):
+			add(d.CreatedAt, "==> Build queued")
 		}
 		for _, line := range queuedWaitLines(d, pc.wait) {
 			add(d.CreatedAt, line)
@@ -994,14 +1001,14 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 		switch {
 		case built:
 			out = append(out, sourceEntries(owner, d, repo, branch)...)
-		case d.PlatformImage:
-			// A Git-backed service's restart, rollback or config-change
-			// deploy reruns bex's own build, a registry path the user never
-			// configured: Render's `==> Deploying...` opens its rollout
-			// instead (rolloutLines).
+		case d.PlatformImage, startsService:
+			// Render's own line opens the rollout (rolloutLines). A Git-backed
+			// service's restart, rollback or config-change deploy reruns bex's
+			// own build, a registry path the user never configured.
 		case d.Image != "":
-			// An image-backed service's deploy or rollback: the row carries
-			// the image the user configured, so name it.
+			// A rollback to an image the user configured, or a cron job's
+			// deploy of one, which no Render log shows (w32/085): the row
+			// carries the image, so name it.
 			add(d.StartedAt, fmt.Sprintf("==> Deploying image %s", d.Image))
 		default:
 			// Repo-backed, but no build ran and the row names no image: a
@@ -1023,8 +1030,14 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 	if holdPreDeployEnd {
 		return out
 	}
-	deploying := (repo != "" && d.Built) || d.PlatformImage
-	out = append(out, rolloutLines(d, deploying, includeClosing, rollout)...)
+	rolloutOpening := ""
+	switch {
+	case startsService:
+		rolloutOpening = startingServiceLine
+	case (repo != "" && d.Built) || d.PlatformImage:
+		rolloutOpening = deployingLine
+	}
+	out = append(out, rolloutLines(d, rolloutOpening, includeClosing, rollout)...)
 	out = append(out, portScanLines(d, rollout)...)
 	roll := func(t time.Time, msg string) { out = append(out, rollout.platform(owner, t, msg)) }
 	if includeClosing && !d.FinishedAt.IsZero() {
@@ -1046,6 +1059,20 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 		roll(at, styled(renderlog.PlatformSuccess, portScanDocsLine))
 	}
 	return out
+}
+
+// startsImage reports whether d, which ran no build, is a deploy whose log
+// Render opens with `==> Starting service...`: an image-backed service's first
+// deploy, its redeploy, its restart or a saved change's deploy. A rollback and
+// a cron job's deploy, which starts no service, are not: no Render log of
+// either is read (w32/085). A deploy that waits for the one ahead of it records
+// its image only as it runs, so one with no source at all is an image's too;
+// its log would otherwise lose a line as it starts.
+func startsImage(d DeployProgress, repo, serviceType string) bool {
+	if d.Rollback || d.PlatformImage || serviceType == appv1alpha1.TypeCronJob {
+		return false
+	}
+	return d.Image != "" || (repo == "" && d.StartedAt.IsZero())
 }
 
 // closesBuild reports whether d's closing lines are its build's verdict: a
@@ -1211,9 +1238,14 @@ func preDeployExitStatus(d DeployProgress) *int32 {
 // (DerekSopok/EMS-Kahoot#3, darthjee/ward#109); the WEB_CONCURRENCY line
 // follows about 0.1 s later; and on a native runtime `==> Running
 // '<command>'` comes each time the start command starts, quoted as configured
-// with $PORT unexpanded (frayel/devagent#62).
+// with $PORT unexpanded (frayel/devagent#62). A prebuilt image's rollout opens
+// with `==> Starting service...` in place of `==> Deploying...`, the
+// WEB_CONCURRENCY line 0.06 s after it (bex's own read of Render's log API,
+// 2026-12-28, w6/504) and the app's first line 18 s after it
+// (lss233/kirara-ai#1498).
 const (
 	deployingLine            = "==> Deploying..."
+	startingServiceLine      = "==> Starting service..."
 	webConcurrencyLineFormat = "==> Setting WEB_CONCURRENCY=%d by default, based on available CPUs in the instance"
 	runningLineFormat        = "==> Running '%s'"
 	// w6/m772, w6/228: Render's line at each restart of an instance during a
@@ -1241,10 +1273,10 @@ func hasFirstExitVerdict(d DeployProgress) bool {
 }
 
 // rolloutLines are the lines d earned from the operator's record of its
-// rollout: `==> Deploying...` at the rollout's start when deploying (a
-// deploy that built, or one that reruns bex's own build; any other keeps
-// bex's own line at its start), the
-// WEB_CONCURRENCY line when the release's instance got that default, one
+// rollout: opening at the rollout's start (`==> Deploying...` for a deploy that
+// built or reruns bex's own build, `==> Starting service...` for one of a
+// prebuilt image, "" for any other, which keeps bex's own line at its start),
+// the WEB_CONCURRENCY line when the release's instance got that default, one
 // `==> Running '<command>'` at each recorded start and restart of a native
 // start command whose instance does not write that line itself, `==> Instance
 // <id> restarted` when the platform noticed each recorded restart of an
@@ -1261,7 +1293,7 @@ func hasFirstExitVerdict(d DeployProgress) bool {
 // the row's start is the dispatch, in whole seconds for a deploy that ran no
 // build, and the kubelet stamps a container's start in whole seconds too, so a
 // start in the rollout's first second would read before it.
-func rolloutLines(d DeployProgress, deploying, includeClosing bool, w phaseWriters) []LogEntry {
+func rolloutLines(d DeployProgress, opening string, includeClosing bool, w phaseWriters) []LogEntry {
 	verdict := includeClosing && hasFirstExitVerdict(d)
 	closed := func(t time.Time) bool { return !d.FinishedAt.IsZero() && t.After(d.FinishedAt) }
 	hasRollout := !d.RolloutStartedAt.IsZero() && !closed(d.RolloutStartedAt)
@@ -1315,8 +1347,8 @@ func rolloutLines(d DeployProgress, deploying, includeClosing bool, w phaseWrite
 		)
 	}
 	if hasRollout {
-		if deploying {
-			add(d.RolloutStartedAt, styled(renderlog.PlatformStep, deployingLine))
+		if opening != "" {
+			add(d.RolloutStartedAt, styled(renderlog.PlatformStep, opening))
 		}
 		if d.WebConcurrencyDefault > 0 {
 			add(d.RolloutStartedAt, styled(renderlog.PlatformStep, fmt.Sprintf(webConcurrencyLineFormat, d.WebConcurrencyDefault)))

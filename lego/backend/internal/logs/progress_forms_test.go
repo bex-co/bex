@@ -133,7 +133,7 @@ func formStory() []LogEntry {
 		{queued, waiting},
 		{queued, progressContext{}},
 		{live, oidc},
-		{DeployProgress{ID: "dep-rollback", Status: "live", Image: "registry/app@sha256:1", CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(5)}, repo},
+		{DeployProgress{ID: "dep-rollback", Status: "live", Rollback: true, Image: "registry/app@sha256:1", CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(5)}, repo},
 		{DeployProgress{ID: "dep-rollout", Status: "canceled", CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(5)}, repo},
 		{DeployProgress{ID: "dep-site", Status: "live", CreatedAt: at(0), FinishedAt: at(5)}, progressContext{serviceType: appv1alpha1.TypeStaticSite}},
 		{DeployProgress{ID: "dep-site-lost", Status: "live", Built: true, Repo: "https://github.com/bex-co/bex", Branch: "main",
@@ -189,9 +189,6 @@ func TestEveryPlatformLineCarriesItsForm(t *testing.T) {
 		{"==> Checking out commit 90aff00645fe42f60ab68fb4ce96e527c081c95c in branch main", shell},
 		{"==> " + renderlog.EmptyBuildCommand, shell},
 		{"==> Deploying image registry/app@sha256:1", plain},
-		{"==> Deploying image registry/app@sha256:2", plain},
-		{"==> Deploying image docker.io/library/busybox:1.36", plain},
-		{"==> Deploying image docker.io/library/node:22", plain},
 		{"==> Rolling out the current release", plain},
 		{oidcRefusalLine([]string{"AWS_ROLE_ARN"}), plain},
 		{"==> Starting pre-deploy: npm run migrate", plain},
@@ -203,6 +200,7 @@ func TestEveryPlatformLineCarriesItsForm(t *testing.T) {
 		{preDeployFailedLine, plain},
 		{preDeployTimedOutLine, plain},
 		{deployingLine, step},
+		{startingServiceLine, step},
 		{"==> Setting WEB_CONCURRENCY=1 by default, based on available CPUs in the instance", step},
 		{"==> Running 'node main.js'", instance},
 		{"==> Running 'gunicorn app:app'", instance},
@@ -273,7 +271,7 @@ func TestRendersPlatformLinesByteForByte(t *testing.T) {
 		messages[e.Message] = true
 	}
 	for _, capture := range []string{
-		rendersDeploying, rendersWebConc1, rendersLive, rendersURLBlank, rendersURLRule, rendersTimedOut,
+		rendersStarting, rendersDeploying, rendersWebConc1, rendersLive, rendersURLBlank, rendersURLRule, rendersTimedOut,
 		rendersTroubleshoot, rendersPortTimeout, rendersPortDocs, rendersDetectedPort, rendersDetectedPortDocs,
 		rendersExited1, rendersExitedEarly, restartedLine(restartInstance), rendersRunningLine("node main.js"),
 		rendersURLLine("https://hello.onbex.co + 1 more domain"),

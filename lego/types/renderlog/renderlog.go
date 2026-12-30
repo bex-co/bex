@@ -77,7 +77,9 @@ var (
 	// The platform's deploy narration. A step, a success and a warning colour
 	// the marker and its space, reset, then bold the text: `==> Deploying...`,
 	// the WEB_CONCURRENCY line and the troubleshooting line are blue (tretta,
-	// Sentry-AI, upmyrank-poc); `==> Your service is live 🎉`, each line of
+	// Sentry-AI, upmyrank-poc), as is a prebuilt image's `==> Starting
+	// service...` (bex's own read of Render's log API, 2026-12-28, w6/504);
+	// `==> Your service is live 🎉`, each line of
 	// the primary URL block, `==> Detected service running on port N` and its
 	// port docs line are green (tretta, Sentry-AI), the blank one
 	// `\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1m\x1b[0m`; `==> Instance <id>
