@@ -1691,12 +1691,12 @@ const ruServices: Record<string, string> = {
   "services.eventsReplicaChange": "Инстансы {from} → {to}",
   "services.eventsAutoscalingChange": "Автомасштабирование {from} → {to}",
   "services.eventsAutoscalingOff": "Выкл.",
-  "services.eventsAutoscalingRange": "{min}–{max} инстансов",
-  "services.eventsAutoscalingRangeCPU": "{min}–{max} инстансов, CPU {cpu}%",
+  "services.eventsAutoscalingRange": "{min}–{max} инст.",
+  "services.eventsAutoscalingRangeCPU": "{min}–{max} инст., CPU {cpu}%",
   "services.eventsAutoscalingRangeMemory":
-    "{min}–{max} инстансов, память {memory}%",
+    "{min}–{max} инст., память {memory}%",
   "services.eventsAutoscalingRangeCPUMemory":
-    "{min}–{max} инстансов, CPU {cpu}%, память {memory}%",
+    "{min}–{max} инст., CPU {cpu}%, память {memory}%",
   "services.eventsPlanChange": "Тариф вычислений {from} → {to}",
   "services.eventsBranchChange": "Ветка {from} → {to}",
   "services.eventsAutoDeployDisabledReason.setting_change":

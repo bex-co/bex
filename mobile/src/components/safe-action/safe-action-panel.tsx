@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  StyleSheet,
+  View,
+} from "react-native";
+import { useIsFocused } from "expo-router";
 import { Text } from "@/components/text";
 import { Button } from "@/components/button";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -251,6 +257,7 @@ export function SafeActionPanel({
     ...feedbackMessages,
   };
 
+  useAnnouncedReasons(options);
   const blockedOption = options.find(
     (option) => !access.isCurrent(access.key, option.definition.id),
   );
@@ -278,11 +285,7 @@ export function SafeActionPanel({
                   option.disabledReason !== undefined ||
                   !access.isCurrent(access.key, option.definition.id)
                 }
-                accessibilityLabel={
-                  option.disabledReason
-                    ? `${option.label}. ${option.disabledReason}`
-                    : option.label
-                }
+                accessibilityLabel={option.label}
                 onPress={() => request(option)}
               >
                 {option.label}
@@ -342,6 +345,30 @@ export function SafeActionPanel({
       />
     </View>
   );
+}
+
+/**
+ * Says a reason that comes while the page is open: the role `alert` alone says
+ * nothing. A live region would also read the reasons that a page opens with,
+ * which are found on the way through it, and iOS has none.
+ */
+function useAnnouncedReasons(options: MobileActionOption[]) {
+  // A page behind another one waits until it is in view.
+  const inView = useIsFocused();
+  const known = useRef<Set<string>>(null);
+  useEffect(() => {
+    if (!inView || !options.length) return;
+    const reasons = new Set(
+      options.flatMap(({ disabledReason }) => disabledReason ?? []),
+    );
+    const before = known.current;
+    known.current = reasons;
+    if (!before) return;
+    // Once, also when it blocks several actions.
+    const added = [...reasons].filter((reason) => !before.has(reason));
+    if (added.length)
+      AccessibilityInfo.announceForAccessibility(added.join(" "));
+  });
 }
 
 function isServerConfirmation(

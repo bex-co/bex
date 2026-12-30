@@ -1,10 +1,14 @@
-// What a screen reader finds on a page: the headings that it jumps between, and
-// one stop for each metric, with all that its row shows.
+// What a screen reader finds on a page: the headings that it jumps between, one
+// stop for each metric, with all that its row shows, and why an action is blocked.
 const {
+  actionRows,
+  announcements,
   answerAll,
   datastoreAnswers,
   formatTime,
   headings,
+  label,
+  lifecycleRows,
   lost,
   metricAnswer,
   oneSample,
@@ -18,6 +22,9 @@ const { test } = require("../harness");
 const assert = require("node:assert/strict");
 
 const words = (...keys) => keys.map((key) => translate(key));
+/** The stops after the text of `from` and before that of `to`. */
+const between = (all, from, to) =>
+  all.slice(all.indexOf(translate(from)) + 1, all.indexOf(translate(to)));
 
 /** Answers all that is asked except `held`, which waits for `app.answer()`. */
 async function answerAllBut(app, held) {
@@ -151,14 +158,8 @@ test("a metric is one stop, with its value, its samples and its note", async (t)
     MobileServiceSupervision: () => serviceRow(),
     MobileMetricSnapshot: measured,
   });
-  /** The stops between the card's window and the title of the next card. */
-  const metrics = () => {
-    const all = app.read(stops);
-    return all.slice(
-      all.indexOf(translate("metrics.window")) + 1,
-      all.indexOf(translate("logs.title")),
-    );
-  };
+  const metrics = () =>
+    between(app.read(stops), "metrics.window", "logs.title");
   try {
     assert.deepEqual(metrics(), [
       "CPU, current 0.390 cores, samples in the last hour: 1",
@@ -238,6 +239,79 @@ test("a metric is one stop also while it is read first, and when it cannot be re
             `${titles[index]}, current ${value}, samples in the last hour: 1`,
         ),
       );
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("a blocked action's reason is said below its button, and once when it comes while the page is in view", async (t) => {
+  let suspended = false;
+  const app = await openPage(t, "service", {
+    MobileServiceSupervision: () =>
+      serviceRow(suspended ? { suspended: "suspended" } : {}),
+    MobileServerActions: () => ({ serverActions: lifecycleRows(suspended) }),
+    MobileDeployActions: () => ({
+      deployActions: actionRows({ deploy: suspended ? "suspended" : "" }),
+    }),
+  });
+  const [waits, already, running] = words(
+    "resourceActions.blocked.suspended",
+    "resourceActions.blocked.alreadySuspended",
+    "resourceActions.blocked.notSuspended",
+  );
+  const [deploy, restart, suspend, resume] = [
+    "triggerDeploy",
+    "restartService",
+    "suspendService",
+    "resumeService",
+  ].map(label);
+  const actions = () =>
+    between(app.read(stops), "safeActions.cardTitle", "metrics.title");
+  /** What was said since the last call. */
+  const said = () => announcements.splice(0);
+  try {
+    assert.deepEqual(actions(), [deploy, restart, suspend, resume, running]);
+    assert.deepEqual(said(), []);
+
+    // The same page twice, as after a tap on an alert: only the upper one speaks.
+    await app.push("service");
+    await app.run(1);
+    suspended = true;
+    await app.run(40);
+    assert.deepEqual(said(), [`${waits} ${already}`]);
+    await app.run(40);
+    assert.deepEqual(said(), []);
+
+    await app.back();
+    await app.run(1);
+    assert.deepEqual(actions(), [
+      deploy,
+      waits,
+      restart,
+      waits,
+      suspend,
+      already,
+      resume,
+    ]);
+    // The lower page has changed since it was in view.
+    assert.deepEqual(said(), [`${waits} ${already}`]);
+
+    suspended = false;
+    await app.run(40);
+    assert.deepEqual(said(), [running]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a datastore page says nothing by itself about an action that was blocked before", async (t) => {
+  for (const name of ["database", "keyValue"]) {
+    const app = await openPage(t, name, datastoreAnswers());
+    try {
+      const [running] = words("resourceActions.blocked.notSuspended");
+      assert.ok(app.read(stops).includes(running), name);
+      assert.deepEqual(announcements, [], name);
     } finally {
       await app.close();
     }

@@ -65,7 +65,7 @@ const ruTeam: Record<string, string> = {
   "team.resendInvite": "Отправить приглашение повторно",
   "team.resendInviteSuccess": "Приглашение повторно отправлено на {email}",
   "team.resendInviteError": "Не удалось повторно отправить это приглашение",
-  "team.seatUsage": "{used} из {limit} мест",
+  "team.seatUsage": "Места: {used} из {limit}",
   "team.seatCount_one": "{count} место занято",
   "team.seatCount_few": "{count} места занято",
   "team.seatCount_many": "{count} мест занято",

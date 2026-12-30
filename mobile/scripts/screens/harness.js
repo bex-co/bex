@@ -637,14 +637,7 @@ const serviceRow = (changes = {}) => ({
   },
 });
 const label = (name) => translate(`safeActions.actions.${name}`);
-// A blocked action's label carries its reason after the name.
-const action = (f, name) =>
-  f.root.container.queryAll(
-    (node) =>
-      node.type === "Pressable" &&
-      (node.props.accessibilityLabel === name ||
-        node.props.accessibilityLabel?.startsWith(`${name}. `)),
-  )[0];
+const action = (f, name) => button(f.root, name);
 const press = (f, name) =>
   React.act(async () => action(f, name).props.onPress());
 const disabled = (f, name) => action(f, name).props.disabled === true;

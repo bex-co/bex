@@ -520,7 +520,7 @@ const ruWorkspaces: Record<string, string> = {
   "workspaces.planEffectCustomDomainsLead":
     "Пользовательские домены сверх {to} будут тарифицироваться.",
   "workspaces.planEffectCustomDomainsDetail":
-    "Сейчас в этом рабочем пространстве {from} пользовательских доменов; домены сверх включённых {to} оплачиваются по {price}/домен в месяц.",
+    "Сейчас пользовательских доменов в этом рабочем пространстве: {from}; домены сверх включённых {to} оплачиваются по {price}/домен в месяц.",
   "workspaces.planEffectCustomDomainsWorkspacesDetail_one":
     "{count} рабочее пространство ({list}) превышает лимит в {to} включённых пользовательских доменов; домены сверх {to} на рабочее пространство оплачиваются по {price}/домен в месяц.",
   "workspaces.planEffectCustomDomainsWorkspacesDetail_few":
@@ -543,7 +543,7 @@ const ruWorkspaces: Record<string, string> = {
   "workspaces.planHighlightJustForMe": "Только для меня",
   "workspaces.planHighlightUnlimitedMembers": "Неограниченное число участников",
   "workspaces.planHighlightIncludedDomains":
-    "{included} пользовательских доменов включено, далее {price} за домен",
+    "Включено пользовательских доменов: {included}, далее {price} за домен",
   "workspaces.planHighlightUnlimitedDomains":
     "Неограниченное число пользовательских доменов",
   "workspaces.planHighlightTwoEnvironments": "2 окружения на проект",

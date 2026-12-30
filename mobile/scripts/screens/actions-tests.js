@@ -33,6 +33,7 @@ const {
   replyNotification,
   restartOption,
   serviceRow,
+  stops,
   taskInput,
   timedOut,
   translate,
@@ -406,20 +407,24 @@ test("a suspended datastore's suspend row says it already is, in every language"
           },
         });
         await replyNotification(f, reads, { [rows]: lifecycleRows(true) });
-        const sentence = translate("resourceActions.blocked.alreadySuspended");
-        const suspend = action(f, label(`suspend${suffix}`));
-        assert.equal(
-          suspend.props.accessibilityLabel,
-          `${label(`suspend${suffix}`)}. ${sentence}`,
-        );
-        assert.equal(suspend.props.disabled, true);
-        assert.ok(treeText(f.root).includes(sentence), language);
+        assert.equal(disabled(f, label(`suspend${suffix}`)), true);
         // A restart does wait for a resume.
-        if (typename === "Database")
-          assert.equal(
-            action(f, label("restartDatabase")).props.accessibilityLabel,
-            `${label("restartDatabase")}. ${translate("resourceActions.blocked.suspended")}`,
-          );
+        const [restart, suspend] = ["suspended", "alreadySuspended"].map(
+          (reason) => translate(`resourceActions.blocked.${reason}`),
+        );
+        const said = stops(f.root.container);
+        assert.deepEqual(
+          said.slice(said.indexOf(translate("safeActions.cardTitle")) + 1),
+          [
+            ...(typename === "Database"
+              ? [label("restartDatabase"), restart]
+              : []),
+            label(`suspend${suffix}`),
+            suspend,
+            label(`resume${suffix}`),
+          ],
+          language,
+        );
       } finally {
         await f.close();
       }

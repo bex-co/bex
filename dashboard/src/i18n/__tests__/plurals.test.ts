@@ -71,6 +71,41 @@ describe("pluralization in languages with other plural categories", () => {
     expect(count("ru", 0)).toBe("0 деплоев");
   });
 
+  // A number that is no `count` has one form, which has to fit all that it can
+  // be: "ядер", "сессий" and "доменов" are wrong after a decimal and after 2.
+  it.each([
+    ["metrics.cpuCores", { value: "0.390" }, "0.390 ядра"],
+    ["team.seatUsage", { used: 1, limit: 1 }, "Места: 1 из 1"],
+    ["services.eventsAutoscalingRange", { min: 1, max: 3 }, "1–3 инст."],
+    [
+      "agentSessions.costTurnTokens",
+      { input: 21, output: 1, cache: 4 },
+      "Токены: входные 21 · выходные 1 · кэш 4",
+    ],
+    [
+      "agentSessions.errors.AGENT_SESSION_TRUST_LIMIT",
+      { limit: 2 },
+      /запускать не более 2 сессий агентов/,
+    ],
+    [
+      "sandboxGroupPages.shellGroupLimit",
+      { limit: 3 },
+      /ограничения числа работающих песочниц: 3\./,
+    ],
+    [
+      "workspaces.planHighlightIncludedDomains",
+      { included: 2, price: "$0.25" },
+      "Включено пользовательских доменов: 2, далее $0.25 за домен",
+    ],
+    [
+      "workspaces.planEffectCustomDomainsDetail",
+      { from: 3, to: 2, price: "$0.25" },
+      /^Сейчас пользовательских доменов в этом рабочем пространстве: 3;/,
+    ],
+  ])("ru %s fits a number that picks no form", (key, values, text) => {
+    expect(i18n.t(key, { ...values, lng: "ru" })).toMatch(text);
+  });
+
   it("pt reads 0 as singular; es and pt have a _many form for millions", () => {
     expect(count("pt", 0)).toBe("0 deploy");
     expect(count("pt", 2)).toBe("2 deploys");

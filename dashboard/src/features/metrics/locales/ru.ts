@@ -1,5 +1,5 @@
 const ruMetrics: Record<string, string> = {
-  "metrics.cpuCores": "{value} ядер",
+  "metrics.cpuCores": "{value} ядра",
   "metrics.eventsTitle": "Лента событий",
   "metrics.eventsFilterLabel": "Фильтр событий",
   "metrics.eventsFilterAll": "Все события",
@@ -505,8 +505,10 @@ const ruMetrics: Record<string, string> = {
     "Отменено при запуске сборки {build}",
   "metrics.eventDetailDeployTimedOut":
     "Время ожидания истекло через {seconds} сек.",
-  "metrics.eventDetailBuildExited": "Завершено с кодом {exitCode} при сборке вашего кода.",
-  "metrics.eventDetailBuildFailedUnknown": "Сборка завершилась с ошибкой; причину установить не удалось.",
+  "metrics.eventDetailBuildExited":
+    "Завершено с кодом {exitCode} при сборке вашего кода.",
+  "metrics.eventDetailBuildFailedUnknown":
+    "Сборка завершилась с ошибкой; причину установить не удалось.",
   "metrics.eventDetailServerAvailableAbout":
     "Недавно сбойнувшие экземпляры теперь снова работают исправно.",
   "metrics.eventDetailViewAppLogs": "Открыть логи приложения",

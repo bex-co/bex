@@ -187,7 +187,7 @@ const ru: Record<string, string> = {
   "sandboxGroupPages.shellStillResuming":
     "Песочница ещё возобновляется. Повторите попытку чуть позже.",
   "sandboxGroupPages.shellGroupLimit":
-    "Эта группа достигла ограничения в {limit} работающих песочниц. Остановите одну и повторите попытку.",
+    "Эта группа достигла ограничения числа работающих песочниц: {limit}. Остановите одну и повторите попытку.",
   "sandboxGroupPages.shellGroupLimitNoCount":
     "Эта группа достигла ограничения работающих песочниц. Остановите одну и повторите попытку.",
   "sandboxGroupPages.shellSandboxEnded":
