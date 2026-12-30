@@ -139,6 +139,7 @@ type Limits struct {
 	bucketBytes, workspaceBytes       *core.KeyedRateLimiter[string]
 	inflight                          chan struct{}
 	bucketOpen, workspaceOpen         *openCounter
+	deciding                          sync.Mutex // held by Admit from its clock read to its answer
 	now                               func() time.Time
 }
 
@@ -207,12 +208,26 @@ func (l *Limits) Admit(bucketID, workspaceID string) (release func(), refusal *R
 		return nil, replicaBusy
 	}
 	releaseAll := func() { <-l.inflight }
+	// One decision at a time, on a clock read under the lock: a rate.Limiter
+	// takes a token back exactly only when nobody reserved from it in between,
+	// and one handed a time before its last refills that interval twice. Without
+	// it a flood of refusals admits more than the caps, or locks a bucket out.
+	l.deciding.Lock()
+	defer l.deciding.Unlock()
 	now := l.now()
 	// All-or-nothing, as core.ReserveEach contracts for every multi-bucket
-	// limiter: a workspace refusal must not spend the bucket's token.
-	if _, wait := core.ReserveEach(now, 1, l.bucketRequests.Bucket(bucketID), l.workspaceRequests.Bucket(workspaceID)); wait > 0 {
+	// limiter: a workspace refusal must not spend the bucket's token. The
+	// same holds for every later refusal below: giveBack returns the request
+	// tokens, so a refused request spends nothing at all.
+	taken, wait := core.ReserveEach(now, 1, l.bucketRequests.Bucket(bucketID), l.workspaceRequests.Bucket(workspaceID))
+	if wait > 0 {
 		releaseAll()
 		return nil, tooMany
+	}
+	giveBack := func() {
+		for _, reservation := range taken {
+			reservation.CancelAt(now)
+		}
 	}
 	for _, b := range []struct {
 		tokens float64
@@ -222,17 +237,20 @@ func (l *Limits) Admit(bucketID, workspaceID string) (release func(), refusal *R
 		{l.workspaceBytes.Bucket(workspaceID).TokensAt(now), l.cfg.WorkspaceBytesPerSecond},
 	} {
 		if b.tokens <= 0 {
+			giveBack()
 			releaseAll()
 			// Wait until the debt is repaid and one more byte is allowed.
 			return nil, &Refusal{Status: http.StatusTooManyRequests, Result: resultRateLimited, RetryAfterSeconds: max(1, int(math.Ceil((1-b.tokens)/b.rate)))}
 		}
 	}
 	if !l.bucketOpen.acquire(bucketID) {
+		giveBack()
 		releaseAll()
 		return nil, tooMany
 	}
 	if !l.workspaceOpen.acquire(workspaceID) {
 		l.bucketOpen.release(bucketID)
+		giveBack()
 		releaseAll()
 		return nil, tooMany
 	}
