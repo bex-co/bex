@@ -21,7 +21,7 @@ import "slices"
 // requestlabels.go is the vocabulary of the request log's `status` and
 // `method` stream labels. The log shipper takes both from a fixed set
 // (deploy/gitops/base/log-shipper.yaml, request_logs), so that a service has
-// at most len(RequestStatusLabels) × len(RequestMethodLabels) request streams.
+// at most 304 request streams: 38 values of one times 8 of the other.
 // A line always holds the code and the method themselves (RequestStatusField,
 // RequestMethodField), and a reader that names one reads it from there
 // wherever the label stands for several.
@@ -57,16 +57,8 @@ const (
 	RequestMethodField = "RequestMethod"
 )
 
-// RequestStatusLabels are all the values the shipper gives `status`.
-func RequestStatusLabels() []string { return slices.Concat(requestStatusCodes, requestStatusClasses) }
-
 // RequestStatusClasses are the values of `status` that stand for a class.
 func RequestStatusClasses() []string { return slices.Clone(requestStatusClasses) }
-
-// RequestMethodLabels are all the values the shipper gives `method`.
-func RequestMethodLabels() []string {
-	return append(slices.Clone(requestMethods), RequestOtherMethod)
-}
 
 // RequestStatusLabel is the `status` label of a line that answered code, a
 // three-digit code or 0.

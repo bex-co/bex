@@ -289,7 +289,12 @@ func TestRecordedSeriesOfAServiceAreBounded(t *testing.T) {
 	loki, write := f.start(t)
 	r := &RequestLogRecorder{Loki: loki, Write: write}
 	start := time.Unix(1797830400, 0)
-	labels := core.RequestStatusLabels()
+	labels := []string{"0"}
+	for code := 100; code <= 999; code++ {
+		if label := core.RequestStatusLabel(strconv.Itoa(code)); !slices.Contains(labels, label) {
+			labels = append(labels, label)
+		}
+	}
 	// minute records the minute that many minutes after start and reports how
 	// many series each service was written in, and whether web was skipped.
 	minute := func(after int) (web, api int, skipped bool) {

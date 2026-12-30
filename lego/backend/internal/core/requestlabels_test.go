@@ -25,7 +25,7 @@ import (
 // The request labels take a value from a fixed set, whatever a line's code and
 // method: a listed one its own, every other its class's or RequestOtherMethod.
 func TestRequestLabelsAreAFixedSet(t *testing.T) {
-	statuses, methods := RequestStatusLabels(), RequestMethodLabels()
+	statuses, methods := slices.Concat(requestStatusCodes, requestStatusClasses), append(slices.Clone(requestMethods), RequestOtherMethod)
 	if n := len(statuses) * len(methods); n != 304 {
 		t.Errorf("%d request streams a service, want the 304 of docs/ADR010-observability.md", n)
 	}
@@ -40,7 +40,7 @@ func TestRequestLabelsAreAFixedSet(t *testing.T) {
 			own++
 		}
 	}
-	if want := len(statuses) - len(RequestStatusClasses()) - 1; own != want { // but for 0, no answer
+	if want := len(requestStatusCodes) - 1; own != want { // but for 0, no answer
 		t.Errorf("%d codes label a line as they are, want %d", own, want)
 	}
 	if got := RequestStatusLabel("0"); got != "0" {
