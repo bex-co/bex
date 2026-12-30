@@ -1,6 +1,6 @@
 # w37 · m1143 — CI answers a push to main within minutes at peak, not up to 105 minutes later
 
-**Worker:** worker37 **Goal:** a push to `main` gets its checks started within minutes at peak, and a deploy's gates stop waiting an hour or more for a runner, on the free hosted runners and with every push's own verdict kept. **Status:** blocked (t001 to t004, t006, t007 done; Code Quality has been off since 2026-12-23T07:45Z, as the user chose on 2026-12-25; t005 reads 2026-12-25, 12-28 and 12-29 once they are over, the first already in `### After (t005)`, then t008)
+**Worker:** worker37 **Goal:** a push to `main` gets its checks started within minutes at peak, and a deploy's gates stop waiting an hour or more for a runner, on the free hosted runners and with every push's own verdict kept. **Status:** blocked (t001 to t007 done; the after figures of 2026-12-25, 12-28 and 12-29 miss definition of done 1 to 3, see `## Park record 2026-12-30`; t009 re-reads three weekdays once w37/093 and w37/094 are settled, then t008)
 
 ## Tasks (in order)
 
@@ -10,12 +10,13 @@
 | [t002](done/t002.md) | Price GitHub Code Quality on every push to main and put the choice to the user — **DONE** | 30m | t001 |
 | [t003](done/t003.md) | `scripts (test)` from 22 to under 8 minutes a run — **DONE** | 1h | t001 |
 | [t004](done/t004.md) | `test (bex CLI)`: stop re-running bex-api's tests and cut the OpenCode plugin's install — **DONE** | 1h | t001 |
-| [t005](t005.md) | After figures over three weekdays | 30m | t002, t003, t004 |
+| [t005](done/t005.md) | After figures over three weekdays — **DONE** | 30m | t002, t003, t004 |
+| [t009](t009.md) | After figures again, over three weekdays after w37/093 and w37/094 | 30m | t005 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t003, t004 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t003, t004 |
-| [t008](t008.md) | Closeout | 10m | t005, t006, t007 |
+| [t008](t008.md) | Closeout | 10m | t005, t006, t007, t009 |
 
-Total: **8 tasks, about 4h55m**.
+Total: **9 tasks, about 5h25m**.
 
 ## Definition of done
 
@@ -101,16 +102,50 @@ The window is the weekdays wholly after all three changes: Code Quality off from
 | UTC day | commits on `main` | pushes | runs | runner-hours | hours with p95 wait > 15 min | worst hour p95 / max | deploys that deployed: p50 / max, over 60 min |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Fri 12-25 | 410 | 373 | 3,463 | 166 | 0 of 24 | 3.5 / 4.8 min (00:00) | 29 / 54 min, 0 of 4 |
-| Mon 12-28 | not read yet | | | | | | |
-| Tue 12-29 | not read yet | | | | | | |
+| Mon 12-28 | 466 | 395 | 4,027 | 221 | 2 of 24 | 50.5 / 52.0 min (12:00) | 38 / 67 min, 1 of 4 |
+| Tue 12-29 | 481 | 429 | 4,578 | 261 | 2 of 24 | 25.9 / 26.0 min (11:00) | 31 / 33 min, 0 of 3 |
 
 Job-minutes by workflow on 12-25 (share of the day): `Code Quality: Push on main` 0; `scripts (test)` 1,825 (18%, 328 jobs: two jobs a run now, so fewer minutes of wall time and more job-minutes); `test (operator)` 1,245; `go lint` 1,133 (11%); `gitops (render)` 1,117; `test (backend)` 893; `test (dashboard)` 805; `test (bex CLI)` 584 (120 jobs). The longest runner wait of the day was 5.3 minutes (01:00).
 
-Job durations on `main` on 12-25, from the sampled runs' jobs (1 in 4; test counts not read yet):
+Job-minutes by workflow on 12-28: `Code Quality: Push on main` 0; `gitops (render)` 1,872 (14%); `scripts (test)` 1,843 (14%, 256 jobs); `common Bookworm native image (build + verify)` 1,097; `deploy (bex via Argo)` 1,096; `go lint` 992; `test (dashboard)` 899; `test (operator)` 829; `test (backend)` 807; `test (bex CLI)` 735 (208 jobs, `cli` and `race`). The hours over 15 minutes were 12:00 (p95 50.5) and 13:00 (35.2); the longest wait was 52.0 minutes (12:00).
+
+Job-minutes by workflow on 12-29: `Code Quality: Push on main` 0; `gitops (render)` 2,389 (15%); `scripts (test)` 2,333 (15%, 320 jobs); `go lint` 2,204 (14%); `test (backend)` 1,823; `test (operator)` 1,650; `test (bex CLI)` 931 (256 jobs); `deploy (bex via Argo)` 754; `test (dashboard)` 492. The hours over 15 minutes were 09:00 (p95 21.0) and 11:00 (25.9), with 10:00 at 13.7; the longest wait was 31.7 minutes (09:00).
+
+Job durations on `main` on 12-25, from the sampled runs' jobs (1 in 4; test counts below):
 
 - `scripts (test)` `test`: p50 4.7, p95 5.2, max 5.3 minutes over 40 jobs.
 - `scripts (test)` `test-2`: p50 6.8, p95 7.5, max 10.9 minutes over 40 jobs. Only one went over 8: run 51739241944 at 06:25Z, 10.9 minutes, a pass. Seven more took 7.1 to 7.6.
 - `test (bex CLI)` `cli`: p50 5.0, p95 5.3, max 5.3 minutes over 29 jobs.
+
+Job durations on 12-28, read the same way:
+
+- `scripts (test)` `test`: p50 7.5, p95 8.5, max 8.6 minutes over 29 jobs. Seven went over 8 (8.1 to 8.6), all passes.
+- `scripts (test)` `test-2`: p50 7.2, p95 10.4, max 10.7 minutes over 29 jobs. Six went over 8, four of them from 00:20Z to 05:10Z (9.7 to 10.7).
+- `test (bex CLI)` `cli`: p50 4.6, p95 5.0, max 5.1 minutes over 23 jobs.
+
+Job durations on 12-29:
+
+- `scripts (test)` `test`: p50 7.9, p95 8.6, max 8.6 minutes over 33 jobs. Fifteen went over 8 (8.0 to 8.6), all passes.
+- `scripts (test)` `test-2`: p50 7.0, p95 7.9, max 8.0 minutes over 33 jobs; one took 8.0.
+- `test (bex CLI)` `cli`: p50 4.7, p95 5.1, max 8.3 minutes over 25 jobs. Only run 52577644016 (17:42Z) went over 7.
+
+Test counts, from `run-tests: N passed` in each shard's log. The two shards' sum equals what `scripts/run_tests.py` selects at that commit, so every test ran in exactly one:
+
+- 12-25, run 51787621075 (`c1f92777d8`): 72 in `test` and 61 in `test-2`, 133 in all (126 on 12-23).
+- 12-28, run 52229235072 (`f5106e219c`): 78 and 67, 145 in all.
+- 12-29, run 52560513784 (`cba5b8d06a`): 95 and 80, 175 in all.
+- The `Script tests` step took 137, 374 and 301 s in `test` in those runs, and 375, 617 and 450 s in `test-2`. On 12-29 its longest tests were `ship-gates.checks.test.sh` 415 s, `clusterapi-validate.test.sh` 390 s and `ship-gates.test.sh` 368 s in `test-2`, and `ship-gates.suites.test.sh` 266 s and `test_loopx_guard.py` 192 s in `test`. `scripts/run_tests.py`'s `SLOWEST` records 150 s for each of the three ship-gates files and 220 s for `clusterapi-validate.test.sh`.
+- `test`'s `Production script shellcheck` step took 134 to 137 s in three 12-29 runs, against 19 to 21 s on 12-25 and at 05:08Z on 12-28. `a1c012c0f1` (2026-12-28T08:18Z) made it read every tracked shell script.
+
+### What held the runners in the hours that missed (t005 step 3)
+
+- bex-co is on GitHub's Free plan (`gh api orgs/bex-co`: `plan.name` `free`). Its standard hosted runners take 20 jobs at once, 5 of them macOS ([limits](https://docs.github.com/en/actions/reference/limits)), across the organization's repositories.
+- In each window that missed, other bex-co repositories held most of the 20. These figures are 10-minute averages over every job of their runs, not a sample:
+  - 12-28 12:00 to 13:50Z: `bex-co/bex-security` ran 5 to 19 jobs at once (17 to 19 from 12:20 to 12:50Z), from Linux, Windows and macOS matrices, with up to 206 of those repositories' jobs queued. bex's sampled jobs show almost none running from 12:20 to 13:10Z while its own were queued.
+  - 12-28 00:00 to 01:40Z, under the target at p95 (13.0 and 14.5), but the hours of the slow deploy: `bex-security` ran 4 to 12 jobs and `bex-co/beancount-io` up to 9. Deploy run 52198871154's `test-operator / gate`, a job of seconds, waited 30.0 minutes from 01:13Z, and the run took 67.
+  - 12-29 09:20 to 10:10Z and 11:10 to 11:50Z: `bex-security` ran 4 to 14 jobs and `beancount-io` up to 7, beside bex's own busiest minutes (`test (operator)`, `test (backend)` and `go lint` from 09:00Z).
+  - 12-25, the day with no miss: `bex-security` started 20 runs, about 42 run-minutes, against 70 runs and about 1,491 run-minutes on 12-28 and 28 runs and about 432 on 12-29.
+- So the waits that miss come from the organization's 20-job limit, which bex shares, more than from bex's own load. bex's own runner time was 221 and 261 hours a day, against 308, 444 and 251 before.
 
 ### Decision record, 2026-12-23 (w37/m1143 worker)
 
@@ -133,3 +168,19 @@ Job durations on `main` on 12-25, from the sampled runs' jobs (1 in 4; test coun
 
 - **t002 done, as already met.** GitHub's API has the switch (`PATCH repos/{owner}/{repo}/code-quality/setup` with `state: not-configured`), and it already reads off: see `### GitHub Code Quality (t002)`. The completion signal holds: no `Code Quality: Push on main` run since 2026-12-23T07:44:59Z. Nothing was changed.
 - **t005 waits for its last two days.** Its window is Fri 2026-12-25, Mon 2026-12-28 and Tue 2026-12-29 UTC; 12-25's figures are in `### After (t005)`. The gate is `date gate: 2026-12-30T03:00Z`, three hours after the window so its last runs have finished. Then a worker runs `python3 -B scripts/ci-runner-load.py --since 2026-12-DD --until 2026-12-DD+1 --sample 4` for 12-28 and 12-29, reads the three days' job durations and test counts (t005 step 4), fills the table, and closes with t008 if the definition of done holds.
+
+## Park record 2026-12-30 (w37/m1143 worker)
+
+- **Gate checked:** `date gate: 2026-12-30T03:00Z` had passed when this was read, from 05:07Z on `origin/main` `29ac742ede`. t005 read 12-28 and 12-29 with `python3 -B scripts/ci-runner-load.py --since 2026-12-DD --until 2026-12-DD+1 --sample 4`, keeping its default `--reserve 1500` (the token had over 4,900 calls left throughout). The job durations come from the sampled runs' jobs, and the test counts from six job logs. All of it is in `### After (t005)`.
+- **The definition of done against the three days:**
+  1. **Misses.** 2 of 24 hours went over 15 minutes at p95 on 12-28 (12:00 at 50.5, 13:00 at 35.2: 35.5 and 20.2 minutes over) and on 12-29 (09:00 at 21.0, 11:00 at 25.9: 6.0 and 10.9 over). None did on 12-25. The commit rate held: 410, 466 and 481 a day, against 293 to 428 before.
+  2. **Misses on 12-28, by 7 minutes:** deploy run 52198871154 took 67. 12-25 and 12-29 hold, at 54 and 33 minutes at most.
+  3. **`test (bex CLI)` holds:** p95 5.0 to 5.3 each day, and one sampled job of 77 took 8.3 (12-29). **`scripts (test)` misses:** `test` ran p95 8.5 on 12-28 and 8.6 on 12-29 (0.5 and 0.6 over 8; 7 of 29 and 15 of 33 jobs over), and `test-2` p95 10.4 on 12-28 (2.4 over). Every selected test still ran in exactly one shard, but the suite grew from 133 tests to 175 in four days.
+  4. **Holds:** no workflow's concurrency or batching changed, and `scripts/github-actions-validate.sh` keeps every job on `ubuntu-24.04-arm` or `ubuntu-latest`.
+  5. **Holds:** `Code Quality: Push on main` used 0 job-minutes on all three days, and its cost is in `### GitHub Code Quality (t002)`.
+  6. **Holds:** `scripts/ci-runner-load.py` with `scripts/test_ci_runner_load.py`.
+- **t005 is done.** Its figures are recorded, and the next cuts of its step 3 are filed:
+  - [w37/093](../../093.md), for points 1 and 2: bex-co's other repositories hold up to 19 of the Free plan's 20 hosted jobs at once. The worker prices the ways out and puts the choice to the user.
+  - [w37/094](../../094.md), for point 3: bring `scripts (test)` back under 8 minutes with its 175 tests.
+- **t009 is added:** once w37/093's choice is carried out and w37/094 is on `main`, it reads three weekdays again, and t008 closes the milestone if the definition of done holds. No point of the definition of done changes.
+- **Gate:** the user settles w37/093 (`/unblock w37`) and it is carried out, and w37/094 ships. The worker that lands the later of the two writes t009's window here and sets this item's gate to a `date gate:` three hours after the window's third weekday.
