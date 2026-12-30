@@ -373,6 +373,13 @@
 # certificate that does not name the client's own server name, the default one
 # say, refuses nothing: Traefik's routes decide (w8-routine/577).
 #
+# patches/0047-net-http-reset-an-http-2-stream-whose-client-opens-no-window-as-render-s-edge-does.patch
+# has Go's HTTP/2 server reset a stream whose answer has waited 60 s for a
+# window, four times ReadGapTimeout, as Render's edge does, where it held the
+# stream and the app's connection until the client's ended. They count from the
+# last byte that went out, or that the app sent, which ReverseProxy has the
+# kernel say (w8-routine/578).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

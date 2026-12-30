@@ -1,0 +1,750 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 04:19:35 -0800
+Subject: [PATCH] net/http: reset an HTTP/2 stream whose client opens no
+ window, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Render's edge, Cloudflare, resets an HTTP/2 stream with PROTOCOL_ERROR 60
+seconds after its answer had more to send and no window to send it in, the
+stream's own or the connection's, an answer of the edge's own too, and serves on
+the connection. Each byte that goes out, and each the app sends meanwhile, which
+that edge reads into its buffers, starts the 60 seconds again; a PING, a window
+opened on the connection for a stream whose own is shut, and another stream's
+answer do not. One timer serves the connection, set for the stream that was the
+last to wait: it resets those before it too, 90 seconds in for a stream another
+joined after 30, unless a frame of the client's comes once their time is over.
+Over HTTP/1.1 it waits for a client that reads nothing for 15 minutes and more
+(go-httpbin.onrender.com and wc3v.onrender.com, 2026-12-30 11:43-12:14 UTC, bex
+w8-routine/578, docs/render-artifacts/slow-uploads.md § A client that stops
+reading its answer).
+
+The server left such a stream open for as long as the client kept its
+connection, with the Handler in its write and the app's connection held.
+
+With ReadGapTimeout set, the scheduler now notes when a stream's DATA finds no
+window, and edgeCutStalled resets it four times that later. The proxy reads
+nothing of the app while its write waits, so the request's context holds an
+httpcommon.EdgeOrigin, by which ReverseProxy names the connection the answer
+comes on: the kernel says when the app last sent on it (TCP_INFO). A server
+without ReadGapTimeout waits as before.
+---
+ src/net/http/httputil/edgestall_test.go       | 129 +++++++++
+ src/net/http/httputil/reverseproxy.go         |   5 +
+ src/net/http/internal/http2/edgestall.go      |  76 ++++++
+ src/net/http/internal/http2/edgestall_test.go | 252 ++++++++++++++++++
+ src/net/http/internal/http2/server.go         |  20 +-
+ src/net/http/internal/http2/writesched.go     |   7 +-
+ .../http/internal/httpcommon/edgeorigin.go    |  46 ++++
+ .../internal/httpcommon/edgeorigin_other.go   |  14 +
+ .../internal/httpcommon/edgeorigin_tcpinfo.go |  36 +++
+ 9 files changed, 583 insertions(+), 2 deletions(-)
+ create mode 100644 src/net/http/httputil/edgestall_test.go
+ create mode 100644 src/net/http/internal/http2/edgestall.go
+ create mode 100644 src/net/http/internal/http2/edgestall_test.go
+ create mode 100644 src/net/http/internal/httpcommon/edgeorigin.go
+ create mode 100644 src/net/http/internal/httpcommon/edgeorigin_other.go
+ create mode 100644 src/net/http/internal/httpcommon/edgeorigin_tcpinfo.go
+
+diff --git a/src/net/http/httputil/edgestall_test.go b/src/net/http/httputil/edgestall_test.go
+new file mode 100644
+index 0000000..cb44fa9
+--- /dev/null
++++ b/src/net/http/httputil/edgestall_test.go
+@@ -0,0 +1,129 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build linux && (amd64 || arm64)
++
++package httputil
++
++import (
++	"bytes"
++	"crypto/tls"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"net/http/internal/http2"
++	"net/url"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"golang.org/x/net/http2/hpack"
++)
++
++// A client that opens no window for an answer has its HTTP/2 stream reset 60
++// seconds, 4 ReadGapTimeouts, after the app's last byte, though the proxy has
++// read none of what the app sent since it stopped, and after its own time when
++// the app is done, whatever the app's connection then carries (bex
++// w8-routine/578).
++func TestReverseProxyClientWithNoWindow(t *testing.T) {
++	const gap, step, steps = 200 * time.Millisecond, 300 * time.Millisecond, 6
++	const stall = 4 * gap
++	var last atomic.Pointer[time.Time]
++	ended := make(chan struct{}, 1)
++	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path != "/stream" {
++			io.WriteString(w, "all of it")
++			return
++		}
++		for range steps {
++			io.WriteString(w, "some of it")
++			w.(http.Flusher).Flush()
++			last.Store(new(time.Now()))
++			time.Sleep(step)
++		}
++		<-r.Context().Done()
++		ended <- struct{}{}
++	}))
++	defer app.Close()
++	target, err := url.Parse(app.URL)
++	if err != nil {
++		t.Fatal(err)
++	}
++	transport := &http.Transport{MaxConnsPerHost: 1}
++	defer transport.CloseIdleConnections()
++	proxy := NewSingleHostReverseProxy(target)
++	proxy.Transport = transport
++	proxy.FlushInterval = -1
++	front := httptest.NewUnstartedServer(proxy)
++	front.EnableHTTP2 = true
++	front.Config.ReadGapTimeout = gap
++	front.StartTLS()
++	defer front.Close()
++
++	// reset returns when the stream of a request for path is reset.
++	reset := func(path string) time.Time {
++		t.Helper()
++		conn, err := tls.Dial("tcp", front.Listener.Addr().String(), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer conn.Close()
++		conn.SetDeadline(time.Now().Add(30 * time.Second))
++		io.WriteString(conn, http2.ClientPreface)
++		fr := http2.NewFramer(conn, conn)
++		var block bytes.Buffer
++		enc := hpack.NewEncoder(&block)
++		for _, f := range [][2]string{{":method", "GET"}, {":scheme", "https"}, {":authority", "edge.test"}, {":path", path}} {
++			enc.WriteField(hpack.HeaderField{Name: f[0], Value: f[1]})
++		}
++		fr.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: 0})
++		fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: block.Bytes(), EndStream: true, EndHeaders: true})
++		for {
++			f, err := fr.ReadFrame()
++			if err != nil {
++				t.Fatalf("%s: %v, want the stream reset", path, err)
++			}
++			if f, ok := f.(*http2.RSTStreamFrame); ok {
++				if f.ErrCode != http2.ErrCodeProtocol {
++					t.Errorf("%s: reset with %v, want PROTOCOL_ERROR", path, f.ErrCode)
++				}
++				return time.Now()
++			}
++		}
++	}
++
++	at := reset("/stream")
++	if after := at.Sub(*last.Load()); after < stall-20*time.Millisecond || after > stall+time.Second {
++		t.Errorf("an app that keeps sending: reset %v after its last byte, want %v", after, stall)
++	}
++	select {
++	case <-ended:
++	case <-time.After(5 * time.Second):
++		t.Error("the app's connection stayed open")
++	}
++
++	// The app's only connection serves other requests all the while.
++	stop, stopped := make(chan struct{}), make(chan struct{})
++	go func() {
++		defer close(stopped)
++		for {
++			select {
++			case <-stop:
++				return
++			case <-time.After(gap / 4):
++				if res, err := front.Client().Get(front.URL + "/other"); err == nil {
++					io.Copy(io.Discard, res.Body)
++					res.Body.Close()
++				}
++			}
++		}
++	}()
++	start := time.Now()
++	after := reset("/all").Sub(start)
++	close(stop)
++	<-stopped
++	if after < stall || after > stall+time.Second {
++		t.Errorf("an app that is done: reset after %v, want %v", after, stall)
++	}
++}
+diff --git a/src/net/http/httputil/reverseproxy.go b/src/net/http/httputil/reverseproxy.go
+index 1846f15..f70fe21 100644
+--- a/src/net/http/httputil/reverseproxy.go
++++ b/src/net/http/httputil/reverseproxy.go
+@@ -572,6 +572,11 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 			return errMalformedInterim
+ 		},
+ 	}
++	// bex (w8-routine/578): over HTTP/2 the server asks when the app last
++	// sent some of its answer before it gives up on a client that takes none.
++	if origin, ok := ctx.Value(httpcommon.EdgeOriginKey{}).(*httpcommon.EdgeOrigin); ok {
++		origin.Trace(trace)
++	}
+ 	outreq = outreq.WithContext(httptrace.WithClientTrace(outreq.Context(), trace))
+ 
+ 	res, err := transport.RoundTrip(outreq)
+diff --git a/src/net/http/internal/http2/edgestall.go b/src/net/http/internal/http2/edgestall.go
+new file mode 100644
+index 0000000..ffa8c5a
+--- /dev/null
++++ b/src/net/http/internal/http2/edgestall.go
+@@ -0,0 +1,76 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2
++
++import "time"
++
++// bex: Render's edge, Cloudflare, resets an HTTP/2 stream with PROTOCOL_ERROR
++// once its answer has waited 60 seconds for a window to send in, its own or the
++// connection's, whoever wrote the answer; the connection serves on. They count
++// from the last byte that went out, or from the last that came from the app
++// since. A PING, a window that opens nothing and another stream's answer do not
++// start them again, but one timer serves the connection, set for the stream that
++// was the last to wait: it resets the ones before it too, unless something else
++// happens on the connection once their time is over. Go's server left such a
++// stream open for as long as its connection lasted, its Handler in the write,
++// and the app's connection held (bex w8-routine/578,
++// docs/render-artifacts/slow-uploads.md).
++
++// edgeStallGaps is how many ReadGapTimeouts an answer waits for a window: of
++// the edge's 15 seconds, 60.
++const edgeStallGaps = 4
++
++// edgeStalled notes that the next DATA of st finds no window. The scheduler
++// says so each time it comes by, until some of it goes out.
++func (sc *serverConn) edgeStalled(st *stream) {
++	if sc.edgeFrames != nil && st.edgeStalledAt.IsZero() {
++		st.edgeStalledAt = time.Now()
++		sc.edgeStallCheck = true
++	}
++}
++
++// edgeCutStalled resets the streams whose time is over, as something happens on
++// the connection (event), or as edgeStallTimer fires, which finds others only
++// when the app of one has sent more. It sets the timer for the rest.
++func (sc *serverConn) edgeCutStalled(event bool) {
++	sc.serveG.check()
++	sc.edgeStallCheck = false
++	now, stall := time.Now(), edgeStallGaps*sc.hs.ReadGapTimeout()
++	var waiting []*stream
++	var last time.Time // when the last of them came to wait
++	for _, st := range sc.streams {
++		if st.edgeStalledAt.IsZero() || st.resetQueued {
++			continue
++		}
++		if now.Sub(st.edgeStalledAt) >= stall {
++			// Render's edge reads on from the app, and waits anew.
++			if sent := st.edgeOrigin.LastSent(); sent.After(st.edgeStalledAt) {
++				st.edgeStalledAt = sent
++			}
++		}
++		if st.edgeStalledAt.After(last) {
++			last = st.edgeStalledAt
++		}
++		waiting = append(waiting, st)
++	}
++	left := last.Add(stall).Sub(now)
++	switch {
++	case left <= 0:
++	case sc.edgeStallTimer == nil:
++		sc.edgeStallTimer = time.AfterFunc(left, func() {
++			sc.sendServeMsg(func(sc *serverConn) { sc.edgeCutStalled(false) })
++		})
++	default:
++		sc.edgeStallTimer.Reset(left)
++	}
++	if event || left <= 0 {
++		last = now
++	}
++	for _, st := range waiting {
++		if last.Sub(st.edgeStalledAt) >= stall {
++			sc.resetStream(streamError(st.id, ErrCodeProtocol))
++		}
++	}
++}
+diff --git a/src/net/http/internal/http2/edgestall_test.go b/src/net/http/internal/http2/edgestall_test.go
+new file mode 100644
+index 0000000..12ecc05
+--- /dev/null
++++ b/src/net/http/internal/http2/edgestall_test.go
+@@ -0,0 +1,252 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2_test
++
++import (
++	"fmt"
++	"net/http"
++	. "net/http/internal/http2"
++	"net/http/internal/httpcommon"
++	"slices"
++	"strings"
++	"testing"
++	"testing/synctest"
++	"time"
++)
++
++// When the edge resets a stream whose answer waits for a window, as Render's
++// edge did (go-httpbin.onrender.com, httpbin.onrender.com and
++// wc3v.onrender.com, 2026-12-30, bex w8-routine/578,
++// docs/render-artifacts/slow-uploads.md).
++
++const edgeStall = 60 * time.Second
++
++// edgeStallHandler answers /<n> with n bytes, /slow with a byte at once and one
++// after 9 seconds, and /late with one after 100.
++func edgeStallHandler(w http.ResponseWriter, r *http.Request) {
++	if r.URL.Path == "/slow" {
++		w.Write([]byte("1"))
++		w.(http.Flusher).Flush()
++		time.Sleep(9 * time.Second)
++		w.Write([]byte("2"))
++		return
++	}
++	if r.URL.Path == "/late" {
++		time.Sleep(100 * time.Second)
++		w.Write([]byte("1"))
++		return
++	}
++	var n int
++	fmt.Sscanf(r.URL.Path, "/%d", &n)
++	w.Header().Set("Content-Length", fmt.Sprint(n))
++	w.Write(make([]byte, n))
++}
++
++func (st *serverTester) get(id uint32, method, path string) {
++	st.t.Helper()
++	st.writeHeaders(HeadersFrameParam{
++		StreamID:      id,
++		BlockFragment: st.encodeHeader(":method", method, ":path", path),
++		EndStream:     true,
++		EndHeaders:    true,
++	})
++}
++
++// run takes each step at its second, for d, and returns the end of each stream
++// and of the connection with its second, in the order of the streams.
++func (st *serverTester) run(steps map[int]func(), d time.Duration) string {
++	st.t.Helper()
++	var ends []string
++	for s := range int(d/time.Second) + 1 {
++		if s > 0 {
++			st.advance(time.Second)
++		}
++		if step := steps[s]; step != nil {
++			step()
++		}
++		var now []string
++		for f := st.readFrame(); f != nil; f = st.readFrame() {
++			id := f.Header().StreamID
++			switch f := f.(type) {
++			case *RSTStreamFrame:
++				now = append(now, fmt.Sprintf("%d %v at %d", id, f.ErrCode, s))
++			case *GoAwayFrame:
++				now = append(now, fmt.Sprintf("GOAWAY %v at %d", f.ErrCode, s))
++			case *DataFrame:
++				if f.StreamEnded() {
++					now = append(now, fmt.Sprintf("%d served at %d", id, s))
++				}
++			case *HeadersFrame:
++				if f.StreamEnded() {
++					now = append(now, fmt.Sprintf("%d served at %d", id, s))
++				}
++			}
++		}
++		slices.Sort(now)
++		ends = append(ends, now...)
++	}
++	return strings.Join(ends, ", ")
++}
++
++func TestServerResetsAStreamWithNoWindow(t *testing.T) {
++	const wide = 1 << 21 // more than the connection's 65535
++	var st *serverTester
++	get := func(id uint32, path string) func() { return func() { st.get(id, "GET", path) } }
++	window := func(id, n uint32) func() { return func() { st.writeWindowUpdate(id, n) } }
++	ping := func() { st.fr.WritePing(false, [8]byte{1}) }
++	for _, tt := range []struct {
++		name   string
++		window uint32 // of a stream, as the client's SETTINGS say
++		steps  map[int]func()
++		want   string
++	}{
++		{"no more than the first of it", 100, map[int]func(){0: get(1, "/2000")}, "1 PROTOCOL_ERROR at 60"},
++		{"none at all", 0, map[int]func(){0: get(1, "/2000")}, "1 PROTOCOL_ERROR at 60"},
++		{"as much as the answer", 100, map[int]func(){0: get(1, "/100")}, "1 served at 0"},
++		{"a PING", 100, map[int]func(){0: get(1, "/2000"), 20: ping, 40: ping, 59: ping}, "1 PROTOCOL_ERROR at 60"},
++		{"100 bytes each 40 seconds", 100, map[int]func(){0: get(1, "/2000"), 40: window(1, 100), 80: window(1, 100), 120: window(1, 100)}, "1 PROTOCOL_ERROR at 180"},
++		{"a byte each 50 seconds", 100, map[int]func(){0: get(1, "/2000"), 50: window(1, 1), 100: window(1, 1), 150: window(1, 1)}, "1 PROTOCOL_ERROR at 210"},
++		{"the rest at 59", 100, map[int]func(){0: get(1, "/2000"), 59: window(1, 1900)}, "1 served at 59"},
++		{"the connection's alone", 100, map[int]func(){0: get(1, "/2000"), 40: window(0, 100)}, "1 PROTOCOL_ERROR at 60"},
++		{"by SETTINGS", 100, map[int]func(){0: get(1, "/2000"), 40: func() { st.writeSettings(Setting{SettingInitialWindowSize, 200}) }}, "1 PROTOCOL_ERROR at 100"},
++		{"a slow app's next byte", 1, map[int]func(){0: get(1, "/slow")}, "1 PROTOCOL_ERROR at 69"},
++		{"the connection's shut", wide, map[int]func(){0: get(1, "/1048576")}, "1 PROTOCOL_ERROR at 60"},
++		{"the connection's shut, the stream's opened", wide, map[int]func(){0: get(1, "/1048576"), 30: window(1, 100)}, "1 PROTOCOL_ERROR at 60"},
++		{"the connection's shut and opened", wide, map[int]func(){0: get(1, "/1048576"), 30: window(0, 100)}, "1 PROTOCOL_ERROR at 90"},
++		{"another stream served", 100, map[int]func(){0: get(1, "/2000"), 20: get(3, "/50"), 40: get(5, "/50"), 55: get(7, "/50")},
++			"3 served at 20, 5 served at 40, 7 served at 55, 1 PROTOCOL_ERROR at 60"},
++		{"another stream whose app is slow", 100, map[int]func(){0: get(1, "/2000"), 20: get(3, "/late")},
++			"1 PROTOCOL_ERROR at 60, 3 served at 120"},
++		{"another stream's HEAD", wide, map[int]func(){0: get(1, "/1048576"), 30: func() { st.get(3, "HEAD", "/2000") }},
++			"3 served at 30, 1 PROTOCOL_ERROR at 60"},
++		{"another stream waits too", 100, map[int]func(){0: get(1, "/2000"), 30: get(3, "/2000"), 40: ping, 50: window(0, 100), 55: get(5, "/50")},
++			"5 served at 55, 1 PROTOCOL_ERROR at 90, 3 PROTOCOL_ERROR at 90"},
++		{"another waits for the connection's too", wide, map[int]func(){0: get(1, "/1048576"), 30: get(3, "/2000"), 100: get(5, "/2000"), 150: window(0, wide)},
++			"1 PROTOCOL_ERROR at 90, 3 PROTOCOL_ERROR at 90, 5 served at 150"},
++		{"another waits, and the first sends", wide, map[int]func(){0: get(1, "/1048576"), 30: get(3, "/2000"), 59: window(0, 100)},
++			"1 PROTOCOL_ERROR at 119, 3 PROTOCOL_ERROR at 119"},
++		{"another waits a second", 100, map[int]func(){0: get(1, "/2000"), 30: get(3, "/150"), 31: window(3, 100)},
++			"3 served at 31, 1 PROTOCOL_ERROR at 60"},
++		{"another waits a second and is reset", wide, map[int]func(){0: get(1, "/1048576"), 30: get(3, "/150"), 31: func() { st.fr.WriteRSTStream(3, ErrCodeCancel) }},
++			"1 PROTOCOL_ERROR at 60"},
++		{"another waits, and a PING past the first's time", 100, map[int]func(){0: get(1, "/2000"), 30: get(3, "/2000"), 65: ping},
++			"1 PROTOCOL_ERROR at 65, 3 PROTOCOL_ERROR at 90"},
++		{"another waits until past the first's time", 100, map[int]func(){0: get(1, "/2000"), 58: get(3, "/150"), 63: window(3, 100)},
++			"1 PROTOCOL_ERROR at 63, 3 served at 63"},
++		{"another waits, and a request past the first's time", 100, map[int]func(){0: get(1, "/2000"), 45: get(3, "/2000"), 80: get(5, "/2000")},
++			"1 PROTOCOL_ERROR at 80, 3 PROTOCOL_ERROR at 140, 5 PROTOCOL_ERROR at 140"},
++		{"two others wait", 100, map[int]func(){0: get(1, "/150"), 20: get(3, "/150"), 40: get(5, "/150")},
++			"1 PROTOCOL_ERROR at 100, 3 PROTOCOL_ERROR at 100, 5 PROTOCOL_ERROR at 100"},
++		{"two others wait, and the first is served", 100, map[int]func(){0: get(1, "/150"), 20: get(3, "/150"), 40: get(5, "/150"), 45: window(1, 100)},
++			"1 served at 45, 3 PROTOCOL_ERROR at 100, 5 PROTOCOL_ERROR at 100"},
++		{"two others wait, and the last is served", 100, map[int]func(){0: get(1, "/150"), 20: get(3, "/150"), 40: get(5, "/150"), 45: window(5, 100)},
++			"5 served at 45, 1 PROTOCOL_ERROR at 80, 3 PROTOCOL_ERROR at 80"},
++		{"a request after it", 100, map[int]func(){0: get(1, "/2000"), 70: get(3, "/50"), 80: get(5, "/2000")},
++			"1 PROTOCOL_ERROR at 60, 3 served at 70, 5 PROTOCOL_ERROR at 140"},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				st = newEdgeFrameTester(t, edgeStallHandler)
++				defer st.Close()
++				st.greet()
++				st.writeSettings(Setting{SettingInitialWindowSize, tt.window})
++				st.wantSettingsAck()
++				if got := st.run(tt.steps, 250*time.Second); got != tt.want {
++					t.Errorf("got  %s\nwant %s", got, tt.want)
++				}
++			})
++		})
++	}
++}
++
++// The Handler's write fails and its request's context ends with the reset, so
++// that the app's connection closes, and the connection is idle from then.
++func TestServerEndsTheHandlerOfAStreamWithNoWindow(t *testing.T) {
++	synctest.Test(t, testServerEndsTheHandlerOfAStreamWithNoWindow)
++}
++func testServerEndsTheHandlerOfAStreamWithNoWindow(t *testing.T) {
++	var start time.Time
++	ended := make(chan string, 1)
++	st := newEdgeFrameTester(t, func(w http.ResponseWriter, r *http.Request) {
++		_, err := w.Write(make([]byte, 1<<20))
++		ended <- fmt.Sprintf("%v, %v after %v", err, r.Context().Err(), time.Since(start))
++	})
++	defer st.Close()
++	st.greet()
++	start = time.Now()
++	st.get(1, "GET", "/")
++	if got, want := st.run(nil, edgeStall+edgeIdle), "1 PROTOCOL_ERROR at 60, GOAWAY NO_ERROR at 460"; got != want {
++		t.Errorf("got  %s\nwant %s", got, want)
++	}
++	if got, want := <-ended, "http2: stream closed, context canceled after 1m0s"; got != want {
++		t.Errorf("the Handler's write: %s, want %s", got, want)
++	}
++}
++
++// While the app sends more of an answer whose client takes none, each byte
++// starts the 60 seconds again, and is another stream that comes to wait for the
++// rest of the connection.
++func TestServerCountsAStallFromTheAppsLastByte(t *testing.T) {
++	for _, tt := range []struct {
++		name string
++		sent map[string][]int // when the app sent
++		want string
++	}{
++		{"before the client stopped", map[string][]int{"/1": {-5}}, "1 PROTOCOL_ERROR at 60"},
++		{"once", map[string][]int{"/1": {40}}, "1 PROTOCOL_ERROR at 100"},
++		{"each 50 seconds", map[string][]int{"/1": {50, 100, 150}}, "1 PROTOCOL_ERROR at 210"},
++		{"61 seconds on", map[string][]int{"/1": {61}}, "1 PROTOCOL_ERROR at 60"},
++		{"to the other stream alone, once", map[string][]int{"/3": {40}}, "1 PROTOCOL_ERROR at 100, 3 PROTOCOL_ERROR at 100"},
++		{"to the other stream alone", map[string][]int{"/3": {40, 80, 120}}, "1 PROTOCOL_ERROR at 100, 3 PROTOCOL_ERROR at 180"},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				start := time.Now()
++				st := newEdgeFrameTester(t, func(w http.ResponseWriter, r *http.Request) {
++					r.Context().Value(httpcommon.EdgeOriginKey{}).(*httpcommon.EdgeOrigin).Set(func() (last time.Time) {
++						for _, s := range tt.sent[r.URL.Path] {
++							if at := start.Add(time.Duration(s) * time.Second); !at.After(time.Now()) {
++								last = at
++							}
++						}
++						return last
++					})
++					w.Write(make([]byte, 2000))
++				})
++				defer st.Close()
++				st.greet()
++				st.writeSettings(Setting{SettingInitialWindowSize, 100})
++				st.wantSettingsAck()
++				st.get(1, "GET", "/1")
++				if tt.sent["/3"] != nil {
++					st.get(3, "GET", "/3")
++				}
++				if got := st.run(nil, 250*time.Second); got != tt.want {
++					t.Errorf("got  %s\nwant %s", got, tt.want)
++				}
++			})
++		})
++	}
++}
++
++// A server without ReadGapTimeout leaves a stream with no window open, as Go's
++// does.
++func TestServerWithoutAGapWaitsForAWindow(t *testing.T) {
++	synctest.Test(t, testServerWithoutAGapWaitsForAWindow)
++}
++func testServerWithoutAGapWaitsForAWindow(t *testing.T) {
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		if r.Context().Value(httpcommon.EdgeOriginKey{}) != nil {
++			t.Error("the request's context names an app no timer asks about")
++		}
++		w.Write(make([]byte, 1<<20))
++	})
++	defer st.Close()
++	st.greet()
++	st.get(1, "GET", "/")
++	if got := st.run(map[int]func(){600: func() { st.writeWindowUpdate(1, 1<<20); st.writeWindowUpdate(0, 1<<20) }}, 600*time.Second); got != "1 served at 600" {
++		t.Errorf("got %s, want the answer whole", got)
++	}
++}
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index 165b124..8ecd240 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -469,6 +469,8 @@ type serverConn struct {
+ 	goAwayCode                  ErrCode
+ 	shutdownTimer               *time.Timer // nil until used
+ 	idleTimer                   *time.Timer // nil if unused
++	edgeStallTimer              *time.Timer // bex: nil if unused (edgestall.go)
++	edgeStallCheck              bool        // bex: edgeCutStalled is to run
+ 	edgeCutBlock                uint32      // bex: the stream reset before its header block was whole (edgeframe.go)
+ 	readIdleTimeout             time.Duration
+ 	pingTimeout                 time.Duration
+@@ -545,9 +547,11 @@ type stream struct {
+ 	edgeAnswered     bool        // bex: answered by Render's edge's rules (edgebody.go)
+ 	edgeBodyWhole    bool        // bex: the body has its declared length, and no end (edgebody.go)
+ 	edgeHangUp       bool        // bex: the connection ends after the answer (edgeRead)
++	edgeStalledAt    time.Time   // bex: when DATA of st came to wait for a window; zero when none does (edgestall.go)
+ 	closeErr         error       // set before cw is closed
+ 
+-	edgeBadLength atomic.Bool // bex: ServerRequest.EdgeBadLength
++	edgeBadLength atomic.Bool           // bex: ServerRequest.EdgeBadLength
++	edgeOrigin    httpcommon.EdgeOrigin // bex: the app's side of st (edgestall.go)
+ 
+ 	trailer    Header // accumulated trailers
+ 	reqTrailer Header // handler's Request.Trailer
+@@ -838,6 +842,12 @@ func (sc *serverConn) serve(conf Config) {
+ 	}
+ 
+ 	defer sc.edgeFrames.stop() // bex
++	// bex: it would keep the connection in memory.
++	defer func() {
++		if sc.edgeStallTimer != nil {
++			sc.edgeStallTimer.Stop()
++		}
++	}()
+ 
+ 	go sc.readFrames() // closed by defer sc.conn.Close above
+ 
+@@ -862,6 +872,7 @@ func (sc *serverConn) serve(conf Config) {
+ 			sc.wroteFrame(res)
+ 		case res := <-sc.readFrameCh:
+ 			lastFrameTime = time.Now()
++			sc.edgeStallCheck = sc.edgeStallTimer != nil // bex
+ 			// Process any written frames before reading new frames from the client since a
+ 			// written frame could have triggered a new stream to be started.
+ 			if sc.writingFrameAsync {
+@@ -913,6 +924,10 @@ func (sc *serverConn) serve(conf Config) {
+ 			}
+ 		}
+ 
++		if sc.edgeStallCheck { // bex
++			sc.edgeCutStalled(true)
++		}
++
+ 		// If the peer is causing us to generate a lot of control frames,
+ 		// but not reading them from us, assume they are trying to make us
+ 		// run out of memory.
+@@ -2152,6 +2167,9 @@ func (sc *serverConn) newStream(id, pusherID uint32, state streamState, priority
+ 		ctx:       ctx,
+ 		cancelCtx: cancelCtx,
+ 	}
++	if sc.edgeFrames != nil { // bex
++		st.ctx = context.WithValue(ctx, httpcommon.EdgeOriginKey{}, &st.edgeOrigin)
++	}
+ 	st.cw.Init()
+ 	st.flow.conn = &sc.flow // link to conn-level counter
+ 	st.inflow.init(sc.initialStreamRecvWindowSize)
+diff --git a/src/net/http/internal/http2/writesched.go b/src/net/http/internal/http2/writesched.go
+index b4a4536..bece545 100644
+--- a/src/net/http/internal/http2/writesched.go
++++ b/src/net/http/internal/http2/writesched.go
+@@ -4,7 +4,10 @@
+ 
+ package http2
+ 
+-import "fmt"
++import (
++	"fmt"
++	"time"
++)
+ 
+ // WriteScheduler is the interface implemented by HTTP/2 write schedulers.
+ // Methods are never called concurrently.
+@@ -124,8 +127,10 @@ func (wr FrameWriteRequest) Consume(n int32) (FrameWriteRequest, FrameWriteReque
+ 		allowed = wr.stream.sc.maxFrameSize
+ 	}
+ 	if allowed <= 0 {
++		wr.stream.sc.edgeStalled(wr.stream) // bex
+ 		return empty, empty, 0
+ 	}
++	wr.stream.edgeStalledAt = time.Time{} // bex
+ 	if len(wd.p) > int(allowed) {
+ 		wr.stream.flow.take(allowed)
+ 		consumed := FrameWriteRequest{
+diff --git a/src/net/http/internal/httpcommon/edgeorigin.go b/src/net/http/internal/httpcommon/edgeorigin.go
+new file mode 100644
+index 0000000..54e1ff8
+--- /dev/null
++++ b/src/net/http/internal/httpcommon/edgeorigin.go
+@@ -0,0 +1,46 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httpcommon
++
++import (
++	"net/http/httptrace"
++	"sync/atomic"
++	"time"
++)
++
++// EdgeOriginKey is the key under which the context of a request to the edge's
++// HTTP/2 server holds an *EdgeOrigin, which ReverseProxy fills in.
++type EdgeOriginKey struct{}
++
++// EdgeOrigin says when the app last sent some of its answer, which the proxy
++// does not read while it is stopped in a write to a client that takes no more.
++// Render's edge reads on into its buffers, and gives such a client 60 seconds
++// from the last of it; here it waits in the kernel's (bex w8-routine/578,
++// docs/render-artifacts/slow-uploads.md).
++type EdgeOrigin struct {
++	lastSent atomic.Pointer[func() time.Time]
++}
++
++// Set has f say when the app last sent, or, when it is nil, that this is not
++// known.
++func (o *EdgeOrigin) Set(f func() time.Time) { o.lastSent.Store(&f) }
++
++// LastSent returns when the app last sent, and zero when that is not known.
++func (o *EdgeOrigin) LastSent() time.Time {
++	if f := o.lastSent.Load(); f != nil && *f != nil {
++		return (*f)()
++	}
++	return time.Time{}
++}
++
++// Trace has trace, of the request to the app, set o by the connection its
++// answer comes on for as long as that is the request's: the transport gives it
++// back once the answer has been read.
++func (o *EdgeOrigin) Trace(trace *httptrace.ClientTrace) {
++	trace.GotConn = func(info httptrace.GotConnInfo) {
++		o.Set(func() time.Time { return lastReceived(info.Conn) })
++	}
++	trace.PutIdleConn = func(error) { o.Set(nil) }
++}
+diff --git a/src/net/http/internal/httpcommon/edgeorigin_other.go b/src/net/http/internal/httpcommon/edgeorigin_other.go
+new file mode 100644
+index 0000000..563a1d9
+--- /dev/null
++++ b/src/net/http/internal/httpcommon/edgeorigin_other.go
+@@ -0,0 +1,14 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build !(linux && (amd64 || arm64))
++
++package httpcommon
++
++import (
++	"net"
++	"time"
++)
++
++func lastReceived(net.Conn) time.Time { return time.Time{} }
+diff --git a/src/net/http/internal/httpcommon/edgeorigin_tcpinfo.go b/src/net/http/internal/httpcommon/edgeorigin_tcpinfo.go
+new file mode 100644
+index 0000000..efaf22e
+--- /dev/null
++++ b/src/net/http/internal/httpcommon/edgeorigin_tcpinfo.go
+@@ -0,0 +1,36 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build linux && (amd64 || arm64)
++
++package httpcommon
++
++import (
++	"net"
++	"syscall"
++	"time"
++	"unsafe"
++)
++
++// lastReceived returns when the kernel last received data on conn, read or
++// not, and zero when conn is not a TCP connection or is closed.
++func lastReceived(conn net.Conn) (at time.Time) {
++	tc, ok := conn.(*net.TCPConn)
++	if !ok {
++		return at
++	}
++	raw, err := tc.SyscallConn()
++	if err != nil {
++		return at
++	}
++	raw.Control(func(fd uintptr) {
++		var info syscall.TCPInfo
++		size := uint32(unsafe.Sizeof(info))
++		if _, _, errno := syscall.Syscall6(syscall.SYS_GETSOCKOPT, fd, syscall.IPPROTO_TCP, syscall.TCP_INFO,
++			uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&size)), 0); errno == 0 {
++			at = time.Now().Add(-time.Duration(info.Last_data_recv) * time.Millisecond)
++		}
++	})
++	return at
++}
