@@ -1394,7 +1394,9 @@ func answerDevinAccepted(w http.ResponseWriter) {
 //
 //   - HTTP 200 text/event-stream with X-Accel-Buffering: no and
 //     no-transform. bex keeps the API's no-store where Devin's stream reads
-//     no-cache (TestMCPAnswersAreNoStore).
+//     no-cache (TestMCPAnswersAreNoStore). Its body is chunked, with no
+//     Content-Length (TestMCPDevinStreamIsChunked). Cloudflare, in front of
+//     api.bex.co, takes X-Accel-Buffering off every answer (ADR018).
 //   - Each message is an event, "event: message", its "data:" line and a
 //     blank line, every line ended with "\r\n", sse-starlette's separator.
 //   - A comment, ": ping - " and the time in UTC as Python's str writes it,
@@ -1431,11 +1433,14 @@ func setDevinStreamHeader(h http.Header) {
 
 // writeDevinAnswer answers a request with result, or with refusal when it is
 // set, as Devin's server writes an answer: HTTP 200, one event, and id as it
-// writes the request's back.
+// writes the request's back. The flush sends the event before the handler
+// returns: net/http gives a short body still unsent then a Content-Length,
+// which no answer on Devin's stream carries.
 func writeDevinAnswer(w http.ResponseWriter, id any, result json.RawMessage, refusal *jsonrpc.Error) {
 	setDevinStreamHeader(w.Header())
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(devinEvent(devinAnswerMessage(id, result, refusal)))
+	_ = http.NewResponseController(w).Flush()
 }
 
 // devinAnswerMessage is a JSON-RPC answer in Devin's server's bytes, with no

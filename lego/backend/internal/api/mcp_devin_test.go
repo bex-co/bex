@@ -22,11 +22,13 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -199,6 +201,40 @@ func devinStreamMessage(rec *httptest.ResponseRecorder) (message string, ok bool
 	return message, true
 }
 
+// Every answer on Devin's stream is chunked, with no Content-Length, as each
+// of Devin's server's is (read live on mcp.deepwiki.com on 2026-12-30, a
+// refusal as well as a result; w37/095): the ones bex writes itself, a
+// refused param, an unknown method and the methods it has nothing to offer
+// for, as well as the go-sdk's. It is read from a real server, since a
+// httptest.ResponseRecorder never sets the length net/http does.
+func TestMCPDevinStreamIsChunked(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	ts := httptest.NewServer(withGzip(srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)))
+	defer ts.Close()
+	for _, message := range []string{
+		`"method":"tools/list","params":{"cursor":1}`,
+		`"method":"initialize","params":{}`,
+		`"method":"no/such"`,
+		`"method":"prompts/list"`,
+		`"method":"prompts/get","params":{"name":"x"}`,
+		`"method":"ping"`,
+		`"method":"tools/call","params":{"name":"no_such_tool"}`,
+	} {
+		resp, err := ts.Client().Do(mcpPostTo(ts, `{"jsonrpc":"2.0","id":1,`+message+`}`))
+		if err != nil {
+			t.Fatalf("%s: %v", message, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || !bytes.HasPrefix(body, []byte("event: message\r\ndata: ")) {
+			t.Errorf("%s = %d %q (%v), want an event of Devin's stream", message, resp.StatusCode, body, err)
+		}
+		if resp.ContentLength != -1 || !slices.Equal(resp.TransferEncoding, []string{"chunked"}) || resp.Header.Get("X-Accel-Buffering") != "no" {
+			t.Errorf("%s = length %d, transfer encoding %q, %v, want it chunked with X-Accel-Buffering: no", message, resp.ContentLength, resp.TransferEncoding, resp.Header)
+		}
+	}
+}
+
 // mcpAnswered is the one JSON-RPC message an endpoint answered a request
 // with: on /mcp the JSON body mcp-go writes, without its newline, and on
 // /mcp/cloud-agents the message of Devin's stream (devinStreamMessage); ""
@@ -259,10 +295,7 @@ func TestMCPDevinStreamPings(t *testing.T) {
 		ts := httptest.NewServer(mcpStreamableHandler(func() *mcp.Server { return srv }, mcpEndpoint{path: c.path, devinPing: c.every}))
 		client := ts.Client()
 		client.Timeout = time.Minute // for a stream whose pings never come
-		req := mcpPost(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+c.call+`}}`, nil)
-		req.RequestURI, req.URL.Scheme, req.URL.Host = "", "http", strings.TrimPrefix(ts.URL, "http://")
-		req.Host = req.URL.Host
-		resp, err := client.Do(req)
+		resp, err := client.Do(mcpPostTo(ts, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+c.call+`}}`))
 		if err != nil {
 			release()
 			t.Fatalf("%s %s: %v", c.path, c.call, err)

@@ -66,6 +66,14 @@ func mcpPost(body string, header map[string]string) *http.Request {
 	return req
 }
 
+// mcpPostTo is mcpPost's request for a client to send to ts.
+func mcpPostTo(ts *httptest.Server, body string) *http.Request {
+	req := mcpPost(body, nil)
+	req.RequestURI, req.URL.Scheme, req.URL.Host = "", "http", ts.Listener.Addr().String()
+	req.Host = req.URL.Host
+	return req
+}
+
 const mcpToolsListBody = `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`
 
 // The bound on the listing as an agent downloads it (w4/779). At 700 KB in
