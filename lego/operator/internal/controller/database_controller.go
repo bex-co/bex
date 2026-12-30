@@ -2176,6 +2176,8 @@ func (r *DatabaseReconciler) reconcileDatabaseReadiness(
 ) (ctrl.Result, error) {
 	previousVersion := db.Status.CurrentVersion
 	clusterState := r.readClusterStatus(ctx, db, cluster, backups.enabled)
+	// A withheld archive failure falls due without any change of the Cluster.
+	exportRequeue = soonerRequeue(exportRequeue, clusterState.archiveHandover)
 	observed := clusterState.currentVersion
 	// Record initial observation, unchanged major (to keep CurrentMinorVersion
 	// fresh), or a failed major upgrade (whose revert needs the cluster's own
@@ -2625,6 +2627,9 @@ type cnpgClusterState struct {
 	// (no ready standby, transient status patch error, or upgrade active) so
 	// reconciliation requeues rather than silently dropping the request.
 	failoverPending bool
+	// archiveHandover is how long stampWALArchiving still withholds an archive
+	// failure that began with a change of primary, 0 when it withholds none.
+	archiveHandover time.Duration
 }
 
 func (s cnpgClusterState) majorUpgradeRunning() bool {
@@ -2695,10 +2700,10 @@ func (r *DatabaseReconciler) readClusterStatus(
 		return cnpgClusterState{}
 	}
 	r.stampLastOOMKilledAt(ctx, db, cluster)
-	r.stampWALArchiving(ctx, db, cluster, backupEnabled)
+	handover := r.stampWALArchiving(ctx, db, cluster, backupEnabled)
 	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
 	phase, _, _ := unstructured.NestedString(cluster.Object, "status", "phase")
-	state := cnpgClusterState{ready: ready, phase: phase, message: cnpgConditionMessage(cluster, phase), currentVersion: clusterDataMajor(cluster)}
+	state := cnpgClusterState{ready: ready, phase: phase, message: cnpgConditionMessage(cluster, phase), currentVersion: clusterDataMajor(cluster), archiveHandover: handover}
 	if state.majorUpgradeRunning() {
 		if failed, message := r.failedMajorUpgradeJob(ctx, cluster); failed {
 			state.upgradeJobFailed, state.message = true, message

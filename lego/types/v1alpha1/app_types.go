@@ -390,7 +390,10 @@ const MaxPendingAutoscalingTransitions = 64
 // recovery from advancing. The operator also sets False with reason
 // WALArchiveStalled when segments wait with nothing archived for 15 minutes:
 // an archive command that hangs instead of failing, which CNPG still reports
-// as True (w5/175). Absent when backups are off or CNPG has not reported yet.
+// as True (w5/175). A False that begins as an HA database changes its primary
+// reaches this condition only if it lasts 90 seconds: CNPG refuses to archive
+// from a new primary until it has recorded it (w6/516). Absent when backups are
+// off or CNPG has not reported yet.
 const ConditionWALArchiving = "WALArchiving"
 
 // ConditionBuild is the durable record of a source build's terminal outcome,

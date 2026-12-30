@@ -26,9 +26,11 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -344,4 +346,221 @@ func TestWALArchiveCoverageEndStatus(t *testing.T) {
 			t.Fatalf("stall reader coverageEnd = %q, want %q", db.Status.WALArchiveCoverageEnd, archivedAt.Format(time.RFC3339))
 		}
 	})
+}
+
+// w6/516: CloudNativePG refuses to archive from a primary it has not recorded
+// yet, so every failover puts ContinuousArchiving at False for a second or two.
+
+// failoverPromotedAt is one failover of the disposable database that production
+// ran on 2026-12-30, and the clusters below are that Cluster's own status.
+var failoverPromotedAt = time.Date(2026, 12, 30, 15, 44, 41, 848_822_000, time.UTC)
+
+const (
+	failoverRefusedMessage = "switchover in progress, refusing archiving"
+	// A manual failover leaves CloudNativePG's targetPrimaryTimestamp where the
+	// Cluster's creation put it.
+	failoverTargetTimestamp = "2026-12-30T15:41:28.957457Z"
+)
+
+// failoverCluster is the Cluster of dpg-ha with its archiving verdict since
+// the given time: before the promotion of dpg-ha-2 is recorded, or after it.
+func failoverCluster(promoted bool, status, message string, since time.Time) *unstructured.Unstructured {
+	cluster := clusterWithArchiving(status, map[string]string{
+		"True": "ContinuousArchivingSuccess", "False": "ContinuousArchivingFailing",
+	}[status], message)
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	cluster.SetNamespace("tenant")
+	cluster.SetName("dpg-ha")
+	fields := cluster.Object["status"].(map[string]any)
+	for _, condition := range fields["conditions"].([]any) {
+		condition.(map[string]any)["lastTransitionTime"] = since.UTC().Format(time.RFC3339)
+	}
+	fields["readyInstances"], fields["targetPrimary"], fields["targetPrimaryTimestamp"] = int64(2), "dpg-ha-2", failoverTargetTimestamp
+	fields["currentPrimary"], fields["currentPrimaryTimestamp"] = "dpg-ha-1", "2026-12-30T15:42:47.118121Z"
+	if promoted {
+		fields["currentPrimary"], fields["currentPrimaryTimestamp"] = "dpg-ha-2", failoverPromotedAt.Format(time.RFC3339Nano)
+	}
+	return cluster
+}
+
+// failoverDatabase is dpg-ha, whose archive has worked since its creation.
+func failoverDatabase() *appv1alpha1.Database {
+	return &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-ha", Namespace: "tenant"},
+		Status: appv1alpha1.DatabaseStatus{Conditions: []metav1.Condition{{
+			Type: appv1alpha1.ConditionWALArchiving, Status: metav1.ConditionTrue, Reason: "ContinuousArchivingSuccess",
+			LastTransitionTime: metav1.NewTime(time.Date(2026, 12, 30, 15, 42, 49, 0, time.UTC)),
+		}}},
+	}
+}
+
+// stampAt is one pass of an operator that remembers no earlier one, as after a
+// restart.
+func stampAt(db *appv1alpha1.Database, at time.Time, cluster *unstructured.Unstructured) (left time.Duration, archiving *metav1.Condition) {
+	r := &DatabaseReconciler{
+		Now: func() time.Time { return at },
+		WALArchiveLastArchivedReader: func(context.Context, string, string) (time.Time, error) {
+			return failoverPromotedAt.Add(-time.Minute), nil
+		},
+	}
+	left = r.stampWALArchiving(context.Background(), db, cluster, true)
+	return left, meta.FindStatusCondition(db.Status.Conditions, appv1alpha1.ConditionWALArchiving)
+}
+
+func TestAFailoverThatSucceedsReportsNoArchiveFailure(t *testing.T) {
+	refused, archived := failoverPromotedAt.Truncate(time.Second), failoverPromotedAt.Add(1200*time.Millisecond)
+	db := failoverDatabase()
+	before := *meta.FindStatusCondition(db.Status.Conditions, appv1alpha1.ConditionWALArchiving)
+
+	for _, pass := range []struct {
+		name    string
+		at      time.Time
+		cluster *unstructured.Unstructured
+	}{
+		{"refused, before the new primary is recorded", failoverPromotedAt.Add(-100 * time.Millisecond), failoverCluster(false, "False", failoverRefusedMessage, refused)},
+		{"refused, once it is", failoverPromotedAt.Add(100 * time.Millisecond), failoverCluster(true, "False", failoverRefusedMessage, refused)},
+		// The refusal and the promotion are two requests, so it can land second.
+		{"refused, written after it", failoverPromotedAt.Add(time.Second), failoverCluster(true, "False", failoverRefusedMessage, failoverPromotedAt.Add(time.Second))},
+		// CloudNativePG may word it otherwise after an upgrade.
+		{"refused in other words", failoverPromotedAt.Add(time.Second), failoverCluster(true, "False", "not the primary yet", refused)},
+	} {
+		left, archiving := stampAt(db, pass.at, pass.cluster)
+		if left <= 0 || left > walArchiveHandoverGrace || archiving == nil || *archiving != before || db.Status.WALArchiveCoverageEnd != "" {
+			t.Fatalf("%s: look again in %s, WALArchiving = %+v, coverage end %q; want the condition as before the failover",
+				pass.name, left, archiving, db.Status.WALArchiveCoverageEnd)
+		}
+	}
+	if left, archiving := stampAt(db, archived, failoverCluster(true, "True", "Continuous archiving is working", archived)); left != 0 || archiving.Status != metav1.ConditionTrue {
+		t.Fatalf("archived again: look again in %s, WALArchiving = %+v", left, archiving)
+	}
+}
+
+// A failure that starts with the failover is the first refusal's False with
+// another message: CloudNativePG moves the transition time only when the status
+// changes.
+func TestAnArchiveFailureThatOutlastsAFailoverIsReported(t *testing.T) {
+	const denied = "unexpected failure invoking barman-cloud-wal-archive: exit status 4"
+	refused := failoverPromotedAt.Truncate(time.Second)
+	failing := failoverCluster(true, "False", denied, refused)
+	reported := func(t *testing.T, db *appv1alpha1.Database, at time.Time) {
+		t.Helper()
+		left, archiving := stampAt(db, at, failing)
+		if left != 0 || archiving == nil || archiving.Status != metav1.ConditionFalse || archiving.Message != denied {
+			t.Fatalf("%s after the first refusal: look again in %s, WALArchiving = %+v, want the failure", at.Sub(refused), left, archiving)
+		}
+		if want := failoverPromotedAt.Add(-time.Minute).Format(time.RFC3339); db.Status.WALArchiveCoverageEnd != want {
+			t.Fatalf("coverage end = %q, want %q", db.Status.WALArchiveCoverageEnd, want)
+		}
+	}
+
+	db := failoverDatabase()
+	for _, after := range []time.Duration{time.Second, 30 * time.Second, walArchiveHandoverGrace - time.Second} {
+		left, archiving := stampAt(db, refused.Add(after), failing)
+		if left != walArchiveHandoverGrace-after || archiving.Status != metav1.ConditionTrue {
+			t.Fatalf("%s after the first refusal: look again in %s, WALArchiving = %+v, want %s and True",
+				after, left, archiving, walArchiveHandoverGrace-after)
+		}
+	}
+	reported(t, db, refused.Add(walArchiveHandoverGrace))
+
+	t.Run("no operator ran during the grace", func(t *testing.T) {
+		reported(t, failoverDatabase(), refused.Add(time.Hour))
+	})
+	t.Run("the failover never completes", func(t *testing.T) {
+		stuck := failoverCluster(false, "False", failoverRefusedMessage, refused)
+		if _, archiving := stampAt(failoverDatabase(), refused.Add(walArchiveHandoverGrace), stuck); archiving.Status != metav1.ConditionFalse {
+			t.Fatalf("WALArchiving = %+v, want the failure", archiving)
+		}
+	})
+}
+
+func TestAnArchiveFailureNoFailoverCausedIsReportedAtOnce(t *testing.T) {
+	const denied = "s3 denied"
+	later := failoverPromotedAt.Add(walArchiveHandoverLag + time.Second)
+	unrecorded := failoverCluster(true, "False", denied, failoverPromotedAt)
+	unstructured.RemoveNestedField(unrecorded.Object, "status", "currentPrimaryTimestamp")
+	undated := failoverCluster(true, "False", denied, failoverPromotedAt)
+	for _, condition := range undated.Object["status"].(map[string]any)["conditions"].([]any) {
+		delete(condition.(map[string]any), "lastTransitionTime")
+	}
+	fresh := failoverDatabase()
+	fresh.Status.Conditions = nil
+
+	for _, tc := range []struct {
+		name    string
+		db      *appv1alpha1.Database
+		at      time.Time
+		cluster *unstructured.Unstructured
+	}{
+		{"began after the failover was over", failoverDatabase(), later, failoverCluster(true, "False", denied, later)},
+		{"no promotion time", failoverDatabase(), failoverPromotedAt, unrecorded},
+		{"no transition time", failoverDatabase(), failoverPromotedAt, undated},
+		{"an instance clock an hour ahead", failoverDatabase(), failoverPromotedAt.Add(-time.Hour), failoverCluster(true, "False", denied, failoverPromotedAt)},
+		// A new database's first archive command comes seconds after its first
+		// primary, which is no failover (w7/040: an archive that is not empty).
+		{"a new database", fresh, failoverPromotedAt.Add(time.Second), failoverCluster(true, "False", denied, failoverPromotedAt)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			left, archiving := stampAt(tc.db, tc.at, tc.cluster)
+			if left != 0 || archiving == nil || archiving.Status != metav1.ConditionFalse || archiving.Message != denied {
+				t.Fatalf("look again in %s, WALArchiving = %+v, want the failure", left, archiving)
+			}
+		})
+	}
+
+	// A failure reported just before the failover stays reported, as it was.
+	db, since := failoverDatabase(), failoverPromotedAt.Add(-30*time.Second)
+	serving := failoverCluster(false, "False", denied, since)
+	if err := unstructured.SetNestedField(serving.Object, "dpg-ha-1", "status", "targetPrimary"); err != nil {
+		t.Fatal(err)
+	}
+	stampAt(db, since, serving)
+	before, end := *meta.FindStatusCondition(db.Status.Conditions, appv1alpha1.ConditionWALArchiving), db.Status.WALArchiveCoverageEnd
+	if before.Status != metav1.ConditionFalse || end == "" {
+		t.Fatalf("before the failover: WALArchiving = %+v, coverage end %q, want the failure", before, end)
+	}
+	_, archiving := stampAt(db, failoverPromotedAt, failoverCluster(true, "False", failoverRefusedMessage, since))
+	if *archiving != before || db.Status.WALArchiveCoverageEnd != end {
+		t.Fatalf("WALArchiving = %+v, coverage end %q; want %+v, %q", archiving, db.Status.WALArchiveCoverageEnd, before, end)
+	}
+}
+
+// Nothing on a Cluster changes when the grace ends, so the pass that withholds
+// a failure has to ask for the one that reports it.
+func TestAWithheldArchiveFailureWakesTheReconciler(t *testing.T) {
+	refused := failoverPromotedAt.Truncate(time.Second)
+	cluster := failoverCluster(true, "False", "s3 denied", refused)
+	scheme := newTestScheme(t)
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	db := failoverDatabase()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(db).WithObjects(db).WithRuntimeObjects(cluster).Build()
+	now := refused.Add(20 * time.Second)
+	r := &DatabaseReconciler{Client: cl, Now: func() time.Time { return now }}
+	pass := func() (time.Duration, metav1.ConditionStatus) {
+		t.Helper()
+		var live appv1alpha1.Database
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(db), &live); err != nil {
+			t.Fatal(err)
+		}
+		result, err := r.reconcileDatabaseReadiness(context.Background(), &live, cluster.DeepCopy(), 2, true, false,
+			databaseBackupIntent{enabled: true}, 5*time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(db), &live); err != nil {
+			t.Fatal(err)
+		}
+		return result.RequeueAfter, meta.FindStatusCondition(live.Status.Conditions, appv1alpha1.ConditionWALArchiving).Status
+	}
+
+	after, archiving := pass()
+	if after != walArchiveHandoverGrace-20*time.Second || archiving != metav1.ConditionTrue {
+		t.Fatalf("withheld: requeue after %s, WALArchiving %s; want %s and True", after, archiving, walArchiveHandoverGrace-20*time.Second)
+	}
+	now = now.Add(after)
+	if after, archiving = pass(); after != 5*time.Minute || archiving != metav1.ConditionFalse {
+		t.Fatalf("due: requeue after %s, WALArchiving %s; want 5m0s and False", after, archiving)
+	}
 }

@@ -54,6 +54,25 @@ const (
 	walArchiveStallProbeInterval = 5 * time.Minute
 )
 
+// An archive command that a change of primary refuses (w6/516). PostgreSQL
+// archives its new timeline's history file as soon as a standby is promoted,
+// and CloudNativePG refuses every archive command until that instance is
+// written to status.currentPrimary, a few tenths of a second later. It reports
+// the refusal as ContinuousArchiving=False, which read as a failed archive to a
+// customer whose failover had succeeded. In three failovers on production
+// (2026-12-30) the False began within the second of
+// status.currentPrimaryTimestamp, just before it, and ended 1 to 2 s later.
+const (
+	// walArchiveHandoverGrace is how long such a False is withheld. PostgreSQL
+	// runs a failed archive command three times a second apart, and then once
+	// more within a minute, so one that still fails after this is a failure.
+	walArchiveHandoverGrace = 90 * time.Second
+	// walArchiveHandoverLag is how long after the promotion a False still
+	// counts as begun with it: the refusal is written by a request of its own,
+	// which can arrive after the new primary's.
+	walArchiveHandoverLag = 10 * time.Second
+)
+
 // WALArchiveStall is one instance whose archive has stalled.
 type WALArchiveStall struct {
 	Pod              string
@@ -171,6 +190,38 @@ func (r *DatabaseReconciler) walArchiveStallRequeue(backupEnabled bool) time.Dur
 	return walArchiveStallProbeInterval
 }
 
+// walArchiveHandover returns how much longer to withhold the Cluster's
+// ContinuousArchiving=False as one that a change of primary caused, or 0 when it
+// is to be reported. It goes by when the False began and never by its message,
+// which is CloudNativePG's to reword. It keeps no state of its own, so a
+// restarted operator reports a lasting failure at the same time.
+//
+// status.targetPrimaryTimestamp is no help here: CloudNativePG leaves it alone
+// when bex names the target primary (patchTargetPrimary).
+func walArchiveHandover(cluster *unstructured.Unstructured, now time.Time) time.Duration {
+	condition := continuousArchiving(cluster)
+	if condition["status"] != string(metav1.ConditionFalse) {
+		return 0
+	}
+	since, _ := condition["lastTransitionTime"].(string)
+	began, err := time.Parse(time.RFC3339, since)
+	age := now.Sub(began)
+	// The instance's clock wrote it. One far ahead must not extend the grace.
+	if err != nil || age.Abs() >= walArchiveHandoverGrace {
+		return 0
+	}
+	current, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")
+	target, _, _ := unstructured.NestedString(cluster.Object, "status", "targetPrimary")
+	if current == target {
+		at, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimaryTimestamp")
+		promoted, err := time.Parse(time.RFC3339, at)
+		if err != nil || began.After(promoted.Add(walArchiveHandoverLag)) {
+			return 0
+		}
+	}
+	return walArchiveHandoverGrace - age
+}
+
 // stampWALArchiving mirrors CNPG's ContinuousArchiving onto WALArchiving, then
 // turns a True into False with reasonWALArchiveStalled when the reader sees a
 // hang. A probe that cannot read keeps a stall already reported rather than
@@ -181,10 +232,19 @@ func (r *DatabaseReconciler) walArchiveStallRequeue(backupEnabled bool) time.Dur
 // On entering WALArchiving=False (from CNPG or a stall), status.walArchiveCoverageEnd
 // records the last successful WAL archival time; it is kept while the failure
 // persists and cleared once archiving recovers or backups turn off (w37/m1014).
-func (r *DatabaseReconciler) stampWALArchiving(ctx context.Context, db *appv1alpha1.Database, cluster *unstructured.Unstructured, backupEnabled bool) {
+//
+// A False that a change of primary caused leaves both as they were, and the
+// result is then the time after which to look again (walArchiveHandover). A
+// database with no verdict yet has none to keep, and reports it at once.
+func (r *DatabaseReconciler) stampWALArchiving(ctx context.Context, db *appv1alpha1.Database, cluster *unstructured.Unstructured, backupEnabled bool) time.Duration {
 	var previous *metav1.Condition
 	if cond := meta.FindStatusCondition(db.Status.Conditions, appv1alpha1.ConditionWALArchiving); cond != nil {
 		previous = cond.DeepCopy()
+	}
+	if previous != nil && backupEnabled {
+		if left := walArchiveHandover(cluster, r.databaseNow()); left > 0 {
+			return left
+		}
 	}
 	stampWALArchivingCondition(db, cluster, backupEnabled)
 	var stall *WALArchiveStall
@@ -212,6 +272,7 @@ func (r *DatabaseReconciler) stampWALArchiving(ctx context.Context, db *appv1alp
 		}
 	}
 	r.stampWALArchiveCoverageEnd(ctx, db, previous, stall)
+	return 0
 }
 
 func (r *DatabaseReconciler) stampWALArchiveCoverageEnd(ctx context.Context, db *appv1alpha1.Database, previous *metav1.Condition, stall *WALArchiveStall) {
