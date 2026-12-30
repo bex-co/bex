@@ -243,7 +243,13 @@ type MembersStore interface {
 // deployments and the feature's narrow unit-test fakes retain their historical
 // behavior; *store.PGStore implements it.
 type RoleReconciliationStore interface {
+	// The workspace's lock, which a role change takes to write the row and its
+	// intent: under it the repair and an exit settle a queued role.
+	core.TenantAdvisoryLocker
 	ClaimRoleReconciliations(ctx context.Context, limit int) ([]store.RoleReconciliation, error)
+	// QueuedRole is the role still queued for subject, "" when none is. Under
+	// the lock it is the role the membership has.
+	QueuedRole(ctx context.Context, tenantID, subject string) (string, error)
 	CompleteRoleReconciliation(ctx context.Context, tenantID, subject, role string) error
 	FailRoleReconciliation(ctx context.Context, tenantID, subject, role, message string) error
 	// HasPendingRoleReconciliation backs the can_manage fail-closed veto
@@ -251,6 +257,9 @@ type RoleReconciliationStore interface {
 	// has not converged into OpenFGA yet.
 	HasPendingRoleReconciliation(ctx context.Context, tenantID, subject string) (bool, error)
 }
+
+// A store that stopped matching would run without the queue.
+var _ RoleReconciliationStore = (*store.PGStore)(nil)
 
 // KeyBindingStore lists the API keys a person minted in a workspace: their
 // machine rows, which follow that person's role there (w9/m481). The store
@@ -1429,7 +1438,7 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 	// fails closed instead: a grant failure strands the member with NO tuple
 	// (under-privileged, repaired by the outbox), and a revoke failure leaves
 	// exactly the pre-request state (never a new union of old+new).
-	if err := s.revokeRoleErr(ctx, workspaceID, "user:"+subject, m.Role); err != nil {
+	if err := s.revokeHeldRoles(ctx, workspaceID, "user:"+subject, m.Role, role); err != nil {
 		s.logQueuedRoleFailure(ctx, workspaceID, subject, role, err)
 		return MemberView{}, fmt.Errorf("workspace %s: revoking prior role %q: %w", workspaceID, m.Role, err)
 	}
@@ -1536,10 +1545,8 @@ func (s *Service) logQueuedRoleFailure(ctx context.Context, tenantID, subject, r
 // intents. Claim leases plus conditional acknowledgement make this safe across
 // multiple bex-api replicas and crashes between the OpenFGA write and DB ack.
 //
-// A repaired role ends the turns it may not start, as ChangeRole does, and the
-// row is acknowledged only after that, so a failure to end them is retried with
-// it. A row does not say what the role was before, and need not: a member whose
-// role could start no turn has none running.
+// A claim says only whose role to look at: by a row's turn in the batch the
+// role may have changed again or the membership ended (repairQueuedRole).
 func (s *Service) reconcilePendingRoles(ctx context.Context, limit int) error {
 	queue, ok := s.Store.(RoleReconciliationStore)
 	if !ok {
@@ -1550,11 +1557,7 @@ func (s *Service) reconcilePendingRoles(ctx context.Context, limit int) error {
 		return err
 	}
 	for _, row := range rows {
-		err := s.reconcileExactRole(ctx, row.TenantID, "user:"+row.Subject, row.Role)
-		if err == nil {
-			err = s.endTurnsWithoutCreate(ctx, row.TenantID, row.Subject, row.Role)
-		}
-		if _, err = s.settleQueuedRole(ctx, row.TenantID, row.Subject, row.Role, err); err != nil {
+		if err := s.repairQueuedRole(ctx, queue, row.TenantID, row.Subject); err != nil {
 			log.Printf("members: queued role reconciliation %s/%s=%s: %v", row.TenantID, row.Subject, row.Role, err)
 			if errors.Is(err, context.Canceled) {
 				return err
@@ -1563,6 +1566,59 @@ func (s *Service) reconcilePendingRoles(ctx context.Context, limit int) error {
 		}
 	}
 	return nil
+}
+
+// roleRepairTimeout bounds one role's turn in the batch, its wait for the
+// workspace's lock included, so one busy workspace holds up no other's repair.
+const roleRepairTimeout = 30 * time.Second
+
+// repairQueuedRole applies the role still queued for subject, if one is. It
+// reads and writes under the workspace's lock, which a role change and an exit
+// take too, so what OpenFGA gets is the role the membership has: a change
+// waits and then writes its own, and a role that a change has settled or an
+// exit has withdrawn (endRole) is applied no more.
+//
+// A repaired role ends the turns it may not start, as ChangeRole does, and
+// leaves the queue only after that, so a failure to end them is retried with
+// it. The queue does not say what the role was before, and need not: a member
+// whose role could start no turn has none running.
+func (s *Service) repairQueuedRole(ctx context.Context, queue RoleReconciliationStore, tenantID, subject string) error {
+	ctx, cancel := context.WithTimeout(ctx, roleRepairTimeout)
+	defer cancel()
+	return queue.WithTenantAdvisoryLock(ctx, tenantID, func(ctx context.Context) error {
+		role, err := queue.QueuedRole(ctx, tenantID, subject)
+		if err != nil || role == "" {
+			return err
+		}
+		err = s.reconcileExactRole(ctx, tenantID, "user:"+subject, role)
+		if err == nil {
+			err = s.endTurnsWithoutCreate(ctx, tenantID, subject, role)
+		}
+		_, err = s.settleQueuedRole(ctx, tenantID, subject, role, err)
+		return err
+	})
+}
+
+// endRole ends the role of a member who is leaving: revoke drops their role
+// tuples, and once it has, a role still queued for them leaves the queue, so
+// the repair cannot give it back before the row is gone. Both happen under the
+// workspace's lock, where the repair works. A failed revoke keeps the queued
+// role for the retry.
+func endRole(ctx context.Context, st any, workspaceID, subject string, revoke func(context.Context) error) error {
+	queue, ok := st.(RoleReconciliationStore)
+	if !ok {
+		return revoke(ctx)
+	}
+	return queue.WithTenantAdvisoryLock(ctx, workspaceID, func(ctx context.Context) error {
+		if err := revoke(ctx); err != nil {
+			return err
+		}
+		role, err := queue.QueuedRole(ctx, workspaceID, subject)
+		if err != nil || role == "" {
+			return err
+		}
+		return queue.CompleteRoleReconciliation(ctx, workspaceID, subject, role)
+	})
 }
 
 // RunRoleReconciler continuously drains the membership-role outbox.
@@ -1655,12 +1711,14 @@ func (s *Service) Remove(ctx context.Context, workspaceID, member string) error 
 //     retry re-runs the whole thing. The reverse order strands exactly the hole
 //     that milestone closed — membership gone, key still authorizing — and the
 //     retry could no longer find the member to fix it.
-//  2. Revoke the role tuple BEFORE deleting the row (F7). The model ORs roles,
-//     so a surviving tuple keeps the departed member authorized; and revoking
-//     first leaves a fail-closed intermediate on partial failure (row present,
-//     no privilege) that a retry converges — whereas deleting the row first
-//     would strand a stale tuple the retry can no longer reach (the member is
-//     gone, GetTenantMember 404s). The revoke error is SURFACED, not discarded.
+//  2. Revoke the role BEFORE deleting the row (F7): every role tuple they hold,
+//     since a change still queued can have left one the row does not name, and
+//     the queued role with them (endRole). The model ORs roles, so a surviving
+//     tuple keeps the departed member authorized; and revoking first leaves a
+//     fail-closed intermediate on partial failure (row present, no privilege)
+//     that a retry converges — whereas deleting the row first would strand a
+//     stale tuple the retry can no longer reach (the member is gone,
+//     GetTenantMember 404s). The revoke error is SURFACED, not discarded.
 //     Then end the agent turns the member started here, directly or through
 //     the keys step 1 revoked, on their own sessions and on colleagues' (the
 //     rule a demotion follows, endTurnsWithoutCreate): a running turn keeps
@@ -1684,7 +1742,9 @@ func (s *Service) endMembership(
 	if err != nil {
 		return 0, err
 	}
-	if err := s.revokeRoleErr(ctx, workspaceID, "user:"+subject, role); err != nil {
+	if err := endRole(ctx, s.Store, workspaceID, subject, func(ctx context.Context) error {
+		return s.revokeHeldRoles(ctx, workspaceID, "user:"+subject, role, "")
+	}); err != nil {
 		return 0, err
 	}
 	if err := endMemberTurns(ctx, s.Sessions, workspaceID, append([]string{subject}, revokedKeys...)); err != nil {
@@ -1850,7 +1910,7 @@ func (a AccountOffboarder) Remove(ctx context.Context, workspaceID, subject stri
 	if a.Store == nil {
 		return ErrMembersUnavailable
 	}
-	m, err := a.Store.GetTenantMember(ctx, workspaceID, subject)
+	_, err := a.Store.GetTenantMember(ctx, workspaceID, subject)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
@@ -1858,7 +1918,16 @@ func (a AccountOffboarder) Remove(ctx context.Context, workspaceID, subject stri
 		return mapStoreErr(err)
 	}
 	if a.Revoker != nil {
-		if err := a.Revoker.RevokeWorkspaceMember(ctx, workspaceID, "user:"+subject, m.Role); err != nil {
+		// Every role, as endMembership does: a queued change can have left a
+		// tuple the row does not name, and one that is not there is no error.
+		if err := endRole(ctx, a.Store, workspaceID, subject, func(ctx context.Context) error {
+			for _, role := range Roles {
+				if err := a.Revoker.RevokeWorkspaceMember(ctx, workspaceID, "user:"+subject, role); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
 			return fmt.Errorf("revoke %s from workspace %s: %w", subject, workspaceID, err)
 		}
 	}
@@ -2119,32 +2188,50 @@ func (s *Service) grantRole(ctx context.Context, tenantID, subject, relation str
 // byte-identical to the pre-fix behavior — because role existence can't be
 // probed to revoke precisely.
 func (s *Service) reconcileExactRole(ctx context.Context, tenantID, subject, role string) error {
+	err := s.revokeOtherRoles(ctx, tenantID, subject, role)
+	if grantErr := s.grantRole(ctx, tenantID, subject, role); grantErr != nil {
+		err = errors.Join(err, fmt.Errorf("grant %q: %w", role, grantErr))
+	}
+	return err
+}
+
+// revokeOtherRoles revokes every role tuple subject holds in tenantID except
+// role's ("" keeps none). Without a checker it revokes nothing.
+func (s *Service) revokeOtherRoles(ctx context.Context, tenantID, subject, role string) error {
+	if s.Base == nil || s.Base.Authz == nil {
+		return nil
+	}
 	var errs []error
-	if s.Base != nil && s.Base.Authz != nil {
-		for _, other := range Roles {
-			if other == role {
-				continue
-			}
-			// Only skip a role tuple that is DEFINITIVELY absent (check-before-revoke):
-			// keeps a no-op from masquerading as a failure and avoids asking OpenFGA to
-			// delete a missing tuple. round-5 finding 16: a Check ERROR is NOT absence —
-			// the old `err != nil || !ok` swallowed a transient failure and left a stale
-			// higher-role tuple the OR-based model keeps effective. On an indeterminate
-			// check, attempt the revoke (deleting an absent tuple is idempotent) and
-			// surface any real error via errs so it isn't lost.
-			ok, err := s.checkRoleFresh(ctx, subject, other, tenantID)
-			if err == nil && !ok {
-				continue
-			}
-			if err := s.revokeRoleErr(ctx, tenantID, subject, other); err != nil {
-				errs = append(errs, fmt.Errorf("revoke %q: %w", other, err))
-			}
+	for _, other := range Roles {
+		if other == role {
+			continue
+		}
+		// Only skip a role tuple that is DEFINITIVELY absent (check-before-revoke):
+		// keeps a no-op from masquerading as a failure and avoids asking OpenFGA to
+		// delete a missing tuple. round-5 finding 16: a Check ERROR is NOT absence —
+		// the old `err != nil || !ok` swallowed a transient failure and left a stale
+		// higher-role tuple the OR-based model keeps effective. On an indeterminate
+		// check, attempt the revoke (deleting an absent tuple is idempotent) and
+		// surface any real error via errs so it isn't lost.
+		ok, err := s.checkRoleFresh(ctx, subject, other, tenantID)
+		if err == nil && !ok {
+			continue
+		}
+		if err := s.revokeRoleErr(ctx, tenantID, subject, other); err != nil {
+			errs = append(errs, fmt.Errorf("revoke %q: %w", other, err))
 		}
 	}
-	if err := s.grantRole(ctx, tenantID, subject, role); err != nil {
-		errs = append(errs, fmt.Errorf("grant %q: %w", role, err))
-	}
 	return errors.Join(errs...)
+}
+
+// revokeHeldRoles revokes prior, the role the membership row gave, then every
+// other role tuple subject still holds except keep's ("" keeps none): a change
+// that was still queued can have left one the row does not name.
+func (s *Service) revokeHeldRoles(ctx context.Context, tenantID, subject, prior, keep string) error {
+	if err := s.revokeRoleErr(ctx, tenantID, subject, prior); err != nil {
+		return err
+	}
+	return s.revokeOtherRoles(ctx, tenantID, subject, keep)
 }
 
 // guardCallerRoleSettled refuses a can_manage verb while the CALLER's own role

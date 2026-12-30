@@ -162,6 +162,9 @@ func TestWorkspaceDeleteStartedPG(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM membership_role_reconciliations WHERE tenant_id = $1 AND subject = $2`, doomed.ID, dev).Scan(&owed); err != nil || owed != 1 {
 		t.Fatalf("precondition: the developer's owed role change: %d rows (%v)", owed, err)
 	}
+	if role, err := st.QueuedRole(ctx, doomed.ID, dev); err != nil || role != "" {
+		t.Fatalf("a worker that claimed it before still reads %q (%v), want nothing to apply", role, err)
+	}
 
 	// The same email's invites: the one into the workspace being deleted
 	// answers as an unknown invite, and the other workspace still seats its

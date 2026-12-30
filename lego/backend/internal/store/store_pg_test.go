@@ -143,6 +143,13 @@ func assertMembershipRoleOutbox(ctx context.Context, t *testing.T, s *PGStore, t
 	if !found {
 		t.Fatalf("updated membership did not atomically enqueue exact-role repair: %+v", claimed)
 	}
+	queuedRole := func(want string) {
+		t.Helper()
+		if role, err := s.QueuedRole(ctx, tenantID, subject); err != nil || role != want {
+			t.Fatalf("queued role = %q (%v), want %q", role, err, want)
+		}
+	}
+	queuedRole("viewer")
 	// A stale worker acknowledging the prior desired role must not delete the
 	// current row; only the role it actually applied may complete it.
 	if err := s.CompleteRoleReconciliation(ctx, tenantID, subject, "developer"); err != nil {
@@ -158,6 +165,16 @@ func assertMembershipRoleOutbox(ctx context.Context, t *testing.T, s *PGStore, t
 	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM membership_role_reconciliations WHERE tenant_id=$1 AND subject=$2`, tenantID, subject).Scan(&queued); err != nil || queued != 0 {
 		t.Fatalf("matching role acknowledgement count=%d err=%v", queued, err)
 	}
+	queuedRole("")
+	// The queued role goes with the membership.
+	if err := s.UpdateMemberRole(ctx, tenantID, subject, "contributor"); err != nil {
+		t.Fatal(err)
+	}
+	queuedRole("contributor")
+	if err := s.RemoveMember(ctx, tenantID, subject); err != nil {
+		t.Fatal(err)
+	}
+	queuedRole("")
 }
 
 func assertAgentSessions(ctx context.Context, t *testing.T, s *PGStore, tenant Tenant) {

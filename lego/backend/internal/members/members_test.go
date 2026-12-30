@@ -54,6 +54,9 @@ type fakeStore struct {
 type queuedFakeStore struct {
 	*fakeStore
 	queued map[string]store.RoleReconciliation
+	// afterClaim, when set, runs once, between a claim and the repair of what it
+	// returned.
+	afterClaim func()
 }
 
 func newQueuedFakeStore(plan string) *queuedFakeStore {
@@ -83,7 +86,30 @@ func (f *queuedFakeStore) ClaimRoleReconciliations(context.Context, int) ([]stor
 	for _, row := range f.queued {
 		out = append(out, row)
 	}
+	if hook := f.afterClaim; hook != nil {
+		f.afterClaim = nil
+		hook()
+	}
 	return out, nil
+}
+
+// RemoveMember takes the queued role along, as the row's cascade does.
+func (f *queuedFakeStore) RemoveMember(ctx context.Context, tenantID, subject string) error {
+	if err := f.fakeStore.RemoveMember(ctx, tenantID, subject); err != nil {
+		return err
+	}
+	delete(f.queued, roleQueueKey(tenantID, subject))
+	return nil
+}
+
+func (f *queuedFakeStore) QueuedRole(_ context.Context, tenantID, subject string) (string, error) {
+	return f.queued[roleQueueKey(tenantID, subject)].Role, nil
+}
+
+// WithTenantAdvisoryLock only runs fn: these tests run one call at a time.
+// role_repair_pg_test.go has the lock.
+func (f *queuedFakeStore) WithTenantAdvisoryLock(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
 }
 
 func (f *queuedFakeStore) CompleteRoleReconciliation(_ context.Context, tenantID, subject, role string) error {
@@ -1092,6 +1118,107 @@ func TestTheRoleRepairRetriesAFailedEndOfTurns(t *testing.T) {
 	if want := [][]string{{"bob"}, {"bob"}}; !reflect.DeepEqual(sessions.starters, want) || len(st.queued) != 0 {
 		t.Fatalf("turns ended for %v with %v still queued, want %v and nothing queued", sessions.starters, st.queued, want)
 	}
+}
+
+// A role that changes again after the repair claimed it settles at the newer
+// one, and the end of a membership at none, whatever tuple the first change
+// left behind. No turn ends that the settled role may start.
+func TestTheRoleRepairLeavesALaterChangeAlone(t *testing.T) {
+	changeTo := func(role string) func(*Service) error {
+		return func(s *Service) error {
+			_, err := s.ChangeRole(ctxWith("admin-1"), "tea-1", "bob", role)
+			return err
+		}
+	}
+	remove := func(s *Service) error { return s.Remove(ctxWith("admin-1"), "tea-1", "bob") }
+	leave := func(s *Service) error { return s.LeaveWorkspace(ctxWith("bob"), "tea-1") }
+	offboard := func(s *Service) error {
+		return AccountOffboarder{Store: queuedAccountStore{s.Store.(*queuedFakeStore)}, Revoker: s.Revoker, Sessions: s.Sessions}.
+			Remove(context.Background(), "tea-1", "bob")
+	}
+	for _, tc := range []struct {
+		name, from, claimed string
+		then                func(*Service) error
+		want                []string
+		ends                bool
+	}{
+		{"changed to viewer", "viewer", "developer", changeTo("viewer"), []string{"viewer"}, true},
+		{"changed to billing, admin left behind", "admin", "developer", changeTo("billing"), []string{"billing"}, true},
+		{"changed to developer", "developer", "viewer", changeTo("developer"), []string{"developer"}, false},
+		{"removed", "viewer", "developer", remove, nil, true},
+		{"removed, admin left behind", "admin", "developer", remove, nil, true},
+		{"left, admin left behind", "admin", "developer", leave, nil, true},
+		{"account deleted, admin left behind", "admin", "developer", offboard, nil, true},
+	} {
+		t.Run("claimed "+tc.claimed+", then "+tc.name, func(t *testing.T) {
+			s, st, g, sessions := roleChangeLeftToTheRepair(t, tc.from, tc.claimed)
+			g.tuples[key(core.RelCanView, "tea-1", "user:bob")] = true // the leave's gate
+			st.afterClaim = func() {
+				if err := tc.then(s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.reconcilePendingRoles(context.Background(), 100); err != nil {
+				t.Fatal(err)
+			}
+			if got := heldRoles(g, "bob"); !slices.Equal(got, tc.want) || len(st.queued) != 0 {
+				t.Errorf("bob holds %v with %v queued, want %v and nothing queued", got, st.queued, tc.want)
+			}
+			if ended := len(sessions.starters) != 0; ended != tc.ends {
+				t.Errorf("turns ended for %v, want any ended: %v", sessions.starters, tc.ends)
+			}
+		})
+	}
+}
+
+// Once an exit has revoked the role, a repair that runs before the row is gone
+// gives nothing back.
+func TestTheRoleRepairGivesNothingBackDuringAnExit(t *testing.T) {
+	s, st, g, sessions := roleChangeLeftToTheRepair(t, "viewer", "developer")
+	repaired := false
+	sessions.onEnd = func() {
+		repaired = true
+		if err := s.repairQueuedRole(context.Background(), st, "tea-1", "bob"); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := s.Remove(ctxWith("admin-1"), "tea-1", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if got := heldRoles(g, "bob"); !repaired || len(got) != 0 {
+		t.Errorf("a repair ran %v and the removed member holds %v, want none", repaired, got)
+	}
+}
+
+// An exit whose revoke failed keeps the queued role, so the repair and the
+// caller's veto still know that OpenFGA has not caught up.
+func TestAFailedExitKeepsTheQueuedRole(t *testing.T) {
+	s, st, g, _ := roleChangeLeftToTheRepair(t, "admin", "developer")
+	g.revokeErr = errors.New("openfga unavailable")
+	if err := s.Remove(ctxWith("admin-1"), "tea-1", "bob"); err == nil {
+		t.Fatal("a removal that revoked nothing was reported as done")
+	}
+	if row := st.queued[roleQueueKey("tea-1", "bob")]; row.Role != "developer" {
+		t.Errorf("queued = %v, want bob's developer row kept", st.queued)
+	}
+}
+
+// heldRoles is every role tuple subject holds in tea-1.
+func heldRoles(g *fakeGranter, subject string) []string {
+	var held []string
+	for _, role := range Roles {
+		if g.tuples[key(role, "tea-1", "user:"+subject)] {
+			held = append(held, role)
+		}
+	}
+	return held
+}
+
+// queuedAccountStore is accountStoreOver with the role queue.
+type queuedAccountStore struct{ *queuedFakeStore }
+
+func (a queuedAccountStore) RemoveAccountMember(ctx context.Context, tenantID, subject string) error {
+	return a.RemoveMember(ctx, tenantID, subject)
 }
 
 // roleChangeLeftToTheRepair changes bob's role while OpenFGA refuses the write,

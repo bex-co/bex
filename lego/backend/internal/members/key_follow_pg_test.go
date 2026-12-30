@@ -59,23 +59,38 @@ func (r *revokeFailer) RevokeWorkspaceMember(ctx context.Context, tenantID, subj
 	return r.RoleRevoker.RevokeWorkspaceMember(ctx, tenantID, subject, relation)
 }
 
-func TestTheRoleReconcilerConvergesAKeyWhoseReseatFailed(t *testing.T) {
+// realRoleStores is the real Postgres store and the real OpenFGA, as a checker
+// and as the writer of role tuples. It skips the test without both.
+func realRoleStores(t *testing.T) (*store.PGStore, core.Checker, store.MembershipGranter) {
+	t.Helper()
 	dbURI, fgaURL := os.Getenv("BEX_TEST_DB_URI"), os.Getenv("BEX_TEST_OPENFGA_URL")
 	if dbURI == "" || fgaURL == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI and BEX_TEST_OPENFGA_URL not both set")
 	}
-	ctx := context.Background()
 	if err := store.Migrate(dbURI); err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(ctx, dbURI)
+	pool, err := pgxpool.New(context.Background(), dbURI)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
-	st := store.NewPGStore(pool)
+	t.Cleanup(pool.Close)
 	checker := authz.NewOpenFGAChecker(fgaURL, os.Getenv("BEX_TEST_OPENFGA_TOKEN"))
-	roles := checker.(store.MembershipGranter)
+	return store.NewPGStore(pool), checker, checker.(store.MembershipGranter)
+}
+
+// dueNow makes every role still queued in workspaceID due for the repair.
+func dueNow(t *testing.T, st *store.PGStore, workspaceID string) {
+	t.Helper()
+	if _, err := st.Pool.Exec(context.Background(),
+		`UPDATE membership_role_reconciliations SET next_attempt_at = now() WHERE tenant_id = $1`, workspaceID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheRoleReconcilerConvergesAKeyWhoseReseatFailed(t *testing.T) {
+	ctx := context.Background()
+	st, checker, roles := realRoleStores(t)
 	revoker := &revokeFailer{RoleRevoker: roles}
 
 	run := ids.New(ids.Workspace)[4:]
@@ -126,9 +141,7 @@ func TestTheRoleReconcilerConvergesAKeyWhoseReseatFailed(t *testing.T) {
 	// OpenFGA recovers; once the intent's backoff is due the reconciler
 	// converges the key to exactly developer and acknowledges it.
 	revoker.set("")
-	if _, err := pool.Exec(ctx, `UPDATE membership_role_reconciliations SET next_attempt_at = now() WHERE tenant_id = $1`, ws.ID); err != nil {
-		t.Fatal(err)
-	}
+	dueNow(t, st, ws.ID)
 	if err := s.reconcilePendingRoles(ctx, 500); err != nil {
 		t.Fatal(err)
 	}

@@ -18,7 +18,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -87,6 +90,25 @@ func (s *PGStore) HasPendingRoleReconciliation(ctx context.Context, tenantID, su
 		return false, err
 	}
 	return exists, nil
+}
+
+// QueuedRole returns the role still queued for subject in tenantID, "" when
+// none is: it was applied, or the membership ended and took it along. Every
+// role change replaces the queued role in the transaction that writes the
+// membership, so under the workspace's lock (WithTenantAdvisoryLock) this is
+// the role the membership has. Like the claim, it has none for a workspace
+// whose delete has started.
+func (s *PGStore) QueuedRole(ctx context.Context, tenantID, subject string) (string, error) {
+	var role string
+	err := s.Pool.QueryRow(ctx, `
+		SELECT r.role FROM membership_role_reconciliations r
+		JOIN tenants t ON t.id = r.tenant_id
+		WHERE r.tenant_id = $1 AND r.subject = $2 AND t.delete_started_at IS NULL`,
+		tenantID, subject).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return role, err
 }
 
 // CompleteRoleReconciliation acknowledges only the role that was applied. A
