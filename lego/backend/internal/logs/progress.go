@@ -1403,11 +1403,13 @@ func runningLine(command string) string {
 }
 
 // Render's port-scan narration (w8/385, w8/389). While a web service listens
-// on no port, Render's deploy log repeats the scan line about once a minute,
-// five times, then gives up with the timeout line about five minutes in; the
-// docs line follows each. The deploy itself runs on to its 15-minute budget.
-// The wording and the count are Render's own, read from deploy logs users
-// quoted in GitHub issues (docs/ADR018/logs.md, Build logs).
+// on no port, Render's deploy log writes the scan line about a minute after
+// the instance starts and about once a minute after that, then gives up with
+// the timeout line about five minutes in; the docs line follows each. An app
+// that binds within the first minute gets no scan line (w22/175). The deploy
+// itself runs on to its 15-minute budget. The wording and the timing are
+// Render's own, read from deploy logs users quoted in GitHub issues
+// (docs/ADR018/logs.md, Build logs).
 const (
 	// w32/099: Render's green port-detection pair (kush252/Sentry-AI
 	// investigation_data.jsonl at 13d4e291cc; render.com/tutorials/
@@ -1434,7 +1436,7 @@ const (
 	portScanEnvPortTimeoutLine = "==> Port scan timeout reached, failed to detect open port %d from PORT environment variable. " +
 		"Bind your service to port %d or update the PORT environment variable to the correct port."
 	portScanInterval = time.Minute
-	portScanMaxLines = 5
+	portScanTimeout  = 5 * time.Minute
 )
 
 // portScanWording is one of Render's scan narrations: the line it repeats,
@@ -1503,16 +1505,18 @@ func portConfirmationAt(d DeployProgress, pc progressContext) time.Time {
 	return at
 }
 
-// portScanLines are the scan lines d has earned: one when its stall first
-// said no port was open, then one a minute while the scan runs, at most five,
-// each followed by the docs line, then the timeout line and the docs line a
-// minute after the fifth. The scan ends when a stall says it is over or the
-// deploy ends, and an open one runs up to the read. After the timeout line
-// the rollout still serves a port found before its budget runs out; nothing
-// more is written until the deploy ends. A deploy that failed with its scan
-// still running before the timeout line was due gets it at the moment it
-// failed, before the failure line. Each line is worded for what the scan had
-// found by its moment (portScanWordingAt).
+// portScanLines are the scan lines d has earned: one a minute after its stall
+// first said no port was open and one each minute after while the scan runs,
+// four at most, each followed by the docs line, then the timeout line and the
+// docs line five minutes after that stall. The stall itself comes seconds
+// after the app starts and still drives the Events and the deploy's status;
+// only the log waits the minute Render's does (w22/175). The scan ends when a
+// stall says it is over or the deploy ends, and an open one runs up to the
+// read. After the timeout line the rollout still serves a port found before
+// its budget runs out; nothing more is written until the deploy ends. A
+// deploy that failed with its scan still running before the timeout line was
+// due gets it at the moment it failed, before the failure line. Each line is
+// worded for what the scan had found by its moment (portScanWordingAt).
 func portScanLines(d DeployProgress, phase phaseWriters) []LogEntry {
 	since := d.PortScanSince
 	if since.IsZero() {
@@ -1526,15 +1530,11 @@ func portScanLines(d DeployProgress, phase phaseWriters) []LogEntry {
 		due = func(t time.Time) bool { return t.Before(d.FinishedAt) }
 	}
 	var out []LogEntry
-	for i := range portScanMaxLines {
-		at := since.Add(time.Duration(i) * portScanInterval)
-		if !due(at) {
-			break
-		}
+	timeoutAt := since.Add(portScanTimeout)
+	for at := since.Add(portScanInterval); at.Before(timeoutAt) && due(at); at = at.Add(portScanInterval) {
 		w := portScanWordingAt(d, at)
 		out = append(out, w.entries(phase.platform, d.ID, at, w.scan, renderlog.Plain)...)
 	}
-	timeoutAt := since.Add(portScanMaxLines * portScanInterval)
 	if !due(timeoutAt) {
 		if d.Status != "update_failed" || !d.PortScanUntil.IsZero() || d.FinishedAt.Before(since) {
 			return out

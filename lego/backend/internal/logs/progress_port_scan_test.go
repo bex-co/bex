@@ -103,11 +103,12 @@ func scanStory(d DeployProgress) []string {
 	return out
 }
 
-// TestPortScanLinesKeepRendersCadence is Render's cadence (w8/385, w8/389):
-// the scan line when the stall first says no port is open, then one a
-// minute, five at most, each followed by the docs line, then the timeout
-// line and its docs line a minute after the fifth, and nothing more until
-// the deploy ends. It stops when a stall says the scan is over or the deploy
+// TestPortScanLinesKeepRendersCadence is Render's cadence (w8/385, w8/389,
+// w22/175): the scan line a minute after the stall first says no port is
+// open, then one a minute, four at most, each followed by the docs line, then
+// the timeout line and its docs line five minutes after the stall, and
+// nothing more until the deploy ends. A port found in the first minute leaves
+// no scan line. It stops when a stall says the scan is over or the deploy
 // ends; a port found after the timeout line still goes live, and a deploy
 // that failed scanning before the timeout line was due gets it as it fails.
 func TestPortScanLinesKeepRendersCadence(t *testing.T) {
@@ -130,34 +131,38 @@ func TestPortScanLinesKeepRendersCadence(t *testing.T) {
 		row  DeployProgress
 		want []string
 	}{
-		{"open, read 2.5 minutes in", open(150 * time.Second), scanPairs(plainScan, 0, 1, 2)},
-		{"open, read on a minute", open(time.Minute), scanPairs(plainScan, 0, 1)},
-		{"open, read before the first line", open(-time.Second), nil},
-		{"open, read just before the timeout", open(5*time.Minute - time.Second), scanPairs(plainScan, 0, 1, 2, 3, 4)},
+		{"open, read 2.5 minutes in", open(150 * time.Second), scanPairs(plainScan, 1, 2)},
+		{"open, read on a minute", open(time.Minute), scanPairs(plainScan, 1)},
+		{"open, read before the scan", open(-time.Second), nil},
+		{"open, read as the stall says no port is open", open(0), nil},
+		{"open, read just before the first line", open(time.Minute - time.Second), nil},
+		{"open, read just before the timeout", open(5*time.Minute - time.Second), scanPairs(plainScan, 1, 2, 3, 4)},
 		{"open, read on the timeout", open(5 * time.Minute),
-			slices.Concat(scanPairs(plainScan, 0, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute))},
+			slices.Concat(scanPairs(plainScan, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute))},
 		{"open, read 14 minutes in, nothing after the timeout", open(14 * time.Minute),
-			slices.Concat(scanPairs(plainScan, 0, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute))},
+			slices.Concat(scanPairs(plainScan, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute))},
+		{"the port appeared in the first minute", scanRow("live", scanSince.Add(55*time.Second), scanSince.Add(50*time.Second), scanSince.Add(time.Hour)),
+			said(55*time.Second, rendersLive)},
 		{"the port appeared", scanRow("live", scanSince.Add(3*time.Minute), scanSince.Add(90*time.Second), scanSince.Add(time.Hour)),
-			slices.Concat(scanPairs(plainScan, 0, 1), said(3*time.Minute, rendersLive))},
+			slices.Concat(scanPairs(plainScan, 1), said(3*time.Minute, rendersLive))},
 		{"the port appeared after the timeout line", scanRow("live", scanSince.Add(7*time.Minute+10*time.Second), scanSince.Add(7*time.Minute), scanSince.Add(time.Hour)),
-			slices.Concat(scanPairs(plainScan, 0, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute),
+			slices.Concat(scanPairs(plainScan, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute),
 				said(7*time.Minute+10*time.Second, rendersLive))},
 		{"canceled while scanning", scanRow("canceled", scanSince.Add(2*time.Minute), time.Time{}, scanSince.Add(time.Hour)),
-			slices.Concat(scanPairs(plainScan, 0, 1), said(2*time.Minute, "==> Deploy canceled"))},
+			slices.Concat(scanPairs(plainScan, 1), said(2*time.Minute, "==> Deploy canceled"))},
 		{"failed at the budget, scanning", atBudget(failedScanning(14*time.Minute + 30*time.Second)),
-			slices.Concat(scanPairs(plainScan, 0, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute),
+			slices.Concat(scanPairs(plainScan, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute),
 				said(14*time.Minute+30*time.Second, rendersTimeout...))},
-		{"failed at the budget after the scan was over", atBudget(scanRow("update_failed", scanSince.Add(14*time.Minute+30*time.Second), scanSince.Add(30*time.Second), scanSince.Add(time.Hour))),
-			slices.Concat(scanPairs(plainScan, 0), said(14*time.Minute+30*time.Second, rendersTimeout...))},
+		{"failed at the budget after the scan was over", atBudget(scanRow("update_failed", scanSince.Add(14*time.Minute+30*time.Second), scanSince.Add(90*time.Second), scanSince.Add(time.Hour))),
+			slices.Concat(scanPairs(plainScan, 1), said(14*time.Minute+30*time.Second, rendersTimeout...))},
 		{"failed scanning before the timeout was due", failedScanning(3*time.Minute + 30*time.Second),
-			slices.Concat(scanPairs(plainScan, 0, 1, 2, 3), timedOut(plainScan, 3*time.Minute+30*time.Second),
+			slices.Concat(scanPairs(plainScan, 1, 2, 3), timedOut(plainScan, 3*time.Minute+30*time.Second),
 				said(3*time.Minute+30*time.Second, "==> Deploy failed: "+failed))},
 		{"failed on the timeout's moment", failedScanning(5 * time.Minute),
-			slices.Concat(scanPairs(plainScan, 0, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute),
+			slices.Concat(scanPairs(plainScan, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute),
 				said(5*time.Minute, "==> Deploy failed: "+failed))},
-		{"failed after the scan was over", scanRow("update_failed", scanSince.Add(5*time.Minute), scanSince.Add(30*time.Second), scanSince.Add(time.Hour)),
-			slices.Concat(scanPairs(plainScan, 0), said(5*time.Minute, "==> Deploy failed"))},
+		{"failed after the scan was over", scanRow("update_failed", scanSince.Add(5*time.Minute), scanSince.Add(90*time.Second), scanSince.Add(time.Hour)),
+			slices.Concat(scanPairs(plainScan, 1), said(5*time.Minute, "==> Deploy failed"))},
 		{"no scan", func() DeployProgress {
 			d := open(time.Hour)
 			d.PortScanSince = time.Time{}
@@ -196,7 +201,7 @@ func TestPortScanTailSendsEachLineOnceAsItFallsDue(t *testing.T) {
 			}
 		}
 	}
-	want := slices.Concat(scanPairs(plainScan, 0, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute))
+	want := slices.Concat(scanPairs(plainScan, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute))
 	if !slices.Equal(sent, want) {
 		t.Fatalf("tail sent:\n%s\nwant:\n%s", strings.Join(sent, "\n"), strings.Join(want, "\n"))
 	}
@@ -209,9 +214,9 @@ func TestPortScanLineReadsTheSameOnRESTAndGraphQL(t *testing.T) {
 	svc := newService(nil, sampleApp("web"))
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
-		return []DeployProgress{scanRow("update_in_progress", time.Time{}, time.Time{}, scanSince.Add(70*time.Second))}, nil
+		return []DeployProgress{scanRow("update_in_progress", time.Time{}, time.Time{}, scanSince.Add(130*time.Second))}, nil
 	}
-	window := "startTime=" + scanSince.Add(-time.Minute).Format(time.RFC3339) + "&endTime=" + scanSince.Add(2*time.Minute).Format(time.RFC3339)
+	window := "startTime=" + scanSince.Add(-time.Minute).Format(time.RFC3339) + "&endTime=" + scanSince.Add(3*time.Minute).Format(time.RFC3339)
 
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
@@ -232,7 +237,7 @@ func TestPortScanLineReadsTheSameOnRESTAndGraphQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	gqlWindow := `startTime:"` + scanSince.Add(-time.Minute).Format(time.RFC3339) + `", endTime:"` + scanSince.Add(2*time.Minute).Format(time.RFC3339) + `"`
+	gqlWindow := `startTime:"` + scanSince.Add(-time.Minute).Format(time.RFC3339) + `", endTime:"` + scanSince.Add(3*time.Minute).Format(time.RFC3339) + `"`
 	data := runQuery(t, schema, `{ logs(resource:"web", type:"app", `+gqlWindow+`) { logs { id message } } }`)
 	var gql []string
 	for _, row := range data["logs"].(map[string]any)["logs"].([]any) {
@@ -241,7 +246,7 @@ func TestPortScanLineReadsTheSameOnRESTAndGraphQL(t *testing.T) {
 		}
 	}
 	if len(rest) != 2 {
-		t.Fatalf("REST carried %d scan lines, want the two due 70 s in: %s", len(rest), rec.Body.String())
+		t.Fatalf("REST carried %d scan lines, want the two due 130 s in: %s", len(rest), rec.Body.String())
 	}
 	slices.Sort(rest)
 	slices.Sort(gql)
@@ -268,17 +273,17 @@ func TestPortScanLinesNameWhatTheScanFound(t *testing.T) {
 		want []string
 	}{
 		{"localhost from the start, failed", found(failed, appv1alpha1.PortScanFoundLocalhost, 0),
-			slices.Concat(scanPairs(localScan, 0, 1, 2, 3, 4), timedOut(localScan, 5*time.Minute), said(end, "==> Deploy failed"))},
+			slices.Concat(scanPairs(localScan, 1, 2, 3, 4), timedOut(localScan, 5*time.Minute), said(end, "==> Deploy failed"))},
 		{"no HTTP found 90 s in, failed", found(failed, appv1alpha1.PortScanFoundNoHTTP, 90*time.Second),
-			slices.Concat(scanPairs(plainScan, 0, 1), scanPairs(noHTTPScan, 2, 3, 4), timedOut(noHTTPScan, 5*time.Minute),
+			slices.Concat(scanPairs(plainScan, 1), scanPairs(noHTTPScan, 2, 3, 4), timedOut(noHTTPScan, 5*time.Minute),
 				said(end, "==> Deploy failed"))},
 		{"localhost found after the timeout line, failed", found(failed, appv1alpha1.PortScanFoundLocalhost, 6*time.Minute),
-			slices.Concat(scanPairs(plainScan, 0, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute), said(end, "==> Deploy failed"))},
+			slices.Concat(scanPairs(plainScan, 1, 2, 3, 4), timedOut(plainScan, 5*time.Minute), said(end, "==> Deploy failed"))},
 		{"no HTTP from the start, then a port answered", found(scanRow("live", scanSince.Add(3*time.Minute), scanSince.Add(170*time.Second), scanSince.Add(time.Hour)),
 			appv1alpha1.PortScanFoundNoHTTP, 0),
-			slices.Concat(scanPairs(noHTTPScan, 0, 1, 2), said(3*time.Minute, rendersLive))},
+			slices.Concat(scanPairs(noHTTPScan, 1, 2), said(3*time.Minute, rendersLive))},
 		{"open, read before the finding's moment", found(scanRow("update_in_progress", time.Time{}, time.Time{}, scanSince.Add(70*time.Second)),
-			appv1alpha1.PortScanFoundLocalhost, 2*time.Minute), scanPairs(plainScan, 0, 1)},
+			appv1alpha1.PortScanFoundLocalhost, 2*time.Minute), scanPairs(plainScan, 1)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := scanStory(c.row); !slices.Equal(got, c.want) {
@@ -309,7 +314,7 @@ func TestPortScanTailWordsTheLinesAfterTheFinding(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := slices.Concat(scanPairs(plainScan, 0, 1), scanPairs(localScan, 2, 3))
+	want := slices.Concat(scanPairs(plainScan, 1), scanPairs(localScan, 2, 3))
 	if !slices.Equal(sent, want) {
 		t.Fatalf("tail sent:\n%s\nwant:\n%s", strings.Join(sent, "\n"), strings.Join(want, "\n"))
 	}
@@ -317,7 +322,7 @@ func TestPortScanTailWordsTheLinesAfterTheFinding(t *testing.T) {
 
 // TestPortScanLinesNameThePortPORTSets is a web service whose PORT is set and
 // closed (w8/416). Render scans that port alone and says so: its scan line a
-// minute apart, five times, with no docs line, then its timeout line naming
+// minute apart, four times, with no docs line, then its timeout line naming
 // the port and its fix (community.render.com/t/21740;
 // htdio-stg/deploy-templates#1). The text is restated so the test pins it.
 func TestPortScanLinesNameThePortPORTSets(t *testing.T) {
@@ -341,11 +346,13 @@ func TestPortScanLinesNameThePortPORTSets(t *testing.T) {
 		want []string
 	}{
 		{"open, read 2.5 minutes in", onPORT(scanRow("update_in_progress", time.Time{}, time.Time{}, scanSince.Add(150*time.Second))),
-			scanPairs(envScan, 0, 1, 2)},
+			scanPairs(envScan, 1, 2)},
 		{"failed at the budget", atBudget,
-			slices.Concat(scanPairs(envScan, 0, 1, 2, 3, 4), timedOut(envScan, 5*time.Minute), said(end, rendersTimeout...))},
+			slices.Concat(scanPairs(envScan, 1, 2, 3, 4), timedOut(envScan, 5*time.Minute), said(end, rendersTimeout...))},
 		{"PORT was bound 3 minutes in", onPORT(scanRow("live", scanSince.Add(3*time.Minute+5*time.Second), scanSince.Add(3*time.Minute), scanSince.Add(time.Hour))),
-			slices.Concat(scanPairs(envScan, 0, 1, 2), said(3*time.Minute+5*time.Second, rendersLive))},
+			slices.Concat(scanPairs(envScan, 1, 2), said(3*time.Minute+5*time.Second, rendersLive))},
+		{"PORT was bound in the first minute", onPORT(scanRow("live", scanSince.Add(45*time.Second), scanSince.Add(40*time.Second), scanSince.Add(time.Hour))),
+			said(45*time.Second, rendersLive)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := scanStory(c.row); !slices.Equal(got, c.want) {
