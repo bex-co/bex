@@ -408,6 +408,14 @@ def exec_output():
     return "exit 3"
 
 
+def tmp_empty():
+    # Render puts nothing of its own in a sandbox's /tmp (w4/m1209, ADR104 D4).
+    # It runs before any step that copies a file there.
+    out, code = run_command(state["id"], "ls -A /tmp")
+    assert (out, code) == ("", 0), (out, code)
+    return "no entry"
+
+
 def exec_env():
     out, code = run_command(state["id"], 'printf %s "$SDK_COMPAT_ENV"; printf " %s" "$HOME"; printf " %s" "$PWD"')
     assert code == 0 and out.startswith("env-ok "), (out, code)
@@ -1470,6 +1478,7 @@ if "id" in state:
     step("list status filter", list_status)
     step("list name filter", list_name)
     step("exec output and exit code", exec_output)
+    step("a new sandbox's /tmp is empty", tmp_empty)
     step("exec env, HOME and cwd", exec_env)
     step("exec quiet for 50s", exec_quiet)
     step("copy_to / copy_from", files)

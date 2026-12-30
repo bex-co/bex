@@ -354,10 +354,8 @@ func TestBaseEntrypointRecordsTheStartingDirectoryOnce(t *testing.T) {
 	}
 }
 
-// w4/m819, w4/m1209: gVisor's tmpfs on an empty or missing /tmp was 1777.
-// Without it the entrypoint makes such a /tmp, and one that holds only the
-// template's mount, writable by all, and leaves any other /tmp as the image or
-// the sandbox's own commands left it.
+// w4/m1209: the entrypoint makes a missing or empty /tmp writable by all, and
+// leaves any other as the image or the sandbox's own commands left it.
 func TestBaseEntrypointMakesAMissingOrEmptyTmpWritableByAll(t *testing.T) {
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("no /bin/sh on this host")
@@ -371,9 +369,7 @@ func TestBaseEntrypointMakesAMissingOrEmptyTmpWritableByAll(t *testing.T) {
 	}{
 		{name: "missing", missing: true, want: writableByAll},
 		{name: "empty", want: writableByAll},
-		{name: "holding only the mount", entries: []string{tmpKeep}, want: writableByAll},
 		{name: "holding a file", entries: []string{"a.txt"}, want: 0o755},
-		{name: "holding the mount and a file", entries: []string{tmpKeep, "a.txt"}, want: 0o755},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, err := filepath.EvalSymlinks(t.TempDir())
@@ -403,18 +399,6 @@ func TestBaseEntrypointMakesAMissingOrEmptyTmpWritableByAll(t *testing.T) {
 				t.Fatalf("/tmp mode = %v, want %v", got, tc.want)
 			}
 		})
-	}
-}
-
-// The entrypoint names the mount the hosted BatchSandbox template puts under
-// /tmp (scripts/gitops-validate.sh guards the mount's shape).
-func TestTmpKeepIsTheTemplatesMount(t *testing.T) {
-	template, err := os.ReadFile("../../../../deploy/opensandbox/batchsandbox-template.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(template), "mountPath: /tmp/"+tmpKeep+"\n") {
-		t.Fatalf("deploy/opensandbox/batchsandbox-template.yaml mounts nothing at /tmp/%s", tmpKeep)
 	}
 }
 

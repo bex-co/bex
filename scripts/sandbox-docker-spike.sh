@@ -367,7 +367,7 @@ spec:
 $([ -z "$TARGET_NODE" ] || echo "    kubernetes.io/hostname: $TARGET_NODE")
   dnsConfig: {options: [{name: ndots, value: "1"}]}
   tolerations: [{operator: Exists, effect: NoSchedule}]
-  volumes: [{name: bex-tmp-keep, emptyDir: {sizeLimit: 1Mi}}, {name: bex-docker-data, emptyDir: {}}]
+  volumes: [{name: bex-docker-data, emptyDir: {}}]
   containers:
     - name: sandbox
       image: docker:$2-dind
@@ -379,7 +379,7 @@ $([ -z "$TARGET_NODE" ] || echo "    kubernetes.io/hostname: $TARGET_NODE")
 $(bootstrap | sed 's/^/          /')
       securityContext: {capabilities: {add: [SYS_ADMIN, NET_ADMIN]}}
       resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {cpu: "2", memory: 5Gi}}
-      volumeMounts: [{name: bex-tmp-keep, mountPath: /tmp/.bex-keep, readOnly: true}, {name: bex-docker-data, mountPath: /var/lib/docker}]
+      volumeMounts: [{name: bex-docker-data, mountPath: /var/lib/docker}]
 EOF
 }
 

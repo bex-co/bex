@@ -152,19 +152,14 @@ for batchsandbox_template in \
   # serve 44772 ships with the execd image whose execd exits at once.
   [ "$(yq -N '.spec.template.metadata.labels."bex.co/execd"' "$batchsandbox_template")" = none ] \
     || { echo "FAIL: $batchsandbox_template must label its Pods bex.co/execd: none, as its execd image runs none" >&2; fail=1; }
-  # Both keep /tmp on the root filesystem a snapshot and a suspension commit:
-  # the sandbox container's one mount under /tmp, read-only, from an emptyDir,
-  # keeps gVisor's own tmpfs off /tmp (w4/m819; sandbox-runsc-tmp.yml proves
-  # it under the pool's runsc).
+  # No container mounts anything at /tmp or under it: the mount point would be an
+  # entry of bex's in the user's /tmp, which Render's does not have (w4/m1209,
+  # ADR104 D4).
   batchsandbox_tmp="$(yq -N '
-    .spec.template.spec as $s
-    | [$s.containers[] | select(.name == "sandbox") | .volumeMounts[] | select(.mountPath == "/tmp/*")
-       | . as $m
-       | $m.mountPath + ":" + ($m.readOnly | tostring) + ":"
-         + ([$s.volumes[] | select(.name == $m.name) | keys | .[] | select(. != "name")] | join("+"))]
-    | join(",")' "$batchsandbox_template" | tr -d '\n')"
-  [ "$batchsandbox_tmp" = "/tmp/.bex-keep:true:emptyDir" ] \
-    || { echo "FAIL: $batchsandbox_template must mount one read-only emptyDir at /tmp/.bex-keep in its sandbox container (got '$batchsandbox_tmp')" >&2; fail=1; }
+    [.spec.template.spec | ((.containers // []) + (.initContainers // []))[] | (.volumeMounts // [])[]
+     | .mountPath | select(test("^/+tmp(/|$)"))] | join(",")' "$batchsandbox_template" | tr -d '\n')"
+  [ -z "$batchsandbox_tmp" ] \
+    || { echo "FAIL: $batchsandbox_template must mount nothing at /tmp or under it (got '$batchsandbox_tmp')" >&2; fail=1; }
 done
 
 for required in \

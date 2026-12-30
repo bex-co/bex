@@ -130,11 +130,10 @@ var systemDirectories = []string{
 	"/proc", "/run", "/sbin", "/sys", "/usr", "/var/lock", "/var/run",
 }
 
-// runtimeMounts are where the sandbox runtime mounts its own files in every
-// sandbox: OpenSandbox's execd and bootstrap (/opt/opensandbox, which every
-// exec runs through) and bex's /tmp keeper (batchsandbox-template.yaml). A
-// shared filesystem over either, or inside either, would break the sandbox.
-var runtimeMounts = []string{"/opt/opensandbox", "/tmp/.bex-keep"}
+// runtimeMount is where the sandbox runtime mounts its own files in every
+// sandbox: OpenSandbox's execd and bootstrap, which every exec runs through. A
+// shared filesystem over it, or inside it, would break the sandbox.
+const runtimeMount = "/opt/opensandbox"
 
 // errSharedFilesystemStoreUnset answers a sandbox that would mount a shared
 // filesystem in a deployment that runs no store agent (BEX_SFS_AGENT_URL
@@ -225,10 +224,8 @@ func cleanMountPath(i int, raw string) (string, error) {
 			return "", refuse(fmt.Sprintf("must not be the system directory %s or inside it; mount it elsewhere, such as /data", dir))
 		}
 	}
-	for _, dir := range runtimeMounts {
-		if within(clean, dir) {
-			return "", refuse(fmt.Sprintf("must not be %s or inside it, where the sandbox runtime keeps its own files", dir))
-		}
+	if within(clean, runtimeMount) {
+		return "", refuse(fmt.Sprintf("must not be %s or inside it, where the sandbox runtime keeps its own files", runtimeMount))
 	}
 	return clean, nil
 }

@@ -340,6 +340,13 @@ if (state.id) {
     );
     return "stdout, stderr, exitCode 5";
   });
+  await step("a new sandbox's /tmp is empty", async () => {
+    // Render puts nothing of its own in a sandbox's /tmp (w4/m1209, ADR104 D4).
+    // It runs before any step that copies a file there.
+    const { out, code } = await runCommand(state.id, "ls -A /tmp");
+    assert(code === 0 && out === "", { out, code });
+    return "no entry";
+  });
   await step("exec env, HOME and cwd", async () => {
     const { out, code } = await runCommand(
       state.id,

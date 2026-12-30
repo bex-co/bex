@@ -9,9 +9,6 @@
 # SHA-512 digest are exactly the pool's; leaves DIR/bin/runsc with its helpers
 # in DIR/bin/gvisor-bin.
 #
-# pool_runsc_overlay2 MANIFEST — prints the overlay2 value the pool writes to
-# its default handler's runsc_config.
-#
 # pool_runsc_flags MANIFEST HANDLER — prints that handler's whole runsc_config
 # as runsc flags, one per line (HANDLER is runsc or runsc-docker).
 install_pool_runsc() {
@@ -31,8 +28,6 @@ install_pool_runsc() {
 }
 
 pool_runsc_flags() { _pool_runsc "$1" "$2"; }
-
-pool_runsc_overlay2() { pool_runsc_flags "$1" runsc | sed -n 's/^--overlay2=//p' | grep .; }
 
 _pool_runsc() {
   python3 - "$1" "$2" <<'PY'

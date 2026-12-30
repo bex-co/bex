@@ -616,7 +616,6 @@ func TestSandboxCreateRefusesSharedFilesystemsTheRuleRefuses(t *testing.T) {
 		"/etc through ..":         {`[{"name":"data","mountPath":"/data/../etc"}]`, CodeSharedFilesystemMountInvalid},
 		"the runtime's own files": {`[{"name":"data","mountPath":"/opt/opensandbox"}]`, CodeSharedFilesystemMountInvalid},
 		"inside the runtime's":    {`[{"name":"data","mountPath":"/opt/opensandbox/bin"}]`, CodeSharedFilesystemMountInvalid},
-		"the /tmp keeper":         {`[{"name":"data","mountPath":"/tmp/.bex-keep"}]`, CodeSharedFilesystemMountInvalid},
 		"a control character":     {`[{"name":"data","mountPath":"/da\nta"}]`, CodeSharedFilesystemMountInvalid},
 	} {
 		t.Run(name, func(t *testing.T) {

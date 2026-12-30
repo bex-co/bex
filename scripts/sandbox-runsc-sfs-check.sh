@@ -5,8 +5,8 @@
 # answers ENOSPC, and the data outlives every sandbox.
 #
 # This builds production's path on one Linux host and runs two sandboxes
-# under the runsc the sandbox pool installs, with the pool's own runsc_config
-# overlay2:
+# under the runsc the sandbox pool installs, with the flags of the handler every
+# new sandbox runs on (runsc-docker):
 #   - the store: an XFS filesystem mounted with prjquota, one directory per
 #     workspace and one per shared filesystem below it, with a project quota
 #     on the shared filesystem's directory (scaled to 64 MiB here);
@@ -93,13 +93,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # shellcheck source=scripts/lib/sandbox-pool-runsc.sh
 . "$repo_root/scripts/lib/sandbox-pool-runsc.sh"
-overlay2="$(pool_runsc_overlay2 "$pool")"
+flags="$(pool_runsc_flags "$pool" runsc-docker | tr '\n' ' ')"
 if [ -z "$runsc" ]; then
   install_pool_runsc "$pool" "$tmp"
   runsc="$tmp/bin/runsc"
 fi
 "$runsc" --version
-echo "==> pool overlay2 = $overlay2"
+echo "==> pool flags: $flags"
 
 if [ -z "$rootfs_tar" ]; then
   echo "==> root filesystem from $image"
@@ -179,7 +179,8 @@ json.dump({
     "linux": {"namespaces": [{"type": t} for t in ("pid", "network", "ipc", "uts", "mount")]},
 }, open(path, "w"))
 PY
-  $sudo "$runsc" --root "$state" --network=none --ignore-cgroups --overlay2="$overlay2" \
+  # shellcheck disable=SC2086 # one flag per word
+  $sudo "$runsc" --root "$state" --network=none --ignore-cgroups $flags \
     run --detach --bundle "$bundle" "m888-$name" >"$tmp/$name.err" 2>&1 ||
     { cat "$tmp/$name.err" >&2; fail "$name: runsc run failed"; }
   ids+=("m888-$name")
@@ -281,4 +282,4 @@ start c
 
 via="over NFS"; [ "$no_nfs" = 1 ] && via="(no NFS: --no-nfs)"
 quota="an ENOSPC quota"; [ "$skip_quota" = 1 ] && quota="no quota check (--skip-quota)"
-echo "PASS: two sandboxes under runsc share $sfs_rel $via with cross-sandbox flock and fcntl locks, $quota, and data that outlives them (overlay2 = $overlay2)"
+echo "PASS: two sandboxes under runsc share $sfs_rel $via with cross-sandbox flock and fcntl locks, $quota, and data that outlives them (${flags% })"

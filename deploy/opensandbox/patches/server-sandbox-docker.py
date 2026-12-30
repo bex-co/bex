@@ -205,14 +205,14 @@ spec:
       nodeSelector:
         bex.co/pool: sandbox
       volumes:
-        - name: bex-tmp-keep
+        - name: from-template
           emptyDir:
             sizeLimit: 1Mi
       containers:
         - name: sandbox
           volumeMounts:
-            - name: bex-tmp-keep
-              mountPath: /tmp/.bex-keep
+            - name: from-template
+              mountPath: /from-template
               readOnly: true
 """
 
