@@ -437,6 +437,39 @@ func SetRateLimitHeaders(h http.Header, refused bool, states ...RateLimitBucketS
 	h.Set("RateLimit-Reset", strconv.Itoa(reset))
 }
 
+// reserveClockMu serializes local bucket decisions, and reserveClockLast
+// remembers the newest time handed to each limiter. A rate.Limiter must
+// never be handed a time before its last: reserveN rewinds its refill
+// clock, crediting the rewound interval twice, so refusals racing each
+// other on caller-read clocks (the shared-store fallback above, whose
+// callers read the clock before any lock) mint tokens past the cap. The
+// map is bounded exactly like the keyed entries it shadows: at the cap it
+// is reset wholesale, trading one decision's monotonic memory for bounded
+// heap — a limiter reached again re-records its time on its next decision.
+var reserveClockMu sync.Mutex
+var reserveClockLast = map[*rate.Limiter]time.Time{}
+
+const maxReserveClockEntries = 65536
+
+// clampedReserveNow raises now to the newest time already handed to any of
+// lims and records it for each. The caller holds reserveClockMu across the
+// clamp and the reservations it governs, so no decision can observe a
+// limiter's last move backwards between the two.
+func clampedReserveNow(now time.Time, lims []*rate.Limiter) time.Time {
+	for _, lim := range lims {
+		if last, ok := reserveClockLast[lim]; ok && now.Before(last) {
+			now = last
+		}
+	}
+	if len(reserveClockLast) >= maxReserveClockEntries {
+		reserveClockLast = map[*rate.Limiter]time.Time{}
+	}
+	for _, lim := range lims {
+		reserveClockLast[lim] = now
+	}
+	return now
+}
+
 // ReserveEach takes n tokens from each bucket at now, in order, or none at
 // all. n is capped at each bucket's burst, the most a full bucket holds. It
 // returns one reservation per bucket it reached. A wait above zero is a
@@ -444,8 +477,13 @@ func SetRateLimitHeaders(h http.Header, refused bool, states ...RateLimitBucketS
 // given back, and wait is how long until that bucket can. Every limiter that
 // charges more than one bucket for a request reserves through it (the general
 // limiter's subject and workspace buckets, a sandbox operation's class and
-// workspace buckets), so a refusal never spends part of a request.
+// workspace buckets), so a refusal never spends part of a request. The
+// decision is serialized on a clamped-monotonic now (see reserveClockMu),
+// so racing refusals give back exactly what they took.
 func ReserveEach(now time.Time, n int, buckets ...*rate.Limiter) (taken []*rate.Reservation, wait time.Duration) {
+	reserveClockMu.Lock()
+	defer reserveClockMu.Unlock()
+	now = clampedReserveNow(now, buckets)
 	taken = make([]*rate.Reservation, 0, len(buckets))
 	for _, bucket := range buckets {
 		res := bucket.ReserveN(now, min(n, bucket.Burst()))
@@ -687,10 +725,17 @@ func (s *RateLimitScope) Refund(ctx context.Context, now time.Time) bool {
 			return true
 		}
 	}
+	lims := make([]*rate.Limiter, 0, len(s.general))
 	for _, bucket := range s.general {
 		if lim := bucket.localLimiter(); lim != nil {
-			lim.ReserveN(now, -1)
+			lims = append(lims, lim)
 		}
 	}
+	reserveClockMu.Lock()
+	now = clampedReserveNow(now, lims)
+	for _, lim := range lims {
+		lim.ReserveN(now, -1)
+	}
+	reserveClockMu.Unlock()
 	return true
 }
