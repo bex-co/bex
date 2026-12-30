@@ -41,6 +41,19 @@ type EnvironmentAssignment struct {
 	Protected bool
 }
 
+// Gate is what taking a resource into or out of the environment asks, as a move
+// does (EnvironmentAccess.Gate). No environment asks nothing.
+func (a EnvironmentAssignment) Gate() EnvironmentGate {
+	if a.ID == "" {
+		return EnvironmentGateNone
+	}
+	access := EnvironmentAccess{NetworkIsolationEnabled: a.NetworkIsolationEnabled, IPAllowList: a.IPAllowList}
+	if a.Protected {
+		access.ProtectedStatus = ProtectedStatusProtected
+	}
+	return access.Gate()
+}
+
 // EnvironmentResolver validates that environmentID belongs to workspaceID and
 // returns the project/environment controls a newborn resource must inherit.
 // ServiceDeleter is the apps service's normal delete verb (authorization,

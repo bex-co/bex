@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -41,6 +42,9 @@ type mapEnvironmentResolver struct {
 	errs   map[string]error
 	admin  bool
 	placed []string
+	// class is the credential class an Admin's placement asks too, as
+	// environments.NewCreateResolver's does; nil asks none.
+	class func(context.Context) error
 }
 
 func (r *mapEnvironmentResolver) ResolveForCreate(_ context.Context, environmentID, workspaceID string) (core.EnvironmentAssignment, error) {
@@ -57,12 +61,17 @@ func (r *mapEnvironmentResolver) ResolveForCreate(_ context.Context, environment
 	return env, nil
 }
 
-func (r *mapEnvironmentResolver) RequirePlacement(_ context.Context, assignment core.EnvironmentAssignment) error {
+func (r *mapEnvironmentResolver) RequirePlacement(ctx context.Context, assignment core.EnvironmentAssignment) error {
 	r.placed = append(r.placed, assignment.ID)
-	if !assignment.Protected || r.admin {
+	switch {
+	case !assignment.Protected:
 		return nil
+	case !r.admin:
+		return core.PlacementRefusal(assignment.ID, core.ErrForbidden)
+	case r.class != nil:
+		return r.class(ctx)
 	}
-	return core.PlacementRefusal(assignment.ID, core.ErrForbidden)
+	return nil
 }
 
 func TestRecoverEnvironmentID(t *testing.T) {
@@ -70,7 +79,6 @@ func TestRecoverEnvironmentID(t *testing.T) {
 		srcEnvID    = "evm-source00000000000000"
 		targetEnvID = "evm-target00000000000000"
 		protEnvID   = "evm-prot0000000000000000"
-		isoEnvID    = "evm-isolated000000000000"
 		foreignEnv  = "evm-foreign0000000000000"
 	)
 
@@ -102,12 +110,6 @@ func TestRecoverEnvironmentID(t *testing.T) {
 					ProjectID:   "prj-target",
 					WorkspaceID: "tea-a",
 					Protected:   true,
-				},
-				isoEnvID: {
-					ID:                      isoEnvID,
-					ProjectID:               "prj-iso",
-					WorkspaceID:             "tea-a",
-					NetworkIsolationEnabled: true,
 				},
 				foreignEnv: {
 					ID:          foreignEnv,
@@ -257,8 +259,8 @@ func TestRecoverEnvironmentID(t *testing.T) {
 		for _, admin := range []bool{false, true} {
 			svc, res := seedSourceInEnv(t, admin)
 			view, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored", EnvironmentID: protEnvID})
-			if len(res.placed) != 1 || res.placed[0] != protEnvID {
-				t.Fatalf("admin=%v: placed = %v, want [%s]", admin, res.placed, protEnvID)
+			if want := []string{srcEnvID, protEnvID}; !slices.Equal(res.placed, want) {
+				t.Fatalf("admin=%v: placement asked of %v, want %v", admin, res.placed, want)
 			}
 			var list appv1alpha1.DatabaseList
 			if listErr := svc.Client.List(context.Background(), &list); listErr != nil {
@@ -374,36 +376,101 @@ func TestRecoverEnvironmentID(t *testing.T) {
 			})
 		}
 	})
+}
 
-	t.Run("isolated source environment requires Admin to leave via explicit environmentId", func(t *testing.T) {
-		for _, admin := range []bool{false, true} {
-			svc, src := backedUpSource(t, "basic-256mb")
-			svc.Payment = &switchablePaymentGate{bound: true}
-			src.Labels[core.LabelEnvironment] = isoEnvID
-			src.Labels[core.LabelProject] = "prj-iso"
-			if err := svc.Client.Update(context.Background(), src); err != nil {
-				t.Fatal(err)
-			}
-			svc.Environments = makeResolver(admin)
+// A recovery into another environment than the source's asks what moving the
+// source there asks (w6/512): an Admin when either is protected, isolated or
+// not, and otherwise a Developer, whom an app connected with OAuth and a key
+// with no recorded creator do not stand in for when either restricts access.
+// One that stays in the source's environment asks what a create there does. A
+// refused recovery writes no database.
+func TestARecoveryIntoAnotherEnvironmentAsksWhatAMoveThereDoes(t *testing.T) {
+	const source, other, itself = "evm-source", "evm-other", "itself"
+	open, rules := core.DefaultEnvironmentAllowList(), []core.IPAllowListEntry{{CIDRBlock: "10.0.0.0/8"}}
+	kinds := map[string]core.EnvironmentAssignment{
+		"open":                   {IPAllowList: open},
+		"IP-restricted":          {IPAllowList: rules},
+		"isolated":               {IPAllowList: open, NetworkIsolationEnabled: true},
+		"protected":              {IPAllowList: open, Protected: true},
+		"protected and isolated": {IPAllowList: rules, NetworkIsolationEnabled: true, Protected: true},
+	}
+	restricted := func(kind string) bool { return kind != "none" && kind != "open" }
+	protected := func(kind string) bool { return kinds[kind].Protected }
 
-			view, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored", EnvironmentID: targetEnvID})
-			if !admin {
-				var coded *core.CodedError
-				if !errors.As(err, &coded) || coded.Code != core.ProtectedPlacementCode || !errors.Is(err, core.ErrForbidden) {
-					t.Fatalf("non-admin leaving isolated source = %v, want %s", err, core.ProtectedPlacementCode)
-				}
-				// Recovering in place (omitting environmentId) keeps the isolated boundary and stays allowed.
-				inPlace, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "in-place"})
-				if err != nil || inPlace.EnvironmentID != isoEnvID {
-					t.Fatalf("non-admin in-place recovery of isolated source = %+v, %v", inPlace, err)
-				}
-				continue
-			}
-			if err != nil || view.EnvironmentID != targetEnvID {
-				t.Fatalf("admin leaving isolated source = %+v, %v", view, err)
+	key := func(clientID string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{Subject: clientID, ClientID: clientID, Method: core.MethodOAuth2})
+	}
+	callers := map[string]struct {
+		ctx           context.Context
+		admin, direct bool // direct: a signed-in person, or a key a person created
+	}{
+		"a Developer":                         {ctxAs("user-a"), false, true},
+		"an Admin":                            {ctxAs("user-a"), true, true},
+		"a Developer's API key":               {key("key-a"), false, true},
+		"an API key with no recorded creator": {key("key-b"), false, false},
+		"a Developer's connected app":         {coretest.ConnectedApp("claude"), false, false},
+		"an Admin's connected app":            {coretest.ConnectedApp("claude"), true, false},
+	}
+
+	for _, from := range append(slices.Collect(maps.Keys(kinds)), "none") {
+		for _, to := range append(slices.Collect(maps.Keys(kinds)), itself) {
+			for name, caller := range callers {
+				t.Run(from+" to "+to+"/"+name, func(t *testing.T) {
+					svc, src := backedUpSource(t, "basic-256mb")
+					svc.Payment = &switchablePaymentGate{bound: true}
+					svc.Workspace = coretest.Members{"user-a": {"tea-a"}, "key-a": {"tea-a"}, "key-b": {"tea-a"}}
+					svc.KeyCreators = coretest.KeyCreators{"key-a": "user-a", "key-b": ""}
+					svc.PlatformClients = coretest.PlatformClients{}
+					envs := map[string]core.EnvironmentAssignment{}
+					for environmentID, kind := range map[string]string{source: from, other: to} {
+						if e, ok := kinds[kind]; ok {
+							e.ID, e.ProjectID, e.WorkspaceID = environmentID, "prj-shop", "tea-a"
+							envs[environmentID] = e
+						}
+					}
+					svc.Environments = &mapEnvironmentResolver{admin: caller.admin, envs: envs, class: svc.AuthorizeExportClass}
+					if from != "none" {
+						src.Labels[core.LabelEnvironment], src.Labels[core.LabelProject] = source, "prj-shop"
+					}
+					if err := svc.Client.Update(context.Background(), src); err != nil {
+						t.Fatal(err)
+					}
+
+					// The environments named, and where each recovery lands.
+					requests := map[string]string{other: other}
+					switch {
+					case to == itself && from == "none":
+						requests = map[string]string{"": ""}
+					case to == itself:
+						requests = map[string]string{"": source, source: source}
+					}
+					asksAdmin := protected(from) || protected(to)
+					asksClass := asksAdmin || to != itself && (restricted(from) || restricted(to))
+					want := 1 // the source
+					for environmentID, lands := range requests {
+						view, err := svc.Recover(caller.ctx, "dpg-src", RecoverRequest{Name: "restored-" + environmentID, EnvironmentID: environmentID})
+						var coded *core.CodedError
+						refusedAsProtected := errors.As(err, &coded) && coded.Code == core.ProtectedPlacementCode
+						switch refused := asksAdmin && !caller.admin || asksClass && !caller.direct; {
+						case refused && (!errors.Is(err, core.ErrForbidden) || refusedAsProtected != (asksAdmin && !caller.admin)):
+							t.Errorf("environmentId %q = %v, want refused", environmentID, err)
+						case !refused && (err != nil || view.EnvironmentID != lands):
+							t.Errorf("environmentId %q = in %q, %v, want it in %q", environmentID, view.EnvironmentID, err, lands)
+						case !refused:
+							want++
+						}
+						var databases appv1alpha1.DatabaseList
+						if err := svc.Client.List(context.Background(), &databases); err != nil {
+							t.Fatal(err)
+						}
+						if len(databases.Items) != want {
+							t.Errorf("environmentId %q left %d databases, want %d", environmentID, len(databases.Items), want)
+						}
+					}
+				})
 			}
 		}
-	})
+	}
 }
 
 // w34-routine/061 (Postgres slice): CreatePostgres and Recover with an explicit
@@ -417,8 +484,8 @@ func TestCreatePostgresAndRecoverExplicitEnvironmentRequireProjectsMove(t *testi
 	resolver := &mapEnvironmentResolver{
 		admin: true,
 		envs: map[string]core.EnvironmentAssignment{
-			srcEnvID:    {ID: srcEnvID, ProjectID: "prj-src", WorkspaceID: "tea-a"},
-			targetEnvID: {ID: targetEnvID, ProjectID: "prj-target", WorkspaceID: "tea-a"},
+			srcEnvID:    {ID: srcEnvID, ProjectID: "prj-src", WorkspaceID: "tea-a", IPAllowList: core.DefaultEnvironmentAllowList()},
+			targetEnvID: {ID: targetEnvID, ProjectID: "prj-target", WorkspaceID: "tea-a", IPAllowList: core.DefaultEnvironmentAllowList()},
 		},
 	}
 	grants := coretest.KeyGrants{

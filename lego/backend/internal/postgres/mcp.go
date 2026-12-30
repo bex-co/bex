@@ -103,7 +103,7 @@ type createPostgresArgs struct {
 	// IPAllowListEntries is the description-carrying form (w4/m24); when
 	// present it wins over ipAllowList.
 	IPAllowListEntries     []core.IPAllowListEntry `json:"ipAllowListEntries,omitempty" jsonschema:"allowlist entries as {cidrBlock, description} objects; use instead of ipAllowList to keep per-entry descriptions"`
-	EnableHighAvailability bool                    `json:"enableHighAvailability,omitempty" jsonschema:"provision a replicated cluster (primary + standby) for high availability; requires a plan with at least 1 CPU"`
+	EnableHighAvailability bool                    `json:"enableHighAvailability,omitempty" jsonschema:"provision a replicated cluster for high availability: a primary, and a standby in the same data center on another node; requires a plan with at least 1 CPU"`
 	// DatadogAPIKey and DatadogSite are REST's create fields (w6/m1097).
 	DatadogAPIKey *string `json:"datadogAPIKey,omitempty" jsonschema:"a Datadog organization API key: a Datadog agent runs beside the database and reports its Postgres, disk, network, CPU and memory metrics, tagged database-id:<id>. Write-only: no read returns it"`
 	DatadogSite   *string `json:"datadogSite,omitempty" jsonschema:"the Datadog site the metrics go to: US1 (the default), US3, US5 or EU1 (EU)"`
@@ -501,7 +501,7 @@ type updatePostgresArgs struct {
 	ConnectionPool        *string `json:"connectionPool,omitempty" jsonschema:"pgbouncer enables connection pooling on paid plans; none disables it; omission leaves it unchanged"`
 	EnableDiskAutoscaling *bool   `json:"enableDiskAutoscaling,omitempty" jsonschema:"paid plans only; automatic grow-only storage scaling: at 90% full, storage grows by 50% rounded up to 5 GB, capped, at most once every 6 hours"`
 	// EnableHighAvailability is REST's PATCH enableHighAvailability (w2/m171).
-	EnableHighAvailability *bool                    `json:"enableHighAvailability,omitempty" jsonschema:"true adds a standby on another node (billed like the primary) and requires a plan with at least 1 CPU; false removes it; omission leaves it unchanged. A plan change below 1 CPU while it stays on is refused"`
+	EnableHighAvailability *bool                    `json:"enableHighAvailability,omitempty" jsonschema:"true adds a standby in the primary's data center, on another node (billed like the primary), and requires a plan with at least 1 CPU; false removes it; omission leaves it unchanged. A plan change below 1 CPU while it stays on is refused"`
 	IPAllowList            *[]core.IPAllowListEntry `json:"ipAllowList,omitempty" jsonschema:"replaces the external-endpoint CIDR allowlist with these {cidrBlock, description} entries; [] disables external connections, a nonempty list enables matching sources, omission preserves intent; an explicit public value wins"`
 	IPAllowListCidrs       *[]string                `json:"ipAllowListCidrs,omitempty" jsonschema:"the plain-CIDR-string form of ipAllowList, for callers with no descriptions to keep; setting both to conflicting values is rejected"`
 	ParameterOverrides     *map[string]string       `json:"parameterOverrides,omitempty" jsonschema:"no longer supported and refused if present (Render retired the field): set session defaults with SQL instead, as the database owner over a regular connection (query_render_postgres is read-only) — ALTER DATABASE <name> SET <parameter> = <value> or ALTER ROLE <role> SET <parameter> = <value>"`

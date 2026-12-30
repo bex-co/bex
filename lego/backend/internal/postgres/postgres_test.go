@@ -894,16 +894,24 @@ func TestMCPPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range tools.Tools {
-		if tool.Name != "list_postgres_instances" {
-			continue
-		}
 		b, _ := json.Marshal(tool.InputSchema)
 		var schema struct {
-			Properties map[string]any `json:"properties"`
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
 		}
 		_ = json.Unmarshal(b, &schema)
-		if len(schema.Properties) != 0 {
-			t.Fatalf("list_postgres_instances args = %v, Render accepts none", schema.Properties)
+		switch tool.Name {
+		case "list_postgres_instances":
+			if len(schema.Properties) != 0 {
+				t.Fatalf("list_postgres_instances args = %v, Render accepts none", schema.Properties)
+			}
+		case "create_postgres", "update_postgres":
+			// Where the standby runs differs from Render's (w6/285), so it is said
+			// before the caller pays for one (w6/512).
+			if says := schema.Properties["enableHighAvailability"].Description; !strings.Contains(says, "data center") || !strings.Contains(says, "another node") {
+				t.Errorf("%s enableHighAvailability = %q, want where the standby runs", tool.Name, says)
+			}
 		}
 	}
 

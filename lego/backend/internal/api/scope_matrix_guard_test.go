@@ -357,6 +357,7 @@ var otherMints = map[string][]string{
 		"workspaces.Service.SetIPAllowList", "workspaces.Service.SetWorkspacePrivacy",
 		"environments.Service.SetACL", "environments.Service.createWithACL",
 		"environments.Service.authorizeGate", "projects.Service.authorizeEnvironments",
+		"postgres.Service.recoveryEnvironment",
 		"apps.Service.applyBlueprintGroupings", "apps.Service.blueprintPlanLimitErrors",
 		"apps.Service.placementAdmin",
 		"agentsessions.Service.UpdateEnvironment",

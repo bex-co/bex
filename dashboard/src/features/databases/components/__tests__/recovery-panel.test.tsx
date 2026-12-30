@@ -51,6 +51,7 @@ const customize: {
     projectId: string;
     name: string;
     protectedStatus: string;
+    networkIsolationEnabled?: boolean;
   }[];
 } = { source: null, projects: [], environments: [] };
 
@@ -115,12 +116,9 @@ vi.mock("@/features/environments/hooks/use-environments", () => ({
   }),
 }));
 
-vi.mock("@/features/environments/hooks/use-protected-placement", () => ({
-  useProtectedPlacement: () => ({
-    restricts: (e: { protectedStatus?: string } | null | undefined) =>
-      e?.protectedStatus === "protected",
-    reason: "Only Admins can create resources in a protected environment.",
-  }),
+// The reader is a Developer.
+vi.mock("@/features/capabilities/hooks/use-capabilities", () => ({
+  useCapabilities: () => ({ loaded: true, canCreate: true, canManage: false }),
 }));
 
 const createExport = vi.fn();
@@ -1194,6 +1192,47 @@ describe("RecoveryPanel Copy Existing Settings", () => {
       targetTime: undefined,
       plan: "basic-1gb",
       environmentId: "evm-staging",
+    });
+  });
+
+  // w6/512: bex-api asks an Admin for a protected environment alone, so a
+  // Developer recovers out of an isolated one, and into another isolated one.
+  it("offers a Developer every environment that is not protected", async () => {
+    recover.mockResolvedValue("dpg-recovered-id");
+    customize.environments = [
+      ["evm-production", "Production", "unprotected", true],
+      ["evm-staging", "Staging", "unprotected", false],
+      ["evm-canary", "Canary", "unprotected", true],
+      ["evm-locked", "Locked", "protected", false],
+      ["evm-vault", "Vault", "protected", true],
+    ].map(([id, name, protectedStatus, isolated]) => ({
+      id: String(id),
+      projectId: "prj-shop",
+      name: String(name),
+      protectedStatus: String(protectedStatus),
+      networkIsolationEnabled: isolated === true,
+    }));
+    const user = await openRestore();
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Customize recovery" }),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Environment" }));
+    expect(
+      screen
+        .getAllByRole("option")
+        .filter((option) => option.getAttribute("aria-disabled") !== "true")
+        .map((option) => option.textContent),
+    ).toEqual(["Production", "Staging", "Canary"]);
+    await user.click(screen.getByRole("option", { name: "Canary" }));
+    await user.click(screen.getByRole("button", { name: "Start recovery" }));
+
+    expect(recover).toHaveBeenCalledWith({
+      name: "recovered",
+      targetTime: undefined,
+      plan: "basic-1gb",
+      environmentId: "evm-canary",
     });
   });
 

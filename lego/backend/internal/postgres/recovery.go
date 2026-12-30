@@ -938,50 +938,46 @@ var recoverySetParameters = map[string]bool{
 }
 
 // recoveryEnvironment resolves the environment a recovery joins: the caller's
-// explicit environmentId when supplied, or the source's environment when
-// omitted — through the same resolver a create uses, so workspace ownership
-// and the protected-environment Admin gate apply identically to CreatePostgres
-// (w3/m281, w5/m582). When the source belongs to a protected or network-isolated
-// environment and the caller targets a different explicit environmentId, leaving
-// that source boundary also requires a workspace Admin (w4/356, w34-routine/084).
+// explicit environmentId, or the source's environment when omitted, through the
+// resolver a create uses, so workspace ownership and the protected-environment
+// Admin gate apply as they do to CreatePostgres (w3/m281, w5/m582).
+//
+// A recovery into another environment than the source's carries its data there,
+// so it asks what moving the source there asks (core.EnvironmentAccess.Gate;
+// w4/356, w34-routine/084, w6/512): an Admin when either environment is
+// protected, and the credential class alone when either is only isolated or
+// IP-restricted, so an app connected with OAuth takes no data across that
+// boundary (ADR012 § 7). A recovery that stays asks what a create there does.
+//
 // An unassigned source with no requested environment yields none; an
 // unresolvable environment refuses the recovery (w4/356).
 func (s *Service) recoveryEnvironment(ctx context.Context, src *appv1alpha1.Database, requestedID, tenantID string) (core.EnvironmentAssignment, error) {
-	srcEnv := src.Labels[core.LabelEnvironment]
-	if requestedID == "" {
-		if srcEnv == "" {
-			return core.EnvironmentAssignment{}, nil
-		}
-		return core.ResolveEnvironmentForCreate(ctx, s.Environments, id.EnvironmentPublicID(srcEnv), tenantID)
+	srcEnv := id.EnvironmentPublicID(src.Labels[core.LabelEnvironment])
+	source, err := core.ResolveEnvironmentForCreate(ctx, s.Environments, srcEnv, tenantID)
+	if err != nil || requestedID == "" || id.EnvironmentPublicID(requestedID) == srcEnv {
+		return source, err
 	}
-	if srcEnv != "" && id.EnvironmentPublicID(requestedID) != id.EnvironmentPublicID(srcEnv) {
-		srcAssignment, err := core.ResolveEnvironmentMembership(ctx, s.Environments, id.EnvironmentPublicID(srcEnv), tenantID)
-		if err != nil {
+	target, err := core.ResolveEnvironmentForCreate(ctx, s.Environments, requestedID, tenantID)
+	if err != nil {
+		return core.EnvironmentAssignment{}, err
+	}
+	// The resolver asked the Admin of a protected one.
+	if max(source.Gate(), target.Gate()) != core.EnvironmentGateNone {
+		if err := s.AuthorizeExportClass(ctx); err != nil {
 			return core.EnvironmentAssignment{}, err
 		}
-		if srcAssignment.Protected || srcAssignment.NetworkIsolationEnabled {
-			check := srcAssignment
-			check.Protected = true
-			if guard, ok := s.Environments.(core.EnvironmentPlacementGuard); ok {
-				if err := guard.RequirePlacement(ctx, check); err != nil {
-					return core.EnvironmentAssignment{}, err
-				}
-			} else if err := core.PlacementRefusal(srcAssignment.ID, s.AuthorizeDatabaseFresh(ctx, core.RelCanManage, src)); err != nil {
-				return core.EnvironmentAssignment{}, err
-			}
-		}
 	}
-	return core.ResolveEnvironmentForCreate(ctx, s.Environments, requestedID, tenantID)
+	return target, nil
 }
 
 // inheritBoundary keeps a recovery inside its authorized environment boundary
 // and copies the source's own external access and IP allow-list (w4/356,
-// w5/m582). Leaving a protected or isolated source environment via an explicit
-// environmentId requires an Admin in recoveryEnvironment above. Render does the
-// same for IP allow-lists: "the recovery instance always copies the IP address
-// allow list from the original instance" (render.com/docs/postgresql-backups,
-// 2026-10-19). An unassigned recovery gets no project either: a resource is in
-// a project only through one of its environments (w1/m764).
+// w5/m582); recoveryEnvironment, above, judges leaving the source's. Render does
+// the same for IP allow-lists: "the recovery instance always copies the IP
+// address allow list from the original instance"
+// (render.com/docs/postgresql-backups, 2026-10-19). An unassigned recovery gets
+// no project either: a resource is in a project only through one of its
+// environments (w1/m764).
 func inheritBoundary(src, dst *appv1alpha1.Database, environment core.EnvironmentAssignment) {
 	dst.Spec.Public = src.Spec.Public
 	dst.Spec.IPAllowList = slices.Clone(src.Spec.IPAllowList)

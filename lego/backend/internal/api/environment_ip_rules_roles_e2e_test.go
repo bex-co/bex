@@ -24,11 +24,16 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/authz"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
@@ -36,19 +41,22 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/tenancy"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // environmentRoles is a Scale workspace with a member of each role, against
-// real Postgres and real OpenFGA (model.fga), and the same members through an
-// app each connected with OAuth.
+// real Postgres and real OpenFGA (model.fga), a Developer's API key, and an app
+// that an Admin and a Developer each connected with OAuth.
 type environmentRoles struct {
 	st      *store.PGStore
 	pool    *pgxpool.Pool
+	kube    client.Client
 	srv     *Server
 	ws      string
 	callers map[string]core.Identity
-	// web is a service that a test places by hand.
-	web string
+	// web is a service, and db a Postgres with backups, that a test places by
+	// hand.
+	web, db string
 }
 
 func newEnvironmentRoles(t *testing.T) *environmentRoles {
@@ -86,13 +94,28 @@ func newEnvironmentRoles(t *testing.T) *environmentRoles {
 		f.callers[role+"'s connected app"] = app
 	}
 
+	db := conformDatabase(ids.New(ids.Postgres))
+	db.Labels = core.TenantLabels(f.ws)
+	db.Spec.Name, db.Spec.Plan, db.Status.BackupsEnabled = "orders", "basic-256mb", true
+	f.db = db.Name
+	f.kube = fakeClient(db, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "barmancloud.cnpg.io/v1", "kind": "ObjectStore",
+		"metadata": map[string]any{"name": "bex-tenant-postgres", "namespace": "default"},
+		"status": map[string]any{"serverRecoveryWindow": map[string]any{db.Name: map[string]any{
+			"firstRecoverabilityPoint": time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339),
+			"lastSuccessfulBackupTime": time.Now().Add(-24 * time.Hour).UTC().Format(time.RFC3339),
+		}}},
+	}})
+
 	resolver := tenancy.NewTenantService(f.st, roles)
+	keys := &creatorKeys{run: run, keys: map[string]apikeys.APIKey{}}
 	f.srv = withSchema(t, NewServer(&core.Base{
-		Client: fakeClient(), Namespace: "default",
+		Client: f.kube, Namespace: "default",
 		Authz: checker, Workspace: resolver, PlatformClients: coretest.PlatformClients{},
+		KeyCreators: keys, KeyGrants: resolver,
 	}, Deps{
 		Store: f.st, WorkspaceStore: f.st, MembersStore: f.st,
-		MembersGranter: roles, MembersRevoker: roles,
+		MembersGranter: roles, MembersRevoker: roles, APIKeys: keys, KeyBinder: resolver,
 		ProjectsStore: f.st, EnvironmentsStore: f.st, DeployStore: f.st, EventStore: f.st, AppPlacements: f.st,
 	}))
 	status, body := restAs(t, f.srv, f.callers["admin"], http.MethodPost, "/v1/services", fmt.Sprintf(
@@ -101,7 +124,26 @@ func newEnvironmentRoles(t *testing.T) *environmentRoles {
 		t.Fatalf("create the service: %d %v", status, body)
 	}
 	f.web = body["service"].(map[string]any)["id"].(string)
+	status, body = restAs(t, f.srv, f.callers["developer"], http.MethodPost, "/v1/api-keys", fmt.Sprintf(`{"name":"ci","ownerId":%q}`, f.ws))
+	if status != http.StatusCreated {
+		t.Fatalf("the Developer mints a key: %d %v", status, body)
+	}
+	f.callers["developer's API key"] = keyOf(body["id"].(string))
 	return f
+}
+
+// environment creates an environment with settings in the project.
+func (f *environmentRoles) environment(t *testing.T, projectID, name string, settings store.EnvironmentACLPatch) string {
+	t.Helper()
+	ctx := context.Background()
+	e, err := f.st.CreateEnvironment(ctx, projectID, f.ws, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.st.UpdateEnvironmentACL(ctx, e.ID, settings); err != nil {
+		t.Fatal(err)
+	}
+	return ids.EnvironmentPublicID(e.ID)
 }
 
 // The three surfaces' answers, reduced to: done (nil), refused for want of
@@ -171,14 +213,15 @@ func (f *environmentRoles) state(t *testing.T, environmentID string) environment
 	return s
 }
 
-// environmentKinds is the environments the matrix runs on. Only the last two
-// are a workspace Admin's to change.
+// environmentKinds is the environments the matrices run on. Only the protected
+// ones are a workspace Admin's to change.
 var environmentKinds = map[string]store.EnvironmentACLPatch{
 	"open":                       {},
 	"IP-restricted":              {IPAllowList: new([]core.IPAllowListEntry{{CIDRBlock: "10.0.0.0/8"}})},
 	"isolated":                   {NetworkIsolationEnabled: new(true), IPAllowList: new([]core.IPAllowListEntry{{CIDRBlock: "10.0.0.0/8"}})},
 	"protected":                  {ProtectedStatus: new(core.ProtectedStatusProtected), IPAllowList: new([]core.IPAllowListEntry{{CIDRBlock: "10.0.0.0/8"}})},
 	"protected, and open to all": {ProtectedStatus: new(core.ProtectedStatusProtected)},
+	"protected and isolated":     {ProtectedStatus: new(core.ProtectedStatusProtected), NetworkIsolationEnabled: new(true)},
 }
 
 // environmentWrite is one change of environment env, made on each surface.
@@ -321,25 +364,14 @@ func TestWhoChangesAnEnvironmentOnEverySurfaceE2E(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		environment := func(name string, settings store.EnvironmentACLPatch) string {
-			t.Helper()
-			e, err := f.st.CreateEnvironment(ctx, project.ID, f.ws, name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, _, err := f.st.UpdateEnvironmentACL(ctx, e.ID, settings); err != nil {
-				t.Fatal(err)
-			}
-			return ids.EnvironmentPublicID(e.ID)
-		}
-		home := environment("home", store.EnvironmentACLPatch{})
+		home := f.environment(t, project.ID, "home", store.EnvironmentACLPatch{})
 		n := 0
 		for change, write := range writes {
 			for surface, send := range write.on {
 				for caller, as := range f.callers {
 					t.Run(fmt.Sprintf("%s/%s/%s/%s", kind, change, surface, caller), func(t *testing.T) {
 						n++
-						env := environment(fmt.Sprintf("env %d", n), settings)
+						env := f.environment(t, project.ID, fmt.Sprintf("env %d", n), settings)
 						in := ""
 						if write.from != nil {
 							in = write.from(env, home)
@@ -354,7 +386,7 @@ func TestWhoChangesAnEnvironmentOnEverySurfaceE2E(t *testing.T) {
 						switch caller {
 						case "admin":
 							allowed = true
-						case "developer":
+						case "developer", "developer's API key":
 							allowed = !write.adminOnly && !strings.HasPrefix(kind, "protected")
 						case "admin's connected app", "developer's connected app":
 							allowed = write.connectedApp && kind == "open"
@@ -372,6 +404,111 @@ func TestWhoChangesAnEnvironmentOnEverySurfaceE2E(t *testing.T) {
 						}
 						if got := f.state(t, env); !reflect.DeepEqual(got, want) {
 							t.Errorf("it left %+v, want %+v", got, want)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// A recovery into another environment takes the database's data there, so on
+// every surface it asks what moving the database there asks (w6/512): a
+// Developer, in person or through their key, recovers out of and into any
+// unprotected environment, isolated or not, and an app connected with OAuth
+// neither when it restricts access. One that names no environment stays in the
+// source's, where that app may create too. A protected environment, isolated or
+// not, is an Admin's either way, and a refused recovery leaves no database.
+func TestWhoRecoversAPostgresIntoAnotherEnvironmentE2E(t *testing.T) {
+	f := newEnvironmentRoles(t)
+	ctx := context.Background()
+	project, err := f.st.CreateProject(ctx, f.ws, "stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := f.environment(t, project.ID, "home", store.EnvironmentACLPatch{})
+	arguments := func(more map[string]any, environmentID string) map[string]any {
+		if environmentID != "" {
+			more["environmentId"] = environmentID
+		}
+		return more
+	}
+	recoveries := map[string]func(t *testing.T, as core.Identity, to string) error{
+		"REST": func(t *testing.T, as core.Identity, to string) error {
+			return f.rest(t, as, http.MethodPost, "/v1/postgres/"+f.db+"/recovery", string(mustJSON(t, arguments(map[string]any{"restoreName": "restored"}, to))))
+		},
+		"REST, bex's own route": func(t *testing.T, as core.Identity, to string) error {
+			return f.rest(t, as, http.MethodPost, "/v1/postgres/"+f.db+"/recover", string(mustJSON(t, arguments(map[string]any{"name": "restored"}, to))))
+		},
+		"GraphQL": func(t *testing.T, as core.Identity, to string) error {
+			args := ""
+			for k, v := range arguments(map[string]any{}, to) {
+				args += ", " + k + ": " + printLiteral(v)
+			}
+			return f.gql(t, as, `recoverDatabase(id: %q, name: "restored"%s) { id }`, f.db, args)
+		},
+		"MCP": func(t *testing.T, as core.Identity, to string) error {
+			return f.mcp(t, as, "recover_postgres", arguments(map[string]any{"postgresId": f.db, "name": "restored"}, to))
+		},
+	}
+	// restored is the environment of each database but the source, which it
+	// deletes.
+	restored := func(t *testing.T) []string {
+		t.Helper()
+		var list appv1alpha1.DatabaseList
+		if err := f.kube.List(ctx, &list); err != nil {
+			t.Fatal(err)
+		}
+		in := []string{}
+		for _, db := range list.Items {
+			if db.Name == f.db {
+				continue
+			}
+			in = append(in, ids.EnvironmentPublicID(db.Labels[core.LabelEnvironment]))
+			if err := f.kube.Delete(ctx, &db); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return in
+	}
+	for kind, settings := range environmentKinds {
+		env := f.environment(t, project.ID, kind, settings)
+		for way, path := range map[string]struct{ from, to, lands string }{
+			"out of it":    {env, home, home},
+			"into it":      {home, env, env},
+			"and stays":    {env, "", env},
+			"from nowhere": {"", env, env},
+		} {
+			for surface, send := range recoveries {
+				for caller, as := range f.callers {
+					t.Run(fmt.Sprintf("%s/%s/%s/%s", kind, way, surface, caller), func(t *testing.T) {
+						var source appv1alpha1.Database
+						if err := f.kube.Get(ctx, client.ObjectKey{Namespace: "default", Name: f.db}, &source); err != nil {
+							t.Fatal(err)
+						}
+						core.SetLabel(&source, core.LabelEnvironment, ids.EnvironmentStorageID(path.from))
+						if err := f.kube.Update(ctx, &source); err != nil {
+							t.Fatal(err)
+						}
+						allowed := false
+						switch caller {
+						case "admin":
+							allowed = true
+						case "developer", "developer's API key":
+							allowed = !strings.HasPrefix(kind, "protected")
+						case "admin's connected app", "developer's connected app":
+							allowed = kind == "open" || path.to == "" && !strings.HasPrefix(kind, "protected")
+						}
+						err := send(t, as, path.to)
+						if allowed && err != nil || !allowed && !errors.Is(err, core.ErrForbidden) {
+							t.Errorf("the recovery = %v, want allowed %v", err, allowed)
+						}
+						want := []string{}
+						if allowed {
+							want = []string{path.lands}
+						}
+						if got := restored(t); !slices.Equal(got, want) {
+							t.Errorf("it left databases in %v, want %v", got, want)
 						}
 					})
 				}
@@ -432,7 +569,7 @@ func TestWhoCreatesARestrictedEnvironmentOnEverySurfaceE2E(t *testing.T) {
 					switch caller {
 					case "admin":
 						allowed = true
-					case "developer":
+					case "developer", "developer's API key":
 						allowed = !status && !isolated
 					case "admin's connected app", "developer's connected app":
 						allowed = len(settings) == 0
