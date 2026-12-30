@@ -24,7 +24,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -67,10 +66,12 @@ var budgetExemptions = []budgetExemption{
 	{"POST /v1/sandboxes/{id}/exec", func(r *http.Request) bool {
 		return r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/") && strings.HasSuffix(r.URL.Path, "/exec")
 	}},
-	// An MCP GET is the listening stream, held until the client leaves, as
+	// /mcp's GET is the listening stream, held until the client leaves, as
 	// Render's server holds it (mcpEndpoint.serveGetOrDelete, w37/m990).
-	{"GET {mcpEndpointPaths}", func(r *http.Request) bool {
-		return r.Method == http.MethodGet && slices.Contains(mcpEndpointPaths, r.URL.Path)
+	// /mcp/cloud-agents refuses a GET at once, as Devin's server does
+	// (admitDevinRequest, w37/091).
+	{"GET /mcp", func(r *http.Request) bool {
+		return r.Method == http.MethodGet && r.URL.Path == "/mcp"
 	}},
 }
 

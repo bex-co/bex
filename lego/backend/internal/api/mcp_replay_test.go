@@ -119,9 +119,14 @@ func mcpGoReplayServer(instructions string, tools []string, noWorkspace bool) ht
 // select_workspace, which /mcp/cloud-agents does not serve
 // (errNoWorkspaceCloudAgents, w37/084). Each message mcp-go answers a request
 // with, as JSON or on its stream, is an event of Devin's stream, with what
-// mcp-go's encoder escapes and Devin's does not as it is (w37/087).
+// mcp-go's encoder escapes and Devin's does not as it is (w37/087). A DELETE
+// ends no session there, as Devin's server has none to end (w37/091).
 func mcpGoAsDevin(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			answerDevinDelete(w, r.Header)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		var refusal *jsonrpc.Error
 		var result json.RawMessage
@@ -676,7 +681,8 @@ func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 			del.Header.Set(mcpSessionHeader, session)
 			del.Header.Set(mcpProtocolVersionHeader, "2025-06-18")
 			rec = httptest.NewRecorder()
-			if h.ServeHTTP(rec, del); rec.Code != http.StatusOK {
+			// mcp-go ends the session; Devin's server has none to end.
+			if h.ServeHTTP(rec, del); rec.Code != http.StatusOK && rec.Code != http.StatusMethodNotAllowed {
 				t.Fatalf("DELETE = %d %s", rec.Code, rec.Body.String())
 			}
 		}

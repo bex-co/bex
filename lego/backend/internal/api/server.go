@@ -2299,8 +2299,10 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	mux.Handle("/mcp", s.withRequestBudget(auth(rl(environmentBody(s.mcpHTTPHandler())))))
 	// The cloud-agents toolset (ADR094 D1): the same server, auth gate, rate
 	// limiter, workspace binding and scope gate, serving only the nine
-	// cloud-agent tools plus list_workspaces and list_repos.
-	mux.Handle(cloudAgentsMountPath, s.withRequestBudget(auth(rl(bodyLimit(s.mcpToolsetHTTPHandler(ToolsetCloudAgents))))))
+	// cloud-agent tools plus list_workspaces and list_repos. Its handler caps
+	// a body at Devin's 4 MiB itself, in that server's words, whatever
+	// BEX_MAX_BODY_BYTES says (admitDevinRequest, w37/091).
+	mux.Handle(cloudAgentsMountPath, s.withRequestBudget(auth(rl(s.mcpToolsetHTTPHandler(ToolsetCloudAgents)))))
 
 	// RFC 9728 protected-resource metadata (w4/m9): open by design — it's how an
 	// unauthenticated MCP client discovers the authorization server (the MCP

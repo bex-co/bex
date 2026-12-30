@@ -470,13 +470,11 @@ func TestMCPServedMethodsAreTheSDKs(t *testing.T) {
 // GET and DELETE answer what mcp-go v1.4.0 answers for Render's server
 // (w37/m990): a 2026-07-28 request is refused 405 with Allow: POST and
 // mcp-go's sentence, an unknown protocol version 400, and HEAD 200 and any
-// other method 404, on both endpoints.
+// other method 404, on /mcp. /mcp/cloud-agents answers Devin's instead
+// (TestMCPDevinMethodAnswers).
 func TestMCPGetAndDeleteRefusalsAreMCPGos(t *testing.T) {
 	srv := fullyWiredServer()
-	for path, h := range map[string]http.Handler{
-		"/mcp":               srv.mcpHTTPHandler(),
-		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
-	} {
+	for path, h := range map[string]http.Handler{"/mcp": srv.mcpHTTPHandler()} {
 		send := func(method, version string) *httptest.ResponseRecorder {
 			// A refusal answers at once. A GET that opens the listening
 			// stream instead is ended by this deadline, so the check below
@@ -523,7 +521,9 @@ func TestMCPGetAndDeleteRefusalsAreMCPGos(t *testing.T) {
 // OPTIONS on an MCP endpoint answers as Render's hosted server does
 // (mcp.render.com, 2026-12-27), whatever Origin and preflight headers it
 // carries: 401 with an empty body and the endpoint's challenge without a
-// credential, as a POST without one, and mcp-go's 404 with one. No answer
+// credential, as a POST without one, and mcp-go's 404 with one, where
+// /mcp/cloud-agents answers Devin's 405 for a method it does not serve
+// (w37/091). No answer
 // carries an Access-Control-* header, the allowed dashboard origin's included,
 // because render-mcp-server configures no CORS (w37/053); the discovery
 // documents' answers are TestProtectedResourceMetadataAnswersAsRenders'.
@@ -572,8 +572,12 @@ func TestMCPOptionsAnswersAsRendersServer(t *testing.T) {
 			noCORS(what+" without a credential", w)
 
 			w = request(h, http.MethodOptions, path, "", with(header, testToken))
-			if w.Code != http.StatusNotFound || w.Body.String() != "404 page not found\n" || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
-				t.Errorf("%s with a credential = %d %q (%s), want mcp-go's 404", what, w.Code, w.Body.String(), w.Header().Get("Content-Type"))
+			status, answer := http.StatusNotFound, "404 page not found\n"
+			if path == cloudAgentsMountPath {
+				status, answer = http.StatusMethodNotAllowed, "Method Not Allowed"
+			}
+			if w.Code != status || w.Body.String() != answer || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+				t.Errorf("%s with a credential = %d %q (%s), want %d %q", what, w.Code, w.Body.String(), w.Header().Get("Content-Type"), status, answer)
 			}
 			noCORS(what+" with a credential", w)
 		}
@@ -632,100 +636,99 @@ func TestMCPAnswersAreNoStore(t *testing.T) {
 	}
 }
 
-// The standalone GET opens Render's listening stream through every layer in
-// front of it: 200 text/event-stream, flushed at once, and held past the
-// request budget and the server's write timeout with nothing sent, until the
-// client leaves or bex-api shuts down, which ends it cleanly (w37/m990).
+// The standalone GET opens Render's listening stream on /mcp through every
+// layer in front of it: 200 text/event-stream, flushed at once, and held past
+// the request budget and the server's write timeout with nothing sent, until
+// the client leaves or bex-api shuts down, which ends it cleanly (w37/m990).
+// /mcp/cloud-agents holds none, as Devin's server holds none
+// (TestMCPDevinMethodAnswers).
 func TestMCPGetHoldsTheListeningStream(t *testing.T) {
-	for _, path := range []string{"/mcp", cloudAgentsMountPath} {
-		t.Run(strings.TrimPrefix(path, "/"), func(t *testing.T) {
-			goingAway := make(chan struct{})
-			srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
-			srv.HydraAdminURL = fakeHydraURL(t)
-			srv.OAuthIssuer = "https://auth.example.test"
-			srv.OAuthResource = "https://api.example.test"
-			srv.MCPGoingAway = goingAway
-			srv.requestBudget = 100 * time.Millisecond
-			reg := prometheus.NewRegistry()
-			metrics := NewOriginMetrics(reg)
-			srv.OriginMetrics = metrics
-			handler, err := srv.Handler()
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Parallel()
-			returned := make(chan struct{}, 2)
-			ts := httptest.NewUnstartedServer(metrics.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				handler.ServeHTTP(w, r)
-				returned <- struct{}{}
-			})))
-			ts.Config.WriteTimeout = 200 * time.Millisecond
-			ts.Start()
-			t.Cleanup(ts.Close)
+	const path = "/mcp"
+	goingAway := make(chan struct{})
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.OAuthIssuer = "https://auth.example.test"
+	srv.OAuthResource = "https://api.example.test"
+	srv.MCPGoingAway = goingAway
+	srv.requestBudget = 100 * time.Millisecond
+	reg := prometheus.NewRegistry()
+	metrics := NewOriginMetrics(reg)
+	srv.OriginMetrics = metrics
+	handler, err := srv.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Parallel()
+	returned := make(chan struct{}, 2)
+	ts := httptest.NewUnstartedServer(metrics.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r)
+		returned <- struct{}{}
+	})))
+	ts.Config.WriteTimeout = 200 * time.Millisecond
+	ts.Start()
+	t.Cleanup(ts.Close)
 
-			open := func(ctx context.Context) (*http.Response, chan error) {
-				t.Helper()
-				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+path, nil)
-				req.Header.Set("Authorization", "Bearer "+testToken)
-				req.Header.Set("Accept", "text/event-stream")
-				req.Header.Set("Accept-Encoding", "gzip")
-				req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
-				req.Header.Set(mcpSessionHeader, newMCPSessionID())
-				resp, err := ts.Client().Do(req)
-				if err != nil {
-					t.Fatalf("GET %s: %v", path, err)
-				}
-				if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" ||
-					resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("Content-Encoding") != "" {
-					t.Fatalf("GET %s = %d %v, want 200 text/event-stream, no-store, not compressed", path, resp.StatusCode, resp.Header)
-				}
-				ended := make(chan error, 1)
-				go func() {
-					body, err := io.ReadAll(resp.Body)
-					if err == nil && len(body) > 0 {
-						err = fmt.Errorf("the stream sent %q", body)
-					}
-					ended <- err
-				}()
-				return resp, ended
+	open := func(ctx context.Context) (*http.Response, chan error) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+path, nil)
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		req.Header.Set("Accept", "text/event-stream")
+		req.Header.Set("Accept-Encoding", "gzip")
+		req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+		req.Header.Set(mcpSessionHeader, newMCPSessionID())
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" ||
+			resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("Content-Encoding") != "" {
+			t.Fatalf("GET %s = %d %v, want 200 text/event-stream, no-store, not compressed", path, resp.StatusCode, resp.Header)
+		}
+		ended := make(chan error, 1)
+		go func() {
+			body, err := io.ReadAll(resp.Body)
+			if err == nil && len(body) > 0 {
+				err = fmt.Errorf("the stream sent %q", body)
 			}
+			ended <- err
+		}()
+		return resp, ended
+	}
 
-			ctx, leave := context.WithCancel(context.Background())
-			defer leave()
-			resp, ended := open(ctx)
-			defer resp.Body.Close()
-			select {
-			case err := <-ended:
-				t.Fatalf("the stream ended before the client left: %v", err)
-			case <-time.After(time.Second):
-			}
-			leave()
-			select {
-			case <-returned:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the handler still holds the stream after the client left")
-			}
-			if held := srv.mcpListens.Held(); held != 0 {
-				t.Fatalf("%d leases held once the client left, want 0", held)
-			}
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	resp, ended := open(ctx)
+	defer resp.Body.Close()
+	select {
+	case err := <-ended:
+		t.Fatalf("the stream ended before the client left: %v", err)
+	case <-time.After(time.Second):
+	}
+	leave()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler still holds the stream after the client left")
+	}
+	if held := srv.mcpListens.Held(); held != 0 {
+		t.Fatalf("%d leases held once the client left, want 0", held)
+	}
 
-			// Past the write timeout, so its end is written after it.
-			resp, ended = open(context.Background())
-			defer resp.Body.Close()
-			time.Sleep(3 * ts.Config.WriteTimeout)
-			close(goingAway)
-			select {
-			case err := <-ended:
-				if err != nil {
-					t.Fatalf("shutdown ended the stream with %v, want a clean end", err)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("shutdown did not end the stream")
-			}
-			<-returned
-			if held := srv.mcpListens.Held(); held != 0 {
-				t.Fatalf("%d leases held after shutdown, want 0", held)
-			}
-		})
+	// Past the write timeout, so its end is written after it.
+	resp, ended = open(context.Background())
+	defer resp.Body.Close()
+	time.Sleep(3 * ts.Config.WriteTimeout)
+	close(goingAway)
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatalf("shutdown ended the stream with %v, want a clean end", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown did not end the stream")
+	}
+	<-returned
+	if held := srv.mcpListens.Held(); held != 0 {
+		t.Fatalf("%d leases held after shutdown, want 0", held)
 	}
 }

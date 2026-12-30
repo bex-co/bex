@@ -18,13 +18,20 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // devinHeaderAnswer is a row of testdata/devin_mcp_header_answers.json: a
@@ -200,6 +207,160 @@ func TestMCPDevinHeaderBytes(t *testing.T) {
 		h.ServeHTTP(rec, r)
 		if rec.Code != c.status {
 			t.Errorf("Content-Type %q, Accept %q = %d %q, want Devin's %d", c.contentType, c.accept, rec.Code, rec.Body.String(), c.status)
+		}
+	}
+}
+
+// /mcp/cloud-agents answers a request by its method as Devin's server
+// answered it live on mcp.deepwiki.com, with no token, on 2026-12-30
+// (w37/091). Its route serves POST and DELETE alone: GET, HEAD, PUT, PATCH
+// and OPTIONS each answer 405 text/plain "Method Not Allowed", Allow naming
+// the two in either order, whatever their headers (a HEAD's words dropped on
+// the wire). A DELETE ends no session:
+// one in a protocol version outside the four the handshake reaches answers
+// its 2026-07-28 entry's 405 with Allow: POST and no body, and any other its
+// handshake transport's 405 -32600, with or without a session, an Accept or a
+// body. Neither holds a stream or issues a session.
+func TestMCPDevinMethodAnswers(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	h := srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)
+	const (
+		terminate = `{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Method Not Allowed: Session termination not supported"}}`
+		sse       = "text/event-stream"
+	)
+	headers := [][][2]string{
+		nil,
+		{{"Accept", sse}, {mcpProtocolVersionHeader, "2025-06-18"}, {mcpSessionHeader, newMCPSessionID()}},
+		{{"Accept", sse}, {mcpProtocolVersionHeader, "2026-07-28"}},
+		{{"Accept", ""}, {mcpProtocolVersionHeader, "2025-01-01"}},
+		{{"Accept", sse}, {"Last-Event-ID", "3"}},
+		{{"Accept", "application/json, text/event-stream"}},
+	}
+	type answer struct {
+		status                   int
+		contentType, allow, body string
+	}
+	check := func(what string, r *http.Request, want answer) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second) // a held stream ends here
+		defer cancel()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r.WithContext(ctx))
+		allow := rec.Header().Get("Allow")
+		if allow == "DELETE, POST" { // Devin's route names them in either order
+			allow = "POST, DELETE"
+		}
+		if rec.Code != want.status || strings.Join(rec.Header()["Content-Type"], ",") != want.contentType || allow != want.allow ||
+			rec.Body.String() != want.body || rec.Header().Get(mcpSessionHeader) != "" {
+			t.Errorf("%s = %d %q Allow %q %q (session %q), want Devin's %d %q Allow %q %q", what, rec.Code, rec.Header()["Content-Type"], rec.Header().Get("Allow"),
+				rec.Body.String(), rec.Header().Get(mcpSessionHeader), want.status, want.contentType, want.allow, want.body)
+		}
+	}
+	notAllowed := answer{http.StatusMethodNotAllowed, "text/plain; charset=utf-8", "POST, DELETE", "Method Not Allowed"}
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut, http.MethodPatch, http.MethodOptions} {
+		for _, header := range headers {
+			r := devinHeaderAnswer{Header: header}.request(t, "")
+			r.Method = method
+			check(fmt.Sprintf("%s %v", method, header), r, notAllowed)
+		}
+	}
+
+	handshake := answer{http.StatusMethodNotAllowed, "application/json", "", terminate}
+	modern := answer{http.StatusMethodNotAllowed, "", http.MethodPost, ""}
+	for _, c := range []struct {
+		header [][2]string
+		body   string
+		want   answer
+	}{
+		{nil, "", handshake},
+		{[][2]string{{mcpProtocolVersionHeader, "2025-06-18"}}, "", handshake},
+		{[][2]string{{mcpProtocolVersionHeader, "2025-11-25"}, {mcpSessionHeader, "abc"}}, "", handshake},
+		{[][2]string{{mcpSessionHeader, newMCPSessionID()}}, "", handshake},
+		{[][2]string{{"Content-Type", "text/plain"}}, "x", handshake},
+		{[][2]string{{mcpProtocolVersionHeader, "2026-07-28"}}, "", modern},
+		{[][2]string{{mcpProtocolVersionHeader, "2025-01-01"}}, "", modern},
+		{[][2]string{{mcpProtocolVersionHeader, ""}}, "", modern},
+		{[][2]string{{mcpProtocolVersionHeader, "2026-07-28"}, {"Accept", "application/json, text/event-stream"}}, "", modern},
+	} {
+		r := devinHeaderAnswer{Header: c.header, Body: c.body}.request(t, "")
+		r.Method = http.MethodDelete
+		check(fmt.Sprintf("DELETE %v %q", c.header, c.body), r, c.want)
+	}
+}
+
+// /mcp/cloud-agents reads at most 4 MiB of a POST's or a DELETE's body, as
+// Devin's server did live on mcp.deepwiki.com on 2026-12-30 (w37/091), behind
+// bex-api's own auth gate and whatever BEX_MAX_BODY_BYTES says: 4,194,304
+// bytes are served, and one more answers 413 "Request body too large" with no
+// content type, by its Content-Length or as it runs over, before the
+// Content-Type or the protocol version is read and before a DELETE's answer.
+// A GET or a PUT that carries one answers the route's 405 instead.
+func TestMCPDevinBodyCap(t *testing.T) {
+	ping := func(size int) string {
+		const head, tail = `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":"`, `"}}`
+		return head + strings.Repeat("a", size-len(head)-len(tail)) + tail
+	}
+	atCap, overCap := ping(devinMaxBodyBytes), ping(devinMaxBodyBytes+1)
+	for _, global := range []int64{2 << 20, 0, 8 << 20} {
+		srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+		srv.HydraAdminURL = fakeHydraURL(t)
+		srv.MaxBodyBytes = global
+		h := buildHandler(t, srv)
+		send := func(method, body string, header map[string]string, chunked bool) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(method, cloudAgentsMountPath, strings.NewReader(body))
+			if chunked {
+				r.Body, r.ContentLength = io.NopCloser(strings.NewReader(body)), -1
+			}
+			r.Header.Set("Authorization", "Bearer "+testToken)
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Accept", "application/json, text/event-stream")
+			r.Header.Set(mcpProtocolVersionHeader, "2025-06-18")
+			r.Header.Set(mcpSessionHeader, newMCPSessionID())
+			for name, value := range header {
+				r.Header.Set(name, value)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r)
+			return rec
+		}
+		what := func(method string, size int, how string) string {
+			return fmt.Sprintf("%s of %d bytes %s with BEX_MAX_BODY_BYTES %d", method, size, how, global)
+		}
+		for _, how := range []string{"by its length", "chunked"} {
+			chunked := how == "chunked"
+			if rec := send(http.MethodPost, atCap, nil, chunked); devinHeaderAnswered(rec, devinHeaderAnswer{Status: http.StatusOK, Answer: `{"jsonrpc":"2.0","id":1,"result":{}}`}) != "" {
+				t.Errorf("%s = %d %q, want it served", what("POST", len(atCap), how), rec.Code, rec.Body.String())
+			}
+			for name, header := range map[string]map[string]string{
+				"":                    nil,
+				"as text/plain":       {"Content-Type": "text/plain"},
+				"in 2026-07-28":       {mcpProtocolVersionHeader: "2026-07-28"},
+				"accepting text only": {"Accept": "text/plain"},
+			} {
+				for _, method := range []string{http.MethodPost, http.MethodDelete} {
+					rec := send(method, overCap, header, chunked)
+					if rec.Code != http.StatusRequestEntityTooLarge || rec.Header()["Content-Type"] != nil || rec.Body.String() != devinBodyTooLarge {
+						t.Errorf("%s %s = %d %q %q, want Devin's 413", what(method, len(overCap), how), name, rec.Code, rec.Header()["Content-Type"], rec.Body.String())
+					}
+				}
+			}
+			if rec := send(http.MethodDelete, atCap, nil, chunked); rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Content-Type") != "application/json" {
+				t.Errorf("%s = %d %q, want Devin's 405", what("DELETE", len(atCap), how), rec.Code, rec.Body.String())
+			}
+			for _, method := range []string{http.MethodGet, http.MethodPut} {
+				if rec := send(method, overCap, nil, chunked); rec.Code != http.StatusMethodNotAllowed || rec.Body.String() != "Method Not Allowed" {
+					t.Errorf("%s = %d %q, want the route's 405", what(method, len(overCap), how), rec.Code, rec.Body.String())
+				}
+			}
+		}
+		// A length past the cap is refused before a byte is read.
+		r := httptest.NewRequest(http.MethodPost, cloudAgentsMountPath, errReader{errors.New("the body was read")})
+		r.ContentLength = devinMaxBodyBytes + 1
+		r.Header.Set("Authorization", "Bearer "+testToken)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusRequestEntityTooLarge || rec.Body.String() != devinBodyTooLarge {
+			t.Errorf("a POST whose Content-Length is %d, with BEX_MAX_BODY_BYTES %d = %d %q, want Devin's 413", r.ContentLength, global, rec.Code, rec.Body.String())
 		}
 	}
 }

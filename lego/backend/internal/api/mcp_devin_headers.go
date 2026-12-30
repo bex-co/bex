@@ -19,6 +19,7 @@ package api
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -89,7 +90,7 @@ func routeDevinPost(w http.ResponseWriter, h http.Header, body []byte) (devinRou
 		writeDevinBare(w, http.StatusBadRequest, "Invalid Content-Type header")
 		return devinAnswered, nil
 	}
-	if version, ok := devinHeader(h, mcpProtocolVersionHeader); ok && !slices.Contains(devinHandshakeVersions, version) {
+	if devinModernEra(h) {
 		if message, serves := answerDevinModern(w, h, body); serves {
 			return devinModern, message
 		}
@@ -105,6 +106,82 @@ func routeDevinPost(w http.ResponseWriter, h http.Header, body []byte) (devinRou
 		return devinAnswered, nil
 	}
 	return devinTransport, nil
+}
+
+// How Devin's MCP server answers a request by its method and its size, which
+// /mcp/cloud-agents follows ahead of everything else it reads (w37/091, read
+// live on mcp.deepwiki.com, with no token, on 2026-12-30). It offers no
+// listening stream and no session to end:
+//
+//   - Its route serves POST and DELETE alone. Any other method, GET and HEAD
+//     among them, whatever its headers, answers 405 text/plain "Method Not
+//     Allowed" with Allow naming the two (Starlette's Route, in either order).
+//   - Its session manager reads no more than 4 MiB of a POST's or a DELETE's
+//     body (server/transport_security.py RequestBodyLimitMiddleware,
+//     DEFAULT_MAX_REQUEST_BODY_SIZE): a Content-Length past it, or a body that
+//     runs past it, answers 413 "Request body too large" in plain words with
+//     no content type, before any header is read.
+//   - Then a DELETE goes where a POST would by its Mcp-Protocol-Version
+//     header. Its 2026-07-28 entry answers 405 with Allow: POST and no body,
+//     and its stateless handshake transport, with no session to end, 405
+//     -32600 "Method Not Allowed: Session termination not supported" with id
+//     null, whatever the session, the Accept and the body.
+const (
+	devinMaxBodyBytes = 4 << 20
+	devinBodyTooLarge = "Request body too large"
+)
+
+// admitDevinRequest answers a request Devin's server answers by its method
+// or by its declared length, and caps the body it reads next at
+// devinMaxBodyBytes (devinBodyRanOver). It reports whether the request goes
+// on.
+func admitDevinRequest(w http.ResponseWriter, r *http.Request) bool {
+	switch {
+	case r.Method != http.MethodPost && r.Method != http.MethodDelete:
+		h := w.Header()
+		h.Set("Allow", "POST, DELETE")
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		h.Set("Content-Length", strconv.Itoa(len(http.StatusText(http.StatusMethodNotAllowed))))
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_, _ = w.Write([]byte(http.StatusText(http.StatusMethodNotAllowed)))
+		return false
+	case r.ContentLength > devinMaxBodyBytes:
+		writeDevinBare(w, http.StatusRequestEntityTooLarge, devinBodyTooLarge)
+		return false
+	}
+	if r.Body == nil {
+		r.Body = http.NoBody
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, devinMaxBodyBytes)
+	return true
+}
+
+// devinBodyRanOver answers a body that ran past devinMaxBodyBytes, as err
+// says when admitDevinRequest's cap stopped its read.
+func devinBodyRanOver(w http.ResponseWriter, err error) bool {
+	if _, over := errors.AsType[*http.MaxBytesError](err); !over {
+		return false
+	}
+	writeDevinBare(w, http.StatusRequestEntityTooLarge, devinBodyTooLarge)
+	return true
+}
+
+// answerDevinDelete answers a DELETE whose body Devin's server has read.
+func answerDevinDelete(w http.ResponseWriter, h http.Header) {
+	if devinModernEra(h) {
+		w.Header().Set("Allow", http.MethodPost)
+		writeDevinBare(w, http.StatusMethodNotAllowed, "")
+		return
+	}
+	writeDevinRefusal(w, http.StatusMethodNotAllowed, jsonrpc.CodeInvalidRequest, "Method Not Allowed: Session termination not supported")
+}
+
+// devinModernEra reports a request Devin's session manager routes to its
+// 2026-07-28 entry: one whose first Mcp-Protocol-Version header names none of
+// the versions the handshake reaches, an empty one included.
+func devinModernEra(h http.Header) bool {
+	version, ok := devinHeader(h, mcpProtocolVersionHeader)
+	return ok && !slices.Contains(devinHandshakeVersions, version)
 }
 
 // devinHeader is the first value of a header, as Starlette's headers.get

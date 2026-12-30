@@ -38,10 +38,10 @@ func mcpListen(path string) *http.Request {
 	return r
 }
 
-// One subject holds at most 100 MCP listening streams, on /mcp and
-// /mcp/cloud-agents together, a workspace 500 and the replicas 1,000. The GET
-// past a cap is refused 429 with Retry-After, and a closed stream's lease goes
-// to the next one.
+// One subject holds at most 100 MCP listening streams on /mcp, a workspace
+// 500 and the replicas 1,000. The GET past a cap is refused 429 with
+// Retry-After, and a closed stream's lease goes to the next one.
+// /mcp/cloud-agents holds none since w37/091.
 func TestMCPListeningStreamCaps(t *testing.T) {
 	workspaces, people := coretest.StreamCapsShape(DefaultMCPListenCaps)
 	members := coretest.Members{}
@@ -51,13 +51,11 @@ func TestMCPListeningStreamCaps(t *testing.T) {
 		}
 	}
 	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default", Workspace: members}, Deps{})
-	mounts := []http.Handler{srv.mcpHTTPHandler(), srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)}
-	opened := 0
+	h := srv.mcpHTTPHandler()
 	coretest.CheckStreamCaps(t, DefaultMCPListenCaps, func(w, p int) (int, http.Header, func()) {
-		opened++
-		r := mcpListen(mcpEndpointPaths[opened%len(mounts)])
+		r := mcpListen("/mcp")
 		r = r.WithContext(core.WithIdentity(r.Context(), core.Identity{Subject: fmt.Sprintf("mcp-%02d-%d", w, p), Method: core.MethodOAuth2}))
-		return coretest.OpenStream(t, mounts[opened%len(mounts)], r)
+		return coretest.OpenStream(t, h, r)
 	})
 }
 
@@ -109,14 +107,10 @@ func TestEveryBudgetExemptRouteIsBounded(t *testing.T) {
 				return httptest.NewRequest(http.MethodGet, "/v1/blueprints/blp-exempt/syncs/subscribe?ownerId=tea-exempt", nil)
 			})
 		},
-		"GET {mcpEndpointPaths}": func(t *testing.T) {
-			for _, path := range mcpEndpointPaths {
-				t.Run(path, func(t *testing.T) {
-					srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
-					srv.MCPListenCaps = core.StreamCaps{Max: 10, PerSubject: 2, PerWorkspace: 5}
-					proveLeased(t, srv, 2, func() *http.Request { return mcpListen(path) })
-				})
-			}
+		"GET /mcp": func(t *testing.T) {
+			srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+			srv.MCPListenCaps = core.StreamCaps{Max: 10, PerSubject: 2, PerWorkspace: 5}
+			proveLeased(t, srv, 2, func() *http.Request { return mcpListen("/mcp") })
 		},
 	}
 	for _, e := range budgetExemptions {

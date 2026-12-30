@@ -53,7 +53,9 @@ import (
 // answers it as JSON when its answer comes before any notification, as
 // mcp-go does. Every other request is answered as JSON. /mcp/cloud-agents
 // answers every request on Devin's event stream instead (devinAnswerWriter,
-// w37/087).
+// w37/087). It serves POST and DELETE alone, and reads no more than 4 MiB of
+// a body, as Devin's server does (admitDevinRequest, w37/091), so it holds no
+// listening stream and has no session to end.
 //
 // The SDK's event stream answered tools/list's 700 KB uncompressed: withGzip
 // never compresses text/event-stream, and the SDK's no-transform kept
@@ -78,12 +80,16 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 	stream := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, StreamKeepAlive: -1})
 	single := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodPost:
-		case http.MethodGet, http.MethodDelete:
+		switch {
+		case at.path == cloudAgentsMountPath:
+			if !admitDevinRequest(w, r) {
+				return
+			}
+		case r.Method == http.MethodPost:
+		case r.Method == http.MethodGet, r.Method == http.MethodDelete:
 			at.serveGetOrDelete(w, r)
 			return
-		case http.MethodHead:
+		case r.Method == http.MethodHead:
 			w.WriteHeader(http.StatusOK)
 			return
 		default:
@@ -96,10 +102,17 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 		}
 		body, err := io.ReadAll(r.Body)
 		_ = r.Body.Close()
+		if devinBodyRanOver(w, err) {
+			return
+		}
 		if err != nil {
 			// Let the SDK meet the same read error it always did.
 			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), errReader{err}))
 			stream.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodDelete { // only /mcp/cloud-agents reads one
+			answerDevinDelete(w, r.Header)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -156,15 +169,15 @@ type mcpEndpoint struct {
 	devinPing   time.Duration
 }
 
-// DefaultMCPListenCaps bound the held MCP GET streams. A client holds one for
-// each session it runs, so one subject's 100 is a hundred agents at once on one
-// login or key, and a workspace's 500 leaves the other half of the total to
-// everyone else. Past a cap the GET is refused and the client goes on over
-// POST, as with a server that offers no listening stream: the go-sdk,
-// TypeScript, Python and Rust clients all read a refused GET so. 1,000 across
-// the replicas is at most a quarter of one replica's memory: a stream costs
-// about 36 KiB and two goroutines, and 122 KiB with its request's headers at
-// the listener's bound.
+// DefaultMCPListenCaps bound the held MCP GET streams, which /mcp alone holds
+// since w37/091. A client holds one for each session it runs, so one
+// subject's 100 is a hundred agents at once on one login or key, and a
+// workspace's 500 leaves the other half of the total to everyone else. Past a
+// cap the GET is refused and the client goes on over POST, as with a server
+// that offers no listening stream: the go-sdk, TypeScript, Python and Rust
+// clients all read a refused GET so. 1,000 across the replicas is at most a
+// quarter of one replica's memory: a stream costs about 36 KiB and two
+// goroutines, and 122 KiB with its request's headers at the listener's bound.
 var DefaultMCPListenCaps = core.StreamCaps{Max: 1000, PerSubject: 100, PerWorkspace: 500}
 
 const mcpListenRefusal = "too many active MCP listening streams"
@@ -172,7 +185,7 @@ const mcpListenRefusal = "too many active MCP listening streams"
 // mcpEndpointPaths are the streamable-HTTP MCP mounts (server.go).
 var mcpEndpointPaths = []string{"/mcp", cloudAgentsMountPath}
 
-// serveGetOrDelete answers GET and DELETE as mark3labs/mcp-go v1.4.0's
+// serveGetOrDelete answers /mcp's GET and DELETE as mark3labs/mcp-go v1.4.0's
 // handleGet and handleDelete answer them for Render's server
 // (server/streamable_http.go:1044 and :1254), where the go-sdk's stateless
 // handler answered 405 (w37/m990). A request in the 2026-07-28 protocol, which
