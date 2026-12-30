@@ -45,6 +45,12 @@ import (
 // an Upgrade. Connection does not count against the 256 header fields, and an
 // Upgrade does; a cut-short escape beside one gets the 400 of Render's proxy; and
 // an HTTP/1.0 connection is kept after such an answer with a length. bex.58 with the plugin before it fails each of these.
+//
+// w8-routine/580: the app is offered no extension, reads Go's User-Agent where
+// the client names none and the caller's own X-Request-Start or none; the lines
+// of a Cookie reach any app as one; and more than 500 fields read as more than
+// 256 do. bex.63 with the plugin before it fails each of these.
+//
 // Opt-in: needs Docker.
 func TestWebSocketAnswerOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -61,6 +67,70 @@ func TestWebSocketAnswerOnTheDeployedTraefik(t *testing.T) {
 	t.Run("a client whose handshake is none", e.testBadHandshake)
 	t.Run("an answer that is no 101", e.testAnswers)
 	t.Run("an HTTP/1.0 connection, and the count of fields", e.testKeptAndCounted)
+	t.Run("what the app reads", e.testAsked)
+	t.Run("more fields than the server keeps", e.testManyFields)
+}
+
+// testAsked reads what the app reads of the fields Render's edge changes on a
+// WebSocket's handshake, and of the same to another protocol and to none.
+func (e *webSocketEdge) testAsked(t *testing.T) {
+	const offer, stamp = "Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits", "X-Request-Start: t=1"
+	read := func(target string, fields ...string) http.Header {
+		// By hand: unreadRequest names a User-Agent.
+		request := "GET " + target + " HTTP/1.1\r\nHost: probe.onbex.co\r\nConnection: close\r\n" + strings.Join(fields, "\r\n") + "\r\n\r\n"
+		answer, _ := rawExchange(t, e.listener.addr, true, request)
+		_, _, _, body := rawAnswerParts(answer)
+		var app webSocketAsked
+		if err := json.Unmarshal([]byte(body), &app); err != nil {
+			t.Fatalf("%q: %q, %v", fields, answer, err)
+		}
+		return app.Header
+	}
+	for _, row := range []struct {
+		upgrade, agent string
+		fields         []string
+		offer, stamp   string // what the app reads; "edge" for a time of the edge's
+	}{
+		{"websocket", "Go-http-client/1.1", nil, "", ""},
+		{"websocket", "mine", []string{"User-Agent: mine", offer, stamp}, "", "t=1"},
+		{"WebSocket", "Go-http-client/1.1", []string{"User-Agent:", offer}, "", ""},
+		{"foo", "", []string{offer, stamp}, "permessage-deflate; client_max_window_bits", "edge"},
+		{"", "", []string{offer, stamp}, "permessage-deflate; client_max_window_bits", "edge"},
+	} {
+		fields := append([]string{"Cookie: a=b", "cookie: c=d"}, row.fields...)
+		if row.upgrade != "" {
+			fields = append(fields, "Upgrade: "+row.upgrade)
+		}
+		app := read("/seen", fields...)
+		got := app.Get("X-Request-Start")
+		if len(got) == 16 {
+			got = "edge"
+		}
+		if app.Get("Sec-WebSocket-Extensions") != row.offer || app.Get("User-Agent") != row.agent || got != row.stamp || !slices.Equal(app["Cookie"], []string{"a=b; c=d"}) {
+			t.Errorf("Upgrade %q with %q: the app read %q; want the extensions %q, the User-Agent %q, the X-Request-Start %q and one Cookie",
+				row.upgrade, row.fields, app, row.offer, row.agent, row.stamp)
+		}
+	}
+}
+
+func (e *webSocketEdge) testManyFields(t *testing.T) {
+	next := unreadRequest("GET /next HTTP/1.1", "Connection: close")
+	for _, row := range []struct {
+		line   string
+		n      int
+		status int
+	}{
+		{"X-H: v", 520, http.StatusBadRequest},
+		{"X-H: v", 2500, http.StatusBadRequest},
+		{"Connection: x", 520, http.StatusOK},
+		{"TE: x", 520, http.StatusOK},
+		{"Cookie: a=b", 520, http.StatusOK},
+	} {
+		answers := unreadExchange(t, e.listener, unreadRequest("GET /long HTTP/1.1", slices.Repeat([]string{row.line}, row.n)...)+next)
+		if len(answers) != 2 || answers[0].StatusCode != row.status || answers[1].StatusCode != http.StatusOK {
+			t.Errorf("%d lines of %q: %+v; want %d on a kept connection", row.n, row.line, answers, row.status)
+		}
+	}
 }
 
 // webSocketNonce is RFC 6455's own example of a client's Sec-WebSocket-Key.

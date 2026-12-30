@@ -206,3 +206,50 @@ func TestRequestStart(t *testing.T) {
 		}
 	}
 }
+
+// w8-routine/580: a WebSocket's handshake reaches the app with the caller's own
+// X-Request-Start, each line of it, or with none, a held body's too, as from
+// Render's edge (captured 2026-12-30). One to another protocol is stamped.
+func TestWebSocketIsNotStamped(t *testing.T) {
+	for _, tc := range []struct {
+		name, upgrade, body string
+		sent, want          []string // want nil: the edge's own
+	}{
+		{"none", "websocket", "", nil, []string{}},
+		{"the caller's", "websocket", "", []string{"t=1"}, []string{"t=1"}},
+		{"two lines", "websocket", "", []string{"1", "2"}, []string{"1", "2"}},
+		{"none beside a body", "websocket", "abc", nil, []string{}},
+		{"the caller's beside a body", "websocket", "abc", []string{"1"}, []string{"1"}},
+		{"another protocol", "foo", "", []string{"1"}, nil},
+		{"another protocol beside a body", "foo", "abc", []string{"1"}, nil},
+	} {
+		var seen []string
+		held, err := New(context.Background(), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			seen = r.Header.Values("X-Request-Start")
+			if r.Header.Get("X_Request_Start") != "" {
+				t.Errorf("%s: the app read an X_Request_Start", tc.name)
+			}
+		}), &Config{HTTPSRedirect: true}, "https")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := New(context.Background(), held, CreateConfig(), "client-ip-headers")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "https://web.onbex.co/", strings.NewReader(tc.body))
+		r.RemoteAddr = "198.51.100.20:1"
+		r.Header = http.Header{"Connection": {"Upgrade"}, "Upgrade": {tc.upgrade}, "X_request_start": {"0"}}
+		if tc.sent != nil {
+			r.Header["X-Request-Start"] = tc.sent
+		}
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		if tc.want == nil {
+			if len(seen) != 1 || len(seen[0]) != 16 {
+				t.Errorf("%s: X-Request-Start %q, want the edge's", tc.name, seen)
+			}
+		} else if strings.Join(seen, "|") != strings.Join(tc.want, "|") {
+			t.Errorf("%s: X-Request-Start %q, want %q", tc.name, seen, tc.want)
+		}
+	}
+}

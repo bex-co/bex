@@ -704,6 +704,39 @@ func TestStaticSitePutRedirectVariesByEncoding(t *testing.T) {
 	}
 }
 
+// w8-routine/580: a static site's redirect of a request with an Upgrade does not
+// vary by encoding, and names its length to every HEAD, as Render's CDN reads no
+// such request (captured 2026-12-30 on vue.onrender.com and wc3v.onrender.com).
+func TestStaticSiteRedirectToAnUpgrade(t *testing.T) {
+	staticRedirects = newRedirectMarks()
+	config := &Config{HTTPSRedirect: true, StaticSite: true}
+	for i, tc := range []struct {
+		method, upgrade string
+		status, vary    string
+		length          bool
+	}{
+		{http.MethodGet, "websocket", "BYPASS", "", false},
+		{http.MethodHead, "foo", "BYPASS", "", true},
+		{http.MethodHead, "", "BYPASS", "accept-encoding", true}, // the first the CDN reads
+		{http.MethodHead, "", "BYPASS", "accept-encoding", false},
+		{http.MethodHead, "foo", "BYPASS", "", true},
+		{http.MethodPut, "foo", "DYNAMIC", "", false},
+		{http.MethodPut, "", "DYNAMIC", "accept-encoding", false},
+	} {
+		r := httptest.NewRequest(tc.method, "http://upgrade.example.com/a", nil)
+		if tc.upgrade != "" {
+			r.Header.Set("Connection", "Upgrade")
+			r.Header.Set("Upgrade", tc.upgrade)
+		}
+		rec, passed := serveRedirectWith(t, config, r)
+		h := rec.Header()
+		if passed || rec.Code/100 != 3 || h.Get("Cf-Cache-Status") != tc.status || h.Get("Vary") != tc.vary || (h.Get("Content-Length") != "") != tc.length {
+			t.Errorf("#%d %s, Upgrade %q: passed %v, %d %v; want a redirect reading %s with Vary %q, its length named %v",
+				i, tc.method, tc.upgrade, passed, rec.Code, h, tc.status, tc.vary, tc.length)
+		}
+	}
+}
+
 // w8-routine/m997: Render's edge reads a request's body before its
 // redirect, so a client that waits to send it (Expect: 100-continue) reads
 // "100 Continue" first and the 307 once the body is sent, on a connection

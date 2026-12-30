@@ -633,6 +633,7 @@ func TestTooManyHeaderFieldsAreRefused(t *testing.T) {
 		{"255 to a static site", "https://site.onbex.co/", headerFields(254), []*Config{staticRedirect, marker}, false, nil},
 		{"255 to a static site, an Upgrade among them, and Connection", "https://site.onbex.co/", withUpgrade(headerFields(253)), []*Config{staticRedirect, marker}, false, nil},
 		{"256 to a static site", "https://site.onbex.co/", headerFields(255), []*Config{staticRedirect, marker}, false, static},
+		{"256 to a static site, an Upgrade among them", "https://site.onbex.co/", withUpgrade(headerFields(254)), []*Config{staticRedirect, marker}, false, web},
 		{"256 to a static site over plain HTTP", "http://site.onbex.co/", headerFields(255), []*Config{staticRedirect, marker}, false, static},
 		{"256 to a static site with no redirect", "https://site.onbex.co/", headerFields(255), []*Config{marker}, false, static},
 		{"257 to a static site", "https://site.onbex.co/", headerFields(256), []*Config{staticRedirect, marker}, false, web},

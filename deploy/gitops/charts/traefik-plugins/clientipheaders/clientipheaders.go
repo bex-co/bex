@@ -44,7 +44,9 @@
 // in microseconds since the Unix epoch, which New Relic, AppSignal, Scout and
 // Judoscale read to report request-queue time (Judoscale autoscales on it), or
 // once the edge has held its body, the time it passed on (holdBody). A
-// caller's value is replaced, never trusted.
+// caller's value is replaced, never trusted, but on a WebSocket's handshake,
+// which Render's edge stamps no time on: the app reads the caller's own there,
+// or none (w8-routine/580).
 //
 // Traefik's entrypoints keep a caller's X-Forwarded-* (w8/402), so that
 // X-Forwarded-For reaches the app as the caller's list with the client
@@ -130,8 +132,8 @@ var cloudflareHeaders = map[string]bool{
 }
 
 // alwaysStripped never comes from a party bex trusts; True-Client-IP, Rndr-Id
-// and X-Request-Start are rewritten below, and edgeRefusalHeader is set only
-// on a refusal.
+// and X-Request-Start are rewritten below (a WebSocket's keeps the caller's
+// X-Request-Start), and edgeRefusalHeader is set only on a refusal.
 var alwaysStripped = map[string]bool{"x-client-ip": true, "true-client-ip": true, "rndr-id": true, "x-request-start": true, "x-bex-edge-refusal": true}
 
 // edgeRefusalHeader marks, in the request the access log records, a request
@@ -306,6 +308,9 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	for name, values := range h {
 		fields += len(values)
+		if name == "X-Request-Start" && asksForWebSocket(r) {
+			continue
+		}
 		key := strings.ToLower(strings.ReplaceAll(name, "_", "-"))
 		// A trusted edge's CF-* stay only in Cloudflare's own hyphenated form.
 		if alwaysStripped[key] || (cloudflareHeaders[key] && (client == nil || strings.Contains(name, "_"))) {
@@ -351,11 +356,10 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Set before the app answers: an app that sends its own Rndr-Id adds a
 	// second value after ours, and Header.Get still reads ours.
 	h.Set("Rndr-Id", id)
-	// Render's format: bare microseconds since the epoch, no "t=" prefix. Taken
-	// at the edge, before any activator wake, so queue time includes the
-	// spin-up, as on Render; a tenant route takes it again once a body has
-	// come (holdBody).
-	h.Set("X-Request-Start", strconv.FormatInt(time.Now().UnixMicro(), 10))
+	// At the edge, before any activator wake, so queue time includes the
+	// spin-up, as on Render; a tenant route does it again once a body has come
+	// (holdBody).
+	stampRequestStart(r)
 	// None of these answers carries a Rndr-Id: Cloudflare answers before
 	// Render's edge sees the request, and Render's request log never lists
 	// it, so its access-log line is marked for the shipper to drop.
@@ -600,19 +604,20 @@ func staticSiteFieldsRefused(w http.ResponseWriter, r *http.Request) bool {
 	r.Header.Set(edgeRefusalHeader, "1")
 	readBody(r)
 	keepAlive(w, r)
-	tooManyFields(w, true)
+	tooManyFields(w, r.Header.Get("Upgrade") == "")
 	return true
 }
 
 // tooManyFields answers as Render's edge answered too many header fields: 400,
 // empty, never stored, and on a static site varying by encoding, in lower
-// case. The answer's cf-ray is already the request's.
-func tooManyFields(w http.ResponseWriter, staticSite bool) {
+// case, but to an Upgrade (varies). The answer's cf-ray is already the
+// request's.
+func tooManyFields(w http.ResponseWriter, varies bool) {
 	h := w.Header()
 	h[edgeOrderKey] = fieldsOrder
 	h.Set("Content-Length", "0")
 	h.Set("Cache-Control", "private, no-store")
-	if staticSite {
+	if varies {
 		h["Vary"] = []string{"accept-encoding"}
 	}
 	w.WriteHeader(http.StatusBadRequest)
@@ -979,6 +984,10 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, from, t
 	delete(hdr, "Content-Type")
 	delete(hdr, "Rndr-Id")
 	status := "DYNAMIC"
+	// Render's CDN reads no static site's request with an Upgrade: its
+	// redirect does not vary, and a HEAD's names its length each time
+	// (captured 2026-12-30, w8-routine/580).
+	cdn := h.staticSite && r.Header.Get("Upgrade") == ""
 	if h.staticSite && code == http.StatusMovedPermanently {
 		// Render's CDN stores no static-site 301: the HTTP-to-HTTPS hop
 		// reads BYPASS with no Age on every request, a path's first and
@@ -987,11 +996,14 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, from, t
 		// (captured 2026-12-11, w4/m966). It varies by encoding, in lower
 		// case; a web service's 301 does not.
 		status = "BYPASS"
-		hdr["Vary"] = []string{"accept-encoding"}
-		key := redirectKey(r, from)
-		marked, tell := staticRedirects.mark(key, time.Now())
-		if tell {
-			redirectPeers.send(key)
+		marked := false
+		if cdn {
+			hdr["Vary"] = []string{"accept-encoding"}
+			key := redirectKey(r, from)
+			var tell bool
+			if marked, tell = staticRedirects.mark(key, time.Now()); tell {
+				redirectPeers.send(key)
+			}
 		}
 		if !marked && r.Method == http.MethodHead {
 			// The length of the body http.Redirect writes to a GET.
@@ -999,7 +1011,7 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, from, t
 			hdr["Content-Length"] = []string{strconv.Itoa(len(body))}
 		}
 	}
-	if h.staticSite && r.Method == http.MethodPut {
+	if cdn && r.Method == http.MethodPut {
 		// A static site's PUT 307 alone varies by encoding, with or without
 		// a body, on both hops (captured 2026-12-11, w4/845); PATCH, POST and
 		// DELETE carry none.
@@ -1282,9 +1294,21 @@ type originServer struct {
 // must equal the build's EdgeWebSocketKey.
 const edgeWebSocketKey = "Edge WebSocket"
 
+// stampRequestStart names now in r's X-Request-Start, unless r asks for a
+// WebSocket, in Render's format: bare microseconds since the epoch, no "t="
+// prefix.
+func stampRequestStart(r *http.Request) {
+	if !asksForWebSocket(r) {
+		r.Header.Set("X-Request-Start", strconv.FormatInt(time.Now().UnixMicro(), 10))
+	}
+}
+
+// asksForWebSocket reports whether r asks for a WebSocket. The build reads any
+// Upgrade that names one as "websocket" alone.
+func asksForWebSocket(r *http.Request) bool { return r.Header.Get("Upgrade") == "websocket" }
+
 func (o *originServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// The build reads any list that names it as "websocket" alone.
-	if r.Header.Get("Upgrade") == "websocket" {
+	if asksForWebSocket(r) {
 		w.Header()[edgeWebSocketKey] = []string{"1"}
 	}
 	ow := &originServerWriter{

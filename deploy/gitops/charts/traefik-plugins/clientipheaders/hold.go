@@ -260,11 +260,11 @@ func discardBody(body io.Reader) {
 // HTTP/2 (noHTTP2Continue), and the app gets no Expect, whatever its value.
 // X-Request-Start names the moment r passes on, as Render's proxy stamps it
 // once the edge has held the body (3.2 s after the header, for a body sent
-// 3 s after it, w8-routine/525). It reports false when it answered r
-// itself, for a body past holdLimit.maxBody or one that did not arrive;
-// otherwise it returns the writer r is answered through, w but for an unsized
-// body that passes on before it is whole (overflowWriter), and what gives
-// back the room still held once r is answered.
+// 3 s after it, w8-routine/525), a WebSocket's apart. It reports false when it
+// answered r itself, for a body past holdLimit.maxBody or one that did not
+// arrive; otherwise it returns the writer r is answered through, w but for an
+// unsized body that passes on before it is whole (overflowWriter), and what
+// gives back the room still held once r is answered.
 func holdBody(w http.ResponseWriter, r *http.Request, workspace string) (answer http.ResponseWriter, release func(), ok bool) {
 	delete(r.Header, "Expect")
 	if r.Body == nil || r.ContentLength == 0 {
@@ -336,7 +336,7 @@ func holdBody(w http.ResponseWriter, r *http.Request, workspace string) (answer 
 		}
 	}
 	r.Body = io.NopCloser(io.MultiReader(parts...))
-	r.Header.Set("X-Request-Start", strconv.FormatInt(time.Now().UnixMicro(), 10))
+	stampRequestStart(r)
 	return answer, b.release, true
 }
 

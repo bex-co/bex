@@ -895,9 +895,39 @@ Render's proxy does not pass a WebSocket's handshake on: it opens a WebSocket of
 **bex answered** on `bex.58` with the app's own `101`, its fields sorted by name with a `Rndr-Id` and no `cf-cache-status` or `Server`, and passed the client's handshake on as it came, its method, body and key. A refusal read as any other answer, an HTTP/1.0 connection closed after one, and `Connection` counted for one field. **bex answers** as Render's hosts do since the build's `bex.60` index, whose patch `0045` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) opens a WebSocket of the edge's own with a web service, whose route the edge plugin marks. `TestWebSocketAnswerOnTheDeployedTraefik` pins it, and `bex.58` fails it. **Walked on production** on 2026-12-30 ([w8-routine/576](../../.pm/w8-routine/done/576.md), pinned in `3c69df98e7`) on a disposable web service of the same image beside `go-httpbin.onrender.com`: of 108 requests 5 read as Render's at 08:00 UTC on `bex.58` and 106 at 09:32 UTC on `bex.60`, the length of a refusal's body apart. These differences stay:
 
 - bex passes the body of a refusal on whole. Cut at 1,024 bytes, a page or a JSON error reaches the client broken, and nothing says so. It waits for the user's sign-off (ADR018 edge-headers (23), [w8-routine/579](../../.pm/w8-routine/blocked/579.md)).
-- What else the app reads of a handshake, `Sec-WebSocket-Extensions` first, which Render's proxy leaves out, and a static site's stored copy, which Render's edge does not answer a request with an `Upgrade` from ([w8-routine/580](../../.pm/w8-routine/580.md)).
+- ~~What else the app reads of a handshake, `Sec-WebSocket-Extensions` first, which Render's proxy leaves out, and a static site's stored copy, which Render's edge does not answer a request with an `Upgrade` from~~ closed by [w8-routine/580](../../.pm/w8-routine/580.md) ([below](#what-an-app-reads-of-a-websockets-handshake-w8-routine580)).
 - An app that answers the edge's key with a wrong `Sec-WebSocket-Accept` has it passed on, so the client refuses it, as before; no public Render app does so. A `101` to another protocol than `websocket`, and one of a host that is no web service, read as before.
 - A `HEAD` with an `Upgrade` to a client that takes gzip reads `Content-Encoding: gzip` on Render at times, and none on bex.
+
+### What an app reads of a WebSocket's handshake (w8-routine/580)
+
+**Captured:** 2026-12-30 13:19–13:40 UTC on `go-httpbin.onrender.com`, whose `/dump/request` answers with the request its app received, and on the static sites `vue.onrender.com`, `wc3v.onrender.com` and `sveltekit-static.onrender.com`, by hand over HTTP/1.1 on TLS and port 80, and over HTTP/2 where a row says so.
+
+| Request | What Render's app reads |
+| --- | --- |
+| a WebSocket's handshake (`Upgrade` lists `websocket`, in any case) with `Sec-WebSocket-Extensions`, one line or two | no such field, so no app compresses a WebSocket (`permessage-deflate`). `Sec-WebSocket-Protocol`, `Origin`, `Sec-WebSocket-Accept` and any other field as sent |
+| the same with no `User-Agent`, or an empty one | `User-Agent: Go-http-client/1.1` |
+| the same with an `X-Request-Start`, two or none, with a body too | the caller's own, each line, or none |
+| `Upgrade: foo`, or no `Upgrade`, with the same fields | the extensions as sent, no `User-Agent`, and the edge's own `X-Request-Start` |
+| several `Cookie` lines, with an `Upgrade` or none, over HTTP/2 too | one, joined with `; `: `a=b` and `c=d` read `a=b; c=d`, an empty line `a=1; ; b=2`, 520 lines one field. Every other repeated field comes line by line |
+
+| Request | Render's answer |
+| --- | --- |
+| more than 256 header fields, 520 and 2,500 too, over HTTP/2 as well | the empty `400` of 257, on a kept connection, once a declared body has come. The answers that come ahead of it there still do: the front's `400`, `405` and `501` pages, a control byte's empty `400`, `PURGE`'s `400` and error `1000` |
+| 520 lines of `Connection`, `TE`, `Keep-Alive` or `Upgrade`, of a name that is none (`b@d`), an empty one, or folded; of `Cookie` | served: none of the first counts, of an `Upgrade` and a `Cookie` one line does. Lines with no colon and names with a `_` count |
+| over HTTP/2, 520 of `connection`, `te`, `keep-alive`, `upgrade` or `transfer-encoding: chunked`; of `proxy-connection`; one `trailer` with 520 names | served; the empty `400`; `431` |
+| `Upgrade: websocket` or `foo` to a static site's file, `GET` or `HEAD`, where the same with none reads `HIT` | `cf-cache-status: MISS` in a `MISS` answer's order, with no `Age`; a request with none reads `HIT` again after it. `h2c` reads `HIT` |
+| the same to a path the site has no file for | `BYPASS`, and the path's next `HEAD` reads as if it had not been asked for |
+| the same on port 80 | the redirect with no `Vary`, a `PUT`'s `307` too, and with its `Content-Length` to every `HEAD`; the empty `400` of too many fields has no `Vary` either |
+
+So Cloudflare's cache does not see a request with an `Upgrade`. What a client reads when the app names an extension nobody offered it is **not known**: no public Render app does so. bex passes such an answer on, so a client that offered the extension can read the frames.
+
+**bex answered** on `bex.63` with the client's `Sec-WebSocket-Extensions` passed on, so an app that offers `permessage-deflate` compressed on bex alone, no `User-Agent`, the edge's `X-Request-Start`, each `Cookie` line, which each counted, `HIT` and the redirect's `Vary`, and more than 500 header lines, `Connection`'s among them, read Go's `431` on a closed connection. **bex answers** these rows as Render's hosts do since the build's `bex.64` index, whose patch `0048` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) makes the handshake with no extension, the edge plugin of the same day, which stamps no WebSocket and varies no redirect of an `Upgrade`, and the static server of the same day. `TestWebSocketAnswerOnTheDeployedTraefik` pins them, and `bex.63` with the plugin before it fails it. These differences stay:
+
+- With no extension a WebSocket's bytes go out as the app writes them, so an app that compressed on bex until 2026-12-30 sends, and is billed for, more bytes, as on Render, and saves its compressor's memory and CPU.
+- A handshake on Render also carries `Render-Cf-Start-Time-Sec`, `Render-Cf-Start-Time-Msec`, `X-Render-As-Num`, `X-Render-Threat-Score` and `X-Render-Verified-Bot`, which no other request's app reads and Render documents nowhere. bex sends none, as it sends no `render-proxy-ttl`.
+- A `304` to an `Upgrade` lists its `X-Content-Type-Options` after its `Vary` on Render and ahead of it on bex.
+- 257 to 500 fields of `proxy-connection` over HTTP/2, a field no client may send there, are served on bex.
 
 ### A request's host (w8-routine/573)
 
