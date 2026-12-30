@@ -24,8 +24,8 @@ limitations under the License.
 //	static-publish copy   -endpoint E -bucket B -prefix P -source S [-termination-log F]
 //
 // upload stores the staged site under the revision prefix P as the sync did:
-// every regular file, typed as that uploader typed it (guessType), symlinks
-// skipped, and every other key under P removed. A file whose key the store
+// every regular file, symlinks skipped, and every other key under P removed.
+// Unlike the sync it stores no Content-Type (put). A file whose key the store
 // cannot name (identity.StaticKeyFault: not UTF-8, holding a line feed, past
 // 1,024 bytes) is left out, which no visitor could reach anyway, and so is a
 // FIFO, socket or device and a file or directory it cannot read, which the
@@ -34,8 +34,8 @@ limitations under the License.
 // to name (w8-routine/m988). With -variants it first
 // removes the revision's manifest (identity.StaticManifestKey), so one an
 // earlier attempt stored never describes other files, and after the site it
-// stores the variants step's output under P's variant prefix, untyped, the
-// manifest last; a failure there leaves the site published, served identity.
+// stores the variants step's output under P's variant prefix, the manifest
+// last; a failure there leaves the site published, served identity.
 // With -variants-running the variants step runs beside the upload (w37/045):
 // the upload stores the site meanwhile, and the variants once no process
 // holds F locked (awaitStep). With -staged the staging step runs beside it
@@ -44,9 +44,9 @@ limitations under the License.
 // stores and removes nothing and exits stagesignal.NotStagedExit.
 //
 // copy restores the retained publication S as the revision P, in the store:
-// each object is copied server-side with its metadata, and its variants and
-// manifest after it, best effort. An empty or unreadable S fails in a fixed
-// sentence on -termination-log, as the fetch it replaces did.
+// each object is copied server-side, and its variants and manifest after it,
+// best effort. An empty or unreadable S fails in a fixed sentence on
+// -termination-log, as the fetch it replaces did.
 //
 // Credentials come from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and
 // AWS_SESSION_TOKEN, and the region from AWS_DEFAULT_REGION, all from the

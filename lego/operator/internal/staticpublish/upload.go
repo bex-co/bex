@@ -52,7 +52,7 @@ func upload(ctx context.Context, s *store, c config, stderr io.Writer) int {
 			return 1
 		}
 	}
-	left, err := s.syncDir(ctx, c.site, c.prefix, true, stderr)
+	left, err := s.syncDir(ctx, c.site, c.prefix, "", stderr)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "static-publish: store the site: %v\n", err)
 		return 1
@@ -63,7 +63,7 @@ func upload(ctx context.Context, s *store, c config, stderr io.Writer) int {
 		}
 		// The site is published whatever happens to its variants: a file
 		// without one is served identity.
-		if _, err := s.syncDir(ctx, c.variants, identity.StaticVariantPrefix(c.prefix), false, stderr); err != nil {
+		if _, err := s.syncDir(ctx, c.variants, identity.StaticVariantPrefix(c.prefix), identity.StaticManifestName, stderr); err != nil {
 			_, _ = fmt.Fprintf(stderr, "static-publish: store the variants: %v\n", err)
 		}
 	}
@@ -147,16 +147,15 @@ type localFile struct {
 }
 
 // syncDir makes the objects under prefix the regular files of dir: each is
-// stored (typed by guessType when typed, else with no type), and every other
-// key under prefix is removed, as `aws s3 sync --delete --no-follow-symlinks`
-// did. A symlink is left out silently. A file whose key the store cannot name
+// stored, the one named last after every other, and every other key under
+// prefix is removed, as `aws s3 sync --delete --no-follow-symlinks` did. A
+// symlink is left out silently. A file whose key the store cannot name
 // (identity.StaticKeyFault), or a directory whose every file's key it cannot,
 // is left out and returned in left: no visitor could reach it. So is an entry
 // the sync skipped with a warning and exit status 2, which failed the deploy
 // (w8-routine/489): a FIFO, socket or device, and a file or directory that
-// cannot be read. A dir that cannot itself be read is an error. In the
-// variants tree the manifest goes after every variant.
-func (s *store) syncDir(ctx context.Context, dir, prefix string, typed bool, stderr io.Writer) (left []identity.UnpublishedFile, err error) {
+// cannot be read. A dir that cannot itself be read is an error.
+func (s *store) syncDir(ctx context.Context, dir, prefix, last string, stderr io.Writer) (left []identity.UnpublishedFile, err error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
@@ -171,22 +170,22 @@ func (s *store) syncDir(ctx context.Context, dir, prefix string, typed bool, std
 		return left, fmt.Errorf("list %s: %w", prefix, err)
 	}
 	keep := make(map[string]bool, len(files))
-	var last []localFile
+	var held []localFile
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(workers)
 	for _, f := range files {
 		keep[prefix+f.rel] = true
-		if !typed && f.rel == identity.StaticManifestName {
-			last = append(last, f)
+		if f.rel == last {
+			held = append(held, f)
 			continue
 		}
-		g.Go(func() error { return s.put(gctx, root, f, prefix, typed) })
+		g.Go(func() error { return s.put(gctx, root, f, prefix) })
 	}
 	if err := g.Wait(); err != nil {
 		return left, err
 	}
-	for _, f := range last {
-		if err := s.put(ctx, root, f, prefix, typed); err != nil {
+	for _, f := range held {
+		if err := s.put(ctx, root, f, prefix); err != nil {
 			return left, err
 		}
 	}
@@ -261,44 +260,30 @@ func readable(root *os.Root, rel string, listed fs.FileInfo) error {
 }
 
 // put stores f as prefix+f.rel: in one request below partSize, else in parts.
-// A file that cannot be opened, is no longer the regular file the walk listed
-// or shrank is an error, as the sync's was.
-func (s *store) put(ctx context.Context, root *os.Root, f localFile, prefix string, typed bool) error {
+// It names no Content-Type: the static server serves a file under its
+// extension's, whatever is stored (staticserver.renderType). A file that cannot
+// be opened, is no longer the regular file the walk listed or shrank is an
+// error, as the sync's was.
+func (s *store) put(ctx context.Context, root *os.Root, f localFile, prefix string) error {
 	file, err := listedfile.Open(root, f.rel, f.listed)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = file.Close() }()
 	size := f.listed.Size()
-	var contentType *string
-	if typed {
-		if t := guessType(f.rel); t != "" {
-			contentType = aws.String(t)
-		}
-	}
 	key := prefix + f.rel
 	if size < partSize {
 		return s.request(ctx, func() error {
 			_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
-				Bucket: aws.String(s.bucket), Key: aws.String(key), ContentType: contentType,
+				Bucket: aws.String(s.bucket), Key: aws.String(key),
 				Body: io.NewSectionReader(file, 0, size), ContentLength: aws.Int64(size),
 			})
 			return err
 		})
 	}
-	var created *s3.CreateMultipartUploadOutput
-	err = s.request(ctx, func() (err error) {
-		created, err = s.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
-			Bucket: aws.String(s.bucket), Key: aws.String(key), ContentType: contentType,
-		})
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	return s.inParts(ctx, key, created.UploadId, size, func(ctx context.Context, number int32, offset, length int64) (*string, error) {
+	return s.inParts(ctx, key, size, func(ctx context.Context, id *string, number int32, offset, length int64) (*string, error) {
 		out, err := s.client.UploadPart(ctx, &s3.UploadPartInput{
-			Bucket: aws.String(s.bucket), Key: aws.String(key), UploadId: created.UploadId, PartNumber: aws.Int32(number),
+			Bucket: aws.String(s.bucket), Key: aws.String(key), UploadId: id, PartNumber: aws.Int32(number),
 			Body: io.NewSectionReader(file, offset, length), ContentLength: aws.Int64(length),
 		})
 		if err != nil {
@@ -308,10 +293,21 @@ func (s *store) put(ctx context.Context, root *os.Root, f localFile, prefix stri
 	})
 }
 
-// inParts completes the multipart upload id of key from parts of partSize,
-// several at once, each sent by part. A failed upload is aborted, so it
-// leaves no parts behind.
-func (s *store) inParts(ctx context.Context, key string, id *string, size int64, part func(ctx context.Context, number int32, offset, length int64) (*string, error)) error {
+// inParts stores the size bytes of key as a multipart upload, in parts of
+// partSize, several at once, each sent by part to the upload id. A failed
+// upload is aborted, so it leaves no parts behind.
+func (s *store) inParts(ctx context.Context, key string, size int64, part func(ctx context.Context, id *string, number int32, offset, length int64) (*string, error)) error {
+	var created *s3.CreateMultipartUploadOutput
+	err := s.request(ctx, func() (err error) {
+		created, err = s.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+			Bucket: aws.String(s.bucket), Key: aws.String(key),
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	id := created.UploadId
 	parts := make([]types.CompletedPart, (size+partSize-1)/partSize)
 	g, gctx := errgroup.WithContext(ctx)
 	for i := range parts {
@@ -320,13 +316,13 @@ func (s *store) inParts(ctx context.Context, key string, id *string, size int64,
 		length := min(partSize, size-offset)
 		g.Go(func() error {
 			return s.request(gctx, func() error {
-				etag, err := part(gctx, number, offset, length)
+				etag, err := part(gctx, id, number, offset, length)
 				parts[i] = types.CompletedPart{ETag: etag, PartNumber: aws.Int32(number)}
 				return err
 			})
 		})
 	}
-	err := g.Wait()
+	err = g.Wait()
 	if err == nil {
 		err = s.request(ctx, func() error {
 			_, err := s.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{

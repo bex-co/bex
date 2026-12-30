@@ -17,10 +17,10 @@ limitations under the License.
 package staticpublish
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -76,44 +76,6 @@ func writeTree(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-// The stored type of every file is the one `aws s3 sync` stored: the golden
-// file is what amazon/aws-cli:2.22.35 sent for each name, captured against a
-// recording endpoint, every extension of Python 3.12.6's tables in two cases
-// and the edge cases (no extension, dotfiles, compression suffixes, a dot in
-// a directory). Never with a charset: the static server declares it.
-func TestGuessTypeIsTheSyncsType(t *testing.T) {
-	f, err := os.Open("testdata/awscli-2.22.35-types.tsv")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
-	rows := 0
-	for scanner := bufio.NewScanner(f); scanner.Scan(); rows++ {
-		name, want, ok := strings.Cut(scanner.Text(), "\t")
-		if !ok {
-			t.Fatalf("malformed golden line %q", scanner.Text())
-		}
-		if got := guessType(name); got != want {
-			t.Errorf("guessType(%q) = %q, the sync stored %q", name, got, want)
-		}
-		if strings.Contains(want, ";") {
-			t.Errorf("the sync stored a parameter on %q: %q", name, want)
-		}
-	}
-	if rows < 390 {
-		t.Fatalf("golden file has %d rows, want every captured name", rows)
-	}
-	for name, want := range map[string]string{
-		"index.html": "text/html", "assets/app.js": "text/javascript", "README.md": "text/markdown",
-		"clip.webm": "video/webm", "font.woff2": "", "x.tar.gz": "application/x-tar", "x.svgz": "image/svg+xml",
-		".html": "", "LICENSE": "", "v1.2/file": "",
-	} {
-		if got := guessType(name); got != want {
-			t.Errorf("guessType(%q) = %q, want %q", name, got, want)
-		}
-	}
-}
-
 // uploadFixture uploads a site and its variants over a store holding an
 // earlier attempt's keys and other revisions', and returns the store.
 func uploadFixture(t *testing.T) *fakeStore {
@@ -142,23 +104,16 @@ func uploadFixture(t *testing.T) *fakeStore {
 	return store
 }
 
-// An upload stores the site typed as the sync typed it, leaves symlinks out,
-// removes the keys an earlier attempt left under the revision and nothing
-// outside it, and stores the variants untyped.
+// An upload stores the site and its variants, leaves symlinks out, and removes
+// the keys an earlier attempt left under the revision and nothing outside it.
+// No object is given a type or a coding: the static server goes by the file's
+// name.
 func TestUploadStoresTheSiteAndItsVariants(t *testing.T) {
 	store := uploadFixture(t)
 	wantSite := []string{sitePrefix + ".nojekyll", sitePrefix + "LICENSE", sitePrefix + "assets/app.js", sitePrefix + "clip.webm",
 		sitePrefix + "docs/a b#1?.md", sitePrefix + "index.html", sitePrefix + "日本/索引.html"}
 	if got := store.keys(sitePrefix); !slices.Equal(got, wantSite) {
 		t.Fatalf("site keys = %q, want %q", got, wantSite)
-	}
-	for key, want := range map[string]string{
-		"index.html": "text/html", "assets/app.js": "text/javascript", "docs/a b#1?.md": "text/markdown",
-		"clip.webm": "video/webm", "日本/索引.html": "text/html", "LICENSE": "", ".nojekyll": "",
-	} {
-		if got := store.object(sitePrefix + key).contentType; got != want && (want != "" || got != "application/octet-stream") {
-			t.Errorf("%s stored as %q, want %q", key, got, want)
-		}
 	}
 	if got := string(store.object(sitePrefix + "index.html").body); got != "<h1>hi</h1>" {
 		t.Errorf("index.html = %q", got)
@@ -167,7 +122,7 @@ func TestUploadStoresTheSiteAndItsVariants(t *testing.T) {
 	if got := store.keys(variantPrefix); !slices.Equal(got, wantVariants) {
 		t.Fatalf("variant keys = %q, want %q", got, wantVariants)
 	}
-	for _, key := range wantVariants {
+	for _, key := range append(wantSite, wantVariants...) {
 		if o := store.object(key); (o.contentType != "" && o.contentType != "application/octet-stream") || o.encodingSent {
 			t.Errorf("%s stored with type %q, encoding sent %t; want neither", key, o.contentType, o.encodingSent)
 		}
@@ -205,6 +160,30 @@ func TestUploadRemovesTheManifestFirstAndStoresItLast(t *testing.T) {
 	}
 	if len(variantPuts) != 3 || variantPuts[2] != "PUT "+manifestKey {
 		t.Errorf("variant uploads = %q, want the variants, then the manifest once", variantPuts)
+	}
+}
+
+// The manifest goes after every variant however many are in flight: it is first
+// in the walk here, and more variants follow it than the upload sends at once.
+func TestUploadHoldsTheManifestForEveryVariant(t *testing.T) {
+	store, server := newFakeStore(t)
+	files := map[string]string{"manifest.gz": "M"}
+	for i := range 3 * workers {
+		files[fmt.Sprintf("zz/%d.js", i)] = "B"
+	}
+	site := writeTree(t, map[string]string{"index.html": "x"})
+	code, said := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site, "-variants", writeTree(t, files))
+	if code != 0 {
+		t.Fatalf("upload = %d, %s", code, said)
+	}
+	var puts []string
+	for _, r := range store.requests() {
+		if strings.HasPrefix(r, "PUT "+variantPrefix) {
+			puts = append(puts, r)
+		}
+	}
+	if len(puts) != len(files) || puts[len(puts)-1] != "PUT "+manifestKey {
+		t.Fatalf("variant uploads = %q, want all %d, the manifest last", puts, len(files))
 	}
 }
 
@@ -393,8 +372,8 @@ func TestUploadStoresALargeFileInTheSyncsParts(t *testing.T) {
 		t.Fatalf("upload = %d, %s", code, said)
 	}
 	if o := store.object(sitePrefix + "video.mp4"); o == nil || !bytes.Equal(o.body, big) ||
-		o.etag != multipartETag([][]byte{big[:partSize], big[partSize:]}) || o.contentType != "video/mp4" {
-		t.Fatalf("video.mp4 = %+v, want two 8 MiB-cut parts typed video/mp4", o)
+		o.etag != multipartETag([][]byte{big[:partSize], big[partSize:]}) || o.contentType != "" {
+		t.Fatalf("video.mp4 = %+v, want two 8 MiB-cut parts and no type", o)
 	}
 	if o := store.object(sitePrefix + "exact.bin"); o == nil || o.etag != multipartETag([][]byte{exact}) {
 		t.Fatalf("a file of exactly partSize = %+v, want one part, as the sync's threshold is inclusive", o)
@@ -670,15 +649,13 @@ const (
 )
 
 // A copy restores the retained publication into the revision in the store,
-// reading no object's bytes: keys whatever their characters, each with its
-// type, the variants and the manifest after them, and nothing of an earlier
-// attempt left beside them.
+// reading no object's bytes: keys whatever their characters, the variants and
+// the manifest after them, and nothing of an earlier attempt left beside them.
 func TestCopyRestoresTheRetainedPublicationInTheStore(t *testing.T) {
 	store, server := newFakeStore(t)
-	names := map[string]string{"index.html": "text/html", "a b.html": "text/html", "q?x=1.css": "text/css", "h#1.js": "text/javascript",
-		"p%20.txt": "text/plain", "plus+.txt": "text/plain", "日本/索引.html": "text/html", "LICENSE": ""}
-	for name, typ := range names {
-		store.seed(sourcePrefix+name, typ, []byte("v1 "+name))
+	names := []string{"index.html", "a b.html", "q?x=1.css", "h#1.js", "p%20.txt", "plus+.txt", "日本/索引.html", "LICENSE"}
+	for _, name := range names {
+		store.seed(sourcePrefix+name, "", []byte("v1 "+name))
 	}
 	store.seed(sourceEncoded+"br/index.html", "", []byte("B"))
 	store.seed(sourceEncoded+"manifest.gz", "", []byte("M1"))
@@ -692,11 +669,10 @@ func TestCopyRestoresTheRetainedPublicationInTheStore(t *testing.T) {
 		t.Fatalf("copy = %d, %s", code, said)
 	}
 	want := make([]string, 0, len(names))
-	for name, typ := range names {
+	for _, name := range names {
 		want = append(want, sitePrefix+name)
-		o := store.object(sitePrefix + name)
-		if o == nil || string(o.body) != "v1 "+name || o.contentType != typ {
-			t.Errorf("%q restored as %+v, want its bytes typed %q", name, o, typ)
+		if o := store.object(sitePrefix + name); o == nil || string(o.body) != "v1 "+name {
+			t.Errorf("%q restored as %+v, want its bytes", name, o)
 		}
 	}
 	slices.Sort(want)
@@ -733,7 +709,7 @@ func TestCopyRestoresTheRetainedPublicationInTheStore(t *testing.T) {
 }
 
 // An object from partSize up is copied in the sync's parts, so it keeps the
-// store ETag a large file's validator comes from, and its type.
+// store ETag a large file's validator comes from.
 func TestCopyKeepsALargeObjectsETag(t *testing.T) {
 	store, server := newFakeStore(t)
 	big := bytes.Repeat([]byte("z"), 2*partSize+5)
@@ -742,8 +718,8 @@ func TestCopyKeepsALargeObjectsETag(t *testing.T) {
 		t.Fatalf("copy = %d, %s", code, said)
 	}
 	src, dst := store.object(sourcePrefix+"movie.mp4"), store.object(sitePrefix+"movie.mp4")
-	if dst == nil || !bytes.Equal(dst.body, big) || dst.etag != src.etag || dst.contentType != "video/mp4" {
-		t.Fatalf("copy = %+v, want the source's bytes, ETag %s and type", dst, src.etag)
+	if dst == nil || !bytes.Equal(dst.body, big) || dst.etag != src.etag {
+		t.Fatalf("copy = %+v, want the source's bytes and ETag %s", dst, src.etag)
 	}
 }
 

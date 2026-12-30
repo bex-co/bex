@@ -118,9 +118,11 @@ func (s *store) copyTree(ctx context.Context, from, to string, objects map[strin
 	return s.prune(ctx, stored, keep)
 }
 
-// copyObject copies src to dst with its metadata: in one request below
-// partSize, else in parts of partSize, which an object the upload or the sync
-// stored in parts had, so the copy's store ETag is the original's.
+// copyObject copies src to dst: in one request below partSize, else in parts
+// of partSize, which an object the upload or the sync stored in parts had, so
+// the copy's store ETag is the original's. A copy in parts has none of src's
+// metadata, which for a publish is at most a type the static server does not
+// read (put).
 func (s *store) copyObject(ctx context.Context, src, dst string, size int64) error {
 	source := copySource(s.bucket, src)
 	if size < partSize {
@@ -132,26 +134,9 @@ func (s *store) copyObject(ctx context.Context, src, dst string, size int64) err
 			return err
 		})
 	}
-	// A multipart copy carries no metadata over by itself.
-	var head *s3.HeadObjectOutput
-	var created *s3.CreateMultipartUploadOutput
-	err := s.request(ctx, func() (err error) {
-		if head, err = s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(src)}); err != nil {
-			return err
-		}
-		created, err = s.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
-			Bucket: aws.String(s.bucket), Key: aws.String(dst),
-			ContentType: head.ContentType, ContentEncoding: head.ContentEncoding, ContentLanguage: head.ContentLanguage,
-			ContentDisposition: head.ContentDisposition, CacheControl: head.CacheControl, Metadata: head.Metadata,
-		})
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	return s.inParts(ctx, dst, created.UploadId, aws.ToInt64(head.ContentLength), func(ctx context.Context, number int32, offset, length int64) (*string, error) {
+	return s.inParts(ctx, dst, size, func(ctx context.Context, id *string, number int32, offset, length int64) (*string, error) {
 		out, err := s.client.UploadPartCopy(ctx, &s3.UploadPartCopyInput{
-			Bucket: aws.String(s.bucket), Key: aws.String(dst), UploadId: created.UploadId, PartNumber: aws.Int32(number),
+			Bucket: aws.String(s.bucket), Key: aws.String(dst), UploadId: id, PartNumber: aws.Int32(number),
 			CopySource: aws.String(source), CopySourceRange: aws.String(fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)),
 		})
 		if err != nil {
