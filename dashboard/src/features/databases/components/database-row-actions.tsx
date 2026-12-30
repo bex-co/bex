@@ -10,7 +10,7 @@ import {
 } from "@/common/components/ui/dropdown-menu";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isSuspended } from "@/features/databases/lib/status";
-import { DatabaseLifecycleConfirmDialog } from "@/features/databases/components/database-confirm-dialogs";
+import { SuspendDatabaseDialog } from "@/features/databases/components/database-confirm-dialogs";
 import {
   useDatabaseLifecycle,
   type UseDatabaseLifecycleResult,
@@ -138,11 +138,11 @@ export function DatabaseRowActions({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <DatabaseLifecycleConfirmDialog
+      <SuspendDatabaseDialog
         database={database}
-        verb={suspendConfirmOpen ? "suspend" : null}
+        open={suspendConfirmOpen}
+        onOpenChange={setSuspendConfirmOpen}
         busy={busy}
-        onClose={() => setSuspendConfirmOpen(false)}
         onConfirm={() => void runLifecycle("suspend")}
       />
 

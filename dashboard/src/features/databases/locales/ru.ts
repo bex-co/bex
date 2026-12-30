@@ -260,9 +260,18 @@ const ruDatabases: Record<string, string> = {
   "databases.actionSuspend": "Приостановить",
   "databases.actionResume": "Возобновить",
   "databases.actionRestart": "Перезапустить",
-  "databases.suspendConfirmTitle": "Приостановить {name}?",
   "databases.suspendConfirmBody":
-    "Вычисления останавливаются, и база данных становится недоступной, но её данные сохраняются. Возобновите её в любой момент, чтобы вернуть в работу.",
+    "Вы уверены, что хотите приостановить эту базу данных?",
+  "databases.suspendConfirmDetail":
+    "Подтвердите, что хотите приостановить {name}. Вычисления останавливаются, и база данных становится недоступной, но её данные сохраняются. Возобновите её в любой момент, чтобы вернуть в работу.",
+  "databases.suspendConfirmReplicas_one":
+    "Это действие также приостановит связанную реплику для чтения.",
+  "databases.suspendConfirmReplicas_few":
+    "Это действие также приостановит связанные реплики для чтения.",
+  "databases.suspendConfirmReplicas_many":
+    "Это действие также приостановит связанные реплики для чтения.",
+  "databases.suspendConfirmReplicas_other":
+    "Это действие также приостановит связанные реплики для чтения.",
   "databases.restartConfirmTitle": "Перезапустить {name}?",
   "databases.restartConfirmBody":
     "Основной инстанс будет перезапущен. Подключения ненадолго прервутся, пока он возвращается в работу.",
@@ -445,8 +454,6 @@ const ruDatabases: Record<string, string> = {
   "databases.poolerToggleLabel": "Пул подключений",
   "databases.poolerHint":
     "Запускайте пул подключений (PgBouncer) рядом с вашим экземпляром. Его строки подключения находятся в разделе «Подключения».",
-  "databases.poolerEnableTitle": "Включить пул подключений для {name}?",
-  "databases.poolerDisableTitle": "Отключить пул подключений для {name}?",
   "databases.poolerEnableBody":
     "Прямые подключения не затрагиваются: существующие клиенты продолжают использовать их, пока вы не переведёте их на строку подключения через пул. Строки подключения через пул появятся в разделе «Подключения», когда PgBouncer будет готов.",
   "databases.poolerDisableBody":

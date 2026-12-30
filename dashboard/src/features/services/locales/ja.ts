@@ -737,10 +737,11 @@ const jaServices: Record<string, string> = {
     "デフォルトのページの代わりに、取得して配信されます。空欄にすると bex のデフォルトのメンテナンスページを使用します。このサービス自身の URL は指定できません。",
   "services.maintenanceModeUriEdit": "メンテナンスページの URL を編集",
   "services.maintenanceModeEnableAction": "メンテナンスモードを有効にする",
-  "services.confirmMaintenanceModeTitle":
-    "メンテナンスモードを有効にしますか？",
-  "services.confirmMaintenanceModeBody":
-    "無効にするまで、{name} はすべての訪問者にメンテナンスページを表示します。サービスの Pod は稼働し続けます。",
+  "services.maintenanceModeDisableAction": "メンテナンスモードを無効にする",
+  "services.maintenanceModeEnableBody":
+    "このサービスは公開インターネットからアクセスできなくなります。bex はすべての受信リクエストにメンテナンスページを返します。",
+  "services.maintenanceModeDisableBody":
+    "サービスへの公開インターネットからのトラフィックが再開されます。",
   "services.maintenanceModeEnabledSuccess":
     "メンテナンスモードを有効にしました。",
   "services.maintenanceModeDisabledSuccess":

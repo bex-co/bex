@@ -102,9 +102,14 @@ const koKeyValue: Record<string, string> = {
   "keyvalue.internalAuthOff": "내부 연결에는 비밀번호가 필요하지 않습니다.",
   "keyvalue.internalAuthOn": "내부 연결에는 비밀번호가 필요합니다.",
   "keyvalue.internalAuthEnable": "내부 인증 활성화",
-  "keyvalue.internalAuthConfirmTitle": "내부 인증을 활성화할까요?",
   "keyvalue.internalAuthConfirmBody":
-    "모든 내부 연결에 비밀번호가 필요해집니다. 인증 없는 URL을 사용하는 기존 연결은 끊어지며, 연결된 서비스는 다음 배포 때 새 URL을 적용합니다. 연결 정보에 표시된 URL로 업데이트하세요. 이 작업은 되돌릴 수 없습니다.",
+    "활성화하면 이 Key Value 인스턴스에 대한 모든 내부 연결의 연결 문자열에 인증 정보가 포함되어야 합니다. 이 작업은 되돌릴 수 없습니다.",
+  "keyvalue.internalAuthConfirmUpdate":
+    "{breaks} 연결된 서비스는 다음 배포 때 새 URL을 적용합니다. 다른 클라이언트는 연결 정보에 표시된 URL로 업데이트하세요.",
+  "keyvalue.internalAuthConfirmBreaks":
+    "인증되지 않은 기존 연결은 더 이상 작동하지 않습니다.",
+  "keyvalue.internalAuthConfirmReconnect":
+    "이 Key Value 인스턴스에 열려 있는 모든 연결이 한 번 끊어지므로 클라이언트가 다시 연결해야 합니다.",
   "keyvalue.internalAuthEnabled": "{name}의 내부 인증을 활성화했습니다.",
   "keyvalue.internalAuthError":
     "내부 인증을 활성화하지 못했습니다. 다시 시도하세요.",

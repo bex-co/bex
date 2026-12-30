@@ -401,8 +401,9 @@ describe("ConnectionInfoPanel", () => {
   });
 
   // w5/m268: Render's Info → Connections "Enable Internal Authentication",
-  // behind a confirmation that names what breaks; enable-only.
-  it("enables internal authentication only after the confirmation", async () => {
+  // behind a confirmation that names what breaks; enable-only. It asks for
+  // Render's command (w6/491).
+  it("enables internal authentication once, and only after Render's command", async () => {
     const user = userEvent.setup();
     render(
       <ConnectionInfoPanel
@@ -419,14 +420,28 @@ describe("ConnectionInfoPanel", () => {
       screen.getByRole("button", { name: "Enable Internal Authentication" }),
     );
     expect(enable).not.toHaveBeenCalled();
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent(/Existing connections .* will break/);
-    await user.click(
-      within(dialog).getByRole("button", {
-        name: "Enable Internal Authentication",
-      }),
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Enable Internal Authentication",
+    });
+    expect(dialog).toHaveTextContent("This is an irreversible action.");
+    expect(dialog).toHaveTextContent(
+      "Any existing unauthenticated connections will stop working. Linked services get the new URL on their next deploy; update any other client to the URL shown in the connection info.",
     );
-    expect(enable).toHaveBeenCalledWith("kv", "cache");
+    // Render's warns of a restart; bex restarts nothing of the store's.
+    expect(dialog).not.toHaveTextContent(/restart/i);
+
+    const field = within(dialog).getByLabelText("Sudo Command");
+    const confirm = within(dialog).getByRole("button", {
+      name: "Enable Internal Authentication",
+    });
+    await user.type(field, "sudo enable internal authentication on{Enter}");
+    expect(confirm).toBeDisabled();
+    await user.click(confirm);
+    expect(enable).not.toHaveBeenCalled();
+
+    await user.type(field, " cache{Enter}");
+    expect(enable).toHaveBeenCalledExactlyOnceWith("kv", "cache");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("offers no control once internal authentication is on", () => {

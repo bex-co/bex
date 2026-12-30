@@ -755,9 +755,11 @@ const ptServices: Record<string, string> = {
     "É buscada e servida no lugar da página padrão. Deixe vazio para usar a página de manutenção padrão do bex. Não pode apontar para a própria URL deste serviço.",
   "services.maintenanceModeUriEdit": "Editar URL da página de manutenção",
   "services.maintenanceModeEnableAction": "Ativar modo de manutenção",
-  "services.confirmMaintenanceModeTitle": "Ativar o modo de manutenção?",
-  "services.confirmMaintenanceModeBody":
-    "{name} exibirá uma página de manutenção para todos os visitantes até você desativar isto. Os pods do serviço continuam em execução.",
+  "services.maintenanceModeDisableAction": "Desativar modo de manutenção",
+  "services.maintenanceModeEnableBody":
+    "Este serviço ficará inacessível pela internet pública. O bex servirá uma página de manutenção para todas as solicitações recebidas.",
+  "services.maintenanceModeDisableBody":
+    "Isso retomará o tráfego da internet pública para o seu serviço.",
   "services.maintenanceModeEnabledSuccess": "Modo de manutenção ativado.",
   "services.maintenanceModeDisabledSuccess": "Modo de manutenção desativado.",
   "services.maintenancePageSavedSuccess": "Página de manutenção salva.",

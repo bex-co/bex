@@ -105,9 +105,14 @@ const jaKeyValue: Record<string, string> = {
   "keyvalue.internalAuthOff": "内部接続にパスワードは不要です。",
   "keyvalue.internalAuthOn": "内部接続にはパスワードが必要です。",
   "keyvalue.internalAuthEnable": "内部認証を有効にする",
-  "keyvalue.internalAuthConfirmTitle": "内部認証を有効にしますか？",
   "keyvalue.internalAuthConfirmBody":
-    "すべての内部接続でパスワードが必要になります。認証なしの URL を使用している既存の接続は切断され、リンクされたサービスは次回のデプロイで新しい URL に切り替わります。接続情報に表示される URL に更新してください。この操作は元に戻せません。",
+    "有効にすると、この Key Value インスタンスへのすべての内部接続で、接続文字列に認証情報を含める必要があります。この操作は元に戻せません。",
+  "keyvalue.internalAuthConfirmUpdate":
+    "{breaks}リンクされたサービスは次回のデプロイで新しい URL に切り替わります。その他のクライアントは、接続情報に表示される URL に更新してください。",
+  "keyvalue.internalAuthConfirmBreaks":
+    "認証なしの既存の接続は機能しなくなります。",
+  "keyvalue.internalAuthConfirmReconnect":
+    "この Key Value インスタンスへの開いている接続はすべて一度切断されるため、クライアントは再接続する必要があります。",
   "keyvalue.internalAuthEnabled": "{name} の内部認証を有効にしました。",
   "keyvalue.internalAuthError":
     "内部認証を有効にできませんでした。もう一度お試しください。",

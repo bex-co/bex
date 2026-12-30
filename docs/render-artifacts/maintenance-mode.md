@@ -102,6 +102,13 @@ Render's Generate Blueprint writes only the keys that are set. Read 2026-12-10 f
 
 Render's 2026-07-15 docs capture places a **Maintenance Mode** section in a web service's Settings. It shows an enabled/disabled status and explanatory text, a toggle that opens a confirmation before public traffic is blocked/restored, and an optional **Custom Maintenance Page** URL editor. The documentation says the feature is available only for paid web services. bex mirrors this section for web services and disables its controls on the free plan with an upgrade explanation. The service header also shows a local status banner while enabled; this is an additional visibility aid, not a claimed Render dashboard capture.
 
+**The confirmation (w6/491).** Read 2026-12-29 from Render's public dashboard bundle, without sign-in (entry `index-D8BgFBVb.js`; search `sudo maintenance`). Either direction of the switch opens the sudo dialog, and both ask for `sudo maintenance <type> <name>`, the type in lower case (`sudo maintenance web service api`).
+
+- **Enable Maintenance Mode:** "This service will be unreachable from the public internet. Render will serve a static maintenance page for all incoming requests."
+- **Disable Maintenance Mode:** "This will resume public internet traffic to your service."
+
+bex asks the same with the same words, naming bex, and leaves "static" out, because a custom page is fetched from its URL.
+
 ## Activity, audit, and webhooks
 
 Render's webhook catalog contains:

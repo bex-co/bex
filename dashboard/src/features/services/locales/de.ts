@@ -763,9 +763,11 @@ const deServices: Record<string, string> = {
     "Wird abgerufen und anstelle der Standardseite ausgeliefert. Lass das Feld leer, um die Standard-Wartungsseite von bex zu verwenden. Darf nicht auf die eigene URL dieses Service zeigen.",
   "services.maintenanceModeUriEdit": "URL der Wartungsseite bearbeiten",
   "services.maintenanceModeEnableAction": "Wartungsmodus aktivieren",
-  "services.confirmMaintenanceModeTitle": "Wartungsmodus aktivieren?",
-  "services.confirmMaintenanceModeBody":
-    "{name} zeigt jedem Besucher eine Wartungsseite, bis du dies deaktivierst. Die Pods des Service laufen weiter.",
+  "services.maintenanceModeDisableAction": "Wartungsmodus deaktivieren",
+  "services.maintenanceModeEnableBody":
+    "Dieser Service ist dann nicht mehr aus dem öffentlichen Internet erreichbar. bex beantwortet alle eingehenden Anfragen mit einer Wartungsseite.",
+  "services.maintenanceModeDisableBody":
+    "Dadurch wird der öffentliche Internet-Traffic zu deinem Service wieder aufgenommen.",
   "services.maintenanceModeEnabledSuccess": "Wartungsmodus aktiviert.",
   "services.maintenanceModeDisabledSuccess": "Wartungsmodus deaktiviert.",
   "services.maintenancePageSavedSuccess": "Wartungsseite gespeichert.",

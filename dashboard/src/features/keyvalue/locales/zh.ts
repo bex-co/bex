@@ -94,9 +94,13 @@ const zhKeyValue: Record<string, string> = {
   "keyvalue.internalAuthOff": "内部连接无需密码。",
   "keyvalue.internalAuthOn": "内部连接需要密码。",
   "keyvalue.internalAuthEnable": "启用内部认证",
-  "keyvalue.internalAuthConfirmTitle": "启用内部认证？",
   "keyvalue.internalAuthConfirmBody":
-    "之后所有内部连接都需要密码。使用无认证 URL 的现有连接会断开，关联的服务在下次部署时改用新 URL；请把它们改为连接信息中显示的 URL。此操作无法撤销。",
+    "启用后，所有到此 Key Value 实例的内部连接都必须在连接字符串中包含认证凭据。此操作不可撤销。",
+  "keyvalue.internalAuthConfirmUpdate":
+    "{breaks}关联的服务会在下次部署时改用新 URL；请将其他客户端改为连接信息中显示的 URL。",
+  "keyvalue.internalAuthConfirmBreaks": "现有的未认证连接将停止工作。",
+  "keyvalue.internalAuthConfirmReconnect":
+    "到此 Key Value 实例的所有已打开连接都会断开一次，客户端需要重新连接。",
   "keyvalue.internalAuthEnabled": "已为 {name} 启用内部认证。",
   "keyvalue.internalAuthError": "无法启用内部认证，请重试。",
   "keyvalue.connReveal": "显示连接信息",

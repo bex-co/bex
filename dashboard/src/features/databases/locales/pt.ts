@@ -270,9 +270,16 @@ const ptDatabases: Record<string, string> = {
   "databases.actionSuspend": "Suspender",
   "databases.actionResume": "Retomar",
   "databases.actionRestart": "Reiniciar",
-  "databases.suspendConfirmTitle": "Suspender {name}?",
   "databases.suspendConfirmBody":
-    "A computação é interrompida e o banco de dados fica inacessível, mas os dados são preservados. Retome-o quando quiser para trazê-lo de volta.",
+    "Tem certeza de que deseja suspender este banco de dados?",
+  "databases.suspendConfirmDetail":
+    "Confirme que deseja suspender {name}. A computação é interrompida e o banco de dados fica inacessível, mas os dados são preservados. Retome-o quando quiser para trazê-lo de volta.",
+  "databases.suspendConfirmReplicas_one":
+    "Esta ação também suspenderá a réplica de leitura associada.",
+  "databases.suspendConfirmReplicas_many":
+    "Esta ação também suspenderá as réplicas de leitura associadas.",
+  "databases.suspendConfirmReplicas_other":
+    "Esta ação também suspenderá as réplicas de leitura associadas.",
   "databases.restartConfirmTitle": "Reiniciar {name}?",
   "databases.restartConfirmBody":
     "O primário será reiniciado. As conexões caem brevemente até ele voltar.",
@@ -452,8 +459,6 @@ const ptDatabases: Record<string, string> = {
   "databases.poolerToggleLabel": "Pool de conexões",
   "databases.poolerHint":
     "Execute um pool de conexões (PgBouncer) ao lado da sua instância. As strings de conexão em pool ficam em Conexões.",
-  "databases.poolerEnableTitle": "Ativar o pool de conexões para {name}?",
-  "databases.poolerDisableTitle": "Desativar o pool de conexões para {name}?",
   "databases.poolerEnableBody":
     "As conexões diretas não são afetadas, e os clientes existentes continuam usando-as até você mudá-los para uma string de conexão em pool. As strings de conexão em pool aparecem em Conexões quando o PgBouncer estiver pronto.",
   "databases.poolerDisableBody":

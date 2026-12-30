@@ -7,13 +7,14 @@ import { useDeleteDatabase } from "@/features/databases/hooks/use-delete-databas
 import { isSuspended } from "@/features/databases/lib/status";
 import {
   DeleteDatabaseDialog,
-  DatabaseLifecycleConfirmDialog,
+  RestartDatabaseDialog,
+  SuspendDatabaseDialog,
+  type SuspendDatabaseDialogProps,
 } from "@/features/databases/components/database-confirm-dialogs";
 import type {
   DatabaseLifecycleAction,
   UseDatabaseLifecycleResult,
 } from "@/features/databases/hooks/use-database-lifecycle";
-import type { DatabaseView } from "@/features/databases/types";
 import { ProtectedConfirmationDialog } from "@/common/components/protected-confirmation-dialog";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
@@ -22,7 +23,7 @@ import { useLifecycleGate } from "@/features/capabilities/hooks/use-lifecycle-ga
 import { platformLocked } from "@/features/services/lib/status";
 
 export interface DatabaseDangerActionsProps {
-  database: DatabaseView;
+  database: SuspendDatabaseDialogProps["database"];
   /** Called after a successful delete (leave the detail page). */
   onDeleted: (id: string) => void;
   lifecycle: UseDatabaseLifecycleResult;
@@ -176,12 +177,19 @@ export function DatabaseDangerActions({
         onConfirm={() => void handleDelete()}
       />
 
-      <DatabaseLifecycleConfirmDialog
+      <SuspendDatabaseDialog
         database={database}
-        verb={confirmVerb}
+        open={confirmVerb === "suspend"}
+        onOpenChange={(open) => !open && setConfirmVerb(null)}
         busy={lifecycleBusy}
-        onClose={() => setConfirmVerb(null)}
-        onConfirm={(verb) => void runLifecycle(verb)}
+        onConfirm={() => void runLifecycle("suspend")}
+      />
+      <RestartDatabaseDialog
+        database={database}
+        open={confirmVerb === "restart"}
+        onOpenChange={(open) => !open && setConfirmVerb(null)}
+        busy={lifecycleBusy}
+        onConfirm={() => void runLifecycle("restart")}
       />
 
       <ProtectedConfirmationDialog

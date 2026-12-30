@@ -78,8 +78,8 @@ const poolSwitch = () =>
   screen.getByRole("switch", { name: "Connection pool" });
 
 // w2/m307, w6/m1096: Render's Info > General > Connection Pool. The switch is
-// the General card's, and either direction asks first and the confirm button
-// says what it does. Unlike Render's, neither restarts the database or fails
+// the General card's, and either direction asks for Render's command first
+// (w6/491) and the confirm button says what it does. Unlike Render's, neither restarts the database or fails
 // over (w6/m1093): bex only creates or deletes PgBouncer, so neither dialog
 // may ask for downtime that never comes.
 describe("General's Connection Pool switch", () => {
@@ -102,18 +102,25 @@ describe("General's Connection Pool switch", () => {
     await user.click(poolSwitch());
     expect(mutate).not.toHaveBeenCalled();
 
-    const dialog = screen.getByRole("alertdialog");
-    expect(
-      within(dialog).getByText("Enable connection pooling for shop?"),
-    ).toBeInTheDocument();
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Enable connection pool",
+    });
     expect(dialog).toHaveTextContent(
       "Direct connections are unaffected, and existing clients keep using them until you switch them to a pooled connection string. The pooled connection strings appear under Connections once PgBouncer is ready.",
     );
 
-    await user.click(
-      within(dialog).getByRole("button", { name: "Enable connection pool" }),
-    );
-    expect(mutate).toHaveBeenCalledWith({
+    const field = within(dialog).getByLabelText("Sudo Command");
+    const confirm = within(dialog).getByRole("button", {
+      name: "Enable connection pool",
+    });
+    await user.type(field, "sudo disable connection pool{Enter}");
+    expect(confirm).toBeDisabled();
+    await user.click(confirm);
+    expect(mutate).not.toHaveBeenCalled();
+
+    await user.clear(field);
+    await user.type(field, "sudo enable connection pool{Enter}{Enter}");
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
       variables: { id: "dpg-source", connectionPool: "pgbouncer" },
     });
     expect(onChanged).toHaveBeenCalledOnce();
@@ -146,17 +153,23 @@ describe("General's Connection Pool switch", () => {
     expect(poolSwitch()).toBeChecked();
     await user.click(poolSwitch());
 
-    const dialog = screen.getByRole("alertdialog");
-    expect(
-      within(dialog).getByText("Disable connection pooling for shop?"),
-    ).toBeInTheDocument();
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Disable connection pool",
+    });
     expect(dialog).toHaveTextContent(
       "The pooled connection strings stop working, so switch any client that uses them to a direct connection string first.",
     );
-    await user.click(
-      within(dialog).getByRole("button", { name: "Disable connection pool" }),
+    const confirm = within(dialog).getByRole("button", {
+      name: "Disable connection pool",
+    });
+    await user.click(confirm);
+    expect(mutate).not.toHaveBeenCalled();
+    await user.type(
+      within(dialog).getByRole("textbox"),
+      "sudo disable connection pool",
     );
-    expect(mutate).toHaveBeenCalledWith({
+    await user.click(confirm);
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
       variables: { id: "dpg-source", connectionPool: "none" },
     });
     expect(onChanged).toHaveBeenCalledOnce();
@@ -219,13 +232,17 @@ describe("General's Connection Pool switch", () => {
     const user = userEvent.setup();
     renderGeneral({}, onChanged);
     await user.click(poolSwitch());
-    await user.click(
-      screen.getByRole("button", { name: "Enable connection pool" }),
-    );
+    const field = screen.getByLabelText("Sudo Command");
+    await user.type(field, "sudo enable connection pool{Enter}");
     expect(mutate).toHaveBeenCalledOnce();
     expect(onChanged).not.toHaveBeenCalled();
+    // The command stays for another try, and Cancel empties it.
     expect(
       screen.getByRole("button", { name: "Enable connection pool" }),
-    ).toBeInTheDocument();
+    ).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await user.click(poolSwitch());
+    expect(screen.getByLabelText("Sudo Command")).toHaveValue("");
   });
 });

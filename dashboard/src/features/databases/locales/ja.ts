@@ -269,9 +269,12 @@ const jaDatabases: Record<string, string> = {
   "databases.actionSuspend": "一時停止",
   "databases.actionResume": "再開",
   "databases.actionRestart": "再起動",
-  "databases.suspendConfirmTitle": "{name} を一時停止しますか？",
   "databases.suspendConfirmBody":
-    "コンピュートが停止し、データベースに接続できなくなりますが、データは保持されます。いつでも再開して元に戻せます。",
+    "このデータベースを一時停止してもよろしいですか？",
+  "databases.suspendConfirmDetail":
+    "{name} を一時停止することを確認してください。コンピュートが停止し、データベースに接続できなくなりますが、データは保持されます。いつでも再開して元に戻せます。",
+  "databases.suspendConfirmReplicas_other":
+    "この操作により、関連するリードレプリカも一時停止されます。",
   "databases.restartConfirmTitle": "{name} を再起動しますか？",
   "databases.restartConfirmBody":
     "プライマリを再起動します。復帰するまで、接続が一時的に切断されます。",
@@ -445,10 +448,6 @@ const jaDatabases: Record<string, string> = {
   "databases.poolerToggleLabel": "コネクションプール",
   "databases.poolerHint":
     "インスタンスと並べてコネクションプール（PgBouncer）を実行します。プール接続文字列は「接続」にあります。",
-  "databases.poolerEnableTitle":
-    "{name} のコネクションプーリングを有効にしますか？",
-  "databases.poolerDisableTitle":
-    "{name} のコネクションプーリングを無効にしますか？",
   "databases.poolerEnableBody":
     "直接接続には影響しません。既存のクライアントは、プール接続文字列に切り替えるまで直接接続を使い続けます。PgBouncer の準備ができると、プール接続文字列が「接続」に表示されます。",
   "databases.poolerDisableBody":

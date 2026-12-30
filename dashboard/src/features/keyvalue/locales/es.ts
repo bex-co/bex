@@ -105,9 +105,14 @@ const esKeyValue: Record<string, string> = {
     "Las conexiones internas no requieren contraseña.",
   "keyvalue.internalAuthOn": "Las conexiones internas requieren la contraseña.",
   "keyvalue.internalAuthEnable": "Habilitar autenticación interna",
-  "keyvalue.internalAuthConfirmTitle": "¿Habilitar la autenticación interna?",
   "keyvalue.internalAuthConfirmBody":
-    "Todas las conexiones internas necesitarán la contraseña. Las conexiones existentes que usen la URL sin autenticación dejarán de funcionar, y los servicios vinculados adoptarán la nueva URL en su próximo despliegue; actualízalos a la URL que aparece en la información de conexión. Esta acción no se puede deshacer.",
+    "Una vez habilitada, todas las conexiones internas a esta instancia de Key Value deben incluir las credenciales de autenticación en la cadena de conexión. Esta acción es irreversible.",
+  "keyvalue.internalAuthConfirmUpdate":
+    "{breaks} Los servicios vinculados adoptarán la nueva URL en su próximo despliegue; actualiza los demás clientes a la URL que aparece en la información de conexión.",
+  "keyvalue.internalAuthConfirmBreaks":
+    "Las conexiones existentes sin autenticación dejarán de funcionar.",
+  "keyvalue.internalAuthConfirmReconnect":
+    "Todas las conexiones abiertas a esta instancia de Key Value se cerrarán una vez y los clientes tendrán que volver a conectarse.",
   "keyvalue.internalAuthEnabled":
     "Autenticación interna habilitada para {name}.",
   "keyvalue.internalAuthError":

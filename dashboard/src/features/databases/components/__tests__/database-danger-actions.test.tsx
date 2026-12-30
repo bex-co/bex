@@ -45,6 +45,18 @@ const DB: DatabaseView = {
   suspended: "not_suspended",
 };
 
+const SUSPEND_PHRASE = "sudo suspend database shop-db";
+
+/** Opens Suspend Database, types its command and presses its button. */
+async function confirmSuspend(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Suspend Database" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.type(within(dialog).getByRole("textbox"), SUSPEND_PHRASE);
+  await user.click(
+    within(dialog).getByRole("button", { name: "Suspend Database" }),
+  );
+}
+
 function lifecycleStub(
   run = vi.fn().mockResolvedValue({ status: "success" }),
 ): UseDatabaseLifecycleResult {
@@ -234,9 +246,7 @@ describe("DatabaseDangerActions — detail-page bottom action row", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Suspend Database" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Suspend" }));
+    await confirmSuspend(user);
     await waitFor(() => expect(apolloQuery).toHaveBeenCalledTimes(1));
     expect(apolloQuery.mock.calls[0][0]).toMatchObject({
       variables: { id: DB.id, ownerId: "tea-test" },
@@ -298,7 +308,8 @@ describe("DatabaseDangerActions — detail-page bottom action row", () => {
     expect(onDeleted).toHaveBeenCalledWith("shop-db");
   });
 
-  it("confirms suspend and restart through a dialog before running the verb", async () => {
+  // w6/491: Render's Suspend Database asks for its command.
+  it("suspends once, and only after Render's command is typed", async () => {
     const lifecycle = lifecycleStub();
     const user = userEvent.setup();
     render(
@@ -310,18 +321,82 @@ describe("DatabaseDangerActions — detail-page bottom action row", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Suspend Database" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Suspend" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Suspend Database",
+    });
+    expect(dialog).toHaveTextContent(
+      "Are you sure you want to suspend this database?Please confirm you would like to suspend shop-db. Compute stops and the database becomes unreachable, but its data is preserved.",
+    );
+    expect(dialog).not.toHaveTextContent("read replica");
+    expect(dialog).toHaveTextContent(
+      `Type ${SUSPEND_PHRASE} below to confirm.`,
+    );
+
+    const field = within(dialog).getByLabelText("Sudo Command");
+    const confirm = within(dialog).getByRole("button", {
+      name: "Suspend Database",
+    });
+    await user.type(field, "sudo suspend database{Enter}");
+    expect(confirm).toBeDisabled();
+    await user.click(confirm);
+    expect(apolloQuery).not.toHaveBeenCalled();
+    expect(lifecycle.run).not.toHaveBeenCalled();
+
+    await user.type(field, " shop-db{Enter}");
     await waitFor(() =>
       expect(lifecycle.run).toHaveBeenCalledWith("suspend", DB),
     );
+    expect(lifecycle.run).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    // It opens empty again.
+    await user.click(screen.getByRole("button", { name: "Suspend Database" }));
+    expect(await screen.findByLabelText("Sudo Command")).toHaveValue("");
+  });
+
+  it.each([
+    [1, "This action will also suspend the associated read replica."],
+    [2, "This action will also suspend the associated read replicas."],
+  ])("says that %i read replicas suspend too", async (count, sentence) => {
+    const user = userEvent.setup();
+    render(
+      <DatabaseDangerActions
+        database={{
+          ...DB,
+          readReplicas: Array.from({ length: count }, (_, i) => ({
+            name: `replica-${i}`,
+            connectionInfo: null,
+          })),
+        }}
+        onDeleted={vi.fn()}
+        lifecycle={lifecycleStub()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Suspend Database" }));
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+  });
+
+  // Render's Restart Database asks nothing, so bex's asks for no command.
+  it("restarts on one confirming click", async () => {
+    const lifecycle = lifecycleStub();
+    const user = userEvent.setup();
+    render(
+      <DatabaseDangerActions
+        database={DB}
+        onDeleted={vi.fn()}
+        lifecycle={lifecycle}
+      />,
+    );
 
     await user.click(screen.getByRole("button", { name: "Restart Database" }));
-    const restartDialog = await screen.findByRole("dialog");
-    await user.click(
-      within(restartDialog).getByRole("button", { name: "Restart" }),
-    );
-    expect(lifecycle.run).toHaveBeenCalledWith("restart", DB);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Restart shop-db?",
+    });
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(lifecycle.run).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Restart" }));
+    expect(lifecycle.run).toHaveBeenCalledExactlyOnceWith("restart", DB);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("swaps Suspend for Resume (immediate, no confirm) while suspended", async () => {
@@ -354,7 +429,7 @@ describe("DatabaseDangerActions — detail-page bottom action row", () => {
       .fn()
       .mockResolvedValueOnce({
         status: "confirmation_required",
-        confirmation: "sudo suspend database shop-db",
+        confirmation: SUSPEND_PHRASE,
       })
       .mockResolvedValueOnce({ status: "success" });
     const user = userEvent.setup();
@@ -366,29 +441,21 @@ describe("DatabaseDangerActions — detail-page bottom action row", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Suspend Database" }));
-    const firstDialog = await screen.findByRole("dialog");
-    await user.click(
-      within(firstDialog).getByRole("button", { name: "Suspend" }),
-    );
+    await confirmSuspend(user);
 
     const protectedDialog = await screen.findByRole("dialog");
     expect(
-      within(protectedDialog).getByText("sudo suspend database shop-db"),
+      within(protectedDialog).getByText(SUSPEND_PHRASE),
     ).toBeInTheDocument();
     await user.type(
       within(protectedDialog).getByRole("textbox"),
-      "sudo suspend database shop-db",
+      SUSPEND_PHRASE,
     );
     await user.click(
       within(protectedDialog).getByRole("button", { name: "Suspend" }),
     );
     await waitFor(() =>
-      expect(run).toHaveBeenLastCalledWith(
-        "suspend",
-        DB,
-        "sudo suspend database shop-db",
-      ),
+      expect(run).toHaveBeenLastCalledWith("suspend", DB, SUSPEND_PHRASE),
     );
   });
 

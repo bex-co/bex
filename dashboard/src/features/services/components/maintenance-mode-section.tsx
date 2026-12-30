@@ -8,7 +8,9 @@ import {
 import { Switch } from "@/common/components/ui/switch";
 import { Label } from "@/common/components/ui/label";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { useMaintenanceMode } from "@/features/services/hooks/use-maintenance-mode";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import {
@@ -22,10 +24,12 @@ import { useServerActions } from "@/features/capabilities/hooks/use-resource-act
 import { projectionReason } from "@/features/capabilities/lib/resource-actions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { runningPlanOf } from "@/features/services/lib/instance-type";
+import { serviceSudoPhrase } from "@/features/services/lib/service-type";
 import { maintenanceModeEligible } from "@/features/services/lib/settings-sections";
 
 export interface MaintenanceModeSectionProps {
   serviceId: string;
+  /** The name as stored: the typed command is made of it. */
   serviceName: string;
   /** Render exposes maintenance mode only on paid web-service plans. */
   plan?: string | null;
@@ -41,19 +45,18 @@ export interface MaintenanceModeSectionProps {
 /**
  * Settings section for w1/m37's Maintenance Mode: a toggle that takes the
  * service offline behind an interstitial page without suspending it, plus an
- * optional custom-page URL. Enabling confirms first (it takes the service
- * offline for every visitor, like the suspend row-action) — disabling runs
- * immediately, as resume does. web_service only; the Settings page gates
- * rendering by type. The switch, in both directions, follows the service's
- * toggle_maintenance_mode decision, so in a protected environment a Developer
- * reads Render's "This action is limited to admins." instead of a 403 after
- * confirming (w4/725). The page URL toggles nothing; like every service
- * setting it is can_create, so a Contributor reads the role's reason under it
- * (w9/m619). On a Free plan it is Render's paid-only section: both rows
- * dimmed and inert under "Maintenance mode is only available for paid
- * instances." and Upgrade (w1/m1126). A paid plan saved on a service whose
- * instances still run Free holds the switch off, with the deploy as the way
- * out, until that deploy applies it (w5/m928).
+ * optional custom-page URL. Either direction asks for Render's `sudo
+ * maintenance web service <name>` first (w6/491). web_service only; the
+ * Settings page gates rendering by type. The switch, in both directions,
+ * follows the service's toggle_maintenance_mode decision, so in a protected
+ * environment a Developer reads Render's "This action is limited to admins."
+ * instead of a 403 after confirming (w4/725). The page URL toggles nothing;
+ * like every service setting it is can_create, so a Contributor reads the
+ * role's reason under it (w9/m619). On a Free plan it is Render's paid-only
+ * section: both rows dimmed and inert under "Maintenance mode is only
+ * available for paid instances." and Upgrade (w1/m1126). A paid plan saved on
+ * a service whose instances still run Free holds the switch off, with the
+ * deploy as the way out, until that deploy applies it (w5/m928).
  */
 export function MaintenanceModeSection({
   serviceId,
@@ -95,7 +98,19 @@ export function MaintenanceModeSection({
   const refusal =
     serverActions.status === "checking" ? undefined : toggleReason;
   const current = maintenanceMode?.uri ?? "";
-  const [confirmEnable, setConfirmEnable] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  // What the confirmation turns the mode to, kept while the dialog fades out.
+  const [target, setTarget] = useState(false);
+  const [typed, setTyped] = useState("");
+  const phrase = serviceSudoPhrase("maintenance", {
+    type: "web_service",
+    name: serviceName,
+  });
+  const confirmTitle = t(
+    target
+      ? "services.maintenanceModeEnableAction"
+      : "services.maintenanceModeDisableAction",
+  );
 
   return (
     <Card>
@@ -129,11 +144,8 @@ export function MaintenanceModeSection({
               checked={enabled}
               disabled={busy || !eligible || awaitsPaidDeploy || !!toggleReason}
               onCheckedChange={(checked) => {
-                if (checked) {
-                  setConfirmEnable(true);
-                } else {
-                  void setMaintenanceMode(serviceId, false, current);
-                }
+                setTarget(checked);
+                setConfirmOpen(true);
               }}
               aria-label={t("services.maintenanceModeToggleLabel")}
             />
@@ -168,19 +180,31 @@ export function MaintenanceModeSection({
       )}
 
       <ConfirmDialog
-        open={confirmEnable}
-        onOpenChange={setConfirmEnable}
-        title={t("services.confirmMaintenanceModeTitle")}
-        description={t("services.confirmMaintenanceModeBody", {
-          name: serviceName,
-        })}
-        cancelLabel={t("services.confirmCancel")}
-        confirmLabel={t("services.maintenanceModeEnableAction")}
-        onConfirm={() => {
-          void setMaintenanceMode(serviceId, true, current);
-          setConfirmEnable(false);
+        open={confirmOpen}
+        onOpenChange={(open) => {
+          setConfirmOpen(open);
+          if (!open) setTyped("");
         }}
-      />
+        title={confirmTitle}
+        description={t(
+          target
+            ? "services.maintenanceModeEnableBody"
+            : "services.maintenanceModeDisableBody",
+        )}
+        cancelLabel={t("services.confirmCancel")}
+        confirmLabel={confirmTitle}
+        confirmDisabled={!sudoCommandMatches(typed, phrase)}
+        onConfirm={() => void setMaintenanceMode(serviceId, target, current)}
+      >
+        <SudoCommandField
+          id="maintenance-mode-confirm"
+          promptKey="services.suspendConfirmPrompt"
+          phrase={phrase}
+          value={typed}
+          onValueChange={setTyped}
+          hideLabel
+        />
+      </ConfirmDialog>
     </Card>
   );
 }

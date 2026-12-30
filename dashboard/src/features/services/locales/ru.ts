@@ -744,9 +744,11 @@ const ruServices: Record<string, string> = {
     "Загружается и отдаётся вместо страницы по умолчанию. Оставьте пустым, чтобы использовать страницу обслуживания bex по умолчанию. Не должен указывать на собственный URL этого сервиса.",
   "services.maintenanceModeUriEdit": "Изменить URL страницы обслуживания",
   "services.maintenanceModeEnableAction": "Включить режим обслуживания",
-  "services.confirmMaintenanceModeTitle": "Включить режим обслуживания?",
-  "services.confirmMaintenanceModeBody":
-    "{name} будет показывать страницу обслуживания каждому посетителю, пока вы не отключите режим. Поды сервиса продолжают работать.",
+  "services.maintenanceModeDisableAction": "Отключить режим обслуживания",
+  "services.maintenanceModeEnableBody":
+    "Этот сервис станет недоступен из публичного интернета. bex будет отвечать на все входящие запросы страницей обслуживания.",
+  "services.maintenanceModeDisableBody":
+    "Публичный интернет-трафик к вашему сервису возобновится.",
   "services.maintenanceModeEnabledSuccess": "Режим обслуживания включён.",
   "services.maintenanceModeDisabledSuccess": "Режим обслуживания отключён.",
   "services.maintenancePageSavedSuccess": "Страница обслуживания сохранена.",

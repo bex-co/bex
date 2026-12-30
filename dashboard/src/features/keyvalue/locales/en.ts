@@ -344,16 +344,31 @@ const enKeyValue: Record<string, TranslationEntry> = {
   },
   "keyvalue.internalAuthEnable": {
     message: "Enable Internal Authentication",
-    description: "Button and confirm label (Render's wording)",
-  },
-  "keyvalue.internalAuthConfirmTitle": {
-    message: "Enable internal authentication?",
-    description: "Confirm dialog title",
+    description:
+      "The button, and the title and button of the confirmation it opens (Render's words)",
   },
   "keyvalue.internalAuthConfirmBody": {
     message:
-      "Every internal connection will need the password. Existing connections that use the unauthenticated URL will break, and linked services pick up the new URL on their next deploy; update them to the URL shown in the connection info. This can't be undone.",
-    description: "Confirm dialog body",
+      "Once enabled, all internal connections to this Key Value instance must include auth credentials in the connection string. This is an irreversible action.",
+    description:
+      "Enable Internal Authentication dialog: its first paragraph (Render's words, w6/491)",
+  },
+  "keyvalue.internalAuthConfirmUpdate": {
+    message:
+      "{breaks} Linked services get the new URL on their next deploy; update any other client to the URL shown in the connection info.",
+    description:
+      "Enable Internal Authentication dialog: its second paragraph; {breaks} is keyvalue.internalAuthConfirmBreaks, in bold (w6/491)",
+  },
+  "keyvalue.internalAuthConfirmBreaks": {
+    message: "Any existing unauthenticated connections will stop working.",
+    description:
+      "The bold start of keyvalue.internalAuthConfirmUpdate (Render's words, w6/491)",
+  },
+  "keyvalue.internalAuthConfirmReconnect": {
+    message:
+      "Every open connection to this Key Value instance will close once, and clients have to reconnect.",
+    description:
+      "Enable Internal Authentication dialog: its last paragraph, where Render warns that the instance restarts; bex restarts only the proxy in front of it (w6/491)",
   },
   "keyvalue.internalAuthEnabled": {
     message: "Internal authentication enabled for {name}.",
@@ -460,7 +475,7 @@ const enKeyValue: Record<string, TranslationEntry> = {
   "keyvalue.confirmSuspendPrompt": {
     message: "Type {phrase} below to confirm.",
     description:
-      "Body prompt naming Render's exact Key Value suspend phrase (rendered bold by SudoCommandField)",
+      "Prompt of the Suspend and Enable Internal Authentication dialogs; {phrase} is Render's exact command (rendered bold by SudoCommandField)",
   },
   "keyvalue.confirmCancel": {
     message: "Cancel",

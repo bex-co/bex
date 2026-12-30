@@ -265,9 +265,11 @@ const koDatabases: Record<string, string> = {
   "databases.actionSuspend": "일시 중지",
   "databases.actionResume": "재개",
   "databases.actionRestart": "다시 시작",
-  "databases.suspendConfirmTitle": "{name} 데이터베이스를 일시 중지할까요?",
-  "databases.suspendConfirmBody":
-    "컴퓨팅이 중지되어 데이터베이스에 접속할 수 없게 되지만 데이터는 보존됩니다. 언제든 재개하여 다시 사용할 수 있습니다.",
+  "databases.suspendConfirmBody": "이 데이터베이스를 일시 중지하시겠습니까?",
+  "databases.suspendConfirmDetail":
+    "{name}을(를) 일시 중지할지 확인하세요. 컴퓨팅이 중지되어 데이터베이스에 접속할 수 없게 되지만 데이터는 보존됩니다. 언제든 재개하여 다시 사용할 수 있습니다.",
+  "databases.suspendConfirmReplicas_other":
+    "이 작업은 연결된 읽기 복제본도 일시 중지합니다.",
   "databases.restartConfirmTitle": "{name} 데이터베이스를 다시 시작할까요?",
   "databases.restartConfirmBody":
     "프라이머리가 다시 시작됩니다. 복구되는 동안 연결이 잠시 끊어집니다.",
@@ -438,10 +440,6 @@ const koDatabases: Record<string, string> = {
   "databases.poolerToggleLabel": "커넥션 풀",
   "databases.poolerHint":
     "인스턴스와 함께 커넥션 풀(PgBouncer)을 실행합니다. 풀링된 연결 문자열은 연결에 있습니다.",
-  "databases.poolerEnableTitle":
-    "{name} 데이터베이스의 커넥션 풀링을 활성화할까요?",
-  "databases.poolerDisableTitle":
-    "{name} 데이터베이스의 커넥션 풀링을 비활성화할까요?",
   "databases.poolerEnableBody":
     "직접 연결에는 영향이 없으며, 기존 클라이언트는 풀링된 연결 문자열로 전환할 때까지 직접 연결을 계속 사용합니다. PgBouncer가 준비되면 풀링된 연결 문자열이 연결에 표시됩니다.",
   "databases.poolerDisableBody":

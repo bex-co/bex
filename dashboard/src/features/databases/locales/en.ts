@@ -68,7 +68,7 @@ const enDatabases: Record<string, TranslationEntry> = {
   "databases.deleteConfirmPrompt": {
     message: "Type {phrase} below to confirm.",
     description:
-      "Body prompt naming the exact 'sudo delete postgres <name>' phrase (rendered bold by SudoCommandField)",
+      "Prompt of a database page's typed confirmations; {phrase} is the exact command, such as 'sudo delete postgres <name>' (rendered bold by SudoCommandField)",
   },
   "databases.deleteCancel": {
     message: "Cancel",
@@ -902,14 +902,26 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "Restart",
     description: "Row action: rolling restart of the primary",
   },
-  "databases.suspendConfirmTitle": {
-    message: "Suspend {name}?",
-    description: "Suspend-confirmation dialog title",
-  },
   "databases.suspendConfirmBody": {
+    message: "Are you sure you want to suspend this database?",
+    description:
+      "Suspend Database dialog: its first line (Render's words, w6/491)",
+  },
+  "databases.suspendConfirmDetail": {
     message:
-      "Compute stops and the database becomes unreachable, but its data is preserved. Resume it any time to bring it back.",
-    description: "Suspend-confirmation dialog body",
+      "Please confirm you would like to suspend {name}. Compute stops and the database becomes unreachable, but its data is preserved. Resume it any time to bring it back.",
+    description:
+      "Suspend Database dialog: Render's sentence, {name} being the database's name in bold, then what a suspend does on bex (w6/491)",
+  },
+  "databases.suspendConfirmReplicas_one": {
+    message: "This action will also suspend the associated read replica.",
+    description:
+      "Suspend Database dialog, a database with one read replica (Render's words, w6/491)",
+  },
+  "databases.suspendConfirmReplicas_other": {
+    message: "This action will also suspend the associated read replicas.",
+    description:
+      "Suspend Database dialog, a database with several read replicas (Render's words, w6/491)",
   },
   "databases.restartConfirmTitle": {
     message: "Restart {name}?",
@@ -1489,16 +1501,6 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "General card: help under the Connection Pool switch's label, Render's 'Run a connection pool alongside your instance.' (w6/m1096)",
   },
-  "databases.poolerEnableTitle": {
-    message: "Enable connection pooling for {name}?",
-    description:
-      "Connection-pool enable confirmation title; {name} is the database",
-  },
-  "databases.poolerDisableTitle": {
-    message: "Disable connection pooling for {name}?",
-    description:
-      "Connection-pool disable confirmation title; {name} is the database",
-  },
   "databases.poolerEnableBody": {
     message:
       "Direct connections are unaffected, and existing clients keep using them until you switch them to a pooled connection string. The pooled connection strings appear under Connections once PgBouncer is ready.",
@@ -1513,11 +1515,13 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableConfirm": {
     message: "Enable connection pool",
-    description: "Connection-pool enable confirmation button (Render's label)",
+    description:
+      "Connection-pool enable confirmation: its title and its button (Render's words, w6/491)",
   },
   "databases.poolerDisableConfirm": {
     message: "Disable connection pool",
-    description: "Connection-pool disable confirmation button",
+    description:
+      "Connection-pool disable confirmation: its title and its button (Render's words, w6/491)",
   },
   "databases.poolerEnableSuccess": {
     message: "Connection pooling is being enabled for {name}.",

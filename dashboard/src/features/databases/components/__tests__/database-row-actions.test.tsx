@@ -187,7 +187,8 @@ describe("DatabaseRowActions", () => {
     },
   );
 
-  it("suspends after confirmation once a fresh check still allows it and retries protected confirmation", async () => {
+  // w6/491: the row's Suspend asks for the same command as Info's.
+  it("suspends after Render's command once a fresh check still allows it and retries protected confirmation", async () => {
     const run = vi
       .fn()
       .mockResolvedValueOnce({
@@ -202,9 +203,22 @@ describe("DatabaseRowActions", () => {
 
     await user.click(screen.getByRole("button", { name: /^Actions for / }));
     await user.click(await screen.findByRole("menuitem", { name: "Suspend" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Suspend" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Suspend Database",
+    });
+    const confirm = within(dialog).getByRole("button", {
+      name: "Suspend Database",
+    });
+    expect(confirm).toBeDisabled();
+    await user.click(confirm);
+    expect(apolloQuery).not.toHaveBeenCalled();
+    await user.type(
+      within(dialog).getByRole("textbox"),
+      "sudo suspend database shop-db",
+    );
+    await user.click(confirm);
     await waitFor(() => expect(run).toHaveBeenCalledWith("suspend", DB));
+    expect(run).toHaveBeenCalledOnce();
 
     const protectedDialog = await screen.findByRole("dialog");
     await user.type(

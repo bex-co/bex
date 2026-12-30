@@ -243,9 +243,10 @@ const zhDatabases: Record<string, string> = {
   "databases.actionSuspend": "暂停",
   "databases.actionResume": "恢复",
   "databases.actionRestart": "重启",
-  "databases.suspendConfirmTitle": "暂停 {name}？",
-  "databases.suspendConfirmBody":
-    "计算将停止、数据库将不可访问，但数据会保留。可随时恢复。",
+  "databases.suspendConfirmBody": "确定要暂停此数据库吗？",
+  "databases.suspendConfirmDetail":
+    "请确认要暂停 {name}。计算将停止、数据库将不可访问，但数据会保留。可随时恢复。",
+  "databases.suspendConfirmReplicas_other": "此操作还会暂停关联的只读副本。",
   "databases.restartConfirmTitle": "重启 {name}？",
   "databases.restartConfirmBody": "主实例将重启，恢复期间连接会短暂中断。",
   "databases.toastSuspendSuccess": "正在暂停 {name}…",
@@ -393,8 +394,6 @@ const zhDatabases: Record<string, string> = {
   "databases.poolerToggleLabel": "连接池",
   "databases.poolerHint":
     "在实例旁运行连接池（PgBouncer）。其连接池连接字符串位于“连接”中。",
-  "databases.poolerEnableTitle": "为 {name} 启用连接池？",
-  "databases.poolerDisableTitle": "为 {name} 关闭连接池？",
   "databases.poolerEnableBody":
     "直接连接不受影响，现有客户端会继续使用直接连接，直到你将其切换到连接池连接字符串。PgBouncer 就绪后，连接池连接字符串会显示在“连接”中。",
   "databases.poolerDisableBody":

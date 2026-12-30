@@ -2647,17 +2647,25 @@ const enServices: Record<string, TranslationEntry> = {
       "Accessible label for the maintenance-page URL edit-pencil button",
   },
   "services.maintenanceModeEnableAction": {
-    message: "Enable maintenance mode",
-    description: "Confirm-dialog action button for enabling maintenance mode",
+    message: "Enable Maintenance Mode",
+    description:
+      "Title and button of the confirmation that turns maintenance mode on (Render's words, w6/491)",
   },
-  "services.confirmMaintenanceModeTitle": {
-    message: "Enable maintenance mode?",
-    description: "Confirm-dialog title for enabling maintenance mode",
+  "services.maintenanceModeDisableAction": {
+    message: "Disable Maintenance Mode",
+    description:
+      "Title and button of the confirmation that turns maintenance mode off (Render's words, w6/491)",
   },
-  "services.confirmMaintenanceModeBody": {
+  "services.maintenanceModeEnableBody": {
     message:
-      "{name} will show a maintenance page to every visitor until you disable this. The service's pods keep running.",
-    description: "Confirm-dialog body for enabling maintenance mode",
+      "This service will be unreachable from the public internet. bex will serve a maintenance page for all incoming requests.",
+    description:
+      "Body of the confirmation that turns maintenance mode on (Render's words, w6/491)",
+  },
+  "services.maintenanceModeDisableBody": {
+    message: "This will resume public internet traffic to your service.",
+    description:
+      "Body of the confirmation that turns maintenance mode off (Render's words, w6/491)",
   },
   "services.maintenanceModeEnabledSuccess": {
     message: "Maintenance mode enabled.",
@@ -4345,7 +4353,7 @@ const enServices: Record<string, TranslationEntry> = {
   "services.suspendConfirmPrompt": {
     message: "Type {phrase} below to confirm.",
     description:
-      "Suspend <Type> dialog: the instruction naming Render's exact 'sudo suspend <type> <name>' phrase (rendered bold by SudoCommandField, w1/m1200)",
+      "Prompt of the Suspend <Type> and Maintenance Mode dialogs, naming Render's exact 'sudo suspend <type> <name>' or 'sudo maintenance <type> <name>' (rendered bold by SudoCommandField, w1/m1200, w6/491)",
   },
   "services.toastSuspended": {
     message: "{name} has been suspended.",

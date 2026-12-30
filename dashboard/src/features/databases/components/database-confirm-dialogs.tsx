@@ -13,10 +13,13 @@ import {
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { BlueprintManagedWarning } from "@/features/blueprints/components/blueprint-managed-warning";
-import type { DatabaseLifecycleAction } from "@/features/databases/hooks/use-database-lifecycle";
-import type { DatabaseView } from "@/features/databases/types";
+import type {
+  DatabaseDetailView,
+  DatabaseView,
+} from "@/features/databases/types";
 
 export interface DeleteDatabaseDialogProps {
   database: DatabaseView;
@@ -84,59 +87,132 @@ export function DeleteDatabaseDialog({
   );
 }
 
-export interface DatabaseLifecycleConfirmDialogProps {
-  database: DatabaseView;
-  /** The disruptive verb awaiting confirmation, or null (closed). */
-  verb: Extract<DatabaseLifecycleAction, "suspend" | "restart"> | null;
+export interface SuspendDatabaseDialogProps {
+  /** Only Info's read has the replicas; a list row's dialog leaves them out. */
+  database: DatabaseView & Partial<Pick<DatabaseDetailView, "readReplicas">>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   busy: boolean;
-  onClose: () => void;
-  onConfirm: (verb: DatabaseLifecycleAction) => void;
+  onConfirm: () => void;
 }
 
-/** Suspend / restart: simple confirm (disruptive but reversible). */
-export function DatabaseLifecycleConfirmDialog({
+/**
+ * Render's Suspend Database (its dashboard bundle, read 2026-12-29): the same
+ * dialog on Info and in a list row, whose confirm waits for `sudo suspend
+ * database <name>` (w6/491). On Info it adds that the read replicas suspend
+ * with their database.
+ */
+export function SuspendDatabaseDialog({
   database,
-  verb,
+  open,
+  onOpenChange,
   busy,
-  onClose,
   onConfirm,
-}: DatabaseLifecycleConfirmDialogProps) {
+}: SuspendDatabaseDialogProps) {
+  const { t } = useTranslations();
+  const [typed, setTyped] = useState("");
+  const phrase = `sudo suspend database ${database.name}`;
+  const replicas = database.readReplicas?.length ?? 0;
+  const label = t("databases.dangerSuspend");
+
+  function handleOpenChange(next: boolean) {
+    onOpenChange(next);
+    if (!next) setTyped("");
+  }
+
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={handleOpenChange}
+      title={label}
+      description={
+        <>
+          <span className="block">{t("databases.suspendConfirmBody")}</span>
+          <span className="mt-2 block">
+            {withNodes(
+              {
+                name: (
+                  <strong className="font-semibold text-foreground">
+                    {shownName(database.name, database.id)}
+                  </strong>
+                ),
+              },
+              (values) => t("databases.suspendConfirmDetail", values),
+            )}
+          </span>
+          {replicas > 0 ? (
+            <span className="mt-2 block">
+              {t("databases.suspendConfirmReplicas", { count: replicas })}
+            </span>
+          ) : null}
+        </>
+      }
+      confirmLabel={label}
+      confirmDisabled={busy || !sudoCommandMatches(typed, phrase)}
+      onConfirm={onConfirm}
+    >
+      <SudoCommandField
+        id="db-suspend-confirm"
+        promptKey="databases.deleteConfirmPrompt"
+        phrase={phrase}
+        value={typed}
+        onValueChange={setTyped}
+        hideLabel
+      />
+    </ConfirmDialog>
+  );
+}
+
+export interface RestartDatabaseDialogProps {
+  database: DatabaseView;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  busy: boolean;
+  onConfirm: () => void;
+}
+
+/**
+ * Restart: one click confirms, with no command to type, because Render's
+ * Restart Database asks nothing at all (w6/491).
+ */
+export function RestartDatabaseDialog({
+  database,
+  open,
+  onOpenChange,
+  busy,
+  onConfirm,
+}: RestartDatabaseDialogProps) {
   const { t } = useTranslations();
   return (
-    <Dialog open={verb !== null} onOpenChange={(next) => !next && onClose()}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {verb === "suspend"
-              ? t("databases.suspendConfirmTitle", {
-                  name: shownName(database.name, database.id),
-                })
-              : t("databases.restartConfirmTitle", {
-                  name: shownName(database.name, database.id),
-                })}
+            {t("databases.restartConfirmTitle", {
+              name: shownName(database.name, database.id),
+            })}
           </DialogTitle>
           <DialogDescription>
-            {verb === "suspend"
-              ? t("databases.suspendConfirmBody")
-              : t("databases.restartConfirmBody")}
+            {t("databases.restartConfirmBody")}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={busy}>
+          <Button
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            disabled={busy}
+          >
             {t("databases.deleteCancel")}
           </Button>
           <Button
             onClick={() => {
-              const confirmed = verb;
-              onClose();
-              if (confirmed) onConfirm(confirmed);
+              onOpenChange(false);
+              onConfirm();
             }}
             disabled={busy}
           >
             {busy ? <Loader2 className="animate-spin" /> : null}
-            {verb === "suspend"
-              ? t("databases.actionSuspend")
-              : t("databases.actionRestart")}
+            {t("databases.actionRestart")}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -270,9 +270,16 @@ const esDatabases: Record<string, string> = {
   "databases.actionSuspend": "Suspender",
   "databases.actionResume": "Reanudar",
   "databases.actionRestart": "Reiniciar",
-  "databases.suspendConfirmTitle": "¿Suspender {name}?",
   "databases.suspendConfirmBody":
-    "El cómputo se detiene y la base de datos deja de ser accesible, pero sus datos se conservan. Reanúdala cuando quieras para recuperarla.",
+    "¿Seguro que quieres suspender esta base de datos?",
+  "databases.suspendConfirmDetail":
+    "Confirma que quieres suspender {name}. El cómputo se detiene y la base de datos deja de ser accesible, pero sus datos se conservan. Reanúdala cuando quieras para recuperarla.",
+  "databases.suspendConfirmReplicas_one":
+    "Esta acción también suspenderá la réplica de lectura asociada.",
+  "databases.suspendConfirmReplicas_many":
+    "Esta acción también suspenderá las réplicas de lectura asociadas.",
+  "databases.suspendConfirmReplicas_other":
+    "Esta acción también suspenderá las réplicas de lectura asociadas.",
   "databases.restartConfirmTitle": "¿Reiniciar {name}?",
   "databases.restartConfirmBody":
     "Se reinicia el primario. Las conexiones se interrumpen brevemente mientras vuelve a estar disponible.",
@@ -452,10 +459,6 @@ const esDatabases: Record<string, string> = {
   "databases.poolerToggleLabel": "Pool de conexiones",
   "databases.poolerHint":
     "Ejecuta un pool de conexiones (PgBouncer) junto a tu instancia. Sus cadenas de conexión agrupadas están en Conexiones.",
-  "databases.poolerEnableTitle":
-    "¿Habilitar la agrupación de conexiones para {name}?",
-  "databases.poolerDisableTitle":
-    "¿Deshabilitar la agrupación de conexiones para {name}?",
   "databases.poolerEnableBody":
     "Las conexiones directas no se ven afectadas, y los clientes existentes siguen usándolas hasta que los cambies a una cadena de conexión agrupada. Las cadenas de conexión agrupadas aparecerán en Conexiones cuando PgBouncer esté listo.",
   "databases.poolerDisableBody":

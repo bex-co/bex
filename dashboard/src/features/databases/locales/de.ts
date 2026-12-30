@@ -269,9 +269,14 @@ const deDatabases: Record<string, string> = {
   "databases.actionSuspend": "Pausieren",
   "databases.actionResume": "Fortsetzen",
   "databases.actionRestart": "Neu starten",
-  "databases.suspendConfirmTitle": "{name} pausieren?",
   "databases.suspendConfirmBody":
-    "Die Compute-Ressourcen werden gestoppt und die Datenbank ist nicht erreichbar, ihre Daten bleiben aber erhalten. Setze sie jederzeit fort, um sie wieder zu aktivieren.",
+    "Möchtest du diese Datenbank wirklich pausieren?",
+  "databases.suspendConfirmDetail":
+    "Bitte bestätige, dass du {name} pausieren möchtest. Die Compute-Ressourcen werden gestoppt und die Datenbank ist nicht erreichbar, ihre Daten bleiben aber erhalten. Setze sie jederzeit fort, um sie wieder zu aktivieren.",
+  "databases.suspendConfirmReplicas_one":
+    "Diese Aktion pausiert auch das zugehörige Lesereplikat.",
+  "databases.suspendConfirmReplicas_other":
+    "Diese Aktion pausiert auch die zugehörigen Lesereplikate.",
   "databases.restartConfirmTitle": "{name} neu starten?",
   "databases.restartConfirmBody":
     "Der Primary wird neu gestartet. Verbindungen brechen kurz ab, bis er wieder da ist.",
@@ -451,8 +456,6 @@ const deDatabases: Record<string, string> = {
   "databases.poolerToggleLabel": "Connection Pool",
   "databases.poolerHint":
     "Betreibe einen Connection Pool (PgBouncer) neben deiner Instanz. Seine gepoolten Verbindungs-Strings stehen unter Verbindungen.",
-  "databases.poolerEnableTitle": "Connection Pooling für {name} aktivieren?",
-  "databases.poolerDisableTitle": "Connection Pooling für {name} deaktivieren?",
   "databases.poolerEnableBody":
     "Direkte Verbindungen sind nicht betroffen, und bestehende Clients nutzen sie weiter, bis du sie auf einen gepoolten Verbindungs-String umstellst. Die gepoolten Verbindungs-Strings erscheinen unter Verbindungen, sobald PgBouncer bereit ist.",
   "databases.poolerDisableBody":

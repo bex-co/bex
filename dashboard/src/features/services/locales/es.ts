@@ -758,9 +758,12 @@ const esServices: Record<string, string> = {
     "Se obtiene y se sirve en lugar de la página predeterminada. Déjalo vacío para usar la página de mantenimiento predeterminada de bex. No debe apuntar a la propia URL de este servicio.",
   "services.maintenanceModeUriEdit": "Editar URL de la página de mantenimiento",
   "services.maintenanceModeEnableAction": "Activar el modo de mantenimiento",
-  "services.confirmMaintenanceModeTitle": "¿Activar el modo de mantenimiento?",
-  "services.confirmMaintenanceModeBody":
-    "{name} mostrará una página de mantenimiento a todos los visitantes hasta que lo desactives. Los pods del servicio siguen en ejecución.",
+  "services.maintenanceModeDisableAction":
+    "Desactivar el modo de mantenimiento",
+  "services.maintenanceModeEnableBody":
+    "Este servicio dejará de ser accesible desde la internet pública. bex servirá una página de mantenimiento para todas las solicitudes entrantes.",
+  "services.maintenanceModeDisableBody":
+    "Esto reanudará el tráfico de la internet pública hacia tu servicio.",
   "services.maintenanceModeEnabledSuccess": "Modo de mantenimiento activado.",
   "services.maintenanceModeDisabledSuccess":
     "Modo de mantenimiento desactivado.",

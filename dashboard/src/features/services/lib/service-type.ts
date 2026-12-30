@@ -65,12 +65,13 @@ export function sudoServiceTypeWords(s: Pick<ServiceView, "type">): string {
 /**
  * Render's exact sudo confirmation phrase for a service verb: `sudo delete
  * web service api`, `sudo suspend static site docs` (w1/m1200), or `sudo
- * subdomain web service api` for either direction of the platform-subdomain
- * switch (Render's bundle builds it from the service's userFacingType, not
- * the action; w4/m965).
+ * subdomain web service api` and `sudo maintenance web service api` for either
+ * direction of the platform-subdomain and Maintenance Mode switches (Render's
+ * bundle builds them from the service's userFacingType, not the action;
+ * w4/m965, w6/491).
  */
 export function serviceSudoPhrase(
-  verb: "delete" | "suspend" | "subdomain",
+  verb: "delete" | "suspend" | "subdomain" | "maintenance",
   s: Pick<ServiceView, "type" | "name">,
 ): string {
   return `sudo ${verb} ${sudoServiceTypeWords(s)} ${s.name}`;

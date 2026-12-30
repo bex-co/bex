@@ -105,9 +105,14 @@ const deKeyValue: Record<string, string> = {
   "keyvalue.internalAuthOff": "Interne Verbindungen erfordern kein Passwort.",
   "keyvalue.internalAuthOn": "Interne Verbindungen erfordern das Passwort.",
   "keyvalue.internalAuthEnable": "Interne Authentifizierung aktivieren",
-  "keyvalue.internalAuthConfirmTitle": "Interne Authentifizierung aktivieren?",
   "keyvalue.internalAuthConfirmBody":
-    "Jede interne Verbindung benötigt das Passwort. Bestehende Verbindungen, die die nicht authentifizierte URL verwenden, brechen ab, und verknüpfte Services übernehmen die neue URL bei ihrem nächsten Deployment; aktualisiere sie auf die URL aus den Verbindungsinfos. Das kann nicht rückgängig gemacht werden.",
+    "Nach der Aktivierung müssen alle internen Verbindungen zu dieser Key-Value-Instanz Zugangsdaten im Verbindungs-String enthalten. Diese Aktion kann nicht rückgängig gemacht werden.",
+  "keyvalue.internalAuthConfirmUpdate":
+    "{breaks} Verknüpfte Services übernehmen die neue URL bei ihrem nächsten Deployment; stelle alle anderen Clients auf die URL aus den Verbindungsinfos um.",
+  "keyvalue.internalAuthConfirmBreaks":
+    "Bestehende Verbindungen ohne Authentifizierung funktionieren dann nicht mehr.",
+  "keyvalue.internalAuthConfirmReconnect":
+    "Alle offenen Verbindungen zu dieser Key-Value-Instanz werden einmal getrennt, und die Clients müssen sich neu verbinden.",
   "keyvalue.internalAuthEnabled":
     "Interne Authentifizierung für {name} aktiviert.",
   "keyvalue.internalAuthError":

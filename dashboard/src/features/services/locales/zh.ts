@@ -659,9 +659,10 @@ const zhServices: Record<string, string> = {
     "将被获取并代替默认页面提供。留空以使用 bex 的默认维护页面。不能指向此服务自身的 URL。",
   "services.maintenanceModeUriEdit": "编辑维护页面 URL",
   "services.maintenanceModeEnableAction": "启用维护模式",
-  "services.confirmMaintenanceModeTitle": "启用维护模式？",
-  "services.confirmMaintenanceModeBody":
-    "{name} 将向每位访问者显示维护页面，直到你禁用此设置。服务的 Pod 将继续运行。",
+  "services.maintenanceModeDisableAction": "禁用维护模式",
+  "services.maintenanceModeEnableBody":
+    "此服务将无法从公共互联网访问。bex 会对所有传入请求返回维护页面。",
+  "services.maintenanceModeDisableBody": "这将恢复到你的服务的公共互联网流量。",
   "services.maintenanceModeEnabledSuccess": "维护模式已启用。",
   "services.maintenanceModeDisabledSuccess": "维护模式已禁用。",
   "services.maintenancePageSavedSuccess": "维护页面已保存。",

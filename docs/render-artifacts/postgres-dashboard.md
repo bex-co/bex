@@ -255,7 +255,7 @@ Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-C
 
 ### What bex does (w6/m1096)
 
-- Info's first card is titled **General**, as Render's is (`databases.metaTitle`, all eight languages). Its facts are followed by the read replicas and then the **Connection pool** switch (`DatabaseConnectionPoolField`), with Render's help reworded to say where the pooled URLs are. The switch keeps bex's confirmation, its `can_create` gate and tooltip, and its plan rule: a plan that cannot pool says so under the label and refuses to turn pooling on, and a pooler left on can always be turned off.
+- Info's first card is titled **General**, as Render's is (`databases.metaTitle`, all eight languages). Its facts are followed by the read replicas and then the **Connection pool** switch (`DatabaseConnectionPoolField`), with Render's help reworded to say where the pooled URLs are. The switch asks for Render's sudo command either way (w6/491) and keeps its `can_create` gate and tooltip, and its plan rule: a plan that cannot pool says so under the label and refuses to turn pooling on, and a pooler left on can always be turned off.
 - **Connections** lists the pooled URLs while pooling is on: the internal and external pooled connection, then each read replica's. They come from the card's one Reveal, masked under its one password toggle, and a toggle of the pool remounts the card, so a stale pooled URL is never left copyable. Until the operator publishes the pooler, a note says pooling is starting.
 - **While no IP rule admits external traffic**, every external value on **Connections** reads Render's sentence, linking `#networking` (a read replica's card links its Postgres's): the external string, the psql command, the external pooled string and each read replica's external strings (w3-routine/288). The certificate note and the server CA go with them, and the internal strings and the password stay. A revealed card follows the rules: the strings go with the last one and come with the first, and the card then reads once more, 3 seconds later, for the pooled and replica hosts the operator publishes after the save.
 - General's **Datadog API Key** (w6/m1098) sits between the read replicas and Connection Pool, as Render's sits between Storage Autoscaling and Connection Pool: a switch reading Configured or Not configured, Render's Add Datadog API Key dialog to turn it on and `sudo delete datadog key` to turn it off ([ADR009 § Datadog monitoring](../ADR009-postgresql-management.md#datadog-monitoring-w6m1097)).
@@ -273,7 +273,7 @@ Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-C
 
 - Render toasts "Deleted **`<username>`**." after a credential delete. bex toasts "Revocation requested for `<username>`.", because the login can still be waiting for its retirement when the delete answers (w6/447).
 - Render's switch reads "Enabled" or "Disabled" beside it; bex's switch carries no state text, as its HA and Storage Autoscaling switches do not.
-- Render's confirmation asks the user to type a sudo command and warns of a restart or switchover; bex's asks for one click and says direct connections are unaffected ([bex ahead of Render](../ADR018/bex-ahead-of-render.md), w6/m1093).
+- Render's Connection Pool confirmation warns of a restart or switchover; bex's, under the same title and command (w6/491), says direct connections are unaffected ([bex ahead of Render](../ADR018/bex-ahead-of-render.md), w6/m1093).
 - A read replica's own Info has Render's read-only switch with Render's tooltip ([Read replica pages](#read-replica-pages-w6m1158)). The primary's Connections card still lists each replica's pooled URLs after its own, where Render's lists only the primary's; each replica's are on its own Connections card too.
 
 ## The delete card while the platform holds the database (w1/305)
@@ -284,6 +284,15 @@ Read 2026-12-22 from Render's public dashboard bundle, without sign-in (entry `i
 - **Delete** stays, and so does a Postgres database's **Restart Database**, disabled as in any suspension. A Key Value instance is left with Delete alone.
 - **bex** does the same while `suspenders` holds `billing`: an overdue invoice, or an expired Free database, whose way back is a paid plan (`platformLocked`, the service pages' rule). GraphQL `KeyValue.suspenders` was added for it; billing is the one platform hold a Key Value instance can have.
 - **Left different:** a database suspended because its storage was full reads `admin` on bex and keeps Resume Database, since Render's docs have its owner click it before adding storage ([ADR009 § Suspender `admin`](../ADR009-postgresql-management.md)).
+
+## Suspend and restart (w6/491)
+
+Read 2026-12-29 from Render's public dashboard bundle, without sign-in (entry `index-D8BgFBVb.js`, sha256 `398a1a5dfc6b…`, dialog `ConfirmDeleteModal-WJwHfbCg.js`; search ``title:`Suspend Database` ``).
+
+- **Suspend Database** opens the sudo dialog, from Info and from a list row's menu alike: "Are you sure you want to suspend this database?", "Please confirm you would like to suspend **`<name>`**.", then `sudo suspend database <name>` over the button Suspend Database. Info's adds "This action will also suspend the associated read replica." ("replicas" for several). **Resume Database** runs on the click.
+- **Restart Database** asks nothing: it runs on the click, and its tooltip says "Your database will be unavailable for a few minutes while it restarts." ("seconds" with HA).
+- **bex** has Render's dialog in both places, and adds what a suspend does: compute stops, the data stays, and a Resume brings it back.
+- **Left different:** bex's Restart asks for one confirming click, without a command.
 
 ## Read replica pages (w6/m1158)
 
@@ -348,5 +357,5 @@ The reference account (Render CLI, read only) holds no Postgres, so a replica's 
 - A taken replica name shows under the field, and a taken Postgres name in a toast, where Render's Name field says "Name in use" under the field for both.
 - Render's PostgreSQL Configuration Overrides card has no bex counterpart on Info, for a primary or a replica.
 - The plan badge opens `/plan` for every viewer, where Render opens `info#postgres-instance` for a viewer who cannot update the database.
-- Render's Postgres Instance note is a tooltip; bex's is a line under the plan. Render's Delete Replica asks the user to type `sudo delete database <name>`; bex's asks one confirmation, as its Remove did.
+- Render's Postgres Instance note is a tooltip; bex's is a line under the plan. Render's Delete Replica asks the user to type `sudo delete database <name>`; bex's asks one confirmation, as its Remove did ([w6/522](../../.pm/w6/522.md)).
 - A Postgres's own Logs read keeps its replicas' lines beside its own and its standby's; the bundle cannot show which lines Render's primary Logs page reads.

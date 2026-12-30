@@ -83,6 +83,17 @@ async function renderFree(
   await screen.findByText("Maintenance Mode");
 }
 
+const PHRASE = "sudo maintenance web service web";
+
+/** Types the open confirmation's command and presses its button. */
+async function confirmToggle(user: ReturnType<typeof userEvent.setup>) {
+  const dialog = await screen.findByRole("alertdialog");
+  await user.type(within(dialog).getByLabelText("Sudo Command"), PHRASE);
+  await user.click(
+    within(dialog).getByRole("button", { name: / Maintenance Mode$/ }),
+  );
+}
+
 const PAID_ONLY = "Maintenance mode is only available for paid instances.";
 
 beforeEach(() => {
@@ -259,48 +270,59 @@ describe("MaintenanceModeSection", () => {
       />,
     );
     await user.click(screen.getByRole("switch"));
+    await confirmToggle(user);
     expect(mockSetMaintenanceMode).toHaveBeenCalledWith("web", false, "");
   });
 
-  it("confirms before enabling, then calls setMaintenanceMode(true, uri)", async () => {
-    const user = userEvent.setup();
-    render(
-      <MaintenanceModeSection
-        serviceId="web"
-        serviceName="web"
-        maintenanceMode={{ enabled: false, uri: "" }}
-      />,
-    );
+  // w6/491: Render asks for one command, whichever way the switch goes.
+  it.each([
+    {
+      enabled: false,
+      title: "Enable Maintenance Mode",
+      body: "This service will be unreachable from the public internet. bex will serve a maintenance page for all incoming requests.",
+    },
+    {
+      enabled: true,
+      title: "Disable Maintenance Mode",
+      body: "This will resume public internet traffic to your service.",
+    },
+  ])(
+    "$title sends nothing before Render's command, and once after",
+    async ({ enabled, title, body }) => {
+      const uri = "https://status.example.com";
+      const user = userEvent.setup();
+      render(
+        <MaintenanceModeSection
+          serviceId="web"
+          serviceName="web"
+          maintenanceMode={{ enabled, uri }}
+        />,
+      );
 
-    await user.click(screen.getByRole("switch"));
-    // Confirm dialog appears — the mutation must not fire yet.
-    expect(mockSetMaintenanceMode).not.toHaveBeenCalled();
-    expect(
-      screen.getByRole("heading", { name: /Enable maintenance mode\?/ }),
-    ).toBeInTheDocument();
+      await user.click(screen.getByRole("switch"));
+      const dialog = screen.getByRole("alertdialog", { name: title });
+      expect(dialog).toHaveTextContent(body);
+      expect(dialog).toHaveTextContent(`Type ${PHRASE} below to confirm.`);
+      const field = within(dialog).getByLabelText("Sudo Command");
+      const confirm = within(dialog).getByRole("button", { name: title });
+      await user.type(field, "sudo maintenance web service{Enter}");
+      expect(confirm).toBeDisabled();
+      await user.click(confirm);
+      expect(mockSetMaintenanceMode).not.toHaveBeenCalled();
 
-    await user.click(
-      screen.getByRole("button", { name: "Enable maintenance mode" }),
-    );
-    expect(mockSetMaintenanceMode).toHaveBeenCalledWith("web", true, "");
-  });
+      await user.type(field, " web{Enter}");
+      expect(mockSetMaintenanceMode).toHaveBeenCalledExactlyOnceWith(
+        "web",
+        !enabled,
+        uri,
+      );
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 
-  it("disabling runs immediately, no confirm dialog", async () => {
-    const user = userEvent.setup();
-    render(
-      <MaintenanceModeSection
-        serviceId="web"
-        serviceName="web"
-        maintenanceMode={{ enabled: true, uri: "" }}
-      />,
-    );
-
-    await user.click(screen.getByRole("switch"));
-    expect(mockSetMaintenanceMode).toHaveBeenCalledWith("web", false, "");
-    expect(
-      screen.queryByRole("heading", { name: /Enable maintenance mode\?/ }),
-    ).not.toBeInTheDocument();
-  });
+      // It opens empty again.
+      await user.click(screen.getByRole("switch"));
+      expect(screen.getByLabelText("Sudo Command")).toHaveValue("");
+    },
+  );
 
   it("URL field is disabled until Edit, Save gates on a dirty draft, and saves with the current enabled state", async () => {
     const user = userEvent.setup();
@@ -371,9 +393,7 @@ describe("MaintenanceModeSection", () => {
       expect(toggle).toBeDisabled();
       expect(screen.getByText(ADMIN_ONLY)).toBeInTheDocument();
       await user.click(toggle);
-      expect(
-        screen.queryByRole("heading", { name: /Enable maintenance mode\?/ }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
       expect(mockSetMaintenanceMode).not.toHaveBeenCalled();
     });
 
@@ -390,11 +410,7 @@ describe("MaintenanceModeSection", () => {
 
       expect(screen.queryByText(ADMIN_ONLY)).not.toBeInTheDocument();
       await user.click(screen.getByRole("switch"));
-      if (!enabled) {
-        await user.click(
-          screen.getByRole("button", { name: "Enable maintenance mode" }),
-        );
-      }
+      await confirmToggle(user);
       expect(mockSetMaintenanceMode).toHaveBeenCalledWith("web", !enabled, "");
     });
   });

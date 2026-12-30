@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Eye, Loader2 } from "lucide-react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { SudoCommandField } from "@/common/components/sudo-command-field";
 import {
   Card,
   CardContent,
@@ -15,6 +16,8 @@ import {
   AlertTitle,
 } from "@/common/components/ui/alert";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { withNodes } from "@/common/lib/i18n-placeholder";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { useConnectionInfo } from "@/features/keyvalue/hooks/use-connection-info";
 import { useEnableKeyValueInternalAuth } from "@/features/keyvalue/hooks/use-enable-key-value-internal-auth";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -120,7 +123,9 @@ export function ConnectionInfoPanel({
 }
 
 // Render's Info → Connections control: internal connections need no password
-// until it is enabled, and enabling cannot be undone.
+// until it is enabled, and enabling cannot be undone, so it asks for Render's
+// command first (w6/491). Render warns of a restart there; bex restarts only
+// the proxy in front of the store, which closes the open connections (ADR021).
 function InternalAuthSection({
   id,
   name,
@@ -133,6 +138,9 @@ function InternalAuthSection({
   const { t } = useTranslations();
   const { enable, loading } = useEnableKeyValueInternalAuth();
   const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const phrase = `sudo enable internal authentication on ${name}`;
+  const label = t("keyvalue.internalAuthEnable");
   const capabilities = useCapabilities();
   const reasonKey = capabilities.reasonKey("can_create");
   // Whether internal clients need the password is the store's access control,
@@ -162,19 +170,52 @@ function InternalAuthSection({
           onClick={() => setOpen(true)}
           disabled={loading || !capabilities.canCreate || reason != null}
         >
-          {t("keyvalue.internalAuthEnable")}
+          {label}
         </Button>
       </PermissionTooltip>
       <ConfirmDialog
         open={open}
-        onOpenChange={setOpen}
-        title={t("keyvalue.internalAuthConfirmTitle")}
-        description={t("keyvalue.internalAuthConfirmBody")}
-        cancelLabel={t("common.cancel")}
-        confirmLabel={t("keyvalue.internalAuthEnable")}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setTyped("");
+        }}
+        title={label}
+        description={
+          <>
+            <span className="block">
+              {t("keyvalue.internalAuthConfirmBody")}
+            </span>
+            <span className="mt-2 block">
+              {withNodes(
+                {
+                  breaks: (
+                    <strong className="font-semibold text-foreground">
+                      {t("keyvalue.internalAuthConfirmBreaks")}
+                    </strong>
+                  ),
+                },
+                (values) => t("keyvalue.internalAuthConfirmUpdate", values),
+              )}
+            </span>
+            <span className="mt-2 block">
+              {t("keyvalue.internalAuthConfirmReconnect")}
+            </span>
+          </>
+        }
+        confirmLabel={label}
+        confirmDisabled={!sudoCommandMatches(typed, phrase)}
         pending={loading}
         onConfirm={() => void enable(id, name)}
-      />
+      >
+        <SudoCommandField
+          id="kv-internal-auth-confirm"
+          promptKey="keyvalue.confirmSuspendPrompt"
+          phrase={phrase}
+          value={typed}
+          onValueChange={setTyped}
+          hideLabel
+        />
+      </ConfirmDialog>
     </div>
   );
 }

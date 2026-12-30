@@ -1,7 +1,9 @@
 import { useId, useState } from "react";
 import { Switch } from "@/common/components/ui/switch";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
@@ -11,7 +13,8 @@ import type { DatabaseDetailView } from "@/features/databases/types";
 /**
  * Render's Info > General > Connection Pool (w2/m307, w6/m1096): the General
  * card's last field, after the read replicas, as Render's General ends with
- * it. A switch that asks first, because either direction changes which
+ * it. Either way it asks for Render's `sudo enable connection pool` or `sudo
+ * disable connection pool` first (w6/491), because it changes which
  * connection strings work. Unlike Render's it restarts nothing and fails
  * nothing over, since bex only creates or deletes PgBouncer beside the
  * instances (ADR009, w6/m1093; see ADR018's bex-ahead-of-render.md). Free
@@ -42,12 +45,24 @@ export function DatabaseConnectionPoolField({
   // The pooler is a setting PATCH /v1/postgres changes: can_create (w9/m619).
   const { denied, reason } = useCapabilityGate("canCreate");
   const { updateConnectionPool, busy } = useUpdateDatabaseConnectionPool();
-  const [target, setTarget] = useState<boolean | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  // What the confirmation turns the pool to, kept while the dialog fades out.
+  const [target, setTarget] = useState(false);
+  const [typed, setTyped] = useState("");
+  const phrase = `sudo ${target ? "enable" : "disable"} connection pool`;
+  const title = t(
+    target ? "databases.poolerEnableConfirm" : "databases.poolerDisableConfirm",
+  );
   const labelId = useId();
 
-  async function handleToggle(enabled: boolean) {
-    if (await updateConnectionPool(id, name, enabled)) {
-      setTarget(null);
+  function closeConfirm() {
+    setConfirmOpen(false);
+    setTyped("");
+  }
+
+  async function handleConfirm() {
+    if (await updateConnectionPool(id, name, target)) {
+      closeConfirm();
       onChanged();
     }
   }
@@ -74,35 +89,37 @@ export function DatabaseConnectionPoolField({
           aria-labelledby={labelId}
           checked={poolerEnabled}
           disabled={replica || denied || busy || enableRefused}
-          onCheckedChange={setTarget}
+          onCheckedChange={(checked) => {
+            setTarget(checked);
+            setConfirmOpen(true);
+          }}
         />
       </PermissionTooltip>
       <ConfirmDialog
-        open={target != null}
+        open={confirmOpen}
         onOpenChange={(open) => {
-          if (!open && !busy) setTarget(null);
+          if (!open && !busy) closeConfirm();
         }}
-        title={t(
-          target
-            ? "databases.poolerEnableTitle"
-            : "databases.poolerDisableTitle",
-          { name },
-        )}
+        title={title}
         description={t(
           target ? "databases.poolerEnableBody" : "databases.poolerDisableBody",
         )}
-        confirmLabel={t(
-          target
-            ? "databases.poolerEnableConfirm"
-            : "databases.poolerDisableConfirm",
-        )}
+        confirmLabel={title}
         destructive={!target}
+        confirmDisabled={!sudoCommandMatches(typed, phrase)}
         pending={busy}
         closeOnConfirm={false}
-        onConfirm={() => {
-          if (target != null) void handleToggle(target);
-        }}
-      />
+        onConfirm={() => void handleConfirm()}
+      >
+        <SudoCommandField
+          id="connection-pool-confirm"
+          promptKey="databases.deleteConfirmPrompt"
+          phrase={phrase}
+          value={typed}
+          onValueChange={setTyped}
+          hideLabel
+        />
+      </ConfirmDialog>
     </div>
   );
 }

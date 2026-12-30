@@ -725,9 +725,11 @@ const koServices: Record<string, string> = {
     "기본 페이지 대신 이 페이지를 가져와 제공합니다. 비워 두면 bex의 기본 유지 관리 페이지를 사용합니다. 이 서비스 자체의 URL을 가리키면 안 됩니다.",
   "services.maintenanceModeUriEdit": "유지 관리 페이지 URL 편집",
   "services.maintenanceModeEnableAction": "유지 관리 모드 사용",
-  "services.confirmMaintenanceModeTitle": "유지 관리 모드를 사용하시겠습니까?",
-  "services.confirmMaintenanceModeBody":
-    "비활성화할 때까지 {name} 서비스의 모든 방문자에게 유지 관리 페이지가 표시됩니다. 서비스의 파드는 계속 실행됩니다.",
+  "services.maintenanceModeDisableAction": "유지 관리 모드 해제",
+  "services.maintenanceModeEnableBody":
+    "이 서비스는 공개 인터넷에서 접속할 수 없게 됩니다. bex가 들어오는 모든 요청에 유지 관리 페이지를 제공합니다.",
+  "services.maintenanceModeDisableBody":
+    "서비스로 들어오는 공개 인터넷 트래픽이 재개됩니다.",
   "services.maintenanceModeEnabledSuccess":
     "유지 관리 모드를 사용 설정했습니다.",
   "services.maintenanceModeDisabledSuccess": "유지 관리 모드를 해제했습니다.",
