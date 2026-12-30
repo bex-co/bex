@@ -262,8 +262,20 @@ const mutations = {
     status: "created",
     createdAt: ago(0),
   }),
+  markPushNotificationRead: () => true,
 };
 const roots = { Query: queries, Mutation: mutations };
+
+/** What bex-api sends with an alert to a phone that is in this session. */
+const alertData = (sessionId, event, route) => ({
+  schema: "bex.notification.v1",
+  notificationId: `ntf-${randomUUID()}`,
+  event,
+  route,
+  subject: SUBJECT,
+  workspaceId: WORKSPACE,
+  sessionId,
+});
 
 function agentSession() {
   return {
@@ -568,4 +580,11 @@ async function startServer(port, options) {
   return server;
 }
 
-module.exports = { createApi, startServer, LIVE_LOG, NEWEST_LOG, SCHEMA };
+module.exports = {
+  alertData,
+  createApi,
+  startServer,
+  LIVE_LOG,
+  NEWEST_LOG,
+  SCHEMA,
+};

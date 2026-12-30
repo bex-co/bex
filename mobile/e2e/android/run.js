@@ -5,7 +5,12 @@
 const { spawn } = require("node:child_process");
 const { mkdirSync, openSync } = require("node:fs");
 const path = require("node:path");
-const { startServer, LIVE_LOG, NEWEST_LOG } = require("../fixtures/server");
+const {
+  alertData,
+  startServer,
+  LIVE_LOG,
+  NEWEST_LOG,
+} = require("../fixtures/server");
 const device = require("./device");
 
 const { back, reach, see, tap, tapAt, tapTab } = device;
@@ -138,6 +143,41 @@ const journeys = {
       await device.reopen();
       await see(SERVICE_ROW);
     });
+  },
+  // Android starts an ended app with the intent of its first start. When that held
+  // an alert, it opened again at each way back, also in place of the one tapped
+  // (modules/bex-launcher).
+  "tapped alerts": async () => {
+    const session = await device.sessionId();
+    const postgres = () =>
+      alertData(session, "postgres_unavailable", "/databases/dpg-fixture");
+    const cache = () =>
+      alertData(session, "key_value_unhealthy", "/key-values/red-fixture");
+    const read = () => server.asked("MobileMarkPushNotificationRead");
+    const before = read();
+
+    await device.stopApp();
+    await device.tapAlert(postgres());
+    await see("Basic 256MB", 60);
+    await device.home();
+    await device.endApp();
+    await device.tapAlert(cache());
+    await see("Starter", 60);
+
+    await device.home();
+    await device.endApp();
+    await device.reopen();
+    // An alert's page would cover the tabs.
+    await tapTab("Alerts");
+    await tapTab("Status");
+    await see(SERVICE_ROW);
+    if (read() - before !== 2)
+      throw new Error(`${read() - before} alerts opened, not 2`);
+
+    await device.stopApp();
+    await device.tapTwoAlerts(postgres(), cache());
+    await see("Starter", 60);
+    await back();
   },
   // The person leaves the browser for the code in an email and comes back by the
   // app's icon, closes the page and asks again, and then Android ends the app

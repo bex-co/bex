@@ -164,25 +164,57 @@ async function homeInFront(wanted) {
   throw new Error(`the home screen ${wanted ? "did not open" : "stayed"}`);
 }
 
+/** A start of what is behind the app's icon. */
+const launcherStart = (flags, extras = "") =>
+  "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER" +
+  ` -f ${flags} -n ${PACKAGE}/co.bex.launcher.LauncherActivity ${extras}`;
+
+async function home() {
+  await shell("input", "keyevent", "KEYCODE_HOME");
+  await homeInFront(true);
+}
+
 /**
  * To the home screen, and back into the app by its icon. The store's Open button
  * asks without the flag of a home screen (FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
  * and Android then starts what is behind the icon also when the app is open.
  */
 async function reopen({ store = false } = {}) {
-  await shell("input", "keyevent", "KEYCODE_HOME");
-  await homeInFront(true);
-  await shell(
-    "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER",
-    `-f ${store ? "0x10000000" : "0x10200000"}`,
-    `-n ${PACKAGE}/co.bex.launcher.LauncherActivity`,
-  );
+  await home();
+  await shell(launcherStart(store ? "0x10000000" : "0x10200000"));
   await homeInFront(false);
 }
 
+const stopApp = () => shell("am", "force-stop", PACKAGE);
+
 async function restartApp() {
-  await shell("am", "force-stop", PACKAGE);
+  await stopApp();
   await reopen();
+}
+
+/** The signed-in session. Only the app knows it, and names its inbox after it. */
+async function sessionId() {
+  const names = await shell(
+    `run-as ${PACKAGE} grep -aoE 'inbox.v1:[0-9a-f-]{36}' databases/RKStorage`,
+  );
+  return names.trim().slice(-36);
+}
+
+/** What Firebase starts when a person taps an alert that it showed. */
+const alertStart = (data) =>
+  launcherStart(
+    "0x14000000",
+    `--es google.message_id ${data.notificationId} --es title 'An alert'` +
+      ` --es message 'Its text' --es body '${JSON.stringify(data)}'`,
+  );
+
+const tapAlert = (data) => shell(alertStart(data));
+
+/** The second one while the first starts the app, whose script does not run yet. */
+async function tapTwoAlerts(first, second) {
+  await adb("logcat", "-c");
+  const starting = `logcat -s ActivityTaskManager -m 1 -e '${PACKAGE}/.MainActivity'`;
+  await shell(`${alertStart(first)}; ${starting}; ${alertStart(second)}`);
 }
 
 /** As Android does to an app behind another one when memory is short. */
@@ -281,6 +313,7 @@ module.exports = {
   adb,
   back,
   endApp,
+  home,
   keepEvidence,
   keepWith,
   prepare,
@@ -289,10 +322,14 @@ module.exports = {
   reopen,
   restartApp,
   see,
+  sessionId,
   setFontScale,
   setRotation,
+  stopApp,
   tap,
+  tapAlert,
   tapAt,
   tapTab,
+  tapTwoAlerts,
   waitForMetro,
 };

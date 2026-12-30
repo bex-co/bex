@@ -13,3 +13,9 @@ android {
     versionName "1.0.0"
   }
 }
+
+dependencies {
+  // Expo adds it to the app as a built library, so there is no project to name.
+  def notifications = new groovy.json.JsonSlurper().parse(file('../../../node_modules/expo-notifications/package.json'))
+  implementation "host.exp.exponent:expo.modules.notifications:${notifications.version}"
+}
