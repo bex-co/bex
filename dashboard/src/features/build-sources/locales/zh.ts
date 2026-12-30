@@ -208,7 +208,6 @@ const zhBuildSources: Record<string, string> = {
   "buildSources.linkServicesModalDescription": "选择要关联到“{name}”的服务。",
   "buildSources.linkServicesLoadError": "无法加载工作区服务。",
   "buildSources.linkServicesSearchPlaceholder": "搜索服务…",
-  "buildSources.linkServicesClearSearch": "清除搜索",
   "buildSources.linkTableSelectAll": "全选符合条件的服务",
   "buildSources.linkTableSelectService": "选择 {name}",
   "buildSources.linkTableService": "服务",

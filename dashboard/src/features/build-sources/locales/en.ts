@@ -24,7 +24,8 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.viewAll": {
     message: "View all",
-    description: "Link from Project Overview Build Sources section to /build-sources",
+    description:
+      "Link from Project Overview Build Sources section to /build-sources",
   },
   "buildSources.viewBuildSources": {
     message: "View Build Sources",
@@ -41,7 +42,8 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.refreshError": {
     message: "Couldn't refresh build sources. Showing cached results.",
-    description: "Inline error banner when a background refresh fails over cached rows",
+    description:
+      "Inline error banner when a background refresh fails over cached rows",
   },
   "buildSources.searchPlaceholder": {
     message: "Search by name, repository, image, or project…",
@@ -53,7 +55,8 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.resetFilters": {
     message: "Reset filters",
-    description: "Button to clear active search and kind filters on /build-sources",
+    description:
+      "Button to clear active search and kind filters on /build-sources",
   },
   "buildSources.filterKindLabel": {
     message: "Filter by source kind",
@@ -61,23 +64,29 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.filterAll": {
     message: "All",
-    description: "Filter button showing both Git and Docker image build sources",
+    description:
+      "Filter button showing both Git and Docker image build sources",
   },
   "buildSources.kindGit": {
     message: "Git",
-    description: "Source kind badge and filter label for Git-backed build sources",
+    description:
+      "Source kind badge and filter label for Git-backed build sources",
   },
   "buildSources.kindImage": {
     message: "Docker image",
-    description: "Source kind badge and filter label for Docker-image-backed build sources",
+    description:
+      "Source kind badge and filter label for Docker-image-backed build sources",
   },
   "buildSources.noMatchesTitle": {
     message: "No matching build sources",
-    description: "Heading when search or kind filter matches zero build sources",
+    description:
+      "Heading when search or kind filter matches zero build sources",
   },
   "buildSources.noMatchesDescription": {
-    message: "Try adjusting your search query or clearing the source-kind filter.",
-    description: "Body copy when search or kind filter matches zero build sources",
+    message:
+      "Try adjusting your search query or clearing the source-kind filter.",
+    description:
+      "Body copy when search or kind filter matches zero build sources",
   },
   "buildSources.colName": {
     message: "Name",
@@ -121,7 +130,8 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.workspaceScope": {
     message: "Workspace",
-    description: "Label when a build source is workspace-wide (not scoped to a project)",
+    description:
+      "Label when a build source is workspace-wide (not scoped to a project)",
   },
   "buildSources.createTitle": {
     message: "New Build Source",
@@ -167,7 +177,8 @@ const enBuildSources: Record<string, TranslationEntry> = {
   "buildSources.createPermissionDenied": {
     message:
       "You need Developer or Admin permissions in this workspace to create a build source.",
-    description: "Read-only notice shown on /build-sources/new when can_create is false",
+    description:
+      "Read-only notice shown on /build-sources/new when can_create is false",
   },
   "buildSources.createBlockedSource": {
     message: "Choose a Git repository or Docker image to continue.",
@@ -175,16 +186,19 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.partiallyLinkedTitle": {
     message: "Build source created with partial service links",
-    description: "Alert heading when createBuildSource returns 409 BUILD_SOURCE_PARTIALLY_LINKED",
+    description:
+      "Alert heading when createBuildSource returns 409 BUILD_SOURCE_PARTIALLY_LINKED",
   },
   "buildSources.partiallyLinkedDescription": {
     message:
       "Build source {id} was created, but not all selected services could be linked.",
-    description: "Alert summary naming the newly created bds- ID on partial link conflict",
+    description:
+      "Alert summary naming the newly created bds- ID on partial link conflict",
   },
   "buildSources.partiallyLinkedSucceeded": {
     message: "Linked: {services}",
-    description: "List of services that were successfully linked before the conflict",
+    description:
+      "List of services that were successfully linked before the conflict",
   },
   "buildSources.partiallyLinkedFailed": {
     message: "Failed to link: {service}",
@@ -195,7 +209,8 @@ const enBuildSources: Record<string, TranslationEntry> = {
     description: "Create form label for Git repository vs Docker image picker",
   },
   "buildSources.fieldSourceDescription": {
-    message: "Choose a connected GitHub repository, a public Git URL, or an existing Docker image.",
+    message:
+      "Choose a connected GitHub repository, a public Git URL, or an existing Docker image.",
     description: "Help text for the source picker row on /build-sources/new",
   },
   "buildSources.fieldName": {
@@ -239,16 +254,20 @@ const enBuildSources: Record<string, TranslationEntry> = {
     description: "Create form label for Git branch",
   },
   "buildSources.fieldBranchDescription": {
-    message: "The Git branch to build from. Defaults to the repository default branch.",
+    message:
+      "The Git branch to build from. Defaults to the repository default branch.",
     description: "Help text for Git branch input",
   },
   "buildSources.fieldGitRegistryDescription": {
-    message: "Optional credential for pulling private base images during Docker builds.",
-    description: "Help text for registry credential on Docker Git build sources",
+    message:
+      "Optional credential for pulling private base images during Docker builds.",
+    description:
+      "Help text for registry credential on Docker Git build sources",
   },
   "buildSources.fieldEnvGroups": {
     message: "Build-time Environment Groups",
-    description: "Label for selecting workspace env groups in build-time environment",
+    description:
+      "Label for selecting workspace env groups in build-time environment",
   },
   "buildSources.fieldEnvGroupsDescription": {
     message:
@@ -282,11 +301,13 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.projectEmptyDescription": {
     message: "No build sources are scoped to this project yet.",
-    description: "Empty state text inside Project Overview Build Sources section",
+    description:
+      "Empty state text inside Project Overview Build Sources section",
   },
   "buildSources.viewBuildSource": {
     message: "Open Build Source",
-    description: "Button navigating to a newly created Build Source detail page",
+    description:
+      "Button navigating to a newly created Build Source detail page",
   },
   "buildSources.detailTabsLabel": {
     message: "Build source sections",
@@ -310,15 +331,18 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.triggerResultSkippedTitle_one": {
     message: "{count} linked service skipped",
-    description: "Singular alert heading when triggerBuild returns skippedServices",
+    description:
+      "Singular alert heading when triggerBuild returns skippedServices",
   },
   "buildSources.triggerResultSkippedTitle_other": {
     message: "{count} linked services skipped",
-    description: "Plural alert heading when triggerBuild returns skippedServices",
+    description:
+      "Plural alert heading when triggerBuild returns skippedServices",
   },
   "buildSources.skippedReasonSuspended": {
     message: "Suspended",
-    description: "Badge label when a service was skipped because it is suspended",
+    description:
+      "Badge label when a service was skipped because it is suspended",
   },
   "buildSources.buildStatusSucceeded": {
     message: "Succeeded",
@@ -349,16 +373,20 @@ const enBuildSources: Record<string, TranslationEntry> = {
     description: "Empty state heading on the Builds tab",
   },
   "buildSources.buildsEmptyGitDescription": {
-    message: "Trigger a build manually or push to the tracked branch to create your first build artifact.",
+    message:
+      "Trigger a build manually or push to the tracked branch to create your first build artifact.",
     description: "Empty state description on Builds tab for Git build sources",
   },
   "buildSources.buildsEmptyImageDescription": {
-    message: "Docker image build sources record image revisions when linked services deploy.",
-    description: "Empty state description on Builds tab for image build sources",
+    message:
+      "Docker image build sources record image revisions when linked services deploy.",
+    description:
+      "Empty state description on Builds tab for image build sources",
   },
   "buildSources.buildsRefreshError": {
     message: "Couldn't refresh builds. Showing cached results.",
-    description: "Inline error banner when polling builds fails over cached rows",
+    description:
+      "Inline error banner when polling builds fails over cached rows",
   },
   "buildSources.buildsLoadMore": {
     message: "Load more builds",
@@ -437,7 +465,8 @@ const enBuildSources: Record<string, TranslationEntry> = {
     description: "Fact label for built image reference and digest",
   },
   "buildSources.imageBuildLogsNotice": {
-    message: "Docker image build sources reuse an existing image and do not produce build logs.",
+    message:
+      "Docker image build sources reuse an existing image and do not produce build logs.",
     description: "Notice shown on Build Detail for image-backed build sources",
   },
   "buildSources.servicesTabTitle": {
@@ -445,7 +474,8 @@ const enBuildSources: Record<string, TranslationEntry> = {
     description: "Heading of the Linked Services tab",
   },
   "buildSources.servicesTabDescription": {
-    message: "Services linked to this build source deploy artifacts produced by its builds.",
+    message:
+      "Services linked to this build source deploy artifacts produced by its builds.",
     description: "Description of the Linked Services tab",
   },
   "buildSources.servicesEmptyTitle": {
@@ -453,7 +483,8 @@ const enBuildSources: Record<string, TranslationEntry> = {
     description: "Empty state heading on Linked Services tab",
   },
   "buildSources.servicesEmptyDescription": {
-    message: "Link existing web services, private services, background workers, or cron jobs to share builds from this source.",
+    message:
+      "Link existing web services, private services, background workers, or cron jobs to share builds from this source.",
     description: "Empty state description on Linked Services tab",
   },
   "buildSources.autoDeployOn": {
@@ -466,27 +497,36 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.changeOrUnlinkSource": {
     message: "Change source",
-    description: "Link to a service's settings page to switch or unlink its source",
+    description:
+      "Link to a service's settings page to switch or unlink its source",
   },
   "buildSources.envImageUnsupportedTitle": {
     message: "Build-time environment is not available for Docker image sources",
-    description: "Fallback heading if an image build source visits /environment",
+    description:
+      "Fallback heading if an image build source visits /environment",
   },
   "buildSources.envImageUnsupportedBody": {
-    message: "Only Git-backed build sources run builds with build-time environment variables and secret files.",
+    message:
+      "Only Git-backed build sources run builds with build-time environment variables and secret files.",
     description: "Fallback body if an image build source visits /environment",
   },
   "buildSources.envSaveNote": {
-    message: "Save only applies changes on the next build. Save and rebuild starts one now.",
-    description: "Top note on Build-time Environment tab: what its two save choices do (w1/m700)",
+    message:
+      "Save only applies changes on the next build. Save and rebuild starts one now.",
+    description:
+      "Top note on Build-time Environment tab: what its two save choices do (w1/m700)",
   },
   "buildSources.envVarsDescription": {
-    message: "Available during builds of this build source. Changes take effect on the next build.",
-    description: "Environment Variables card description on Build-time Environment tab",
+    message:
+      "Available during builds of this build source. Changes take effect on the next build.",
+    description:
+      "Environment Variables card description on Build-time Environment tab",
   },
   "buildSources.envGroupsPanelDescription": {
-    message: "Workspace-level environment groups linked into build time. Changes apply on the next build without deploying.",
-    description: "Environment Groups card description on Build-time Environment tab",
+    message:
+      "Workspace-level environment groups linked into build time. Changes apply on the next build without deploying.",
+    description:
+      "Environment Groups card description on Build-time Environment tab",
   },
   "buildSources.envGroupsNoneLinked": {
     message: "No environment groups are linked to this build source.",
@@ -509,7 +549,8 @@ const enBuildSources: Record<string, TranslationEntry> = {
     description: "Heading of editable settings card on Settings tab",
   },
   "buildSources.settingsNoBuildNote": {
-    message: "Saving settings updates this build source without starting a build.",
+    message:
+      "Saving settings updates this build source without starting a build.",
     description: "Inline note explaining Settings edits do not rebuild",
   },
   "buildSources.settingsFieldRepoUrl": {
@@ -537,19 +578,23 @@ const enBuildSources: Record<string, TranslationEntry> = {
     description: "Heading of Delete Build Source card on Settings tab",
   },
   "buildSources.dangerZoneDescription": {
-    message: "Permanently delete this build source and its build-time configuration. This action cannot be undone.",
+    message:
+      "Permanently delete this build source and its build-time configuration. This action cannot be undone.",
     description: "Description of Delete Build Source card",
   },
   "buildSources.deleteBlockedTitle_one": {
     message: "Unlink {count} service before deleting",
-    description: "Singular alert heading blocking delete when services remain linked",
+    description:
+      "Singular alert heading blocking delete when services remain linked",
   },
   "buildSources.deleteBlockedTitle_other": {
     message: "Unlink {count} services before deleting",
-    description: "Plural alert heading blocking delete when services remain linked",
+    description:
+      "Plural alert heading blocking delete when services remain linked",
   },
   "buildSources.deleteBlockedDescription": {
-    message: "A build source cannot be deleted while services still reference it. Switch each linked service to another source first:",
+    message:
+      "A build source cannot be deleted while services still reference it. Switch each linked service to another source first:",
     description: "Explanation under delete-blocked alert",
   },
   "buildSources.deleteButton": {
@@ -561,180 +606,227 @@ const enBuildSources: Record<string, TranslationEntry> = {
     description: "Title of Delete Build Source confirmation dialog",
   },
   "buildSources.deleteConfirmBody": {
-    message: "This permanently deletes the build source and its build-time environment. Build history and linked configuration cannot be recovered.",
+    message:
+      "This permanently deletes the build source and its build-time environment. Build history and linked configuration cannot be recovered.",
     description: "Body of Delete Build Source confirmation dialog",
   },
   "buildSources.deleteConfirmPrompt": {
     message: "Type {phrase} below to confirm.",
-    description: "Sudo command prompt inside Delete Build Source confirmation dialog",
+    description:
+      "Sudo command prompt inside Delete Build Source confirmation dialog",
   },
   "buildSources.deleteConfirmButton": {
     message: "Delete Build Source",
-    description: "Confirm action label inside Delete Build Source confirmation dialog",
+    description:
+      "Confirm action label inside Delete Build Source confirmation dialog",
   },
   "buildSources.rebuildAndDeploy": {
     message: "Rebuild and deploy",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the dialog's title, and the button on a failed build's deploy page that opens it",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the dialog's title, and the button on a failed build's deploy page that opens it",
   },
   "buildSources.rebuildDialogDescription": {
-    message: "bex builds the latest commit of {name} once, then deploys it to each service you select.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): what the dialog does; {name} is the Build Source's name, shown in bold",
+    message:
+      "bex builds the latest commit of {name} once, then deploys it to each service you select.",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): what the dialog does; {name} is the Build Source's name, shown in bold",
   },
   "buildSources.linkedServicesLoading": {
     message: "Loading linked services",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of the linked services table while its rows load",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of the linked services table while its rows load",
   },
   "buildSources.linkedColumnBuild": {
     message: "Build",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): column heading for the build each linked service runs now",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): column heading for the build each linked service runs now",
   },
   "buildSources.linkedThisService": {
     message: "This service",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside the name of the service whose deploy page opened the dialog",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside the name of the service whose deploy page opened the dialog",
   },
   "buildSources.linkedBuildsBehind_one": {
     message: "{count} behind",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
   },
   "buildSources.linkedBuildsBehind_other": {
     message: "{count} behind",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
   },
   "buildSources.linkedSelectService": {
     message: "Deploy to {name}",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of a linked service's checkbox; {name} is the service's name",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of a linked service's checkbox; {name} is the service's name",
   },
   "buildSources.deployResultStarting": {
     message: "Starting",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a selected service's status while the build and its deploys are being started",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a selected service's status while the build and its deploys are being started",
   },
   "buildSources.deployResultStarted": {
     message: "Deploy started",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status once its deploy was started",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status once its deploy was started",
   },
   "buildSources.deployResultNotStarted": {
     message: "Didn't start",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status when its deploy was not started; the reason is in its tooltip",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status when its deploy was not started; the reason is in its tooltip",
   },
   "buildSources.deployResultQueued": {
     message: "Queued",
-    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): a service's status when its deploy waits behind one in progress; the reason is in its tooltip",
+    description:
+      "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): a service's status when its deploy waits behind one in progress; the reason is in its tooltip",
   },
   "buildSources.deployQueuedReason": {
-    message: "This service has a deploy in progress. Your workspace's overlapping deploy policy is Wait, so this deploy starts when that one ends.",
-    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): tooltip on a queued service's status, why its deploy waits",
+    message:
+      "This service has a deploy in progress. Your workspace's overlapping deploy policy is Wait, so this deploy starts when that one ends.",
+    description:
+      "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): tooltip on a queued service's status, why its deploy waits",
   },
   "buildSources.deployNotStartedSuspended": {
     message: "This service is suspended, so it didn't deploy.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the build skipped it as suspended",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the build skipped it as suspended",
   },
   "buildSources.deployNotStartedShutOff": {
-    message: "Deploys are shut off for this service right now, so it didn't deploy.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when its deploys are shut off (Render's DEPLOYS_SHUT_OFF)",
+    message:
+      "Deploys are shut off for this service right now, so it didn't deploy.",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when its deploys are shut off (Render's DEPLOYS_SHUT_OFF)",
   },
   "buildSources.deployNotStartedUnknown": {
     message: "Couldn't start a deploy for this service.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the answer gives no reason",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the answer gives no reason",
   },
   "buildSources.deployBlockedResumeService": {
     message: "Resume this service to deploy a build to it.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service its owner suspended",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service its owner suspended",
   },
   "buildSources.deployBlockedResumeCronJob": {
     message: "Resume this cron job to deploy a build to it.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job its owner suspended",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job its owner suspended",
   },
   "buildSources.deployBlockedByPlatformService": {
     message: "bex suspended this service, so a build can't deploy to it.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service bex suspended (billing or a crash loop)",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service bex suspended (billing or a crash loop)",
   },
   "buildSources.deployBlockedByPlatformCronJob": {
     message: "bex suspended this cron job, so a build can't deploy to it.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job bex suspended (billing or a crash loop)",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job bex suspended (billing or a crash loop)",
   },
   "buildSources.deployBlockedSuspendedService": {
     message: "This service is suspended, so a build can't deploy to it.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended service, when nothing says who suspended it",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended service, when nothing says who suspended it",
   },
   "buildSources.deployBlockedSuspendedCronJob": {
     message: "This cron job is suspended, so a build can't deploy to it.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended cron job, when nothing says who suspended it",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended cron job, when nothing says who suspended it",
   },
   "buildSources.rebuildBuildError": {
     message: "Couldn't start the build.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the build could not be started and the server gave no reason worth showing",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the build could not be started and the server gave no reason worth showing",
   },
   "buildSources.rebuildNotStarted_one": {
     message: "{count} deploy didn't start.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
   },
   "buildSources.rebuildNotStarted_other": {
     message: "{count} deploys didn't start.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
   },
   "buildSources.linkedServicesLoadError": {
     message: "Couldn't load the services linked to this Build Source.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the linked services could not be read, beside Try again",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the linked services could not be read, beside Try again",
   },
   "buildSources.linkedServicesGone": {
     message: "This Build Source no longer exists, or you can't view it.",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the Build Source was deleted or the member may not read it",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the Build Source was deleted or the member may not read it",
   },
   "buildSources.rebuildSubmitNone": {
     message: "Deploy services",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the disabled submit button when no service is selected",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the disabled submit button when no service is selected",
   },
   "buildSources.rebuildSubmit_one": {
     message: "Deploy {count} service",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
   },
   "buildSources.rebuildSubmit_other": {
     message: "Deploy {count} services",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
   },
   "buildSources.rebuildSubmitting": {
     message: "Starting deploys",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button while the build and its deploys are being started",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button while the build and its deploys are being started",
   },
   "buildSources.rebuildStarted_one": {
     message: "Started {count} deploy",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
   },
   "buildSources.rebuildStarted_other": {
     message: "Started {count} deploys",
-    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+    description:
+      "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
   },
   "buildSources.rebuildQueued_one": {
     message: "Queued {count} deploy behind a deploy in progress",
-    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+    description:
+      "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
   },
   "buildSources.rebuildQueued_other": {
     message: "Queued {count} deploys behind deploys in progress",
-    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+    description:
+      "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
   },
   "buildSources.rebuildStartedAndQueued_one": {
     message: "Started {started} and queued {count} behind a deploy in progress",
-    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+    description:
+      "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
   },
   "buildSources.rebuildStartedAndQueued_other": {
     message: "Started {started} and queued {count} behind deploys in progress",
-    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+    description:
+      "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
   },
   "buildSources.rebuildStartedCount_one": {
     message: "{count} deploy",
-    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
+    description:
+      "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
   },
   "buildSources.rebuildStartedCount_other": {
     message: "{count} deploys",
-    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
+    description:
+      "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
   },
   "buildSources.linkServices": {
     message: "Link services",
-    description: "Button opening Render's multi-select Link services modal on the Build Source Services tab (w36/m838)",
+    description:
+      "Button opening Render's multi-select Link services modal on the Build Source Services tab (w36/m838)",
   },
   "buildSources.linkCapReachedTooltip": {
     message: "A Build Source can have at most {max} linked services.",
-    description: "Tooltip when a Build Source has reached Render's 150-linked-services limit",
+    description:
+      "Tooltip when a Build Source has reached Render's 150-linked-services limit",
   },
   "buildSources.linkServicesModalTitle": {
     message: "Link services",
@@ -746,23 +838,23 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.linkServicesLoadError": {
     message: "Could not load workspace services.",
-    description: "Error alert when the Link services modal fails to load workspace services",
+    description:
+      "Error alert when the Link services modal fails to load workspace services",
   },
   "buildSources.linkServicesSearchPlaceholder": {
     message: "Search services…",
-    description: "Search input placeholder in the Build Source Link services modal",
-  },
-  "buildSources.linkServicesClearSearch": {
-    message: "Clear search",
-    description: "Accessible label for the button that clears the Link services search box",
+    description:
+      "Search input placeholder in the Build Source Link services modal",
   },
   "buildSources.linkTableSelectAll": {
     message: "Select all eligible services",
-    description: "Accessible label for the header checkbox in the Link services table",
+    description:
+      "Accessible label for the header checkbox in the Link services table",
   },
   "buildSources.linkTableSelectService": {
     message: "Select {name}",
-    description: "Accessible label for a service row checkbox in the Link services table",
+    description:
+      "Accessible label for a service row checkbox in the Link services table",
   },
   "buildSources.linkTableService": {
     message: "Service",
@@ -786,71 +878,89 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.linkServicesNoEligible": {
     message: "No eligible services to link.",
-    description: "Empty state in the unsearched Link services modal when no eligible services exist",
+    description:
+      "Empty state in the unsearched Link services modal when no eligible services exist",
   },
   "buildSources.linkServicesNoSearchResults": {
     message: "No matching services.",
-    description: "Empty state when search matches no services in the Link services modal",
+    description:
+      "Empty state when search matches no services in the Link services modal",
   },
   "buildSources.linkNotSeeingService": {
     message: "Not seeing a service? {summary}",
-    description: "Summary sentence below the unsearched Link services table counting ineligible service reasons",
+    description:
+      "Summary sentence below the unsearched Link services table counting ineligible service reasons",
   },
   "buildSources.ineligibleAlreadyLinkedThis": {
     message: "Already linked to this Build Source",
-    description: "Ineligibility reason when a service is already linked to the current Build Source",
+    description:
+      "Ineligibility reason when a service is already linked to the current Build Source",
   },
   "buildSources.ineligibleAlreadyLinkedOther": {
     message: "Already linked to a different Build Source",
-    description: "Ineligibility reason when a service is already linked to another Build Source",
+    description:
+      "Ineligibility reason when a service is already linked to another Build Source",
   },
   "buildSources.ineligibleDifferentProject": {
     message: "In a different project",
-    description: "Ineligibility reason when a service belongs to a different project than a project-scoped Build Source",
+    description:
+      "Ineligibility reason when a service belongs to a different project than a project-scoped Build Source",
   },
   "buildSources.ineligibleNotInProject": {
     message: "Not in a project",
-    description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
+    description:
+      "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
   },
   "buildSources.ineligibleDifferentRuntime": {
     message: "Uses a different runtime than this Build Source",
-    description: "Ineligibility reason when a service's runtime is incompatible with the Build Source's runtime",
+    description:
+      "Ineligibility reason when a service's runtime is incompatible with the Build Source's runtime",
   },
   "buildSources.ineligibleNoStartCommand": {
     message: "Has no start command",
-    description: "Ineligibility reason when a service has no start command for a native Git Build Source",
+    description:
+      "Ineligibility reason when a service has no start command for a native Git Build Source",
   },
   "buildSources.ineligibleStaticSite": {
     message: "Static sites can't link to a Build Source",
-    description: "Ineligibility reason for static site services in the Link services modal",
+    description:
+      "Ineligibility reason for static site services in the Link services modal",
   },
   "buildSources.ineligibleNoPermission": {
     message: "You don't have permission to change this service",
-    description: "Ineligibility reason when the caller lacks permission to modify a service (including non-Admins on a Protected Environment)",
+    description:
+      "Ineligibility reason when the caller lacks permission to modify a service (including non-Admins on a Protected Environment)",
   },
   "buildSources.linkProtectedEnvWarning": {
-    message: "Build Sources sit outside Protected Environment controls. Anyone with access to this source can influence what deploys in {environments}.",
-    description: "Inline warning banner in Link services modal when one or more selected services belong to a Protected Environment",
+    message:
+      "Build Sources sit outside Protected Environment controls. Anyone with access to this source can influence what deploys in {environments}.",
+    description:
+      "Inline warning banner in Link services modal when one or more selected services belong to a Protected Environment",
   },
   "buildSources.linkFooterDeploy_one": {
     message: "{count} service will deploy right away",
-    description: "Footer status in Link services modal when 1 selected service will deploy immediately",
+    description:
+      "Footer status in Link services modal when 1 selected service will deploy immediately",
   },
   "buildSources.linkFooterDeploy_other": {
     message: "{count} services will deploy right away",
-    description: "Footer status in Link services modal when multiple selected services will deploy immediately",
+    description:
+      "Footer status in Link services modal when multiple selected services will deploy immediately",
   },
   "buildSources.linkFooterDeployNone": {
     message: "No services will deploy right away",
-    description: "Footer status in Link services modal when no selected service will deploy immediately",
+    description:
+      "Footer status in Link services modal when no selected service will deploy immediately",
   },
   "buildSources.linkServicesSubmit_one": {
     message: "Link {count} service",
-    description: "Submit button label in Link services modal when 1 service is selected",
+    description:
+      "Submit button label in Link services modal when 1 service is selected",
   },
   "buildSources.linkServicesSubmit_other": {
     message: "Link {count} services",
-    description: "Submit button label in Link services modal when multiple services are selected",
+    description:
+      "Submit button label in Link services modal when multiple services are selected",
   },
   "buildSources.linkBatchLinked_one": {
     message: "Linked {count} service",
@@ -858,23 +968,28 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.linkBatchLinked_other": {
     message: "Linked {count} services",
-    description: "Toast title after batch-linking multiple services to a Build Source",
+    description:
+      "Toast title after batch-linking multiple services to a Build Source",
   },
   "buildSources.linkBatchDeploying_one": {
     message: "{count} deploying",
-    description: "Batch link summary clause when 1 linked service started deploying",
+    description:
+      "Batch link summary clause when 1 linked service started deploying",
   },
   "buildSources.linkBatchDeploying_other": {
     message: "{count} deploying",
-    description: "Batch link summary clause when multiple linked services started deploying",
+    description:
+      "Batch link summary clause when multiple linked services started deploying",
   },
   "buildSources.linkBatchAutoDeployOff_one": {
     message: "{count} with auto-deploy off",
-    description: "Batch link summary clause when 1 linked service has auto-deploy disabled",
+    description:
+      "Batch link summary clause when 1 linked service has auto-deploy disabled",
   },
   "buildSources.linkBatchAutoDeployOff_other": {
     message: "{count} with auto-deploy off",
-    description: "Batch link summary clause when multiple linked services have auto-deploy disabled",
+    description:
+      "Batch link summary clause when multiple linked services have auto-deploy disabled",
   },
   "buildSources.linkBatchSuspended_one": {
     message: "{count} suspended",
@@ -882,203 +997,258 @@ const enBuildSources: Record<string, TranslationEntry> = {
   },
   "buildSources.linkBatchSuspended_other": {
     message: "{count} suspended",
-    description: "Batch link summary clause when multiple linked services are suspended",
+    description:
+      "Batch link summary clause when multiple linked services are suspended",
   },
   "buildSources.linkBatchFailedTitle_one": {
     message: "{count} service could not be linked",
-    description: "Inline error alert title when 1 service failed to link in a batch",
+    description:
+      "Inline error alert title when 1 service failed to link in a batch",
   },
   "buildSources.linkBatchFailedTitle_other": {
     message: "{count} services could not be linked",
-    description: "Inline error alert title when multiple services failed to link in a batch",
+    description:
+      "Inline error alert title when multiple services failed to link in a batch",
   },
   "buildSources.manualBuild": {
     message: "Manual Build",
-    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the menu button on a git Build Source's page",
+    description:
+      "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the menu button on a git Build Source's page",
   },
   "buildSources.buildLatestCommit": {
     message: "Build latest commit",
-    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry that builds the branch's latest commit at once and deploys it to the linked services with Auto-Deploy on; also the Builds tab's empty-state button",
+    description:
+      "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry that builds the branch's latest commit at once and deploys it to the linked services with Auto-Deploy on; also the Builds tab's empty-state button",
   },
   "buildSources.buildSpecificCommit": {
     message: "Build a specific commit",
-    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds a chosen commit",
+    description:
+      "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds a chosen commit",
   },
   "buildSources.clearCacheAndBuild": {
     message: "Clear build cache & build",
-    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds the latest commit without the build cache",
+    description:
+      "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds the latest commit without the build cache",
   },
   "buildSources.buildCommitDescription": {
-    message: "Choose a commit from any branch. Then choose the linked services to deploy it to.",
-    description: "Build a specific commit dialog (w2/m862, Render's): the commit step's description",
+    message:
+      "Choose a commit from any branch. Then choose the linked services to deploy it to.",
+    description:
+      "Build a specific commit dialog (w2/m862, Render's): the commit step's description",
   },
   "buildSources.buildCommitClearCache": {
     message: "Clear build cache",
-    description: "Build a specific commit dialog (w2/m862, Render's): the checkbox that builds the chosen commit without the build cache",
+    description:
+      "Build a specific commit dialog (w2/m862, Render's): the checkbox that builds the chosen commit without the build cache",
   },
   "buildSources.buildNext": {
     message: "Next",
-    description: "Build a specific commit dialog (w2/m862, Render's): the button from the commit step to the linked services step",
+    description:
+      "Build a specific commit dialog (w2/m862, Render's): the button from the commit step to the linked services step",
   },
   "buildSources.buildBack": {
     message: "Back",
-    description: "Build a specific commit dialog (w2/m862, Render's): the button from the linked services step back to the commit step",
+    description:
+      "Build a specific commit dialog (w2/m862, Render's): the button from the linked services step back to the commit step",
   },
   "buildSources.buildCommitServicesDescription": {
-    message: "bex builds commit {commit} of {name} once, then deploys it to each service you select.",
-    description: "Build a specific commit dialog (w2/m862, Render's): the linked services step's description; {commit} is the chosen commit's short SHA, shown as code, and {name} the Build Source's name, shown in bold",
+    message:
+      "bex builds commit {commit} of {name} once, then deploys it to each service you select.",
+    description:
+      "Build a specific commit dialog (w2/m862, Render's): the linked services step's description; {commit} is the chosen commit's short SHA, shown as code, and {name} the Build Source's name, shown in bold",
   },
   "buildSources.clearCacheServicesDescription": {
-    message: "bex clears the build cache, builds the latest commit of {name} once, then deploys it to each service you select.",
-    description: "Clear build cache & build dialog (w2/m862, Render's): the dialog's description; {name} is the Build Source's name, shown in bold",
+    message:
+      "bex clears the build cache, builds the latest commit of {name} once, then deploys it to each service you select.",
+    description:
+      "Clear build cache & build dialog (w2/m862, Render's): the dialog's description; {name} is the Build Source's name, shown in bold",
   },
   "buildSources.buildAndDeploySubmit_one": {
     message: "Build and deploy to {count} service",
-    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
+    description:
+      "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
   },
   "buildSources.buildAndDeploySubmit_other": {
     message: "Build and deploy to {count} services",
-    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
+    description:
+      "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
   },
   "buildSources.buildCommitSubmit": {
     message: "Build commit",
-    description: "Build a specific commit dialog (w2/m862, Render's): the submit button when no service is selected: the commit builds and deploys nowhere",
+    description:
+      "Build a specific commit dialog (w2/m862, Render's): the submit button when no service is selected: the commit builds and deploys nowhere",
   },
   "buildSources.buildSubmit": {
     message: "Build",
-    description: "Clear build cache & build dialog (w2/m862, Render's): the submit button when no service is selected: the build deploys nowhere",
+    description:
+      "Clear build cache & build dialog (w2/m862, Render's): the submit button when no service is selected: the build deploys nowhere",
   },
   "buildSources.buildSubmittingBuild": {
     message: "Starting build",
-    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button while a build that deploys nowhere is starting",
+    description:
+      "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button while a build that deploys nowhere is starting",
   },
   "buildSources.commitsTitle": {
     message: "Commits",
-    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the section's heading",
+    description:
+      "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the section's heading",
   },
   "buildSources.commitsSearchPlaceholder": {
     message: "Search commits…",
-    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the search box's placeholder and accessible name",
+    description:
+      "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the search box's placeholder and accessible name",
   },
   "buildSources.commitsLoading": {
     message: "Loading commits",
-    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): accessible name of the loading frame",
+    description:
+      "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): accessible name of the loading frame",
   },
   "buildSources.commitsLoadErrorTitle": {
     message: "Couldn't load commits",
-    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the commits could not be read",
+    description:
+      "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the commits could not be read",
   },
   "buildSources.commitsLoadErrorBody": {
     message: "Something went wrong. Please try again.",
-    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the read failed on the way to bex",
+    description:
+      "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the read failed on the way to bex",
   },
   "buildSources.commitsProviderErrorBody": {
-    message: "Commits on {branch} couldn't be fetched from your git provider. Please try again.",
-    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the git provider gave no commits; {branch} is the source's branch",
+    message:
+      "Commits on {branch} couldn't be fetched from your git provider. Please try again.",
+    description:
+      "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the git provider gave no commits; {branch} is the source's branch",
   },
   "buildSources.commitsEmptyTitle": {
     message: "No commits found",
-    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the branch has no commits",
+    description:
+      "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the branch has no commits",
   },
   "buildSources.commitsEmptyBody": {
     message: "Recent commits on {branch} will appear here.",
-    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the branch has no commits; {branch} is the source's branch",
+    description:
+      "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the branch has no commits; {branch} is the source's branch",
   },
   "buildSources.linkedTitle": {
     message: "Linked Services",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): the section's heading",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): the section's heading",
   },
   "buildSources.linkedSearchPlaceholder": {
     message: "Search services…",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): the search box's placeholder and accessible name; it searches the services' names and triggers",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): the search box's placeholder and accessible name; it searches the services' names and triggers",
   },
   "buildSources.linkedColService": {
     message: "Service",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: the service the build deployed to",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: the service the build deployed to",
   },
   "buildSources.linkedColTrigger": {
     message: "Trigger",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: what triggered the deploy",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: what triggered the deploy",
   },
   "buildSources.linkedColDeployed": {
     message: "Deployed",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: when the deploy was triggered",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: when the deploy was triggered",
   },
   "buildSources.linkedEmptyTitle": {
     message: "No linked services",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): title when no service has deployed the build",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): title when no service has deployed the build",
   },
   "buildSources.linkedEmptyBody": {
     message: "Services that deploy this build will appear here.",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): body when no service has deployed the build",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): body when no service has deployed the build",
   },
   "buildSources.linkedTriggerManual": {
     message: "Manual",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a person started from the dashboard",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a person started from the dashboard",
   },
   "buildSources.linkedTriggerAutoDeploy": {
     message: "Auto-Deploy",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a new commit started (the Auto-Deploy setting's name)",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a new commit started (the Auto-Deploy setting's name)",
   },
   "buildSources.linkedTriggerApi": {
     message: "API",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy started through the API when its client is unknown (keep API as is)",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy started through the API when its client is unknown (keep API as is)",
   },
   "buildSources.linkedTriggerDeployHook": {
     message: "Deploy Hook",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy the service's deploy hook started",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy the service's deploy hook started",
   },
   "buildSources.linkedTriggerFirstDeploy": {
     message: "First Deploy",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a service's first deploy",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a service's first deploy",
   },
   "buildSources.linkedTriggerRollback": {
     message: "Rollback",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a rollback",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a rollback",
   },
   "buildSources.linkedTriggerEnvUpdated": {
     message: "Environment updated",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy an environment change started",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy an environment change started",
   },
   "buildSources.linkedTriggerConfigUpdated": {
     message: "Configuration updated",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a settings change started",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a settings change started",
   },
   "buildSources.linkedTriggerMaintenance": {
     message: "Maintenance",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy the platform started for maintenance",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy the platform started for maintenance",
   },
   "buildSources.linkedTriggerBlueprint": {
     message: "Blueprint",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a Blueprint sync started",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a Blueprint sync started",
   },
   "buildSources.linkedTriggerResumed": {
     message: "Resumed",
-    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy resuming a suspended service started",
+    description:
+      "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy resuming a suspended service started",
   },
   "buildSources.deployNoBuilds": {
     message: "This Build Source has no builds to deploy.",
-    description: "Build Source Services tab row menu (w35/m1082, Render's bce): tooltip when the source has no builds yet",
+    description:
+      "Build Source Services tab row menu (w35/m1082, Render's bce): tooltip when the source has no builds yet",
   },
   "buildSources.deployLatestInProgress": {
     message: "The latest build is still in progress.",
-    description: "Build Source Services tab row menu (w35/m1082, Render's xce): tooltip on Deploy latest build while the newest build is still running",
+    description:
+      "Build Source Services tab row menu (w35/m1082, Render's xce): tooltip on Deploy latest build while the newest build is still running",
   },
   "buildSources.deployLatestUnavailable": {
-    message: "The latest build can't be deployed. Deploy a specific build instead.",
-    description: "Build Source Services tab row menu (w35/m1082, Render's xce): tooltip on Deploy latest build when the newest build failed or was canceled",
+    message:
+      "The latest build can't be deployed. Deploy a specific build instead.",
+    description:
+      "Build Source Services tab row menu (w35/m1082, Render's xce): tooltip on Deploy latest build when the newest build failed or was canceled",
   },
   "buildSources.deployBuildToServiceBody": {
     message: "Deploy a specific build to {name}.",
-    description: "Build Source Services tab Deploy a specific build dialog (w35/m1082, Render's xle): description naming the target service {name}",
+    description:
+      "Build Source Services tab Deploy a specific build dialog (w35/m1082, Render's xle): description naming the target service {name}",
   },
   "buildSources.deployingBuildToast": {
     message: "Deploying the build to {name}.",
-    description: "Build Source Services tab row menu (w35/m1082, Render's nue): success toast after deploying a build to {name}",
+    description:
+      "Build Source Services tab row menu (w35/m1082, Render's nue): success toast after deploying a build to {name}",
   },
   "buildSources.deployingBuildView": {
     message: "View deploy",
-    description: "Build Source Services tab row menu (w35/m1082, Render's nue): action button on the deployingBuildToast opening the new deploy",
+    description:
+      "Build Source Services tab row menu (w35/m1082, Render's nue): action button on the deployingBuildToast opening the new deploy",
   },
 };
 

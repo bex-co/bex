@@ -1819,7 +1819,10 @@ describe("CustomDomainsSection search, sort and pages (w4/m989)", () => {
     );
     expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    await press(user, screen.getByRole("button", { name: "Clear search" }));
+    expect(
+      screen.getByRole("searchbox", { name: "Search domains" }),
+    ).toHaveFocus();
     expect(shownNames()).toHaveLength(25);
     expect(shownNames()[0]).toBe("d000.example.com");
   });
@@ -1841,8 +1844,9 @@ describe("CustomDomainsSection search, sort and pages (w4/m989)", () => {
     // The search stays to be changed.
     expect(search).toHaveValue("shop");
 
-    await user.click(screen.getByRole("button", { name: "Reset search" }));
+    await press(user, screen.getByRole("button", { name: "Reset search" }));
     expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
     expect(shownNames()).toEqual(["api.example.com", "www.example.com"]);
   });
 
@@ -2046,7 +2050,7 @@ describe("CustomDomainsSection Add flow and list in every language (w4/m989)", (
       ).toBeInTheDocument();
       expect(
         screen.getByRole("button", {
-          name: translated("services.domainSearchClear"),
+          name: translated("common.clearSearch"),
         }),
       ).toBeInTheDocument();
       await user.click(

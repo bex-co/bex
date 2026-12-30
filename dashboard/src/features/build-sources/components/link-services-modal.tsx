@@ -1,13 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@apollo/client/react";
 import {
   AlertTriangle,
   CircleAlert,
   Link2,
   Loader2,
-  Search,
   Shield,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -15,6 +13,7 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@/common/components/ui/alert";
+import { SearchField } from "@/common/components/search-field";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Checkbox } from "@/common/components/ui/checkbox";
@@ -26,7 +25,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
-import { Input } from "@/common/components/ui/input";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   Table,
@@ -100,6 +98,7 @@ export function LinkServicesModal({
   const linkServices = useLinkServicesToBuildSource();
 
   const [search, setSearch] = useState("");
+  const box = useRef<HTMLInputElement>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [submitting, setSubmitting] = useState(false);
   const [lastSummary, setLastSummary] = useState<BatchLinkSummary | null>(null);
@@ -356,31 +355,13 @@ export function LinkServicesModal({
             </div>
           ) : (
             <>
-              <div className="relative">
-                <Search
-                  className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
-                  aria-hidden="true"
-                />
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t("buildSources.linkServicesSearchPlaceholder")}
-                  aria-label={t("buildSources.linkServicesSearchPlaceholder")}
-                  className="pr-8 pl-9"
-                  disabled={submitting}
-                />
-                {search ? (
-                  <button
-                    type="button"
-                    aria-label={t("buildSources.linkServicesClearSearch")}
-                    onClick={() => setSearch("")}
-                    className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5"
-                    disabled={submitting}
-                  >
-                    <X className="size-3.5" aria-hidden="true" />
-                  </button>
-                ) : null}
-              </div>
+              <SearchField
+                ref={box}
+                value={search}
+                onChange={setSearch}
+                label={t("buildSources.linkServicesSearchPlaceholder")}
+                disabled={submitting}
+              />
 
               <div className="max-h-72 overflow-y-auto rounded-md border">
                 <Table className="min-w-[560px] table-fixed">

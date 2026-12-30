@@ -16,6 +16,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import i18n from "@/i18n/init";
 import { PlainLink } from "@/test/mocks/router-link";
 import { memoryStorage } from "@/test/mocks/storage";
@@ -2233,10 +2234,12 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
       await userEvent.clear(search);
       await userEvent.type(search, "zzz");
       expect(screen.getByText("No matching results.")).toBeVisible();
-      await userEvent.click(
+      await press(
+        userEvent.setup(),
         screen.getByRole("button", { name: "Reset search" }),
       );
       expect(search).toHaveValue("");
+      expect(search).toHaveFocus();
       expect(screen.getAllByRole("checkbox")).toHaveLength(40);
     });
 

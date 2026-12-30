@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -188,9 +189,11 @@ describe("BuildSourcesListPage", () => {
     const resetButtons = screen.getAllByRole("button", {
       name: "Reset filters",
     });
-    await user.click(resetButtons[0]);
+    await press(user, resetButtons[0]);
     expect(screen.getAllByText("monorepo-backend").length).toBeGreaterThan(0);
     expect(screen.getAllByText("nginx-base").length).toBeGreaterThan(0);
+    expect(input).toHaveValue("");
+    expect(input).toHaveFocus();
   });
 
   it("hides create CTAs for Viewers without can_create", async () => {

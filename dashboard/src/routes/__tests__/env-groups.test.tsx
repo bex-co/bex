@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -404,10 +405,18 @@ describe("EnvGroupsPage", () => {
     expect(
       screen.getByText("No matching environment groups"),
     ).toBeInTheDocument();
-    await user.click(
+    await press(
+      user,
       screen.getAllByRole("button", { name: "Reset search" }).at(-1)!,
     );
     expect(screen.getByText("staging")).toBeInTheDocument();
+    expect(search).toHaveFocus();
+
+    // The one beside the box, while the search still matches.
+    await user.type(search, "prod");
+    await press(user, screen.getByRole("button", { name: "Reset search" }));
+    expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
   });
 
   it("navigates list results with ArrowDown, ArrowUp and Enter (w35/m1086)", async () => {

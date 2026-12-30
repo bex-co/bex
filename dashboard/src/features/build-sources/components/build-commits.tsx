@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { GitCommitHorizontal, RotateCcw, SearchX, XCircle } from "lucide-react";
 import { PanelCenteredState } from "@/common/components/panel-states";
 import { Button } from "@/common/components/ui/button";
@@ -98,6 +98,7 @@ function CommitList({ commits }: { commits: RepoCommit[] }) {
   const now = useNow();
   const justNow = t("common.justNow");
   const [search, setSearch] = useState("");
+  const box = useRef<HTMLInputElement>(null);
   const needle = search.trim().toLowerCase();
   const shown = needle
     ? commits.filter(
@@ -109,6 +110,7 @@ function CommitList({ commits }: { commits: RepoCommit[] }) {
   return (
     <div className="flex flex-col gap-4">
       <Input
+        ref={box}
         type="search"
         aria-label={t("buildSources.commitsSearchPlaceholder")}
         placeholder={t("buildSources.commitsSearchPlaceholder")}
@@ -150,7 +152,10 @@ function CommitList({ commits }: { commits: RepoCommit[] }) {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setSearch("")}
+              onClick={() => {
+                setSearch("");
+                box.current?.focus();
+              }}
             >
               <RotateCcw className="size-3.5" aria-hidden="true" />
               {t("services.cronRunsResetSearch")}

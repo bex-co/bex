@@ -48,6 +48,15 @@ const RESTRICTED_SYNTAX = [
     message:
       "Import the icons you use by name; `import * as` from lucide-react bundles every icon.",
   },
+  // A button that empties a search goes with the text, or with the list's "no
+  // matches", and leaves the keyboard on no element (w3-routine/338). This
+  // reads the handler written in the JSX, and knows a search by its name.
+  {
+    selector:
+      "JSXAttribute[name.name=/^on(Click|Action|Reset|Select)$/] ArrowFunctionExpression:has(CallExpression[callee.name=/search|query|filter|^onChange$/i][arguments.0.value=''], Property[key.name=/^(search|query|q)$/][value.value='']):not(:has(MemberExpression[property.name='focus'], CallExpression[callee.name=/^focus/]))",
+    message:
+      "This button goes once the search is empty and leaves the keyboard on no element: focus the search box in the same handler. SearchField's own clear button does.",
+  },
   // A date with no locale, or the browser's (undefined, [] or "default").
   {
     selector:

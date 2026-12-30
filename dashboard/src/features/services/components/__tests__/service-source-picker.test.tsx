@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
 import { MockLink } from "@apollo/client/testing";
@@ -432,8 +433,9 @@ describe("ServiceSourcePicker repository list states", () => {
       screen.getByRole("button", { name: "Open Credentials" }),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    await press(user, screen.getByRole("button", { name: "Clear search" }));
     expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
     expect(
       screen.getByRole("button", { name: /puncsky\/site/ }),
     ).toBeInTheDocument();

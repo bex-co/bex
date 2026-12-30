@@ -8,6 +8,7 @@ const deCommon: Record<string, string> = {
     "Gib unten {phrase} zur Bestätigung ein.",
   "common.confirmPhrasePrompt": "Gib zum Fortfahren {phrase} ein",
   "common.close": "Schließen",
+  "common.clearSearch": "Suche löschen",
   "common.sidebarTitle": "Seitenleiste",
   "common.sidebarMobileDescription": "Zeigt die mobile Seitenleiste an.",
   "common.sidebarNavigation": "Hauptmenü",

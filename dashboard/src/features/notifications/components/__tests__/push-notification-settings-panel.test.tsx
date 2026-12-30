@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import {
   PushNotificationEvent,
   PushNotificationUrgency,
+  PushNotificationWeekday,
   type PushNotificationSettingsInput,
 } from "@/graphql/definitions";
 import { PushNotificationSettingsPanel } from "@/features/notifications/components/push-notification-settings-panel";
@@ -229,6 +231,79 @@ describe("PushNotificationSettingsPanel", () => {
 
     const saved = update.mock.calls[0][0] as PushNotificationSettingsInput;
     expect(saved.serviceOverrides[0].events).toEqual([]);
+  });
+
+  // The button that was pressed goes with its row (w3-routine/338).
+  describe("the keyboard after a row is removed", () => {
+    const range = (start: string) => ({
+      weekdays: [PushNotificationWeekday.Monday],
+      start,
+      end: "17:00",
+    });
+
+    it("goes to the Remove of the range now in its place, the last one, then Add time range", async () => {
+      state.settings = {
+        ...state.settings,
+        workingHours: [range("08:00"), range("09:00"), range("10:00")],
+        quietHours: [range("22:00")],
+      };
+      const user = userEvent.setup();
+      render(<PushNotificationSettingsPanel />);
+      const hours = within(
+        screen.getByText("Working hours").closest("fieldset")!,
+      );
+      const removes = () =>
+        hours.queryAllByRole("button", { name: "Remove time range" });
+      const starts = () =>
+        hours
+          .queryAllByLabelText<HTMLInputElement>("Range start")
+          .map((input) => input.value);
+
+      await press(user, removes()[1]);
+      expect(starts()).toEqual(["08:00", "10:00"]);
+      expect(removes()[1]).toHaveFocus();
+
+      await press(user, removes()[1]);
+      expect(starts()).toEqual(["08:00"]);
+      expect(removes()[0]).toHaveFocus();
+
+      await press(user, removes()[0]);
+      expect(removes()).toEqual([]);
+      expect(
+        hours.getByRole("button", { name: "Add time range" }),
+      ).toHaveFocus();
+    });
+
+    it("goes to the next service's Remove, then to the list that adds one", async () => {
+      state.settings = {
+        ...state.settings,
+        serviceOverrides: [
+          { serviceId: "srv-gone", enabled: true },
+          { serviceId: SERVICE_ID, enabled: true },
+        ],
+      };
+      const user = userEvent.setup();
+      render(<PushNotificationSettingsPanel />);
+      const remove = () =>
+        screen.getAllByRole("button", { name: "Remove service override" })[0];
+
+      await press(user, remove());
+      expect(screen.queryByRole("group", { name: "srv-gone" })).toBeNull();
+      expect(remove()).toHaveFocus();
+
+      await press(user, remove());
+      const add = screen.getByRole("combobox", {
+        name: "Add a service override…",
+      });
+      expect(add).toHaveFocus();
+
+      // The list goes once every service is in: the new row has the focus.
+      await user.selectOptions(add, SERVICE_ID);
+      expect(
+        screen.queryByRole("combobox", { name: "Add a service override…" }),
+      ).toBeNull();
+      expect(remove()).toHaveFocus();
+    });
   });
 
   // w4/m231: bex-api drops a selected event whose urgency is below the

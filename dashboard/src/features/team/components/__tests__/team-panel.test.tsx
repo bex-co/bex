@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import { TeamPanel } from "@/features/team/components/team-panel";
 import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 import type {
@@ -701,8 +702,9 @@ describe("one table of members and invites (w10/m1107)", () => {
     const search = screen.getByRole("searchbox", { name: "Search members" });
 
     await user.type(search, "nobody");
-    await user.click(screen.getByRole("button", { name: "Reset search" }));
+    await press(user, screen.getByRole("button", { name: "Reset search" }));
     expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
     expect(shownEmails()).toHaveLength(1);
 
     await user.type(search, "  new@example.com ");

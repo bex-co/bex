@@ -1,16 +1,24 @@
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import { useMemberAvatarURL } from "@/features/avatars/hooks/use-member-avatar";
 import { Link } from "@tanstack/react-router";
-import { Loader2, Search, TriangleAlert, X } from "lucide-react";
+import { Loader2, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
-import { Input } from "@/common/components/ui/input";
+import { SearchField } from "@/common/components/search-field";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/common/components/ui/tooltip";
 import { InstantTooltip } from "@/common/components/instant-tooltip";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useNow } from "@/common/hooks/use-now";
 import { isViewerEmail, useViewerEmail } from "@/common/hooks/use-viewer-email";
@@ -121,6 +129,27 @@ function CronRuns({ serviceId }: { serviceId: string }) {
   const [query, setQuery] = useState("");
   const cancelBlocked = useCancelBlocked(serviceId, runs);
   const latestSuccessfulId = latestSuccessfulRunId(runs);
+  const box = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const focusNext = useFocusNext();
+  // The pressed Cancel is off while it works and goes with a canceled run: the
+  // keyboard then goes to the Cancel of another active run, else to the run's
+  // own link, else to the search it no longer matches. A refused one keeps it.
+  async function cancelRun(run: CronRunView) {
+    const canceled = await cancel(run.id);
+    focusNext(() => {
+      const inList = (selector: string) => [
+        ...(listRef.current?.querySelectorAll<HTMLElement>(selector) ?? []),
+      ];
+      return (
+        inList("[data-cancel-run]").find(
+          (button) => (button.dataset.cancelRun === run.id) !== canceled,
+        ) ??
+        inList("[data-run]").find((link) => link.dataset.run === run.id) ??
+        box.current
+      );
+    });
+  }
   const visibleRuns = useMemo(
     () =>
       runs.filter((run) => {
@@ -144,7 +173,16 @@ function CronRuns({ serviceId }: { serviceId: string }) {
   if (loading && runs.length === 0) {
     return (
       <CronRunsFrame
-        search={<CronRunsSearch value="" onChange={() => {}} disabled />}
+        search={
+          <SearchField
+            ref={box}
+            value=""
+            onChange={() => {}}
+            label={t("services.cronRunsSearchPlaceholder")}
+            disabled
+            className={CRON_RUNS_SEARCH_CLASS}
+          />
+        }
       >
         <CronRunRowsFrame />
       </CronRunsFrame>
@@ -199,7 +237,10 @@ function CronRuns({ serviceId }: { serviceId: string }) {
             variant="outline"
             size="sm"
             className="max-lg:h-11"
-            onClick={() => setQuery("")}
+            onClick={() => {
+              setQuery("");
+              box.current?.focus();
+            }}
           >
             {t("services.cronRunsResetSearch")}
           </Button>
@@ -209,12 +250,13 @@ function CronRuns({ serviceId }: { serviceId: string }) {
   } else {
     body = (
       <CronRunList
+        ref={listRef}
         serviceId={serviceId}
         runs={visibleRuns}
         latestSuccessfulId={latestSuccessfulId}
         cancelBlocked={cancelBlocked}
         cancelingId={cancelingId}
-        onCancel={(run) => void cancel(run.id)}
+        onCancel={(run) => void cancelRun(run)}
       />
     );
   }
@@ -222,9 +264,12 @@ function CronRuns({ serviceId }: { serviceId: string }) {
   return (
     <CronRunsFrame
       search={
-        <CronRunsSearch
+        <SearchField
+          ref={box}
           value={query}
           onChange={setQuery}
+          label={t("services.cronRunsSearchPlaceholder")}
+          className={CRON_RUNS_SEARCH_CLASS}
           // Uneditable until handlers attach: a query typed into the server
           // HTML is wiped by hydration (w4/m219).
           disabled={!hydrated}
@@ -287,51 +332,6 @@ function useCancelBlocked(serviceId: string, runs: CronRunView[]) {
   );
 }
 
-/** "Search cron job runs", with Render's clear button once it has text. */
-function CronRunsSearch({
-  value,
-  onChange,
-  disabled,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  disabled: boolean;
-}) {
-  const { t } = useTranslations();
-  return (
-    <>
-      <Search
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-      />
-      <Input
-        type="search"
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={t("services.cronRunsSearchPlaceholder")}
-        aria-label={t("services.cronRunsSearchPlaceholder")}
-        className={cn(
-          "truncate pr-10 pl-9 [&::-webkit-search-cancel-button]:hidden",
-          CRON_RUNS_SEARCH_CLASS,
-        )}
-      />
-      {value ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={t("services.cronRunsSearchClear")}
-          className="absolute top-1/2 right-1 size-8 -translate-y-1/2 pointer-coarse:size-10"
-          onClick={() => onChange("")}
-        >
-          <X />
-        </Button>
-      ) : null}
-    </>
-  );
-}
-
 /** Render's empty state: a title, a line on what to do, and its action. */
 function CronRunsEmpty({
   title,
@@ -354,6 +354,7 @@ function CronRunsEmpty({
 }
 
 function CronRunList({
+  ref,
   serviceId,
   runs,
   latestSuccessfulId,
@@ -361,6 +362,7 @@ function CronRunList({
   cancelingId,
   onCancel,
 }: {
+  ref: RefObject<HTMLUListElement | null>;
   serviceId: string;
   runs: CronRunView[];
   latestSuccessfulId: string | null;
@@ -388,7 +390,7 @@ function CronRunList({
           </span>
         }
       />
-      <ul className="divide-y">
+      <ul ref={ref} className="divide-y">
         {runs.map((run) => (
           <CronRunRow
             key={run.id}
@@ -401,6 +403,7 @@ function CronRunList({
               cronRunStatus(run) === "pending" ? (
                 <PermissionTooltip reason={cancelBlocked}>
                   <Button
+                    data-cancel-run={run.id}
                     size="sm"
                     variant="ghost"
                     className="text-destructive hover:text-destructive max-lg:h-11"
@@ -507,6 +510,7 @@ function CronRunRow({
             covers the row, and the time and Cancel sit above it. */}
         <Link
           {...logsLink}
+          data-run={run.id}
           className={cn("min-w-0 after:rounded-md", STRETCHED_LINK_CLASS)}
           suppressHydrationWarning
         >

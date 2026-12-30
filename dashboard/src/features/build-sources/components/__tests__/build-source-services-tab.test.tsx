@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -770,9 +771,13 @@ describe("BuildSourceServicesTab & LinkServicesModal (w36/m838)", () => {
     );
 
     // Clear search and verify ungrouped row still renders em-dash fallback cleanly.
-    await user.click(
+    await press(
+      user,
       within(dialog).getByRole("button", { name: "Clear search" }),
     );
+    expect(
+      within(dialog).getByPlaceholderText("Search services…"),
+    ).toHaveFocus();
     const ungroupedRow = table.querySelector<HTMLTableRowElement>(
       'tr[data-service-id="srv-ungrouped"]',
     );

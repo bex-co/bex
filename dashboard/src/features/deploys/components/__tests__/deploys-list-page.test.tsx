@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import i18n from "i18next";
 import { ensureLanguage } from "@/i18n/init";
 import {
@@ -845,9 +846,10 @@ describe("DeploysListPage", () => {
     expect(
       screen.getByText("No loaded deploys match your search."),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    await press(user, screen.getByRole("button", { name: "Clear search" }));
 
     expect(search.value).toBe("");
+    expect(search).toHaveFocus();
     expect(screen.getByText("dep-live")).toBeInTheDocument();
   });
 

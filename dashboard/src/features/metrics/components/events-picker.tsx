@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { ChevronDown, ListFilter } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
@@ -49,6 +49,7 @@ export function EventsPicker({
 }) {
   const { t } = useTranslations();
   const [query, setQuery] = useState("");
+  const box = useRef<HTMLInputElement>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const label = (item: EventPickerItem) => t(item.labelKey);
   const shown = searchEventPickerItems(items, query, label, groupLabel);
@@ -100,6 +101,7 @@ export function EventsPicker({
       >
         <div className="space-y-3 border-b p-4">
           <Input
+            ref={box}
             type="search"
             value={query}
             onChange={(event) => {
@@ -196,7 +198,10 @@ export function EventsPicker({
               variant="link"
               size="sm"
               className="h-auto p-0"
-              onClick={() => setQuery("")}
+              onClick={() => {
+                setQuery("");
+                box.current?.focus();
+              }}
             >
               {t("metrics.eventsPickerResetSearch")}
             </Button>

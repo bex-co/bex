@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import { codedGraphQLError, uncodedGraphQLError } from "@/test/mocks/apollo";
 import { BuildCommits } from "../build-commits";
 
@@ -105,7 +106,8 @@ describe("BuildCommits", () => {
     await user.clear(search);
     await user.type(search, "nothing like it");
     expect(screen.getByText("No matching results")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Reset search" }));
+    await press(user, screen.getByRole("button", { name: "Reset search" }));
+    expect(search).toHaveFocus();
     expect(
       within(screen.getByRole("list")).getAllByRole("listitem"),
     ).toHaveLength(3);

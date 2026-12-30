@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { leaveDisabled, press } from "@/test/press";
 import { CronRunsSection } from "@/features/services/components/cron-runs-section";
 import type { CronRunView, ServiceView } from "@/features/services/types";
 import { toResourceSnapshot } from "@/features/capabilities/lib/resource-actions";
@@ -40,6 +41,7 @@ let runs: CronRunView[] = [];
 let hasMore = false;
 let loading = false;
 let error = false;
+let cancelingId: string | null = null;
 
 vi.mock("@/features/services/hooks/use-cron-runs", () => ({
   useCronRuns: vi.fn(() => ({
@@ -48,7 +50,7 @@ vi.mock("@/features/services/hooks/use-cron-runs", () => ({
     error,
     loadingMore: false,
     hasMore,
-    cancelingId: null,
+    cancelingId,
     cancel,
     loadMore,
   })),
@@ -111,6 +113,7 @@ beforeEach(() => {
   hasMore = false;
   loading = false;
   error = false;
+  cancelingId = null;
   service = {
     id: "nightly",
     repo: "https://github.com/bex-co/hello-go",
@@ -471,9 +474,10 @@ describe("CronRunsSection search (w3/m556)", () => {
         "Not finding what you're looking for? Try adjusting your search and checking for typos.",
       ),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Reset search" }));
+    await press(user, screen.getByRole("button", { name: "Reset search" }));
     expect(rows()).toHaveLength(4);
     expect(search()).toHaveValue("");
+    expect(search()).toHaveFocus();
   });
 
   it("clears the search from its own button", async () => {
@@ -481,8 +485,9 @@ describe("CronRunsSection search (w3/m556)", () => {
     render(<CronRunsSection serviceId="nightly" />);
     expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
     await user.type(search(), "failed");
-    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    await press(user, screen.getByRole("button", { name: "Clear search" }));
     expect(search()).toHaveValue("");
+    expect(search()).toHaveFocus();
     expect(rows()).toHaveLength(4);
   });
 
@@ -493,6 +498,90 @@ describe("CronRunsSection search (w3/m556)", () => {
     await user.type(search(), "nothing like this");
     await user.click(screen.getByRole("button", { name: "Load more" }));
     expect(loadMore).toHaveBeenCalledOnce();
+  });
+});
+
+describe("CronRunsSection, the keyboard after Cancel (w3-routine/338)", () => {
+  const active = (id: string, hours: number) =>
+    finished(id, "pending", hours, 0, { finishedAt: null });
+
+  /** Presses the first Cancel, which is off until `answer` settles it. */
+  async function pressCancel() {
+    const user = userEvent.setup();
+    let settle!: (canceled: boolean) => void;
+    cancel.mockImplementation(async (id: string) => {
+      cancelingId = id;
+      const canceled = await new Promise<boolean>((resolve) => {
+        settle = resolve;
+      });
+      cancelingId = null;
+      if (canceled) {
+        runs = runs.map((run) =>
+          run.id === id ? { ...run, status: "canceled" } : run,
+        );
+      }
+      return canceled;
+    });
+    const view = render(<CronRunsSection serviceId="nightly" />);
+    const redraw = () => view.rerender(<CronRunsSection serviceId="nightly" />);
+    return {
+      user,
+      press: async () => {
+        await press(user, screen.getAllByRole("button", { name: "Cancel" })[0]);
+        redraw();
+        leaveDisabled();
+        expect(document.body).toHaveFocus();
+      },
+      answer: async (canceled: boolean) => {
+        await act(async () => settle(canceled));
+        redraw();
+      },
+    };
+  }
+
+  it("goes to the canceled run's own link when no run is left to cancel", async () => {
+    runs = [active("crr-2", 0.01), finished("crr-1", "successful", 21, 14)];
+    const page = await pressCancel();
+    await page.press();
+    await page.answer(true);
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(rowLinks()[0]).toHaveFocus();
+  });
+
+  it("goes to the Cancel of the run still active", async () => {
+    runs = [active("crr-3", 0.01), active("crr-2", 0.02)];
+    const page = await pressCancel();
+    await page.press();
+    await page.answer(true);
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(within(rows()[1]).getByRole("button")).toHaveFocus();
+  });
+
+  it("stays on Cancel when the cancel is refused", async () => {
+    runs = [active("crr-3", 0.01), active("crr-2", 0.02)];
+    const page = await pressCancel();
+    await page.press();
+    await page.answer(false);
+    expect(within(rows()[0]).getByRole("button")).toHaveFocus();
+  });
+
+  it("goes to the search when the canceled run no longer matches it", async () => {
+    runs = [active("crr-2", 0.01), finished("crr-1", "successful", 21, 14)];
+    const page = await pressCancel();
+    await page.user.type(search(), "in progress");
+    await page.press();
+    await page.answer(true);
+    expect(rows()).toHaveLength(0);
+    expect(search()).toHaveFocus();
+  });
+
+  it("leaves someone who moved on while it worked where they are", async () => {
+    runs = [active("crr-2", 0.01), finished("crr-1", "successful", 21, 14)];
+    const page = await pressCancel();
+    await page.press();
+    act(() => rowLinks()[1].focus());
+    await page.answer(true);
+    expect(rowLinks()[1]).toHaveFocus();
   });
 });
 
@@ -623,7 +712,7 @@ describe("CronRunsSection empty, error and loading states (w3/m556)", () => {
     // load, and a bar of the same height in the route skeleton.
     expect(search()).toBeDisabled();
     const bar = skeleton.container.querySelector(
-      "section > div:first-child > [data-slot='skeleton']",
+      "section > [data-slot='skeleton']",
     )!;
     expect(bar).toHaveClass(...searchHeight);
   });

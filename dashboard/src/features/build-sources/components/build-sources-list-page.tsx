@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -102,6 +102,7 @@ export function BuildSourcesListPage({
     });
   }
 
+  const box = useRef<HTMLInputElement>(null);
   function resetFilters() {
     setFilterState({
       workspaceId: currentWorkspaceId,
@@ -109,6 +110,7 @@ export function BuildSourcesListPage({
       kind: "all",
     });
     onFilterChange?.({ q: undefined, kind: undefined });
+    box.current?.focus();
   }
 
   const projectNames = useMemo(
@@ -222,6 +224,7 @@ export function BuildSourcesListPage({
                     aria-hidden="true"
                   />
                   <Input
+                    ref={box}
                     value={query}
                     disabled={!hydrated}
                     onChange={(event) => updateQuery(event.target.value)}
@@ -465,7 +468,11 @@ function BuildSourceMobileCard({
             </div>
           </div>
           {source.projectId && projectName ? (
-            <Badge variant="outline" asChild className="max-w-36 shrink-0 gap-1">
+            <Badge
+              variant="outline"
+              asChild
+              className="max-w-36 shrink-0 gap-1"
+            >
               <Link
                 to="/project/$projectId"
                 params={{ projectId: source.projectId }}

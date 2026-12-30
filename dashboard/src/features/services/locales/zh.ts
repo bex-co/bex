@@ -543,7 +543,6 @@ const zhServices: Record<string, string> = {
   "services.domainPairRecordsVerified":
     "我们已通过以下两条 DNS 记录验证了你的根域名和 {www} 子域名。",
   "services.domainSearch": "搜索域名",
-  "services.domainSearchClear": "清除搜索",
   "services.domainNoMatch": "没有与你的搜索匹配的域名。",
   "services.domainResetSearch": "重置搜索",
   "services.domainAddPairSuccess": "已添加 {name} 和 {sibling}",
@@ -1061,7 +1060,6 @@ const zhServices: Record<string, string> = {
   "services.cronRunsLoadFailed":
     "抱歉，无法加载此定时任务的运行记录。要刷新后重试吗？",
   "services.cronRunsSearchPlaceholder": "搜索定时任务运行",
-  "services.cronRunsSearchClear": "清除搜索",
   "services.cronRunsColRun": "运行",
   "services.cronRunsColTrigger": "触发方式",
   "services.cronRunTitle": "定时任务运行",

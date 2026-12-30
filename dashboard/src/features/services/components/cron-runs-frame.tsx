@@ -23,7 +23,7 @@ export function CronRunsFrame({
 }) {
   return (
     <section className="@container/runs space-y-4 max-sm:space-y-3">
-      <div className="relative">{search}</div>
+      {search}
       <div>{children}</div>
     </section>
   );

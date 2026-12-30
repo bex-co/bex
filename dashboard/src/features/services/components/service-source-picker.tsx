@@ -327,6 +327,7 @@ export function ServiceSourcePicker({
   // The page whose branch is being read; another edit of the URL drops it.
   const pageReadRef = useRef<GitHubPage | null>(null);
   const [repoSearch, setRepoSearch] = useState("");
+  const searchBox = useRef<HTMLInputElement>(null);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   // An account connected in the other tab, or disconnected from the menu.
   // useGitConnection above already polls the set.
@@ -541,6 +542,7 @@ export function ServiceSourcePicker({
                     under 104 px (Russian on a 360 px phone), the button
                     takes a line of its own instead of squeezing it. */}
                 <Input
+                  ref={searchBox}
                   className="h-11 min-w-26 flex-[999_1_6.5rem] sm:h-9"
                   placeholder={t(
                     isMobile
@@ -595,7 +597,12 @@ export function ServiceSourcePicker({
                     </p>
                     {repoSearch ? (
                       <div className="flex flex-wrap justify-center gap-2">
-                        <RepoListAction onClick={() => setRepoSearch("")}>
+                        <RepoListAction
+                          onClick={() => {
+                            setRepoSearch("");
+                            searchBox.current?.focus();
+                          }}
+                        >
                           {t("services.createRepoClearSearch")}
                         </RepoListAction>
                         {openCredentials}

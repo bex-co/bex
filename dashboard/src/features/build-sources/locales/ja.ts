@@ -242,7 +242,6 @@ const jaBuildSources: Record<string, string> = {
   "buildSources.linkServicesLoadError":
     "ワークスペースのサービスを読み込めませんでした。",
   "buildSources.linkServicesSearchPlaceholder": "サービスを検索…",
-  "buildSources.linkServicesClearSearch": "検索をクリア",
   "buildSources.linkTableSelectAll": "対象サービスをすべて選択",
   "buildSources.linkTableSelectService": "{name} を選択",
   "buildSources.linkTableService": "サービス",

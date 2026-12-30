@@ -153,6 +153,7 @@ export function AgentSessionsNavSection() {
             type="button"
             aria-label={t("agentSessions.sidebarSearch")}
             aria-pressed={searchOpen}
+            // eslint-disable-next-line no-restricted-syntax -- this button stays, and the box it opens takes the focus
             onClick={() => {
               setSearchOpen((open) => !open);
               setQuery("");

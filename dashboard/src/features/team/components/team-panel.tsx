@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, Users } from "lucide-react";
 import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import {
@@ -125,6 +125,7 @@ export function TeamPanel() {
   const { leave, busy: leaving } = useLeaveWorkspace(workspaceId ?? "");
 
   const [search, setSearch] = useState("");
+  const box = useRef<HTMLInputElement>(null);
   const [sort, setSort] = useState<SortState<TeamSortKey>>(DEFAULT_TEAM_SORT);
   // The change or removal awaiting Render's dialog. Kept after the dialog
   // closes so its text stays put while it animates out.
@@ -292,7 +293,7 @@ export function TeamPanel() {
           <TeamMembersSkeleton canManage={canManage} />
         ) : (
           <>
-            <MemberSearchField value={search} onChange={searchFor} />
+            <MemberSearchField ref={box} value={search} onChange={searchFor} />
 
             {rows.length === 0 ? (
               <PanelCenteredState
@@ -309,9 +310,14 @@ export function TeamPanel() {
                     ? t("team.inviteSearched", { email: searchedEmail })
                     : t("team.resetSearch")
                 }
-                onAction={() =>
-                  searchedEmail ? openInvite([searchedEmail]) : searchFor("")
-                }
+                onAction={() => {
+                  if (searchedEmail) {
+                    openInvite([searchedEmail]);
+                  } else {
+                    searchFor("");
+                    box.current?.focus();
+                  }
+                }}
               />
             ) : (
               <div className="space-y-4">

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import { PlainLink } from "@/test/mocks/router-link";
 import type { BuildDeployRefView } from "@/features/build-sources/types";
 import { BuildLinkedServices } from "../build-linked-services";
@@ -150,7 +151,8 @@ describe("BuildLinkedServices", () => {
     await user.type(search, "nothing here");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(screen.getByText("No matching results")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Reset search" }));
+    await press(user, screen.getByRole("button", { name: "Reset search" }));
+    expect(search).toHaveFocus();
     expect(search).toHaveValue("");
     expect(rows()).toHaveLength(4);
   });

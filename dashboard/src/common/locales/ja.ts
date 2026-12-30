@@ -7,6 +7,7 @@ const jaCommon: Record<string, string> = {
     "確認するには、下に {phrase} と入力してください。",
   "common.confirmPhrasePrompt": "続行するには {phrase} と入力してください",
   "common.close": "閉じる",
+  "common.clearSearch": "検索をクリア",
   "common.sidebarTitle": "サイドバー",
   "common.sidebarMobileDescription": "モバイル用サイドバーを表示します。",
   "common.sidebarNavigation": "メインメニュー",

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import { ApolloProvider } from "@apollo/client/react";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { SandboxGroupDetailProvider } from "@/features/sandbox-group-pages/lib/group-detail";
@@ -336,10 +337,12 @@ describe("SandboxesPage (w1/m658)", () => {
     renderPage();
     await userEvent.type(screen.getByRole("searchbox"), "zzz");
     expect(screen.getByText("No matching sandboxes")).toBeInTheDocument();
-    await userEvent.click(
+    await press(
+      userEvent.setup(),
       screen.getByRole("button", { name: "Clear filters" }),
     );
     expect(lastCall()).toMatchObject({ search: "", range: "7d" });
+    expect(screen.getByRole("searchbox")).toHaveFocus();
   });
 
   it("offers Try again when the list cannot load", async () => {

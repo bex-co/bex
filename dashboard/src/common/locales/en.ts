@@ -31,6 +31,10 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the shared dialog's built-in close (X) button.",
   },
+  "common.clearSearch": {
+    message: "Clear search",
+    description: "Accessible name of a search box's clear (X) button.",
+  },
   "common.sidebarTitle": {
     message: "Sidebar",
     description: "Screen-reader title of the mobile navigation drawer.",

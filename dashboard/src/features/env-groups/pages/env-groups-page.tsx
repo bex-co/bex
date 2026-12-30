@@ -30,6 +30,11 @@ export function EnvGroupsPage() {
     searchState.workspaceId === currentWorkspaceId ? searchState.value : "";
   const setSearch = (value: string) =>
     setSearchState({ workspaceId: currentWorkspaceId, value });
+  const box = useRef<HTMLInputElement>(null);
+  function resetSearch() {
+    setSearch("");
+    box.current?.focus();
+  }
   const initialLoading = loading && groups.length === 0;
   const normalizedSearch = search.trim().toLocaleLowerCase();
   // Match Render's EnvGroupsForUser search keys: name always, plus id when the
@@ -141,6 +146,7 @@ export function EnvGroupsPage() {
               <div className="relative max-w-md flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
+                  ref={box}
                   value={search}
                   // Uneditable until handlers attach: a query typed into
                   // the server HTML is wiped by hydration (w4/m219).
@@ -171,7 +177,7 @@ export function EnvGroupsPage() {
                 />
               </div>
               {search ? (
-                <Button variant="ghost" size="sm" onClick={() => setSearch("")}>
+                <Button variant="ghost" size="sm" onClick={resetSearch}>
                   <X /> {t("envGroups.resetSearch")}
                 </Button>
               ) : null}
@@ -183,11 +189,7 @@ export function EnvGroupsPage() {
                 <p className="text-sm text-muted-foreground">
                   {t("envGroups.noMatchesBody")}
                 </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setSearch("")}
-                >
+                <Button variant="outline" size="sm" onClick={resetSearch}>
                   {t("envGroups.resetSearch")}
                 </Button>
               </div>

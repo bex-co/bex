@@ -594,7 +594,6 @@ const koServices: Record<string, string> = {
   "services.domainPairRecordsVerified":
     "다음 두 DNS 레코드로 루트 도메인과 {www} 하위 도메인을 확인했습니다.",
   "services.domainSearch": "도메인 검색",
-  "services.domainSearchClear": "검색 지우기",
   "services.domainNoMatch": "검색과 일치하는 도메인이 없습니다.",
   "services.domainResetSearch": "검색 초기화",
   "services.domainAddPairSuccess": "{name} 및 {sibling} 추가됨",
@@ -1189,7 +1188,6 @@ const koServices: Record<string, string> = {
   "services.cronRunsLoadFailed":
     "죄송합니다. 이 Cron Job의 실행 기록을 불러오지 못했습니다. 새로고침 후 다시 시도해 보세요.",
   "services.cronRunsSearchPlaceholder": "Cron Job 실행 검색",
-  "services.cronRunsSearchClear": "검색 지우기",
   "services.cronRunsColRun": "실행",
   "services.cronRunsColTrigger": "트리거",
   "services.cronRunTitle": "Cron Job 실행",

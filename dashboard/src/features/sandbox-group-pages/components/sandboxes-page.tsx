@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CirclePause,
@@ -120,6 +120,7 @@ export function SandboxesPage({
   const { t } = useTranslations();
   const { group } = useSandboxGroupDetail();
   const [search, setSearch] = useState("");
+  const box = useRef<HTMLInputElement>(null);
   const [range, setRange] = useState<TimeRange>(DEFAULT_TIME_RANGE);
   const [live, setLive] = useState(true);
   const pages = useCursorPages();
@@ -228,6 +229,7 @@ export function SandboxesPage({
         className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center"
       >
         <SearchBox
+          ref={box}
           value={search}
           onChange={onSearch}
           placeholder={t("sandboxGroupPages.searchSandboxes")}
@@ -349,6 +351,7 @@ export function SandboxesPage({
             onClick={() => {
               onSearch("");
               onRange(DEFAULT_TIME_RANGE);
+              box.current?.focus();
             }}
           >
             {t("sandboxGroupPages.clearFilters")}

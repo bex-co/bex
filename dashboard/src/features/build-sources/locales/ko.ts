@@ -242,7 +242,6 @@ const koBuildSources: Record<string, string> = {
   "buildSources.linkServicesLoadError":
     "워크스페이스 서비스를 불러올 수 없습니다.",
   "buildSources.linkServicesSearchPlaceholder": "서비스 검색…",
-  "buildSources.linkServicesClearSearch": "검색 지우기",
   "buildSources.linkTableSelectAll": "연결 가능한 서비스 모두 선택",
   "buildSources.linkTableSelectService": "{name} 선택",
   "buildSources.linkTableService": "서비스",

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { SandboxGroupDetailProvider } from "@/features/sandbox-group-pages/lib/group-detail";
 
@@ -199,6 +200,25 @@ describe("SnapshotsPage (w1/m658)", () => {
         groupId: GROUP.id,
       }),
     );
+  });
+
+  it("goes back to the search from Clear filters, by keyboard (w3-routine/338)", async () => {
+    state.snapshots = { ...state.snapshots, snapshots: [] };
+    render(
+      wrap(
+        <SnapshotsPage
+          openSnapshotId={undefined}
+          onOpen={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    const user = userEvent.setup();
+    const search = screen.getByRole("searchbox", { name: "Search snapshots" });
+    await user.type(search, "zzz");
+    await press(user, screen.getByRole("button", { name: "Clear filters" }));
+    expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
   });
 
   it("deletes a snapshot after its sudo phrase", async () => {
@@ -505,6 +525,26 @@ describe("ImagesPage (w1/m658)", () => {
     expect(shape().tabs).toEqual(loading.tabs);
     expect(shape().rows).toEqual(loading.rows);
     expect(shape().header).toHaveLength(loading.header.length);
+  });
+
+  it("goes back to the search from Clear filters, by keyboard (w3-routine/338)", async () => {
+    state.sources = { ...state.sources, sources: [] };
+    render(
+      wrap(
+        <ImagesPage
+          openImage={undefined}
+          openTab="versions"
+          onOpen={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    const user = userEvent.setup();
+    const search = screen.getByRole("searchbox", { name: "Search images" });
+    await user.type(search, "zzz");
+    await press(user, screen.getByRole("button", { name: "Clear filters" }));
+    expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
   });
 
   it("starts an empty group with Render's import starter code", () => {

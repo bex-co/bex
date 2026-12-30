@@ -1,6 +1,6 @@
 import { SeparatedMeta } from "@/common/components/separated-meta";
 import { STRETCHED_LINK_CLASS } from "@/common/lib/stretched-link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AlertCircle, Search, Tag } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -177,6 +177,7 @@ export function DeploysListPage({
   }
   urlEcho.showing(filtersKey(filters));
   const { status, search } = filters;
+  const box = useRef<HTMLInputElement>(null);
   const changeFilters = (patch: Partial<DeployListFilters>) => {
     const next = { ...filters, ...patch };
     setLocalFilters(next);
@@ -272,7 +273,10 @@ export function DeploysListPage({
             variant="outline"
             size="sm"
             className="max-lg:h-11"
-            onClick={() => changeFilters({ search: "" })}
+            onClick={() => {
+              changeFilters({ search: "" });
+              box.current?.focus();
+            }}
           >
             {t("deploys.listClearSearch")}
           </Button>
@@ -649,6 +653,7 @@ export function DeploysListPage({
           <div className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
+              ref={box}
               value={search}
               // Uneditable until handlers attach: a query typed into the
               // server HTML is wiped by hydration (w4/m219).

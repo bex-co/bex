@@ -603,7 +603,6 @@ const jaServices: Record<string, string> = {
   "services.domainPairRecordsVerified":
     "次の 2 つの DNS レコードで、ルートドメインと {www} サブドメインを検証しました。",
   "services.domainSearch": "ドメインを検索",
-  "services.domainSearchClear": "検索をクリア",
   "services.domainNoMatch": "検索に一致するドメインはありません。",
   "services.domainResetSearch": "検索をリセット",
   "services.domainAddPairSuccess": "{name} と {sibling} を追加しました",
@@ -1210,7 +1209,6 @@ const jaServices: Record<string, string> = {
   "services.cronRunsLoadFailed":
     "申し訳ありません。この Cron Job の実行を読み込めませんでした。ページを更新してもう一度お試しください。",
   "services.cronRunsSearchPlaceholder": "Cron Job の実行を検索",
-  "services.cronRunsSearchClear": "検索をクリア",
   "services.cronRunsColRun": "実行",
   "services.cronRunsColTrigger": "トリガー",
   "services.cronRunTitle": "Cron Job の実行",

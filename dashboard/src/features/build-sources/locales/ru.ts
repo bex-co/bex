@@ -289,7 +289,6 @@ const ruBuildSources: Record<string, string> = {
   "buildSources.linkServicesLoadError":
     "Не удалось загрузить сервисы рабочего пространства.",
   "buildSources.linkServicesSearchPlaceholder": "Поиск сервисов…",
-  "buildSources.linkServicesClearSearch": "Очистить поиск",
   "buildSources.linkTableSelectAll": "Выбрать все доступные сервисы",
   "buildSources.linkTableSelectService": "Выбрать {name}",
   "buildSources.linkTableService": "Сервис",

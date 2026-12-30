@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Box, MoreHorizontal } from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
@@ -140,6 +140,7 @@ export function ImagesPage({
   const { t } = useTranslations();
   const { group } = useSandboxGroupDetail();
   const [search, setSearch] = useState("");
+  const box = useRef<HTMLInputElement>(null);
   const pages = useCursorPages();
   const query = useDebounce(search);
   const list = useGroupImageSources(
@@ -159,6 +160,7 @@ export function ImagesPage({
     <div className="space-y-6">
       <div data-skeleton-region="images-toolbar" className="flex">
         <SearchBox
+          ref={box}
           value={search}
           onChange={onSearch}
           placeholder={t("sandboxGroupPages.searchImages")}
@@ -176,7 +178,14 @@ export function ImagesPage({
           <p className="text-sm font-medium">
             {t("sandboxGroupPages.noMatchingImages")}
           </p>
-          <Button size="sm" variant="outline" onClick={() => onSearch("")}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              onSearch("");
+              box.current?.focus();
+            }}
+          >
             {t("sandboxGroupPages.clearFilters")}
           </Button>
         </div>

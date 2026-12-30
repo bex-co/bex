@@ -8,6 +8,7 @@ const esCommon: Record<string, string> = {
     "Escribe {phrase} abajo para confirmar.",
   "common.confirmPhrasePrompt": "Para continuar, escribe {phrase}",
   "common.close": "Cerrar",
+  "common.clearSearch": "Borrar búsqueda",
   "common.sidebarTitle": "Barra lateral",
   "common.sidebarMobileDescription": "Muestra la barra lateral móvil.",
   "common.sidebarNavigation": "Menú principal",

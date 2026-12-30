@@ -620,7 +620,6 @@ const ptServices: Record<string, string> = {
   "services.domainPairRecordsVerified":
     "Verificamos seu domínio raiz e o subdomínio {www} com estes dois registros DNS.",
   "services.domainSearch": "Pesquisar domínios",
-  "services.domainSearchClear": "Limpar pesquisa",
   "services.domainNoMatch": "Nenhum domínio corresponde à sua pesquisa.",
   "services.domainResetSearch": "Redefinir pesquisa",
   "services.domainAddPairSuccess": "{name} e {sibling} adicionados",
@@ -1233,7 +1232,6 @@ const ptServices: Record<string, string> = {
   "services.cronRunsLoadFailed":
     "Desculpe. Não foi possível carregar as execuções deste Cron Job. Atualize e tente novamente.",
   "services.cronRunsSearchPlaceholder": "Pesquisar execuções do Cron Job",
-  "services.cronRunsSearchClear": "Limpar pesquisa",
   "services.cronRunsColRun": "Execução",
   "services.cronRunsColTrigger": "Gatilho",
   "services.cronRunTitle": "Execução do Cron Job",

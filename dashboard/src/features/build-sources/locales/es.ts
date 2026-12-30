@@ -273,7 +273,6 @@ const esBuildSources: Record<string, string> = {
   "buildSources.linkServicesLoadError":
     "No se pudieron cargar los servicios del espacio de trabajo.",
   "buildSources.linkServicesSearchPlaceholder": "Buscar servicios…",
-  "buildSources.linkServicesClearSearch": "Borrar búsqueda",
   "buildSources.linkTableSelectAll":
     "Seleccionar todos los servicios elegibles",
   "buildSources.linkTableSelectService": "Seleccionar {name}",

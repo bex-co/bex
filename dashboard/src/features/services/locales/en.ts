@@ -2203,11 +2203,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Custom Domains list: the search field's placeholder and name (Render's words, w4/m989)",
   },
-  "services.domainSearchClear": {
-    message: "Clear search",
-    description:
-      "Custom Domains list: the search field's clear button, for assistive tech (w4/m989)",
-  },
   "services.domainNoMatch": {
     message: "No domains match your search.",
     description:
@@ -4197,11 +4192,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Search cron job runs",
     description:
       "Cron Runs page: the search field's placeholder and name (Render's text, w3/m556)",
-  },
-  "services.cronRunsSearchClear": {
-    message: "Clear search",
-    description:
-      "Cron Runs page: the search field's clear button, for assistive tech (w3/m556)",
   },
   "services.cronRunsColRun": {
     message: "Run",

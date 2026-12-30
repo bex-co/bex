@@ -8,6 +8,7 @@ const ruCommon: Record<string, string> = {
     "Введите {phrase} ниже для подтверждения.",
   "common.confirmPhrasePrompt": "Чтобы продолжить, введите {phrase}",
   "common.close": "Закрыть",
+  "common.clearSearch": "Очистить поиск",
   "common.sidebarTitle": "Боковая панель",
   "common.sidebarMobileDescription": "Показывает мобильную боковую панель.",
   "common.sidebarNavigation": "Главное меню",

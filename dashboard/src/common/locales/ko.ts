@@ -7,6 +7,7 @@ const koCommon: Record<string, string> = {
     "확인하려면 아래에 {phrase} 를 입력하세요.",
   "common.confirmPhrasePrompt": "계속하려면 {phrase} 를 입력하세요",
   "common.close": "닫기",
+  "common.clearSearch": "검색 지우기",
   "common.sidebarTitle": "사이드바",
   "common.sidebarMobileDescription": "모바일 사이드바를 표시합니다.",
   "common.sidebarNavigation": "주 메뉴",

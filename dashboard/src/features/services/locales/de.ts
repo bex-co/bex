@@ -628,7 +628,6 @@ const deServices: Record<string, string> = {
   "services.domainPairRecordsVerified":
     "Wir haben deine Root-Domain und die {www}-Subdomain über diese beiden DNS-Einträge verifiziert.",
   "services.domainSearch": "Domains durchsuchen",
-  "services.domainSearchClear": "Suche löschen",
   "services.domainNoMatch": "Keine Domain entspricht deiner Suche.",
   "services.domainResetSearch": "Suche zurücksetzen",
   "services.domainAddPairSuccess": "{name} und {sibling} hinzugefügt",
@@ -1233,7 +1232,6 @@ const deServices: Record<string, string> = {
   "services.cronRunsLoadFailed":
     "Leider konnten die Läufe dieses Cron Jobs nicht geladen werden. Lade die Seite neu und versuch es noch einmal.",
   "services.cronRunsSearchPlaceholder": "Cron-Job-Läufe durchsuchen",
-  "services.cronRunsSearchClear": "Suche löschen",
   "services.cronRunsColRun": "Lauf",
   "services.cronRunsColTrigger": "Auslöser",
   "services.cronRunTitle": "Cron-Job-Lauf",

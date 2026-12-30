@@ -17,7 +17,6 @@ import {
   RefreshCw,
   Search,
   TriangleAlert,
-  X,
 } from "lucide-react";
 import {
   Card,
@@ -37,6 +36,7 @@ import {
 import { PaginationBar } from "@/common/components/pagination-bar";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
+import { SearchField } from "@/common/components/search-field";
 import { Label } from "@/common/components/ui/label";
 import { Badge } from "@/common/components/ui/badge";
 import {
@@ -246,6 +246,7 @@ export function CustomDomainsSection({
   const sortDirection = (key: DomainSortKey) =>
     sort.key === key ? sort.direction : null;
 
+  const box = useRef<HTMLInputElement>(null);
   // The row that opened the dialog goes with its domain.
   const listRef = useRef<HTMLDivElement>(null);
   const addRef = useRef<HTMLDivElement>(null);
@@ -262,7 +263,7 @@ export function CustomDomainsSection({
         () =>
           rowButton(listRef.current, index) ??
           // None left, or none that the search matches.
-          listRef.current?.querySelector("input") ??
+          box.current ??
           addRef.current?.querySelector("button, a"),
       );
     }
@@ -295,7 +296,12 @@ export function CustomDomainsSection({
           // first read draws none either, as in the page's loading frame, so
           // the sections below move at most once, when a list arrives (w1/288).
           <div ref={listRef} className="space-y-4">
-            <DomainSearch value={query} onChange={search} />
+            <SearchField
+              ref={box}
+              value={query}
+              onChange={search}
+              label={t("services.domainSearch")}
+            />
             {rows.length === 0 ? (
               <div className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 rounded-md border px-4 py-6 text-sm">
                 <Search aria-hidden="true" className="size-4" />
@@ -305,7 +311,10 @@ export function CustomDomainsSection({
                 <Button
                   variant="link"
                   className="h-auto p-0"
-                  onClick={() => search("")}
+                  onClick={() => {
+                    search("");
+                    box.current?.focus();
+                  }}
                 >
                   {t("services.domainResetSearch")}
                 </Button>
@@ -411,45 +420,6 @@ export function CustomDomainsSection({
         )}
       </CardContent>
     </Card>
-  );
-}
-
-/** Render's "Search domains", with a clear button once it has text. */
-function DomainSearch({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const { t } = useTranslations();
-  return (
-    <div className="relative">
-      <Search
-        aria-hidden="true"
-        className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
-      />
-      <Input
-        type="search"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={t("services.domainSearch")}
-        aria-label={t("services.domainSearch")}
-        className="truncate pr-10 pl-9 [&::-webkit-search-cancel-button]:hidden"
-      />
-      {value ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={t("services.domainSearchClear")}
-          className="absolute top-1/2 right-1 size-8 -translate-y-1/2 pointer-coarse:size-10"
-          onClick={() => onChange("")}
-        >
-          <X />
-        </Button>
-      ) : null}
-    </div>
   );
 }
 

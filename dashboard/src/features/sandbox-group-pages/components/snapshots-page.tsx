@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { TriangleAlert } from "lucide-react";
@@ -82,6 +82,7 @@ export function SnapshotsPage({
   const { t } = useTranslations();
   const { group } = useSandboxGroupDetail();
   const [search, setSearch] = useState("");
+  const box = useRef<HTMLInputElement>(null);
   const [range, setRange] = useState<TimeRange>("all");
   const pages = useCursorPages();
   const query = useDebounce(search);
@@ -111,6 +112,7 @@ export function SnapshotsPage({
         className="flex flex-col gap-2 sm:flex-row sm:items-center"
       >
         <SearchBox
+          ref={box}
           value={search}
           onChange={onSearch}
           placeholder={t("sandboxGroupPages.searchSnapshots")}
@@ -135,6 +137,7 @@ export function SnapshotsPage({
             onClick={() => {
               onSearch("");
               onRange("all");
+              box.current?.focus();
             }}
           >
             {t("sandboxGroupPages.clearFilters")}

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { SearchX, Server } from "lucide-react";
 import { shownName } from "@/common/lib/utils/shown-name";
@@ -128,6 +128,7 @@ function LinkedDeploysTable({ rows }: { rows: LinkedDeployRow[] }) {
   const now = useNow();
   const justNow = t("common.justNow");
   const [search, setSearch] = useState("");
+  const box = useRef<HTMLInputElement>(null);
   const [sort, setSort] = useState<SortState<LinkedDeploySortKey>>(
     DEFAULT_LINKED_DEPLOY_SORT,
   );
@@ -139,6 +140,7 @@ function LinkedDeploysTable({ rows }: { rows: LinkedDeployRow[] }) {
   return (
     <div className="flex flex-col gap-4">
       <Input
+        ref={box}
         type="search"
         aria-label={t("buildSources.linkedSearchPlaceholder")}
         placeholder={t("buildSources.linkedSearchPlaceholder")}
@@ -233,7 +235,10 @@ function LinkedDeploysTable({ rows }: { rows: LinkedDeployRow[] }) {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setSearch("")}
+              onClick={() => {
+                setSearch("");
+                box.current?.focus();
+              }}
             >
               {t("services.cronRunsResetSearch")}
             </Button>

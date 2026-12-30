@@ -258,7 +258,6 @@ const deBuildSources: Record<string, string> = {
   "buildSources.linkServicesLoadError":
     "Workspace-Services konnten nicht geladen werden.",
   "buildSources.linkServicesSearchPlaceholder": "Services suchen…",
-  "buildSources.linkServicesClearSearch": "Suche löschen",
   "buildSources.linkTableSelectAll": "Alle geeigneten Services auswählen",
   "buildSources.linkTableSelectService": "{name} auswählen",
   "buildSources.linkTableService": "Service",

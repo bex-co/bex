@@ -6,6 +6,7 @@ const zhCommon: Record<string, string> = {
   "common.protectedConfirmationPrompt": "在下方输入 {phrase} 以确认。",
   "common.confirmPhrasePrompt": "若要继续，请输入 {phrase}",
   "common.close": "关闭",
+  "common.clearSearch": "清除搜索",
   "common.sidebarTitle": "侧边栏",
   "common.sidebarMobileDescription": "显示移动端侧边栏。",
   "common.sidebarNavigation": "主菜单",

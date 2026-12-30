@@ -621,7 +621,6 @@ const esServices: Record<string, string> = {
   "services.domainPairRecordsVerified":
     "Verificamos tu dominio raíz y el subdominio {www} con estos dos registros DNS.",
   "services.domainSearch": "Buscar dominios",
-  "services.domainSearchClear": "Borrar búsqueda",
   "services.domainNoMatch": "Ningún dominio coincide con tu búsqueda.",
   "services.domainResetSearch": "Restablecer búsqueda",
   "services.domainAddPairSuccess": "Se añadieron {name} y {sibling}",
@@ -1238,7 +1237,6 @@ const esServices: Record<string, string> = {
   "services.cronRunsLoadFailed":
     "Lo sentimos. No pudimos cargar las ejecuciones de este Cron Job. ¿Recargas e intentas de nuevo?",
   "services.cronRunsSearchPlaceholder": "Buscar ejecuciones del Cron Job",
-  "services.cronRunsSearchClear": "Borrar búsqueda",
   "services.cronRunsColRun": "Ejecución",
   "services.cronRunsColTrigger": "Origen",
   "services.cronRunTitle": "Ejecución del Cron Job",

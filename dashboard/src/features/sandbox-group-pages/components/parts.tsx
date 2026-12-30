@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -216,10 +216,12 @@ export function IdWithCopy({
 }
 
 export function SearchBox({
+  ref,
   value,
   onChange,
   placeholder,
 }: {
+  ref: RefObject<HTMLInputElement | null>;
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
@@ -231,6 +233,7 @@ export function SearchBox({
         aria-hidden="true"
       />
       <Input
+        ref={ref}
         type="search"
         value={value}
         onChange={(e) => onChange(e.target.value)}

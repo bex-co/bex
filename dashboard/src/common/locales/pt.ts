@@ -8,6 +8,7 @@ const ptCommon: Record<string, string> = {
     "Digite {phrase} abaixo para confirmar.",
   "common.confirmPhrasePrompt": "Para continuar, digite {phrase}",
   "common.close": "Fechar",
+  "common.clearSearch": "Limpar pesquisa",
   "common.sidebarTitle": "Barra lateral",
   "common.sidebarMobileDescription":
     "Exibe a barra lateral para dispositivos móveis.",

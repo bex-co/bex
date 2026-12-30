@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useBlocker } from "@tanstack/react-router";
 import { AlertTriangle, Plus, Trash2 } from "lucide-react";
 import { shownName } from "@/common/lib/utils/shown-name";
@@ -31,6 +31,7 @@ import { Skeleton } from "@/common/components/ui/skeleton";
 import { Switch } from "@/common/components/ui/switch";
 import { cn } from "@/common/lib/utils/utils";
 import { PanelCenteredState } from "@/common/components/panel-states";
+import { rowButton, useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useServices } from "@/features/services/hooks/use-services";
 import {
@@ -568,13 +569,16 @@ function ScheduleEditor({
   onChange: (ranges: PushNotificationClockRangeInput[]) => void;
 }) {
   const { t } = useTranslations();
+  const editor = useRef<HTMLFieldSetElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const focusNext = useFocusNext();
   function update(index: number, range: PushNotificationClockRangeInput) {
     onChange(
       ranges.map((item, position) => (position === index ? range : item)),
     );
   }
   return (
-    <fieldset className="space-y-3" disabled={disabled}>
+    <fieldset ref={editor} className="space-y-3" disabled={disabled}>
       <div>
         <legend className="text-sm font-medium">{title}</legend>
         <p className="text-sm text-muted-foreground">{hint}</p>
@@ -620,9 +624,13 @@ function ScheduleEditor({
               size="icon-sm"
               variant="ghost"
               aria-label={t("notifications.pushRemoveRange")}
-              onClick={() =>
-                onChange(ranges.filter((_, position) => position !== index))
-              }
+              data-row-button
+              onClick={() => {
+                onChange(ranges.filter((_, position) => position !== index));
+                focusNext(
+                  () => rowButton(editor.current, index) ?? addButton.current,
+                );
+              }}
             >
               <Trash2 />
             </Button>
@@ -630,6 +638,7 @@ function ScheduleEditor({
         </div>
       ))}
       <Button
+        ref={addButton}
         type="button"
         size="sm"
         variant="outline"
@@ -674,13 +683,16 @@ function ServiceOverridesEditor({
   onChange: (overrides: PushNotificationServiceOverrideInput[]) => void;
 }) {
   const { t } = useTranslations();
+  const editor = useRef<HTMLFieldSetElement>(null);
+  const addList = useRef<HTMLSelectElement>(null);
+  const focusNext = useFocusNext();
   function update(index: number, value: PushNotificationServiceOverrideInput) {
     onChange(
       overrides.map((item, position) => (position === index ? value : item)),
     );
   }
   return (
-    <fieldset className="space-y-3" disabled={disabled}>
+    <fieldset ref={editor} className="space-y-3" disabled={disabled}>
       <div>
         <legend className="text-sm font-medium">
           {t("notifications.pushOverrides")}
@@ -712,11 +724,15 @@ function ServiceOverridesEditor({
                 size="icon-sm"
                 variant="ghost"
                 aria-label={t("notifications.pushRemoveOverride")}
-                onClick={() =>
+                data-row-button
+                onClick={() => {
                   onChange(
                     overrides.filter((_, position) => position !== index),
-                  )
-                }
+                  );
+                  focusNext(
+                    () => rowButton(editor.current, index) ?? addList.current,
+                  );
+                }}
               >
                 <Trash2 />
               </Button>
@@ -821,6 +837,7 @@ function ServiceOverridesEditor({
       })}
       {availableServices.length > 0 && (
         <NativeSelect
+          ref={addList}
           aria-label={t("notifications.pushAddOverride")}
           value=""
           onChange={(event) => {
@@ -829,6 +846,8 @@ function ServiceOverridesEditor({
               ...overrides,
               { serviceId: event.target.value, enabled: true },
             ]);
+            // The list goes once no service is left to add.
+            focusNext(() => rowButton(editor.current, overrides.length));
           }}
         >
           <option value="">{t("notifications.pushAddOverride")}</option>

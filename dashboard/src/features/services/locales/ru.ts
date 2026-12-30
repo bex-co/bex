@@ -612,7 +612,6 @@ const ruServices: Record<string, string> = {
   "services.domainPairRecordsVerified":
     "Мы проверили корневой домен и поддомен {www} по этим двум DNS-записям.",
   "services.domainSearch": "Поиск доменов",
-  "services.domainSearchClear": "Очистить поиск",
   "services.domainNoMatch": "Нет доменов, соответствующих поиску.",
   "services.domainResetSearch": "Сбросить поиск",
   "services.domainAddPairSuccess": "Добавлены {name} и {sibling}",
@@ -1204,7 +1203,6 @@ const ruServices: Record<string, string> = {
   "services.cronRunsLoadFailed":
     "К сожалению, не удалось загрузить запуски этого Cron Job. Обновите страницу и попробуйте ещё раз.",
   "services.cronRunsSearchPlaceholder": "Поиск запусков Cron Job",
-  "services.cronRunsSearchClear": "Очистить поиск",
   "services.cronRunsColRun": "Запуск",
   "services.cronRunsColTrigger": "Триггер",
   "services.cronRunTitle": "Запуск Cron Job",
