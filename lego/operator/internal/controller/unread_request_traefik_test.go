@@ -400,6 +400,10 @@ func (e *unreadEdge) testNginxLines(t *testing.T) {
 		{"GET /seen/a b?x=1 HTTP/1.1", "/seen/a%20b?x=1"},
 		{"GET /seen HTTP/1.10", "/seen"},
 		{"GET /seen HTTP/1.01", "/seen"},
+		// A target's fragment is left out (w8-routine/587).
+		{"GET /seen#a b HTTP/1.1", "/seen"},
+		{"GET /seen#/../%zz HTTP/1.1", "/seen"},
+		{"GET /seen?x=1#b?c HTTP/1.1", "/seen?x=1"},
 	} {
 		for _, l := range e.listeners[:2] {
 			before := e.reached.Load()
@@ -410,9 +414,9 @@ func (e *unreadEdge) testNginxLines(t *testing.T) {
 			}
 		}
 	}
-	// A space in the query or a control byte in the target gets
-	// Cloudflare's empty 400 once its front has read it.
-	for _, line := range []string{"GET /seen?x=1 y HTTP/1.1", "GET /seen/a\tb HTTP/1.1"} {
+	// A space in the query, or a control byte or one past ASCII in the
+	// target, gets Cloudflare's empty 400 once its front has read it.
+	for _, line := range []string{"GET /seen?x=1 y HTTP/1.1", "GET /seen/a\tb HTTP/1.1", "GET /seen#\x01 HTTP/1.1", "GET /seen/é HTTP/1.1"} {
 		for _, l := range e.listeners[:2] {
 			before := e.reached.Load()
 			answers := unreadExchange(t, l, unreadRequest(line)+unreadRequest("GET /next HTTP/1.1", "Connection: close"))

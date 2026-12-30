@@ -160,6 +160,8 @@ func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passed
 		})
 	}
 
+	testRedirectOfAFragment(t, base, path, want)
+
 	if status301 != "DYNAMIC" {
 		// A static site's path with no query: Render's CDN stores none of
 		// its 301s, so GET and HEAD read BYPASS with no Age, the first time
@@ -226,6 +228,16 @@ func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passed
 			}
 			edge(t, resp, passedStatus, passedRndrID)
 		})
+	}
+}
+
+// testRedirectOfAFragment sends path with a fragment to base over plain HTTP,
+// and reads a Location of want, without it (w8-routine/587).
+func testRedirectOfAFragment(t *testing.T, base, path, want string) {
+	t.Helper()
+	answer, _ := rawExchange(t, strings.TrimPrefix(base, "http://"), false, "GET "+path+"#a?b c HTTP/1.1\r\nHost: probe.onbex.co\r\nConnection: close\r\n\r\n")
+	if status, _, header, _ := rawAnswerParts(answer); status != "HTTP/1.1 301 Moved Permanently" || header["Location"] != want {
+		t.Errorf("a target with a fragment: %q Location %q; want a 301 to %q", status, header["Location"], want)
 	}
 }
 

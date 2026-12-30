@@ -100,6 +100,7 @@ func TestUnparsedTargetsOnTheDeployedTraefik(t *testing.T) {
 			{http.MethodGet, "/50%off", false, nil, nil},
 			{http.MethodGet, "/sale-20%-off.html", false, nil, nil},
 			{http.MethodPost, "/%e?x=1", false, nil, nil},
+			{http.MethodGet, "/%4#a", false, nil, nil},
 			{http.MethodOptions, "*", false, nil, nil},
 			{http.MethodGet, "*", false, nil, nil},
 			{"PURGE", "/%zz", false, looped, nil},
@@ -142,11 +143,14 @@ func TestUnparsedTargetsOnTheDeployedTraefik(t *testing.T) {
 		}
 	}
 
-	// A bad escape in the query, and an escaped "%", reach the app.
-	for _, target := range []string{"/?q=%zz", "/?q=50%", "/%25zz"} {
+	// A bad escape in the query, and an escaped "%", reach the app, and a
+	// target with a fragment does without it (w8-routine/587).
+	for target, seen := range map[string]string{
+		"/?q=%zz": "/?q=%zz", "/?q=50%": "/?q=50%", "/%25zz": "/%25zz", "/a#b": "/a", "/#%zz": "/", "/a?q=1#b?c": "/a?q=1",
+	} {
 		for _, rt := range []http.RoundTripper{h1, h2} {
 			resp, _ := edgeTargetRoundTrip(t, rt, http.MethodGet, tlsBase, target, nil, nil)
-			if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Probe-Uri") != target || resp.Header.Get("Rndr-Id") == "" {
+			if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Probe-Uri") != seen || resp.Header.Get("Rndr-Id") == "" {
 				t.Errorf("GET %s over %s: %d at %q, rndr-id %q; want the app's 200 with a Rndr-Id",
 					target, resp.Proto, resp.StatusCode, resp.Header.Get("X-Probe-Uri"), resp.Header.Get("Rndr-Id"))
 			}
