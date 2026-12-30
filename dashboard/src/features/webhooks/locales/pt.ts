@@ -80,8 +80,8 @@ const ptWebhooks: Record<string, string> = {
   "webhooks.enableSuccess": "{name} ativado",
   "webhooks.disableSuccess": "{name} desativado",
   "webhooks.toggleError": "Não foi possível atualizar {name}",
-  "webhooks.delete": "Excluir",
-  "webhooks.deleteConfirmTitle": "Excluir {name}?",
+  "webhooks.deleteConfirmQuestion":
+    "Tem certeza de que deseja excluir este webhook? Esta ação não pode ser desfeita.",
   "webhooks.deleteConfirmBody":
     "Nenhum outro evento será enviado a este endpoint, e o histórico de entregas dele será removido.",
   "webhooks.deleteCancel": "Cancelar",

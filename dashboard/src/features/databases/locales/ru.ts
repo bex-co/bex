@@ -11,12 +11,13 @@ const ruDatabases: Record<string, string> = {
   "databases.statusSuspended": "Приостановлена",
   "databases.statusUnknown": "Неизвестно",
   "databases.actionsMenu": "Действия для {name}",
-  "databases.deleteConfirmTitle": "Удалить {name}?",
   "databases.deleteConfirmBody":
-    "Это действие нельзя отменить. Вы уверены, что хотите удалить этот инстанс Postgres?",
+    "Это действие нельзя отменить. Вы уверены, что хотите удалить эту базу данных?",
+  "databases.deleteConfirmBackups":
+    "{noBackups} и снимки удалённых баз данных.",
+  "databases.deleteConfirmNoBackups": "Мы не храним резервные копии",
   "databases.deleteConfirmPrompt": "Введите {phrase} ниже для подтверждения.",
   "databases.deleteCancel": "Отмена",
-  "databases.deleteConfirm": "Удалить базу данных",
   "databases.deleteSuccess": "Удаление {name}…",
   "databases.deleteError": "Не удалось удалить {name}. Попробуйте ещё раз.",
   "databases.createTitle": "Новая база Postgres",
@@ -501,10 +502,6 @@ const ruDatabases: Record<string, string> = {
   "databases.haAddReplicaError":
     "Не удалось добавить реплику для чтения {name}.",
   "databases.haRemoveReplica": "Удалить",
-  "databases.haRemoveReplicaTitle": "Удалить реплику для чтения {name}?",
-  "databases.haRemoveReplicaBody":
-    "Её инстанс будет удалён, а строки подключения перестанут работать. Основной инстанс не затрагивается.",
-  "databases.haRemoveReplicaConfirm": "Удалить реплику",
   "databases.haRemoveReplicaSuccess": "Реплика для чтения {name} удаляется.",
   "databases.haRemoveReplicaError":
     "Не удалось удалить реплику для чтения {name}.",
@@ -873,7 +870,8 @@ const ruDatabases: Record<string, string> = {
   "databases.replicaRecoveryNotice":
     "Резервные копии создаются только для основных баз данных.",
   "databases.replicaDelete": "Удалить реплику",
-  "databases.replicaDeleteTitle": "Удалить реплику для чтения {name}?",
+  "databases.replicaDeleteBody":
+    "Реплика для чтения {name} будет удалена, а её строки подключения перестанут работать. Основной инстанс не затрагивается.",
   "databases.replicaRestart": "Перезапустить реплику",
   "databases.replicaRestartBody":
     "Во время перезапуска реплика будет недоступна несколько минут.",

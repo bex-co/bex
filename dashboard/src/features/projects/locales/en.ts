@@ -377,20 +377,23 @@ const enProjects: Record<string, TranslationEntry> = {
     description:
       "Project settings page's danger-zone card button, and the delete-confirmation dialog's confirm button",
   },
-  "projects.deleteConfirmTitle": {
-    message: 'Delete project "{name}"?',
-    description: "Delete-project confirmation dialog title",
-  },
   "projects.deleteConfirmBody": {
     message:
-      "Its environments, their configuration, and any non-default sandbox groups in them are deleted. Its environment groups become unassigned, not deleted.",
-    description: "Delete-project confirmation dialog body",
-  },
-  "projects.deleteConfirmBodyResources": {
-    message:
-      "Deleting this project deletes all of its environments and their services, databases, and key value stores: {resources}, plus any non-default sandbox groups in them. Its environment groups become unassigned, not deleted. This action cannot be undone.",
+      "This project {name} will be permanently deleted, along with all of its environments and services. To keep any services, please move them out of the project first.",
     description:
-      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542, w22/044)",
+      "Delete Project dialog: its first paragraph (Render's words, w6/522); {name} is the project's name, in bold",
+  },
+  "projects.deleteConfirmResources": {
+    message:
+      "These services, databases, and key value stores will be deleted: {resources}.",
+    description:
+      "Delete Project dialog: names every service, database and key value store the delete takes (w4/542, w6/522)",
+  },
+  "projects.deleteConfirmGroups": {
+    message:
+      "Any non-default sandbox groups in its environments are deleted too. Its environment groups become unassigned, not deleted.",
+    description:
+      "Delete Project dialog: what happens to the project's sandbox groups and environment groups (w6/522)",
   },
   "projects.deleteSuccess": {
     message: 'Project "{name}" deleted.',
@@ -459,59 +462,79 @@ const enProjects: Record<string, TranslationEntry> = {
   },
   "projects.moveMenuNoProject": {
     message: "No project",
-    description: "Fallback workspace label in OverflowMove when the workspace name is unknown (Render's words, w2/m814)",
+    description:
+      "Fallback workspace label in OverflowMove when the workspace name is unknown (Render's words, w2/m814)",
   },
   "projects.createNewProject": {
     message: "Create new project",
-    description: "Action in OverflowMove Step 1 to create a new project and move selected resource(s) into it (Render's words, w2/m814)",
+    description:
+      "Action in OverflowMove Step 1 to create a new project and move selected resource(s) into it (Render's words, w2/m814)",
   },
   "projects.createNewEnvironment": {
     message: "Create new environment",
-    description: "Action in OverflowMove Step 2 to create a new environment and move selected resource(s) into it (Render's words, w2/m814)",
+    description:
+      "Action in OverflowMove Step 2 to create a new environment and move selected resource(s) into it (Render's words, w2/m814)",
   },
   "projects.projectLimitReached": {
     message: "Project limit reached",
-    description: "Disabled label replacing Create new project in OverflowMove when the workspace is at its plan's project cap (Render's words, w2/m814)",
+    description:
+      "Disabled label replacing Create new project in OverflowMove when the workspace is at its plan's project cap (Render's words, w2/m814)",
   },
   "projects.projectLimitDescription": {
-    message: "Your current plan is limited to {limit} projects. Upgrade to create more.",
-    description: "Plan-limit guidance under Project limit reached in OverflowMove (Render's words, w2/m814)",
+    message:
+      "Your current plan is limited to {limit} projects. Upgrade to create more.",
+    description:
+      "Plan-limit guidance under Project limit reached in OverflowMove (Render's words, w2/m814)",
   },
   "projects.environmentLimitReached": {
     message: "Environment limit reached",
-    description: "Disabled label replacing Create new environment in OverflowMove when the project is at its plan's environment cap (Render's words, w2/m814)",
+    description:
+      "Disabled label replacing Create new environment in OverflowMove when the project is at its plan's environment cap (Render's words, w2/m814)",
   },
   "projects.environmentLimitDescription": {
-    message: "Your current plan is limited to {limit} environments. Upgrade to create more.",
-    description: "Plan-limit guidance under Environment limit reached in OverflowMove (Render's words, w2/m814)",
+    message:
+      "Your current plan is limited to {limit} environments. Upgrade to create more.",
+    description:
+      "Plan-limit guidance under Environment limit reached in OverflowMove (Render's words, w2/m814)",
   },
   "projects.moveService_one": {
     message: "Move service",
-    description: "Primary confirm button in OverflowMove and protected Build Source confirmation for one resource (Render's words, w2/m814)",
+    description:
+      "Primary confirm button in OverflowMove and protected Build Source confirmation for one resource (Render's words, w2/m814)",
   },
   "projects.moveService_other": {
     message: "Move {count} services",
-    description: "Primary confirm button in OverflowMove and protected Build Source confirmation for multiple resources (Render's words, w2/m814)",
+    description:
+      "Primary confirm button in OverflowMove and protected Build Source confirmation for multiple resources (Render's words, w2/m814)",
   },
   "projects.buildSourceProtectedMoveTitle": {
     message: "Move to protected environment",
-    description: "Title of confirmation dialog before moving a Build-Source-linked service into a protected environment (w2/m814)",
+    description:
+      "Title of confirmation dialog before moving a Build-Source-linked service into a protected environment (w2/m814)",
   },
   "projects.buildSourceProtectedMoveDescription_one": {
-    message: "The following service will be moved to the {environment} protected environment.",
-    description: "Description of confirmation dialog for one Build-Source-linked service entering a protected environment (Render's words, w2/m814)",
+    message:
+      "The following service will be moved to the {environment} protected environment.",
+    description:
+      "Description of confirmation dialog for one Build-Source-linked service entering a protected environment (Render's words, w2/m814)",
   },
   "projects.buildSourceProtectedMoveDescription_other": {
-    message: "The following services will be moved to the {environment} protected environment.",
-    description: "Description of confirmation dialog for multiple Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+    message:
+      "The following services will be moved to the {environment} protected environment.",
+    description:
+      "Description of confirmation dialog for multiple Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
   },
   "projects.buildSourceProtectedMoveWarning_one": {
-    message: "This service can’t be fully protected because it’s using a Build Source.",
-    description: "Warning callout in confirmation dialog for one Build-Source-linked service entering a protected environment (Render's words, w2/m814)",
+    message:
+      "This service can’t be fully protected because it’s using a Build Source.",
+    description:
+      "Warning callout in confirmation dialog for one Build-Source-linked service entering a protected environment (Render's words, w2/m814)",
   },
   "projects.buildSourceProtectedMoveWarning_other": {
-    message: "These services can’t be fully protected because they’re using a Build Source.",
-    description: "Warning callout in confirmation dialog for multiple Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+    message:
+      "These services can’t be fully protected because they’re using a Build Source.",
+    description:
+      "Warning callout in confirmation dialog for multiple Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
   },
 };
 

@@ -92,11 +92,12 @@ const esProjects: Record<string, string> = {
   "projects.deleteCardDescription":
     "Se eliminan sus entornos y todos sus servicios, bases de datos, almacenes Key Value y grupos de sandbox no predeterminados. Sus grupos de entorno quedan sin asignar. Esta acción no se puede deshacer.",
   "projects.deleteCardButton": "Eliminar proyecto",
-  "projects.deleteConfirmTitle": "¿Eliminar el proyecto “{name}”?",
   "projects.deleteConfirmBody":
-    "Se eliminan sus entornos, su configuración y los grupos de sandbox no predeterminados que contengan. Sus grupos de entorno quedan sin asignar, no se eliminan.",
-  "projects.deleteConfirmBodyResources":
-    "Eliminar este proyecto elimina todos sus entornos y sus servicios, bases de datos y almacenes Key Value: {resources}, además de los grupos de sandbox no predeterminados que contengan. Sus grupos de entorno quedan sin asignar, no se eliminan. Esta acción no se puede deshacer.",
+    "El proyecto {name} se eliminará de forma permanente, junto con todos sus entornos y servicios. Para conservar algún servicio, sácalo primero del proyecto.",
+  "projects.deleteConfirmResources":
+    "Se eliminarán estos servicios, bases de datos y almacenes Key Value: {resources}.",
+  "projects.deleteConfirmGroups":
+    "También se eliminan los grupos de sandbox no predeterminados de sus entornos. Sus grupos de entorno quedan sin asignar, no se eliminan.",
   "projects.deleteSuccess": "Proyecto “{name}” eliminado.",
   "projects.deleteError": "No se pudo eliminar el proyecto “{name}”.",
   "projects.deleteDefaultSandboxGroupRefused":

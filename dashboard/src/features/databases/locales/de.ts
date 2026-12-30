@@ -11,12 +11,13 @@ const deDatabases: Record<string, string> = {
   "databases.statusSuspended": "Pausiert",
   "databases.statusUnknown": "Unbekannt",
   "databases.actionsMenu": "Aktionen für {name}",
-  "databases.deleteConfirmTitle": "{name} löschen?",
   "databases.deleteConfirmBody":
-    "Diese Aktion kann nicht rückgängig gemacht werden. Möchtest du diese Postgres-Instanz wirklich löschen?",
+    "Diese Aktion kann nicht rückgängig gemacht werden. Möchtest du diese Datenbank wirklich löschen?",
+  "databases.deleteConfirmBackups":
+    "{noBackups} oder Snapshots gelöschter Datenbanken auf.",
+  "databases.deleteConfirmNoBackups": "Wir bewahren keine Backups",
   "databases.deleteConfirmPrompt": "Gib unten {phrase} ein, um zu bestätigen.",
   "databases.deleteCancel": "Abbrechen",
-  "databases.deleteConfirm": "Datenbank löschen",
   "databases.deleteSuccess": "{name} wird gelöscht…",
   "databases.deleteError":
     "{name} konnte nicht gelöscht werden. Bitte versuche es erneut.",
@@ -505,10 +506,6 @@ const deDatabases: Record<string, string> = {
   "databases.haAddReplicaError":
     "Lesereplikat {name} konnte nicht hinzugefügt werden.",
   "databases.haRemoveReplica": "Entfernen",
-  "databases.haRemoveReplicaTitle": "Lesereplikat {name} entfernen?",
-  "databases.haRemoveReplicaBody":
-    "Die Instanz wird gelöscht und ihre Verbindungs-Strings funktionieren nicht mehr. Der Primary bleibt unberührt.",
-  "databases.haRemoveReplicaConfirm": "Replikat entfernen",
   "databases.haRemoveReplicaSuccess": "Lesereplikat {name} wird entfernt.",
   "databases.haRemoveReplicaError":
     "Lesereplikat {name} konnte nicht entfernt werden.",
@@ -878,7 +875,8 @@ const deDatabases: Record<string, string> = {
   "databases.replicaRecoveryNotice":
     "Backups werden nur für primäre Datenbanken erstellt.",
   "databases.replicaDelete": "Replikat löschen",
-  "databases.replicaDeleteTitle": "Lesereplikat {name} löschen?",
+  "databases.replicaDeleteBody":
+    "Das Lesereplikat {name} wird gelöscht, und seine Verbindungs-Strings funktionieren nicht mehr. Der Primary bleibt unberührt.",
   "databases.replicaRestart": "Replikat neu starten",
   "databases.replicaRestartBody":
     "Ihr Replikat ist während des Neustarts einige Minuten nicht verfügbar.",

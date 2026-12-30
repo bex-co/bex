@@ -248,6 +248,10 @@ const ruBlueprints: Record<string, string> = {
   "blueprints.managedWarningTitle": "Этот ресурс управляется через Blueprint",
   "blueprints.managedWarningBody":
     "Чтобы этот ресурс не был создан снова после удаления, сначала уберите его из Blueprint {blueprint} или полностью отключите Blueprint.",
+  "blueprints.managedWarningProjectTitle":
+    "Некоторые из этих ресурсов управляются через Blueprint",
+  "blueprints.managedWarningProjectBody":
+    "Чтобы эти ресурсы не были созданы снова после удаления, сначала уберите их из Blueprint {blueprint} или полностью отключите Blueprint.",
   "blueprints.disconnectConfirm":
     "Вы уверены, что хотите отключить спецификацию Blueprint {name}?",
   "blueprints.resourcesEmpty": "Этот Blueprint не управляет ни одним ресурсом",

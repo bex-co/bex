@@ -13,12 +13,11 @@ const zhDatabases: Record<string, string> = {
   "databases.statusUnknown": "未知",
   // --- Row actions / delete ---
   "databases.actionsMenu": "{name} 的操作",
-  "databases.deleteConfirmTitle": "删除 {name}？",
-  "databases.deleteConfirmBody":
-    "此操作无法撤销。确定要删除此 Postgres 实例吗？",
+  "databases.deleteConfirmBody": "此操作无法撤销。确定要删除此数据库吗？",
+  "databases.deleteConfirmBackups": "对于已删除的数据库，{noBackups}。",
+  "databases.deleteConfirmNoBackups": "我们不保留备份或快照",
   "databases.deleteConfirmPrompt": "在下方输入 {phrase} 以确认。",
   "databases.deleteCancel": "取消",
-  "databases.deleteConfirm": "删除数据库",
   "databases.deleteSuccess": "正在删除 {name}…",
   "databases.deleteError": "无法删除 {name}。请重试。",
   // --- Create dialog ---
@@ -437,10 +436,6 @@ const zhDatabases: Record<string, string> = {
   "databases.haAddReplicaSuccess": "正在创建只读副本 {name}。",
   "databases.haAddReplicaError": "无法添加只读副本 {name}。",
   "databases.haRemoveReplica": "移除",
-  "databases.haRemoveReplicaTitle": "移除只读副本 {name}？",
-  "databases.haRemoveReplicaBody":
-    "该副本的实例将被删除，其连接字符串将失效。主库不受影响。",
-  "databases.haRemoveReplicaConfirm": "移除副本",
   "databases.haRemoveReplicaSuccess": "正在移除只读副本 {name}。",
   "databases.haRemoveReplicaError": "无法移除只读副本 {name}。",
   "databases.haReplicaPlanUnsupported": "此数据库的套餐不支持只读副本。",
@@ -762,7 +757,8 @@ const zhDatabases: Record<string, string> = {
   "databases.replicaPlanNoticeLink": "升级主库的套餐",
   "databases.replicaRecoveryNotice": "仅为主库创建备份。",
   "databases.replicaDelete": "删除副本",
-  "databases.replicaDeleteTitle": "删除只读副本 {name}？",
+  "databases.replicaDeleteBody":
+    "只读副本 {name} 将被删除，其连接字符串将失效。主库不受影响。",
   "databases.replicaRestart": "重启副本",
   "databases.replicaRestartBody": "重启期间，副本将在几分钟内不可用。",
 };

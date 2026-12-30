@@ -257,13 +257,11 @@ const enWebhooks: Record<string, TranslationEntry> = {
     message: "Couldn't update {name}",
     description: "Toast after a failed enable/disable",
   },
-  "webhooks.delete": {
-    message: "Delete",
-    description: "Delete action label (icon button + confirm button)",
-  },
-  "webhooks.deleteConfirmTitle": {
-    message: "Delete {name}?",
-    description: "Delete confirmation dialog title",
+  "webhooks.deleteConfirmQuestion": {
+    message:
+      "Are you sure you want to delete this webhook? This action cannot be undone.",
+    description:
+      "Delete Webhook dialog: its first paragraph (Render's words, w6/522)",
   },
   "webhooks.deleteConfirmBody": {
     message:
@@ -1035,8 +1033,9 @@ const enWebhooks: Record<string, TranslationEntry> = {
     description: "Settings signing-secret row read error",
   },
   "webhooks.deleteSection": {
-    message: "Delete webhook",
-    description: "Settings danger-zone heading",
+    message: "Delete Webhook",
+    description:
+      "Webhook Settings: the delete card's heading and button, and its dialog's title and confirm button, Render's 'Delete Webhook' (w6/522)",
   },
 };
 

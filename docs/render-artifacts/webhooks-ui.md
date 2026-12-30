@@ -43,7 +43,7 @@ Two sections + delete:
 
 - **General**: **Status** toggle ("Webhooks do not send any notifications while disabled." — switch labeled "Webhook enabled") · editable **Name** · editable **Endpoint URL** · **Signing secret** — "A token used to sign and verify request payloads.", a masked `whsec_…` value with **Show secret** and **Copy** buttons. **The secret is retrievable at any time.**
 - **Subscribed Events**: the same picker as the create page, prefilled, with a **"Save changes"** button (disabled until dirty).
-- **Delete Webhook** at the bottom: confirmation dialog demanding the literal text **`delete webhook <name>`** typed into a "Sudo Command" field before the destructive button enables ("This action cannot be undone.").
+- **Delete Webhook** at the bottom: confirmation dialog demanding the literal text **`delete webhook <name>`** typed into a "Sudo Command" field before the destructive button enables. The dialog is titled "Delete Webhook" and says "Are you sure you want to delete this webhook? This action cannot be undone." (bundle read again 2026-12-30). bex asks for the same command since w6/522, and adds that no further events are sent and that the delivery history goes.
 
 ## bex before w1/m49
 

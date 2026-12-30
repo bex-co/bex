@@ -93,11 +93,12 @@ const ptProjects: Record<string, string> = {
   "projects.deleteCardDescription":
     "Seus ambientes e todos os serviços, bancos de dados, Key Values e grupos de sandbox não padrão deles são excluídos junto. Seus grupos de ambiente ficam sem atribuição. Esta ação não pode ser desfeita.",
   "projects.deleteCardButton": "Excluir projeto",
-  "projects.deleteConfirmTitle": "Excluir o projeto “{name}”?",
   "projects.deleteConfirmBody":
-    "Seus ambientes, as configurações deles e quaisquer grupos de sandbox não padrão neles são excluídos. Seus grupos de ambiente ficam sem atribuição, não são excluídos.",
-  "projects.deleteConfirmBodyResources":
-    "Excluir este projeto exclui todos os seus ambientes e os serviços, bancos de dados e Key Values deles: {resources}, além de quaisquer grupos de sandbox não padrão neles. Seus grupos de ambiente ficam sem atribuição, não são excluídos. Esta ação não pode ser desfeita.",
+    "O projeto {name} será excluído permanentemente, junto com todos os seus ambientes e serviços. Para manter algum serviço, mova-o para fora do projeto primeiro.",
+  "projects.deleteConfirmResources":
+    "Estes serviços, bancos de dados e Key Values serão excluídos: {resources}.",
+  "projects.deleteConfirmGroups":
+    "Quaisquer grupos de sandbox não padrão nos ambientes dele também são excluídos. Seus grupos de ambiente ficam sem atribuição, não são excluídos.",
   "projects.deleteSuccess": "Projeto “{name}” excluído.",
   "projects.deleteError": "Falha ao excluir o projeto “{name}”.",
   "projects.deleteDefaultSandboxGroupRefused":

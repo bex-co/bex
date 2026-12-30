@@ -65,8 +65,7 @@ const zhWebhooks: Record<string, string> = {
   "webhooks.enableSuccess": "{name} 已启用",
   "webhooks.disableSuccess": "{name} 已停用",
   "webhooks.toggleError": "无法更新 {name}",
-  "webhooks.delete": "删除",
-  "webhooks.deleteConfirmTitle": "删除 {name}？",
+  "webhooks.deleteConfirmQuestion": "确定要删除此 Webhook 吗？此操作无法撤销。",
   "webhooks.deleteConfirmBody":
     "此端点将不再收到任何事件，其投递历史也会被删除。",
   "webhooks.deleteCancel": "取消",

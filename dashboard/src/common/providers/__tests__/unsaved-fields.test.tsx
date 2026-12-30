@@ -685,8 +685,8 @@ describe("deleting what an edited field belongs to", () => {
       "webhook",
       webhook,
       editRow("Edit webhook name", "Name", "renamed"),
-      "Delete",
-      "sudo delete webhook slack-bot",
+      "Delete Webhook",
+      "delete webhook slack-bot",
     ],
     [
       "build source",

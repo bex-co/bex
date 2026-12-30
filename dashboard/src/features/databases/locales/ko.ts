@@ -11,13 +11,13 @@ const koDatabases: Record<string, string> = {
   "databases.statusSuspended": "일시 중지됨",
   "databases.statusUnknown": "알 수 없음",
   "databases.actionsMenu": "{name} 작업",
-  "databases.deleteConfirmTitle": "{name} 데이터베이스를 삭제할까요?",
   "databases.deleteConfirmBody":
-    "이 작업은 되돌릴 수 없습니다. 이 Postgres 인스턴스를 삭제하시겠습니까?",
+    "이 작업은 되돌릴 수 없습니다. 이 데이터베이스를 삭제하시겠습니까?",
+  "databases.deleteConfirmBackups": "삭제된 데이터베이스의 {noBackups}.",
+  "databases.deleteConfirmNoBackups": "백업이나 스냅샷은 보관하지 않습니다",
   "databases.deleteConfirmPrompt":
     "확인하려면 아래에 {phrase}을(를) 입력하세요.",
   "databases.deleteCancel": "취소",
-  "databases.deleteConfirm": "데이터베이스 삭제",
   "databases.deleteSuccess": "{name} 삭제 중…",
   "databases.deleteError":
     "{name} 데이터베이스를 삭제하지 못했습니다. 다시 시도하세요.",
@@ -490,10 +490,6 @@ const koDatabases: Record<string, string> = {
   "databases.haAddReplicaSuccess": "읽기 복제본 {name}을 생성하는 중입니다.",
   "databases.haAddReplicaError": "읽기 복제본 {name}을 추가하지 못했습니다.",
   "databases.haRemoveReplica": "제거",
-  "databases.haRemoveReplicaTitle": "읽기 복제본 {name}을 제거할까요?",
-  "databases.haRemoveReplicaBody":
-    "복제본 인스턴스가 삭제되고 연결 문자열이 더 이상 작동하지 않습니다. 프라이머리는 영향을 받지 않습니다.",
-  "databases.haRemoveReplicaConfirm": "복제본 제거",
   "databases.haRemoveReplicaSuccess": "읽기 복제본 {name}을 제거하는 중입니다.",
   "databases.haRemoveReplicaError": "읽기 복제본 {name}을 제거하지 못했습니다.",
   "databases.haReplicaPlanUnsupported":
@@ -852,7 +848,8 @@ const koDatabases: Record<string, string> = {
   "databases.replicaRecoveryNotice":
     "백업은 프라이머리 데이터베이스에 대해서만 생성됩니다.",
   "databases.replicaDelete": "복제본 삭제",
-  "databases.replicaDeleteTitle": "읽기 복제본 {name}을 삭제할까요?",
+  "databases.replicaDeleteBody":
+    "읽기 복제본 {name}이(가) 삭제되고 연결 문자열이 더 이상 작동하지 않습니다. 프라이머리는 영향을 받지 않습니다.",
   "databases.replicaRestart": "복제본 다시 시작",
   "databases.replicaRestartBody":
     "다시 시작하는 동안 몇 분간 복제본을 사용할 수 없습니다.",

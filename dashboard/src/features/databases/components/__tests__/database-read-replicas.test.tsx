@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   DatabasePrimaryField,
@@ -173,17 +173,49 @@ describe("DatabaseReadReplicas", () => {
     expect(screen.getByLabelText("Name")).toHaveValue("r2");
   });
 
-  it("removes a replica only after confirmation", async () => {
+  // w6/522: Render's Delete Replica, which asks for the command a Postgres's
+  // delete asks for.
+  it("removes a replica once, and only after Render's command is typed", async () => {
     render(<DatabaseReadReplicas database={WITH_REPLICA} />);
     await userEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(mutate).not.toHaveBeenCalled();
-    expect(screen.getByText("Remove read replica r1?")).toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Remove replica" }),
+    const dialog = screen.getByRole("alertdialog", { name: "Delete Replica" });
+    expect(dialog).toHaveTextContent(
+      "Read replica r1 is deleted, and its connection strings stop working. The primary is unaffected.",
     );
-    expect(mutate).toHaveBeenCalledWith({
+    const confirm = within(dialog).getByRole("button", {
+      name: "Delete Replica",
+    });
+    expect(confirm).toBeDisabled();
+    const command = within(dialog).getByLabelText("Sudo Command");
+    // The Postgres's own command is not its replica's.
+    await userEvent.type(command, "sudo delete database shop{Enter}");
+    expect(mutate).not.toHaveBeenCalled();
+
+    await userEvent.clear(command);
+    await userEvent.type(command, "sudo delete database r1");
+    await userEvent.click(confirm);
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
       variables: { id: "dpg-shop", readReplicas: [] },
     });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("keeps the command when the delete is refused, and drops it on Cancel", async () => {
+    mutate.mockRejectedValue(new Error("refused"));
+    render(<DatabaseReadReplicas database={WITH_REPLICA} />);
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await userEvent.type(
+      screen.getByLabelText("Sudo Command"),
+      "sudo delete database r1{Enter}",
+    );
+    expect(mutate).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText("Sudo Command")).toHaveValue(
+      "sudo delete database r1",
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(screen.getByLabelText("Sudo Command")).toHaveValue("");
   });
 
   it("disables adding on a plan without replicas, at the limit, and below the storage minimum", () => {

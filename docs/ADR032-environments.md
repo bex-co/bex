@@ -27,7 +27,7 @@ The wire contract is unchanged: Render's [pinned service schema](../lego/backend
 Two earlier "explicit differences" were never signed off and are retired.
 
 - **A new project comes with its first environment.** The dashboard's New Project dialog asks for the first environment's name (default `Production`, Render's own). GraphQL `createProject` takes `environments: [{name}]` and MCP `create_project` takes `environmentName`; both call the transactional `CreateWithEnvironments` REST already used. An omitted or empty list is rejected on REST and GraphQL, and MCP requires a name for the first environment (w35/m915). Existing projects without environments remain readable.
-- **Deleting an environment deletes its services; deleting a project deletes its environments and services** (Render: "Deleting an environment deletes all of its associated services"). The dashboard, GraphQL (`deleteEnvironment`, `deleteProject`) and MCP deletes call the normal service delete for each contained service (authorization, protected-service gate, env-group unlink, secrets purge). The confirmation names the services and requires a typed phrase (`sudo delete environment <name>`, `sudo delete project <name>`) when any would be deleted. The administrator gate for protected environments runs before the first service is deleted. A failure leaves the grouping row, so a retry finishes the teardown. REST is unchanged: non-empty deletes answer 409 (w8-routine/188).
+- **Deleting an environment deletes its services; deleting a project deletes its environments and services** (Render: "Deleting an environment deletes all of its associated services"). The dashboard, GraphQL (`deleteEnvironment`, `deleteProject`) and MCP deletes call the normal service delete for each contained service (authorization, protected-service gate, env-group unlink, secrets purge). The dashboard's confirmation names the services and asks for Render's typed command, `sudo delete environment <name>` or `delete project <name>`, for an empty one too (w6/522). The administrator gate for protected environments runs before the first service is deleted. A failure leaves the grouping row, so a retry finishes the teardown. REST is unchanged: non-empty deletes answer 409 (w8-routine/188).
 - ~~Databases, key-value stores and environment groups are still detached, not deleted.~~ Superseded by w6/m290, below.
 
 ## Datastores are deleted with their environment or project (w6/m290, 2026-11-08)
@@ -41,7 +41,7 @@ Two earlier "explicit differences" were never signed off and are retired.
   - Environment groups are still detached, because Render lists them apart from services.
   - REST still answers 409 for a non-empty delete (w8-routine/188).
   - A project's datastores outside any environment are unassigned by the REST delete and deleted by the cascade.
-- **Open evidence gap.** Render's dashboard dialog itself was not observed, because that needs a browser session. If it shows environment groups being deleted, revisit the env-group choice.
+- **Open evidence gap.** Render's Delete Project dialog (its public bundle, read 2026-12-30 for w6/522, [project-environments.md](render-artifacts/project-environments.md)) says that the project's environments and services are deleted, and does not name environment groups. Its count for an environment leaves them out, but its Blueprint caution includes the Blueprint of an environment group. So it does not settle whether Render deletes them. If it does, revisit the env-group choice.
 
 ## Datastore deletion and stale placement (w7/m151, 2026-09-21)
 

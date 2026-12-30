@@ -30,9 +30,9 @@ export interface DeleteDatabaseDialogProps {
 }
 
 /**
- * Delete: Render-style sudo type-to-confirm gate (destructive, irreversible —
- * it cascades the CNPG cluster + PVC). Owns the typed state so every caller
- * gets the same gate.
+ * Render's Delete Database (its dashboard bundle, read 2026-12-30): the button
+ * waits for `sudo delete database <name>` (w6/522). Irreversible: the volume
+ * goes, and the backups and exports with it.
  */
 export function DeleteDatabaseDialog({
   database,
@@ -43,7 +43,8 @@ export function DeleteDatabaseDialog({
 }: DeleteDatabaseDialogProps) {
   const { t } = useTranslations();
   const [typed, setTyped] = useState("");
-  const confirmPhrase = `sudo delete postgres ${database.name}`;
+  const confirmPhrase = `sudo delete database ${database.name}`;
+  const label = t("databases.dangerDelete");
   const canDelete = sudoCommandMatches(typed, confirmPhrase) && !busy;
 
   function handleOpenChange(next: boolean) {
@@ -60,16 +61,30 @@ export function DeleteDatabaseDialog({
     <ConfirmDialog
       open={open}
       onOpenChange={handleOpenChange}
-      title={t("databases.deleteConfirmTitle", {
-        name: shownName(database.name, database.id),
-      })}
+      title={label}
       notice={<BlueprintManagedWarning blueprintId={database.blueprintId} />}
-      description={t("databases.deleteConfirmBody")}
+      description={
+        <>
+          <span className="block">{t("databases.deleteConfirmBody")}</span>
+          <span className="mt-2 block">
+            {withNodes(
+              {
+                noBackups: (
+                  <strong className="font-semibold text-foreground">
+                    {t("databases.deleteConfirmNoBackups")}
+                  </strong>
+                ),
+              },
+              (values) => t("databases.deleteConfirmBackups", values),
+            )}
+          </span>
+        </>
+      }
       cancelLabel={t("databases.deleteCancel")}
       confirmLabel={
         <>
           {busy ? <Loader2 className="animate-spin" /> : null}
-          {t("databases.deleteConfirm")}
+          {label}
         </>
       }
       confirmDisabled={!canDelete}
@@ -80,6 +95,68 @@ export function DeleteDatabaseDialog({
         id="db-delete-confirm"
         promptKey="databases.deleteConfirmPrompt"
         phrase={confirmPhrase}
+        value={typed}
+        onValueChange={setTyped}
+      />
+    </ConfirmDialog>
+  );
+}
+
+export interface DeleteReplicaDialogProps {
+  name: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  busy: boolean;
+  onConfirm: () => void;
+}
+
+/**
+ * Render's Delete Replica, which is its Delete Database on a replica: the same
+ * command, `sudo delete database <replica name>` (w6/522). The body is bex's
+ * own, because the data stays on the primary. The dialog stays open until the
+ * delete is accepted, so the caller closes it.
+ */
+export function DeleteReplicaDialog({
+  name,
+  open,
+  onOpenChange,
+  busy,
+  onConfirm,
+}: DeleteReplicaDialogProps) {
+  const { t } = useTranslations();
+  const [typed, setTyped] = useState("");
+  const phrase = `sudo delete database ${name}`;
+  const label = t("databases.replicaDelete");
+  if (!open && typed) setTyped("");
+
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={label}
+      description={withNodes(
+        {
+          name: (
+            <strong className="font-semibold text-foreground">{name}</strong>
+          ),
+        },
+        (values) => t("databases.replicaDeleteBody", values),
+      )}
+      confirmLabel={
+        <>
+          {busy ? <Loader2 className="animate-spin" /> : null}
+          {label}
+        </>
+      }
+      confirmDisabled={!sudoCommandMatches(typed, phrase)}
+      pending={busy}
+      closeOnConfirm={false}
+      onConfirm={onConfirm}
+    >
+      <SudoCommandField
+        id="replica-delete-confirm"
+        promptKey="databases.deleteConfirmPrompt"
+        phrase={phrase}
         value={typed}
         onValueChange={setTyped}
       />

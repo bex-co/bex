@@ -18,6 +18,7 @@ import { SetDatabaseReadReplicasDocument } from "@/graphql/definitions";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { ConnectionInfoPanel } from "@/features/databases/components/connection-info-panel";
+import { DeleteReplicaDialog } from "@/features/databases/components/database-confirm-dialogs";
 import { DatabaseMetadataCard } from "@/features/databases/components/database-metadata-card";
 import { useDatabase } from "@/features/databases/hooks/use-database";
 import type { UseDatabaseLifecycleResult } from "@/features/databases/hooks/use-database-lifecycle";
@@ -236,16 +237,13 @@ function ReadReplicaDangerActions({
         </Button>
       </PermissionTooltip>
 
-      <ConfirmDialog
+      <DeleteReplicaDialog
+        name={database.name}
         open={confirm === "delete"}
         onOpenChange={(open) => {
           if (!open && !deleting) setConfirm(null);
         }}
-        title={t("databases.replicaDeleteTitle", { name: database.name })}
-        description={t("databases.haRemoveReplicaBody")}
-        confirmLabel={t("databases.replicaDelete")}
-        pending={deleting}
-        closeOnConfirm={false}
+        busy={deleting}
         onConfirm={() => void handleDelete()}
       />
       <ConfirmDialog

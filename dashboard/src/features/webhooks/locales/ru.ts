@@ -83,8 +83,8 @@ const ruWebhooks: Record<string, string> = {
   "webhooks.enableSuccess": "{name} включён",
   "webhooks.disableSuccess": "{name} отключён",
   "webhooks.toggleError": "Не удалось обновить {name}",
-  "webhooks.delete": "Удалить",
-  "webhooks.deleteConfirmTitle": "Удалить {name}?",
+  "webhooks.deleteConfirmQuestion":
+    "Вы уверены, что хотите удалить этот вебхук? Это действие нельзя отменить.",
   "webhooks.deleteConfirmBody":
     "Новые события на этот эндпоинт отправляться не будут, а история его доставок будет удалена.",
   "webhooks.deleteCancel": "Отмена",

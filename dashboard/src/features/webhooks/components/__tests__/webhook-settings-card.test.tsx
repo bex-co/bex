@@ -382,29 +382,42 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("delete requires typing the exact sudo command before the button arms", async () => {
+  // w6/522: Render's command for a webhook has no `sudo`.
+  it("deletes once, and only after Render's command is typed", async () => {
     const user = userEvent.setup();
     renderCard();
-    await user.click(await screen.findByRole("button", { name: "Delete" }));
-    const dialog = await screen.findByRole("alertdialog");
-    const confirm = within(dialog).getByRole("button", { name: "Delete" });
-    expect(confirm).toBeDisabled();
-
-    const input = within(dialog).getByPlaceholderText(
-      "sudo delete webhook slack-bot",
+    await user.click(
+      await screen.findByRole("button", { name: "Delete Webhook" }),
     );
-    // The old, sudo-less phrase must no longer submit: it is a near miss now.
-    await user.type(input, "delete webhook slack-bot");
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete Webhook",
+    });
+    expect(dialog).toHaveTextContent(
+      "Are you sure you want to delete this webhook? This action cannot be undone.No further events will be sent to this endpoint, and its delivery history will be removed.",
+    );
+    const confirm = within(dialog).getByRole("button", {
+      name: "Delete Webhook",
+    });
     expect(confirm).toBeDisabled();
-    await user.clear(input);
 
-    await user.type(input, "sudo delete webhook slack-bo"); // near miss
-    expect(confirm).toBeDisabled();
+    const input = within(dialog).getByLabelText(
+      "To continue, type delete webhook slack-bot",
+    );
+    // The command bex asked for before, and a near miss.
+    for (const typed of [
+      "sudo delete webhook slack-bot",
+      "delete webhook slack-bo",
+    ]) {
+      await user.clear(input);
+      await user.type(input, `${typed}{Enter}`);
+      expect(confirm).toBeDisabled();
+    }
+    expect(remove).not.toHaveBeenCalled();
 
     await user.type(input, "t"); // completes the exact command
     expect(confirm).toBeEnabled();
     await user.click(confirm);
-    expect(remove).toHaveBeenCalledWith("whk-1", "slack-bot");
+    expect(remove).toHaveBeenCalledExactlyOnceWith("whk-1", "slack-bot");
     expect(await screen.findByTestId("list-page")).toBeInTheDocument();
   });
 

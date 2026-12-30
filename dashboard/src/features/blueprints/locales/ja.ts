@@ -218,6 +218,10 @@ const jaBlueprints: Record<string, string> = {
     "このリソースは Blueprint により管理されています",
   "blueprints.managedWarningBody":
     "削除後にこのリソースが再作成されないようにするには、先に Blueprint {blueprint} からこのリソースを取り除くか、Blueprint の接続を完全に解除してください。",
+  "blueprints.managedWarningProjectTitle":
+    "これらのリソースの一部は Blueprint により管理されています",
+  "blueprints.managedWarningProjectBody":
+    "削除後にこれらのリソースが再作成されないようにするには、先に Blueprint {blueprint} からこれらのリソースを取り除くか、Blueprint の接続を完全に解除してください。",
   "blueprints.disconnectConfirm":
     "Blueprint 仕様 {name} の接続を解除してもよろしいですか？",
   "blueprints.resourcesEmpty": "この Blueprint が管理するリソースはありません",

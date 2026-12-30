@@ -11,12 +11,13 @@ const ptDatabases: Record<string, string> = {
   "databases.statusSuspended": "Suspenso",
   "databases.statusUnknown": "Desconhecido",
   "databases.actionsMenu": "Ações para {name}",
-  "databases.deleteConfirmTitle": "Excluir {name}?",
   "databases.deleteConfirmBody":
-    "Esta ação não pode ser desfeita. Tem certeza de que deseja excluir esta instância do Postgres?",
+    "Esta ação não pode ser desfeita. Tem certeza de que deseja excluir este banco de dados?",
+  "databases.deleteConfirmBackups":
+    "{noBackups} nem snapshots de bancos de dados excluídos.",
+  "databases.deleteConfirmNoBackups": "Não mantemos backups",
   "databases.deleteConfirmPrompt": "Digite {phrase} abaixo para confirmar.",
   "databases.deleteCancel": "Cancelar",
-  "databases.deleteConfirm": "Excluir banco de dados",
   "databases.deleteSuccess": "Excluindo {name}…",
   "databases.deleteError": "Não foi possível excluir {name}. Tente novamente.",
   "databases.createTitle": "Novo Postgres",
@@ -509,10 +510,6 @@ const ptDatabases: Record<string, string> = {
   "databases.haAddReplicaError":
     "Não foi possível adicionar a réplica de leitura {name}.",
   "databases.haRemoveReplica": "Remover",
-  "databases.haRemoveReplicaTitle": "Remover a réplica de leitura {name}?",
-  "databases.haRemoveReplicaBody":
-    "A instância dela é excluída e suas strings de conexão deixam de funcionar. O primário não é afetado.",
-  "databases.haRemoveReplicaConfirm": "Remover réplica",
   "databases.haRemoveReplicaSuccess":
     "A réplica de leitura {name} está sendo removida.",
   "databases.haRemoveReplicaError":
@@ -885,7 +882,8 @@ const ptDatabases: Record<string, string> = {
   "databases.replicaRecoveryNotice":
     "Os backups são feitos apenas para bancos de dados primários.",
   "databases.replicaDelete": "Excluir réplica",
-  "databases.replicaDeleteTitle": "Excluir a réplica de leitura {name}?",
+  "databases.replicaDeleteBody":
+    "A réplica de leitura {name} é excluída e suas strings de conexão deixam de funcionar. O primário não é afetado.",
   "databases.replicaRestart": "Reiniciar réplica",
   "databases.replicaRestartBody":
     "Sua réplica ficará indisponível por alguns minutos enquanto reinicia.",

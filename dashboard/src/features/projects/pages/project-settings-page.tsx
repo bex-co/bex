@@ -1,6 +1,10 @@
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { withNodes } from "@/common/lib/i18n-placeholder";
+import { shownName } from "@/common/lib/utils/shown-name";
+import { ProjectBlueprintWarnings } from "@/features/blueprints/components/blueprint-managed-warning";
 import {
+  doomedBlueprintIds,
   doomedResourceNames,
   type DoomedResourceIds,
 } from "@/features/projects/lib/doomed-resources";
@@ -236,22 +240,41 @@ export function ProjectSettingsPage() {
         </CardContent>
       </Card>
 
+      {/* Render's Delete Project (its dashboard bundle, read 2026-12-30),
+          which asks for `delete project <name>`, with no `sudo`, for an empty
+          project too (w6/522). */}
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title={t("projects.deleteConfirmTitle", { name: project?.name ?? "" })}
+        title={t("projects.deleteCardTitle")}
+        notice={
+          doomedResourceCount > 0 ? (
+            <ProjectDoomedBlueprints project={project} />
+          ) : null
+        }
         description={
-          project && doomedResourceCount > 0 ? (
-            <ProjectDoomedResources project={project} />
-          ) : (
-            t("projects.deleteConfirmBody")
-          )
+          <>
+            <span className="block">
+              {withNodes(
+                {
+                  name: (
+                    <strong className="font-semibold text-foreground">
+                      {shownName(project.name, project.id)}
+                    </strong>
+                  ),
+                },
+                (values) => t("projects.deleteConfirmBody", values),
+              )}
+            </span>
+            {doomedResourceCount > 0 ? (
+              <ProjectDoomedResources project={project} />
+            ) : null}
+            <span className="mt-2 block">
+              {t("projects.deleteConfirmGroups")}
+            </span>
+          </>
         }
-        phrase={
-          doomedResourceCount > 0
-            ? `sudo delete project ${project?.name ?? ""}`
-            : undefined
-        }
+        phrase={`delete project ${project.name}`}
         cancelLabel={t("projects.createCancel")}
         confirmLabel={
           <>
@@ -267,21 +290,37 @@ export function ProjectSettingsPage() {
 }
 
 /**
- * The project delete's description, naming every service, database and key
- * value store it removes, as the environment delete does (w4/542). It mounts
- * only with the open dialog, so the page reads the workspace's lists only when
- * someone is about to delete; until they answer, a resource reads as its id.
+ * The workspace's lists, for what the project delete dialog says about the
+ * resources it removes. Its two callers mount only with the open dialog, so
+ * the page reads the lists only when someone is about to delete.
  */
-function ProjectDoomedResources({ project }: { project: DoomedResourceIds }) {
-  const { t } = useTranslations();
+function useWorkspaceResources() {
   const { services } = useServices({ poll: false });
   const { databases } = useDatabases();
   const { keyValues } = useKeyValues();
-  const names = useMemo(
-    () => doomedResourceNames(project, [services, databases, keyValues]),
-    [project, services, databases, keyValues],
+  return [services, databases, keyValues];
+}
+
+/**
+ * Names every service, database and key value store the delete removes, as the
+ * environment delete does (w4/542). Until the lists answer, a resource reads as
+ * its id.
+ */
+function ProjectDoomedResources({ project }: { project: DoomedResourceIds }) {
+  const { t } = useTranslations();
+  const names = doomedResourceNames(project, useWorkspaceResources());
+  return (
+    <span className="mt-2 block">
+      {t("projects.deleteConfirmResources", { resources: names.join(", ") })}
+    </span>
   );
-  return t("projects.deleteConfirmBodyResources", {
-    resources: names.join(", "),
-  });
+}
+
+/** Render's caution for each Blueprint that would create them again. */
+function ProjectDoomedBlueprints({ project }: { project: DoomedResourceIds }) {
+  return (
+    <ProjectBlueprintWarnings
+      blueprintIds={doomedBlueprintIds(project, useWorkspaceResources())}
+    />
+  );
 }

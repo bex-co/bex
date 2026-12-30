@@ -206,7 +206,7 @@ export function DatabaseDangerActions({
         requiredConfirmation={protectedConfirm?.confirmation ?? ""}
         actionLabel={
           protectedConfirm?.action === "delete"
-            ? t("databases.deleteConfirm")
+            ? t("databases.dangerDelete")
             : protectedConfirm?.action === "suspend"
               ? t("databases.actionSuspend")
               : protectedConfirm?.action === "resume"

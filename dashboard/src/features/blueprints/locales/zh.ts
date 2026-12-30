@@ -215,6 +215,9 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.managedWarningTitle": "此资源由 Blueprint 管理",
   "blueprints.managedWarningBody":
     "为防止此资源在删除后被重新创建，请先将其从 Blueprint {blueprint} 中移除，或完全断开该 Blueprint 的连接。",
+  "blueprints.managedWarningProjectTitle": "其中部分资源由 Blueprint 管理",
+  "blueprints.managedWarningProjectBody":
+    "为防止这些资源在删除后被重新创建，请先将它们从 Blueprint {blueprint} 中移除，或完全断开该 Blueprint 的连接。",
   "blueprints.disconnectConfirm": "确定要断开蓝图规范 {name} 的连接吗？",
   "blueprints.resourcesEmpty": "此 Blueprint 未管理任何资源",
   "blueprints.resourcesRepoInaccessibleHeading": "bex 无法访问以下仓库：",

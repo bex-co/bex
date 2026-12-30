@@ -24,7 +24,27 @@ export function BlueprintManagedWarning({
   return blueprintId ? <ManagedWarning blueprintId={blueprintId} /> : null;
 }
 
-function ManagedWarning({ blueprintId }: { blueprintId: string }) {
+/**
+ * The same warning in a project's delete dialog, once for each Blueprint that
+ * manages something in the project (w6/522).
+ */
+export function ProjectBlueprintWarnings({
+  blueprintIds,
+}: {
+  blueprintIds: readonly string[];
+}) {
+  return blueprintIds.map((id) => (
+    <ManagedWarning key={id} blueprintId={id} ofProject />
+  ));
+}
+
+function ManagedWarning({
+  blueprintId,
+  ofProject = false,
+}: {
+  blueprintId: string;
+  ofProject?: boolean;
+}) {
   const { t } = useTranslations();
   const { blueprint, loading } = useBlueprint(blueprintId, { poll: false });
   const linkId = canonicalBlueprintLinkId(blueprintId);
@@ -41,7 +61,11 @@ function ManagedWarning({ blueprintId }: { blueprintId: string }) {
     <Alert className="border-amber-500/40 bg-amber-500/10 text-left">
       <AlertTriangle className="text-amber-500" aria-hidden="true" />
       <AlertTitle className="line-clamp-none">
-        {t("blueprints.managedWarningTitle")}
+        {t(
+          ofProject
+            ? "blueprints.managedWarningProjectTitle"
+            : "blueprints.managedWarningTitle",
+        )}
       </AlertTitle>
       <AlertDescription className="min-w-0">
         <p className="min-w-0 break-words">
@@ -54,7 +78,13 @@ function ManagedWarning({ blueprintId }: { blueprintId: string }) {
                   link
                 ),
             },
-            (values) => t("blueprints.managedWarningBody", values),
+            (values) =>
+              t(
+                ofProject
+                  ? "blueprints.managedWarningProjectBody"
+                  : "blueprints.managedWarningBody",
+                values,
+              ),
           )}
         </p>
       </AlertDescription>

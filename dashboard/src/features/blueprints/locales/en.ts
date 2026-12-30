@@ -843,6 +843,17 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Body of that warning; {blueprint} is a link to the Blueprint, by its name",
   },
+  "blueprints.managedWarningProjectTitle": {
+    message: "Some of these resources are managed by a Blueprint",
+    description:
+      "Title of the same warning in a project's delete dialog, once for each Blueprint that manages something in it (w6/522)",
+  },
+  "blueprints.managedWarningProjectBody": {
+    message:
+      "To prevent these resources from being recreated after deletion, first remove them from Blueprint {blueprint} or disconnect the Blueprint entirely.",
+    description:
+      "Body of that warning (Render's words, w6/522); {blueprint} is a link to the Blueprint, by its name",
+  },
   "blueprints.disconnectConfirm": {
     message: "Are you sure you want to disconnect your Blueprint spec {name}?",
     description:

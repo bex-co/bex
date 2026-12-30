@@ -5,7 +5,7 @@ const koCommon: Record<string, string> = {
     "{name} 항목은 보호된 환경에 속해 있습니다. 계속하려면 아래에 정확한 명령을 입력하세요.",
   "common.protectedConfirmationPrompt":
     "확인하려면 아래에 {phrase} 를 입력하세요.",
-  "common.confirmPhrasePrompt": "계속하려면 {phrase} 를 입력하세요",
+  "common.confirmPhrasePrompt": "계속하려면 {phrase}을(를) 입력하세요",
   "common.close": "닫기",
   "common.clearSearch": "검색 지우기",
   "common.sidebarTitle": "사이드바",

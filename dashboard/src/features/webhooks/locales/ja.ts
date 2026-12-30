@@ -80,8 +80,8 @@ const jaWebhooks: Record<string, string> = {
   "webhooks.enableSuccess": "{name} を有効にしました",
   "webhooks.disableSuccess": "{name} を無効にしました",
   "webhooks.toggleError": "{name} を更新できませんでした",
-  "webhooks.delete": "削除",
-  "webhooks.deleteConfirmTitle": "{name} を削除しますか？",
+  "webhooks.deleteConfirmQuestion":
+    "この Webhook を削除してもよろしいですか？この操作は元に戻せません。",
   "webhooks.deleteConfirmBody":
     "このエンドポイントには今後イベントが送信されず、配信履歴も削除されます。",
   "webhooks.deleteCancel": "キャンセル",

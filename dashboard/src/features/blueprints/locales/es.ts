@@ -240,6 +240,10 @@ const esBlueprints: Record<string, string> = {
     "Este recurso está administrado por un Blueprint",
   "blueprints.managedWarningBody":
     "Para evitar que este recurso se vuelva a crear después de eliminarlo, quítalo primero del Blueprint {blueprint} o desconecta el Blueprint por completo.",
+  "blueprints.managedWarningProjectTitle":
+    "Algunos de estos recursos están administrados por un Blueprint",
+  "blueprints.managedWarningProjectBody":
+    "Para evitar que estos recursos se vuelvan a crear después de eliminarlos, quítalos primero del Blueprint {blueprint} o desconecta el Blueprint por completo.",
   "blueprints.disconnectConfirm":
     "¿Seguro que quieres desconectar tu especificación de Blueprint {name}?",
   "blueprints.resourcesEmpty":

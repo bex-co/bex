@@ -81,8 +81,8 @@ const deWebhooks: Record<string, string> = {
   "webhooks.enableSuccess": "{name} aktiviert",
   "webhooks.disableSuccess": "{name} deaktiviert",
   "webhooks.toggleError": "{name} konnte nicht aktualisiert werden",
-  "webhooks.delete": "Löschen",
-  "webhooks.deleteConfirmTitle": "{name} löschen?",
+  "webhooks.deleteConfirmQuestion":
+    "Möchtest du diesen Webhook wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
   "webhooks.deleteConfirmBody":
     "An diesen Endpunkt werden keine weiteren Ereignisse gesendet und sein Zustellverlauf wird entfernt.",
   "webhooks.deleteCancel": "Abbrechen",

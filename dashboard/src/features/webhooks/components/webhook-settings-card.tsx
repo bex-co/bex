@@ -395,12 +395,9 @@ export function WebhookSettingsCard({
 }
 
 /**
- * Render's "sudo command" delete confirmation: the destructive button stays
- * disabled until the literal `sudo delete webhook <name>` is typed —
- * the same `sudo delete <type> <name>` shape every other destructive
- * confirmation in the dashboard uses (w7/057). It read `delete webhook
- * <name>` before, so the muscle memory built on services, env groups,
- * Postgres and key value did not transfer here.
+ * Render's Delete Webhook (its dashboard bundle, read 2026-12-30): the button
+ * waits for `delete webhook <name>`, which has no `sudo` on Render, unlike
+ * most of its commands (w6/522).
  */
 function DeleteWebhookConfirm({
   name,
@@ -412,23 +409,28 @@ function DeleteWebhookConfirm({
   onConfirm: () => void;
 }) {
   const { t } = useTranslations();
-  const command = `sudo delete webhook ${name}`;
+  const label = t("webhooks.deleteSection");
 
   return (
     <ConfirmDialog
       trigger={
         <Button variant="destructive" disabled={deleting}>
           {deleting ? <Loader2 className="animate-spin" /> : null}
-          {t("webhooks.delete")}
+          {label}
         </Button>
       }
-      title={t("webhooks.deleteConfirmTitle", { name })}
-      description={t("webhooks.deleteConfirmBody")}
+      title={label}
+      description={
+        <>
+          <span className="block">{t("webhooks.deleteConfirmQuestion")}</span>
+          <span className="mt-2 block">{t("webhooks.deleteConfirmBody")}</span>
+        </>
+      }
       // The typed gate is the primitive's now — this card had hand-rolled it
       // with its own state and comparison before ConfirmDialog existed.
-      phrase={command}
+      phrase={`delete webhook ${name}`}
       cancelLabel={t("webhooks.deleteCancel")}
-      confirmLabel={t("webhooks.delete")}
+      confirmLabel={label}
       pending={deleting}
       onConfirm={onConfirm}
     />

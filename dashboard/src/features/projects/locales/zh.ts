@@ -86,11 +86,12 @@ const zhProjects: Record<string, string> = {
   "projects.deleteCardDescription":
     "项目下的环境及其中的服务、数据库、Key Value 和非默认沙箱组将一并删除。其环境组将变为未分组状态。此操作无法撤销。",
   "projects.deleteCardButton": "删除项目",
-  "projects.deleteConfirmTitle": "删除项目「{name}」？",
   "projects.deleteConfirmBody":
-    "项目下的环境、其配置及其中所有非默认沙箱组将被删除。其环境组将变为未分组状态，不会被删除。",
-  "projects.deleteConfirmBodyResources":
-    "删除此项目会同时删除其所有环境及其中的服务、数据库和 Key Value：{resources}，以及其中所有非默认沙箱组。其环境组将变为未分组状态，不会被删除。此操作无法撤销。",
+    "项目 {name} 及其所有环境和服务将被永久删除。如需保留某些服务，请先将它们移出此项目。",
+  "projects.deleteConfirmResources":
+    "以下服务、数据库和 Key Value 将被删除：{resources}。",
+  "projects.deleteConfirmGroups":
+    "其环境中的所有非默认沙箱组也将被删除。其环境组将变为未分组状态，不会被删除。",
   "projects.deleteSuccess": "项目「{name}」已删除。",
   "projects.deleteError": "删除项目「{name}」失败。",
   "projects.deleteDefaultSandboxGroupRefused":

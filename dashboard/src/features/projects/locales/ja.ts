@@ -87,11 +87,12 @@ const jaProjects: Record<string, string> = {
   "projects.deleteCardDescription":
     "環境と、その中のすべてのサービス、データベース、Key Value ストア、およびデフォルト以外のサンドボックスグループも一緒に削除されます。環境グループは未割り当てになります。この操作は元に戻せません。",
   "projects.deleteCardButton": "プロジェクトを削除",
-  "projects.deleteConfirmTitle": "プロジェクト「{name}」を削除しますか？",
   "projects.deleteConfirmBody":
-    "環境とその構成、および含まれるデフォルト以外のサンドボックスグループが削除されます。環境グループは削除されず、未割り当てになります。",
-  "projects.deleteConfirmBodyResources":
-    "このプロジェクトを削除すると、すべての環境と、その中のサービス、データベース、Key Value ストア（{resources}）、およびデフォルト以外のサンドボックスグループが削除されます。環境グループは削除されず、未割り当てになります。この操作は元に戻せません。",
+    "プロジェクト {name} は、そのすべての環境とサービスとともに完全に削除されます。残したいサービスがある場合は、先にプロジェクトの外へ移動してください。",
+  "projects.deleteConfirmResources":
+    "次のサービス、データベース、Key Value ストアが削除されます: {resources}。",
+  "projects.deleteConfirmGroups":
+    "環境に含まれるデフォルト以外のサンドボックスグループも削除されます。環境グループは削除されず、未割り当てになります。",
   "projects.deleteSuccess": "プロジェクト「{name}」を削除しました。",
   "projects.deleteError": "プロジェクト「{name}」を削除できませんでした。",
   "projects.deleteDefaultSandboxGroupRefused":

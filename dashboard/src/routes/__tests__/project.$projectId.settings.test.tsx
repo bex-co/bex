@@ -41,10 +41,15 @@ vi.mock("@/features/projects/hooks/use-delete-project", () => ({
   useDeleteProject: () => ({ remove, deleting: null }),
 }));
 
+interface CatalogResource {
+  id: string;
+  name: string;
+  blueprintId?: string;
+}
 const catalogState: {
-  services: { id: string; name: string }[];
-  databases: { id: string; name: string }[];
-  keyValues: { id: string; name: string }[];
+  services: CatalogResource[];
+  databases: CatalogResource[];
+  keyValues: CatalogResource[];
 } = { services: [], databases: [], keyValues: [] };
 const listServices = vi.fn(() => ({ services: catalogState.services }));
 vi.mock("@/features/services/hooks/use-services", () => ({
@@ -55,6 +60,10 @@ vi.mock("@/features/databases/hooks/use-databases", () => ({
 }));
 vi.mock("@/features/keyvalue/hooks/use-key-values", () => ({
   useKeyValues: () => ({ keyValues: catalogState.keyValues }),
+}));
+
+vi.mock("@/features/blueprints/hooks/use-blueprint", () => ({
+  useBlueprint: (id: string) => ({ blueprint: { name: id }, loading: false }),
 }));
 
 function renderSettingsPage(projectId = "prj-1", search = "") {
@@ -284,7 +293,9 @@ describe("ProjectSettingsPage", () => {
     expect(rename).toHaveBeenCalledWith("prj-1", "new-name");
   });
 
-  it("deletes the project through the danger-zone confirm dialog", async () => {
+  // w6/522: Render's command for a project has no `sudo`, and an empty project
+  // asks for it too.
+  it("deletes an empty project once, and only after Render's command is typed", async () => {
     projectsState.projects = [
       {
         id: "prj-1",
@@ -303,12 +314,27 @@ describe("ProjectSettingsPage", () => {
     await screen.findByDisplayValue("storefront");
     await user.click(screen.getByRole("button", { name: "Delete Project" }));
 
-    const dialog = await screen.findByRole("alertdialog");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Delete Project" }),
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete Project",
+    });
+    expect(dialog).toHaveTextContent(
+      "This project storefront will be permanently deleted, along with all of its environments and services. To keep any services, please move them out of the project first.Any non-default sandbox groups in its environments are deleted too. Its environment groups become unassigned, not deleted.",
     );
+    const confirm = within(dialog).getByRole("button", {
+      name: "Delete Project",
+    });
+    expect(confirm).toBeDisabled();
+    const input = within(dialog).getByLabelText(
+      "To continue, type delete project storefront",
+    );
+    await user.type(input, "sudo delete project storefront{Enter}");
+    expect(confirm).toBeDisabled();
+    expect(remove).not.toHaveBeenCalled();
 
-    expect(remove).toHaveBeenCalledWith("prj-1", "storefront");
+    await user.clear(input);
+    await user.type(input, "delete project storefront");
+    await user.click(confirm);
+    expect(remove).toHaveBeenCalledExactlyOnceWith("prj-1", "storefront");
   });
 
   // w4/542: the confirmation names every service, database and key value
@@ -337,9 +363,49 @@ describe("ProjectSettingsPage", () => {
     await user.click(screen.getByRole("button", { name: "Delete Project" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent(
-      "deletes all of its environments and their services, databases, and key value stores: web, orders-db, red-1, plus any non-default sandbox groups in them.",
+      "These services, databases, and key value stores will be deleted: web, orders-db, red-1.",
     );
-    expect(dialog).toHaveTextContent("sudo delete project storefront");
+    expect(dialog).not.toHaveTextContent("managed by a Blueprint");
+  });
+
+  // w6/522: Render's caution, for a Blueprint whose next sync would create the
+  // project's resources again.
+  it("warns once for each Blueprint that manages something in the project", async () => {
+    projectsState.projects = [
+      {
+        id: "prj-1",
+        name: "storefront",
+        ownerId: "tea-1",
+        serviceIds: ["srv-1", "srv-2"],
+        databaseIds: ["dpg-1"],
+        keyValueIds: [],
+      },
+    ];
+    catalogState.services = [
+      { id: "srv-1", name: "web", blueprintId: "exs-shop" },
+      { id: "srv-2", name: "api", blueprintId: "exs-shop" },
+      { id: "srv-elsewhere", name: "blog", blueprintId: "exs-blog" },
+    ];
+    catalogState.databases = [
+      { id: "dpg-1", name: "orders-db", blueprintId: "exs-data" },
+    ];
+    const user = userEvent.setup();
+
+    renderSettingsPage();
+
+    await screen.findByDisplayValue("storefront");
+    await user.click(screen.getByRole("button", { name: "Delete Project" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getAllByText(
+        "Some of these resources are managed by a Blueprint",
+      ),
+    ).toHaveLength(2);
+    expect(
+      within(dialog)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href")),
+    ).toEqual(["/blueprints/exs-shop", "/blueprints/exs-data"]);
   });
 });
 

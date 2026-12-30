@@ -11,13 +11,14 @@ const jaDatabases: Record<string, string> = {
   "databases.statusSuspended": "一時停止中",
   "databases.statusUnknown": "不明",
   "databases.actionsMenu": "{name} の操作",
-  "databases.deleteConfirmTitle": "{name} を削除しますか？",
   "databases.deleteConfirmBody":
-    "この操作は元に戻せません。この Postgres インスタンスを削除してもよろしいですか？",
+    "この操作は元に戻せません。このデータベースを削除してもよろしいですか？",
+  "databases.deleteConfirmBackups": "削除したデータベースの{noBackups}。",
+  "databases.deleteConfirmNoBackups":
+    "バックアップやスナップショットは保持されません",
   "databases.deleteConfirmPrompt":
     "確認のため、下に {phrase} と入力してください。",
   "databases.deleteCancel": "キャンセル",
-  "databases.deleteConfirm": "データベースを削除",
   "databases.deleteSuccess": "{name} を削除しています…",
   "databases.deleteError":
     "{name} を削除できませんでした。もう一度お試しください。",
@@ -498,10 +499,6 @@ const jaDatabases: Record<string, string> = {
   "databases.haAddReplicaError":
     "リードレプリカ {name} を追加できませんでした。",
   "databases.haRemoveReplica": "削除",
-  "databases.haRemoveReplicaTitle": "リードレプリカ {name} を削除しますか？",
-  "databases.haRemoveReplicaBody":
-    "インスタンスが削除され、接続文字列は使用できなくなります。プライマリには影響しません。",
-  "databases.haRemoveReplicaConfirm": "レプリカを削除",
   "databases.haRemoveReplicaSuccess":
     "リードレプリカ {name} を削除しています。",
   "databases.haRemoveReplicaError":
@@ -864,7 +861,8 @@ const jaDatabases: Record<string, string> = {
   "databases.replicaRecoveryNotice":
     "バックアップはプライマリデータベースについてのみ作成されます。",
   "databases.replicaDelete": "レプリカを削除",
-  "databases.replicaDeleteTitle": "リードレプリカ {name} を削除しますか？",
+  "databases.replicaDeleteBody":
+    "リードレプリカ {name} が削除され、その接続文字列は使用できなくなります。プライマリには影響しません。",
   "databases.replicaRestart": "レプリカを再起動",
   "databases.replicaRestartBody":
     "再起動中の数分間、レプリカは利用できません。",

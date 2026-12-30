@@ -3041,7 +3041,7 @@ export function WebhookSettingsSkeleton() {
           </CardHeader>
           <CardContent>
             <ReservedButton variant="destructive">
-              {t("webhooks.delete")}
+              {t("webhooks.deleteSection")}
             </ReservedButton>
           </CardContent>
         </Card>

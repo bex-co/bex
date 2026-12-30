@@ -93,11 +93,12 @@ const deProjects: Record<string, string> = {
   "projects.deleteCardDescription":
     "Seine Umgebungen und alle zugehörigen Services, Datenbanken, Key-Value-Stores und nicht standardmäßigen Sandbox-Gruppen werden mit gelöscht. Seine Umgebungsgruppen werden keinem Projekt mehr zugeordnet. Diese Aktion kann nicht rückgängig gemacht werden.",
   "projects.deleteCardButton": "Projekt löschen",
-  "projects.deleteConfirmTitle": "Projekt „{name}“ löschen?",
   "projects.deleteConfirmBody":
-    "Seine Umgebungen, deren Konfiguration und alle nicht standardmäßigen Sandbox-Gruppen darin werden gelöscht. Seine Umgebungsgruppen werden keinem Projekt mehr zugeordnet, aber nicht gelöscht.",
-  "projects.deleteConfirmBodyResources":
-    "Beim Löschen dieses Projekts werden alle seine Umgebungen und deren Services, Datenbanken und Key-Value-Stores gelöscht: {resources}, sowie alle nicht standardmäßigen Sandbox-Gruppen darin. Seine Umgebungsgruppen werden keinem Projekt mehr zugeordnet, aber nicht gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
+    "Das Projekt {name} wird zusammen mit allen seinen Umgebungen und Services endgültig gelöscht. Wenn du Services behalten möchtest, verschiebe sie zuerst aus dem Projekt.",
+  "projects.deleteConfirmResources":
+    "Diese Services, Datenbanken und Key-Value-Stores werden gelöscht: {resources}.",
+  "projects.deleteConfirmGroups":
+    "Alle nicht standardmäßigen Sandbox-Gruppen in seinen Umgebungen werden ebenfalls gelöscht. Seine Umgebungsgruppen werden keinem Projekt mehr zugeordnet, aber nicht gelöscht.",
   "projects.deleteSuccess": "Projekt „{name}“ gelöscht.",
   "projects.deleteError": "Projekt „{name}“ konnte nicht gelöscht werden.",
   "projects.deleteDefaultSandboxGroupRefused":

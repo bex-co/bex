@@ -56,27 +56,30 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "Actions for {name}",
     description: "Accessible label for the per-row actions trigger",
   },
-  "databases.deleteConfirmTitle": {
-    message: "Delete {name}?",
-    description: "Delete-confirmation dialog title",
-  },
   "databases.deleteConfirmBody": {
     message:
-      "This action cannot be undone. Are you sure you want to delete this Postgres instance?",
-    description: "Delete-confirmation dialog body (Render-style copy)",
+      "This action cannot be undone. Are you sure you want to delete this database?",
+    description:
+      "Delete Database dialog: its first paragraph (Render's words, w6/522)",
+  },
+  "databases.deleteConfirmBackups": {
+    message: "{noBackups} or snapshots for deleted databases.",
+    description:
+      "Delete Database dialog: its second paragraph (Render's words, w6/522); {noBackups} is databases.deleteConfirmNoBackups, in bold",
+  },
+  "databases.deleteConfirmNoBackups": {
+    message: "We do not retain backups",
+    description:
+      "The bold part of databases.deleteConfirmBackups (Render's words, w6/522)",
   },
   "databases.deleteConfirmPrompt": {
     message: "Type {phrase} below to confirm.",
     description:
-      "Prompt of a database page's typed confirmations; {phrase} is the exact command, such as 'sudo delete postgres <name>' (rendered bold by SudoCommandField)",
+      "Prompt of a database page's typed confirmations; {phrase} is the exact command, such as 'sudo delete database <name>' (rendered bold by SudoCommandField)",
   },
   "databases.deleteCancel": {
     message: "Cancel",
     description: "Delete-confirmation dialog cancel button",
-  },
-  "databases.deleteConfirm": {
-    message: "Delete database",
-    description: "Delete-confirmation dialog confirm button",
   },
   "databases.deleteSuccess": {
     message: "Deleting {name}…",
@@ -874,7 +877,8 @@ const enDatabases: Record<string, TranslationEntry> = {
   // --- Bottom action row (Render parity: Info page footer buttons) ---
   "databases.dangerDelete": {
     message: "Delete Database",
-    description: "Detail-page bottom action: permanently delete the database",
+    description:
+      "Detail-page bottom action: permanently delete the database; also its dialog's title and confirm button",
   },
   "databases.dangerRestart": {
     message: "Restart Database",
@@ -1657,19 +1661,6 @@ const enDatabases: Record<string, TranslationEntry> = {
   "databases.haRemoveReplica": {
     message: "Remove",
     description: "HA panel per-replica remove button",
-  },
-  "databases.haRemoveReplicaTitle": {
-    message: "Remove read replica {name}?",
-    description: "Remove-read-replica confirmation title",
-  },
-  "databases.haRemoveReplicaBody": {
-    message:
-      "Its instance is deleted and its connection strings stop working. The primary is unaffected.",
-    description: "Remove-read-replica confirmation body",
-  },
-  "databases.haRemoveReplicaConfirm": {
-    message: "Remove replica",
-    description: "Remove-read-replica confirm button",
   },
   "databases.haRemoveReplicaSuccess": {
     message: "Read replica {name} is being removed.",
@@ -2890,10 +2881,11 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "A read replica's Info: the button deleting the replica, and its dialog's confirm button, Render's 'Delete Replica' (w6/m1158)",
   },
-  "databases.replicaDeleteTitle": {
-    message: "Delete read replica {name}?",
+  "databases.replicaDeleteBody": {
+    message:
+      "Read replica {name} is deleted, and its connection strings stop working. The primary is unaffected.",
     description:
-      "A read replica's Info: the title of the dialog confirming Delete Replica (w6/m1158)",
+      "Delete Replica dialog: what it does; {name} is the replica's name, in bold (w6/522)",
   },
   "databases.replicaRestart": {
     message: "Restart Replica",

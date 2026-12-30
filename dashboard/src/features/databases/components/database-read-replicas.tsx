@@ -30,12 +30,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
-import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { SetDatabaseReadReplicasDocument } from "@/graphql/definitions";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
+import { DeleteReplicaDialog } from "@/features/databases/components/database-confirm-dialogs";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import {
   READ_REPLICA_NAME_MAX_LENGTH,
@@ -269,17 +269,13 @@ export function DatabaseReadReplicas({
         </DialogContent>
       </Dialog>
 
-      {/* Remove-replica confirmation */}
-      <ConfirmDialog
+      <DeleteReplicaDialog
+        name={removing ?? ""}
         open={removing != null}
         onOpenChange={(open) => {
           if (!open && !savingReplicas) setRemoving(null);
         }}
-        title={t("databases.haRemoveReplicaTitle", { name: removing ?? "" })}
-        description={t("databases.haRemoveReplicaBody")}
-        confirmLabel={t("databases.haRemoveReplicaConfirm")}
-        pending={savingReplicas}
-        closeOnConfirm={false}
+        busy={savingReplicas}
         onConfirm={() => {
           if (removing) void handleRemove(removing);
         }}

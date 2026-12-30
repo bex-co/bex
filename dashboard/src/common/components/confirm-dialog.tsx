@@ -20,6 +20,7 @@ import {
 } from "@/common/components/ui/alert-dialog";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
+import { SudoPrompt } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   confirmOnEnter,
@@ -253,8 +254,16 @@ export function ConfirmDialog({
       </PhraseFieldContext>
       {phrase !== undefined ? (
         <div className="space-y-2">
-          <Label htmlFor="confirm-dialog-phrase">
-            {t("common.confirmPhrasePrompt", { phrase })}
+          {/* `block`: a label is a flex row, which would lay the prompt and
+              the phrase out as columns. */}
+          <Label
+            htmlFor="confirm-dialog-phrase"
+            className="block leading-normal font-normal text-muted-foreground"
+          >
+            <SudoPrompt
+              promptKey="common.confirmPhrasePrompt"
+              phrase={phrase}
+            />
           </Label>
           <Input
             ref={phraseFieldRef}

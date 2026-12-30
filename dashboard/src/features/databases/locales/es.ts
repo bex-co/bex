@@ -11,13 +11,14 @@ const esDatabases: Record<string, string> = {
   "databases.statusSuspended": "Suspendida",
   "databases.statusUnknown": "Desconocido",
   "databases.actionsMenu": "Acciones para {name}",
-  "databases.deleteConfirmTitle": "¿Eliminar {name}?",
   "databases.deleteConfirmBody":
-    "Esta acción no se puede deshacer. ¿Seguro que quieres eliminar esta instancia de Postgres?",
+    "Esta acción no se puede deshacer. ¿Seguro que quieres eliminar esta base de datos?",
+  "databases.deleteConfirmBackups":
+    "{noBackups} ni instantáneas de las bases de datos eliminadas.",
+  "databases.deleteConfirmNoBackups": "No conservamos copias de seguridad",
   "databases.deleteConfirmPrompt":
     "Escribe {phrase} a continuación para confirmar.",
   "databases.deleteCancel": "Cancelar",
-  "databases.deleteConfirm": "Eliminar base de datos",
   "databases.deleteSuccess": "Eliminando {name}…",
   "databases.deleteError": "No se pudo eliminar {name}. Inténtalo de nuevo.",
   "databases.createTitle": "Nuevo Postgres",
@@ -510,10 +511,6 @@ const esDatabases: Record<string, string> = {
   "databases.haAddReplicaError":
     "No se pudo añadir la réplica de lectura {name}.",
   "databases.haRemoveReplica": "Quitar",
-  "databases.haRemoveReplicaTitle": "¿Quitar la réplica de lectura {name}?",
-  "databases.haRemoveReplicaBody":
-    "Su instancia se elimina y sus cadenas de conexión dejan de funcionar. El primario no se ve afectado.",
-  "databases.haRemoveReplicaConfirm": "Quitar réplica",
   "databases.haRemoveReplicaSuccess":
     "Se está quitando la réplica de lectura {name}.",
   "databases.haRemoveReplicaError":
@@ -889,7 +886,8 @@ const esDatabases: Record<string, string> = {
   "databases.replicaRecoveryNotice":
     "Solo se hacen copias de seguridad de las bases de datos primarias.",
   "databases.replicaDelete": "Eliminar réplica",
-  "databases.replicaDeleteTitle": "¿Eliminar la réplica de lectura {name}?",
+  "databases.replicaDeleteBody":
+    "La réplica de lectura {name} se elimina y sus cadenas de conexión dejan de funcionar. El primario no se ve afectado.",
   "databases.replicaRestart": "Reiniciar réplica",
   "databases.replicaRestartBody":
     "Tu réplica no estará disponible durante unos minutos mientras se reinicia.",

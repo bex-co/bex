@@ -88,11 +88,12 @@ const koProjects: Record<string, string> = {
   "projects.deleteCardDescription":
     "프로젝트의 환경과 그 안의 모든 서비스, 데이터베이스, Key Value 저장소 및 기본이 아닌 샌드박스 그룹이 함께 삭제됩니다. 프로젝트의 환경 그룹은 할당 해제됩니다. 이 작업은 되돌릴 수 없습니다.",
   "projects.deleteCardButton": "프로젝트 삭제",
-  "projects.deleteConfirmTitle": '프로젝트 "{name}" 삭제하시겠습니까?',
   "projects.deleteConfirmBody":
-    "프로젝트의 환경과 해당 구성, 그리고 그 안의 기본이 아닌 샌드박스 그룹이 삭제됩니다. 프로젝트의 환경 그룹은 삭제되지 않고 할당 해제됩니다.",
-  "projects.deleteConfirmBodyResources":
-    "이 프로젝트를 삭제하면 모든 환경과 그 안의 서비스, 데이터베이스, Key Value 저장소({resources}) 및 기본이 아닌 샌드박스 그룹이 삭제됩니다. 환경 그룹은 삭제되지 않고 할당 해제됩니다. 이 작업은 되돌릴 수 없습니다.",
+    "프로젝트 {name}은(는) 모든 환경 및 서비스와 함께 영구적으로 삭제됩니다. 유지하려는 서비스가 있다면 먼저 프로젝트 밖으로 옮기세요.",
+  "projects.deleteConfirmResources":
+    "다음 서비스, 데이터베이스, Key Value 저장소가 삭제됩니다: {resources}.",
+  "projects.deleteConfirmGroups":
+    "환경에 있는 기본이 아닌 샌드박스 그룹도 삭제됩니다. 프로젝트의 환경 그룹은 삭제되지 않고 할당 해제됩니다.",
   "projects.deleteSuccess": '프로젝트 "{name}" 삭제 완료.',
   "projects.deleteError": '프로젝트 "{name}" 삭제에 실패했습니다.',
   "projects.deleteDefaultSandboxGroupRefused":

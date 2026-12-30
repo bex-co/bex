@@ -216,6 +216,10 @@ const koBlueprints: Record<string, string> = {
   "blueprints.managedWarningTitle": "이 리소스는 Blueprint에서 관리됩니다",
   "blueprints.managedWarningBody":
     "삭제 후 이 리소스가 다시 생성되지 않게 하려면 먼저 Blueprint {blueprint}에서 이 리소스를 제거하거나 Blueprint 연결을 완전히 해제하세요.",
+  "blueprints.managedWarningProjectTitle":
+    "이 리소스 중 일부는 Blueprint에서 관리됩니다",
+  "blueprints.managedWarningProjectBody":
+    "삭제 후 이 리소스들이 다시 생성되지 않게 하려면 먼저 Blueprint {blueprint}에서 리소스를 제거하거나 Blueprint 연결을 완전히 해제하세요.",
   "blueprints.disconnectConfirm":
     "Blueprint 사양 {name}의 연결을 해제하시겠습니까?",
   "blueprints.resourcesEmpty": "이 Blueprint가 관리하는 리소스가 없습니다",

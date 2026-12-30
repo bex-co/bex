@@ -241,6 +241,10 @@ const ptBlueprints: Record<string, string> = {
     "Este recurso é gerenciado por um Blueprint",
   "blueprints.managedWarningBody":
     "Para evitar que este recurso seja recriado após a exclusão, remova-o primeiro do Blueprint {blueprint} ou desconecte o Blueprint por completo.",
+  "blueprints.managedWarningProjectTitle":
+    "Alguns destes recursos são gerenciados por um Blueprint",
+  "blueprints.managedWarningProjectBody":
+    "Para evitar que estes recursos sejam recriados após a exclusão, remova-os primeiro do Blueprint {blueprint} ou desconecte o Blueprint por completo.",
   "blueprints.disconnectConfirm":
     "Tem certeza de que deseja desconectar a especificação de Blueprint {name}?",
   "blueprints.resourcesEmpty": "Nenhum recurso gerenciado por este Blueprint",

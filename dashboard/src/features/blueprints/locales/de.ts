@@ -231,6 +231,10 @@ const deBlueprints: Record<string, string> = {
     "Diese Ressource wird von einem Blueprint verwaltet",
   "blueprints.managedWarningBody":
     "Damit diese Ressource nach dem Löschen nicht neu erstellt wird, entferne sie zuerst aus dem Blueprint {blueprint} oder trenne den Blueprint vollständig.",
+  "blueprints.managedWarningProjectTitle":
+    "Einige dieser Ressourcen werden von einem Blueprint verwaltet",
+  "blueprints.managedWarningProjectBody":
+    "Damit diese Ressourcen nach dem Löschen nicht neu erstellt werden, entferne sie zuerst aus dem Blueprint {blueprint} oder trenne den Blueprint vollständig.",
   "blueprints.disconnectConfirm":
     "Möchtest du deine Blueprint-Spezifikation {name} wirklich trennen?",
   "blueprints.resourcesEmpty":

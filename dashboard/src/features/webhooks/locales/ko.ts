@@ -77,8 +77,8 @@ const koWebhooks: Record<string, string> = {
   "webhooks.enableSuccess": "{name} 활성화됨",
   "webhooks.disableSuccess": "{name} 비활성화됨",
   "webhooks.toggleError": "{name} 업데이트에 실패했습니다",
-  "webhooks.delete": "삭제",
-  "webhooks.deleteConfirmTitle": "{name} 웹훅을 삭제할까요?",
+  "webhooks.deleteConfirmQuestion":
+    "이 웹훅을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
   "webhooks.deleteConfirmBody":
     "이 엔드포인트로 더 이상 이벤트가 전송되지 않으며 전송 기록도 삭제됩니다.",
   "webhooks.deleteCancel": "취소",

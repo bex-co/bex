@@ -6,6 +6,12 @@ interface NamedResource {
   name: string;
 }
 
+/** A resource a Blueprint may manage. */
+interface ManagedResource {
+  id: string;
+  blueprintId?: string | null;
+}
+
 /** The resources an environment or a project delete removes, by id. */
 export interface DoomedResourceIds {
   serviceIds: readonly string[];
@@ -29,7 +35,22 @@ export function doomedResourceNames(
       list.map((r): [string, string] => [r.id, shownName(r.name, r.id)]),
     ),
   );
-  return [...ids.serviceIds, ...ids.databaseIds, ...ids.keyValueIds].map(
-    (id) => names.get(id) ?? id,
-  );
+  return doomedIds(ids).map((id) => names.get(id) ?? id);
+}
+
+/** The Blueprints that manage something the delete removes, each once. */
+export function doomedBlueprintIds(
+  ids: DoomedResourceIds,
+  lists: readonly (readonly ManagedResource[])[],
+): string[] {
+  const doomed = new Set(doomedIds(ids));
+  const blueprints = lists
+    .flat()
+    .filter((r) => doomed.has(r.id))
+    .flatMap((r) => r.blueprintId || []);
+  return [...new Set(blueprints)];
+}
+
+function doomedIds(ids: DoomedResourceIds): string[] {
+  return [...ids.serviceIds, ...ids.databaseIds, ...ids.keyValueIds];
 }

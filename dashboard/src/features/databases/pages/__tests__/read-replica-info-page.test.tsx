@@ -170,16 +170,18 @@ describe("a read replica's Info (w6/m1158)", () => {
     const user = userEvent.setup();
     render(<DatabaseInfoPage />);
     await user.click(screen.getByRole("button", { name: "Delete Replica" }));
-    const dialog = screen.getByRole("alertdialog");
-    expect(
-      within(dialog).getByText("Delete read replica reports?"),
-    ).toBeVisible();
+    const dialog = screen.getByRole("alertdialog", { name: "Delete Replica" });
+    const confirm = within(dialog).getByRole("button", {
+      name: "Delete Replica",
+    });
+    expect(confirm).toBeDisabled();
+    await user.keyboard("sudo delete database report{Enter}");
     expect(mutate).not.toHaveBeenCalled();
 
-    await user.click(
-      within(dialog).getByRole("button", { name: "Delete Replica" }),
-    );
-    expect(mutate).toHaveBeenCalledWith({
+    // Render's command, for a replica too (w6/522).
+    await user.keyboard("s");
+    await user.click(confirm);
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
       variables: { id: "dpg-shop", readReplicas: [{ name: "analytics" }] },
     });
     expect(navigate).toHaveBeenCalledWith({
@@ -194,11 +196,8 @@ describe("a read replica's Info (w6/m1158)", () => {
     const user = userEvent.setup();
     render(<DatabaseInfoPage />);
     await user.click(screen.getByRole("button", { name: "Delete Replica" }));
-    await user.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: "Delete Replica",
-      }),
-    );
+    await user.keyboard("sudo delete database reports{Enter}");
+    expect(mutate).toHaveBeenCalledOnce();
     expect(navigate).not.toHaveBeenCalled();
   });
 

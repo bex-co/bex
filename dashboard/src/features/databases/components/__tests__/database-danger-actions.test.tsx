@@ -274,7 +274,8 @@ describe("DatabaseDangerActions — detail-page bottom action row", () => {
     ).toBeEnabled();
   });
 
-  it("gates delete behind the sudo type-to-confirm phrase", async () => {
+  // w6/522: the command, the title and the words are Render's.
+  it("deletes once, and only after Render's command is typed", async () => {
     const onDeleted = vi.fn();
     const user = userEvent.setup();
     render(
@@ -286,25 +287,31 @@ describe("DatabaseDangerActions — detail-page bottom action row", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Delete Database" }));
-    const dialog = await screen.findByRole("alertdialog");
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete Database",
+    });
+    expect(dialog).toHaveTextContent(
+      "This action cannot be undone. Are you sure you want to delete this database?We do not retain backups or snapshots for deleted databases.",
+    );
     const confirm = within(dialog).getByRole("button", {
-      name: "Delete database",
+      name: "Delete Database",
     });
     expect(confirm).toBeDisabled();
 
-    expect(
-      within(dialog).getByText("sudo delete postgres shop-db"),
-    ).toBeInTheDocument();
     const input = within(dialog).getByLabelText("Sudo Command");
-    // The bare database name is deliberately insufficient.
-    await user.type(input, "shop-db");
-    expect(confirm).toBeDisabled();
+    // Neither the bare name nor the command bex asked for before.
+    for (const typed of ["shop-db", "sudo delete postgres shop-db"]) {
+      await user.clear(input);
+      await user.type(input, `${typed}{Enter}`);
+      expect(confirm).toBeDisabled();
+    }
+    expect(remove).not.toHaveBeenCalled();
     await user.clear(input);
-    await user.type(input, "sudo delete postgres shop-db");
+    await user.type(input, "sudo delete database shop-db");
     expect(confirm).toBeEnabled();
 
     await user.click(confirm);
-    expect(remove).toHaveBeenCalledWith("shop-db", "shop-db");
+    expect(remove).toHaveBeenCalledExactlyOnceWith("shop-db", "shop-db");
     expect(onDeleted).toHaveBeenCalledWith("shop-db");
   });
 
