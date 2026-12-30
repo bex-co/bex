@@ -3,8 +3,9 @@
 # shape it refuses is silent in production until someone guesses passwords or
 # fills an inbox: a submit routed around its budget, a budget keyed on a
 # header the caller writes, an entrypoint left unbudgeted, a web route that
-# forwards to Kratos (w7/107), a 429 the browser cannot read, or the path the
-# public host does not serve answered again.
+# forwards to Kratos (w7/107), a 429 the browser cannot read, the path the
+# public host does not serve answered again, or a self-service submit from
+# another origin forwarded to Kratos.
 #
 # Method: copy the chart and the values it is checked against into a fixture,
 # point the validator at them with CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES /
@@ -280,20 +281,20 @@ for route in kratos-token-exchange kratos-token-exchange-http; do
   assert "$route forwarded to Kratos" 1 "$d" "$route routes are"
 done
 
-sel='select(.metadata.name == "kratos-token-exchange-refused")'
+sel='select(.metadata.name == "kratos-refused")'
 
 d="$(fixture refusal-wide)"
 edit "$d" chart/middleware.yaml "($sel | .spec.ipAllowList.sourceRange) = [\"0.0.0.0/0\"]"
-assert "a refusal that admits every address" 1 "$d" "kratos-token-exchange-refused is"
+assert "a refusal that admits every address" 1 "$d" "kratos-refused is"
 
 # With an ipStrategy the check reads X-Forwarded-For, which a caller writes.
 d="$(fixture refusal-xff)"
 edit "$d" chart/middleware.yaml "($sel | .spec.ipAllowList.ipStrategy.depth) = 1"
-assert "a refusal keyed on X-Forwarded-For" 1 "$d" "kratos-token-exchange-refused is"
+assert "a refusal keyed on X-Forwarded-For" 1 "$d" "kratos-refused is"
 
 d="$(fixture refusal-no-wave)"
 edit "$d" chart/middleware.yaml "del($sel | .metadata.annotations)"
-assert "the refusal without its sync wave" 1 "$d" "kratos-token-exchange-refused is"
+assert "the refusal without its sync wave" 1 "$d" "kratos-refused is"
 
 sel='select(.metadata.name == "kratos-token-exchange")'
 
@@ -310,6 +311,67 @@ assert "token-exchange on the dashboard's host on the exact path" 1 "$d" "kratos
 d="$(fixture exchange-outranked)"
 edit "$d" chart/ingressroute.yaml '(select(.metadata.name == "kratos-dashboard") | .spec.routes[0].priority) = 1000'
 assert "the prefix route above the refusal" 1 "$d" "set a priority"
+
+# ── RED: a self-service submit from another origin ──────────────────────────
+for route in kratos-cross-origin-submits kratos-cross-origin-submits-http; do
+  sel="select(.metadata.name == \"$route\")"
+
+  # Kratos's own Ingress, or kratos-dashboard, would take it.
+  d="$(fixture "$route-gone")"
+  edit "$d" chart/ingressroute.yaml "del($sel)"
+  assert "$route removed" 1 "$d" "the chart's IngressRoutes are"
+
+  d="$(fixture "$route-open")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) = []"
+  assert "$route without the refusal" 1 "$d" "$route routes are"
+
+  d="$(fixture "$route-forwards")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].services) = [{\"name\": \"kratos-public\", \"port\": \"http\"}]"
+  assert "$route forwarded to Kratos" 1 "$d" "$route routes are"
+
+  # Without the presence test, curl and the dashboard's server are refused too.
+  d="$(fixture "$route-absent")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= sub(\" && HeaderRegexp[(]\`Origin\`, \`[.][*]\`[)]\"; \"\")"
+  assert "$route refusing a submit with no Origin" 1 "$d" "$route routes are"
+
+  # Another origin admitted beside the dashboard's.
+  d="$(fixture "$route-wide")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= sub(\"!Header[(]\`Origin\`, \`https://dashboard.bex.co\`[)]\"; \"!HeaderRegexp(\`Origin\`, \`^https://[a-z]+[.]bex[.]co\$\`)\")"
+  assert "$route admitting every bex.co origin" 1 "$d" "$route routes are"
+
+  # Only the four budgeted submits: settings would still be taken.
+  d="$(fixture "$route-login")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= sub(\"self-service[(]/[|]%2f[)]\"; \"self-service(/|%2f)+login\")"
+  assert "$route on login alone" 1 "$d" "$route routes are"
+
+  # One spelling of the path only: %2F would reach Kratos as a slash.
+  d="$(fixture "$route-exact")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= sub(\"PathRegexp[(]\`[(][?]i[)]\\^[(]/[|]%2f[)][+]self-service[(]/[|]%2f[)]\`[)]\"; \"PathPrefix(\`/self-service/\`)\")"
+  assert "$route on one spelling of the path" 1 "$d" "$route routes are"
+done
+
+sel='select(.metadata.name == "kratos-cross-origin-submits")'
+
+# The dashboard's host left out: its submits under /kratos/ reach Kratos.
+d="$(fixture cross-origin-dashboard-gone)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) = \"Host(\`auth.bex.co\`) && PathRegexp(\`(?i)^(/|%2f)+self-service(/|%2f)\`) && Method(\`POST\`) && HeaderRegexp(\`Origin\`, \`.*\`) && !Header(\`Origin\`, \`https://dashboard.bex.co\`)\""
+assert "the cross-origin refusal on auth.bex.co alone" 1 "$d" "kratos-cross-origin-submits routes are"
+
+# A longer route of the chart would take the submit first.
+d="$(fixture cross-origin-outranked)"
+edit "$d" chart/ingressroute.yaml '(select(.metadata.name == "kratos-dashboard") | .spec.routes[0].match) |= . + " && !Header(`X-Padding`, `" + ("x" * 300) + "`)"'
+assert "a route longer than the cross-origin refusal" 1 "$d" "want the refusal longest"
+
+# Kratos admitting an origin whose submits the edge refuses.
+d="$(fixture cross-origin-cors)"
+edit "$d" kratos.values.yaml '.kratos.config.serve.public.cors.allowed_origins += ["https://app.bex.co"]'
+assert "Kratos's CORS admitting another origin" 1 "$d" "Kratos's CORS admits https://app.bex.co"
+
+# Kratos with no CORS (the browser on the dashboard's own origin) is fine.
+d="$(fixture cross-origin-no-cors)"
+edit "$d" kratos.values.yaml 'del(.kratos.config.serve.public.cors.allowed_origins)'
+edit "$d" chart/middleware.yaml '(select(.metadata.name == "kratos-submit-cors") | .spec.headers.accessControlAllowOriginList) = []'
+assert "Kratos's CORS listing no origin" 0 "$d"
 
 # ── RED: Kratos on the dashboard's host ──────────────────────────────────────
 sel='select(.metadata.name == "kratos-dashboard")'

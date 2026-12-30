@@ -126,14 +126,14 @@ spec:
     - kind: Rule
       match: Host(`auth.bex.co`) && PathRegexp(`(?i)^(/|%2f)+sessions(/|%2f)+token-exchange`)
       middlewares:
-        - name: kratos-token-exchange-refused
+        - name: kratos-refused
       services:
         - name: noop@internal
           kind: TraefikService
     - kind: Rule
       match: Host(`dashboard.bex.co`) && PathRegexp(`(?i)^(/|%2f)+kratos(/|%2f)+sessions(/|%2f)+token-exchange`)
       middlewares:
-        - name: kratos-token-exchange-refused
+        - name: kratos-refused
       services:
         - name: noop@internal
           kind: TraefikService
@@ -150,7 +150,57 @@ spec:
     - kind: Rule
       match: Host(`auth.bex.co`) && PathRegexp(`(?i)^(/|%2f)+sessions(/|%2f)+token-exchange`)
       middlewares:
-        - name: kratos-token-exchange-refused
+        - name: kratos-refused
+      services:
+        - name: noop@internal
+          kind: TraefikService
+---
+# Kratos takes a self-service submit only from the dashboard's own origin, or
+# from a client that sends no Origin. A POST under /self-service/ on
+# auth.bex.co, or under /kratos/self-service/ on the dashboard's host, whose
+# Origin is present and is not https://dashboard.bex.co gets the edge's 403
+# and is never forwarded: Kratos checks no origin itself. The dashboard
+# submits with fetch, which names its origin whether Kratos is another origin
+# (auth.bex.co) or its own (/kratos/); curl, scripts, the dashboard's server
+# (in the cluster, past the edge) and its dev proxy send none. `null`, which a
+# browser sends from a sandboxed page or after a redirect across origins, is
+# refused too. A provider's OIDC callback comes back with GET and is not
+# matched; a provider that answers with form_post would need its callback
+# left out here.
+#
+# Its rule is longer than every other route of the chart, so by Traefik's
+# default priority it wins over the submits' budgets and over
+# kratos-dashboard. The paths are matched as kratos-token-exchange's are, in
+# any case and with %2F for a slash. Both entrypoints serve auth.bex.co; on web
+# the dashboard's host reaches the dashboard, never Kratos.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kratos-cross-origin-submits
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: (Host(`auth.bex.co`) && PathRegexp(`(?i)^(/|%2f)+self-service(/|%2f)`) || Host(`dashboard.bex.co`) && PathRegexp(`(?i)^(/|%2f)+kratos(/|%2f)+self-service(/|%2f)`)) && Method(`POST`) && HeaderRegexp(`Origin`, `.*`) && !Header(`Origin`, `https://dashboard.bex.co`)
+      middlewares:
+        - name: kratos-refused
+      services:
+        - name: noop@internal
+          kind: TraefikService
+  tls:
+    secretName: kratos-public-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kratos-cross-origin-submits-http
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`auth.bex.co`) && PathRegexp(`(?i)^(/|%2f)+self-service(/|%2f)`) && Method(`POST`) && HeaderRegexp(`Origin`, `.*`) && !Header(`Origin`, `https://dashboard.bex.co`)
+      middlewares:
+        - name: kratos-refused
       services:
         - name: noop@internal
           kind: TraefikService

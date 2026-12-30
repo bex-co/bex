@@ -3,9 +3,10 @@
 # itself (../../base/kratos.yaml), a sync wave ahead of the IngressRoutes that
 # reference them. Traefik's stock RateLimit middleware is the whole mechanism
 # (.pm/DO_NOT_DO.md #AUTH-UPSTREAM). Beside them, the refusal of the one Kratos
-# path auth.bex.co does not serve, /sessions/token-exchange, and the route that
-# serves Kratos's public API on the dashboard's host under /kratos/. Checked by
-# scripts/kratos-submit-limits-validate.sh.
+# path auth.bex.co does not serve, /sessions/token-exchange, the refusal of a
+# self-service submit from an origin other than the dashboard's, and the route
+# that serves Kratos's public API on the dashboard's host under /kratos/.
+# Checked by scripts/kratos-submit-limits-validate.sh.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: auth

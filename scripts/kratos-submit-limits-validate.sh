@@ -27,7 +27,12 @@
 #   6. serve Kratos's public API on the dashboard's host under /kratos/, on
 #      websecure alone (on web that host's paths reach the dashboard, never
 #      Kratos), stripping the prefix, with no route of the chart setting a
-#      priority, so each submit and refusal rule, being longer, wins over it.
+#      priority, so each submit and refusal rule, being longer, wins over it;
+#   7. refuse, on both entrypoints and before Kratos, every POST under
+#      /self-service/ (under /kratos/self-service/ on the dashboard's host)
+#      whose Origin is present and is not the dashboard's own origin, with a
+#      rule longer than every other route of the chart, and admit every
+#      origin Kratos's CORS admits.
 #
 # A budget on any other route, a forged-header key, a missing entrypoint, a
 # web route that forwards to Kratos or a route left unbudgeted is silent
@@ -84,7 +89,7 @@ routes_of() {
 # has() before any read of .spec.tls: yq creates a key a path reads. No `if`:
 # the yq gitops.yml pins (4.44.6) cannot parse one, though a newer yq does.
 ingressroutes="$(yq -N 'select(.kind == "IngressRoute") | .metadata.name + "|" + (.spec.entryPoints | join(",")) + "|tls=" + (.spec | has("tls") | tostring) + "|" + (.spec.tls.secretName // "")' <<<"$render" | sort)"
-want_ingressroutes="kratos-dashboard|websecure|tls=true|"$'\n'"kratos-submits-http|web|tls=false|"$'\n'"kratos-submits|websecure|tls=true|$cert"$'\n'"kratos-token-exchange-http|web|tls=false|"$'\n'"kratos-token-exchange|websecure|tls=true|$cert"
+want_ingressroutes="kratos-cross-origin-submits-http|web|tls=false|"$'\n'"kratos-cross-origin-submits|websecure|tls=true|$cert"$'\n'"kratos-dashboard|websecure|tls=true|"$'\n'"kratos-submits-http|web|tls=false|"$'\n'"kratos-submits|websecure|tls=true|$cert"$'\n'"kratos-token-exchange-http|web|tls=false|"$'\n'"kratos-token-exchange|websecure|tls=true|$cert"
 [ "$ingressroutes" = "$want_ingressroutes" ] \
   || bad "the chart's IngressRoutes are '$(tr '\n' ' ' <<<"$ingressroutes")' (want '$(tr '\n' ' ' <<<"$want_ingressroutes")': websecure on Kratos's certificate and web, which Kratos's own Ingress also serves; the dashboard's host on websecure alone, on its own certificate by SNI)"
 
@@ -141,8 +146,8 @@ grep -qx "$CHART_DIR" <<<"$kratos_paths" \
   || bad "the kratos Application ($KRATOS_APP) does not deliver $CHART_DIR"
 
 # --- 5. the path the public host does not serve -----------------------------
-want_exchange="Host(\`$host\`) && PathRegexp(\`(?i)^(/|%2f)+sessions(/|%2f)+token-exchange\`)|kratos-token-exchange-refused|noop@internal:TraefikService"
-want_dashboard_exchange="Host(\`$dashboard\`) && PathRegexp(\`(?i)^(/|%2f)+${PREFIX#/}(/|%2f)+sessions(/|%2f)+token-exchange\`)|kratos-token-exchange-refused|noop@internal:TraefikService"
+want_exchange="Host(\`$host\`) && PathRegexp(\`(?i)^(/|%2f)+sessions(/|%2f)+token-exchange\`)|kratos-refused|noop@internal:TraefikService"
+want_dashboard_exchange="Host(\`$dashboard\`) && PathRegexp(\`(?i)^(/|%2f)+${PREFIX#/}(/|%2f)+sessions(/|%2f)+token-exchange\`)|kratos-refused|noop@internal:TraefikService"
 for route in kratos-token-exchange kratos-token-exchange-http; do
   want="$want_exchange"
   [ "$route" = kratos-token-exchange ] && want+=$'\n'"$want_dashboard_exchange"
@@ -150,11 +155,11 @@ for route in kratos-token-exchange kratos-token-exchange-http; do
   [ "$got" = "$want" ] \
     || bad "$route routes are:"$'\n'"$got"$'\n'"want every method and every spelling of /sessions/token-exchange refused, and never forwarded to Kratos:"$'\n'"$want"
 done
-refused="$(object Middleware kratos-token-exchange-refused | yq -N '[((.spec // {}) | keys | join(",")),
+refused="$(object Middleware kratos-refused | yq -N '[((.spec // {}) | keys | join(",")),
    ((.spec.ipAllowList // {}) | keys | join(",")), ((.spec.ipAllowList.sourceRange // []) | join(",")),
    .metadata.annotations."argocd.argoproj.io/sync-wave"] | join("|")')"
 [ "$refused" = "ipAllowList|sourceRange|127.0.0.1/32|-1" ] \
-  || bad "kratos-token-exchange-refused is '$refused' (want an ipAllowList of 127.0.0.1/32 alone, which no edge client connects from, at sync wave -1)"
+  || bad "kratos-refused is '$refused' (want an ipAllowList of 127.0.0.1/32 alone, which no edge client connects from, at sync wave -1)"
 
 # --- 6. Kratos on the dashboard's host --------------------------------------
 want_dashboard="Host(\`$dashboard\`) && PathPrefix(\`$PREFIX/\`)|kratos-dashboard-prefix|kratos-public:http"
@@ -172,8 +177,43 @@ prioritized="$(yq -N 'select(.kind == "IngressRoute") | select([.spec.routes[] |
 [ -z "$prioritized" ] \
   || bad "routes of $(tr '\n' ' ' <<<"$prioritized")set a priority (want none, so each submit and refusal rule outranks kratos-dashboard's shorter one)"
 
+# --- 7. a submit from another origin ---------------------------------------
+# The dashboard's own origin; a browser names it in Origin on every submit,
+# cross-origin to Kratos's host or same-origin under the prefix.
+origin="https://$dashboard"
+foreign="Method(\`POST\`) && HeaderRegexp(\`Origin\`, \`.*\`) && !Header(\`Origin\`, \`$origin\`)"
+host_submits="Host(\`$host\`) && PathRegexp(\`(?i)^(/|%2f)+self-service(/|%2f)\`)"
+dashboard_submits="Host(\`$dashboard\`) && PathRegexp(\`(?i)^(/|%2f)+${PREFIX#/}(/|%2f)+self-service(/|%2f)\`)"
+for route in kratos-cross-origin-submits kratos-cross-origin-submits-http; do
+  if [ "$route" = kratos-cross-origin-submits ]; then
+    match="($host_submits || $dashboard_submits) && $foreign"
+  else
+    match="$host_submits && $foreign"
+  fi
+  want="$match|kratos-refused|noop@internal:TraefikService"
+  got="$(routes_of "$route")"
+  [ "$got" = "$want" ] \
+    || bad "$route routes are:"$'\n'"$got"$'\n'"want every self-service POST that names an origin other than $origin refused, and never forwarded to Kratos:"$'\n'"$want"
+done
+# It must outrank the submits' budgets and kratos-dashboard by default
+# priority, which is a rule's length; no route sets one (6).
+for entrypoint in websecure web; do
+  on_entrypoint="select(.kind == \"IngressRoute\" and (.spec.entryPoints | contains([\"$entrypoint\"])))"
+  refusal="$(yq -N "$on_entrypoint | select(.metadata.name | test(\"^kratos-cross-origin-submits\")) | .spec.routes[].match | length" <<<"$render" | sort -n | sed -n 1p)"
+  other="$(yq -N "$on_entrypoint | select(.metadata.name | test(\"^kratos-cross-origin-submits\") | not) | .spec.routes[].match | length" <<<"$render" | sort -rn | sed -n 1p)"
+  [ "${refusal:-0}" -gt "${other:-0}" ] \
+    || bad "on $entrypoint the refusal of a submit from another origin is ${refusal:-0} characters and another route of the chart ${other:-0}: want the refusal longest, so it takes the submit first"
+done
+# An origin Kratos's CORS admits would have its submits refused here.
+cors_origins="$(yq -N '.kratos.config.serve.public.cors.allowed_origins // [] | .[]' "$KRATOS_VALUES")"
+while IFS= read -r allowed; do
+  [ -z "$allowed" ] || [ "$allowed" = "$origin" ] \
+    || bad "Kratos's CORS admits $allowed, but the edge refuses every self-service submit whose Origin is not $origin"
+done <<<"$cors_origins"
+
 if [ "$fail" -eq 0 ]; then
   echo "  /sessions/token-exchange: refused"
+  echo "  a self-service submit from an origin other than $origin: refused"
   echo "  $dashboard$PREFIX/: Kratos's public API"
   for flow in "${FLOWS[@]}"; do
     object Middleware "kratos-$flow-submits" | yq -N ".spec.rateLimit |
