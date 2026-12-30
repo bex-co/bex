@@ -410,6 +410,14 @@
 # an empty 400 and passed /a?q=1#b on; and answers a byte past ASCII in a target
 # with Cloudflare's empty 400, as a control byte in one (w8-routine/587).
 #
+# patches/0052-net-http-read-the-target-of-a-request-line-before-its-version-as-render-s-edge-does.patch
+# answers a method or a target Cloudflare's front cannot read (get, foo, *,
+# http:/x) with its 400 page and that page's header when no version follows or
+# one past 1 does; reads /%e in an HTTP/0.9 request, answers one that names a
+# host the edge serves over TLS as on port 80, and a space in its query with
+# nothing there; and takes a host in brackets that is no address as one the edge
+# does not serve (w8-routine/589).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
