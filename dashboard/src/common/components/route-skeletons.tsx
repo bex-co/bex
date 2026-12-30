@@ -1821,7 +1821,7 @@ export function ProjectLogViewPageSkeleton() {
         >
           <Skeleton
             className={cn(
-              "h-9 min-w-48 flex-1 max-sm:min-w-0 max-sm:basis-full",
+              "h-8 min-w-48 flex-1 max-sm:min-w-0 max-sm:basis-full",
               TOUCH_TARGET_HEIGHT,
             )}
           />
@@ -3307,11 +3307,22 @@ function DatastoreLogsSkeletonFrame({ live }: { live: boolean }) {
       {/* DatastoreLogViewer's toolbar, control for control: Render's
           search box (w4/824), range, then Maximize and Options (w3/m509),
           which a phone puts on the range's row, the search on its own row
-          under them. The page is no touch region, so only the icon buttons
-          grow on a touch layout. */}
-      <Region name="log-filters" className="flex flex-wrap items-center gap-3">
-        <Skeleton className="h-9 min-w-56 flex-1 max-sm:basis-full" />
-        <RangeSelectFrame logs className="max-sm:order-first" />
+          under them. The toolbar is a touch region of its own. */}
+      <Region
+        name="log-filters"
+        data-touch-region=""
+        className="flex flex-wrap items-center gap-3"
+      >
+        <Skeleton
+          className={cn(
+            "h-8 min-w-56 flex-1 max-sm:basis-full",
+            TOUCH_TARGET_HEIGHT,
+          )}
+        />
+        <RangeSelectFrame
+          logs
+          className={cn(TOUCH_TARGET_HEIGHT, "max-sm:order-first")}
+        />
         <div className={DATASTORE_LOG_ACTIONS_CLASS}>
           <Skeleton className={LOG_ICON_BUTTON_CLASS} />
           <Skeleton className={LOG_ICON_BUTTON_CLASS} />

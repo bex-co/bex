@@ -732,9 +732,12 @@
    `max-lg:h-11 pointer-coarse:h-11`, applied once to a region instead of
    control by control (the service detail pages measured 12–82 controls under
    44px on a phone). Switches, segmented tabs, checkboxes and radios keep
-   their drawn size (a host that wants 44px tabs sizes its own list), and a control marked `data-touch-exempt` (a log line's
-   inline instance filter) keeps its own. A `data-touch-spacer` reserves a
-   control's slot and grows with it. */
+   their drawn size (a host that wants 44px tabs sizes its own list), and a
+   control marked `data-touch-exempt` (a log line's inline instance filter)
+   keeps its own. A `data-touch-spacer` reserves a control's slot and grows
+   with it. A `data-touch-box` is a bordered box that holds its controls (the
+   log search box and its filter chips): the box is the 44px control, and those
+   in it are the 36px its border and padding leave. */
 @media (width < 64rem), (pointer: coarse) {
   [data-touch-region]
     :is(
@@ -743,6 +746,7 @@
       select,
       textarea,
       [role="combobox"],
+      [data-touch-box],
       input:not(
         [type="checkbox"],
         [type="radio"],
@@ -754,9 +758,23 @@
       [role="tab"],
       [role="checkbox"],
       [role="radio"],
-      [data-touch-exempt]
+      [data-touch-exempt],
+      [data-touch-box] *
     ) {
     min-height: 2.75rem;
+  }
+  [data-touch-region] [data-touch-box] :is(button, input) {
+    min-height: 2.25rem;
+  }
+  /* A button in the box takes a hit area 44px tall: 4px past itself, to the
+     box's edge or across the gap to the next line. */
+  [data-touch-region] [data-touch-box] button {
+    position: relative;
+  }
+  [data-touch-region] [data-touch-box] button::after {
+    content: "";
+    position: absolute;
+    inset: -0.25rem;
   }
   [data-touch-region] [data-touch-spacer] {
     min-width: 2.75rem;

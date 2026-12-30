@@ -419,7 +419,6 @@ export function ProjectLogViewer({
           disabled={!hydrated}
           placeholder={t("logs.searchPlaceholder")}
           className="max-sm:basis-full"
-          heightClassName="min-h-9"
         />
         <LogRangeSelect
           range={range}

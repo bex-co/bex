@@ -641,6 +641,18 @@ describe("ProjectLogViewer", () => {
     );
   });
 
+  // It was 36px beside a 32px range (w3-routine/328).
+  it("keeps the search box as tall as the range beside it, ready and pending", () => {
+    const ready = viewer(LOG_TYPE_APP).container;
+    expect(ready.querySelector("[data-touch-box]")).toHaveClass("min-h-8");
+    const [search, range] = render(
+      <ProjectLogViewPageSkeleton />,
+    ).container.querySelector('[data-skeleton-region="log-toolbar"]')!.children;
+    for (const el of [search, range]) {
+      expect(el).toHaveClass("h-8", "max-lg:h-11", "pointer-coarse:h-11");
+    }
+  });
+
   // Live tail is a range (w3/m537): neither the toolbar nor its pending
   // frame holds a Live switch, and the pending row is the ready one's
   // [search | range | Maximize | Options].

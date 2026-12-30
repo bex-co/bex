@@ -270,17 +270,23 @@ export function LogSearchBox({
       {/* A click anywhere in the box but a chip types in it. */}
       {/* eslint-disable-next-line jsx-a11y-x/click-events-have-key-events,jsx-a11y-x/no-static-element-interactions -- the text box inside takes the keyboard */}
       <div
+        // The box, not the fields in it, is a touch layout's 44px target
+        // (style.css). Its padding leaves a line 24px in the 32px box.
+        data-touch-box=""
         onClick={(event) => {
           if (event.target === event.currentTarget) textRef.current?.focus();
         }}
         className={cn(
-          "border-muted-foreground/70 dark:bg-input/30 flex w-full flex-wrap items-center gap-1 rounded-md border bg-transparent py-1 pr-2 pl-8 shadow-xs transition-[color,box-shadow]",
+          "border-muted-foreground/70 dark:bg-input/30 flex w-full flex-wrap items-center gap-1 rounded-md border bg-transparent py-[3px] pr-2 pl-8 shadow-xs transition-[color,box-shadow]",
           "focus-within:border-ring focus-within:ring-ring focus-within:ring-2",
           disabled && "pointer-events-none opacity-50",
           heightClassName,
         )}
       >
-        <Search className="pointer-events-none absolute top-2 left-2.5 h-4 w-4 text-muted-foreground" />
+        {/* In the first line, so centred on it at any height and however many
+            lines the chips take. It lies in the box's left padding: its
+            margins and the gap after it cancel its width. */}
+        <Search className="pointer-events-none mr-1 -ml-6 size-4 shrink-0 text-muted-foreground" />
         {chips.map((key) => {
           const name = SEARCH_FIELD_NAMES[key];
           const value = filters[key];
@@ -288,7 +294,9 @@ export function LogSearchBox({
             <span
               key={key}
               data-log-search-chip=""
-              className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-sm bg-secondary pl-1.5 font-mono text-xs text-secondary-foreground"
+              // Never so wide that the empty text field after it (below)
+              // needs a line of its own.
+              className="inline-flex max-w-[calc(100%-2px)] min-w-0 items-center gap-0.5 rounded-sm bg-secondary pl-1.5 font-mono text-xs text-secondary-foreground"
             >
               {editing?.field === key ? (
                 <label className="flex min-w-0 items-center">
@@ -320,9 +328,13 @@ export function LogSearchBox({
                   type="button"
                   title={`${name}: ${value}`}
                   onClick={() => edit({ field: key, draft: value })}
-                  className="min-w-0 truncate py-0.5 text-left"
+                  className="min-w-0 py-0.5 text-left"
                 >
-                  {name}: {display(key, value)}
+                  {/* Cut here, not on the button: a touch layout's hit area
+                      reaches past the button (style.css). */}
+                  <span className="block truncate">
+                    {name}: {display(key, value)}
+                  </span>
                 </button>
               )}
               <button
@@ -365,7 +377,15 @@ export function LogSearchBox({
             }
           }}
           onKeyDown={onTextKeyDown}
-          className="placeholder:text-muted-foreground h-6 min-w-[min(6rem,100%)] flex-1 bg-transparent text-base text-ellipsis outline-none md:text-sm"
+          className={cn(
+            "placeholder:text-muted-foreground h-6 bg-transparent text-base text-ellipsis outline-none md:text-sm",
+            // After a chip there is no placeholder to show, so an empty field
+            // is only a caret wide and stays on the chip's line. It grows with
+            // its text, and takes the next line once that does not fit.
+            chips.length > 0
+              ? "field-sizing-content -mr-1 max-w-full min-w-0.5 flex-auto"
+              : "min-w-[min(6rem,100%)] flex-1",
+          )}
         />
       </div>
       {showMenu ? (

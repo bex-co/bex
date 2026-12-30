@@ -1355,8 +1355,12 @@ describe("SandboxDrawer's Logs frame (w1/m757)", () => {
     const panel = within(dialog).getByRole("status", { name: "Loading logs…" });
     expect(panel.firstElementChild).toHaveStyle({ height: "520px" });
     const toolbar = panel.previousElementSibling!;
-    // Range and level, search, and Maximize with Options.
-    expect(toolbar.children).toHaveLength(4);
+    // Search and range at the ready tab's heights, and Maximize with Options.
+    const [search, range, ...rest] = toolbar.children;
+    expect(rest).toHaveLength(1);
+    for (const el of [search, range]) {
+      expect(el).toHaveClass("h-8", "max-lg:h-11", "pointer-coarse:h-11");
+    }
     expect(
       within(dialog)
         .getAllByRole("tab", { hidden: true })

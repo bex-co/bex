@@ -436,8 +436,10 @@ function DatastoreLogs({
   return (
     <LogThemeFrame className="space-y-4" maximized={explorer.maximized}>
       {/* Render's explorer row: the search, then the range. A phone puts
-          the range first and the search on a row of its own. */}
-      <div className="flex flex-wrap items-center gap-3">
+          the range first and the search on a row of its own. A touch region
+          of its own, as the page is none: the search and the range are as
+          tall as Maximize and Options beside them. */}
+      <div data-touch-region="" className="flex flex-wrap items-center gap-3">
         <LogSearchBox
           key={JSON.stringify([resource, sandbox, searchVersion])}
           filters={queryFilters}
@@ -454,7 +456,6 @@ function DatastoreLogs({
           disabled={!hydrated}
           placeholder={t("logs.searchPlaceholder")}
           className="min-w-56 max-sm:basis-full"
-          heightClassName="min-h-9"
         />
 
         <LogRangeSelect

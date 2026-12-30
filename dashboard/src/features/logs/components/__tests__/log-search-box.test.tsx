@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
+import { applyTouchLayout } from "@/test/touch-layout";
 import { LogSearchBox } from "../log-search-box";
 import { SEARCH_FIELDS, searchFields } from "../../lib/log-search-operators";
 import {
@@ -335,5 +336,66 @@ describe("LogSearchBox chips (w4/m887)", () => {
     );
     expect(onCommit).toHaveBeenCalledWith({ statusCode: "" });
     expect(search()).toHaveFocus();
+  });
+});
+
+// The box is as tall as the controls beside it, its magnifier in line with its
+// text (w3-routine/328). It measured 54px beside 44px ones on a phone, 34
+// beside 32 on a desktop. jsdom has no layout, so these read the rules and
+// classes that size it; the measured heights are in the item's record.
+describe("LogSearchBox's height and magnifier (w3-routine/328)", () => {
+  const box = () => search().parentElement!;
+  const minHeight = (el: Element) => getComputedStyle(el).minHeight;
+
+  it("is the 44px target itself on a touch layout, with 36px fields and chips in it", async () => {
+    applyTouchLayout();
+    render(
+      <div data-touch-region="">
+        <Box initial={{ level: "error" }} />
+      </div>,
+    );
+    expect(minHeight(screen.getByRole("button", { name: "elsewhere" }))).toBe(
+      "44px",
+    );
+    expect(minHeight(box())).toBe("44px");
+    // Its border and padding, 8px, make up the difference.
+    expect(box()).toHaveClass("border", "py-[3px]");
+    const chip = screen.getByRole("button", { name: "level: error" });
+    const remove = screen.getByRole("button", { name: /^Remove/ });
+    for (const el of [search(), chip, remove]) {
+      expect(minHeight(el)).toBe("36px");
+    }
+    await userEvent.click(chip);
+    expect(
+      minHeight(
+        screen.getByRole("textbox", { name: "Value of the level filter" }),
+      ),
+    ).toBe("36px");
+  });
+
+  it("is 32px with a 24px line in it on a desktop", () => {
+    render(<Box />);
+    expect(box()).toHaveClass("min-h-8", "border", "py-[3px]");
+    expect(search()).toHaveClass("h-6");
+  });
+
+  it.each([
+    ["the text", {}],
+    ["the first chip", { level: "error", path: "/api" }],
+  ])("centres the magnifier on its first line, before %s", (_, initial) => {
+    const { container } = render(<Box initial={initial} />);
+    const magnifier = container.querySelector("svg");
+    expect(box().firstElementChild).toBe(magnifier);
+    expect(magnifier).not.toHaveClass("absolute");
+    expect(box()).toHaveClass("flex-wrap", "items-center");
+  });
+
+  it("asks for no line of its own for an empty field after a chip", async () => {
+    render(<Box />);
+    expect(search()).toHaveClass("min-w-[min(6rem,100%)]");
+    await userEvent.click(search());
+    await userEvent.keyboard("level:warn{Enter}");
+    expect(search()).toHaveClass("min-w-0.5", "field-sizing-content");
+    expect(search()).not.toHaveClass("min-w-[min(6rem,100%)]");
   });
 });

@@ -26,6 +26,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { serverRendered } from "@/test/hydration";
 import { uncodedGraphQLError } from "@/test/mocks/apollo";
+import { applyTouchLayout } from "@/test/touch-layout";
 import {
   LOG_READ_FAILURE_TITLE,
   LOG_READ_FAILURES,
@@ -691,6 +692,29 @@ describe("DatastoreLogViewer Live tail range (w3/m537)", () => {
     expect(
       ready.querySelector("[data-log-search]")!.parentElement!.children,
     ).toHaveLength(3);
+  });
+
+  // The search and the range were 36 and 32px beside 44px buttons on a phone.
+  it("keeps the search and the range as tall as the buttons beside them, ready and pending (w3-routine/328)", async () => {
+    const { DatastoreLogsSkeleton } =
+      await import("@/common/components/route-skeletons");
+    applyTouchLayout();
+    const ready = render(
+      <DatastoreLogViewer kind="databases" resource="dpg-example" />,
+    ).container;
+    const search = ready.querySelector("[data-touch-box]")!;
+    expect(search).toHaveClass("min-h-8");
+    const range = ready.querySelector('[role="combobox"]')!;
+    for (const el of [search, range]) {
+      expect(getComputedStyle(el).minHeight).toBe("44px");
+    }
+    const pending = render(<DatastoreLogsSkeleton />).container;
+    const [searchSlot, rangeSlot] = pending.querySelector(
+      '[data-skeleton-region="log-filters"]',
+    )!.children;
+    for (const el of [searchSlot, rangeSlot]) {
+      expect(el).toHaveClass("h-8", "max-lg:h-11", "pointer-coarse:h-11");
+    }
   });
 
   it("picks Live tail from New logs in Live Tail, which tails the tab", async () => {

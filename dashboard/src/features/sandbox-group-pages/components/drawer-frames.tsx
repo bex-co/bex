@@ -6,6 +6,7 @@ import {
 import { SheetHeader } from "@/common/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
 import type { en } from "@/i18n";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
@@ -307,19 +308,23 @@ export function SandboxDrawerSkeleton({
 }
 
 /**
- * The Logs tab's frame (w1/m757): the explorer's toolbar (range, level,
- * search, then Maximize and Options, which a phone puts on the range's row)
- * and the log panel at the height its lines take, status line included.
+ * The Logs tab's frame (w1/m757): the explorer's toolbar (search, range, then
+ * Maximize and Options, which a phone puts on the range's row above the
+ * search) and the log panel at the height its lines take, status line included.
  */
 function SandboxLogsFrame() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Skeleton className="h-8 w-40 max-sm:order-first" />
-        <Skeleton className="h-8 w-40" />
-        <div className="min-w-56 flex-1">
-          <Skeleton className="h-9 w-full" />
-        </div>
+        <Skeleton
+          className={cn(
+            "h-8 min-w-56 flex-1 max-sm:basis-full",
+            TOUCH_TARGET_HEIGHT,
+          )}
+        />
+        <Skeleton
+          className={cn("h-8 w-40 max-sm:order-first", TOUCH_TARGET_HEIGHT)}
+        />
         <div className={DATASTORE_LOG_ACTIONS_CLASS}>
           <Skeleton className={LOG_ICON_BUTTON_CLASS} />
           <Skeleton className={LOG_ICON_BUTTON_CLASS} />
