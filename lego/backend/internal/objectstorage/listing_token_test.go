@@ -177,3 +177,57 @@ func TestListS3TokenPastALongCommonPrefixStillPages(t *testing.T) {
 		}
 	}
 }
+
+// A page that ends on the common prefix one delimiter past the listing
+// prefix — "d/" under prefix "d", "-" under an empty prefix with delimiter
+// "-" — must continue past it. Classifying that marker as a key resumes
+// behind the prefix, so the next page folds the same keys into it again and
+// the listing repeats it forever. A key that equals the prefix itself stays
+// a key: its marker is the prefix, with nothing past it.
+func TestListS3V1MarkerOneDelimiterPastThePrefixContinuesPastIt(t *testing.T) {
+	const ws, bucketID = "tea-list", "obk-list"
+	base := objectstorage.Prefix(ws, bucketID)
+	bucket := store.ObjectBucket{ID: bucketID, WorkspaceID: ws, Region: string(objectstorage.Oregon)}
+	for _, tc := range []struct {
+		prefix, delimiter string
+		keys              []string // client keys
+		want              []string // folded entries, in page order
+	}{
+		{"d", "/", []string{"d/a", "d/b", "da", "e"}, []string{"d/", "da"}},
+		{"", "-", []string{"-b-/", "a"}, []string{"-", "a"}},
+		{"x/", "/", []string{"x/", "x/y"}, []string{"x/", "x/y"}},
+	} {
+		stubKeys := make([]string, len(tc.keys))
+		for i, k := range tc.keys {
+			stubKeys[i] = base + k
+		}
+		svc := objectstorage.NewService(nil, map[objectstorage.Region]objectstorage.Store{objectstorage.Oregon: &delimitedStubStore{keys: stubKeys}})
+		var got []string
+		token := ""
+		for page := 0; page < 10; page++ {
+			res, err := svc.ListS3(context.Background(), ws, bucket, objectstorage.ListRequest{
+				Prefix: tc.prefix, Delimiter: tc.delimiter, MaxKeys: 1, Marker: token,
+			})
+			if err != nil {
+				t.Fatalf("prefix %q delimiter %q page %d: %v", tc.prefix, tc.delimiter, page, err)
+			}
+			for _, o := range res.Objects {
+				got = append(got, o.Key)
+			}
+			got = append(got, res.CommonPrefixes...)
+			if !res.Truncated {
+				break
+			}
+			token = res.NextMarker
+			if token == "" {
+				t.Fatalf("prefix %q delimiter %q page %d truncated with no next marker", tc.prefix, tc.delimiter, page)
+			}
+			if page == 9 {
+				t.Fatalf("prefix %q delimiter %q listing did not terminate in 10 pages, got %v", tc.prefix, tc.delimiter, got)
+			}
+		}
+		if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
+			t.Fatalf("prefix %q delimiter %q listing = %v, want %v", tc.prefix, tc.delimiter, got, tc.want)
+		}
+	}
+}

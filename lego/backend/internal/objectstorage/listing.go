@@ -108,10 +108,14 @@ func startAfter(isPrefix bool, last, delimiter string) (after, skip string) {
 }
 
 // isCommonPrefix reports whether marker is what a delimiter folds keys under prefix into:
-// prefix, one or more characters without the delimiter, then the delimiter.
+// prefix, zero or more characters without the delimiter, then the delimiter. The empty
+// segment (marker one delimiter past the prefix, "d/" under prefix "d") is a common
+// prefix too: a page can end on it, and resuming behind it would fold the same keys
+// into it on every page. A marker equal to the prefix itself carries no delimiter past
+// it and stays a key.
 func isCommonPrefix(marker, prefix, delimiter string) bool {
 	rest, ok := strings.CutPrefix(marker, prefix)
-	if !ok || delimiter == "" || !strings.HasSuffix(rest, delimiter) || len(rest) == len(delimiter) {
+	if !ok || delimiter == "" || !strings.HasSuffix(rest, delimiter) {
 		return false
 	}
 	return !strings.Contains(strings.TrimSuffix(rest, delimiter), delimiter)
@@ -147,8 +151,8 @@ func (s *Service) ListS3(ctx context.Context, workspaceID string, b store.Object
 		after = req.StartAfter
 	default:
 		// V1's marker is a raw client key, as S3 defines it, so nothing is decoded. One that
-		// is a single segment past the prefix and ends in the delimiter is the common prefix
-		// a page ended on; a key that equals the prefix is a key.
+		// is a single segment (possibly empty) past the prefix and ends in the delimiter is
+		// the common prefix a page ended on; a key that equals the prefix is a key.
 		after, skip = startAfter(isCommonPrefix(req.Marker, req.Prefix, req.Delimiter), req.Marker, req.Delimiter)
 	}
 	// The bound admits the max rune startAfter appends past a common prefix:
