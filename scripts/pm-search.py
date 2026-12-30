@@ -61,6 +61,12 @@ NOTE_FILE_RE = re.compile(
     rf"^\.pm/({WORKSTREAM_RE})/(?:(blocked|done)/)?(\d[^/]*)\.md$"
 )
 
+# The line by which an item owns a firing alert (docs/ADR010-observability.md,
+# "Ownership rule"), with nothing else on it:
+#   **Owns alert:** `AlertName`[, `OtherAlert`...]
+OWNS_ALERT_RE = re.compile(r"\s*(?:[-*]\s+)?\*\*Owns alert:\*\*\s+(`\w+`(?:,\s*`\w+`)*)\s*")
+FENCE_RE = re.compile(r"\s*(?:```|~~~)")
+
 
 @dataclass(frozen=True)
 class ItemKey:
@@ -121,6 +127,18 @@ def extract_title(text: str) -> str:
             if title:
                 return title
     return first_nonempty[:120]
+
+
+def owned_alerts(text: str) -> list[str]:
+    """Return the alerts text says its item owns; a line in a code fence is an example."""
+    names: list[str] = []
+    fenced = False
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            fenced = not fenced
+        elif not fenced and (owns := OWNS_ALERT_RE.fullmatch(line)):
+            names += re.findall(r"\w+", owns.group(1))
+    return names
 
 
 def resolves(root: str, rev: str) -> bool:
@@ -331,6 +349,16 @@ def search_board(
                 "title_hits": title_hits,
                 "total_hits": total_hits,
                 "matched_files": sorted(set(matched_paths)),
+                # Finished work owns nothing: neither a done item nor the done
+                # task of an open milestone.
+                "owns_alerts": sorted(
+                    {
+                        name
+                        for p in matched_paths
+                        if "/done/" not in p
+                        for name in owned_alerts(contents.get(p, ""))
+                    }
+                ),
                 "_sort_key": (
                     STATUS_ORDER.index(item.status),
                     -len(matched_terms),

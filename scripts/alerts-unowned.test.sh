@@ -72,6 +72,9 @@ base="$tmp/base"; mkdir -p "$base"
   alert FakeOwnedByOpenItem critical 2026-12-09T00:00:00.000Z "" '{}'
   alert FakeOwnedByBlockedItem warning 2026-12-09T00:00:00.000Z "" '{}'
   alert FakeOnlyInDoneItem warning 2026-12-09T00:00:00.000Z "" '{}'
+  alert FakeOnlyInDoneTask warning 2026-12-09T00:00:00.000Z "" '{}'
+  alert FakeBackgroundOnly warning 2026-12-09T00:00:00.000Z "" '{}'
+  alert FakeOwnedByOpen warning 2026-12-09T00:00:00.000Z "" '{}'
   alert Watchdog none 2026-11-01T00:00:00.000Z "" '{}'
   alert FakeYoungWarning warning 2026-12-13T13:00:00.000Z "" '{}'
   alert FakeTwoInstances warning 2026-12-12T00:00:00.000Z "" '{"namespace":"ns-b"}'
@@ -93,10 +96,18 @@ rules "$base/alerts.json" '{"FakeStockOut": {"for": 120, "labels": {"pool": "end
 } | jq -s . >"$base/silences.json"
 
 board="$tmp/board"
-mkdir -p "$board/.pm/w99/m9001" "$board/.pm/w99/blocked/m9002" "$board/.pm/w99/done"
-printf '# m9001 — Fake open milestone\n\nOwns FakeOwnedByOpenItem and FakeBoardOwnsSilenced.\n' >"$board/.pm/w99/m9001/README.md"
-printf '# m9002 — Fake blocked milestone\n\nWaits on FakeOwnedByBlockedItem.\n' >"$board/.pm/w99/blocked/m9002/README.md"
-printf '# 901 — Fake done note\n\nFixed FakeOnlyInDoneItem.\n' >"$board/.pm/w99/done/901.md"
+mkdir -p "$board/.pm/w99/m9001/done" "$board/.pm/w99/blocked/m9002" "$board/.pm/w99/done"
+# item <path under .pm/w99> <title> <body line> — one board file.
+item() { printf '# %s\n\nWhy: fake.\n\n%s\n' "$2" "$3" >"$board/.pm/w99/$1"; }
+# shellcheck disable=SC2016 # markdown's backticks, not the shell's
+{
+  item m9001/README.md "m9001 — Fake open milestone" '**Owns alert:** `FakeOwnedByOpenItem`, `FakeBoardOwnsSilenced`'
+  item m9001/done/t001.md "Fake done task" '**Owns alert:** `FakeOnlyInDoneTask`'
+  item blocked/m9002/README.md "m9002 — Fake blocked milestone" '- **Owns alert:** `FakeOwnedByBlockedItem`'
+  item done/901.md "901 — Fake done note" '**Owns alert:** `FakeOnlyInDoneItem`'
+  item 902.md "902 — Fake note on what FakeBackgroundOnly misses" \
+    'The fleet-wide `FakeBackgroundOnly` ratio can hide an outage; `FakeOwnedByOpen` cannot.'
+}
 
 # Stubs: kubectl answers only port-forward (public_log.py's cluster reads fail,
 # so PUBLIC_LOG_KEY keys the hashes) and records its pid; curl serves the
@@ -166,11 +177,14 @@ check "active silence naming w9/m1171 owns the alert" not_printed FakeSilencedWi
 check "active silence naming a .pm/w34-routine/012.md path owns the alert" not_printed FakeSilencedWithPath
 check "active silence naming no .pm id does not own the alert" \
   has_line "FakeSilencedNoItem severity=warning instances=1 since=2026-12-09T00:00:00Z labels=- runbook=-"
-check "silence naming no .pm id, but an open item names the alert: owned" not_printed FakeBoardOwnsSilenced
+check "silence naming no .pm id, but an open item owns the alert: owned" not_printed FakeBoardOwnsSilenced
 check "expired silence naming a .pm id does not own the alert" printed FakeExpiredSilence
 check "open board item owns the alert" not_printed FakeOwnedByOpenItem
 check "blocked board item owns the alert" not_printed FakeOwnedByBlockedItem
 check "done board item does not own the alert" printed FakeOnlyInDoneItem
+check "done task of an open milestone does not own the alert" printed FakeOnlyInDoneTask
+check "open item that names the alert only as background does not own it" printed FakeBackgroundOnly
+check "owner of FakeOwnedByOpenItem does not own FakeOwnedByOpen" printed FakeOwnedByOpen
 check "allowlisted Watchdog is not printed" not_printed Watchdog
 check "alert firing for 23h is not considered at the 24h default" not_printed FakeYoungWarning
 check "inhibited alert is left to the alert inhibiting it" not_printed FakeInhibited
@@ -187,11 +201,19 @@ tenant_ok() {
 }
 check "a tenant id in a label is hashed, never printed" tenant_ok
 names_exact() {
-  [ "$(printf '%s\n' "$out" | awk '{ print $1 }' | tr '\n' ' ')" = "FakeDescRunbook FakeExpiredSilence FakeOnlyInDoneItem FakePanic FakeSilencedNoItem FakeStockOut FakeTenantLabel FakeTwoInstances FakeUnownedWarning " ]
+  [ "$(printf '%s\n' "$out" | awk '{ print $1 }' | tr '\n' ' ')" = "FakeBackgroundOnly FakeDescRunbook FakeExpiredSilence FakeOnlyInDoneItem FakeOnlyInDoneTask FakeOwnedByOpen FakePanic FakeSilencedNoItem FakeStockOut FakeTenantLabel FakeTwoInstances FakeUnownedWarning " ]
 }
 check "exactly the unowned alerts are printed, sorted by alertname" names_exact
 check "stderr summarises the classification" \
-  grep -qxF "alerts-unowned: 18 firing for 24h+: 2 owned by a silence, 3 by a board item, 1 allowlisted, 2 ended and only held open, 10 unowned (9 line(s)); 1 firing under 24h not considered" <<<"$err"
+  grep -qxF "alerts-unowned: 21 firing for 24h+: 2 owned by a silence, 3 by a board item, 1 allowlisted, 2 ended and only held open, 13 unowned (12 line(s)); 1 firing under 24h not considered" <<<"$err"
+owners_named() {
+  [ "$(grep -F ' is owned by ' <<<"$err")" = "alerts-unowned: FakeBoardOwnsSilenced is owned by w99/m9001 (board)
+alerts-unowned: FakeOwnedByBlockedItem is owned by w99/m9002 (board)
+alerts-unowned: FakeOwnedByOpenItem is owned by w99/m9001 (board)
+alerts-unowned: FakeSilencedWithItem is owned by w9/m1171 (silence)
+alerts-unowned: FakeSilencedWithPath is owned by w34-routine/012 (silence)" ]
+}
+check "stderr names the item that owns each alert left out" owners_named
 
 run "$base" BEX_ALERTS_UNOWNED_MIN_AGE_HOURS=1
 check "BEX_ALERTS_UNOWNED_MIN_AGE_HOURS=1 considers the 23h alert" \
@@ -218,7 +240,7 @@ jq '(.data.groups[].rules[] | select(.name == "FakeStockOutEnded") | .alerts) = 
 run "$broken"
 check "an alert Prometheus does not list is printed: its condition is unknown" printed FakeStockOutEnded
 mkdir -p "$tmp/no-board"; run "$base" BEX_ALERTS_PM_ROOT="$tmp/no-board"
-check "pm-search failing is unreadable (an unread board would make all unowned)" unreadable "pm-search failed for"
+check "pm-search failing is unreadable (an unread board would make all unowned)" unreadable "pm-search failed: "
 
 owned="$tmp/owned"; mkdir -p "$owned"
 jq '[.[] | select(.labels.alertname | IN("Watchdog", "FakeSilencedWithItem", "FakeOwnedByOpenItem", "FakeYoungWarning"))]' \

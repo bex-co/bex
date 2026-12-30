@@ -11,10 +11,13 @@
 #   1. silence:   one of the silences muting it is active and its comment names
 #                 a .pm item id (w9/m1171, w9/160, w34-routine/012,
 #                 w10/m1181/t002, or a .pm/w9-routine/m1171/README.md path);
-#   2. board:     `scripts/pm-search.py --open-only <alertname>` finds an open
-#                 or blocked item (done items do not own anything). pm-search
-#                 matches substrings, so an item naming FooBarHigh owns FooBar;
+#   2. board:     an open or blocked .pm item says so on a line of its own that
+#                 holds nothing else: **Owns alert:** `<alertname>`, or several
+#                 names with commas between them. An item that only mentions the
+#                 alert does not own it (w9-routine/189), and finished work owns
+#                 nothing. scripts/pm-search.py reads the lines;
 #   3. allowlist: its alertname is owned by design (the table below).
+# When it is not clear that an item owns an alert, the alert is printed.
 #
 # An instance no one owns is left out when its condition has ended and only the
 # rule's `keep_firing_for` still holds it open (w9-routine/188): a refusal that
@@ -30,7 +33,9 @@
 #     labels=<k=v,... of the earliest instance, minus alertname/severity|-> runbook=<ref|->
 # (one line; shown wrapped here). Every line passes through
 # scripts/ops/lib/public_log.py, so no tenant id, node name or IP reaches it.
-# Stderr carries one summary line.
+# Stderr carries one summary line, then one line for each alertname left out
+# because an item owns it, naming the item, so that a reader can reject a wrong
+# owner. Those names and ids are the public repository's own.
 #
 # Alertmanager and Prometheus are read through `kubectl port-forward`, never the
 # API server's service proxy: the apiserver dials Pods from the control-plane
@@ -97,7 +102,7 @@ fi
 
 # epoch: an RFC3339 timestamp (fractional seconds, Z or ±hh:mm) in Unix seconds;
 # anything else is an error, never a silently dropped alert.
-# pmid: whether a text names a .pm item id.
+# pmids: the .pm item ids a text names.
 # shellcheck disable=SC2016 # jq source: its $ is jq's, not the shell's
 JQ_DEFS='
 def epoch:
@@ -109,7 +114,7 @@ def epoch:
       | ($c.t + "Z" | fromdateiso8601)
         - (if $c.s == "+" then 1 else -1 end) * (($c.h | tonumber) * 3600 + ($c.m | tonumber) * 60)
     end;
-def pmid: test("(^|[^A-Za-z0-9])w[0-9]+(-[a-z0-9]+)*/(m[0-9]+|[0-9]{3,})($|[^A-Za-z0-9])");
+def pmids: [scan("(?:^|[^A-Za-z0-9])(w[0-9]+(?:-[a-z0-9]+)*/(?:m[0-9]+|[0-9]{3,}))(?=$|[^A-Za-z0-9])") | .[0]];
 def oneword: tostring | gsub("\\s+"; "_");
 '
 
@@ -158,7 +163,8 @@ read_json Prometheus "$prom_url" "$RULES_PATH" rules.json \
 # Classify every firing instance by the silence and allowlist rules, and what is
 # left by whether it is only held open; the board rule needs pm-search, so it
 # runs below on what is still unowned. An alert is matched by its whole label
-# set, which Prometheus sends to Alertmanager unchanged.
+# set, which Prometheus sends to Alertmanager unchanged. `items` names the .pm
+# items that own the instance.
 allow_json="$(allowlist | awk '{ print $1 }' | jq -R . | jq -sc .)"
 jq -n --slurpfile a "$work/alerts.json" --slurpfile s "$work/silences.json" --slurpfile r "$work/rules.json" \
   --argjson allow "$allow_json" --arg now "$NOW" --argjson minh "$MIN_AGE_HOURS" "$JQ_DEFS"'
@@ -173,6 +179,8 @@ jq -n --slurpfile a "$work/alerts.json" --slurpfile s "$work/silences.json" --sl
        | (.startsAt | epoch) as $start
        | select($now - $start >= $minh * 3600)
        | (.labels.alertname // "-" | oneword) as $name
+       | [(.status.silencedBy // [])[] | $silence[tostring] // {}
+          | select(.status.state == "active") | .comment // "" | tostring | pmids[]] as $items
        | {name: $name, start: $start,
           severity: (.labels.severity // "-" | oneword),
           labels: ([.labels | to_entries[] | select(.key != "alertname" and .key != "severity")]
@@ -185,30 +193,28 @@ jq -n --slurpfile a "$work/alerts.json" --slurpfile s "$work/silences.json" --sl
                             | select(. != "")] | first // "-"
                       end),
           owner: (if any($allow[]; . == $name) then "allowlist"
-                  elif any((.status.silencedBy // [])[];
-                           ($silence[tostring] // {}) | .status.state == "active" and (.comment // "" | tostring | pmid))
-                  then "silence"
+                  elif $items != [] then "silence"
                   elif .labels as $l | any($ended[]; . == $l) then "ended"
-                  else "unowned" end)}]}
+                  else "unowned" end),
+          items: $items}]}
 ' >"$work/classified.json" 2>"$work/jq.err" \
   || unreadable "alerts.json or silences.json is not Alertmanager v2 API output: $(head -1 "$work/jq.err")"
 
 pm_args=(--open-only --json)
 if [ -n "$PM_ROOT" ]; then pm_args+=(--root "$PM_ROOT" --rev WORKTREE); fi
-jq -r '[.considered[] | select(.owner == "unowned" and .name != "-") | .name] | unique[]' \
-  "$work/classified.json" >"$work/candidates"
-board=()
-while IFS= read -r name; do
-  found="$(python3 "$here/pm-search.py" "${pm_args[@]}" "$name" 2>"$work/pm.err")" \
-    || unreadable "pm-search failed for $name: $(head -1 "$work/pm.err")"
-  hits="$(printf '%s' "$found" | jq -r '.counts.open + .counts.blocked | numbers' 2>/dev/null)" || hits=""
-  [[ "$hits" =~ ^[0-9]+$ ]] || unreadable "pm-search answered for $name without open and blocked counts"
-  if [ "$hits" -gt 0 ]; then board+=("$name"); fi
-done <"$work/candidates"
+board='{}' # {"<alertname>": ["<item id>", ...]}
+if jq -e 'any(.considered[]; .owner == "unowned")' "$work/classified.json" >/dev/null; then
+  python3 "$here/pm-search.py" "${pm_args[@]}" "Owns alert:" >"$work/board.json" 2>"$work/pm.err" \
+    || unreadable "pm-search failed: $(head -1 "$work/pm.err")"
+  board="$(jq -c '
+    [.results[] | {id, alert: (.owns_alerts | arrays // error("no owns_alerts"))[]}]
+    | group_by(.alert) | map({key: .[0].alert, value: map(.id)}) | from_entries
+  ' "$work/board.json" 2>/dev/null)" || unreadable "pm-search answered without the alerts each item owns"
+fi
 
-jq --argjson board "$(jq -nc '$ARGS.positional' --args "${board[@]+"${board[@]}"}")" '
-  .considered |= map(.name as $n
-    | if .owner == "unowned" and any($board[]; . == $n) then .owner = "board" else . end)
+jq --argjson board "$board" '
+  .considered |= map($board[.name] as $items
+    | if .owner == "unowned" and $items then .owner = "board" | .items = $items else . end)
 ' "$work/classified.json" >"$work/owned.json"
 
 jq -r '
@@ -227,4 +233,6 @@ jq -r --arg h "$MIN_AGE_HOURS" '
   | ([$c[] | select(.owner == "unowned") | .name] | unique | length) as $names
   | def count($o): [$c[] | select(.owner == $o)] | length;
   "alerts-unowned: \($c | length) firing for \($h)h+: \(count("silence")) owned by a silence, \(count("board")) by a board item, \(count("allowlist")) allowlisted, \(count("ended")) ended and only held open, \(count("unowned")) unowned (\($names) line(s)); \(.firing - ($c | length)) firing under \($h)h not considered"
+  , ([$c[] | select(.owner == "silence" or .owner == "board")] | group_by([.name, .owner])[]
+     | "alerts-unowned: \(.[0].name) is owned by \([.[].items[]] | unique | join(", ")) (\(.[0].owner))")
 ' "$work/owned.json" >&2

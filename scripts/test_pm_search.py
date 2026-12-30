@@ -128,6 +128,38 @@ class PMSearchTest(unittest.TestCase):
         data = json.loads(proc.stdout)
         self.assertEqual([r["id"] for r in data["results"]], ["w6/m793"])
 
+    def test_owns_alerts_only_from_a_line_that_says_so_and_nothing_else(self) -> None:
+        owns = "**Owns alert:**"
+        write(self.root / ".pm/w12/001.md", f"# Owner\n\n{owns} `FakeA`, `FakeB`\n- {owns} `FakeC`\n")
+        write(
+            self.root / ".pm/w12/002.md",
+            "# Mentions only\n\n"
+            f"The line is {owns} `FakeProse`\n"
+            f"{owns} `FakeQualified`, not `FakeOther`\n"
+            f"{owns} FakeUnquoted\n"
+            f"> {owns} `FakeQuoted`\n"
+            f"```markdown\n{owns} `FakeExample`\n```\n",
+        )
+        write(self.root / ".pm/w12/m1/README.md", "# m1 — Milestone\n")
+        write(self.root / ".pm/w12/m1/t002.md", f"# Open task\n\n{owns} `FakeOpenTask`\n")
+        write(self.root / ".pm/w12/m1/done/t001.md", f"# Done task\n\n{owns} `FakeDoneTask`\n")
+        write(self.root / ".pm/w12/done/003.md", f"# Done note\n\n{owns} `FakeDoneNote`\n")
+        git(self.root, "add", ".pm")
+        git(self.root, "commit", "-m", "owners")
+        for rev in ("HEAD", "WORKTREE"):
+            with self.subTest(rev=rev):
+                proc = run_search(self.root, "--rev", rev, "--json", "Owns alert:")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(
+                    {r["id"]: r["owns_alerts"] for r in json.loads(proc.stdout)["results"]},
+                    {
+                        "w12/001": ["FakeA", "FakeB", "FakeC"],
+                        "w12/002": [],
+                        "w12/m1": ["FakeOpenTask"],
+                        "w12/003": [],
+                    },
+                )
+
     def test_worktree_sees_uncommitted_note_and_fallback_when_no_origin(self) -> None:
         write(
             self.root / ".pm/w12/001.md",
