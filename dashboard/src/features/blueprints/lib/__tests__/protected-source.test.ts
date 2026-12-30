@@ -57,6 +57,7 @@ describe("managesProtectedResource", () => {
       managesProtectedResource(
         [{ id: "srv-staging", name: "api", type: "web_service" }, resource],
         environments,
+        [],
       ),
     ).toBe(true);
   });
@@ -72,33 +73,33 @@ describe("managesProtectedResource", () => {
           { id: "srv-prod", name: "mono", type: "build_source" },
         ],
         environments,
+        [],
       ),
     ).toBe(false);
-    expect(managesProtectedResource(null, environments)).toBe(false);
+    expect(managesProtectedResource(null, environments, [])).toBe(false);
   });
 
-  // bex-api's requireSourceAdmin counts a managed environment group a
+  // bex-api's requireSourceAdmin counts a managed environment group that a
   // protected service links (GroupProtectedLink), whatever the group's own
-  // environment: the group runs with its variables there.
-  it("counts an environment group a protected service links", () => {
-    const group = { id: "evg-staging", name: "env", type: "environment_group" };
-    expect(managesProtectedResource([group], environments)).toBe(false);
+  // environment: that service runs with its variables.
+  it.each([
+    ["no service", [], false],
+    ["an unprotected service", ["srv-staging"], false],
+    ["a service in no environment", ["srv-loose"], false],
+    ["a protected service", ["srv-prod"], true],
+    ["services of both kinds", ["srv-staging", "srv-prod"], true],
+  ])("reads an environment group linked to %s", (_, serviceLinks, expected) => {
+    const groups = [{ id: "evg-staging", serviceLinks }];
+    const managed = (id: string) => [
+      { id: "srv-staging", name: "api", type: "web_service" },
+      { id, name: "env", type: "environment_group" },
+    ];
     expect(
-      managesProtectedResource([group], environments, new Map()),
+      managesProtectedResource(managed("evg-staging"), environments, groups),
+    ).toBe(expected);
+    // Another group's links say nothing about this one.
+    expect(
+      managesProtectedResource(managed("evg-other"), environments, groups),
     ).toBe(false);
-    expect(
-      managesProtectedResource(
-        [group],
-        environments,
-        new Map([["evg-staging", ["srv-staging"]]]),
-      ),
-    ).toBe(false);
-    expect(
-      managesProtectedResource(
-        [group],
-        environments,
-        new Map([["evg-staging", ["srv-prod"]]]),
-      ),
-    ).toBe(true);
   });
 });

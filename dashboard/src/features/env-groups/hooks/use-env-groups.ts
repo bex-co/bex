@@ -70,17 +70,22 @@ export interface UseEnvGroupsResult {
  * Reads every environment group in the switcher-selected workspace (w6/m24):
  * skipped until the selection resolves to an id, mirroring useApiKeys/useServices.
  * `poll: false` reads once, for a form that re-reads when its picker opens.
+ * `enabled: false` reads nothing.
  */
 export function useEnvGroups({
   poll = true,
   refresh = false,
-}: { poll?: boolean } & RefreshOption = {}): UseEnvGroupsResult {
+  enabled = true,
+}: {
+  poll?: boolean;
+  enabled?: boolean;
+} & RefreshOption = {}): UseEnvGroupsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
   const { data, loading, error, stale, refetch } = useKeptAnswer(
     useQuery(EnvGroupsDocument, {
       variables: { ownerId: currentWorkspaceId },
-      skip: !resolved,
+      skip: !resolved || !enabled,
       fetchPolicy: listFetchPolicy(refresh),
       errorPolicy: "none",
       pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,

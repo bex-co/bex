@@ -26,10 +26,6 @@ import { settleInFlight } from "@/features/environments/lib/refresh-environments
 export interface WorkspacePlacement {
   projects: ProjectView[];
   environments: EnvironmentView[];
-  /** Environment group id → linked service ids, from the scope index's
-   *  `envGroups`. Optional so hand-built placements may omit it; an omitted
-   *  map reads as no links. */
-  envGroupServiceLinks?: ReadonlyMap<string, readonly string[]>;
 }
 
 /** The placement in an answer, or null while either list is missing: an
@@ -42,9 +38,6 @@ export function mapPlacement(
   return {
     projects: mapProjects(data.projects, ownerId),
     environments: mapEnvironments(data.workspaceEnvironments),
-    envGroupServiceLinks: new Map(
-      (data.envGroups ?? []).map((group) => [group.id, group.serviceLinks]),
-    ),
   };
 }
 

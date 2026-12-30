@@ -215,11 +215,6 @@ export function placementServer() {
           projects: Object.keys(projects).map(projectAnswer),
           workspaceEnvironments:
             Object.keys(environments).map(environmentAnswer),
-          envGroups: Object.entries(envGroups).map(([id, group]) => ({
-            __typename: "EnvGroup",
-            id,
-            serviceLinks: group.serviceLinks,
-          })),
         };
       case "EnvGroups":
         return {
