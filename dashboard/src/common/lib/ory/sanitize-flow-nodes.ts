@@ -1,5 +1,7 @@
 import type { UiNode } from "@ory/client-fetch";
 import { dismissOutcomeUnknown } from "@/common/lib/outcome-unknown-toast";
+import { keepInEntry } from "./flow-in-entry";
+import { isFlow } from "./flow-submit";
 import { readJson, rebuildJson } from "./json-body";
 import { createSignUpCodeFetch } from "./sign-up-code";
 import { createSubmitThrottleFetch } from "./submit-throttle";
@@ -85,7 +87,9 @@ export function createFlowSanitizingFetch(fetchFn: typeof fetch): typeof fetch {
  * a self-service submit with the flow and Render's "Too many attempts"
  * (submit-throttle.ts, w7/m1091), orders sign-up as email, code, password
  * (sign-up-code.ts), and ends a submit nobody answers (submit-unanswered.ts),
- * whose toast on Account Settings goes with the next answer.
+ * whose toast on Account Settings goes with the next answer. A form that waits
+ * for a code comes back when the browser loads the page again
+ * (flow-in-entry.ts).
  */
 export const sanitizedFlowFetch: typeof fetch = createUnansweredSubmitFetch(
   createFlowSanitizingFetch(
@@ -93,5 +97,8 @@ export const sanitizedFlowFetch: typeof fetch = createUnansweredSubmitFetch(
       createSubmitThrottleFetch((input, init) => fetch(input, init)),
     ),
   ),
-  dismissOutcomeUnknown,
+  (kind, answer) => {
+    dismissOutcomeUnknown();
+    if (isFlow(answer)) keepInEntry(kind, answer);
+  },
 );

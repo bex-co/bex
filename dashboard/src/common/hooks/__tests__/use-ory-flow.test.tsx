@@ -103,7 +103,10 @@ describe("useOryFlow", () => {
     const { result } = renderHook(() => useOryFlow("login", undefined));
 
     await waitFor(() => expect(result.current).toBe(flow));
-    expect(mockApi.getLoginFlow).toHaveBeenCalledWith({ id: "stored-1" });
+    expect(mockApi.getLoginFlow).toHaveBeenCalledWith(
+      { id: "stored-1" },
+      undefined,
+    );
     expect(mockApi.createBrowserLoginFlow).not.toHaveBeenCalled();
   });
 

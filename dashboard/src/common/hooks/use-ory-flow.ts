@@ -7,9 +7,16 @@ import type {
   VerificationFlow,
   SettingsFlow,
   FrontendApi,
+  UiText,
 } from "@ory/client-fetch";
 import { createFrontendApi } from "@/common/lib/ory/frontend";
 import { oryErrorInfo } from "@/common/lib/ory/errors";
+import {
+  dropFromEntry,
+  flowInEntry,
+  keepInEntry,
+} from "@/common/lib/ory/flow-in-entry";
+import type { Flow } from "@/common/lib/ory/flow-submit";
 import { KRATOS_PUBLIC_URL } from "@/common/lib/ory/config";
 import { safeNext } from "@/common/lib/safe-next";
 import { EMPTY_LOGIN_SEARCH } from "@/common/lib/auth/auth";
@@ -76,18 +83,50 @@ export function storeOryFlow(kind: keyof OryFlowMap, id: string) {
 /** Call from a flow's onSuccess so the next visit doesn't retry a used-up flow id. */
 export function clearStoredOryFlow(kind: keyof OryFlowMap) {
   writeStoredFlowId(kind, null);
+  dropFromEntry(kind);
+}
+
+/**
+ * Kratos's message on the flow it gives in place of one that is over. Ory
+ * Elements has the same words for each kind: "The interaction expired. Please
+ * try again."
+ */
+const EXPIRED: UiText = {
+  id: 4040001,
+  type: "error",
+  text: "The interaction expired. Please try again.",
+};
+
+function sayExpired<F extends { ui: { messages?: UiText[] } }>(flow: F): F {
+  return { ...flow, ui: { ...flow.ui, messages: [EXPIRED] } };
+}
+
+/**
+ * Whether `flow`, known from the history entry, still belongs on this page: it
+ * is for the app's request that the address names, if any, and Kratos has not
+ * taken its code yet.
+ */
+function goesOn(
+  flow: Pick<Flow, "state" | "oauth2_login_challenge">,
+  loginChallenge: string | undefined,
+): boolean {
+  return (
+    flow.state !== "passed_challenge" &&
+    (!loginChallenge || flow.oauth2_login_challenge === loginChallenge)
+  );
 }
 
 function getFlow<K extends keyof OryFlowMap>(
   api: FrontendApi,
   kind: K,
   id: string,
+  limit: RequestInit | undefined,
 ): Promise<OryFlowMap[K]> {
   const req =
     kind === "login"
-      ? api.getLoginFlow({ id })
+      ? api.getLoginFlow({ id }, limit)
       : kind === "registration"
-        ? api.getRegistrationFlow({ id })
+        ? api.getRegistrationFlow({ id }, limit)
         : kind === "recovery"
           ? api.getRecoveryFlow({ id })
           : kind === "verification"
@@ -117,6 +156,12 @@ type FlowAsk = { returnTo?: string; loginChallenge?: string; aal?: string };
  */
 const CHALLENGE_DEADLINE_MS = 10_000;
 
+/** Kratos stops asking Hydra as soon as the browser hangs up. */
+const challengeLimit = (loginChallenge: string | undefined) =>
+  loginChallenge
+    ? { signal: AbortSignal.timeout(CHALLENGE_DEADLINE_MS) }
+    : undefined;
+
 /** Whether nobody answered: no response in time, or a 5xx, which is how Kratos
  * v26.2.0 says that it got nothing from Hydra. A challenge Hydra does not know,
  * or no longer takes, is a 400. */
@@ -140,10 +185,7 @@ function createFlow<K extends keyof OryFlowMap>(
   kind: K,
   { returnTo, loginChallenge, aal }: FlowAsk,
 ): Promise<OryFlowMap[K] | null> {
-  // Kratos stops asking Hydra as soon as the browser hangs up.
-  const limit = loginChallenge
-    ? { signal: AbortSignal.timeout(CHALLENGE_DEADLINE_MS) }
-    : undefined;
+  const limit = challengeLimit(loginChallenge);
   const req =
     kind === "login"
       ? api.createBrowserLoginFlow({ returnTo, loginChallenge, aal }, limit)
@@ -198,8 +240,12 @@ function bootstrapViaKratos(
  *   sessionStorage, then strip the param with a replace-navigation; the
  *   effect re-runs and loads the flow from storage. One-shot, leaves a
  *   clean URL and an intact back-button.
+ * - The page waits for a code → its history entry knows the flow too, and goes
+ *   on with it when the browser comes back without its sessionStorage, or when
+ *   an app's sign-up is loaded again (flow-in-entry.ts).
  * - Stored/inbound id turns out expired, used, or foreign → silently fall
- *   through to minting a fresh flow. A days-old bookmark just works.
+ *   through to minting a fresh flow. A days-old bookmark just works. Only a page
+ *   that waited for a code says that it expired.
  * - Kratos declines to hand back a flow at all — because the browser's existing
  *   session already answers the question being asked (an OAuth2 login challenge
  *   it can accept outright) → `bootstrapViaKratos` re-asks as a browser, and
@@ -250,12 +296,18 @@ export function useOryFlow<K extends keyof OryFlowMap>(
     // Inbound ?flow= — adopt it, then scrub the URL. The search-param change
     // re-runs this effect, which then loads the id from sessionStorage.
     if (flowIdFromUrl) {
-      writeStoredFlowId(kind, flowIdFromUrl);
+      // Beside a `login_challenge` it is Kratos's replacement for a flow that
+      // was over at a submit. Kratos leaves the app's request out of it, so it
+      // is for this entry alone, where `goesOn` refuses it.
+      if (!loginChallenge) writeStoredFlowId(kind, flowIdFromUrl);
       void navigate({
         to: ".",
         search: (prev: Record<string, unknown>) => ({
           ...prev,
           flow: undefined,
+        }),
+        ...(loginChallenge && {
+          state: { oryFlow: { kind, id: flowIdFromUrl } },
         }),
         replace: true,
       });
@@ -287,18 +339,36 @@ export function useOryFlow<K extends keyof OryFlowMap>(
       // Both a `login_challenge` (an OAuth2 authorization in progress,
       // docs/ADR012-auth.md, w4/m9) and an `aal` step-up bind the flow to *this*
       // visit — to Hydra's request, or to the live session. Neither may resume a
-      // stored flow, and neither is stored: a later ordinary visit must start
-      // its own first-factor flow.
+      // flow stored for the tab, and neither is stored there: a later ordinary
+      // visit must start its own first-factor flow. The history entry is the
+      // visit, so what an app's sign-up left there goes on.
       const bound = Boolean(loginChallenge || aal);
-      const knownId = bound ? null : readStoredFlowId(kind);
+      const stored = bound ? null : readStoredFlowId(kind);
+      const inEntry = aal ? null : flowInEntry(kind);
+      const knownId = stored ?? inEntry;
+      let expired = false;
       if (knownId) {
         try {
-          const existing = await getFlow(api, kind, knownId);
-          if (!cancelled) setFlow(existing);
-          return;
-        } catch {
-          writeStoredFlowId(kind, null); // expired/used/foreign — mint fresh
+          const existing = await getFlow(
+            api,
+            kind,
+            knownId,
+            challengeLimit(loginChallenge),
+          );
+          if (stored || goesOn(existing, loginChallenge)) {
+            keepInEntry(kind, existing);
+            if (!cancelled) setFlow(existing);
+            return;
+          }
+        } catch (err) {
+          if (loginChallenge && isUnanswered(err)) {
+            if (!cancelled) setFlow("unavailable");
+            return;
+          }
         }
+        clearStoredOryFlow(kind); // expired/used/foreign — mint fresh
+        // The person was in the middle of it, so the new form says why.
+        expired = knownId === inEntry;
       }
 
       try {
@@ -365,7 +435,7 @@ export function useOryFlow<K extends keyof OryFlowMap>(
           return;
         }
         if (!bound) writeStoredFlowId(kind, fresh.id);
-        setFlow(fresh);
+        setFlow(expired ? sayExpired(fresh) : fresh);
       } catch (err) {
         // What is not handled inline: a *retry* failed, or nobody answered.
         if (cancelled) return;
