@@ -368,6 +368,31 @@ class RequestLogAttributionTest(unittest.TestCase):
             self.assertEqual(labels["app"], app)
             self.assertNotIn("edge_refusal", labels)
 
+    def test_status_and_method_labels_are_a_fixed_set(self):
+        # Whatever code an app answers and whatever method it is asked with,
+        # every line ships with its own of both and labels one of the listed
+        # values (lego/backend/internal/core/requestlabels.go, which
+        # TestShipperRequestLabelsAreTheFixedSet holds the pipeline to).
+        listed_methods = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+        methods = listed_methods + ("PROPFIND", "MKCOL", "VERSION-CONTROL", "get")
+        cases = [(status, methods[status % len(methods)]) for status in (0, *range(100, 1000))]
+        cases += [(status, method) for status in (200, 418) for method in methods]
+        lines = [json.dumps({"RequestMethod": method, "RequestHost": "web.onbex.co", "RequestPath": f"/{i}", "DownstreamStatus": status,
+                             "ServiceName": "default-web-8080@kubernetes"}) for i, (status, method) in enumerate(cases)]
+        actual, output = run_pipeline(self, "request_logs", lines, "request", 'job = "traefik"')
+        self.assertEqual(set(actual), set(lines), "lost or changed request lines")
+        own = {}
+        for line, labels in actual.items():
+            fields = json.loads(line)
+            status, method = str(fields["DownstreamStatus"]), fields["RequestMethod"]
+            with self.subTest(status=status, method=method):
+                self.assertIn(labels["status"], (status, status[0] + "xx"))
+                self.assertEqual(labels["method"], method if method in listed_methods else "other")
+                self.assertEqual(labels["level"], {"5": "error", "4": "warning"}.get(status[0], "info"))
+            own.setdefault(labels["status"], set()).add(status)
+        self.assertEqual(len(own), 38, sorted(own))
+        self.assertEqual({label for label, codes in own.items() if codes != {label}}, {f"{n}xx" for n in range(1, 10)})
+
 
 class AppLogLevelsTest(unittest.TestCase):
     def test_out_of_order_cri_lines_all_ship_with_write_timestamps(self):

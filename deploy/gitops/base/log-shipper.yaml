@@ -36,9 +36,12 @@
 # CARDINALITY BUDGET (docs/ADR010-observability.md § Log labels) — a label is a
 # Loki stream, so only BOUNDED fields become labels:
 #   labels:    namespace, app or database or service (platform), type, pod,
-#              container, level (≤9), method (≤8), status (≤~15)
+#              container, level (≤9), method (8), status (38)
 #   line-only: path, host  — unbounded per request; filtered at query time with
 #              LogQL's `| json` over the access line, never promoted to a label.
+#              So are a request's own method and status code where the label is
+#              `other` or a class (`4xx`): both labels take a value from a fixed
+#              set (lego/backend/internal/core/requestlabels.go).
 #              Platform request retention keys off RequestHost in a stage, then
 #              stamps a BOUNDED fixed `service` label from the closed allowlist
 #              vocabulary (dashboard|bex-api|hydra|kratos|grafana) — never `host=…`.
@@ -46,7 +49,7 @@
 # info, as Render labels request lines, w4/584): a function of status, so it
 # adds no streams. A build stream's level is always `info`, as Render labels
 # build lines (w4/833), so it adds none either.
-# Worst case ≈ replicas×levels + methods×statuses streams per App (low hundreds);
+# Worst case: replicas×levels + 8 methods × 38 statuses (304) streams per App;
 # typically under 20. Raising `path` to a label would be a cardinality incident.
 #
 # Shipper choice — Grafana Alloy, not Promtail: Promtail reached end-of-life
@@ -1612,13 +1615,35 @@ spec:
                   template = "{{ "{{" }} if eq .status_class \"5\" {{ "}}" }}error{{ "{{" }} else if eq .status_class \"4\" {{ "}}" }}warning{{ "{{" }} else {{ "}}" }}info{{ "{{" }} end {{ "}}" }}"
                 }
 
+                // `status` and `method` take a value from a fixed set
+                // (lego/backend/internal/core/requestlabels.go): a listed code or
+                // method labels a line as it is, any other by the code's class
+                // (`4xx`) or as `other`. The line keeps its own, and bex-api
+                // reads it there.
+                stage.regex {
+                  source     = "status"
+                  expression = "^(?P<listed_status>0|101|200|201|202|204|206|301|302|303|304|307|308|400|401|403|404|405|409|410|413|415|422|429|499|500|502|503|504)$"
+                }
+                stage.template {
+                  source   = "status_label"
+                  template = "{{ "{{" }} if .listed_status {{ "}}" }}{{ "{{" }} .listed_status {{ "}}" }}{{ "{{" }} else if .status_class {{ "}}" }}{{ "{{" }} .status_class {{ "}}" }}xx{{ "{{" }} end {{ "}}" }}"
+                }
+                stage.regex {
+                  source     = "method"
+                  expression = "^(?P<listed_method>GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$"
+                }
+                stage.template {
+                  source   = "method_label"
+                  template = "{{ "{{" }} if .listed_method {{ "}}" }}{{ "{{" }} .listed_method {{ "}}" }}{{ "{{" }} else {{ "}}" }}other{{ "{{" }} end {{ "}}" }}"
+                }
+
                 stage.labels {
                   values = {
                     namespace = "namespace",
                     app       = "app",
                     service   = "platform_service",
-                    method    = "method",
-                    status    = "status",
+                    method    = "method_label",
+                    status    = "status_label",
                     level     = "request_level",
                   }
                 }

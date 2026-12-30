@@ -43,15 +43,23 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"text/template"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// shipperServiceNameRegex reads log-shipper.yaml, extracts the Traefik
-// access-log ServiceName regex (the only `expression =` line that parses an
-// `@kubernetes` service name), un-escapes the River string, and compiles it.
+// shipperServiceNameRegex is the Traefik access-log ServiceName regex (the only
+// `expression =` line that parses an `@kubernetes` service name).
 func shipperServiceNameRegex(t *testing.T) *regexp.Regexp {
+	return shipperRegex(t, "@kubernetes")
+}
+
+// shipperRegex reads log-shipper.yaml, extracts the first `expression =` line
+// that holds marker, un-escapes the River string, and compiles it.
+func shipperRegex(t *testing.T, marker string) *regexp.Regexp {
 	t.Helper()
 	path := findRepoFile(t, filepath.Join("deploy", "gitops", "base", "log-shipper.yaml"))
 	data, err := os.ReadFile(path)
@@ -61,19 +69,19 @@ func shipperServiceNameRegex(t *testing.T) *regexp.Regexp {
 	var exprLine string
 	for _, line := range strings.Split(string(data), "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "expression =") && strings.Contains(trimmed, "@kubernetes") {
+		if strings.HasPrefix(trimmed, "expression =") && strings.Contains(trimmed, marker) {
 			exprLine = trimmed
 			break
 		}
 	}
 	if exprLine == "" {
-		t.Fatal("could not find the Traefik ServiceName `expression =` line in log-shipper.yaml")
+		t.Fatalf("could not find the `expression =` line holding %q in log-shipper.yaml", marker)
 	}
 	// A stray Helm double-brace action inside this line would break the whole
 	// ConfigMap render (see the HELM TPL ESCAPING note in the file); the regex
 	// is plain and must carry none.
 	if strings.Contains(exprLine, "{{") || strings.Contains(exprLine, "}}") {
-		t.Fatalf("ServiceName regex line carries a raw Helm double-brace, which breaks chart render: %s", exprLine)
+		t.Fatalf("the regex line carries a raw Helm double-brace, which breaks chart render: %s", exprLine)
 	}
 	// Pull the double-quoted River string and undo River's `\\` escaping so RE2
 	// sees the real pattern (`\\d` in the source is the regex `\d`).
@@ -85,7 +93,7 @@ func shipperServiceNameRegex(t *testing.T) *regexp.Regexp {
 	pattern := strings.ReplaceAll(exprLine[first+1:last], `\\`, `\`)
 	re, err := regexp.Compile(pattern)
 	if err != nil {
-		t.Fatalf("shipper ServiceName regex does not compile as RE2 (%q): %v", pattern, err)
+		t.Fatalf("shipper regex does not compile as RE2 (%q): %v", pattern, err)
 	}
 	return re
 }
@@ -519,6 +527,38 @@ func TestShipperLabelsRequestLinesWithTheirLevel(t *testing.T) {
 		// The stage.regex before it extracts the first digit as status_class.
 		if got, want := renderStage(t, tmpl, map[string]string{"status_class": status[:1]}), statusLevel(status); got != want {
 			t.Errorf("status %s: shipper level %q, read level %q", status, got, want)
+		}
+	}
+}
+
+// TestShipperRequestLabelsAreTheFixedSet holds the request pipeline's `status`
+// and `method` labels to core's vocabulary, by which bex-api decides where a
+// line's own code or method must be read from the line.
+func TestShipperRequestLabelsAreTheFixedSet(t *testing.T) {
+	class, listed := shipperRegex(t, "?P<status_class>"), shipperRegex(t, "?P<listed_status>")
+	status, method := shipperPipelineTemplate(t, "status_label"), shipperPipelineTemplate(t, "method_label")
+	// group is what a stage.regex extracts of value: its one group, or nothing.
+	group := func(re *regexp.Regexp, value string) string {
+		if m := re.FindStringSubmatch(value); m != nil {
+			return m[1]
+		}
+		return ""
+	}
+	codes := []string{"0"}
+	for code := 100; code <= 999; code++ {
+		codes = append(codes, strconv.Itoa(code))
+	}
+	for _, code := range codes {
+		got := renderStage(t, status, map[string]string{"status_class": group(class, code), "listed_status": group(listed, code)})
+		if want := core.RequestStatusLabel(code); got != want {
+			t.Errorf("the shipper labels code %s %q, and core reads it as %q", code, got, want)
+		}
+	}
+	methods := shipperRegex(t, "?P<listed_method>")
+	for _, m := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "PROPFIND", "VERSION-CONTROL", "get", "XGET", "GETX"} {
+		got := renderStage(t, method, map[string]string{"listed_method": group(methods, m)})
+		if want := core.RequestMethodLabel(m); got != want {
+			t.Errorf("the shipper labels method %s %q, and core reads it as %q", m, got, want)
 		}
 	}
 }
