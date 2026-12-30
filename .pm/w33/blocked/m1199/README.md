@@ -1,6 +1,6 @@
 # w33 · m1199 — A platform deploy rolls bex-api, the SSH gateway and the dashboard once each, in the order the release needs
 
-**Worker:** worker33 **Goal:** a deploy replaces each control-plane component once, and no new gateway pod serves before its release's migrations and grants. **Status:** todo (t001 to t005, t007, t008 and t010 done; t006 reads the order again in deploys that carry t010)
+**Worker:** worker33 **Goal:** a deploy replaces each control-plane component once, and no new gateway pod serves before its release's migrations and grants. **Status:** blocked (t001 to t005, t007, t008 and t010 done; t006 waits for production's pin to carry `a509aba0c9` and for 24 hours of deploys after it)
 
 ## Tasks (in order)
 
@@ -47,13 +47,14 @@ The gate had cleared: production's pin `6bf2db0d4fd7` carries `9989cf33ae`. The 
 | `e8d740059970` | 52524032856 | 1, 1, 1 | 0472, 0473 | 13:20:36.1 | 13:20:39.0 to 13:20:40.1 | yes |
 | `6bf2db0d4fd7` | 52595412977 | 1, 1, 1 | 0474 | 19:51:07.3 | 19:51:08 | yes |
 
-- **Point 1 holds.** All three images moved in each deploy, and each made one ReplicaSet. All three run logs say `not restarted` for the operator, bex-api, the gateway and the dashboard. Two more ReplicaSets in the window came from config commits, by the difference between the templates: the gateway's at 03:12:53Z (connection and memory limits) and bex-api's at 08:55:04Z (`BEX_ACME_DELEGATION_ZONE`). That confirms what [w33/042](../done/042.md) saw.
+- **Point 1 holds.** All three images moved in each deploy, and each made one ReplicaSet. All three run logs say `not restarted` for the operator, bex-api, the gateway and the dashboard. Two more ReplicaSets in the window came from config commits, by the difference between the templates: the gateway's at 03:12:53Z (connection and memory limits) and bex-api's at 08:55:04Z (`BEX_ACME_DELEGATION_ZONE`). That confirms what [w33/042](../../done/042.md) saw.
 - **Point 2 does not hold.** In the first of the three deploys a new gateway was Ready seconds before its release's migration ran. t004 made the gateway wait for tables and privileges, and a migration that adds a column to an existing table changes neither. Nothing failed: the gateway's queries do not name that column, and its logs hold no SQLSTATE 42xxx in the window. They can name such a column, though: 15 migrations of December 2026 added one to a table the gateway uses, and two of them (0457, 0461) columns that `GetAgentSession`, which the gateway calls, reads. t010 closes this.
+- **One more deploy, watched as it rolled,** after the window and still without t010: pin `bb57edb6331b`, run 52658469245, migrations 0475 and 0476. One ReplicaSet each, `not restarted` for all four, and in order: bex-api was past its migrations at 02:23:27.4 and the first new gateway was Ready at 02:23:34. So without t010 the order is a race that most deploys win.
 - **How each value was read:**
   - ReplicaSets: taken, from the objects themselves, which production still had. Prometheus gives the same count for the window: 4, 4 and 3.
   - `not restarted`: taken, from the run logs.
   - Gateway Ready: taken for the last deploy only. The older pods are gone, so for the other two it is inferred: after the new pod's `listening` line and before the old pod's `terminated` line, since the Deployment ends no old pod before a new one is Ready.
-  - Migrations: inferred for all three. bex-api does not log them; its first line comes after them, less than 2 s after them where its image was already on the node. When its container started in the first deploy is lost.
+  - Migrations: inferred for all three. bex-api does not log them; its first line comes after them, and in the watched deploy less than a second after its container started. When its container started in the first deploy is lost.
   - Grants: nothing to read. None of the three releases adds one, and no gateway logged that it waited.
 
 ## Evidence (production, 2026-12-21 to 2026-12-28)
@@ -69,8 +70,8 @@ The gate had cleared: production's pin `6bf2db0d4fd7` carries `9989cf33ae`. The 
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm simplification and quality, performance improvement` 2026-12-27, item 1, checked and reshaped by an independent verifier. The verifier added t002 and t006 and replaced t004's design. [w5/196](../../w5/done/196.md) fixed the same restart for the operator (`2a4e2f4a28`) and left bex-api out. [w8-routine/446](../../w8-routine/done/446.md) named one roll per deploy as a follow-up.
-- **Goal linkage:** the control plane every surface runs on stays up through a release ([ADR008](../../../docs/ADR008-vision.md)); the deploy path loses three special cases.
+- **Source:** `/pm-brainstorm simplification and quality, performance improvement` 2026-12-27, item 1, checked and reshaped by an independent verifier. The verifier added t002 and t006 and replaced t004's design. [w5/196](../../../w5/done/196.md) fixed the same restart for the operator (`2a4e2f4a28`) and left bex-api out. [w8-routine/446](../../../w8-routine/done/446.md) named one roll per deploy as a follow-up.
+- **Goal linkage:** the control plane every surface runs on stays up through a release ([ADR008](../../../../docs/ADR008-vision.md)); the deploy path loses three special cases.
 - **Expected outcome:** about 110 fewer rolls a week, roughly 80 s off a deploy job of 7.5 to 12.5 minutes, and a release that adds a gateway table can no longer block itself.
 - **Why now:** deploys run about four times a day, and the next release that adds a gateway grant would meet the deadlock t004 describes.
 - **Limits, said plainly:** customers see almost nothing today. Seven days of deploys held 16 bex-api `503`s, none of them in the last deploy, and open sessions already drain for an hour. The value is a correct order and a simpler deploy.
