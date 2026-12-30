@@ -1041,6 +1041,13 @@ func (s *Service) requestFiltersInPlan(ctx context.Context, workspace string, q 
 	return q.withoutHost(), none, nil
 }
 
+// namesPath reports whether a request read filters by path: Render's REST then
+// answers from another store, by host alone and in milliseconds (read live
+// 2026-12-28 and 2026-12-30, w6/503).
+func (q MetricQuery) namesPath() bool {
+	return len(q.Paths) > 0
+}
+
 // dropPointsBefore removes the points timestamped before an App's creation and
 // the series left with none, so a read that starts before the App existed
 // reports only what the App itself produced while the grid stays on the

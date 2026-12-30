@@ -21,6 +21,8 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -53,7 +55,7 @@ func (q MetricQuery) isPlainRequestRead() bool {
 // plainBreakdowns are the breakdowns a plain read answers, finest first. With
 // a path filter Render's is by host alone.
 func (q MetricQuery) plainBreakdowns() []string {
-	if len(q.Paths) > 0 {
+	if q.namesPath() {
 		return []string{groupByHost}
 	}
 	return []string{groupByStatusHost, groupByStatus}
@@ -77,8 +79,8 @@ func (s *Service) restServiceSeries(ctx context.Context, q MetricQuery) ([]Metri
 	return q.inREST(s.MetricsWithQuantiles(ctx, q))
 }
 
-// inREST is a read's series, if it did not fail, in REST's order and label
-// names.
+// inREST is a read's series, if it did not fail, in REST's order, label names
+// and unit.
 func (q MetricQuery) inREST(series []QuantileSeries, err error) ([]MetricSeries, error) {
 	if err != nil {
 		return nil, err
@@ -89,8 +91,25 @@ func (q MetricQuery) inREST(series []QuantileSeries, err error) ([]MetricSeries,
 	}
 	for i := range ordered {
 		ordered[i] = restStatusCode(ordered[i])
+		if q.Metric == MetricHTTPLatency && q.namesPath() {
+			ordered[i] = inMilliseconds(ordered[i])
+		}
 	}
 	return ordered, nil
+}
+
+// unitMilliseconds is the unit of a REST http-latency read that names a path.
+const unitMilliseconds = "milliseconds"
+
+// inMilliseconds is a series of seconds in milliseconds, to the nanosecond the
+// request log holds. Its points are not shared with s's.
+func inMilliseconds(s MetricSeries) MetricSeries {
+	s.Unit = unitMilliseconds
+	s.Points = slices.Clone(s.Points)
+	for i, p := range s.Points {
+		s.Points[i].Value = math.Round(p.Value*1e9) / 1e6
+	}
+	return s
 }
 
 func countPoints(series []MetricSeries) int {

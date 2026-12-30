@@ -59,7 +59,7 @@ type getMetricsArgs struct {
 	// HTTPHost/HTTPPath are Render's spellings; Host/Path are legacy bex aliases.
 	HTTPHost string `json:"httpHost,omitempty" jsonschema:"filter http_requests/http_latency to one request Host — Render's MCP spelling; read from the request logs. Needs the Pro plan: below it http_requests answers no series. Other metric types in the same call are read unfiltered"`
 	Host     string `json:"host,omitempty" jsonschema:"legacy bex alias of httpHost; ignored when httpHost is also set"`
-	HTTPPath string `json:"httpPath,omitempty" jsonschema:"filter http_requests/http_latency to one request Path (supports * wildcards such as /api/*) — Render's MCP spelling; read from the request logs. Needs the Pro plan: below it http_requests answers no series. Other metric types in the same call are read unfiltered"`
+	HTTPPath string `json:"httpPath,omitempty" jsonschema:"filter http_requests/http_latency to one request Path (supports * wildcards such as /api/*) — Render's MCP spelling; read from the request logs. http_latency is then in milliseconds instead of seconds, as each series' unit says. Needs the Pro plan: below it http_requests answers no series. Other metric types in the same call are read unfiltered"`
 	Path     string `json:"path,omitempty" jsonschema:"legacy bex alias of httpPath; ignored when httpPath is also set"`
 	// CPUUsageAggregationMethod is REST's aggregationMethod on the cpu read,
 	// which Render's own MCP server sends it to when the call names one

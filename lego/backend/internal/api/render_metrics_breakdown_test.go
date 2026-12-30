@@ -35,8 +35,17 @@ import (
 
 // requestLine is one request a fake request log holds.
 type requestLine struct {
-	host, code string
-	seconds    float64
+	host, code, path string
+	seconds          float64
+}
+
+// filterKeeps reports whether a request filter keeps value: one of its values,
+// or a `*` ending one, or none named.
+func filterKeeps(filter []string, value string) bool {
+	return len(filter) == 0 || slices.ContainsFunc(filter, func(f string) bool {
+		prefix, wildcard := strings.CutSuffix(f, "*")
+		return f == value || wildcard && strings.HasPrefix(value, prefix)
+	})
 }
 
 // requestLogOf answers request reads over each service's lines, by App name,
@@ -47,7 +56,7 @@ func requestLogOf(at time.Time, lines map[string][]requestLine) metrics.RequestM
 		type group struct{ code, host, bucket string }
 		groups := map[group][]float64{}
 		for _, l := range lines[req.App] {
-			if len(req.StatusCodes) > 0 && !slices.Contains(req.StatusCodes, l.code) {
+			if !filterKeeps(req.StatusCodes, l.code) || !filterKeeps(req.Hosts, l.host) || !filterKeeps(req.Paths, l.path) {
 				continue
 			}
 			var g group
@@ -85,20 +94,24 @@ func requestLogOf(at time.Time, lines map[string][]requestLine) metrics.RequestM
 // without aggregateBy, read live 2026-12-28 with the reference account's
 // Render CLI login, read-only: with none, a series for each host and status
 // code, labelled with both and the resource; a breakdown, what it names alone,
-// two services' lines together. A path filter leaves the host alone. A Hobby
+// two services' lines together. A path filter leaves the host alone, and
+// http-latency in milliseconds (read live 2026-12-30, w6/503). A Hobby
 // workspace's requests name no host or path (read live 2026-12-30, w6/502): a
 // breakdown by host is by its other value alone, no filter keeps one but a
 // blank host, and http-latency is refused.
+//
+// Beside a path Render answers no request to a statusCode or host that some
+// have. bex answers those that match both (ADR018 § Metrics).
 func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 	const web, other = "srv-aaaaaaaaaaaaaaaaaaaa", "srv-bbbbbbbbbbbbbbbbbbbb"
 	now := currentHour()
 	webApp, otherApp := tenantWebApp("tea-a", web, "web"), tenantWebApp("tea-a", other, "other")
 	lines := map[string][]requestLine{
 		webApp.Name: {
-			{"web.example.com", "200", 1}, {"web.example.com", "200", 1}, {"web.example.com", "200", 1},
-			{"web.example.com", "503", 4}, {"www.example.com", "200", 1}, {"www.example.com", "301", 1},
+			{"web.example.com", "200", "/", 1}, {"web.example.com", "200", "/", 1}, {"web.example.com", "200", "/api/users", 1},
+			{"web.example.com", "503", "/api/users", 4}, {"www.example.com", "200", "/", 1}, {"www.example.com", "301", "/old", 1},
 		},
-		otherApp.Name: {{"other.example.com", "200", 4}, {"other.example.com", "200", 4}, {"other.example.com", "200", 4}, {"other.example.com", "200", 4}, {"other.example.com", "200", 4}},
+		otherApp.Name: {{"other.example.com", "200", "/", 4}, {"other.example.com", "200", "/", 4}, {"other.example.com", "200", "/", 4}, {"other.example.com", "200", "/", 4}, {"other.example.com", "200", "/", 4}},
 	}
 	requestLog := requestLogOf(now.Add(-10*time.Minute), lines)
 	counter := func(ctx context.Context, req metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
@@ -116,9 +129,11 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 	}
 	type renderSeries []struct {
 		Labels []struct{ Field, Value string }
+		Unit   string
 		Values []struct{ Value float64 }
 	}
-	// render is each series as "field=value … = its one value", sorted.
+	// render is each series as "field=value … = its one value", with ms after
+	// one in milliseconds, sorted.
 	render := func(series renderSeries) string {
 		var out []string
 		for _, s := range series {
@@ -127,7 +142,11 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 				labels = append(labels, l.Field+"="+l.Value)
 			}
 			slices.Sort(labels)
-			out = append(out, fmt.Sprintf("%s = %.3g", strings.Join(labels, " "), s.Values[0].Value))
+			value := fmt.Sprintf("%.4g", s.Values[0].Value)
+			if s.Unit == "milliseconds" {
+				value += "ms"
+			}
+			out = append(out, strings.Join(labels, " ")+" = "+value)
 		}
 		slices.Sort(out)
 		return strings.Join(out, "\n")
@@ -167,6 +186,7 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 	byStatus := []string{"statusCode=200 = 4", "statusCode=301 = 1", "statusCode=503 = 1"}
 	total := []string{" = 6"}
 	byHost := []string{"host=web.example.com = 4", "host=www.example.com = 2"}
+	webOnly, wwwOnly := "host=web.example.com resource="+web, "host=www.example.com resource="+web
 	for _, tc := range []struct {
 		name string
 		h    http.Handler
@@ -180,7 +200,12 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		{"by both", pro, "http-requests?aggregateBy=host&aggregateBy=statusCode&resource=" + web, []string{
 			"host=web.example.com statusCode=200 = 3", "host=web.example.com statusCode=503 = 1", "host=www.example.com statusCode=200 = 1", "host=www.example.com statusCode=301 = 1",
 		}},
-		{"plain with a path", pro, "http-requests?path=/&resource=" + web, []string{"host=web.example.com resource=" + web + " = 4", "host=www.example.com resource=" + web + " = 2"}},
+		{"plain with a path", pro, "http-requests?path=/&resource=" + web, []string{webOnly + " = 2", wwwOnly + " = 1"}},
+		{"plain with a * path", pro, "http-requests?path=/api/*&resource=" + web, []string{webOnly + " = 2"}},
+		{"by status code with a path", pro, "http-requests?path=/api/*&aggregateBy=statusCode&resource=" + web, []string{"statusCode=200 = 1", "statusCode=503 = 1"}},
+		{"with a path and a status code", pro, "http-requests?path=/api/*&statusCode=503&resource=" + web, []string{webOnly + " = 1"}},
+		{"with a path and a host", pro, "http-requests?path=/&host=www.example.com&resource=" + web, []string{wwwOnly + " = 1"}},
+		{"with a path, a host and a status code", pro, "http-requests?path=/*&host=www.example.com&statusCode=301&resource=" + web, []string{wwwOnly + " = 1"}},
 		{"plain below Pro", hobby, "http-requests?resource=" + web, hostless},
 		{"by status code below Pro", hobby, "http-requests?aggregateBy=statusCode&resource=" + web, byStatus},
 		{"by host below Pro", hobby, "http-requests?aggregateBy=host&resource=" + web, total},
@@ -213,8 +238,16 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		// The median of web's four 1 s and other's five 4 s responses, not one of
 		// each: the lines per latency bucket put it in the 4 s one's middle.
 		{"latency by status code of two", pro, "http-latency?quantile=0.5&aggregateBy=statusCode&resource=" + web + "&resource=" + other, []string{
-			"statusCode=200 = 3.42", "statusCode=301 = 0.917", "statusCode=503 = 3.67",
+			"statusCode=200 = 3.422", "statusCode=301 = 0.917", "statusCode=503 = 3.668",
 		}},
+		{"latency with a path", pro, "http-latency?quantile=0.5&path=/api/*&resource=" + web, []string{webOnly + " = 1000ms"}},
+		{"latency with a path by status code", pro, "http-latency?quantile=0.5&path=/api/*&aggregateBy=statusCode&resource=" + web, []string{"statusCode=200 = 1000ms", "statusCode=503 = 4000ms"}},
+		{"latency with a path and a status code", pro, "http-latency?quantile=0.5&path=/api/*&statusCode=503&resource=" + web, []string{webOnly + " = 4000ms"}},
+		{"latency with a path, one quantile twice", pro, "http-latency?quantile=0.5&quantile=0.5&path=/old&resource=" + web, []string{wwwOnly + " = 1000ms", wwwOnly + " = 1000ms"}},
+		{"latency with a path by status code of two", pro, "http-latency?quantile=0.5&path=/*&aggregateBy=statusCode&resource=" + web + "&resource=" + other, []string{
+			"statusCode=200 = 3422ms", "statusCode=301 = 917ms", "statusCode=503 = 3668ms",
+		}},
+		{"latency with a host", pro, "http-latency?quantile=0.5&host=www.example.com&statusCode=200&resource=" + web, []string{wwwOnly + " statusCode=200 = 1"}},
 	} {
 		check(tc.name+": GET "+tc.read, onREST(tc.h, tc.read), tc.want...)
 	}
@@ -244,6 +277,7 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}}, plain},
 		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "statusCode"}, byStatus},
 		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}, byHost},
+		{proServer, map[string]any{"metricTypes": []string{"http_latency"}, "httpLatencyQuantile": 0.5, "httpPath": "/api/*"}, []string{webOnly + " = 1000ms"}},
 		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}}, hostless},
 		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}, total},
 		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}, "httpHost": "web.example.com"}, nil},
@@ -258,14 +292,15 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		check(fmt.Sprintf("get_metrics %v", tc.args), render(got.Metrics[0].Data), tc.want...)
 	}
 
-	// GraphQL, which the dashboard's charts read, keeps the service's total and
-	// a breakdown's resource.
+	// GraphQL, which the dashboard's charts read, keeps the service's total, a
+	// breakdown's resource and seconds.
 	for query, want := range map[string][]string{
-		`name: "HTTP_REQUESTS"`:                               {"RESOURCE=" + web + " = 6"},
-		`name: "HTTP_REQUESTS", aggregateBy: ["STATUS_CODE"]`: {"RESOURCE=" + web + " STATUS_CODE=200 = 4", "RESOURCE=" + web + " STATUS_CODE=301 = 1", "RESOURCE=" + web + " STATUS_CODE=503 = 1"},
-		`name: "HTTP_LATENCY", parameters: [{quantile: 0.5}]`: {"RESOURCE=" + web + " = 1"},
+		`name: "HTTP_REQUESTS", filters: [%s]`:                                                                    {"RESOURCE=" + web + " = 6"},
+		`name: "HTTP_REQUESTS", aggregateBy: ["STATUS_CODE"], filters: [%s]`:                                      {"RESOURCE=" + web + " STATUS_CODE=200 = 4", "RESOURCE=" + web + " STATUS_CODE=301 = 1", "RESOURCE=" + web + " STATUS_CODE=503 = 1"},
+		`name: "HTTP_LATENCY", parameters: [{quantile: 0.5}], filters: [%s]`:                                      {"RESOURCE=" + web + " = 1"},
+		`name: "HTTP_LATENCY", parameters: [{quantile: 0.5}], filters: [%s, {field: "PATH", values: ["/api/*"]}]`: {"RESOURCE=" + web + " = 1"},
 	} {
-		body, _ := json.Marshal(map[string]string{"query": `{ metrics(query: {filters: [{field: "RESOURCE", values: ["` + web + `"]}], ` + query + `}) { series { labels { field value } values { value } } } }`})
+		body, _ := json.Marshal(map[string]string{"query": `{ metrics(query: {` + fmt.Sprintf(query, `{field: "RESOURCE", values: ["`+web+`"]}`) + `}) { series { unit labels { field value } values { value } } } }`})
 		rec := do(t, pro, http.MethodPost, "/graphql", testToken, string(body))
 		var got struct {
 			Data struct{ Metrics struct{ Series renderSeries } }
