@@ -555,7 +555,7 @@ A service's unfiltered request and latency charts read the minutes they cover fr
   - `bex:request_log_lines:count1m{namespace, app, status, method}`, the lines per status and method;
   - `bex:request_log_latency_lines:count1m{namespace, app, status, bucket}`, the lines per latency bucket. The 125 bounds are 2^(k/4) s for k from −56 to 68 (61 µs to 36.4 hours), and `bucket` names a bound in seconds, or `+Inf` above the last. Unlike a Prometheus histogram's `le`, a bucket counts only its own lines. A line without a `Duration` is counted but in no bucket;
   - `bex:request_log_minutes:recorded` = 1, the minute's marker. It is written only together with every service's samples, so a minute without it was not recorded, and its buckets are read from Loki, never as zero.
-- **By host too, for a service with several (w6/501, 2026-12-29).** A service whose routes name more than one host is also recorded per host, in series of their own:
+- **By host too, for a service with several (w6/501, 2026-12-30).** A service whose routes name more than one host is also recorded per host, in series of their own:
   - `bex:request_log_host_lines:count1m{namespace, app, status, request_host}` and `bex:request_log_host_latency_lines:count1m{namespace, app, status, request_host, bucket}`;
   - `bex:request_log_host_minutes:recorded` = 1, the marker of the minutes recorded this way;
   - `bex:request_log_host_minutes:skipped{namespace, app}` = 1 at a minute in which the service had lines and none was recorded by host. A read then takes that service's minute from Loki.

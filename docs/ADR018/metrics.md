@@ -221,7 +221,7 @@ This is the Metrics part of the [Render parity matrix](../ADR018-render-parity.m
     |  | 7 days, 3,600 s | 1.07 → 6.29 s | 1.13 → 6.24 s |
 
   - **The series add up to the one bex answered before.** In 79 of 82 such pairs of reads they were equal at every step. Two pairs, 7 days of the busiest service up to the moment they were read, differed by one request. One pair of a third service's 24 hours fell 41 of 57,538 short in one step, which none of the 10 later reads of that service and window repeated, and whose cause was not found.
-  - **The hosts of a service with several are recorded since [w6/501](../../.pm/w6/501.md)** (2026-12-29), each minute, beside the series the charts read ([ADR010 § Recorded request-log series](../ADR010-observability.md#recorded-request-log-series-w22m1206-2026-12-20)). A read with no `aggregateBy`, and `aggregateBy=host` on REST, GraphQL and MCP, takes the minutes recorded by host from Prometheus, and only the rest from the log. `aggregateBy=host` of a service that had one host through the window no longer scans the log either.
+  - **The hosts of a service with several are recorded since [w6/501](../../.pm/w6/blocked/501.md)** (2026-12-30), each minute, beside the series the charts read ([ADR010 § Recorded request-log series](../ADR010-observability.md#recorded-request-log-series-w22m1206-2026-12-20)). A read with no `aggregateBy`, and `aggregateBy=host` on REST, GraphQL and MCP, takes the minutes recorded by host from Prometheus, and only the rest from the log. `aggregateBy=host` of a service that had one host through the window no longer scans the log either.
 
     - **What it adds to Prometheus** (production, read only, the 24 hours to 2026-12-30 about 03:30 UTC):
 
