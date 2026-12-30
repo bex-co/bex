@@ -360,9 +360,10 @@
 # edge's, a client whose handshake is none a 400 or a 405, and the client the
 # 101 Render's edge writes. An answer that is no 101 to a request with an
 # Upgrade names the origin's fields as that proxy names them over HTTP/1.1, a
-# WebSocket's with no Rndr-Id, and neither Connection nor Upgrade counts against
-# the 256 header fields. Render's edge cuts such an answer's body at 1,024
-# bytes, and bex passes it on whole (w8-routine/576).
+# WebSocket's with no Rndr-Id, and a cut-short escape beside one gets that
+# proxy's 400. Connection does not count against the 256 header fields. Render's
+# edge cuts the body of a refused WebSocket at 1,024 bytes, and bex passes it on
+# whole (w8-routine/576).
 #
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:

@@ -17,25 +17,27 @@ the 101 sorted by name.
 
 The edge plugin marks the answer to a WebSocket's handshake with a web service
 ("Edge WebSocket"); one with no mark is passed on as before. A 101 no longer
-carries the "Connection: keep-alive" the plugin marks an HTTP/1.0 answer with,
-and neither Connection nor Upgrade counts against the 256 header fields.
+carries the "Connection: keep-alive" the plugin marks an HTTP/1.0 answer with.
+Connection does not count against the 256 header fields, and an Upgrade does,
+once. A cut-short escape beside an Upgrade gets the 400 of Render's proxy, which
+reads it over HTTP/1.1, in place of the 520.
 
 Render's proxy passes on 1,024 bytes of a refusal's body, which this does not:
 it is for bex's user to sign off (docs/ADR018/services-lifecycle.md).
 ---
  src/net/http/edgeorder.go                     |   8 +-
- src/net/http/edgerefusal.go                   |   6 +-
- src/net/http/edgeupgrade_test.go              | 186 +++++++++++
+ src/net/http/edgerefusal.go                   |  13 +-
+ src/net/http/edgeupgrade_test.go              | 198 ++++++++++++
  src/net/http/httputil/edgewebsocket.go        | 113 +++++++
- src/net/http/httputil/edgewebsocket_test.go   | 289 ++++++++++++++++++
- src/net/http/httputil/reverseproxy.go         |  31 +-
+ src/net/http/httputil/edgewebsocket_test.go   | 297 ++++++++++++++++++
+ src/net/http/httputil/reverseproxy.go         |  33 +-
  src/net/http/internal/http2/edgeorder.go      |   2 +-
  src/net/http/internal/http2/server.go         |   2 +-
  src/net/http/internal/httpcommon/edgeorder.go |  82 ++++-
  .../http/internal/httpcommon/edgewebsocket.go |  82 +++++
  src/net/http/request.go                       |   7 +
  src/net/http/server.go                        |   4 +-
- 12 files changed, 793 insertions(+), 19 deletions(-)
+ 12 files changed, 820 insertions(+), 21 deletions(-)
  create mode 100644 src/net/http/edgeupgrade_test.go
  create mode 100644 src/net/http/httputil/edgewebsocket.go
  create mode 100644 src/net/http/httputil/edgewebsocket_test.go
@@ -68,35 +70,56 @@ index 0e684b6a..f722e14d 100644
  		for _, v := range f.Values {
  			bw.WriteString(f.Key)
 diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
-index a2c1b473..444cb1cb 100644
+index a2c1b473..1184c4c8 100644
 --- a/src/net/http/edgerefusal.go
 +++ b/src/net/http/edgerefusal.go
-@@ -348,8 +348,8 @@ func edgeLooped(values []string) bool {
+@@ -70,7 +70,9 @@ const (
+ // then, with a ray, PURGE, a CDN-Loop past edgeMaxLoops and more than
+ // edgeMaxFields header fields. A method Cloudflare does not pass, such as
+ // FOO, gets the cut-short escape's answer: Render's hosts give it ahead of
+-// that method's 405. Plain HTTP sent to an HTTPS port gets the front's
++// that method's 405. That answer is the 520 over TLS, where Render's proxy
++// resets the stream, and that proxy's own 400 over plain HTTP and to an
++// Upgrade, which reaches it over HTTP/1.1 (bex w8-routine/576). Plain HTTP sent to an HTTPS port gets the front's
+ // refusals and TRACE's 405, then, ahead of everything else, the page that
+ // says so (bex w8-routine/512), and waits for the rest of a declared body
+ // before the connection closes, as nginx does (edgeTeardown). A header
+@@ -162,7 +164,7 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 		h.Set("Cache-Control", "private, no-store")
+ 		order = edgeFieldsOrder
+ 		edgeReadBody(r)
+-	case r.TLS != nil:
++	case r.TLS != nil && !r.edgeUpgrade:
+ 		code, body = httpcommon.EdgeOriginErrorCode, edgeOriginErrorBody
+ 		edgeCodedRefusal(h, "text/plain; charset=UTF-8")
+ 		edgeReadBody(r)
+@@ -348,8 +350,9 @@ func edgeLooped(values []string) bool {
  }
  
  // edgeFields counts r's header fields as Cloudflare counts them: Host, and
 -// each line of every other, Transfer-Encoding too, which the server takes
 -// out of Header.
-+// each line of every other but Connection and Upgrade (bex w8-routine/576),
-+// Transfer-Encoding too, which the server takes out of Header.
++// each line of every other but Connection (bex w8-routine/576), an Upgrade it
++// passes on once, and Transfer-Encoding too, which the server takes out of
++// Header.
  func edgeFields(r *Request) int {
  	n := len(r.TransferEncoding)
  	if r.Host != "" {
-@@ -358,7 +358,7 @@ func edgeFields(r *Request) int {
+@@ -358,7 +361,7 @@ func edgeFields(r *Request) int {
  	for _, values := range r.Header {
  		n += len(values)
  	}
 -	return n
-+	return n - len(r.Header["Connection"]) - len(r.Header["Upgrade"])
++	return n - len(r.Header["Connection"])
  }
  
  // edgeRay is a CF-Ray as bex's edge mints one: 16 lowercase hex digits,
 diff --git a/src/net/http/edgeupgrade_test.go b/src/net/http/edgeupgrade_test.go
 new file mode 100644
-index 00000000..a0690602
+index 00000000..58a69ee5
 --- /dev/null
 +++ b/src/net/http/edgeupgrade_test.go
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,198 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -265,21 +288,33 @@ index 00000000..a0690602
 +	}
 +}
 +
-+// Neither Connection nor Upgrade counts against the 256 header fields Render's
-+// edge passes on: 256 with both beside them get the 520 of a cut-short escape,
-+// and one more gets the empty 400 (go-httpbin.onrender.com,
-+// 2026-12-30, bex w8-routine/572, w8-routine/576).
-+func TestEdgeCountsNoConnectionOrUpgrade(t *testing.T) {
-+	l := edgeReadListeners[2] // over TLS, where the escape gets the 520
++// Connection does not count against the 256 header fields Render's edge passes
++// on, and an Upgrade it passes on counts once: 255 others beside both get the
++// 400 Render's proxy gives a cut-short escape, as it reads one with an Upgrade
++// over HTTP/1.1, where one with none gets the 520; and 256 others the empty 400
++// (go-httpbin.onrender.com, 2026-12-30, bex w8-routine/576).
++func TestEdgeCountsAnUpgradeOnce(t *testing.T) {
++	const refused = "HTTP/1.1 400 Bad Request"
++	l := edgeReadListeners[2] // over TLS
 +	addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) { t.Error("the Handler served it") }))
-+	for n, want := range map[int]string{256: "HTTP/1.1 520 <none>", 257: "HTTP/1.1 400 Bad Request"} {
-+		fields := []string{"Connection: close", "Upgrade: websocket"}
-+		for i := range n - 2 { // Host and User-Agent are edgeRequestLine's
++	for _, row := range []struct {
++		n            int // Host and User-Agent, edgeRequestLine's, among them
++		upgrade      []string
++		status, body string
++	}{
++		{255, []string{"Upgrade: foo", "Upgrade: bar"}, refused, "400 Bad Request"},
++		{256, []string{"Upgrade: foo"}, refused, ""},
++		{256, []string{"Upgrade: h2c"}, "HTTP/1.1 520 <none>", "error code: 520\n"},
++		{256, nil, "HTTP/1.1 520 <none>", "error code: 520\n"},
++		{257, nil, refused, ""},
++	} {
++		fields := append([]string{"Connection: x", "Connection: close"}, row.upgrade...)
++		for i := range row.n - 2 {
 +			fields = append(fields, "X-H"+strconv.Itoa(i)+": v")
 +		}
 +		answer, _, _ := edgeReadAll(t, l, addr, edgeRequestLine("GET /100% HTTP/1.1", fields...), 10*time.Second)
-+		if status, _, _, _ := edgeAnswerParts(answer); status != want {
-+			t.Errorf("%d fields beside Connection and Upgrade: %q, want %q", n, status, want)
++		if status, _, _, body := edgeAnswerParts(answer); status != row.status || body != row.body {
++			t.Errorf("%d fields beside Connection and %q: %q with %q, want %q with %q", row.n, row.upgrade, status, body, row.status, row.body)
 +		}
 +	}
 +}
@@ -404,10 +439,10 @@ index 00000000..997b3058
 +}
 diff --git a/src/net/http/httputil/edgewebsocket_test.go b/src/net/http/httputil/edgewebsocket_test.go
 new file mode 100644
-index 00000000..7f3c67a2
+index 00000000..a3e690ee
 --- /dev/null
 +++ b/src/net/http/httputil/edgewebsocket_test.go
-@@ -0,0 +1,289 @@
+@@ -0,0 +1,297 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -474,7 +509,15 @@ index 00000000..7f3c67a2
 +	}))
 +	t.Cleanup(app.Close)
 +	u, _ := url.Parse(app.URL)
-+	proxy := &ReverseProxy{Rewrite: func(pr *ProxyRequest) { pr.SetURL(u) }}
++	proxy := &ReverseProxy{
++		Rewrite: func(pr *ProxyRequest) { pr.SetURL(u) },
++		ModifyResponse: func(res *http.Response) error {
++			if res.StatusCode != http.StatusSwitchingProtocols {
++				res.Header.Set("X-Read-As", res.Request.Method)
++			}
++			return nil
++		},
++	}
 +	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 +		h := w.Header()
 +		h.Set("Rndr-Id", "0123abcd-4567-89ab")
@@ -572,11 +615,11 @@ index 00000000..7f3c67a2
 +// no body, and the client's next request is served.
 +func TestReverseProxyAsksForAWebSocketWithAGet(t *testing.T) {
 +	const upgrade = " HTTP/1.1\nHost: a\nConnection: Upgrade\nUpgrade: websocket\n"
-+	for _, row := range []struct{ what, request string }{
-+		{"a GET with no key or version", "GET /no" + upgrade + "\n"},
-+		{"a POST with a body", "POST /no" + upgrade + "Sec-WebSocket-Version: 8\nContent-Length: 5\n\nhello"},
-+		{"a chunked PUT with a trailer", "PUT /no" + upgrade + "Transfer-Encoding: chunked\nTrailer: X-T\n\n5\nhello\n0\nX-T: 1\n\n"},
-+		{"a HEAD of a stream", "HEAD /stream" + upgrade + "\n"},
++	for _, row := range []struct{ what, request, readAs string }{
++		{"a GET with no key or version", "GET /no" + upgrade + "\n", "GET"},
++		{"a POST with a body", "POST /no" + upgrade + "Sec-WebSocket-Version: 8\nContent-Length: 5\n\nhello", "GET"},
++		{"a chunked PUT with a trailer", "PUT /no" + upgrade + "Transfer-Encoding: chunked\nTrailer: X-T\n\n5\nhello\n0\nX-T: 1\n\n", "GET"},
++		{"a HEAD of a stream", "HEAD /stream" + upgrade + "\n", "HEAD"},
 +	} {
 +		addr, asked := edgeWebSocketEdge(t, true, webSocketAccept, "")
 +		conn, br := edgeWebSocketDial(t, addr, row.request)
@@ -591,7 +634,7 @@ index 00000000..7f3c67a2
 +		if method == "HEAD" {
 +			want = 0
 +		}
-+		if res.StatusCode != 200 || len(body) != want || err != nil || res.Header.Get("X-App") != "1" {
++		if res.StatusCode != 200 || len(body) != want || err != nil || res.Header.Get("X-App") != "1" || res.Header.Get("X-Read-As") != row.readAs {
 +			t.Errorf("%s: %d with %d bytes, %v; want the app's 200 with %d", row.what, res.StatusCode, len(body), err, want)
 +		}
 +		app := <-asked
@@ -698,7 +741,7 @@ index 00000000..7f3c67a2
 +	}
 +}
 diff --git a/src/net/http/httputil/reverseproxy.go b/src/net/http/httputil/reverseproxy.go
-index 8ef3256c..9c36e72c 100644
+index 8ef3256c..1846f15d 100644
 --- a/src/net/http/httputil/reverseproxy.go
 +++ b/src/net/http/httputil/reverseproxy.go
 @@ -523,6 +523,16 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
@@ -718,7 +761,7 @@ index 8ef3256c..9c36e72c 100644
  	if outreq.Method == "CONNECT" {
  		// We cannot handle CONNECT requests.
  		// (Perhaps we should just send a 405 and never call ErrorHandler?
-@@ -593,9 +603,18 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+@@ -593,9 +603,20 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
  		if !p.modifyResponse(rw, res, outreq) {
  			return
  		}
@@ -731,14 +774,16 @@ index 8ef3256c..9c36e72c 100644
  		return
  	}
 +	if handshake != nil && req.Method == http.MethodHead {
-+		// The app was asked for a body no HEAD's answer carries.
++		// The app was asked for a body no HEAD's answer carries, and
++		// ModifyResponse reads the answer as the client's.
 +		res.Body.Close()
 +		res.Body = http.NoBody
++		res.Request.Method = http.MethodHead
 +	}
  
  	removeHopByHopHeaders(res.Header)
  
-@@ -877,7 +896,7 @@ func upgradeType(h http.Header) string {
+@@ -877,7 +898,7 @@ func upgradeType(h http.Header) string {
  	return h.Get("Upgrade")
  }
  
@@ -747,7 +792,7 @@ index 8ef3256c..9c36e72c 100644
  	reqUpType := upgradeType(req.Header)
  	resUpType := upgradeType(res.Header)
  	if !ascii.IsPrint(resUpType) { // We know reqUpType is ASCII, it's checked by the caller.
-@@ -920,11 +939,17 @@ func (p *ReverseProxy) handleUpgradeResponse(rw http.ResponseWriter, req *http.R
+@@ -920,11 +941,17 @@ func (p *ReverseProxy) handleUpgradeResponse(rw http.ResponseWriter, req *http.R
  	}
  	defer conn.Close()
  
