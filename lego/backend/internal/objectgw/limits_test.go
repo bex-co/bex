@@ -205,6 +205,66 @@ func TestAWorkspaceRefusalSpendsNoBucketToken(t *testing.T) {
 	}
 }
 
+// TestAByteRefusalSpendsNoRequestToken: admission is all-or-nothing, so a
+// refusal for spent bandwidth must leave the request budgets untouched, as a
+// workspace request-rate refusal does (TestAWorkspaceRefusalSpendsNoBucketToken).
+// The bucket's bytes repay in 100ms; its request tokens (0.1/s) do not, so a
+// request admitted once the bytes repay proves the refusals spent none.
+func TestAByteRefusalSpendsNoRequestToken(t *testing.T) {
+	lim := NewLimits(LimitConfig{
+		BucketRequestsPerSecond: 0.1, BucketRequestBurst: 2,
+		WorkspaceRequestsPerSecond: 1000, WorkspaceRequestBurst: 1000,
+		BucketBytesPerSecond: 10, BucketByteBurst: 10,
+		WorkspaceBytesPerSecond: 1 << 20, WorkspaceByteBurst: 1 << 20,
+		BucketInFlight: 32, WorkspaceInFlight: 64, MaxInFlight: 128,
+	})
+	base := time.Now()
+	offset := time.Duration(0)
+	lim.now = func() time.Time { return base.Add(offset) }
+	lim.Charge("b", "w", 10) // empties the bucket's byte budget
+	for range 2 {
+		if _, refusal := lim.Admit("b", "w"); refusal == nil || refusal.Status != http.StatusTooManyRequests {
+			t.Fatalf("a request against an empty byte budget: %+v, want a 429 byte refusal", refusal)
+		}
+	}
+	offset = 100 * time.Millisecond // one byte-token repaid; request tokens have not
+	release, refusal := lim.Admit("b", "w")
+	if refusal != nil {
+		t.Errorf("after the byte budget repaid one token: refused %+v, want admitted — the byte refusals spent the request tokens", refusal)
+	} else {
+		release()
+	}
+}
+
+// TestAnOpenPlaceRefusalSpendsNoRequestToken: a refusal for a full place
+// (the bucket's or the workspace's open-response cap) likewise spends no
+// request token, as the byte refusal does not.
+func TestAnOpenPlaceRefusalSpendsNoRequestToken(t *testing.T) {
+	lim := NewLimits(LimitConfig{
+		BucketRequestsPerSecond: 0.1, BucketRequestBurst: 2,
+		WorkspaceRequestsPerSecond: 1000, WorkspaceRequestBurst: 1000,
+		BucketBytesPerSecond: 1 << 20, BucketByteBurst: 1 << 20,
+		WorkspaceBytesPerSecond: 1 << 20, WorkspaceByteBurst: 1 << 20,
+		BucketInFlight: 1, WorkspaceInFlight: 64, MaxInFlight: 128,
+	})
+	held, refusal := lim.Admit("b", "w")
+	if refusal != nil {
+		t.Fatalf("the first request: %+v, want admitted", refusal)
+	}
+	// The bucket's one place is held; this refusal must not spend the last
+	// request token.
+	if _, refusal := lim.Admit("b", "w"); refusal == nil || refusal.Status != http.StatusTooManyRequests {
+		t.Fatalf("a second open response of one bucket: %+v, want a 429 place refusal", refusal)
+	}
+	held()
+	release, refusal := lim.Admit("b", "w")
+	if refusal != nil {
+		t.Errorf("once the place freed: refused %+v, want admitted — the place refusal spent the request token", refusal)
+	} else {
+		release()
+	}
+}
+
 func TestTheInFlightCapRefusesWith503(t *testing.T) {
 	lim := NewLimits(LimitConfig{
 		BucketRequestsPerSecond: 100, BucketRequestBurst: 100, WorkspaceRequestsPerSecond: 100, WorkspaceRequestBurst: 100,
