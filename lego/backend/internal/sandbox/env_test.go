@@ -17,6 +17,7 @@ limitations under the License.
 package sandbox
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +32,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 // withTLSEnv is the environment a create sends OpenSandbox for env: Render's
@@ -91,46 +93,48 @@ func TestPlatformEnvNamesAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 	}
 
 	svc, got := recordingUpstream(t)
+	for surface, create := range envCreates(t, svc, callerCtx()) {
+		*got = createRequest{}
+		if refusal := create(accepted); refusal != "" {
+			t.Errorf("%s refused %v: %s", surface, slices.Sorted(maps.Keys(accepted)), refusal)
+		} else if want := withTLSEnv(accepted); !maps.Equal(got.Env, want) {
+			t.Errorf("%s: OpenSandbox env = %v, want %v", surface, got.Env, want)
+		}
+	}
+}
+
+// envCreates is a create with an env on each surface, as the caller ctx names.
+// Each returns the refusal it reads, or nothing for a sandbox.
+func envCreates(t *testing.T, svc *Service, ctx context.Context) map[string]func(env map[string]string) (refusal string) {
+	t.Helper()
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{
-		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
-		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := mcpClient(t, svc)
-	gqlEnv := func(env map[string]string) string {
-		var pairs []string
-		for k, v := range env {
-			pairs = append(pairs, fmt.Sprintf(`{key: %q, value: %q}`, k, v))
-		}
-		return `mutation { createSandbox(template: "node", env: [` + strings.Join(pairs, ", ") + `]) { id } }`
-	}
-	creates := map[string]func(env map[string]string) (refusal string){
+	schema := newGQLDriver(t, svc).schema
+	client := mcpClientAs(t, svc, ctx)
+	return map[string]func(env map[string]string) string{
 		"REST": func(env map[string]string) string {
 			body, _ := json.Marshal(map[string]any{"template": "node", "env": env})
 			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(string(body))).WithContext(callerCtx()))
-			switch rec.Code {
-			case http.StatusCreated:
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(string(body))).WithContext(ctx))
+			if rec.Code == http.StatusCreated {
 				return ""
-			case http.StatusBadRequest:
-				return rec.Body.String()
 			}
-			t.Fatalf("REST create = %d: %s", rec.Code, rec.Body.String())
-			return ""
+			return fmt.Sprintf("%d %s", rec.Code, rec.Body)
 		},
 		"GraphQL": func(env map[string]string) string {
-			res := graphql.Do(graphql.Params{Schema: schema, RequestString: gqlEnv(env), Context: callerCtx()})
+			var pairs []string
+			for k, v := range env {
+				pairs = append(pairs, fmt.Sprintf(`{key: %q, value: %q}`, k, v))
+			}
+			res := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
+				RequestString: `mutation { createSandbox(template: "node", env: [` + strings.Join(pairs, ", ") + `]) { id } }`})
 			if len(res.Errors) == 0 {
 				return ""
 			}
 			return fmt.Sprintf("%v %v", res.Errors[0].Extensions["code"], res.Errors[0].Message)
 		},
 		"MCP": func(env map[string]string) string {
-			res, err := client.CallTool(callerCtx(), &mcp.CallToolParams{Name: "spawn_sandbox", Arguments: map[string]any{"template": "node", "env": env}})
+			res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "spawn_sandbox", Arguments: map[string]any{"template": "node", "env": env}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -140,12 +144,82 @@ func TestPlatformEnvNamesAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 			return res.Content[0].(*mcp.TextContent).Text
 		},
 	}
-	for surface, create := range creates {
-		*got = createRequest{}
-		if refusal := create(accepted); refusal != "" {
-			t.Errorf("%s refused %v: %s", surface, slices.Sorted(maps.Keys(accepted)), refusal)
-		} else if want := withTLSEnv(accepted); !maps.Equal(got.Env, want) {
-			t.Errorf("%s: OpenSandbox env = %v, want %v", surface, got.Env, want)
+}
+
+// classCaller is a caller acting for id-a, and what the export class tells it:
+// nothing when it admits it.
+type classCaller struct {
+	who     string
+	ctx     context.Context
+	refusal string
+}
+
+// oauthToken is id-a's own token from client.
+func oauthToken(client string, scopes ...string) context.Context {
+	return core.WithIdentity(context.Background(), core.Identity{
+		Subject: "id-a", Method: core.MethodOAuth2, Human: true, ClientID: client, CanonicalScopes: strings.Join(scopes, " "),
+	})
+}
+
+// connectedApp is id-a's token from an app they connected with OAuth.
+func connectedApp(scopes ...string) context.Context { return oauthToken("claude", scopes...) }
+
+// exportClassCallers wires svc with the registries the export class reads and
+// returns a caller of each kind.
+func exportClassCallers(svc *Service, workspace string) []classCaller {
+	svc.Base.Workspace = fakeWorkspace{"id-a": workspace, "key-a": workspace, "key-orphan": workspace}
+	svc.Base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+	svc.Base.KeyCreators = coretest.KeyCreators{"key-a": "id-a", "key-orphan": ""}
+	key := func(id string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{Subject: id, ClientID: id, Method: core.MethodOAuth2})
+	}
+	const connected = "apps connected with OAuth cannot do this"
+	return []classCaller{
+		{"session", callerCtx(), ""},
+		{"key", key("key-a"), ""},
+		{"cli", oauthToken("bex-cli", core.ScopeRead, core.ScopeWrite), ""},
+		{"a connected app with every scope", connectedApp(core.ScopeRead, core.ScopeWrite, core.ScopeSensitive, core.ScopeCloudAgents), connected},
+		{"a connected app with bex.write alone", connectedApp(core.ScopeWrite), connected},
+		{"a key with no recorded creator", key("key-orphan"), "no recorded creator"},
+	}
+}
+
+// A sandbox starts through its image's own shell, so the options that shell
+// starts with take the export class, as the image does (ADR012 §7): a session,
+// the bex CLI and an attributed key set them on every surface. Everybody else
+// who may create a sandbox is refused that one variable, told which, and sets
+// any other.
+func TestAShellsOptionsTakeTheExportClass(t *testing.T) {
+	svc, got := recordingUpstream(t)
+	options := map[string]string{"SHELLOPTS": "errexit", "OTHER": "1"}
+	others := map[string]string{"shellopts": "errexit", "BASHOPTS": "extglob", "BASH_ENV": "/etc/profile", "PS4": "> ", "OTHER": "1"}
+	for _, caller := range exportClassCallers(svc, "tea-a") {
+		for surface, create := range envCreates(t, svc, caller.ctx) {
+			admitted := func(env map[string]string) {
+				t.Helper()
+				*got = createRequest{}
+				if refusal := create(env); refusal != "" || !maps.Equal(got.Env, withTLSEnv(env)) {
+					t.Errorf("%s on %s: refusal %q, OpenSandbox env = %v; want %v", caller.who, surface, refusal, got.Env, withTLSEnv(env))
+				}
+			}
+			admitted(others)
+			if caller.refusal == "" {
+				admitted(options)
+				continue
+			}
+			*got = createRequest{}
+			refusal := create(options)
+			if !strings.Contains(refusal, caller.refusal) || !strings.Contains(refusal, "SHELLOPTS") {
+				t.Errorf("%s on %s = %q, want a refusal naming SHELLOPTS and saying %q", caller.who, surface, refusal, caller.refusal)
+			}
+			// graphql-go reads a code off an unwrapped error only; the server
+			// adds it (sanitizeGraphQLErrors).
+			if surface != "GraphQL" && !strings.Contains(refusal, "FORBIDDEN") {
+				t.Errorf("%s on %s = %q, want FORBIDDEN", caller.who, surface, refusal)
+			}
+			if got.Env != nil {
+				t.Errorf("%s on %s: a refused create reached OpenSandbox with %v", caller.who, surface, got.Env)
+			}
 		}
 	}
 }

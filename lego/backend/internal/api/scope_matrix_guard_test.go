@@ -355,8 +355,8 @@ var otherMints = map[string][]string{
 		"apps.Service.placementAdmin",
 		"agentsessions.Service.UpdateEnvironment",
 	},
-	"it adds an image to a sandbox group, and its answer holds no secret": {
-		"sandbox.Service.ImportImage",
+	"it decides what a sandbox starts with, and its answer holds no secret": {
+		"sandbox.Service.ImportImage", "sandbox.Service.authorizeEnv",
 	},
 	"it decides where logs, metrics or alerts go": {
 		"logstreams.Service.authorizeOwnerWrite", "logstreams.Service.deleteOwner", "logstreams.Service.authorizeResourceWrite",

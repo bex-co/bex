@@ -341,6 +341,35 @@ func TestCaptureAFilesystemSnapshotAndStartSandboxesFromIt(t *testing.T) {
 	}
 }
 
+// The shell a sandbox starts through is its source's, so the class its options
+// take (TestAShellsOptionsTakeTheExportClass) is asked whatever the source: an
+// app a person connected starts one from the group's image or snapshot, and
+// sets no options for either's shell.
+func TestAConnectedAppSetsNoShellOptionsForAnImageOrASnapshot(t *testing.T) {
+	f := newSnapshotFixture(t)
+	exportClassCallers(f.svc, f.ws)
+	ref := hostOf(f.source) + "/library/py:3.13"
+	pushImage(t, ref, linuxAMD64, 256)
+	f.waitBuild(t, f.mustImport(t, fmt.Sprintf(`{"name":"py","sourceImage":%q}`, ref)).ID)
+	f.available(t, f.sandbox(t, `"buildName":"py"`).ID, `{"name":"base","kind":"filesystem"}`)
+
+	for _, source := range []string{`"buildName":"py"`, `"snapshotName":"base"`} {
+		create := func(env string) (int, string) {
+			rec := f.recordCtx(connectedApp(core.ScopeWrite), http.MethodPost, "/v1/sandboxes",
+				fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,%s,"env":{%s}}`, f.ws, f.group.ID, source, env))
+			return rec.Code, rec.Body.String()
+		}
+		before := len(f.os.boxes)
+		if code, body := create(`"SHELLOPTS":"errexit"`); code != http.StatusForbidden || errCode(body) != "FORBIDDEN" || len(f.os.boxes) != before {
+			t.Errorf("%s with SHELLOPTS = %d %s, %d new sandboxes; want 403 FORBIDDEN and none", source, code, body, len(f.os.boxes)-before)
+		}
+		if code, body := create(`"OTHER":"1"`); code != http.StatusCreated {
+			t.Errorf("%s with another variable = %d %s, want 201", source, code, body)
+		}
+		f.settleCreates()
+	}
+}
+
 // A restore starts with none of its source's exposed ports, and with exactly
 // the ones its own create lists (Render's sandboxes-snapshots: "Exposed ports:
 // Not preserved"; the SDK's exposePorts: "If omitted, the sandbox starts with

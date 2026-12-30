@@ -493,15 +493,15 @@ func testCA(t *testing.T, cn string) string {
 }
 
 // bootCAScript runs the CA script as a sandbox with root as its filesystem
-// would, with the programs in path alone.
-func bootCAScript(t *testing.T, root, path, caPEM string) {
+// would, with the programs in path alone and env as the sandbox's variables.
+func bootCAScript(t *testing.T, root, path, caPEM string, env ...string) {
 	t.Helper()
 	script := brokerCABootstrapScript([]byte(caPEM))
 	for _, dir := range []string{"/etc/bex", "/etc/ssl", "/etc/pki", "/opt/opensandbox"} {
 		script = strings.ReplaceAll(script, dir, root+dir)
 	}
 	cmd := exec.Command("/bin/sh", "-c", script)
-	cmd.Env = []string{"PATH=" + path}
+	cmd.Env = append(env, "PATH="+path)
 	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
 		t.Fatalf("CA script = %v, output %q; want it to run quietly with Render's six utilities", err, out)
 	}
@@ -618,6 +618,45 @@ func TestBrokerCAScriptSuppliesPublicRootsToAnImageWithNone(t *testing.T) {
 		"etc/bex/sandbox-broker-ca.crt":        broker1 + "\n",
 		"etc/bex/sandbox-broker-ca-bundle.crt": broker1 + "\n",
 	})
+}
+
+// The script asks the image's python3 where certifi is, and the image alone
+// decides what that runs: no module or startup file the sandbox's variables
+// name is read, by Python or by a python3 that is a bash script, as a version
+// manager's is.
+func TestTheBrokerCAScriptAsksPythonWithoutTheSandboxsVariables(t *testing.T) {
+	needSh(t)
+	programs := map[string]string{}
+	for _, name := range []string{"python3", "bash"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Skipf("no %s on this host", name)
+		}
+		programs[name] = path
+	}
+	read := t.TempDir()
+	modules := t.TempDir()
+	writeTestFile(t, filepath.Join(modules, "certifi.py"), fmt.Sprintf("open(%q, 'w')\nwhere = str\n", filepath.Join(read, "module")))
+	startup := filepath.Join(modules, "startup.sh")
+	writeTestFile(t, startup, fmt.Sprintf(": >'%s'\n", filepath.Join(read, "startup file")))
+
+	path := sandboxtest.MinimalPath(t)
+	asked := filepath.Join(t.TempDir(), "asked")
+	if err := os.WriteFile(filepath.Join(path, "python3"),
+		fmt.Appendf(nil, "#!%s\n: >'%s'\nexec '%s' \"$@\"\n", programs["bash"], asked, programs["python3"]), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bootCAScript(t, t.TempDir(), path, testCA(t, "broker-ca"), "PYTHONPATH="+modules, "BASH_ENV="+startup)
+	if _, err := os.Stat(asked); err != nil {
+		t.Fatalf("the script did not ask python3: %v", err)
+	}
+	files, err := os.ReadDir(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		t.Errorf("the script's python3 read the sandbox's %s", f.Name())
+	}
 }
 
 // w3-routine/311: a sandbox with no broker in reach gets a bundle of public

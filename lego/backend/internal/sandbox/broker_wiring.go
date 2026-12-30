@@ -344,6 +344,12 @@ func tlsEnv(brokered bool) map[string]string {
 // gets its own Pod's, and one that has installed ca-certificates since gets the
 // image's from its next resume.
 //
+// Only the image decides what its python3 runs when asked for certifi, never
+// the sandbox's variables: -I ignores Python's own and the user's packages, and
+// an empty BASH_ENV covers a python3 that is a bash script, as a version
+// manager's is. A certifi that only PYTHONPATH or the user's packages hold is
+// not found, and the bundle then holds suppliedRootsFile.
+//
 // With caPEM, the public Sandbox Broker CA, it also writes that to
 // SandboxBrokerCACertFile, adds it to the bundle, and copies the bundle over the
 // image's existing system bundle files so tools that ignore SSL_CERT_FILE trust
@@ -389,7 +395,7 @@ if [ ! -s "$_bex_own" ]; then
     fi
   done
   if [ ! -s "$_bex_own" ] && command -v python3 >/dev/null 2>&1; then
-    _bex_own="$(python3 -c 'import certifi; print(certifi.where())' 2>/dev/null || true)"
+    _bex_own="$(BASH_ENV= python3 -I -c 'import certifi; print(certifi.where())' 2>/dev/null || true)"
   fi
 fi
 if [ -s "$_bex_own" ]; then _bex_roots="$_bex_own"; fi

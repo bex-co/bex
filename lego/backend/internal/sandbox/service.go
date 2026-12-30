@@ -545,6 +545,27 @@ func validateSandboxEnv(env map[string]string) error {
 	return nil
 }
 
+// shellOptionsEnv is the variable a shell takes its options from as it starts.
+const shellOptionsEnv = "SHELLOPTS"
+
+// authorizeEnv decides whether the caller may set the variables a create
+// names. bex starts a sandbox through its image's own shell, so whoever sets
+// that shell's options has a say in what the image runs: it takes the class
+// importing the image takes (ADR012 §7). Every other name is open to whoever
+// may create the sandbox, and no name is refused to everybody, since Render
+// reserves none (w22/m1088).
+func (s *Service) authorizeEnv(ctx context.Context, env map[string]string) error {
+	if _, named := env[shellOptionsEnv]; !named {
+		return nil
+	}
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		// Named, so a caller refused one variable does not read that it may
+		// create no sandbox.
+		return fmt.Errorf("setting %s in env: %w", shellOptionsEnv, err)
+	}
+	return nil
+}
+
 // Render's create-sandbox refusal codes (its pinned errorCode vocabulary).
 const (
 	CodeInvalidSandboxName    = "invalid_sandbox_name"
@@ -1117,6 +1138,9 @@ func (s *Service) validateSentCreate(req CreateRequest) error {
 }
 
 func (s *Service) create(ctx context.Context, req CreateRequest, started time.Time) (Sandbox, error) {
+	if err := s.authorizeEnv(ctx, req.Env); err != nil {
+		return Sandbox{}, err
+	}
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	// The allowed row waits for the sandbox, so it can name it (Render's
 	// CreateSandboxEvent, w2/138). Only this authorization defers: any other

@@ -238,6 +238,8 @@ var classGateCensus = map[string]classGate{
 		branch: "a Blueprint that creates in, or moves into or out of, a protected environment, or a change of the branch or path, or Auto Sync turned on, of one that manages a resource there"},
 	"sandbox.Service.authorizeStoredSecretMove": {gate: exportGate,
 		branch: "a sandbox credential's stored secret sent to another domain, by an update without the value (w33/m975 t004) or by a restore"},
+	"sandbox.Service.authorizeEnv": {gate: exportGate,
+		branch: "a sandbox created with SHELLOPTS, the options its image's shell starts with"},
 	"agentsessions.Service.UpdateEnvironment": {gate: exportGate,
 		branch: "setting a customer-supplied model key (w33/m975 t007)"},
 	// The billing figures and the spend cap inside answers that are not
