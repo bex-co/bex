@@ -1,6 +1,6 @@
 # w22 · m1236 — A web image release with a Health Check Path is checked on the port discovery would choose, so it goes live within seconds with one instance
 
-**Worker:** worker22 **Goal:** while a `web-image-v1` release's HTTP port is being discovered, its Health Check Path is checked on the port discovery would choose, not on the provisional primary. The candidate then turns Ready on its real port, the look at Ready chooses that port, and the pod template does not change, so no second instance starts. **Status:** todo (t001, t002, t003, t006, t007 done)
+**Worker:** worker22 **Goal:** while a `web-image-v1` release's HTTP port is being discovered, its Health Check Path is checked on the port discovery would choose, not on the provisional primary. The candidate then turns Ready on its real port, the look at Ready chooses that port, and the pod template does not change, so no second instance starts. **Status:** blocked (t001, t002, t003, t006, t007 done; t004 waits for production to run `bcb44ac291`)
 
 ## Tasks (in order)
 
@@ -24,7 +24,7 @@ Total: **8 tasks, ~5h35m**.
    - A lower listener that is not declared and answers HTTP (a debug port) does not take the check from a declared HTTP port.
    - The pod template is the same before and after the port is chosen, on a first release, a rolling one and a `Recreate` one, whether the chosen port was declared or not.
    - A later release whose port is known keeps `check --port N`. A release with no path keeps the open-port check.
-   - RabbitMQ's case of [w8-routine/m141](../../w8-routine/done/m141/README.md) still waits the grace and picks 15672.
+   - RabbitMQ's case of [w8-routine/m141](../../../w8-routine/done/m141/README.md) still waits the grace and picks 15672.
 2. When the look at Ready declines a candidate, it writes one operator log line for it that says why: no listener reader, the reader's error, no listener outside the reserved ports, the probe's error, no listener answering HTTP yet, a lower listener (naming both ports), or a port that has not answered yet.
 3. On production, a `bex-canary` web service has a Health Check Path and an image that declares a lower port than the one it listens on. It goes live within about 5 s of its app answering, on its first deploy and on a rolling one, with one ReplicaSet and one instance per deploy.
 4. `metrics-grafana`'s next deploys after the pin go live under 10 s after their app starts, with one ReplicaSet each.
@@ -59,8 +59,8 @@ Total: **8 tasks, ~5h35m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w22/174](../done/174.md) on 2026-12-29. [w22/m1175](../blocked/m1175/README.md)'s t003 found it in the 14-day reading, and t004 found the same thing in the Render parity walk.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). Render health-checks the port its scan detects, so a deploy goes live once that port answers its health check. This milestone also unblocks w22/m1175's definition of done point 3.
+- **Source:** promoted from [w22/174](../../done/174.md) on 2026-12-29. [w22/m1175](../m1175/README.md)'s t003 found it in the 14-day reading, and t004 found the same thing in the Render parity walk.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). Render health-checks the port its scan detects, so a deploy goes live once that port answers its health check. This milestone also unblocks w22/m1175's definition of done point 3.
 - **Expected outcome:** a `web-image-v1` service with a Health Check Path, whose image declares a port it does not listen on, goes live within seconds of its app answering, with one instance per deploy. Today it takes about 30 s and two instances. `metrics-grafana` deploys go live in under 10 s, and a disk service in the same shape no longer goes through `Recreate` twice.
 - **Why now:** w22/m1175 is parked on point 3. 7 of the 8 deploys that missed that point had this shape, and t004's reading here is the one the point needs.
 - **Render parity included:** a deploy's timing, its deploy log and the wording of a failing check's stall all change on the deploy surfaces (t005).
