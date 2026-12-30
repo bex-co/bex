@@ -26,19 +26,18 @@ export class LineHeights {
 
   /** The list drew the row. Answers whether all others are outdated now. */
   drawn(id: string, height: number): boolean {
+    const wasOutdated = this.outdated.delete(id);
     const before = this.known.get(id);
     if (before === height) return false;
     // A line stays as it is, so the text size or the width changed, for all.
     // Less than a point is the rounding to the screen's pixels.
     const resized =
-      before !== undefined &&
-      Math.abs(before - height) > 1 &&
-      !this.outdated.has(id);
+      before !== undefined && Math.abs(before - height) > 1 && !wasOutdated;
     if (resized) {
       this.outdated = new Set(this.known.keys());
+      this.outdated.delete(id);
       this.found.clear();
     }
-    this.outdated.delete(id);
     this.known.set(id, height);
     this.stale = true;
     return resized;

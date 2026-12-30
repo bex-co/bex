@@ -67,4 +67,16 @@ describe("LineHeights", () => {
     expect(topsOf(subject, lines)).toEqual([0, 20, 60]);
     expect(idsOf(subject.toMeasure(lines, 9))).toBe("a");
   });
+
+  // A phone turned, back, and again before every line was measured.
+  it("starts over when a row that kept its height gets another one", () => {
+    const subject = new LineHeights();
+    const lines = linesOf("abcd");
+    for (const id of "abcd") subject.drawn(id, 20);
+    expect(subject.drawn("a", 40)).toBe(true);
+    subject.drawn("d", 20);
+    subject.measured("c", 20);
+    expect(subject.drawn("d", 40)).toBe(true);
+    expect(idsOf(subject.toMeasure(lines, 9))).toBe("abc");
+  });
 });
