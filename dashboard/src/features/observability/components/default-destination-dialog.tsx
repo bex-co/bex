@@ -15,13 +15,17 @@ import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { logEndpointError } from "@/features/observability/lib/endpoint";
 import { LOG_STREAM_TOKENS_DOCS } from "@/features/observability/lib/log-stream-anchors";
+import {
+  STORED_TOKEN_HELP,
+  storedTokenFate,
+} from "@/features/observability/lib/stored-token";
 import type { LogStreamDefaultView } from "@/features/observability/types";
 
 /**
  * Render's Add Log Stream and Edit Log Stream dialog: a Log Endpoint and an
  * optional Token (docs/render-artifacts/observability-page.md). The token is
- * write-only: an edit opens with the field empty, and an empty field keeps the
- * stored token as long as the endpoint stays the same.
+ * write-only: an edit opens with the field empty, and the dialog says what a
+ * save does to the stored token.
  */
 export function DefaultDestinationDialog({
   current,
@@ -45,14 +49,15 @@ export function DefaultDestinationDialog({
   const [error, setError] = useState<string | null>(null);
 
   const endpointReason = logEndpointError(endpoint);
-  const changed = endpoint.trim() !== current.endpoint || token.trim() !== "";
+  const sameEndpoint = endpoint.trim() === current.endpoint;
+  const changed = !sameEndpoint || token.trim() !== "";
   const canSave =
     endpoint.trim() !== "" && endpointReason === null && (!editing || changed);
-  const dropsToken =
-    editing &&
-    current.hasToken &&
-    token.trim() === "" &&
-    endpoint.trim() !== current.endpoint;
+  const tokenFate = storedTokenFate({
+    hasToken: editing && current.hasToken,
+    sameEndpoint,
+    token,
+  });
 
   async function submit() {
     if (!canSave || busy) return;
@@ -110,7 +115,7 @@ export function DefaultDestinationDialog({
               value={token}
               onChange={(e) => setToken(e.target.value)}
               placeholder={t(
-                editing && current.hasToken
+                tokenFate === "kept"
                   ? "observability.fieldTokenStoredPlaceholder"
                   : "observability.fieldTokenPlaceholder",
               )}
@@ -123,11 +128,9 @@ export function DefaultDestinationDialog({
             />
             <p className="text-muted-foreground text-xs">
               {t(
-                dropsToken
-                  ? "observability.fieldTokenWillDrop"
-                  : editing && current.hasToken
-                    ? "observability.fieldTokenKeep"
-                    : "observability.fieldTokenHelp",
+                tokenFate
+                  ? STORED_TOKEN_HELP[tokenFate]
+                  : "observability.fieldTokenHelp",
               )}{" "}
               <a
                 href={LOG_STREAM_TOKENS_DOCS}

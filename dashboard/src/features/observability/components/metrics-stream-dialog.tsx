@@ -28,6 +28,10 @@ import {
   type MetricsProvider,
   type ProviderSpec,
 } from "@/features/observability/lib/metrics-providers";
+import {
+  STORED_TOKEN_HELP,
+  storedTokenFate,
+} from "@/features/observability/lib/stored-token";
 import type { MetricsStreamView } from "@/features/observability/hooks/use-metrics-stream";
 
 /**
@@ -76,9 +80,11 @@ export function MetricsStreamDialog({
   const sameUrl =
     provider !== "" && normalizeMetricsUrl(provider, url) === current?.url;
   const unchanged = tokenBlank && sameUrl;
-  const hasToken = current?.hasToken ?? false;
-  const keepsToken = hasToken && sameUrl;
-  const dropsToken = hasToken && !sameUrl && tokenBlank;
+  const tokenFate = storedTokenFate({
+    hasToken: current?.hasToken ?? false,
+    sameEndpoint: sameUrl,
+    token,
+  });
   const canSave =
     spec !== undefined && urlReason === null && !tokenMissing && !unchanged;
 
@@ -188,7 +194,7 @@ export function MetricsStreamDialog({
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
                   placeholder={
-                    keepsToken
+                    tokenFate === "kept"
                       ? t("observability.fieldTokenStoredPlaceholder")
                       : spec.token.placeholder
                   }
@@ -206,10 +212,7 @@ export function MetricsStreamDialog({
                   </p>
                 ) : null}
                 <p className="text-muted-foreground text-xs">
-                  {keepsToken ? `${t("observability.fieldTokenKeep")} ` : ""}
-                  {dropsToken
-                    ? `${t("observability.fieldTokenWillDrop")} `
-                    : ""}
+                  {tokenFate ? `${t(STORED_TOKEN_HELP[tokenFate])} ` : ""}
                   {spec.token.help}
                 </p>
               </div>

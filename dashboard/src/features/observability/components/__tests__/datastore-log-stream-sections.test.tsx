@@ -246,33 +246,62 @@ describe("DatastoreLogStreamSections", () => {
 
   // bex-api drops a stored token when the endpoint changes, so the edit says
   // so, as the default stream's dialog does (walked on dev-2, w2/m1102/t006).
-  it("warns that changing a redirect's endpoint drops its stored token", async () => {
-    state.overrides = [
-      { ...override(PG, "logs.example.com:6514"), hasToken: true },
-    ];
-    const user = userEvent.setup();
-    render(<DatastoreLogStreamSections id={PG} name="main" />);
-    await user.click(
-      screen.getByRole("button", { name: "Override service log stream" }),
-    );
-    await user.click(screen.getByRole("menuitem", { name: "Override" }));
-    expect(
-      screen.getByText("A token is stored. Leave this blank to keep it."),
-    ).toBeInTheDocument();
+  describe("what an edit says of the stored token", () => {
+    const KEEP = "A token is stored. Leave this blank to keep it.";
+    const DROP =
+      "The stored token is removed when the endpoint changes. Enter a token to keep sending one.";
 
-    const endpoint = screen.getByLabelText("Log Endpoint");
-    await user.clear(endpoint);
-    await user.type(endpoint, "logs.example.com:6515");
-    expect(
-      screen.getByText(
-        "The stored token is removed when the endpoint changes. Enter a token to keep sending one.",
-      ),
-    ).toBeInTheDocument();
+    async function openEdit(hasToken: boolean) {
+      state.overrides = [
+        { ...override(PG, "logs.example.com:6514"), hasToken },
+      ];
+      const user = userEvent.setup();
+      render(<DatastoreLogStreamSections id={PG} name="main" />);
+      await user.click(
+        screen.getByRole("button", { name: "Override service log stream" }),
+      );
+      await user.click(screen.getByRole("menuitem", { name: "Override" }));
+      return {
+        user,
+        endpoint: screen.getByLabelText("Log Endpoint"),
+        token: screen.getByLabelText("Token (Optional)"),
+      };
+    }
 
-    await user.type(screen.getByLabelText("Token (Optional)"), "tok_2");
-    expect(
-      screen.queryByText(/The stored token is removed/),
-    ).not.toBeInTheDocument();
+    it("a blank token keeps it while the endpoint is the same", async () => {
+      const { user, endpoint, token } = await openEdit(true);
+      expect(screen.getByText(KEEP)).toBeVisible();
+      expect(token).toHaveAttribute("placeholder", "•••••• (stored)");
+      // Space around the endpoint is trimmed before it is sent.
+      await user.type(endpoint, " ");
+      expect(screen.getByText(KEEP)).toBeVisible();
+      expect(screen.queryByText(DROP)).toBeNull();
+    });
+
+    it("a blank token loses it once the endpoint differs", async () => {
+      const { user, endpoint, token } = await openEdit(true);
+      await user.type(endpoint, "5");
+      expect(screen.getByText(DROP)).toBeVisible();
+      expect(screen.queryByText(KEEP)).toBeNull();
+      expect(token).toHaveAttribute("placeholder", "e.g., tok_123");
+    });
+
+    it("a new token for a new endpoint replaces it, with nothing to warn of", async () => {
+      const { user, endpoint, token } = await openEdit(true);
+      await user.type(endpoint, "5");
+      await user.type(token, "tok_2");
+      expect(screen.queryByText(KEEP)).toBeNull();
+      expect(screen.queryByText(DROP)).toBeNull();
+      expect(token).toHaveAttribute("placeholder", "e.g., tok_123");
+    });
+
+    it("names no stored token for an override set without one", async () => {
+      const { user, endpoint, token } = await openEdit(false);
+      expect(screen.queryByText(KEEP)).toBeNull();
+      expect(token).toHaveAttribute("placeholder", "e.g., tok_123");
+      await user.type(endpoint, "5");
+      expect(screen.queryByText(DROP)).toBeNull();
+    });
   });
 
   it("disables the menu for a non-Admin, with Render's reason", async () => {

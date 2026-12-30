@@ -228,6 +228,71 @@ describe("the default destination", () => {
   });
 });
 
+describe("what an edit says of the stored token", () => {
+  const KEEP = /A token is stored\. Leave this blank to keep it\./;
+  const DROP = /The stored token is removed when the endpoint changes\./;
+  const PLAIN = /bex sends the token with every log line, if you set one\./;
+
+  async function openEdit(hasToken: boolean) {
+    state.defaultStream = {
+      endpoint: "logs.example.com:6514",
+      preview: "send",
+      hasToken,
+    };
+    const user = userEvent.setup();
+    render(<LogStreamsPanel />);
+    await user.click(screen.getByRole("button", { name: "Manage log stream" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit log stream" }));
+    const dialog = within(screen.getByRole("dialog"));
+    return {
+      user,
+      dialog,
+      endpoint: dialog.getByLabelText("Log Endpoint"),
+      token: dialog.getByLabelText("Token (Optional)"),
+    };
+  }
+
+  it("a blank token keeps it while the endpoint is the same", async () => {
+    const { user, dialog, endpoint, token } = await openEdit(true);
+    expect(dialog.getByText(KEEP)).toBeVisible();
+    expect(token).toHaveAttribute("placeholder", "•••••• (stored)");
+    // Space around the endpoint is trimmed before it is sent.
+    await user.type(endpoint, " ");
+    expect(dialog.getByText(KEEP)).toBeVisible();
+    expect(token).toHaveAttribute("placeholder", "•••••• (stored)");
+    expect(dialog.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+  });
+
+  it("a blank token loses it once the endpoint differs", async () => {
+    const { user, dialog, endpoint, token } = await openEdit(true);
+    await user.type(endpoint, "5");
+    expect(dialog.getByText(DROP)).toBeVisible();
+    expect(dialog.queryByText(KEEP)).toBeNull();
+    expect(token).toHaveAttribute("placeholder", "e.g., tok_123");
+    await user.type(endpoint, "{Backspace}");
+    expect(dialog.getByText(KEEP)).toBeVisible();
+  });
+
+  it("a new token for a new endpoint replaces it, with nothing to warn of", async () => {
+    const { user, dialog, endpoint, token } = await openEdit(true);
+    await user.type(endpoint, "5");
+    await user.type(token, "n3w");
+    expect(dialog.getByText(PLAIN)).toBeVisible();
+    expect(dialog.queryByText(KEEP)).toBeNull();
+    expect(dialog.queryByText(DROP)).toBeNull();
+    expect(token).toHaveAttribute("placeholder", "e.g., tok_123");
+  });
+
+  it("names no stored token for a stream set without one", async () => {
+    const { user, dialog, endpoint, token } = await openEdit(false);
+    expect(dialog.getByText(PLAIN)).toBeVisible();
+    expect(token).toHaveAttribute("placeholder", "e.g., tok_123");
+    await user.type(endpoint, "5");
+    expect(dialog.getByText(PLAIN)).toBeVisible();
+    expect(dialog.queryByText(DROP)).toBeNull();
+  });
+});
+
 it("links the card to the log streams docs in a new tab", () => {
   render(<LogStreamsPanel />);
   const link = screen.getByRole("link", { name: "Learn more." });

@@ -24,6 +24,10 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import { logEndpointError } from "@/features/observability/lib/endpoint";
+import {
+  STORED_TOKEN_HELP,
+  storedTokenFate,
+} from "@/features/observability/lib/stored-token";
 import type {
   LogStreamEligibilityView,
   LogStreamOverrideView,
@@ -78,12 +82,11 @@ export function OverrideDialog({
   const [error, setError] = useState<string | null>(null);
 
   const endpointReason = choice === "send" ? logEndpointError(endpoint) : null;
-  // bex-api keeps a stored token only while the endpoint stays the same, as
-  // the default stream's dialog warns.
-  const dropsToken =
-    !!existing?.hasToken &&
-    token.trim() === "" &&
-    endpoint.trim() !== existing.endpoint;
+  const tokenFate = storedTokenFate({
+    hasToken: existing?.hasToken ?? false,
+    sameEndpoint: endpoint.trim() === existing?.endpoint,
+    token,
+  });
   const canSave =
     resourceId !== "" &&
     (choice === "drop"
@@ -192,7 +195,7 @@ export function OverrideDialog({
                     value={token}
                     onChange={(e) => setToken(e.target.value)}
                     placeholder={t(
-                      existing?.hasToken
+                      tokenFate === "kept"
                         ? "observability.fieldTokenStoredPlaceholder"
                         : "observability.fieldTokenPlaceholder",
                     )}
@@ -200,13 +203,9 @@ export function OverrideDialog({
                     spellCheck={false}
                     className="font-mono text-sm"
                   />
-                  {existing?.hasToken ? (
+                  {tokenFate ? (
                     <p className="text-muted-foreground text-xs">
-                      {t(
-                        dropsToken
-                          ? "observability.fieldTokenWillDrop"
-                          : "observability.fieldTokenKeep",
-                      )}
+                      {t(STORED_TOKEN_HELP[tokenFate])}
                     </p>
                   ) : null}
                 </div>
