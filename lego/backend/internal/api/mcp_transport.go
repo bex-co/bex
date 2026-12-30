@@ -634,7 +634,7 @@ func (w *mcpGoAnswerWriter) Write(b []byte) (int, error) {
 	n := len(b)
 	if w.hold {
 		w.hold = false
-		if message, ok := bytes.CutPrefix(b, []byte("event: message\ndata: ")); ok && bytes.HasPrefix(message, []byte(`{"jsonrpc":"2.0","id":`)) {
+		if message, ok := bytes.CutPrefix(b, []byte("event: message\ndata: ")); ok && bytes.HasPrefix(message, []byte(mcpAnswerHead)) {
 			h := w.Header()
 			h.Set("Content-Type", "application/json")
 			h.Del("Connection")
@@ -694,17 +694,21 @@ func (s mcpServed) mcpGoBytes(b []byte, contentType string) []byte {
 	return append(b[:len(b):len(b)], '\n')
 }
 
+// mcpAnswerHead begins each answer the go-sdk writes, and none of its other
+// messages: they are notifications, since a stateless server sends no request.
+const mcpAnswerHead = `{"jsonrpc":"2.0","id":`
+
 // withID is the go-sdk's answer b with the request's id in place of the
 // stand-in it answered.
 func (s mcpServed) withID(b []byte) []byte {
 	if s.standIn == "" {
 		return b
 	}
-	at := bytes.Index(b, []byte(`{"jsonrpc":"2.0","id":`+s.standIn))
+	at := bytes.Index(b, []byte(mcpAnswerHead+s.standIn))
 	if at < 0 {
 		return b
 	}
-	at += len(`{"jsonrpc":"2.0","id":`)
+	at += len(mcpAnswerHead)
 	return slices.Concat(b[:at], s.id, b[at+len(s.standIn):])
 }
 

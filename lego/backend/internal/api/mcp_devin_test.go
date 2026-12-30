@@ -17,17 +17,18 @@ limitations under the License.
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -222,55 +223,69 @@ func mcpAnswered(path string, rec *httptest.ResponseRecorder) string {
 // and again at 30.15 s, its log line at 16.92 s between them). It ends with
 // the answer, so a quick answer carries none, and /mcp's stream none at all.
 func TestMCPDevinStreamPings(t *testing.T) {
-	var release chan struct{}
+	var released chan struct{}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "0"}, &mcp.ServerOptions{SupportedProtocolVersions: mcpProtocolVersions})
 	mcputil.AddTool(srv, &mcp.Tool{Name: "slow"}, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		if token := req.Params.GetProgressToken(); token != nil {
 			_ = req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{ProgressToken: token, Message: "step", Progress: 1})
 		}
-		<-release
+		<-released
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "<done>"}}}, nil, nil
 	})
-	mcputil.AddTool(srv, &mcp.Tool{Name: "quick"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "done"}}}, nil, nil
-	})
-	ping := `: ping - \d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{6})?\+00:00\r\n\r\n`
+	const (
+		every    = 5 * time.Millisecond
+		ping     = `: ping - \d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{6})?\+00:00\r\n\r\n`
+		progress = `event: message\r\ndata: \{"jsonrpc":"2.0","method":"notifications/progress","params":\{[^\r\n]*\}\}\r\n\r\n`
+		answer   = `event: message\r\ndata: \{"jsonrpc":"2.0","id":1,"result":\{"content":\[\{"type":"text","text":"<done>"\}\]\}\}\r\n\r\n`
+	)
 	for _, c := range []struct {
 		path, call string
-		pinged     bool
+		every      time.Duration
+		pinged     int // the tool answers after two pings that follow this many events; -1 for none
 		want       string
 	}{
-		{cloudAgentsMountPath, `"name":"slow"`, true, `^(` + ping + `){2,}event: message\r\ndata: \{"jsonrpc":"2.0","id":1,"result":\{"content":\[\{"type":"text","text":"<done>"\}\]\}\}\r\n\r\n$`},
-		{cloudAgentsMountPath, `"name":"slow","_meta":{"progressToken":"p"}`, true, `^event: message\r\ndata: \{"jsonrpc":"2.0","method":"notifications/progress","params":\{[^\r\n]*\}\}\r\n\r\n(` + ping + `){2,}event: message\r\ndata: \{"jsonrpc":"2.0","id":1,"result":\{[^\r\n]*"<done>"[^\r\n]*\}\}\r\n\r\n$`},
-		{cloudAgentsMountPath, `"name":"quick"`, false, `^event: message\r\ndata: \{"jsonrpc":"2.0","id":1,"result":\{[^\r\n]*"done"[^\r\n]*\}\}\r\n\r\n$`},
-		{"/mcp", `"name":"slow"`, true, `^\{"jsonrpc":"2.0","id":1,"result":\{"content":\[\{"type":"text","text":"\\u003cdone\\u003e"\}\]\}\}\n$`},
+		{cloudAgentsMountPath, `"name":"slow"`, every, 0, `^(` + ping + `){2,}` + answer + `$`},
+		{cloudAgentsMountPath, `"name":"slow","_meta":{"progressToken":"p"}`, every, 1, `^(` + ping + `)*` + progress + `(` + ping + `){2,}` + answer + `$`},
+		{cloudAgentsMountPath, `"name":"slow"`, time.Hour, -1, `^` + answer + `$`},
+		{"/mcp", `"name":"slow"`, every, -1, `^\{"jsonrpc":"2.0","id":1,"result":\{"content":\[\{"type":"text","text":"\\u003cdone\\u003e"\}\]\}\}\n$`},
 	} {
-		release = make(chan struct{})
-		h := mcpStreamableHandler(func() *mcp.Server { return srv }, mcpEndpoint{path: c.path, devinPing: 20 * time.Millisecond})
-		ts := httptest.NewServer(h)
-		answered := make(chan string, 1)
-		go func() {
-			req := mcpPost(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+c.call+`}}`, nil)
-			req.RequestURI, req.URL.Scheme, req.URL.Host = "", "http", strings.TrimPrefix(ts.URL, "http://")
-			req.Host = req.URL.Host
-			resp, err := ts.Client().Do(req)
-			if err != nil {
-				answered <- err.Error()
-				return
-			}
-			defer func() { _ = resp.Body.Close() }()
-			body, _ := io.ReadAll(resp.Body)
-			answered <- resp.Header.Get("Content-Type") + "\n" + string(body)
-		}()
-		if c.pinged {
-			time.Sleep(150 * time.Millisecond)
-			close(release)
+		released = make(chan struct{})
+		release := sync.OnceFunc(func() { close(released) })
+		if c.pinged < 0 {
+			time.AfterFunc(10*every, release)
 		}
-		got := <-answered
+		ts := httptest.NewServer(mcpStreamableHandler(func() *mcp.Server { return srv }, mcpEndpoint{path: c.path, devinPing: c.every}))
+		client := ts.Client()
+		client.Timeout = time.Minute // for a stream whose pings never come
+		req := mcpPost(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+c.call+`}}`, nil)
+		req.RequestURI, req.URL.Scheme, req.URL.Host = "", "http", strings.TrimPrefix(ts.URL, "http://")
+		req.Host = req.URL.Host
+		resp, err := client.Do(req)
+		if err != nil {
+			release()
+			t.Fatalf("%s %s: %v", c.path, c.call, err)
+		}
+		var body strings.Builder
+		events, pings := 0, 0
+		for lines := bufio.NewReader(resp.Body); err == nil; {
+			var line string
+			line, err = lines.ReadString('\n')
+			body.WriteString(line)
+			switch {
+			case strings.HasPrefix(line, "event: "):
+				events, pings = events+1, 0
+			case strings.HasPrefix(line, ": ping"):
+				pings++
+			}
+			if events == c.pinged && pings == 2 {
+				release()
+			}
+		}
+		release()
+		_ = resp.Body.Close()
 		ts.Close()
-		contentType, body, _ := strings.Cut(got, "\n")
-		if !regexp.MustCompile(c.want).MatchString(body) {
-			t.Errorf("%s %s = %s %q, want %s", c.path, c.call, contentType, body, c.want)
+		if !regexp.MustCompile(c.want).MatchString(body.String()) {
+			t.Errorf("%s %s = %s %q (%v), want %s", c.path, c.call, resp.Header.Get("Content-Type"), body.String(), err, c.want)
 		}
 	}
 	if got := string(devinPing(time.Date(2026, 12, 30, 0, 21, 26, 657146999, time.UTC))); got != ": ping - 2026-12-30 00:21:26.657146+00:00\r\n\r\n" {
@@ -278,6 +293,34 @@ func TestMCPDevinStreamPings(t *testing.T) {
 	}
 	if got := string(devinPing(time.Date(2026, 12, 30, 1, 21, 26, 999, time.FixedZone("CET", 3600)))); got != ": ping - 2026-12-30 00:21:26+00:00\r\n\r\n" {
 		t.Errorf("ping on a whole second = %q, want Python's str of it", got)
+	}
+}
+
+// The answer is the last thing on Devin's stream: a ping due once it is
+// written, before the handler returns and stops the ticker, stays unwritten,
+// after a refusal as after a result.
+func TestMCPDevinPingsEndWithTheAnswer(t *testing.T) {
+	const progress = `{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"p","progress":1}}`
+	at := time.Date(2026, 12, 30, 0, 21, 26, 657146000, time.UTC)
+	ping := string(devinPing(at))
+	for _, answer := range []string{
+		`{"jsonrpc":"2.0","id":1,"result":{"content":[]}}`,
+		`{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"no"}}`,
+	} {
+		rec := httptest.NewRecorder()
+		w := newDevinAnswerWriter(rec, mcpServed{}, time.Hour)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.pingAt(at)
+		for _, message := range []string{progress, answer} {
+			if _, err := w.Write([]byte("event: message\ndata: " + message + "\n\n")); err != nil {
+				t.Fatal(err)
+			}
+			w.pingAt(at)
+		}
+		w.finish()
+		if got, want := rec.Body.String(), ping+string(devinEvent([]byte(progress)))+ping+string(devinEvent([]byte(answer))); got != want {
+			t.Errorf("stream = %q, want %q", got, want)
+		}
 	}
 }
 

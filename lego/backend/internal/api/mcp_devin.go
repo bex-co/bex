@@ -1402,8 +1402,8 @@ func withDevinCapabilities(answer []byte) []byte {
 // devinAnswerWriter writes the go-sdk's answer to a request on
 // /mcp/cloud-agents on Devin's stream: each event the go-sdk writes, one
 // message in one Write, as an event of Devin's, and a ping every
-// devinPingEvery until finish. The go-sdk writes from another goroutine than
-// the request's, and the ping from a third, so writes take mu, and the
+// devinPingEvery until the answer. The go-sdk writes from another goroutine
+// than the request's, and the ping from a third, so writes take mu, and the
 // go-sdk's headers go to a map of their own.
 //
 // The stream starts with the go-sdk's first event, or with the first ping
@@ -1429,6 +1429,7 @@ type devinAnswerState uint8
 const (
 	devinAnswerPending devinAnswerState = iota
 	devinAnswerStreaming
+	devinAnswerSent // the answer is written, the stream's last event, and no ping follows it
 	devinAnswerPassed
 )
 
@@ -1448,15 +1449,21 @@ func (w *devinAnswerWriter) ping(every time.Duration) {
 		case <-w.stop:
 			return
 		case now := <-ticker.C:
-			w.mu.Lock()
-			if w.state == devinAnswerPending {
-				w.startLocked()
-			}
-			if w.state == devinAnswerStreaming {
-				_ = w.writeLocked(devinPing(now)) // the go-sdk meets a client gone at its own next write
-			}
-			w.mu.Unlock()
+			w.pingAt(now)
 		}
+	}
+}
+
+// pingAt writes the ping of now, unless the go-sdk's answer was written: the
+// handler returns, and finish stops the ticker, only some time after that.
+func (w *devinAnswerWriter) pingAt(now time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.state == devinAnswerPending {
+		w.startLocked()
+	}
+	if w.state == devinAnswerStreaming {
+		_ = w.writeLocked(devinPing(now)) // the go-sdk meets a client gone at its own next write
 	}
 }
 
@@ -1502,6 +1509,9 @@ func (w *devinAnswerWriter) Write(b []byte) (int, error) {
 	}
 	if message, ok := bytes.CutPrefix(b, []byte("event: message\ndata: ")); ok {
 		if message, ok = bytes.CutSuffix(message, []byte("\n\n")); ok && !bytes.ContainsAny(message, "\r\n") {
+			if bytes.HasPrefix(message, []byte(mcpAnswerHead)) {
+				w.state = devinAnswerSent
+			}
 			b = devinEvent(w.served.devinBytes(message))
 		}
 	}
