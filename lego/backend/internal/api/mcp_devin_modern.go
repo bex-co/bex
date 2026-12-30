@@ -208,7 +208,8 @@ func answerDevinModernRequest(w http.ResponseWriter, message *pyValue) (mcpServe
 		}
 		served := request.message.served(read)
 		if !json.Valid(served.body) {
-			// A NaN or an Infinity json.loads reads, which the go-sdk cannot.
+			// A NaN or an Infinity in an input that takes any JSON, which
+			// json.loads reads and no number can stand in for (devinStandIns).
 			writeMCPGoError(w, http.StatusBadRequest, nil, jsonrpc.CodeParseError, "request body is not valid json", nil)
 			return mcpServed{}, false
 		}

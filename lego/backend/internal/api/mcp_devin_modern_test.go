@@ -36,7 +36,8 @@ import (
 // requests that passed the 2026-07-28 entry's ladder, posted to Devin's MCP
 // server on mcp.deepwiki.com/mcp (DeepWiki 4.0.2) with no token on
 // 2026-12-30 (w37/m1155/t001), and Devin's answers, as devinHeaderAnswer
-// holds them. Its answers of its own tools are not among them.
+// holds them, with w37/092's tools/call whose params hold NaN or an
+// infinity. Its answers of its own tools are not among them.
 func devinModernAnswers(t *testing.T) []devinHeaderAnswer {
 	raw, err := os.ReadFile("testdata/devin_mcp_modern_answers.json")
 	if err != nil {
@@ -88,8 +89,8 @@ func TestMCPDevinModernAnswers(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	cloud, plain := srv.mcpToolsetHTTPHandler(ToolsetCloudAgents), srv.mcpHTTPHandler()
 	rows := devinModernAnswers(t)
-	if len(rows) < 80 {
-		t.Fatalf("%d rows, want w37/m1155/t001's 80", len(rows))
+	if len(rows) < 86 {
+		t.Fatalf("%d rows, want w37/m1155/t001's 80 and w37/092's 6", len(rows))
 	}
 	for _, row := range rows {
 		want := row
@@ -107,8 +108,13 @@ func TestMCPDevinModernAnswers(t *testing.T) {
 		rec := httptest.NewRecorder()
 		plain.ServeHTTP(rec, r)
 		var refusal struct{ Error jsonrpc.Error }
-		if rec.Code != http.StatusBadRequest || json.Unmarshal(rec.Body.Bytes(), &refusal) != nil ||
-			refusal.Error.Code != mcp.CodeUnsupportedProtocolVersion && refusal.Error.Code != jsonrpc.CodeInvalidRequest {
+		// mcp-go reads the body before its protocol version: one that JSON
+		// cannot hold, a NaN among its params, answers its parse error.
+		codes := []int64{mcp.CodeUnsupportedProtocolVersion, jsonrpc.CodeInvalidRequest}
+		if !json.Valid([]byte(row.Body)) {
+			codes = []int64{jsonrpc.CodeParseError}
+		}
+		if rec.Code != http.StatusBadRequest || json.Unmarshal(rec.Body.Bytes(), &refusal) != nil || !slices.Contains(codes, refusal.Error.Code) {
 			t.Errorf("/mcp %.200q = %d %.300q, want mcp-go's 400 refusal", row.Body, rec.Code, rec.Body.String())
 		}
 	}

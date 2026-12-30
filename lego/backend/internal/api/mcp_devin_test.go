@@ -50,7 +50,10 @@ import (
 // with characters Go's encoders escape. w37/088 added the last 756 the same
 // day, each answer in full: the prompts, resources, logging and completion
 // methods, each field of their request models given each kind of value,
-// names and uris that exercise Python's repr, and ids.
+// names and uris that exercise Python's repr, and ids. w37/092 added 57 more
+// on 2026-12-30: requests whose params hold NaN, Infinity, -Infinity or a
+// number past a float64's range, in a tool's arguments, in _meta, in an
+// input response and in the request models' own fields.
 type devinAnswer struct {
 	Body   string
 	Status int
@@ -98,17 +101,16 @@ func devinResultKind(result json.RawMessage) string {
 // them, byte for byte, and a result of the same kind with the id in the
 // same bytes; and the prompts, resources, logging and completion methods
 // (devinOwnMethods) byte for byte, results included. A refused initialize
-// opens no session. /mcp answers each of them as mcp-go does
-// (TestMCPServedMethodsReplayMCPGo replays them on both endpoints).
-//
-// Left, named in ADR094 D1: a served request whose params hold NaN or
-// Infinity, which bex answers its parse error (w37/092).
+// opens no session. A served request whose params hold NaN or an infinity
+// is served as there (TestMCPDevinNonFiniteArguments). /mcp answers each of
+// them as mcp-go does (TestMCPServedMethodsReplayMCPGo replays them on both
+// endpoints).
 func TestMCPDevinAnswers(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	h := srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)
 	rows := devinAnswers()
-	if len(rows) < 1754 {
-		t.Fatalf("%d rows, want w37/m1154/t001's, w37/087's and w37/088's", len(rows))
+	if len(rows) < 1839 {
+		t.Fatalf("%d rows, want w37/m1154/t001's, w37/087's, w37/088's and w37/092's", len(rows))
 	}
 	for _, row := range rows {
 		rec := postMCP(t, h, row.Body, nil)

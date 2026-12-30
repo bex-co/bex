@@ -33,6 +33,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
 // How Devin's MCP server reads a POST, which /mcp/cloud-agents follows as a
@@ -861,8 +863,9 @@ func (s *pySchema) holds(v *pyValue) bool {
 	case pyBoolType:
 		return pyLaxBool(v)
 	case pyFloatType:
+		// An unbounded float takes NaN, as pydantic's does; a bound refuses it.
 		f, ok := pyLaxFloat(v)
-		return ok && f >= s.lo && f <= s.hi
+		return ok && (f >= s.lo && f <= s.hi || math.IsNaN(f) && math.IsInf(s.lo, -1) && math.IsInf(s.hi, 1))
 	case pyLiteralType:
 		return v.kind == pyStr && slices.Contains(s.literals, v.text)
 	case pyFileURLType:
@@ -1180,7 +1183,8 @@ func devinMCPMessage(value *pyValue) mcpMessage {
 // readRequest reads the params of a request for a method bex serves as
 // Devin's request model does, and returns the server's refusal when it
 // refuses them. Otherwise it returns what the go-sdk is to read: a tools/call's
-// name, and its arguments and _meta when they are not null; an initialize's
+// name, and its arguments (devinStandIns) and _meta (devinHandshakeMeta) when
+// they are not null; an initialize's
 // protocol version, one bex speaks or else the latest, which Devin's server
 // answers one it does not know with; and for ping and tools/list nothing,
 // since neither answer reads its params, and Devin's server lists every
@@ -1195,9 +1199,10 @@ func (d devinMessage) readRequest() (mcpGoRead, *jsonrpc.Error) {
 		if params.null() || !devinCallModel.holds(params) {
 			return mcpGoRead{}, devinInvalidParams
 		}
-		read := []mcpGoMember{{"name", params.byKey["name"].raw}}
+		name := params.byKey["name"]
+		read := []mcpGoMember{{"name", name.raw}}
 		if arguments, _ := params.member("arguments"); !arguments.null() {
-			read = append(read, mcpGoMember{"arguments", arguments.raw})
+			read = append(read, mcpGoMember{"arguments", devinStandIns(arguments, devinJSONInputs[name.text])})
 		}
 		meta, _ := params.member("_meta")
 		if !meta.null() {
@@ -1229,18 +1234,107 @@ func (d devinMessage) readRequest() (mcpGoRead, *jsonrpc.Error) {
 // devinHandshakeMeta is a request's _meta as the go-sdk is to read it on the
 // handshake transport, which reads no protocol version from it: without
 // io.modelcontextprotocol/protocolVersion, which would have the go-sdk read
-// the request in the 2026-07-28 protocol.
+// the request in the 2026-07-28 protocol, and without a member that holds a
+// number that is not finite, which Devin's server reads and keeps, and bex
+// reads nothing from but the progress token, a string or an integer.
 func devinHandshakeMeta(meta *pyValue) json.RawMessage {
-	if _, ok := meta.member(mcpMetaProtocolVersion); !ok {
-		return meta.raw
-	}
 	var members []mcpGoMember
 	for _, key := range meta.keys {
-		if key != mcpMetaProtocolVersion {
-			members = append(members, mcpGoMember{key, meta.byKey[key].raw})
+		if member := meta.byKey[key]; key != mcpMetaProtocolVersion && !member.holdsNonFinite() {
+			members = append(members, mcpGoMember{key, member.raw})
 		}
 	}
+	if len(members) == len(meta.keys) {
+		return meta.raw
+	}
 	return mcpObject(members)
+}
+
+// nonFinite reports a float jiter reads as NaN or as an infinity: NaN,
+// Infinity and -Infinity, which JSON cannot hold, and a number past a
+// float64's range, which the go-sdk cannot read.
+func (v *pyValue) nonFinite() bool {
+	return v.kind == pyFloat && (math.IsNaN(v.num) || math.IsInf(v.num, 0))
+}
+
+// holdsNonFinite reports a value that is, or holds, a nonFinite float.
+func (v *pyValue) holdsNonFinite() bool {
+	return v.nonFinite() || slices.ContainsFunc(v.items, (*pyValue).holdsNonFinite) ||
+		slices.ContainsFunc(v.keys, func(key string) bool { return v.byKey[key].holdsNonFinite() })
+}
+
+// devinJSONInputs are the inputs of the /mcp/cloud-agents tools whose schema
+// takes any JSON object, a JSON Schema each, by the names of the members that
+// lead to them from the arguments (TestMCPDevinNonFiniteArguments).
+var devinJSONInputs = map[string][][]string{
+	"create_agent_session":       {{"outputSchema"}},
+	"send_agent_session_message": {{"outputSchema"}},
+	"create_agent_automation":    {{"template", "outputSchema"}},
+	"update_agent_automation":    {{"template", "outputSchema"}},
+}
+
+// devinStandIns are a tools/call's arguments as the go-sdk is to read them.
+// Devin's server reads NaN, Infinity and -Infinity, and a number past a
+// float64's range as an infinity, and hands each to its tool, whose own
+// validation refuses it where it takes no float (w37/092). bex's tools take
+// none of them: each is written as mcputil.NonFiniteStandIn, which an input
+// that takes no number refuses by its type, and each numeric input with its
+// own validation, as it refuses a value that is not finite
+// (TestCloudAgentsNumericInputsRefuseTheNonFiniteStandIn), so none reaches a
+// store, a sandbox or a bill. Below one of jsonInputs, an input that takes any
+// JSON, no number can stand in for one without changing what it means, so
+// each keeps its bytes: the call is refused as before, NaN and the infinities
+// as a body JSON cannot hold, and a number past a float64's range as a number
+// the go-sdk cannot read.
+func devinStandIns(v *pyValue, jsonInputs [][]string) json.RawMessage {
+	if !v.holdsNonFinite() {
+		return v.raw // every call but such a one, read with no copy
+	}
+	standIns, _ := v.withStandIns(jsonInputs)
+	return standIns
+}
+
+// withStandIns is devinStandIns of v, in one pass, and whether it stood in
+// for any number.
+func (v *pyValue) withStandIns(jsonInputs [][]string) (json.RawMessage, bool) {
+	switch v.kind {
+	case pyFloat:
+		if v.nonFinite() {
+			return json.RawMessage(mcputil.NonFiniteStandIn), true
+		}
+	case pyList:
+		items, changed := make([][]byte, len(v.items)), false
+		for i, item := range v.items {
+			var stood bool
+			items[i], stood = item.withStandIns(nil)
+			changed = changed || stood
+		}
+		if changed {
+			return slices.Concat([]byte("["), bytes.Join(items, []byte(",")), []byte("]")), true
+		}
+	case pyDict:
+		members, changed := make([]mcpGoMember, len(v.keys)), false
+		for i, key := range v.keys {
+			member, below, input := v.byKey[key], [][]string(nil), false
+			for _, path := range jsonInputs {
+				switch {
+				case len(path) == 1 && path[0] == key:
+					input = true
+				case len(path) > 1 && path[0] == key:
+					below = append(below, path[1:])
+				}
+			}
+			value, stood := member.raw, false
+			if !input || member.kind != pyDict { // the input itself refuses a number by its type
+				value, stood = member.withStandIns(below)
+			}
+			members[i], changed = mcpGoMember{key, value}, changed || stood
+		}
+		if changed {
+			return mcpObject(members), true
+		}
+	}
+	return v.raw, false
 }
 
 // dispatch answers a message Devin's transport read as its server does: a
@@ -1277,7 +1371,8 @@ func (d *devinMessage) dispatch(w http.ResponseWriter) (mcpServed, bool) {
 	}
 	served := m.served(read)
 	if !json.Valid(served.body) {
-		// A NaN or an Infinity Devin's server reads, which the go-sdk cannot.
+		// A NaN or an Infinity in an input that takes any JSON, which Devin's
+		// server reads and no number can stand in for (devinStandIns).
 		writeMCPGoError(w, http.StatusBadRequest, nil, jsonrpc.CodeParseError, "request body is not valid json", nil)
 		return mcpServed{}, false
 	}

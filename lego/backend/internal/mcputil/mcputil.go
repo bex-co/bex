@@ -247,6 +247,13 @@ func TruncatedNumber(n *float64) *int {
 	return new(int(*n))
 }
 
+// NonFiniteStandIn is the number /mcp/cloud-agents hands a tool in place of
+// a NaN, an Infinity or a -Infinity in its arguments, which Devin's server
+// reads and JSON cannot hold (w37/092). It is a fraction below zero, so an
+// input of any type but a number refuses it by its type, and each numeric
+// input with its own validation, as it refuses a value that is not finite.
+const NonFiniteStandIn = "-0.5"
+
 var metricsResourceKinds = [...]ids.Kind{ids.Service, ids.CronJob, ids.Postgres, ids.KeyValue}
 
 // MetricsResourcePrefixKind reports the typed resource kind Render's

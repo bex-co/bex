@@ -644,10 +644,18 @@ func mcpReplayRows() []mcpReplayRow {
 	return rows
 }
 
-// mcpReplayLeft are the rows where bex still answers otherwise, each with the
-// item that owns it: none since w37/081. A row named here that comes to agree
-// fails the replay, so the list stays true.
-var mcpReplayLeft = map[string]string{}
+// mcpReplayLeft are the rows where bex still answers otherwise, by the
+// endpoint and the row, each with the item that owns it. A row named here that
+// comes to agree fails the replay, so the list stays true.
+var mcpReplayLeft = map[string]string{
+	// A number past a float64's range in the params, which mcp-go refuses as
+	// unparsable and /mcp reads (w37/097).
+	`/mcp Devin's {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_wiki_structure","arguments":{"repoName":1e400}}}`:  "w37/097",
+	`/mcp Devin's {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_wiki_structure","arguments":{"repoName":-1e400}}}`: "w37/097",
+	`/mcp Devin's {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"no_such_tool","_meta":{"x":1e400}}}`:                    "w37/097",
+	`/mcp Devin's {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"no_such_tool","_meta":{"progressToken":1e400}}}`:        "w37/097",
+	`/mcp Devin's {"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"progressToken":1e400}}}`:                                    "w37/097",
+}
 
 // TestMCPServedMethodsReplayMCPGo replays every row on mcp-go and on bex's two
 // endpoints, each in a session of its own, and fails on each row where they
@@ -739,7 +747,7 @@ func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 			// sends a notification, every later answer in it is an event stream.
 			want := replayPost(t, e.theirs, open(e.theirs, row.deleted), sent)
 			got := replayPost(t, e.ours, open(e.ours, row.deleted), sent)
-			owner, left := mcpReplayLeft[row.name]
+			owner, left := mcpReplayLeft[path+" "+row.name]
 			switch {
 			case left && got == want:
 				t.Errorf("%s %s now answers as mcp-go does: take it out of what %s owns", path, row.name, owner)
