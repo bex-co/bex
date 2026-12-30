@@ -1,6 +1,6 @@
 # w22 · m1175 — A web deploy goes live within seconds of its app listening: a 1 s startup check for every web service, and port detection at Ready
 
-**Worker:** worker22 **Goal:** a web deploy goes live within a few seconds of its app answering, as disk services already do, without the 10 s startup check period or the fixed 20 s wait before an image's port is detected. **Status:** blocked (t001, t002, t005, t006 done in `fe9168f6a6`; t003 and t004 done 2026-12-29: the 14-day reading misses definition of done 2 and 3, the README names why, and [w22/174](../../done/174.md) and [w22/175](../../done/175.md) follow; t007 waits for w22/174 and a user decision on point 2)
+**Worker:** worker22 **Goal:** a web deploy goes live within a few seconds of its app answering, as disk services already do, without the 10 s startup check period or the fixed 20 s wait before an image's port is detected. **Status:** blocked (t001, t002, t005, t006 done in `fe9168f6a6`; t003 and t004 done 2026-12-29: the 14-day reading misses definition of done 2 and 3, the README names why, and [w22/174](../../done/174.md) and [w22/175](../../done/175.md) follow; point 2's reading rule decided 2026-12-30; t007 waits for w22/m1236's 14 days on production, `date gate: 2027-01-13T03:00Z`)
 
 ## Tasks (in order)
 
@@ -19,7 +19,7 @@ Total: **7 tasks, ~5h35m**.
 ## Definition of done
 
 1. Tests: every web service's startup probe has a 1 s period and the same total deadline as today; port detection adopts a single-port image's listener at its first scan; a multi-port image whose lowest listener is not HTTP still waits the grace and picks its HTTP port ([w8-routine/m141](../../../w8-routine/done/m141/README.md)).
-2. On production, over 14 days after the pin: app start → live has a p50 of at most 3 s for configured-port web deploys (before: 8.5 s).
+2. On production, over 14 days after the pin: app start → live has a p50 of at most 3 s for configured-port web deploys (before: 8.5 s). A deploy whose app answered its own health check with an HTTP error status after it listened is read from its first passing check instead of its start (decided 2026-12-30, below).
 3. Over the same 14 days: a p50 of at most 5 s for image deploys whose lowest listener is the HTTP port (before: 22 to 27 s), and no deploy goes live on the wrong port.
 
 ## Progress (2026-12-15)
@@ -140,6 +140,14 @@ Total: **7 tasks, ~5h35m**.
   - The flagged side effect holds: a web service not yet listening now gets its first `==> No open ports detected, continuing to scan...` line about 6 s after its start. In the one timed public Render log the first line came 54 s after its process started. Filed as [w22/175](../../done/175.md).
   - A release with a health check path on a declared port it does not listen on waits the grace and starts a second instance (point 3 above). Render checks the port its scan detects. Filed as [w22/174](../../done/174.md).
 - **Fixture cleanup.** Free, so $0 at list price; it lived 22:59:46 to 23:05:51 (6 min). `DELETE` answered 204 and `GET` 404, and its last pod had drained and was gone by 23:10. The key was revoked and the QA session logged out. `bex-canary` also lists `qa-20261226-tailwalk2`, a fixture of another run, left in place.
+
+## Decision (2026-12-30, `/unblock w22`): point 2 reads from the app's first passing check
+
+- **Affected:** definition of done 2, t007. **Source:** decided by Claude as platform owner on the user's delegation ("你帮我解决", 2026-12-30), the question the 2026-12-29 reading left for the user.
+- **Chosen.** Point 2 keeps its 3 s target. A deploy whose app answered its own health check with an HTTP error status (such as `eden-cms-v2`'s `/healthz` 503 for about 5 s after `Listening on`) is read from its first passing check, not from its start. Every other configured-port web deploy is still read from app start → live. Where a deploy's first passing check cannot be read (its pod events have expired and Loki holds no probe line), it is left out and counted.
+- **Why.** The Goal is "within a few seconds of its app answering". Render also keeps a deploy from going live until its health check path answers 2xx or 3xx, so the time an app spends answering 503 is the customer's app, not the platform; bex cannot shorten it. Counting it would make point 2 a reading of one tenant's warm-up.
+- **Remaining gate.** Point 3 waits for [w22/m1236](../m1236/README.md), whose change production has run since 2026-12-30T02:22:38Z (pin `bb57edb6331b`): `date gate: 2027-01-13T03:00Z`, which needs nobody.
+- **Worker next.** t007 reads point 2 by this rule and point 3 over 2026-12-30T02:22:38Z to 2027-01-13T02:22:38Z, with the 2026-12-29 query and the operator's probe and `Detected HTTP on port N` lines. If both hold, it closes. If w22/m1236 is not done by then, or either point misses, it parks again with the reading and a new gate.
 
 ## Source + Goal linkage
 
