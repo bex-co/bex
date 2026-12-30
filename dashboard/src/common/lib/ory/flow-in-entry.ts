@@ -2,7 +2,8 @@ import { entryState, writeEntryState } from "@/common/lib/history-entry";
 
 /**
  * The flow a page can go on with, in the page's own entry of the browser's
- * history: one that waits for a code, emailed or an authenticator's.
+ * history: one that waits for a code, emailed or an authenticator's, and what a
+ * reset opened (use-ory-flow.ts).
  *
  * Getting the code means leaving the browser, which a phone may end meanwhile
  * (history-entry.ts). A sign-in that an app began and an ordinary one each have

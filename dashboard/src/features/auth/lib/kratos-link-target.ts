@@ -25,7 +25,10 @@ export type KratosLinkTarget =
         login_challenge: string | undefined;
       };
     }
-  | { to: "/auth/forgot-password"; search: { flow: undefined } }
+  | {
+      to: "/auth/forgot-password";
+      search: { flow: undefined; login_challenge: string | undefined };
+    }
   | {
       to: "/auth/verification";
       search: { flow: undefined; next: string | undefined };
@@ -87,8 +90,9 @@ export function kratosLinkTarget(
   const params = url.searchParams;
   const next = nextFromReturnTo(params.get("return_to"), origin);
   // Advisory: binds the flow to a Hydra authorization already in progress.
-  // Forwarded only to the two routes that model it; `use-ory-flow` threads it
-  // into createBrowser*Flow exactly as the Kratos endpoint would have.
+  // Forwarded only to the routes that model it; `use-ory-flow` threads it into
+  // createBrowser*Flow as the Kratos endpoint would have, and a reset goes on to
+  // it, which Kratos's own endpoint does not.
   const loginChallenge = params.get("login_challenge") ?? undefined;
   // `identity_schema` is deliberately dropped: bex runs a single schema
   // (kratos.values.yaml `default_schema_id: default`) and no route models it.
@@ -117,7 +121,10 @@ export function kratosLinkTarget(
     case "/auth/forgot-password":
       // No `next` in this route's search schema yet, so `return_to` is dropped
       // rather than silently lost in a param the route would reject.
-      return { to: "/auth/forgot-password", search: { flow: undefined } };
+      return {
+        to: "/auth/forgot-password",
+        search: { flow: undefined, login_challenge: loginChallenge },
+      };
     case "/auth/verification":
       return { to: "/auth/verification", search: { flow: undefined, next } };
   }

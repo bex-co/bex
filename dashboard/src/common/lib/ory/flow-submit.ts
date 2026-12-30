@@ -1,4 +1,5 @@
 import type { UiNode, UiText } from "@ory/client-fetch";
+import { appSignInChallenge } from "@/common/lib/auth/auth";
 import { nextFromReturnTo } from "@/common/lib/safe-next";
 import { parseBody } from "./json-body";
 
@@ -29,14 +30,21 @@ export function isFlow(answer: unknown): answer is Flow {
 /**
  * What the form is for, as its page's address says it. The address can have lost
  * both: Kratos names only the flow when it sends the browser on to a second
- * factor.
+ * factor, or from a reset to Account Settings.
+ *
+ * A reset has no challenge of its own. One that an app's sign-in began goes on
+ * to that sign-in's address.
  */
-export const purposeOf = (
+export function purposeOf(
   flow: Pick<Flow, "oauth2_login_challenge" | "return_to"> | undefined,
-) => ({
-  login_challenge: flow?.oauth2_login_challenge,
-  next: nextFromReturnTo(flow?.return_to, window.location.origin),
-});
+): { login_challenge?: string; next?: string } {
+  const next = nextFromReturnTo(flow?.return_to, window.location.origin);
+  const resetFor = appSignInChallenge(next);
+  return {
+    login_challenge: flow?.oauth2_login_challenge ?? resetFor,
+    next: resetFor ? undefined : next,
+  };
+}
 
 const SUBMIT_PATH =
   /^\/self-service\/(login|registration|recovery|verification|settings)$/;

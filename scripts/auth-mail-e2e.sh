@@ -13,7 +13,8 @@
 #                 Mailpit → complete it → change the password in the privileged
 #                 session → the NEW password logs in and the OLD one is rejected;
 #                 a session opened before the recovery is signed out, and the
-#                 recovering one is not.
+#                 recovering one is not; the browser then goes on to the
+#                 return_to that the recovery began with.
 #   SIGN-UP:      submit an email → a code arrives and no identity exists → a
 #                 wrong code creates none → the right one creates it, verified,
 #                 with a session → that session sets the password, which signs in.
@@ -173,10 +174,10 @@ def password_login(email, password):
     tok = body.get('session_token') if isinstance(body, dict) else None
     return code, tok
 
-def start_recovery(email):
+def start_recovery(email, return_to=kratos_pub):
     """Init a browser recovery flow and submit the email. Returns (flow, csrf,
     status, body); the emailed code (if any) is read from Mailpit by the caller."""
-    _, flow = req('GET', f'{kratos_pub}/self-service/recovery/browser')
+    _, flow = req('GET', f'{kratos_pub}/self-service/recovery/browser?{urllib.parse.urlencode({"return_to": return_to})}')
     csrf = csrf_of(flow)
     st, body = req('POST', action_of(flow),
                    {'method': 'code', 'email': email, 'csrf_token': csrf})
@@ -204,7 +205,8 @@ if st != 200 or whoami(earlier) != 200:
     fail(f'precondition: old password should log in, got {st}')
 
 # Init a browser recovery flow, submit the email → Kratos mails a code.
-flow, csrf, st, body = start_recovery(rec_email)
+app_sign_in = f'{kratos_pub}/auth/login?login_challenge=e2e'
+flow, csrf, st, body = start_recovery(rec_email, app_sign_in)
 if st not in (200, 400):  # 200/400 both carry the "enter the code" state
     fail(f'recovery submit-email unexpected status {st}: {json.dumps(body)[:400]}')
 code, _ = mp_wait_code(rec_email)
@@ -236,6 +238,13 @@ st, body = req('POST', action_of(sflow),
 if st != 200:
     fail(f'password update in the recovery session failed: {st} {json.dumps(body)[:400]}')
 print('  ✓ new password set in the privileged session')
+
+# The settings flow took the recovery's return_to: how a reset that an app's
+# sign-in began goes on to the app (dashboard, use-ory-flow.ts).
+goes_to = [c.get('redirect_browser_to') for c in body.get('continue_with') or []]
+if goes_to != [app_sign_in]:
+    fail(f'after the new password Kratos sends the browser to {goes_to}, want {app_sign_in}')
+print("  ✓ after it the browser goes on to the recovery's return_to")
 
 # The payoff: new password logs in, old password is rejected.
 st, tok = password_login(rec_email, new_pw)

@@ -423,6 +423,40 @@ describe("a form that is over", () => {
     },
   );
 
+  // Kratos v26.2.0 after too many wrong codes: another reset, for no app.
+  describe("a reset that Kratos began anew", () => {
+    const again = flow([], {
+      id: "f-2",
+      return_to: `${ORIGIN}/`,
+      ui: { nodes: [], messages: [{ id: 4060001 }] },
+    });
+    const send = (return_to: string) => {
+      openAt("/auth/forgot-password");
+      kratos["/self-service/recovery"] = () => json(again);
+      return submit("recovery", flow([], { return_to }), {
+        method: "code",
+        code: "000000",
+      });
+    };
+
+    it("starts over for the app that the first one was for", async () => {
+      const response = await send(
+        `${ORIGIN}/auth/login?login_challenge=${CHALLENGE}`,
+      );
+      expect(await startsOverAt(response, "recovery")).toEqual({
+        pathname: "/auth/forgot-password",
+        ...app,
+        flow: "expired",
+      });
+    });
+
+    it("is Kratos's to word when no app began it", async () => {
+      const response = await send(`${ORIGIN}/`);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject(again);
+    });
+  });
+
   // Kratos sends the browser on to it with nothing but the flow in the address.
   describe("at a second factor", () => {
     const factor = (rest: Record<string, unknown> = {}) =>

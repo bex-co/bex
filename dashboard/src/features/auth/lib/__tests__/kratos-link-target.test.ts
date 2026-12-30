@@ -50,6 +50,7 @@ describe("kratosLinkTarget", () => {
     for (const [flow, to] of [
       ["login", "/auth/login"],
       ["registration", "/auth/sign-up"],
+      ["recovery", "/auth/forgot-password"],
     ] as const) {
       const target = kratosLinkTarget(
         oryHref(flow, { login_challenge: challenge }),
@@ -65,13 +66,13 @@ describe("kratosLinkTarget", () => {
 
   it("does not carry login_challenge onto a route without it", () => {
     const target = kratosLinkTarget(
-      oryHref("recovery", { login_challenge: "hydra-abc" }),
+      oryHref("verification", { login_challenge: "hydra-abc" }),
       APP,
       KRATOS,
     );
     expect(target).toEqual({
-      to: "/auth/forgot-password",
-      search: { flow: undefined },
+      to: "/auth/verification",
+      search: { flow: undefined, next: undefined },
     });
   });
 

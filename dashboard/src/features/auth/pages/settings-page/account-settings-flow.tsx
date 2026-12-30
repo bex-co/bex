@@ -14,6 +14,7 @@ import {
 } from "@/common/lib/ory/config";
 import { orySettingsFormOverrides } from "@/common/lib/ory/auth-form-overrides";
 import { clearStoredOryFlow, storeOryFlow } from "@/common/hooks/use-ory-flow";
+import { purposeOf } from "@/common/lib/ory/flow-submit";
 import { ACCOUNT_TWO_FACTOR_HASH } from "@/features/auth/lib/account-security";
 import { settingsTransientPayload } from "@/features/auth/lib/settings-transient-payload";
 import { useFocusAfterSave } from "@/features/auth/pages/settings-page/use-focus-after-save";
@@ -58,6 +59,10 @@ const settingsComponents: OryFlowComponentOverrides = {
  * second factors, connected accounts). An unlink names its provider in the
  * flow's transient payload, so bex-api's settings guard refuses only
  * disconnecting Google (w7/085).
+ *
+ * After a reset that an app's sign-in began, Kratos sends the browser on to that
+ * sign-in when the flow has saved something. That is for the new password alone:
+ * any other Save stays here, as it does without an app.
  */
 export function AccountSettingsFlow({
   flow,
@@ -77,10 +82,16 @@ export function AccountSettingsFlow({
   // The next Save still goes on that flow, so it is resumed again once Kratos
   // has answered: what it says then is about this Save. Ory calls this before it
   // follows Kratos to the page that shows it.
-  const resumeFlow: OrySuccessHandler = (event) => {
-    if (event.flowType === FlowType.Settings)
-      storeOryFlow("settings", event.flow.id);
-    return onSuccess?.(event);
+  const resumeFlow: OrySuccessHandler = async (event) => {
+    if (event.flowType !== FlowType.Settings) return onSuccess?.(event);
+    const app = purposeOf(flow).login_challenge;
+    const goesToApp = app && event.method === "password";
+    if (goesToApp) clearStoredOryFlow("settings");
+    else storeOryFlow("settings", event.flow.id);
+    await onSuccess?.(event);
+    if (!app || goesToApp) return;
+    window.location.reload();
+    await new Promise(() => {}); // Ory would follow Kratos to the app.
   };
   return (
     // Without baseUrl, SessionProvider guesses the Ory SDK URL as this app's

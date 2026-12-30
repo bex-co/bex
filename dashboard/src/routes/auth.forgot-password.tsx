@@ -9,6 +9,11 @@ export const Route = createFileRoute("/auth/forgot-password")({
   pendingComponent: RecoveryRouteSkeleton,
   validateSearch: (search: Record<string, unknown>) => ({
     flow: typeof search.flow === "string" ? search.flow : undefined,
+    // The app's sign-in that the reset began in, and goes on to.
+    login_challenge:
+      typeof search.login_challenge === "string"
+        ? search.login_challenge
+        : undefined,
   }),
   head: ({ match }) => ({
     ...translatedTitleHead("auth.forgotPasswordTitle", match),

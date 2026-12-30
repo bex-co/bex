@@ -358,3 +358,117 @@ describe("useOryFlow, a page that waits for a code", () => {
     expect(read()).toEqual(["sign-up-1", "sign-up-1"]);
   });
 });
+
+// A reset has no challenge at Kratos, which hands the flow's `return_to` on to
+// the settings flow that it opens after the code.
+describe("useOryFlow, a reset that an app's sign-in began", () => {
+  const APP = "/auth/login?login_challenge=challenge-1";
+  const origin = "https://dashboard.bex.co";
+  const waiting = {
+    id: "reset-1",
+    state: "sent_email",
+    return_to: origin + APP,
+    ui: { nodes: [] },
+  };
+  const open = (returnTo?: string) =>
+    renderHook(() => useOryFlow("recovery", undefined, { returnTo })).result;
+  const isFlow = (url: URL) => url.pathname.endsWith("/flows");
+  const inEntry = (id: string, kind = "recovery") =>
+    window.history.replaceState({ oryFlow: { kind, id } }, "");
+
+  const replace = vi.fn();
+  beforeEach(() => {
+    replace.mockReset();
+    vi.stubGlobal("location", { origin, replace });
+  });
+
+  it.each([
+    ["to the app", APP, origin + APP, 0],
+    ["to the dashboard without one", undefined, `${origin}/`, 1],
+    ["to no other site", "https://evil.example/auth/login", `${origin}/`, 1],
+  ])("goes on %s", async (_where, returnTo, asksFor, inTab) => {
+    const result = open(returnTo);
+
+    await waitFor(() => expect(result.current).toMatchObject(FLOW));
+    expect(asked().map((url) => url.searchParams.get("return_to"))).toEqual([
+      asksFor,
+    ]);
+    // An app's is for this visit, not for the tab's next one.
+    expect(window.sessionStorage).toHaveLength(inTab);
+  });
+
+  it("goes on with its code when the page is loaded again", async () => {
+    kratos.mockImplementation(() => json(waiting));
+    inEntry("reset-1");
+
+    const result = open(APP);
+
+    await waitFor(() => expect(result.current).toMatchObject(waiting));
+    expect(asked().map(isFlow)).toEqual([true]);
+  });
+
+  it("starts anew where the flow is another app's", async () => {
+    kratos.mockImplementation((url) => json(isFlow(url) ? waiting : FLOW));
+    inEntry("reset-1");
+
+    const result = open("/auth/login?login_challenge=challenge-2");
+
+    await waitFor(() => expect(result.current).toMatchObject({ id: "flow-1" }));
+    expect(asked().map(isFlow)).toEqual([true, false]);
+  });
+
+  it("loads the app's address for someone signed in", async () => {
+    kratos.mockImplementation(() =>
+      json({ error: { id: "session_already_available" } }, 400),
+    );
+
+    open(APP);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(APP));
+    expect(navigate).not.toHaveBeenCalled();
+
+    open();
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        expect.objectContaining({ href: "/" }),
+      ),
+    );
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  // Kratos names the flow in the page's address, after the code and at the
+  // email form's "Change".
+  it.each(["recovery", "settings"] as const)(
+    "keeps the %s flow it opened for this visit only",
+    async (kind) => {
+      kratos.mockImplementation((url) => json(isFlow(url) ? waiting : FLOW));
+      window.sessionStorage.setItem(`bex.ory-flow.${kind}`, "older");
+      const visit = (flow?: string) =>
+        renderHook(() => useOryFlow(kind, flow)).result;
+      visit("reset-1");
+      const [{ state }] = navigate.mock.calls[0] as [{ state: unknown }];
+      window.history.replaceState(state, "");
+
+      const result = visit();
+      await waitFor(() => expect(result.current).toMatchObject(waiting));
+      expect(window.sessionStorage).toHaveLength(0);
+
+      window.history.pushState(null, "");
+      const later = visit();
+      await waitFor(() => expect(later.current).toMatchObject(FLOW));
+    },
+  );
+
+  it("opens Account Settings without a word when that flow is over", async () => {
+    kratos.mockImplementation((url) =>
+      isFlow(url)
+        ? json({ error: { id: "self_service_flow_expired" } }, 410)
+        : json(FLOW),
+    );
+    inEntry("settings-1", "settings");
+
+    const result = renderHook(() => useOryFlow("settings", undefined)).result;
+
+    await waitFor(() => expect(result.current).toMatchObject(FLOW));
+    expect(result.current?.ui.messages).toBeUndefined();
+  });
+});

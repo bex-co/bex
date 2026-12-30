@@ -17,10 +17,10 @@ import {
   flowInEntry,
   keepInEntry,
 } from "@/common/lib/ory/flow-in-entry";
-import type { Flow } from "@/common/lib/ory/flow-submit";
+import { purposeOf, type Flow } from "@/common/lib/ory/flow-submit";
 import { KRATOS_PUBLIC_URL } from "@/common/lib/ory/config";
 import { safeNext } from "@/common/lib/safe-next";
-import { EMPTY_LOGIN_SEARCH } from "@/common/lib/auth/auth";
+import { appSignInChallenge, EMPTY_LOGIN_SEARCH } from "@/common/lib/auth/auth";
 
 type OryFlowMap = {
   login: LoginFlow;
@@ -108,12 +108,12 @@ function sayExpired<F extends { ui: { messages?: UiText[] } }>(flow: F): F {
  * taken its code yet.
  */
 function goesOn(
-  flow: Pick<Flow, "state" | "oauth2_login_challenge">,
-  loginChallenge: string | undefined,
+  flow: Pick<Flow, "state" | "oauth2_login_challenge" | "return_to">,
+  app: string | undefined,
 ): boolean {
   return (
     flow.state !== "passed_challenge" &&
-    (!loginChallenge || flow.oauth2_login_challenge === loginChallenge)
+    (!app || purposeOf(flow).login_challenge === app)
   );
 }
 
@@ -246,6 +246,9 @@ function bootstrapViaKratos(
  *   sessionStorage, then strip the param with a replace-navigation; the
  *   effect re-runs and loads the flow from storage. One-shot, leaves a
  *   clean URL and an intact back-button.
+ *   A reset's flow, and the settings flow that Kratos opens after its code, go
+ *   to the history entry instead: they can lead on to an app, and must not be
+ *   found by a later visit of the tab.
  * - The page waits for a code → its history entry knows the flow too, and goes
  *   on with it when the browser comes back without its sessionStorage, or when
  *   an app's sign-up is loaded again (flow-in-entry.ts).
@@ -303,31 +306,40 @@ export function useOryFlow<K extends keyof OryFlowMap>(
   useEffect(() => {
     let cancelled = false;
 
-    // Inbound ?flow= — adopt it, then scrub the URL. The search-param change
-    // re-runs this effect, which then loads the id from sessionStorage.
-    if (flowIdFromUrl) {
-      const over = flowIdFromUrl === FLOW_OVER;
-      // An app's flow is not for the tab (see `bound`).
-      writeStoredFlowId(kind, over || loginChallenge ? null : flowIdFromUrl);
-      void navigate({
-        to: ".",
-        search: (prev: Record<string, unknown>) => ({
-          ...prev,
-          flow: undefined,
-        }),
-        ...(over && { state: { oryFlow: { kind, id: FLOW_OVER } } }),
-        replace: true,
-      });
-      return;
-    }
-
-    const api = createFrontendApi();
     // `returnTo` reaches here straight from the URL (`?next=`), so normalize it
     // to a same-origin relative path before it becomes either the Kratos
     // return_to or a navigate href — an external value is an open redirect
     // (safe-next.ts). The absolute form handed to Kratos is thus always
     // same-origin too.
     const safeReturnTo = safeNext(returnTo, window.location.origin);
+    // The app's request that this visit is for. A reset names it in the address
+    // that it goes on to.
+    const resetFor = appSignInChallenge(safeReturnTo);
+    const app = loginChallenge ?? resetFor;
+
+    // Inbound ?flow= — adopt it, then scrub the URL. The search-param change
+    // re-runs this effect, which then loads the id from sessionStorage or from
+    // the history entry.
+    if (flowIdFromUrl) {
+      const forEntry =
+        flowIdFromUrl === FLOW_OVER ||
+        kind === "recovery" ||
+        kind === "settings";
+      // An app's flow is not for the tab (see `bound`).
+      writeStoredFlowId(kind, forEntry || app ? null : flowIdFromUrl);
+      void navigate({
+        to: ".",
+        search: (prev: Record<string, unknown>) => ({
+          ...prev,
+          flow: undefined,
+        }),
+        ...(forEntry && { state: { oryFlow: { kind, id: flowIdFromUrl } } }),
+        replace: true,
+      });
+      return;
+    }
+
+    const api = createFrontendApi();
     const ask: FlowAsk = {
       returnTo: new URL(safeReturnTo, window.location.origin).toString(),
       loginChallenge,
@@ -337,19 +349,22 @@ export function useOryFlow<K extends keyof OryFlowMap>(
     // Already signed in with nothing more to prove — go where the user was
     // headed. It goes in `href`, not `to`: returnTo is an arbitrary href and may
     // carry a query string (`/auth/consent?consent_challenge=…`), which `to`
-    // would swallow into the pathname.
+    // would swallow into the pathname. The server answers an app's request for
+    // someone signed in (hydra-login.ts), so that address is loaded.
     const goToReturnTo = () =>
-      void navigate({ to: "/", href: safeReturnTo, replace: true });
+      resetFor
+        ? window.location.replace(safeReturnTo)
+        : void navigate({ to: "/", href: safeReturnTo, replace: true });
     const handBackToKratos = () => bootstrapViaKratos(kind, ask);
 
     async function load() {
-      // Both a `login_challenge` (an OAuth2 authorization in progress,
+      // Both an app's request (an OAuth2 authorization in progress,
       // docs/ADR012-auth.md, w4/m9) and an `aal` step-up bind the flow to *this*
       // visit — to Hydra's request, or to the live session. Neither may resume a
       // flow stored for the tab, and neither is stored there: a later ordinary
       // visit must start its own first-factor flow. The history entry is the
       // visit, so what an app's sign-up left there goes on.
-      const bound = Boolean(loginChallenge || aal);
+      const bound = Boolean(app || aal);
       const stored = bound ? null : readStoredFlowId(kind);
       let expired = flowInEntry(kind) === FLOW_OVER;
       const inEntry = aal || expired ? null : flowInEntry(kind);
@@ -362,7 +377,7 @@ export function useOryFlow<K extends keyof OryFlowMap>(
             knownId,
             challengeLimit(loginChallenge),
           );
-          if (stored || goesOn(existing, loginChallenge)) {
+          if (stored || goesOn(existing, app)) {
             keepInEntry(kind, existing);
             if (!cancelled) setFlow(existing);
             return;
@@ -374,8 +389,9 @@ export function useOryFlow<K extends keyof OryFlowMap>(
           }
         }
         clearStoredOryFlow(kind); // expired/used/foreign — mint fresh
-        // The person was in the middle of it, so the new form says why.
-        expired = knownId === inEntry;
+        // The person was in the middle of it, so the new form says why. Account
+        // Settings waits for nothing.
+        expired = knownId === inEntry && kind !== "settings";
       }
 
       try {

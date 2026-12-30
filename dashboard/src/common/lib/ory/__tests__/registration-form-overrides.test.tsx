@@ -11,7 +11,7 @@ import { oryRegistrationFormOverrides } from "@/common/lib/ory/registration-form
 
 const Content = oryRegistrationFormOverrides.Message!.Content!;
 
-function renderMessage(id: number) {
+function renderMessage(id: number, at = "/") {
   const root = createRootRoute({
     component: () => (
       <OryIntl>
@@ -21,7 +21,7 @@ function renderMessage(id: number) {
   });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory(),
+    history: createMemoryHistory({ initialEntries: [at] }),
   });
   render(<RouterProvider router={router} />);
 }
@@ -35,6 +35,20 @@ it("an email that has an account gets the ways into it", async () => {
   expect(
     screen.getByRole("link", { name: "Reset or set a password" }),
   ).toHaveAttribute("href", "/auth/forgot-password");
+});
+
+it("the ways into it go on to what the sign-up was for", async () => {
+  renderMessage(4000007, "/?login_challenge=challenge-1&next=%2Fbilling");
+  expect(await screen.findByRole("link", { name: "Sign in" })).toHaveAttribute(
+    "href",
+    "/auth/login?next=%2Fbilling&login_challenge=challenge-1",
+  );
+  expect(
+    screen.getByRole("link", { name: "Reset or set a password" }),
+  ).toHaveAttribute(
+    "href",
+    "/auth/forgot-password?login_challenge=challenge-1",
+  );
 });
 
 it("a provider that has not verified the email is worded by the dashboard", async () => {

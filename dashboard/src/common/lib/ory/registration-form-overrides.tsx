@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import type {
   OryFlowComponentOverrides,
   OryMessageContentProps,
@@ -45,10 +45,12 @@ const messageLinkClass = "font-medium underline underline-offset-4";
 /**
  * Ory's message, with the ways in when the email already has an account: the
  * code step has no "Sign in" of its own, and someone who left an earlier
- * sign-up before the password has none to sign in with.
+ * sign-up before the password has none to sign in with. Both go on to what the
+ * sign-up was for.
  */
 function SignUpMessageContent(props: OryMessageContentProps) {
   const { t } = useTranslations();
+  const { login_challenge, next } = useSearch({ strict: false });
   if (!EMAIL_TAKEN.has(props.message.id))
     return <OryMessageContent {...props} />;
   return (
@@ -56,7 +58,7 @@ function SignUpMessageContent(props: OryMessageContentProps) {
       <OryMessageContent {...props} />{" "}
       <Link
         to="/auth/login"
-        search={EMPTY_LOGIN_SEARCH}
+        search={{ ...EMPTY_LOGIN_SEARCH, login_challenge, next }}
         className={messageLinkClass}
       >
         {t("oryCard.registrationFooterLink")}
@@ -64,7 +66,7 @@ function SignUpMessageContent(props: OryMessageContentProps) {
       {" · "}
       <Link
         to="/auth/forgot-password"
-        search={{ flow: undefined }}
+        search={{ flow: undefined, login_challenge }}
         className={messageLinkClass}
       >
         {t("auth.registerResetPassword")}

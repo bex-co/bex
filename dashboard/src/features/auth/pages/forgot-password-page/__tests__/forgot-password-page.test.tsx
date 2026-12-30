@@ -8,9 +8,14 @@ import { SUBMIT_THROTTLED_MESSAGE_ID } from "@/common/lib/ory/submit-throttle";
 // The page renders Ory's real recovery form; only the flow it starts from and
 // Kratos's answers to its submits are the test's. The flow arrives after the
 // first render, as from the real hook, so the server never draws it.
-const kratos = vi.hoisted(() => ({ flow: null as unknown }));
+const kratos = vi.hoisted(() => ({
+  flow: null as unknown,
+  asked: vi.fn(),
+  search: {} as { login_challenge?: string },
+}));
 vi.mock("@/common/hooks/use-ory-flow", () => ({
-  useOryFlow: () => {
+  useOryFlow: (...ask: unknown[]) => {
+    kratos.asked(...ask);
     const [flow, setFlow] = useState<RecoveryFlow | null>(null);
     useEffect(() => setFlow(kratos.flow as RecoveryFlow), []);
     return flow;
@@ -18,7 +23,7 @@ vi.mock("@/common/hooks/use-ory-flow", () => ({
 }));
 vi.mock("@tanstack/react-router", async (orig) => ({
   ...(await orig<typeof import("@tanstack/react-router")>()),
-  useSearch: () => ({ flow: undefined }),
+  useSearch: () => kratos.search,
 }));
 
 import ForgotPasswordPage from "@/features/auth/pages/forgot-password-page";
@@ -111,6 +116,7 @@ const submits: Record<string, unknown>[] = [];
 beforeEach(() => {
   submits.length = 0;
   kratos.flow = codeStep();
+  kratos.search = {};
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     submits.push(JSON.parse(String(init?.body)));
     return new Response(JSON.stringify(codeStep(WRONG_CODE)), {
@@ -188,5 +194,18 @@ describe("the forgot-password page (w7/m1091)", () => {
     ).toHaveTextContent(
       "Too many attempts. Please try again in a few minutes.",
     );
+  });
+});
+
+describe("the forgot-password page from an app's sign-in (w42-routine/114)", () => {
+  it.each([
+    ["to that sign-in", "a&b", "/auth/login?login_challenge=a%26b"],
+    ["nowhere of its own without one", undefined, undefined],
+  ])("goes on %s", (_where, login_challenge, returnTo) => {
+    kratos.search = { login_challenge };
+    render(<ForgotPasswordPage />);
+    expect(kratos.asked).toHaveBeenLastCalledWith("recovery", undefined, {
+      returnTo,
+    });
   });
 });

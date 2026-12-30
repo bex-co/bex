@@ -55,7 +55,9 @@ import { parseBody, readJson } from "./json-body";
  * flow past its hour. Ory Elements then opens the plain address of the page,
  * without a word and without the app's request or `next`, or shows nothing. The
  * page opens at its own address instead, and use-ory-flow.ts says why the new
- * form is empty. Nothing is sent again by itself.
+ * form is empty. So it does for an app's reset after too many wrong codes, where
+ * Kratos goes on with a new one that forgets the app. Nothing is sent again by
+ * itself.
  *
  * The form goes on with the flow it shows, not with one read back: to give a
  * flow that an app began, Kratos asks Hydra too.
@@ -160,6 +162,16 @@ function isOver(answer: unknown): boolean {
   );
 }
 
+/**
+ * Whether Kratos put a new reset in the place of an app's, which it does after
+ * too many wrong codes. The new one does not go on to the app.
+ */
+const lostTheApp = (form: Flow | undefined, answer: unknown) =>
+  isFlow(answer) &&
+  answer.id !== form?.id &&
+  !!purposeOf(form).login_challenge &&
+  !purposeOf(answer).login_challenge;
+
 /** The pages that draw Kratos's forms. On others the dashboard submits a flow
  *  that no one sees, and reads the error itself (set-password.ts). */
 const FORM_PAGE = /^\/(auth\/|settings$)/;
@@ -198,8 +210,12 @@ export function createUnansweredSubmitFetch(
       return sendTo(appSignInPath(challenge));
     if (form && error.id === "session_already_available")
       return refusedSubmit(form, init?.body, signedInMeanwhileMessage);
-    if (submit && isOver(answer) && FORM_PAGE.test(window.location.pathname)) {
-      const old = isFlow(answer) ? answer : form;
+    if (
+      submit &&
+      (isOver(answer) || lostTheApp(form, answer)) &&
+      FORM_PAGE.test(window.location.pathname)
+    ) {
+      const old = form ?? (isFlow(answer) ? answer : undefined);
       const secondFactor = old?.requested_aal === "aal2";
       // Whoever waited at a second factor can be signed in by now, as someone
       // else too, and a new form would go on as them without a word.

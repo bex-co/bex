@@ -20,6 +20,13 @@ export const EMPTY_LOGIN_SEARCH = {
 export const appSignInPath = (challenge: string): string =>
   `/auth/login?${new URLSearchParams({ login_challenge: challenge })}`;
 
+/** The challenge in a root-relative address that `appSignInPath` gave. */
+export function appSignInChallenge(path: string | undefined) {
+  if (!path?.startsWith("/auth/login?")) return undefined;
+  const query = path.slice(path.indexOf("?")).split("#")[0];
+  return new URLSearchParams(query).get("login_challenge") ?? undefined;
+}
+
 /**
  * What `requireAuth` reads off the root route's context — narrowed from the
  * real `RouterContext` rather than restated, so the guard provably reads what
