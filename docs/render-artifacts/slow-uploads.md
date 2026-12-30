@@ -333,8 +333,30 @@ One timer serves the connection. It is set for the stream that was the last to c
 | over HTTP/2 reads 16 KiB each 40 s | the whole answer |
 | over HTTP/1.1 reads 5,000 bytes, and then nothing until 50 s to 900 s after the request, 10 connections | the whole answer |
 
-So over HTTP/2 the connection ends 120–122 s after its client last read, and over HTTP/1.1 nothing ended one in 15 minutes.
+So over HTTP/2 the connection ends 120–122 s after its client last read, and over HTTP/1.1 nothing ended one in 15 minutes. What the 120 s count from is below.
 
-**bex held** each of those streams on production's `bex.62` for the 190 s it was read (12:37 UTC, a disposable web service of the same image). **bex's edge** resets them as Render's does since its Traefik build's `bex.63` (`0047` in [ADR022](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)), the 60 s four times the entrypoint's `readGapTimeout`. Its proxy does not read on from an app while the client waits: it asks the kernel when the app last sent. A client that reads nothing from its socket was still being served at 130 s, over HTTP/1.1 as on Render, and over HTTP/2, where Render's edge has ended the connection ([w8-routine/582](../../.pm/w8-routine/582.md)).
+**bex held** each of those streams on production's `bex.62` for the 190 s it was read (12:37 UTC, a disposable web service of the same image). **bex's edge** resets them as Render's does since its Traefik build's `bex.63` (`0047` in [ADR022](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)), the 60 s four times the entrypoint's `readGapTimeout`. Its proxy does not read on from an app while the client waits: it asks the kernel when the app last sent. A client that reads nothing from its socket was still being served at 130 s, over HTTP/1.1 as on Render, and over HTTP/2, where Render's edge has ended the connection (below).
 
 **Walked on production** on 2026-12-30 beside `go-httpbin.onrender.com` in the same minutes ([w8-routine/578](../../.pm/w8-routine/done/578.md), pinned in `6aafba627e`), 40 of the connections above, by each stream's bytes, end and reset and their times to within 1.5 s: 2 read as Render's on `bex.62` (12:37 UTC), an answer that fits its window and one whose client opens a byte each 50 s and so is not reset within the 190 s, and 39 on `bex.63` (13:12 UTC, on every edge pod four minutes after the push). In the other a third stream came to wait at 60.2 s: on Render the first's 60 s were over by then and it was reset, and on bex, where 65,535 bytes take 0.3 s longer to arrive, they were not.
+
+## A client that stops reading its socket (w8-routine/582)
+
+**Captured:** 2026-12-30 16:04–16:45 UTC on `go-httpbin.onrender.com`, 36 HTTP/2 connections whose frames were written by hand over TLS, their windows 16 MiB or wider, and 5 over HTTP/1.1. The answer is 1 MiB, and the client's receive buffer 4 KiB (`SO_RCVBUF`), unless the row says otherwise. The edge tells a client that does not read nothing of the end, so a `PING` each 2 s found it: the socket of a connection that is gone answers one with a reset.
+
+| The client | Render's edge |
+| --- | --- |
+| reads nothing, 6 connections; or nothing of 64 KiB; or has a receive buffer of 64 KiB; or sends another request at 60 s | the connection closed at 120–122 s |
+| sends a `PING` each 2 s or 20 s from the start | the same |
+| reads nothing of 16 KiB until 200 s | the whole answer, which its socket and the edge's held |
+| reads 1, 4 or 8 KiB at 61 s, and then nothing | closed at 122 s |
+| reads 16, 32 or 64 KiB at 61 s, and then nothing | closed at 182–184 s |
+| reads 1 KiB each 5 s or 10 s, 4 KiB each 25 s or 30 s, 16 KiB each 40 s, 100 s or 110 s, for 260 s to 325 s | the connection kept, and the rest of the answer when it then reads it |
+| has a desktop's receive buffer, 6 MB, reads 4 MiB of 12 answers at once and then 1 KiB or 2 KiB a second | closed at 123 s and 223 s |
+| the same, and then 4 KiB or 8 KiB a second | kept for the 420 s it was read |
+| over HTTP/1.1 reads nothing, or 64 KiB and then nothing, until 20, 25, 30 and 40 minutes after the request | the whole answer |
+
+So the 120 s count from the last time the edge's socket took a byte, as nginx's `send_timeout` does. The edge keeps about 16 KiB waiting there, and its socket takes more once the client has taken that much. What counts is what the client's kernel acknowledges, not what the client reads: a kernel whose buffer is full takes more in steps, some 260 KB of a desktop's 6 MB, which a client that reads 2 KiB a second takes about 120 s to make room for. What a client reads after the end is what the two sockets held, 15 KB at most past its own buffer, and then the end with no `GOAWAY` and no TLS close.
+
+**bex held** each of those connections for the 200 s to 420 s it was read, on production's `bex.64` (16:11–16:33 UTC, a disposable web service of the same image). **bex's edge** closes them since its Traefik build's `bex.65` (`0049` in [ADR022](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)), the 120 s eight times the entrypoint's `readGapTimeout`. Its server asks the kernel what the client has acknowledged while a write waits. A write itself goes on only once a third of the socket's buffer is free, up to 1 MB of it, so that a write's own deadline would cut a client that is only slow: on production one that read 4 KiB a second had no write go on for 172 s.
+
+**The load balancer's steps.** On production the edge's client is the load balancer, which holds megabytes of an answer for a client that reads slowly, and takes more in steps as that client reads. A paced answer, 1 MB a second, showed them (16:34 UTC): 213 KB to a client with a receive buffer of 4 KiB, 262 KB to one of 64 KiB and 262 KB to 393 KB to one of 6 MB. HAProxy in front of a sender that logged its own acknowledgements, 150 ms from its client, takes the same steps. So a client that reads less than one of them in 120 s is one that takes nothing: about 2 KiB to 3 KiB a second, as with a desktop's buffer on Render.

@@ -18,11 +18,16 @@ package controller
 
 import (
 	"bytes"
+	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -342,6 +347,115 @@ func TestHTTP2ClientWithNoWindowOnTheDeployedTraefik(t *testing.T) {
 		case <-ended:
 		case <-time.After(5 * time.Second):
 			t.Error("the app's connection stayed open")
+		}
+	})
+}
+
+// TestClientThatDoesNotReadOnTheDeployedTraefik is w8-routine/582's actual-proxy
+// gate. On bex's Traefik build, with the 120 s a client may take nothing of what
+// an HTTP/2 connection has for it, eight times the tenant entrypoints'
+// readGapTimeout, scaled down, one that opened its windows and reads nothing
+// loses the connection that long after it last took a byte, with no GOAWAY, and
+// the app's connection ends with it, as on Render's edge. One that reads slowly
+// keeps it, and so does one over HTTP/1.1 that reads nothing. bex.64 holds both
+// connections, and fails it. Opt-in: needs Docker.
+func TestClientThatDoesNotReadOnTheDeployedTraefik(t *testing.T) {
+	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
+		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to stop reading connections of the deployed Traefik build")
+	}
+	const gap, wait = 500 * time.Millisecond, 4 * time.Second
+	ended := map[string]chan time.Time{"/silent": make(chan time.Time, 1), "/slow": make(chan time.Time, 1), "/http1": make(chan time.Time, 1)}
+	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if over := ended[req.URL.Path]; over != nil {
+			_, _ = rw.Write(make([]byte, 64<<20)) // more than the sockets on the way hold
+			over <- time.Now()
+		}
+	})
+	dockerArgs, traefikArgs := tenantEdgeArgs(t)
+	runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
+		label: "unread", chain: []string{"probe-https"}, tls: true,
+		middlewares: tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec}),
+		readyPath:   "/", readyStatus: http.StatusMovedPermanently,
+		dockerArgs: dockerArgs, traefikArgs: append(traefikArgs, "--entryPoints.websecure.transport.respondingTimeouts.readGapTimeout="+gap.String()),
+	})
+	// Straight to the container: Docker's proxy on the published port takes
+	// megabytes for a client that reads none, in steps.
+	ip, err := exec.Command("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", fmt.Sprintf("bex-unread-it-%d", os.Getpid())).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := net.JoinHostPort(strings.TrimSpace(string(ip)), "8443")
+	// ask requests path on an HTTP/2 connection with windows wider than the
+	// answer, and returns its socket, which holds little that is not read.
+	ask := func(t *testing.T, path string) net.Conn {
+		t.Helper()
+		c := h2Dial(t, "https://"+addr)
+		t.Cleanup(func() { _ = c.conn.Close() })
+		_ = c.conn.SetDeadline(time.Now().Add(time.Minute))
+		socket := c.conn.(*tls.Conn).NetConn()
+		if err := socket.(*net.TCPConn).SetReadBuffer(16 << 10); err != nil {
+			t.Fatal(err)
+		}
+		c.setWindow(t, 1<<30)
+		if err := c.fr.WriteWindowUpdate(0, 1<<30); err != nil {
+			t.Fatal(err)
+		}
+		c.request(t, 1, true, "GET", path)
+		return socket
+	}
+	// ends expects the app's side of path to end wait after from.
+	ends := func(t *testing.T, path string, from time.Time) {
+		t.Helper()
+		select {
+		case at := <-ended[path]:
+			// The kernel tells the server of what is read in steps of its own.
+			if after := at.Sub(from); after < wait/2 || after > wait+3*gap {
+				t.Errorf("the app's connection ended %v after its client last read, want %v", after, wait)
+			}
+		case <-time.After(3 * wait):
+			t.Fatal("the app's connection stayed open")
+		}
+	}
+	t.Run("reads nothing", func(t *testing.T) {
+		t.Parallel()
+		socket := ask(t, "/silent")
+		ends(t, "/silent", time.Now())
+		if n, _ := io.Copy(io.Discard, socket); n >= 64<<20 {
+			t.Errorf("%d bytes came, want what the sockets held", n)
+		}
+	})
+	t.Run("reads slowly", func(t *testing.T) {
+		t.Parallel()
+		socket := ask(t, "/slow")
+		// So slowly that no write of Traefik's goes on within wait: the kernel
+		// has one go on once a third of its buffer, 200 KiB here, is free.
+		for start := time.Now(); time.Since(start) < 3*wait; time.Sleep(gap) {
+			if _, err := io.ReadFull(socket, make([]byte, 8<<10)); err != nil {
+				t.Fatalf("the connection ended %v on: %v", time.Since(start), err)
+			}
+			select {
+			case <-ended["/slow"]:
+				t.Fatalf("the app's connection ended %v on", time.Since(start))
+			default:
+			}
+		}
+		ends(t, "/slow", time.Now())
+	})
+	t.Run("reads nothing over HTTP/1.1", func(t *testing.T) {
+		t.Parallel()
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		client := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, ServerName: "probe.onbex.co"})
+		if _, err := io.WriteString(client, "GET /http1 HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-ended["/http1"]:
+			t.Error("the app's connection ended")
+		case <-time.After(3 * wait):
 		}
 	})
 }

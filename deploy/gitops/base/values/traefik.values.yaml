@@ -118,7 +118,9 @@ securityContext:
 # request's headers too, and a client that stops in the middle of any other
 # frame with no request open gets twice that, Render's 30 s (w8-routine/574),
 # and an answer whose client opens no window for it four times that, Render's
-# 60 s, after which its stream is reset (w8-routine/578).
+# 60 s, after which its stream is reset (w8-routine/578), and a client that
+# takes nothing of what its connection has for it eight times that, Render's
+# 120 s, after which the connection closes (w8-routine/582).
 #
 # Render's edge ends a request whose app has started no answer within 100
 # minutes with Cloudflare's 524 (w37/063, docs/render-artifacts/slow-uploads.md
@@ -307,14 +309,16 @@ image:
   # serve (w8-routine/577), and over HTTP/2 an answer whose client opens no
   # window for 60 s has its stream reset (w8-routine/578), and that WebSocket
   # offers the app no extension, the lines of a Cookie reach an app as one, and
-  # more header fields than the server keeps read as too many (w8-routine/580)
+  # more header fields than the server keeps read as too many (w8-routine/580),
+  # and over HTTP/2 a client that takes nothing of an answer for 120 s loses its
+  # connection (w8-routine/582)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.64-7a04032e2172. The chart uses the version before
+  # traefik-3.7.17-bex.65-4e633904657d. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:dca19fcc6629b931fda26bbcbb90fc7a2e6d19fecf7f9c78440889fbbd2d1cb6
+  tag: v3.7.17@sha256:2a82bb181d9764898d82138371a56b9245a248f11b589fa6e29626f89b34c9ab
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
