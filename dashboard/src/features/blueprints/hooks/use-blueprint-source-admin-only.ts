@@ -19,7 +19,11 @@ export function useBlueprintSourceAdminOnly(blueprint: BlueprintView): boolean {
     () =>
       restricted &&
       placement !== null &&
-      managesProtectedResource(blueprint.resources, placement.environments),
+      managesProtectedResource(
+        blueprint.resources,
+        placement.environments,
+        placement.envGroupServiceLinks,
+      ),
     [restricted, placement, blueprint.resources],
   );
 }

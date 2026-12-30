@@ -28,19 +28,32 @@ function memberFamily(type: string): ProjectResourceFamily | null {
  * the workspace's member lists place it. Changing the Blueprint's branch or
  * path, or turning its Auto Sync on, then takes an Admin (bex-api's
  * `requireSourceAdmin`, docs/ADR032-environments.md § Blueprint syncs and
- * protected environments). bex-api also counts an environment group that a
- * protected service links; a save it refuses for that reads the same reason.
+ * protected environments).
+ *
+ * An environment group counts as bex-api's `GroupProtectedLink` counts it:
+ * in its own environment, or in a protected environment of a service it
+ * links (`envGroupServiceLinks`, group id → linked service ids), since the
+ * linked service runs with its variables. A sync hold bex-api places on a
+ * group while a sync lands is transient and stays server-only; a save it
+ * refuses reads the same Admin reason.
  */
 export function managesProtectedResource(
   resources: readonly BlueprintResource[] | null,
   environments: EnvironmentView[],
+  envGroupServiceLinks?: ReadonlyMap<string, readonly string[]>,
 ): boolean {
   const environmentOf = placementIndex(environments);
   return (resources ?? []).some((resource) => {
     const family = memberFamily(resource.type);
+    if (family === null) return false;
+    if (protectedEnvironment(environmentOf(family, resource.id))) {
+      return true;
+    }
     return (
-      family !== null &&
-      protectedEnvironment(environmentOf(family, resource.id))
+      family === "envgroups" &&
+      (envGroupServiceLinks?.get(resource.id) ?? []).some((serviceId) =>
+        protectedEnvironment(environmentOf("services", serviceId)),
+      )
     );
   });
 }

@@ -38,6 +38,7 @@ const environments = [
   environment("unprotected", {
     serviceIds: ["srv-staging"],
     databaseIds: ["dpg-staging"],
+    envGroupIds: ["evg-staging"],
   }),
 ];
 
@@ -74,5 +75,30 @@ describe("managesProtectedResource", () => {
       ),
     ).toBe(false);
     expect(managesProtectedResource(null, environments)).toBe(false);
+  });
+
+  // bex-api's requireSourceAdmin counts a managed environment group a
+  // protected service links (GroupProtectedLink), whatever the group's own
+  // environment: the group runs with its variables there.
+  it("counts an environment group a protected service links", () => {
+    const group = { id: "evg-staging", name: "env", type: "environment_group" };
+    expect(managesProtectedResource([group], environments)).toBe(false);
+    expect(
+      managesProtectedResource([group], environments, new Map()),
+    ).toBe(false);
+    expect(
+      managesProtectedResource(
+        [group],
+        environments,
+        new Map([["evg-staging", ["srv-staging"]]]),
+      ),
+    ).toBe(false);
+    expect(
+      managesProtectedResource(
+        [group],
+        environments,
+        new Map([["evg-staging", ["srv-prod"]]]),
+      ),
+    ).toBe(true);
   });
 });

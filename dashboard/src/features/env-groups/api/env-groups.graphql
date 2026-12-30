@@ -11,6 +11,12 @@ query EnvGroupScopeIndex($ownerId: String!) {
   workspaceEnvironments(ownerId: $ownerId) {
     ...EnvironmentFields
   }
+  # Each group's linked services, so placement can place a group a protected
+  # service links in that service's environment (Blueprint source-Admin).
+  envGroups(ownerId: $ownerId) {
+    id
+    serviceLinks
+  }
 }
 
 query EnvGroups($ownerId: String) {
