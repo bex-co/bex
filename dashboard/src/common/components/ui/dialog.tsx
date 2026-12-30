@@ -5,36 +5,9 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
 
 import { cn } from "@/common/lib/utils/utils.ts";
+import { openerOf } from "@/common/lib/dialog-openers";
 import { keepOpenForToast } from "@/common/lib/keep-open-for-toast";
 import { useTranslations } from "@/common/hooks/use-translations";
-
-// recentOutsideFocus tracks the last few elements focused outside any dialog.
-// A dialog's content mounts only while open and Radix moves focus inside it, so
-// the opener has to be remembered while the dialog is closed. More than one is
-// kept because a dialog opened from a menu item (which unmounts with its menu)
-// should return to the menu's trigger, focused just before the item (w4/463).
-const RECENT_OUTSIDE_FOCUS = 8;
-const recentFocusedOutside: HTMLElement[] = [];
-if (typeof document !== "undefined") {
-  document.addEventListener("focusin", (event) => {
-    const target = event.target;
-    if (
-      target instanceof HTMLElement &&
-      target !== document.body &&
-      !target.closest('[role="dialog"], [role="alertdialog"]')
-    ) {
-      const at = recentFocusedOutside.indexOf(target);
-      if (at >= 0) recentFocusedOutside.splice(at, 1);
-      recentFocusedOutside.push(target);
-      if (recentFocusedOutside.length > RECENT_OUTSIDE_FOCUS) {
-        recentFocusedOutside.shift();
-      }
-    }
-  });
-}
-function recentOutsideFocus(): HTMLElement[] {
-  return [...recentFocusedOutside];
-}
 
 function Dialog({
   ...props
@@ -76,19 +49,6 @@ function DialogOverlay({
   );
 }
 
-// OpenerSnapshot runs when the dialog's content mounts, i.e. when it opens, and
-// records the elements focused outside any dialog at that moment.
-function OpenerSnapshot({
-  intoRef,
-}: {
-  intoRef: React.RefObject<HTMLElement[]>;
-}) {
-  React.useLayoutEffect(() => {
-    intoRef.current = recentOutsideFocus();
-  }, [intoRef]);
-  return null;
-}
-
 // Whether the DialogContent around a title draws the ✕ over its first line.
 const CloseButtonContext = React.createContext(false);
 
@@ -106,22 +66,10 @@ function DialogContent({
   closeButtonLabel?: string;
 }) {
   const { t } = useTranslations();
-  // The control that opened the dialog: most callers control `open` and
-  // render no Trigger, so Radix has nothing to return focus to (w4/459).
-  // Snapshotted when the content mounts (see OpenerSnapshot), not in Radix's
-  // open-autofocus event: that event is skipped when a child with `autoFocus`
-  // already holds focus (w4/463).
-  const openersRef = React.useRef<HTMLElement[]>([]);
   const handleCloseAutoFocus = (event: Event) => {
     onCloseAutoFocus?.(event);
     if (event.defaultPrevented) return;
-    // The latest opener still in the page: a menu item that unmounted with its
-    // menu falls back to the menu's trigger. If the action removed every
-    // candidate (create then navigate, delete), leave Radix's default alone.
-    const opener = [...openersRef.current]
-      .reverse()
-      .find((el) => el.isConnected);
-    openersRef.current = [];
+    const opener = openerOf(event.target);
     if (!opener) return;
     event.preventDefault();
     opener.focus();
@@ -143,7 +91,6 @@ function DialogContent({
         }}
         {...props}
       >
-        <OpenerSnapshot intoRef={openersRef} />
         <CloseButtonContext.Provider value={showCloseButton}>
           {children}
         </CloseButtonContext.Provider>

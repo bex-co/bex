@@ -7,6 +7,12 @@ import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { Button } from "@/common/components/ui/button";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/common/components/ui/dialog";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -245,6 +251,117 @@ describe("ConfirmDialog focus return", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(button).toHaveFocus();
+  });
+});
+
+// w6/523: `{deleting ? <ConfirmDialog open … /> : null}` is never on the page
+// while closed, so nothing in it can have seen its opener.
+describe("ConfirmDialog mounted already open", () => {
+  function Deleting() {
+    const [deleting, setDeleting] = useState(false);
+    const [deleted, setDeleted] = useState(false);
+    return (
+      <>
+        <button>Earlier</button>
+        {deleted ? null : (
+          <>
+            <button onClick={() => setDeleting(true)}>Delete stream</button>
+            <DropdownMenu>
+              <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem onSelect={() => setDeleting(true)}>
+                  Delete stream
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        )}
+        {deleting ? (
+          <ConfirmDialog
+            open
+            onOpenChange={setDeleting}
+            title="Delete stream?"
+            description="It stops sending."
+            confirmLabel="Delete"
+            onConfirm={() => setDeleted(true)}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  const openers = {
+    button: async () => {
+      const opener = screen.getByRole("button", { name: "Delete stream" });
+      opener.focus();
+      await userEvent.keyboard("{Enter}");
+      return opener;
+    },
+    "menu item": async () => {
+      const opener = screen.getByRole("button", { name: "Actions" });
+      opener.focus();
+      await userEvent.keyboard("{Enter}");
+      expect(screen.getByRole("menuitem")).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      return opener;
+    },
+  };
+
+  it.each([
+    ["button", "Escape"],
+    ["button", "Cancel"],
+    ["menu item", "Escape"],
+    ["menu item", "Cancel"],
+  ] as const)(
+    "opened by a %s, returns focus there on %s",
+    async (from, close) => {
+      render(<Deleting />);
+      const opener = await openers[from]();
+      const cancel = screen.getByRole("button", { name: "Cancel" });
+      expect(cancel).toHaveFocus();
+      if (close === "Escape") await userEvent.keyboard("{Escape}");
+      else await userEvent.click(cancel);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      await waitFor(() => expect(opener).toHaveFocus());
+    },
+  );
+
+  it("leaves the focus alone once its opener is deleted", async () => {
+    render(<Deleting />);
+    screen.getByRole("button", { name: "Earlier" }).focus();
+    await openers.button();
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // Radix hands the focus back a task after the dialog is gone.
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(document.body).toHaveFocus();
+  });
+
+  it("opened inside another dialog, returns focus to its button there", async () => {
+    function Outer() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Streams</button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent>
+              <DialogTitle>Streams</DialogTitle>
+              <DialogDescription>Yours</DialogDescription>
+              <Deleting />
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+    render(<Outer />);
+    const page = screen.getByRole("button", { name: "Streams" });
+    page.focus();
+    await userEvent.keyboard("{Enter}");
+    const inner = await openers.button();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(inner).toHaveFocus());
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(page).toHaveFocus());
   });
 });
 

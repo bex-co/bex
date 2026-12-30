@@ -206,8 +206,12 @@ describe("RegistryCredentialSelect", () => {
     const combobox = await screen.findByRole("combobox", {
       name: "Registry Credential",
     });
-    await user.click(combobox);
-    await user.click(screen.getByRole("option", { name: "Add credential" }));
+    combobox.focus();
+    await user.keyboard("{Enter}{Home}");
+    expect(
+      screen.getByRole("option", { name: "Add credential" }),
+    ).toHaveFocus();
+    await user.keyboard("{Enter}");
     const dialog = await screen.findByRole("dialog");
     // The closing list leaves focus in the dialog, not on its own trigger.
     await waitFor(() =>
@@ -218,6 +222,8 @@ describe("RegistryCredentialSelect", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
     expect(combobox).toHaveTextContent("Private GHCR (ghcr.io)");
+    // The option that opened the dialog went with its list.
+    await waitFor(() => expect(combobox).toHaveFocus());
   });
 
   // bex-api lets only `can_manage` members create a credential.

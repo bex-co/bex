@@ -1,10 +1,4 @@
-import {
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, type RefObject, useRef, useState } from "react";
 import { X } from "lucide-react";
 
 import {
@@ -26,6 +20,7 @@ import {
   confirmOnEnter,
   PhraseFieldContext,
 } from "@/common/lib/confirm-on-enter";
+import { openerOf } from "@/common/lib/dialog-openers";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { cn } from "@/common/lib/utils/utils.ts";
 
@@ -119,7 +114,7 @@ export interface ConfirmDialogProps {
   /**
    * Where focus returns on close when the caller opened the dialog from an
    * element Radix never saw (controlled, no `trigger`). Defaults to the
-   * element focused when the dialog opened (w4/408).
+   * control that opened the dialog (`openerOf`, w4/408).
    */
   returnFocusRef?: RefObject<HTMLElement | null>;
 }
@@ -131,12 +126,6 @@ export interface ConfirmDialogProps {
  */
 const FOOTER_BUTTON_WRAPS =
   "max-sm:h-auto max-sm:min-h-9 max-sm:whitespace-normal";
-
-/** The button of the menu `item` is in, which Radix names the menu after. */
-function menuButtonOf(item: HTMLElement): HTMLElement | null {
-  const label = item.closest("[role=menu]")?.getAttribute("aria-labelledby");
-  return label ? document.getElementById(label) : null;
-}
 
 export function ConfirmDialog({
   trigger,
@@ -168,39 +157,13 @@ export function ConfirmDialog({
   const pressConfirm = () => confirmRef.current?.click();
   const phraseFieldRef = useRef<HTMLInputElement>(null);
 
-  // Focus return for the controlled-without-trigger shape (w4/408): Radix
-  // restores focus only to its own Trigger, so a dialog opened from the
-  // caller's own button would drop focus to <body> on close. Remember the
-  // opener as the dialog opens and hand focus back to it (or to
-  // returnFocusRef, or to the button of the menu it was in) unless it has left
-  // the page — a successful Delete that navigates away keeps normal navigation
-  // focus. A menu closes as its item opens the dialog, and may replace the item
-  // while it fades out, so its button is looked up here, not on close (w6/492).
-  const openersRef = useRef<(HTMLElement | null)[]>([]);
-  useEffect(() => {
-    if (open || trigger !== undefined) return;
-    // While closed, remember the last element the user focused: activating
-    // it (click or Enter) is what opens the dialog, and its focusin lands
-    // before Radix moves focus inside. Capturing at open time would read
-    // the dialog's own first control instead.
-    const remember = () => {
-      const active = document.activeElement;
-      if (active instanceof HTMLElement && active !== document.body) {
-        openersRef.current = [active, menuButtonOf(active)];
-      }
-    };
-    document.addEventListener("focusin", remember);
-    return () => document.removeEventListener("focusin", remember);
-  }, [open, trigger]);
-
+  // Radix gives the focus back only to its own Trigger.
   const handleCloseAutoFocus = (event: Event) => {
-    if (trigger !== undefined) return; // Radix restores to its Trigger.
+    if (trigger !== undefined) return;
     event.preventDefault();
-    const openers = [returnFocusRef?.current, ...openersRef.current];
-    // Before the focus moves: the opener is remembered again as it does, for
-    // the next time it is pressed.
-    openersRef.current = [];
-    openers.find((target) => target?.isConnected)?.focus();
+    const given = returnFocusRef?.current;
+    const opener = given?.isConnected ? given : openerOf(event.target);
+    opener?.focus();
   };
   // Render's phrase field has `autoFocus`, so the user can type at once
   // (w6/492). That attribute is not enough here: when a dropdown menu opens the

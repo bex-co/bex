@@ -18,6 +18,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../dropdown-menu";
 
 describe("Dialog", () => {
   it("should render dialog content with scrollable overflow", () => {
@@ -312,21 +318,17 @@ describe("Dialog focus return with an autofocused field", () => {
   it("returns to the menu's trigger when the opening menu item unmounts", async () => {
     const user = userEvent.setup();
     function Harness() {
-      const [menu, setMenu] = useState(false);
       const [open, setOpen] = useState(false);
       return (
         <>
-          <button onClick={() => setMenu(true)}>menu trigger</button>
-          {menu && (
-            <button
-              onClick={() => {
-                setMenu(false);
-                setOpen(true);
-              }}
-            >
-              menu item
-            </button>
-          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger>menu trigger</DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem onSelect={() => setOpen(true)}>
+                menu item
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogContent>
               <DialogHeader>
@@ -343,7 +345,7 @@ describe("Dialog focus return with an autofocused field", () => {
     const trigger = screen.getByRole("button", { name: "menu trigger" });
     trigger.focus();
     await user.keyboard("{Enter}");
-    screen.getByRole("button", { name: "menu item" }).focus();
+    expect(screen.getByRole("menuitem", { name: "menu item" })).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(screen.getByLabelText("field")).toHaveFocus();
     await user.keyboard("{Escape}");
