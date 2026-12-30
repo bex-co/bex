@@ -979,8 +979,9 @@ groups:
       # The info-tier twin: a tenant custom-domain cert that WAS issued
       # but is not renewing. Same customer-DNS cause (the domain moved
       # behind a proxy or away from bex after issuance), same routing
-      # as TenantCustomDomainCertNotReady (null receiver, dashboard-
-      # visible, never paged).
+      # as TenantCustomDomainCertNotReady (null receiver, never paged).
+      # Unlike there, the tenant sees nothing until the certificate
+      # expires; then that alert takes over from this one.
       - alert: TenantCustomDomainCertExpiringSoon
         expr: |
           (certmanager_certificate_expiration_timestamp_seconds{namespace=~"tea-.*", name=~"tea-.+-tls(-.+)?"} - time()) < (14 * 24 * 3600)
@@ -990,7 +991,7 @@ groups:
           severity: info
         annotations:
           summary: "Tenant custom-domain certificate {{ $labels.namespace }}/{{ $labels.name }} expires in <14d and is not renewing (customer DNS)"
-          description: "A tenant custom-domain TLS cert was issued but has not renewed with under 14 days left — almost always the domain's DNS moved after issuance (proxied through Cloudflare, or pointed away from bex), so the ACME HTTP-01 challenge no longer reaches bex. Not a platform fault; surfaced to the tenant, not paged. Confirm: kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }}; kubectl -n {{ $labels.namespace }} get order,challenge. Runbook: docs/ADR005-custom-domain.md"
+          description: "A tenant custom-domain TLS cert was issued but has not renewed with under 14 days left — almost always the domain's DNS moved after issuance (proxied through Cloudflare, or pointed away from bex), so the ACME HTTP-01 challenge no longer reaches bex. Not a platform fault, so not paged. The tenant does not see it yet: the domain reads Certificate Issued until the certificate expires, then not issued, with cert-manager's reason. Confirm: kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }}; kubectl -n {{ $labels.namespace }} get order,challenge. Runbook: docs/ADR005-custom-domain.md"
 
       # Admin-cert expiry: the CAPI-minted kubernetes-admin client cert
       # (CN=kubernetes-admin, O=system:masters) has ~1-year validity.

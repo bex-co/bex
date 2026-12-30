@@ -18,10 +18,15 @@ package apps
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -65,6 +70,23 @@ func tlsSecret(namespace, name string) *corev1.Secret {
 			"tls.key": []byte("fake-key"),
 		},
 	}
+}
+
+// tlsSecretUntil is tlsSecret holding a real certificate that ends at notAfter.
+func tlsSecretUntil(t *testing.T, namespace, name string, notAfter time.Time) *corev1.Secret {
+	t.Helper()
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: notAfter.AddDate(0, 0, -90), NotAfter: notAfter}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, public, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := tlsSecret(namespace, name)
+	secret.Data[corev1.TLSCertKey] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	return secret
 }
 
 // --- Service verbs ---
@@ -3056,6 +3078,39 @@ func TestVerifiedDomainCarriesNoCertificateReason(t *testing.T) {
 	}
 }
 
+// A renewal that keeps failing leaves the old certificate in the Secret. The
+// domain reads as issued up to that certificate's end date, and past it as not
+// issued, with cert-manager's reason, on every surface.
+func TestExpiredCertificateReadsAsNotIssued(t *testing.T) {
+	const reason = "Waiting for HTTP-01 challenge propagation: wrong status code '404'"
+	end := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	app := appWithHosts("web", "shop.example.com")
+	svc := acmeService([]*appv1alpha1.App{app},
+		tlsSecretUntil(t, "default", app.Spec.TLSSecretNameFor(app.Name, "", "shop.example.com"), end),
+		acmeObject(acmeChallengeGVK, "default", "renewal",
+			map[string]any{"dnsName": "shop.example.com"},
+			map[string]any{"state": "pending", "reason": reason}))
+
+	now := end
+	svc.Clock = func() time.Time { return now }
+	domains, err := svc.ListDomains(context.Background(), "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := domains[0]; d.CertificateStatus != "verified" || d.ServerStatus != "active" || d.CertificateReason != "" {
+		t.Errorf("before its end date = %q/%q/%q, want verified, active and no reason", d.CertificateStatus, d.ServerStatus, d.CertificateReason)
+	}
+
+	now = end.Add(time.Second)
+	if domains, err = svc.ListDomains(context.Background(), "web"); err != nil {
+		t.Fatal(err)
+	}
+	if d := domains[0]; d.CertificateStatus != "pending" || d.ServerStatus != "pending" {
+		t.Errorf("past its end date = %q/%q, want pending/pending", d.CertificateStatus, d.ServerStatus)
+	}
+	assertCertificateReasonOnEverySurface(t, svc, "web", "shop.example.com", reason)
+}
+
 // Precedence: with no Challenge, a FAILED Order explains the stall. A valid or
 // still-pending Order is not a diagnosis and must be ignored.
 func TestCertificateReasonFallsBackToFailedOrder(t *testing.T) {
@@ -3202,8 +3257,8 @@ func TestCertificateReasonSkipsAnEarlierIssuer(t *testing.T) {
 	}
 }
 
-// assertCertificateReasonOnEverySurface reads host's certificateReason on
-// REST, GraphQL and MCP and wants each to be want.
+// assertCertificateReasonOnEverySurface reads host's certificate on REST,
+// GraphQL and MCP and wants each to say pending, with want as the reason.
 func assertCertificateReasonOnEverySurface(t *testing.T, svc *Service, serviceID, host, want string) {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -3220,6 +3275,9 @@ func assertCertificateReasonOnEverySurface(t *testing.T, svc *Service, serviceID
 	if rest.CertificateReason != want {
 		t.Errorf("REST certificateReason = %q, want %q", rest.CertificateReason, want)
 	}
+	if rest.CertificateStatus != "pending" {
+		t.Errorf("REST certificateStatus = %q, want pending", rest.CertificateStatus)
+	}
 
 	gqlSchema, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
@@ -3229,7 +3287,7 @@ func assertCertificateReasonOnEverySurface(t *testing.T, svc *Service, serviceID
 		t.Fatal(err)
 	}
 	gql := graphql.Do(graphql.Params{Schema: gqlSchema, Context: context.Background(), RequestString: `{
-		customDomain(id: "` + serviceID + `", name: "` + host + `") { certificateReason }
+		customDomain(id: "` + serviceID + `", name: "` + host + `") { certificateStatus certificateReason }
 	}`})
 	if len(gql.Errors) != 0 {
 		t.Fatalf("GraphQL get: %v", gql.Errors)
@@ -3238,12 +3296,18 @@ func assertCertificateReasonOnEverySurface(t *testing.T, svc *Service, serviceID
 	if gqlDomain["certificateReason"] != want {
 		t.Errorf("GraphQL certificateReason = %v, want %q", gqlDomain["certificateReason"], want)
 	}
+	if gqlDomain["certificateStatus"] != "pending" {
+		t.Errorf("GraphQL certificateStatus = %v, want pending", gqlDomain["certificateStatus"])
+	}
 
 	call, cleanup := appsMCPClient(t, svc)
 	defer cleanup()
 	mcpDomain := call("get_custom_domain", map[string]any{"serviceId": serviceID, "name": host})
 	if mcpDomain["certificateReason"] != want {
 		t.Errorf("MCP certificateReason = %v, want %q", mcpDomain["certificateReason"], want)
+	}
+	if mcpDomain["certificateStatus"] != "pending" {
+		t.Errorf("MCP certificateStatus = %v, want pending", mcpDomain["certificateStatus"])
 	}
 }
 
@@ -3984,7 +4048,8 @@ func TestVerifyDomainStampsCertRetryWithCooldownAndSafetyGuards(t *testing.T) {
 	secondStamp := now
 	now = now.Add(2 * time.Minute)
 	secretName := getApp(t, cl, "web").Spec.TLSSecretNameFor("web", "onbex.co", "app.example.com")
-	if err := cl.Create(ctx, tlsSecret("default", secretName)); err != nil {
+	certificateEnd := now.AddDate(0, 0, 90)
+	if err := cl.Create(ctx, tlsSecretUntil(t, "default", secretName, certificateEnd)); err != nil {
 		t.Fatal(err)
 	}
 	issuedView, err := svc.VerifyDomain(ctx, "web", "app.example.com")
@@ -4007,6 +4072,21 @@ func TestVerifyDomainStampsCertRetryWithCooldownAndSafetyGuards(t *testing.T) {
 	}
 	if kicks != 3 {
 		t.Fatalf("background worker kicked for verified claim: kicks = %d, want 3", kicks)
+	}
+
+	// 8. Once that certificate expires unrenewed, the domain reads as pending
+	// again and Verify stamps a retry.
+	now = certificateEnd.Add(time.Second)
+	expiredView, err := svc.VerifyDomain(ctx, "web", "app.example.com")
+	if err != nil || expiredView.VerificationStatus != "verified" || expiredView.CertificateStatus != "pending" || expiredView.ServerStatus != "pending" {
+		t.Fatalf("expired verify = %+v err=%v", expiredView, err)
+	}
+	got = appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web"))
+	if !got["app.example.com"].Equal(now) {
+		t.Fatalf("expired certificate retry stamp = %v, want %v", got["app.example.com"], now)
+	}
+	if kicks != 4 {
+		t.Fatalf("expired certificate kicks = %d, want 4", kicks)
 	}
 }
 

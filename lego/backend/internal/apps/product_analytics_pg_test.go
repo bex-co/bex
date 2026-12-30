@@ -28,7 +28,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"github.com/jackc/pgx/v5/pgxpool"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -72,6 +71,7 @@ func TestPGObserveProductAppHostingAndCertificates(t *testing.T) {
 		name                            string
 		stale, suspended, notReady      bool
 		pending, missing, lookupFailure bool
+		expired                         bool
 		wantLive, wantTLS               bool
 	}{
 		{name: "ready", wantLive: true, wantTLS: true},
@@ -80,6 +80,7 @@ func TestPGObserveProductAppHostingAndCertificates(t *testing.T) {
 		{name: "not-ready", notReady: true, wantTLS: true},
 		{name: "unverified", pending: true, wantLive: true},
 		{name: "missing-certificate", missing: true, wantLive: true},
+		{name: "expired-certificate", expired: true, wantLive: true},
 		{name: "lookup-unavailable", lookupFailure: true, wantLive: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,8 +118,11 @@ func TestPGObserveProductAppHostingAndCertificates(t *testing.T) {
 			}
 			cl := &productCertificateClient{Client: fakeClient()}
 			if !tc.missing {
-				secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: app.Spec.TLSSecretNameFor(app.Name, "", domain.Host), Namespace: workspace.ID},
-					Data: map[string][]byte{"tls.crt": []byte("certificate-evidence")}}
+				end := time.Now().Add(time.Hour)
+				if tc.expired {
+					end = time.Now().Add(-time.Hour)
+				}
+				secret := tlsSecretUntil(t, workspace.ID, app.Spec.TLSSecretNameFor(app.Name, "", domain.Host), end)
 				if err := cl.Create(ctx, secret); err != nil {
 					t.Fatal(err)
 				}

@@ -20,7 +20,8 @@ export type DomainCertificateStatus =
 // failed: the Certificate's Ready message while it issues or renews, a
 // Challenge waiting on its self check, and one just accepted. Any other
 // certificateReason (a failed Order, a CA's refusal, a CAA record that
-// refuses bex's certificate authorities) is a failure.
+// refuses bex's certificate authorities, a certificate that expired unrenewed)
+// is a failure.
 const CERTIFICATE_PROGRESS = [
   /^Issuing certificate as Secret\b/,
   /^Renewing certificate\b/,

@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -206,12 +207,13 @@ func (r *AppReconciler) settleCertificateIssuer(ctx context.Context, ing *networ
 	return nil
 }
 
-// certificateInFailureBackoff reports whether cert is unready and has recorded
-// at least one failed issuance attempt (either Issuing=False/Failed on the
-// current generation or failedIssuanceAttempts > 0). An actively in-flight
-// first attempt returns false so manual retries never interrupt it.
-func certificateInFailureBackoff(cert *unstructured.Unstructured) bool {
-	if certificateReady(cert) {
+// certificateInFailureBackoff reports whether cert is unready or expired and
+// has recorded at least one failed issuance attempt (either
+// Issuing=False/Failed on the current generation or failedIssuanceAttempts >
+// 0). An actively in-flight first attempt returns false so manual retries never
+// interrupt it.
+func certificateInFailureBackoff(cert *unstructured.Unstructured, now time.Time) bool {
+	if certificateReady(cert) && !certificateExpired(cert, now) {
 		return false
 	}
 	if _, failed := certificateIssuanceFailure(cert); failed {
@@ -221,15 +223,27 @@ func certificateInFailureBackoff(cert *unstructured.Unstructured) bool {
 	return attempts > 0
 }
 
+// certificateExpired reports whether the end date cert-manager read from
+// cert's Secret has passed. cert-manager turns Ready to False for that only
+// when the Certificate next changes or resyncs (every 10 hours, v1.20), so
+// Ready outlives the certificate until then.
+func certificateExpired(cert *unstructured.Unstructured, now time.Time) bool {
+	raw, _, _ := unstructured.NestedString(cert.Object, "status", "notAfter")
+	notAfter, err := time.Parse(time.RFC3339, raw)
+	return err == nil && now.After(notAfter)
+}
+
 // retryStalledCertificates honors manual per-host TLS retry stamps on app
 // (AnnotationCertRetryRequests, w22/m832) for every Secret-bearing TLS entry
 // on ing (serving, redirect, or wildcard Ingress). When a host's TLS Secret is
-// still absent and its owned Certificate sits in failure backoff with a
-// creationTimestamp older than the retry stamp, deleting the Certificate once
-// prompts cert-manager's ingress-shim to create a fresh Certificate immediately
-// instead of waiting out its 1h-32h failure backoff. Because the recreated
-// Certificate has creationTimestamp >= retryAt, subsequent reconciles are a
-// no-op.
+// still absent, or holds a certificate that has expired
+// (appv1alpha1.CertificateIssued), and its owned Certificate sits in failure
+// backoff with a creationTimestamp older than the retry stamp, deleting the
+// Certificate once prompts cert-manager's ingress-shim to create a fresh
+// Certificate immediately instead of waiting out its 1h-32h failure backoff.
+// The Secret stays, so nothing changes for visitors until the new certificate
+// replaces it. Because the recreated Certificate has creationTimestamp >=
+// retryAt, subsequent reconciles are a no-op.
 func (r *AppReconciler) retryStalledCertificates(ctx context.Context, app *appv1alpha1.App, ing *networkingv1.Ingress) error {
 	retries := appv1alpha1.CertRetryRequestsOf(app)
 	if len(retries) == 0 || ing.Annotations[certManagerClusterIssuerAnnotation] == "" {
@@ -270,17 +284,18 @@ func (r *AppReconciler) retryStalledCertificate(ctx context.Context, ing *networ
 	if createdAt.IsZero() || !retryAt.After(createdAt) {
 		return nil
 	}
-	if !certificateInFailureBackoff(cert) {
+	now := time.Now()
+	if !certificateInFailureBackoff(cert, now) {
 		return nil
 	}
 	// Check the uncached TLS Secret only after the cached Certificate checks
 	// confirm a deletion candidate, avoiding an API server Secret Get on every
 	// steady-state reconcile once a retry has settled.
-	issued, err := r.tlsSecretIssued(ctx, ing.Namespace, entry.SecretName)
+	secret, err := r.issuedTLSSecret(ctx, ing.Namespace, entry.SecretName)
 	if err != nil {
 		return err
 	}
-	if issued {
+	if secret != nil && appv1alpha1.CertificateIssued(secret.Data[corev1.TLSCertKey], now) {
 		return nil
 	}
 	logf.FromContext(ctx).Info("retrying stalled TLS certificate on manual verify",

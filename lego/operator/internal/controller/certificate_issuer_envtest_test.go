@@ -149,7 +149,7 @@ var _ = Describe("Certificate issuer move (w21/m618)", func() {
 })
 
 // w22/m832 against a real API server: manual TLS retry requests delete stuck
-// unissued Certificates once per timestamp across serving, redirect, and
+// unissued or expired Certificates once per timestamp across serving, redirect, and
 // wildcard Ingresses while protecting issued Secrets, in-flight first attempts,
 // and recreated Certificates.
 var _ = Describe("Manual TLS certificate retry (w22/m832)", func() {
@@ -205,6 +205,7 @@ var _ = Describe("Manual TLS certificate retry (w22/m832)", func() {
 			serving  = "api.retry.example"
 			inflight = "fresh.retry.example"
 			issued   = "live.retry.example"
+			expired  = "expired.retry.example"
 			foreign  = "foreign.retry.example"
 			redirect = "www.retry.example"
 			wildcard = "*.wild.retry.example"
@@ -229,7 +230,7 @@ var _ = Describe("Manual TLS certificate retry (w22/m832)", func() {
 			Client: k8sClient, BuildClient: k8sClient, Scheme: k8sClient.Scheme(),
 			BaseDomain: "onbex.co", ClusterIssuer: "letsencrypt-prod", WildcardClusterIssuer: "letsencrypt-dns01",
 		}
-		hosts := []string{platform, serving, inflight, issued, foreign, redirect, wildcard}
+		hosts := []string{platform, serving, inflight, issued, expired, foreign, redirect, wildcard}
 		Expect(r.reconcileIngress(ctx, app, hosts, appName, 3000, nil)).To(Succeed())
 
 		var servingIng, redirectIng, wildIng networkingv1.Ingress
@@ -245,20 +246,23 @@ var _ = Describe("Manual TLS certificate retry (w22/m832)", func() {
 		servingSecret := appv1alpha1.TLSSecretName(appName, false, serving)
 		inflightSecret := appv1alpha1.TLSSecretName(appName, false, inflight)
 		issuedSecret := appv1alpha1.TLSSecretName(appName, false, issued)
+		expiredSecret := appv1alpha1.TLSSecretName(appName, false, expired)
 		foreignSecret := appv1alpha1.TLSSecretName(appName, false, foreign)
 		redirectSecret := appv1alpha1.TLSSecretName(appName, false, redirect)
 		wildcardSecret := appv1alpha1.TLSSecretName(appName, false, wildcard)
 
 		// Create Certificates: serving (stuck, controlled by Ingress), redirect (stuck,
 		// taken over by App), wildcard (stuck, controlled by wildcard Ingress),
-		// inflight (0 failures), issued (stuck renewal but TLS Secret exists),
-		// and foreign (unowned).
+		// inflight (0 failures), issued and expired (stuck renewal, the
+		// certificate in the TLS Secret still good or past its end date), and
+		// foreign (unowned).
 		initial := []*unstructured.Unstructured{
 			createCert(ctx, ingRef(&servingIng), servingSecret, serving, "letsencrypt-prod", 2),
 			createCert(ctx, appRef, redirectSecret, redirect, "google-trust-services", 1),
 			createCert(ctx, ingRef(&wildIng), wildcardSecret, wildcard, "letsencrypt-dns01", 3),
 			createCert(ctx, ingRef(&servingIng), inflightSecret, inflight, "letsencrypt-prod", 0),
 			createCert(ctx, ingRef(&servingIng), issuedSecret, issued, "letsencrypt-prod", 2),
+			createCert(ctx, ingRef(&servingIng), expiredSecret, expired, "letsencrypt-prod", 2),
 			createCert(ctx, nil, foreignSecret, foreign, "letsencrypt-prod", 2),
 		}
 		var newest time.Time
@@ -268,12 +272,21 @@ var _ = Describe("Manual TLS certificate retry (w22/m832)", func() {
 			}
 		}
 
-		tlsSec := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: issuedSecret, Namespace: namespace},
-			Data:       map[string][]byte{corev1.TLSCertKey: []byte("cert"), corev1.TLSPrivateKeyKey: []byte("key")},
+		for _, held := range []struct {
+			secret, host string
+			end          time.Time
+		}{
+			{issuedSecret, issued, time.Now().Add(time.Hour)},
+			{expiredSecret, expired, time.Now().Add(-time.Hour)},
+		} {
+			_, tlsCrt := issuedChain(GinkgoTB(), []string{held.host}, held.end)
+			tlsSec := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: held.secret, Namespace: namespace},
+				Data:       map[string][]byte{corev1.TLSCertKey: tlsCrt, corev1.TLSPrivateKeyKey: []byte("key")},
+			}
+			Expect(k8sClient.Create(ctx, tlsSec)).To(Succeed())
+			DeferCleanup(func(ctx SpecContext) { _ = k8sClient.Delete(ctx, tlsSec) })
 		}
-		Expect(k8sClient.Create(ctx, tlsSec)).To(Succeed())
-		DeferCleanup(func(ctx SpecContext) { _ = k8sClient.Delete(ctx, tlsSec) })
 
 		// Wait until the wall clock advances past the newest initial Certificate's
 		// 1-second CreationTimestamp so retryAt is strictly newer than every initial
@@ -285,15 +298,15 @@ var _ = Describe("Manual TLS certificate retry (w22/m832)", func() {
 		}, 3*time.Second, 50*time.Millisecond).Should(BeTrue())
 		retryAt := time.Now().UTC().Truncate(time.Second)
 
-		for _, h := range []string{serving, inflight, issued, foreign, redirect, wildcard} {
+		for _, h := range []string{serving, inflight, issued, expired, foreign, redirect, wildcard} {
 			stamped, err := appv1alpha1.StampCertRetryRequest(app, h, retryAt, hosts)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stamped).To(BeTrue())
 		}
 		Expect(r.reconcileIngress(ctx, app, hosts, appName, 3000, nil)).To(Succeed())
 
-		By("deleting stuck unissued Certificates on serving, redirect (taken over), and wildcard Ingresses")
-		for _, sec := range []string{servingSecret, redirectSecret, wildcardSecret} {
+		By("deleting stuck Certificates, unissued or expired, on serving, redirect (taken over), and wildcard Ingresses")
+		for _, sec := range []string{servingSecret, expiredSecret, redirectSecret, wildcardSecret} {
 			_, err := readCert(ctx, sec)
 			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "expected stuck Certificate %s to be deleted", sec)
 		}

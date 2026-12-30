@@ -31,6 +31,8 @@ describe("certificateFailed", () => {
     "Failed to finalize Order: 429 urn:ietf:params:acme:error:rateLimited: too many certificates already issued",
     // A Challenge the CA refused.
     "Error accepting authorization: acme: authorization error for example.com: 403 urn:ietf:params:acme:error:unauthorized",
+    // The Certificate's Ready message once an unrenewed certificate has ended.
+    "Certificate expired on Mon, 07 Dec 2026 10:00:00 UTC",
     // A message that only mentions progress further in.
     "Certificate request failed: Issuing certificate as Secret does not exist",
   ])("reads %j as a failure", (reason) => {

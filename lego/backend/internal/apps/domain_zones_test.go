@@ -21,6 +21,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -179,7 +180,7 @@ func TestTheFirstEffectiveHostIsVerifiedFromTheLegacySecret(t *testing.T) {
 	primary := appWithHosts("web", "example.com")
 	primary.Spec.Type, primary.Spec.Expose, primary.Spec.Host = appv1alpha1.TypeWebService, true, "www.example.com"
 	cl := fakeClient(primary, tlsSecret("default", "web-tls"))
-	if ready, err := domainCertificateReady(ctx, cl, primary, "onbex.co", "www.example.com"); err != nil || !ready {
+	if ready, err := domainCertificateReady(ctx, cl, primary, "onbex.co", "www.example.com", time.Now()); err != nil || !ready {
 		t.Errorf("custom primary: ready = %v, %v, want ready from web-tls", ready, err)
 	}
 }

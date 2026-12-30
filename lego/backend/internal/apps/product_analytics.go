@@ -65,7 +65,7 @@ func ObserveProductApp(ctx context.Context, st *store.PGStore, cl client.Client,
 		tlsReady := false
 		if domain.ClaimState == "verified" {
 			var err error
-			tlsReady, err = domainCertificateReady(bounded, cl, app, baseDomain, domain.Host)
+			tlsReady, err = domainCertificateReady(bounded, cl, app, baseDomain, domain.Host, at)
 			if err != nil {
 				log.Printf("product analytics: certificate sample unavailable")
 				continue

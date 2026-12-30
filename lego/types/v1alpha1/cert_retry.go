@@ -25,11 +25,11 @@ import (
 
 // AnnotationCertRetryRequests records manual per-host TLS certificate retry
 // timestamps (JSON object mapping canonical hostname -> RFC3339 UTC timestamp)
-// stamped by bex-api's VerifyDomain when a DNS-verified custom domain still
-// has no issued TLS Secret (w22/m832). The operator honors any entry whose
-// timestamp is strictly newer than the host's stuck unissued Certificate's
-// creationTimestamp, deleting it once so cert-manager immediately re-issues
-// instead of waiting out its 1h-32h failure backoff.
+// stamped by bex-api's VerifyDomain when a DNS-verified custom domain has no
+// issued certificate, or only an expired one (CertificateIssued, w22/m832). The
+// operator honors any entry whose timestamp is strictly newer than the host's
+// stuck Certificate's creationTimestamp, deleting it once so cert-manager
+// immediately re-issues instead of waiting out its 1h-32h failure backoff.
 const AnnotationCertRetryRequests = "app.bex.co/cert-retry-requests"
 
 // CertRetryCooldown bounds how often a host's manual TLS retry timestamp may

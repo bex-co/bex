@@ -82,7 +82,7 @@ allowlist() {
 Watchdog                            always fires: the alert pipeline's heartbeat (ADR010 § Alerting heartbeat)
 NodeDiskPressureRecovered           info, dashboard-only by design: a recovered DiskPressure episode stays visible for 6h
 TenantCustomDomainCertNotReady      info: the tenant's own custom-domain DNS, surfaced to the tenant, not platform work
-TenantCustomDomainCertExpiringSoon  info: the tenant's own custom-domain DNS, surfaced to the tenant, not platform work
+TenantCustomDomainCertExpiringSoon  info: the tenant's own custom-domain DNS, shown to the tenant once the certificate expires, not platform work
 EOF
 }
 

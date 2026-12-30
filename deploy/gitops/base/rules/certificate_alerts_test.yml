@@ -194,7 +194,7 @@ tests:
               }
             exp_annotations:
               summary: "Tenant custom-domain certificate tea-abc/tea-abc-web-tls-shop.example.com expires in <14d and is not renewing (customer DNS)"
-              description: "A tenant custom-domain TLS cert was issued but has not renewed with under 14 days left — almost always the domain's DNS moved after issuance (proxied through Cloudflare, or pointed away from bex), so the ACME HTTP-01 challenge no longer reaches bex. Not a platform fault; surfaced to the tenant, not paged. Confirm: kubectl -n tea-abc describe certificate tea-abc-web-tls-shop.example.com; kubectl -n tea-abc get order,challenge. Runbook: docs/ADR005-custom-domain.md"
+              description: "A tenant custom-domain TLS cert was issued but has not renewed with under 14 days left — almost always the domain's DNS moved after issuance (proxied through Cloudflare, or pointed away from bex), so the ACME HTTP-01 challenge no longer reaches bex. Not a platform fault, so not paged. The tenant does not see it yet: the domain reads Certificate Issued until the certificate expires, then not issued, with cert-manager's reason. Confirm: kubectl -n tea-abc describe certificate tea-abc-web-tls-shop.example.com; kubectl -n tea-abc get order,challenge. Runbook: docs/ADR005-custom-domain.md"
 
   # w4/m357: a public datastore waiting past 10 minutes for its publicly
   # trusted certificate fires; one issued in two minutes never does.

@@ -469,14 +469,14 @@ type DomainView struct {
 	VerificationReason string
 	// CertificateStatus is the bex-visible TLS axis the dashboard's
 	// Certificate column reads (Render's API folds this into its UI only).
-	CertificateStatus string // "pending" or "verified" (TLS cert issued?)
+	CertificateStatus string // "pending" or "verified" (TLS cert issued, and not expired since?)
 	ServerStatus      string // "active" or "pending"
 	RedirectForName   string // canonical host for an auto-paired sibling; empty when served directly
 	// CertificateReason explains why TLS issuance has not completed, in
 	// cert-manager's own words (e.g. `Waiting for HTTP-01 challenge propagation:
 	// wrong status code '404'`), except a CAA refusal, which names the values to
 	// add (caaRefusedReason). Populated ONLY while CertificateStatus is
-	// "pending" — an issued certificate has nothing to explain — and empty
+	// "pending" — a certificate still good has nothing to explain — and empty
 	// whenever the ACME objects are unreadable, so it is a hint, never a status.
 	CertificateReason string
 	// DNSRecord is the record the tenant must create at their registrar to point
@@ -770,18 +770,20 @@ func dnsRecordFor(host, dtype, platformHost string) DNSRecordView {
 
 // domainCertificateIssued reports whether cert-manager has issued a TLS
 // certificate for the host by looking for the corresponding TLS Secret. Any
-// absence or error is treated as "pending" — the conservative state during
-// cert issuance. (Named for the certificate axis: on the wire "verified"
-// means DNS verification since w5/m137.)
+// absence or error, and a certificate past its end date, is treated as
+// "pending" — the conservative state during cert issuance. (Named for the
+// certificate axis: on the wire "verified" means DNS verification since
+// w5/m137.)
 func (s *Service) domainCertificateIssued(ctx context.Context, app *appv1alpha1.App, host string) bool {
-	ready, _ := domainCertificateReady(ctx, s.Client, app, s.BaseDomain, host)
+	ready, _ := domainCertificateReady(ctx, s.Client, app, s.BaseDomain, host, s.Now())
 	return ready
 }
 
 // domainCertificateReady reads the TLS Secret the operator issues host's
 // certificate into, named as the operator names it, from the host's place
-// among the hosts it serves with baseDomain (AppSpec.TLSSecretNameFor).
-func domainCertificateReady(ctx context.Context, cl client.Client, app *appv1alpha1.App, baseDomain, host string) (bool, error) {
+// among the hosts it serves with baseDomain (AppSpec.TLSSecretNameFor), and
+// reports whether it holds a certificate good at now.
+func domainCertificateReady(ctx context.Context, cl client.Client, app *appv1alpha1.App, baseDomain, host string, now time.Time) (bool, error) {
 	var sec corev1.Secret
 	// cert-manager writes the TLS Secret into the App's own namespace (its
 	// Ingress lives there), which is the per-tenant `<ws>` namespace under ADR043,
@@ -790,7 +792,7 @@ func domainCertificateReady(ctx context.Context, cl client.Client, app *appv1alp
 	if apierrors.IsNotFound(err) {
 		return false, nil
 	}
-	return err == nil && len(sec.Data["tls.crt"]) > 0, err
+	return err == nil && appv1alpha1.CertificateIssued(sec.Data[corev1.TLSCertKey], now), err
 }
 
 // cert-manager's ACME objects, read unstructured: the backend's scheme carries
@@ -1498,12 +1500,13 @@ func (s *Service) VerifyDomain(ctx context.Context, appName, hostname string) (D
 
 // requestCertRetryIfStalled stamps a cooldown-bounded per-host TLS retry
 // annotation on app and kicks the operator when a DNS-verified custom domain
-// still has no issued TLS Secret and its live traffic DNS (plus wildcard
-// _acme-challenge delegation) currently points at this service (w22/m832).
-// Never stamps when the TLS Secret is already issued (or unreadable), when
-// live DNS does not point at the service, or within the 60s per-host cooldown.
+// has no issued TLS Secret, or one whose certificate has expired, and its live
+// traffic DNS (plus wildcard _acme-challenge delegation) currently points at
+// this service (w22/m832). Never stamps when the TLS Secret is already issued
+// (or unreadable), when live DNS does not point at the service, or within the
+// 60s per-host cooldown.
 func (s *Service) requestCertRetryIfStalled(ctx context.Context, app *appv1alpha1.App, host string) error {
-	ready, err := domainCertificateReady(ctx, s.Client, app, s.BaseDomain, host)
+	ready, err := domainCertificateReady(ctx, s.Client, app, s.BaseDomain, host, s.Now())
 	if err != nil || ready {
 		return nil
 	}
@@ -2778,7 +2781,7 @@ type renderCustomDomain struct {
 	CreatedAt          string `json:"createdAt"`
 	// CertificateStatus is a bex extension (Render folds certificate progress
 	// into its dashboard, not this schema): "pending" until the TLS cert is
-	// issued, then "verified".
+	// issued, then "verified", and "pending" again if it expires unrenewed.
 	CertificateStatus string `json:"certificateStatus"`
 	ServerStatus      string `json:"serverStatus"`    // bex extension, as CertificateStatus
 	RedirectForName   string `json:"redirectForName"` // Render-required key; "" when served directly

@@ -131,6 +131,7 @@ func TestCertificateInFailureBackoff(t *testing.T) {
 		c.SetGeneration(gen)
 		return c
 	}
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name string
 		cert *unstructured.Unstructured
@@ -182,6 +183,39 @@ func TestCertificateInFailureBackoff(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "Ready certificate that is still good, its renewal failing",
+			cert: makeCert(1, map[string]any{
+				"failedIssuanceAttempts": int64(3),
+				"notAfter":               "2026-12-07T10:00:00Z",
+				"conditions": []any{
+					map[string]any{"type": "Ready", "status": "True", "observedGeneration": int64(1)},
+				},
+			}),
+			want: false,
+		},
+		{
+			name: "expired certificate cert-manager has not marked unready yet",
+			cert: makeCert(1, map[string]any{
+				"failedIssuanceAttempts": int64(3),
+				"notAfter":               "2026-12-07T09:59:59Z",
+				"conditions": []any{
+					map[string]any{"type": "Ready", "status": "True", "observedGeneration": int64(1)},
+				},
+			}),
+			want: true,
+		},
+		{
+			name: "expired certificate whose first renewal is under way",
+			cert: makeCert(1, map[string]any{
+				"notAfter": "2026-12-07T09:59:59Z",
+				"conditions": []any{
+					map[string]any{"type": "Ready", "status": "False", "observedGeneration": int64(1)},
+					map[string]any{"type": "Issuing", "status": "True", "reason": "Renewing", "observedGeneration": int64(1)},
+				},
+			}),
+			want: false,
+		},
+		{
 			name: "stale generation failure with zero failures",
 			cert: makeCert(2, map[string]any{
 				"conditions": []any{map[string]any{
@@ -192,7 +226,7 @@ func TestCertificateInFailureBackoff(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := certificateInFailureBackoff(tc.cert); got != tc.want {
+			if got := certificateInFailureBackoff(tc.cert, now); got != tc.want {
 				t.Fatalf("certificateInFailureBackoff = %v, want %v", got, tc.want)
 			}
 		})
