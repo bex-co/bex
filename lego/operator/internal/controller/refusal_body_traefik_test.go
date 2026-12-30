@@ -99,6 +99,8 @@ func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 			}
 			if way.https {
 				rows = append(rows, row{"a cut-short escape", head("POST", "/%e"), "520", true})
+			} else if version == "HTTP/1.1" { // over HTTP/1.0 its 400 closes the connection
+				rows = append(rows, row{"a cut-short escape", head("POST", "/%e"), "400", true})
 			}
 			for _, row := range rows {
 				what := way.name + ", " + version + ": " + row.what
@@ -139,7 +141,8 @@ func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 		if way.https {
 			rows = append(rows, struct{ what, request, status string }{"a cut-short escape", head("POST", "/%e"), "520"})
 		} else {
-			rows = append(rows, struct{ what, request, status string }{"the redirect", head("POST", "/x"), "307"})
+			rows = append(rows, struct{ what, request, status string }{"the redirect", head("POST", "/x"), "307"},
+				struct{ what, request, status string }{"a cut-short escape", head("POST", "/%e"), "400"})
 		}
 		for _, row := range rows {
 			want := refusalBodyAnswer{row.status, "keep-alive", false, false, true, ""}

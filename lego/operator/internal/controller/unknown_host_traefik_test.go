@@ -49,7 +49,10 @@ import (
 // 1001 or 1003, and a name two labels under the platform's domain the redirect.
 // An absolute-form target's host has to be served, and the Host field decides
 // where the edge serves it too. The bex.60 build with the plugin before it
-// fails each kind of row. Opt-in: needs Docker.
+// fails each kind of row. A target that ends in a cut-short escape (/%e), which
+// the server answers itself, reads the same answers to its host, and that of a
+// host a route takes the 400 of Render's proxy (w8-routine/584): bex.65 fails
+// those rows. Opt-in: needs Docker.
 func TestUnknownHostOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to ask the deployed Traefik build for hosts it does not serve")
@@ -92,6 +95,8 @@ func TestUnknownHostOnTheDeployedTraefik(t *testing.T) {
 		noServer = "404 text/plain; charset=utf-8 minted no-server: Not Found\n"
 		noZone   = "409 text/plain; charset=UTF-8 minted: error code: 1001\n"
 		address  = "403 text/plain; charset=UTF-8 minted: error code: 1003\n"
+		cut      = "400 text/plain; charset=utf-8 minted: 400 Bad Request"
+		cutTLS   = "520 text/plain; charset=UTF-8 minted: error code: 520\n"
 		app      = "probe.onbex.co"
 	)
 	served := func(host string) string { return "200 text/plain; charset=utf-8 minted: app " + host + " " + host }
@@ -151,6 +156,24 @@ func TestUnknownHostOnTheDeployedTraefik(t *testing.T) {
 		{plain, "", "http://" + app + ":81/", "static.onbex.co", to("https://" + app + "/")},
 		{plain, "", "http://" + app + "/", app + ":82", to("https://" + app + ":82/")},
 		{plain, "", "http://a.b/", app, noZone},
+
+		{plain, "", "/%e", "a.b", noZone},
+		{plain, "", "/%e", "onbex.co:8080", noZone},
+		{plain, "", "/%e", "127.0.0.1", address},
+		{plain, "", "/%e", ".onbex.co", address},
+		{plain, "", "http://a.b/%e", app, noZone},
+		{plain, "", "http://custom.example/%e", "a.b", cut},
+		{plain, "", "/%e", app, cut},
+		{plain, "", "/%e", app + ".:8080", cut},
+		{plain, "", "/%e", "static.onbex.co", cut},
+		{plain, "", "/%e", "nobody.onbex.co", cut},
+		{plain, "", "/%e", "www." + app, cut},
+		{plain, "", "/%e", "custom.example", cut},
+		{plain, "", "/%e", "shop.onbex.run", cut},
+		{overTLS, "", "/%e", "a.b", page}, // the default certificate
+		{overTLS, "", "/%e", "custom.example", cutTLS},
+		{overTLS, app, "https://a.b/%e", app, page},
+		{overTLS, app, "https://" + app + "/%e", "a.b", cutTLS},
 	} {
 		got := unknownHostAnswer(t, base, tlsBase, row.over, row.sni, row.target, row.host)
 		if got != row.want {

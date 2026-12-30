@@ -307,7 +307,7 @@ func (e *webSocketEdge) testKeptAndCounted(t *testing.T) {
 			}
 		}
 		answer, _ := rawExchange(t, e.listener.addr, true, unreadRequest("GET /100% HTTP/1.1", "Connection: close", "Upgrade: "+protocol))
-		if status, _, _, body := rawAnswerParts(answer); status != "HTTP/1.1 400 Bad Request" || body != "400 Bad Request" {
+		if status, _, _, body := rawAnswerParts(answer); status != "HTTP/1.1 400 Bad Request" || body != "f\r\n400 Bad Request\r\n0\r\n\r\n" {
 			t.Errorf("a cut-short escape and an Upgrade to %s: %q, want the 400 of Render's proxy", protocol, answer)
 		}
 	}

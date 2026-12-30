@@ -248,7 +248,7 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			[]string{"Date", "Content-Length", "Connection", "CF-RAY"}},
 		{"a cut-short escape's 520", tlsBase, request("GET /100% HTTP/1.1", ""), coded},
 		{"a cut-short escape's 400 over plain HTTP", base, request("GET /100% HTTP/1.1", ""),
-			[]string{"Date", "Content-Type", "Content-Length", "Connection", "cf-cache-status", "Server", "CF-RAY"}},
+			[]string{"Date", "Content-Type", "Transfer-Encoding", "Connection", "cf-cache-status", "Server", "CF-RAY"}},
 	} {
 		answers, _ := keepAliveExchange(t, row.base, row.request)
 		if len(answers) != 1 {

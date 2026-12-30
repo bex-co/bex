@@ -65,10 +65,10 @@ func TestUnparsedTargetsOnTheDeployedTraefik(t *testing.T) {
 
 	// Cloudflare's answer when Render's proxy resets an HTTPS request it
 	// cannot parse, and the proxy's own plain-text 400 Cloudflare passes on
-	// over plain HTTP.
+	// over plain HTTP, with no length (w8-routine/584).
 	originError := edgeOriginErrorCase
 	originBadRequest := edgeRefusalCase{code: http.StatusBadRequest, body: "400 Bad Request", want: map[string]string{
-		"Content-Type": "text/plain; charset=utf-8", "Content-Length": "15", "Cf-Ray": "ray", "Cf-Cache-Status": "DYNAMIC",
+		"Content-Type": "text/plain; charset=utf-8", "Cf-Ray": "ray", "Cf-Cache-Status": "DYNAMIC",
 	}}
 	front := edgeRefusalCase{code: http.StatusBadRequest, body: badRequestPage, want: cloudflareFront}
 	// Cloudflare's refusals that come ahead of a cut-short escape's answer.
