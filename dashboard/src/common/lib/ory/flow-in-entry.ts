@@ -16,6 +16,10 @@ interface FlowInEntry {
   id: string;
 }
 
+/** In place of a flow's id, here and in `?flow=`: the one that the page showed is
+ *  over, and the form starts over (submit-unanswered.ts). */
+export const FLOW_OVER = "expired";
+
 declare module "@tanstack/history" {
   interface HistoryState {
     /** See flow-in-entry.ts. */

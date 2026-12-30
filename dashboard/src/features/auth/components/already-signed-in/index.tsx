@@ -1,7 +1,7 @@
 import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { appSignInPath } from "@/common/lib/auth/auth";
-import { currentHref, safeNext } from "@/common/lib/safe-next";
+import { currentHrefWith, safeNext } from "@/common/lib/safe-next";
 import type { AuthPageShellProps } from "@/features/auth/components/auth-page-shell";
 import { ChooseAccount } from "@/features/auth/components/choose-account";
 
@@ -19,7 +19,7 @@ export function AlreadySignedIn({
   email: string;
   /** What `email` being signed in means for the form. */
   why: string;
-  /** What the form was for, from the page's address. */
+  /** What the form was for. */
   search: { login_challenge?: string; next?: string };
 }) {
   const { t } = useTranslations();
@@ -33,7 +33,7 @@ export function AlreadySignedIn({
       }
       features={features}
       email={email}
-      switchAccountUrl={currentHref()}
+      switchAccountUrl={currentHrefWith(search)}
       onContinue={() =>
         window.location.assign(
           search.login_challenge

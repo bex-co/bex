@@ -81,7 +81,7 @@ export default function LoginPage() {
         email={signedInAs}
         why={t("auth.loginSignedInSubtitle", { email: signedInAs })}
         features={authFeatures}
-        search={search}
+        search={signedInMeanwhile}
       />
     );
   }

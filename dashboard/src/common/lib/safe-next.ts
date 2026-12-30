@@ -55,6 +55,38 @@ export function safeNext(
   return path.startsWith("//") ? FALLBACK : path;
 }
 
+/**
+ * Reduce a Kratos `return_to` to the app's own `?next=`.
+ *
+ * `return_to` is always absolute, and `safeNext` rejects absolute values
+ * outright (anything not starting with a single "/" collapses to "/"), so the
+ * URL must be reduced to `pathname+search+hash` FIRST and only then re-validated
+ * through `safeNext`. Handing it the raw value would silently flatten every deep
+ * link to "/".
+ */
+export function nextFromReturnTo(
+  returnTo: string | null | undefined,
+  origin: string,
+): string | undefined {
+  if (!returnTo) return undefined;
+  let url: URL;
+  try {
+    // Parsed WITHOUT a base on purpose. `return_to` is always absolute here
+    // (Kratos builds it; so does use-ory-flow), and resolving against a base
+    // would launder values that are not: `https:%2f%2fevil.com` throws standalone
+    // but base-resolves to a same-origin `/%2f%2fevil.com`, and `//evil.com` /
+    // `/\evil.com` base-resolve to evil.com outright. One rule rejects all three.
+    url = new URL(returnTo);
+  } catch {
+    return undefined;
+  }
+  // Kratos allowlists other origins too (oauth.bex.co) — those are not ours to
+  // route, and a client-side navigation could never reach them anyway.
+  if (url.origin !== origin) return undefined;
+  const relative = safeNext(`${url.pathname}${url.search}${url.hash}`, origin);
+  return relative === "/" ? undefined : relative; // "/" is the default — no ?next= noise
+}
+
 /** `path` carrying the guarded deep link as `?next=`, left off when it is "/". */
 export function withNext(
   path: string,
@@ -73,6 +105,17 @@ export function currentHref(): string {
   if (typeof window === "undefined") return "";
   const { pathname, search, hash } = window.location;
   return pathname + search + hash;
+}
+
+/** This page's address again, with `params` where it does not name them. */
+export function currentHrefWith(
+  params: Record<string, string | undefined>,
+): string {
+  const { pathname, search } = window.location;
+  const all = new URLSearchParams(search);
+  for (const [name, value] of Object.entries(params))
+    if (value && !all.has(name)) all.set(name, value);
+  return all.size ? `${pathname}?${all}` : pathname;
 }
 
 /**

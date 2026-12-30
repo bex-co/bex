@@ -353,3 +353,179 @@ describe("an app's request that Hydra no longer takes", () => {
     await expectUnanswered(await submit("login", app));
   });
 });
+
+// Kratos v26.2.0's errors for a form that it takes nothing from any more, for
+// which Ory Elements opens the page's plain address, or shows nothing.
+describe("a form that is over", () => {
+  const ORIGIN = "https://dashboard.bex.co";
+  const signedInElsewhere = () =>
+    json({ error: { id: "security_csrf_violation", code: 403 } }, 403);
+  const signedOutElsewhere = () =>
+    json({ error: { id: "session_aal1_required", code: 401 } }, 401);
+  const deleted = () => json({ error: { code: 404 } }, 404);
+  const late = () =>
+    json(
+      {
+        error: { id: "self_service_flow_expired", code: 410 },
+        use_flow_id: "without-the-request",
+      },
+      410,
+    );
+
+  const openAt = (path: string) => {
+    const { pathname, search } = new URL(path, ORIGIN);
+    vi.stubGlobal("location", { origin: ORIGIN, pathname, search });
+  };
+
+  /** Where the page opens again; the submit itself was sent once. */
+  async function startsOverAt(response: Response, kind: string) {
+    expect(response.status).toBe(422);
+    const { redirect_browser_to: to } = (await response.json()) as {
+      redirect_browser_to: string;
+    };
+    const submits = asked.filter((path) => path === `/self-service/${kind}`);
+    expect(submits).toHaveLength(1);
+    const { pathname, searchParams } = new URL(to, ORIGIN);
+    return { pathname, ...Object.fromEntries(searchParams) };
+  }
+
+  const app = { login_challenge: CHALLENGE };
+  const next = { next: "/billing?tab=plan" };
+  const page = (path: string, search: Record<string, string>) =>
+    `${path}?${new URLSearchParams(search)}`;
+
+  it.each([
+    ["an app's sign-in", "login", "/auth/login", app, signedInElsewhere],
+    ["a sign-in", "login", "/auth/login", next, signedInElsewhere],
+    ["an app's sign-up", "registration", "/auth/sign-up", app, late],
+    ["a sign-up", "registration", "/auth/sign-up", next, deleted],
+    ["a reset", "recovery", "/auth/forgot-password", {}, signedInElsewhere],
+    ["a verification", "verification", "/auth/verification", next, late],
+    ["Account Settings", "settings", "/settings", {}, deleted],
+  ])(
+    "starts over at %s's own address",
+    async (_what, kind, pathname, search, answer) => {
+      openAt(page(pathname, search));
+      kratos[`/self-service/${kind}`] = answer;
+
+      const response = await submit(
+        kind,
+        flow([], {
+          return_to: `${ORIGIN}${kind === "settings" ? pathname : "/"}`,
+        }),
+      );
+
+      expect(await startsOverAt(response, kind)).toEqual({
+        pathname,
+        ...search,
+        flow: "expired",
+      });
+    },
+  );
+
+  // Kratos sends the browser on to it with nothing but the flow in the address.
+  describe("at a second factor", () => {
+    const factor = (rest: Record<string, unknown> = {}) =>
+      flow([], {
+        requested_aal: "aal2",
+        return_to: `${ORIGIN}/billing?tab=plan`,
+        ...rest,
+      });
+    const code = { method: "totp", totp_code: "123456" };
+
+    beforeEach(() => {
+      openAt("/auth/login");
+      kratos["/sessions/whoami"] = () =>
+        json({ error: { id: "session_aal2_required" } }, 403);
+    });
+
+    it.each([
+      ["another tab signed out", signedOutElsewhere],
+      ["another tab signed out and in", signedInElsewhere],
+    ])("keeps what the sign-in was for when %s", async (_what, answer) => {
+      kratos["/self-service/login"] = answer;
+
+      const response = await submit(
+        "login",
+        factor({ oauth2_login_challenge: CHALLENGE }),
+        code,
+      );
+
+      expect(await startsOverAt(response, "login")).toEqual({
+        pathname: "/auth/login",
+        ...app,
+        ...next,
+        aal: "aal2",
+        flow: "expired",
+      });
+    });
+
+    it.each([
+      ["another site", "https://evil.example/billing"],
+      ["an address that is none", "//evil.example"],
+    ])("goes to no page of %s", async (_what, return_to) => {
+      kratos["/self-service/login"] = signedOutElsewhere;
+      const response = await submit("login", factor({ return_to }), code);
+      expect(await startsOverAt(response, "login")).toEqual({
+        pathname: "/auth/login",
+        aal: "aal2",
+        flow: "expired",
+      });
+    });
+
+    // Kratos's general refusal is all that it says once the hour is over.
+    it.each([
+      ["starts over after its hour", -1000, 422],
+      ["keeps Kratos's answer before that", 60_000, 400],
+    ])("%s", async (_what, left, status) => {
+      const form = factor({
+        expires_at: new Date(Date.now() + left).toISOString(),
+      });
+      kratos["/self-service/login"] = () =>
+        json({ ...form, ui: { nodes: [], messages: [{ id: 4000001 }] } }, 400);
+      expect((await submit("login", form, code)).status).toBe(status);
+    });
+
+    it("says that someone is signed in, and goes on as nobody by itself", async () => {
+      kratos["/self-service/login"] = signedInElsewhere;
+      kratos["/sessions/whoami"] = () => json({ id: "s-2", active: true });
+
+      const response = await submit("login", factor(), code);
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        ui: { messages: [{ id: SIGNED_IN_MEANWHILE_MESSAGE_ID }] },
+      });
+    });
+  });
+
+  it.each([
+    [
+      "Kratos sends the browser on itself",
+      "/settings",
+      () =>
+        json(
+          {
+            error: { id: "session_refresh_required", code: 403 },
+            redirect_browser_to: `${KRATOS}/self-service/login/browser`,
+          },
+          403,
+        ),
+      403,
+    ],
+    [
+      "the answer is not Kratos's",
+      "/settings",
+      () => new Response("404 page not found", { status: 404 }),
+      404,
+    ],
+    ["the page draws no form of Kratos's", "/setup/password", deleted, 404],
+  ])(
+    "is the caller's to handle when %s",
+    async (_what, path, answer, status) => {
+      openAt(path);
+      kratos["/self-service/settings"] = answer;
+      expect((await submit("settings", flow([]))).status).toBe(status);
+    },
+  );
+});

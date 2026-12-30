@@ -271,6 +271,63 @@ describe("a password in a browser signed in meanwhile", () => {
     expect(endBrowserSession).toHaveBeenCalledOnce();
   });
 
+  // Kratos sends the browser on to it with nothing but the flow in the address.
+  describe("at a second factor", () => {
+    const FACTOR = [
+      node("default", "csrf_token", "hidden", "csrf-1"),
+      node("totp", "totp_code", "text"),
+      node("totp", "method", "submit", "totp"),
+    ];
+
+    /** The right code, entered once another tab has signed someone else in. */
+    async function enterCode(wasFor: object) {
+      const factor = {
+        ...kratosFlow("login", "choose_method", FACTOR),
+        requested_aal: "aal2",
+        ...wasFor,
+      };
+      kratos(
+        () => factor,
+        () => ({ error: { id: "security_csrf_violation", code: 403 } }),
+      );
+      const page = render(<LoginPage />);
+      await screen.findByTestId("ory/form/node/input/totp_code");
+      signInElsewhere(page, <LoginPage />, OTHER);
+      fireEvent.change(oryField("totp_code"), { target: { value: "123456" } });
+      await heading();
+    }
+
+    it.each([
+      [
+        "the page it was for",
+        { return_to: `${ORIGIN}/billing?tab=plan` },
+        "/billing?tab=plan",
+        "next=%2Fbilling%3Ftab%3Dplan",
+      ],
+      [
+        "the app that began it",
+        { oauth2_login_challenge: "challenge-1" },
+        "/auth/login?login_challenge=challenge-1",
+        "login_challenge=challenge-1",
+      ],
+    ])(
+      "knows %s, which the address does not",
+      async (_what, wasFor, on, again) => {
+        await enterCode(wasFor);
+
+        click("Continue as ada@example.com");
+        expect(assign).toHaveBeenCalledExactlyOnceWith(on);
+
+        click("Use another account");
+        await waitFor(() =>
+          expect(assign).toHaveBeenLastCalledWith(
+            `/auth/login?here=1&${again}`,
+          ),
+        );
+      },
+    );
+  });
+
   it("says so on the form when the account cannot be named", async () => {
     await enterPassword("dev@example.com", null);
     expect(await screen.findByText(RELOAD)).toBeInTheDocument();

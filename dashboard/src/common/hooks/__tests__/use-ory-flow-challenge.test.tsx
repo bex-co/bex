@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { withholdAnswers } from "@/test/withhold-answers";
 import { createFrontendApi } from "@/common/lib/ory/frontend";
-import { clearStoredOryFlow, useOryFlow } from "../use-ory-flow";
+import {
+  clearStoredOryFlow,
+  useOryFlow,
+  type UseOryFlowOptions,
+} from "../use-ory-flow";
 
 // An app's sign-in (a `login_challenge`), through the real Ory client: only
 // Kratos's answers are the test's. use-ory-flow.test.tsx has the other flows.
@@ -270,26 +274,40 @@ describe("useOryFlow, a page that waits for a code", () => {
     expect(read()).toEqual([]);
   });
 
-  // Ory Elements puts `?flow=` on the address when a submit meets a flow that
-  // is over; Kratos's new flow says so and is for no app.
-  it("starts anew, for the same app, when the code comes too late", async () => {
-    answers(() => json({ ...FLOW, id: "replacement" }));
-    renderHook(() =>
-      useOryFlow("registration", "replacement", {
-        loginChallenge: "challenge-1",
-      }),
-    );
+  // The address that a form which is over sends the page to
+  // (submit-unanswered.ts).
+  it.each<[string, "login" | "registration", UseOryFlowOptions]>([
+    ["an app's sign-up", "registration", { loginChallenge: "challenge-1" }],
+    ["a sign-up", "registration", {}],
+    [
+      "an app's second factor",
+      "login",
+      { loginChallenge: "challenge-1", aal: "aal2" },
+    ],
+  ])("starts %s anew when its form is over", async (_what, kind, options) => {
+    answers(() => json(waiting));
+    const open = (flow?: string) =>
+      renderHook(() => useOryFlow(kind, flow, options)).result;
+    window.sessionStorage.setItem(`bex.ory-flow.${kind}`, "sign-up-1");
+    open("expired");
     expect(window.sessionStorage).toHaveLength(0);
     const [{ state }] = navigate.mock.calls[0] as [{ state: unknown }];
     window.history.replaceState(state, "");
 
-    const result = load("challenge-1");
+    const result = open();
 
     await waitFor(() => expect(words(result)).toEqual([EXPIRED]));
     expect(result.current).toMatchObject({
       id: FLOW.id,
-      oauth2_login_challenge: "challenge-1",
+      oauth2_login_challenge: options.loginChallenge,
     });
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0].searchParams.get("aal")).toBe(options.aal ?? null);
+
+    // Once: the next load has nothing to say.
+    const next = open();
+    await waitFor(() => expect(next.current).not.toBeNull());
+    expect(words(next)).toBeUndefined();
   });
 
   describe("that no app began", () => {

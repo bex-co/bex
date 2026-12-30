@@ -1,4 +1,5 @@
 import type { UiNode, UiText } from "@ory/client-fetch";
+import { nextFromReturnTo } from "@/common/lib/safe-next";
 import { parseBody } from "./json-body";
 
 /** A Kratos flow, as far as this app's own answers to its form read it. */
@@ -16,6 +17,7 @@ export type Flow = {
   return_to?: string;
   /** Hydra's, when an app's sign-in began the flow. */
   oauth2_login_challenge?: string;
+  expires_at?: string;
   ui: { nodes: UiNode[]; messages?: UiText[]; [key: string]: unknown };
   [key: string]: unknown;
 };
@@ -23,6 +25,18 @@ export type Flow = {
 export function isFlow(answer: unknown): answer is Flow {
   return Array.isArray((answer as Partial<Flow> | null | undefined)?.ui?.nodes);
 }
+
+/**
+ * What the form is for, as its page's address says it. The address can have lost
+ * both: Kratos names only the flow when it sends the browser on to a second
+ * factor.
+ */
+export const purposeOf = (
+  flow: Pick<Flow, "oauth2_login_challenge" | "return_to"> | undefined,
+) => ({
+  login_challenge: flow?.oauth2_login_challenge,
+  next: nextFromReturnTo(flow?.return_to, window.location.origin),
+});
 
 const SUBMIT_PATH =
   /^\/self-service\/(login|registration|recovery|verification|settings)$/;

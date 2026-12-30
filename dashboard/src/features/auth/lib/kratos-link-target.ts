@@ -1,5 +1,5 @@
 import { KRATOS_PUBLIC_URL } from "@/common/lib/ory/config";
-import { safeNext } from "@/common/lib/safe-next";
+import { nextFromReturnTo } from "@/common/lib/safe-next";
 
 /**
  * A Kratos self-service link resolved onto the app route that already serves
@@ -43,38 +43,6 @@ type KratosFlow = keyof typeof FLOW_ROUTE;
 
 const SELF_SERVICE =
   /^\/self-service\/(login|registration|recovery|verification)\/browser\/?$/;
-
-/**
- * Reduce a Kratos `return_to` to the app's own `?next=`.
- *
- * `return_to` is always absolute, and `safeNext` rejects absolute values
- * outright (anything not starting with a single "/" collapses to "/"), so the
- * URL must be reduced to `pathname+search+hash` FIRST and only then re-validated
- * through `safeNext`. Handing it the raw value would silently flatten every deep
- * link to "/".
- */
-function nextFromReturnTo(
-  returnTo: string | null,
-  origin: string,
-): string | undefined {
-  if (!returnTo) return undefined;
-  let url: URL;
-  try {
-    // Parsed WITHOUT a base on purpose. `return_to` is always absolute here
-    // (Kratos builds it; so does use-ory-flow), and resolving against a base
-    // would launder values that are not: `https:%2f%2fevil.com` throws standalone
-    // but base-resolves to a same-origin `/%2f%2fevil.com`, and `//evil.com` /
-    // `/\evil.com` base-resolve to evil.com outright. One rule rejects all three.
-    url = new URL(returnTo);
-  } catch {
-    return undefined;
-  }
-  // Kratos allowlists other origins too (oauth.bex.co) — those are not ours to
-  // route, and a client-side navigation could never reach them anyway.
-  if (url.origin !== origin) return undefined;
-  const relative = safeNext(`${url.pathname}${url.search}${url.hash}`, origin);
-  return relative === "/" ? undefined : relative; // "/" is the default — no ?next= noise
-}
 
 /**
  * Resolve one of Ory Elements' hardcoded cross-origin self-service links onto

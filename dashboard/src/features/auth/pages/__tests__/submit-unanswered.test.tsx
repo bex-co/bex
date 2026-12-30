@@ -46,11 +46,11 @@ const CODE_STEP = [
 const submitted = vi.fn<(body: Record<string, unknown>) => void>();
 
 /** Kratos gives `form` to the page and `refusal` to every submit. */
-function kratos(form: unknown, refusal: unknown) {
+function kratos(form: unknown, refusal: unknown, status = 400) {
   vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
     if (init?.method !== "POST") return Response.json(form);
     submitted(JSON.parse(init.body as string) as Record<string, unknown>);
-    return Response.json(refusal, { status: 400 });
+    return Response.json(refusal, { status });
   });
 }
 
@@ -154,3 +154,47 @@ it("the sign-up form goes to the page that says the app's request is over, after
     ),
   );
 });
+
+// Kratos v26.2.0 once another tab signed the browser in and out: it takes the old
+// form no more, and Ory Elements would open the plain address of the page.
+it.each([
+  ["sign-up", "registration", <RegisterPage key="page" />],
+  ["login", "login", <LoginPage key="page" />],
+])(
+  "the %s form that is over opens the page again with the app's request, and sends nothing again",
+  async (path, kind, page) => {
+    const assign = vi.fn();
+    const { origin, href } = window.location;
+    vi.stubGlobal("location", {
+      origin,
+      href,
+      pathname: `/auth/${path}`,
+      search: "?login_challenge=challenge-1",
+      assign,
+    });
+    kratos(
+      kind === "login"
+        ? flow(kind, "choose_method", signInNodes())
+        : flow(kind, "sent_email", CODE_STEP),
+      { error: { id: "security_csrf_violation", code: 403 } },
+      403,
+    );
+    render(page);
+    await screen.findByTestId("ory/form/node/button/method");
+
+    if (kind === "login") {
+      type("identifier", "dev@example.com");
+      type("password", "hunter2");
+      submit();
+    } else {
+      type("code", "123456");
+    }
+
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledExactlyOnceWith(
+        `/auth/${path}?login_challenge=challenge-1&flow=expired`,
+      ),
+    );
+    expect(submitted).toHaveBeenCalledOnce();
+  },
+);

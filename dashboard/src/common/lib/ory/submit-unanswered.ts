@@ -1,7 +1,15 @@
 import type { Session, UiText } from "@ory/client-fetch";
 import { appSignInPath } from "@/common/lib/auth/auth";
+import { currentHrefWith } from "@/common/lib/safe-next";
 import { sessionTraitEmail } from "@/features/onboarding/lib/email-verification";
-import { isFlow, refusedSubmit, submitOf, type Flow } from "./flow-submit";
+import { FLOW_OVER } from "./flow-in-entry";
+import {
+  isFlow,
+  purposeOf,
+  refusedSubmit,
+  submitOf,
+  type Flow,
+} from "./flow-submit";
 import { parseBody, readJson } from "./json-body";
 
 /**
@@ -41,6 +49,14 @@ import { parseBody, readJson } from "./json-body";
  * page goes on to where the sign-in was for; for any other the form says so,
  * as a sign-up's does.
  *
+ * And a form can be over. Kratos renews the browser's anti-CSRF token at each
+ * sign-in and sign-out, in another tab too, and takes nothing from an older form
+ * after that, nor from a second factor without the sign-in before it, nor from a
+ * flow past its hour. Ory Elements then opens the plain address of the page,
+ * without a word and without the app's request or `next`, or shows nothing. The
+ * page opens at its own address instead, and use-ory-flow.ts says why the new
+ * form is empty. Nothing is sent again by itself.
+ *
  * The form goes on with the flow it shows, not with one read back: to give a
  * flow that an app began, Kratos asks Hydra too.
  */
@@ -66,14 +82,8 @@ const signedInMeanwhileMessage: UiText = {
 /** Kratos's id for a refusal that has none of its own. */
 const GENERAL_REFUSAL_MESSAGE_ID = 4000001;
 
-/** Whether Kratos gave this sign-in its general refusal. Everyone signed in
- *  gets that, unless Kratos asked them for the password again (`refresh`). */
-function refusedInGeneral({ refresh, ui }: Flow): boolean {
-  return (
-    !refresh &&
-    !!ui.messages?.some(({ id }) => id === GENERAL_REFUSAL_MESSAGE_ID)
-  );
-}
+const refusedInGeneral = ({ ui }: Flow) =>
+  !!ui.messages?.some(({ id }) => id === GENERAL_REFUSAL_MESSAGE_ID);
 
 /** Whether the password form was sent for the session's own account. Kratos
  *  finds an account by its email in this way too. */
@@ -113,7 +123,11 @@ function sendTo(url: string): Response {
 }
 
 /** The error that Kratos gave in place of the form. */
-type FlowlessError = { id?: string; details?: { status_code?: number } };
+type FlowlessError = {
+  id?: string;
+  code?: number;
+  details?: { status_code?: number };
+};
 
 /** Whether Hydra answered Kratos that it does not take the app's request: the
  *  error then has Hydra's status, a 5xx or none when Hydra is down. */
@@ -121,6 +135,34 @@ function refusedByHydra({ details }: FlowlessError): boolean {
   const status = details?.status_code ?? 0;
   return status >= 400 && status < 500;
 }
+
+const errorIn = (answer: unknown): FlowlessError =>
+  (answer as { error?: FlowlessError } | null | undefined)?.error ?? {};
+
+/**
+ * Whether Kratos takes nothing from the form any more, however right it is. When
+ * the hour of a second factor is over, it does not say so: it gives its general
+ * refusal, each time.
+ */
+function isOver(answer: unknown): boolean {
+  if (isFlow(answer))
+    return (
+      answer.requested_aal === "aal2" &&
+      refusedInGeneral(answer) &&
+      Date.parse(answer.expires_at ?? "") < Date.now()
+    );
+  const { id, code } = errorIn(answer);
+  return (
+    id === "security_csrf_violation" ||
+    id === "session_aal1_required" ||
+    code === 404 ||
+    code === 410
+  );
+}
+
+/** The pages that draw Kratos's forms. On others the dashboard submits a flow
+ *  that no one sees, and reads the error itself (set-password.ts). */
+const FORM_PAGE = /^\/(auth\/|settings$)/;
 
 /** `onAnswer` is called for each submit that did get one, with its flow kind. */
 export function createUnansweredSubmitFetch(
@@ -151,14 +193,32 @@ export function createUnansweredSubmitFetch(
     const answer = response && (await readJson(response));
     const form = submit && shown?.id === submit.flowId ? shown : undefined;
     const challenge = form?.oauth2_login_challenge;
-    const error = (answer as { error?: FlowlessError } | null)?.error ?? {};
+    const error = errorIn(answer);
     if (challenge && refusedByHydra(error))
       return sendTo(appSignInPath(challenge));
     if (form && error.id === "session_already_available")
       return refusedSubmit(form, init?.body, signedInMeanwhileMessage);
+    if (submit && isOver(answer) && FORM_PAGE.test(window.location.pathname)) {
+      const old = isFlow(answer) ? answer : form;
+      const secondFactor = old?.requested_aal === "aal2";
+      // Whoever waited at a second factor can be signed in by now, as someone
+      // else too, and a new form would go on as them without a word.
+      if (secondFactor && (await whoami(submit.origin, limited))?.ok)
+        return refusedSubmit(old, init?.body, signedInMeanwhileMessage);
+      return sendTo(
+        currentHrefWith({
+          ...(submit.kind !== "settings" && purposeOf(old)),
+          aal: secondFactor ? "aal2" : undefined,
+          flow: FLOW_OVER,
+        }),
+      );
+    }
+    // Everyone signed in gets this refusal, unless Kratos asked them for the
+    // password again (`refresh`).
     if (
       submit?.kind === "login" &&
       isFlow(answer) &&
+      !answer.refresh &&
       refusedInGeneral(answer)
     ) {
       const session = await whoami(submit.origin, limited);
