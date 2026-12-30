@@ -131,10 +131,22 @@
 # rather than `*<uid>`, which listed all of /var/log/pods per target: 250
 # targets on a 110-pod node cost 33 ms of CPU a second swept every 250 ms
 # (13-15 ms every 10 s), where the old glob cost 333 ms, past this replica's
-# 200m limit. Production's busiest tenant node runs 39 containers.
+# limit of 200m then. Production's busiest tenant node runs 39 containers.
 # scripts/test_log_shipper.py FileDiscoveryTest holds every file pipeline to
 # a file that lives 1 s, and log-shipper-kind-replay.py --probe crashloop
 # checks a real kubelet's crash loops end to end.
+#
+# CPU (w6/508): a burst reaches Loki as fast as the CPU limit lets Alloy work
+# through it. At 200m, 9,000 lines written at once took 6 to 11 s to be read
+# back, throttled throughout. Three things set that time:
+#   - GOMAXPROCS=1. Every stage is a goroutine and hands each line to the next.
+#     Go 1.24 runs them on as many threads as the node has cores, whatever the
+#     limit, and waking those threads costs CPU of its own. One thread is also
+#     all that this limit could keep busy.
+#   - The level template asks for `info` first (app_logs).
+#   - The limit, 500m. The request stays 25m, so on a busy node the shipper
+#     yields to the node's services.
+# Measured: docs/ADR010-observability.md § Durable log ingestion, CPU.
 #
 # RENDER'S PER-INSTANCE CAP (w3/m506, w3/m758): "Render processes a maximum
 # of 6,000 application-generated log lines in any rolling 60-second window
@@ -352,6 +364,9 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            # One scheduler thread: see CPU at the top of this file.
+            - name: GOMAXPROCS
+              value: "1"
           # Static River config: discover pods -> bounded tenant/platform log
           # pipelines -> label -> push.
           configMap:
@@ -514,12 +529,15 @@ spec:
                 // trailing "" keeps the template from failing on a line with
                 // neither field, so it never mints a label value per typo — the
                 // cardinality budget above holds because this template can only
-                // ever emit those 8 values.
+                // ever emit those 8 values. `info` is asked for first: a line
+                // with no severity is the common one, and going through the
+                // other seven for it was a quarter of what a burst costs (CPU
+                // at the top of this file).
                 stage.template {
                   source   = "level"
                   // Escaped for Helm's tpl pass — see the HELM TPL ESCAPING
                   // note at the top of this file for why.
-                  template = "{{ "{{" }} $l := ToLower (or .Value .severity \"\") {{ "}}" }}{{ "{{" }} if or (eq $l \"emergency\") (eq $l \"emerg\") {{ "}}" }}emergency{{ "{{" }} else if eq $l \"alert\" {{ "}}" }}alert{{ "{{" }} else if or (eq $l \"critical\") (eq $l \"crit\") {{ "}}" }}critical{{ "{{" }} else if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"50\") (eq $l \"60\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"40\") {{ "}}" }}warning{{ "{{" }} else if eq $l \"notice\" {{ "}}" }}notice{{ "{{" }} else if or (eq $l \"info\") (eq $l \"30\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") (eq $l \"10\") (eq $l \"20\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}info{{ "{{" }} end {{ "}}" }}"
+                  template = "{{ "{{" }} $l := ToLower (or .Value .severity \"\") {{ "}}" }}{{ "{{" }} if or (eq $l \"\") (eq $l \"info\") (eq $l \"30\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"emergency\") (eq $l \"emerg\") {{ "}}" }}emergency{{ "{{" }} else if eq $l \"alert\" {{ "}}" }}alert{{ "{{" }} else if or (eq $l \"critical\") (eq $l \"crit\") {{ "}}" }}critical{{ "{{" }} else if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"50\") (eq $l \"60\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"40\") {{ "}}" }}warning{{ "{{" }} else if eq $l \"notice\" {{ "}}" }}notice{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") (eq $l \"10\") (eq $l \"20\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}info{{ "{{" }} end {{ "}}" }}"
                 }
 
                 // Render's type vocabulary (app | request | build) so
@@ -1908,7 +1926,7 @@ spec:
                 stage.template {
                   source   = "level"
                   // Escaped for Helm's tpl pass: see HELM TPL ESCAPING.
-                  template = "{{ "{{" }} $l := ToLower (or .Value .severity \"\") {{ "}}" }}{{ "{{" }} if or (eq $l \"emergency\") (eq $l \"emerg\") {{ "}}" }}emergency{{ "{{" }} else if eq $l \"alert\" {{ "}}" }}alert{{ "{{" }} else if or (eq $l \"critical\") (eq $l \"crit\") {{ "}}" }}critical{{ "{{" }} else if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"50\") (eq $l \"60\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"40\") {{ "}}" }}warning{{ "{{" }} else if eq $l \"notice\" {{ "}}" }}notice{{ "{{" }} else if or (eq $l \"info\") (eq $l \"30\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") (eq $l \"10\") (eq $l \"20\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}info{{ "{{" }} end {{ "}}" }}"
+                  template = "{{ "{{" }} $l := ToLower (or .Value .severity \"\") {{ "}}" }}{{ "{{" }} if or (eq $l \"\") (eq $l \"info\") (eq $l \"30\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"emergency\") (eq $l \"emerg\") {{ "}}" }}emergency{{ "{{" }} else if eq $l \"alert\" {{ "}}" }}alert{{ "{{" }} else if or (eq $l \"critical\") (eq $l \"crit\") {{ "}}" }}critical{{ "{{" }} else if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"50\") (eq $l \"60\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"40\") {{ "}}" }}warning{{ "{{" }} else if eq $l \"notice\" {{ "}}" }}notice{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") (eq $l \"10\") (eq $l \"20\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}info{{ "{{" }} end {{ "}}" }}"
                 }
                 // Lines stored before w4/842 carry `unknown` where they now
                 // read `info`; a sandbox's `level=info` read selects both
@@ -1932,7 +1950,7 @@ spec:
               }
           resources:
             requests: { cpu: 25m, memory: 128Mi }
-            limits: { cpu: 200m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 256Mi }
         # Prometheus discovers private Alloy pod metrics directly.
         serviceMonitor: { enabled: false }
   destination:

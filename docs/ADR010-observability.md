@@ -955,6 +955,25 @@ The **Platform availability** dashboard's **Durable log delivery** row separates
 
 **Buffering limits.** The checked-in writer has no Alloy WAL enabled: batches are held in memory. Its defaults are a 1s batch wait, 1MiB batch size, 10s request timeout, 500ms initial backoff, 5m maximum backoff and `max_backoff_retries=10`. Backoff and request duration determine the actual delay; these settings establish neither a guaranteed buffering duration nor a delivery deadline. A process restart or exhausted retries can lose pending lines. The writer's component health only reports invalid configuration, so a healthy process can still drop logs. See [pinned defaults](https://github.com/grafana/alloy/blob/v1.11.2/internal/component/loki/write/types.go) and [writer health/WAL behavior](https://github.com/grafana/alloy/blob/v1.11.2/docs/sources/reference/components/loki/loki.write.md).
 
+**CPU (w6/508, 2026-12-30).** How soon a burst can be read back is the CPU Alloy needs for it over the CPU it may use. A service in `bex-canary` wrote 9,000 lines at once, three times, on a production tenant node: the 6,000 kept were all readable after 10.2 to 10.9 s, for 2.1 to 2.2 s of Alloy's CPU, which is its limit then (200m) for the whole of that time. No push was retried or dropped, so Loki refused nothing, and the 1 s batch wait accounts for a second at most. On another node the day before, the same burst took 6.4 and 6.7 s, with 119 of 301 periods throttled.
+
+- **What the CPU went on.** A profile of that shipper during a burst: 23% in the level template, which a line with no severity went through to its last branch, 13% in the 250 ms file sweeps, and much of the rest in handing lines from one stage's goroutine to the next. Alloy v1.11.3 is built with Go 1.24, which takes a scheduler thread for every core of the node, whatever the container's limit.
+- **What changed.** One scheduler thread (`GOMAXPROCS=1`), `info` asked for first in the level template, and a limit of 500m.
+- **Why not the limit alone.** A throwaway Alloy with production's config and 38 log files, beside a Loki with production's limits, on a machine about four times as fast per core. Its quota is scaled so that the first row matches production, one or more runs a row:
+
+  | Threads | Template | Quota stands for | CPU for 9,000 lines | 6,000 readable after |
+  | --- | --- | --- | --- | --- |
+  | 8 | before | 200m | 0.57 s | 12.6 s |
+  | 8 | before | 500m | 0.58 s | 4.5 s |
+  | 8 | before | 1 core | 0.87 s | 4.5 s |
+  | 1 | before | 200m | 0.39 to 0.53 s | 8.0 to 10.6 s |
+  | 1 | `info` first | 200m | 0.23 to 0.25 s | 4.6 s |
+  | 1 | `info` first | 500m | 0.28 to 0.55 s | 2.2 to 5.8 s |
+
+  With eight threads, 1 core used more CPU than 500m and was no faster. The machine was busy with other work, so runs of one row differ by up to a factor of two.
+
+- **What it can take from services.** The request stays 25m, so nothing is scheduled differently and on a busy node the shipper's share is still that of 25m. At worst, with a flood on every node at once, each shipper uses 0.3 of a core more than it could before: 6 cores over 20 nodes of 4 to 16 cores each, from what other pods leave idle.
+
 **Counter evidence.** Activity records combine 15m increases with a first-positive check for lazily created series. That fallback requires a successful scrape now and a marker already collected 15m ago: Alloy configuration success or Loki process start time. These markers were admitted with this monitoring rollout; older Alloy `up` history alone cannot turn a historical positive counter into a new incident. The first 15m of target/marker observation relies on increases, so a first positive sample without a baseline can be missed. Resets, failures entirely between scrapes, or loss of Prometheus can also hide activity. Ordinary measured increases remain visible within their lookback during scrape loss. A first-positive-only observation still requires current successful collection and can become UNKNOWN on target loss. These panels report observed evidence, not exact event counts or complete loss accounting.
 
 **Isolated failure/recovery evidence.** The pinned Alloy 1.11.2/Loki 3.6.7 exercise uses fixture-only 100ms batching and fixed 1s backoff. A transient 503 retried and later delivered the original line without a final drop; an 8-day-old line received a real Loki 400 rejection and a final Alloy drop while readiness stayed 200. Sustained 503s exhausted the configured budget after ten failed requests and dropped a second line. Recovery delivered a new line; queries found only the delivered lines, and an Alloy restart reset counters without replaying the dropped batch. The CNPG filter control incremented only its intentional process-drop metric. This establishes the exercised paths, not a production buffering or detection-time guarantee.

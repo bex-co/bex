@@ -1318,6 +1318,22 @@ class AppLogLineCapTest(unittest.TestCase):
         self.assertNotIn("entry_window", sandbox)
 
 
+class ShipperCPUTest(unittest.TestCase):
+    """w6/508: how soon a burst can be read back is the CPU the shipper may
+    use over what a line costs it. At 200m, with a Go thread for every core of
+    the node, 6,000 lines took over 10 s on production."""
+
+    def test_alloy_runs_one_thread_with_half_a_core(self):
+        with tempfile.TemporaryDirectory(prefix="bex-log-shipper-") as tmp:
+            rendered = render_chart(Path(tmp), "alloy", "log-shipper.yaml", "log-shipper")
+            alloy = json.loads(run("yq", "-o=json", 'select(.kind == "DaemonSet") | .spec.template.spec.containers[] | select(.name == "alloy")',
+                                   str(rendered)))
+        env = {e["name"]: e.get("value") for e in alloy["env"]}
+        self.assertEqual(env.get("GOMAXPROCS"), "1", "without it a line costs twice the CPU (log-shipper.yaml, CPU)")
+        self.assertEqual(alloy["resources"], {"requests": {"cpu": "25m", "memory": "128Mi"},
+                                              "limits": {"cpu": "500m", "memory": "256Mi"}})
+
+
 class ZotGCMetricsTest(unittest.TestCase):
     def test_fresh_failure_replay_reload_and_idle_expiry(self):
         heartbeat = "bex_zot_log_last_observed_timestamp_seconds"
