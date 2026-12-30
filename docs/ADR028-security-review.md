@@ -127,7 +127,7 @@ All seven findings filed during this review were **implemented 2026-07-12** as t
 - [w6/003](../.pm/w6/done/003.md) — ✅ PKCE required at the dashboard consent acceptor (`hydra-consent.ts`); a consent request whose authorize URL lacks a `code_challenge` is rejected. (Hydra's own `oauth2.pkce.enforced` is off by default and unset.)
 - [w6/004](../.pm/w6/done/004.md) — ✅ webhook `verify` computes every configured key's MAC with no early return; the internal tenant-API bearer uses `crypto/subtle.ConstantTimeCompare`.
 - [w6/005](../.pm/w6/done/005.md) — ✅ `APIError.Error()` returns status only; the upstream response body is no longer interpolated into error responses.
-- [w6/006](../.pm/w6/done/006.md) — ✅ opt-in tenant-image signing in the build Job (`build.go`: build+push as an initContainer, cosign as the main container), gated behind `BEX_TENANT_SIGNING_KEY_SECRET`. Admission-time verification closed by w7/m11: a `ValidatingWebhookConfiguration` backed by `internal/webhook.PodAdmitter` rejects pods with unsigned or tampered tenant images when `cosign.pub` is present in the Secret.
+- [w6/006](../.pm/w6/done/006.md) — ✅ opt-in tenant-image signing in the build Job (`build.go`: build+push as an initContainer, cosign as the main container), gated behind `BEX_TENANT_SIGNING_KEY_SECRET`. Admission-time verification closed by w7/m11: a `ValidatingWebhookConfiguration` backed by `internal/webhook.PodAdmitter` rejects pods with unsigned or tampered tenant images when `cosign.pub` is present in the Secret. Both are off, and [need work before they are turned on](#before-tenant-image-signing-is-turned-on).
 - [w6/007](../.pm/w6/done/007.md) — ✅ `+kubebuilder:validation:Pattern`/`:MaxLength` markers on `Repo`/`Branch`/`RootDir` (`lego/types`); CRD regenerated so hand-applied App CRs can't bypass the input validators.
 - [w6/008](../.pm/w6/done/008.md) — ✅ two pre-existing red `internal/apps` autoscaling tests fixed (root cause: missing `Context` in `graphql.Params` — graphql-go v0.8.1 doesn't default a nil context).
 
@@ -171,4 +171,21 @@ A second evidence-backed pass (six focused audits) covered the surface added sin
 
 - Dependabot triage (36 findings) is owned by `w1/m23/t002` — excluded here.
 - Namespace-per-workspace isolation is deferred (`docs/ADR022-tenant-isolation.md` §Rejected options).
-- Admission-time tenant-image signature verification: **closed by w7/m11** (2026-07-13). A `ValidatingWebhookConfiguration` backed by `internal/webhook.PodAdmitter` enforces cosign signatures on tenant images when `BEX_TENANT_SIGNING_KEY_SECRET` is set with `cosign.pub`. Off by default; byte-identical when unset.
+- Admission-time tenant-image signature verification: **built by w7/m11** (2026-07-13) and **dormant**, with [steps to take before it is turned on](#before-tenant-image-signing-is-turned-on) (2026-12-29). A `ValidatingWebhookConfiguration` backed by `internal/webhook.PodAdmitter` enforces cosign signatures on tenant images when `BEX_TENANT_SIGNING_KEY_SECRET` is set with `cosign.pub`. Off by default; byte-identical when unset.
+
+### Before tenant-image signing is turned on
+
+**2026-12-29: do not set `BEX_TENANT_SIGNING_KEY_SECRET` yet.** No manifest in this repository sets it, so nothing is signed and nothing is checked. The check admits an image that a Dockerfile or native build pushed and its own build Job signed. It would refuse three kinds of good image, and their deploys would stop:
+
+| Image | Why it is refused | What has to be done first |
+| --- | --- | --- |
+| The image of a service linked to a build source | `registry.CopyManifest` copies the image into the service's repository, and not its signature | Sign the copy, under the service's own repository |
+| A buildpack image, while `BEX_KPACK_REGISTRY` names the registry by another host than `BEX_REGISTRY` | kpack signs the name it pushed to, and the verifier expects `BEX_REGISTRY`'s | Accept the buildpack host's name for the same repository in `imagecheck` |
+| Every image built before the key existed, rollback targets included | It has no signature | Sign it by its digest, or rebuild it |
+
+Two more rules for that work:
+
+- **Sign the digest that the push wrote, not the tag.** `build.go`'s signing container is given the tag today. Releases run an image by its digest, so the signature should name the same one.
+- **Sign the stored images before the operator gets the setting.** The setting adds the `app.bex.co/verify-image` label to every service's pod template, so all running services roll at once, and each new instance is checked.
+
+This was run at `626b901a60` on synthetic images, with production's Zot image, the cosign image that `build.go` pins and the webhook's own handler. Each of the three was refused, and admitted once it was signed under the name the verifier expects. kpack itself was not run: the name it signs is read from v0.18.0's source. None of this work is planned, because signing is off.

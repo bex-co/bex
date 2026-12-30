@@ -16,7 +16,9 @@
 # The image ref MUST stay in lockstep with build.go's defaultBuildkitImage —
 # a drifted ref warms the wrong image and silently reverts cold-node builds to
 # the 2-minute pull. (If BEX_TENANT_SIGNING_KEY_SECRET ever turns on in prod,
-# the cosign image becomes a second candidate to warm the same way.)
+# the cosign image becomes a second candidate to warm the same way. It must not
+# be set yet: docs/ADR028-security-review.md, "Before tenant-image signing is
+# turned on", says what has to be done first.)
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
