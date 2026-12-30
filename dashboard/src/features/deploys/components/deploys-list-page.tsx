@@ -20,6 +20,7 @@ import {
 import { cn } from "@/common/lib/utils/utils";
 import { InstantTooltip } from "@/common/components/instant-tooltip";
 import { Badge } from "@/common/components/ui/badge";
+import { LoadMore } from "@/common/components/load-more";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import {
@@ -178,6 +179,7 @@ export function DeploysListPage({
   urlEcho.showing(filtersKey(filters));
   const { status, search } = filters;
   const box = useRef<HTMLInputElement>(null);
+  const rows = useRef<HTMLTableSectionElement>(null);
   const changeFilters = (patch: Partial<DeployListFilters>) => {
     const next = { ...filters, ...patch };
     setLocalFilters(next);
@@ -218,15 +220,14 @@ export function DeploysListPage({
   const noMatch =
     !failed && !loading && deploys.length > 0 && visibleDeploys.length === 0;
   const loadMoreButton = (
-    <Button
-      variant="outline"
-      size="sm"
+    <LoadMore
+      list={rows}
       className="max-lg:h-11"
-      disabled={loadingMore}
-      onClick={loadMore}
+      loading={loadingMore}
+      onLoad={loadMore}
     >
       {t("deploys.listLoadMore")}
-    </Button>
+    </LoadMore>
   );
 
   let body;
@@ -288,7 +289,7 @@ export function DeploysListPage({
     body = (
       <Table role="table" className="block">
         <DeploysTableHeader />
-        <TableBody role="rowgroup" className="block">
+        <TableBody ref={rows} role="rowgroup" className="block">
           {visibleDeploys.map((d) => {
             const preDeploy = preDeployStatusKey(d.preDeployStatus);
             // Verb + instant follow the deploy's terminal state (w6/051): a

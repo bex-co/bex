@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import { useState } from "react";
 import { EventTimeline } from "../event-timeline";
 import type { ServiceEventView } from "../../hooks/use-service-events";
@@ -458,14 +459,20 @@ describe("EventTimeline's selected event", () => {
     const previous = screen.getByRole("button", { name: "Previous" });
     const next = screen.getByRole("button", { name: "Next" });
 
-    await userEvent.click(previous);
+    const user = userEvent.setup();
+    await press(user, previous);
     expect(
       screen.getByRole("heading", { level: 3, name: "Deploy started" }),
     ).toBeVisible();
+    // At its end the button is off, and the keyboard on the other
+    // (w3-routine/343).
     expect(previous).toBeDisabled();
+    expect(next).toHaveFocus();
 
-    await userEvent.click(next);
-    await userEvent.click(next);
+    await press(user, next);
+    expect(next).toHaveFocus();
+    await press(user, next);
+    expect(previous).toHaveFocus();
     expect(
       screen.getByRole("heading", { level: 3, name: "Server restarted" }),
     ).toBeVisible();

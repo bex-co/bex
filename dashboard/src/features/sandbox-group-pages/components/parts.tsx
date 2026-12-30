@@ -32,6 +32,7 @@ import {
 import { CodeBlock } from "@/common/components/code-block";
 import { CopyButton } from "@/common/components/copy-button";
 import { useNow } from "@/common/hooks/use-now";
+import { useStepFocus } from "@/common/hooks/use-step-focus";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { StartedRowsFrame } from "./drawer-frames";
 import { formatDuration } from "@/common/lib/format/format-duration";
@@ -286,19 +287,25 @@ export function PagingControls({
   onNext: () => void;
 }) {
   const { t } = useTranslations();
+  const [steps, step] = useStepFocus();
   if (page === 0 && !hasMore) return null;
   return (
-    <div className="flex items-center justify-end gap-2">
+    <div ref={steps} className="flex items-center justify-end gap-2">
       <Button
         size="sm"
         variant="outline"
-        onClick={onPrevious}
+        onClick={() => step(onPrevious)}
         disabled={page === 0}
       >
         <ChevronLeft className="size-4" aria-hidden="true" />
         {t("sandboxGroupPages.previousPage")}
       </Button>
-      <Button size="sm" variant="outline" onClick={onNext} disabled={!hasMore}>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => step(onNext)}
+        disabled={!hasMore}
+      >
         {t("sandboxGroupPages.nextPage")}
         <ChevronRight className="size-4" aria-hidden="true" />
       </Button>

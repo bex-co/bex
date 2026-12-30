@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import { toast } from "sonner";
 import { AgentModelSource, AgentNetworkTier } from "@/graphql/definitions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -768,6 +769,39 @@ describe("AgentEnvironmentCard", () => {
       expect(update).toHaveBeenCalledWith({
         resetAgentModelMonthlySpendCap: true,
       });
+    });
+
+    // w3-routine/343: with nothing left to reset or save, the button stays off.
+    it.each([
+      ["reset", null],
+      ["saved", 50],
+    ])("takes the keyboard to the cap once it is %s", async (_, cap) => {
+      const { user, update, rerender } = setupWithCache({
+        ...SPEND,
+        agentModelSpendCapOverrideUsd: cap == null ? 50 : null,
+      });
+      update.mockImplementationOnce(async () => {
+        const next = { ...SPEND, agentModelSpendCapOverrideUsd: cap };
+        rerender(next);
+        return next;
+      });
+      if (cap != null) {
+        await user.clear(capField());
+        await user.type(capField(), String(cap));
+      }
+      await press(user, cap == null ? resetCap() : saveCap());
+      expect(cap == null ? resetCap() : saveCap()).toBeDisabled();
+      expect(capField()).toHaveFocus();
+    });
+
+    it("keeps the keyboard on a refused reset", async () => {
+      const { user, update } = setup({
+        ...SPEND,
+        agentModelSpendCapOverrideUsd: 50,
+      });
+      update.mockRejectedValueOnce(new Error("refused"));
+      await press(user, resetCap());
+      expect(resetCap()).toHaveFocus();
     });
 
     it("maps a server cap refusal", async () => {

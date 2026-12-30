@@ -1,6 +1,6 @@
+import { useRef } from "react";
 import { Link } from "@tanstack/react-router";
-import { Loader2 } from "lucide-react";
-import { Button } from "@/common/components/ui/button";
+import { LoadMore } from "@/common/components/load-more";
 import {
   Card,
   CardContent,
@@ -43,6 +43,7 @@ export function RunHistoryCard({
   runs: UseAutomationRunsResult | null;
 }) {
   const { t } = useTranslations();
+  const rows = useRef<HTMLTableSectionElement>(null);
   return (
     <Card data-testid="run-history">
       <CardHeader>
@@ -70,7 +71,7 @@ export function RunHistoryCard({
                 <TableHead>{t("agentAutomations.runs.error")}</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody ref={rows}>
               {runs == null || runs.loading ? (
                 Array.from({ length: SKELETON_ROWS }, (_, row) => (
                   <TableRow key={row} data-skeleton-region="run-row">
@@ -139,15 +140,13 @@ export function RunHistoryCard({
         )}
         {runs?.hasMore ? (
           <div className="flex justify-center">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={runs.loadingMore}
-              onClick={() => void runs.loadMore()}
+            <LoadMore
+              list={rows}
+              loading={runs.loadingMore}
+              onLoad={runs.loadMore}
             >
-              {runs.loadingMore ? <Loader2 className="animate-spin" /> : null}
               {t("agentAutomations.loadMore")}
-            </Button>
+            </LoadMore>
           </div>
         ) : null}
       </CardContent>

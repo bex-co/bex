@@ -9,6 +9,7 @@ import {
 } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import {
   Outlet,
   RouterProvider,
@@ -984,14 +985,16 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
           within(menu).getByRole("checkbox", { name: "All events" }),
         );
         await userEvent.keyboard("{Escape}");
-        await userEvent.click(
+        await press(
+          userEvent.setup(),
           within(timeline()).getByRole("button", { name: "Reset filters" }),
         );
 
+        // The link goes: the keyboard is on the picker (w3-routine/343).
         await waitFor(() =>
           expect(
             screen.getByRole("button", { name: "Filter events 4" }),
-          ).toBeVisible(),
+          ).toHaveFocus(),
         );
         expect(searchOf(router).et).toBeUndefined();
         expect(useServiceWindowEvents).toHaveBeenLastCalledWith(

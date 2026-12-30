@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { leaveDisabled, press } from "@/test/press";
+import { leaveDisabled, press, pressLoadMore } from "@/test/press";
 import { CronRunsSection } from "@/features/services/components/cron-runs-section";
 import type { CronRunView, ServiceView } from "@/features/services/types";
 import { toResourceSnapshot } from "@/features/capabilities/lib/resource-actions";
@@ -39,6 +39,7 @@ const cancel = vi.fn();
 const loadMore = vi.fn();
 let runs: CronRunView[] = [];
 let hasMore = false;
+let loadingMore = false;
 let loading = false;
 let error = false;
 let cancelingId: string | null = null;
@@ -48,7 +49,7 @@ vi.mock("@/features/services/hooks/use-cron-runs", () => ({
     runs,
     loading,
     error,
-    loadingMore: false,
+    loadingMore,
     hasMore,
     cancelingId,
     cancel,
@@ -111,6 +112,7 @@ beforeEach(() => {
   refreshActions.mockResolvedValue(undefined);
   runs = [];
   hasMore = false;
+  loadingMore = false;
   loading = false;
   error = false;
   cancelingId = null;
@@ -498,6 +500,34 @@ describe("CronRunsSection search (w3/m556)", () => {
     await user.type(search(), "nothing like this");
     await user.click(screen.getByRole("button", { name: "Load more" }));
     expect(loadMore).toHaveBeenCalledOnce();
+  });
+});
+
+describe("CronRunsSection, the keyboard after Load more (w3-routine/343)", () => {
+  const page = [1, 2].map((n) => finished(`run-${n}`, "succeeded", n, 5));
+
+  it.each([
+    ["to the first run that came", [finished("run-3", "succeeded", 3, 5)]],
+    ["nowhere when the read failed", []],
+  ])("goes %s", async (_, came) => {
+    runs = page;
+    hasMore = true;
+    const view = render(<CronRunsSection serviceId="nightly" />);
+    const redraw = () => view.rerender(<CronRunsSection serviceId="nightly" />);
+    const button = screen.getByRole("button", { name: "Load more" });
+    await pressLoadMore(userEvent.setup(), button, {
+      reads: () => {
+        loadingMore = true;
+        redraw();
+      },
+      arrives: () => {
+        loadingMore = false;
+        runs = [...page, ...came];
+        hasMore = came.length === 0;
+        redraw();
+      },
+    });
+    expect(came.length > 0 ? rowLinks()[2] : button).toHaveFocus();
   });
 });
 

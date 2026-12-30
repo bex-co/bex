@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, type RefCallback } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Archive,
@@ -278,6 +278,8 @@ function SessionCreatorLabel({ subject }: { subject: string }) {
 }
 
 export interface SessionListProps {
+  /** Takes the element whose children are the rows. */
+  rowsRef?: RefCallback<HTMLElement>;
   sessions: AgentSessionView[];
   loading: boolean;
   error?: Error;
@@ -383,6 +385,7 @@ export function RecentsRowsSkeleton({ rows = 5 }: { rows?: number }) {
  * table. Phase chips stay on the table and on detail, not on recents.
  */
 export function SessionList({
+  rowsRef,
   sessions,
   loading,
   error,
@@ -434,7 +437,11 @@ export function SessionList({
 
   if (!dense) {
     return (
-      <ul className="divide-y" data-testid="agent-sessions-recents">
+      <ul
+        ref={rowsRef}
+        className="divide-y"
+        data-testid="agent-sessions-recents"
+      >
         {sessions.map((s) => (
           <li key={s.id} className="group">
             <div className="flex items-start gap-1">
@@ -503,7 +510,7 @@ export function SessionList({
               </TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody ref={rowsRef}>
             {sessions.map((s) => (
               <TableRow key={s.id} className="group">
                 <TableCell className="max-w-[420px] py-3 pl-4 font-medium">

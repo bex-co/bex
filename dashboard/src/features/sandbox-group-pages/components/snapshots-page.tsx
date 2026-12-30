@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
+import { ClearFilters } from "@/common/components/clear-filters";
 import { Button } from "@/common/components/ui/button";
 import {
   Sheet,
@@ -131,17 +132,15 @@ export function SnapshotsPage({
           <p className="text-sm font-medium">
             {t("sandboxGroupPages.noMatchingSnapshots")}
           </p>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
+          <ClearFilters
+            first={() => box.current}
+            onClear={() => {
               onSearch("");
               onRange("all");
-              box.current?.focus();
             }}
           >
             {t("sandboxGroupPages.clearFilters")}
-          </Button>
+          </ClearFilters>
         </div>
       ) : empty ? (
         <StarterPanel

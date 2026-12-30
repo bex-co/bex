@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -46,7 +47,7 @@ import {
   type ServiceMetricsSearch,
 } from "@/features/metrics/lib/metrics-search";
 import { PageSections } from "@/common/components/page-sections";
-import { Button } from "@/common/components/ui/button";
+import { ClearFilters } from "@/common/components/clear-filters";
 import { toChartEventMarkers } from "@/features/metrics/lib/chart-events";
 import {
   DEFAULT_SERVICE_METRICS_EVENT_TYPES,
@@ -311,6 +312,7 @@ function ServiceMetricsCharts({
       setPickedTypes(serviceEventTypesFromParam(search.et));
     }
   }
+  const eventsRef = useRef<HTMLButtonElement>(null);
   const pickTypes = useCallback(
     (next: readonly string[]) => {
       setPickedTypes(next);
@@ -413,6 +415,7 @@ function ServiceMetricsCharts({
           timelineShown: timelineOpen,
           onTimelineShownChange: toggleTimeline,
         }}
+        eventsRef={eventsRef}
       />
     ),
     "application-metrics": service && (
@@ -506,16 +509,16 @@ function ServiceMetricsCharts({
                 feed={eventsFeed}
                 emptyStateEnd={
                   pickedTypes.length === 0 ? (
-                    <Button
+                    <ClearFilters
                       variant="link"
-                      size="sm"
                       className="mt-2 h-auto p-0"
-                      onClick={() =>
+                      first={() => eventsRef.current}
+                      onClear={() =>
                         pickTypes(DEFAULT_SERVICE_METRICS_EVENT_TYPES)
                       }
                     >
                       {t("metrics.eventTimelineResetFilters")}
-                    </Button>
+                    </ClearFilters>
                   ) : undefined
                 }
                 selectedTime={selectedMarker?.time}

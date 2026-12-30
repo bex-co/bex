@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -11,6 +12,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { LocalDateTime } from "@/common/components/local-time";
+import { LoadMore } from "@/common/components/load-more";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Badge } from "@/common/components/ui/badge";
@@ -83,6 +85,8 @@ export function BuildSourceBuildsTab() {
   const { buildSource, buildLatestCommit, buildingLatestCommit } =
     useBuildSourceDetailContext();
   const triggerBuild = useTriggerBuildGate();
+  const tableRows = useRef<HTMLTableSectionElement>(null);
+  const cards = useRef<HTMLDivElement>(null);
 
   const { builds, loading, loadingMore, hasMore, error, loadMore, refetch } =
     useBuildSourceBuilds(buildSource.id, true, 20, { poll: true });
@@ -176,7 +180,7 @@ export function BuildSourceBuildsTab() {
               </TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody ref={tableRows}>
             {builds.map((build) => (
               <BuildDesktopRow
                 key={build.id}
@@ -190,7 +194,7 @@ export function BuildSourceBuildsTab() {
       </div>
 
       {/* Narrow-mobile stacked cards (< md, 390px) */}
-      <div className="space-y-3 md:hidden">
+      <div ref={cards} className="space-y-3 md:hidden">
         {builds.map((build) => (
           <BuildMobileCard
             key={build.id}
@@ -203,18 +207,13 @@ export function BuildSourceBuildsTab() {
 
       {hasMore ? (
         <div className="flex justify-center pt-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={loadingMore}
-            onClick={() => void loadMore()}
+          <LoadMore
+            list={[tableRows, cards]}
+            loading={loadingMore}
+            onLoad={loadMore}
           >
-            {loadingMore ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            ) : null}
             {t("buildSources.buildsLoadMore")}
-          </Button>
+          </LoadMore>
         </div>
       ) : null}
     </div>

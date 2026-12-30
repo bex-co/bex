@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   Table,
@@ -18,7 +18,13 @@ import { cn } from "@/common/lib/utils/utils";
  * and status, then a line for each other column (w3-routine/318). The column
  * heads stay for assistive tech.
  */
-export function WebhookDeliveriesTable({ children }: { children: ReactNode }) {
+export function WebhookDeliveriesTable({
+  rows,
+  children,
+}: {
+  rows?: Ref<HTMLTableSectionElement>;
+  children: ReactNode;
+}) {
   const { t } = useTranslations();
   return (
     <div className="@container">
@@ -36,7 +42,7 @@ export function WebhookDeliveriesTable({ children }: { children: ReactNode }) {
             </TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody>{children}</TableBody>
+        <TableBody ref={rows}>{children}</TableBody>
       </Table>
     </div>
   );

@@ -8,6 +8,7 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import type { PaginationBarProps } from "@/common/hooks/use-pagination";
+import { useStepFocus } from "@/common/hooks/use-step-focus";
 import { useTranslations } from "@/common/hooks/use-translations";
 
 /** Render's bar under a paged table: the page size and the rows shown on the
@@ -21,6 +22,7 @@ export function PaginationBar({
   onPageSizeChange,
 }: PaginationBarProps) {
   const { t } = useTranslations();
+  const [steps, step] = useStepFocus();
   const pageCount = Math.max(Math.ceil(totalItems / pageSize), 1);
   const start = Math.min(pageSize * pageIndex + 1, totalItems);
   const end = Math.min(pageSize * (pageIndex + 1), totalItems);
@@ -71,24 +73,26 @@ export function PaginationBar({
           </SelectContent>
         </Select>
         <div aria-hidden="true" className="bg-border h-6 w-px" />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t("common.paginationPrevious")}
-          disabled={pageIndex === 0}
-          onClick={() => onPageIndexChange(pageIndex - 1)}
-        >
-          <ChevronLeft aria-hidden="true" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t("common.paginationNext")}
-          disabled={pageIndex >= pageCount - 1}
-          onClick={() => onPageIndexChange(pageIndex + 1)}
-        >
-          <ChevronRight aria-hidden="true" />
-        </Button>
+        <div ref={steps} className="flex gap-2">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("common.paginationPrevious")}
+            disabled={pageIndex === 0}
+            onClick={() => step(() => onPageIndexChange(pageIndex - 1))}
+          >
+            <ChevronLeft aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("common.paginationNext")}
+            disabled={pageIndex >= pageCount - 1}
+            onClick={() => step(() => onPageIndexChange(pageIndex + 1))}
+          >
+            <ChevronRight aria-hidden="true" />
+          </Button>
+        </div>
       </div>
     </div>
   );

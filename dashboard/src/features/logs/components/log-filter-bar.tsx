@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, type Ref, useId, useRef, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import {
   Select,
@@ -39,8 +39,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/common/components/ui/popover";
+import { firstControl } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import { ClearFilters } from "@/common/components/clear-filters";
 import { Button } from "@/common/components/ui/button";
 import {
   DEFAULT_LOG_RANGE,
@@ -179,6 +181,9 @@ interface LogFilterBarProps {
   /** The search box, which the explorer's `/` shortcut focuses (w3/m509). */
   searchVersion?: number;
   searchRef?: (input: HTMLInputElement | null) => void;
+  /** The Filters button, where the keyboard goes once a page with no line
+   *  has cleared its filters. */
+  filtersRef?: Ref<HTMLButtonElement>;
   /** The explorer's Maximize and Options buttons (w3/m509), at the bar's
    *  end, in `LOG_ACTIONS_CLASS`'s wrapper. */
   actions?: ReactNode;
@@ -199,6 +204,7 @@ export function LogFilterBar({
   requestLogsLocked = false,
   searchVersion,
   searchRef,
+  filtersRef,
   actions,
 }: LogFilterBarProps) {
   const { t } = useTranslations();
@@ -259,13 +265,14 @@ export function LogFilterBar({
 
   const active = STRUCTURED_FILTER_KEYS.filter((key) => filters[key] !== "");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const fields = useRef<HTMLDivElement>(null);
   const isPhone = useIsMobile();
   const clearButton = (
-    <Button
+    <ClearFilters
       variant="ghost"
-      size="sm"
       disabled={active.length === 0}
-      onClick={() =>
+      first={() => firstControl(fields.current)}
+      onClear={() =>
         onChange(
           Object.fromEntries(
             STRUCTURED_FILTER_KEYS.map((key) => [key, ""]),
@@ -274,7 +281,7 @@ export function LogFilterBar({
       }
     >
       {t("logs.clearFilters")}
-    </Button>
+    </ClearFilters>
   );
   const doneButton = (
     <Button size="sm" className="flex-1" onClick={() => setFiltersOpen(false)}>
@@ -282,7 +289,12 @@ export function LogFilterBar({
     </Button>
   );
   const filtersTrigger = (
-    <Button size="sm" variant="outline" className={LOG_FILTERS_BUTTON_CLASS}>
+    <Button
+      ref={filtersRef}
+      size="sm"
+      variant="outline"
+      className={LOG_FILTERS_BUTTON_CLASS}
+    >
       <SlidersHorizontal className="h-4 w-4 shrink-0" />
       <span className="truncate">{t("logs.filtersButton")}</span>
       {active.length > 0 ? (
@@ -298,7 +310,7 @@ export function LogFilterBar({
   );
   // The same fields in the phone sheet and the desktop popover.
   const filterFields = (
-    <>
+    <div ref={fields} className="space-y-3">
       <SelectFilterRow
         label={t("logs.levelLabel")}
         allLabel={t("logs.levelAll")}
@@ -355,7 +367,7 @@ export function LogFilterBar({
           </FilterRow>
         </>
       )}
-    </>
+    </div>
   );
 
   // A phone gets two rows in reading order, [type | search | Options]
@@ -470,7 +482,7 @@ export function LogFilterBar({
                   </Button>
                 </SheetClose>
               </SheetHeader>
-              <div className="space-y-3 overflow-y-auto overscroll-contain px-4 py-4">
+              <div className="overflow-y-auto overscroll-contain px-4 py-4">
                 {filterFields}
               </div>
               <SheetFooter className="flex-row border-t px-4 py-3">

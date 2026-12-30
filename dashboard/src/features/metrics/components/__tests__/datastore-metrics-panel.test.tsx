@@ -2401,9 +2401,12 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
       const { onEventTypesChange } = renderPanel({ eventTypes: "Bogus" });
       expect(lastRead()).toMatchObject({ skip: true });
 
-      await userEvent.click(
+      await press(
+        userEvent.setup(),
         within(timeline()!).getByRole("button", { name: "Reset filters" }),
       );
+      // The link goes: the keyboard is on the picker (w3-routine/343).
+      expect(screen.getByRole("button", { name: /^Events \d/ })).toHaveFocus();
       expect(lastRead()).toMatchObject({ include: undefined, skip: false });
       expect(onEventTypesChange).toHaveBeenLastCalledWith(undefined);
     });

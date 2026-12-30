@@ -38,6 +38,7 @@ export function AgentSessionsEmptyState({
       </div>
       {onClearFilters ? (
         <Button size="sm" variant="outline" onClick={onClearFilters}>
+          {/* eslint-disable-next-line no-restricted-syntax -- it opens the composer page, whose box takes the focus */}
           {t("agentSessions.clearFilters")}
         </Button>
       ) : null}

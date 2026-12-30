@@ -1,4 +1,5 @@
-import { AlertTriangle, Loader2, ScrollText, ShieldOff } from "lucide-react";
+import { useRef } from "react";
+import { AlertTriangle, ScrollText, ShieldOff } from "lucide-react";
 import {
   Card,
   CardHeader,
@@ -7,7 +8,7 @@ import {
   CardContent,
 } from "@/common/components/ui/card";
 import { Table, TableBody } from "@/common/components/ui/table";
-import { Button } from "@/common/components/ui/button";
+import { LoadMore } from "@/common/components/load-more";
 import { PanelCenteredState } from "@/common/components/panel-states";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { UseAuditLogResult } from "@/features/audit/hooks/use-audit-log";
@@ -39,6 +40,7 @@ export function AuditLogPanel({
   ownerId: string;
 }) {
   const { t } = useTranslations();
+  const rows = useRef<HTMLTableSectionElement>(null);
   const {
     events,
     loading,
@@ -98,22 +100,16 @@ export function AuditLogPanel({
           <div className="space-y-4">
             <Table>
               <AuditLogTableHeader />
-              <TableBody>
+              <TableBody ref={rows}>
                 {events.map((event) => (
                   <AuditEventRow key={event.id} event={event} />
                 ))}
               </TableBody>
             </Table>
             {hasMore ? (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={loadingMore}
-                onClick={() => loadMore()}
-              >
-                {loadingMore ? <Loader2 className="animate-spin" /> : null}
+              <LoadMore list={rows} loading={loadingMore} onLoad={loadMore}>
                 {t("audit.loadMore")}
-              </Button>
+              </LoadMore>
             ) : null}
           </div>
         )}

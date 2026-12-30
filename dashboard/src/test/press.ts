@@ -22,3 +22,17 @@ export function leaveDisabled() {
   act(() => focused.blur());
   focused.disabled = true;
 }
+
+/** Presses a Load more by keyboard. Its hook is mocked: `reads` draws the list
+ *  while the page is on its way, and `arrives` draws it answered
+ *  (w3-routine/343). */
+export async function pressLoadMore(
+  user: ReturnType<typeof userEvent.setup>,
+  button: HTMLElement,
+  { reads, arrives }: { reads: () => void; arrives: () => void },
+) {
+  await press(user, button);
+  reads();
+  leaveDisabled();
+  arrives();
+}

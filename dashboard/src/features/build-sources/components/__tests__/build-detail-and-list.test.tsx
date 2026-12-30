@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
+import { useReducer } from "react";
 import userEvent from "@testing-library/user-event";
+import { pressLoadMore } from "@/test/press";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -43,8 +45,12 @@ const capabilitiesState = vi.hoisted(() => ({
   canViewLogs: true,
 }));
 
+let redrawBuilds: () => void;
 vi.mock("@/features/build-sources/hooks/use-build-source-builds", () => ({
-  useBuildSourceBuilds: () => buildsListState,
+  useBuildSourceBuilds: () => {
+    [, redrawBuilds] = useReducer((draws: number) => draws + 1, 0);
+    return buildsListState;
+  },
   useBuildSourceBuild: () => singleBuildState,
 }));
 // The Commits section reads its own commits (build-commits.test.tsx); here it
@@ -208,6 +214,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   buildsListState.builds = [];
   buildsListState.loading = false;
+  buildsListState.loadingMore = false;
   buildsListState.hasMore = false;
   buildsListState.error = undefined;
   singleBuildState.build = null;
@@ -236,6 +243,30 @@ describe("BuildSourceBuildsTab & BuildDetailPage (w2/m614/t003-t004)", () => {
 
     await user.click(screen.getByRole("button", { name: "Load more builds" }));
     expect(buildsListState.loadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the keyboard to the first build that came after Load more (w3-routine/343)", async () => {
+    buildsListState.builds = [BUILD_ROW];
+    buildsListState.hasMore = true;
+    renderWithContext(<BuildSourceBuildsTab />);
+    await pressLoadMore(
+      userEvent.setup(),
+      await screen.findByRole("button", { name: "Load more builds" }),
+      {
+        reads: () => {
+          buildsListState.loadingMore = true;
+          act(() => redrawBuilds());
+        },
+        arrives: () => {
+          buildsListState.loadingMore = false;
+          buildsListState.hasMore = false;
+          buildsListState.builds = [BUILD_ROW, { ...BUILD_ROW, id: "bld-2" }];
+          act(() => redrawBuilds());
+        },
+      },
+    );
+    // The table's row: jsdom draws the phone's cards too.
+    expect(screen.getAllByRole("link", { name: "bld-2" })[0]).toHaveFocus();
   });
 
   // w3/108: the empty state's Build latest commit follows the header's Manual

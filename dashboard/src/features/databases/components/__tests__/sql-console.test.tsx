@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import { useAccountId } from "@/common/hooks/use-account-id";
 import { SQLConsole } from "@/features/databases/components/sql-console";
 import { isReadOnlySQL } from "@/features/databases/lib/sql";
@@ -206,9 +207,11 @@ describe("SQLConsole", () => {
     );
     expect(await screen.findByText("row-0")).toBeInTheDocument();
     expect(screen.queryByText("row-50")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Next" }));
+    await press(user, screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByText("row-50")).toBeInTheDocument();
     expect(screen.getByText("Page 2 of 2")).toBeInTheDocument();
+    // Next is off on the last page: the keyboard is on Previous (w3-routine/343).
+    expect(screen.getByRole("button", { name: "Previous" })).toHaveFocus();
 
     unmount();
     render(<SQLConsole id="orders-db" />);

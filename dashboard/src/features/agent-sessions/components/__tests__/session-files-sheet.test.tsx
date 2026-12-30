@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import {
   FILES_PAGE_SIZE,
   SessionFilesTable,
@@ -169,6 +172,33 @@ describe("SessionFilesTable load more", () => {
     );
     // The button is back for a retry, not stuck loading.
     expect(screen.getByRole("button", { name: "Load more" })).toBeEnabled();
+  });
+
+  // w3-routine/343: the button is off while it reads and goes with a short page.
+  it.each([
+    ["to the first file that came", true],
+    ["nowhere when the read failed", false],
+  ])("takes the keyboard %s", async (_, answered) => {
+    const first = Array.from({ length: FILES_PAGE_SIZE }, (_, i) => row(i));
+    state.data = { agentSessionAttachments: first };
+    let answer = () => {};
+    fetchMore.mockReturnValue(
+      new Promise((resolve, reject) => {
+        answer = () => {
+          if (!answered) return reject(new Error("network"));
+          state.data = { agentSessionAttachments: [...first, row(99)] };
+          resolve({ data: { agentSessionAttachments: [row(99)] } });
+        };
+      }),
+    );
+    render(<SessionFilesTable sessionId="ags-1" />);
+    const button = screen.getByRole("button", { name: "Load more" });
+    await press(userEvent.setup(), button);
+    expect(button).toBeDisabled();
+    await act(async () => answer());
+    expect(
+      answered ? screen.getByRole("button", { name: /file-99/ }) : button,
+    ).toHaveFocus();
   });
 
   it("asks for one fresh URL even when clicked twice", async () => {

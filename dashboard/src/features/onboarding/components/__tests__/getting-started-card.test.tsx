@@ -1,5 +1,7 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -38,7 +40,13 @@ function renderCard() {
   const home = createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
-    component: () => <GettingStartedCard />,
+    component: () => (
+      <>
+        <FocusKeeper />
+        <GettingStartedCard />
+        <a href="/web/new">Create a service</a>
+      </>
+    ),
   });
   const routes = [
     "/web/new",
@@ -82,6 +90,21 @@ describe("GettingStartedCard (ADR075 D2)", () => {
     );
     expect(router.state.location.pathname).toBe("/settings");
     expect(router.state.location.hash).toBe("integrations");
+  });
+
+  it("hands the keyboard on once dismissed (w3-routine/343)", async () => {
+    renderCard();
+    const card = await screen.findByTestId("getting-started-card");
+    await press(
+      userEvent.setup(),
+      within(card).getByRole("button", { name: /Dismiss/ }),
+    );
+    expect(card).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("link", { name: "Create a service" }),
+      ).toHaveFocus(),
+    );
   });
 
   it("marks GitHub and teammate steps done from the workspace's real state", async () => {

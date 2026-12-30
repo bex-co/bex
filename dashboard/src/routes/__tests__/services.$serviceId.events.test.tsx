@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import {
   RouterProvider,
   createRouter,
@@ -1539,6 +1540,8 @@ describe("ServiceEventsPage — the count badge never states a total it has not 
           input: { fetchMoreResult: typeof data },
         ) => typeof data;
       }) => {
+        // After the button was drawn off, as over a network.
+        await new Promise((answered) => setTimeout(answered, 0));
         data = updateQuery(data, { fetchMoreResult: { serviceEvents: older } });
         return { data: { serviceEvents: older } };
       },
@@ -1585,6 +1588,19 @@ describe("ServiceEventsPage — the count badge never states a total it has not 
         "You've reached the beginning of this service's history.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("takes the keyboard to the first event that came after Load older (w3-routine/343)", async () => {
+    pagedFeed(20, 5);
+    renderEvents("app");
+    await press(
+      userEvent.setup(),
+      await screen.findByRole("button", { name: "Load older events" }),
+    );
+    expect(await screen.findByText("25 events")).toBeInTheDocument();
+    // An event's row holds no control: the row has the focus.
+    expect(document.activeElement).toHaveTextContent("d20.example.com");
+    expect(document.activeElement).not.toHaveTextContent("d19.example.com");
   });
 
   it("words the floor in zh", async () => {
@@ -1950,6 +1966,17 @@ describe("ServiceEventsPage — Render's ?et= syncs with the filter (w3/m707, w3
 
     expect(await screen.findByText("Showing 1 of 3")).toBeInTheDocument();
     expect(screen.queryByText("Custom domain added")).not.toBeInTheDocument();
+  });
+
+  it("takes the keyboard to the filter after Show all events (w3-routine/343)", async () => {
+    mockUseQuery.mockReturnValue(feed);
+    renderAt("/services/app/events?et=MaintenanceModeEnabled");
+    await press(
+      userEvent.setup(),
+      await screen.findByRole("button", { name: "Show all events" }),
+    );
+    expect(await screen.findByText("3 events")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filter events" })).toHaveFocus();
   });
 
   it("shows everything for a link naming no type bex has", async () => {

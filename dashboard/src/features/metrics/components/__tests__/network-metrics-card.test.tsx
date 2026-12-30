@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { NetworkMetricsCard } from "../network-metrics-card";
 import { useMetrics } from "@/features/metrics/hooks/use-metrics";
@@ -674,16 +675,17 @@ describe("NetworkMetricsCard", () => {
     await user.click(screen.getByRole("option", { name: "web.onbex.co" }));
     await user.keyboard("{Escape}");
 
-    await user.click(screen.getByRole("button", { name: "Reset" }));
+    await press(user, screen.getByRole("button", { name: "Reset" }));
     expect(latestOptions("http_requests")).toMatchObject({
       statusCodes: [],
       hosts: [],
       paths: [],
     });
     expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+    // The button goes: the keyboard is on the first filter (w3-routine/343).
     expect(
       screen.getByRole("button", { name: "Status Code: All" }),
-    ).toBeInTheDocument();
+    ).toHaveFocus();
   });
 
   it("shows the store-unavailable state on the request sections when a host/path filter hits no log store (w5/m58)", () => {

@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { PanelRight } from "lucide-react";
 import { PageSections } from "@/common/components/page-sections";
+import { ClearFilters } from "@/common/components/clear-filters";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -457,6 +458,7 @@ function DatastoreMetrics({
       setPickedTypes(databaseEventTypesFromParam(eventTypes));
     }
   }
+  const eventsRef = useRef<HTMLButtonElement>(null);
   const pickTypes = (next: readonly string[]) => {
     setPickedTypes(next);
     onEventTypesChange?.(databaseEventTypesToParam(next));
@@ -1186,6 +1188,7 @@ function DatastoreMetrics({
                 picked={pickedTypes}
                 onChange={pickTypes}
                 groupLabel={(group) => t(`metrics.databaseEventGroup.${group}`)}
+                triggerRef={eventsRef}
               />
               <Button
                 size="sm"
@@ -1224,14 +1227,14 @@ function DatastoreMetrics({
                 quiet={t(`metrics.eventTimelineQuiet.${range.id}`)}
                 emptyStateEnd={
                   pickedTypes.length === 0 ? (
-                    <Button
+                    <ClearFilters
                       variant="link"
-                      size="sm"
                       className="mt-2 h-auto p-0"
-                      onClick={() => pickTypes(DATABASE_EVENT_TYPE_IDS)}
+                      first={() => eventsRef.current}
+                      onClear={() => pickTypes(DATABASE_EVENT_TYPE_IDS)}
                     >
                       {t("metrics.eventTimelineResetFilters")}
-                    </Button>
+                    </ClearFilters>
                   ) : undefined
                 }
                 selectedTime={selectedMarker?.time}

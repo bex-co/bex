@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { pressLoadMore } from "@/test/press";
 import { AuditLogPanel } from "@/features/audit/components/audit-log-panel";
 import { AuditLogPanelSkeleton } from "@/features/audit/components/audit-log-panel-skeleton";
 import { formatDateTime } from "@/common/lib/format";
@@ -193,6 +195,41 @@ describe("AuditLogPanel", () => {
     expect(skeleton.container.querySelectorAll("tbody tr")).toHaveLength(
       readyRows,
     );
+  });
+
+  it("takes the keyboard to the first event that came after Load more (w3-routine/343)", async () => {
+    const event = {
+      id: "ev-1",
+      timestamp: "2026-07-11T00:00:00Z",
+      actor: "user:alice",
+      action: "update",
+      status: "success",
+      resource: "workspace:tea-1",
+      sourceIp: "",
+      userAgent: "",
+      envVarKeys: [] as string[],
+      secretFileNames: [] as string[],
+      oauthScopes: [] as string[],
+      oauthGrantScopes: [] as string[],
+    } as UseAuditLogResult["events"][number];
+    const panel = (over: Partial<UseAuditLogResult>) => (
+      <AuditLogPanel
+        state={{ ...auditState, events: [event], ...over }}
+        ownerId="tea-primary"
+      />
+    );
+    const { rerender } = render(panel({ hasMore: true }));
+    await pressLoadMore(
+      userEvent.setup(),
+      screen.getByRole("button", { name: "Load more" }),
+      {
+        reads: () => rerender(panel({ hasMore: true, loadingMore: true })),
+        arrives: () =>
+          rerender(panel({ events: [event, { ...event, id: "ev-2" }] })),
+      },
+    );
+    // An event holds no control: its row has the focus.
+    expect(screen.getAllByRole("row")[2]).toHaveFocus();
   });
 
   it("previews the plan notice in the page skeleton for a Hobby workspace (w4/684)", () => {

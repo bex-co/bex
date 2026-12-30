@@ -5,7 +5,7 @@ import {
   PLACEHOLDER_SENTINEL,
 } from "@/common/lib/i18n-placeholder";
 import { CommitSha } from "@/features/deploys/components/commit-sha";
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Activity,
@@ -32,6 +32,8 @@ import {
 } from "@/features/events/lib/event-presentation";
 import { Card } from "@/common/components/ui/card";
 import { Badge } from "@/common/components/ui/badge";
+import { ClearFilters } from "@/common/components/clear-filters";
+import { LoadMore } from "@/common/components/load-more";
 import { Button } from "@/common/components/ui/button";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useServer } from "@/features/services/hooks/use-server";
@@ -219,6 +221,8 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
     };
   });
   const goneBuilds = useGoneBuilds(serviceId);
+  const rows = useRef<HTMLDivElement>(null);
+  const filter = useRef<HTMLButtonElement>(null);
   const { events, loading, loadingMore, hasMore, error, refetch, loadMore } =
     useServiceEvents(serviceId, {
       limit: 20,
@@ -319,6 +323,7 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
             </p>
           )}
           <ServiceEventFilter
+            triggerRef={filter}
             hidden={hiddenTypes}
             onChange={changeHiddenTypes}
             extraTypes={uncataloguedTypes}
@@ -371,17 +376,16 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
                   : "services.eventsFilterEmpty",
               )}
               action={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => changeHiddenTypes(new Set())}
+                <ClearFilters
+                  first={() => filter.current}
+                  onClear={() => changeHiddenTypes(new Set())}
                 >
                   {t("services.eventsFilterShowAll")}
-                </Button>
+                </ClearFilters>
               }
             />
           ) : (
-            <div className="divide-y">
+            <div ref={rows} className="divide-y">
               {visibleEvents.map((event) => {
                 const details = event.details;
                 const deployId = details?.deployId ?? "";
@@ -456,20 +460,15 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
           )}
           <div className={EVENT_FOOTER_CLASS}>
             {hasMore ? (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={loadingMore}
-                onClick={() => void loadMore()}
+              <LoadMore
+                list={rows}
+                loading={loadingMore}
+                loadingLabel={t("services.eventsLoadingOlder")}
+                onLoad={loadMore}
               >
-                <History
-                  className={`size-3.5 ${loadingMore ? "animate-pulse" : ""}`}
-                  aria-hidden="true"
-                />
-                {loadingMore
-                  ? t("services.eventsLoadingOlder")
-                  : t("services.eventsLoadOlder")}
-              </Button>
+                <History className="size-3.5" aria-hidden="true" />
+                {t("services.eventsLoadOlder")}
+              </LoadMore>
             ) : (
               <p className="text-muted-foreground text-center text-xs">
                 {t("services.eventsHistoryEnd")}

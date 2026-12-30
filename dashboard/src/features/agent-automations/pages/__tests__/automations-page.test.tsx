@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { pressLoadMore } from "@/test/press";
 import { AutomationsPage } from "@/features/agent-automations/pages/automations-page";
 import { AutomationsListSkeleton } from "@/features/agent-automations/components/automations-list-skeleton";
 import { automation } from "@/features/agent-automations/components/__tests__/fixtures";
@@ -196,6 +197,29 @@ describe("AutomationsPage", () => {
     expect(
       screen.queryByRole("button", { name: "Load more" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("takes the keyboard to the first automation that came after Load more (w3-routine/343)", async () => {
+    const first = automation();
+    const second = automation({ id: "aut-second", name: "Second" });
+    list.useAgentAutomations.mockReturnValue(
+      listResult({ automations: [first], hasMore: true }),
+    );
+    const { rerender } = render(<AutomationsPage />);
+    const show = (over: Record<string, unknown>) => {
+      list.useAgentAutomations.mockReturnValue(listResult(over));
+      rerender(<AutomationsPage />);
+    };
+    await pressLoadMore(
+      userEvent.setup(),
+      screen.getByRole("button", { name: "Load more" }),
+      {
+        reads: () =>
+          show({ automations: [first], hasMore: true, loadingMore: true }),
+        arrives: () => show({ automations: [first, second] }),
+      },
+    );
+    expect(screen.getByRole("link", { name: "Second" })).toHaveFocus();
   });
 
   it("shows the forbidden message for a member who cannot start sessions", async () => {

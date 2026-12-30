@@ -1,4 +1,4 @@
-import { Button } from "@/common/components/ui/button";
+import { LoadMore } from "@/common/components/load-more";
 import { useTranslations } from "@/common/hooks/use-translations";
 
 /**
@@ -31,14 +31,13 @@ export function LogTruncationNotice({
       <span>
         {partial ? t("logs.partialSearchNotice") : t("logs.truncatedNotice")}
       </span>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={loadingOlder}
-        onClick={onLoadOlder}
+      <LoadMore
+        loading={loadingOlder}
+        loadingLabel={t("logs.loadingOlder")}
+        onLoad={onLoadOlder}
       >
-        {loadingOlder ? t("logs.loadingOlder") : t("logs.loadOlder")}
-      </Button>
+        {t("logs.loadOlder")}
+      </LoadMore>
     </div>
   );
 }

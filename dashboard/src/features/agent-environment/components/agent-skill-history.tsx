@@ -1,7 +1,7 @@
 import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
-import { useState } from "react";
-import { Loader2 } from "lucide-react";
+import { useRef, useState } from "react";
 import { Badge } from "@/common/components/ui/badge";
+import { LoadMore } from "@/common/components/load-more";
 import { Button } from "@/common/components/ui/button";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
@@ -110,6 +110,7 @@ export function AgentSkillHistory({
 }: AgentSkillHistoryProps) {
   const { t } = useTranslations();
   const list = useAgentSkillVersions(ownerId, skillId);
+  const versions = useRef<HTMLUListElement>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [view, setView] = useState<View>("changes");
   const selected = picked ?? list.versions[0]?.version ?? null;
@@ -194,7 +195,7 @@ export function AgentSkillHistory({
     <AgentSkillHistoryFrame
       list={
         <>
-          <ul data-testid="agent-skill-versions">
+          <ul ref={versions} data-testid="agent-skill-versions">
             {list.versions.map((v) => (
               <li key={v.version} className="border-b">
                 <button
@@ -230,17 +231,14 @@ export function AgentSkillHistory({
                   {t("agentEnvironment.skills.history.loadFailed")}
                 </p>
               ) : null}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
+              <LoadMore
+                list={versions}
                 className="w-full"
-                disabled={list.loadingMore}
-                onClick={() => void list.loadMore()}
+                loading={list.loadingMore}
+                onLoad={list.loadMore}
               >
-                {list.loadingMore ? <Loader2 className="animate-spin" /> : null}
                 {t("agentEnvironment.skills.history.loadMore")}
-              </Button>
+              </LoadMore>
             </div>
           ) : null}
         </>

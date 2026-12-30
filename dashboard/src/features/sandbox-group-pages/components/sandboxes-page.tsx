@@ -7,6 +7,7 @@ import {
   Play,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ClearFilters } from "@/common/components/clear-filters";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -345,17 +346,15 @@ export function SandboxesPage({
           <p className="text-muted-foreground text-sm">
             {t("sandboxGroupPages.noMatchingSandboxesHelp")}
           </p>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
+          <ClearFilters
+            first={() => box.current}
+            onClear={() => {
               onSearch("");
               onRange(DEFAULT_TIME_RANGE);
-              box.current?.focus();
             }}
           >
             {t("sandboxGroupPages.clearFilters")}
-          </Button>
+          </ClearFilters>
         </div>
       ) : empty ? (
         <StarterPanel

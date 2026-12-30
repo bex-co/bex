@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
-import { Loader2 } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { Button } from "@/common/components/ui/button";
+import { LoadMore } from "@/common/components/load-more";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { BlueprintSyncCardsSkeleton } from "@/common/components/route-skeletons";
 import { BlueprintSyncCard } from "@/features/blueprints/components/blueprint-sync-card";
@@ -29,6 +28,7 @@ export function BlueprintSyncsPage() {
     loadMore,
   } = useBlueprintSyncs(blueprint.id, blueprint.ownerId);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const rows = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     if (
@@ -68,7 +68,11 @@ export function BlueprintSyncsPage() {
   }
   return (
     <div className="space-y-4">
-      <ul className="space-y-3" aria-label={t("blueprints.navSyncs")}>
+      <ul
+        ref={rows}
+        className="space-y-3"
+        aria-label={t("blueprints.navSyncs")}
+      >
         {syncs.map((sync) => (
           <li key={sync.id}>
             <BlueprintSyncCard
@@ -85,19 +89,18 @@ export function BlueprintSyncsPage() {
           data-testid="blueprint-syncs-sentinel"
           className="flex justify-center py-1"
         >
-          {loadingMore ? (
-            <div
-              role="status"
-              className="flex items-center gap-2 text-sm text-muted-foreground"
-            >
-              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-              <span>{t("blueprints.syncsLoadingMore")}</span>
-            </div>
-          ) : (
-            <Button variant="outline" size="sm" onClick={loadMore}>
-              {t("blueprints.syncsLoadMore")}
-            </Button>
-          )}
+          <LoadMore
+            list={rows}
+            loading={loadingMore}
+            loadingLabel={t("blueprints.syncsLoadingMore")}
+            onLoad={loadMore}
+          >
+            {t("blueprints.syncsLoadMore")}
+          </LoadMore>
+          {/* Said aloud: scrolling starts it as well as the button. */}
+          <span role="status" className="sr-only">
+            {loadingMore ? t("blueprints.syncsLoadingMore") : null}
+          </span>
         </div>
       ) : null}
     </div>

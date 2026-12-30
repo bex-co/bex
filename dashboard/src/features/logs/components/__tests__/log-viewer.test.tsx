@@ -23,6 +23,7 @@ import {
   LOG_READ_FAILURES,
 } from "@/test/log-read-failures";
 import userEvent from "@testing-library/user-event";
+import { press, pressLoadMore } from "@/test/press";
 import {
   RouterContextProvider,
   createMemoryHistory,
@@ -145,6 +146,21 @@ vi.mock("../../hooks/use-log-label-values", () => ({
 vi.mock("../../hooks/use-verified-domains", () => ({
   useVerifiedDomains: () => undefined,
 }));
+
+const shownRow: LogLine = {
+  key: "reader-row",
+  timestamp: new Date(Date.now() - 60_000).toISOString(),
+  instance: "pod",
+  message: "retained investigation row",
+  type: "app",
+  level: "",
+  method: "",
+  statusCode: "",
+  host: "",
+  path: "",
+  spans: null,
+  resource: "",
+};
 
 // The viewer embeds the virtualized LogLineList (w9/m83): give jsdom the layout
 // geometry the virtualizer needs, or the rendered rows never mount.
@@ -409,6 +425,33 @@ describe("LogViewer store-unavailable state (w5/008)", () => {
     expect(historyState.loadOlder).toHaveBeenCalled();
   });
 
+  // w3-routine/343: Load older is off while it reads and goes with the last
+  // page. The reader keeps their place in the lines, so the keyboard stays.
+  it.each([
+    ["on the button while older lines remain", true],
+    ["on the lines once every line is read", false],
+  ])("keeps the keyboard %s after Load older", async (_, hasMore) => {
+    historyState.lines = [shownRow];
+    historyState.hasMore = true;
+    const { rerender } = render(<LogViewer resource="web" />);
+    const pane = screen.getByRole("region", { name: "Log lines" });
+    const button = screen.getByRole("button", { name: "Load older" });
+    await pressLoadMore(userEvent.setup(), button, {
+      reads: () => {
+        historyState.loadingOlder = true;
+        rerender(<LogViewer resource="web" />);
+        expect(button).toHaveTextContent("Loading older");
+      },
+      arrives: () => {
+        historyState.loadingOlder = false;
+        historyState.hasMore = hasMore;
+        historyState.lines = [{ ...shownRow, key: "older" }, shownRow];
+        rerender(<LogViewer resource="web" />);
+      },
+    });
+    expect(hasMore ? button : pane).toHaveFocus();
+  });
+
   it("shows a search timeout as advice to narrow it, in Render's words (w4/m140, w4/821)", () => {
     historyState.error = codedGraphQLError("QUERY_TIMEOUT");
     render(<LogViewer resource="web" />);
@@ -663,6 +706,21 @@ describe("LogViewer zero-result empty state (w6/m47, w6/m111)", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("takes the keyboard to Filters after Clear filters (w3-routine/343)", async () => {
+    render(
+      <LogViewer
+        resource="web"
+        urlFilters={{ ...WEB_OPENING, text: "zzqqxx-no-such-token" }}
+      />,
+    );
+    await press(
+      userEvent.setup(),
+      screen.getByRole("button", { name: "Clear filters" }),
+    );
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
+  });
+
   it("discards a draft when Clear filters removes only a chip", () => {
     const write = vi.fn();
     render(
@@ -856,20 +914,6 @@ describe("LogViewer on a plan without request logs (w3/122)", () => {
 // shows (`Logs-*.js`, read 2026-12-10); the history hook reports only the
 // failures that do (a failed older page or Live tail re-read reports none).
 describe("LogViewer failed read over lines already shown", () => {
-  const shownRow: LogLine = {
-    key: "reader-row",
-    timestamp: new Date(Date.now() - 60_000).toISOString(),
-    instance: "pod",
-    message: "retained investigation row",
-    type: "app",
-    level: "",
-    method: "",
-    statusCode: "",
-    host: "",
-    path: "",
-    spans: null,
-    resource: "",
-  };
   const LOAD_OLDER_ZH = "加载更早的日志";
   // The lines on screen, then the read that fails under them.
   function failOverLines(failure: () => void, loadOlder = "Load older") {

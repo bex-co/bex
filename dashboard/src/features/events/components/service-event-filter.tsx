@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type Ref } from "react";
 import { ListFilter } from "lucide-react";
 import { cn } from "@/common/lib/utils/utils";
 import { MOBILE_BREAKPOINT } from "@/common/hooks/use-mobile";
@@ -52,12 +52,14 @@ export function ServiceEventFilter({
   onChange,
   extraTypes = [],
   disabled = false,
+  triggerRef,
 }: {
   hidden: Set<string>;
   onChange: (next: Set<string>) => void;
   extraTypes?: string[];
   /** Nothing to filter yet: the feed's first page is still loading. */
   disabled?: boolean;
+  triggerRef?: Ref<HTMLButtonElement>;
 }) {
   const { t } = useTranslations();
   const allRef = useRef<HTMLButtonElement>(null);
@@ -108,7 +110,12 @@ export function ServiceEventFilter({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" disabled={disabled}>
+        <Button
+          ref={triggerRef}
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+        >
           <ListFilter className="size-3.5" aria-hidden="true" />
           {hidden.size === 0
             ? t("services.eventsFilter")

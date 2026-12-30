@@ -2,6 +2,7 @@ import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { RootProvider } from "@/common/providers/root-provider";
 import { UnsavedChangesProvider } from "@/common/providers/unsaved-changes-provider";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import { PaymentSetupGate } from "@/features/onboarding/components/payment-setup-gate";
 import { PasswordSetupGate } from "@/features/onboarding/components/password-setup-gate";
 import { WorkspaceLoginGate } from "@/features/workspaces/components/workspace-login-gate";
@@ -97,6 +98,7 @@ export const RootComponent = () => {
       onWorkspaceChange={invalidate}
     >
       <BrowserPushSync />
+      <FocusKeeper />
       <UnsavedChangesProvider>
         {chrome ? (
           <PasswordSetupGate>

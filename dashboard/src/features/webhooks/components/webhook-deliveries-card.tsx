@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   ChevronDown,
@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import { shownName } from "@/common/lib/utils/shown-name";
 import { cn } from "@/common/lib/utils/utils";
+import { ClearFilters } from "@/common/components/clear-filters";
+import { LoadMore } from "@/common/components/load-more";
 import { Button } from "@/common/components/ui/button";
 import { Badge } from "@/common/components/ui/badge";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
@@ -86,6 +88,8 @@ export function WebhookDeliveriesCard({
   // role that may not view service activity (a Billing member, w9/m621): its
   // name is then plain text, not a link to a 403.
   const eventLinked = !denied("can_view_activity");
+  const tabs = useRef<HTMLDivElement>(null);
+  const rows = useRef<HTMLTableSectionElement>(null);
   const [filter, setFilter] = useState<DeliveryFilter>("all");
   const [sentAfter, setSentAfter] = useState("");
   const [sentBefore, setSentBefore] = useState("");
@@ -158,7 +162,7 @@ export function WebhookDeliveriesCard({
           value={filter}
           onValueChange={(v) => setFilter(v as DeliveryFilter)}
         >
-          <TabsList>
+          <TabsList ref={tabs}>
             {/* The tabs filter the list below and own no panel (an
                 aria-controls to a missing id is invalid ARIA). */}
             <TabsTrigger value="all" aria-controls={undefined}>
@@ -220,9 +224,12 @@ export function WebhookDeliveriesCard({
               )}
               body={t("webhooks.historyFilteredEmptyBody")}
             />
-            <Button variant="outline" size="sm" onClick={clearFilters}>
+            <ClearFilters
+              first={() => tabs.current?.querySelector("button")}
+              onClear={clearFilters}
+            >
               {t("webhooks.historyClearFilters")}
-            </Button>
+            </ClearFilters>
           </div>
         ) : deliveries.length === 0 ? (
           <PanelCenteredState
@@ -232,7 +239,7 @@ export function WebhookDeliveriesCard({
           />
         ) : (
           <div className="space-y-3">
-            <WebhookDeliveriesTable>
+            <WebhookDeliveriesTable rows={rows}>
               {deliveries.map((d) => (
                 <DeliveryRow
                   key={d.id}
@@ -248,15 +255,9 @@ export function WebhookDeliveriesCard({
               ))}
             </WebhookDeliveriesTable>
             {hasMore ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void loadMore()}
-                disabled={loadingMore}
-              >
-                {loadingMore ? <Loader2 className="animate-spin" /> : null}
+              <LoadMore list={rows} loading={loadingMore} onLoad={loadMore}>
                 {t("webhooks.loadMore")}
-              </Button>
+              </LoadMore>
             ) : null}
           </div>
         )}

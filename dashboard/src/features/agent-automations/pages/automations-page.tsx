@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Loader2, Plus, Timer } from "lucide-react";
+import { Plus, Timer } from "lucide-react";
+import { LoadMore } from "@/common/components/load-more";
 import { Button } from "@/common/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -23,6 +24,7 @@ type Scope = "mine" | "all";
 export function AutomationsPage() {
   const { t } = useTranslations();
   const [scope, setScope] = useState<Scope>("mine");
+  const rows = useRef<HTMLUListElement>(null);
   const viewer = useAutomationViewer();
   const ops = useAutomationOperations();
   const {
@@ -78,6 +80,7 @@ export function AutomationsPage() {
         <EmptyAutomations scope={scope} canCreate={viewer.canCreate} />
       ) : (
         <ul
+          ref={rows}
           className="divide-y rounded-md border"
           data-testid="automation-list"
           aria-label={t("agentAutomations.pageTitle")}
@@ -96,15 +99,9 @@ export function AutomationsPage() {
 
       {hasMore ? (
         <div className="flex justify-center">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={loadingMore}
-            onClick={() => void loadMore()}
-          >
-            {loadingMore ? <Loader2 className="animate-spin" /> : null}
+          <LoadMore list={rows} loading={loadingMore} onLoad={loadMore}>
             {t("agentAutomations.loadMore")}
-          </Button>
+          </LoadMore>
         </div>
       ) : null}
     </AutomationListFrame>

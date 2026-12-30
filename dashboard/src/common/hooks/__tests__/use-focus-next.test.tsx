@@ -68,6 +68,32 @@ it("leaves the focus where the person put it while the save ran", async () => {
   expect(document.body).toHaveFocus();
 });
 
+it("leaves the focus on a popover the person opened meanwhile", async () => {
+  render(
+    <>
+      <Card />
+      <div role="dialog" tabIndex={-1} aria-label="Filters" />
+    </>,
+  );
+  await press(userEvent.setup(), button("Save"));
+  const popover = screen.getByRole("dialog");
+  act(() => popover.focus());
+  act(() => finishSave());
+  expect(popover).toHaveFocus();
+});
+
+it("moves the focus on from the dialog that took it, when the control is in it", async () => {
+  render(
+    <div role="dialog" tabIndex={-1}>
+      <Card />
+    </div>,
+  );
+  await press(userEvent.setup(), button("Save"));
+  act(() => screen.getByRole("dialog").focus());
+  act(() => finishSave());
+  expect(button("Edit")).toHaveFocus();
+});
+
 it("waits until the control that follows is on, and moves the focus once", async () => {
   const { rerender } = render(<Card ready={false} />);
   await press(userEvent.setup(), button("Save"));

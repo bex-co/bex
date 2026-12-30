@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import type { ReactNode } from "react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { ProjectMetricsView } from "../project-metrics-view";
@@ -805,7 +806,9 @@ describe("ProjectMetricsView's choices", () => {
       screen.getByRole("button", { name: "Resource type: Key Value" }),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Reset filters" }));
+    await press(user, screen.getByRole("button", { name: "Reset filters" }));
+    // The button goes: the keyboard is on the first filter (w3-routine/343).
+    expect(screen.getByRole("combobox", { name: "Time range" })).toHaveFocus();
     expect(sectionTitles()).toEqual(["Application Metrics", "Network Metrics"]);
     // Reset returns to the page's defaults, Last 12 hours too.
     expect(sentFor("MEMORY")[0].input.resolution).toBe(30);

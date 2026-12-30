@@ -11,6 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { ApplicationMetricsCard } from "../application-metrics-card";
 import { seriesHue } from "../chart-layout";
+import { press } from "@/test/press";
 import { summarizeLimits } from "@/features/metrics/lib/limit-summary";
 import { useMetrics } from "@/features/metrics/hooks/use-metrics";
 import { useMetricsFilterValues } from "@/features/metrics/hooks/use-metrics-filter-values";
@@ -1177,6 +1178,22 @@ describe("ApplicationMetricsCard instance shell actions (w4/717)", () => {
     expect(
       screen.queryByRole("button", { name: "Show all" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("takes the keyboard to the instance filter after Show all (w3-routine/343)", async () => {
+    mockUseMetrics.mockImplementation((_resource, metric) =>
+      metric === "cpu"
+        ? multiSeriesResult("cpu", { [RUNNING]: [0.2], [STOPPED]: [0.1] })
+        : emptyResult(),
+    );
+    renderCard({ shellEligible: true });
+    const user = userEvent.setup();
+    const filter = await screen.findByRole("button", { name: /^Instances/ });
+    await user.click(filter);
+    await user.click(screen.getAllByRole("menuitemcheckbox")[0]);
+    await user.keyboard("{Escape}");
+    await press(user, screen.getByRole("button", { name: "Show all" }));
+    expect(filter).toHaveFocus();
   });
 
   it("omits SSH into instance and skips instance polling when the service's Shell cannot open", async () => {

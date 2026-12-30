@@ -1,7 +1,10 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSessionsPageContent } from "@/features/agent-sessions/pages/agent-sessions-page";
+import { agentSessionView } from "@/test/mocks/agent-session";
+import { pressLoadMore } from "@/test/press";
 
 const useAgentSessions = vi.fn();
 
@@ -40,8 +43,27 @@ vi.mock("@/features/agent-sessions/components/new-session-composer", () => ({
   NewSessionComposer: () => <div data-testid="new-session-composer" />,
 }));
 
-vi.mock("@/features/agent-sessions/components/session-list", () => ({
-  SessionList: () => <div data-testid="session-list" />,
+vi.mock(
+  "@/features/agent-sessions/components/session-list",
+  async (importOriginal) => {
+    const { SessionList } =
+      await importOriginal<
+        typeof import("@/features/agent-sessions/components/session-list")
+      >();
+    return {
+      SessionList: (props: ComponentProps<typeof SessionList>) => (
+        <div data-testid="session-list">
+          <SessionList {...props} />
+        </div>
+      ),
+    };
+  },
+);
+vi.mock("@/features/agent-sessions/hooks/use-agent-session-mutations", () => ({
+  useAgentSessionMutations: () => ({ archive: vi.fn(), unarchive: vi.fn() }),
+}));
+vi.mock("@/common/hooks/use-workspace-subject-label", () => ({
+  useWorkspaceSubjectLabel: (subject: string) => subject,
 }));
 
 vi.mock("@/features/agent-sessions/hooks/use-agent-sessions", () => ({
@@ -112,6 +134,46 @@ describe("AgentSessionsPageContent", () => {
         .getAttribute("data-search"),
     ).toBe(JSON.stringify({ archived: "all", tag: "ci", prState: "closed" }));
   });
+
+  // w3-routine/343: the button is off while it reads and goes with the last page.
+  it.each([
+    ["the list", { phase: "failed" as const }],
+    ["the table", { archived: "all" as const }],
+  ])(
+    "takes the keyboard to the first session that came after Load more, in %s",
+    async (_, search) => {
+      const first = agentSessionView({ id: "ags-1", title: "First" });
+      const second = agentSessionView({ id: "ags-2", title: "Second" });
+      const answer = (over: object) =>
+        useAgentSessions.mockReturnValue({
+          sessions: [first],
+          loading: false,
+          error: undefined,
+          refetch: vi.fn(),
+          loadMore: vi.fn(),
+          loadingMore: false,
+          hasMore: true,
+          ...over,
+        });
+      answer({});
+      const { rerender } = render(<AgentSessionsPageContent {...search} />);
+      await pressLoadMore(
+        userEvent.setup(),
+        screen.getByRole("button", { name: "Load more" }),
+        {
+          reads: () => {
+            answer({ loadingMore: true });
+            rerender(<AgentSessionsPageContent {...search} />);
+          },
+          arrives: () => {
+            answer({ sessions: [first, second], hasMore: false });
+            rerender(<AgentSessionsPageContent {...search} />);
+          },
+        },
+      );
+      expect(screen.getByRole("link", { name: /^Second/ })).toHaveFocus();
+    },
+  );
 
   // w4/m249: exactly one h1 in either mode, with the translated page title.
   it("has exactly one h1 on the default page and in list mode", () => {

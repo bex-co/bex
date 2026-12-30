@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press, pressLoadMore } from "@/test/press";
 import { config } from "@/config/config";
 import { formatDateTime } from "@/common/lib/format";
 import { WebhookDeliveriesCard } from "@/features/webhooks/components/webhook-deliveries-card";
@@ -598,12 +599,47 @@ describe("WebhookDeliveriesCard", () => {
     expect(screen.getByText("No successful deliveries")).toBeInTheDocument();
     expect(screen.queryByText("No deliveries yet")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await press(user, screen.getByRole("button", { name: "Clear filters" }));
+    const all = screen.getByRole("tab", { name: "All" });
+    expect(all).toHaveAttribute("aria-selected", "true");
+    expect(all).toHaveFocus();
     expect(screen.getByText("Build Ended")).toBeInTheDocument();
+  });
+
+  // w3-routine/343: the button goes with its own press.
+  it("takes the keyboard to the first delivery that came after Load more", async () => {
+    const show = (count: number, loadingMore = false) =>
+      useWebhookDeliveries.mockReturnValue({
+        deliveries: deliveries.slice(0, count),
+        loading: false,
+        loadingMore,
+        error: undefined,
+        hasMore: count === 1,
+        loadMore,
+        refresh,
+      });
+    const card = <WebhookDeliveriesCard endpointId="whk-1" endpointEnabled />;
+    show(1);
+    const { rerender } = render(card);
+    const again = () =>
+      rerender(<WebhookDeliveriesCard endpointId="whk-1" endpointEnabled />);
+    await pressLoadMore(
+      userEvent.setup(),
+      screen.getByRole("button", { name: "Load more" }),
+      {
+        reads: () => {
+          show(1, true);
+          again();
+        },
+        arrives: () => {
+          show(2);
+          again();
+        },
+      },
+    );
+    expect(
+      screen.getByRole("link", { name: /open source event evt-failed$/ }),
+    ).toHaveFocus();
   });
 
   it("keeps the first-run empty state for an endpoint that has never delivered", () => {

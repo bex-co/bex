@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Box, MoreHorizontal } from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
+import { ClearFilters } from "@/common/components/clear-filters";
 import { Button } from "@/common/components/ui/button";
 import {
   Dialog,
@@ -178,16 +179,14 @@ export function ImagesPage({
           <p className="text-sm font-medium">
             {t("sandboxGroupPages.noMatchingImages")}
           </p>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
+          <ClearFilters
+            first={() => box.current}
+            onClear={() => {
               onSearch("");
-              box.current?.focus();
             }}
           >
             {t("sandboxGroupPages.clearFilters")}
-          </Button>
+          </ClearFilters>
         </div>
       ) : empty ? (
         <StarterPanel

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
+import { leaveDisabled } from "@/test/press";
 import { BlueprintSyncsPage } from "@/features/blueprints/pages/blueprint-syncs-page";
 import type { UseBlueprintSyncsResult } from "@/features/blueprints/hooks/use-blueprint-syncs";
 
@@ -113,6 +114,37 @@ describe("BlueprintSyncsPage scroll pagination (w3/m719)", () => {
 
     expect(observeMock).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("Loading older syncs");
+  });
+
+  // w3-routine/343: the button is on the screen once it has the focus, which
+  // starts the read by itself and turns it off.
+  it("takes the keyboard to the first sync that came after Load more", () => {
+    const show = (over: Partial<UseBlueprintSyncsResult>) => {
+      syncsHookState.value = {
+        syncs: [sampleSync],
+        loading: false,
+        loadingMore: false,
+        loadMoreError: false,
+        error: undefined,
+        hasMore: true,
+        loadMore: vi.fn(),
+        ...over,
+      };
+      return <BlueprintSyncsPage />;
+    };
+    const { rerender } = render(show({}));
+    act(() => screen.getByRole("button").focus());
+    rerender(show({ loadingMore: true }));
+    leaveDisabled();
+    rerender(
+      show({
+        syncs: [sampleSync, { ...sampleSync, id: "exe-2" }],
+        hasMore: false,
+      }),
+    );
+    expect(screen.getAllByRole("listitem")[1]).toContainElement(
+      document.activeElement as HTMLElement,
+    );
   });
 
   it("omits the sentinel when hasMore is false", () => {

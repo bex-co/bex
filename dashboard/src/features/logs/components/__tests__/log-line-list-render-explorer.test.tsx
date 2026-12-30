@@ -1,7 +1,15 @@
-import { createRef } from "react";
+import { createRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { FocusKeeper } from "@/common/components/focus-keeper";
+import { press } from "@/test/press";
 import { Toaster } from "sonner";
 import { LogLineList, type LogLineListHandle } from "../log-line-list";
 import type { LogRowMenuItems } from "../log-row-menu";
@@ -855,5 +863,33 @@ describe("New logs in Live Tail (w3/m528 t004)", () => {
     expect(
       screen.queryByRole("button", { name: "New logs in Live Tail" }),
     ).toBeNull();
+  });
+
+  it("hands the keyboard on once New logs in Live Tail is dismissed (w3-routine/343)", async () => {
+    function Paused() {
+      const [invited, setInvited] = useState(true);
+      return (
+        <>
+          <FocusKeeper />
+          <LogLineList
+            lines={range(0, 3)}
+            newLogsInLiveTail={
+              invited
+                ? { onSwitch: vi.fn(), onDismiss: () => setInvited(false) }
+                : undefined
+            }
+          />
+          <a href="/after">After</a>
+        </>
+      );
+    }
+    render(<Paused />);
+    await press(
+      userEvent.setup(),
+      screen.getByRole("button", { name: "Dismiss" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: "After" })).toHaveFocus(),
+    );
   });
 });

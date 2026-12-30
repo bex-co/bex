@@ -10,6 +10,7 @@ import { UserAvatar } from "@/features/avatars/components/avatar";
 import { useMemberAvatarURL } from "@/features/avatars/hooks/use-member-avatar";
 import { Link } from "@tanstack/react-router";
 import { Loader2, TriangleAlert, X } from "lucide-react";
+import { LoadMore } from "@/common/components/load-more";
 import { Button } from "@/common/components/ui/button";
 import { SearchField } from "@/common/components/search-field";
 import {
@@ -279,17 +280,15 @@ function CronRuns({ serviceId }: { serviceId: string }) {
       {body}
       {hasMore && runs.length > 0 ? (
         <div className="mt-4 flex justify-center">
-          <Button
-            variant="outline"
-            size="sm"
+          <LoadMore
+            list={listRef}
             className="max-lg:h-11"
-            disabled={loadingMore}
-            onClick={() => void loadMore()}
+            loading={loadingMore}
+            loadingLabel={t("services.cronRunsLoadingMore")}
+            onLoad={loadMore}
           >
-            {loadingMore
-              ? t("services.cronRunsLoadingMore")
-              : t("services.cronRunsLoadMore")}
-          </Button>
+            {t("services.cronRunsLoadMore")}
+          </LoadMore>
         </div>
       ) : null}
     </CronRunsFrame>

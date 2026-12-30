@@ -1,10 +1,11 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { UsageMeter } from "@/common/components/usage-meter";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   hasGraphQLErrorCode,
@@ -102,7 +103,13 @@ export function SpendCapSection({
   const helpId = `${inputId}-help`;
   const errorId = `${inputId}-error`;
 
-  async function write(input: AgentEnvironmentInput, doneKey: string) {
+  const field = useRef<HTMLInputElement>(null);
+  const focusNext = useFocusNext();
+  async function write(
+    pressed: HTMLButtonElement,
+    input: AgentEnvironmentInput,
+    doneKey: string,
+  ) {
     setErrorKey(null);
     setBusy(input.resetAgentModelMonthlySpendCap ? "reset" : "save");
     try {
@@ -119,6 +126,8 @@ export function SpendCapSection({
       );
     } finally {
       setBusy(null);
+      // Saved, both buttons stay off: there is nothing left to save or reset.
+      focusNext(() => (pressed.disabled ? field.current : pressed));
     }
   }
 
@@ -199,6 +208,7 @@ export function SpendCapSection({
         <Label htmlFor={inputId}>{t("agentEnvironment.spendCapLabel")}</Label>
         <div className="flex max-w-xl flex-wrap gap-2">
           <Input
+            ref={field}
             id={inputId}
             type="number"
             inputMode="decimal"
@@ -220,9 +230,10 @@ export function SpendCapSection({
             variant="outline"
             className="min-w-24"
             disabled={!canManage || value == null || unchanged || busy != null}
-            onClick={() =>
+            onClick={(event) =>
               value != null &&
               void write(
+                event.currentTarget,
                 { agentModelMonthlySpendCapUsd: value },
                 "agentEnvironment.spendCapSaved",
               )
@@ -240,8 +251,9 @@ export function SpendCapSection({
               saved.agentModelSpendCapOverrideUsd == null ||
               busy != null
             }
-            onClick={() =>
+            onClick={(event) =>
               void write(
+                event.currentTarget,
                 { resetAgentModelMonthlySpendCap: true },
                 "agentEnvironment.spendCapResetDone",
               )

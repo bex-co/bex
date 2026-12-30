@@ -9,8 +9,9 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { press } from "@/test/press";
+import { press, pressLoadMore } from "@/test/press";
 import i18n from "i18next";
+import { useReducer } from "react";
 import { ensureLanguage } from "@/i18n/init";
 import {
   RouterProvider,
@@ -119,8 +120,10 @@ vi.mock("@/features/services/hooks/use-trigger-deploy", () => ({
   }),
 }));
 
+let redrawDeploys: () => void;
 vi.mock("../../hooks/use-deploys", () => ({
   useDeploys: (_serviceId: string, statuses: string[]) => {
+    [, redrawDeploys] = useReducer((draws: number) => draws + 1, 0);
     statusCalls.push(statuses);
     return state;
   },
@@ -851,6 +854,44 @@ describe("DeploysListPage", () => {
     expect(search.value).toBe("");
     expect(search).toHaveFocus();
     expect(screen.getByText("dep-live")).toBeInTheDocument();
+  });
+
+  // w3-routine/343: the button is off while it reads, and goes with the last
+  // page or with the note that nothing matches.
+  it.each([
+    ["the first deploy that came", "", "dep-older"],
+    ["the match that came", "older", "dep-older"],
+  ])("takes the keyboard to %s after Load more", async (_, typed, id) => {
+    const user = userEvent.setup();
+    state.deploys = [row()];
+    state.hasMore = true;
+    renderPage();
+    const search = await screen.findByRole("textbox", {
+      name: "Search loaded deploys and commits",
+    });
+    if (typed) await user.type(search, typed);
+    await pressLoadMore(
+      user,
+      screen.getByRole("button", { name: "Load more" }),
+      {
+        reads: () => {
+          state.loadingMore = true;
+          act(() => redrawDeploys());
+        },
+        arrives: () => {
+          state.loadingMore = false;
+          state.hasMore = false;
+          state.deploys = [
+            row(),
+            row({ id, commitMessage: "An older deploy" }),
+          ];
+          act(() => redrawDeploys());
+        },
+      },
+    );
+    expect(screen.getByText(id).closest("tr")).toContainElement(
+      document.activeElement as HTMLElement,
+    );
   });
 
   it("names a failed load, offers a retry, and claims no count", async () => {

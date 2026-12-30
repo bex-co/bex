@@ -22,7 +22,7 @@ import {
   LogRetentionEnd,
 } from "./log-empty-state";
 import { useOpenDocked } from "../hooks/use-open-docked";
-import { Button } from "@/common/components/ui/button";
+import { ClearFilters } from "@/common/components/clear-filters";
 import { useLogHistory } from "../hooks/use-log-history";
 import {
   useLogRetentionBound,
@@ -152,6 +152,7 @@ export function LogViewer({
   shell,
 }: LogViewerProps) {
   const frameRef = useRef<HTMLDivElement>(null);
+  const filtersButton = useRef<HTMLButtonElement>(null);
   useOpenDocked(frameRef);
   const { t } = useTranslations();
   const urlKey = logStateKey(urlFilters);
@@ -463,10 +464,9 @@ export function LogViewer({
         window={{ range, bound: rangeBound }}
         action={
           searched ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
+            <ClearFilters
+              first={() => filtersButton.current}
+              onClear={() =>
                 setState((previous) =>
                   viewFromUrl(
                     { ...EMPTY_LOG_FILTERS, type: filters.type },
@@ -477,7 +477,7 @@ export function LogViewer({
               }
             >
               {t("logs.clearFilters")}
-            </Button>
+            </ClearFilters>
           ) : undefined
         }
       />
@@ -566,6 +566,7 @@ export function LogViewer({
         displayInstanceId={displayInstanceId}
         requestLogsLocked={requestLogsLocked}
         searchRef={attachSearch}
+        filtersRef={filtersButton}
         searchVersion={shown.searchVersion}
         actions={
           <LogExplorerActions

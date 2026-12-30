@@ -1,8 +1,8 @@
+import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Loader2 } from "lucide-react";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
+import { LoadMore } from "@/common/components/load-more";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
-import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useAgentSessions } from "@/features/agent-sessions/hooks/use-agent-sessions";
 import { NewSessionComposer } from "@/features/agent-sessions/components/new-session-composer";
@@ -69,6 +69,7 @@ function SessionListSection({
 }: AgentSessionListSearch) {
   const { t } = useTranslations();
   const navigate = useNavigate();
+  const rows = useRef<HTMLElement>(null);
   const { sessions, loading, error, refetch, loadMore, loadingMore, hasMore } =
     useAgentSessions({
       poll: false,
@@ -101,6 +102,9 @@ function SessionListSection({
         <SessionPrStateFilter search={{ archived, phase, tag, prState }} />
       </div>
       <SessionList
+        rowsRef={(element) => {
+          rows.current = element;
+        }}
         sessions={sessions}
         loading={loading}
         error={error}
@@ -114,21 +118,14 @@ function SessionListSection({
       />
       {hasMore ? (
         <div className="flex justify-center pt-1">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={loadingMore}
-            onClick={() => void loadMore()}
+          <LoadMore
+            list={rows}
+            loading={loadingMore}
+            loadingLabel={t("agentSessions.loadingMore")}
+            onLoad={loadMore}
           >
-            {loadingMore ? (
-              <>
-                <Loader2 className="animate-spin" />
-                {t("agentSessions.loadingMore")}
-              </>
-            ) : (
-              t("agentSessions.loadMore")
-            )}
-          </Button>
+            {t("agentSessions.loadMore")}
+          </LoadMore>
         </div>
       ) : null}
     </section>

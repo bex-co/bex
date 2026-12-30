@@ -16,6 +16,7 @@ import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Badge } from "@/common/components/ui/badge";
+import { ClearFilters } from "@/common/components/clear-filters";
 import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
 import { Input } from "@/common/components/ui/input";
@@ -110,7 +111,6 @@ export function BuildSourcesListPage({
       kind: "all",
     });
     onFilterChange?.({ q: undefined, kind: undefined });
-    box.current?.focus();
   }
 
   const projectNames = useMemo(
@@ -234,16 +234,15 @@ export function BuildSourcesListPage({
                   />
                 </div>
                 {hasFilters ? (
-                  <Button
-                    type="button"
+                  <ClearFilters
                     variant="ghost"
-                    size="sm"
-                    onClick={resetFilters}
+                    first={() => box.current}
+                    onClear={resetFilters}
                     className="shrink-0"
                   >
                     <X className="size-3.5" aria-hidden="true" />
                     {t("buildSources.resetFilters")}
-                  </Button>
+                  </ClearFilters>
                 ) : null}
               </div>
 
@@ -286,15 +285,13 @@ export function BuildSourcesListPage({
                   <p className="text-muted-foreground text-xs">
                     {t("buildSources.noMatchesDescription")}
                   </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
+                  <ClearFilters
                     className="mt-1"
-                    onClick={resetFilters}
+                    first={() => box.current}
+                    onClear={resetFilters}
                   >
                     {t("buildSources.resetFilters")}
-                  </Button>
+                  </ClearFilters>
                 </div>
               ) : (
                 <div className="space-y-4">

@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useRef, useState, type Ref } from "react";
 import { ChevronDown, ListFilter } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
@@ -38,6 +38,7 @@ export function EventsPicker({
   onChange,
   groupLabel,
   label: labelProp,
+  triggerRef,
 }: {
   items: readonly EventPickerItem[];
   picked: readonly string[];
@@ -46,6 +47,7 @@ export function EventsPicker({
   groupLabel: (group: string) => string;
   /** Trigger and menu accessible label; defaults to Postgres's "Events". */
   label?: string;
+  triggerRef?: Ref<HTMLButtonElement>;
 }) {
   const { t } = useTranslations();
   const [query, setQuery] = useState("");
@@ -82,6 +84,7 @@ export function EventsPicker({
     <Popover>
       <PopoverTrigger asChild>
         <Button
+          ref={triggerRef}
           variant="outline"
           size="sm"
           className="font-normal max-lg:min-w-11 pointer-coarse:min-w-11"

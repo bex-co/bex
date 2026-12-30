@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { useStableHandler } from "@/common/hooks/use-stable-handler";
+import { useStepFocus } from "@/common/hooks/use-step-focus";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   formatDateLong,
@@ -410,6 +411,7 @@ function SelectedEvent({
   useEffect(() => backRef.current?.focus(), []);
   useEventStepKeys({ ordered, older, newer, onSelect, onBack });
   const rows = details?.details ?? [];
+  const [steps, step] = useStepFocus<HTMLElement>();
 
   return (
     <>
@@ -455,12 +457,15 @@ function SelectedEvent({
           </div>
         ) : null}
       </div>
-      <footer className="mt-auto flex items-center justify-between border-t px-3 py-2">
+      <footer
+        ref={steps}
+        className="mt-auto flex items-center justify-between border-t px-3 py-2"
+      >
         <Button
           variant="ghost"
           size="sm"
           disabled={!older}
-          onClick={() => older && onSelect(older)}
+          onClick={() => older && step(() => onSelect(older))}
         >
           <ArrowLeft />
           {t("metrics.eventTimelinePrevious")}
@@ -469,7 +474,7 @@ function SelectedEvent({
           variant="ghost"
           size="sm"
           disabled={!newer}
-          onClick={() => newer && onSelect(newer)}
+          onClick={() => newer && step(() => onSelect(newer))}
         >
           {t("metrics.eventTimelineNext")}
           <ArrowRight />

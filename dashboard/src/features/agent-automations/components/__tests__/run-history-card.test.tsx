@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { pressLoadMore } from "@/test/press";
 import { RunHistoryCard } from "@/features/agent-automations/components/run-history-card";
 import type {
   AutomationRunRow,
@@ -56,6 +57,46 @@ function runs(
 }
 
 describe("RunHistoryCard", () => {
+  it.each([
+    ["the session link of the first run that came", "ags-2"],
+    ["that run's row, when it started no session", null],
+  ])(
+    "takes the keyboard to %s after Load more (w3-routine/343)",
+    async (_, sessionId) => {
+      const first = [run({ sessionId: "ags-1" })];
+      const { rerender } = render(
+        <RunHistoryCard runs={runs(first, { hasMore: true })} />,
+      );
+      await pressLoadMore(
+        userEvent.setup(),
+        screen.getByRole("button", { name: "Load more" }),
+        {
+          reads: () =>
+            rerender(
+              <RunHistoryCard
+                runs={runs(first, { hasMore: true, loadingMore: true })}
+              />,
+            ),
+          arrives: () =>
+            rerender(
+              <RunHistoryCard
+                runs={runs([
+                  ...first,
+                  run({ fireAt: "2026-11-06T09:00:00Z", sessionId }),
+                ])}
+              />,
+            ),
+        },
+      );
+      const row = screen.getAllByRole("row")[2];
+      expect(
+        sessionId
+          ? within(row).getByRole("link", { name: "Open session" })
+          : row,
+      ).toHaveFocus();
+    },
+  );
+
   it("renders each outcome with its badge, session link, missed ticks and error", () => {
     render(
       <RunHistoryCard

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { pressLoadMore } from "@/test/press";
 import { AgentSkillDialog } from "@/features/agent-environment/components/agent-skill-dialog";
 import { AgentSkillHistory } from "@/features/agent-environment/components/agent-skill-history";
 import { AgentSkillHistorySkeleton } from "@/features/agent-environment/components/agent-skill-history-skeleton";
@@ -159,6 +160,35 @@ describe("AgentSkillHistory", () => {
     const { user } = renderHistory();
     await user.click(screen.getByRole("button", { name: "Load more" }));
     expect(hooks.list.loadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the keyboard to the first version that came after Load more (w3-routine/343)", async () => {
+    const history = () => (
+      <AgentSkillHistory
+        ownerId="tea-1"
+        skillId="skl-1"
+        canLoad
+        onLoad={vi.fn()}
+      />
+    );
+    const versions = [summary(3, true), summary(2)];
+    setList({ versions, hasMore: true });
+    const { rerender } = render(history());
+    await pressLoadMore(
+      userEvent.setup(),
+      screen.getByRole("button", { name: "Load more" }),
+      {
+        reads: () => {
+          setList({ versions, hasMore: true, loadingMore: true });
+          rerender(history());
+        },
+        arrives: () => {
+          setList();
+          rerender(history());
+        },
+      },
+    );
+    expect(screen.getByTestId("version-1")).toHaveFocus();
   });
 
   it("marks Current on the one version the server flags, however many pages are loaded", () => {

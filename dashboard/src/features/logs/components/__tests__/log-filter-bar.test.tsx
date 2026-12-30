@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { press } from "@/test/press";
 import { useState } from "react";
 import { LogFilterBar } from "../log-filter-bar";
 import { serverRendered } from "@/test/hydration";
@@ -708,6 +709,30 @@ describe("LogFilterBar Filters panel", () => {
     expect(
       screen.queryByRole("dialog", { name: "Filters" }),
     ).not.toBeInTheDocument();
+  });
+
+  // w3-routine/343: the button turns off once nothing is left to clear.
+  it("takes the keyboard to the first filter after Clear filters", async () => {
+    const user = userEvent.setup();
+    function Bar() {
+      const [filters, setFilters] = useState<LogFilters>({
+        ...EMPTY_LOG_FILTERS,
+        level: "error",
+      });
+      return (
+        <LogFilterBar
+          resource="web"
+          filters={filters}
+          onChange={(patch) => setFilters((now) => ({ ...now, ...patch }))}
+        />
+      );
+    }
+    render(<Bar />);
+    await user.click(screen.getByRole("button", { name: /Filters/ }));
+    const clear = screen.getByRole("button", { name: "Clear filters" });
+    await press(user, clear);
+    expect(clear).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Level" })).toHaveFocus();
   });
 
   it("has nothing to clear while no structured filter is set", async () => {

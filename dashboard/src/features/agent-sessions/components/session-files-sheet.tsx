@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery } from "@apollo/client/react";
 import { Download, Files, Loader2 } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
+import { LoadMore } from "@/common/components/load-more";
 import { Button } from "@/common/components/ui/button";
 import {
   Sheet,
@@ -95,6 +96,7 @@ export function SessionFilesTable({ sessionId }: { sessionId: string }) {
     "idle",
   );
   const rows = data?.agentSessionAttachments ?? [];
+  const rowsRef = useRef<HTMLTableSectionElement>(null);
 
   if (!data && loading) return <FilesTableShell skeleton />;
   if (!data && error) {
@@ -136,7 +138,7 @@ export function SessionFilesTable({ sessionId }: { sessionId: string }) {
 
   return (
     <>
-      <FilesTableShell>
+      <FilesTableShell rowsRef={rowsRef}>
         {rows.map((row) => (
           <TableRow key={row.id} className="h-11">
             <TableCell className="w-full max-w-0">
@@ -162,17 +164,13 @@ export function SessionFilesTable({ sessionId }: { sessionId: string }) {
       </FilesTableShell>
       {mayHaveMore ? (
         <div className="mt-3 flex flex-col items-center gap-1">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={more === "loading"}
-            onClick={() => void loadMore().catch(() => undefined)}
+          <LoadMore
+            list={rowsRef}
+            loading={more === "loading"}
+            onLoad={() => loadMore().catch(() => undefined)}
           >
-            {more === "loading" ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : null}
             {t("agentSessions.filesLoadMore")}
-          </Button>
+          </LoadMore>
           {more === "failed" ? (
             <p className="text-destructive text-xs" role="alert">
               {t("agentSessions.filesError")}
@@ -191,10 +189,12 @@ export function SessionFilesTable({ sessionId }: { sessionId: string }) {
  */
 function FilesTableShell({
   skeleton = false,
+  rowsRef,
   children,
 }: {
   skeleton?: boolean;
-  children?: React.ReactNode;
+  rowsRef?: Ref<HTMLTableSectionElement>;
+  children?: ReactNode;
 }) {
   const { t } = useTranslations();
   return (
@@ -213,7 +213,7 @@ function FilesTableShell({
           </TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody>
+      <TableBody ref={rowsRef}>
         {skeleton
           ? Array.from({ length: SKELETON_ROWS }, (_, i) => (
               <TableRow key={i} className="h-11">

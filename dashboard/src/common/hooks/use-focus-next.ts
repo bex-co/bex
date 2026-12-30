@@ -1,13 +1,41 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  type RefObject,
+} from "react";
 
 /** Finds the control to focus: null while it is not on the page yet. */
-type FindControl = () => HTMLElement | null | undefined;
+export type FindControl = () => HTMLElement | null | undefined;
+
+/** The dialog, popover or sheet a control is in. */
+export const dialogOf = (control: Element) => control.closest("[role$=dialog]");
 
 /** The focused control left the page or was turned off. A browser then has the
- *  focus on `body`, at once or by the next frame. */
-function focusLost(): boolean {
+ *  focus on `body`, at once or by the next frame, and the `dialog` the control
+ *  was in takes it on itself. */
+export function focusLost(dialog: Element | null): boolean {
   const focused = document.activeElement;
-  return !focused || focused === document.body || focused.matches(":disabled");
+  return (
+    !focused ||
+    focused === document.body ||
+    focused === dialog ||
+    focused.matches(":disabled")
+  );
+}
+
+/** What each hook on the page waits for. */
+const awaited = new Set<RefObject<FindControl | null>>();
+
+/** Whether a hook knows what comes next, and has the focus to move. */
+export const isFocusAwaited = () => awaited.size > 0;
+
+/** Ends every wait. A new press starts from where the keyboard is now, so an
+ *  answer to the last one moves nothing. */
+export function dropAwaited() {
+  for (const next of awaited) next.current = null;
+  awaited.clear();
 }
 
 /**
@@ -20,26 +48,45 @@ function focusLost(): boolean {
  * it is on the page and enabled, unless the person has moved the focus
  * elsewhere by then. Nothing else moves the focus: no load and no refresh. The
  * hook looks after each render of its own component, so call it in the one
- * whose state or props turn that control on.
+ * whose state or props turn that control on. It looks once more when that
+ * component leaves the page, for a button that goes with its own press.
  *
  * `opening` is for a component that a press put on the page: its first control.
  */
 export function useFocusNext(opening?: FindControl) {
   const next = useRef<FindControl | null>(opening ?? null);
+  const onPage = useRef(true);
   const [, renderAgain] = useReducer((renders: number) => renders + 1, 0);
 
-  // After every render: the control may come with a later one than the press's.
-  useEffect(() => {
+  const look = useCallback(() => {
     const control = next.current?.();
     if (!control || control.matches(":disabled")) return;
     next.current = null;
-    if (focusLost()) control.focus();
-  });
-
-  return useCallback((find: FindControl) => {
-    next.current = find;
-    renderAgain();
+    awaited.delete(next);
+    if (focusLost(dialogOf(control))) control.focus();
   }, []);
+
+  // After every render: the control may come with a later one than the press's.
+  useEffect(look);
+  useEffect(() => {
+    onPage.current = true;
+    if (next.current) awaited.add(next);
+    return () => {
+      onPage.current = false;
+      look();
+      awaited.delete(next);
+    };
+  }, [look]);
+
+  return useCallback(
+    (find: FindControl) => {
+      next.current = find;
+      if (!onPage.current) return look();
+      awaited.add(next);
+      renderAgain();
+    },
+    [look],
+  );
 }
 
 /** The `data-row-button` of the row now at `index` in `list`, or of the last
@@ -50,4 +97,52 @@ export function rowButton(
 ): HTMLElement | undefined {
   const buttons = list?.querySelectorAll<HTMLElement>("[data-row-button]");
   return buttons?.[Math.min(index, buttons.length - 1)];
+}
+
+const CONTROLS =
+  "a[href], button, input, select, textarea, [tabindex], [contenteditable=true]";
+
+/** Whether an element is drawn. jsdom has no layout, so there everything is. */
+export function isDrawn(element: Element): boolean {
+  return element.checkVisibility?.({ visibilityProperty: true }) ?? true;
+}
+
+/** Whether Tab stops at a control: it is drawn, on, and not behind a dialog. */
+export function isTabStop(control: HTMLElement): boolean {
+  return (
+    control.tabIndex >= 0 &&
+    !control.matches(":disabled") &&
+    !control.closest("[aria-hidden=true], [inert]") &&
+    isDrawn(control)
+  );
+}
+
+function controlsIn(root: ParentNode): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(CONTROLS)];
+}
+
+/** The first control in `root` that Tab stops at. */
+export function firstControl(
+  root: ParentNode | null | undefined,
+): HTMLElement | undefined {
+  return root ? controlsIn(root).find(isTabStop) : undefined;
+}
+
+/** Finds where Tab goes from `button`'s place once it has gone or is off: what
+ *  follows it on the page, else what came before it. Nothing once another page
+ *  is open, which starts at its own top. Call it while the button is still
+ *  there. */
+export function controlAfter(button: HTMLElement): FindControl {
+  const page = window.location.pathname;
+  const controls = controlsIn(document);
+  const before = controls.slice(0, controls.indexOf(button)).reverse();
+  return () => {
+    if (window.location.pathname !== page) return null;
+    const previous = before.find(
+      (control) => control.isConnected && isTabStop(control),
+    );
+    const now = controlsIn(document);
+    const from = previous ? now.indexOf(previous) + 1 : 0;
+    return now.slice(from).find(isTabStop) ?? previous;
+  };
 }

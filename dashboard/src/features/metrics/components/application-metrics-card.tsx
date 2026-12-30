@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Card,
@@ -8,6 +8,7 @@ import {
 } from "@/common/components/ui/card.tsx";
 import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs.tsx";
 import { ChevronDown } from "lucide-react";
+import { ClearFilters } from "@/common/components/clear-filters";
 import { Button } from "@/common/components/ui/button";
 import { instanceSlugId } from "@/common/lib/instance-slug";
 import {
@@ -230,6 +231,7 @@ export function ApplicationMetricsCard({
     }
     return new Set([...liveInstances, ...fromSeries]);
   }, [liveInstances, inventorySeries]);
+  const instancesRef = useRef<HTMLButtonElement>(null);
   const instanceChoices = useMemo(
     () =>
       Array.from(new Set([...availableInstances, ...selectedInstances])).sort(),
@@ -307,6 +309,7 @@ export function ApplicationMetricsCard({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
+                    ref={instancesRef}
                     variant="outline"
                     size="sm"
                     className="h-9 max-w-[16rem] min-w-[9rem] justify-between gap-2 font-normal"
@@ -349,13 +352,14 @@ export function ApplicationMetricsCard({
                 </DropdownMenuContent>
               </DropdownMenu>
               {hasSelection ? (
-                <button
-                  type="button"
-                  onClick={() => setSelectedInstances([])}
-                  className="h-9 shrink-0 rounded-md px-2 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                <ClearFilters
+                  variant="link"
+                  className="h-9 px-2 text-xs font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                  first={() => instancesRef.current}
+                  onClear={() => setSelectedInstances([])}
                 >
                   {t("metrics.instanceShowAll")}
-                </button>
+                </ClearFilters>
               ) : null}
             </span>
           ) : runsInstances && inventoryLoading ? (

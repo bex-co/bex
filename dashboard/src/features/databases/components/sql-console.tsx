@@ -20,6 +20,7 @@ import {
 } from "@/common/components/ui/table";
 import { Textarea } from "@/common/components/ui/textarea";
 import { useAccountId } from "@/common/hooks/use-account-id";
+import { useStepFocus } from "@/common/hooks/use-step-focus";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   readAccountRecord,
@@ -71,6 +72,7 @@ export function SQLConsole({
     readHistory(id, account),
   );
   const [page, setPage] = useState(0);
+  const [steps, step] = useStepFocus();
   const [pendingWrite, setPendingWrite] = useState<string | null>(null);
 
   const pageCount = Math.max(
@@ -250,11 +252,14 @@ export function SQLConsole({
               ) : null}
 
               {pageCount > 1 ? (
-                <div className="flex items-center justify-end gap-2">
+                <div
+                  ref={steps}
+                  className="flex items-center justify-end gap-2"
+                >
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => setPage((value) => Math.max(0, value - 1))}
+                    onClick={() => step(() => setPage(Math.max(0, page - 1)))}
                     disabled={page === 0}
                   >
                     {t("databases.sqlPrevious")}
@@ -269,7 +274,7 @@ export function SQLConsole({
                     variant="outline"
                     size="sm"
                     onClick={() =>
-                      setPage((value) => Math.min(pageCount - 1, value + 1))
+                      step(() => setPage(Math.min(pageCount - 1, page + 1)))
                     }
                     disabled={page >= pageCount - 1}
                   >

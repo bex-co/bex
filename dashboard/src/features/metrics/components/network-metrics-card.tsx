@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
-import { Button } from "@/common/components/ui/button";
+import { ClearFilters } from "@/common/components/clear-filters";
 import {
   Card,
   CardContent,
@@ -42,6 +42,7 @@ import { MetricsMultiSelect } from "@/features/metrics/components/metrics-multi-
 import { ProPlanLock } from "@/features/metrics/components/pro-plan-lock";
 import { formatStatusCode } from "@/features/metrics/lib/status-code";
 import { OutboundBandwidth } from "@/features/metrics/components/outbound-bandwidth";
+import { firstControl } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/context";
 import { proFeaturesPlan } from "@/features/workspaces/types";
@@ -216,6 +217,7 @@ export function NetworkMetricsCard({
       : undefined;
   const filtered =
     statusCodes.length > 0 || hosts.length > 0 || paths.length > 0;
+  const filters = useRef<HTMLDivElement>(null);
   const resetFilters = () => {
     setStatusCodes([]);
     setHosts([]);
@@ -319,7 +321,7 @@ export function NetworkMetricsCard({
         {servesRequests && (
           // One left-aligned row from the card's content edge, wrapping on a
           // phone. Render's Reset shows while any filter is set.
-          <div className="flex flex-wrap items-center gap-2">
+          <div ref={filters} className="flex flex-wrap items-center gap-2">
             <MetricsMultiSelect
               mono
               label={t("metrics.statusCode")}
@@ -385,10 +387,14 @@ export function NetworkMetricsCard({
               )}
             </ProPlanLock>
             {filtered && (
-              <Button variant="ghost" size="sm" onClick={resetFilters}>
+              <ClearFilters
+                variant="ghost"
+                first={() => firstControl(filters.current)}
+                onClear={resetFilters}
+              >
                 {t("metrics.filtersReset")}
                 <RotateCcw />
-              </Button>
+              </ClearFilters>
             )}
           </div>
         )}

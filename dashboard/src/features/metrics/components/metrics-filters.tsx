@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import { PanelRight } from "lucide-react";
 import { Button } from "@/common/components/ui/button.tsx";
 import { EventsPicker } from "@/features/metrics/components/events-picker";
@@ -22,6 +23,8 @@ interface MetricsFiltersProps {
   onRangeChange: (range: RangeSelection) => void;
   /** Omitted for a cron job, whose Render page has no event timeline. */
   events?: MetricsEventControls;
+  /** The event picker's button. */
+  eventsRef?: Ref<HTMLButtonElement>;
   /** The ranges offered, the full ladder unless the page is bandwidth-only
    *  (`BANDWIDTH_ONLY_RANGE_PRESETS`, w4/766). */
   presets?: RangePreset[];
@@ -46,6 +49,7 @@ export function MetricsFilters({
   range,
   onRangeChange,
   events,
+  eventsRef,
   presets,
   logsPath,
 }: MetricsFiltersProps) {
@@ -83,6 +87,7 @@ export function MetricsFilters({
             onChange={events.onPickedTypesChange}
             groupLabel={(group) => t(`metrics.serviceEventGroup.${group}`)}
             label={t("metrics.eventsFilterLabel")}
+            triggerRef={eventsRef}
           />
 
           <Button

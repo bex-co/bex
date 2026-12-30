@@ -1,5 +1,6 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
+import { ClearFilters } from "@/common/components/clear-filters";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -17,6 +18,7 @@ import {
 } from "@/common/components/ui/select";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { EmptyState } from "@/common/components/empty-state";
+import { firstControl } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { graphQLErrorCodes } from "@/common/lib/graphql-error";
 import type { en } from "@/i18n";
@@ -393,6 +395,7 @@ export function ProjectMetricsView({ scope }: ProjectMetricsViewProps) {
     ),
   };
 
+  const toolbar = useRef<HTMLDivElement>(null);
   const reset = () => setChoices(DEFAULT_PROJECT_METRICS_CHOICES);
   const backToProject = (
     // A Button-slotted link, so the touch region sizes it.
@@ -403,9 +406,9 @@ export function ProjectMetricsView({ scope }: ProjectMetricsViewProps) {
     </Button>
   );
   const resetFilters = (
-    <Button variant="outline" size="sm" onClick={reset}>
+    <ClearFilters first={() => firstControl(toolbar.current)} onClear={reset}>
       {t("metrics.projectResetFilters")}
-    </Button>
+    </ClearFilters>
   );
 
   // A project with nothing to chart draws no toolbar, as Render's page draws
@@ -467,7 +470,7 @@ export function ProjectMetricsView({ scope }: ProjectMetricsViewProps) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-3">
+      <div ref={toolbar} className="flex flex-wrap items-center gap-3">
         <RangeSelect
           range={choices.range}
           onRangeChange={(range) => choose({ range })}

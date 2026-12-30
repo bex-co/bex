@@ -57,6 +57,21 @@ const RESTRICTED_SYNTAX = [
     message:
       "This button goes once the search is empty and leaves the keyboard on no element: focus the search box in the same handler. SearchField's own clear button does.",
   },
+  // Both buttons go, or turn off, with their own press, and leave the keyboard
+  // on no element (w3-routine/343). This reads the handler's name for the one
+  // and the button's text for the other.
+  {
+    selector:
+      "JSXAttribute[name.name='onClick'] Identifier[name=/^(on)?(load|fetch)(More|Older|Earlier)$/i]",
+    message:
+      "Use LoadMore (@/common/components/load-more): it takes the keyboard to the first row that came, where a button of the list's own leaves it on no element.",
+  },
+  {
+    selector:
+      "JSXElement[openingElement.name.name=/^button$/i] > JSXExpressionContainer > CallExpression[callee.name='t'][arguments.0.value=/((clear|reset)Filters|filters(Clear|Reset)|(filter|instance)ShowAll)$/i]",
+    message:
+      "Use ClearFilters (@/common/components/clear-filters): it takes the keyboard to the first filter control, where a plain button leaves it on no element.",
+  },
   // A date with no locale, or the browser's (undefined, [] or "default").
   {
     selector:
