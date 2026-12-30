@@ -343,8 +343,7 @@ func waitingCronPod(image, reason, msg string, created time.Time, pullSecret str
 }
 
 // w35/m932: permanent pull failures fail after ImagePullGrace (immediately for
-// InvalidImageName), CreateContainerConfigError and CreateContainerError fail
-// after ImagePullGrace,
+// InvalidImageName), CreateContainerConfigError fails after ImagePullGrace,
 // transient pull failures retry until cronRunTransientPullTimeout, and
 // non-pull Waiting states (e.g. ContainerCreating / unschedulable) never fail.
 func TestCronPodPullFailureClassification(t *testing.T) {
@@ -404,18 +403,6 @@ func TestCronPodPullFailureTransientAndConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("CreateContainerError waits through pull grace then fails", func(t *testing.T) {
-		pod := waitingCronPod(img, createContainerError, "Failed to create containerd container: unknown user app", created, "")
-		early := r.cronPodPullFailure(context.Background(), pod, "", created.Add(30*time.Second))
-		if early.failed || early.requeueAfter != predeploy.ImagePullGrace-30*time.Second {
-			t.Fatalf("before grace = %+v, want retry after remaining grace", early)
-		}
-		got := r.cronPodPullFailure(context.Background(), pod, "", created.Add(predeploy.ImagePullGrace))
-		if !got.failed || !strings.Contains(got.message, "could not be created") || !strings.Contains(got.message, "USER") || got.image != img {
-			t.Fatalf("at grace = %+v, want container-create failure", got)
-		}
-	})
-
 	t.Run("an error that may pass keeps retrying past pull grace until transient bound", func(t *testing.T) {
 		host := appv1alpha1.DeployReasonParam{Name: "host", Value: "docker.io"}
 		image := appv1alpha1.DeployReasonParam{Name: "image", Value: img}
@@ -455,6 +442,57 @@ func TestCronPodPullFailureTransientAndConfig(t *testing.T) {
 			t.Fatalf("unschedulable = %+v, want untouched", got)
 		}
 	})
+}
+
+// A run whose container the runtime cannot create ends 10 minutes after its pod
+// was scheduled. The kubelet's next try may pass, as one does on a new node
+// that has no seccomp profile yet, and that pod had waited minutes for the
+// node: neither the wait nor the 90-second pull grace may end its run.
+func TestCronPodContainerCreateFailure(t *testing.T) {
+	r := &AppReconciler{Client: fake.NewClientBuilder().WithScheme(wakeScheme()).Build(), Registry: "zot.bex-registry.svc:5000"}
+	const img = "docker.io/acme/nightly:v1"
+	created := time.Date(2026, 12, 30, 8, 0, 0, 0, time.UTC)
+	scheduled := created.Add(6 * time.Minute)
+	for _, tc := range []struct {
+		name      string
+		condition corev1.ConditionStatus
+		state     *corev1.ContainerState
+		at        time.Time
+		want      time.Duration
+		failed    bool
+	}{
+		{name: "first try on a new node", condition: corev1.ConditionTrue, at: scheduled.Add(5 * time.Second), want: cronRunTransientPullTimeout - 5*time.Second},
+		{name: "past the pull grace", condition: corev1.ConditionTrue, at: scheduled.Add(predeploy.ImagePullGrace), want: cronRunTransientPullTimeout - predeploy.ImagePullGrace},
+		{name: "a second before the bound", condition: corev1.ConditionTrue, at: scheduled.Add(cronRunTransientPullTimeout - time.Second), want: time.Second},
+		{name: "at the bound", condition: corev1.ConditionTrue, at: scheduled.Add(cronRunTransientPullTimeout), failed: true},
+		{name: "not known to be scheduled", condition: corev1.ConditionFalse, at: scheduled.Add(time.Hour)},
+		{name: "running", condition: corev1.ConditionTrue, at: scheduled.Add(time.Hour),
+			state: &corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(scheduled)}}},
+		{name: "ended", condition: corev1.ConditionTrue, at: scheduled.Add(time.Hour),
+			state: &corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "StartError", ExitCode: 128}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := waitingCronPod(img, createContainerError,
+				`failed to create containerd container: cannot load seccomp profile "/var/lib/kubelet/seccomp/x.json"`, created, "")
+			pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: tc.condition, LastTransitionTime: metav1.NewTime(scheduled)}}
+			if tc.state != nil {
+				pod.Status.ContainerStatuses[0].State = *tc.state
+			}
+			got := r.cronPodPullFailure(t.Context(), pod, "", tc.at)
+			if got.failed != tc.failed || got.requeueAfter != tc.want {
+				t.Fatalf("got %+v, want failed %v, requeue %v", got, tc.failed, tc.want)
+			}
+			if !tc.failed {
+				return
+			}
+			if !strings.Contains(got.message, "The image was pulled") || !strings.Contains(got.message, uncreatedContainerAdvice) || got.image != img {
+				t.Errorf("failure = %+v, want the cause, what to check and the image", got)
+			}
+			if strings.Contains(got.message, "kubelet") || strings.Contains(got.message, "containerd") {
+				t.Errorf("message %q carries the node's own text", got.message)
+			}
+		})
+	}
 }
 
 // w35/m932: a scheduled run whose Pod is stuck in ImagePullBackOff past the

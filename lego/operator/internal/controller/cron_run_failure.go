@@ -30,6 +30,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/predeploy"
@@ -38,8 +39,9 @@ import (
 
 // cronRunTransientPullTimeout bounds how long a cron run's Pod may keep
 // retrying a transient registry error (429 rate limit, 5xx, network timeout,
-// or bare backoff) before the run fails with CronRunReasonImagePullFailed
-// instead of hanging until the 12-hour execution deadline (w35/m932). Render
+// or bare backoff), or a container the runtime cannot create, before the run
+// fails with CronRunReasonImagePullFailed instead of
+// hanging until the 12-hour execution deadline (w35/m932). Render
 // retries throttled pulls without publishing a bound; 10 minutes gives
 // transient blips room to clear while freeing the next scheduled slot.
 const cronRunTransientPullTimeout = 10 * time.Minute
@@ -127,9 +129,9 @@ func observeCronRunContainerStartFromPods(run *appv1alpha1.CronRun, pods []corev
 // checkCronPodsPullFailure inspects a Job's active Pods for a permanent
 // image-pull failure (past predeploy.ImagePullGrace, or immediate for
 // InvalidImageName), an unresolved container configuration
-// (CreateContainerConfigError past predeploy.ImagePullGrace), a container
-// the runtime cannot create (CreateContainerError past the same grace, as a
-// one-off job's pod is failed for it), or a transient
+// (CreateContainerConfigError past predeploy.ImagePullGrace), a container the
+// runtime still cannot create cronRunTransientPullTimeout after its Pod was
+// scheduled (CreateContainerError), or a transient
 // pull failure that has exhausted cronRunTransientPullTimeout. Unschedulable
 // Pods waiting for a node pool to scale from zero have no pull/config Waiting
 // state and are never failed here.
@@ -168,23 +170,32 @@ func (r *AppReconciler) cronPodPullFailure(ctx context.Context, pod *corev1.Pod,
 				msg = fmt.Sprintf("image reference is invalid: %s: %s", image, w.Message)
 			}
 			return cronPullCheck{failed: true, message: truncateCronFailureMessage(msg), image: image}
-		case createContainerConfigError, createContainerError:
+		case createContainerConfigError:
 			if created.IsZero() {
 				return cronPullCheck{}
 			}
 			if rem := created.Add(predeploy.ImagePullGrace).Sub(now); rem > 0 {
 				return cronPullCheck{requeueAfter: rem}
 			}
-			var msg string
-			if w.Reason == createContainerError {
-				msg = "container could not be created: " + w.Message +
-					" — if the image sets a USER, check that the image has that user."
-			} else {
-				msg = "container configuration cannot be resolved: " + w.Message +
-					" — a referenced Secret or ConfigMap must exist in this service's own namespace and carry the referenced key. " +
-					"A linked Postgres or Key Value provides its Secret once the instance is provisioned."
-			}
+			msg := "container configuration cannot be resolved: " + w.Message +
+				" — a referenced Secret or ConfigMap must exist in this service's own namespace and carry the referenced key. " +
+				"A linked Postgres or Key Value provides its Secret once the instance is provisioned."
 			return cronPullCheck{failed: true, message: truncateCronFailureMessage(msg), image: image}
+		case createContainerError:
+			// The kubelet's next try may pass: a container that starts on a new
+			// node before the node has its seccomp profile waits like this for
+			// some seconds. The run gets the bound of a pull that may pass,
+			// from scheduling, so that the wait for that node does not use it up.
+			scheduled := boundAt(pod)
+			if scheduled.IsZero() {
+				return cronPullCheck{}
+			}
+			if rem := scheduled.Add(cronRunTransientPullTimeout).Sub(now); rem > 0 {
+				return cronPullCheck{requeueAfter: rem}
+			}
+			// The runtime's text can name the node's own paths, so it is logged.
+			logf.FromContext(ctx).Info("a cron run's container could not be created", "pod", pod.Name, "image", image, "kubelet", w.Message)
+			return cronPullCheck{failed: true, message: "The image was pulled, but the run's container could not be created. " + uncreatedContainerAdvice + ".", image: image}
 		case "ErrImagePull", imagePullBackOff:
 			if created.IsZero() {
 				return cronPullCheck{}
@@ -207,9 +218,10 @@ func (r *AppReconciler) cronPodPullFailure(ctx context.Context, pod *corev1.Pod,
 }
 
 // reconcileCronJobPullFailure evaluates one owned, unsettled cron Job for a
-// terminal image-pull, container-config or container-create failure, persists the Failed run in
-// App.status.runs before foreground-deleting the Job, and re-issues deletion on
-// recovery if a prior pass crashed between recording and deleting.
+// terminal image-pull, container-config or container-create failure, persists
+// the Failed run in App.status.runs before foreground-deleting the Job, and
+// re-issues deletion on recovery if a prior pass crashed between recording and
+// deleting.
 func (r *AppReconciler) reconcileCronJobPullFailure(
 	ctx context.Context,
 	app *appv1alpha1.App,

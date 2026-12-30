@@ -266,6 +266,36 @@ var _ = Describe("Cron run image pull failure bounds (w35/m932)", func() {
 		finishDelete(job, pod)
 	})
 
+	It("ends a run whose container cannot be created 10 minutes after its pod was scheduled", func() {
+		f := setUp("cron-create-err")
+		job, pod := createScheduledRun(f, "29320030", createContainerError,
+			`failed to create containerd container: unable to find user nosuch: no matching entries in passwd file`)
+		// The pod waited five minutes for its node.
+		scheduled := pod.CreationTimestamp.Add(5 * time.Minute)
+		pod.Status.Conditions = []corev1.PodCondition{{
+			Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(scheduled),
+		}}
+		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+
+		*f.now = scheduled.Add(cronRunTransientPullTimeout - 5*time.Second)
+		res := pass(f)
+		Expect(runsByName(f)[job.Name].Status).To(Equal(appv1alpha1.CronRunRunning))
+		Expect(res.RequeueAfter).To(And(BeNumerically(">", 0), BeNumerically("<=", 5*time.Second)))
+
+		*f.now = scheduled.Add(cronRunTransientPullTimeout)
+		pass(f)
+		run := runsByName(f)[job.Name]
+		Expect(run.Status).To(Equal(appv1alpha1.CronRunFailed))
+		Expect(run.FailureReason).To(Equal(appv1alpha1.CronRunReasonImagePullFailed))
+		Expect(run.FailureMessage).To(ContainSubstring(uncreatedContainerAdvice))
+		Expect(run.ContainerStartedAt).To(BeEmpty())
+		Expect(run.ContainerStartTracked).To(BeTrue(), "a run that never started bills nothing")
+		var live batchv1.Job
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(job), &live)).To(Succeed())
+		Expect(live.DeletionTimestamp.IsZero()).To(BeFalse())
+		finishDelete(job, pod)
+	})
+
 	It("keeps the schedule paused while a pull-failed manual run deletes, then unpauses without replaying it", func() {
 		f := setUp("cron-pull-manual")
 		app := envtestApp(f.nn)
