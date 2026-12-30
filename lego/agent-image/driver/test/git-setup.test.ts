@@ -534,7 +534,8 @@ test("a refused clone is described without its command line or the proxy's addre
   assert.match(refused, /returned error: 403$/);
   await new Promise((resolve) => server.close(resolve));
   const unreachable = await failure();
-  assert.match(unreachable, /connect to the Git proxy port/);
+  // Older curl writes the address as "host port N", newer curl as "host:N".
+  assert.match(unreachable, /connect to the Git proxy( port |:)\d+/);
   for (const said of [refused, unreachable])
     assert.doesNotMatch(said, /127\.0\.0\.1|http|\/git\/|core\.|Command/);
 });
