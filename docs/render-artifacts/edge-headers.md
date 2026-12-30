@@ -871,7 +871,7 @@ A request with two faults gets the answer of the one its fields show first, a ps
 - A `Connection` whose value holds a control byte closes the connection after the empty `400`, which Render keeps: a field that says where a request ends is never read in part ([§ A request the edge cannot read](#a-request-the-edge-cannot-read-w8-routine516), ADR018 edge-headers (20)).
 - A WebSocket's `101`, or the answer of an app that refuses it, reads otherwise ([w8-routine/576](../../.pm/w8-routine/576.md)).
 
-A WebSocket's handshake reaches the app with `X-Forwarded-Proto: https`, as on Render, since [w8-routine/575](../../.pm/w8-routine/575.md); the edge wrote `wss` before, as Traefik does. Render's edge sends `https` whatever the handshake's `Connection`, over HTTP/1.0, and in place of a caller's own `http`, `ws` or `wss` (07:02 UTC on 2026-12-30, `go-httpbin.onrender.com`).
+A WebSocket's handshake reaches the app with `X-Forwarded-Proto: https`, as on Render, since [w8-routine/575](../../.pm/w8-routine/done/575.md) (`079d684edb`, walked on production on 2026-12-30); the edge wrote `wss` before, as Traefik does. Render's edge sends `https` whatever the handshake's `Connection`, over HTTP/1.0, and in place of a caller's own `http`, `ws` or `wss` (07:02 UTC on 2026-12-30, `go-httpbin.onrender.com`).
 
 ### A request's host (w8-routine/573)
 
