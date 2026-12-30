@@ -182,8 +182,92 @@ describe("WebhookDeliveriesCard", () => {
     expect(screen.getByText("Request payload")).toBeInTheDocument();
     expect(screen.getByText('{"type":"build_ended"}')).toBeInTheDocument();
     expect(screen.getByText("upstream unavailable")).toBeInTheDocument();
-    expect(screen.getByText("endpoint answered 502")).toBeInTheDocument();
     expect(screen.getByText(/Next automatic attempt:/)).toBeInTheDocument();
+  });
+
+  // w3-routine/319: a refusal repeated its status as a red English line, and
+  // an answer without a body read as no response at all.
+  it.each<{
+    name: string;
+    attempt: Partial<WebhookDeliveryView>;
+    /** What the response section says; null for no section. */
+    response: string | null;
+    error?: string;
+  }>([
+    {
+      name: "a refusal shows its body and no error",
+      attempt: {},
+      response: "upstream unavailable",
+    },
+    {
+      name: "a refusal without a body has no response section",
+      attempt: { responseBody: "" },
+      response: null,
+    },
+    {
+      name: "a delivered attempt without a body has no response section",
+      attempt: {
+        status: "delivered",
+        statusCode: 204,
+        transportError: "",
+        responseBody: "",
+      },
+      response: null,
+    },
+    {
+      name: "a 2xx whose body broke off says why it failed",
+      attempt: {
+        statusCode: 200,
+        transportError: "read endpoint response: unexpected EOF",
+        responseBody: "par",
+      },
+      response: "par",
+      error: "read endpoint response: unexpected EOF",
+    },
+    {
+      name: "an attempt that got no response says why",
+      attempt: {
+        statusCode: 0,
+        transportError: "dial tcp 203.0.113.9:443: connection refused",
+        responseBody: "",
+      },
+      response: "",
+      error: "dial tcp 203.0.113.9:443: connection refused",
+    },
+    {
+      name: "an attempt not sent yet has no response",
+      attempt: {
+        status: "pending",
+        statusCode: 0,
+        transportError: "",
+        responseBody: "",
+      },
+      response: "No response was recorded.",
+    },
+  ])("opened, $name", async ({ attempt, response, error }) => {
+    useWebhookDeliveries.mockReturnValue({
+      deliveries: [{ ...deliveries[1], ...attempt }],
+      loading: false,
+      loadingMore: false,
+      error: undefined,
+      hasMore: false,
+      loadMore,
+      refresh,
+    });
+    const user = userEvent.setup();
+    render(<WebhookDeliveriesCard endpointId="whk-1" endpointEnabled={true} />);
+    await user.click(
+      screen.getByRole("button", { name: /HTTP|Transport error|Pending/ }),
+    );
+
+    expect(
+      screen.getByRole("region", { name: "Request payload" }),
+    ).toBeInTheDocument();
+    const section = screen.queryByRole("region", { name: "Endpoint response" });
+    expect(section?.textContent ?? null).toBe(
+      response === null ? null : `Endpoint response${response}${error ?? ""}`,
+    );
+    expect(screen.queryByRole("alert")?.textContent).toBe(error);
   });
 
   // w3-routine/318: the evidence was as wide as the table, so a phone cut its

@@ -389,10 +389,16 @@ function DeliveryRow({
   const evidence =
     delivery.requestBody || delivery.responseBody || delivery.transportError;
   const nextAttemptAt = useLocalDateTime(delivery.nextAttemptAt);
+  const answered = delivery.statusCode > 0;
+  // An answer outside 2xx is stored with an error that only repeats its status.
+  // A 2xx that still failed (its body broke off) has no other cause to show.
+  const refused =
+    answered && (delivery.statusCode < 200 || delivery.statusCode > 299);
+  const shownError = refused ? "" : delivery.transportError;
   let resultSummary = t("webhooks.noResponseEvidence");
   if (delivery.status === "pending") {
     resultSummary = t("webhooks.status.pending");
-  } else if (delivery.statusCode > 0) {
+  } else if (answered) {
     resultSummary = t("webhooks.httpStatus", { status: delivery.statusCode });
   } else if (delivery.transportError) {
     // A destination bex refuses to dial is not a flaky network: say so in the
@@ -512,12 +518,16 @@ function DeliveryRow({
             body={delivery.requestBody}
             empty={t("webhooks.noRequestEvidence")}
           />
-          <EvidencePanel
-            title={t("webhooks.endpointResponse")}
-            body={delivery.responseBody}
-            error={delivery.transportError}
-            empty={t("webhooks.noResponseEvidence")}
-          />
+          {/* As on Render, an answer without a body has no response section:
+              the row already gives its status. */}
+          {answered && !delivery.responseBody && !shownError ? null : (
+            <EvidencePanel
+              title={t("webhooks.endpointResponse")}
+              body={delivery.responseBody}
+              error={shownError}
+              empty={t("webhooks.noResponseEvidence")}
+            />
+          )}
           <div className="text-muted-foreground space-y-1 text-xs @2xl:col-span-2">
             <p>
               {t("webhooks.attemptIdentity", {
@@ -560,7 +570,10 @@ function EvidencePanel({
   empty: string;
 }) {
   return (
-    <section className="space-y-2" aria-label={title}>
+    <section
+      className="space-y-2 @2xl:only-of-type:col-span-2"
+      aria-label={title}
+    >
       <h3 className="text-sm font-medium">{title}</h3>
       {body ? (
         <pre className="bg-muted max-h-64 overflow-auto rounded-md p-3 text-xs whitespace-pre-wrap break-words">
