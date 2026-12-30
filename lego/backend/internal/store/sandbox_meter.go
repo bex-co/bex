@@ -77,12 +77,30 @@ type SandboxMeterObservation struct {
 	// is dated as early as the answer can be from (sandbox.Meter.ObserveRead),
 	// so the sample of a verb that finished meanwhile is the newer one.
 	ObservedAt time.Time
+	// ReachedAt is when OpenSandbox says the sandbox reached Phase, in whole
+	// seconds, in a phase it answered; zero when it does not say.
+	ReachedAt time.Time
 }
 
 // retainsImage reports whether a phase holds a suspend image the storage meter
 // charges for. `suspending` is neutral: the image is not committed yet (or, on
 // the way back, the sandbox has not resumed).
 func retainsImage(phase string) bool { return phase == "suspended" || phase == "suspending" }
+
+// suspendBeginLimit is how long an accepted suspend may take to begin. After it
+// the suspend has failed, and a sandbox that still runs is metered again.
+const suspendBeginLimit = 5 * time.Minute
+
+// suspendNotBegun reports whether OpenSandbox answered `running` for a sandbox
+// whose meter a suspend has closed only because its controller has not acted on
+// the suspend yet: it says the sandbox has been running since before then. That
+// is under 0.1 s, or as long as no controller runs (w6/537). A sandbox that a
+// failed suspend or a resume brought back has been running since after.
+func suspendNotBegun(prior sandboxMeterState, obs SandboxMeterObservation) bool {
+	return obs.Read && obs.Phase == "running" && retainsImage(prior.phase) &&
+		!obs.ReachedAt.IsZero() && !obs.ReachedAt.After(prior.observedAt) &&
+		obs.ObservedAt.Before(prior.observedAt.Add(suspendBeginLimit))
+}
 
 // syncSandboxStorage drives the storage object from a phase transition, inside
 // the cursor's transaction: a `suspended` OpenSandbox answered opens it
@@ -186,9 +204,10 @@ func sandboxCreateEnded(ctx context.Context, tx pgx.Tx, workspaceID, sandboxID s
 // whose previous phase was running is charged; creating/resuming/suspended/
 // errored/terminated intervals are zero. Replaying or racing an older sample is
 // a no-op, which is the restart/retry no-double-count guarantee, and so is the
-// Start of a sandbox sampled since it started. A sample of a sandbox a terminate
-// ended during its create answers ErrSandboxCreateEnded; the record that says so
-// is read only until the sandbox has been seen running.
+// Start of a sandbox sampled since it started, or a `running` read of one whose
+// suspend has not begun. A sample of a sandbox a terminate ended during its
+// create answers ErrSandboxCreateEnded; the record that says so is read only
+// until the sandbox has been seen running.
 func (s *PGStore) ObserveSandboxMeter(ctx context.Context, obs SandboxMeterObservation) error {
 	if obs.WorkspaceID == "" || obs.SandboxID == "" || obs.Phase == "" || obs.WeightMilli <= 0 || obs.WeightMilli > 1_000_000 ||
 		obs.MemoryMiB < 0 || obs.MemoryMiB > 1_000_000 || obs.ObservedAt.IsZero() {
@@ -210,7 +229,7 @@ func (s *PGStore) ObserveSandboxMeter(ctx context.Context, obs SandboxMeterObser
 	if err != nil {
 		return err
 	}
-	if obs.Start && found && prior.phase != "creating" {
+	if found && (obs.Start && prior.phase != "creating" || suspendNotBegun(prior, obs)) {
 		return nil
 	}
 	ended := false

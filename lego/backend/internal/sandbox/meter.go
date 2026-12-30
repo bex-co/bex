@@ -304,6 +304,9 @@ func (m *Meter) ObserveRead(ctx context.Context, raw osSandbox, asked time.Time)
 func (m *Meter) readObservation(raw osSandbox, asked time.Time) (store.SandboxMeterObservation, bool) {
 	obs, ok := meterObservation(raw, readAt(raw, asked, m.now()))
 	obs.Read = true
+	if reached := raw.transitionAt(); reached != nil {
+		obs.ReachedAt = *reached
+	}
 	return obs, ok
 }
 

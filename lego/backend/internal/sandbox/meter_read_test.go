@@ -251,6 +251,100 @@ func TestASlowListMetersWhatChangedMeanwhile(t *testing.T) {
 	})
 }
 
+// OpenSandbox accepts a suspend and its controller begins it a moment later.
+// What reads the sandbox running in between charges it for no time after the
+// suspend, however long that takes (w6/537).
+func TestAReadBeforeASuspendBeginsChargesNothing(t *testing.T) {
+	const ran = 10 * time.Second
+	// unbegun is a sandbox suspended by suspend that OpenSandbox still answers
+	// running, and its meter then.
+	unbegun := func(t *testing.T, suspend func(*readFixture, *testing.T, Sandbox)) (*readFixture, Sandbox, metered) {
+		t.Helper()
+		f := newReadFixture(t)
+		sb := f.mustCreate(t, "")
+		f.moves(sb.ID, "Running")
+		started := f.now
+		f.pass(ran)
+		suspend(f, t, sb)
+		f.os.set(f.os.idOf(sb.ID), func(b *fakeBox) { b.state, b.next = "Running", "" })
+		stopped := metered{phase: f.metered(t, sb.ID).phase, charged: f.now.Sub(started)}
+		f.want(t, "once suspended", sb.ID, stopped)
+		return f, sb, stopped
+	}
+	byCaller := func(f *readFixture, t *testing.T, sb Sandbox) { f.suspend(t, sb) }
+	byPlatform := func(f *readFixture, t *testing.T, sb Sandbox) { // the idle sweep's sample
+		raw := f.os.view(f.os.idOf(sb.ID), new(f.os.box(f.os.idOf(sb.ID))))
+		raw.Status.State = string(StatusSuspending)
+		f.svc.Meter.Observe(context.Background(), raw)
+	}
+
+	for name, suspend := range map[string]func(*readFixture, *testing.T, Sandbox){"a caller": byCaller, "the platform": byPlatform} {
+		t.Run("suspended by "+name, func(t *testing.T) {
+			f, sb, stopped := unbegun(t, suspend)
+			f.pass(20 * time.Millisecond)
+			if _, got, body := f.getSandbox(t, "id-a", sb.ID); got.Status != StatusRunning {
+				t.Fatalf("GET before the suspend begins = %s, want running", body)
+			}
+			f.want(t, "after the lookup", sb.ID, stopped)
+			for range 3 {
+				f.pass(MeterInterval)
+				f.poll()
+				f.want(t, "after a poll", sb.ID, stopped)
+			}
+			f.moves(sb.ID, "Paused")
+			f.poll()
+			f.want(t, "once OpenSandbox has it suspended", sb.ID, metered{phase: "suspended", charged: stopped.charged})
+		})
+	}
+
+	// back is that the sandbox is metered from now: to the provider's second.
+	back := func(t *testing.T, f *readFixture, sb Sandbox, stopped metered) {
+		t.Helper()
+		f.want(t, "once it is back", sb.ID, metered{phase: "running", charged: stopped.charged, open: true})
+		f.pass(MeterInterval)
+		f.poll()
+		f.want(t, "after the next poll", sb.ID, metered{phase: "running", charged: stopped.charged + MeterInterval, open: true})
+	}
+	t.Run("the suspend fails", func(t *testing.T) {
+		f, sb, stopped := unbegun(t, byCaller)
+		f.poll()
+		f.pass(2 * time.Second)
+		f.moves(sb.ID, "Running")
+		f.os.set(f.os.idOf(sb.ID), func(b *fakeBox) { b.reason = osReasonPauseFailed })
+		f.poll()
+		back(t, f, sb, stopped)
+	})
+	t.Run("the suspend never begins", func(t *testing.T) {
+		f, sb, stopped := unbegun(t, byCaller)
+		f.pass(5*time.Minute - time.Second)
+		f.poll()
+		f.want(t, "after nearly 5 minutes", sb.ID, stopped)
+		f.pass(time.Second)
+		f.poll()
+		back(t, f, sb, stopped)
+	})
+	t.Run("OpenSandbox does not say since when it runs", func(t *testing.T) {
+		f, sb, stopped := unbegun(t, byCaller)
+		f.os.set(f.os.idOf(sb.ID), func(b *fakeBox) { b.transitioned = nil })
+		f.pass(20 * time.Millisecond)
+		f.poll()
+		back(t, f, sb, stopped)
+	})
+	// The provider's second can be before the resume's own sample.
+	t.Run("resumed", func(t *testing.T) {
+		f, sb, stopped := unbegun(t, byCaller)
+		f.moves(sb.ID, "Paused")
+		f.pass(1500 * time.Millisecond)
+		if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/resume?ownerId="+f.ws, ""); code != http.StatusNoContent {
+			t.Fatalf("resume = %d %s", code, body)
+		}
+		f.moves(sb.ID, "Running")
+		f.pass(20 * time.Millisecond)
+		f.poll()
+		back(t, f, sb, stopped)
+	})
+}
+
 // Two replicas poll the same sandboxes, and one's clock is ahead. No second is
 // charged twice, and what a sandbox is charged is off by that much at most.
 func TestReplicasWhoseClocksDifferChargeASandboxOnce(t *testing.T) {
