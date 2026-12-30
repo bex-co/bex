@@ -366,7 +366,9 @@ export function RoutesEditor({
               <TableHead>{t("services.routeSource")}</TableHead>
               <TableHead>{t("services.routeDestination")}</TableHead>
               <TableHead className="w-32">{t("services.routeType")}</TableHead>
-              <TableHead className="w-28" />
+              <TableHead className="w-28">
+                <span className="sr-only">{t("services.routeControls")}</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -588,7 +590,9 @@ export function HeadersEditor({
               <TableHead className="w-40">{t("services.headerPath")}</TableHead>
               <TableHead>{t("services.headerName")}</TableHead>
               <TableHead>{t("services.headerValue")}</TableHead>
-              <TableHead className="w-10" />
+              <TableHead className="w-10">
+                <span className="sr-only">{t("common.colActions")}</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

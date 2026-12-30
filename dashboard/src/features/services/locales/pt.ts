@@ -1151,6 +1151,7 @@ const ptServices: Record<string, string> = {
   "services.routeTypeAria": "Ação da regra {n}",
   "services.routeSourceAria": "Origem da regra {n}",
   "services.routeDestinationAria": "Destino da regra {n}",
+  "services.routeControls": "Mover ou remover",
   "services.routeMoveUp": "Mover regra {n} para cima",
   "services.routeMoveDown": "Mover regra {n} para baixo",
   "services.routeRemove": "Remover regra {n}",

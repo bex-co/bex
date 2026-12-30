@@ -5,6 +5,7 @@ import { ReservedText } from "@/common/components/reserved-skeleton";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
+import { INLINE_LINK_CLASS } from "@/common/lib/inline-link";
 import { createLocalSetting } from "@/features/logs/lib/local-setting";
 
 /**
@@ -93,7 +94,7 @@ export function MetricsStreamFooter() {
   return (
     <p className="text-center text-sm text-muted-foreground">
       {t("metrics.streamPrompt")}{" "}
-      <IntegrationsLink className="text-primary underline-offset-2 hover:underline" />
+      <IntegrationsLink className={INLINE_LINK_CLASS} />
     </p>
   );
 }

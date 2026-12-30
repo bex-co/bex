@@ -17,6 +17,7 @@ import {
 } from "@/common/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { INLINE_LINK_CLASS } from "@/common/lib/inline-link";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { LOG_STREAMS_DOCS } from "@/features/observability/lib/log-stream-anchors";
@@ -110,7 +111,7 @@ export function LogStreamSection({
             href={LOG_STREAMS_DOCS}
             target="_blank"
             rel="noreferrer"
-            className="text-primary hover:underline"
+            className={INLINE_LINK_CLASS}
           >
             {t("observability.learnMore")}
           </a>

@@ -13,6 +13,7 @@ import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { INLINE_LINK_CLASS } from "@/common/lib/inline-link";
 import { logEndpointError } from "@/features/observability/lib/endpoint";
 import { LOG_STREAM_TOKENS_DOCS } from "@/features/observability/lib/log-stream-anchors";
 import {
@@ -136,7 +137,7 @@ export function DefaultDestinationDialog({
                 href={LOG_STREAM_TOKENS_DOCS}
                 target="_blank"
                 rel="noreferrer"
-                className="text-primary hover:underline"
+                className={INLINE_LINK_CLASS}
               >
                 {t("observability.docsLink")}
               </a>

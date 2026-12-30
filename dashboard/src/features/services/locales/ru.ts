@@ -1127,6 +1127,7 @@ const ruServices: Record<string, string> = {
   "services.routeTypeAria": "Действие правила {n}",
   "services.routeSourceAria": "Источник правила {n}",
   "services.routeDestinationAria": "Назначение правила {n}",
+  "services.routeControls": "Переместить или удалить",
   "services.routeMoveUp": "Переместить правило {n} выше",
   "services.routeMoveDown": "Переместить правило {n} ниже",
   "services.routeRemove": "Удалить правило {n}",

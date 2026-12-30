@@ -20,6 +20,7 @@ import { PanelCenteredState } from "@/common/components/panel-states";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isForbiddenError } from "@/common/lib/graphql-error";
+import { INLINE_LINK_CLASS } from "@/common/lib/inline-link";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { MetricsStreamDialog } from "@/features/observability/components/metrics-stream-dialog";
@@ -71,7 +72,7 @@ export function MetricsStreamPanel() {
             href={METRICS_STREAMS_DOCS}
             target="_blank"
             rel="noreferrer"
-            className="text-primary hover:underline"
+            className={INLINE_LINK_CLASS}
           >
             {t("observability.learnMore")}
           </a>
@@ -176,7 +177,7 @@ export function MetricsStreamPanel() {
             role="status"
           >
             {t("observability.metricsNeedPro")}{" "}
-            <Link to="/billing" className="text-primary underline">
+            <Link to="/billing" className={INLINE_LINK_CLASS}>
               {t("observability.metricsUpgrade")}
             </Link>
           </p>

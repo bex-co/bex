@@ -82,6 +82,8 @@ describe("DatastoreLogStreamSections", () => {
       "https://bex.co/docs/platform/log-streams",
     );
     expect(link).toHaveAttribute("target", "_blank");
+    // Not by colour alone inside its sentence (w3-routine/322).
+    expect(link).toHaveClass("underline");
   });
 
   it("sets a Key Value's redirect under its own id", async () => {

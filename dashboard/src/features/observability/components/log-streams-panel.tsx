@@ -45,6 +45,7 @@ import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-nav
 import { usePagination } from "@/common/hooks/use-pagination";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isForbiddenError } from "@/common/lib/graphql-error";
+import { INLINE_LINK_CLASS } from "@/common/lib/inline-link";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
@@ -117,7 +118,7 @@ export function LogStreamsPanel() {
             href={LOG_STREAMS_DOCS}
             target="_blank"
             rel="noreferrer"
-            className="text-primary hover:underline"
+            className={INLINE_LINK_CLASS}
           >
             {t("observability.learnMore")}
           </a>

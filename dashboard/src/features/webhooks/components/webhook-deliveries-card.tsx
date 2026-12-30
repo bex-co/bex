@@ -159,11 +159,15 @@ export function WebhookDeliveriesCard({
           onValueChange={(v) => setFilter(v as DeliveryFilter)}
         >
           <TabsList>
-            <TabsTrigger value="all">{t("webhooks.filterAll")}</TabsTrigger>
-            <TabsTrigger value="successful">
+            {/* The tabs filter the list below and own no panel (an
+                aria-controls to a missing id is invalid ARIA). */}
+            <TabsTrigger value="all" aria-controls={undefined}>
+              {t("webhooks.filterAll")}
+            </TabsTrigger>
+            <TabsTrigger value="successful" aria-controls={undefined}>
               {t("webhooks.filterSuccessful")}
             </TabsTrigger>
-            <TabsTrigger value="failed">
+            <TabsTrigger value="failed" aria-controls={undefined}>
               {t("webhooks.filterFailed")}
             </TabsTrigger>
           </TabsList>

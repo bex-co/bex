@@ -1,8 +1,9 @@
-import { act, Suspense } from "react";
+import { act, Suspense, type ReactNode } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -11,7 +12,10 @@ import {
   createRouter,
   Outlet,
 } from "@tanstack/react-router";
-import { SidebarProvider } from "@/common/components/ui/sidebar.tsx";
+import {
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/common/components/ui/sidebar.tsx";
 import { DashboardSidebar } from "../dashboard-sidebar";
 import {
   AGENT_SESSIONS_RAIL,
@@ -96,11 +100,17 @@ vi.mock("@/features/projects/hooks/use-saved-searches", () => ({
   }),
 }));
 
+const viewport = vi.hoisted(() => ({ mobile: false }));
+vi.mock("@/common/hooks/use-mobile", () => ({
+  useIsMobile: () => viewport.mobile,
+}));
+
 vi.mock("../use-router-nav-available", () => ({
   useRouterNavAvailable: () => false,
 }));
 
 beforeEach(() => {
+  viewport.mobile = false;
   serverState.service = {
     id: "srv-1",
     name: "api-prod",
@@ -124,11 +134,16 @@ beforeEach(() => {
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
 });
 
-function buildSidebarRouter(routePath: string, initialHref: string) {
+function buildSidebarRouter(
+  routePath: string,
+  initialHref: string,
+  header?: ReactNode,
+) {
   const rootRoute = createRootRoute({
     component: () => (
       <SidebarProvider defaultOpen>
         <DashboardSidebar />
+        {header}
         <Outlet />
       </SidebarProvider>
     ),
@@ -295,6 +310,50 @@ describe("createPreloadableRail (w3/170)", () => {
     await expect(rail.preload()).resolves.toBeUndefined();
     expect(attempt).toBe(2);
   });
+});
+
+// w3-routine/322: a screen reader's list of landmarks offers the menu.
+describe("the sidebar's navigation landmark", () => {
+  const sidebars = [
+    ["workspace", "/webhooks", "/webhooks", "Projects"],
+    ["project", "/project/$projectId", "/project/prj-1", "Overview"],
+    ["service", "/services/$serviceId", "/services/srv-1", "Deploys"],
+  ] as const;
+
+  it.each(sidebars)(
+    "holds every link of the %s sidebar",
+    async (_, routePath, href, link) => {
+      render(<RouterProvider router={buildSidebarRouter(routePath, href)} />);
+      await screen.findByRole("link", { name: link });
+
+      const nav = screen.getByRole("navigation", { name: "Main menu" });
+      expect(within(nav).getAllByRole("link")).toEqual(
+        screen.getAllByRole("link"),
+      );
+      expect(
+        within(nav).getByRole("separator", { name: "Resize sidebar" }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each(sidebars)(
+    "holds every link of the %s sidebar in the phone's drawer",
+    async (_, routePath, href, link) => {
+      viewport.mobile = true;
+      const router = buildSidebarRouter(routePath, href, <SidebarTrigger />);
+      render(<RouterProvider router={router} />);
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Toggle Sidebar" }),
+      );
+      await screen.findByRole("link", { name: link });
+      const drawer = screen.getByRole("dialog", { name: "Sidebar" });
+      const nav = within(drawer).getByRole("navigation", { name: "Main menu" });
+      expect(within(nav).getAllByRole("link")).toEqual(
+        screen.getAllByRole("link"),
+      );
+    },
+  );
 });
 
 describe("DashboardSidebar hydration and client navigation (w3/170)", () => {

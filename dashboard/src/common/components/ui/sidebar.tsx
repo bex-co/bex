@@ -247,6 +247,8 @@ function SidebarProvider({
   );
 }
 
+/** One navigation landmark in every layout, so a screen reader's list of
+ *  landmarks offers the menu beside the breadcrumbs (w3-routine/322). */
 function Sidebar({
   side = "left",
   variant = "sidebar",
@@ -254,7 +256,7 @@ function Sidebar({
   className,
   children,
   ...props
-}: React.ComponentProps<"div"> & {
+}: React.ComponentProps<"nav"> & {
   side?: "left" | "right";
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
@@ -267,7 +269,8 @@ function Sidebar({
 
   if (collapsible === "none") {
     return (
-      <div
+      <nav
+        aria-label={t("common.sidebarNavigation")}
         data-slot="sidebar"
         className={cn(
           "bg-sidebar text-sidebar-foreground flex h-full w-(--sidebar-width) flex-col",
@@ -276,7 +279,7 @@ function Sidebar({
         {...props}
       >
         {children}
-      </div>
+      </nav>
     );
   }
 
@@ -302,7 +305,12 @@ function Sidebar({
               {t("common.sidebarMobileDescription")}
             </SheetDescription>
           </SheetHeader>
-          <div className="flex h-full w-full flex-col">{children}</div>
+          <nav
+            aria-label={t("common.sidebarNavigation")}
+            className="flex h-full w-full flex-col"
+          >
+            {children}
+          </nav>
         </SheetContent>
       </Sheet>
     );
@@ -331,7 +339,8 @@ function Sidebar({
             : "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
         )}
       />
-      <div
+      <nav
+        aria-label={t("common.sidebarNavigation")}
         data-slot="sidebar-container"
         className={cn(
           "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex",
@@ -358,7 +367,7 @@ function Sidebar({
         {/* Drag-to-resize + collapse handle (the `collapsible="none"` case
             already returned above, so the sidebar is always resizable here). */}
         <SidebarRail />
-      </div>
+      </nav>
     </div>
   );
 }

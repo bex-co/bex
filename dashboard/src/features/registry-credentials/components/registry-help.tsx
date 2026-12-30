@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
+import { INLINE_LINK_CLASS } from "@/common/lib/inline-link";
 import type { en } from "@/i18n";
 import type { RenderRegistry } from "@/features/registry-credentials/lib/registries";
 
@@ -31,7 +32,7 @@ function ExternalLink({ href, children }: { href: string; children: string }) {
       href={href}
       target="_blank"
       rel="noreferrer"
-      className="text-primary hover:underline"
+      className={INLINE_LINK_CLASS}
     >
       {children}
     </a>

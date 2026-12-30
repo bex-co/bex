@@ -371,6 +371,9 @@ describe("ApplicationMetricsCard", () => {
       "aria-selected",
       "false",
     );
+    // They switch the charts and own no panel (w3-routine/322).
+    for (const tab of screen.getAllByRole("tab"))
+      expect(tab).not.toHaveAttribute("aria-controls");
   });
 
   it("draws a multi-point history chart per metric on the Total tab, with the latest value in the header", async () => {

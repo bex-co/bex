@@ -39,6 +39,11 @@ const enCommon: Record<string, TranslationEntry> = {
     message: "Displays the mobile sidebar.",
     description: "Screen-reader description of the mobile navigation drawer.",
   },
+  "common.sidebarNavigation": {
+    message: "Main menu",
+    description:
+      "Screen-reader name of the sidebar's navigation landmark. The screen reader adds its own word for navigation, so leave it out.",
+  },
   "common.skipToMainContent": {
     message: "Skip to main content",
     description:
@@ -941,6 +946,11 @@ const enCommon: Record<string, TranslationEntry> = {
     message: "Actions",
     description:
       "Screen-reader-only header for a table's trailing row-actions column",
+  },
+  "common.scrollableTable": {
+    message: "Scrollable table",
+    description:
+      "Screen-reader name of the box around a table too wide for the page, which the arrow keys scroll sideways",
   },
   "common.rowCount_one": {
     message: "{count} total row",

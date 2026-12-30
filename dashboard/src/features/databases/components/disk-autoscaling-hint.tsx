@@ -1,5 +1,6 @@
 import { useTranslations } from "@/common/hooks/use-translations";
 import { DATASTORE_DOCS_HREF } from "@/common/lib/datastore-plan";
+import { INLINE_LINK_CLASS } from "@/common/lib/inline-link";
 
 const STORAGE_DOCS_HREF = `${DATASTORE_DOCS_HREF.database}#storage`;
 
@@ -18,7 +19,7 @@ export function DiskAutoscalingHint({ id }: { id?: string }) {
         href={STORAGE_DOCS_HREF}
         target="_blank"
         rel="noreferrer"
-        className="text-primary underline-offset-4 hover:underline"
+        className={INLINE_LINK_CLASS}
       >
         {t("workspaces.paywallLearnMore")}
       </a>

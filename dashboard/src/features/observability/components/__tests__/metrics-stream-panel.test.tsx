@@ -381,6 +381,8 @@ it("links the card to the metrics streams docs in a new tab", () => {
     "https://bex.co/docs/platform/metrics-streams",
   );
   expect(link).toHaveAttribute("target", "_blank");
+  // Not by colour alone inside its sentence (w3-routine/322).
+  expect(link).toHaveClass("underline");
 });
 
 describe("plan and role states", () => {

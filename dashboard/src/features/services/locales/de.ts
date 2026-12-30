@@ -1151,6 +1151,7 @@ const deServices: Record<string, string> = {
   "services.routeTypeAria": "Aktion von Regel {n}",
   "services.routeSourceAria": "Quelle von Regel {n}",
   "services.routeDestinationAria": "Ziel von Regel {n}",
+  "services.routeControls": "Verschieben oder entfernen",
   "services.routeMoveUp": "Regel {n} nach oben verschieben",
   "services.routeMoveDown": "Regel {n} nach unten verschieben",
   "services.routeRemove": "Regel {n} entfernen",

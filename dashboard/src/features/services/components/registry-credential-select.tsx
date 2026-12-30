@@ -12,6 +12,8 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { INLINE_LINK_CLASS } from "@/common/lib/inline-link";
+import { cn } from "@/common/lib/utils/utils";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CreateRegistryCredentialDialog } from "@/features/registry-credentials/components/create-registry-credential-dialog";
 import { useRegistryCredentials } from "@/features/registry-credentials/hooks/use-registry-credentials";
@@ -149,7 +151,10 @@ export function RegistryCredentialSelect({
         <Link
           to="/workspace/settings"
           hash="registry-credentials"
-          className="text-primary relative hover:underline after:absolute after:inset-x-0 after:-inset-y-3.5 after:content-['']"
+          className={cn(
+            INLINE_LINK_CLASS,
+            "relative after:absolute after:inset-x-0 after:-inset-y-3.5 after:content-['']",
+          )}
         >
           {t("services.registryCredentialManage")}
         </Link>

@@ -11,6 +11,7 @@ const ptCommon: Record<string, string> = {
   "common.sidebarTitle": "Barra lateral",
   "common.sidebarMobileDescription":
     "Exibe a barra lateral para dispositivos móveis.",
+  "common.sidebarNavigation": "Menu principal",
   "common.skipToMainContent": "Pular para o conteúdo principal",
   "common.sidebarToggle": "Alternar barra lateral",
   "common.sidebarResize": "Redimensionar barra lateral",
@@ -235,6 +236,7 @@ const ptCommon: Record<string, string> = {
     "Entre novamente para continuar — você voltará direto para esta página.",
   "common.signIn": "Entrar",
   "common.colActions": "Ações",
+  "common.scrollableTable": "Tabela rolável",
   "common.rowCount_one": "{count} linha no total",
   "common.rowCount_many": "{count} linhas no total",
   "common.rowCount_other": "{count} linhas no total",

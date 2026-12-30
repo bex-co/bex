@@ -1158,6 +1158,7 @@ const esServices: Record<string, string> = {
   "services.routeTypeAria": "Acción de la regla {n}",
   "services.routeSourceAria": "Origen de la regla {n}",
   "services.routeDestinationAria": "Destino de la regla {n}",
+  "services.routeControls": "Mover o quitar",
   "services.routeMoveUp": "Subir la regla {n}",
   "services.routeMoveDown": "Bajar la regla {n}",
   "services.routeRemove": "Quitar la regla {n}",

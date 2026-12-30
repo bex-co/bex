@@ -118,6 +118,9 @@ describe("HeadersEditor accessibility", () => {
     expect(
       screen.getByRole("button", { name: "Remove header 1" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Actions" }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -988,7 +991,13 @@ describe("RoutesEditor Render column order and priority reordering (w33/m1112)",
     const headers = screen
       .getAllByRole("columnheader")
       .map((th) => th.textContent?.trim() ?? "");
-    expect(headers).toEqual(["Source", "Destination", "Action", ""]);
+    // The last is for screen readers alone (w3-routine/322).
+    expect(headers).toEqual([
+      "Source",
+      "Destination",
+      "Action",
+      "Move or remove",
+    ]);
 
     const rows = screen.getAllByRole("row");
     const firstDataRowCells = within(rows[1]!).getAllByRole("cell");

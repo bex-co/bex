@@ -564,6 +564,9 @@ describe("WebhookDeliveriesCard", () => {
   it("requests failed deliveries from the server", async () => {
     const user = userEvent.setup();
     render(<WebhookDeliveriesCard endpointId="whk-1" endpointEnabled={true} />);
+    // The tabs own no panel, so none names one (w3-routine/322).
+    for (const tab of screen.getAllByRole("tab"))
+      expect(tab).not.toHaveAttribute("aria-controls");
     await user.click(screen.getByRole("tab", { name: "Failed" }));
     expect(screen.getByText("Build Ended")).toBeInTheDocument();
     expect(screen.queryByText("Deploy Started")).not.toBeInTheDocument();

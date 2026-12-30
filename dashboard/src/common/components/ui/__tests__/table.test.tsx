@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
-import { render } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
 import {
   Table,
   TableBody,
@@ -170,5 +171,73 @@ describe("Table", () => {
     );
 
     expect(offenders).toEqual([]);
+  });
+});
+
+// w3-routine/322: Tab reaches a table too wide for its box, whose arrow keys
+// then scroll it. jsdom measures nothing, so the test sets the widths and
+// reports the resize itself.
+describe("a table that scrolls sideways", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function renderTable(contentWidth: number, cell: ReactNode, hidden = false) {
+    const resized: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resized.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const { container } = render(
+      <div aria-hidden={hidden || undefined}>
+        <Table>
+          <TableBody>
+            <TableRow>
+              <TableCell>{cell}</TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </div>,
+    );
+    const box = container.querySelector('[data-slot="table-container"]')!;
+    let width = contentWidth;
+    Object.defineProperties(box, {
+      clientWidth: { get: () => 300 },
+      scrollWidth: { get: () => width },
+    });
+    const resize = () => act(() => resized.forEach((report) => report()));
+    resize();
+    return {
+      box,
+      resizeTo(next: number) {
+        width = next;
+        resize();
+      },
+    };
+  }
+
+  it("is a named tab stop while it is wider than its box", () => {
+    const { box, resizeTo } = renderTable(600, "10.0.0.1");
+    expect(screen.getByRole("group", { name: "Scrollable table" })).toBe(box);
+    expect(box).toHaveAttribute("tabindex", "0");
+
+    resizeTo(300);
+    expect(screen.queryByRole("group")).toBeNull();
+    expect(box).not.toHaveAttribute("tabindex");
+    expect(box).not.toHaveAttribute("aria-label");
+  });
+
+  it.each([
+    ["it fits", 300, "10.0.0.1", false],
+    ["Tab reaches a link in it", 600, <a href="/x">x</a>, false],
+    ["it is a loading frame", 600, "10.0.0.1", true],
+  ])("is no tab stop when %s", (_, width, cell, hidden) => {
+    const { box } = renderTable(width, cell, hidden);
+    expect(box).not.toHaveAttribute("tabindex");
+    expect(box).not.toHaveAttribute("role");
   });
 });

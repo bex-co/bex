@@ -992,6 +992,7 @@ const zhServices: Record<string, string> = {
   "services.routeTypeAria": "规则 {n} 操作",
   "services.routeSourceAria": "规则 {n} 源路径",
   "services.routeDestinationAria": "规则 {n} 目标路径",
+  "services.routeControls": "移动或删除",
   "services.routeMoveUp": "上移规则 {n}",
   "services.routeMoveDown": "下移规则 {n}",
   "services.routeRemove": "删除规则 {n}",

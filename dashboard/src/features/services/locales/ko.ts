@@ -1110,6 +1110,7 @@ const koServices: Record<string, string> = {
   "services.routeTypeAria": "규칙 {n} 작업",
   "services.routeSourceAria": "규칙 {n} 소스",
   "services.routeDestinationAria": "규칙 {n} 대상",
+  "services.routeControls": "이동 또는 제거",
   "services.routeMoveUp": "규칙 {n} 위로 이동",
   "services.routeMoveDown": "규칙 {n} 아래로 이동",
   "services.routeRemove": "규칙 {n} 제거",

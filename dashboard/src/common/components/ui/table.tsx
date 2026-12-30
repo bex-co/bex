@@ -1,12 +1,50 @@
 import * as React from "react";
 
+import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils.ts";
 
+const TAB_STOPS =
+  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex^="-"])';
+
+/**
+ * Whether the box runs wider than it shows and Tab reaches nothing inside it.
+ * The box is then a tab stop itself, so the arrow keys can scroll it (WCAG
+ * 2.1.1). Chrome and Firefox do this on their own; Safari does not. A loading
+ * frame, hidden from assistive technology, never is one.
+ */
+function useScrollTabStop(box: React.RefObject<HTMLDivElement | null>) {
+  const [tabStop, setTabStop] = React.useState(false);
+  React.useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() =>
+      setTabStop(
+        element.scrollWidth > element.clientWidth &&
+          !element.querySelector(TAB_STOPS) &&
+          !element.closest('[aria-hidden="true"]'),
+      ),
+    );
+    observer.observe(element);
+    for (const table of element.children) observer.observe(table);
+    return () => observer.disconnect();
+  }, [box]);
+  return tabStop;
+}
+
 function Table({ className, ...props }: React.ComponentProps<"table">) {
+  const { t } = useTranslations();
+  const box = React.useRef<HTMLDivElement>(null);
+  const tabStop = useScrollTabStop(box);
   return (
     <div
+      ref={box}
       data-slot="table-container"
-      className="relative w-full overflow-x-auto"
+      className="relative w-full overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      {...(tabStop && {
+        role: "group",
+        "aria-label": t("common.scrollableTable"),
+        tabIndex: 0,
+      })}
     >
       <table
         data-slot="table"

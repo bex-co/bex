@@ -380,10 +380,21 @@ export function ApplicationMetricsCard({
               aria-label={t("metrics.aggregateFilter")}
               className={TOUCH_SEGMENTS_CLASS}
             >
-              <TabsTrigger value="raw">{t("metrics.aggregateRaw")}</TabsTrigger>
-              <TabsTrigger value="MIN">{t("metrics.aggregateMin")}</TabsTrigger>
-              <TabsTrigger value="MAX">{t("metrics.aggregateMax")}</TabsTrigger>
-              <TabsTrigger value="AVG">{t("metrics.aggregateAvg")}</TabsTrigger>
+              {/* These tabs and the next switch what the charts draw and
+                  own no panel (an aria-controls to a missing id is invalid
+                  ARIA). */}
+              <TabsTrigger value="raw" aria-controls={undefined}>
+                {t("metrics.aggregateRaw")}
+              </TabsTrigger>
+              <TabsTrigger value="MIN" aria-controls={undefined}>
+                {t("metrics.aggregateMin")}
+              </TabsTrigger>
+              <TabsTrigger value="MAX" aria-controls={undefined}>
+                {t("metrics.aggregateMax")}
+              </TabsTrigger>
+              <TabsTrigger value="AVG" aria-controls={undefined}>
+                {t("metrics.aggregateAvg")}
+              </TabsTrigger>
             </TabsList>
           </Tabs>
           <Tabs
@@ -391,10 +402,10 @@ export function ApplicationMetricsCard({
             onValueChange={(v) => setPercentage(v === "percentage")}
           >
             <TabsList className={TOUCH_SEGMENTS_CLASS}>
-              <TabsTrigger value="percentage">
+              <TabsTrigger value="percentage" aria-controls={undefined}>
                 {t("metrics.filterPercentage")}
               </TabsTrigger>
-              <TabsTrigger value="total">
+              <TabsTrigger value="total" aria-controls={undefined}>
                 {t("metrics.filterTotal")}
               </TabsTrigger>
             </TabsList>

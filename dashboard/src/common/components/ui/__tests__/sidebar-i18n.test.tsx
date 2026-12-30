@@ -91,6 +91,26 @@ describe("Sidebar control labels follow the selected language (w4/311)", () => {
     );
   });
 
+  it("names the navigation landmark in every layout (w3-routine/322)", async () => {
+    await i18n.changeLanguage("zh");
+    const { unmount } = renderShell();
+    expect(screen.getByRole("navigation", { name: "主菜单" })).toContainElement(
+      screen.getByRole("link", { name: "项目" }),
+    );
+    unmount();
+
+    render(
+      <SidebarProvider>
+        <Sidebar collapsible="none">
+          <a href="/">项目</a>
+        </Sidebar>
+      </SidebarProvider>,
+    );
+    expect(screen.getByRole("navigation", { name: "主菜单" })).toContainElement(
+      screen.getByRole("link", { name: "项目" }),
+    );
+  });
+
   it("names the mobile drawer, its description and toggle in Chinese", async () => {
     setViewport(390);
     await i18n.changeLanguage("zh");

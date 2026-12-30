@@ -1128,6 +1128,7 @@ const jaServices: Record<string, string> = {
   "services.routeTypeAria": "ルール {n} のアクション",
   "services.routeSourceAria": "ルール {n} のソース",
   "services.routeDestinationAria": "ルール {n} の宛先",
+  "services.routeControls": "移動または削除",
   "services.routeMoveUp": "ルール {n} を上へ移動",
   "services.routeMoveDown": "ルール {n} を下へ移動",
   "services.routeRemove": "ルール {n} を削除",

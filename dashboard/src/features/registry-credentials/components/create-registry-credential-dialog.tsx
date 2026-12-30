@@ -25,6 +25,7 @@ import {
   isInvalidLabel,
   isValidLabel,
 } from "@/common/lib/utils/resource-label";
+import { INLINE_LINK_CLASS } from "@/common/lib/inline-link";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCreateRegistryCredential } from "@/features/registry-credentials/hooks/use-create-registry-credential";
 import { CredentialFieldError } from "@/features/registry-credentials/components/credential-field-error";
@@ -142,7 +143,7 @@ export function CreateRegistryCredentialDialog({
                     href={PRIVATE_REGISTRY_DOCS}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-primary hover:underline"
+                    className={INLINE_LINK_CLASS}
                   >
                     {t("registryCredentials.createDescriptionLink")}
                   </a>

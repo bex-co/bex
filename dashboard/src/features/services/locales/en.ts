@@ -3915,6 +3915,11 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "A route rule's destination field (aria-label), named by its row (w4/541)",
   },
+  "services.routeControls": {
+    message: "Move or remove",
+    description:
+      "Screen-reader-only header of the redirect table's last column, whose buttons move a rule up or down or remove it. Must differ from services.routeType, the Action column beside it.",
+  },
   "services.routeMoveUp": {
     message: "Move rule {n} up",
     description: "Move a route rule higher in priority order (aria-label)",
