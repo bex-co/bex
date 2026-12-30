@@ -111,10 +111,11 @@ const (
 
 // PublicCertificateState reads a public datastore's externalCertificate from
 // its PublicCertificateReady condition. trusted is the operator's own proof
-// that the endpoint serves the certificate (a Database's
-// status.externalCertificate, a Key Value's open TLS listener), which wins over
-// the condition: Issued alone is not yet served. reason is a fixed sentence,
-// never the condition's message, which carries the raw ACME error.
+// that the endpoint serves a certificate clients accept (a Database's
+// status.externalCertificate, a Key Value's open TLS listener unless its
+// condition says the certificate expired), which wins over the condition:
+// Issued alone is not yet served. reason is a fixed sentence, never the
+// condition's message, which carries the raw ACME error.
 func PublicCertificateState(conditions []metav1.Condition, trusted bool) (state, reason string) {
 	if trusted {
 		return ExternalCertificatePubliclyTrusted, ""
