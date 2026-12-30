@@ -826,9 +826,33 @@ A request with two faults gets the answer of the one its fields show first, a ps
 - Two `:authority`, and a name that is `host`, `content-length`, `transfer-encoding` or `connection` but for a byte it may not hold, get the `400` page, as over HTTP/1 ([§ A request the edge cannot read](#a-request-the-edge-cannot-read-w8-routine516), ADR018 edge-headers (20)): a field that says where a request goes is never left out unread.
 - Trailers end the connection on Render's edge ([above](#after-an-answer-that-comes-at-once-over-http2-w8-routine561)), and bex passes them on, so an app that reads them can.
 - `CONNECT` with a path, which reads `error code: 1045` on Render, gets Traefik's empty `501`, as over HTTP/1.1, and the `400` page beside a transfer coding ([w8-routine/498](../../.pm/w8-routine/blocked/498.md)).
-- A request with two faults, an empty field name, a host that nginx refuses and Go takes (`a,b`), one with a port, and a body that has its whole length and no end read other answers ([w8-routine/573](../../.pm/w8-routine/573.md)). Over HTTP/1.1 a field that `Connection` names is left out on bex, and `TE: trailers` is passed on ([w8-routine/572](../../.pm/w8-routine/572.md)).
+- A request with two faults, an empty field name, a host that nginx refuses and Go takes (`a,b`), one with a port, and a body that has its whole length and no end read other answers ([w8-routine/573](../../.pm/w8-routine/573.md)).
 
-**Walked on production** on 2026-12-30 01:51–01:53 UTC ([w8-routine/569](../../.pm/w8-routine/done/569.md)), once Argo rolled the tenant Traefik onto `bex.54` (pinned in `5fa69e707b`, 10 of 10 fresh connections serving a request with a `connection: close` from 01:51:22 UTC): the 297 requests to a disposable Free web service in `bex-canary` of the `mccutchen/go-httpbin:2.26.0` image and to `go-httpbin.onrender.com` in the same minutes read 260 alike by status, field names in order, page, reset and the next stream, where 48 did before the roll. The app received the same request in 88 of the 89 that reached both, the one apart a `http2-settings` field bex leaves out (w8-routine/572). Of the 37 that differ 9 are the first row above, 1 the trailers, 4 `CONNECT` and 21 those of w8-routine/573; one is a body too short beside a control byte, whose empty `400` comes at once on both unless the body came first, and one a host that neither edge serves.
+**Walked on production** on 2026-12-30 01:51–01:53 UTC ([w8-routine/569](../../.pm/w8-routine/done/569.md)), once Argo rolled the tenant Traefik onto `bex.54` (pinned in `5fa69e707b`, 10 of 10 fresh connections serving a request with a `connection: close` from 01:51:22 UTC): the 297 requests to a disposable Free web service in `bex-canary` of the `mccutchen/go-httpbin:2.26.0` image and to `go-httpbin.onrender.com` in the same minutes read 260 alike by status, field names in order, page, reset and the next stream, where 48 did before the roll. The app received the same request in 88 of the 89 that reached both, the one apart a `http2-settings` field, which bex left out until `bex.56` ([below](#what-a-requests-connection-does-w8-routine572)). Of the 37 that differ 9 are the first row above, 1 the trailers, 4 `CONNECT` and 21 those of w8-routine/573; one is a body too short beside a control byte, whose empty `400` comes at once on both unless the body came first, and one a host that neither edge serves.
+
+### What a request's `Connection` does (w8-routine/572)
+
+**Captured:** 2026-12-30 03:31–03:36 UTC on `go-httpbin.onrender.com`, whose `/anything` echoes what its app received, over HTTP/1.1 (and HTTP/1.0 where a row says so) on TLS, each request on a connection of its own with a second one behind it.
+
+| Request | Render's answer |
+| --- | --- |
+| `Connection` naming a field, alone, beside `close`, `keep-alive` or `Upgrade`, or on a line of its own: `x-foo`, `cookie`, `authorization`, `content-type`, `if-none-match`, `user-agent`, `host`, `content-length`, `transfer-encoding`, `cf-connecting-ip`, `x-forwarded-for`, `cf-ray` | served, and the app receives each of them. It never receives the `Connection` |
+| `TE` or `Keep-Alive`, whatever it holds and whether `Connection` names it | served, without the field |
+| `Connection` holding `close` anywhere in a line, in any case: `close, x-foo`, `close x-foo`, `keep-alive, close`, `x-close`, `closed` | the connection closes after the answer |
+| otherwise `keep-alive` anywhere in a line, `x-keep-alive` too | the connection is kept, an HTTP/1.0 one too when the answer has a length |
+| two lines: `keep-alive` then `close`; `close` then `keep-alive`; either and then `x-foo` | the last that holds either decides: closed; kept; as the first says |
+| an `Upgrade` that names a protocol (`foo`, `foo, bar`, `TLS/1.0`), with `Connection: Upgrade`, `close`, `x-upgrade` or none, to a `POST` with a body too | served, and the app receives it with `Connection: Upgrade`. Of two lines it receives the first |
+| an `Upgrade` that lists `websocket`, in any case | the same, with `Upgrade: websocket`. A WebSocket opens with `Connection: close`, `keep-alive`, `x-foo` or none, and over HTTP/1.0 |
+| an empty first `Upgrade`, or one that holds `h2c` anywhere, in any case (`foo, h2c`, `xh2c`) | served, without the field, and without `HTTP2-Settings` for the second |
+| `HTTP2-Settings` with no such `Upgrade`, named in `Connection` or not | served, and the app receives it |
+| 300 lines of `Connection`, `TE`, `Keep-Alive` or `Upgrade`; of `HTTP2-Settings` or `Proxy-Connection` | served: none of the four counts against the 256; Cloudflare's empty `400` |
+
+`Proxy-Connection`, `Proxy-Authorization` and `Trailer` reach no app on either edge.
+
+**bex answered** on `bex.55` a field that `Connection` names by leaving it out, all but those its edge sets, and every `HTTP2-Settings`; it passed `TE: trailers` on, read `close` and `keep-alive` as whole words and `close` on any line ahead of the other, and passed an `Upgrade` on only with a `Connection: Upgrade`, so a WebSocket behind a proxy that passes `Upgrade` on and not `Connection` read the app's `400`. **bex answers** these rows as Render's hosts do since the build's `bex.56` index, whose patches `0042` and `traefik-patches/0025` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) keep of a request's `Connection` only what it asks of the connection. `TestUnreadRequestsOnTheDeployedTraefik` pins them, and `bex.55` fails it. These differences stay:
+
+- A `Connection` whose value holds a control byte closes the connection after the empty `400`, which Render keeps: a field that says where a request ends is never read in part ([§ A request the edge cannot read](#a-request-the-edge-cannot-read-w8-routine516), ADR018 edge-headers (20)).
+- A WebSocket reaches the app with `X-Forwarded-Proto: wss`, where Render's edge sends `https` ([w8-routine/575](../../.pm/w8-routine/575.md)), and its `101`, or the answer of an app that refuses it, reads otherwise ([w8-routine/576](../../.pm/w8-routine/576.md)).
 
 ## A field the edge reads once (w8-routine/544)
 

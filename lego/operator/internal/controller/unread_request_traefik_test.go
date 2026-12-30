@@ -77,7 +77,10 @@ const (
 // The connection of a request with a transfer coding is kept only after one
 // Transfer-Encoding field, "chunked"; after any other the edge serves, the
 // answer closes it and nothing behind it is read. The bex.13 build fails
-// those rows. Opt-in: needs Docker.
+// those rows.
+//
+// A field a request's Connection names reaches the app (testConnection). The
+// bex.55 build fails those rows. Opt-in: needs Docker.
 func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send requests Go cannot read to the deployed Traefik build")
@@ -85,6 +88,11 @@ func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	e := &unreadEdge{}
 	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		e.reached.Add(1)
+		// A WebSocket's handshake, as an app reads one.
+		if req.URL.Path == "/ws" && req.Header.Get("Connection") == "Upgrade" && req.Header.Get("Sec-WebSocket-Key") != "" {
+			echoWebSocket(rw)
+			return
+		}
 		body, _ := io.ReadAll(req.Body)
 		rw.Header().Set("X-Probe-Host", req.Host)
 		rw.Header().Set("X-Probe-Uri", req.RequestURI)
@@ -116,6 +124,7 @@ func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	t.Run("a body framed as Cloudflare frames it", e.testFraming)
 	t.Run("HTTP/1.0 with no host", e.testNoHost)
 	t.Run("a repeated field the front reads once", e.testReadOnce)
+	t.Run("what a request's Connection does", e.testConnection)
 	t.Run("the end of a lingered connection", func(t *testing.T) {
 		e.testLingerEnd(t, fmt.Sprintf("bex-%s-it-%d", "unread-request", os.Getpid()))
 	})
