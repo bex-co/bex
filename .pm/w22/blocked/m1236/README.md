@@ -1,6 +1,6 @@
 # w22 · m1236 — A web image release with a Health Check Path is checked on the port discovery would choose, so it goes live within seconds with one instance
 
-**Worker:** worker22 **Goal:** while a `web-image-v1` release's HTTP port is being discovered, its Health Check Path is checked on the port discovery would choose, not on the provisional primary. The candidate then turns Ready on its real port, the look at Ready chooses that port, and the pod template does not change, so no second instance starts. **Status:** blocked (t001, t002, t003, t006, t007 done; t004 waits for production to run `bcb44ac291`)
+**Worker:** worker22 **Goal:** while a `web-image-v1` release's HTTP port is being discovered, its Health Check Path is checked on the port discovery would choose, not on the provisional primary. The candidate then turns Ready on its real port, the look at Ready chooses that port, and the pod template does not change, so no second instance starts. **Status:** blocked (t001, t002, t003, t005, t006, t007 done; t004's fixture deploys are timed, and its `metrics-grafana` reading waits for that service's first deploy after the pin)
 
 ## Tasks (in order)
 
@@ -10,7 +10,7 @@
 | [t002](done/t002.md) | A web image release whose port is being discovered runs that check, with one pod template for the release — **DONE** | 1h45m | t001 |
 | [t003](done/t003.md) | The look at Ready logs why it declined — **DONE** | 30m | — |
 | [t004](t004.md) | Production: a `bex-canary` fixture and `metrics-grafana`'s next deploys | 45m | t002, t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
@@ -56,6 +56,29 @@ Total: **8 tasks, ~5h35m**.
 - t001, t002, t003, t006 and t007 shipped together: the helper's `check --ports`, the projection and its readers, the decline log line, `/simplify`, and the coverage cases. Evidence is in each `done/` task.
 - t006 and t007 ran ahead of t005 because t004 and t005 need production. If t005 changes code, run both again over that change.
 - **For t005 step 3:** while a release carries this check, a failing check's stall reads "the configured health check", with the path advice and no port. It does not name the path, because naming it would have needed the App's chosen port in the stall diagnosis or a new reason code with dashboard wording. The check's last result names the HTTP failure, such as `HTTP health check failed with status code 503`. When no port answers HTTP and some port accepted, it reads `HTTP health check failed: no open HTTP ports detected`.
+
+## Production walk (2026-12-30, `/loopx w22`)
+
+**The gate cleared.** `chore(deploy): pin platform images to bb57edb6331b` (`470a28a8a5`) is the newest pin on `main`, its `deploy (bex via Argo)` run succeeded, and `git merge-base --is-ancestor bcb44ac291 bb57edb6331b` holds. `bex-controller-manager` runs that pin's operator digest (`sha256:71728f03…`) since 2026-12-30T02:22:38Z.
+
+**Fixture (t004, points 3 and 1).** The QA user worked in `bex-canary` with a key minted for the run (`qa-20261230-9c86aa-m1236`, revoked). It created `qa-20261230-9c86aa-whoami` (`srv-dcq749id556c739pqd7g`, disposable), a Free web service running `docker.io/traefik/whoami`, which declares only 80, with `WHOAMI_PORT_NUMBER=8080` and the Health Check Path `/health`, then deployed two other tags over it. Every release's checks were `health-probe check --ports 80 --path /health …`. Times are UTC on 2026-12-30. Container start and Ready are the kubelet's whole seconds, the app's start is its own `Starting up on port 8080` line in `GET /v1/logs`, the port choice is the operator's `Detected HTTP on port 8080; serving it` line, and live is `finishedAt`.
+
+| deploy | container started | app's start line | Ready | port chosen | live | app → live | ReplicaSets, pods |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| first, `v1.10.3` | 02:53:31 | 02:53:31.695 | 02:53:35 | 8080 at 02:53:35.369 | 02:53:35.690 | 4.0 s | 1, 1 |
+| rolling, `v1.11.0` | 02:54:37 | 02:54:37.632 | 02:54:40 | 8080 at 02:54:40.594 | 02:54:41.209 | 3.6 s | 1, 1 |
+| rolling, `v1.10.1` | 02:55:35 | 02:55:35.684 | 02:55:40 | 8080 at 02:55:40.719 | 02:55:41.087 | 5.4 s | 1, 1 |
+
+- Each release was Ready on its first check, with no `Unhealthy` event: the check passed on 8080, a listener the image does not declare, and the look at Ready chose 8080 in the same second. Each revision (`app.bex.co/revision` rev-1 to rev-3) has one ReplicaSet and started one pod, so the template did not change when the port was chosen. Before this milestone the same shape waited the 20 s grace and started a second instance (w22/174's `metrics-grafana`, 30.3 to 32.3 s).
+- What is left between the app's start and live is the Free plan's exec check at 0.1 CPU, which w22/m1175 measured at 1.2 to 2.3 s a run. On 2026-12-29 the same image on 80 with the open-port check took 2.9 and 4.2 s from container start.
+- The URL answered `/health` with 200 and whoami's page, which only 8080 serves.
+- The operator wrote no `HTTP port left to the startup grace` line from its start at 02:23Z to 03:04Z. Its only `Detected HTTP` lines were these fixtures' and one of another QA run's `bex-canary` fixture, so the look at Ready declined no candidate. The t005 fixture below, whose instance never turns Ready, had its port chosen by the scan after the grace.
+
+**`metrics-grafana` (t004, point 4): not yet.** Its newest ReplicaSet is rev-13's, of 2026-12-28T07:36Z. It builds from `bex-co/block-eden-mono` with auto-deploy on and deployed 7 times from 2026-12-15 to 2026-12-29, so a push there brings the next one; t004 does not deploy it. Parked until 2027-01-02 for that reading.
+
+**Render parity (t005).** The deploy log, the status on REST, GraphQL and MCP, and the stall wording agree, and none names port 0; the details are in [t005](done/t005.md). A second Free fixture, `qa-20261230-9c86aa-stall` (`srv-dcq75qpqkkdc73bi93b0`, disposable), ran `docker.io/mccutchen/go-httpbin:v2.15.0`, which declares 8080 and listens on 10000, with the Health Check Path `/status/503`. Its one ReplicaSet kept `check --ports 8080 --path /status/503` after the scan chose 10000, and its stall says "the configured health check" rather than the path: filed as [w22/176](../../176.md).
+
+**Fixtures.** Both Free, so $0 at list price. `whoami` lived 02:53:26 to 03:01:12 (8 min) and `stall` 02:56:43 to 02:59:02 (2 min). Each `DELETE` answered 204 and then `GET` 404, and no pod, ReplicaSet, Deployment, Service or App of theirs was left at 03:02:32. The key is revoked and both QA sessions are logged out. `bex-canary` also lists fixtures of other runs, left in place.
 
 ## Source + Goal linkage
 
