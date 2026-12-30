@@ -573,6 +573,16 @@ spec:
             # and nothing else (deploy/gitops/base/tenant-node-egress.yaml).
             - name: BEX_SANDBOX_PORTS_RESOLVE_ADDR
               value: ":8095"
+            # A sandbox port's URL is https://<sandboxId>--<port>.onbex.run, a
+            # registrable domain apart from the Apps' onbex.co, as Render's
+            # onrender.run is apart from onrender.com (w22/059): a sandbox page
+            # can set no cookie an App receives, and a flagged sandbox URL
+            # takes no App's address with it. bex-api reserves the domain, so
+            # no custom domain sits at or under it. The edge's routes
+            # (config/sandbox-ports/ingressroute.yaml) and the *.onbex.run
+            # certificate (deploy/gitops/charts/onbex-default-tls) name it too.
+            - name: BEX_SANDBOX_PORTS_DOMAIN
+              value: onbex.run
             # Sandbox group credential broker wiring (w2/m535, ADR122 D6).
             # bex-api injects HTTPS_PROXY and the public-only Sandbox Broker CA
             # certificate (fetched from ssh-gateway's internal :8081 listener)

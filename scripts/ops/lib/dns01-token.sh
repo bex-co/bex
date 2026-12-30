@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # Shared by the installers of cert-manager's Cloudflare DNS-01 tokens, one per
-# zone (onbex-dns01-token-secret.sh, acme-delegation-token-secret.sh). A token
-# reaches the cluster only over stdin, never argv or logs.
+# zone (onbex-dns01-token-secret.sh, onbex-run-dns01-token-secret.sh,
+# acme-delegation-token-secret.sh). A token reaches the cluster only over
+# stdin, never argv or logs.
 
 # shellcheck source=secret-install.sh
 . "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/secret-install.sh"

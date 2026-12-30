@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# Public synthetic for Traefik's unknown-host fallback certificate and 404.
+# Public synthetic for Traefik's unknown-host fallback certificate and 404:
+# a first-level host of onbex.co, the Apps' domain, or of onbex.run, the
+# sandbox URLs' (w22/059). An optional address is where to connect instead of
+# the host's own DNS (the edge, before a DNS record leads there).
+#   onbex-default-tls-verify.sh [HOST] [ADDRESS]
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -7,10 +11,12 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/lib/onbex-default-tls.sh"
 
 host="${1:-notfound.onbex.co}"
-[[ "$host" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.onbex\.co$ ]] || {
-  echo "error: expected a first-level *.onbex.co hostname, got: $host" >&2
+address="${2:-$host}"
+[[ "$host" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.onbex\.(co|run)$ ]] || {
+  echo "error: expected a first-level *.onbex.co or *.onbex.run hostname, got: $host" >&2
   exit 2
 }
+zone="${host#*.}"
 
 for command in curl openssl; do
   command -v "$command" >/dev/null || {
@@ -21,7 +27,7 @@ done
 
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-if ! openssl s_client -connect "$host:443" -servername "$host" \
+if ! openssl s_client -connect "$address:443" -servername "$host" \
   -verify_return_error -showcerts </dev/null >"$tmp/handshake" 2>"$tmp/handshake.err"; then
   echo "error: $host did not complete a publicly trusted TLS handshake" >&2
   sed -n '1,20p' "$tmp/handshake.err" >&2
@@ -39,8 +45,8 @@ openssl x509 -in "$tmp/leaf.crt" -checkhost "$host" -noout >/dev/null 2>&1 || {
 }
 leaf_certificate="$(<"$tmp/leaf.crt")"
 certificate_details="$(onbex_tls_certificate_details "$leaf_certificate")"
-onbex_tls_has_wildcard_san "$certificate_details" || {
-  echo "error: $host is trusted but the fallback leaf lacks the exact *.onbex.co SAN" >&2
+onbex_tls_has_wildcard_san "$certificate_details" "$zone" || {
+  echo "error: $host is trusted but the fallback leaf lacks the exact *.$zone SAN" >&2
   exit 1
 }
 onbex_tls_valid_for_minimum_window "$leaf_certificate" || {
@@ -49,7 +55,7 @@ onbex_tls_valid_for_minimum_window "$leaf_certificate" || {
 }
 
 status="$(curl --silent --show-error --output "$tmp/body" --write-out '%{http_code}' \
-  --max-time 20 "https://$host/")"
+  --max-time 20 --connect-to "$host:443:$address:443" "https://$host/")"
 [ "$status" = 404 ] || {
   echo "error: https://$host/ returned HTTP $status, expected the intentional 404" >&2
   exit 1

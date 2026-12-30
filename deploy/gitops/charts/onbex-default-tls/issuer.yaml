@@ -24,3 +24,28 @@ spec:
             apiTokenSecretRef:
               name: cloudflare-dns-token
               key: api-token
+---
+# w22/059: the *.onbex.run sandbox URL wildcard has an Issuer and a token of its
+# own, the token scoped to the onbex.run zone alone (ADR093 D6), so neither
+# zone's token can write the other. Synced a wave ahead of the TLSStore with its
+# Certificate (certificate.yaml).
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: onbex-run-dns01
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: dorathynoda@gmail.com
+    privateKeySecretRef:
+      name: onbex-run-dns01-account-key
+    solvers:
+      - selector:
+          dnsZones: ["onbex.run"]
+        dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-sandbox-dns-token
+              key: api-token

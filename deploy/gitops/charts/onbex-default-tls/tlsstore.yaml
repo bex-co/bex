@@ -4,6 +4,11 @@
 # w4/m235 t008), which sends a host no App route claims yet to the activator:
 # a just-created service answers its first-deploy response, and an unknown
 # host Render's plain-text 404 instead of Traefik's raw one (w8/320).
+#
+# The store also holds the *.onbex.run wildcard, which Traefik picks for a
+# sandbox URL's SNI (w22/059). Traefik drops this whole store while a Secret it
+# lists is missing, so the deploy applies it only once that Secret exists, and
+# Argo only once its Certificate, a wave earlier, is Ready.
 apiVersion: traefik.io/v1alpha1
 kind: TLSStore
 metadata:
@@ -13,3 +18,5 @@ metadata:
 spec:
   defaultCertificate:
     secretName: onbex-default-wildcard-tls
+  certificates:
+    - secretName: onbex-run-wildcard-tls

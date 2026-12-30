@@ -127,6 +127,8 @@ extra"; do
 
 test_installer onbex-dns01-token-secret.sh BEX_CLOUDFLARE_DNS_TOKEN traefik cloudflare-dns-token \
   BEX_ACME_DELEGATION_DNS_TOKEN
+test_installer onbex-run-dns01-token-secret.sh BEX_CLOUDFLARE_SANDBOX_DNS_TOKEN traefik cloudflare-sandbox-dns-token \
+  BEX_CLOUDFLARE_DNS_TOKEN
 test_installer acme-delegation-token-secret.sh BEX_ACME_DELEGATION_DNS_TOKEN cert-manager acme-delegation-dns-token \
   BEX_CLOUDFLARE_DNS_TOKEN
 

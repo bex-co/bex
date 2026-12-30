@@ -6,7 +6,8 @@
 # rules refuse, so an older object never stops its service from deploying.
 #
 # Production only: the names are production's. A new host GitOps serves under
-# onbex.co is added to platformHost in the same commit
+# onbex.co, or a domain it serves whole such as onbex.run, is added to
+# platformHost in the same commit
 # (scripts/gitops-checks/operator-serves-no-platform-host.sh), and so is a new
 # Traefik or cert-manager annotation the operator writes to its rule.
 apiVersion: admissionregistration.k8s.io/v1
@@ -32,10 +33,11 @@ spec:
       expression: request.userInfo.username == 'system:serviceaccount:bex-system:bex-controller-manager'
   variables:
     # bex.co and every name under it, onbex.co and the names under it that GitOps
-    # routes, and a wildcard over a top-level domain, which covers bex.co.
+    # routes, onbex.run and every name under it (the sandbox URLs, w22/059), and
+    # a wildcard over a top-level domain, which covers bex.co.
     - name: platformHost
       expression: >-
-        '^(.+[.])?bex[.]co$|^(([*]|objects|pub-[0-9a-v]{20}|sbx-[0-9a-v]{20}--[1-9][0-9]{0,4})[.])?onbex[.]co$|^[*][.][^.]+$'
+        '^(.+[.])?bex[.]co$|^(([*]|objects|pub-[0-9a-v]{20}|sbx-[0-9a-v]{20}--[1-9][0-9]{0,4})[.])?onbex[.]co$|^(.+[.])?onbex[.]run$|^[*][.][^.]+$'
     - name: spec
       expression: dyn(object).spec
     - name: stored

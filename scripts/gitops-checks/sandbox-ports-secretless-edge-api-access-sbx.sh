@@ -6,9 +6,32 @@
 # and public URLs) fronts tenant sandbox processes from the internet. Pinned in
 # both renders: no secret and no Kubernetes API access, a /readyz readiness probe
 # on the internal listener, the identity the Cilium policies name, and the two
-# sbx-<xid>--<port> routes on the prod suffix above every App route. bex-api's
-# resolve listener (:8095) must be on, on the port those policies confine.
-echo "==> sandbox-ports: secretless edge, no API access, sbx- routes match the base domain, bex-api :8095 resolve"
+# routes above every App route on bex-api's BEX_SANDBOX_PORTS_DOMAIN (else
+# BEX_BASE_DOMAIN). Under the base domain they take only the sbx-<xid>--<port>
+# shape, beside the Apps' hosts; under a domain of their own, every one-label
+# host, as Render's edge takes onrender.run's (w22/059). bex-api's resolve
+# listener (:8095) must be on, on the port those policies confine.
+echo "==> sandbox-ports: secretless edge, no API access, routes match the ports domain, bex-api :8095 resolve"
+sp_domain="$(yq -N '
+  select(.kind == "Deployment" and .metadata.name == "bex-api") |
+  .spec.template.spec.containers[0].env[]? | select(.name == "BEX_SANDBOX_PORTS_DOMAIN") | .value' \
+  "$tmp/bex-operator-prod.yaml")"
+sp_domain="${sp_domain:-$objectgw_domain}"
+sp_label='[^.]+'
+[ "$sp_domain" != "$objectgw_domain" ] || sp_label='sbx-[0-9a-v]{20}--[1-9][0-9]{0,4}'
+# A domain of its own brings its wildcard into the default TLSStore, which the
+# routes' `tls: {}` reads ($onbex_tls_render is
+# production-onbex-co-wildcard-default-tls.sh's).
+if [ "$sp_domain" != "$objectgw_domain" ]; then
+  sp_secret="$(SP_WILDCARD="*.$sp_domain" yq -N '
+    select(.kind == "Certificate" and .metadata.namespace == "traefik") |
+    select(.spec.dnsNames[] == strenv(SP_WILDCARD)) | .spec.secretName' - <<<"$onbex_tls_render")"
+  sp_stored="$(yq -N 'select(.kind == "TLSStore" and .metadata.name == "default") | .spec.certificates[]?.secretName' - <<<"$onbex_tls_render")"
+  if [ -z "$sp_secret" ] || ! grep -qxF -- "$sp_secret" <<<"$sp_stored"; then
+    echo "FAIL: sandbox URLs are served under $sp_domain, but deploy/gitops/charts/onbex-default-tls issues no *.$sp_domain Certificate into a Secret the default TLSStore lists" >&2
+    fail=1
+  fi
+fi
 for render in "$tmp/bex-operator-prod.yaml" "$tmp/bex-operator-default.yaml"; do
   render_name="$(basename "$render")"
   sp_shape="$(yq -N -o=json -I=0 'select(.kind == "Deployment" and .metadata.name == "bex-sandbox-ports")' "$render" | jq -cS '
@@ -52,12 +75,12 @@ for render in "$tmp/bex-operator-prod.yaml" "$tmp/bex-operator-default.yaml"; do
      "match": .spec.routes[0].match, "highPriority": (.spec.routes[0].priority >= 1000),
      "services": [.spec.routes[0].services[] | .name + ":" + (.port | tostring)],
      "middlewares": [.spec.routes[0].middlewares[]?.name], "tls": .spec.tls}' "$render" | jq -cS . | sort | tr '\n' ' ')"
-  want_sp_match="HostRegexp(\`^sbx-[0-9a-v]{20}--[1-9][0-9]{0,4}\\.${objectgw_domain//./\\.}\$\`)"
+  want_sp_match="HostRegexp(\`^${sp_label}\\.${sp_domain//./\\.}\$\`)"
   want_sp_routes="$(jq -cnS --arg m "$want_sp_match" '{"name":"bex-sandbox-ports-public","entryPoints":["websecure"],"match":$m,"highPriority":true,"services":["bex-sandbox-ports:8080"],"middlewares":["bex-sandbox-ports-rndr-id"],"tls":{}}')"
   want_sp_routes_http="$(jq -cnS --arg m "$want_sp_match" '{"name":"bex-sandbox-ports-public-http","entryPoints":["web"],"match":$m,"highPriority":true,"services":["bex-sandbox-ports:8080"],"middlewares":["bex-platform-host-fallback-https"],"tls":null}')"
   [ "$sp_routes" = "$(printf '%s\n%s\n' "$want_sp_routes" "$want_sp_routes_http" | sort | tr '\n' ' ')" ] || {
     echo "FAIL: sbx- IngressRoutes in $render_name are $sp_routes, want match '$want_sp_match' on websecure (tls: {}, rndr-id middleware) and web (redirect middleware), priority >= 1000, service bex-sandbox-ports:8080" >&2
-    echo "      the host suffix is BEX_BASE_DOMAIN ('$objectgw_domain'); keep lego/operator/config/sandbox-ports/ingressroute.yaml in sync with it" >&2
+    echo "      the host suffix is bex-api's BEX_SANDBOX_PORTS_DOMAIN, else BEX_BASE_DOMAIN ('$sp_domain'); keep lego/operator/config/sandbox-ports/ingressroute.yaml in sync with it" >&2
     fail=1
   }
   # The edge answers with the request's Rndr-Id itself, on all but its 404

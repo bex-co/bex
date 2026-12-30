@@ -129,6 +129,11 @@ tests:
         values: "864000x90"
       - series: 'certmanager_certificate_ready_status{condition="True", namespace="traefik", name="onbex-wildcard"}'
         values: "1x90"
+      # w22/059: so is the *.onbex.run sandbox URL wildcard beside it.
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="traefik", name="onbex-run-wildcard"}'
+        values: "864000x90"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="traefik", name="onbex-run-wildcard"}'
+        values: "1x90"
       # Issued platform cert, 20d left: renewal not due yet, silent.
       - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="auth", name="kratos-public-tls"}'
         values: "1728000x90"
@@ -173,6 +178,11 @@ tests:
             exp_annotations:
               summary: "Certificate traefik/onbex-wildcard expires in <14d"
               description: "An issued cert-manager Certificate expires in under 14 days and has not renewed (renewal normally completes at 30 days out). Debug: kubectl -n traefik describe certificate onbex-wildcard; kubectl -n traefik get certificaterequest,order,challenge"
+          - exp_labels:
+              { severity: warning, namespace: traefik, name: onbex-run-wildcard }
+            exp_annotations:
+              summary: "Certificate traefik/onbex-run-wildcard expires in <14d"
+              description: "An issued cert-manager Certificate expires in under 14 days and has not renewed (renewal normally completes at 30 days out). Debug: kubectl -n traefik describe certificate onbex-run-wildcard; kubectl -n traefik get certificaterequest,order,challenge"
       - eval_time: 65m
         alertname: TenantCustomDomainCertExpiringSoon
         exp_alerts:

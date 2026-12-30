@@ -877,6 +877,12 @@ jobs:
           BEX_CLOUDFLARE_DNS_TOKEN: ${{ secrets.BEX_CLOUDFLARE_DNS_TOKEN }}
         run: bash scripts/ops/onbex-dns01-token-secret.sh --validate-only
 
+      # The same for onbex.run's, the sandbox URL zone (w22/059).
+      - name: validate onbex.run DNS-01 token
+        env:
+          BEX_CLOUDFLARE_SANDBOX_DNS_TOKEN: ${{ secrets.BEX_CLOUDFLARE_SANDBOX_DNS_TOKEN }}
+        run: bash scripts/ops/onbex-run-dns01-token-secret.sh --validate-only
+
       # The same for the ACME delegation zone's token (docs/ADR005 § Wildcard
       # domains).
       - name: validate ACME delegation DNS-01 token
@@ -1154,6 +1160,14 @@ jobs:
           BEX_CLOUDFLARE_DNS_TOKEN: ${{ secrets.BEX_CLOUDFLARE_DNS_TOKEN }}
         run: bash scripts/ops/onbex-dns01-token-secret.sh
 
+      # The onbex-run-dns01 Issuer renews the *.onbex.run sandbox URL wildcard
+      # with a token of its own, scoped to that zone alone (w22/059).
+      - name: install onbex.run DNS-01 token
+        if: ${{ env.SUPERSEDED != 'true' }}
+        env:
+          BEX_CLOUDFLARE_SANDBOX_DNS_TOKEN: ${{ secrets.BEX_CLOUDFLARE_SANDBOX_DNS_TOKEN }}
+        run: bash scripts/ops/onbex-run-dns01-token-secret.sh
+
       # The letsencrypt-dns01-delegated ClusterIssuer writes wildcard custom
       # domains' challenges with this one (docs/ADR005 § Wildcard domains).
       - name: install ACME delegation DNS-01 token
@@ -1169,15 +1183,33 @@ jobs:
       # reported, not gated: a stuck renewal pages through CertificateNotReady
       # and CertificateExpiringSoon with weeks of slack (ADR093 D4/D5), while
       # the public probe below still fails the deploy if the edge is untrusted.
+      #
+      # Traefik drops the whole default TLSStore, and every App host's
+      # certificate with it, while a Secret the store lists is missing
+      # (w22/059). So the Issuers and Certificates go first, and the store only
+      # once the *.onbex.run Secret exists: cert-manager writes a temporary
+      # certificate into it as soon as the first issuance starts. The sandbox
+      # URL wildcard is probed at the edge's address, which its DNS record may
+      # not lead to yet, and only reported: a stuck sandbox certificate pages
+      # through CertificateNotReady and holds back no other change.
       - name: apply and verify onbex.co fallback TLS store
         if: ${{ env.SUPERSEDED != 'true' }}
         run: |
+          kubectl -n traefik apply -f deploy/gitops/charts/onbex-default-tls/issuer.yaml \
+            -f deploy/gitops/charts/onbex-default-tls/certificate.yaml
+          kubectl -n traefik wait secret/onbex-run-wildcard-tls --for=create --timeout=5m >/dev/null
           kubectl apply -k deploy/gitops/charts/onbex-default-tls
-          if ! kubectl -n traefik wait certificate/onbex-wildcard \
-            --for=condition=Ready --timeout=5m; then
-            echo "::warning::traefik/onbex-wildcard is not Ready yet; the edge keeps serving the current certificate"
-            kubectl -n traefik describe certificate onbex-wildcard || true
-            kubectl -n traefik get orders.acme.cert-manager.io,challenges.acme.cert-manager.io || true
+          for certificate in onbex-wildcard onbex-run-wildcard; do
+            if ! kubectl -n traefik wait "certificate/$certificate" \
+              --for=condition=Ready --timeout=5m; then
+              echo "::warning::traefik/$certificate is not Ready yet; the edge keeps serving the current certificate"
+              kubectl -n traefik describe certificate "$certificate" || true
+              kubectl -n traefik get orders.acme.cert-manager.io,challenges.acme.cert-manager.io || true
+            fi
+          done
+          edge_ipv4="$(awk '/name: BEX_EDGE_IPV4/ { getline; print $2; exit }' lego/operator/config/prod/kustomization.yaml)"
+          if ! bash scripts/ops/onbex-default-tls-verify.sh notfound.onbex.run "$edge_ipv4"; then
+            echo "::warning::the edge does not serve a trusted *.onbex.run certificate yet; see traefik/onbex-run-wildcard"
           fi
           for attempt_index in {1..18}; do
             if bash scripts/ops/onbex-default-tls-verify.sh notfound.onbex.co; then

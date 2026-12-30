@@ -6,6 +6,8 @@
 
 **Amended 2026-12-28 (w4/m357):** the D2 token also issues `*.db.bex.co` and `*.kv.bex.co`, through CNAMEs into `onbex.co` (user decision, 2026-12-27). See D2 and Consequences.
 
+**Amended 2026-12-30 (w22/059):** public sandbox URLs move to `onbex.run`, a registrable domain apart from `onbex.co` (user decision, 2026-12-28). Its wildcard `*.onbex.run` is issued the same way, by an Issuer and a token of its own. See D6.
+
 **Related decisions:** [ADR005](ADR005-custom-domain.md) owns per-host certificates for custom domains (HTTP-01, unchanged here); platform hosts use only this wildcard (w4/650). [ADR019](ADR019-infra-credentials.md) is the credential inventory this ADR adds to and removes from. The fallback itself was built in w2/m85 (`.pm/w2/done/m85`), and D3 amends that milestone's certificate-ownership decision.
 
 ![Architecture: cert-manager writes the challenge TXT through the Cloudflare API, Let's Encrypt validates it, and the issued wildcard lands in the Secret that Traefik's default TLSStore serves](assets/ADR093-onbex-wildcard-tls.svg)
@@ -81,6 +83,16 @@ The public probe's validity floor drops from 30 to 14 days (`scripts/ops/lib/onb
 
 The `Certificate` emits cert-manager metrics, so `CertificateNotReady` and `CertificateExpiringSoon` (< 14 days, not in the `tea-.*` exclusion) cover it with no rule change. A promtool case in `deploy/gitops/base/rules/certificate_alerts_test.yml` pins that a stuck `traefik/onbex-wildcard` fires `CertificateExpiringSoon`; `CertificateNotReady` has no namespace exclusion that could skip `traefik`. With renewal starting at one third of the lifetime, the 14-day alert means renewal has been failing for at least a day on 45-day certificates and for over two weeks today.
 
+### D6 — `*.onbex.run`, the sandbox URL wildcard, has an Issuer and a token of its own (w22/059)
+
+A sandbox port is served at `https://<sandboxId>--<port>.onbex.run`, as Render serves it at `onrender.run`, apart from its services' `onrender.com` ([ADR104](ADR104-sandbox-render-parity.md) § Ports and public URLs). Its certificate follows D1 to D5 with three differences:
+
+- **Its own Issuer and token.** `Issuer traefik/onbex-run-dns01` (selector `onbex.run`, its own ACME account key) reads `traefik/cloudflare-sandbox-dns-token`, a Cloudflare account API token `bex-cert-manager-dns01-onbex-run` with DNS Edit and Zone Read on the `onbex.run` zone alone, no expiry and no IP filter. It was created on 2026-12-30 in the Cloudflare dashboard. With it, `GET /zones` lists `onbex.run` alone, and it created and deleted a probe TXT `_bex-token-probe.onbex.run`. Neither zone's token can write the other zone, and D2's token was not widened. The token is `BEX_CLOUDFLARE_SANDBOX_DNS_TOKEN` in `.env`, `gh-secrets.sh`/`production-secrets.txt` and `production-deploy`. The deploy checks its shape and installs it over stdin (`scripts/ops/onbex-run-dns01-token-secret.sh`), and `gitops-validate.sh` fails any other reference to its Secret.
+- **The default TLSStore lists it.** `Certificate traefik/onbex-run-wildcard` issues `*.onbex.run` into `onbex-run-wildcard-tls`, and the store's `certificates` names that Secret, so Traefik picks it by SNI for the sandbox routes' `tls: {}`. Traefik v3 drops the whole default store, and with it the `*.onbex.co` default every App host is served with, while a Secret the store lists is missing (`buildTLSStores`, `pkg/provider/kubernetes/crd/kubernetes.go`, v3.6). Three things keep that Secret in place before the store names it. The Issuer and Certificate sync at Argo wave `-1`, so Argo applies the store only once the Certificate is Ready. The Certificate carries `cert-manager.io/issue-temporary-certificate: "true"`, so cert-manager writes a temporary certificate into the Secret as soon as the first issuance starts. And the deploy applies the Issuers and Certificates first, waits for the Secret, and only then applies the store.
+- **The deploy only reports it.** The deploy probes `notfound.onbex.run` at the edge's committed address (`BEX_EDGE_IPV4`), because the `*.onbex.run` record may not lead there yet, and warns if the leaf is untrusted. It does not fail. A stuck sandbox certificate pages through `CertificateNotReady` and `CertificateExpiringSoon`, which a promtool case pins for `traefik/onbex-run-wildcard`, and it should hold back no other change. `notfound.onbex.co` still fails the deploy (D4).
+
+The `*.onbex.run` A record (`49.12.20.236`, DNS only, as `*.onbex.co`) is made only once bex-api runs with `BEX_SANDBOX_PORTS_DOMAIN=onbex.run`, which reserves the domain from custom domains ([ADR005](ADR005-custom-domain.md) § Reserved hosts). D3 holds: serving never calls the Cloudflare API.
+
 ## Rollout
 
 1. **User:** create the D2 token in Cloudflare and set `BEX_CLOUDFLARE_DNS_TOKEN` in `.env` (done 2026-10-31), then push it to `production-deploy`.
@@ -102,7 +114,7 @@ No manual renewal is needed for w4/441. The commit replaces the deploy's certifi
 
 - **Residual risk:** a leaked token can edit any `onbex.co` record from anywhere, including the `*` A record that carries all tenant traffic. Mitigations: zone-only scope, storage limited to the protected production environment and one cluster namespace, and Cloudflare's audit log. The token is revocable in seconds without affecting serving.
 - **The datastore CNAMEs widen that risk (w4/m357).** Whoever can write `db._acme-challenge.onbex.co` or `kv._acme-challenge.onbex.co` can obtain a publicly trusted certificate for any customer's datastore host, so a leaked token now reaches `*.db.bex.co` and `*.kv.bex.co` as well as `*.onbex.co`. It still cannot change a `bex.co` record, so using such a certificate also needs a position on the client's network path. Deleting the two CNAMEs ends it without touching the token.
-- One credential is added and two are removed from the ADR019 inventory, and none of the remaining ones expires on a schedule.
+- One credential is added and two are removed from the ADR019 inventory, and none of the remaining ones expires on a schedule. D6 adds a second, `BEX_CLOUDFLARE_SANDBOX_DNS_TOKEN`, which does not expire either. A leak of it reaches only `onbex.run`, which serves nothing but sandbox URLs.
 
 ## Follow-ups (not required for this decision)
 

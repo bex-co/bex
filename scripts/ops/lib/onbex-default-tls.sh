@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 
-# Shared certificate policy for the onbex.co fallback leaf that the public edge
-# serves. cert-manager issues and renews it (docs/ADR093); this library only
-# checks what is observed at the edge.
+# Shared certificate policy for the leaves the public edge serves: the onbex.co
+# fallback and the onbex.run sandbox URL wildcard (w22/059). cert-manager issues
+# and renews both (docs/ADR093); this library only checks what is observed at
+# the edge.
 #
 # 14 days matches CertificateExpiringSoon. cert-manager starts renewing at one
 # third of the lifetime (about 30 days on a 90-day certificate, 15 on a 45-day
@@ -16,8 +17,11 @@ onbex_tls_certificate_details() {
     -noout -subject -issuer -dates -ext subjectAltName 2>/dev/null
 }
 
+# onbex_tls_has_wildcard_san DETAILS [ZONE]: the leaf names exactly *.ZONE
+# (onbex.co by default; onbex.run for sandbox URLs, w22/059).
 onbex_tls_has_wildcard_san() {
-  grep -Eq 'DNS:\*\.onbex\.co([,[:space:]]|$)' <<<"$1"
+  local zone="${2:-onbex.co}"
+  grep -Eq "DNS:\\*\\.${zone//./\\.}([,[:space:]]|\$)" <<<"$1"
 }
 
 onbex_tls_valid_for_minimum_window() {

@@ -15,3 +15,24 @@ spec:
     name: onbex-dns01
   privateKey:
     rotationPolicy: Always
+---
+# w22/059, ADR093 D6: public sandbox URLs, https://<sandboxId>--<port>.onbex.run,
+# as Render's are on onrender.run, apart from the Apps' onbex.co. The TLSStore
+# lists this Secret and must never list a missing one (tlsstore.yaml): hence
+# the earlier wave, and the temporary certificate cert-manager writes into the
+# Secret as soon as the first issuance starts.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: onbex-run-wildcard
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    cert-manager.io/issue-temporary-certificate: "true"
+spec:
+  secretName: onbex-run-wildcard-tls
+  dnsNames: ["*.onbex.run"]
+  issuerRef:
+    kind: Issuer
+    name: onbex-run-dns01
+  privateKey:
+    rotationPolicy: Always

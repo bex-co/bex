@@ -118,7 +118,8 @@ var _ = Describe("Operator platform host admission", func() {
 
 		By("refusing the platform's hosts, whatever part of an Ingress names them")
 		platform := []string{"bex.co", "api.bex.co", "a.b.bex.co", "dpg-1.db.bex.co", "*.bex.co", "*.api.bex.co", "*.co", "onbex.co", "*.onbex.co",
-			"objects.onbex.co", "pub-0123456789abcdefghij.onbex.co", "sbx-0123456789abcdefghij--3000.onbex.co"}
+			"objects.onbex.co", "pub-0123456789abcdefghij.onbex.co", "sbx-0123456789abcdefghij--3000.onbex.co",
+			"onbex.run", "*.onbex.run", "sbx-0123456789abcdefghij--3000.onbex.run", "shop.onbex.run", "a.b.onbex.run"}
 		for _, host := range platform {
 			verdict("a rule for "+host, create(ingress("new", serving(host))), ingressHostRule)
 			verdict("a TLS entry for "+host, create(ingress("new", certifying(host))), ingressHostRule)
@@ -234,6 +235,7 @@ var _ = Describe("Operator platform host admission", func() {
 			{"shop.onbex.co"},
 			{"shop.onbex.co", "example.com", "www.example.com", "*.wild.example.com"},
 			{"shop-pr-12.onbex.co", "pub-site.onbex.co", "sbx-shop.onbex.co", "notbex.co", "bex.co.example.com", "bex.co.uk", "objects.example.com", "*.co.uk"},
+			{"onbex.run.example.com", "notonbex.run"},
 			many,
 		} {
 			app.Spec.HostRedirects = nil
