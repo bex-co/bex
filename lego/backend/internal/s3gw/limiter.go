@@ -19,6 +19,7 @@ package s3gw
 import (
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -90,6 +91,7 @@ type requestLimits struct {
 	perWorkspace *core.KeyedRateLimiter[string]
 	perKey       *core.KeyedRateLimiter[string]
 	listings     *core.KeyedRateLimiter[string]
+	deciding     sync.Mutex // held by allow/allowListing from clock read to answer
 	// now is the clock the budgets refill by. A test freezes it, so a burst
 	// meets exactly its budget however slowly the host serves it.
 	now func() time.Time
@@ -106,8 +108,13 @@ func newRequestLimits() *requestLimits {
 
 // allow spends one request of the key's and the workspace's budgets.
 // All-or-nothing, as core.ReserveEach contracts for every multi-bucket
-// limiter: a workspace refusal must not spend the key's token.
+// limiter: a workspace refusal must not spend the key's token. One decision
+// at a time, on a clock read under the lock, as objectgw's Admit holds since
+// #722: a rate.Limiter handed a time before its last rewinds its refill
+// clock, so refusals racing each other mint request tokens or lose them.
 func (l *requestLimits) allow(keyID, workspaceID string) bool {
+	l.deciding.Lock()
+	defer l.deciding.Unlock()
 	_, wait := core.ReserveEach(l.now(), 1, l.perKey.Bucket(keyID), l.perWorkspace.Bucket(workspaceID))
 	return wait == 0
 }
@@ -115,5 +122,7 @@ func (l *requestLimits) allow(keyID, workspaceID string) bool {
 // allowListing spends one listing of the workspace's budget: Wasabi counts what a
 // listing reads as egress, so listings are capped on their own.
 func (l *requestLimits) allowListing(workspaceID string) bool {
+	l.deciding.Lock()
+	defer l.deciding.Unlock()
 	return l.listings.Bucket(workspaceID).AllowN(l.now(), 1)
 }

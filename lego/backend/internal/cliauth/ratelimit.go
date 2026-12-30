@@ -19,6 +19,7 @@ package cliauth
 import (
 	"math"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -46,6 +47,8 @@ type DeviceRateLimiter struct {
 	// report #10). nil ⇒ headers ignored, peer IP used — byte-identical to
 	// before.
 	TrustedProxies core.TrustedProxies
+	deciding       sync.Mutex // held by allow from its clock read to its answer
+	now            func() time.Time
 }
 
 const (
@@ -62,23 +65,22 @@ func NewDeviceRateLimiter(rpm float64, burst int) *DeviceRateLimiter {
 	if inner == nil {
 		return nil
 	}
-	return &DeviceRateLimiter{KeyedRateLimiter: inner}
+	return &DeviceRateLimiter{KeyedRateLimiter: inner, now: time.Now}
 }
 
 // allow reports whether the request's source IP may proceed now; if not, the
 // seconds the caller should wait before retrying. The source IP is derived
 // through the configured trusted proxies, so behind Traefik each real client
-// gets its own bucket instead of sharing the edge proxy's.
+// gets its own bucket instead of sharing the edge proxy's. One decision at a
+// time, on a clock read under the lock, as s3gw's and objectgw's limiters
+// decide: refusals that race each other give back less than they took, and a
+// burst from one address would hold it at 429 long after the burst ended.
 func (rl *DeviceRateLimiter) allow(r *http.Request) (bool, int) {
 	lim := rl.Bucket(rl.TrustedProxies.ClientIP(r))
-	res := lim.Reserve()
-	if d := res.Delay(); d > 0 {
-		res.Cancel()
-		wait := int(math.Ceil(d.Seconds()))
-		if wait < 1 {
-			wait = 1
-		}
-		return false, wait
+	rl.deciding.Lock()
+	defer rl.deciding.Unlock()
+	if _, wait := core.ReserveEach(rl.now(), 1, lim); wait > 0 {
+		return false, int(math.Ceil(wait.Seconds()))
 	}
 	return true, 0
 }
