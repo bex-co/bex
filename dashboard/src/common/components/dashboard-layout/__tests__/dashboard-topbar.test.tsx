@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   // service meanwhile (the workspace's list, after a click from it, w3/119).
   serverLoading: false,
   cachedName: null as string | null,
+  cachedType: null as string | null,
   service: {
     id: "srv-api",
     name: "storefront-api",
@@ -66,7 +67,7 @@ const mocks = vi.hoisted(() => ({
       name: "Production",
       ownerId: "tea-one",
       createdAt: null,
-      serviceIds: ["srv-api"],
+      serviceIds: ["srv-api", "srv-worker"],
       databaseIds: [],
       keyValueIds: [],
       envGroupIds: [],
@@ -88,6 +89,7 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 
 vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedServiceName: () => mocks.cachedName,
+  useCachedServiceType: () => mocks.cachedType,
 }));
 
 vi.mock("@/features/services/hooks/use-services", () => ({
@@ -232,8 +234,9 @@ beforeEach(() => {
   mocks.service.name = "storefront-api";
   mocks.serverLoading = false;
   mocks.cachedName = null;
+  mocks.cachedType = null;
   mocks.projects[0].serviceIds = ["srv-api", "srv-worker"];
-  mocks.environments[0].serviceIds = ["srv-api"];
+  mocks.environments[0].serviceIds = ["srv-api", "srv-worker"];
 });
 
 /** The search palette's headings, in order. */
@@ -318,7 +321,7 @@ describe("dashboard topbar navigation", () => {
   it("places a service the cached Projects and Environments lists do not hold yet", async () => {
     const user = userEvent.setup();
     mocks.projects[0].serviceIds = ["srv-worker"];
-    mocks.environments[0].serviceIds = [];
+    mocks.environments[0].serviceIds = ["srv-worker"];
     render(
       <RouterProvider
         router={buildRouter("/services/srv-api/settings", DashboardBreadcrumbs)}
@@ -352,26 +355,29 @@ describe("dashboard topbar navigation", () => {
   it("names the service from the cache while its read loads, the id with nothing cached", async () => {
     mocks.serverLoading = true;
     mocks.cachedName = "storefront-api";
+    mocks.cachedType = "cron_job";
     const view = render(
       <RouterProvider
         router={buildRouter("/services/srv-api/settings", DashboardBreadcrumbs)}
       />,
     );
-    expect(
-      await screen.findByRole("button", { name: /storefront-api/ }),
-    ).toBeInTheDocument();
+    const crumb = await screen.findByRole("button", { name: /storefront-api/ });
+    expect(crumb.querySelector(".lucide-clock")).toBeInTheDocument();
     expect(screen.queryByText("srv-api")).not.toBeInTheDocument();
     view.unmount();
 
     mocks.cachedName = null;
+    mocks.cachedType = null;
     render(
       <RouterProvider
         router={buildRouter("/services/srv-api/settings", DashboardBreadcrumbs)}
       />,
     );
+    const unread = await screen.findByRole("button", { name: /srv-api/ });
+    // No icon but the menu's own: a guessed type would be the wrong one.
     expect(
-      await screen.findByRole("button", { name: /srv-api/ }),
-    ).toBeInTheDocument();
+      [...unread.querySelectorAll("svg")].map((icon) => icon.classList[1]),
+    ).toEqual(["lucide-chevron-down"]);
   });
 
   it("lets the crumb buttons shrink so long labels truncate instead of overlapping Search (w4/374)", async () => {

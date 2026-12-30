@@ -59,15 +59,7 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 
 vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedServiceName: () => null,
-}));
-
-vi.mock("@/features/services/hooks/use-services", () => ({
-  useServices: () => ({
-    services: [{ id: "srv-api", name: "storefront-api" }] as ServiceView[],
-    loading: false,
-    error: undefined,
-    refetch: vi.fn(async () => []),
-  }),
+  useCachedServiceType: () => null,
 }));
 
 vi.mock("@/features/projects/hooks/use-projects", () => ({

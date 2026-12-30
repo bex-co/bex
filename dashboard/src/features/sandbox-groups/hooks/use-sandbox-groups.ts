@@ -24,13 +24,17 @@ export type SandboxGroupDetail = NonNullable<SandboxGroupQuery["sandboxGroup"]>;
 /**
  * The workspace's sandbox groups. `primed` on the pages whose route loader
  * reads them (Sandbox Groups and the Overview), which then mount from that
- * read; a project's environment cards read them afresh.
+ * read; a project's environment cards read them afresh. Nothing is read while
+ * `enabled` is false.
  */
-export function useSandboxGroups({ primed = false }: PrimedOption = {}) {
+export function useSandboxGroups({
+  primed = false,
+  enabled = true,
+}: PrimedOption & { enabled?: boolean } = {}) {
   const { currentWorkspaceId } = useWorkspace();
   const { data, loading, error, refetch } = useQuery(SandboxGroupsDocument, {
     variables: { ownerId: currentWorkspaceId ?? undefined },
-    skip: currentWorkspaceId == null,
+    skip: currentWorkspaceId == null || !enabled,
     ...workspaceReadPolicy(primed),
     errorPolicy: "all",
   });

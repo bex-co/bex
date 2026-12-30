@@ -1,18 +1,16 @@
+import type { ComponentProps } from "react";
 import { Link } from "@tanstack/react-router";
 import { shownName } from "@/common/lib/utils/shown-name";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import type { ResourceRow } from "@/features/projects/types";
 
-/** A resource's name, linking to its page. */
+/** A resource's name, or the `children` given instead, linking to its page. */
 export function ResourceLink({
   row,
+  children = shownName(row.name, row.id),
   ...props
-}: {
-  row: ResourceRow;
-  className: string;
-  title?: string;
-}) {
-  const label = { ...props, children: shownName(row.name, row.id) };
+}: { row: ResourceRow } & Omit<ComponentProps<"a">, "href">) {
+  const label = { ...props, children };
   switch (row.kind) {
     case "service":
       // Link straight to the type's canonical base: a static_site sent through

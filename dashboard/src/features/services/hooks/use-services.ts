@@ -19,11 +19,6 @@ export interface UseServicesOptions extends RefreshOption {
    * apart into separate round trips instead of deduplicating.
    */
   poll?: boolean;
-  /**
-   * Read nothing while false (default `true`): a menu that lists the services
-   * only once it is wanted, such as the service breadcrumb's switcher.
-   */
-  enabled?: boolean;
 }
 
 export interface UseServicesResult {
@@ -47,7 +42,6 @@ export interface UseServicesResult {
  */
 export function useServices({
   poll = true,
-  enabled = true,
   refresh = false,
 }: UseServicesOptions = {}): UseServicesResult {
   const { currentWorkspaceId } = useWorkspace();
@@ -55,7 +49,7 @@ export function useServices({
   const { data, loading, error, stale, refetch } = useKeptAnswer(
     useQuery(ServicesDocument, {
       variables: { ownerId: currentWorkspaceId },
-      skip: !resolved || !enabled,
+      skip: !resolved,
       fetchPolicy: listFetchPolicy(refresh),
       errorPolicy: "none",
       pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,

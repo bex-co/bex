@@ -113,6 +113,8 @@ const jaCommon: Record<string, string> = {
   "common.topbarAllDeploys": "すべてのデプロイ",
   "common.topbarDeploysLoadError":
     "デプロイを読み込めませんでした。閉じて開き直すと再試行します。",
+  "common.topbarResourcesLoadError":
+    "一部のリソースを読み込めませんでした。閉じて開き直すと再試行します。",
   "common.topbarAllResources": "すべてのリソース",
   "common.topbarProjectResource": "プロジェクト",
   "common.topbarServiceResource": "サービス",

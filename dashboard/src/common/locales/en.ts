@@ -477,6 +477,11 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Row in the deploy breadcrumb menu when the service's recent deploys could not be read; reopening the menu reads them again",
   },
+  "common.topbarResourcesLoadError": {
+    message: "Couldn't load some resources. Close and reopen to retry.",
+    description:
+      "Row in the service, Postgres and Key Value breadcrumb menu when part of its list could not be read; reopening the menu reads it again",
+  },
   "common.topbarAllResources": {
     message: "All resources",
     description: "Service breadcrumb menu link back to workspace resources",

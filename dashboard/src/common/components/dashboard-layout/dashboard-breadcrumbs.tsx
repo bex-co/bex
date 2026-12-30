@@ -19,7 +19,6 @@ import {
   KeyRound,
   Layers,
   List,
-  Loader2,
   Package,
   Plus,
   Rocket,
@@ -41,14 +40,21 @@ import {
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { createPreloadable } from "@/common/lib/preloadable";
 import type { en } from "@/i18n";
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
 import { ENVIRONMENT_SETTINGS_ROUTE_ID } from "@/features/environments/lib/settings";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 import { useProject } from "@/features/projects/hooks/use-project";
 import { useServer } from "@/features/services/hooks/use-server";
-import { useCachedServiceName } from "@/features/services/hooks/use-cached-service-type";
-import { useServices } from "@/features/services/hooks/use-services";
+import {
+  useCachedServiceName,
+  useCachedServiceType,
+} from "@/features/services/hooks/use-cached-service-type";
+import {
+  SERVICE_TYPE_ICON,
+  deriveServiceType,
+} from "@/features/services/lib/service-type";
 import { useDatabase } from "@/features/databases/hooks/use-database";
 import { useKeyValue } from "@/features/keyvalue/hooks/use-key-value";
 import { useEnvGroup } from "@/features/env-groups/hooks/use-env-groups";
@@ -81,6 +87,8 @@ import { inEnvironment } from "@/features/environments/lib/link-id";
 import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
 import { workspaceAliasLandingPath } from "@/common/lib/render-alias";
 import { isCatchAllRouteMatch } from "./nav-active";
+import type { SwitcherResource } from "./resource-switcher";
+import { SwitcherErrorItem, SwitcherLoadingItem } from "./switcher-items";
 
 type DashboardParams = {
   agentSessionId?: string;
@@ -204,14 +212,95 @@ function useSwitcherIntent(key: string) {
   };
 }
 
-/** A switcher's row while its list is read. */
-function SwitcherLoadingItem() {
+const resourceRows = createPreloadable(() =>
+  import("./resource-switcher").then((m) => m.ResourceSwitcherRows),
+);
+type ResourceRows = NonNullable<ReturnType<typeof resourceRows.read>>;
+
+/** Opening the menu asks again, and reports. */
+function prefetchResourceRows() {
+  resourceRows.preload().catch(() => {});
+}
+
+/**
+ * A service's, Postgres's or Key Value's crumb, Render's "Switch Service" menu
+ * (w3-routine/337): what shares its environment, each row with its type's icon
+ * and the open one checked. The rows and the lists they read are a chunk of
+ * their own, fetched once the crumb is hovered or focused; the lists are read
+ * as the menu opens, so the page's load makes no request for them.
+ */
+function ResourceMenu({
+  id,
+  name,
+  icon: Icon,
+  current,
+  placement,
+}: {
+  id: string;
+  name: string;
+  /** Null for a crumb without one, `undefined` while its type is unknown. */
+  icon: LucideIcon | null | undefined;
+  current: SwitcherResource;
+  placement: Placement;
+}) {
   const { t } = useTranslations();
+  const [Rows, setRows] = useState<ResourceRows | null>(resourceRows.read);
+  const [failed, setFailed] = useState(false);
+
+  function loadRows() {
+    setFailed(false);
+    resourceRows.preload().then(
+      (loaded) => setRows(() => loaded),
+      () => setFailed(true),
+    );
+  }
+
   return (
-    <DropdownMenuItem disabled className="justify-center">
-      <Loader2 aria-hidden="true" className="animate-spin" />
-      {t("common.loading")}
-    </DropdownMenuItem>
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open) loadRows();
+      }}
+    >
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="min-w-0 max-w-48 shrink gap-1 px-2 font-medium"
+          onPointerEnter={prefetchResourceRows}
+          onFocus={prefetchResourceRows}
+        >
+          {Icon ? (
+            <Icon aria-hidden="true" className="shrink-0" />
+          ) : Icon === undefined ? (
+            <span aria-hidden="true" className="size-4 shrink-0" />
+          ) : null}
+          <span className="truncate">{name}</span>
+          <ChevronDown aria-hidden="true" className="shrink-0" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-64">
+        <DropdownMenuLabel>{t("common.topbarSwitchService")}</DropdownMenuLabel>
+        {failed ? (
+          <SwitcherErrorItem />
+        ) : Rows && placement ? (
+          <Rows
+            currentId={id}
+            name={name}
+            current={current}
+            environmentId={placement.environmentId}
+          />
+        ) : (
+          <SwitcherLoadingItem />
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link to="/">
+            <FolderKanban aria-hidden="true" />
+            {t("common.topbarAllResources")}
+          </Link>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -226,31 +315,18 @@ function ServiceBreadcrumbs({
   const { t } = useTranslations();
   const { service, loading } = useServer(serviceId, { poll: false });
   // While the read loads, the cached name the sidebar and the header's frame
-  // show, not the id (w3/119).
+  // show, not the id (w3/119), and the cached type's icon.
   const pending = loading && service === null;
   const cachedName = useCachedServiceName(serviceId);
+  const cachedType = useCachedServiceType(serviceId);
   const name = shownName(
     service?.name ?? (pending ? cachedName : null),
     serviceId,
   );
-  const switcher = useSwitcherIntent(serviceId);
-  const { services, loading: servicesLoading } = useServices({
-    poll: false,
-    enabled: switcher.wanted,
-  });
+  const type = service?.type ?? (pending ? cachedType : "");
   const placement = placementOf(service, loading);
   const { projectId, environmentId, projects, environments } =
     usePlacementLists(placement);
-  const resolvedServiceId = service?.id ?? serviceId;
-  const project = projects.find((item) => item.id === projectId);
-  // A list read before this service was created does not hold it yet: it is
-  // still its own switcher's entry.
-  const projectServices = project
-    ? services.filter(
-        (item) =>
-          item.id === resolvedServiceId || project.serviceIds.includes(item.id),
-      )
-    : services;
 
   return (
     <nav
@@ -293,54 +369,15 @@ function ServiceBreadcrumbs({
           </>
         ) : null}
       </div>
-      <DropdownMenu
-        onOpenChange={(open) => {
-          if (open) switcher.want();
-        }}
-      >
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="min-w-0 max-w-48 shrink gap-1 px-2 font-medium"
-            {...switcher.triggerProps}
-          >
-            <Globe2 className="shrink-0" />
-            <span className="truncate">{name}</span>
-            <ChevronDown className="shrink-0" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-64">
-          <DropdownMenuLabel>
-            {t("common.topbarSwitchService")}
-          </DropdownMenuLabel>
-          {servicesLoading && services.length === 0 ? (
-            <SwitcherLoadingItem />
-          ) : (
-            projectServices.map((item) => (
-              <DropdownMenuItem key={item.id} asChild>
-                <Link
-                  to="/services/$serviceId"
-                  params={{ serviceId: item.id }}
-                  className="min-w-0"
-                >
-                  <Globe2 />
-                  <span className="truncate">
-                    {shownName(item.name, item.id)}
-                  </span>
-                </Link>
-              </DropdownMenuItem>
-            ))
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem asChild>
-            <Link to="/">
-              <FolderKanban />
-              {t("common.topbarAllResources")}
-            </Link>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <ResourceMenu
+        id={service?.id ?? serviceId}
+        name={name}
+        icon={
+          type === null ? undefined : SERVICE_TYPE_ICON[deriveServiceType(type)]
+        }
+        current={{ service }}
+        placement={placement}
+      />
       {deployId ? (
         <>
           <BreadcrumbSeparator />
@@ -576,7 +613,9 @@ function DatabaseBreadcrumbs({ id }: { id: string }) {
   const { database, loading } = useDatabase(id, { poll: false });
   return (
     <DatastoreBreadcrumbs
+      id={database?.id ?? id}
       name={shownName(database?.name, id)}
+      current={{ database }}
       placement={placementOf(database, loading)}
       icon={Database}
       typeLabel={t("databases.resourceType")}
@@ -589,7 +628,9 @@ function KeyValueBreadcrumbs({ id }: { id: string }) {
   const { keyValue, loading } = useKeyValue(id, { poll: false });
   return (
     <DatastoreBreadcrumbs
+      id={keyValue?.id ?? id}
       name={shownName(keyValue?.name, id)}
+      current={{ keyValue }}
       placement={placementOf(keyValue, loading)}
       icon={KeyRound}
       typeLabel={t("keyvalue.resourceType")}
@@ -655,12 +696,16 @@ function PendingCrumb() {
  * crumb, but the leaf is its name either way, not the raw id (w4/144).
  */
 function DatastoreBreadcrumbs({
+  id,
   name,
+  current,
   placement,
   icon: Icon,
   typeLabel,
 }: {
+  id: string;
   name: string;
+  current: SwitcherResource;
   placement: Placement;
   icon: LucideIcon;
   typeLabel: string;
@@ -675,17 +720,17 @@ function DatastoreBreadcrumbs({
       aria-label={t("common.topbarBreadcrumbs")}
       className="flex min-w-0 items-center gap-0.5"
     >
+      {/* Below `lg` the bar has room for the store's own crumb alone, as on a
+          service's trail. */}
       {placement === undefined ? (
-        <div className="hidden sm:contents">
+        <div className="hidden lg:contents">
           <PendingCrumb />
           <BreadcrumbSeparator />
         </div>
       ) : projectId ? (
-        <>
-          <div className="hidden sm:contents">
-            <ProjectMenu currentId={projectId} projects={projects} />
-            <BreadcrumbSeparator />
-          </div>
+        <div className="hidden lg:contents">
+          <ProjectMenu currentId={projectId} projects={projects} />
+          <BreadcrumbSeparator />
           {environmentId ? (
             <>
               <EnvironmentMenu
@@ -696,7 +741,7 @@ function DatastoreBreadcrumbs({
               <BreadcrumbSeparator />
             </>
           ) : null}
-        </>
+        </div>
       ) : (
         <>
           <span className="flex items-center gap-1.5 px-2 text-sm font-medium">
@@ -706,12 +751,14 @@ function DatastoreBreadcrumbs({
           <BreadcrumbSeparator />
         </>
       )}
-      <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
-        {ungrouped ? null : (
-          <Icon className="size-4 shrink-0 text-muted-foreground" />
-        )}
-        <span className="max-w-48 truncate">{name}</span>
-      </span>
+      <ResourceMenu
+        id={id}
+        name={name}
+        // The type's crumb before it has the icon.
+        icon={ungrouped ? null : Icon}
+        current={current}
+        placement={placement}
+      />
     </nav>
   );
 }

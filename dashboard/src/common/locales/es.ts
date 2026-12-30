@@ -121,6 +121,8 @@ const esCommon: Record<string, string> = {
   "common.topbarAllDeploys": "Todos los despliegues",
   "common.topbarDeploysLoadError":
     "No se pudieron cargar los despliegues. Cierra y vuelve a abrir para reintentar.",
+  "common.topbarResourcesLoadError":
+    "No se pudieron cargar algunos recursos. Cierra y vuelve a abrir para reintentar.",
   "common.topbarAllResources": "Todos los recursos",
   "common.topbarProjectResource": "Proyecto",
   "common.topbarServiceResource": "Servicio",

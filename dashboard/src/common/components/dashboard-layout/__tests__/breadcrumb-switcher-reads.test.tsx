@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApolloProvider } from "@apollo/client/react";
 import {
@@ -19,15 +19,23 @@ import { fakeBexApi, settle, type Answers } from "@/test/fake-bex-api";
 import { DashboardBreadcrumbs } from "../dashboard-breadcrumbs";
 
 // w36/m1149: a resource page's breadcrumb reads only what its closed trail
-// draws. The service and Blueprint switchers read the workspace's lists once
-// the crumb is hovered, focused or opened; a resource in no project reads no
-// projects; a resource in one reads its project and environment at once, so
+// draws. The resource switcher reads the workspace's lists as it opens, the
+// Blueprint one once its crumb is hovered, focused or opened; a resource in no
+// project reads no projects; a resource in one reads its project and environment at once, so
 // their names never wait on a hover. Real hooks over a real Apollo client and
 // a fake bex-api that records every read.
 
 vi.mock("@/features/workspaces/context/hooks", async () =>
   (await import("@/test/mocks/workspace")).mockWorkspaceContext("tea-1"),
 );
+
+/** What the resource switcher reads, wherever the resource is. */
+const SWITCHER_LISTS = [
+  "Databases",
+  "EnvGroupScopeIndex",
+  "KeyValues",
+  "Services",
+];
 
 beforeAll(() => {
   if (!Element.prototype.hasPointerCapture) {
@@ -69,6 +77,10 @@ function answers(grouped: boolean): Record<string, Answers> {
         { __typename: "Service", id: "srv-2", name: "worker" },
       ],
     },
+    Databases: { databases: [] },
+    KeyValues: { keyValues: [] },
+    SandboxGroups: { sandboxGroups: [] },
+    EnvGroupScopeIndex: { projects: [], workspaceEnvironments: [] },
     Blueprints: {
       blueprints: [
         { __typename: "Blueprint", id: "exs-1", name: "platform" },
@@ -139,27 +151,28 @@ async function renderAt(pathname: string, grouped = false) {
 }
 
 describe("a resource's breadcrumb reads only what its closed trail draws (w36/m1149)", () => {
-  it("reads a service's switcher list once its crumb is hovered, and lists it when opened", async () => {
-    const user = userEvent.setup();
-    const { asked } = await renderAt("/services/srv-1");
-    expect(asked()).toEqual([]);
+  it.each([
+    ["/services/srv-1", "api", false, ["SandboxGroups", ...SWITCHER_LISTS]],
+    ["/databases/dpg-1", "orders", false, ["SandboxGroups", ...SWITCHER_LISTS]],
+    ["/services/srv-1", "api", true, SWITCHER_LISTS],
+  ])(
+    "reads the switcher's lists of %s (%s, grouped: %s) once each, as its menu opens",
+    async (pathname, name, grouped, lists) => {
+      const user = userEvent.setup();
+      const { asked } = await renderAt(pathname, grouped);
+      const loaded = asked().length;
 
-    const crumb = screen.getByRole("button", { name: "api" });
-    await user.hover(crumb);
-    await waitFor(() => expect(asked()).toEqual(["Services"]));
+      const crumb = screen.getByRole("button", { name });
+      await user.hover(crumb);
+      await settle();
+      expect(asked()).toHaveLength(loaded);
 
-    await user.click(crumb);
-    expect(
-      (await screen.findAllByRole("menuitem")).map((item) => item.textContent),
-    ).toEqual(["api", "worker", "All resources"]);
-    expect(asked()).toEqual(["Services"]);
-  });
-
-  it("reads a service's switcher list when its crumb is reached by keyboard", async () => {
-    const { asked } = await renderAt("/services/srv-1");
-    act(() => screen.getByRole("button", { name: "api" }).focus());
-    await waitFor(() => expect(asked()).toEqual(["Services"]));
-  });
+      await user.click(crumb);
+      await screen.findByRole("menuitem", { name });
+      await settle();
+      expect(asked().slice(loaded).sort()).toEqual([...lists].sort());
+    },
+  );
 
   it("reads a Blueprint's switcher list once its crumb is hovered", async () => {
     const user = userEvent.setup();

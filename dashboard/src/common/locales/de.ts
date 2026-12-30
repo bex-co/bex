@@ -121,6 +121,8 @@ const deCommon: Record<string, string> = {
   "common.topbarAllDeploys": "Alle Deployments",
   "common.topbarDeploysLoadError":
     "Deployments konnten nicht geladen werden. Schließe und öffne das Menü erneut, um es noch einmal zu versuchen.",
+  "common.topbarResourcesLoadError":
+    "Einige Ressourcen konnten nicht geladen werden. Schließe und öffne das Menü erneut, um es noch einmal zu versuchen.",
   "common.topbarAllResources": "Alle Ressourcen",
   "common.topbarProjectResource": "Projekt",
   "common.topbarServiceResource": "Service",

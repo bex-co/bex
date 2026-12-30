@@ -103,6 +103,8 @@ const zhCommon: Record<string, string> = {
   "common.topbarDeploySwitcher": "{id}：切换部署",
   "common.topbarAllDeploys": "所有部署",
   "common.topbarDeploysLoadError": "无法加载部署。关闭后重新打开即可重试。",
+  "common.topbarResourcesLoadError":
+    "无法加载部分资源。关闭后重新打开即可重试。",
   "common.topbarAllResources": "所有资源",
   "common.topbarProjectResource": "项目",
   "common.topbarServiceResource": "服务",

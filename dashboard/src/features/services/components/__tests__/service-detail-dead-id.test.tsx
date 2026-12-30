@@ -48,17 +48,9 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedUpgradeDialog: () => false,
   useCachedLatestDeploy: () => null,
 }));
-// The shared topbar's service switcher reads sibling services and project /
-// environment context over Apollo; stub those at the hook boundary so this
+// The shared topbar's trail reads the projects and environments over Apollo;
+// stub those at the hook boundary so this
 // render needs no ApolloProvider (the pattern every other detail test uses).
-vi.mock("@/features/services/hooks/use-services", () => ({
-  useServices: () => ({
-    services: [],
-    loading: false,
-    error: undefined,
-    refetch: vi.fn(async () => []),
-  }),
-}));
 vi.mock("@/features/projects/hooks/use-projects", () => ({
   useProjects: () => ({
     projects: [],

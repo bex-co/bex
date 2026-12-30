@@ -20,8 +20,8 @@ export type ServerResource = NonNullable<ServerQuery["server"]>;
 /**
  * Warm the topbar breadcrumb queries (projects → environments) alongside a
  * service-detail title load so ServiceBreadcrumbs does not waterfall after
- * paint. The service switcher's workspace-wide list is not among them: the
- * crumb reads it once the switcher is wanted (w36/m1149). Its reads cache no
+ * paint. The service switcher's workspace-wide lists are not among them: its
+ * menu reads them as it opens (w36/m1149). These reads cache no
  * refused answer, which the crumb's cache-first reads would draw as empty
  * (prefetch.ts).
  */

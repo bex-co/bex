@@ -104,17 +104,8 @@ vi.mock("@apollo/client/react", async (importOriginal) => {
   };
 });
 
-// The shared topbar's service switcher reads sibling services and project /
-// environment context. This routing test has no ApolloProvider, so keep those
-// navigation hooks aligned with the mocked service state above.
-vi.mock("@/features/services/hooks/use-services", () => ({
-  useServices: () => ({
-    services: serverState.service ? [serverState.service] : [],
-    loading: false,
-    error: undefined,
-    refetch: vi.fn(async () => []),
-  }),
-}));
+// The shared topbar's trail reads the projects and environments. This routing
+// test has no ApolloProvider, so stub those hooks.
 vi.mock("@/features/projects/hooks/use-projects", () => ({
   useProjects: () => ({
     projects: [],

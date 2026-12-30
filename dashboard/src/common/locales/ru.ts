@@ -122,6 +122,8 @@ const ruCommon: Record<string, string> = {
   "common.topbarAllDeploys": "Все деплои",
   "common.topbarDeploysLoadError":
     "Не удалось загрузить деплои. Закройте и откройте снова, чтобы повторить.",
+  "common.topbarResourcesLoadError":
+    "Не удалось загрузить некоторые ресурсы. Закройте и откройте снова, чтобы повторить.",
   "common.topbarAllResources": "Все ресурсы",
   "common.topbarProjectResource": "Проект",
   "common.topbarServiceResource": "Сервис",

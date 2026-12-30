@@ -110,6 +110,8 @@ const koCommon: Record<string, string> = {
   "common.topbarAllDeploys": "모든 배포",
   "common.topbarDeploysLoadError":
     "배포를 불러오지 못했습니다. 닫았다가 다시 열면 재시도합니다.",
+  "common.topbarResourcesLoadError":
+    "일부 리소스를 불러오지 못했습니다. 닫았다가 다시 열면 재시도합니다.",
   "common.topbarAllResources": "모든 리소스",
   "common.topbarProjectResource": "프로젝트",
   "common.topbarServiceResource": "서비스",

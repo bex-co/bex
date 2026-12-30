@@ -47,14 +47,6 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedUpgradeDialog: () => false,
   useCachedLatestDeploy: () => null,
 }));
-vi.mock("@/features/services/hooks/use-services", () => ({
-  useServices: () => ({
-    services: [],
-    loading: false,
-    error: undefined,
-    refetch: vi.fn(async () => []),
-  }),
-}));
 vi.mock("@/features/projects/hooks/use-projects", () => ({
   useProjects: () => ({
     projects: [],

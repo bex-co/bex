@@ -120,6 +120,8 @@ const ptCommon: Record<string, string> = {
   "common.topbarAllDeploys": "Todos os deploys",
   "common.topbarDeploysLoadError":
     "Não foi possível carregar os deploys. Feche e abra de novo para tentar outra vez.",
+  "common.topbarResourcesLoadError":
+    "Não foi possível carregar alguns recursos. Feche e abra de novo para tentar outra vez.",
   "common.topbarAllResources": "Todos os recursos",
   "common.topbarProjectResource": "Projeto",
   "common.topbarServiceResource": "Serviço",
