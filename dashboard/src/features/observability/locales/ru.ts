@@ -127,7 +127,7 @@ const ruObservability: Record<string, string> = {
     "bex отправляет метрики OpenTelemetry ваших сервисов в это назначение в течение нескольких минут.",
   "observability.metricsProvider": "Провайдер наблюдаемости",
   "observability.metricsProviderPlaceholder": "Выберите провайдера",
-  "observability.metricsSelect": "Выберите: {field}",
+  "observability.metricsSelect": "Выберите",
   "observability.metricsRequired": "Обязательное поле",
   "observability.metricsUrlInvalid": "Некорректный URL",
   "observability.metricsAddConfirm": "Добавить назначение",

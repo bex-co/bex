@@ -18,7 +18,10 @@ export type MetricsProvider =
 export interface ProviderUrlField {
   label: string;
   help: string;
-  /** A dropdown's choices; absent when the field is free text. */
+  /**
+   * A dropdown's choices, each naming its region and host in Render's words;
+   * absent when the field is free text.
+   */
   options?: { label: string; url: string }[];
   placeholder?: string;
 }
@@ -53,10 +56,22 @@ const SPECS: Record<MetricsProvider, Omit<ProviderSpec, "value">> = {
       label: "Datadog site",
       help: "Find more info in the Datadog doc link.",
       options: [
-        { label: "US1", url: "https://api.datadoghq.com/api/v2/series" },
-        { label: "US3", url: "https://api.us3.datadoghq.com/api/v2/series" },
-        { label: "US5", url: "https://api.us5.datadoghq.com/api/v2/series" },
-        { label: "EU1", url: "https://api.datadoghq.eu/api/v2/series" },
+        {
+          label: "US1 - datadoghq.com",
+          url: "https://api.datadoghq.com/api/v2/series",
+        },
+        {
+          label: "US3 - us3.datadoghq.com",
+          url: "https://api.us3.datadoghq.com/api/v2/series",
+        },
+        {
+          label: "US5 - us5.datadoghq.com",
+          url: "https://api.us5.datadoghq.com/api/v2/series",
+        },
+        {
+          label: "EU1 - datadoghq.eu",
+          url: "https://api.datadoghq.eu/api/v2/series",
+        },
       ],
     },
     token: {
@@ -97,8 +112,11 @@ const SPECS: Record<MetricsProvider, Omit<ProviderSpec, "value">> = {
       label: "Region",
       help: "Find more info in the Honeycomb OTLP guide.",
       options: [
-        { label: "US", url: "https://api.honeycomb.io" },
-        { label: "EU", url: "https://api.eu1.honeycomb.io" },
+        { label: "US - api.honeycomb.io", url: "https://api.honeycomb.io" },
+        {
+          label: "EU - api.eu1.honeycomb.io",
+          url: "https://api.eu1.honeycomb.io",
+        },
       ],
     },
     token: {
@@ -112,7 +130,12 @@ const SPECS: Record<MetricsProvider, Omit<ProviderSpec, "value">> = {
     url: {
       label: "Endpoint",
       help: "Find more info in the Pydantic Logfire documentation.",
-      options: [{ label: "US", url: "https://logfire-us.pydantic.dev" }],
+      options: [
+        {
+          label: "US - logfire-us.pydantic.dev",
+          url: "https://logfire-us.pydantic.dev",
+        },
+      ],
     },
     token: {
       label: "Write token",
@@ -126,8 +149,14 @@ const SPECS: Record<MetricsProvider, Omit<ProviderSpec, "value">> = {
       label: "Region",
       help: "This will select the correct environment and port via the New Relic guide.",
       options: [
-        { label: "US", url: "https://otlp.nr-data.net:4317" },
-        { label: "EU", url: "https://otlp.eu01.nr-data.net:4317" },
+        {
+          label: "US - otlp.nr-data.net",
+          url: "https://otlp.nr-data.net:4317",
+        },
+        {
+          label: "EU - otlp.eu01.nr-data.net",
+          url: "https://otlp.eu01.nr-data.net:4317",
+        },
       ],
     },
     token: {

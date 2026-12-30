@@ -131,7 +131,7 @@ const deObservability: Record<string, string> = {
     "bex sendet die OpenTelemetry-Metriken deiner Services innerhalb weniger Minuten an dieses Ziel.",
   "observability.metricsProvider": "Observability-Anbieter",
   "observability.metricsProviderPlaceholder": "Anbieter auswählen",
-  "observability.metricsSelect": "{field} auswählen",
+  "observability.metricsSelect": "Auswählen",
   "observability.metricsRequired": "Pflichtfeld",
   "observability.metricsUrlInvalid": "Keine gültige URL",
   "observability.metricsAddConfirm": "Ziel hinzufügen",

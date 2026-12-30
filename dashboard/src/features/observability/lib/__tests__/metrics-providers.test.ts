@@ -20,26 +20,38 @@ describe("the providers", () => {
     ]);
   });
 
-  it("gives the dropdown providers Render's URLs", () => {
-    const urls = (v: string) =>
-      METRICS_PROVIDERS.find((p) => p.value === v)?.url.options?.map(
-        (o) => o.url,
-      );
-    expect(urls("DATADOG")).toEqual([
-      "https://api.datadoghq.com/api/v2/series",
-      "https://api.us3.datadoghq.com/api/v2/series",
-      "https://api.us5.datadoghq.com/api/v2/series",
-      "https://api.datadoghq.eu/api/v2/series",
-    ]);
-    expect(urls("HONEYCOMB")).toEqual([
-      "https://api.honeycomb.io",
-      "https://api.eu1.honeycomb.io",
-    ]);
-    expect(urls("NEW_RELIC")).toEqual([
-      "https://otlp.nr-data.net:4317",
-      "https://otlp.eu01.nr-data.net:4317",
-    ]);
-    expect(urls("LOGFIRE")).toEqual(["https://logfire-us.pydantic.dev"]);
+  it("gives the dropdown providers Render's choices, in its order", () => {
+    const choices = Object.fromEntries(
+      METRICS_PROVIDERS.filter((p) => p.url.options).map((p) => [
+        p.value,
+        p.url.options?.map((o) => [o.label, o.url]),
+      ]),
+    );
+    expect(choices).toEqual({
+      DATADOG: [
+        ["US1 - datadoghq.com", "https://api.datadoghq.com/api/v2/series"],
+        [
+          "US3 - us3.datadoghq.com",
+          "https://api.us3.datadoghq.com/api/v2/series",
+        ],
+        [
+          "US5 - us5.datadoghq.com",
+          "https://api.us5.datadoghq.com/api/v2/series",
+        ],
+        ["EU1 - datadoghq.eu", "https://api.datadoghq.eu/api/v2/series"],
+      ],
+      HONEYCOMB: [
+        ["US - api.honeycomb.io", "https://api.honeycomb.io"],
+        ["EU - api.eu1.honeycomb.io", "https://api.eu1.honeycomb.io"],
+      ],
+      NEW_RELIC: [
+        ["US - otlp.nr-data.net", "https://otlp.nr-data.net:4317"],
+        ["EU - otlp.eu01.nr-data.net", "https://otlp.eu01.nr-data.net:4317"],
+      ],
+      LOGFIRE: [
+        ["US - logfire-us.pydantic.dev", "https://logfire-us.pydantic.dev"],
+      ],
+    });
   });
 });
 

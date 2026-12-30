@@ -122,7 +122,7 @@ const koObservability: Record<string, string> = {
     "bex는 서비스의 OpenTelemetry 메트릭을 몇 분 안에 이 대상으로 보냅니다.",
   "observability.metricsProvider": "관측성 제공업체",
   "observability.metricsProviderPlaceholder": "제공업체 선택",
-  "observability.metricsSelect": "{field} 선택",
+  "observability.metricsSelect": "선택",
   "observability.metricsRequired": "필수 항목입니다",
   "observability.metricsUrlInvalid": "올바른 URL이 아닙니다",
   "observability.metricsAddConfirm": "대상 추가",

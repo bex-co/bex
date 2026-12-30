@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { MetricsStreamPanel } from "@/features/observability/components/metrics-stream-panel";
 import type { MetricsStreamView } from "@/features/observability/hooks/use-metrics-stream";
+import { METRICS_PROVIDERS } from "@/features/observability/lib/metrics-providers";
 
 const state: {
   stream: MetricsStreamView | null;
@@ -39,69 +40,29 @@ vi.mock("@/features/capabilities/hooks/use-capabilities", () => ({
   useCapabilities: () => ({ canManage, loaded: true }),
 }));
 
-// Radix's Select needs pointer APIs jsdom lacks; a native select keeps the
-// dialog's own logic under test.
-vi.mock("@/common/components/ui/select", async () => {
-  const React = await import("react");
-  const Ctx = React.createContext<{
-    value: string;
-    onValueChange: (v: string) => void;
-    id?: string;
-  }>({ value: "", onValueChange: () => {} });
-  return {
-    Select: ({
-      value,
-      onValueChange,
-      children,
-    }: {
-      value: string;
-      onValueChange: (v: string) => void;
-      children: React.ReactNode;
-    }) => (
-      <Ctx.Provider value={{ value, onValueChange }}>{children}</Ctx.Provider>
-    ),
-    SelectTrigger: ({ id }: { id?: string }) => {
-      const c = React.useContext(Ctx);
-      return <SelectHost id={id} ctx={c} />;
-    },
-    SelectValue: () => null,
-    SelectContent: () => null,
-    SelectItem: () => null,
-  };
+beforeAll(() => {
+  // Radix Select's pointer handling, which jsdom lacks.
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.releasePointerCapture ??= () => {};
+  Element.prototype.scrollIntoView ??= () => {};
 });
-function SelectHost({
-  id,
-  ctx,
-}: {
-  id?: string;
-  ctx: { value: string; onValueChange: (v: string) => void };
-}) {
-  return (
-    <select
-      id={id}
-      value={ctx.value}
-      onChange={(e) => ctx.onValueChange(e.target.value)}
-    >
-      <option value="" />
-      {SELECT_OPTIONS[id ?? ""]?.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </select>
-  );
+
+/** Opens a dropdown of the dialog and picks a choice by its text. */
+async function pick(user: UserEvent, field: string, choice: string) {
+  await user.click(screen.getByRole("combobox", { name: field }));
+  await user.click(screen.getByRole("option", { name: choice }));
 }
-const SELECT_OPTIONS: Record<string, { value: string; label: string }[]> = {
-  "metrics-provider": [
-    { value: "DATADOG", label: "Datadog" },
-    { value: "CUSTOM", label: "Custom" },
-    { value: "BETTER_STACK", label: "Better Stack" },
-  ],
-  "metrics-url": [
-    { value: "https://api.datadoghq.eu/api/v2/series", label: "EU1" },
-    { value: "https://api.datadoghq.com/api/v2/series", label: "US1" },
-  ],
-};
+
+async function openEdit(stream: MetricsStreamView) {
+  state.stream = stream;
+  const user = userEvent.setup();
+  render(<MetricsStreamPanel />);
+  await user.click(
+    screen.getByRole("button", { name: "Manage metrics destination" }),
+  );
+  await user.click(screen.getByRole("menuitem", { name: "Edit destination" }));
+  return { user, dialog: within(screen.getByRole("dialog")) };
+}
 
 beforeEach(() => {
   state.stream = null;
@@ -125,16 +86,13 @@ describe("adding a destination", () => {
     });
     expect(confirm).toBeDisabled();
 
-    await user.selectOptions(
-      within(dialog).getByLabelText("Observability provider"),
-      "DATADOG",
+    await pick(user, "Observability provider", "Datadog");
+    // Render's closed field reads "Select" until a site is chosen.
+    expect(within(dialog).getByLabelText("Datadog site")).toHaveTextContent(
+      /^Select$/,
     );
-    expect(within(dialog).getByLabelText("Datadog site")).toBeVisible();
     expect(within(dialog).getByLabelText("API key")).toBeVisible();
-    await user.selectOptions(
-      within(dialog).getByLabelText("Datadog site"),
-      "https://api.datadoghq.eu/api/v2/series",
-    );
+    await pick(user, "Datadog site", "EU1 - datadoghq.eu");
     await user.type(within(dialog).getByLabelText("API key"), "k3y");
     await user.click(confirm);
     expect(add).toHaveBeenCalledWith({
@@ -149,10 +107,7 @@ describe("adding a destination", () => {
     render(<MetricsStreamPanel />);
     await user.click(screen.getByRole("button", { name: /Add destination/ }));
     const dialog = screen.getByRole("dialog");
-    await user.selectOptions(
-      within(dialog).getByLabelText("Observability provider"),
-      "CUSTOM",
-    );
+    await pick(user, "Observability provider", "Custom");
     await user.type(within(dialog).getByLabelText("Endpoint"), "not a url");
     await user.type(within(dialog).getByLabelText("Token"), "t");
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
@@ -163,10 +118,7 @@ describe("adding a destination", () => {
     ).toBeDisabled();
     expect(add).not.toHaveBeenCalled();
 
-    await user.selectOptions(
-      within(dialog).getByLabelText("Observability provider"),
-      "BETTER_STACK",
-    );
+    await pick(user, "Observability provider", "Better Stack");
     expect(within(dialog).getByLabelText("Ingesting host")).toHaveValue("");
     expect(within(dialog).getByLabelText("Source token")).toHaveValue("");
     await user.type(
@@ -190,10 +142,7 @@ describe("adding a destination", () => {
     render(<MetricsStreamPanel />);
     await user.click(screen.getByRole("button", { name: /Add destination/ }));
     const dialog = screen.getByRole("dialog");
-    await user.selectOptions(
-      within(dialog).getByLabelText("Observability provider"),
-      "CUSTOM",
-    );
+    await pick(user, "Observability provider", "Custom");
     await user.type(
       within(dialog).getByLabelText("Endpoint"),
       "https://10.0.0.1:8000",
@@ -206,6 +155,50 @@ describe("adding a destination", () => {
       await within(dialog).findByText("url is not a public address"),
     ).toBeVisible();
   });
+});
+
+describe("the dropdowns' choices", () => {
+  it("sets Custom apart from the named providers", async () => {
+    const user = userEvent.setup();
+    render(<MetricsStreamPanel />);
+    await user.click(screen.getByRole("button", { name: /Add destination/ }));
+    await user.click(
+      screen.getByRole("combobox", { name: "Observability provider" }),
+    );
+    // Radix hides a separator from assistive technology, so it has no role.
+    const list = screen.getByRole("listbox");
+    const separators = list.querySelectorAll("[data-slot=select-separator]");
+    expect(separators).toHaveLength(1);
+    expect(separators[0].previousElementSibling).toHaveTextContent("SigNoz");
+    expect(separators[0].nextElementSibling).toHaveTextContent("Custom");
+  });
+
+  // The choices' words are pinned in metrics-providers.test.ts.
+  it.each(
+    METRICS_PROVIDERS.flatMap(({ value, url }) =>
+      (url.options ?? []).map((option) => ({
+        provider: value,
+        field: url.label,
+        url: option.url,
+        choice: option.label,
+      })),
+    ),
+  )(
+    "opens $provider stored as $url on $choice",
+    async ({ provider, field, url, choice }) => {
+      const { user, dialog } = await openEdit({
+        provider,
+        url,
+        hasToken: true,
+      });
+      const closed = dialog.getByRole("combobox", { name: field });
+      expect(closed).toHaveTextContent(choice);
+      await user.click(closed);
+      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
+        choice,
+      );
+    },
+  );
 });
 
 describe("a stored destination", () => {
@@ -245,10 +238,7 @@ describe("a stored destination", () => {
     ).not.toBeInTheDocument();
     const save = within(dialog).getByRole("button", { name: "Save Changes" });
     expect(save).toBeDisabled();
-    await user.selectOptions(
-      within(dialog).getByLabelText("Datadog site"),
-      "https://api.datadoghq.eu/api/v2/series",
-    );
+    await pick(user, "Datadog site", "EU1 - datadoghq.eu");
     await user.type(within(dialog).getByLabelText("API key"), "k3y");
     await user.click(save);
     expect(edit).toHaveBeenCalledWith({
@@ -285,19 +275,6 @@ describe("a stored destination", () => {
 describe("what an edit says of the stored token", () => {
   const KEEP = /A token is stored\. Leave this blank to keep it\./;
   const DROP = /The stored token is removed when the endpoint changes\./;
-
-  async function openEdit(stream: MetricsStreamView) {
-    state.stream = stream;
-    const user = userEvent.setup();
-    render(<MetricsStreamPanel />);
-    await user.click(
-      screen.getByRole("button", { name: "Manage metrics destination" }),
-    );
-    await user.click(
-      screen.getByRole("menuitem", { name: "Edit destination" }),
-    );
-    return { user, dialog: within(screen.getByRole("dialog")) };
-  }
 
   const custom = (hasToken: boolean) => ({
     provider: "CUSTOM",

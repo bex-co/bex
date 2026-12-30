@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Loader2 } from "lucide-react";
 import {
   Dialog,
@@ -16,6 +16,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
@@ -138,9 +139,10 @@ export function MetricsStreamDialog({
                 </SelectTrigger>
                 <SelectContent>
                   {METRICS_PROVIDERS.map((p) => (
-                    <SelectItem key={p.value} value={p.value}>
-                      {p.name}
-                    </SelectItem>
+                    <Fragment key={p.value}>
+                      {p.value === "CUSTOM" ? <SelectSeparator /> : null}
+                      <SelectItem value={p.value}>{p.name}</SelectItem>
+                    </Fragment>
                   ))}
                 </SelectContent>
               </Select>
@@ -154,9 +156,7 @@ export function MetricsStreamDialog({
                   <Select value={url} onValueChange={setUrl}>
                     <SelectTrigger id="metrics-url" className="w-full">
                       <SelectValue
-                        placeholder={t("observability.metricsSelect", {
-                          field: spec.url.label,
-                        })}
+                        placeholder={t("observability.metricsSelect")}
                       />
                     </SelectTrigger>
                     <SelectContent>

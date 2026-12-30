@@ -422,9 +422,9 @@ const enObservability: Record<string, TranslationEntry> = {
     description: "Placeholder of the provider dropdown",
   },
   "observability.metricsSelect": {
-    message: "Select {field}",
+    message: "Select",
     description:
-      "Placeholder of a provider's dropdown field; {field} is the field's label",
+      "Placeholder of a provider's region dropdown before one is chosen",
   },
   "observability.metricsRequired": {
     message: "Required field",

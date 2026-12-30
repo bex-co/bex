@@ -121,7 +121,7 @@ const jaObservability: Record<string, string> = {
     "bex はサービスの OpenTelemetry メトリクスを数分以内にこの送信先へ送ります。",
   "observability.metricsProvider": "オブザーバビリティプロバイダー",
   "observability.metricsProviderPlaceholder": "プロバイダーを選択",
-  "observability.metricsSelect": "{field} を選択",
+  "observability.metricsSelect": "選択",
   "observability.metricsRequired": "必須項目です",
   "observability.metricsUrlInvalid": "有効な URL ではありません",
   "observability.metricsAddConfirm": "送信先を追加",

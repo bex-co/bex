@@ -114,7 +114,7 @@ const zhObservability: Record<string, string> = {
     "bex 会在几分钟内把你服务的 OpenTelemetry 指标推送到此目标。",
   "observability.metricsProvider": "可观测性提供商",
   "observability.metricsProviderPlaceholder": "选择提供商",
-  "observability.metricsSelect": "选择{field}",
+  "observability.metricsSelect": "选择",
   "observability.metricsRequired": "必填项",
   "observability.metricsUrlInvalid": "不是有效的 URL",
   "observability.metricsAddConfirm": "添加目标",

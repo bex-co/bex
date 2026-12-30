@@ -131,7 +131,7 @@ const esObservability: Record<string, string> = {
     "bex envía las métricas OpenTelemetry de tus servicios a este destino en un par de minutos.",
   "observability.metricsProvider": "Proveedor de observabilidad",
   "observability.metricsProviderPlaceholder": "Selecciona un proveedor",
-  "observability.metricsSelect": "Selecciona {field}",
+  "observability.metricsSelect": "Selecciona",
   "observability.metricsRequired": "Campo obligatorio",
   "observability.metricsUrlInvalid": "No es una URL válida",
   "observability.metricsAddConfirm": "Añadir destino",
