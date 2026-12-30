@@ -1855,12 +1855,17 @@ func regionalExternalHost(kv *appv1alpha1.KeyValue, perStoreHost string) (string
 
 // externalCertificateState is kv's externalCertificate and its reason, absent
 // for a private store or one with no external host. The open TLS listener is
-// the proof of trust: it opens only on the issued certificate.
+// the proof of trust — it opens only on the issued certificate — unless the
+// PublicCertificateReady condition refuses it: a listener left serving an
+// expired certificate while renewal fails is open but not trusted, as a
+// domain's expired certificate reads not issued.
 func externalCertificateState(kv *appv1alpha1.KeyValue) (state, reason string) {
 	if publicPerStoreExternalHost(kv) == "" {
 		return "", ""
 	}
-	return core.PublicCertificateState(kv.Status.Conditions, kv.Status.TLSListener)
+	condition := meta.FindStatusCondition(kv.Status.Conditions, appv1alpha1.ConditionPublicCertificateReady)
+	trusted := kv.Status.TLSListener && (condition == nil || condition.Status == metav1.ConditionTrue)
+	return core.PublicCertificateState(kv.Status.Conditions, trusted)
 }
 
 func keyValueURI(scheme, user, password, host string, port int32) string {
