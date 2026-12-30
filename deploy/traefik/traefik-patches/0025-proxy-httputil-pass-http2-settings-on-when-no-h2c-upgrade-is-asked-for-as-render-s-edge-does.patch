@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 19:45:24 -0800
+Subject: [PATCH] proxy/httputil: pass HTTP2-Settings on when no h2c upgrade is
+ asked for, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Render's edge leaves HTTP2-Settings out only of a request whose Upgrade names
+h2c, and passes it on otherwise like any other field, over HTTP/1.1 and HTTP/2
+(go-httpbin.onrender.com, 2026-12-30, bex w8-routine/572,
+docs/render-artifacts/edge-headers.md § What a request's Connection does).
+h2cUpgradeHandler took it out of every request. It still takes it out with an
+h2c Upgrade, so no backend can be asked to switch to h2c.
+---
+ pkg/proxy/httputil/upgrade.go      |  7 ++++---
+ pkg/proxy/httputil/upgrade_test.go | 17 ++++++++++++++++-
+ 2 files changed, 20 insertions(+), 4 deletions(-)
+
+diff --git a/pkg/proxy/httputil/upgrade.go b/pkg/proxy/httputil/upgrade.go
+index befa6c98..eb12f924 100644
+--- a/pkg/proxy/httputil/upgrade.go
++++ b/pkg/proxy/httputil/upgrade.go
+@@ -28,10 +28,11 @@ func (h *h2cUpgradeHandler) ServeHTTP(rw http.ResponseWriter, req *http.Request)
+ 		// Removing the Upgrade header is enough: the reverse proxy then computes an empty upgrade type, removes
+ 		// Connection as a hop-by-hop header, and adds neither of them back.
+ 		delete(req.Header, "Upgrade")
+-	}
+ 
+-	// HTTP2-Settings is connection-specific (RFC 7540 section 3.2.1), so it is not forwarded either.
+-	delete(req.Header, "Http2-Settings")
++		// HTTP2-Settings is connection-specific (RFC 7540 section 3.2.1), so it is not forwarded either. Without the
++		// h2c upgrade it is a field like any other, which bex passes on as Render's edge does (bex w8-routine/572).
++		delete(req.Header, "Http2-Settings")
++	}
+ 
+ 	h.next.ServeHTTP(rw, req)
+ }
+diff --git a/pkg/proxy/httputil/upgrade_test.go b/pkg/proxy/httputil/upgrade_test.go
+index d1ff5504..ce02e43a 100644
+--- a/pkg/proxy/httputil/upgrade_test.go
++++ b/pkg/proxy/httputil/upgrade_test.go
+@@ -65,7 +65,22 @@ func TestH2CUpgradeNotForwarded(t *testing.T) {
+ 			requestHeaders: http.Header{
+ 				"Http2-Settings": {http2Settings},
+ 			},
+-			expectedHeaders: http.Header{},
++			expectedHeaders: http.Header{
++				"Http2-Settings": {http2Settings},
++			},
++		},
++		{
++			desc: "HTTP2-Settings beside another upgrade",
++			requestHeaders: http.Header{
++				"Connection":     {"Upgrade, HTTP2-Settings"},
++				"Upgrade":        {"websocket"},
++				"Http2-Settings": {http2Settings},
++			},
++			expectedHeaders: http.Header{
++				"Connection":     {"Upgrade"},
++				"Upgrade":        {"websocket"},
++				"Http2-Settings": {http2Settings},
++			},
+ 		},
+ 		{
+ 			desc: "websocket upgrade is preserved",

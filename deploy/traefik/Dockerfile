@@ -328,6 +328,14 @@
 # last stream, so a client that pinged to keep its connection lost it
 # (w8-routine/570).
 #
+# patches/0042-net-http-pass-on-the-fields-a-connection-names-and-leave-te-out-as-render-s-edge-does.patch
+# keeps of an HTTP/1 request's Connection what it asks of the connection
+# alone, "close" or "keep-alive" as nginx reads them, so Traefik's proxy finds
+# no other field named in it and passes each on, and leaves TE and Keep-Alive
+# out. It adds "Upgrade" for a request with an Upgrade, so a WebSocket opens
+# whatever its Connection says, and leaves an Upgrade that holds "h2c" out
+# with its HTTP2-Settings (w8-routine/572).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -505,6 +513,11 @@
 # Cloudflare encodes, is gzipped with no Vary and its HEAD names that gzip, and
 # CSV, which only the proxy encodes, reads in no coding to a client that takes
 # gzip and no Brotli (w8-routine/568).
+#
+# traefik-patches/0025-proxy-httputil-pass-http2-settings-on-when-no-h2c-upgrade-is-asked-for-as-render-s-edge-does.patch
+# passes HTTP2-Settings on to the app like any other field, where Traefik took
+# it out of every request; one that asks for h2c still loses it with its
+# Upgrade (w8-routine/572).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
