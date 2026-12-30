@@ -1,6 +1,6 @@
 # w37 · m1154 — `/mcp/cloud-agents` reads every request as Devin's MCP server's transport and request models read it, and answers their refusals
 
-**Worker:** worker37 **Goal:** on `/mcp/cloud-agents`, what Devin's MCP server (`mcp.devin.ai`, read on `mcp.deepwiki.com/mcp`) refuses before or instead of a method's handler answers as it does there: its transport's HTTP 400 and 202, the `initialize`, `ping` and `tools/list` params its request models do not hold, an unknown method, and the input responses of a `tools/call`. `/mcp` keeps mcp-go's answers. **Status:** blocked (t001 to t006 and t008 to t010 done in `3c958ba154`; t007 waits for production's pin to carry it, then t011)
+**Worker:** worker37 **Goal:** on `/mcp/cloud-agents`, what Devin's MCP server (`mcp.devin.ai`, read on `mcp.deepwiki.com/mcp`) refuses before or instead of a method's handler answers as it does there: its transport's HTTP 400 and 202, the `initialize`, `ping` and `tools/list` params its request models do not hold, an unknown method, and the input responses of a `tools/call`. `/mcp` keeps mcp-go's answers. **Status:** done
 
 ## Tasks (in order)
 
@@ -12,11 +12,11 @@
 | [t004](done/t004.md) | `initialize`, `ping` and `tools/list` params are read as Devin's request models read them — **DONE** | 1h | t001 |
 | [t005](done/t005.md) | Each input response of a `tools/call` is read as an elicitation, sampling or roots result — **DONE** | 45m | t001 |
 | [t006](done/t006.md) | The replay holds Devin's answers, `/mcp` keeps mcp-go's, and Claude Code and Codex still connect and recover from a refused call — **DONE** | 45m | t002, t003, t004, t005 |
-| [t007](t007.md) | Live check on production as the QA user | 30m | t006 |
+| [t007](done/t007.md) | Live check on production as the QA user — **DONE** | 30m | t006 |
 | [t008](done/t008.md) | Render parity (Devin, the reference for `/mcp/cloud-agents`) — **DONE** | 30m | t007 |
 | [t009](done/t009.md) | Simplify — **DONE** | 20m | t008 |
 | [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008 |
-| [t011](t011.md) | Closeout | 10m | t010 |
+| [t011](done/t011.md) | Closeout — **DONE** | 10m | t010 |
 
 Total: **11 tasks, ~7h30m**.
 
@@ -40,3 +40,13 @@ Total: **11 tasks, ~7h30m**.
 - **Why now:** w37/085 settled the `tools/call` params and left these as the only reads on `/mcp/cloud-agents` that still follow mcp-go. Devin answers params that are no object with its transport's 400 on every method, so the rows w37/085 pinned for them answer the request's id where Devin answers `null`.
 - **Render parity:** included, against Devin, the reference for `/mcp/cloud-agents` (ADR047). `/mcp`, whose reference is Render's mcp-go server, is unchanged. REST and GraphQL have no JSON-RPC layer.
 - **Promoted, not worked in one sitting:** the transport's 400 needs pydantic's union errors for four models with Python's `repr` of the input and its cut, a 202 path that bypasses the go-sdk, three more request models, and three result models for input responses. Each needs live rows and pinned tests, the HTTP 400 needs a check that two clients survive it, and a live walk follows. That is several hours across independent pieces.
+
+## Decision record
+
+- **2026-12-30, unblocked by `/loopx w37` (verified finding).** The gate held: production's pin `bb57edb6331b` (`470a28a8a5`) carries `3c958ba154` (`git merge-base --is-ancestor 3c958ba154 bb57edb6331b` succeeds). Of the three items that changed `/mcp/cloud-agents` since, it carries w37/087's `41d14ae570`, but not w37/088's `d259fe6c63` or w37/089's `107b4ee487`. No decision was needed. Next, w37/m1154/t007 walked production beside `mcp.deepwiki.com/mcp` the same day and compared each answer with the one `main` now gives, recording each difference rather than reverting it, and w37/m1154/t011 closed the milestone.
+
+## Evidence
+
+- **Production walk (w37/m1154/t007, 2026-12-30 05:44Z, pin `bb57edb6331b`).** The QA user walked with a `bex-canary` key minted and revoked for the walk, each endpoint in a session of its own, beside `mcp.deepwiki.com/mcp` read the same minute. On `/mcp/cloud-agents`, `ping` with `"params":[1]` answers HTTP 400 `application/json`, `"id":null` and Devin's 997 bytes of `Validation error: 4 validation errors for union[…]`. `ping` with id `1.5` answers 202 with no body. `initialize` with `{}`, `tools/list` with `"cursor":1` and a `tools/call` with `inputResponses` `{"a":{"action":"x"}}` each answer Devin's event `-32602` `Invalid request parameters`, `data` `""`. The bytes are Devin's, and production's `/mcp` still answers mcp-go's `-32600` `unparsable ping request: …`.
+- **`main` at `f98037597d` answers the same rows the same.** Its handlers, served in-process and on a loopback server, answer those requests in the same bytes as production, and w37/087's rows too, which production carries.
+- **Differences recorded, not reverted.** Production does not carry w37/088's `d259fe6c63` and w37/089's `107b4ee487` yet. It answers their rows as before: tools alone at `initialize`, `-32601` for the prompts, resources and logging methods, and mcp-go's content type, `Accept` and protocol version answers. `main` answers each as Devin did ([t007](done/t007.md) § Outcome). Two stream headers differ from Devin's, and are filed as [w37/095](../../095.md). On production, no stream answer reaches the client with the `X-Accel-Buffering: no` that bex's code writes and Devin's carries. A refusal bex writes on the stream comes with a `Content-Length`, on production and on `main`'s loopback server alike, where Devin's is chunked.
