@@ -21,6 +21,7 @@ Read 2026-12-11 for w6/m999 from Render's public dashboard bundle, without signi
   - **The open item** has a definition list: Job ID, Plan ID, Start command (each copyable), Created, Started and Finished (the last two only when set, all relative times).
   - **A failed job** has a critical "Error" notice with its failure reason above the logs.
   - **The logs** are the service Logs explorer embedded in the item, with its type filter limited to job logs, no URL search, no instance ids, filtered to the job's id. Its range is Live while the job has not finished, and from a minute before the job was created to a minute after it finished otherwise. A job created more than 169 hours ago shows, instead of logs, "Job logs are only retained in Render for 7 days. Use Log Streams to ship logs in real time to your logging provider."
+  - **The logs' height** (read 2026-12-29, `Jobs-CQq-zp2k.js` and `Logs-ClXibqWp.js`). The page puts no box around the explorer. The explorer, toolbar included, reaches from its own top to 80 px above the window's bottom, and is never under 460 px.
 - **No Cancel.** The bundle has no cancel control, no create control and no delete anywhere in the page. A job is created through the API or the CLI and stopped through `POST /v1/services/{id}/jobs/{jobId}/cancel`; the dashboard only reads.
 
 ## Decisions this settles for bex

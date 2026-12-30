@@ -4,7 +4,6 @@ import { ChevronRight } from "lucide-react";
 import { CopyButton } from "@/common/components/copy-button";
 import { RelativeAge } from "@/common/components/relative-time";
 import { Badge } from "@/common/components/ui/badge";
-import { Card, CardContent } from "@/common/components/ui/card";
 import { EmptyState } from "@/common/components/empty-state";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
@@ -308,8 +307,10 @@ function JobLogsPanel({ job }: { job: ServiceJobView }) {
       </p>
     );
   }
+  // No fixed height or clip: the explorer sizes its own panel to the window,
+  // so a box around it would cut off the newest lines (w3-routine/324).
   return (
-    <div className="h-[28rem] min-w-0">
+    <div className="min-w-0">
       <LogsGate>
         <JobLogs job={job} />
       </LogsGate>
@@ -332,19 +333,15 @@ function JobLogs({ job }: { job: ServiceJobView }) {
   );
   const range = userRange ?? autoRange;
   return (
-    <Card className="h-full overflow-hidden py-0">
-      <CardContent className="h-full p-0">
-        <LogViewer
-          resource={job.id}
-          range={range}
-          onRangeChange={(next) =>
-            setUserRange(isLiveTail(next) && !job.finishedAt ? null : next)
-          }
-          servesRequests={false}
-          displayInstanceId={false}
-          metricsPath=""
-        />
-      </CardContent>
-    </Card>
+    <LogViewer
+      resource={job.id}
+      range={range}
+      onRangeChange={(next) =>
+        setUserRange(isLiveTail(next) && !job.finishedAt ? null : next)
+      }
+      servesRequests={false}
+      displayInstanceId={false}
+      metricsPath=""
+    />
   );
 }

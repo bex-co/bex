@@ -198,6 +198,23 @@ describe("ServiceJobsPage", () => {
     expect(logs).toHaveAttribute("data-range-end", "2026-12-11T10:01:30.000Z");
   });
 
+  // w3-routine/324: the explorer sizes its panel to the window, so a box with a
+  // height or a clip of its own cut off a job's last lines on a phone.
+  it("puts a job's logs in no box that fixes their height or clips them", async () => {
+    const user = userEvent.setup();
+    jobs = [job({ id: "job-a" }), job({ id: "job-r", finishedAt: null })];
+    render(<ServiceJobsPage serviceId="srv-1" />);
+    for (const id of ["job-a", "job-r"]) {
+      await user.click(screen.getByRole("button", { name: new RegExp(id) }));
+    }
+    const boxes = screen
+      .getAllByTestId("logs")
+      .map((logs) =>
+        logs.closest('[class*="overflow-"], [class*="h-["], .h-full'),
+      );
+    expect(boxes).toEqual([null, null]);
+  });
+
   // w6/265: Render's critical "Error" notice carries a failed job's reason.
   it("opens a failed job onto an Error notice with its reason, and no other job", async () => {
     const user = userEvent.setup();
