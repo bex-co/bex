@@ -284,8 +284,8 @@ export const ja = {
     degraded: "実際より少なく計測されている可能性があります: %{sources}",
     noData: "この期間のサンプルはありません。",
     lastSample: "最後のサンプル: %{time}",
-    accessibilitySummary:
-      "%{metric}、現在 %{value}、過去 1 時間のサンプル %{points} 件",
+    current: "現在 %{value}",
+    samples: "過去 1 時間のサンプル %{points} 件",
   },
   events: {
     unknown: "イベント: %{type}",
@@ -713,7 +713,6 @@ export const ja = {
     noDisk: "無料の Key Value インスタンスはデータをディスクに永続化しません",
     memory: "メモリ使用量",
     connections: "接続中のクライアント",
-    accessibilitySummary: "%{metric}: %{value}（観測 %{points} 件に基づく）",
     health: {
       available: "利用可能",
       creating: "作成中",

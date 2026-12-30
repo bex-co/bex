@@ -15,6 +15,7 @@ const {
   disabled,
   fixture,
   formatTime,
+  headings,
   itemRow,
   label,
   lifecycleRows,
@@ -548,6 +549,8 @@ test("the rollback and cancel dialogs name the service and the version, and a ro
 
     // Auto-deploy turned off elsewhere, with the dialog open.
     await press(f, label("rollbackDeploy"));
+    const [modal] = f.root.container.queryAll((node) => node.type === "Modal");
+    assert.deepEqual(headings(modal), [translate("safeActions.title")]);
     const warned = dialog();
     const [page] = f.root.container.queryAll(
       (node) => node.type === "ScrollView",

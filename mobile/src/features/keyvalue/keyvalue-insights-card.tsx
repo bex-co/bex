@@ -17,7 +17,9 @@ import { DashboardCard } from "@/components/dashboard-card";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import {
   formatMetricValue,
+  metricRowLabel,
   newestMetricTimestamp,
+  NO_VALUE,
 } from "@/features/metrics/series";
 import { degradedSourcesNote } from "@/features/usage/usage-glance";
 import { MobileKeyValueInsightsDocument } from "@/generated-graphql";
@@ -224,6 +226,14 @@ function InsightRow({
               : null;
   return (
     <View
+      accessible
+      accessibilityLabel={metricRowLabel(t, {
+        metric: title,
+        value,
+        points: snapshot.points.length,
+        note,
+        loading,
+      })}
       style={[
         styles.row,
         largeText && styles.stacked,
@@ -257,14 +267,7 @@ function InsightRow({
         ) : null}
       </View>
       {snapshot.points.length ? (
-        <CompactSparkline
-          points={snapshot.points}
-          accessibilityLabel={t("keyValueInsights.accessibilitySummary", {
-            metric: title,
-            value,
-            points: snapshot.points.length,
-          })}
-        />
+        <CompactSparkline points={snapshot.points} />
       ) : null}
     </View>
   );
@@ -286,7 +289,7 @@ function storageValue(
   const used = metricValue(snapshot.disk, t, language);
   const capacity = metricValue(snapshot.diskCapacity, t, language);
   if (snapshot.disk.current == null && snapshot.diskCapacity.current == null) {
-    return "—";
+    return NO_VALUE;
   }
   if (snapshot.diskCapacity.current == null) return used;
   const percent =

@@ -8,14 +8,13 @@ import { chartDomain } from "./utils";
 
 type SparklinePoint = { timestamp: string; value: number };
 
+/** Only a picture: the row around it tells a screen reader what it shows. */
 export function CompactSparkline({
   points,
-  accessibilityLabel,
   width,
   height = 54,
 }: {
   points: readonly SparklinePoint[];
-  accessibilityLabel: string;
   width?: number;
   height?: number;
 }) {
@@ -59,12 +58,7 @@ export function CompactSparkline({
   const single = safe.length === 1 ? safe[0] : null;
 
   return (
-    <View
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={accessibilityLabel}
-      style={styles.container}
-    >
+    <View style={styles.container}>
       <Svg width={chartWidth} height={height}>
         {path ? (
           <Path d={path} fill="none" stroke={theme.primary} strokeWidth={2.5} />

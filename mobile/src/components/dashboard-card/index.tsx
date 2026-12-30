@@ -108,7 +108,9 @@ export function DashboardCard({
           ]}
         >
           {title ? (
-            <Label style={styles.title}>{title}</Label>
+            <Label accessibilityRole="header" style={styles.title}>
+              {title}
+            </Label>
           ) : (
             <View style={{ flex: 1 }} />
           )}

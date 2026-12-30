@@ -11,6 +11,7 @@ const {
   fixture,
   followRedirects,
   formatTime,
+  headings,
   healthyAnswers,
   inboxData,
   notificationBadges,
@@ -355,6 +356,11 @@ test("an empty Alerts list does not say that alerts need push notifications", as
       const text = treeText(f.root);
       assert.ok(text.includes(words.states[state]), `${state}: ${text}`);
       assert.ok(text.includes(words.empty), `${state}: ${text}`);
+      assert.deepEqual(
+        headings(f.root.container),
+        [words.emptyTitle, words.settings, "tea-a"],
+        state,
+      );
     } finally {
       await f.close();
       mobileConfig.easProjectId = null;
@@ -485,6 +491,11 @@ test("a screen reader names an alert by its title, text and time, and says that 
   const web = `Deploy failed, web deploy failed., ${formatTime("2026-12-28T00:00:00Z")}`;
   const api = `Deploy failed, api deploy failed., ${formatTime("2026-12-28T01:00:00Z")}`;
   try {
+    assert.deepEqual(headings(f.root.container), [
+      translate("notifications.recent", { count: 2 }),
+      translate("notifications.settings"),
+      "tea-a",
+    ]);
     assert.deepEqual(alerts(), [`${api}, unread`, web]);
     await React.act(async () => action(f, `${api}, unread`).props.onPress());
     assert.deepEqual(alerts(), [api, web]);

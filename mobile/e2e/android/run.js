@@ -99,7 +99,7 @@ const journeys = {
     await see("Valkey 8");
     await see("Starter");
     await reach("Key Value insights");
-    await reach(/^Memory used: .*observations$/);
+    await reach(/^Memory used, current .*, samples in the last hour: \d+$/);
     await back();
   },
   activity: async () => {

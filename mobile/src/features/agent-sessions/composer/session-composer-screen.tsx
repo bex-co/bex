@@ -499,7 +499,10 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
               </DashboardCard>
             ) : createdId ? (
               <DashboardCard>
-                <Text style={[styles.title, { color: theme.foreground }]}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.title, { color: theme.foreground }]}
+                >
                   {t("agentSessions.composer.submitted")}
                 </Text>
                 <Button
@@ -532,7 +535,10 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
               </DashboardCard>
             ) : (
               <DashboardCard>
-                <Text style={[styles.title, { color: theme.foreground }]}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.title, { color: theme.foreground }]}
+                >
                   {enabled
                     ? t("agentSessions.composer.setupTitle")
                     : t("agentSessions.composer.notEnabledTitle")}

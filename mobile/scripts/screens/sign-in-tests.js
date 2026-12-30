@@ -6,12 +6,14 @@ const {
   disabled,
   fixture,
   followRedirects,
+  headings,
   healthyAnswers,
   linking,
   openLayout,
   press,
   readyInvite,
   routes,
+  stops,
   translate,
   treeText,
 } = require("./harness");
@@ -141,6 +143,9 @@ test("a full-screen message scrolls between margins, and every invitation has a 
         const all = (type) =>
           f.root.container.queryAll((node) => node.type === type).length;
         assert.equal(within("Text"), all("Text"), name);
+        // Its title, which comes first, is what a screen reader can jump to.
+        const [title] = stops(scroll);
+        assert.deepEqual(headings(scroll), [title], name);
         assert.equal(within("Pressable"), buttonKeys.length, name);
         for (const key of buttonKeys)
           assert.equal(disabled(f, translate(key)), false, `${name} ${key}`);

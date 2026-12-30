@@ -3,7 +3,13 @@ import { NativeTabs } from "expo-router/unstable-native-tabs";
 import { Platform, StyleSheet, View, type ColorValue } from "react-native";
 import { Text } from "@/components/text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { fontSizes, fontWeights, useTheme, withAlpha } from "@/common/theme";
+import {
+  fontSizes,
+  fontWeights,
+  gutter,
+  useTheme,
+  withAlpha,
+} from "@/common/theme";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { HapticTab } from "@/components/haptic-tab";
 import { TabBarIcon } from "@/components/tab-bar-icon";
@@ -132,7 +138,9 @@ export default function TabLayout() {
         tabBarInactiveBackgroundColor: "transparent",
         tabBarItemStyle: {
           minWidth: 0,
-          marginHorizontal: 3,
+          // As far in as the page: TalkBack reads what begins further left
+          // first, and one point less put the first tab before the page.
+          marginHorizontal: gutter - TAB_BAR_SIDE_INSET,
           marginVertical: 7,
         },
         tabBarBadgeStyle: {

@@ -19,7 +19,7 @@ import { useAccessReturn } from "@/features/capabilities/use-access-return";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { degradedSourcesNote } from "@/features/usage/usage-glance";
 import { useCurrentMetric } from "./current-metric";
-import { adaptMetricSeries, formatMetricValue } from "./series";
+import { adaptMetricSeries, formatMetricValue, metricRowLabel } from "./series";
 
 type MetricName = "CPU" | "MEMORY" | "BANDWIDTH";
 
@@ -105,14 +105,42 @@ function MetricSnapshotRow({
   const { current, lastSampleAt } = useCurrentMetric(snapshot, Boolean(error));
   const value = formatMetricValue(snapshot.unit, current, t, language);
   const unavailable = error?.message.includes("metrics source not configured");
-  const accessibility = t("metrics.accessibilitySummary", {
-    metric: title,
-    value,
-    points: snapshot.points.length,
-  });
+  const firstLoad = loading && !error && !data;
+  const { mutedForeground, warning } = theme;
+  const noteBelow = (): [text: string, color: string] | null => {
+    if (unavailable) return [t("metrics.unavailable"), mutedForeground];
+    if (error)
+      return current == null
+        ? [t("metrics.error"), theme.error]
+        : [t("metrics.refreshError"), warning];
+    if (lastSampleAt)
+      return [
+        t("metrics.lastSample", { time: formatTime(lastSampleAt) }),
+        mutedForeground,
+      ];
+    if (snapshot.partial) return [t("metrics.partial"), warning];
+    const { degradedSources } = snapshot;
+    if (degradedSources.length)
+      return [
+        degradedSourcesNote(t, degradedSources, "metrics.degraded"),
+        warning,
+      ];
+    return current == null && data
+      ? [t("metrics.noData"), mutedForeground]
+      : null;
+  };
+  const [note, noteColor] = noteBelow() ?? [];
 
   return (
     <View
+      accessible
+      accessibilityLabel={metricRowLabel(t, {
+        metric: title,
+        value,
+        points: snapshot.points.length,
+        note,
+        loading: firstLoad,
+      })}
       style={[
         styles.row,
         largeText && styles.stacked,
@@ -123,58 +151,19 @@ function MetricSnapshotRow({
         <Label style={[styles.name, { color: theme.mutedForeground }]}>
           {title}
         </Label>
-        {loading && !error && !data ? (
-          <ActivityIndicator
-            accessibilityLabel={t("metrics.loading", { metric: title })}
-            color={theme.primary}
-            style={styles.loader}
-          />
+        {firstLoad ? (
+          <ActivityIndicator color={theme.primary} style={styles.loader} />
         ) : (
           <Text style={[styles.value, { color: theme.foreground }]}>
             {value}
           </Text>
         )}
-        {unavailable ? (
-          <Text style={[styles.note, { color: theme.mutedForeground }]}>
-            {t("metrics.unavailable")}
-          </Text>
-        ) : error && current == null ? (
-          <Text style={[styles.note, { color: theme.error }]}>
-            {t("metrics.error")}
-          </Text>
-        ) : error ? (
-          <Text style={[styles.note, { color: theme.warning }]}>
-            {t("metrics.refreshError")}
-          </Text>
-        ) : lastSampleAt ? (
-          <Text style={[styles.note, { color: theme.mutedForeground }]}>
-            {t("metrics.lastSample", {
-              time: formatTime(lastSampleAt),
-            })}
-          </Text>
-        ) : snapshot.partial ? (
-          <Text style={[styles.note, { color: theme.warning }]}>
-            {t("metrics.partial")}
-          </Text>
-        ) : snapshot.degradedSources.length ? (
-          <Text style={[styles.note, { color: theme.warning }]}>
-            {degradedSourcesNote(
-              t,
-              snapshot.degradedSources,
-              "metrics.degraded",
-            )}
-          </Text>
-        ) : current == null && data ? (
-          <Text style={[styles.note, { color: theme.mutedForeground }]}>
-            {t("metrics.noData")}
-          </Text>
+        {note ? (
+          <Text style={[styles.note, { color: noteColor }]}>{note}</Text>
         ) : null}
       </View>
       {snapshot.points.length ? (
-        <CompactSparkline
-          points={snapshot.points}
-          accessibilityLabel={accessibility}
-        />
+        <CompactSparkline points={snapshot.points} />
       ) : null}
     </View>
   );

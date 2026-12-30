@@ -186,7 +186,10 @@ function SessionsList() {
             >
               <Icon name="sparkles-outline" size={28} color={theme.primary} />
             </View>
-            <Text style={[styles.emptyTitle, { color: theme.foreground }]}>
+            <Text
+              accessibilityRole="header"
+              style={[styles.emptyTitle, { color: theme.foreground }]}
+            >
               {t("agentSessions.emptyTitle")}
             </Text>
             <Text style={[styles.emptyBody, { color: theme.mutedForeground }]}>

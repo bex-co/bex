@@ -1,6 +1,7 @@
 import {
   adaptMetricSeries,
   formatMetricValue,
+  metricRowLabel,
   newestMetricTimestamp,
 } from "../series";
 import {
@@ -107,8 +108,8 @@ describe("mobile metric snapshots", () => {
 
   it("writes every unit the chosen language's way", () => {
     for (const [unit, value, en, de, ru] of [
-      ["cpu", 0.05, "0.050 cores", "0,050 Kerne", "0,050 ядер"],
-      ["cpu", 0, "0.000 cores", "0,000 Kerne", "0,000 ядер"],
+      ["cpu", 0.05, "0.050 cores", "0,050 Kerne", "0,050 ядра"],
+      ["cpu", 0, "0.000 cores", "0,000 Kerne", "0,000 ядра"],
       ["bytes", 1_536, "1.5 KiB", "1,5 KiB", "1,5 KiB"],
       ["bytes", 512, "512 B", "512 B", "512 B"],
       ["MB", 0.5, "512.0 KiB", "512,0 KiB", "512,0 KiB"],
@@ -126,11 +127,31 @@ describe("mobile metric snapshots", () => {
   it("never shows a use above zero as zero", () => {
     expect(shown("en", "cpu", 0.0002)).toBe("<0.001 cores");
     expect(shown("de", "cpu", 0.0002)).toBe("<0,001 Kerne");
-    expect(shown("ru", "cpu", 0.0002)).toBe("<0,001 ядер");
+    expect(shown("ru", "cpu", 0.0002)).toBe("<0,001 ядра");
     expect(shown("en", "cpu", 0.001)).toBe("0.001 cores");
     expect(shown("de", "percentage", 0.04)).toBe("<0,1 %");
     expect(shown("en", "percentage", 0.1)).toBe("0.1%");
     expect(shown("en", "bytes", 0.2)).toBe("<1 B");
+  });
+
+  it("says a metric in one sentence that is right for any number", () => {
+    const row = { metric: "CPU", value: "0.390 cores", loading: false };
+    expect(metricRowLabel(t, { ...row, points: 1 })).toBe(
+      "CPU, current 0.390 cores, samples in the last hour: 1",
+    );
+    expect(
+      metricRowLabel(t, { ...row, points: 30, note: "Last sample: 9:41" }),
+    ).toBe(
+      "CPU, current 0.390 cores, samples in the last hour: 30, Last sample: 9:41",
+    );
+    // There is no value or sample to tell of, so only the note says why.
+    const none = formatMetricValue("cpu", null, t, "en");
+    expect(
+      metricRowLabel(t, { ...row, value: none, points: 0, note: "No data" }),
+    ).toBe("CPU, No data");
+    expect(metricRowLabel(t, { ...row, points: 0, loading: true })).toBe(
+      "Loading CPU",
+    );
   });
 
   it("selects the newest real observation across sparse snapshots", () => {

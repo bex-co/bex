@@ -294,6 +294,7 @@ function InsightSection({
     <View style={[styles.section, { borderTopColor: theme.border }]}>
       <View style={[styles.sectionHeader, largeText && styles.stacked]}>
         <Label
+          accessibilityRole="header"
           style={[
             styles.sectionTitle,
             !largeText && styles.shrink,

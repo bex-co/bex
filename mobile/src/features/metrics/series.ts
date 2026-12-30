@@ -84,13 +84,16 @@ export function newestMetricTimestamp(
   return newest?.timestamp ?? null;
 }
 
+/** What a page shows for a value that is not there. */
+export const NO_VALUE = "—";
+
 export function formatMetricValue(
   unit: string,
   value: number | null,
   t: Translate,
   language: string,
 ): string {
-  if (value === null) return "—";
+  if (value === null) return NO_VALUE;
   switch (unit) {
     case "cpu":
       return t("metrics.cores", { value: formatDecimal(value, 3, language) });
@@ -107,6 +110,37 @@ export function formatMetricValue(
     default:
       return value.toLocaleString(language, { maximumFractionDigits: 2 });
   }
+}
+
+/**
+ * The row of a metric for a screen reader, which makes one stop there: its
+ * name, its value, how much its chart shows, and the note below them.
+ */
+export function metricRowLabel(
+  t: Translate,
+  {
+    metric,
+    value,
+    points,
+    note,
+    loading,
+  }: {
+    metric: string;
+    value: string;
+    points: number;
+    note?: string | null;
+    loading: boolean;
+  },
+): string {
+  if (loading) return t("metrics.loading", { metric });
+  return [
+    metric,
+    value !== NO_VALUE && t("metrics.current", { value }),
+    points > 0 && t("metrics.samples", { points }),
+    note,
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /** Always `digits` decimals, written the language's way. What is above zero but

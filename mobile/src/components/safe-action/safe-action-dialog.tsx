@@ -143,7 +143,9 @@ export function SafeActionConfirmationDialog({
             contentContainerStyle={styles.bodyContent}
             indicatorStyle={theme.isDark ? "white" : "default"}
           >
-            <Label style={styles.title}>{title}</Label>
+            <Label accessibilityRole="header" style={styles.title}>
+              {title}
+            </Label>
             <Text style={styles.message}>{message}</Text>
             <View style={styles.binding}>
               <Label

@@ -158,7 +158,11 @@ export function WorkspaceList({
     () => (
       <>
         {above}
-        <Label inset={inset} style={styles.sectionLabel}>
+        <Label
+          accessibilityRole="header"
+          inset={inset}
+          style={styles.sectionLabel}
+        >
           {t("drawer.workspaces")}
         </Label>
         {offline ? (

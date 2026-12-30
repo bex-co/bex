@@ -289,8 +289,8 @@ export const es = {
     degraded: "Puede estar subestimado: %{sources}",
     noData: "No hay muestras en este intervalo.",
     lastSample: "Última muestra: %{time}",
-    accessibilitySummary:
-      "%{metric}, actual %{value}, %{points} muestras en la última hora",
+    current: "actual %{value}",
+    samples: "muestras en la última hora: %{points}",
   },
   events: {
     unknown: "Evento: %{type}",
@@ -727,8 +727,6 @@ export const es = {
     noDisk: "Las instancias gratuitas de Key Value no persisten datos en disco",
     memory: "Memoria usada",
     connections: "Clientes conectados",
-    accessibilitySummary:
-      "%{metric}: %{value}, basado en %{points} observaciones",
     health: {
       available: "Disponible",
       creating: "Creándose",

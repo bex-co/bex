@@ -12,6 +12,7 @@ const {
   fixture,
   grantsWith,
   h,
+  headings,
   inputs,
   leaveAndReturn,
   lost,
@@ -189,6 +190,14 @@ test("the answer to a new session closes its confirmation and shows the result, 
         results.filter((key) => shown.includes(translate(key))),
         [feedback],
       );
+      // The card that says so has a title, which a screen reader can jump to.
+      const [form] = f.root.container.queryAll((node) => node.type === "Modal");
+      const titles = ["agentSessions.composer.title"];
+      if (feedback === results[0]) titles.push(feedback);
+      assert.deepEqual(
+        headings(form),
+        titles.map((key) => translate(key)),
+      );
     } finally {
       await app.close();
     }
@@ -315,13 +324,14 @@ test("a session composer asks to connect GitHub only when the server says that i
     connected: false,
   };
   const said = ["needGithub", "connectGithub", "needModelKey", "notEnabled"];
-  for (const [answer, expected] of [
+  for (const [answer, expected, title = "setupTitle"] of [
     [setup({ github }), ["needGithub", "connectGithub"]],
     [setup({ modelKeyReady: false }), ["needModelKey"]],
     // A server without the feature reports no connection either.
     [
       setup({ enabled: false, github: { ...github, installUrl: null } }),
       ["notEnabled"],
+      "notEnabledTitle",
     ],
   ]) {
     const app = await openComposerWith(t, {
@@ -333,6 +343,13 @@ test("a session composer asks to connect GitHub only when the server says that i
         said.filter((key) => text.includes(composerText(key))),
         expected,
       );
+      const [form] = app.f.root.container.queryAll(
+        (node) => node.type === "Modal",
+      );
+      assert.deepEqual(headings(form), [
+        composerText("title"),
+        composerText(title),
+      ]);
     } finally {
       await app.close();
     }

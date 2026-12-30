@@ -497,18 +497,25 @@ const treeText = (root) => {
   return visit(root.container);
 };
 const CONTROLS = ["Pressable", "TouchableOpacity", "TextInput"];
+const isStop = ({ type, props }) => props.accessible || CONTROLS.includes(type);
 /** What a screen reader stops at under `node`, in order, by what it says. */
 const stops = (node) => {
   if (typeof node === "string" || node.props["aria-hidden"]) return [];
   const inside = () => node.children.flatMap(stops);
-  const { accessible, accessibilityLabel } = node.props;
+  const { accessibilityLabel } = node.props;
   if (node.type === "Text")
     return [accessibilityLabel ?? node.children.join("")];
   if (node.type === "Ionicons") return ["an icon"];
-  return accessible || CONTROLS.includes(node.type)
-    ? [accessibilityLabel ?? inside().join(", ")]
-    : inside();
+  if (!isStop(node)) return inside();
+  // Android stops at a stop inside another one too, and an iPhone never does.
+  const within = node.queryAll(isStop).flatMap(stops);
+  return [accessibilityLabel ?? inside().join(", "), ...within];
 };
+/** The headings under `node`, in order: a screen reader can jump to the next. */
+const headings = (node) =>
+  node
+    .queryAll(({ props }) => props.accessibilityRole === "header")
+    .map((heading) => heading.children.join(""));
 const button = (root, label) =>
   root.container.queryAll(
     (node) =>
@@ -1890,6 +1897,7 @@ module.exports = {
   formatTime,
   grantsWith,
   h,
+  headings,
   healthyAnswers,
   inboxData,
   inputs,

@@ -280,8 +280,8 @@ export const ko = {
     degraded: "실제보다 적게 집계되었을 수 있습니다: %{sources}",
     noData: "이 기간에는 샘플이 없습니다.",
     lastSample: "마지막 샘플: %{time}",
-    accessibilitySummary:
-      "%{metric}, 현재 %{value}, 최근 1시간 샘플 %{points}개",
+    current: "현재 %{value}",
+    samples: "최근 1시간 샘플 %{points}개",
   },
   events: {
     unknown: "이벤트: %{type}",
@@ -705,7 +705,6 @@ export const ko = {
       "무료 Key Value 인스턴스는 데이터를 디스크에 영구 저장하지 않습니다",
     memory: "사용 중인 메모리",
     connections: "연결된 클라이언트",
-    accessibilitySummary: "%{metric}: %{value}, 관측값 %{points}개 기준",
     health: {
       available: "사용 가능",
       creating: "생성 중",

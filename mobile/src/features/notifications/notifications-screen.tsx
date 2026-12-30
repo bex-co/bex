@@ -70,6 +70,7 @@ export function NotificationInboxScreen() {
         {items.length > 0 ? (
           <View style={styles.row}>
             <Label
+              accessibilityRole="header"
               inset={2 * gutter}
               style={[styles.sectionTitle, { color: theme.foreground }]}
             >
@@ -130,7 +131,10 @@ export function NotificationInboxScreen() {
                   color={theme.primary}
                 />
               </View>
-              <Text style={[styles.emptyTitle, { color: theme.foreground }]}>
+              <Text
+                accessibilityRole="header"
+                style={[styles.emptyTitle, { color: theme.foreground }]}
+              >
                 {t("notifications.emptyTitle")}
               </Text>
               <Text

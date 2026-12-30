@@ -271,7 +271,7 @@ export function SettingsModal({
 
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.account}>
-            <View style={styles.avatar}>
+            <View aria-hidden style={styles.avatar}>
               {display.initials ? (
                 <Label maxScale={INITIALS_SCALE} style={styles.avatarText}>
                   {display.initials}
@@ -292,7 +292,9 @@ export function SettingsModal({
             </View>
           </View>
 
-          <Text style={styles.sectionLabel}>{t("settings.colorScheme")}</Text>
+          <Text accessibilityRole="header" style={styles.sectionLabel}>
+            {t("settings.colorScheme")}
+          </Text>
           <View style={styles.group}>
             {THEME_OPTIONS.map((option) => {
               const selected = option.value === mode;
@@ -322,7 +324,9 @@ export function SettingsModal({
             })}
           </View>
 
-          <Text style={styles.sectionLabel}>{t("settings.language")}</Text>
+          <Text accessibilityRole="header" style={styles.sectionLabel}>
+            {t("settings.language")}
+          </Text>
           <View style={styles.group}>
             {LANGUAGE_OPTIONS.map((option) => {
               const selected = option.value === language;

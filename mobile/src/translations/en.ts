@@ -284,8 +284,8 @@ export const en = {
     degraded: "May be undercounted: %{sources}",
     noData: "No samples in this window.",
     lastSample: "Last sample: %{time}",
-    accessibilitySummary:
-      "%{metric}, current %{value}, %{points} samples in the last hour",
+    current: "current %{value}",
+    samples: "samples in the last hour: %{points}",
   },
   events: {
     unknown: "Event: %{type}",
@@ -708,8 +708,6 @@ export const en = {
     noDisk: "Free Key Value instances do not persist data to disk",
     memory: "Memory used",
     connections: "Connected clients",
-    accessibilitySummary:
-      "%{metric}: %{value}, based on %{points} observations",
     health: {
       available: "Available",
       creating: "Creating",

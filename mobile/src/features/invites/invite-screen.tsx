@@ -132,7 +132,10 @@ export function InviteScreen() {
   return (
     <MessageScreen>
       {busy ? <ActivityIndicator color={theme.primary} size="large" /> : null}
-      <MessageText style={[styles.title, { color: theme.foreground }]}>
+      <MessageText
+        accessibilityRole="header"
+        style={[styles.title, { color: theme.foreground }]}
+      >
         {content.title}
       </MessageText>
       <MessageText style={[styles.body, { color: theme.mutedForeground }]}>

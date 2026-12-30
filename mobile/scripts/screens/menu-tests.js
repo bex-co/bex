@@ -7,12 +7,14 @@ const {
   adapters,
   drawn,
   h,
+  headings,
   label,
   modals,
   openDrawerLayout,
   plainTabs,
   press,
   statusAnswer,
+  stops,
   styleOf,
   swipe,
   swipeFrom,
@@ -150,11 +152,27 @@ test("at the largest text size the menu and Settings show the whole name and ema
       await app.openDrawer();
       // Beside the picture and the arrow the menu's 299.5 points leave 215.5.
       check(app.row("Signed in as W"), 215.5, menu, `menu ${scale}`);
+      // A screen reader hears the name, and not the letters that stand for it.
+      assert.deepEqual(stops(app.row("Signed in as W")), [
+        `Signed in as ${name} ${email}`,
+      ]);
       await app.pressRow("Signed in as W");
       const [modal] = app.root.container.queryAll(
         (node) => node.type === "Modal",
       );
       check(modal, 294, settings, `Settings ${scale}`);
+      assert.deepEqual(stops(modal).slice(1, 5), [
+        translate("settings.title"),
+        name,
+        email,
+        translate("settings.colorScheme"),
+      ]);
+      assert.deepEqual(headings(app.root.container).slice(-4), [
+        translate("drawer.workspaces"),
+        translate("settings.title"),
+        translate("settings.colorScheme"),
+        translate("settings.language"),
+      ]);
     } finally {
       await app.close();
     }

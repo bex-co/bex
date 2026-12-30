@@ -31,7 +31,10 @@ export function AuthStateScreen({
   return (
     <MessageScreen>
       {busy ? <ActivityIndicator color={theme.primary} size="large" /> : null}
-      <MessageText style={[styles.title, { color: theme.foreground }]}>
+      <MessageText
+        accessibilityRole="header"
+        style={[styles.title, { color: theme.foreground }]}
+      >
         {t(titleKey)}
       </MessageText>
       {bodyKey ? (

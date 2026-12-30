@@ -276,8 +276,8 @@ export const zh = {
     degraded: "可能少计：%{sources}",
     noData: "此时间范围内没有样本。",
     lastSample: "最近一次样本：%{time}",
-    accessibilitySummary:
-      "%{metric}，当前值 %{value}，最近一小时 %{points} 个样本",
+    current: "当前值 %{value}",
+    samples: "最近一小时 %{points} 个样本",
   },
   events: {
     unknown: "事件：%{type}",
@@ -671,7 +671,6 @@ export const zh = {
     noDisk: "免费 Key Value 实例不会将数据持久化到磁盘",
     memory: "已用内存",
     connections: "已连接客户端",
-    accessibilitySummary: "%{metric}：%{value}，基于 %{points} 个观测值",
     health: {
       available: "可用",
       creating: "创建中",

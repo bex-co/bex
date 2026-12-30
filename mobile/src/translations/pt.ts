@@ -288,8 +288,8 @@ export const pt = {
     degraded: "Pode estar subestimado: %{sources}",
     noData: "Nenhuma amostra nesta janela.",
     lastSample: "Última amostra: %{time}",
-    accessibilitySummary:
-      "%{metric}, atual %{value}, %{points} amostras na última hora",
+    current: "atual %{value}",
+    samples: "amostras na última hora: %{points}",
   },
   events: {
     unknown: "Evento: %{type}",
@@ -718,8 +718,6 @@ export const pt = {
     noDisk: "Instâncias gratuitas de Key Value não persistem dados em disco",
     memory: "Memória usada",
     connections: "Clientes conectados",
-    accessibilitySummary:
-      "%{metric}: %{value}, com base em %{points} observações",
     health: {
       available: "Disponível",
       creating: "Criando",

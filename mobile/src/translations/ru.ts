@@ -268,7 +268,7 @@ export const ru = {
     },
   },
   metrics: {
-    cores: "%{value} ядер",
+    cores: "%{value} ядра",
     title: "Снимок метрик",
     window: "Последний час · обновляется каждые 30 секунд",
     cpu: "CPU",
@@ -283,8 +283,8 @@ export const ru = {
     degraded: "Возможно занижение: %{sources}",
     noData: "В этом окне нет выборок.",
     lastSample: "Последняя выборка: %{time}",
-    accessibilitySummary:
-      "%{metric}, сейчас %{value}, выборок за последний час: %{points}",
+    current: "сейчас %{value}",
+    samples: "выборок за последний час: %{points}",
   },
   events: {
     unknown: "Событие: %{type}",
@@ -711,7 +711,6 @@ export const ru = {
     noDisk: "Бесплатные инстансы Key Value не сохраняют данные на диск",
     memory: "Использовано памяти",
     connections: "Подключённые клиенты",
-    accessibilitySummary: "%{metric}: %{value}, по наблюдениям: %{points}",
     health: {
       available: "Доступен",
       creating: "Создаётся",

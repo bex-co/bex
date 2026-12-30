@@ -83,6 +83,18 @@ describe("translations", () => {
       expect(bare).toEqual([]);
     });
 
+    // The catalogs have no plural forms: "%{points} samples" reads "1 samples".
+    // Chinese, Japanese and Korean words do not change with a number.
+    if (!["zh", "ja", "ko"].includes(language))
+      it(`never says a counted word after a count in ${language}`, () => {
+        const counted = leaves(catalog)
+          .filter(([, message]) =>
+            /%\{(count|points)\} \p{L}/u.test(String(message)),
+          )
+          .map(([key]) => key);
+        expect(counted).toEqual([]);
+      });
+
     it(`calls a sleeping service what the dashboard does in ${language}`, () => {
       expect(catalog.vocabulary.status.hibernated).toBe(
         dashboardMessage(

@@ -290,8 +290,8 @@ export const de = {
     degraded: "Möglicherweise zu niedrig erfasst: %{sources}",
     noData: "Keine Messwerte in diesem Zeitfenster.",
     lastSample: "Letzter Messwert: %{time}",
-    accessibilitySummary:
-      "%{metric}, aktuell %{value}, %{points} Messwerte in der letzten Stunde",
+    current: "aktuell %{value}",
+    samples: "Messwerte in der letzten Stunde: %{points}",
   },
   events: {
     unknown: "Ereignis: %{type}",
@@ -729,8 +729,6 @@ export const de = {
       "Kostenlose Key-Value-Instanzen speichern keine Daten dauerhaft auf der Festplatte",
     memory: "Arbeitsspeicher belegt",
     connections: "Verbundene Clients",
-    accessibilitySummary:
-      "%{metric}: %{value}, basierend auf %{points} Beobachtungen",
     health: {
       available: "Verfügbar",
       creating: "Wird erstellt",

@@ -497,7 +497,10 @@ export function ResourceStatusScreen({
           </DashboardCard>
         ) : error && !data ? null : resourceCount === 0 ? (
           <DashboardCard>
-            <Label style={[styles.emptyTitle, { color: theme.foreground }]}>
+            <Label
+              accessibilityRole="header"
+              style={[styles.emptyTitle, { color: theme.foreground }]}
+            >
               {t(emptyTitleKey)}
             </Label>
             <Label style={{ color: theme.mutedForeground }}>

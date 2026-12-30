@@ -24,12 +24,16 @@ const { createRoot, test } = require("../harness");
 const assert = require("node:assert/strict");
 const React = require("react");
 
-// Expo Router's own puts `tabBarStyle` on the bar and the background in it.
+// Expo Router's own puts `tabBarStyle` on the bar, the background in it, and
+// `tabBarItemStyle` on each tab.
 adapters["expo-router"].Tabs = Object.assign(
   ({ screenOptions }) =>
     h(
       "TabBar",
-      { style: screenOptions.tabBarStyle },
+      {
+        style: screenOptions.tabBarStyle,
+        itemStyle: screenOptions.tabBarItemStyle,
+      },
       screenOptions.tabBarBackground(),
     ),
   { Screen: () => null, Protected: () => null },
@@ -45,7 +49,12 @@ adapters["react-native"].StyleSheet.absoluteFill = {
   bottom: 0,
   left: 0,
 };
-const { ThemeProvider, themes, withAlpha } = require("../../src/common/theme");
+const {
+  gutter,
+  ThemeProvider,
+  themes,
+  withAlpha,
+} = require("../../src/common/theme");
 const { default: TabLayout } = require("../../app/(app)/(tabs)/_layout");
 
 const SIDEWAYS = { ...UPRIGHT, width: 844, height: 390 };
@@ -79,6 +88,8 @@ test("on Android the tab bar keeps clear of the notch and of the system's button
       const sides = [phone.left + 12, phone.right + 12];
       assert.deepEqual([paddingLeft, paddingRight], sides, about);
       assert.deepEqual([pill.left, pill.right], sides, about);
+      // Further out than the page, the first tab would be read before it.
+      assert.equal(bar.props.itemStyle.marginHorizontal + 12, gutter, about);
       assert.deepEqual(
         [height, pill.bottom],
         [80 + phone.bottom, 6 + phone.bottom],
