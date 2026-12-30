@@ -120,10 +120,8 @@ func (r *AppReconciler) nowCron() time.Time {
 // boundMissedCronSlots advances cj.Status.LastScheduleTime before Kubernetes's
 // 100-missed-slot TooManyMissedTimes cliff can permanently halt scheduling,
 // leaving exactly one delayed slot pending behind an active scheduled or manual
-// run (w22/m846). Call it on a persisted CronJob after
-// skipSlotsMissedWhileSuspended so an owner-suspension resume still skips all
-// missed slots. Evaluating against the target schedule also bounds missed ticks
-// before a schedule change (e.g. daily to every-minute) is written.
+// run (w22/m846). Call it on a persisted CronJob after skipPassedSlots, so a
+// resume and a schedule change still skip every slot before them.
 func (r *AppReconciler) boundMissedCronSlots(ctx context.Context, cj *batchv1.CronJob, schedule string, now time.Time) error {
 	if cj.ResourceVersion == "" && cj.CreationTimestamp.IsZero() {
 		return nil

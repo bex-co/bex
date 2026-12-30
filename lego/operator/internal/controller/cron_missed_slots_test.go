@@ -773,9 +773,10 @@ func TestConvergeCronRuntimeOwnerResumeAfterFiveHoursSkipsAllMissedSlots(t *test
 	}
 }
 
-func TestConvergeCronRuntimeBoundsWhenScheduleTightens(t *testing.T) {
-	// Tightening a daily cron (last scheduled 10h ago) to * * * * * must bound
-	// LastScheduleTime against the new schedule before writing the updated spec.
+func TestConvergeCronRuntimeSkipsEveryPassedSlotWhenScheduleTightens(t *testing.T) {
+	// Tightening a daily cron (last scheduled 10h ago) to * * * * * must skip all
+	// 600 slots of the new schedule since then (LastScheduleTime == now), not
+	// leave 1 delayed tick (w3-routine/335).
 	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	now := base.Add(10*time.Hour + 5*time.Second)
 
@@ -812,8 +813,7 @@ func TestConvergeCronRuntimeBoundsWhenScheduleTightens(t *testing.T) {
 	if stored.Spec.Schedule != "* * * * *" {
 		t.Fatalf("Schedule = %q, want * * * * *", stored.Spec.Schedule)
 	}
-	wantBounded := base.Add(10 * time.Hour).Add(-time.Second)
-	if stored.Status.LastScheduleTime == nil || !stored.Status.LastScheduleTime.Time.Equal(wantBounded) {
-		t.Fatalf("LastScheduleTime = %v, want %v", stored.Status.LastScheduleTime, wantBounded)
+	if stored.Status.LastScheduleTime == nil || !stored.Status.LastScheduleTime.Time.Equal(now) {
+		t.Fatalf("LastScheduleTime = %v, want %v", stored.Status.LastScheduleTime, now)
 	}
 }

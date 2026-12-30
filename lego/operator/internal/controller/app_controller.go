@@ -6747,23 +6747,29 @@ func (r *AppReconciler) cronReleaseAndScheduleUnchanged(ctx context.Context, app
 // as opposed to the pause that delays a slot behind a manual run.
 const annotationCronUserSuspended = "app.bex.co/user-suspended"
 
-// skipSlotsMissedWhileSuspended keeps a resumed cron job from running a slot
-// that passed while the owner had it suspended (w4/592): with no starting
-// deadline, the CronJob controller starts the most recent missed slot after
-// its last schedule time as soon as suspend clears, so the resume moves that
-// time to now first. cj is the stored CronJob; the patch refreshes its
-// resourceVersion for the update that follows. The pause behind a manual run
-// or a pending cancel is no user suspension: its slot still runs when that run
-// ends, Render's delay. A resume during such a run moves the time all the same,
-// so only the slots after the resume wait for the run.
-func (r *AppReconciler) skipSlotsMissedWhileSuspended(ctx context.Context, cj *batchv1.CronJob, now time.Time) error {
-	if cj.Annotations[annotationCronUserSuspended] != "true" || cj.Spec.Suspend == nil || !*cj.Spec.Suspend {
+// skipPassedSlots keeps a cron job from running a slot that passed before its
+// owner resumed it (w4/592) or gave it another schedule (w3-routine/335). With
+// no starting deadline, the CronJob controller starts the newest slot after the
+// last schedule time, so that time moves to now first.
+//
+// cj is the stored CronJob, so a new one, or an operator upgrade over an
+// unchanged one, shows no change of schedule. The time is written before the
+// spec: if either write fails, the old schedule stays and the next pass sees the
+// change again. A stale cj, which can show a change already applied, is refused;
+// an accepted write refreshes its resourceVersion for the update that follows.
+//
+// Nothing else moves the time: a slot that waits behind a run, a manual one or a
+// pending cancel included, still starts when that run ends, Render's delay. A
+// resume or a change during a run moves it, so only the slots after it wait.
+func (r *AppReconciler) skipPassedSlots(ctx context.Context, cj *batchv1.CronJob, schedule string, now time.Time) error {
+	resumed := cj.Annotations[annotationCronUserSuspended] == "true" && ptr.Deref(cj.Spec.Suspend, false)
+	rescheduled := cj.Spec.Schedule != "" && cj.Spec.Schedule != schedule
+	if !resumed && !rescheduled {
 		return nil
 	}
 	before := cj.DeepCopy()
-	resumed := metav1.NewTime(now)
-	cj.Status.LastScheduleTime = &resumed
-	return r.buildPlaneClient().Status().Patch(ctx, cj, client.MergeFrom(before))
+	cj.Status.LastScheduleTime = new(metav1.NewTime(now))
+	return r.buildPlaneClient().Status().Patch(ctx, cj, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }
 
 const reasonCronRunFailed = "CronRunFailed"
@@ -6809,7 +6815,7 @@ func (r *AppReconciler) convergeCronRuntime(ctx context.Context, app *appv1alpha
 		if suspended {
 			metav1.SetMetaDataAnnotation(&cj.ObjectMeta, annotationCronUserSuspended, "true")
 		} else {
-			if err := r.skipSlotsMissedWhileSuspended(ctx, cj, now); err != nil {
+			if err := r.skipPassedSlots(ctx, cj, app.Spec.Schedule, now); err != nil {
 				return err
 			}
 			if err := r.boundMissedCronSlots(ctx, cj, app.Spec.Schedule, now); err != nil {
