@@ -80,9 +80,10 @@ groups:
           description: "The Argo application metrics scrape is absent or failing for 5m. Application health is unknown. Check the argocd-metrics Service/endpoints and Prometheus target argocd-applications. Runbook: docs/ADR010-observability.md#platform-gitops-delivery"
 
       # NB: the platform-namespace allowlist is repeated verbatim in the
-      # next rule and NodeCannotPullImages (PromQL has no variables) and,
-      # negated, in TenantRegistryImagePullFailing — keep the `namespace`
-      # lists in sync when a platform namespace is added.
+      # next rule and NodeCannotPullImages (PromQL has no variables),
+      # negated, in TenantRegistryImagePullFailing, and as the prefix of
+      # TraefikHigh5xxRate's `service` filter — keep the lists in sync when a
+      # platform namespace is added.
       - alert: PlatformPodCrashLooping
         expr: |
           max by (namespace, pod, container) (
@@ -3878,20 +3879,28 @@ groups:
           summary: "Tenant pod {{ $labels.namespace }}/{{ $labels.pod }} cannot pull its image from the platform registry"
           description: "Container {{ $labels.container }} has been ErrImagePull/ImagePullBackOff for >10m on an image served by the platform registry (zot.bex-registry.svc:5000). One pod with the rest healthy points at a garbage-collected or never-pushed tag; many pods point at the registry itself (see ZotRegistryNotReady). Debug: kubectl -n bex-registry get pods; kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }}"
 
+      # One series per platform service, so one failing service neither hides
+      # another's outage nor dilutes it under 5% (w9-routine/190). Traefik
+      # names a Kubernetes service <namespace>-<name>-<port>@<provider>; the
+      # namespaces are PlatformPodCrashLooping's list. A tenant App's own 5xx
+      # are its owner's, on its Metrics page, and are not counted; nor are the
+      # requests a static site or a sleeping App's wake sends through the
+      # shared static-server or activator, whose alias Service sits in the
+      # tenant's namespace.
       - alert: TraefikHigh5xxRate
         expr: |
           (
-            sum(rate(traefik_service_requests_total{code=~"5.."}[5m]))
-            / sum(rate(traefik_service_requests_total[5m]))
+            sum by (service) (rate(traefik_service_requests_total{code=~"5..", service=~"(bex-system|argocd|traefik|auth|secrets|monitoring|cert-manager|cnpg-system|kube-system|bex-registry|opensandbox-system|dashboard)-.+"}[5m]))
+            / sum by (service) (rate(traefik_service_requests_total{service=~"(bex-system|argocd|traefik|auth|secrets|monitoring|cert-manager|cnpg-system|kube-system|bex-registry|opensandbox-system|dashboard)-.+"}[5m]))
           ) > 0.05
           and
-          sum(rate(traefik_service_requests_total[5m])) > 0.1
+          sum by (service) (rate(traefik_service_requests_total{service=~"(bex-system|argocd|traefik|auth|secrets|monitoring|cert-manager|cnpg-system|kube-system|bex-registry|opensandbox-system|dashboard)-.+"}[5m])) > 0.05
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "Traefik is serving >5% 5xx responses"
-          description: "Over 5% of edge requests have been 5xx for >10m (with meaningful traffic). Debug: kubectl -n traefik logs deploy/traefik; check upstream service health and recent deploys."
+          summary: "The edge is serving {{ $value | humanizePercentage }} 5xx for {{ $labels.service }}"
+          description: "Over 5% of the edge's requests to the platform service {{ $labels.service }} have been 5xx for >10m, above 0.05 req/s. It covers platform services only: tenant Apps' own 5xx are not counted. Debug: kubectl -n traefik logs deploy/traefik; the service's own logs and recent deploys; for bex-api compare BexApiOriginHighErrorRate."
       # RSS, not the working set: the page cache of the bodies the edge plugin
       # holds on disk counts in the latter, and the kernel takes it back.
       - alert: EdgeMemoryNearLimit

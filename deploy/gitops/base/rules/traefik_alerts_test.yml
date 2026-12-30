@@ -6,26 +6,47 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
-  # TraefikHigh5xxRate: a tiny denominator (1 request total) must NOT fire even at
-  # 100% 5xx — the traffic floor guards against alerting on noise.
-  - name: 5xx ratio ignores tiny denominators
+  # TraefikHigh5xxRate is per platform service (w9-routine/190). Traefik names
+  # a Kubernetes service <namespace>-<name>-<port>@kubernetes; a tenant App's
+  # namespace is its workspace, tea-<id>.
+  #
+  # A service under the 0.05 req/s floor does not fire, even at 100% 5xx.
+  - name: 5xx ratio ignores a service under the traffic floor
     interval: 1m
     input_series:
-      # 1 fresh 5xx per ~2h => rate well under the 0.1 req/s floor.
-      - series: 'traefik_service_requests_total{code="500", service="web@kubernetes"}'
-        values: "0+1x30"
+      # 2 requests a minute => 0.033 req/s, all 5xx.
+      - series: 'traefik_service_requests_total{code="500", service="bex-system-bex-api-80@kubernetes"}'
+        values: "0+2x30"
     alert_rule_test:
       - eval_time: 30m
         alertname: TraefikHigh5xxRate
         exp_alerts: []
 
-  # TraefikHigh5xxRate: real 5xx spike over the floor SHOULD fire after 10m.
+  # Just over the floor fires: the floor is 0.05 req/s per service, not 0.1.
+  - name: 5xx ratio fires for a quiet service just over the floor
+    interval: 1m
+    input_series:
+      # 4 requests a minute => 0.067 req/s, all 5xx.
+      - series: 'traefik_service_requests_total{code="502", service="auth-hydra-public-http@kubernetes"}'
+        values: "0+4x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: TraefikHigh5xxRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: "auth-hydra-public-http@kubernetes"
+            exp_annotations:
+              summary: "The edge is serving 100% 5xx for auth-hydra-public-http@kubernetes"
+              description: "Over 5% of the edge's requests to the platform service auth-hydra-public-http@kubernetes have been 5xx for >10m, above 0.05 req/s. It covers platform services only: tenant Apps' own 5xx are not counted. Debug: kubectl -n traefik logs deploy/traefik; the service's own logs and recent deploys; for bex-api compare BexApiOriginHighErrorRate."
+
+  # A real spike over the floor fires after 10m and names the service.
   - name: 5xx ratio fires on a real spike
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{code="500", service="web@kubernetes"}'
+      - series: 'traefik_service_requests_total{code="500", service="bex-system-bex-api-80@kubernetes"}'
         values: "0+60x30" # 60 req/min == 1 req/s of 5xx
-      - series: 'traefik_service_requests_total{code="200", service="web@kubernetes"}'
+      - series: 'traefik_service_requests_total{code="200", service="bex-system-bex-api-80@kubernetes"}'
         values: "0+60x30" # 60 req/min == 1 req/s of 2xx => 50% 5xx, 2 req/s total
     alert_rule_test:
       - eval_time: 15m
@@ -33,18 +54,19 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              service: "bex-system-bex-api-80@kubernetes"
             exp_annotations:
-              summary: "Traefik is serving >5% 5xx responses"
-              description: "Over 5% of edge requests have been 5xx for >10m (with meaningful traffic). Debug: kubectl -n traefik logs deploy/traefik; check upstream service health and recent deploys."
+              summary: "The edge is serving 50% 5xx for bex-system-bex-api-80@kubernetes"
+              description: "Over 5% of the edge's requests to the platform service bex-system-bex-api-80@kubernetes have been 5xx for >10m, above 0.05 req/s. It covers platform services only: tenant Apps' own 5xx are not counted. Debug: kubectl -n traefik logs deploy/traefik; the service's own logs and recent deploys; for bex-api compare BexApiOriginHighErrorRate."
 
   # The edge names a code outside its listed ones by its class (5xx, 4xx), which
   # the alert reads as it reads the codes of the class.
   - name: 5xx ratio counts a class's answers
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{code="5xx", service="web@kubernetes"}'
+      - series: 'traefik_service_requests_total{code="5xx", service="dashboard-dashboard-80@kubernetes"}'
         values: "0+60x30"
-      - series: 'traefik_service_requests_total{code="4xx", service="web@kubernetes"}'
+      - series: 'traefik_service_requests_total{code="4xx", service="dashboard-dashboard-80@kubernetes"}'
         values: "0+60x30"
     promql_expr_test:
       - expr: 'round(sum(rate(traefik_service_requests_total{code=~"5.."}[5m])), 0.01)'
@@ -58,18 +80,95 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              service: "dashboard-dashboard-80@kubernetes"
             exp_annotations:
-              summary: "Traefik is serving >5% 5xx responses"
-              description: "Over 5% of edge requests have been 5xx for >10m (with meaningful traffic). Debug: kubectl -n traefik logs deploy/traefik; check upstream service health and recent deploys."
+              summary: "The edge is serving 50% 5xx for dashboard-dashboard-80@kubernetes"
+              description: "Over 5% of the edge's requests to the platform service dashboard-dashboard-80@kubernetes have been 5xx for >10m, above 0.05 req/s. It covers platform services only: tenant Apps' own 5xx are not counted. Debug: kubectl -n traefik logs deploy/traefik; the service's own logs and recent deploys; for bex-api compare BexApiOriginHighErrorRate."
   - name: 5xx ratio leaves another class out
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{code="4xx", service="web@kubernetes"}'
+      - series: 'traefik_service_requests_total{code="4xx", service="dashboard-dashboard-80@kubernetes"}'
         values: "0+60x30"
     alert_rule_test:
       - eval_time: 15m
         alertname: TraefikHigh5xxRate
         exp_alerts: []
+
+  # A tenant App's own 5xx are its owner's, not a platform fault.
+  - name: a tenant App's own 5xx does not fire
+    interval: 1m
+    input_series:
+      - series: 'traefik_service_requests_total{code="500", service="tea-a-web-3000@kubernetes"}'
+        values: "0+60x30"
+      - series: 'traefik_service_requests_total{code="200", service="tea-a-web-3000@kubernetes"}'
+        values: "0+60x30"
+      - series: 'traefik_service_requests_total{code="200", service="bex-system-bex-api-80@kubernetes"}'
+        values: "0+60x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: TraefikHigh5xxRate
+        exp_alerts: []
+
+  # A failing tenant App hides no platform outage: Hydra fails from the start,
+  # bex-api from 30m, and each fires on its own.
+  - name: each platform service fires on its own beside a failing tenant
+    interval: 1m
+    input_series:
+      - series: 'traefik_service_requests_total{code="500", service="tea-a-web-3000@kubernetes"}'
+        values: "0+600x90" # 10 req/s, all 5xx
+      - series: 'traefik_service_requests_total{code="200", service="tea-b-web-3000@kubernetes"}'
+        values: "0+600x90"
+      - series: 'traefik_service_requests_total{code="502", service="auth-hydra-public-http@kubernetes"}'
+        values: "0+30x90" # 0.5 req/s, all 5xx
+      - series: 'traefik_service_requests_total{code="200", service="bex-system-bex-api-80@kubernetes"}'
+        values: "0+30x30 900x60" # healthy at 0.5 req/s, then no 2xx
+      - series: 'traefik_service_requests_total{code="502", service="bex-system-bex-api-80@kubernetes"}'
+        values: "0x30 0+30x60" # all 5xx from 30m
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: TraefikHigh5xxRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: "auth-hydra-public-http@kubernetes"
+            exp_annotations:
+              summary: "The edge is serving 100% 5xx for auth-hydra-public-http@kubernetes"
+              description: "Over 5% of the edge's requests to the platform service auth-hydra-public-http@kubernetes have been 5xx for >10m, above 0.05 req/s. It covers platform services only: tenant Apps' own 5xx are not counted. Debug: kubectl -n traefik logs deploy/traefik; the service's own logs and recent deploys; for bex-api compare BexApiOriginHighErrorRate."
+      - eval_time: 80m
+        alertname: TraefikHigh5xxRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: "auth-hydra-public-http@kubernetes"
+            exp_annotations:
+              summary: "The edge is serving 100% 5xx for auth-hydra-public-http@kubernetes"
+              description: "Over 5% of the edge's requests to the platform service auth-hydra-public-http@kubernetes have been 5xx for >10m, above 0.05 req/s. It covers platform services only: tenant Apps' own 5xx are not counted. Debug: kubectl -n traefik logs deploy/traefik; the service's own logs and recent deploys; for bex-api compare BexApiOriginHighErrorRate."
+          - exp_labels:
+              severity: warning
+              service: "bex-system-bex-api-80@kubernetes"
+            exp_annotations:
+              summary: "The edge is serving 100% 5xx for bex-system-bex-api-80@kubernetes"
+              description: "Over 5% of the edge's requests to the platform service bex-system-bex-api-80@kubernetes have been 5xx for >10m, above 0.05 req/s. It covers platform services only: tenant Apps' own 5xx are not counted. Debug: kubectl -n traefik logs deploy/traefik; the service's own logs and recent deploys; for bex-api compare BexApiOriginHighErrorRate."
+
+  # Healthy tenant traffic does not dilute a platform outage: bex-api fails
+  # completely at 0.5 req/s beside 10 req/s of tenant 2xx (4.8% of the edge).
+  - name: a failing platform service fires despite heavy healthy tenant traffic
+    interval: 1m
+    input_series:
+      - series: 'traefik_service_requests_total{code="200", service="tea-b-web-3000@kubernetes"}'
+        values: "0+600x60"
+      - series: 'traefik_service_requests_total{code="502", service="bex-system-bex-api-80@kubernetes"}'
+        values: "0+30x60"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: TraefikHigh5xxRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: "bex-system-bex-api-80@kubernetes"
+            exp_annotations:
+              summary: "The edge is serving 100% 5xx for bex-system-bex-api-80@kubernetes"
+              description: "Over 5% of the edge's requests to the platform service bex-system-bex-api-80@kubernetes have been 5xx for >10m, above 0.05 req/s. It covers platform services only: tenant Apps' own 5xx are not counted. Debug: kubectl -n traefik logs deploy/traefik; the service's own logs and recent deploys; for bex-api compare BexApiOriginHighErrorRate."
 
   # EdgeMemoryNearLimit: a pod whose RSS is past 80% of its limit for 5m fires,
   # one at 50% does not, however much page cache its working set counts.

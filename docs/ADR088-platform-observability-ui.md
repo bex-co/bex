@@ -139,7 +139,7 @@ Each "covered" cell below names the rule (`deploy/gitops/base/prometheus.yaml`) 
 | Build logs (`type=build`) | — | — | **waived** — a build stream only exists while a build runs, so "no stream in 6h" is a true statement about a quiet fleet, not a fault. Its producer is covered by the build alerts (`BuildInfraSuccessBelowSLO`, `BuildQueuedTooLong`): a build that never ran cannot have logs |
 | Datastore logs (Postgres `type=app` with a `database` label, `type=postgres` before w6/326; Key Value `type=keyvalue`) | — | — | **waived** — same shipper DaemonSet and Loki as `type=app`, selected by an operator-stamped pod label; the app-log probe fails first and for the same reason. Revisit if a datastore-only pipeline defect is ever seen |
 | Resource metrics (cpu/memory/instances) | — | `tenant-view-liveness` job, 6h | **probe** — w3-routine/m83 t003. cAdvisor's own absence is what fails, and only a real App's series answers it |
-| Request metrics | `TraefikHigh5xxRate` (the source series, not the tenant read) | `tenant-view-liveness` job, 6h | **probe** — w3-routine/m83 t003 |
+| Request metrics | — (`TraefikHigh5xxRate` reads the source series for platform services only, not tenant traffic or the tenant read) | `tenant-view-liveness` job, 6h | **probe** — w3-routine/m83 t003. A tenant App's own 5xx are its owner's, on its Metrics page; the probe is what tests that the series reaches that page |
 | Usage metering | `EgressMeterTargetMissing`, `EgressMeterUnhealthy`, `EgressMeterCounterLoss`, `EgressMeterMapPressure`, `WebSocketEgressMeterUnavailable`, `PostgresEgressProxyUnavailable`, `KeyValueEgressProxyUnavailable` | — | **covered by alerts** — every meter fails loudly rather than metering zero (ADR023) |
 | Events feed | — | `tenant-view-liveness` job, 6h | **probe** — w3-routine/m83 t003. The feed is a read VIEW over Postgres; its failure shape is an empty page |
 | Outbound webhooks | `WebhookDeliveryAdmissionPressure`, `WebhookDeliveryFailing` | — | **covered by alerts** — w3-routine/m83 t006 added the wire-failure ratio beside the queue-bound one |
@@ -240,7 +240,7 @@ The **label contract** is the load-bearing part, and it is enforced by test (`Te
 
 Five alert rules read these. The first two are per surface with a traffic floor, so a quiet surface's single failure never pages:
 
-- **`BexApiOriginHighErrorRate`** — 5xx ratio > 5% over 5m above 0.1 req/s, for 10m. Deliberately the same shape as `TraefikHigh5xxRate` so the pair is read together.
+- **`BexApiOriginHighErrorRate`** — 5xx ratio > 5% over 5m above 0.1 req/s, for 10m, per surface. Read together with `TraefikHigh5xxRate`, which takes the same 5% ratio at the edge per service (above 0.05 req/s), so bex-api's edge series and its origin series place the fault between them.
 - **`BexApiOriginLatencyHigh`** — p95 > **2.5s** over 10m above 0.1 req/s, for 10m. That threshold is the recorded baseline: roughly an order of magnitude above bex-api's normal p95, so load never pages and a real stall does.
 - **`BexApiPanic`** — any increase of `bex_api_panics_total` over 15m, per surface, `internal` included and with no floor: a panic is a bug at any traffic. It keeps firing for 25h, so the next morning's warning digest lists a panic that happened once (w36/016).
 - **`BexApiLockOrderWrong`** — any increase of `bex_api_lock_order_violations_total` over 15m, held for 25h as `BexApiPanic` is: production runs the call, so this alert is how anyone learns of it (w36/058).

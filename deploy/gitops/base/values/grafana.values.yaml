@@ -2804,7 +2804,7 @@ dashboards:
              "id": 2,
              "type": "timeseries",
              "title": "Edge 5xx ratio",
-             "description": "Share of ALL edge responses that are 5xx. The red line marks TraefikHigh5xxRate's 5% threshold; the alert additionally requires >0.1 req/s aggregate traffic for 10m, so a red excursion under lighter traffic does not page. Healthy tenant traffic can dilute a platform-service outage below this line — see the per-service panel below.",
+             "description": "Share of ALL edge responses that are 5xx, tenant Apps' included. The red line marks TraefikHigh5xxRate's 5% for reference only: the alert reads each platform service on its own, above 0.05 req/s for 10m, and counts no tenant App, so this line can stay red for one tenant's errors with no alert, and healthy tenant traffic can dilute a platform-service outage below it that does page — see the per-service panel below.",
              "gridPos": { "h": 9, "w": 12, "x": 12, "y": 0 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -3154,7 +3154,7 @@ dashboards:
              "id": 10,
              "type": "timeseries",
              "title": "Platform service 5xx ratio",
-             "description": "Per-service 5xx ratio for the platform front doors (Traefik Ingress service labels <ns>-<svc>-<port>@kubernetes) — a full bex-api outage that healthy tenant traffic dilutes below the aggregate line is unmissable here. A 0 line means traffic is flowing with no errors; No data means genuinely no traffic/telemetry for that service (the 5xx counter alone never existing must not read as absence). Red line mirrors TraefikHigh5xxRate's 5% for reference; the alert itself evaluates only the aggregate, and low per-service traffic makes these ratios jumpy. obs is prod-only (Grafana's Ingress lives in the prod overlay).",
+             "description": "Per-service 5xx ratio for the platform front doors (Traefik Ingress service labels <ns>-<svc>-<port>@kubernetes) — a full bex-api outage that healthy tenant traffic dilutes below the aggregate line is unmissable here. A 0 line means traffic is flowing with no errors; No data means genuinely no traffic/telemetry for that service (the 5xx counter alone never existing must not read as absence). Red line mirrors TraefikHigh5xxRate's 5%: the alert evaluates each platform service this way (every service in a platform namespace, not only these five), above 0.05 req/s for 10m, so a red excursion under lighter traffic does not page; low per-service traffic makes these ratios jumpy. obs is prod-only (Grafana's Ingress lives in the prod overlay).",
              "gridPos": { "h": 9, "w": 24, "x": 0, "y": 46 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
