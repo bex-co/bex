@@ -9,6 +9,7 @@ const {
   eventRow,
   everyGrant,
   fixture,
+  formatTime,
   grantsWith,
   lines,
   lost,
@@ -32,7 +33,6 @@ const { print } = require("graphql");
 const {
   useServiceActivity,
 } = require("../../src/features/services/use-service-activity");
-const { formatTimestamp } = require("../../src/common/format-util");
 
 /** A server with these events and deploys, newest first. */
 function activityServer(f) {
@@ -229,7 +229,7 @@ test("a failed deploy and its event say why in the person's language, and a roll
   const why =
     "Der Pre-Deploy-Befehl wurde mit Code 3 beendet; prüfe die Pre-Deploy-Logs";
   const unknown = "The deploy failed in a new way.";
-  const time = (minute) => formatTimestamp(minuteOf(minute), world.locale);
+  const time = (minute) => formatTime(minuteOf(minute));
   const { deploy, rollbackTo } = translations.de.activity;
   const { status } = translations.de.vocabulary;
   try {

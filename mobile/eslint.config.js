@@ -53,6 +53,12 @@ module.exports = defineConfig([
           message:
             'Call `request` from "@/common/request": what `fetch` throws for a lost connection changes with Expo, and a body that breaks off on Android is no error at all.',
         },
+        {
+          selector:
+            "MemberExpression > Identifier.property[name=/^(get(FullYear|Month|Date|Day|Hours|Minutes|TimezoneOffset)|toLocale(Date|Time)String)$/]",
+          message:
+            "Write a time with `formatTime` from `useTranslations()`: on Android `Date` keeps the time zone the phone had when the app started, and none of these know its 24-hour setting.",
+        },
       ],
       "no-restricted-imports": [
         "error",

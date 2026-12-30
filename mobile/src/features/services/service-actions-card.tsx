@@ -8,7 +8,6 @@ import {
   type MobileActionOption,
   type MobileActionRunResult,
 } from "@/components/safe-action";
-import { formatTimestamp } from "@/common/format-util";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import {
@@ -82,7 +81,7 @@ export const ServiceActionsCard = forwardRef<
   { service, autoDeploy, deploys, refreshService, refreshDeploys },
   ref,
 ) {
-  const { t, language } = useTranslations();
+  const { t, formatTime } = useTranslations();
   const { selected } = useWorkspace();
   const workspaceId = selected?.id ?? null;
   const canOperate = useHeldAccess("can_operate").open;
@@ -400,7 +399,7 @@ export const ServiceActionsCard = forwardRef<
             ? t("activity.rollbackTo", { deploy: target.id })
             : target.id,
           target.version,
-          target.time === null ? null : formatTimestamp(target.time, language),
+          target.time === null ? null : formatTime(target.time),
         ].filter((line) => line !== null),
       },
       label,

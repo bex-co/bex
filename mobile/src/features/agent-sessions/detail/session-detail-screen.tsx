@@ -18,7 +18,6 @@ import {
   useForegroundPollInterval,
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
-import { formatTimestamp } from "@/common/format-util";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { dataBoundary } from "@/common/apollo/data-boundary";
 import { useLastAnswer } from "@/common/apollo/use-last-answer";
@@ -69,7 +68,7 @@ function SessionDetail({
   sessionId: string;
   onMissing: OnMissing;
 }) {
-  const { t, language } = useTranslations();
+  const { t, formatTime } = useTranslations();
   const theme = useTheme().colorTheme;
   const capabilities = useCapabilities();
   const generation = capabilities.generation;
@@ -223,7 +222,7 @@ function SessionDetail({
               </View>
               <Text style={[styles.meta, { color: theme.mutedForeground }]}>
                 {t("agentSessions.detail.updated", {
-                  time: formatTimestamp(session.updatedAt, language),
+                  time: formatTime(session.updatedAt),
                 })}
               </Text>
             </DashboardCard>

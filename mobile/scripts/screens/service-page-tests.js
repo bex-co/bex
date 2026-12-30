@@ -11,6 +11,7 @@ const {
   decisions,
   disabled,
   fixture,
+  formatTime,
   h,
   itemRow,
   label,
@@ -43,7 +44,6 @@ const {
 const {
   AccessBoundary,
 } = require("../../src/features/capabilities/access-required-screen");
-const { formatTimestamp } = require("../../src/common/format-util");
 
 test("metric numbers on every card follow the chosen language", async () => {
   const {
@@ -513,9 +513,7 @@ test("CPU and memory of a service that stopped are no current values, and say wh
       "|",
     );
     assert.ok(
-      pageText(app).includes(
-        lastSample + formatTimestamp(newest(), "en").split(",")[0],
-      ),
+      pageText(app).includes(lastSample + formatTime(newest()).split(",")[0]),
     );
 
     stoppedAt = null;

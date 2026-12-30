@@ -29,7 +29,6 @@ import {
 } from "@/common/hooks/use-recovery";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { useLastAnswer } from "@/common/apollo/use-last-answer";
-import { formatTimestamp } from "@/common/format-util";
 import { shownName } from "@/common/shown-name";
 import { tokenLabel } from "@/common/vocabulary";
 import {
@@ -90,7 +89,7 @@ export function ResourceStatusScreen({
 }: {
   activityOnly?: boolean;
 }) {
-  const { t, language } = useTranslations();
+  const { t, language, formatTime } = useTranslations();
   const theme = useTheme().colorTheme;
   const largeText = useLargeText();
   const { selected } = useWorkspace();
@@ -281,12 +280,12 @@ export function ResourceStatusScreen({
       noEvidence: t("usageGlance.noEvidence"),
       through: (timestamp) =>
         t("usageGlance.through", {
-          time: formatTimestamp(timestamp, language),
+          time: formatTime(timestamp),
         }),
       degraded: (sources) => degradedSourcesNote(t, sources),
       refreshUnavailable: t("usageGlance.refreshUnavailable"),
     }),
-    [language, t],
+    [formatTime, language, t],
   );
 
   return (
@@ -385,7 +384,7 @@ export function ResourceStatusScreen({
                   ? errorText
                   : freshAt
                     ? `${t(freshness.label)} · ${t("resources.updatedAt", {
-                        time: formatTimestamp(freshAt.toISOString(), language),
+                        time: formatTime(freshAt),
                       })}`
                     : t(freshness.label)}
               </Label>

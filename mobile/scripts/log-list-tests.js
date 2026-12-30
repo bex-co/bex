@@ -193,7 +193,7 @@ loadAppWith({
   "react-native": reactNative,
   "expo-router": { useIsFocused: () => true },
   "@/common/hooks/use-translations": {
-    useTranslations: () => ({ t: (key) => key }),
+    useTranslations: () => ({ t: (key) => key, formatLogTime: String }),
   },
   "@/common/apollo/network-state": { useNetworkState: () => "online" },
   "@/features/capabilities/capabilities-provider": {

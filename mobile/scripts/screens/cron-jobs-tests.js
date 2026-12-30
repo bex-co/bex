@@ -10,6 +10,7 @@ const {
   deployRows,
   disabled,
   eventRow,
+  formatTime,
   grantsWith,
   lifecycleRows,
   lines,
@@ -32,7 +33,6 @@ const {
 const { test } = require("../harness");
 const assert = require("node:assert/strict");
 const React = require("react");
-const { formatTimestamp } = require("../../src/common/format-util");
 
 test("a cron run started from the phone keeps its result through the re-read", async () => {
   const f = await openService(["tea-a"], ["can_view_activity"], {
@@ -89,7 +89,7 @@ test("a cron run's outcome is on its event and has its color, there and in the h
   });
   // Where a run and a deploy each have their own word for "succeeded".
   world.locale = "es";
-  const time = (minute) => formatTimestamp(minuteOf(minute), world.locale);
+  const time = (minute) => formatTime(minuteOf(minute));
   const { types, branchTransition } = translations.es.events;
   const words = translations.es.cron.status;
   // bex-api sends "" for each text that an event does not have.

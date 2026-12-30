@@ -19,7 +19,6 @@ import {
   type MobileActionOption,
   type MobileActionRunResult,
 } from "@/components/safe-action";
-import { formatTimestamp } from "@/common/format-util";
 import { dataBoundary } from "@/common/apollo/data-boundary";
 import { hasAuthoritativeCurrentEvidence } from "@/common/apollo/authoritative-evidence";
 import { useLastAnswer } from "@/common/apollo/use-last-answer";
@@ -85,7 +84,7 @@ export const CronRunsCard = forwardRef<
   { serviceId, serviceLabel, suspended, serviceEvidenceCurrent },
   ref,
 ) {
-  const { t, language } = useTranslations();
+  const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   const { selected } = useWorkspace();
   const workspaceId = selected?.id ?? null;
@@ -513,7 +512,7 @@ export const CronRunsCard = forwardRef<
       ) : (
         <View>
           {runs.map((run) => (
-            <CronRunRow key={run.id} run={run} language={language} />
+            <CronRunRow key={run.id} run={run} />
           ))}
           {hasMore ? (
             <LoadMore
@@ -530,14 +529,8 @@ export const CronRunsCard = forwardRef<
   );
 });
 
-function CronRunRow({
-  run,
-  language,
-}: {
-  run: CronRunSummary;
-  language: string;
-}) {
-  const { t } = useTranslations();
+function CronRunRow({ run }: { run: CronRunSummary }) {
+  const { t, formatTime } = useTranslations();
   const theme = useTheme().colorTheme;
   const largeText = useLargeText();
   const duration = cronRunDuration(run);
@@ -563,14 +556,14 @@ function CronRunRow({
         <Text style={[styles.timing, { color: theme.mutedForeground }]}>
           {t("cron.started", {
             time: run.startedAt
-              ? formatTimestamp(run.startedAt, language)
+              ? formatTime(run.startedAt)
               : t("cron.notStarted"),
           })}
         </Text>
         {run.finishedAt ? (
           <Text style={[styles.timing, { color: theme.mutedForeground }]}>
             {t("cron.finished", {
-              time: formatTimestamp(run.finishedAt, language),
+              time: formatTime(run.finishedAt),
             })}
           </Text>
         ) : null}

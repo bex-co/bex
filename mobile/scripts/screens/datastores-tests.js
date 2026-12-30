@@ -6,6 +6,7 @@ const {
   capabilityData,
   datastoreAnswers,
   fixture,
+  formatTime,
   healthyAnswers,
   lines,
   lost,
@@ -37,7 +38,6 @@ const {
 const {
   KeyValueDetailScreen,
 } = require("../../src/features/keyvalue/keyvalue-detail-screen");
-const { formatTimestamp } = require("../../src/common/format-util");
 
 test("a missing database opens one not-found screen in every language; an outage keeps the page and its refresh", async () => {
   for (const [id, screen, idProp, readName, field, typename] of [
@@ -337,7 +337,7 @@ test("a suspended database keeps its disk figures, and its connections only whil
     "|",
   );
   const age = () =>
-    lastSample + formatTimestamp(newest(), "en").replace(/(\d),(\d)/g, "$1$2");
+    lastSample + formatTime(newest()).replace(/(\d),(\d)/g, "$1$2");
   const shown = () => app.shown("5432", "6543", "4321", lastSample);
   const current = ["5432", "6543", "4321"];
   const old = ["5432", "6543", lastSample];

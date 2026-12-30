@@ -66,6 +66,7 @@ const WINDOW = { width: 390, height: 844, fontScale: 1 };
 const adapters = {
   "react-native": {
     Platform,
+    AppState: { addEventListener: () => ({ remove: () => undefined }) },
     LogBox: { ignoreAllLogs: () => void (noticesOff += 1) },
     Appearance: {
       getColorScheme: () => "light",
@@ -104,7 +105,10 @@ const adapters = {
     getItem: async (key) => storage.get(key) ?? null,
     setItem: async (key, value) => void storage.set(key, value),
   },
-  "expo-localization": { useLocales: () => [{ languageCode: locale }] },
+  "expo-localization": {
+    useLocales: () => [{ languageCode: locale }],
+    getCalendars: () => [{ timeZone: "UTC", uses24hourClock: null }],
+  },
   "expo-constants": {
     __esModule: true,
     default: { expoConfig: { version: "0.3.1" } },

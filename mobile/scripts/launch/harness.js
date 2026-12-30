@@ -19,6 +19,7 @@ const {
   loadApp,
   onReset,
   resetToLoaded,
+  timeFormatsOf,
 } = require("../harness");
 const world = {};
 const h = React.createElement;
@@ -326,16 +327,16 @@ const adapters = {
     removeItem: async (key) => void preferences.delete(key),
   },
   "@/common/hooks/use-translations": {
-    useTranslations: () => ({
-      t: translate,
-      language: React.useSyncExternalStore(
+    useTranslations: () => {
+      const language = React.useSyncExternalStore(
         (listener) => {
           languageListeners.add(listener);
           return () => languageListeners.delete(listener);
         },
         () => world.language,
-      ),
-    }),
+      );
+      return { t: translate, language, ...timeFormatsOf(language) };
+    },
   },
   "@/common/apollo/network-state": {
     useNetworkState: () =>

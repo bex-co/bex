@@ -100,6 +100,18 @@ exports.unevenWaits = (t) => {
   chance(t, () => (last = 1 - last));
 };
 
+const NO_CLOCK = { timeZone: null, uses24hourClock: null };
+const formats = new Map();
+/** How the app writes a time. Like its provider, the same functions each time. */
+exports.timeFormatsOf = (language, clock = NO_CLOCK) => {
+  const key = JSON.stringify([language, clock]);
+  if (!formats.has(key)) {
+    const { timeFormats } = require("../src/common/format-util");
+    formats.set(key, timeFormats(language, clock));
+  }
+  return formats.get(key);
+};
+
 const loaded = [];
 /** Loads the app with `adapters` (module name -> exports) in place of modules. */
 exports.loadApp = (adapters) => {

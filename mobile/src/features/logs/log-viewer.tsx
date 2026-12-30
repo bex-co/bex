@@ -58,7 +58,7 @@ export function LogViewer({
   /** Told once bex-api has no such service, also one deleted while in view. */
   onMissing?: OnMissing;
 }) {
-  const { t } = useTranslations();
+  const { t, formatLogTime } = useTranslations();
   const theme = useTheme().colorTheme;
   // Beside a large-text time the message would have no room left.
   const stacked = useLargeText();
@@ -228,7 +228,12 @@ export function LogViewer({
         lines={state.lines}
         paused={state.paused}
         renderLine={(line) => (
-          <LogRow line={line} theme={theme} stacked={stacked} />
+          <LogRow
+            line={line}
+            formatTime={formatLogTime}
+            theme={theme}
+            stacked={stacked}
+          />
         )}
         empty={
           !state.error && state.phase !== "catching_up" ? (
@@ -246,10 +251,12 @@ export function LogViewer({
 /** Memoized, so a new line does not redraw and parse the ones on screen. */
 const LogRow = memo(function LogRow({
   line,
+  formatTime,
   theme,
   stacked,
 }: {
   line: LogLine;
+  formatTime: (timestamp: string) => string;
   theme: ColorTheme;
   stacked: boolean;
 }) {
@@ -262,7 +269,7 @@ const LogRow = memo(function LogRow({
       ]}
     >
       <Text style={[styles.time, { color: theme.mutedForeground }]}>
-        {formatLogTime(line.timestamp)}
+        {formatTime(line.timestamp)}
       </Text>
       <Text
         selectable
@@ -301,14 +308,6 @@ export function createLogViewerSession(
   transport: ConstructorParameters<typeof LogSession>[0],
 ): LogSession {
   return new LogSession(transport, 500);
-}
-
-/** The device's local time, always 12 characters so the column lines up. */
-export function formatLogTime(timestamp: string): string {
-  const parsed = new Date(timestamp);
-  if (Number.isNaN(parsed.getTime())) return timestamp;
-  const local = parsed.getTime() - parsed.getTimezoneOffset() * 60_000;
-  return new Date(local).toISOString().slice(11, 23);
 }
 
 const styles = StyleSheet.create({

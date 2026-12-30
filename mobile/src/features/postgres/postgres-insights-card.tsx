@@ -15,7 +15,6 @@ import { Text } from "@/components/text";
 import { DashboardCard } from "@/components/dashboard-card";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { useLastAnswer } from "@/common/apollo/use-last-answer";
-import { formatTimestamp } from "@/common/format-util";
 import { useFreshness } from "@/common/hooks/freshness";
 import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import { useLargeText } from "@/common/hooks/window-fit";
@@ -63,7 +62,7 @@ export const PostgresInsightsCard = forwardRef<
     suspended: boolean | string | null | undefined;
   }
 >(function PostgresInsightsCard({ databaseId, status, suspended }, ref) {
-  const { t, language } = useTranslations();
+  const { t, language, formatTime } = useTranslations();
   const theme = useTheme().colorTheme;
   // The disk and connection figures are metrics, Render's "View service
   // metrics" (w9/m621): requested and shown only once the capability read
@@ -217,7 +216,7 @@ export const PostgresInsightsCard = forwardRef<
               note={
                 connected.lastSampleAt
                   ? t("metrics.lastSample", {
-                      time: formatTimestamp(connected.lastSampleAt, language),
+                      time: formatTime(connected.lastSampleAt),
                     })
                   : undefined
               }

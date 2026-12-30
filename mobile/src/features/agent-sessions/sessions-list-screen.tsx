@@ -25,7 +25,6 @@ import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useScreenRecovery } from "@/common/hooks/use-recovery";
 import { useLargeText } from "@/common/hooks/window-fit";
-import { formatTimestamp } from "@/common/format-util";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { sessionPhaseView } from "./lifecycle";
 import { pullRequestText, sessionName } from "./session-text";
@@ -67,7 +66,7 @@ export function SessionsListScreen() {
 }
 
 function SessionsList() {
-  const { t, language } = useTranslations();
+  const { t, formatTime } = useTranslations();
   const theme = useTheme().colorTheme;
   const largeText = useLargeText();
   const { width } = useWindowDimensions();
@@ -263,7 +262,7 @@ function SessionsList() {
                     ) : null}
                     <View style={styles.metaLine}>
                       {[
-                        formatTimestamp(session.updatedAt, language),
+                        formatTime(session.updatedAt),
                         pullRequestText(t, session),
                       ]
                         .filter(Boolean)

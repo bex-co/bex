@@ -14,6 +14,7 @@ const {
   deployRow,
   disabled,
   fixture,
+  formatTime,
   itemRow,
   label,
   lifecycleRows,
@@ -55,7 +56,6 @@ const {
   KeyValueDetailScreen,
 } = require("../../src/features/keyvalue/keyvalue-detail-screen");
 const { CombinedGraphQLErrors } = require("@apollo/client/errors");
-const { formatTimestamp } = require("../../src/common/format-util");
 
 test("confirmation checks the latest target, submits once, and preserves ambiguous feedback", async () => {
   let sends = 0;
@@ -488,7 +488,7 @@ test("the rollback and cancel dialogs name the service and the version, and a ro
   const f = await openService(["tea-a"], ["can_view_activity"], {
     autoDeploy: true,
   });
-  const time = (minute) => formatTimestamp(minuteOf(minute), world.locale);
+  const time = (minute) => formatTime(minuteOf(minute));
   const dialog = () =>
     f.root.container
       .queryAll((node) => node.type === "Modal")

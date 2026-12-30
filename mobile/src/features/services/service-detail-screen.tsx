@@ -20,7 +20,6 @@ import {
   useForegroundPollInterval,
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
-import { formatTimestamp } from "@/common/format-util";
 import { shownName } from "@/common/shown-name";
 import { tokenLabel, type Translate } from "@/common/vocabulary";
 import { fonts, fontSizes, fontWeights, space, useTheme } from "@/common/theme";
@@ -324,7 +323,7 @@ const TIMELINE_ICON = 34;
 const TIMELINE_INSET = CARD_INSET + TIMELINE_ICON + space.md;
 
 function TimelineRow({ item }: { item: TimelineItem }) {
-  const { t, language } = useTranslations();
+  const { t, formatTime } = useTranslations();
   const largeText = useLargeText();
   const theme = useTheme().colorTheme;
   const isDeploy = item.kind === "deploy";
@@ -390,7 +389,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
           ) : null}
         </View>
         <Text style={[styles.timelineTime, { color: theme.mutedForeground }]}>
-          {formatTimestamp(item.timestamp, language)}
+          {formatTime(item.timestamp)}
         </Text>
         {transition ? (
           <Text style={[styles.timelineMeta, { color: theme.mutedForeground }]}>

@@ -9,7 +9,6 @@ import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { Label } from "@/components/label";
 import { TopBar } from "@/components/top-bar";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { formatTimestamp } from "@/common/format-util";
 import {
   fontSizes,
   fontWeights,
@@ -21,7 +20,7 @@ import { useNotifications } from "./notifications-provider";
 
 export function NotificationInboxScreen() {
   const theme = useTheme().colorTheme;
-  const { t, language } = useTranslations();
+  const { t, formatTime } = useTranslations();
   const {
     state,
     items,
@@ -143,7 +142,7 @@ export function NotificationInboxScreen() {
           </DashboardCard>
         ) : null}
         {items.map((item) => {
-          const time = formatTimestamp(item.receivedAt, language);
+          const time = formatTime(item.receivedAt);
           return (
             <Pressable
               key={item.id}

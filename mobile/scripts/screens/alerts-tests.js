@@ -10,6 +10,7 @@ const {
   connection,
   fixture,
   followRedirects,
+  formatTime,
   healthyAnswers,
   inboxData,
   notificationBadges,
@@ -478,12 +479,11 @@ test("an event this app does not know is an alert in the server's words, and ope
   }
 });
 test("a screen reader names an alert by its title, text and time, and says that it is unread", async () => {
-  const { formatTimestamp } = require("../../src/common/format-util");
   const f = await openAlerts();
   const alerts = () =>
     stops(f.root.container).filter((name) => name.startsWith("Deploy failed"));
-  const web = `Deploy failed, web deploy failed., ${formatTimestamp("2026-12-28T00:00:00Z", "en")}`;
-  const api = `Deploy failed, api deploy failed., ${formatTimestamp("2026-12-28T01:00:00Z", "en")}`;
+  const web = `Deploy failed, web deploy failed., ${formatTime("2026-12-28T00:00:00Z")}`;
+  const api = `Deploy failed, api deploy failed., ${formatTime("2026-12-28T01:00:00Z")}`;
   try {
     assert.deepEqual(alerts(), [`${api}, unread`, web]);
     await React.act(async () => action(f, `${api}, unread`).props.onPress());

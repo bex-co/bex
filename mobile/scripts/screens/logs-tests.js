@@ -20,6 +20,7 @@ const {
   press,
   searchLogs,
   serviceRow,
+  setClock,
   swipeFrom,
   translate,
   treeText,
@@ -529,23 +530,26 @@ test("a log search reads operators where lines have them, and an empty one says 
     await f.close();
   }
 });
-test("a log line shows the device's local time, above the message at large text sizes", async () => {
-  const { formatLogTime } = require("../../src/features/logs/log-viewer");
-  const zone = process.env.TZ;
+test("the lines of an open log follow the phone's time zone, and are not read again", async () => {
+  const { f, reads } = await openLogs();
+  const times = () => treeText(f.root).match(/\d\d:\d\d:\d\d\.\d{3}/g);
   try {
-    for (const [name, want] of [
-      ["America/Los_Angeles", "20:12:05.007"],
-      ["Asia/Kolkata", "09:42:05.007"],
+    const { length } = reads.histories;
+    for (const [timeZone, want] of [
+      ["America/Los_Angeles", /^04:00:0\d\.000$/],
+      ["Asia/Kolkata", /^17:30:0\d\.000$/],
     ]) {
-      process.env.TZ = name;
-      assert.equal(formatLogTime("2026-12-21T04:12:05.007Z"), want);
+      await setClock({ timeZone, uses24hourClock: false });
+      assert.equal(times().length, 1);
+      assert.match(times()[0], want);
     }
-    assert.equal(formatLogTime("not a time"), "not a time");
+    assertLogsKept(f);
+    assert.equal(reads.histories.length, length);
   } finally {
-    if (zone === undefined) delete process.env.TZ;
-    else process.env.TZ = zone;
+    await f.close();
   }
-
+});
+test("a log line's time is above the message at large text sizes", async () => {
   const { StyleSheet } = adapters["react-native"];
   const layout = async (scale) => {
     world.fontScale = scale;

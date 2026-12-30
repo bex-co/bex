@@ -16,6 +16,7 @@ const {
   mockClock,
   onReset,
   resetToLoaded,
+  timeFormatsOf,
 } = require("../harness");
 const world = {};
 const listeners = new Set();
@@ -32,19 +33,22 @@ const ADA = { status: "ready", user: { name: "Ada", email: "" } };
 const UPRIGHT = { width: 390, height: 844, left: 0, right: 0, bottom: 0 };
 const TURNED = { width: 844, height: 390, left: 47, right: 0, bottom: 0 };
 const phoneListeners = new Set();
+const watchPhone = (listener) => {
+  phoneListeners.add(listener);
+  return () => phoneListeners.delete(listener);
+};
 const usePhone = () =>
-  React.useSyncExternalStore(
-    (listener) => {
-      phoneListeners.add(listener);
-      return () => phoneListeners.delete(listener);
-    },
-    () => world.phone,
-  );
-const turn = (next) =>
+  React.useSyncExternalStore(watchPhone, () => world.phone);
+const phoneChanges = (next) =>
   React.act(async () => {
-    world.phone = next;
+    Object.assign(world, next);
     for (const listener of phoneListeners) listener();
   });
+const turn = (phone) => phoneChanges({ phone });
+/** The phone's zone and 24-hour setting, as app and page now have them. */
+const setClock = (clock) => phoneChanges({ clock });
+const formatTime = (value) =>
+  timeFormatsOf(world.locale, world.clock).formatTime(value);
 const readyInvite = { status: "ready", kind: "workspace", preview: null };
 let translations;
 const translate = (key, values = {}) => {
@@ -298,6 +302,10 @@ const adapters = {
       t: translate,
       language: world.locale,
       setLanguage: (language) => world.chooseLanguage(language),
+      ...timeFormatsOf(
+        world.locale,
+        React.useSyncExternalStore(watchPhone, () => world.clock),
+      ),
     }),
   },
   "@/common/apollo/network-state": {
@@ -1817,6 +1825,7 @@ const fresh = () => ({
   account: ADA,
   fontScale: 1,
   phone: UPRIGHT,
+  clock: undefined,
   focusedField: null,
   auth: {},
   inviteState: readyInvite,
@@ -1878,6 +1887,7 @@ module.exports = {
   everyGrant,
   fixture,
   followRedirects,
+  formatTime,
   grantsWith,
   h,
   healthyAnswers,
@@ -1928,6 +1938,7 @@ module.exports = {
   serviceRow,
   sessionClearHooks,
   sessionRow,
+  setClock,
   sizesAnswer,
   statusAnswer,
   stops,

@@ -5,7 +5,6 @@ import { Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { DashboardCard } from "@/components/dashboard-card";
 import { CompactSparkline } from "@/common/d3/compact-sparkline";
-import { formatTimestamp } from "@/common/format-util";
 import { FILLS_ROW, useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -75,7 +74,7 @@ function MetricSnapshotRow({
   metric: MetricName;
   title: string;
 }) {
-  const { t, language } = useTranslations();
+  const { t, language, formatTime } = useTranslations();
   const theme = useTheme().colorTheme;
   const largeText = useLargeText();
   const access = useHeldAccess("can_view_activity");
@@ -150,7 +149,7 @@ function MetricSnapshotRow({
         ) : lastSampleAt ? (
           <Text style={[styles.note, { color: theme.mutedForeground }]}>
             {t("metrics.lastSample", {
-              time: formatTimestamp(lastSampleAt, language),
+              time: formatTime(lastSampleAt),
             })}
           </Text>
         ) : snapshot.partial ? (
