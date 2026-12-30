@@ -257,6 +257,10 @@ describe("handleDeviceConfirm", () => {
     );
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toContain("device_verifier=v");
+    // For the login page, which may have to start the device login over.
+    expect(response.headers.get("set-cookie")).toBe(
+      "bex_device_code=ABCDEF; Path=/auth/login; Max-Age=900; HttpOnly; Secure; SameSite=Lax",
+    );
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toContain(
       "/admin/oauth2/auth/requests/device/accept?device_challenge=challenge-1",

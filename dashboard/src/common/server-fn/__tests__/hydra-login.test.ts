@@ -275,11 +275,13 @@ describe("sessionLoginAccept", () => {
 function mockUpstreams(
   opts: {
     sessionStatus?: number;
+    sessionError?: string;
     sessionBody?: unknown;
     lookupStatus?: number;
     lookupBody?: unknown;
     acceptStatus?: number;
     rejectStatus?: number;
+    revokeStatus?: number;
   } = {},
 ) {
   const calls: { url: string; init?: RequestInit }[] = [];
@@ -293,7 +295,7 @@ function mockUpstreams(
           JSON.stringify(
             status === 200
               ? (opts.sessionBody ?? session())
-              : { error: { id: "session_inactive" } },
+              : { error: { id: opts.sessionError ?? "session_inactive" } },
           ),
           { status },
         );
@@ -319,6 +321,9 @@ function mockUpstreams(
           status: opts.lookupStatus ?? 200,
         });
       }
+      if (url.includes("/auth/sessions/login")) {
+        return new Response(null, { status: opts.revokeStatus ?? 204 });
+      }
       return new Response("unexpected", { status: 599 });
     }),
   );
@@ -331,6 +336,8 @@ const acceptCalls = (calls: { url: string; init?: RequestInit }[]) =>
   calls.filter((c) => c.url.includes("/requests/login/accept"));
 const rejectCalls = (calls: { url: string; init?: RequestInit }[]) =>
   calls.filter((c) => c.url.includes("/requests/login/reject"));
+const revokeCalls = (calls: { url: string; init?: RequestInit }[]) =>
+  calls.filter((c) => c.url.includes("/auth/sessions/"));
 
 /** Signed in, with an email nobody confirmed. */
 const unverifiedSession = () =>
@@ -488,10 +495,12 @@ describe("handleLoginChallenge", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("renders the page for a browser with no cookies, asking nobody", async () => {
+  it("renders the page for a browser with no cookies, accepting nothing", async () => {
     const calls = mockUpstreams();
     expect(await handleLoginChallenge(req(undefined, null))).toBeNull();
-    expect(calls).toHaveLength(0);
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual([
+      "/admin/oauth2/auth/requests/login",
+    ]);
   });
 
   it("renders the page when Hydra's admin URL is not configured", async () => {
@@ -502,25 +511,133 @@ describe("handleLoginChallenge", () => {
   });
 
   it.each([
-    ["signed out", 401],
-    ["owing a second factor (whoami 403 session_aal2_required)", 403],
-    ["whose session Kratos could not check", 503],
+    ["owing a second factor", 403, "session_aal2_required"],
+    ["whose session Kratos could not check", 503, undefined],
   ])(
     "leaves a browser %s to Kratos, without asking Hydra",
-    async (_what, status) => {
-      const calls = mockUpstreams({ sessionStatus: status });
+    async (_what, sessionStatus, sessionError) => {
+      const calls = mockUpstreams({ sessionStatus, sessionError });
       expect(await handleLoginChallenge(req())).toBeNull();
       expect(hydraCalls(calls)).toHaveLength(0);
     },
   );
 
-  it("leaves a request Kratos must answer, accepting nothing", async () => {
-    const calls = mockUpstreams({
-      lookupBody: loginRequest({ request_url: authorizeWith("prompt=login") }),
+  describe("a request Hydra made for an account this browser is not signed in to", () => {
+    const REMEMBERED = "hydra-login-session";
+    /** As Hydra hands it over for the account it remembers. */
+    const remembered = (overrides: Partial<OAuth2LoginRequest> = {}) =>
+      loginRequest({
+        skip: true,
+        subject: "somebody-else",
+        session_id: REMEMBERED,
+        ...overrides,
+      });
+    const DEVICE = `${ISSUER}/oauth2/device/verify?client_id=cli&user_code=****`;
+
+    const SIGNED_OUT = { sessionStatus: 401 };
+    const SIGNED_IN = {};
+
+    it.each([
+      ["signed out", SIGNED_OUT, req()],
+      ["with no cookies", SIGNED_OUT, req(undefined, null)],
+      ["signed in to another one", SIGNED_IN, req()],
+    ])("starts over in a browser %s", async (_what, browser, request) => {
+      const calls = mockUpstreams({ ...browser, lookupBody: remembered() });
+
+      const res = await handleLoginChallenge(request);
+
+      expect(res?.status).toBe(302);
+      expect(res?.headers.get("location")).toBe(AUTHORIZE);
+      expect(acceptCalls(calls)).toHaveLength(0);
+      // This browser's login alone: `subject` would end the account's others,
+      // and the consent sessions its apps' tokens.
+      const revoked = revokeCalls(calls);
+      expect(revoked).toHaveLength(1);
+      expect(revoked[0].init?.method).toBe("DELETE");
+      expect(revoked[0].url).toBe(
+        `${ADMIN}/admin/oauth2/auth/sessions/login?sid=${REMEMBERED}`,
+      );
     });
-    expect(await handleLoginChallenge(req())).toBeNull();
-    expect(acceptCalls(calls)).toHaveLength(0);
+
+    it.each([
+      ["prompt=none, which Hydra then refuses itself"],
+      ["prompt=consent"],
+      ["screen_hint=select_account"],
+    ])("asks for what the client asked for: %s", async (what) => {
+      const requestURL = authorizeWith(what.split(",")[0]);
+      mockUpstreams({
+        ...SIGNED_OUT,
+        lookupBody: remembered({ request_url: requestURL }),
+      });
+      const res = await handleLoginChallenge(req());
+      expect(res?.headers.get("location")).toBe(requestURL);
+    });
+
+    it("starts a device login over from the code this browser has just paired", async () => {
+      const calls = mockUpstreams({
+        lookupBody: remembered({ request_url: DEVICE }),
+      });
+      const res = await handleLoginChallenge(
+        req(undefined, "ory_kratos_session=live; bex_device_code=aC3kPq7x"),
+      );
+      expect(res?.status).toBe(302);
+      expect(res?.headers.get("location")).toBe(
+        "/auth/device?user_code=aC3kPq7x",
+      );
+      expect(revokeCalls(calls)).toHaveLength(1);
+    });
+
+    it.each([
+      ["a device login without its code", DEVICE, "ory_kratos_session=live"],
+      [
+        "a device login with a cookie that is no code",
+        DEVICE,
+        "ory_kratos_session=live; bex_device_code=/evil.example",
+      ],
+      ["a POST authorize", `${ISSUER}/oauth2/auth`, "ory_kratos_session=live"],
+    ])(
+      "leaves %s to the page, and Hydra's memory alone",
+      async (_what, request_url, cookie) => {
+        const calls = mockUpstreams({
+          lookupBody: remembered({ request_url }),
+        });
+        expect(await handleLoginChallenge(req(undefined, cookie))).toBeNull();
+        expect(revokeCalls(calls)).toHaveLength(0);
+        expect(acceptCalls(calls)).toHaveLength(0);
+      },
+    );
+
+    it("renders the page when Hydra does not forget it, so nothing loops", async () => {
+      mockUpstreams({ lookupBody: remembered(), revokeStatus: 500 });
+      expect(await handleLoginChallenge(req())).toBeNull();
+    });
+
+    it("but the account Hydra remembers is still Kratos's to accept", async () => {
+      const calls = mockUpstreams({
+        lookupBody: remembered({ subject: IDENTITY }),
+      });
+      expect(await handleLoginChallenge(req())).toBeNull();
+      expect(revokeCalls(calls)).toHaveLength(0);
+    });
   });
+
+  it.each([
+    ["signed out", { sessionStatus: 401 }],
+    ["signed in", {}],
+  ])(
+    "leaves a client's own prompt=login to Kratos's form in a browser %s",
+    async (_what, browser) => {
+      const calls = mockUpstreams({
+        ...browser,
+        lookupBody: loginRequest({
+          request_url: authorizeWith("prompt=login"),
+        }),
+      });
+      expect(await handleLoginChallenge(req())).toBeNull();
+      expect(acceptCalls(calls)).toHaveLength(0);
+      expect(revokeCalls(calls)).toHaveLength(0);
+    },
+  );
 
   it("leaves a stale or unknown challenge to the page", async () => {
     const calls = mockUpstreams({ lookupStatus: 404 });

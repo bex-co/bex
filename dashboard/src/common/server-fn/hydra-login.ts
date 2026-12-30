@@ -10,6 +10,8 @@ import {
   isDeviceLogin,
   LOGIN_REQUIRED_DESCRIPTION,
 } from "@/common/server-fn/hydra-admin";
+import { pairedDevicePath } from "@/common/server-fn/hydra-device";
+import { localRedirect } from "@/common/server-fn/local-redirect";
 import { fetchSession, sessionTimeMs } from "@/common/server-fn/session";
 import { hasVerifiedSession } from "@/features/onboarding/lib/email-verification";
 import {
@@ -41,6 +43,15 @@ import {
 // D8), signs nobody in yet: the person finishes that page first, and it comes
 // back here with the challenge. A client that allowed no page (`prompt=none`)
 // is told `login_required` instead.
+//
+// Hydra remembers a browser's last account apart from Kratos, so also after its
+// session ended. A request it made for that account takes no other: whoever
+// signed in or signed up with it was asked for the password again. So a request
+// for an account this browser is not signed in to starts over, once Hydra has
+// forgotten that account here. Hydra's own revocation of one login session ends
+// neither the account's tokens and approvals nor its other browsers, and the
+// request is as the client made it: `prompt=none` gets its `login_required` from
+// Hydra.
 //
 // Nothing is granted here. The consent route still decides every grant (on its
 // page for an agent, a device login and the platform's own native apps),
@@ -136,6 +147,25 @@ export function sessionLoginAccept(
 }
 
 /**
+ * The redirect that makes the same request again: an authorize URL as the client
+ * sent it, or a device login from the code this browser has just paired. Null
+ * for a request that its address does not repeat (a POST authorize).
+ */
+function sameRequestAgain(
+  requestURL: string,
+  request: Request,
+): Response | null {
+  if (isDeviceLogin(requestURL)) {
+    const path = pairedDevicePath(request);
+    return path ? localRedirect(path, 302) : null;
+  }
+  return URL.canParse(requestURL) &&
+    new URL(requestURL).searchParams.get("client_id")
+    ? Response.redirect(requestURL, 302)
+    : null;
+}
+
+/**
  * Hydra's redirect back to a client that allowed no page (`prompt=none`),
  * telling it `login_required`; null for any other request, or when Hydra
  * cannot say.
@@ -162,10 +192,11 @@ async function refuseSilentLogin(
 
 /**
  * The /auth/login document request. A redirect to Hydra when this browser's
- * session answers the login challenge. A session with a sign-up step left goes
- * to that step, or back to the client when it allowed no page. Else null: the
- * login page renders as before and Kratos takes the challenge. A failure at
- * Hydra is no answer, so the person gets their page.
+ * session answers the login challenge, or when Hydra made it for an account the
+ * browser is signed out of. A session with a sign-up step left goes to that
+ * step, or back to the client when it allowed no page. Else null: the login page
+ * renders as before and Kratos takes the challenge. A failure at Hydra is no
+ * answer, so the person gets their page.
  */
 export async function handleLoginChallenge(
   request: Request,
@@ -173,16 +204,16 @@ export async function handleLoginChallenge(
   const loginChallenge = new URL(request.url).searchParams.get(
     "login_challenge",
   );
-  const cookie = request.headers.get("cookie");
-  if (!loginChallenge || !cookie) return null;
+  if (!loginChallenge) return null;
   const hydra = hydraAdmin();
   if (!hydra) return null;
 
-  const state = await fetchSession(cookie);
-  if (state === "unknown" || !state.session) return null;
+  const state = await fetchSession(request.headers.get("cookie") ?? "");
+  // Whoever owes a second factor is signed in, as somebody whoami does not name.
+  if (state === "unknown" || state.aal2Required) return null;
   const { session } = state;
-  const unverified = !hasVerifiedSession(session);
-  if (unverified || passwordSetupRequired(session)) {
+  const unverified = session !== null && !hasVerifiedSession(session);
+  if (session && (unverified || passwordSetupRequired(session))) {
     const refused = await refuseSilentLogin(hydra, loginChallenge);
     if (refused) return refused;
     // The page's root route sends an unverified session to verification, which
@@ -197,7 +228,13 @@ export async function handleLoginChallenge(
 
   try {
     const login = await hydra.getOAuth2LoginRequest({ loginChallenge });
-    const accept = sessionLoginAccept(login, session, Date.now());
+    if (login.skip && login.subject !== session?.identity?.id) {
+      const again = sameRequestAgain(login.request_url, request);
+      if (!again || !login.session_id) return null;
+      await hydra.revokeOAuth2LoginSessions({ sid: login.session_id });
+      return again;
+    }
+    const accept = session && sessionLoginAccept(login, session, Date.now());
     if (!accept) return null;
     const { redirect_to } = await hydra.acceptOAuth2LoginRequest({
       loginChallenge,

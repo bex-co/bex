@@ -73,6 +73,11 @@
 # whose browser has since signed in as somebody else answers its form with the
 # wrong-account page, which has the same switch.
 #
+# Leg extra/left: Hydra still remembers an account that has signed out of the
+# browser. Another one that signs in from an app, or that is signed in when an app
+# or a device login asks, meets no second form; a client's prompt=login still
+# gets one. The account that left keeps its app and its other browser.
+#
 # Leg extra/old: Approve or Deny on a consent page that is no longer current. A
 # request this browser has answered, or one Hydra does not know, ends on
 # "Authorization expired"; signed out, it leads to the sign-in and back to the
@@ -1766,6 +1771,60 @@ for decision in approve deny; do
   fi
 done
 echo "  ✓ the consent page names the second account; no token before its Approve, that account's token after it, none after Deny"
+
+echo "-> extra/left the account Hydra remembers has signed out of this browser..."
+# Hydra remembers a browser's last account apart from Kratos, and a request it
+# made for that account takes no other. It answered the second account's password
+# with the same request and prompt=login, so with a second form, and a device
+# login lost its code on that way (w42-routine/111).
+JAR_LEFT="$TMP/left.jar"
+JAR_STAYED="$TMP/stayed.jar" # the first account's other browser
+app_authorize() { # state jar [extra]: $TMP/login_mode is the last form, empty for none
+  : >"$TMP/login_mode"
+  agent_authorize bex-mobile "$MOBILE_REDIRECT" "$MOBILE_SCOPE" "$1" "$2" "&audience=$RESOURCE${3:-}"
+}
+expect_app_consent() { # url email login-mode what
+  local other="$USER_EMAIL"
+  [ "$2" = "$USER_EMAIL" ] && other="$OTHER_EMAIL"
+  expect_at "$DASH/auth/consent" "$1" "$4 did not reach the consent page"
+  [ "$(cat "$TMP/login_mode")" = "$3" ] ||
+    { echo "error: $4 met the form '$(cat "$TMP/login_mode")' last, want '$3'" >&2; exit 1; }
+  grep -q "$2" "$TMP/page.html" && ! grep -q "$other" "$TMP/page.html" ||
+    { echo "error: $4: the consent page does not name $2 alone" >&2; exit 1; }
+}
+for jar in "$JAR_LEFT" "$JAR_STAYED"; do
+  final="$(app_authorize state-first "$jar")"
+  expect_app_consent "$final" "$USER_EMAIL" password-form "the first account's sign-in"
+  final="$(consent_decide approve "$jar" "$MOBILE_REDIRECT")"
+done
+agent_token "$final" bex-mobile "$MOBILE_REDIRECT"
+sign_out "$JAR_LEFT"
+final="$(USER_EMAIL="$OTHER_EMAIL" app_authorize state-second "$JAR_LEFT")"
+expect_app_consent "$final" "$OTHER_EMAIL" password-form "the second account's sign-in"
+final="$(USER_EMAIL="$OTHER_EMAIL" app_authorize state-prompt "$JAR_LEFT" "&prompt=login")"
+expect_app_consent "$final" "$OTHER_EMAIL" reauth-form "a client's own prompt=login"
+sign_out "$JAR_LEFT"
+final="$(follow "$ISSUER/oauth2/auth?response_type=code&client_id=bex-mobile&code_challenge=$CHALLENGE&code_challenge_method=S256&redirect_uri=$MOBILE_REDIRECT&state=state-none&scope=$MOBILE_SCOPE&audience=$RESOURCE&prompt=none" "$JAR_LEFT" "$MOBILE_REDIRECT")"
+[ "$(qparam "$final" error)" = login_required ] ||
+  { echo "error: prompt=none in a signed-out browser ended at $final, want login_required at the app" >&2; exit 1; }
+session_sign_in "$JAR_LEFT"
+final="$(app_authorize state-dashboard "$JAR_LEFT")"
+expect_app_consent "$final" "$USER_EMAIL" "" "the first account, signed in at the dashboard again,"
+sign_out "$JAR_LEFT"
+USER_EMAIL="$OTHER_EMAIL" session_sign_in "$JAR_LEFT"
+final="$(app_authorize state-again "$JAR_LEFT")"
+expect_app_consent "$final" "$OTHER_EMAIL" "" "the second account, signed in at the dashboard,"
+sign_out "$JAR_LEFT"
+session_sign_in "$JAR_LEFT"
+device_pair "$JAR_LEFT"
+expect_device_page "$(follow "$PAIRED" "$JAR_LEFT")" "a device login where Hydra remembers another account did not start over with its code"
+device_post "$JAR_LEFT"
+expect_device_consent "$(follow "$PAIRED" "$JAR_LEFT")" "$USER_EMAIL"
+agent_refresh bex-mobile
+assert_bearer_works "$(token_field access_token)"
+final="$(app_authorize state-stayed "$JAR_STAYED")"
+expect_app_consent "$final" "$USER_EMAIL" signed-in-shortcircuit "the first account's other browser"
+echo "  ✓ one form for the second account, none for whoever is signed in, a device login included; prompt=login and prompt=none are the client's; the first account's app and other browser go on"
 
 echo "-> extra/device-old the device page posts a code that cannot be paired yet..."
 # Every answer leads back to the page, which pairs that same code in the end.

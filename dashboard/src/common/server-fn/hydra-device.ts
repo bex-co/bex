@@ -258,6 +258,24 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
   return acceptDevicePairing(hydra, code);
 }
 
+/** The code this browser has just paired, for the login page alone, for as long
+ * as Hydra keeps one by default. Hydra masks it in the login request, and a
+ * device login can only start over from it. It grants nothing. */
+const PAIRED_CODE_COOKIE = "bex_device_code";
+const PAIRED_CODE_SECONDS = 15 * 60;
+
+/** Where the device login this browser has just paired starts over: the
+ * device page, which asks Hydra for a new challenge. Undefined without a code. */
+export function pairedDevicePath(request: Request): string | undefined {
+  const paired = (request.headers.get("cookie") ?? "")
+    .split("; ")
+    .find((c) => c.startsWith(`${PAIRED_CODE_COOKIE}=`))
+    ?.slice(PAIRED_CODE_COOKIE.length + 1);
+  return paired && USER_CODE.test(paired)
+    ? `/auth/device?user_code=${paired}`
+    : undefined;
+}
+
 /** acceptDevicePairing hands the code and its challenge to Hydra's admin API and
  * follows its redirect into the login + consent flow, refusing an unexpected
  * client. */
@@ -286,7 +304,13 @@ async function acceptDevicePairing(
     return redirectToDeviceError("unexpected_client");
   }
 
-  return Response.redirect(redirect.toString(), 302);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: redirect.toString(),
+      "Set-Cookie": `${PAIRED_CODE_COOKIE}=${code.userCode}; Path=/auth/login; Max-Age=${PAIRED_CODE_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
+    },
+  });
 }
 
 export { RENDER_CLI_CLIENT_ID, DESKTOP_CLIENT_ID };
