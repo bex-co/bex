@@ -119,11 +119,13 @@ resource "hcloud_firewall" "app_nodes" {
     label_selector = "caph-cluster-bex"
   }
 
+  # IPv4 only: over IPv6, an open TCP port lets a remote attacker panic a node
+  # (CVE-2026-157840) until its kernel is fixed, and SSH here never needs IPv6.
   rule {
     direction  = "in"
     protocol   = "tcp"
     port       = "22"
-    source_ips = ["0.0.0.0/0", "::/0"]
+    source_ips = ["0.0.0.0/0"]
   }
 
   rule {
