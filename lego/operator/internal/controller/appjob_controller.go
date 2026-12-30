@@ -81,6 +81,10 @@ const (
 // image does not have.
 const createContainerError = "CreateContainerError"
 
+// uncreatedContainerAdvice is what the user can check when a one-off job or a
+// cron run ends on createContainerError.
+const uncreatedContainerAdvice = "If the image sets a USER, check that the image has that user"
+
 // AppJobReconciler reconciles AppJob objects.
 type AppJobReconciler struct {
 	client.Client
@@ -224,8 +228,7 @@ func (r *AppJobReconciler) observe(ctx context.Context, job *appv1alpha1.AppJob)
 	}
 	if seen.uncreatedPod != nil {
 		return ctrl.Result{}, r.stop(ctx, job, kj, appv1alpha1.AppJobReasonContainerCreateFailed,
-			"The job could not start: its container could not be created. "+
-				"If the image sets a USER, check that the image has that user, then create the job again.", &seen)
+			"The job could not start: its container could not be created. "+uncreatedContainerAdvice+", then create the job again.", &seen)
 	}
 	pullFailed := seen.failedPullPod != nil
 	if pullFailed && seen.pullTransient {
