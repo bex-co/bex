@@ -276,7 +276,18 @@ hcloud volume enable-protection <id> delete   # for each volume attached to a se
 List them again: the last column of both now reads `delete`. The volume can still move to another node and grow.
 
 - **A planned removal** lifts it first, with `hcloud volume disable-protection <id> delete`.
-- **Before you delete a volume the old cluster left**, look for its id on the board: `git grep <id> -- .pm`. The protection does not say who still needs the volume. Example, 2026-12-28: the old cluster's metrics volume was deleted with its other volumes while two items still relied on it, and the last 70 minutes of the old cluster's metrics, which nobody had copied, went with it.
+- **Before you delete any volume, the old cluster's included**, ask which ones nobody uses. The script only reads, and reads `HCLOUD_TOKEN` from `.env` when it is unset:
+
+  ```bash
+  KUBECONFIG=<the new cluster's kubeconfig> python3 scripts/ops/hcloud_volumes.py
+  ```
+
+  - Delete only what it calls `unused`, and look for each id on the board first: `git grep <id> -- .pm`. Neither the script nor the protection knows who still needs what is on it.
+  - `unsure`: no PersistentVolume has the volume, but its labels name a customer's claim or a claim of this cluster, or a server has it attached. Right after a rebuild, that is every disk not restored yet. Find out what is on it first; the line says where to start.
+  - `released`: its PersistentVolume is kept on purpose. Whoever kept it decides.
+  - No list: it could not read Hetzner or the cluster in full. Delete nothing until it can.
+  - Do not judge by hand. A volume on no server may be a suspended service's disk, and ids alone do not match: most disks' PersistentVolumes name the volume `bounded-ext4-v1:<id>`.
+  - Example, 2026-12-28: the old cluster's metrics volume was deleted with its other volumes while two items still relied on it, and the last 70 minutes of the old cluster's metrics, which nobody had copied, went with it.
 
 ## A backup, or an installation, older than 2026-12-14
 

@@ -176,6 +176,7 @@ An alert rule fires on a series that moved. It cannot fire on a series that is *
 | `shell-ws-probe.sh` | 6h | does the Web Shell edge refuse ticketlessly with 401 | `shell-ws-edge-down` |
 | `request-logs-liveness.sh` | 6h | do `type=request` streams exist for a **tenant** namespace | `request-logs-down` |
 | `wildcard-delegation-liveness.sh` | 6h | is `bexdns.com` registered for over 30 days yet and served by Cloudflare, and may cert-manager's token edit it | `wildcard-certificates-down` |
+| `hcloud_volumes.py` | 6h | does every PersistentVolume still have its Hetzner volume | `volume-missing` |
 | `tenant-view-liveness.sh` | 6h | with a tenant's key: does the canary serve, and does bex-api report that request back through logs, metrics, and events | `tenant-view-down` |
 | `deploy-canary.sh` | weekly | does a repo become a running HTTPS URL, and does deleting it converge on every read surface | `deploy-canary-down` |
 | `verify-tenant-isolation.sh` | weekly | ADR043 reachability matrix on the real substrate | `tenant-isolation-down` |

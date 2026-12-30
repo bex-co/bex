@@ -37,6 +37,11 @@ echo "RESULT type=request status=dark"
 echo "FAIL: {WORKSPACE}: dial tcp {ADDRESS}:443: connect: connection refused" >&2
 exit "$STUB_CODE"
 """
+PYTHON_PROBE = f"""import os, sys
+print("RESULT type=request status=dark", flush=True)
+sys.exit(print("FAIL: {WORKSPACE}: dial tcp {ADDRESS}:443: connect: connection refused", file=sys.stderr)
+         or int(os.environ["STUB_CODE"]))
+"""
 # (workflow, job, probe step id, the script it runs)
 PROBES = (
     ("alerting-heartbeat", "heartbeat", "check", "alerting-heartbeat.sh"),
@@ -45,6 +50,7 @@ PROBES = (
     ("isolation-matrix", "isolation-matrix", "broker", "verify-sandbox-isolation-live.sh"),
     ("ssh-edge-liveness", "request-logs-liveness", "probe", "request-logs-liveness.sh"),
     ("ssh-edge-liveness", "request-logs-liveness", "wildcard", "wildcard-delegation-liveness.sh"),
+    ("ssh-edge-liveness", "request-logs-liveness", "volumes", "hcloud_volumes.py"),
 )
 
 
@@ -113,7 +119,7 @@ class ProbeSteps(unittest.TestCase):
 
     def test_a_probe_error_reaches_the_log_and_the_issue_redacted_with_its_exit_code(self):
         for workflow, job, step_id, probe in PROBES:
-            self.work.script(self.work.path / "scripts/ops" / probe, PROBE)
+            self.work.script(self.work.path / "scripts/ops" / probe, PYTHON_PROBE if probe.endswith(".py") else PROBE)
             every = steps(workflow, job)
             step = next(s for s in every if s.get("id") == step_id)
             for code in (0, 1, 2):
@@ -139,18 +145,24 @@ class ProbeSteps(unittest.TestCase):
                     self.assertEqual(returned, 0, log)
                     self.assert_public((self.work.path / "issue").read_text(), "the issue")
 
-    def test_only_a_broken_wildcard_probe_opens_the_issue_and_only_a_healthy_one_closes_it(self):
+    def test_only_a_probe_that_found_the_fault_opens_its_issue_and_only_a_healthy_one_closes_it(self):
         every = steps("ssh-edge-liveness", "request-logs-liveness")
-        probe = next(s for s in every if s.get("id") == "wildcard")
-        self.work.script(self.work.path / "scripts/ops/wildcard-delegation-liveness.sh", PROBE)
-        for code, status in (("0", "ok"), ("1", "broken"), ("2", "unknown"), ("127", "unknown")):
-            self.work.run(probe, STUB_CODE=code)
-            self.assertEqual(self.work.outputs()["status"], status, code)
-        for action, status in (("open", "broken"), ("close", "ok")):
-            step, = (s for s in every if f"tracking-issue.sh {action} --label wildcard-" in s.get("run", ""))
-            self.assertEqual(step["if"], f"always() && steps.wildcard.outputs.status == '{status}'")
-            _, log = self.work.run(step)
-            self.assertIn("wildcard-certificates-down", (self.work.path / "issue-args").read_text(), log)
+        for step_id, script, stub, fault, label in (
+                ("wildcard", "wildcard-delegation-liveness.sh", PROBE, "broken", "wildcard-certificates-down"),
+                ("volumes", "hcloud_volumes.py", PYTHON_PROBE, "missing", "volume-missing")):
+            with self.subTest(step=step_id):
+                probe = next(s for s in every if s.get("id") == step_id)
+                self.work.script(self.work.path / "scripts/ops" / script, stub)
+                for code, status in (("0", "ok"), ("1", fault), ("2", "unknown"), ("127", "unknown")):
+                    self.work.run(probe, STUB_CODE=code)
+                    self.assertEqual(self.work.outputs()["status"], status, code)
+                for action, status in (("open", fault), ("close", "ok")):
+                    step, = (s for s in every if f"tracking-issue.sh {action} --label {label}" in s.get("run", ""))
+                    self.assertEqual(step["if"], f"always() && steps.{step_id}.outputs.status == '{status}'")
+                    _, log = self.work.run(step)
+                    self.assertIn(label, (self.work.path / "issue-args").read_text(), log)
+                fails, = (s for s in every if s.get("if") == f"always() && steps.{step_id}.outputs.status != 'ok'")
+                self.assertEqual(self.work.run(fails)[0], 1)
 
     def test_only_a_matrix_leg_that_ran_opens_or_closes_its_issue(self):
         for workflow, job, step_id, probe in PROBES:
