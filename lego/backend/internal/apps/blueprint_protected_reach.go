@@ -38,8 +38,9 @@ import (
 // theirs to link (requireLinkableGroups), and putting a resource of a protected
 // environment under a Blueprint takes an Admin, since every later push may
 // then change it. A push has no member to ask: it keeps what the Blueprint
-// already manages or uses, and whatever it would newly take over or read in a
-// protected environment, or move out of one, waits for one Manual sync by an
+// already manages or uses, and adds to a protected environment where the
+// Blueprint already manages something. Whatever it would newly take over or read
+// in one, move out of one, or place first in one waits for one Manual sync by an
 // Admin.
 //
 // An existing service or build source counts for the secrets it runs with too,
@@ -80,18 +81,18 @@ func (s *Service) requireStackReach(ctx context.Context, st parsedStack, bluepri
 		if err != nil {
 			return err
 		}
-		leaving, err := r.leaving(ctx)
+		leaving, entering, err := r.moved(ctx)
 		if err != nil {
 			return err
 		}
-		reached = slices.Concat(reached, leaving, referenced)
+		reached = slices.Concat(reached, leaving, referenced, entering)
 	}
 	return r.refuseProtected(ctx, reached)
 }
 
 // reachedResource is a live resource of the workspace that a file declares or
 // reads and that its Blueprint does not manage, or that the file moves out of
-// its environment.
+// its environment; or a resource, live or not, that the file places in another.
 type reachedResource struct {
 	kind          BlueprintResourceKind
 	name          string
@@ -99,10 +100,11 @@ type reachedResource struct {
 	// linked says that environmentID is that of a service the env group links,
 	// not the group's own.
 	linked bool
-	// leaves says that the file moves the resource out of environmentID.
-	leaves bool
+	// leaves says that the file moves the resource out of environmentID, and
+	// enters that it creates it there or moves it in.
+	leaves, enters bool
 	// app is the service, whose own row says whether it is protected; nil for
-	// the other kinds and for one that leaves, whose row names environmentID.
+	// the other kinds and for one that leaves or enters environmentID.
 	app *appv1alpha1.App
 	// use is what the file reads, as used spells it; "" when the file
 	// declares the resource.
@@ -269,40 +271,52 @@ func (r *stackReach) declared(ctx context.Context) ([]reachedResource, error) {
 	return out, nil
 }
 
-// leaving is each live resource that the file takes out of the environment it is
-// in, to another or to none. One the file no longer declares stays where it is.
-// A service is where its row is, as the write's own check has it
-// (stampStackServiceMove).
-func (r *stackReach) leaving(ctx context.Context) ([]reachedResource, error) {
+// moved is each live resource that the file takes out of the environment it is
+// in, to another or to none, and, for each existing environment, the first
+// resource that the file creates there or moves in, which answers for the rest.
+// One the file no longer declares stays where it is. A service is where its row
+// is, as the write's own check has it (stampStackServiceMove).
+func (r *stackReach) moved(ctx context.Context) (leaving, entering []reachedResource, err error) {
 	if r.s.BlueprintGroups == nil || !r.st.hasPlacementIntent() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	placements, err := r.s.blueprintEnvironmentPlacements(ctx, r.snap, r.st.groupings)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	renames, err := r.s.renamedBlueprintEnvGroups(ctx, r.blueprintID, r.st.envGroups, r.groupIDs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	declared, err := r.s.declaredPlacements(ctx, r.st, r.snap, renames)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []reachedResource
 	for _, d := range declared {
 		if d.app != nil {
-			stored, err := r.s.storedEnvironment(ctx, d.app)
-			if err != nil {
-				return nil, err
+			if d.current.environmentID, err = r.rowEnvironment(ctx, d.app); err != nil {
+				return nil, nil, err
 			}
-			d.current.environmentID = ids.EnvironmentStorageID(stored)
 		}
-		if from := d.current.environmentID; from != "" && !placements.stays(d.grouping, d.ungrouped, d.current) {
-			out = append(out, reachedResource{kind: d.kind, name: d.name, environmentID: from, leaves: true})
+		if placements.stays(d.grouping, d.ungrouped, d.current) {
+			continue
+		}
+		if from := d.current.environmentID; from != "" {
+			leaving = append(leaving, reachedResource{kind: d.kind, name: d.name, environmentID: from, leaves: true})
+		}
+		// "" is no environment, or one the apply has yet to create.
+		to := placements.targets[d.grouping].environmentID
+		if to != "" && !slices.ContainsFunc(entering, func(res reachedResource) bool { return res.environmentID == to }) {
+			entering = append(entering, reachedResource{kind: d.kind, name: d.name, environmentID: to, enters: true})
 		}
 	}
-	return out, nil
+	return leaving, entering, nil
+}
+
+// rowEnvironment is the environment that the service app's row is in.
+func (r *stackReach) rowEnvironment(ctx context.Context, app *appv1alpha1.App) (string, error) {
+	stored, err := r.s.storedEnvironment(ctx, app)
+	return ids.EnvironmentStorageID(stored), err
 }
 
 // referenced is each secret the file reads from a live resource it neither
@@ -660,10 +674,10 @@ func (r *stackReach) used(ctx context.Context) (map[string]bool, error) {
 }
 
 // refuseProtected refuses the first of reached that is in a protected
-// environment and that the Blueprint does not already read, unless an Admin
-// is applying the file.
+// environment, unless the Blueprint already reads it, it enters one where the
+// Blueprint already manages something, or an Admin is applying the file.
 func (r *stackReach) refuseProtected(ctx context.Context, reached []reachedResource) error {
-	var used map[string]bool
+	var used, managed map[string]bool
 	for _, res := range reached {
 		protected, err := r.protected(ctx, res)
 		if err != nil {
@@ -679,6 +693,16 @@ func (r *stackReach) refuseProtected(ctx context.Context, reached []reachedResou
 				}
 			}
 			if used[res.use] || used[res.copied] {
+				continue
+			}
+		}
+		if res.enters {
+			if managed == nil {
+				if managed, err = r.managedEnvironments(ctx); err != nil {
+					return err
+				}
+			}
+			if managed[res.environmentID] {
 				continue
 			}
 		}
@@ -716,6 +740,8 @@ func (r *stackReach) refusal(ctx context.Context, res reachedResource) error {
 		}
 	case res.leaves:
 		msg = "a push cannot move " + what + ": a workspace Admin must run Manual sync once, and later pushes then apply"
+	case res.enters:
+		msg = "a push cannot place " + what + ", where this Blueprint manages nothing yet: a workspace Admin must run Manual sync once, and later pushes then apply"
 	case res.use == "" || res.adopted != "":
 		msg = "a push cannot put " + what + " under this Blueprint: a workspace Admin must run Manual sync once, and later pushes then update it"
 	case res.copiedFrom != "":
@@ -794,6 +820,49 @@ func (r *stackReach) managedProtected(ctx context.Context) (*reachedResource, er
 	if err := r.read(ctx); err != nil {
 		return nil, err
 	}
+	managed, err := r.managed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, res := range managed {
+		protected, err := r.protected(ctx, res)
+		if err != nil {
+			return nil, err
+		}
+		if protected {
+			return &res, nil
+		}
+	}
+	return nil, nil
+}
+
+// managedEnvironments is each environment that holds a resource the Blueprint
+// manages. A service is in its row's. An env group is in its own: linking it to
+// a service places nothing beside that service.
+func (r *stackReach) managedEnvironments(ctx context.Context) (map[string]bool, error) {
+	managed, err := r.managed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, res := range managed {
+		environmentID := res.environmentID
+		switch {
+		case res.app != nil:
+			if environmentID, err = r.rowEnvironment(ctx, res.app); err != nil {
+				return nil, err
+			}
+		case res.linked:
+			environmentID = ids.EnvironmentStorageID(r.groupEnvironments[res.name])
+		}
+		out[environmentID] = true
+	}
+	return out, nil
+}
+
+// managed is each service, Postgres, Key Value and environment group the
+// Blueprint manages, in that order.
+func (r *stackReach) managed(ctx context.Context) ([]reachedResource, error) {
 	var managed []reachedResource
 	if r.s.Client != nil {
 		services, err := r.snap.services(ctx)
@@ -837,14 +906,5 @@ func (r *stackReach) managedProtected(ctx context.Context) (*reachedResource, er
 		}
 		managed = append(managed, group)
 	}
-	for _, res := range managed {
-		protected, err := r.protected(ctx, res)
-		if err != nil {
-			return nil, err
-		}
-		if protected {
-			return &res, nil
-		}
-	}
-	return nil, nil
+	return managed, nil
 }

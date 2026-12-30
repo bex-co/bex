@@ -32,8 +32,8 @@ import (
 // validation reports each as a located entry, so the plan shows it. A resource
 // the apply leaves in place is never listed: Render lets non-Admins update
 // Blueprint-managed resources in a protected environment. A Blueprint's own
-// (auto-)sync has no caller: it creates and moves in whoever pushed
-// (core.BlueprintSync, w3/m292), and what it moves out is stackReach.leaving's.
+// (auto-)sync has no caller (core.BlueprintSync): what it may create in, move
+// into or move out of one is requireStackReach's to say.
 //
 // A grouping counts as protected when its environment is protected now or the
 // manifest arms it, so a new protected environment admits no non-Admin

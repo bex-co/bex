@@ -291,12 +291,31 @@ func TestBlueprintPlacementIntoAProtectedEnvironmentNeedsAnAdminPG(t *testing.T)
 		t.Fatalf("a member's marked apply = %v, want %s", err, core.ProtectedPlacementCode)
 	}
 
-	// The auto-sync itself creates there, and takes nothing out: a file that
-	// also adds a service is refused whole until an Admin applies it.
+	// The auto-sync itself creates there once an Admin has put something of its
+	// Blueprint there: here their create, whose file declares the storefront.
 	push := core.WithBlueprintSync(core.WithActingTenant(core.WithWorkspace(ctx, owner.ID), owner.ID))
-	if _, err := srv.Apps.DeployStack(push, apps.DeployRequest{OwnerID: owner.ID, Manifest: pushed}); err != nil {
+	if _, err := srv.Apps.DeployStack(push, apps.DeployRequest{OwnerID: owner.ID, Manifest: pushed}); !isPlacementRefusal(err) || !strings.Contains(err.Error(), `service "api" in the protected environment "shop / production"`) {
+		t.Fatalf("a push's first create in production = %v, want %s naming it", err, core.ProtectedPlacementCode)
+	}
+	if rows := serviceRows(t, pool, owner.ID); rows != 1 {
+		t.Fatalf("after the refused push %d services, want the storefront alone", rows)
+	}
+	role.admin = true
+	created := gql(t, handler, createBlueprint)["createBlueprint"].(map[string]any)
+	if page := listed(); len(page) != 1 {
+		t.Fatalf("after an Admin's create the list holds %v, want one Blueprint", page)
+	}
+	role.admin = false
+	blueprintID := ids.BlueprintStorageID(created["id"].(string))
+	deploy := func(ctx context.Context, manifest string) error {
+		_, err := srv.Apps.DeployStack(ctx, apps.DeployRequest{OwnerID: owner.ID, BlueprintID: blueprintID, Manifest: manifest})
+		return err
+	}
+	if err := deploy(push, pushed); err != nil {
 		t.Fatalf("a push's create in production = %v, want applied", err)
 	}
+	// It takes nothing out: a file that also adds a service is refused whole
+	// until an Admin applies it.
 	service := func(name string) string {
 		return "    - {name: " + name + ", type: web, runtime: image, image: {url: \"docker.io/library/nginx:alpine\"}}\n"
 	}
@@ -308,25 +327,21 @@ func TestBlueprintPlacementIntoAProtectedEnvironmentNeedsAnAdminPG(t *testing.T)
 		}
 		return n
 	}
-	if _, err := srv.Apps.DeployStack(push, apps.DeployRequest{OwnerID: owner.ID, Manifest: moved}); !isPlacementRefusal(err) || !strings.Contains(err.Error(), `service "storefront" out of the protected environment "shop / production"`) {
+	if err := deploy(push, moved); !isPlacementRefusal(err) || !strings.Contains(err.Error(), `service "storefront" out of the protected environment "shop / production"`) {
 		t.Fatalf("a push's move out of production = %v, want %s naming it", err, core.ProtectedPlacementCode)
 	}
 	if rows, in := serviceRows(t, pool, owner.ID), inProduction(); rows != 2 || in != 2 {
 		t.Fatalf("after the refused push %d services, %d in production; want both still there and no other", rows, in)
 	}
 	role.admin = true
-	if _, err := srv.Apps.DeployStack(caller, apps.DeployRequest{OwnerID: owner.ID, Manifest: moved}); err != nil {
+	if err := deploy(caller, moved); err != nil {
 		t.Fatalf("an Admin's move out of production = %v", err)
 	}
 	if in := inProduction(); in != 1 {
 		t.Fatalf("%d services in production after the Admin's move, want api alone", in)
 	}
-	if _, err := srv.Apps.DeployStack(push, apps.DeployRequest{OwnerID: owner.ID, Manifest: moved}); err != nil {
+	if err := deploy(push, moved); err != nil {
 		t.Fatalf("the push after the Admin's = %v, want applied", err)
-	}
-	gql(t, handler, createBlueprint)
-	if page := listed(); len(page) != 1 {
-		t.Fatalf("after an Admin's create the list holds %v, want one Blueprint", page)
 	}
 }
 

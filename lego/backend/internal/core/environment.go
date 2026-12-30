@@ -88,8 +88,10 @@ type blueprintSyncKey struct{}
 // still modify those resources by publishing an update to the corresponding
 // render.yaml file", render.com/docs/projects), so the gates on changing a
 // protected environment's resources, creating in it and moving into it admit
-// it. Moving a resource out stays an Admin's. Only platform code reading a
-// durable Blueprint row may set it, as with WithActingTenant.
+// it, after apps.requireStackReach has decided, before the sync's first write,
+// that the Blueprint may place there. Moving a resource out stays an Admin's.
+// Only platform code reading a durable Blueprint row may set it, as with
+// WithActingTenant.
 func WithBlueprintSync(ctx context.Context) context.Context {
 	return context.WithValue(ctx, blueprintSyncKey{}, true)
 }

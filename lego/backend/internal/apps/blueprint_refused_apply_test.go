@@ -951,7 +951,7 @@ func TestTheCallersABlueprintRefusalExemptsStillApply(t *testing.T) {
 			t.Run(tc.name+"/"+caller, func(t *testing.T) {
 				w := newRefusedApplyWorkspace(t)
 				tc.change(t, w)
-				ctx := w.ctx
+				ctx, req := w.ctx, DeployRequest{OwnerID: "tea-a", Manifest: tc.manifest}
 				switch caller {
 				default:
 					t.Fatalf("unknown caller %q", caller)
@@ -965,10 +965,18 @@ func TestTheCallersABlueprintRefusalExemptsStillApply(t *testing.T) {
 						t.Fatalf("validate = %+v, %v; want valid", v.Errors, err)
 					}
 				case aPushOwnSync:
-					// A push's sync carries no member and validates nothing.
+					// A push's sync carries no member and validates nothing. Its
+					// Blueprint manages what the environment holds.
 					ctx = core.WithBlueprintSync(core.WithActingTenant(context.Background(), "tea-a"))
+					req.BlueprintID = pushTestBlueprint
+					manageAs(t, w.svc, pushTestBlueprint, store.BlueprintClaimService, "legacy")
+					manageAs(t, w.svc, pushTestBlueprint, store.BlueprintClaimKeyValue, "sessions")
+					groups, err := w.groups.GroupIDsByName(ctx)
+					if err := errors.Join(err, w.svc.Blueprints.RecordBlueprintEnvGroupClaims(ctx, "tea-a", pushTestBlueprint, groups)); err != nil {
+						t.Fatal(err)
+					}
 				}
-				if _, err := w.svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: tc.manifest}); err != nil {
+				if _, err := w.svc.DeployStack(ctx, req); err != nil {
 					t.Fatalf("deploy = %v, want applied", err)
 				}
 			})

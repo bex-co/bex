@@ -193,9 +193,10 @@ func (unavailableChecker) Check(context.Context, string, string, string) (bool, 
 	return false, errors.New("fga down")
 }
 
-// w3/m292: a Blueprint's own sync (no identity, core.WithBlueprintSync) creates
-// in and moves into a protected environment, as Render applies a pushed
-// render.yaml whoever pushed it. It takes nothing out of one, whatever else the
+// w3/m292: this package admits the create and the move in of a Blueprint's own
+// sync (no identity, core.WithBlueprintSync) in a protected environment. Which
+// Blueprint may place there is asked before the sync's first write
+// (apps.requireStackReach). It takes nothing out of one, whatever else the
 // environment sets: that is an Admin's. One that is not protected it leaves as a
 // Developer does (w6/m1175). A member's call carrying the mark is
 // gated both ways.

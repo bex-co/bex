@@ -179,6 +179,7 @@ func TestWhatASyncCreatesIsItsBlueprintsWhenItStopsHalfway(t *testing.T) {
           - {name: worker, type: web, runtime: image, image: {url: "a:1"}, plan: starter, envVars: [{key: CACHE_URL, fromService: {type: keyvalue, name: store, property: connectionString}}]}
 `
 	w := newPushWorkspace(t)
+	managesInProduction(t, w)
 	stopped := errors.New("the store is unavailable")
 	w.svc.Blueprints = &haltingClaims{fakeBlueprintStore: w.blueprints, name: "worker", halt: func() error { return stopped }}
 	mono := monoFile("make", `{key: MODE, value: ci}`)
@@ -350,6 +351,7 @@ func TestABlueprintListsTheResourcesThatCarryItsLabel(t *testing.T) {
 // protected environment one Admin sync puts it back under its Blueprint.
 func TestAnAppMadeAgainTakesOneAdminSync(t *testing.T) {
 	w := newPushWorkspace(t)
+	managesInProduction(t, w)
 	w.mustPush(t, productionFile("web", "a:1"))
 	web := w.app(t, "web")
 	again := &appv1alpha1.App{ObjectMeta: *web.ObjectMeta.DeepCopy(), Spec: *web.Spec.DeepCopy()}
