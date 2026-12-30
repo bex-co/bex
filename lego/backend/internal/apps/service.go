@@ -139,6 +139,12 @@ type Service struct {
 	// ReservedDomains, from BEX_RESERVED_DOMAINS, replaces the default zones
 	// reserved around the platform hosts (reservedZones).
 	ReservedDomains []string
+	// OpsWorkspace is the platform ops workspace (BEX_OPS_WORKSPACE, ADR088
+	// §4), the operator's own. Its services may claim a concrete host that
+	// only a reserved zone holds, such as bex.co for the operator's own sites
+	// (reservedHostFor). Every other reserved host stays reserved for it too.
+	// Empty releases nothing.
+	OpsWorkspace string
 	// SandboxPortsDomain is the domain public sandbox URLs are served under
 	// (BEX_SANDBOX_PORTS_DOMAIN; empty where no sandbox URL is served). No
 	// custom domain may sit at or under it, whatever ReservedDomains says

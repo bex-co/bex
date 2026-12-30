@@ -1632,6 +1632,30 @@ func (s *Service) reservedHost(ownPlatformHost, host string) bool {
 	return s.sandboxPortsHostReserved(host) || s.platformHostReserved(host)
 }
 
+// reservedHostFor is reservedHost for a host app names itself. The ops
+// workspace (BEX_OPS_WORKSPACE, docs/ADR088 §4) is the operator's own, so its
+// services may claim a concrete host that only a reserved zone holds: the
+// operator's own sites under bex.co (docs/ADR005 § Reserved hosts). The
+// platform hosts themselves, the `*.<base>` namespace, the sandbox-ports domain
+// and wildcards stay reserved for it as for every workspace, and an
+// auto-paired sibling is judged by reservedHost alone (pruneUnpairableSiblings,
+// addDomainPair), so the operator gets exactly the hosts it names.
+func (s *Service) reservedHostFor(app *appv1alpha1.App, ownPlatformHost, host string) bool {
+	return s.reservedHost(ownPlatformHost, host) && !s.opsZoneHost(app, host)
+}
+
+// opsZoneHost reports whether host, named by an ops-workspace service, is
+// reserved by a reserved zone and by no other rule.
+func (s *Service) opsZoneHost(app *appv1alpha1.App, host string) bool {
+	if s.OpsWorkspace == "" || app == nil || app.Labels[core.LabelTenant] != s.OpsWorkspace {
+		return false
+	}
+	if appv1alpha1.IsWildcardHost(host) || slices.Contains(s.platformHosts(), host) || s.sandboxPortsHostReserved(host) {
+		return false
+	}
+	return s.BaseDomain == "" || !atOrUnder(host, s.BaseDomain)
+}
+
 // sandboxPortsHostReserved reports a host at or under the domain public
 // sandbox URLs are served from when that is a domain of its own, as Render's
 // onrender.run is apart from onrender.com (w22/059). Its wildcard resolves to
@@ -1655,12 +1679,7 @@ func (s *Service) sandboxPortsHostReserved(host string) bool {
 // BEX_BASE_DOMAIN apex is left to the rule above, which exempts each App's own
 // auto host.
 func (s *Service) platformHostReserved(host string) bool {
-	var platform []string
-	for _, h := range append([]string{s.DashboardHost}, s.PlatformHosts...) {
-		if h = normalizeHostname(h); h != "" {
-			platform = append(platform, h)
-		}
-	}
+	platform := s.platformHosts()
 	if slices.Contains(platform, host) {
 		return true
 	}
@@ -1670,6 +1689,18 @@ func (s *Service) platformHostReserved(host string) bool {
 		}
 	}
 	return false
+}
+
+// platformHosts are the hosts the platform itself serves that bex-api knows:
+// the dashboard, API and SSH gateway, normalized.
+func (s *Service) platformHosts() []string {
+	var platform []string
+	for _, h := range append([]string{s.DashboardHost}, s.PlatformHosts...) {
+		if h = normalizeHostname(h); h != "" {
+			platform = append(platform, h)
+		}
+	}
+	return platform
 }
 
 // atOrUnder reports whether host is zone or a name under it.
@@ -2322,7 +2353,7 @@ func (s *Service) checkHostsClaimable(ctx context.Context, app *appv1alpha1.App,
 		if h == "" {
 			continue
 		}
-		if s.reservedHost(ownHost, h) {
+		if s.reservedHostFor(probe, ownHost, h) {
 			return errReservedHostname(h)
 		}
 		if err := s.wildcardsAvailable(h); err != nil {
@@ -2483,7 +2514,7 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 			if err != nil {
 				return DomainView{}, false, err
 			}
-			if err := s.refuseNewHostClaim(ctx, app, hostname, own, len(rows), false); err != nil {
+			if err := s.refuseNewHostClaim(ctx, app, hostname, own, redirectForName != "", len(rows), false); err != nil {
 				return DomainView{}, false, err
 			}
 		}
@@ -2518,7 +2549,7 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 	// Claim checks apply only to a host this App doesn't already serve; a host
 	// it does serve is only having its redirect rewritten.
 	if !present {
-		if err := s.refuseNewHostClaim(ctx, app, hostname, own, claimedHostCount(app), true); err != nil {
+		if err := s.refuseNewHostClaim(ctx, app, hostname, own, redirectForName != "", claimedHostCount(app), true); err != nil {
 			return DomainView{}, false, err
 		}
 	}
@@ -2552,11 +2583,11 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 // and — on the CR path, which routes traffic before the operator serves it —
 // the DNS traffic that proves the host points here. The order decides which
 // error a caller sees when several apply.
-func (s *Service) refuseNewHostClaim(ctx context.Context, app *appv1alpha1.App, hostname, own string, count int, requireTraffic bool) error {
+func (s *Service) refuseNewHostClaim(ctx context.Context, app *appv1alpha1.App, hostname, own string, sibling bool, count int, requireTraffic bool) error {
 	if err := s.checkCustomDomainQuota(ctx, app, count); err != nil {
 		return err
 	}
-	if s.reservedHost(own, hostname) {
+	if reserved := s.reservedHost(own, hostname); reserved && (sibling || !s.opsZoneHost(app, hostname)) {
 		return errReservedHostname(hostname)
 	}
 	if claimed, err := s.hostClaimedElsewhere(ctx, app, hostname); err != nil {

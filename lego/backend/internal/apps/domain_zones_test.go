@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,67 @@ func TestReservedDomainsReplaceThePlatformApex(t *testing.T) {
 	}
 	if _, err := svc.AddDomain(ctx, "web", "www.acme.com"); err != nil {
 		t.Fatalf("AddDomain(www.acme.com) with the bex subtree reserved = %v, want it added", err)
+	}
+}
+
+// The ops workspace (BEX_OPS_WORKSPACE) is the operator's own, so its services
+// may claim a host only a reserved zone holds: the operator's sites on bex.co.
+// Every other workspace is still refused there. The platform hosts, the
+// `*.<base>` namespace, the sandbox-ports domain and wildcards stay reserved
+// for the ops workspace too, and its apex add pairs no www sibling out of the
+// zone, on AddDomain as on the CR path's sibling pruning.
+func TestTheOpsWorkspaceMayClaimHostsOnlyAReservedZoneHolds(t *testing.T) {
+	ctx := context.Background()
+	inWorkspace := func(name, workspace string) *appv1alpha1.App {
+		a := sampleApp(name)
+		a.Labels = map[string]string{core.LabelTenant: workspace}
+		return a
+	}
+	svc, cl := newBaseDomainService("onbex.co", "dashboard.bex.co", inWorkspace("site", "tea-ops"), inWorkspace("web", "tea-other"))
+	svc.PlatformHosts = []string{"api.bex.co", "ssh.bex.co"}
+	svc.SandboxPortsDomain = "onbex.run"
+	svc.ACMEDelegationZone = "verify.bexdns.com"
+	if _, err := svc.AddDomain(ctx, "site", "forum.bex.co"); !isReserved(err) {
+		t.Fatalf("with no ops workspace AddDomain(forum.bex.co) = %v, want reserved", err)
+	}
+
+	svc.OpsWorkspace = "tea-ops"
+	for _, host := range []string{"forum.bex.co", "router.bex.co", "bex.co"} {
+		if _, err := svc.AddDomain(ctx, "site", host); err != nil {
+			t.Errorf("ops workspace AddDomain(%q) = %v, want it added", host, err)
+		}
+	}
+	site := getApp(t, cl, "site")
+	if slices.Contains(site.Spec.Hosts, "www.bex.co") || site.Spec.HostRedirects["www.bex.co"] != "" {
+		t.Errorf("adding bex.co paired www.bex.co out of the reserved zone: %+v", site.Spec)
+	}
+	for _, host := range []string{"news.bex.co", "www.bex.co"} {
+		if _, err := svc.AddDomain(ctx, "web", host); !isReserved(err) {
+			t.Errorf("another workspace's AddDomain(%q) = %v, want reserved", host, err)
+		}
+	}
+	for _, host := range []string{"dashboard.bex.co", "api.bex.co", "ssh.bex.co", "onbex.co", "other.onbex.co", "onbex.run", "x.onbex.run"} {
+		if _, err := svc.AddDomain(ctx, "site", host); !isReserved(err) {
+			t.Errorf("ops workspace AddDomain(%q) = %v, want reserved", host, err)
+		}
+	}
+	if _, err := svc.AddDomain(ctx, "site", "*.bex.co"); err == nil {
+		t.Errorf("ops workspace AddDomain(*.bex.co) succeeded, want the wildcard refused")
+	}
+
+	declared := inWorkspace("blueprint", "tea-ops")
+	declared.Spec.Hosts = []string{"status2.bex.co"}
+	if err := svc.checkHostsClaimable(ctx, declared, true, true); err != nil {
+		t.Errorf("ops workspace declaring status2.bex.co = %v, want it claimable", err)
+	}
+	declared.Labels[core.LabelTenant] = "tea-other"
+	if err := svc.checkHostsClaimable(ctx, declared, true, true); !isReserved(err) {
+		t.Errorf("another workspace declaring status2.bex.co = %v, want reserved", err)
+	}
+	spec := appv1alpha1.AppSpec{Hosts: []string{"bex.co", "www.bex.co"}, HostRedirects: map[string]string{"www.bex.co": "bex.co"}}
+	svc.pruneUnpairableSiblings(&spec, "")
+	if !slices.Equal(spec.Hosts, []string{"bex.co"}) || spec.HostRedirects != nil {
+		t.Errorf("pruning kept the www.bex.co sibling: %+v", spec)
 	}
 }
 
