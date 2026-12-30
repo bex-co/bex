@@ -47,6 +47,10 @@ EOF_STUB
 cat >"$STUBS/bin/docker" <<'EOF_STUB'
 #!/usr/bin/env bash
 all="$*"
+# The AWS CLI reads an upload on stdin to its end, so the stub does too: one
+# that exits first can leave the writer a closed pipe, which fails the caller's
+# pipeline under pipefail.
+case "$all" in *" s3 cp - "*) cat >/dev/null ;; esac
 case "$all" in
   *" list-policies "* | *"-polic"*" --policy-arn "* | *" create-user "* | *" delete-user "* | *" s3 "* | *" s3api "*)
     echo "$AWS_ACCESS_KEY_ID ${all#*amazon/aws-cli*sha256:* }" >>"$STUB_CALLS" ;;
