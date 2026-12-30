@@ -9,6 +9,10 @@ against an in-process fake of Hydra's admin client API and pin what it stores:
 a changed redirect URI, audience, consent flag or Codex callback id would break
 a client's sign-in on production, and each one fails a test here.
 
+ForumClientTest pins the forum's `bex-forum`: a confidential, identity-only
+client on the forum's own host, which the dashboard stamps profile claims for,
+and which a run without its secret leaves out while it seeds the rest.
+
 SecretsStayOffArgvTest runs it with a stub kubectl and a curl that records its
 argv, on the default path (a port-forward) and with HYDRA_ADMIN_URL: each
 client secret reaches Hydra in a request body on stdin, never in any argv.
@@ -63,6 +67,36 @@ def expected_redirects(resource):
         "vscode": ["http://127.0.0.1/", "https://vscode.dev/redirect"],
         "zed": ["http://127.0.0.1/callback"],
     }
+
+
+# Every secret is set, so the script never reads a checkout's .env.
+TEST_SECRETS = {
+    "BEX_BOOTSTRAP_CLIENT_SECRET": "test-only-bootstrap-secret",
+    "BEX_OBS_OAUTH_CLIENT_SECRET": "test-only-obs-secret",
+    "BEX_OPENSTATUS_OAUTH_CLIENT_SECRET": "test-only-openstatus-secret",
+    "BEX_FORUM_OAUTH_CLIENT_SECRET": "test-only-forum-secret",
+}
+
+
+def run_bootstrap(fake, script=SCRIPT, **overrides):
+    """Run the script against `fake`; an override of None unsets that variable."""
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "HYDRA_ADMIN_URL": fake.url,
+        **TEST_SECRETS,
+        **overrides,
+    }
+    env = {k: v for k, v in env.items() if v is not None}
+    return subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=120)
+
+
+def registry(path, name):
+    """The client ids the env `name` lists in the Deployment at `path`."""
+    m = re.search(r"- name: " + name + r"\s*\n\s*value:\s*\"?([^\"\n]*)\"?", path.read_text())
+    if m is None:
+        raise AssertionError(f"{name} not found in {path}")
+    return {v.strip() for v in m.group(1).split(",") if v.strip()}
 
 
 class FakeHydraAdmin:
@@ -148,18 +182,7 @@ class AuthBootstrapAgentClientsTest(unittest.TestCase):
         return fake
 
     def run_script(self, fake, resource=None):
-        env = {
-            "PATH": os.environ["PATH"],
-            "HOME": os.environ.get("HOME", "/tmp"),
-            "HYDRA_ADMIN_URL": fake.url,
-            # Every secret is set, so the script never reads a checkout's .env.
-            "BEX_BOOTSTRAP_CLIENT_SECRET": "test-only-bootstrap-secret",
-            "BEX_OBS_OAUTH_CLIENT_SECRET": "test-only-obs-secret",
-            "BEX_OPENSTATUS_OAUTH_CLIENT_SECRET": "test-only-openstatus-secret",
-        }
-        if resource is not None:
-            env["BEX_OAUTH_RESOURCE"] = resource
-        return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
+        return run_bootstrap(fake, BEX_OAUTH_RESOURCE=resource)
 
     def test_each_agent_client_is_a_consented_public_client_with_its_redirects(self):
         fake = self.fake()
@@ -222,12 +245,6 @@ class AuthBootstrapAgentClientsTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cursor audience is not exactly", result.stderr)
 
-    def registry(self, path, name):
-        """The client ids the env `name` lists in the Deployment at `path`."""
-        m = re.search(r"- name: " + name + r"\s*\n\s*value:\s*\"?([^\"\n]*)\"?", path.read_text())
-        self.assertIsNotNone(m, f"{name} not found in {path}")
-        return {v.strip() for v in m.group(1).split(",") if v.strip()}
-
     def test_the_consent_page_knows_bexs_own_apps(self):
         # The page shows the registered name, and says that an app the
         # dashboard's registry does not list is not bex's.
@@ -235,7 +252,7 @@ class AuthBootstrapAgentClientsTest(unittest.TestCase):
         self.assertEqual(self.run_script(fake).returncode, 0)
         names = {cid: fake.clients[cid]["client_name"] for cid in ("bex-mobile", "bex-desktop")}
         self.assertEqual(names, {"bex-mobile": "bex mobile", "bex-desktop": "bex Desktop"})
-        listed = self.registry(ROOT / "dashboard/deploy/deployment.yaml", "OAUTH_PLATFORM_CLIENTS")
+        listed = registry(ROOT / "dashboard/deploy/deployment.yaml", "OAUTH_PLATFORM_CLIENTS")
         self.assertLessEqual(set(names), listed)
 
     def test_no_agent_client_is_a_platform_or_trusted_client(self):
@@ -248,8 +265,61 @@ class AuthBootstrapAgentClientsTest(unittest.TestCase):
         for path, names in sources.items():
             for name in names:
                 with self.subTest(env=name, file=path.name):
-                    listed = self.registry(path, name)
+                    listed = registry(path, name)
                     self.assertFalse(listed & set(AGENT_IDS), f"{name} lists {listed & set(AGENT_IDS)}")
+
+
+FORUM_REDIRECT = "https://forum.blockeden.xyz/forum/auth/oidc/callback"
+
+
+class ForumClientTest(unittest.TestCase):
+    """The blockeden forum's Discourse signs in with bex as `bex-forum`."""
+
+    def run_script(self, script=SCRIPT, **overrides):
+        fake = FakeHydraAdmin()
+        self.addCleanup(fake.close)
+        return fake, run_bootstrap(fake, script, **overrides)
+
+    def test_the_forum_is_a_confidential_identity_only_client_on_its_own_host(self):
+        fake, result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        c = fake.clients["bex-forum"]
+        # Discourse names this callback from its canonical host; Hydra refuses
+        # any other byte for byte.
+        self.assertEqual(c["redirect_uris"], [FORUM_REDIRECT])
+        # Discourse's openid_connect sends its secret with HTTP basic.
+        self.assertEqual(c["token_endpoint_auth_method"], "client_secret_basic")
+        self.assertEqual(fake.secrets["bex-forum"], "test-only-forum-secret")
+        # Its tokens carry no bex-api authority.
+        self.assertEqual(c["audience"], [])
+        self.assertEqual(c["scope"], "openid profile email")
+        self.assertIs(c["skip_consent"], True)
+        self.assertEqual(c["grant_types"], ["authorization_code", "refresh_token"])
+        self.assertEqual(c["response_types"], ["code"])
+
+    def test_the_dashboard_stamps_the_forums_profile_claims_and_gates_it_on_no_workspace(self):
+        # Without email and name in its id_token, Discourse can neither create
+        # nor match an account; any verified bex account may join the forum, so
+        # the ops-workspace gate must not reach it.
+        deployment = ROOT / "dashboard/deploy/deployment.yaml"
+        self.assertIn("bex-forum", registry(deployment, "OAUTH_PROFILE_CLAIMS_CLIENTS"))
+        for name in ("OAUTH_OPS_CLIENTS", "OAUTH_PLATFORM_CLIENTS", "OAUTH_TRUSTED_CLIENTS"):
+            with self.subTest(env=name):
+                self.assertNotIn("bex-forum", registry(deployment, name))
+
+    def test_a_run_without_the_forums_secret_seeds_every_other_client(self):
+        # A copy outside the checkout, so no .env supplies the secret.
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        shutil.copytree(ROOT / "scripts/ops/lib", tmp / "scripts/ops/lib")
+        shutil.copy2(SCRIPT, tmp / "scripts/ops" / SCRIPT.name)
+        fake, result = self.run_script(tmp / "scripts/ops" / SCRIPT.name, BEX_FORUM_OAUTH_CLIENT_SECRET=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("refusing to provision OAuth2 client bex-forum", result.stderr)
+        self.assertNotIn("bex-forum", fake.clients)
+        self.assertNotIn(("POST", "bex-forum"), fake.writes)
+        for cid in ("bex-bootstrap", "bex-obs", "bex-openstatus", *AGENT_IDS):
+            self.assertIn(cid, fake.clients)
 
 
 # kubectl: a Running Hydra pod to find, and a port-forward that is up at once,
@@ -329,6 +399,7 @@ def stub_env(tmp, fake_url, secrets):
         "BEX_BOOTSTRAP_CLIENT_SECRET": secrets["bex-bootstrap"],
         "BEX_OBS_OAUTH_CLIENT_SECRET": secrets["bex-obs"],
         "BEX_OPENSTATUS_OAUTH_CLIENT_SECRET": secrets["bex-openstatus"],
+        "BEX_FORUM_OAUTH_CLIENT_SECRET": secrets["bex-forum"],
     }
 
 
@@ -338,6 +409,7 @@ class SecretsStayOffArgvTest(unittest.TestCase):
         "bex-bootstrap": 'test-only-bootstrap-"secret\\-0123456789',
         "bex-obs": "test-only-obs-secret",
         "bex-openstatus": "test-only-openstatus-secret",
+        "bex-forum": "test-only-forum-secret",
     }
 
     def run_stubbed(self, with_admin_url=False):

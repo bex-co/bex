@@ -5,10 +5,12 @@
 # `bex-mobile` native client, Render's public agent client ids `claude`,
 # `codex`, `cursor` and `pi` (w4/m743), bex's own ids `vscode` and `zed` for two
 # more agent clients (w4/m629), the confidential `bex-obs` Grafana client
-# (docs/ADR088-platform-observability-ui.md §3), and the confidential
-# `bex-openstatus` client (self-hosted openstatus at openstatus.onbex.co). None
-# is a tenant-created API key. Idempotent: re-running resets every client to
-# its intended grants without minting a public-client secret.
+# (docs/ADR088-platform-observability-ui.md §3), the confidential
+# `bex-openstatus` client (self-hosted openstatus at openstatus.onbex.co), and
+# the confidential `bex-forum` client (the blockeden forum's Discourse at
+# forum.blockeden.xyz). None is a tenant-created API key. Idempotent: re-running
+# resets every client to its intended grants without minting a public-client
+# secret.
 #
 # Every client is upserted through the admin REST API (curl), never the in-pod
 # `hydra` CLI: curl reads each body on stdin, so no client secret is ever on a
@@ -17,9 +19,10 @@
 #
 # Secrets come from .env (gitignored) or the environment (CI: GitHub Actions
 # secrets): BEX_BOOTSTRAP_CLIENT_SECRET is required, while
-# BEX_OBS_OAUTH_CLIENT_SECRET and BEX_OPENSTATUS_OAUTH_CLIENT_SECRET each gate
-# only their own client — when one is missing, that client is refused and the
-# rest are seeded normally. Values are never printed.
+# BEX_OBS_OAUTH_CLIENT_SECRET, BEX_OPENSTATUS_OAUTH_CLIENT_SECRET and
+# BEX_FORUM_OAUTH_CLIENT_SECRET each gate only their own client — when one is
+# missing, that client is refused and the rest are seeded normally. Values are
+# never printed.
 #
 # Usage: scripts/ops/auth-bootstrap-client.sh          # port-forward to service/hydra-admin
 #        HYDRA_ADMIN_URL=http://... scripts/...    # use an already-reachable admin URL
@@ -45,6 +48,10 @@ OBS_REDIRECT_URI=https://obs.bex.co/login/generic_oauth
 OPENSTATUS_CLIENT_ID=bex-openstatus
 # Auth.js callback of openstatus's generic OIDC provider (id `oidc`).
 OPENSTATUS_REDIRECT_URI=https://openstatus.onbex.co/api/auth/callback/oidc
+FORUM_CLIENT_ID=bex-forum
+# Discourse's openid_connect callback on the forum's canonical host (its first
+# multisite host name), under the forum's /forum path.
+FORUM_REDIRECT_URI=https://forum.blockeden.xyz/forum/auth/oidc/callback
 DEVICE_GRANT=urn:ietf:params:oauth:grant-type:device_code
 NS="${BEX_AUTH_NAMESPACE:-auth}"
 # shellcheck source=scripts/ops/lib/port-forward.sh
@@ -56,12 +63,14 @@ NS="${BEX_AUTH_NAMESPACE:-auth}"
 env_bootstrap_secret="${BEX_BOOTSTRAP_CLIENT_SECRET:-}"
 env_obs_secret="${BEX_OBS_OAUTH_CLIENT_SECRET:-}"
 env_openstatus_secret="${BEX_OPENSTATUS_OAUTH_CLIENT_SECRET:-}"
-if { [ -z "$env_bootstrap_secret" ] || [ -z "$env_obs_secret" ] || [ -z "$env_openstatus_secret" ]; } && [ -f .env ]; then
+env_forum_secret="${BEX_FORUM_OAUTH_CLIENT_SECRET:-}"
+if { [ -z "$env_bootstrap_secret" ] || [ -z "$env_obs_secret" ] || [ -z "$env_openstatus_secret" ] || [ -z "$env_forum_secret" ]; } && [ -f .env ]; then
   . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
 secret="${env_bootstrap_secret:-${BEX_BOOTSTRAP_CLIENT_SECRET:-}}"
 obs_secret="${env_obs_secret:-${BEX_OBS_OAUTH_CLIENT_SECRET:-}}"
 openstatus_secret="${env_openstatus_secret:-${BEX_OPENSTATUS_OAUTH_CLIENT_SECRET:-}}"
+forum_secret="${env_forum_secret:-${BEX_FORUM_OAUTH_CLIENT_SECRET:-}}"
 [ -n "$secret" ] || { echo "error: BEX_BOOTSTRAP_CLIENT_SECRET is missing or empty (.env or environment)" >&2; exit 1; }
 [ "${#secret}" -ge 16 ] || { echo "error: BEX_BOOTSTRAP_CLIENT_SECRET must be at least 16 characters (got ${#secret})" >&2; exit 1; }
 
@@ -296,18 +305,21 @@ provision_agent_client vscode "VS Code" \
 provision_agent_client zed "Zed" \
   http://127.0.0.1/callback
 
-# ---- First-party sign-in clients (ops-gated relying parties) ----
+# ---- First-party sign-in clients (relying parties bex runs itself) ----
 # Each signs in against the platform issuer as one more first-party client
 # (docs/ADR088-platform-observability-ui.md): confidential, client_secret_basic
-# (both Grafana generic_oauth and Auth.js authenticate with HTTP basic by
-# default), its exact callback, and skip_consent=true riding every upsert (the
-# headless trusted path through the consent acceptor — the ops-workspace gate,
-# dashboard OAUTH_OPS_CLIENTS, still runs before any accept and stamps the
-# email claim both apps create their users from). Scope is identity-only
-# (openid profile email) and there is deliberately NO audience — unlike
-# bex-mobile above — so their tokens carry zero bex-api authority. A secret is
-# never generated or defaulted here: when a client's secret is missing,
-# provisioning that one client is refused and every other client stands.
+# (Grafana generic_oauth, Auth.js and Discourse's openid_connect authenticate
+# with HTTP basic by default), its exact callback, and skip_consent=true riding
+# every upsert (the headless trusted path through the consent acceptor). The
+# id_token claims each app creates its users from are stamped there: for the
+# ops-gated portals by the ops-workspace gate (dashboard OAUTH_OPS_CLIENTS),
+# which runs before any accept; for the forum, which any verified bex account
+# may join, by the profile-claims registry (dashboard
+# OAUTH_PROFILE_CLAIMS_CLIENTS). Scope is identity-only (openid profile email)
+# and there is deliberately NO audience — unlike bex-mobile above — so their
+# tokens carry zero bex-api authority. A secret is never generated or defaulted
+# here: when a client's secret is missing, provisioning that one client is
+# refused and every other client stands.
 provision_signin_client() {
   local id="$1" name="$2" redirect="$3" secret_var="$4" client_secret="$5" stored
   if [ -z "$client_secret" ]; then
@@ -334,5 +346,8 @@ provision_signin_client "$OBS_CLIENT_ID" "bex observability (Grafana)" \
 # Self-hosted openstatus at openstatus.onbex.co.
 provision_signin_client "$OPENSTATUS_CLIENT_ID" "bex status (openstatus)" \
   "$OPENSTATUS_REDIRECT_URI" BEX_OPENSTATUS_OAUTH_CLIENT_SECRET "$openstatus_secret"
+# The blockeden forum (Discourse) at forum.blockeden.xyz/forum.
+provision_signin_client "$FORUM_CLIENT_ID" "bex forum" \
+  "$FORUM_REDIRECT_URI" BEX_FORUM_OAUTH_CLIENT_SECRET "$forum_secret"
 
 echo "token: POST <hydra-public>/oauth2/token  grant_type=client_credentials&client_id=$CLIENT_ID&client_secret=***"

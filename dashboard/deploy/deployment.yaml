@@ -129,15 +129,12 @@ spec:
             # Profile-claims clients: operator-registered first-party relying
             # parties whose id_token gets the subject's email/email_verified/
             # name from the same lookup; a listed client whose lookup fails is
-            # not granted. Deployment-specific, so the comma-separated id list
-            # rides the out-of-band dashboard/oauth-profile-claims-clients Secret;
-            # absent => no client gets claims (the pre-existing behavior).
+            # not granted. bex-forum is the forum's Discourse, which creates
+            # and matches its accounts from those claims; it is seeded by
+            # scripts/ops/auth-bootstrap-client.sh, so a cluster without it
+            # lists an id nothing uses.
             - name: OAUTH_PROFILE_CLAIMS_CLIENTS
-              valueFrom:
-                secretKeyRef:
-                  name: oauth-profile-claims-clients
-                  key: OAUTH_PROFILE_CLAIMS_CLIENTS
-                  optional: true
+              value: bex-forum
             - name: BEX_OPS_ROLE_TOKEN
               valueFrom:
                 secretKeyRef:
