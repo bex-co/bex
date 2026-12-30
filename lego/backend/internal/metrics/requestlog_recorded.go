@@ -17,7 +17,9 @@ limitations under the License.
 package metrics
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -45,9 +47,9 @@ import (
 // costs Loki a minute of lines instead of up to a day.
 
 // recordedQualifies reports whether a request read can read recorded series:
-// no host or path filter and no host breakdown (those fields are only in the
-// lines), a step of whole minutes, and a grouping the series keep. A status
-// filter qualifies; latency keeps status but not method.
+// no host or path filter, a step of whole minutes, and a grouping the series
+// keep. A status filter qualifies; latency keeps status but not method. A
+// breakdown by host reads the series recorded by host (recordedFor).
 func recordedQualifies(req RequestMetricsRequest) bool {
 	if len(req.Hosts) > 0 || len(req.Paths) > 0 {
 		return false
@@ -55,49 +57,70 @@ func recordedQualifies(req RequestMetricsRequest) bool {
 	if step := stepSeconds(req.Resolution); step < 60 || step%60 != 0 {
 		return false
 	}
-	switch g := lokiGroupLabel(req.GroupBy); req.Metric {
+	switch req.Metric {
 	case MetricHTTPRequests:
-		return g == "" || g == "status" || g == "method"
+		return true
 	case MetricHTTPLatency:
-		return g == "" || g == "status"
+		return lokiGroupLabel(req.GroupBy) != "method"
 	default:
 		return false
 	}
 }
 
-// withinHostLines is req, a read by status code and host, or the same read by
-// status code alone when its window holds more than its HostLines and the
-// recorded series can answer that.
-func (r recordedReader) withinHostLines(ctx context.Context, req RequestMetricsRequest) RequestMetricsRequest {
-	byStatus := req
-	byStatus.GroupBy = groupByStatus
-	if req.GroupBy != groupByStatusHost || !recordedQualifies(byStatus) {
-		return req
+// recordedFor names the recorded lines and latency series that answer req.
+func recordedFor(req RequestMetricsRequest) (lines, latency string) {
+	if groupsByHost(req.GroupBy) {
+		return recordedHostLinesSeries, recordedHostLatencySeries
 	}
-	lines, err := r.estimateLines(ctx, req)
-	if err != nil {
-		// With no recorded series to read, no breakdown spares Loki the scan.
-		log.Printf("metrics: request-log lines of %s/%s not counted: %v", req.Namespace, req.App, err)
-		return req
-	}
-	if lines > float64(req.HostLines) {
-		return byStatus
-	}
-	return req
+	return recordedLinesSeries, recordedLatencySeries
 }
 
-// estimateLines is about how many of req's lines its window holds: those of
-// its recorded minutes, scaled up to all of them. With none recorded it is 0.
-func (r recordedReader) estimateLines(ctx context.Context, req RequestMetricsRequest) (float64, error) {
-	end, ok := untilNow(req.Start, req.End)
-	span := int64(end.Sub(req.Start) / time.Second)
-	if !ok || span < 60 {
+// errTooManyHostLines refuses a read by host that would have Loki scan more
+// than its HostLines.
+var errTooManyHostLines = errors.New("too many request lines to read their hosts")
+
+// withinHostLines refuses req (errTooManyHostLines) when the spans of its
+// window that Loki would scan for it, as (from, to] in nanoseconds, hold more
+// lines than its HostLines.
+func (r recordedReader) withinHostLines(ctx context.Context, req RequestMetricsRequest, spans ...[2]int64) error {
+	if req.HostLines == 0 {
+		return nil
+	}
+	counts := make([]float64, len(spans))
+	g, gctx := errgroup.WithContext(ctx)
+	for i, span := range spans {
+		g.Go(func() (err error) {
+			counts[i], err = r.estimateLines(gctx, req, span[0], span[1])
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		// With no recorded series to read, no breakdown spares Loki the scan.
+		log.Printf("metrics: request-log lines of %s/%s not counted: %v", req.Namespace, req.App, err)
+		return nil
+	}
+	lines := 0.0
+	for _, n := range counts {
+		lines += n
+	}
+	if lines > float64(req.HostLines) {
+		return errTooManyHostLines
+	}
+	return nil
+}
+
+// estimateLines is about how many of req's lines lie in (from, to], up to
+// now: those of its recorded minutes, scaled up to all of them. With none
+// recorded it is 0.
+func (r recordedReader) estimateLines(ctx context.Context, req RequestMetricsRequest, from, to int64) (float64, error) {
+	to = min(to, time.Now().UnixNano())
+	span := (to - from) / int64(time.Second)
+	if span < 60 {
 		return 0, nil
 	}
 	query := fmt.Sprintf("sum(sum_over_time(%s[%ds])) * %d / scalar(max(count_over_time(%s{%s}[%ds])))",
 		r.selector(recordedLinesSeries, req), span, span/60, recordedMinuteSeries, strings.TrimPrefix(r.scope, ", "), span)
-	at := end.UnixNano()
-	series, err := r.promRange(ctx, query, at, at, 60)
+	series, err := r.promRange(ctx, query, to, to, 60)
 	if err != nil || len(series) == 0 || len(series[0].Points) == 0 {
 		return 0, err
 	}
@@ -154,16 +177,26 @@ func (r recordedReader) selector(name string, req RequestMetricsRequest) string 
 // each minute of the span that was not recorded: a subquery on the minute
 // grid, which Prometheus 3 evaluates at the minutes in (end-span, end]. It
 // names the minutes the marker misses, usually the last 15 of a window
-// ending now, so its answer stays small however long the window.
-func (r recordedReader) unrecordedQuery(span int64) string {
-	return fmt.Sprintf("absent_over_time(%s{%s}[60s])[%ds:60s]", recordedMinuteSeries, strings.TrimPrefix(r.scope, ", "), span/int64(time.Second))
+// ending now, so its answer stays small however long the window. A read by
+// host asks the marker of the minutes recorded by host, and counts those that
+// skipped the service as not recorded.
+func (r recordedReader) unrecordedQuery(req RequestMetricsRequest, span int64) string {
+	marker := func(name string) string {
+		return fmt.Sprintf("absent_over_time(%s{%s}[60s])", name, strings.TrimPrefix(r.scope, ", "))
+	}
+	missing := marker(recordedMinuteSeries)
+	if groupsByHost(req.GroupBy) {
+		req.StatusCodes = nil
+		missing = fmt.Sprintf("(%s or count_over_time(%s[60s]))", marker(recordedHostMinuteSeries), r.selector(recordedHostSkippedSeries, req))
+	}
+	return fmt.Sprintf("%s[%ds:60s]", missing, span/int64(time.Second))
 }
 
 // unrecordedMinutes reads which minutes ending in (from, to] were not
 // recorded, by their ends (nanoseconds on the minute grid).
-func (r recordedReader) unrecordedMinutes(ctx context.Context, from, to int64) (map[int64]bool, error) {
+func (r recordedReader) unrecordedMinutes(ctx context.Context, req RequestMetricsRequest, from, to int64) (map[int64]bool, error) {
 	u := fmt.Sprintf("%s/api/v1/query?%s", strings.TrimRight(r.prom, "/"), url.Values{
-		"query": {r.unrecordedQuery(to - from)},
+		"query": {r.unrecordedQuery(req, to-from)},
 		"time":  {strconv.FormatInt(to/int64(time.Second), 10)},
 	}.Encode())
 	series, err := queryRangeMatrix(ctx, r.hc, u, "prometheus")
@@ -187,22 +220,23 @@ func (r recordedReader) unrecordedMinutes(ctx context.Context, from, to int64) (
 // count_over_time over (t-step, t], Prometheus 3's range selector at t takes
 // the samples stamped in (t-step, t], each a minute ending in it.
 func (r recordedReader) countQuery(req RequestMetricsRequest) string {
-	inner := fmt.Sprintf("sum_over_time(%s[%ds])", r.selector(recordedLinesSeries, req), stepSeconds(req.Resolution))
+	lines, _ := recordedFor(req)
+	inner := fmt.Sprintf("sum_over_time(%s[%ds])", r.selector(lines, req), stepSeconds(req.Resolution))
 	if g := lokiGroupLabel(req.GroupBy); g != "" {
 		return fmt.Sprintf("sum by (%s) (%s)", g, inner)
 	}
 	return fmt.Sprintf("sum(%s)", inner)
 }
 
-// bucketQuery is a latency read's lines per latency bucket (and per status
-// for a status breakdown), from which recordedQuantile computes the
-// percentile.
+// bucketQuery is a latency read's lines per latency bucket (and per value of
+// its breakdown), from which recordedQuantile computes the percentile.
 func (r recordedReader) bucketQuery(req RequestMetricsRequest) string {
 	by := recordedBucketLabel
-	if lokiGroupLabel(req.GroupBy) == "status" {
-		by += ", status"
+	if g := lokiGroupLabel(req.GroupBy); g != "" {
+		by += ", " + g
 	}
-	return fmt.Sprintf("sum by (%s) (sum_over_time(%s[%ds]))", by, r.selector(recordedLatencySeries, req), stepSeconds(req.Resolution))
+	_, latency := recordedFor(req)
+	return fmt.Sprintf("sum by (%s) (sum_over_time(%s[%ds]))", by, r.selector(latency, req), stepSeconds(req.Resolution))
 }
 
 // promRange runs one PromQL query_range on the step grid (bounds in
@@ -341,20 +375,46 @@ func (p recordedPlan) recordsNothing() bool {
 	return true
 }
 
+// lokiSpans are the spans of minutes, as (from, to], whose lines the plan has
+// Loki scan, in time order, those that touch joined.
+func (p recordedPlan) lokiSpans(stepNs int64) [][2]int64 {
+	var spans [][2]int64
+	for _, run := range uncoveredReads("", p.uncovered, stepNs) {
+		spans = append(spans, [2]int64{run.from - stepNs, run.to})
+	}
+	for _, sp := range p.split {
+		spans = append(spans, sp.gaps...)
+	}
+	slices.SortFunc(spans, func(a, b [2]int64) int { return cmp.Compare(a[0], b[0]) })
+	joined := spans[:0]
+	for _, s := range spans {
+		if n := len(joined); n > 0 && s[0] <= joined[n-1][1] {
+			joined[n-1][1] = max(joined[n-1][1], s[1])
+			continue
+		}
+		joined = append(joined, s)
+	}
+	return joined
+}
+
 // read answers a request read planned as reads (lokiRequestReads) from the
 // recorded series wherever they hold its lines and from Loki for the rest
 // (planRecorded). With no recorded minute in its window it is read from
-// Loki as lokiReadAll reads it.
+// Loki as lokiReadAll reads it. It refuses to have Loki scan more lines for
+// their hosts than the read allows (withinHostLines).
 func (r recordedReader) read(ctx context.Context, req RequestMetricsRequest, reads []lokiRead) ([]MetricSeries, error) {
 	step := stepSeconds(req.Resolution)
 	stepNs := step * int64(time.Second)
 	whole := reads[1]
 	a, b := windowMinutes(req.Start, req.End)
-	unrecorded, err := r.unrecordedMinutes(ctx, a, b)
+	unrecorded, err := r.unrecordedMinutes(ctx, req, a, b)
 	if err != nil {
 		return nil, fmt.Errorf("coverage: %w", err)
 	}
 	plan := planRecorded(req, reads, unrecorded)
+	if err := r.withinHostLines(ctx, req, plan.lokiSpans(stepNs)...); err != nil {
+		return nil, err
+	}
 	if plan.recordsNothing() {
 		return lokiReadAll(ctx, r.hc, r.loki, reads, step)
 	}

@@ -339,6 +339,19 @@ func TestTraefikRouterNamesIncludeTheAppsChildIngresses(t *testing.T) {
 		t.Fatalf("routers = %v, want the serving, redirect and wildcard Ingresses' %v", names, want)
 	}
 
+	// Every host those routers serve, for the request-log recorder (w6/501).
+	if err := appv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	base.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(serving, redirects, wildcard, app("web")).Build()
+	hosts, err := base.RoutedHosts(context.Background(), "default", "web")
+	if want := []string{"*.example.com", "web.example.com", "www.web.example.com"}; err != nil || !slices.Equal(hosts, want) {
+		t.Fatalf("hosts = %v, %v, want %v", hosts, err, want)
+	}
+	if hosts, err := base.RoutedHosts(context.Background(), "default", "gone"); err != nil || len(hosts) != 0 {
+		t.Fatalf("hosts of a deleted App = %v, %v, want none", hosts, err)
+	}
+
 	// The App named like web's redirect child has no Ingress of its own: it
 	// meters none of web's routers.
 	names, err = base.TraefikRouterNames(context.Background(), app("web-host-redirects"))

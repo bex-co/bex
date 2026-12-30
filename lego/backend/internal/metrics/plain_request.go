@@ -111,15 +111,16 @@ func (e answerPointsError) Unwrap() error { return e.error }
 // answer, which a coarser breakdown makes smaller.
 func answerTooLarge(err error) bool {
 	var points answerPointsError
-	return errors.As(err, &points) || errors.Is(err, errTooManyLatencyBuckets) ||
+	return errors.As(err, &points) || errors.Is(err, errTooManyLatencyBuckets) || errors.Is(err, errTooManyHostLines) ||
 		errors.Is(err, errLokiSeriesLimit) || errors.Is(err, errMatrixTooLarge) || errors.Is(err, core.ErrUpstreamResponseTooLarge)
 }
 
 // maxHostLines is the most request lines a plain read, over all its services
-// and percentiles, has Loki scan for their hosts, which the recorded series do
-// not keep. On production Loki read 2.27 million lines, the busiest service's
-// 7 days, by status code and host in 10.4 to 13.2 s, where a request may take
-// 30 s in all (api.HTTPWriteTimeout) and the recorded series answer in 0.8 s.
+// and percentiles, has Loki scan for their hosts, where the recorded series do
+// not hold them. On production Loki read 2.27 million lines, the busiest
+// service's 7 days, by status code and host in 10.4 to 13.2 s, where a request
+// may take 30 s in all (api.HTTPWriteTimeout) and the recorded series answer
+// in 0.8 s.
 const maxHostLines = 2_000_000
 
 // hostLines is one read's share of maxHostLines, or 0 for a read that is not
@@ -136,22 +137,15 @@ func (q MetricQuery) hostLines() int {
 }
 
 // plainRequestMetric reads one of a plain read's breakdowns (plainBreakdowns).
-// Only the request log has a request's host, and reading it takes Loki a scan
-// of the window's lines, where the recorded series answer a status code's in
-// under a second (w22/m1206). So a service that had one host through the
-// window reads by status code and is labelled with it, and any other reads
-// the log, up to its share of maxHostLines. Below Pro, whose requests cannot
-// be broken down by host (requireRequestFilters), the series carry no host, as
-// on Render's Hobby. Nor do they while the log store does not answer.
+// One by host has Loki scan at most its share of maxHostLines, and is refused
+// past it (errTooManyHostLines). Below Pro, whose requests cannot be broken
+// down by host (requireRequestFilters), the series carry no host, as on
+// Render's Hobby. Nor do they while the log store does not answer.
 func (s *Service) plainRequestMetric(ctx context.Context, q MetricQuery, app *appv1alpha1.App) ([]MetricSeries, error) {
 	if !groupsByHost(q.GroupBy) {
 		return s.requestMetric(ctx, q, app)
 	}
-	hostless := q
-	hostless.GroupBy = ""
-	if groupsByStatus(q.GroupBy) {
-		hostless.GroupBy = groupByStatus
-	}
+	hostless := q.withoutHost()
 	if err := s.RequirePlanFeature(ctx, app.Labels[core.LabelTenant], core.FeatureRequestFilters); err != nil {
 		var coded *core.CodedError
 		if errors.As(err, &coded) && coded.Code == core.PlanFeatureRequiredCode {
@@ -174,6 +168,31 @@ func (s *Service) plainRequestMetric(ctx context.Context, q MetricQuery, app *ap
 	}
 	log.Printf("metrics: request-log %s by host for %s/%s failed: %v", q.Metric, app.Namespace, app.Name, err)
 	return s.counterRequestMetric(ctx, hostless, app)
+}
+
+// withoutHost is q, a breakdown by host, broken down by its other value alone.
+func (q MetricQuery) withoutHost() MetricQuery {
+	if groupsByStatus(q.GroupBy) {
+		q.GroupBy = groupByStatus
+	} else {
+		q.GroupBy = ""
+	}
+	return q
+}
+
+// hostBreakdown reads the breakdown by host that aggregateBy names. The
+// recorder keeps no host for a service with one (recordedHosts), so one that
+// had one host through the window is read without it and labelled with it,
+// rather than by a scan of every line of the window.
+func (s *Service) hostBreakdown(ctx context.Context, q MetricQuery, app *appv1alpha1.App) ([]MetricSeries, error) {
+	if len(q.Hosts) == 0 && len(q.Paths) == 0 {
+		if host := s.onlyHost(ctx, app, q.Start); host != "" {
+			series, err := s.readRequestSeries(ctx, s.RequestLogMetrics, q.withoutHost(), app, nil)
+			setLabelOnEach(series, groupByHost, host)
+			return series, err
+		}
+	}
+	return s.readRequestSeries(ctx, s.RequestLogMetrics, q, app, nil)
 }
 
 // onlyHost is the one host app's requests since since can have named, or ""

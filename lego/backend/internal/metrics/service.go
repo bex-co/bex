@@ -404,9 +404,9 @@ type RequestMetricsRequest struct {
 	LatencyBuckets bool
 	StatusCodes    []string
 	GroupBy        string
-	// HostLines, when set, lets a read by status code and host answer by
-	// status code alone where its window holds more lines than that and the
-	// recorded series can answer it (NewRecordedRequestMetricsSource).
+	// HostLines, when set, is the most lines a read by host may have the
+	// request log scan where the recorded series could answer the same read by
+	// status code: past it the read is refused (errTooManyHostLines).
 	HostLines int
 	// Host/Path are the per-request filters served by the request-log backend
 	// (NewRecordedRequestMetricsSource, w5/m58). The Prometheus source ignores them
@@ -1684,6 +1684,9 @@ func (s *Service) requestMetric(ctx context.Context, q MetricQuery, app *appv1al
 		// producing is caught out-of-band and loudly by the scheduled
 		// request-logs-liveness probe, not by manufacturing an error here that a
 		// quiet host would also trigger.
+		if groupsByHost(q.GroupBy) {
+			return s.hostBreakdown(ctx, q, app)
+		}
 		return s.readRequestSeries(ctx, s.RequestLogMetrics, q, app, nil)
 	}
 	// An unfiltered http_requests read prefers the request-log store too, for a

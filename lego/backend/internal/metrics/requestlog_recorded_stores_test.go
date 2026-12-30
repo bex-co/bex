@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -48,6 +49,11 @@ import (
 // percentile is within the bucket ratio of quantile_over_time's. A read
 // sends Loki only the minute each window bound cuts, clipped to the window,
 // and the missed minute (w22/150).
+//
+// The service has three hosts, and a deploy rolls while its minutes are
+// recorded (w6/501): a replica that knows no hosts records the first ten
+// alone, then beside one that does. No minute may count twice, and a read by
+// host takes from Loki the minutes no replica recorded by host.
 func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 	lokiBase := strings.TrimRight(os.Getenv("BEX_TEST_LOKI_URL"), "/")
 	if lokiBase == "" {
@@ -69,13 +75,14 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 		Values [][2]string       `json:"values"`
 	}
 	streams := map[string]*stream{}
-	push := func(at time.Time, status, method string, duration int64) {
+	hosts := []string{"api.example.com", "web.example.com", "www.example.com"}
+	push := func(at time.Time, host, status, method string, duration int64) {
 		key := status + method
 		if streams[key] == nil {
 			streams[key] = &stream{Stream: map[string]string{"namespace": ns, "app": "web", "type": "request", "status": status, "method": method}}
 		}
 		msg, _ := json.Marshal(map[string]any{
-			"RequestHost": "web.example.com", "RequestPath": "/", "RequestMethod": method,
+			"RequestHost": host, "RequestPath": "/", "RequestMethod": method,
 			"DownstreamStatus": status, "Duration": duration,
 		})
 		streams[key].Values = append(streams[key].Values, [2]string{strconv.FormatInt(at.UnixNano(), 10), string(msg)})
@@ -99,14 +106,19 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 		case r == 1:
 			latency = 0.00002 + rng.Float64()*0.00003
 		}
-		push(at, status, method, int64(latency*1e9))
+		push(at, hosts[min(rng.IntN(6), 2)], status, method, int64(latency*1e9))
 	}
+	// A client may send a host in any case: the edge routes it, and the log
+	// keeps it as sent.
+	const sentHost = "WWW.example.com"
+	odd := first.Add(13 * time.Minute)
+	push(odd.Add(-5*time.Second), sentHost, "200", "GET", int64(20*time.Millisecond))
 	// Lines on a minute boundary and a nanosecond either side of it, and one
 	// exactly on a latency bound: each must count in its own minute and bucket.
 	edge := first.Add(17 * time.Minute)
-	push(edge.Add(-1), "200", "GET", recordedLatencyBounds[60])
-	push(edge, "200", "GET", recordedLatencyBounds[60])
-	push(edge.Add(1), "200", "GET", recordedLatencyBounds[60]+1)
+	push(edge.Add(-1), "web.example.com", "200", "GET", recordedLatencyBounds[60])
+	push(edge, "web.example.com", "200", "GET", recordedLatencyBounds[60])
+	push(edge.Add(1), "web.example.com", "200", "GET", recordedLatencyBounds[60]+1)
 	var body []stream
 	pushed := 0
 	for _, s := range streams {
@@ -152,13 +164,39 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 
 	// Record every minute but one, in order.
 	missed := first.Add(22 * time.Minute)
-	recorder := &RequestLogRecorder{Loki: lokiBase, Write: promBase + "/api/v1/write", Client: hc, scope: scope, namespace: ns}
-	for m := first.Add(time.Minute); !m.After(last); m = m.Add(time.Minute) {
-		if m.Equal(missed) {
-			continue
+	before := &RequestLogRecorder{Loki: lokiBase, Write: promBase + "/api/v1/write", Client: hc, scope: scope, namespace: ns}
+	byHost := *before
+	byHost.Hosts = func(context.Context, string, string) ([]string, error) { return hosts, nil }
+	record := func(r *RequestLogRecorder, minute int) error {
+		return r.RecordMinute(ctx, first.Add(time.Duration(minute)*time.Minute))
+	}
+	for m := 1; m <= 30; m++ {
+		var replicas []*RequestLogRecorder
+		switch {
+		case first.Add(time.Duration(m) * time.Minute).Equal(missed):
+		case m <= 10:
+			replicas = []*RequestLogRecorder{before}
+		case m <= 15:
+			replicas = []*RequestLogRecorder{before, &byHost}
+		case m <= 20:
+			replicas = []*RequestLogRecorder{&byHost, before, &byHost}
+		default:
+			replicas = []*RequestLogRecorder{&byHost}
 		}
-		if err := recorder.RecordMinute(ctx, m); err != nil {
-			t.Fatalf("record %s: %v", m.Format(time.RFC3339), err)
+		if m == 12 {
+			// The old replica is a minute ahead of the new one, whose write is
+			// refused whole.
+			replicas = []*RequestLogRecorder{before}
+		}
+		for _, r := range replicas {
+			if err := record(r, m); err != nil {
+				t.Fatalf("record minute %d: %v", m, err)
+			}
+			if m == 13 && r == before {
+				if err := record(&byHost, 12); !errors.Is(err, errWriteRejected) {
+					t.Fatalf("record minute 12 after 13: %v, want it refused", err)
+				}
+			}
 		}
 	}
 
@@ -194,6 +232,12 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 	// Windows that start and end mid-bucket, so both edges are clipped reads.
 	start, end := first.Add(2*time.Minute+17*time.Second), last.Add(-3*time.Minute-41*time.Second)
 	reads := []RequestMetricsRequest{
+		{Metric: MetricHTTPRequests, Resolution: 5 * time.Minute, GroupBy: groupByStatusHost},
+		{Metric: MetricHTTPRequests, Resolution: time.Minute, GroupBy: groupByStatusHost},
+		{Metric: MetricHTTPRequests, Resolution: 10 * time.Minute, GroupBy: groupByHost},
+		{Metric: MetricHTTPRequests, Resolution: 5 * time.Minute, GroupBy: groupByHost, StatusCodes: []string{"4xx", "500"}},
+		{Metric: MetricHTTPLatency, Resolution: 5 * time.Minute, Quantile: 0.5, GroupBy: groupByStatusHost},
+		{Metric: MetricHTTPLatency, Resolution: 10 * time.Minute, Quantile: 0.9, GroupBy: groupByHost},
 		{Metric: MetricHTTPRequests, Resolution: 5 * time.Minute},
 		{Metric: MetricHTTPRequests, Resolution: time.Minute},
 		{Metric: MetricHTTPRequests, Resolution: 5 * time.Minute, GroupBy: "status"},
@@ -246,6 +290,17 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 			mu.Lock()
 			sent := slices.Clone(lokiQueries)
 			mu.Unlock()
+			if groupsByHost(req.GroupBy) {
+				// Recorded by host is every minute from the eleventh on but
+				// three: the one the new replica was late with, the one with a
+				// host the service does not route, and the missed one. The
+				// other eight of the window, those three and the minute its
+				// end cuts are Loki's.
+				if n := lokiSeconds(sent); n != 720 {
+					t.Errorf("Loki read %d s of lines, want the 720 not recorded by host: %+v", n, sent)
+				}
+				return
+			}
 			// Every minute but the missed one was recorded, so Loki reads
 			// that minute, unclipped, and the minute each window bound cuts,
 			// clipped: at a 10-minute step too, where the missed minute lies
@@ -258,6 +313,24 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 			}
 		})
 	}
+
+	// No name but the service's own is a recorded host.
+	t.Run("recorded hosts", func(t *testing.T) {
+		reader := newRecordedReader(hc, lokiBase, promBase, scope)
+		at := last.UnixNano()
+		series, err := reader.promRange(ctx, fmt.Sprintf(`count by (%s) (count_over_time({__name__=~"bex:request_log_host_.*lines:count1m", bex_test_scope=%q}[1h]))`, lokiLabelRequestHost, ns), at, at, 60)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, s := range series {
+			got = append(got, s.Labels[lokiLabelRequestHost])
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, hosts) {
+			t.Errorf("recorded hosts %q, want %q", got, hosts)
+		}
+	})
 
 	// w6/431: the lines per latency bucket, read once, give every percentile
 	// within the same bound of Loki's own, the edges and the buckets no
@@ -334,7 +407,7 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 	t.Run("estimated lines", func(t *testing.T) {
 		reader := newRecordedReader(hc, lokiBase, promBase, scope)
 		for from, want := range map[time.Time]float64{first: float64(pushed), first.Add(-30 * time.Minute): 2 * float64(pushed)} {
-			got, err := reader.estimateLines(ctx, RequestMetricsRequest{Namespace: ns, App: "web", Start: from, End: last})
+			got, err := reader.estimateLines(ctx, RequestMetricsRequest{Namespace: ns, App: "web"}, from.UnixNano(), last.UnixNano())
 			if err != nil || math.Abs(got-want) > want/10 {
 				t.Errorf("from %s: %g lines, %v; want about %g", from.Format(time.RFC3339), got, err, want)
 			}

@@ -142,6 +142,17 @@ func (b *Base) TraefikRoutes(ctx context.Context, app *appv1alpha1.App) (names, 
 	return names, hosts, nil
 }
 
+// RoutedHosts is TraefikRoutes' hosts of the App named name, none when it is
+// gone.
+func (b *Base) RoutedHosts(ctx context.Context, namespace, name string) ([]string, error) {
+	var app appv1alpha1.App
+	if err := b.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &app); err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+	_, hosts, err := b.TraefikRoutes(ctx, &app)
+	return hosts, err
+}
+
 // TraefikRouterNamesForIngress reproduces the Kubernetes Ingress provider's
 // router-key algorithm in the Traefik version pinned by production (v3.7.17;
 // identical to v3.7.5, which it was written against — w8/m145).

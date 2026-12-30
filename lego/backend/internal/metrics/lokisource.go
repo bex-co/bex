@@ -59,7 +59,8 @@ const lokiLatencyNanoDivisor = "1000000000"
 // an error. A read the recorded series can answer (recordedQualifies) reads
 // the minutes they hold from Prometheus at prom (BEX_PROM_URL), and only the
 // rest from Loki (w22/m1206, w22/150). A failed recorded read is read from
-// Loki alone. An empty prom reads Loki alone.
+// Loki alone. An empty prom reads Loki alone. A read with HostLines is refused
+// (errTooManyHostLines) where Loki would scan more lines than that.
 func NewRecordedRequestMetricsSource(loki, prom string, hc *http.Client) RequestMetricsSource {
 	return newRecordedRequestMetricsSource(loki, prom, hc, nil)
 }
@@ -73,22 +74,28 @@ func newRecordedRequestMetricsSource(loki, prom string, hc *http.Client, scope m
 	loki = strings.TrimRight(loki, "/")
 	recorded := newRecordedReader(hc, loki, prom, scope)
 	return func(ctx context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
-		if req.HostLines > 0 && prom != "" {
-			req = recorded.withinHostLines(ctx, req)
-		}
 		reads := lokiRequestReads(req)
 		if len(reads) == 0 {
 			return []MetricSeries{}, nil
 		}
-		if prom != "" && len(reads) > 1 && recordedQualifies(req) {
-			series, err := recorded.read(ctx, req, reads)
-			if err == nil {
-				return relabelRequestLogSeries(series), nil
+		if prom != "" && recordedQualifies(req) {
+			if len(reads) > 1 {
+				series, err := recorded.read(ctx, req, reads)
+				if err == nil {
+					return relabelRequestLogSeries(series), nil
+				}
+				if errors.Is(err, errTooManyHostLines) {
+					return nil, err
+				}
+				if tooManyLatencyBuckets(req, err) {
+					return nil, errTooManyLatencyBuckets
+				}
+				log.Printf("metrics: recorded request-log %s for %s/%s failed, reading Loki: %v", req.Metric, req.Namespace, req.App, err)
 			}
-			if tooManyLatencyBuckets(req, err) {
-				return nil, errTooManyLatencyBuckets
+			// Loki alone scans the whole window.
+			if err := recorded.withinHostLines(ctx, req, [2]int64{req.Start.UnixNano(), req.End.UnixNano()}); err != nil {
+				return nil, err
 			}
-			log.Printf("metrics: recorded request-log %s for %s/%s failed, reading Loki: %v", req.Metric, req.Namespace, req.App, err)
 		}
 		series, err := lokiReadAll(ctx, hc, loki, reads, stepSeconds(req.Resolution))
 		if tooManyLatencyBuckets(req, err) {

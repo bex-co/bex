@@ -645,12 +645,12 @@ func main() {
 	// healthy for 24h is suspended (stuck_crashlooping) and its owners emailed.
 	go srv.CrashLoop.Run(ctx)
 	// Request-log recorder (w22/m1206): each minute's request lines per
-	// service, counted and bucketed by latency, written to Prometheus so a
-	// request or latency chart reads the minutes it covers there instead of
-	// scanning Loki. Needs both stores; every replica records, and
-	// Prometheus keeps each minute once.
+	// service, counted and bucketed by latency, and by host for a service with
+	// several (w6/501), written to Prometheus so a request or latency chart
+	// reads the minutes it covers there instead of scanning Loki. Needs both
+	// stores; every replica records, and Prometheus keeps each minute once.
 	if cfg.LokiURL != "" && cfg.PromURL != "" {
-		go (&metrics.RequestLogRecorder{Loki: cfg.LokiURL, Write: strings.TrimRight(cfg.PromURL, "/") + "/api/v1/write"}).Run(ctx)
+		go (&metrics.RequestLogRecorder{Loki: cfg.LokiURL, Write: strings.TrimRight(cfg.PromURL, "/") + "/api/v1/write", Hosts: base.RoutedHosts}).Run(ctx)
 	}
 	// One-off jobs (w6/m998): record each job's run from its AppJob, so its
 	// start and end are kept for billing even when nobody reads it.

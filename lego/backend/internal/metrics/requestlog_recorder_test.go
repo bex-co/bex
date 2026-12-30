@@ -18,6 +18,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -255,6 +256,102 @@ func TestRecordMinuteReadsLatencyPerStatusPastLokisSeriesLimit(t *testing.T) {
 	slices.Sort(buckets)
 	if want := []string{"200/0.25", "500/2"}; !slices.Equal(buckets, want) {
 		t.Errorf("web's latency buckets %v, want %v read status by status", buckets, want)
+	}
+}
+
+// w6/501: a service with several hosts is recorded by host too, under names no
+// client chooses. One whose minute cannot be is marked as skipped, so that its
+// hosts are read from Loki, and its other series are written all the same.
+func TestRecordMinuteByHost(t *testing.T) {
+	const web, www = "web.example.com", "www.example.com"
+	routed := func(hosts ...string) func(string) ([]string, error) {
+		return func(app string) ([]string, error) {
+			if app != "web" {
+				return []string{"api.example.com"}, nil
+			}
+			return hosts, nil
+		}
+	}
+	perHost := vectorSample("2", "status", "200", "request_host", web, "bucket", "0.25") + "," +
+		vectorSample("1", "status", "200", "request_host", www, "bucket", "0.25") + "," +
+		vectorSample("1", "status", "200", "request_host", www, "bucket", recordedNoLatency) + "," +
+		vectorSample("1", "status", "500", "request_host", web, "bucket", recordedOverflowBucket)
+	many := make([]string, maxRecordedHosts+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("h%d.example.com", i)
+	}
+	byHost := map[string]float64{
+		"lines 200 " + web: 2, "lines 200 " + www: 2, "lines 500 " + web: 1,
+		"latency 200 " + web + " 0.25": 2, "latency 200 " + www + " 0.25": 1, "latency 500 " + web + " +Inf": 1,
+		"skipped api": 1,
+	}
+	skipped := map[string]float64{"skipped web": 1, "skipped api": 1}
+	for _, tc := range []struct {
+		name  string
+		hosts func(app string) ([]string, error)
+		// asked are the hosts Loki may answer, and answer what it says.
+		asked  []string
+		answer string
+		want   map[string]float64
+	}{
+		{"several hosts", routed(www, web), []string{web, www}, perHost, byHost},
+		// Loki names no host of a line whose host is none of the service's.
+		{"a host no route names", routed(www, web), []string{web, www}, perHost + "," + vectorSample("1", "status", "200", "bucket", "0.25"), skipped},
+		{"a wildcard domain beside a host", routed("*.example.com", web), []string{web}, perHost, byHost},
+		{"more series than Loki answers", routed(www, web), []string{web, www}, "series limit", skipped},
+		{"one host", routed(web), nil, "", skipped},
+		{"a wildcard domain alone", routed("*.example.com"), nil, "", skipped},
+		{"more hosts than are recorded", routed(many...), nil, "", skipped},
+		{"routes that cannot be read", func(string) ([]string, error) { return nil, errors.New("down") }, nil, "", skipped},
+		{"no host lookup", nil, nil, "", map[string]float64{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeRecorderStores{answer: func(q string) string {
+				if len(tc.asked) > 0 && q == recordedHostLatencyQuery("tea-a", "web", tc.asked) {
+					return tc.answer
+				}
+				return twoServices(q)
+			}}
+			loki, write := f.start(t)
+			r := &RequestLogRecorder{Loki: loki, Write: write}
+			if tc.hosts != nil {
+				r.Hosts = func(_ context.Context, _, app string) ([]string, error) { return tc.hosts(app) }
+			}
+			if err := r.RecordMinute(context.Background(), time.Unix(1797830400, 0)); err != nil {
+				t.Fatal(err)
+			}
+			got, plain := map[string]float64{}, map[string]float64{}
+			marked := false
+			for _, s := range f.writes[0] {
+				l := s.Labels
+				switch l["__name__"] {
+				case recordedHostLinesSeries:
+					got[strings.Join([]string{"lines", l["status"], l["request_host"]}, " ")] = s.Value
+				case recordedHostLatencySeries:
+					got[strings.Join([]string{"latency", l["status"], l["request_host"], l["bucket"]}, " ")] = s.Value
+				case recordedHostSkippedSeries:
+					got["skipped "+l["app"]] = s.Value
+				case recordedHostMinuteSeries:
+					marked = true
+				case recordedLatencySeries:
+					plain[strings.Join([]string{l["app"], l["status"], l["bucket"]}, " ")] = s.Value
+				}
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Errorf("by host wrote %v, want %v", got, tc.want)
+			}
+			if marked != (tc.hosts != nil) {
+				t.Errorf("the minute's marker by host written: %v", marked)
+			}
+			// The lines per bucket are the same whichever query read them.
+			want := map[string]float64{"web 200 0.25": 3, "web 500 +Inf": 1, "api 200 0.0625": 1}
+			if strings.HasPrefix(tc.name, "a host no route") {
+				want["web 200 0.25"] = 4
+			}
+			if fmt.Sprint(plain) != fmt.Sprint(want) {
+				t.Errorf("lines per bucket %v, want %v", plain, want)
+			}
+		})
 	}
 }
 

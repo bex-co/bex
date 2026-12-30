@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -75,6 +76,30 @@ const (
 	// such a line is counted but never written to a latency bucket.
 	recordedNoLatency = "none"
 )
+
+// The recorded series by host (w6/501), which answer a breakdown that names
+// it. They have names and a marker of their own: while a deploy rolls, a
+// replica that does not record hosts writes the series above for the same
+// minutes, and a sum over one name would count both.
+const (
+	// recordedHostLinesSeries counts a minute's lines per namespace, app,
+	// status and request_host.
+	recordedHostLinesSeries = "bex:request_log_host_lines:count1m"
+	// recordedHostLatencySeries is recordedLatencySeries per request_host.
+	recordedHostLatencySeries = "bex:request_log_host_latency_lines:count1m"
+	// recordedHostMinuteSeries is 1 at every minute whose lines were written
+	// by host too, but for the services recordedHostSkippedSeries names.
+	recordedHostMinuteSeries = "bex:request_log_host_minutes:recorded"
+	// recordedHostSkippedSeries is 1, per namespace and app, at a minute in
+	// which the service had lines that were not written by host. Its hosts are
+	// then read from Loki, never as none.
+	recordedHostSkippedSeries = "bex:request_log_host_minutes:skipped"
+)
+
+// maxRecordedHosts is the most hosts a service is recorded by. A service whose
+// routes name more keeps its hosts in Loki alone. On production no service had
+// more than three (2026-12-29).
+const maxRecordedHosts = 20
 
 // Default timing of RequestLogRecorder.
 const (
@@ -184,17 +209,35 @@ func recordedLatencyQuery(namespace, app, status string) string {
 		recordedBucketLabel, recordedSelector(namespace, app, status), "Duration", recordedLatencyStage)
 }
 
+// recordedHostLatencyQuery is recordedLatencyQuery of a whole service per
+// request host too. A line's host is what its client sent, so Loki answers
+// only the names in hosts and gives every other line no host: whatever
+// clients send, the answer holds no more hosts than that, and no other name.
+func recordedHostLatencyQuery(namespace, app string, hosts []string) string {
+	names := make([]string, len(hosts))
+	for i, h := range hosts {
+		names[i] = strconv.Quote(h)
+	}
+	known := fmt.Sprintf(" | label_format %[1]s=`{{ if eq .%[1]s %[2]s }}{{ .%[1]s }}{{ end }}`", lokiLabelRequestHost, strings.Join(names, " "))
+	return fmt.Sprintf("sum by (status, %s, %s) (count_over_time(%s | json latency_ns=%q, %s=%q%s%s [1m]))",
+		recordedBucketLabel, lokiLabelRequestHost, recordedSelector(namespace, app, ""), "Duration", lokiLabelRequestHost, "RequestHost", recordedLatencyStage, known)
+}
+
 // RequestLogRecorder writes recordedLinesSeries, recordedLatencySeries and
-// recordedMinuteSeries for every minute, in order, Delay after it ends. Every
+// recordedMinuteSeries for every minute, in order, Delay after it ends, and
+// the same by host for the services with several (recordedHosts). Every
 // bex-api replica runs one: they write the same samples, which Prometheus
 // keeps once, and a replica that writes a minute another one already wrote is
 // refused and moves on.
 type RequestLogRecorder struct {
 	// Loki is BEX_LOKI_URL; Write is Prometheus's remote-write URL.
 	Loki, Write string
-	Client      *http.Client
-	Delay       time.Duration
-	Grace       time.Duration
+	// Hosts answers the hosts a service's routes serve, a wildcard domain's as
+	// "*.<base>" (core.Base.RoutedHosts). Nil records nothing by host.
+	Hosts  func(ctx context.Context, namespace, app string) ([]string, error)
+	Client *http.Client
+	Delay  time.Duration
+	Grace  time.Duration
 	// Now overrides the clock in tests.
 	Now func() time.Time
 	// scope labels every sample it writes, and namespace narrows the lines
@@ -305,8 +348,7 @@ func (r *RequestLogRecorder) RecordMinute(ctx context.Context, end time.Time) er
 func (r *RequestLogRecorder) readMinute(ctx context.Context, end time.Time) ([]writeSample, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestLogRecordTimeout)
 	defer cancel()
-	hc := r.client()
-	services, err := lokiInstantVector(ctx, hc, r.Loki, recordedServicesQuery(r.namespace), end)
+	services, err := lokiInstantVector(ctx, r.client(), r.Loki, recordedServicesQuery(r.namespace), end)
 	if err != nil {
 		return nil, fmt.Errorf("services: %w", err)
 	}
@@ -317,65 +359,135 @@ func (r *RequestLogRecorder) readMinute(ctx context.Context, end time.Time) ([]w
 			todo = append(todo, service{s.Labels["namespace"], s.Labels["app"]})
 		}
 	}
-	ms := end.UnixMilli()
 	read := make([][]writeSample, len(todo))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(requestLogRecordConcurrency)
 	for i, svc := range todo {
-		g.Go(func() error {
-			// sample is a Loki sample of this service as a recorded series'.
-			sample := func(name string, s lokiSample, label string) writeSample {
-				labels := map[string]string{"__name__": name, "namespace": svc.namespace, "app": svc.app}
-				for _, k := range []string{"status", label} {
-					if v := s.Labels[k]; v != "" {
-						labels[k] = v
-					}
-				}
-				return writeSample{Labels: labels, Value: s.Value, TimestampMs: ms}
-			}
-			lines, err := lokiInstantVector(gctx, hc, r.Loki, recordedLinesQuery(svc.namespace, svc.app), end)
-			if err != nil {
-				return fmt.Errorf("line counts of %s/%s: %w", svc.namespace, svc.app, err)
-			}
-			var statuses []string
-			for _, s := range lines {
-				read[i] = append(read[i], sample(recordedLinesSeries, s, "method"))
-				if !slices.Contains(statuses, s.Labels["status"]) {
-					statuses = append(statuses, s.Labels["status"])
-				}
-			}
-			buckets, err := lokiInstantVector(gctx, hc, r.Loki, recordedLatencyQuery(svc.namespace, svc.app, ""), end)
-			if errors.Is(err, errLokiSeriesLimit) {
-				buckets = nil
-				for _, status := range statuses {
-					one, err := lokiInstantVector(gctx, hc, r.Loki, recordedLatencyQuery(svc.namespace, svc.app, status), end)
-					if err != nil {
-						return fmt.Errorf("latency buckets of %s/%s status %s: %w", svc.namespace, svc.app, status, err)
-					}
-					buckets = append(buckets, one...)
-				}
-			} else if err != nil {
-				return fmt.Errorf("latency buckets of %s/%s: %w", svc.namespace, svc.app, err)
-			}
-			for _, s := range buckets {
-				if b := s.Labels[recordedBucketLabel]; b != "" && b != recordedNoLatency {
-					read[i] = append(read[i], sample(recordedLatencySeries, s, recordedBucketLabel))
-				}
-			}
-			return nil
+		g.Go(func() (err error) {
+			read[i], err = r.readService(gctx, svc.namespace, svc.app, end)
+			return err
 		})
 	}
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}
-	samples := []writeSample{{Labels: map[string]string{"__name__": recordedMinuteSeries}, Value: 1, TimestampMs: ms}}
-	for _, ss := range read {
-		samples = append(samples, ss...)
+	samples := []writeSample{{Labels: map[string]string{"__name__": recordedMinuteSeries}, Value: 1}}
+	if r.Hosts != nil {
+		samples = append(samples, writeSample{Labels: map[string]string{"__name__": recordedHostMinuteSeries}, Value: 1})
 	}
-	for _, s := range samples {
-		maps.Copy(s.Labels, r.scope)
+	samples = append(samples, slices.Concat(read...)...)
+	for i := range samples {
+		samples[i].TimestampMs = end.UnixMilli()
+		maps.Copy(samples[i].Labels, r.scope)
 	}
 	return samples, nil
+}
+
+// readService returns one service's samples of the minute ending at end, not
+// yet stamped.
+func (r *RequestLogRecorder) readService(ctx context.Context, namespace, app string, end time.Time) ([]writeSample, error) {
+	hc := r.client()
+	var out []writeSample
+	// write adds a recorded series' samples: vector added up by the labels by.
+	write := func(name string, vector []lokiSample, by ...string) {
+		for _, s := range sumBy(vector, by...) {
+			s.Labels["__name__"], s.Labels["namespace"], s.Labels["app"] = name, namespace, app
+			out = append(out, writeSample{Labels: s.Labels, Value: s.Value})
+		}
+	}
+	lines, err := lokiInstantVector(ctx, hc, r.Loki, recordedLinesQuery(namespace, app), end)
+	if err != nil {
+		return nil, fmt.Errorf("line counts of %s/%s: %w", namespace, app, err)
+	}
+	write(recordedLinesSeries, lines, "status", "method")
+
+	// The lines per bucket and host add up to those per bucket, so a service
+	// recorded by host costs Loki no read of its own.
+	hosts := r.recordedHosts(ctx, namespace, app)
+	query := recordedLatencyQuery(namespace, app, "")
+	if len(hosts) > 0 {
+		query = recordedHostLatencyQuery(namespace, app, hosts)
+	}
+	buckets, err := lokiInstantVector(ctx, hc, r.Loki, query, end)
+	if errors.Is(err, errLokiSeriesLimit) && len(hosts) > 0 {
+		hosts = nil
+		buckets, err = lokiInstantVector(ctx, hc, r.Loki, recordedLatencyQuery(namespace, app, ""), end)
+	}
+	if errors.Is(err, errLokiSeriesLimit) {
+		buckets, err = nil, nil
+		for _, s := range sumBy(lines, "status") {
+			status := s.Labels["status"]
+			one, err := lokiInstantVector(ctx, hc, r.Loki, recordedLatencyQuery(namespace, app, status), end)
+			if err != nil {
+				return nil, fmt.Errorf("latency buckets of %s/%s status %s: %w", namespace, app, status, err)
+			}
+			buckets = append(buckets, one...)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("latency buckets of %s/%s: %w", namespace, app, err)
+	}
+	bucketed := slices.DeleteFunc(slices.Clone(buckets), func(s lokiSample) bool {
+		b := s.Labels[recordedBucketLabel]
+		return b == "" || b == recordedNoLatency
+	})
+	write(recordedLatencySeries, bucketed, "status", recordedBucketLabel)
+	switch {
+	case r.Hosts == nil:
+	case len(hosts) == 0 || slices.ContainsFunc(buckets, func(s lokiSample) bool { return s.Labels[lokiLabelRequestHost] == "" }):
+		out = append(out, writeSample{Labels: map[string]string{"__name__": recordedHostSkippedSeries, "namespace": namespace, "app": app}, Value: 1})
+	default:
+		write(recordedHostLinesSeries, buckets, "status", lokiLabelRequestHost)
+		write(recordedHostLatencySeries, bucketed, "status", lokiLabelRequestHost, recordedBucketLabel)
+	}
+	return out, nil
+}
+
+// recordedHosts are the hosts a service's minute is recorded by: the names its
+// routes serve, none of them a client's. There are none for a service with one
+// host, whose other recorded series already are that host's, for one with more
+// than maxRecordedHosts, and for one whose routes cannot be read. A wildcard
+// domain's subdomains are not among them, so a minute with a request to one is
+// left to Loki (readService).
+func (r *RequestLogRecorder) recordedHosts(ctx context.Context, namespace, app string) []string {
+	if r.Hosts == nil {
+		return nil
+	}
+	routed, err := r.Hosts(ctx, namespace, app)
+	if err != nil {
+		log.Printf("metrics: request-log recorder: hosts of %s/%s: %v", namespace, app, err)
+		return nil
+	}
+	if len(routed) < 2 || len(routed) > maxRecordedHosts {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Sorted(slices.Values(routed)), func(h string) bool {
+		return len(validation.IsDNS1123Subdomain(h)) > 0
+	})
+}
+
+// sumBy adds up a vector's samples by the labels by, in label order. A label a
+// sample does not have, or has empty, is left out.
+func sumBy(vector []lokiSample, by ...string) []lokiSample {
+	sums := map[string]*lokiSample{}
+	for _, s := range vector {
+		labels := map[string]string{}
+		for _, k := range by {
+			if v := s.Labels[k]; v != "" {
+				labels[k] = v
+			}
+		}
+		key := labelSetKey(labels)
+		if sums[key] == nil {
+			sums[key] = &lokiSample{Labels: labels}
+		}
+		sums[key].Value += s.Value
+	}
+	out := make([]lokiSample, 0, len(sums))
+	for _, key := range slices.Sorted(maps.Keys(sums)) {
+		out = append(out, *sums[key])
+	}
+	return out
 }
 
 // errLokiSeriesLimit is Loki refusing a metric query whose result would hold

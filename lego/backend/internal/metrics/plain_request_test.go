@@ -109,6 +109,19 @@ func TestPlainReadNamesAnOnlyHostWithoutReadingTheLogForIt(t *testing.T) {
 					t.Errorf("%s asked the log for %q, want %q", read, reads, wantRead)
 				}
 			}
+			// So is a breakdown by host, which otherwise reads every line.
+			for by, wantRead := range map[string]string{"host": groupByHost, "host&aggregateBy=statusCode": groupByStatusHost} {
+				if tc.want != "logged.example.com" {
+					wantRead = map[string]string{groupByHost: "", groupByStatusHost: groupByStatus}[wantRead]
+				}
+				got := seriesFrom(t, serveREST(svc, "/v1/metrics/http-requests?aggregateBy="+by+"&resource="+routedID+window).Body.Bytes())
+				if len(got) != 1 || labelValue(got[0].Labels, "host") != tc.want {
+					t.Errorf("aggregateBy=%s = %+v, want one series of host %s", by, got, tc.want)
+				}
+				if reads := asked(); reads != wantRead {
+					t.Errorf("aggregateBy=%s asked the log for %q, want %q", by, reads, wantRead)
+				}
+			}
 		})
 	}
 
@@ -125,7 +138,7 @@ func TestPlainReadNamesAnOnlyHostWithoutReadingTheLogForIt(t *testing.T) {
 	if reads := asked(); reads != "status,host in 1000000,status,host in 1000000" {
 		t.Errorf("two percentiles asked the log for %q, want half the lines each", reads)
 	}
-	// A breakdown by host is read from the log, whatever its lines.
+	// A breakdown by host that was asked for has no bound on its lines.
 	serveREST(svc, "/v1/metrics/http-requests?aggregateBy=host&resource="+routedID+window)
 	if reads := asked(); reads != groupByHost {
 		t.Errorf("aggregateBy=host asked the log for %q, want %q", reads, groupByHost)
@@ -136,14 +149,14 @@ func TestPlainReadNamesAnOnlyHostWithoutReadingTheLogForIt(t *testing.T) {
 // where its breakdown is too large, never a refusal.
 func TestPlainReadTooLargeToBreakDownAnswersACoarserOne(t *testing.T) {
 	for _, tc := range []struct {
-		tooLarge map[string]bool // the breakdowns the log refuses for their size
+		tooLarge map[string]error // the breakdowns the log refuses for their size
 		points   int
 		query    string
 		reads    string
 		labels   string
 	}{
-		{map[string]bool{groupByStatusHost: true}, 1, "http-requests?", "status,host in 2000000,status", "resource,statusCode"},
-		{map[string]bool{groupByStatusHost: true, groupByStatus: true}, 1, "http-requests?", "status,host in 2000000,status,", "resource"},
+		{map[string]error{groupByStatusHost: errTooManyHostLines}, 1, "http-requests?", "status,host in 2000000,status", "resource,statusCode"},
+		{map[string]error{groupByStatusHost: errMatrixTooLarge, groupByStatus: errMatrixTooLarge}, 1, "http-requests?", "status,host in 2000000,status,", "resource"},
 		// 600 percentiles of two series of 1,000 points pass the points an
 		// answer holds, and of one series do not.
 		{nil, 1000, "http-latency?quantile=" + restQuantileList(spreadQuantiles(600)) + "&", "status,host in 2000000,status,", "resource"},
@@ -152,8 +165,8 @@ func TestPlainReadTooLargeToBreakDownAnswersACoarserOne(t *testing.T) {
 		answer := svc.RequestLogMetrics
 		svc.RequestLogMetrics = func(ctx context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
 			series, err := answer(ctx, req)
-			if tc.tooLarge[req.GroupBy] {
-				return nil, fmt.Errorf("%w: 300000 samples", errMatrixTooLarge)
+			if refusal := tc.tooLarge[req.GroupBy]; refusal != nil {
+				return nil, fmt.Errorf("%w: 300000 samples", refusal)
 			}
 			points := make([]MetricPoint, tc.points)
 			for i := range points {
@@ -200,22 +213,31 @@ func TestLatencyBreakdownThatCannotMergeKeepsItsResources(t *testing.T) {
 	assertEveryFields(t, "http-latency", labelFields(got), "resource,statusCode")
 }
 
-// A read by host that the caller did not ask for scans at most maxHostLines
-// lines: past it the recorded series answer by status code.
+// A read by host that the caller did not ask for has Loki scan at most
+// maxHostLines lines, and is refused past them. The minutes recorded by host
+// are none of them, however many lines they hold (w6/501).
 func TestPlainReadByHostBoundsTheLinesItScans(t *testing.T) {
-	busy := func(lines float64) *fakeRecordedProm { return &fakeRecordedProm{lines: lines} }
+	// The read's window cuts a minute at each end: Loki reads 121 whole ones.
+	const minutes = 121
+	none := func(int64) bool { return true }
+	recent := func(m int64) bool { return m <= recordedWindow("").Start.Add(time.Hour).Unix() }
 	for _, tc := range []struct {
 		name   string
 		prom   *fakeRecordedProm
 		change func(*RequestMetricsRequest)
-		byHost bool
+		// scanned is how many minutes Loki reads, 0 when the read is refused.
+		scanned int64
 	}{
-		{"few lines", busy(maxHostLines), nil, true},
-		{"many lines", busy(maxHostLines + 1), nil, false},
-		{"many lines, asked for by host", busy(maxHostLines + 1), func(r *RequestMetricsRequest) { r.HostLines = 0 }, true},
+		{"few lines", &fakeRecordedProm{unrecorded: none, lines: maxHostLines / minutes}, nil, minutes},
+		{"many lines", &fakeRecordedProm{unrecorded: none, lines: maxHostLines/minutes + 1}, nil, 0},
+		{"many lines, recorded by host", &fakeRecordedProm{lines: maxHostLines/minutes + 1}, nil, 2},
+		{"many lines, half recorded by host", &fakeRecordedProm{unrecorded: recent, lines: maxHostLines/minutes + 1}, nil, 61},
+		{"too many lines in the half not recorded", &fakeRecordedProm{unrecorded: recent, lines: maxHostLines / 60}, nil, 0},
+		{"many lines, asked for by host", &fakeRecordedProm{unrecorded: none, lines: maxHostLines}, func(r *RequestMetricsRequest) { r.HostLines = 0 }, minutes},
 		// Loki scans those lines for any breakdown at this step.
-		{"many lines at a step not recorded", busy(maxHostLines + 1), func(r *RequestMetricsRequest) { r.Resolution = 90 * time.Second }, true},
-		{"no recorded series to count", &fakeRecordedProm{fail: true}, nil, true},
+		{"many lines at a step not recorded", &fakeRecordedProm{lines: maxHostLines}, func(r *RequestMetricsRequest) { r.Resolution = 90 * time.Second }, minutes},
+		{"many lines in less than a step", &fakeRecordedProm{lines: maxHostLines / 100}, func(r *RequestMetricsRequest) { r.Resolution = 24 * time.Hour }, 0},
+		{"no recorded series to count", &fakeRecordedProm{fail: true}, nil, minutes},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := recordedWindow(MetricHTTPRequests)
@@ -224,15 +246,24 @@ func TestPlainReadByHostBoundsTheLinesItScans(t *testing.T) {
 				tc.change(&req)
 			}
 			loki, calls := lineLoki(t, lineLatency)
-			if _, err := NewRecordedRequestMetricsSource(loki.URL, tc.prom.start(t), nil)(context.Background(), req); err != nil {
+			_, err := NewRecordedRequestMetricsSource(loki.URL, tc.prom.start(t), nil)(context.Background(), req)
+			if tc.scanned == 0 {
+				if !errors.Is(err, errTooManyHostLines) || len(calls()) != 0 {
+					t.Errorf("answered %v after Loki's %+v, want the read refused before it", err, calls())
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
-			byHost := false
 			for _, c := range calls() {
-				byHost = byHost || strings.Contains(c.query, "RequestHost")
+				if !strings.Contains(c.query, "RequestHost") {
+					t.Errorf("Loki asked %q, want every line's host", c.query)
+				}
 			}
-			if byHost != tc.byHost {
-				t.Errorf("Loki asked for hosts = %v, want %v: %+v", byHost, tc.byHost, calls())
+			// Loki rounds the two ends up to the read's step.
+			if n := lokiSeconds(calls()) / 60; n < tc.scanned || n > tc.scanned+2*stepSeconds(req.Resolution)/60 {
+				t.Errorf("Loki read %d minutes, want about %d: %+v", n, tc.scanned, calls())
 			}
 		})
 	}

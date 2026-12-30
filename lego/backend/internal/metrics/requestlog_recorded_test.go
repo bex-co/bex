@@ -98,7 +98,7 @@ func matrix(series map[string][]string) string {
 // fakeRecordedProm answers the recorded source's Prometheus calls over the
 // fakes' lines: every minute was recorded but those unrecorded names (by
 // their end, Unix seconds), each with its lines, or, given buckets, those
-// lines per latency bucket. lines is what it says a window holds
+// lines per latency bucket. lines is how many it says each minute holds
 // (estimateLines). fail makes every call a 500.
 type fakeRecordedProm struct {
 	unrecorded func(minute int64) bool
@@ -142,12 +142,12 @@ func (f *fakeRecordedProm) start(t *testing.T) string {
 		end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
 		step, _ := strconv.ParseInt(q.Get("step"), 10, 64)
 		if strings.Contains(query, "scalar(") {
-			_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[[%d,"%g"]]}]}}`, end, f.lines)
+			_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[[%d,"%g"]]}]}}`, end, f.lines*float64(rangeSeconds(query)/60))
 			return
 		}
 		span := rangeSeconds(query)
 		perMinute := map[string]float64{"": float64(len(lineOffsets))}
-		if strings.Contains(query, recordedLatencySeries) {
+		if strings.Contains(query, recordedLatencySeries) || strings.Contains(query, recordedHostLatencySeries) {
 			perMinute = f.buckets
 			if perMinute == nil {
 				perMinute = map[string]float64{latencyBucket(lineLatency): float64(len(lineOffsets))}
@@ -414,6 +414,7 @@ func TestRecordedReadAnswersWhatLokiDoes(t *testing.T) {
 		default:
 			req.Metric, req.LatencyBuckets = MetricHTTPLatency, true
 		}
+		req.GroupBy = []string{"", groupByStatus, groupByHost, groupByStatusHost}[rng.IntN(4)]
 		var pattern string
 		var unrecorded func(int64) bool
 		span := end.Unix() - start.Unix()
@@ -456,8 +457,7 @@ func TestRecordedReadsThatStayOnLoki(t *testing.T) {
 	cases := map[string]func(*RequestMetricsRequest){
 		"host filter":       func(r *RequestMetricsRequest) { r.Hosts = []string{"web.example.com"} },
 		"path filter":       func(r *RequestMetricsRequest) { r.Paths = []string{"/api/*"} },
-		"host breakdown":    func(r *RequestMetricsRequest) { r.GroupBy = "host" },
-		"status and host":   func(r *RequestMetricsRequest) { r.GroupBy = groupByStatusHost },
+		"a host's path":     func(r *RequestMetricsRequest) { r.GroupBy, r.Paths = groupByHost, []string{"/api/*"} },
 		"latency by method": func(r *RequestMetricsRequest) { r.Metric, r.GroupBy = MetricHTTPLatency, "method" },
 		"sub-minute step":   func(r *RequestMetricsRequest) { r.Resolution = 30 * time.Second },
 		"off-minute step":   func(r *RequestMetricsRequest) { r.Resolution = 90 * time.Second },
