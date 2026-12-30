@@ -8,11 +8,12 @@
 # codes below that mention "the pre-build check" describe that history.
 #
 # "Deploy-triggering" = any change under the production-input path filter,
-# EXCLUDING the ten generated image-digest fields (in four files; bex.yaml
+# EXCLUDING the eleven generated image-digest fields (in four files; bex.yaml
 # carries the operator's, both SNI proxies', the static server's, the hand-off
-# agent's and the agent image's pins, w6/m470, w37/m1136, ADR134, w33/m1199) — a preceding
-# run's [skip ci] digest write-back is NOT a supersession. Match .github/deploy-paths,
-# including its CLI exclusion: CLI-only commits are not deployable.
+# agent's, the shared-filesystems agent's and the agent image's pins, w6/m470,
+# w37/m1136, ADR134, ADR104, w33/m1199) — a preceding run's [skip ci] digest
+# write-back is NOT a supersession. Match .github/deploy-paths, including its
+# CLI exclusion: CLI-only commits are not deployable.
 #
 # Newer commits are split in two. MANIFESTS — what Argo CD syncs from main
 # (deploy/gitops, deploy/opensandbox, lego/operator/config) plus the workflow —
@@ -111,9 +112,9 @@ import sys
 
 revisions = sys.argv[1:]
 # Each file's generated fields, each matched exactly once. bex.yaml carries
-# six: the operator's pin and each SNI proxy's own (w6/m470), the static
-# server's (w37/m1136), the hand-off agent's (ADR134 D3) and the agent image's
-# (w33/m1199).
+# seven: the operator's pin and each SNI proxy's own (w6/m470), the static
+# server's (w37/m1136), the hand-off agent's (ADR134 D3), the
+# shared-filesystems agent's (ADR104) and the agent image's (w33/m1199).
 generated = {
     "deploy/gitops/base/bex.yaml": (
         r"(?m)^(\s+- controller=[^@\n]+@sha256:)[0-9a-f]{64}$",
@@ -121,6 +122,7 @@ generated = {
         r"(?m)^(\s+- pg-sni-proxy=[^@\n]+@sha256:)[0-9a-f]{64}$",
         r"(?m)^(\s+- static-server=[^@\n]+@sha256:)[0-9a-f]{64}$",
         r"(?m)^(\s+- apiserver-handoff=[^@\n]+@sha256:)[0-9a-f]{64}$",
+        r"(?m)^(\s+- sfs-agent=[^@\n]+@sha256:)[0-9a-f]{64}$",
         r"(?m)^(\s+- agent-image=[^@\n]+@sha256:)[0-9a-f]{64}$",
     ),
     "deploy/gitops/base/dashboard.yaml": (

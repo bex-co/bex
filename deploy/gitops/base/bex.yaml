@@ -33,7 +33,7 @@
 # lego/operator/config/agent-image copies the pin to bex-api.
 #
 # Keep each pin on one line in this exact `name=image@sha256:` shape: deploy.yml
-# and scripts/ops/deploy-superseded.sh match all six generated fields here.
+# and scripts/ops/deploy-superseded.sh match all seven generated fields here.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -54,6 +54,7 @@ spec:
         - pg-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:9306afccc3dc2a0d20c55739598bcf845e4729bb67c809a27528978e800d6884
         - static-server=ghcr.io/bex-co/bex-operator@sha256:6a7f028a0cfbbd35243711482eeb476721d1a5a1a3a561244ed010838b1e2f7a
         - apiserver-handoff=ghcr.io/bex-co/bex-operator@sha256:e96b1548b1ccfa0a3f834d71a697703fc77de4dc23ad54634417ab31d7eac498
+        - sfs-agent=ghcr.io/bex-co/bex-operator@sha256:6a7f028a0cfbbd35243711482eeb476721d1a5a1a3a561244ed010838b1e2f7a
         - agent-image=ghcr.io/bex-co/bex-agent-sandbox@sha256:cb951030e2eb22c1e45d317baf92316863f915441a3990313562e9753e9e6a20
   destination:
     server: https://kubernetes.default.svc

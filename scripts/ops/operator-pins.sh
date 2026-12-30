@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
-# The bex operator's five GitOps image pins in deploy/gitops/base/bex.yaml
+# The bex operator's six GitOps image pins in deploy/gitops/base/bex.yaml
 # (w6/m470, docs/ADR021-keyvalue-management.md § 10; w37/m1136), for
 # deploy.yml.
 #
 #   operator-pins.sh write <bex.yaml> <image> <digest>
 #       Pins controller= to <digest>, as every deploy did. Each held pin, the
 #       SNI proxies' (kv-sni-proxy=, pg-sni-proxy=), the static server's
-#       (static-server=) and the control-plane hand-off agent's
-#       (apiserver-handoff=), stays where it is while $PROXY_PIN (a built
-#       lego/operator/cmd/proxy-pin) finds its binary (/kv-sni-proxy,
-#       /pg-sni-proxy, /staticserver, /apiserver-handoff) byte-identical in
-#       <digest> for linux/amd64, production's platform, so a deploy that
-#       leaves its code alone rolls none of its pods: no proxy closes an
-#       external connection, the static server keeps its caches, and a deploy
-#       adds no image to the control-plane nodes (ADR134 D3). Any doubt moves
-#       the pin to <digest>, which every deploy did before: $PROXY_PIN unset,
-#       failing, or answering anything but one of the two digests. Only a pin
-#       line that is missing or repeated fails, since the write-back would
-#       target the wrong shape. Appends OPERATOR_IMAGE=, KV_SNI_PROXY_IMAGE=,
-#       PG_SNI_PROXY_IMAGE=, STATIC_SERVER_IMAGE= and
-#       APISERVER_HANDOFF_IMAGE= (image@digest) to $GITHUB_ENV when it is set.
+#       (static-server=), the control-plane hand-off agent's
+#       (apiserver-handoff=) and the shared-filesystems agent's (sfs-agent=),
+#       stays where it is while $PROXY_PIN (a built lego/operator/cmd/proxy-pin)
+#       finds its binary (/kv-sni-proxy, /pg-sni-proxy, /staticserver,
+#       /apiserver-handoff, /sfs-agent) byte-identical in <digest> for
+#       linux/amd64, production's platform, so a deploy that leaves its code
+#       alone rolls no pod that runs the pin: no proxy closes an external
+#       connection, the static server keeps its caches, and a deploy adds no
+#       image to the control-plane nodes (ADR134 D3). Any doubt moves the pin
+#       to <digest>, which every deploy did before: $PROXY_PIN unset, failing,
+#       or answering anything but one of the two digests. Only a pin line that
+#       is missing or repeated fails, since the write-back would target the
+#       wrong shape. Appends OPERATOR_IMAGE=, KV_SNI_PROXY_IMAGE=,
+#       PG_SNI_PROXY_IMAGE=, STATIC_SERVER_IMAGE=, APISERVER_HANDOFF_IMAGE=
+#       and SFS_AGENT_IMAGE= (image@digest) to $GITHUB_ENV when it is set.
 #
 #   operator-pins.sh operator | api | ssh-gateway | dashboard
 #       Waits until the Deployment's template carries the image the write-back
@@ -70,7 +71,7 @@ lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
 # shellcheck source=lib/start-inputs.sh
 . "$lib/start-inputs.sh"
 # The pins the write-back holds while their binary is unchanged.
-held=(kv-sni-proxy pg-sni-proxy static-server apiserver-handoff)
+held=(kv-sni-proxy pg-sni-proxy static-server apiserver-handoff sfs-agent)
 
 die() {
   echo "operator-pins: $*" >&2

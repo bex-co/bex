@@ -929,9 +929,10 @@ jobs:
       # @sha256 digests docker just pushed, and commit them back to main. Argo then deploys
       # a content-addressed, immutable reference — no more :latest in the running spec.
       # `[skip ci]` keeps this commit from re-triggering deploy.yml (it touches deploy/gitops/**).
-      # The two SNI proxy pins in bex.yaml, the static server's (w37/m1136) and the
-      # control-plane hand-off agent's (ADR134 D3) are held while their binary is
-      # unchanged (scripts/ops/operator-pins.sh, w6/m470):
+      # The two SNI proxy pins in bex.yaml, the static server's (w37/m1136), the
+      # control-plane hand-off agent's (ADR134 D3) and the shared-filesystems
+      # agent's (ADR104) are held while their binary is unchanged
+      # (scripts/ops/operator-pins.sh, w6/m470):
       # a held image runs the same bytes, any doubt moves the pin, and the waits below
       # expect whichever digest was pinned.
       - name: pin image digests in GitOps (write-back)
@@ -971,10 +972,11 @@ jobs:
           import sys
 
           revisions = sys.argv[1:]
-          # bex.yaml carries six generated digests: the operator's, the two
+          # bex.yaml carries seven generated digests: the operator's, the two
           # SNI proxies' own pins (w6/m470), the static server's (w37/m1136),
-          # the hand-off agent's (ADR134 D3) and the agent image's (w33/m1199),
-          # each matched exactly once.
+          # the hand-off agent's (ADR134 D3), the shared-filesystems agent's
+          # (ADR104) and the agent image's (w33/m1199), each matched exactly
+          # once.
           generated = {
               "deploy/gitops/base/bex.yaml": (
                   r"(?m)^(\s+- controller=[^@\n]+@sha256:)[0-9a-f]{64}$",
@@ -982,6 +984,7 @@ jobs:
                   r"(?m)^(\s+- pg-sni-proxy=[^@\n]+@sha256:)[0-9a-f]{64}$",
                   r"(?m)^(\s+- static-server=[^@\n]+@sha256:)[0-9a-f]{64}$",
                   r"(?m)^(\s+- apiserver-handoff=[^@\n]+@sha256:)[0-9a-f]{64}$",
+                  r"(?m)^(\s+- sfs-agent=[^@\n]+@sha256:)[0-9a-f]{64}$",
                   r"(?m)^(\s+- agent-image=[^@\n]+@sha256:)[0-9a-f]{64}$",
               ),
               "deploy/gitops/base/dashboard.yaml": (

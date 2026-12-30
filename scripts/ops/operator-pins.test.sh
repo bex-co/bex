@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Unit test for scripts/ops/operator-pins.sh (w6/m470): the write-back keeps an SNI
-# proxy pin, the static server's (w37/m1136) and the control-plane hand-off
-# agent's (ADR134 D3) only when proxy-pin answers
-# that its binary is byte-identical, moves it on every other answer, and the
-# wait expects each DaemonSet's own pinned image. The static-server mode waits
-# for the Deployment's rollout only when its pin moved. The operator mode (w5/196) waits for Argo's rollout of the
+# proxy pin, the static server's (w37/m1136), the control-plane hand-off
+# agent's (ADR134 D3) and the shared-filesystems agent's (ADR104) only when
+# proxy-pin answers that its binary is byte-identical, moves it on every other
+# answer, and the wait expects each DaemonSet's own pinned image. The
+# static-server mode waits for the Deployment's rollout only when its pin
+# moved. The operator mode (w5/196) waits for Argo's rollout of the
 # pinned digest and restarts the operator only when that rollout does not
 # converge or an input it reads at start changed, and so do the api,
 # ssh-gateway and dashboard modes (w33/m1199). A failed wait prints both
@@ -29,7 +30,7 @@ fail() {
 }
 
 # bex.yaml as deploy/gitops/base/bex.yaml carries it.
-manifest() { # <controller ref> <kv digest> <pg digest> <static-server digest> <apiserver-handoff digest>
+manifest() { # <controller ref> <kv digest> <pg digest> <static-server digest> <apiserver-handoff digest> <sfs-agent digest>
   cat <<EOF
 spec:
   source:
@@ -40,13 +41,14 @@ spec:
         - pg-sni-proxy=${IMAGE}@$3
         - static-server=${IMAGE}@$4
         - apiserver-handoff=${IMAGE}@$5
+        - sfs-agent=${IMAGE}@$6
   destination:
     namespace: bex-system
 EOF
 }
 
 # A fake proxy-pin: records its arguments, then answers per -file from
-# $FAKE_ANSWER_<KV|PG|SS|HO> (a digest, "current", "candidate", or "fail").
+# $FAKE_ANSWER_<KV|PG|SS|HO|SA> (a digest, "current", "candidate", or "fail").
 cat >"$tmp/proxy-pin" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_CALLS"
@@ -63,6 +65,7 @@ case "$file" in
   /pg-sni-proxy) answer="$FAKE_ANSWER_PG" ;;
   /staticserver) answer="$FAKE_ANSWER_SS" ;;
   /apiserver-handoff) answer="$FAKE_ANSWER_HO" ;;
+  /sfs-agent) answer="$FAKE_ANSWER_SA" ;;
 esac
 case "$answer" in
   current) echo "kept: $file unchanged" >&2; echo "$current" ;;
@@ -73,16 +76,17 @@ esac
 EOF
 chmod +x "$tmp/proxy-pin"
 
-# write_case <label> <kv answer> <pg answer> <static-server answer> <apiserver-handoff answer>
-#   <want kv digest> <want pg digest> <want static-server digest> <want apiserver-handoff digest> [proxy-pin path]
+# write_case <label> <kv answer> <pg answer> <static-server answer> <apiserver-handoff answer> <sfs-agent answer>
+#   <want kv digest> <want pg digest> <want static-server digest> <want apiserver-handoff digest> <want sfs-agent digest>
+#   [proxy-pin path]
 # Runs the write-back on a fresh bex.yaml pinned to OLD and checks the diff:
 # controller always moves; each held pin lands where it should, and nothing else.
 write_case() {
-  local label="$1" kv="$2" pg="$3" ss="$4" ho="$5" want_kv="$6" want_pg="$7" want_ss="$8" want_ho="$9" pin="${10-$tmp/proxy-pin}"
-  manifest "@$OLD" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml"
-  manifest "@$NEW" "$want_kv" "$want_pg" "$want_ss" "$want_ho" >"$tmp/want.yaml"
+  local label="$1" kv="$2" pg="$3" ss="$4" ho="$5" sa="$6" want_kv="$7" want_pg="$8" want_ss="$9" want_ho="${10}" want_sa="${11}" pin="${12-$tmp/proxy-pin}"
+  manifest "@$OLD" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml"
+  manifest "@$NEW" "$want_kv" "$want_pg" "$want_ss" "$want_ho" "$want_sa" >"$tmp/want.yaml"
   : >"$tmp/env" && : >"$tmp/calls"
-  if ! FAKE_ANSWER_KV="$kv" FAKE_ANSWER_PG="$pg" FAKE_ANSWER_SS="$ss" FAKE_ANSWER_HO="$ho" FAKE_CALLS="$tmp/calls" PROXY_PIN="$pin" GITHUB_ENV="$tmp/env" \
+  if ! FAKE_ANSWER_KV="$kv" FAKE_ANSWER_PG="$pg" FAKE_ANSWER_SS="$ss" FAKE_ANSWER_HO="$ho" FAKE_ANSWER_SA="$sa" FAKE_CALLS="$tmp/calls" PROXY_PIN="$pin" GITHUB_ENV="$tmp/env" \
     "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >"$tmp/out" 2>&1; then
     fail "$label: the write-back failed: $(cat "$tmp/out")"
     return
@@ -96,7 +100,8 @@ write_case() {
 KV_SNI_PROXY_IMAGE=${IMAGE}@${want_kv}
 PG_SNI_PROXY_IMAGE=${IMAGE}@${want_pg}
 STATIC_SERVER_IMAGE=${IMAGE}@${want_ss}
-APISERVER_HANDOFF_IMAGE=${IMAGE}@${want_ho}"
+APISERVER_HANDOFF_IMAGE=${IMAGE}@${want_ho}
+SFS_AGENT_IMAGE=${IMAGE}@${want_sa}"
   if [ "$(cat "$tmp/env")" != "$want_env" ]; then
     fail "$label: GITHUB_ENV is '$(cat "$tmp/env")', want '$want_env'"
     return
@@ -105,30 +110,33 @@ APISERVER_HANDOFF_IMAGE=${IMAGE}@${want_ho}"
 }
 
 third="sha256:$(printf 'c%.0s' {1..64})"
-write_case "every binary identical: only controller= moves" current current current current "$OLD" "$OLD" "$OLD" "$OLD"
-write_case "every binary changed: all five move" candidate candidate candidate candidate "$NEW" "$NEW" "$NEW" "$NEW"
-write_case "only kv-sni-proxy identical: only its pin stays" current candidate candidate candidate "$OLD" "$NEW" "$NEW" "$NEW"
-write_case "only pg-sni-proxy identical: only its pin stays" candidate current candidate candidate "$NEW" "$OLD" "$NEW" "$NEW"
-write_case "only /staticserver identical: only static-server= stays" candidate candidate current candidate "$NEW" "$NEW" "$OLD" "$NEW"
-write_case "only /apiserver-handoff identical: only apiserver-handoff= stays" candidate candidate candidate current "$NEW" "$NEW" "$NEW" "$OLD"
-write_case "only /staticserver changed: static-server= moves alone" current current candidate current "$OLD" "$OLD" "$NEW" "$OLD"
-write_case "proxy-pin fails: all five move" fail fail fail fail "$NEW" "$NEW" "$NEW" "$NEW"
-write_case "proxy-pin fails for /staticserver only: only static-server= moves" current current fail current "$OLD" "$OLD" "$NEW" "$OLD"
-write_case "proxy-pin answers a third digest: all five move" "$third" "$third" "$third" "$third" "$NEW" "$NEW" "$NEW" "$NEW"
-write_case "proxy-pin answers garbage: all five move" "not a digest" "" "garbage" "garbage" "$NEW" "$NEW" "$NEW" "$NEW"
-write_case "no proxy-pin (it did not build): all five move" current current current current "$NEW" "$NEW" "$NEW" "$NEW" ""
-write_case "a proxy-pin path that does not exist: all five move" current current current current "$NEW" "$NEW" "$NEW" "$NEW" "$tmp/missing"
+write_case "every binary identical: only controller= moves" current current current current current "$OLD" "$OLD" "$OLD" "$OLD" "$OLD"
+write_case "every binary changed: all six move" candidate candidate candidate candidate candidate "$NEW" "$NEW" "$NEW" "$NEW" "$NEW"
+write_case "only kv-sni-proxy identical: only its pin stays" current candidate candidate candidate candidate "$OLD" "$NEW" "$NEW" "$NEW" "$NEW"
+write_case "only pg-sni-proxy identical: only its pin stays" candidate current candidate candidate candidate "$NEW" "$OLD" "$NEW" "$NEW" "$NEW"
+write_case "only /staticserver identical: only static-server= stays" candidate candidate current candidate candidate "$NEW" "$NEW" "$OLD" "$NEW" "$NEW"
+write_case "only /apiserver-handoff identical: only apiserver-handoff= stays" candidate candidate candidate current candidate "$NEW" "$NEW" "$NEW" "$OLD" "$NEW"
+write_case "only /sfs-agent identical: only sfs-agent= stays" candidate candidate candidate candidate current "$NEW" "$NEW" "$NEW" "$NEW" "$OLD"
+write_case "only /staticserver changed: static-server= moves alone" current current candidate current current "$OLD" "$OLD" "$NEW" "$OLD" "$OLD"
+write_case "only /sfs-agent changed: sfs-agent= moves alone" current current current current candidate "$OLD" "$OLD" "$OLD" "$OLD" "$NEW"
+write_case "proxy-pin fails: all six move" fail fail fail fail fail "$NEW" "$NEW" "$NEW" "$NEW" "$NEW"
+write_case "proxy-pin fails for /staticserver only: only static-server= moves" current current fail current current "$OLD" "$OLD" "$NEW" "$OLD" "$OLD"
+write_case "proxy-pin answers a third digest: all six move" "$third" "$third" "$third" "$third" "$third" "$NEW" "$NEW" "$NEW" "$NEW" "$NEW"
+write_case "proxy-pin answers garbage: all six move" "not a digest" "" "garbage" "garbage" "garbage" "$NEW" "$NEW" "$NEW" "$NEW" "$NEW"
+write_case "no proxy-pin (it did not build): all six move" current current current current current "$NEW" "$NEW" "$NEW" "$NEW" "$NEW" ""
+write_case "a proxy-pin path that does not exist: all six move" current current current current current "$NEW" "$NEW" "$NEW" "$NEW" "$NEW" "$tmp/missing"
 
 # proxy-pin compares production's platform for each pin's own file, the
 # current pin against the new digest: the static server's is /staticserver,
 # as lego/Dockerfile names it, not /static-server.
-manifest "@$OLD" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml" && : >"$tmp/calls"
-FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_ANSWER_HO=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
+manifest "@$OLD" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml" && : >"$tmp/calls"
+FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_ANSWER_HO=current FAKE_ANSWER_SA=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
   "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >/dev/null 2>&1
 want_calls="-image $IMAGE -current $OLD -candidate $NEW -file /kv-sni-proxy -platform linux/amd64
 -image $IMAGE -current $OLD -candidate $NEW -file /pg-sni-proxy -platform linux/amd64
 -image $IMAGE -current $OLD -candidate $NEW -file /staticserver -platform linux/amd64
--image $IMAGE -current $OLD -candidate $NEW -file /apiserver-handoff -platform linux/amd64"
+-image $IMAGE -current $OLD -candidate $NEW -file /apiserver-handoff -platform linux/amd64
+-image $IMAGE -current $OLD -candidate $NEW -file /sfs-agent -platform linux/amd64"
 if [ "$(cat "$tmp/calls")" = "$want_calls" ]; then
   echo "ok: proxy-pin compares each pin's file for linux/amd64"
 else
@@ -136,7 +144,7 @@ else
 fi
 
 # A re-run whose pins are already the new digest reads nothing.
-manifest "@$NEW" "$NEW" "$NEW" "$NEW" "$NEW" >"$tmp/bex.yaml" && cp "$tmp/bex.yaml" "$tmp/want.yaml" && : >"$tmp/calls"
+manifest "@$NEW" "$NEW" "$NEW" "$NEW" "$NEW" "$NEW" >"$tmp/bex.yaml" && cp "$tmp/bex.yaml" "$tmp/want.yaml" && : >"$tmp/calls"
 if FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >/dev/null 2>&1 &&
   diff -q "$tmp/want.yaml" "$tmp/bex.yaml" >/dev/null && [ ! -s "$tmp/calls" ]; then
   echo "ok: pins already on the new digest stay, with no comparison"
@@ -145,9 +153,9 @@ else
 fi
 
 # The bootstrap controller tag (w1/m7 t002) still pins.
-manifest ":latest" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml"
-manifest "@$NEW" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/want.yaml"
-if FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_ANSWER_HO=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
+manifest ":latest" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml"
+manifest "@$NEW" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/want.yaml"
+if FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_ANSWER_HO=current FAKE_ANSWER_SA=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
   "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >/dev/null 2>&1 && diff -q "$tmp/want.yaml" "$tmp/bex.yaml" >/dev/null; then
   echo "ok: a bootstrap controller tag pins to the digest"
 else
@@ -157,14 +165,14 @@ fi
 # Shapes the write-back cannot pin fail the step instead of pinning the wrong line.
 refuse() { # <label> <bex.yaml content> [digest]
   printf '%s\n' "$2" >"$tmp/bex.yaml"
-  if FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_ANSWER_HO=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
+  if FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_ANSWER_HO=current FAKE_ANSWER_SA=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
     "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "${3:-$NEW}" >"$tmp/out" 2>&1; then
     fail "$1: the write-back succeeded"
   else
     echo "ok: $1 fails"
   fi
 }
-pinned="$(manifest "@$OLD" "$OLD" "$OLD" "$OLD" "$OLD")"
+pinned="$(manifest "@$OLD" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD")"
 refuse "a missing kv-sni-proxy pin" "$(grep -v kv-sni-proxy <<<"$pinned")"
 refuse "a repeated pg-sni-proxy pin" "$pinned
         - pg-sni-proxy=${IMAGE}@${OLD}"
@@ -175,6 +183,7 @@ refuse "a repeated static-server pin" "$pinned
         - static-server=${IMAGE}@${NEW}"
 refuse "a static-server pin held by tag" "$(sed "s#static-server=${IMAGE}@${OLD}#static-server=${IMAGE}:latest#" <<<"$pinned")"
 refuse "a missing apiserver-handoff pin" "$(grep -v apiserver-handoff= <<<"$pinned")"
+refuse "a missing sfs-agent pin" "$(grep -v sfs-agent= <<<"$pinned")"
 refuse "a missing controller pin" "$(grep -v controller= <<<"$pinned")"
 refuse "an invalid build digest" "$pinned" "sha256:abc"
 

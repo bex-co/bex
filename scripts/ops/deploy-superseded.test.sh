@@ -28,11 +28,12 @@ seed() { # create a file at $1 with content $2, committing under a fresh dir tre
 # Base commit carries one file in a filtered path; push it as origin/main.
 seed lego/app/main.go "package app // v1" "base"
 seed lego/cli/main.go "package main // CLI v1" "base CLI"
-# bex.yaml carries six generated pins (w6/m470, w37/m1136, ADR134, w33/m1199):
-# <controller> <kv> <pg> <static-server> [agent image] [hand-off agent] digit.
+# bex.yaml carries seven generated pins (w6/m470, w37/m1136, ADR134, ADR104,
+# w33/m1199): <controller> <kv> <pg> <static-server> [agent image]
+# [hand-off agent] [shared-filesystems agent] digit.
 bex_yaml() {
-  printf 'images:\n  - controller=ghcr.io/x@sha256:%s\n  - kv-sni-proxy=ghcr.io/x@sha256:%s\n  - pg-sni-proxy=ghcr.io/x@sha256:%s\n  - static-server=ghcr.io/x@sha256:%s\n  - apiserver-handoff=ghcr.io/x@sha256:%s\n  - agent-image=ghcr.io/bex-co/bex-agent-sandbox@sha256:%s' \
-    "$(printf "$1%.0s" {1..64})" "$(printf "$2%.0s" {1..64})" "$(printf "$3%.0s" {1..64})" "$(printf "$4%.0s" {1..64})" "$(printf "${6:-a}%.0s" {1..64})" "$(printf "${5:-a}%.0s" {1..64})"
+  printf 'images:\n  - controller=ghcr.io/x@sha256:%s\n  - kv-sni-proxy=ghcr.io/x@sha256:%s\n  - pg-sni-proxy=ghcr.io/x@sha256:%s\n  - static-server=ghcr.io/x@sha256:%s\n  - apiserver-handoff=ghcr.io/x@sha256:%s\n  - sfs-agent=ghcr.io/x@sha256:%s\n  - agent-image=ghcr.io/bex-co/bex-agent-sandbox@sha256:%s' \
+    "$(printf "$1%.0s" {1..64})" "$(printf "$2%.0s" {1..64})" "$(printf "$3%.0s" {1..64})" "$(printf "$4%.0s" {1..64})" "$(printf "${6:-a}%.0s" {1..64})" "$(printf "${7:-a}%.0s" {1..64})" "$(printf "${5:-a}%.0s" {1..64})"
 }
 seed deploy/gitops/base/bex.yaml "$(bex_yaml a a a a)" "base bex.yaml"
 seed deploy/gitops/base/dashboard.yaml $'images:\n  - dashboard=ghcr.io/x@sha256:'"$(printf 'a%.0s' {1..64})" "base dashboard.yaml"
@@ -135,6 +136,11 @@ run_case "controller pin moved, apiserver-handoff pin held (excluded)" 1 advance
 run_case "the apiserver-handoff pin moved alone (excluded)" 1 advance deploy/gitops/base/bex.yaml "$(bex_yaml a a a a a b)"
 run_case "apiserver-handoff pin removed is a reshape" 0 advance deploy/gitops/base/bex.yaml \
   "$(bex_yaml a a a a | grep -v apiserver-handoff)"
+# ADR104: and one that holds the shared-filesystems agent's pin, or moves it alone.
+run_case "controller pin moved, sfs-agent pin held (excluded)" 1 advance deploy/gitops/base/bex.yaml "$(bex_yaml b b b b b b a)"
+run_case "the sfs-agent pin moved alone (excluded)" 1 advance deploy/gitops/base/bex.yaml "$(bex_yaml a a a a a a b)"
+run_case "sfs-agent pin removed is a reshape" 0 advance deploy/gitops/base/bex.yaml \
+  "$(bex_yaml a a a a | grep -v sfs-agent)"
 # w33/m1199: the agent image is pinned beside them.
 run_case "the agent image's pin moved with the others (excluded)" 1 advance deploy/gitops/base/bex.yaml "$(bex_yaml b b b b b)"
 run_case "the agent image's pin moved alone (excluded)" 1 advance deploy/gitops/base/bex.yaml "$(bex_yaml a a a a b)"
@@ -155,7 +161,7 @@ run_case "static-server pin removed is a reshape" 0 advance deploy/gitops/base/b
 run_case "static-server pin repeated is a reshape" 0 advance deploy/gitops/base/bex.yaml \
   "$(bex_yaml a a a a; printf '\n  - static-server=ghcr.io/x@sha256:%s' "$(printf 'c%.0s' {1..64})")"
 # Anything else in bex.yaml is an ordinary manifest change, pinned like one (w4/465).
-run_case "bex.yaml drift beyond its six digests" 4 advance deploy/gitops/base/bex.yaml \
+run_case "bex.yaml drift beyond its seven digests" 4 advance deploy/gitops/base/bex.yaml \
   "$(bex_yaml b a a a; printf '\nsyncPolicy: {}')"
 # the patched controller's and image-committer's generated digest write-backs are excluded too
 run_case "generated controller digest only (excluded)" 1 advance \
@@ -178,8 +184,8 @@ pin() { # the write-back's commit pinning producer $1, on top of origin/main
   git fetch -q origin main && git reset -q --hard origin/main
   local digest
   digest="$(printf '%s' "$1" | sha256sum | cut -c1-64)"
-  printf 'images:\n  - controller=ghcr.io/x@sha256:%s\n  - kv-sni-proxy=ghcr.io/x@sha256:%s\n  - pg-sni-proxy=ghcr.io/x@sha256:%s\n  - static-server=ghcr.io/x@sha256:%s\n  - apiserver-handoff=ghcr.io/x@sha256:%s\n  - agent-image=ghcr.io/bex-co/bex-agent-sandbox@sha256:%s\n' \
-    "$digest" "$digest" "$digest" "$digest" "$digest" "$digest" >deploy/gitops/base/bex.yaml
+  printf 'images:\n  - controller=ghcr.io/x@sha256:%s\n  - kv-sni-proxy=ghcr.io/x@sha256:%s\n  - pg-sni-proxy=ghcr.io/x@sha256:%s\n  - static-server=ghcr.io/x@sha256:%s\n  - apiserver-handoff=ghcr.io/x@sha256:%s\n  - sfs-agent=ghcr.io/x@sha256:%s\n  - agent-image=ghcr.io/bex-co/bex-agent-sandbox@sha256:%s\n' \
+    "$digest" "$digest" "$digest" "$digest" "$digest" "$digest" "$digest" >deploy/gitops/base/bex.yaml
   git add -A && git commit -qm "chore(deploy): pin platform images to ${1::12} [skip ci]"
   git push -q origin main
 }
