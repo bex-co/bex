@@ -55,6 +55,7 @@ import {
   ServiceSourcePicker,
   type SourceTab,
 } from "@/features/services/components/service-source-picker";
+import { useRepoField } from "@/features/services/hooks/use-repo-field";
 import { useServices } from "@/features/services/hooks/use-services";
 import { useSourceBranchAndFolder } from "@/features/services/hooks/use-source-branch";
 import { buildFilterPatternError } from "@/features/services/lib/build-settings-validation";
@@ -81,7 +82,6 @@ import {
   isGitCreateTab,
   isLinkableServiceType,
   suggestBuildSourceName,
-  type BuildSourceCreateTab,
   type CreateBuildSourceFormState,
 } from "@/features/build-sources/lib/create-build-source-input";
 
@@ -91,17 +91,32 @@ export interface CreateBuildSourcePageProps {
   initialProjectId?: string;
 }
 
-/** The form's own state, without what follows its source (useSourceBranchAndFolder). */
-type FormFields = Omit<CreateBuildSourceFormState, "branch" | "rootDir">;
+/** What the Build Source is made from. */
+type SourceFields = Pick<
+  CreateBuildSourceFormState,
+  "tab" | "selectedRepo" | "gitUrl" | "imageUrl" | "imageRegistryCredentialId"
+>;
+
+/** The fields below it, without the two a link can name (useSourceBranchAndFolder). */
+interface FormFields extends Omit<
+  CreateBuildSourceFormState,
+  keyof SourceFields | "branch" | "rootDir" | "name"
+> {
+  /** As typed; null while the form suggests one. */
+  name: string | null;
+}
+
+const NO_SOURCE: SourceFields = {
+  tab: "github",
+  selectedRepo: null,
+  gitUrl: "",
+  imageUrl: "",
+  imageRegistryCredentialId: "",
+};
 
 function initialFormFields(initialProjectId?: string): FormFields {
   return {
-    tab: "github",
-    selectedRepo: null,
-    gitUrl: "",
-    imageUrl: "",
-    imageRegistryCredentialId: "",
-    name: "",
+    name: null,
     projectId: initialProjectId ?? null,
     runtime: "node",
     buildCommand: "",
@@ -115,6 +130,12 @@ function initialFormFields(initialProjectId?: string): FormFields {
     envGroupIds: [],
     serviceIds: [],
   };
+}
+
+/** What the chosen source names itself, for the form to suggest. */
+function sourceName(source: SourceFields): string {
+  if (source.tab === "github") return source.selectedRepo?.fullName ?? "";
+  return source.tab === "git" ? source.gitUrl : source.imageUrl;
 }
 
 export function CreateBuildSourcePage({
@@ -149,13 +170,19 @@ export function CreateBuildSourcePage({
     clearPartiallyLinked,
   } = useCreateBuildSource();
 
-  const [fields, setFields] = useState(() =>
-    initialFormFields(initialProjectId),
-  );
+  const [source, setSourceFields] = useState(NO_SOURCE);
+  const [start] = useState(() => initialFormFields(initialProjectId));
+  // Another repository starts the form afresh, as Render's does (w3-routine/332).
+  const { value: fields, update } = useRepoField(source, { start });
   const { branch, setBranch, rootDir, setRootDir, fillFromPage } =
-    useSourceBranchAndFolder(fields);
-  const form: CreateBuildSourceFormState = { ...fields, branch, rootDir };
-  const [nameTouched, setNameTouched] = useState(false);
+    useSourceBranchAndFolder(source);
+  const form: CreateBuildSourceFormState = {
+    ...source,
+    ...fields,
+    branch,
+    rootDir,
+    name: fields.name ?? suggestBuildSourceName(sourceName(source)),
+  };
   const [editingSource, setEditingSource] = useState(false);
 
   const isGit = isGitCreateTab(form.tab);
@@ -201,24 +228,24 @@ export function CreateBuildSourcePage({
   );
 
   function patch(
-    update: Partial<FormFields> | ((prev: FormFields) => Partial<FormFields>),
+    next: Partial<FormFields> | ((prev: FormFields) => Partial<FormFields>),
   ) {
-    setFields((prev) => ({
+    update((prev) => ({
       ...prev,
-      ...(typeof update === "function" ? update(prev) : update),
+      ...(typeof next === "function" ? next(prev) : next),
     }));
   }
 
-  function maybeAutofillName(candidate: string) {
-    if (nameTouched) return;
-    const suggested = suggestBuildSourceName(candidate);
-    if (suggested) patch({ name: suggested });
+  function setSource(next: Partial<SourceFields>) {
+    // Another source brings its own name.
+    clearNameTaken();
+    setSourceFields((prev) => ({ ...prev, ...next }));
   }
 
   function handleTabChange(nextTab: SourceTab) {
     if (nextTab === "build-source") return;
     clearPartiallyLinked();
-    patch({ tab: nextTab as BuildSourceCreateTab });
+    setSource({ tab: nextTab });
   }
 
   function toggleEnvGroup(id: string) {
@@ -419,25 +446,18 @@ export function CreateBuildSourcePage({
                   onTabChange={handleTabChange}
                   selectedRepo={form.selectedRepo}
                   onSelectRepo={(selectedRepo) => {
-                    patch({ selectedRepo });
-                    maybeAutofillName(selectedRepo.fullName);
+                    setSource({ selectedRepo });
                     setEditingSource(false);
                   }}
                   gitUrl={form.gitUrl}
-                  onGitUrlChange={(gitUrl) => {
-                    patch({ gitUrl });
-                    maybeAutofillName(gitUrl);
-                  }}
+                  onGitUrlChange={(gitUrl) => setSource({ gitUrl })}
                   onGitHubPage={fillFromPage}
                   image={{
                     value: form.imageUrl,
-                    onChange: (imageUrl) => {
-                      patch({ imageUrl });
-                      maybeAutofillName(imageUrl);
-                    },
+                    onChange: (imageUrl) => setSource({ imageUrl }),
                     registryCredentialId: form.imageRegistryCredentialId,
                     onRegistryCredentialChange: (imageRegistryCredentialId) =>
-                      patch({ imageRegistryCredentialId }),
+                      setSource({ imageRegistryCredentialId }),
                   }}
                 />
               )}
@@ -455,7 +475,6 @@ export function CreateBuildSourcePage({
                 id="bds-name"
                 value={form.name}
                 onChange={(event) => {
-                  setNameTouched(true);
                   clearNameTaken();
                   patch({ name: event.target.value });
                 }}

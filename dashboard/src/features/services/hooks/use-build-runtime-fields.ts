@@ -1,12 +1,37 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback } from "react";
+import {
+  useRepoField,
+  type FormSource,
+} from "@/features/services/hooks/use-repo-field";
 import {
   RUNTIME_COMMANDS,
   type GitRuntime,
 } from "@/features/services/lib/runtime";
 
+interface BuildFields {
+  runtime: GitRuntime;
+  buildCommand: string;
+  startCommand: string;
+  dockerfilePath: string;
+}
+
+/** What a runtime starts its build fields with. */
+function buildFieldsFor(runtime: GitRuntime): BuildFields {
+  const { build, start } =
+    runtime === "docker" ? { build: "", start: "" } : RUNTIME_COMMANDS[runtime];
+  return {
+    runtime,
+    buildCommand: build,
+    startCommand: start,
+    dockerfilePath: "",
+  };
+}
+
+const START = buildFieldsFor("node");
+
 /**
- * The four coupled build fields on the create-service form, and the one rule
- * that binds them.
+ * The four coupled build fields on the create-service form, kept with their
+ * repository, and the one rule that binds them.
  *
  * Changing the runtime rewrites its siblings in the same commit: a Dockerfile
  * build has no build/start command, and a native runtime has no Dockerfile
@@ -16,69 +41,25 @@ import {
  * initialize these fields only until the user edits any of them; later probe
  * results must preserve that explicit configuration.
  */
-export function useBuildRuntimeFields() {
-  const [runtime, setRuntimeValue] = useState<GitRuntime>("node");
-  const [buildCommand, setBuildCommandValue] = useState(
-    RUNTIME_COMMANDS.node.build,
-  );
-  const [startCommand, setStartCommandValue] = useState(
-    RUNTIME_COMMANDS.node.start,
-  );
-  const [dockerfilePath, setDockerfilePathValue] = useState("");
-  const buildFieldsWereEdited = useRef(false);
+export function useBuildRuntimeFields(source: FormSource) {
+  const { value, update, fill } = useRepoField(source, { start: START });
 
-  const applyRuntime = useCallback((next: GitRuntime) => {
-    setRuntimeValue(next);
-    if (next === "docker") {
-      setBuildCommandValue("");
-      setStartCommandValue("");
-      return;
-    }
-    setDockerfilePathValue("");
-    setBuildCommandValue(RUNTIME_COMMANDS[next].build);
-    setStartCommandValue(RUNTIME_COMMANDS[next].start);
-  }, []);
-
-  const setRuntime = useCallback(
-    (next: GitRuntime) => {
-      buildFieldsWereEdited.current = true;
-      applyRuntime(next);
-    },
-    [applyRuntime],
-  );
-
-  const setBuildCommand = useCallback((next: string) => {
-    buildFieldsWereEdited.current = true;
-    setBuildCommandValue(next);
-  }, []);
-
-  const setStartCommand = useCallback((next: string) => {
-    buildFieldsWereEdited.current = true;
-    setStartCommandValue(next);
-  }, []);
-
-  const setDockerfilePath = useCallback((next: string) => {
-    buildFieldsWereEdited.current = true;
-    setDockerfilePathValue(next);
-  }, []);
-
-  const setDetectedRuntime = useCallback(
-    (next: GitRuntime) => {
-      if (buildFieldsWereEdited.current) return;
-      applyRuntime(next);
-    },
-    [applyRuntime],
+  /** The runtime a picked GitHub repository was read to have. */
+  const fillRuntime = useCallback(
+    (repo: string, runtime: GitRuntime) =>
+      fill(repo, buildFieldsFor(runtime), "github"),
+    [fill],
   );
 
   return {
-    runtime,
-    setRuntime,
-    setDetectedRuntime,
-    buildCommand,
-    setBuildCommand,
-    startCommand,
-    setStartCommand,
-    dockerfilePath,
-    setDockerfilePath,
+    ...value,
+    fillRuntime,
+    setRuntime: (runtime: GitRuntime) => update(() => buildFieldsFor(runtime)),
+    setBuildCommand: (buildCommand: string) =>
+      update((fields) => ({ ...fields, buildCommand })),
+    setStartCommand: (startCommand: string) =>
+      update((fields) => ({ ...fields, startCommand })),
+    setDockerfilePath: (dockerfilePath: string) =>
+      update((fields) => ({ ...fields, dockerfilePath })),
   };
 }

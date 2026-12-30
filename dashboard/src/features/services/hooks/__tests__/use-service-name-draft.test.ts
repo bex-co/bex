@@ -80,17 +80,27 @@ describe("useServiceNameDraft", () => {
     expect(result.current.name).toBe("worker");
   });
 
-  it("keeps a typed name across source changes until it is cleared", () => {
+  it("keeps a typed name while its repository stays, until it is cleared", () => {
+    const git = (gitUrl: string): Source => ({ ...EMPTY, tab: "git", gitUrl });
+    const { result, rerender } = renderDraft(git("https://example.com/a/docs"));
+    act(() => result.current.editName("my-docs"));
+    rerender(git("https://example.com/a/docs.git"));
+    expect(result.current.name).toBe("my-docs");
+
+    // Clearing a typed name hands the field back to the current source.
+    act(() => result.current.editName(""));
+    expect(result.current.name).toBe("docs");
+  });
+
+  // w3-routine/332: Render's form starts afresh for another repository, its
+  // Name included.
+  it("fills in another repository's name over a typed one", () => {
     const { result, rerender } = renderDraft({
       ...EMPTY,
       selectedRepo: repo("acme/web-frontend"),
     });
     act(() => result.current.editName("my-web"));
     rerender({ ...EMPTY, selectedRepo: repo("acme/api-service") });
-    expect(result.current.name).toBe("my-web");
-
-    // Clearing a typed name hands the field back to the current source.
-    act(() => result.current.editName(""));
     expect(result.current.name).toBe("api-service");
   });
 

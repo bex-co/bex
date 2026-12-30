@@ -416,6 +416,69 @@ describe("CreateBuildSourcePage", () => {
     );
   });
 
+  // w3-routine/332: these stayed for the next repository, which was then built
+  // with the last one's Dockerfile Path and variables.
+  it("starts its fields afresh for another repository, and keeps them for the same one and across tabs", async () => {
+    mockCreate.mockResolvedValue({ id: "bds-new", name: "my-api" });
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage initialProjectId="prj-1" />);
+    const name = () => screen.getByLabelText(/^Name/);
+    const url = () => screen.getByLabelText("Repository URL");
+    const enter = async (value: string) => {
+      await user.clear(url());
+      await user.type(url(), value);
+      await user.tab();
+    };
+    const values = () =>
+      [
+        /^Name/,
+        /^Dockerfile Path/,
+        /^Docker Build Context/,
+        "Variable 1 key",
+      ].map((label) => screen.getByLabelText<HTMLInputElement>(label).value);
+
+    // Named before it has a source: the first one takes it.
+    await user.type(await screen.findByLabelText(/^Name/), "backend");
+    await user.click(screen.getByRole("tab", { name: /Public Git/i }));
+    await enter("https://github.com/acme/old-app");
+    expect(name()).toHaveValue("backend");
+    const runtime = () => screen.getByRole("combobox", { name: /Runtime/i });
+    await user.click(runtime());
+    await user.click(screen.getByRole("option", { name: "Docker" }));
+    await user.type(
+      screen.getByLabelText(/^Dockerfile Path/),
+      "old/Dockerfile",
+    );
+    await user.type(screen.getByLabelText(/^Docker Build Context/), "old");
+    await user.click(screen.getByRole("button", { name: /Advanced/i }));
+    await user.type(screen.getByLabelText("Variable 1 key"), "OLD_KEY");
+    await user.click(screen.getByLabelText("shared-build-env"));
+    await user.click(screen.getByLabelText(/api-web/));
+    const typed = ["backend", "old/Dockerfile", "old", "OLD_KEY"];
+    expect(values()).toEqual(typed);
+
+    await user.click(screen.getByRole("tab", { name: /GitHub/i }));
+    await user.click(screen.getByRole("tab", { name: /Public Git/i }));
+    expect(values()).toEqual(typed);
+    await enter("https://github.com/acme/old-app.git");
+    expect(values()).toEqual(typed);
+
+    mockClearNameTaken.mockClear();
+    await enter("https://github.com/acme/new-app");
+    expect(name()).toHaveValue("new-app");
+    expect(runtime()).toHaveTextContent("Node");
+    await user.click(
+      screen.getByRole("button", { name: "Create Build Source" }),
+    );
+    expect(mockCreate).toHaveBeenCalledWith({
+      name: "new-app",
+      projectId: "prj-1",
+      git: { repoUrl: "https://github.com/acme/new-app", runtime: "node" },
+    });
+    // A name refused for the last repository is not this one's.
+    expect(mockClearNameTaken).toHaveBeenCalled();
+  });
+
   // w2/m863: Render looks a typed branch up before it creates, refuses one
   // the repository lacks, and saves the repository's spelling.
   it("refuses a branch the repository lacks, then creates with the repository's spelling", async () => {

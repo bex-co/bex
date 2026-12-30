@@ -99,7 +99,7 @@ describe("useNewServiceForm runtime detection", () => {
   it("auto-selects on repo pick and re-infers when Root Directory changes", async () => {
     const { result } = renderHook(() => useNewServiceForm({}));
 
-    act(() => result.current.set({ selectedRepo: REPO }));
+    act(() => result.current.setSource({ selectedRepo: REPO }));
     await waitFor(() => expect(result.current.form.runtime).toBe("go"));
     expect(result.current.form.buildCommand).toBe("go build -o app .");
     expect(result.current.form.startCommand).toBe("./app");
@@ -113,7 +113,7 @@ describe("useNewServiceForm runtime detection", () => {
 
   it("never clobbers an explicit runtime choice with a later result", async () => {
     const { result } = renderHook(() => useNewServiceForm({}));
-    act(() => result.current.set({ selectedRepo: REPO }));
+    act(() => result.current.setSource({ selectedRepo: REPO }));
     await waitFor(() => expect(result.current.form.runtime).toBe("go"));
 
     act(() => result.current.build.setRuntime("ruby"));
@@ -132,7 +132,7 @@ describe("useNewServiceForm runtime detection", () => {
     "never clobbers an explicit %s with a later result",
     async (_label, setter, customValue, field) => {
       const { result } = renderHook(() => useNewServiceForm({}));
-      act(() => result.current.set({ selectedRepo: REPO }));
+      act(() => result.current.setSource({ selectedRepo: REPO }));
       await waitFor(() => expect(result.current.form.runtime).toBe("go"));
 
       act(() => result.current.build[setter](customValue));
@@ -165,7 +165,7 @@ describe("useNewServiceForm runtime detection", () => {
 
   it("leaves the current selection untouched when detection fails", async () => {
     const { result, rerender } = renderHook(() => useNewServiceForm({}));
-    act(() => result.current.set({ selectedRepo: REPO }));
+    act(() => result.current.setSource({ selectedRepo: REPO }));
     await waitFor(() => expect(result.current.form.runtime).toBe("go"));
 
     detectionFailure = true;
@@ -173,6 +173,92 @@ describe("useNewServiceForm runtime detection", () => {
     rerender();
     expect(result.current.form.runtime).toBe("go");
     expect(result.current.form.buildCommand).toBe("go build -o app .");
+  });
+});
+
+// w3-routine/332: only Branch and Root Directory followed the repository, so
+// the next one was built with the last one's paths and commands.
+describe("useNewServiceForm for another repository", () => {
+  const OTHER: RepoView = {
+    ...REPO,
+    id: 2,
+    fullName: "acme/other",
+    htmlUrl: "https://github.com/acme/other",
+    cloneUrl: "https://github.com/acme/other.git",
+  };
+  beforeEach(() => {
+    detectionFailure = false;
+    instanceTypesState.instanceTypes = [
+      { id: "free", name: "Free", available: true },
+      { id: "starter", name: "Starter", available: true },
+    ];
+    envGroupsMock.groups = [
+      { id: "evg-shared", name: "shared", environmentId: null },
+    ];
+  });
+
+  const renderPicked = (selectedRepo: RepoView) => {
+    const view = renderHook(() => useNewServiceForm({ projectId: "prj-link" }));
+    act(() => view.result.current.setSource({ selectedRepo }));
+    return view.result;
+  };
+
+  it("starts every setting afresh, and keeps them all for the same one", () => {
+    const result = renderPicked(REPO);
+    const settings: Parameters<typeof result.current.set>[0] = {
+      imageCommand: "serve",
+      buildSourceStartCommand: "serve",
+      buildSourceDockerCommand: "serve",
+      registryCredentialId: "rgc-1",
+      dockerContext: "old",
+      planOverride: "starter",
+      autoDeploy: false,
+      schedule: "0 1 * * *",
+      command: "old-job",
+      publishPath: "old/dist",
+      staticBuildCommand: "old-build",
+      buildFilterPaths: ["old/**"],
+      buildFilterIgnored: ["*.md"],
+      healthCheckPath: "/old",
+      preDeployCommand: "migrate",
+      disk: { mountPath: "/old", sizeGB: 10 },
+      envGroups: ["evg-shared"],
+      envVars: [{ key: "OLD", value: "1" }],
+      secretFiles: [{ name: "old", content: "1" }],
+      projectId: "prj-typed",
+      environmentId: "env-typed",
+    };
+    act(() => result.current.set(settings));
+    act(() => result.current.build.setRuntime("docker"));
+    act(() => result.current.build.setDockerfilePath("old/Dockerfile"));
+    act(() => result.current.build.setStartCommand("old-command"));
+    act(() => result.current.setSource({ selectedRepo: { ...REPO } }));
+    expect(result.current.form).toMatchObject({
+      ...settings,
+      plan: "starter",
+      runtime: "docker",
+      dockerfilePath: "old/Dockerfile",
+      startCommand: "old-command",
+    });
+
+    act(() => result.current.setSource({ selectedRepo: OTHER }));
+    expect(result.current.form).toEqual(renderPicked(OTHER).current.form);
+    expect(result.current.form).toMatchObject({
+      projectId: "prj-link",
+      runtime: "go",
+    });
+  });
+
+  it("starts from the default runtime when the next repository's is not known", () => {
+    const result = renderPicked(REPO);
+    expect(result.current.form.runtime).toBe("go");
+    detectionFailure = true;
+    act(() => result.current.setSource({ selectedRepo: OTHER }));
+    expect(result.current.form).toMatchObject({
+      runtime: "node",
+      buildCommand: "npm install",
+      startCommand: "npm start",
+    });
   });
 });
 
@@ -236,16 +322,16 @@ describe("useNewServiceForm source switch keeps Git-only Root Directory local", 
   it("omits the staged root from an image create and restores it on return", () => {
     const { result } = renderHook(() => useNewServiceForm({}));
     act(() => result.current.setTab("git"));
-    act(() => result.current.set({ gitUrl: "https://github.com/bex-co/bex" }));
+    act(() =>
+      result.current.setSource({ gitUrl: "https://github.com/bex-co/bex" }),
+    );
     act(() => result.current.setRootDir("examples/hello-go"));
 
     act(() => result.current.setTab("image"));
     act(() =>
-      result.current.set({
-        image: "docker.io/library/busybox:1.37",
-        imageCommand: "httpd -f",
-      }),
+      result.current.setSource({ image: "docker.io/library/busybox:1.37" }),
     );
+    act(() => result.current.set({ imageCommand: "httpd -f" }));
     const image = JSON.parse(
       JSON.stringify(buildCreateServiceInput(result.current.form)),
     );
@@ -274,7 +360,8 @@ describe("useNewServiceForm Public Git Branch draft", () => {
       useNewServiceForm({ type: "static_site" }),
     );
     act(() => result.current.setTab("git"));
-    act(() => result.current.set({ gitUrl: URL, publishPath: "." }));
+    act(() => result.current.setSource({ gitUrl: URL }));
+    act(() => result.current.set({ publishPath: "." }));
     act(() => result.current.setRootDir("examples/static-site"));
     act(() => result.current.setBranch(branch));
     return result;
@@ -311,7 +398,7 @@ describe("useNewServiceForm Public Git Branch draft", () => {
     const result = renderGitDraft(BRANCH);
     act(() => result.current.setTab("github"));
     expect(result.current.form.branch).toBe("");
-    act(() => result.current.set({ selectedRepo: REPO }));
+    act(() => result.current.setSource({ selectedRepo: REPO }));
     expect(buildCreateServiceInput(result.current.form)).toMatchObject({
       repo: REPO.cloneUrl,
       branch: "main",
@@ -321,7 +408,9 @@ describe("useNewServiceForm Public Git Branch draft", () => {
   it("does not restore one repository's branch to a different URL", () => {
     const result = renderGitDraft(BRANCH);
     act(() => result.current.setTab("github"));
-    act(() => result.current.set({ gitUrl: "https://github.com/acme/other" }));
+    act(() =>
+      result.current.setSource({ gitUrl: "https://github.com/acme/other" }),
+    );
     act(() => result.current.setTab("git"));
     expect(result.current.form.branch).toBe("");
   });

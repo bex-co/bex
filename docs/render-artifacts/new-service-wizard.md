@@ -64,6 +64,17 @@ Single "Create Web Service" button at the bottom. On success, Render redirects t
 | Runtime / Build / Start | ✅ Render-native runtime selector plus editable Build Command and Start Command; Docker uses its repository Dockerfile |
 | Deploy button | ✅ `createService` mutation → redirect to `/services/$serviceId` |
 
+## Another source starts the form afresh (read 2026-12-30, w3-routine/332)
+
+Render's public bundle gives both create forms a React key made of the source, so choosing another one mounts a new form and drops everything set on the last, Name, Compute, environment variables and Advanced included. Each field then starts on the new source's suggestion or on its default. Only the Project and Environment the page's address names stay.
+
+| Form | Key | Chunk |
+| --- | --- | --- |
+| New service | service type, then the Build Source, repository or image, then the pasted link's branch and folder | `NewServiceSourceCode-yGIp3FAK.js`; the fields' defaults are in `FieldWithLabel-BTXvdiZg.js` |
+| New Build Source | the repository and the pasted link's branch and folder, or the image | `NewArtifactSource-jAKLV6KW.js` |
+
+bex's forms follow the repository the same way (`dashboard/src/features/services/hooks/use-repo-field.ts`). Its URL is typed into the page rather than confirmed with Render's **Connect**, so another spelling of the URL, one half typed and a change of tab keep what was set. A service's type is not part of bex's key: the draft survives a switch of type (w6/045).
+
 ## The Advanced section (read 2026-11-25, w4/m651 t001)
 
 **Method.** Read without sign-in from Render's public dashboard bundle on 2026-11-25 (no Render session was available to the run): `https://dashboard.render.com/` loads `assets/index-D5V4ZgbE.js`, and following its imports fetches 459 chunks (the method of [project-observability.md § Operators per field](project-observability.md#operators-per-field-read-from-the-bundle-2026-11-19-w3-routinem523)). The service create form's Advanced card is one component in `index-*.js`; find it by its `Advanced Button Clicked` event next to the `Secret Files` heading (the other `Advanced` card in the same chunk is the Workflow create form's). `NewServiceSourceCode-*.js` holds the form's initial values and submit. The hashes change with every Render deploy. Nothing was submitted.

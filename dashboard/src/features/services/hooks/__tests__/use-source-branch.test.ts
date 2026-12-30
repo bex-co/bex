@@ -123,7 +123,6 @@ describe("useSourceBranch on the Public Git tab", () => {
     const form = renderBranch(git(URL));
     form.type("dev");
     form.to({ ...git(URL), tab: "image" });
-    form.type("ignored");
     expect(form.branch()).toBe("");
     form.to(git(URL));
     expect(form.branch()).toBe("dev");

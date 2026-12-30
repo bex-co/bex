@@ -6,10 +6,13 @@ import {
   defaultStartCommand,
   useBuildSources,
 } from "@/features/services/hooks/use-build-sources";
+import {
+  useRepoField,
+  type FormSource,
+} from "@/features/services/hooks/use-repo-field";
 import { useServiceNameDraft } from "@/features/services/hooks/use-service-name-draft";
 import { useSourceBranchAndFolder } from "@/features/services/hooks/use-source-branch";
 import { useRepoRuntimeDetection } from "@/features/services/hooks/use-repo-runtime-detection";
-import type { RepoView } from "@/features/services/hooks/use-repos";
 import type { SourceTab } from "@/features/services/components/service-source-picker";
 import {
   DEFAULT_SERVICE_TYPE,
@@ -28,15 +31,17 @@ import type {
   SecretFileEntry,
 } from "@/features/services/hooks/use-create-service";
 
-/** The create form's plain fields — those with no rule beyond "hold a value". */
-interface PlainFields {
+/** What the form creates, and from what. */
+interface SourceFields extends FormSource {
   serviceType: ServiceType;
-  tab: SourceTab;
-  selectedRepo: RepoView | null;
-  gitUrl: string;
   image: string;
-  imageCommand: string;
   buildSourceId: string;
+}
+
+/** The plain fields below the source — those with no rule beyond "hold a value
+ *  for this repository". */
+interface PlainFields {
+  imageCommand: string;
   buildSourceStartCommand: string;
   buildSourceDockerCommand: string;
   registryCredentialId: string;
@@ -60,27 +65,37 @@ interface PlainFields {
 }
 
 /**
- * All create-form state behind one value and one setter.
+ * All create-form state behind one value and two setters: `setSource` for what
+ * the service is made from, `set` for its settings.
  *
- * The coupled subsets keep their own hooks — the four build fields bound by the
- * runtime rule (useBuildRuntimeFields), the name/availability/suggestion chain
- * (useServiceNameDraft) and the branch and folder bound to their repository
+ * Every setting belongs to the chosen repository (useRepoField), so another one
+ * starts them all afresh, as Render's form does (w3-routine/332). The coupled
+ * subsets keep their own hooks — the four build fields bound by the runtime
+ * rule (useBuildRuntimeFields), the name/availability/suggestion chain
+ * (useServiceNameDraft), and the branch and folder a link can name
  * (useSourceBranchAndFolder) — and this composes them into the single
  * `NewServiceForm` the submit rules read, so the page holds no field state.
  */
 export function useNewServiceForm(search: NewServiceSearch) {
   const catalog = useInstanceTypes();
   const { instanceTypes } = catalog;
-  const build = useBuildRuntimeFields();
   const initialType = search.type ?? DEFAULT_SERVICE_TYPE;
-  const [fields, setFields] = useState<PlainFields>(() => ({
+  const [source, setSourceFields] = useState<SourceFields>({
     serviceType: initialType,
     tab: "github",
     selectedRepo: null,
     gitUrl: "",
     image: "",
-    imageCommand: "",
     buildSourceId: "",
+  });
+  const setSource = useCallback(
+    (patch: Partial<SourceFields>) =>
+      setSourceFields((current) => ({ ...current, ...patch })),
+    [],
+  );
+
+  const [start] = useState<PlainFields>(() => ({
+    imageCommand: "",
     buildSourceStartCommand: "",
     buildSourceDockerCommand: "",
     registryCredentialId: "",
@@ -105,67 +120,68 @@ export function useNewServiceForm(search: NewServiceSearch) {
     projectId: search.projectId ?? null,
     environmentId: search.environmentId ?? null,
   }));
-
+  const { value: fields, update } = useRepoField(source, { start });
   const set = useCallback(
     (
       patch:
         Partial<PlainFields> | ((current: PlainFields) => Partial<PlainFields>),
     ) =>
-      setFields((current) => ({
+      update((current) => ({
         ...current,
         ...(typeof patch === "function" ? patch(current) : patch),
       })),
-    [],
+    [update],
   );
+  const build = useBuildRuntimeFields(source);
 
   const buildSourcesState = useBuildSources(
-    fields.serviceType !== "static_site" && fields.tab === "build-source",
+    source.serviceType !== "static_site" && source.tab === "build-source",
   );
   const selectedBuildSource =
-    buildSourcesState.sources.find((s) => s.id === fields.buildSourceId) ??
+    buildSourcesState.sources.find((s) => s.id === source.buildSourceId) ??
     null;
 
+  const forCronJob = source.serviceType === "cron_job";
   const selectBuildSource = useCallback(
     (id: string) => {
-      const next = buildSourcesState.sources.find((s) => s.id === id) ?? null;
+      setSource({ buildSourceId: id });
+      const next = buildSourcesState.sources.find((s) => s.id === id);
+      if (!next?.nativeRuntime) return;
+      const fallback = defaultStartCommand(next);
       set((current) => {
-        const patch: Partial<PlainFields> = { buildSourceId: id };
-        if (next?.nativeRuntime) {
-          const fallback = defaultStartCommand(next);
-          if (!current.buildSourceStartCommand.trim()) {
-            patch.buildSourceStartCommand = fallback;
-          }
-          if (current.serviceType === "cron_job" && !current.command.trim()) {
-            patch.command = fallback;
-          }
+        const patch: Partial<PlainFields> = {};
+        if (!current.buildSourceStartCommand.trim()) {
+          patch.buildSourceStartCommand = fallback;
         }
+        if (forCronJob && !current.command.trim()) patch.command = fallback;
         return patch;
       });
     },
-    [buildSourcesState.sources, set],
+    [buildSourcesState.sources, forCronJob, set, setSource],
   );
 
   const name = useServiceNameDraft({
-    tab: fields.tab,
-    selectedRepo: fields.selectedRepo,
-    gitUrl: fields.gitUrl,
-    image: fields.image,
+    tab: source.tab,
+    selectedRepo: source.selectedRepo,
+    gitUrl: source.gitUrl,
+    image: source.image,
     selectedBuildSource,
   });
 
   const { branch, setBranch, rootDir, setRootDir, fillFromPage } =
-    useSourceBranchAndFolder(fields);
+    useSourceBranchAndFolder(source);
 
+  const pickedRepo = source.tab === "github" ? source.selectedRepo : null;
   const detectedRuntime = useRepoRuntimeDetection({
-    repo:
-      fields.tab === "github" ? (fields.selectedRepo?.htmlUrl ?? null) : null,
+    repo: pickedRepo?.htmlUrl ?? null,
     branch,
     rootDir,
   });
-  const setDetectedRuntime = build.setDetectedRuntime;
+  const pickedUrl = pickedRepo?.cloneUrl;
+  const { fillRuntime } = build;
   useEffect(() => {
-    if (detectedRuntime) setDetectedRuntime(detectedRuntime);
-  }, [detectedRuntime, setDetectedRuntime]);
+    if (pickedUrl && detectedRuntime) fillRuntime(pickedUrl, detectedRuntime);
+  }, [pickedUrl, detectedRuntime, fillRuntime]);
 
   // Paid-only types (workers, private services, cron jobs; ADR030 §7) are not offered Free,
   // so the plan grid renders the filtered catalog, the default is its first
@@ -174,7 +190,7 @@ export function useNewServiceForm(search: NewServiceSearch) {
   // type is not offered falls back to the default.
   // A paused tier (w2/m250) stays in the grid, disabled, but is never the
   // default nor a surviving override, so the form never submits it.
-  const offeredTypes = offeredInstanceTypes(fields.serviceType, instanceTypes);
+  const offeredTypes = offeredInstanceTypes(source.serviceType, instanceTypes);
   const selectableTypes = offeredTypes.filter((it) => it.available);
   const planOverride =
     fields.planOverride != null &&
@@ -183,6 +199,7 @@ export function useNewServiceForm(search: NewServiceSearch) {
       : null;
 
   const form: NewServiceForm = {
+    ...source,
     ...fields,
     branch,
     rootDir,
@@ -220,8 +237,8 @@ export function useNewServiceForm(search: NewServiceSearch) {
 
   // Switching source tab abandons the repository picked on the previous one.
   const setTab = useCallback(
-    (tab: SourceTab) => set({ tab, selectedRepo: null }),
-    [set],
+    (tab: SourceTab) => setSource({ tab, selectedRepo: null }),
+    [setSource],
   );
 
   // A static site builds from a Git repo (ADR029, ADR097) — it has no image
@@ -229,18 +246,19 @@ export function useNewServiceForm(search: NewServiceSearch) {
   // selection back to GitHub exactly as a manual tab switch would.
   const setServiceType = useCallback(
     (serviceType: ServiceType) =>
-      set((current) =>
+      setSourceFields((current) =>
         serviceType === "static_site" &&
         (current.tab === "image" || current.tab === "build-source")
-          ? { serviceType, tab: "github", selectedRepo: null }
-          : { serviceType },
+          ? { ...current, serviceType, tab: "github", selectedRepo: null }
+          : { ...current, serviceType },
       ),
-    [set],
+    [],
   );
 
   return {
     form,
     set,
+    setSource,
     setBranch,
     setRootDir,
     fillFromPage,

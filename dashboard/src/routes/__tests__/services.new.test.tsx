@@ -687,7 +687,7 @@ describe("NewServicePage", () => {
 
     // w3-routine/323: the first repository's branch stayed for the second,
     // which was then refused, or built if it had a branch of that name.
-    it("takes each picked repository's default branch, a typed name aside", async () => {
+    it("takes each picked repository's default branch, over a typed name", async () => {
       reposState.repos = [
         { ...REPO, defaultBranch: "master" },
         {
@@ -718,7 +718,7 @@ describe("NewServicePage", () => {
       await waitFor(() =>
         expect(create).toHaveBeenCalledWith(
           expect.objectContaining({
-            name: "web-frontend-2",
+            name: "api",
             repo: "https://github.com/acme-corp/api.git",
             branch: "dev",
           }),
@@ -2672,6 +2672,103 @@ describe("NewServicePage Branch check (w2/m863)", () => {
       expect(screen.getByLabelText(/^Branch/)).toHaveValue("feature"),
     );
     expect(screen.getByLabelText(/^Root Directory/)).toHaveValue("x/web");
+  });
+});
+
+// w3-routine/332: every field but Branch and Root Directory stayed for the next
+// repository, which was then built with the last one's paths and commands.
+describe("NewServicePage for another repository", () => {
+  it("starts Publish Directory, Build Command and the variables afresh for another repository, and keeps them for the same one", async () => {
+    const user = userEvent.setup();
+    renderPage("/?type=static_site");
+    await user.click(
+      await screen.findByRole("tab", { name: /Public Git URL/i }),
+    );
+    const url = () =>
+      screen.getByPlaceholderText("https://github.com/you/your-repo");
+    const enter = async (value: string) => {
+      await user.clear(url());
+      await user.type(url(), value);
+      await user.tab();
+    };
+    const values = () =>
+      [/^Name/, /^Publish Directory/, /^Build Command/, "Variable 1 key"].map(
+        (label) => screen.getByLabelText<HTMLInputElement>(label).value,
+      );
+    const typed = ["docs-site", "old/dist", "make old", "OLD_KEY"];
+
+    await enter("https://github.com/acme/docs");
+    await user.type(screen.getByLabelText(/^Name/), "-site");
+    await user.type(screen.getByLabelText(/^Publish Directory/), "old/dist");
+    await user.type(screen.getByLabelText(/^Build Command/), "make old");
+    await user.type(screen.getByLabelText("Variable 1 key"), "OLD_KEY");
+    expect(values()).toEqual(typed);
+
+    await user.click(screen.getByRole("tab", { name: "GitHub" }));
+    await user.click(screen.getByRole("tab", { name: /Public Git URL/i }));
+    expect(values()).toEqual(typed);
+    // Typed key by key, the same repository's URL names others on the way.
+    await enter("https://github.com/acme/docs.git");
+    expect(values()).toEqual(typed);
+
+    await enter("https://github.com/acme/site");
+    expect(values()).toEqual(["site", "", "", ""]);
+    await user.type(screen.getByLabelText(/^Publish Directory/), "public");
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "site",
+          repo: "https://github.com/acme/site",
+          publishPath: "public",
+          buildCommand: undefined,
+          envVars: [],
+        }),
+      ),
+    );
+  });
+
+  it("starts a Docker build's paths and command afresh for another picked repository", async () => {
+    reposState.repos = [
+      REPO,
+      {
+        ...REPO,
+        id: 1002,
+        fullName: "acme-corp/api",
+        htmlUrl: "https://github.com/acme-corp/api",
+        cloneUrl: "https://github.com/acme-corp/api.git",
+      },
+    ];
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    const runtime = () => screen.getByRole("combobox", { name: /Runtime/i });
+    const toDocker = async () => {
+      await user.click(runtime());
+      await user.click(screen.getByRole("option", { name: "Docker" }));
+    };
+    await toDocker();
+    await openAdvanced(user);
+    const fields = [
+      ["Docker Build Context Directory", "old"],
+      ["Dockerfile Path", "old/Dockerfile"],
+      ["Docker Command", "./old"],
+      [/^Health Check Path/, "/old"],
+    ] as const;
+    for (const [label, value] of fields) {
+      await user.type(screen.getByLabelText(label), value);
+    }
+    clearNameConflict.mockClear();
+
+    await user.click(screen.getByRole("button", { name: "Change source" }));
+    await user.click(screen.getByRole("button", { name: /acme-corp\/api/ }));
+    expect(runtime()).toHaveTextContent("Node");
+    await toDocker();
+    for (const [label] of fields) {
+      expect(screen.getByLabelText(label)).toHaveValue("");
+    }
+    // A name refused for the last repository is not this one's.
+    expect(clearNameConflict).toHaveBeenCalled();
   });
 });
 

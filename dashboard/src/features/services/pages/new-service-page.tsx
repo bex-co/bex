@@ -142,6 +142,7 @@ export function NewServicePage({
   const {
     form,
     set,
+    setSource,
     setBranch,
     setRootDir,
     fillFromPage,
@@ -292,8 +293,16 @@ export function NewServicePage({
           <ServiceSourceField
             form={form}
             set={set}
+            setSource={(patch) => {
+              // Another source brings its own name.
+              clearNameConflict();
+              setSource(patch);
+            }}
             fillFromPage={fillFromPage}
-            setTab={setTab}
+            setTab={(tab) => {
+              clearNameConflict();
+              setTab(tab);
+            }}
             selectBuildSource={selectBuildSource}
             buildSources={buildSources}
             shape={shape}
@@ -491,6 +500,7 @@ function missingCommandFieldId(form: NewServiceForm, shape: BuildShape) {
 function ServiceSourceField({
   form,
   set,
+  setSource,
   fillFromPage,
   setTab,
   selectBuildSource,
@@ -502,6 +512,7 @@ function ServiceSourceField({
 }: {
   form: NewServiceForm;
   set: NewServiceFormState["set"];
+  setSource: NewServiceFormState["setSource"];
   fillFromPage: NewServiceFormState["fillFromPage"];
   setTab: NewServiceFormState["setTab"];
   selectBuildSource: NewServiceFormState["selectBuildSource"];
@@ -529,11 +540,11 @@ function ServiceSourceField({
           onTabChange={setTab}
           selectedRepo={form.selectedRepo}
           onSelectRepo={(selectedRepo) => {
-            set({ selectedRepo });
+            setSource({ selectedRepo });
             setEditingSource(false);
           }}
           gitUrl={form.gitUrl}
-          onGitUrlChange={(gitUrl) => set({ gitUrl })}
+          onGitUrlChange={(gitUrl) => setSource({ gitUrl })}
           onGitHubPage={fillFromPage}
           // A static site has no image source (ADR029): omitting the
           // prop is what removes the Existing Image tab, same as the
@@ -545,7 +556,7 @@ function ServiceSourceField({
                   value: form.image,
                   onChange: (image) => {
                     clearImageRefusal();
-                    set({ image });
+                    setSource({ image });
                   },
                   serverError: imageRefusal,
                   registryCredentialId: form.registryCredentialId,

@@ -1,14 +1,17 @@
 import { useState } from "react";
 import { repoNameSlug, gitUrlSlug, imageSlug } from "@/common/lib/utils/slug";
+import {
+  useRepoField,
+  type FormSource,
+} from "@/features/services/hooks/use-repo-field";
 import { useServiceNameAvailability } from "@/features/services/hooks/use-service-name-availability";
 import { useResourceSlug } from "@/features/services/hooks/use-resource-slug";
-import type { RepoView } from "@/features/services/hooks/use-repos";
 import type { BuildSourceOption } from "@/features/services/hooks/use-build-sources";
-import type { SourceTab } from "@/features/services/components/service-source-picker";
 
 /**
  * The create-service name field: auto-filled from the chosen source, checked
  * for availability, and swapped to a free name when the derived one is taken.
+ * A typed name stays while its repository does (`useRepoField`).
  *
  * The three steps are order-dependent — the auto-fill sets `name`, the
  * availability check reads it, and the swap reacts to that check — so they are
@@ -20,20 +23,21 @@ export function useServiceNameDraft({
   gitUrl,
   image,
   selectedBuildSource = null,
-}: {
-  tab: SourceTab;
-  selectedRepo: RepoView | null;
-  gitUrl: string;
+}: FormSource & {
   image: string;
   selectedBuildSource?: BuildSourceOption | null;
 }) {
-  const [name, setName] = useState("");
-  const [nameEdited, setNameEdited] = useState(false);
+  const [filledName, setFilledName] = useState("");
+  const { value: typedName, update: updateTypedName } = useRepoField<
+    string | null
+  >({ tab, selectedRepo, gitUrl }, { start: null });
+  const nameEdited = typedName !== null;
+  const name = typedName ?? filledName;
 
   // Auto-fill the name from the source when the user hasn't manually typed one,
   // on the first render and whenever the source or `nameEdited` changes.
-  // `nameEdited` resets to false when the name is cleared (editName uses
-  // `value !== ""`), so selecting a new source after clearing re-enables fill.
+  // A cleared name counts as none (editName), so selecting a new source after
+  // clearing re-enables fill.
   // Adjusted during render, like the swap below, so no commit shows a source
   // with the previous source's name.
   const fillInputs = {
@@ -57,15 +61,15 @@ export function useServiceNameDraft({
     setFilledFor(fillInputs);
     if (!nameEdited) {
       if (tab === "github" && selectedRepo) {
-        setName(repoNameSlug(selectedRepo.fullName));
+        setFilledName(repoNameSlug(selectedRepo.fullName));
       } else if (tab === "git" && gitUrl) {
         const slug = gitUrlSlug(gitUrl);
-        if (slug) setName(slug);
+        if (slug) setFilledName(slug);
       } else if (tab === "image" && image) {
         const slug = imageSlug(image);
-        if (slug) setName(slug);
+        if (slug) setFilledName(slug);
       } else if (tab === "build-source" && selectedBuildSource) {
-        setName(selectedBuildSource.name);
+        setFilledName(selectedBuildSource.name);
       }
     }
   }
@@ -103,7 +107,7 @@ export function useServiceNameDraft({
     lastAutoSwappedName !== name
   ) {
     setLastAutoSwappedName(name);
-    setName(nameSuggestion);
+    setFilledName(nameSuggestion);
   }
 
   return {
@@ -120,14 +124,12 @@ export function useServiceNameDraft({
     checkingName,
     /** A keystroke in the name field. Clearing it re-enables auto-fill. */
     editName(value: string) {
-      setName(value);
-      setNameEdited(value !== "");
+      updateTypedName(() => value || null);
+      if (value === "") setFilledName("");
     },
     /** The user accepted the suggested free name; treat it as hand-typed. */
     acceptSuggestion() {
-      if (!nameSuggestion) return;
-      setName(nameSuggestion);
-      setNameEdited(true);
+      if (nameSuggestion) updateTypedName(() => nameSuggestion);
     },
   };
 }
