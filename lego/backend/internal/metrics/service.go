@@ -225,10 +225,10 @@ type MetricQuery struct {
 	Hosts   []string
 	Paths   []string
 	GroupBy string // request group-by: "status" | "method" | "host" | "status,host" | "" (checkGroupBy)
-	// blankHost and blankPath mark a blank `host` or `path` a REST read names,
-	// which Hosts and Paths leave out. They count below Pro alone
-	// (requestFiltersInPlan, w6/502).
-	blankHost, blankPath bool
+	// blankHosts and blankPaths count the blank `host` and `path` values a REST
+	// read, or an MCP get_metrics, names. Hosts and Paths leave them out, and
+	// requestFiltersInPlan answers them.
+	blankHosts, blankPaths int
 	// Instances selects public instance ids (m87) for cpu/memory and their
 	// limit series. Empty means all instances. Oversized/blank values error;
 	// unresolved selectors yield an empty result rather than broadening (w5/m89).
@@ -1016,36 +1016,53 @@ func checkMetricFilters(q MetricQuery) (MetricQuery, error) {
 }
 
 // requestFiltersInPlan is q, its filters normalized (checkMetricFilters), as
-// the workspace's plan answers it. Requests narrowed to a host or a path, or
-// broken down by host, are Pro and higher (w37/m924). Below Pro GraphQL
-// refuses them, and REST and MCP get_metrics answer as Render's REST does
-// (read live 2026-12-30, w6/502), whose requests then name no host or path:
-// no filter keeps one (none) but a blank host, which keeps them all, and a
-// breakdown by host is by its other value alone. A status-code filter and a
-// status or method breakdown are open on every plan, as are the filter value
-// reads (MetricsFilters, PathFilterSuggestions).
+// the workspace's plan answers it, and whether they keep no request (none).
+// Requests narrowed to a host or a path, or broken down by host, are Pro and
+// higher (w37/m924). Below Pro GraphQL refuses them, and REST and MCP
+// get_metrics answer as Render's REST does (read live 2026-12-30, w6/502),
+// whose requests then name no host or path: no filter keeps one but a blank
+// host, which keeps them all, and a breakdown by host is by its other value
+// alone. A status-code filter and a status or method breakdown are open on
+// every plan, as are the filter value reads (MetricsFilters,
+// PathFilterSuggestions).
 func (s *Service) requestFiltersInPlan(ctx context.Context, workspace string, q MetricQuery) (_ MetricQuery, none bool, err error) {
-	byPath := len(q.Paths) > 0 || q.blankPath && q.Metric == MetricHTTPRequests
-	if len(q.Hosts) == 0 && !byPath && !groupsByHost(q.GroupBy) {
+	if len(q.Hosts) == 0 && q.blankHosts == 0 && !q.namesPath() && !groupsByHost(q.GroupBy) {
 		return q, false, nil
 	}
 	plan, ok, err := s.WorkspacePlanOf(ctx, workspace)
 	if err != nil || !ok || core.PlanAllows(plan, core.FeatureRequestFilters) {
-		return q, false, err
+		q, none = q.blankFiltersAnswered()
+		return q, none, err
 	}
 	if !q.restAnswer {
 		return q, false, core.NewPlanFeatureError("", plan, core.FeatureRequestFilters)
 	}
-	none = byPath || len(q.Hosts) > 0 && !q.blankHost
+	none = q.namesPath() || len(q.Hosts) > 0 && q.blankHosts == 0
 	q.Hosts = nil
 	return q.withoutHost(), none, nil
 }
 
-// namesPath reports whether a request read filters by path: Render's REST then
-// answers from another store, by host alone and in milliseconds (read live
-// 2026-12-28 and 2026-12-30, w6/503).
+// namesPath reports whether a request read names a `path`, a blank one
+// included: Render's REST then answers from another store, by host alone and
+// in milliseconds (read live 2026-12-28 and 2026-12-30, w6/503).
 func (q MetricQuery) namesPath() bool {
-	return len(q.Paths) > 0
+	return len(q.Paths) > 0 || q.blankPaths > 0
+}
+
+// blankFiltersAnswered is q with its blank filters answered as Render's REST
+// answers them on Pro (read live 2026-12-30, w6/503, w6/528), and whether they
+// keep no request. A blank host is a host no request has, but beside a path
+// keeps every host's, a host named with it included. One blank path keeps
+// every path, and two are paths no request has. Beside another path a blank
+// one counts for nothing.
+func (q MetricQuery) blankFiltersAnswered() (_ MetricQuery, none bool) {
+	if !q.namesPath() {
+		return q, q.blankHosts > 0 && len(q.Hosts) == 0
+	}
+	if q.blankHosts > 0 {
+		q.Hosts = nil
+	}
+	return q, q.blankPaths > 1 && len(q.Paths) == 0
 }
 
 // dropPointsBefore removes the points timestamped before an App's creation and

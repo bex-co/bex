@@ -95,10 +95,12 @@ func requestLogOf(at time.Time, lines map[string][]requestLine) metrics.RequestM
 // Render CLI login, read-only: with none, a series for each host and status
 // code, labelled with both and the resource; a breakdown, what it names alone,
 // two services' lines together. A path filter leaves the host alone, and
-// http-latency in milliseconds (read live 2026-12-30, w6/503). A Hobby
-// workspace's requests name no host or path (read live 2026-12-30, w6/502): a
-// breakdown by host is by its other value alone, no filter keeps one but a
-// blank host, and http-latency is refused.
+// http-latency in milliseconds. A blank host names a host no request has, or
+// beside a path none at all, and a blank path every path (read live
+// 2026-12-30, w6/503, w6/528). A Hobby workspace's requests name no host or
+// path (read live 2026-12-30, w6/502): a breakdown by host is by its other
+// value alone, no filter keeps one but a blank host, and http-latency is
+// refused.
 //
 // Beside a path Render answers no request to a statusCode or host that some
 // have. bex answers those that match both (ADR018 § Metrics).
@@ -187,6 +189,7 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 	total := []string{" = 6"}
 	byHost := []string{"host=web.example.com = 4", "host=www.example.com = 2"}
 	webOnly, wwwOnly := "host=web.example.com resource="+web, "host=www.example.com resource="+web
+	everyHost := []string{webOnly + " = 4", wwwOnly + " = 2"}
 	for _, tc := range []struct {
 		name string
 		h    http.Handler
@@ -206,6 +209,20 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		{"with a path and a status code", pro, "http-requests?path=/api/*&statusCode=503&resource=" + web, []string{webOnly + " = 1"}},
 		{"with a path and a host", pro, "http-requests?path=/&host=www.example.com&resource=" + web, []string{wwwOnly + " = 1"}},
 		{"with a path, a host and a status code", pro, "http-requests?path=/*&host=www.example.com&statusCode=301&resource=" + web, []string{wwwOnly + " = 1"}},
+		{"with a blank host", pro, "http-requests?host=&resource=" + web, nil},
+		{"with two blank hosts by status code", pro, "http-requests?host=&host=&aggregateBy=statusCode&resource=" + web, nil},
+		{"with a blank host and a status code", pro, "http-requests?host=&statusCode=200&resource=" + web, nil},
+		{"with a blank host and another", pro, "http-requests?host=&host=www.example.com&resource=" + web, plain[2:]},
+		{"with a blank path", pro, "http-requests?path=&resource=" + web, everyHost},
+		{"with a blank path by status code", pro, "http-requests?path=&aggregateBy=statusCode&resource=" + web, byStatus},
+		{"with a blank path and another", pro, "http-requests?path=&path=/api/*&resource=" + web, []string{webOnly + " = 2"}},
+		{"with two blank paths", pro, "http-requests?path=&path=&resource=" + web, nil},
+		{"with a blank path and a status code", pro, "http-requests?path=&statusCode=503&resource=" + web, []string{webOnly + " = 1"}},
+		{"with a blank path and a host", pro, "http-requests?path=&host=www.example.com&resource=" + web, []string{wwwOnly + " = 2"}},
+		{"with a blank host and a path", pro, "http-requests?host=&path=/api/*&resource=" + web, []string{webOnly + " = 2"}},
+		{"with a blank host and another and a path", pro, "http-requests?host=&host=www.example.com&path=/api/*&resource=" + web, []string{webOnly + " = 2"}},
+		{"with a blank host and a blank path", pro, "http-requests?host=&path=&resource=" + web, everyHost},
+		{"with a blank path and the log store down", logDown, "http-requests?path=&resource=" + web, []string{"resource=" + web + " = 6"}},
 		{"plain below Pro", hobby, "http-requests?resource=" + web, hostless},
 		{"by status code below Pro", hobby, "http-requests?aggregateBy=statusCode&resource=" + web, byStatus},
 		{"by host below Pro", hobby, "http-requests?aggregateBy=host&resource=" + web, total},
@@ -247,7 +264,9 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		{"latency with a path by status code of two", pro, "http-latency?quantile=0.5&path=/*&aggregateBy=statusCode&resource=" + web + "&resource=" + other, []string{
 			"statusCode=200 = 3422ms", "statusCode=301 = 917ms", "statusCode=503 = 3668ms",
 		}},
+		{"latency with a blank path", pro, "http-latency?quantile=0.5&path=&resource=" + web, []string{webOnly + " = 1000ms", wwwOnly + " = 1000ms"}},
 		{"latency with a host", pro, "http-latency?quantile=0.5&host=www.example.com&statusCode=200&resource=" + web, []string{wwwOnly + " statusCode=200 = 1"}},
+		{"latency with a blank host", pro, "http-latency?quantile=0.5&host=&resource=" + web, nil},
 	} {
 		check(tc.name+": GET "+tc.read, onREST(tc.h, tc.read), tc.want...)
 	}
@@ -277,11 +296,17 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}}, plain},
 		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "statusCode"}, byStatus},
 		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}, byHost},
+		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}, "httpHost": ""}, nil},
+		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}, "httpPath": ""}, everyHost},
+		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}, "httpHost": "", "httpPath": "/api/*"}, []string{webOnly + " = 2"}},
 		{proServer, map[string]any{"metricTypes": []string{"http_latency"}, "httpLatencyQuantile": 0.5, "httpPath": "/api/*"}, []string{webOnly + " = 1000ms"}},
+		{proServer, map[string]any{"metricTypes": []string{"http_latency"}, "httpLatencyQuantile": 0.5, "httpHost": ""}, nil},
 		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}}, hostless},
 		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}, total},
 		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}, "httpHost": "web.example.com"}, nil},
 		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}, "httpPath": "/*"}, nil},
+		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}, "httpHost": ""}, hostless},
+		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}, "httpPath": ""}, nil},
 	} {
 		tc.args["resourceId"] = web
 		failed, body := callResult(t, mcpSessionIdentity(t, tc.srv, person), "get_metrics", tc.args)

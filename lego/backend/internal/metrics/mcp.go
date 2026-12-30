@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -57,10 +58,10 @@ type getMetricsArgs struct {
 	Quantiles           []float64 `json:"quantiles,omitempty" jsonschema:"http_latency percentiles 0..1 to read together — the percentile 'All' overlay (e.g. [0.5,0.9,0.99]); each returned series carries a quantile label so the overlaid percentiles stay distinct"`
 	Percentage          bool      `json:"percentage,omitempty" jsonschema:"report cpu_usage and memory_usage as a percentage of each instance's limit. Only applies to those two metric types; other types in the same call are read in their own units."`
 	// HTTPHost/HTTPPath are Render's spellings; Host/Path are legacy bex aliases.
-	HTTPHost string `json:"httpHost,omitempty" jsonschema:"filter http_requests/http_latency to one request Host — Render's MCP spelling; read from the request logs. Needs the Pro plan: below it http_requests answers no series. Other metric types in the same call are read unfiltered"`
-	Host     string `json:"host,omitempty" jsonschema:"legacy bex alias of httpHost; ignored when httpHost is also set"`
-	HTTPPath string `json:"httpPath,omitempty" jsonschema:"filter http_requests/http_latency to one request Path (supports * wildcards such as /api/*) — Render's MCP spelling; read from the request logs. http_latency is then in milliseconds instead of seconds, as each series' unit says. Needs the Pro plan: below it http_requests answers no series. Other metric types in the same call are read unfiltered"`
-	Path     string `json:"path,omitempty" jsonschema:"legacy bex alias of httpPath; ignored when httpPath is also set"`
+	HTTPHost *string `json:"httpHost,omitempty" jsonschema:"filter http_requests/http_latency to one request Host — Render's MCP spelling; read from the request logs. Needs the Pro plan: below it http_requests answers no series. Other metric types in the same call are read unfiltered"`
+	Host     string  `json:"host,omitempty" jsonschema:"legacy bex alias of httpHost; ignored when httpHost is also set"`
+	HTTPPath *string `json:"httpPath,omitempty" jsonschema:"filter http_requests/http_latency to one request Path (supports * wildcards such as /api/*) — Render's MCP spelling; read from the request logs. http_latency is then in milliseconds instead of seconds, as each series' unit says. Needs the Pro plan: below it http_requests answers no series. Other metric types in the same call are read unfiltered"`
+	Path     string  `json:"path,omitempty" jsonschema:"legacy bex alias of httpPath; ignored when httpPath is also set"`
 	// CPUUsageAggregationMethod is REST's aggregationMethod on the cpu read,
 	// which Render's own MCP server sends it to when the call names one
 	// (render-mcp-server pkg/metrics/repo.go getCpuUsage): AVG, MAX or MIN
@@ -143,21 +144,18 @@ func (a getMetricsArgs) quantileSet() bool {
 	return a.HTTPLatencyQuantile != nil || a.Quantile != nil
 }
 
-// singleValue wraps an MCP scalar filter as a one-element list (Render's MCP
-// host/path args are scalar, so MCP stays single-valued).
-func singleValue(v string) []string {
-	if v == "" {
-		return nil
+// mcpFilter is httpHost or httpPath, or its legacy alias when that is absent
+// or blank, as a request read takes it: its one value, or a blank httpHost or
+// httpPath counted, since Render's MCP server sends one to REST as it is (read
+// live 2026-12-30, w6/528).
+func mcpFilter(render *string, legacy string) (values []string, blanks int) {
+	if value := mcputil.PreferString(ptr.Deref(render, ""), legacy); value != "" {
+		return []string{value}, 0
 	}
-	return []string{v}
-}
-
-func (a getMetricsArgs) host() string {
-	return mcputil.PreferString(a.HTTPHost, a.Host)
-}
-
-func (a getMetricsArgs) path() string {
-	return mcputil.PreferString(a.HTTPPath, a.Path)
+	if render != nil {
+		return nil, 1
+	}
+	return nil, 0
 }
 
 // groupByStatus and groupByHost are MetricQuery.GroupBy's per-status-code and
@@ -224,9 +222,10 @@ func metricIDFor(metricType string) string {
 // reaches the cpu and memory reads only (w37/m926). REST and GraphQL name one
 // metric per request, so they keep refusing them on any other metric.
 type mcpReadScope struct {
-	cpuAggregation string
-	groupBy        string
-	hosts, paths   []string
+	cpuAggregation         string
+	groupBy                string
+	hosts, paths           []string
+	blankHosts, blankPaths int
 }
 
 // forMetric is q with the arguments that reach metric's read, which answers as
@@ -238,12 +237,11 @@ func (sc mcpReadScope) forMetric(q MetricQuery, metric string) MetricQuery {
 		q.AggregationMethod = sc.cpuAggregation
 	}
 	q.Percentage = q.Percentage && (metric == MetricCPU || metric == MetricMemory)
-	q.GroupBy, q.Hosts, q.Paths = "", nil, nil
-	switch metric {
-	case MetricHTTPRequests:
-		q.GroupBy, q.Hosts, q.Paths = sc.groupBy, sc.hosts, sc.paths
-	case MetricHTTPLatency:
-		q.Hosts, q.Paths = sc.hosts, sc.paths
+	if metric == MetricHTTPRequests || metric == MetricHTTPLatency {
+		q.Hosts, q.Paths, q.blankHosts, q.blankPaths = sc.hosts, sc.paths, sc.blankHosts, sc.blankPaths
+	}
+	if metric == MetricHTTPRequests {
+		q.GroupBy = sc.groupBy
 	}
 	return q
 }
@@ -404,12 +402,9 @@ func (a getMetricsArgs) read() (mcpReadScope, MetricQuery, error) {
 	if err != nil {
 		return mcpReadScope{}, MetricQuery{}, err
 	}
-	scope := mcpReadScope{
-		cpuAggregation: cpuAgg,
-		groupBy:        groupBy,
-		hosts:          singleValue(a.host()),
-		paths:          singleValue(a.path()),
-	}
+	scope := mcpReadScope{cpuAggregation: cpuAgg, groupBy: groupBy}
+	scope.hosts, scope.blankHosts = mcpFilter(a.HTTPHost, a.Host)
+	scope.paths, scope.blankPaths = mcpFilter(a.HTTPPath, a.Path)
 	resolution, err := a.resolution()
 	if err != nil {
 		return mcpReadScope{}, MetricQuery{}, err

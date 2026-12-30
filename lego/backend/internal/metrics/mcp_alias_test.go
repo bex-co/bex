@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,15 +36,16 @@ func TestGetMetricsArgsAliasPolicy(t *testing.T) {
 	legacy := float64(60)
 	qRender := 0.9
 	qLegacy := 0.5
+	host, path := "render.example", "/render"
 
 	args := getMetricsArgs{
 		Resolution:          &res,
 		ResolutionSeconds:   &legacy,
 		HTTPLatencyQuantile: &qRender,
 		Quantile:            &qLegacy,
-		HTTPHost:            "render.example",
+		HTTPHost:            &host,
 		Host:                "legacy.example",
-		HTTPPath:            "/render",
+		HTTPPath:            &path,
 		Path:                "/legacy",
 	}
 	if got, err := args.resolution(); err != nil || got != 30*time.Second {
@@ -52,8 +54,8 @@ func TestGetMetricsArgsAliasPolicy(t *testing.T) {
 	if args.quantile() != 0.9 {
 		t.Errorf("quantile() = %v, want 0.9", args.quantile())
 	}
-	if args.host() != "render.example" || args.path() != "/render" {
-		t.Errorf("host/path = %q/%q, want render spellings", args.host(), args.path())
+	if scope, _, err := args.read(); err != nil || !slices.Equal(scope.hosts, []string{host}) || !slices.Equal(scope.paths, []string{path}) {
+		t.Errorf("host/path = %q/%q, %v, want render spellings", scope.hosts, scope.paths, err)
 	}
 
 	legacyOnly := getMetricsArgs{Resource: []string{"a", "b"}, ResolutionSeconds: &legacy, Quantile: &qLegacy, Host: "h", Path: "/p"}

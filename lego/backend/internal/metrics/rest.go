@@ -997,13 +997,14 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
 	}
 
+	hosts, paths := nonEmptyValues(v["host"]), nonEmptyValues(v["path"])
 	q := MetricQuery{
 		StatusCodes:           statusCodes,
 		statusCodeMatchesNone: statusNone,
-		blankHost:             slices.Contains(v["host"], ""),
-		blankPath:             slices.Contains(v["path"], ""),
-		Hosts:                 nonEmptyValues(v["host"]),
-		Paths:                 nonEmptyValues(v["path"]),
+		Hosts:                 hosts,
+		Paths:                 paths,
+		blankHosts:            len(v["host"]) - len(hosts),
+		blankPaths:            len(v["path"]) - len(paths),
 		Percentage:            v.Get("percentage") == "true",
 		Instances:             v["instance"],
 	}
