@@ -2290,6 +2290,14 @@ func (s *Service) listFilteredRules(ctx context.Context, status []string, name, 
 		if err := s.requireGroups(); err != nil {
 			return nil, err
 		}
+		// Render: "the group must belong to ownerId". A group of another
+		// workspace is the same not-found as one that does not exist. It is
+		// loaded before any sandbox is listed, so a refused list ensures no
+		// default group (listing stamps legacy sandboxes into it), as a
+		// refused create does.
+		if _, err := s.storedGroup(ctx, groupID); err != nil {
+			return nil, err
+		}
 	}
 	// The ended sandboxes are gated as the live ones are (agentSessionGate).
 	gate := s.agentSessionGate(ctx)
@@ -2309,11 +2317,6 @@ func (s *Service) listFilteredRules(ctx context.Context, status []string, name, 
 	}
 	out = filterStatuses(out, want)
 	if groupID != "" {
-		// Render: "the group must belong to ownerId". A group of another
-		// workspace is the same not-found as one that does not exist.
-		if _, err := s.storedGroup(ctx, groupID); err != nil {
-			return nil, err
-		}
 		out = core.Filter(out, func(sb Sandbox) bool { return sb.SandboxGroupID == groupID })
 	}
 	if name != "" {

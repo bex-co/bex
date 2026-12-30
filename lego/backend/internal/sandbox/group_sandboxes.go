@@ -101,11 +101,14 @@ func (s *Service) groupSandboxesAs(ctx context.Context, groupID, verb string) (c
 	if err := s.requireGroups(); err != nil {
 		return ctx, nil, err
 	}
-	all, err := s.workspaceSandboxes(ctx, s.WorkspaceOrDefault(ctx))
-	if err != nil {
+	// The group is loaded before any sandbox is listed, so a refused list
+	// ensures no default group (listing stamps legacy sandboxes into it),
+	// as authorizeLogGroup judges its group before listing.
+	if _, err := s.storedGroup(ctx, groupID); err != nil {
 		return ctx, nil, err
 	}
-	if _, err := s.storedGroup(ctx, groupID); err != nil {
+	all, err := s.workspaceSandboxes(ctx, s.WorkspaceOrDefault(ctx))
+	if err != nil {
 		return ctx, nil, err
 	}
 	// core.Filter returns a fresh slice so callers never alias the memoized
