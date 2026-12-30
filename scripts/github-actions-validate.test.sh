@@ -545,6 +545,23 @@ assert "setup-node without a cache passes" 0 "$(cache_job "$RELEASE" actions/set
 # GREEN: a job without a credential, a test suite's, keeps its cache.
 assert "a cache in an uncredentialed job passes" 0 "$(cache_job '' actions/setup-go)"
 
+# --- check 19: no tests in a job that may sign -------------------------------
+SIGNS='    permissions:\n      contents: read\n      id-token: write\n'
+test_job() { # <job lines, the permissions included> [run value]
+  printf 'jobs:\n  x:\n    runs-on: %s\n%b    steps:\n      - run: %b' "$ARM" "$1" "${2:-go test ./...}"
+}
+# RED: the permission is the job's own or the workflow's, in either form.
+assert "go test in a signing job fails" 1 "$(test_job "$SIGNS")" "ci.yml:8: job x: may sign (id-token: write) but runs go test"
+assert "go test in a write-all release job fails" 1 "$(test_job "$RELEASE    permissions: write-all\n")" "but runs go test"
+assert "go test under a signing workflow fails" 1 "$(printf 'permissions:\n  id-token: write\n%s' "$(test_job '')")" "but runs go test"
+assert "go test inside a script block fails" 1 "$(test_job "$SIGNS" '|\n          cd lego/cli && GOWORK=off go test -race ./...')" "ci.yml:9: job x"
+assert "go -C <dir> test fails" 1 "$(test_job "$SIGNS" 'go -C lego/cli test ./...')" "but runs go test"
+# GREEN: a job without the permission tests, also under a workflow that has it,
+# and a signing job builds.
+assert "go test in a job that cannot sign passes" 0 "$(test_job '    permissions:\n      contents: read\n')"
+assert "a job's own permissions win over the workflow's" 0 "$(printf 'permissions:\n  id-token: write\n%s' "$(test_job '    permissions:\n      contents: read\n')")"
+assert "go build in a signing job passes" 0 "$(test_job "$SIGNS" '|\n          # go test ran in another job\n          go build ./cmd/test')"
+
 # --- check 13: every buildx builder boots the reviewed BuildKit pin ---------
 BUILDX='docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1'
 OTHER_DIGEST="moby/buildkit:v0.30.0@sha256:$(printf '%064d' 0)"

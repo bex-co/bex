@@ -46,8 +46,45 @@ jobs:
             exit 1
           fi
 
-  release:
+  # Everything a release must pass before it is built. The code the tests load
+  # runs here, in a job that can sign and publish nothing, and hands `release`
+  # no file (github-actions-validate.sh check 19).
+  test:
     needs: authorize
+    runs-on: ubuntu-24.04-arm
+    # Slowest recent success of these steps 386 s, and about 90 s more without
+    # a cache (github-actions-validate.sh check 10).
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/cli/go.mod
+          cache: false
+      - name: validate upstream import pin
+        run: bash scripts/ops/bex-cli-validate.sh
+      - name: test launcher
+        working-directory: lego/cli
+        run: go test ./...
+      - name: test Bex device-flow adapter
+        working-directory: lego/backend
+        run: go test ./internal/cliauth ./internal/api
+
+  # Builds what it signs, so no other job can change a binary in between.
+  # Re-running this job alone publishes again without repeating the tests.
+  release:
+    needs: [authorize, test]
     runs-on: ubuntu-24.04-arm
     # Main-only deployment rule over environment-scoped credentials; no manual
     # gate (#ENV-REVIEWERS).
@@ -82,18 +119,11 @@ jobs:
           # this job needs every tag and the history between them; a
           # default depth-1 checkout has neither.
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lego/cli/go.mod
           cache: false
-      - name: validate upstream import pin
-        run: bash scripts/ops/bex-cli-validate.sh
-      - name: test launcher
-        working-directory: lego/cli
-        run: go test ./...
-      - name: test Bex device-flow adapter
-        working-directory: lego/backend
-        run: go test ./internal/cliauth ./internal/api
       - name: derive version from tag
         env:
           TAG: ${{ github.ref_name }}
