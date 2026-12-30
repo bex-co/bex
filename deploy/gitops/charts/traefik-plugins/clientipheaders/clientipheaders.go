@@ -167,7 +167,8 @@ var traefikAdded = []string{"X-Real-Ip", "X-Forwarded-Proto", "X-Forwarded-Port"
 // repeated name too, that Render's edge passes to a web service: 256 reached
 // httpbin.onrender.com and 257 were refused, over HTTP/2 and HTTP/1.1 alike
 // (captured 2026-12-24, w8-routine/498). Its static sites take one fewer.
-// Connection and Upgrade count nowhere (captured 2026-12-30, w8-routine/576).
+// Connection counts nowhere, and an Upgrade it passes on once, as bex's Traefik
+// build leaves one line of it (captured 2026-12-30, w8-routine/576).
 const (
 	maxHeaderFields           = 256
 	maxStaticSiteHeaderFields = 255
@@ -315,7 +316,7 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if fields > maxStaticSiteHeaderFields { // only near a limit is the exact count needed
-		fields -= len(h["Connection"]) + len(h["Upgrade"])
+		fields -= len(h["Connection"])
 		for _, name := range traefikAdded {
 			if len(h[name]) > 0 {
 				fields--

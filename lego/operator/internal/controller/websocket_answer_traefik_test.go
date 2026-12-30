@@ -42,9 +42,9 @@ import (
 // whose handshake is none reads a 400 or a 405 on a kept connection. An app
 // that does not take it has its answer passed on whole, its fields by Go's
 // canonical names and with no Rndr-Id; so are the names of any other answer to
-// an Upgrade. Neither Connection nor Upgrade counts against the 256 header
-// fields, and an HTTP/1.0 connection is kept after such an answer with a
-// length. bex.58 with the plugin before it fails each of these.
+// an Upgrade. Connection does not count against the 256 header fields, and an
+// Upgrade does; a cut-short escape beside one gets the 400 of Render's proxy; and
+// an HTTP/1.0 connection is kept after such an answer with a length. bex.58 with the plugin before it fails each of these.
 // Opt-in: needs Docker.
 func TestWebSocketAnswerOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -228,13 +228,17 @@ func (e *webSocketEdge) testKeptAndCounted(t *testing.T) {
 		}
 		for n, want := range map[int]string{256: "HTTP/1.1 200 OK", 257: "HTTP/1.1 400 Bad Request"} {
 			fields := []string{"Connection: close", "Upgrade: " + protocol}
-			for i := range n - 2 { // Host and User-Agent are unreadRequest's
+			for i := range n - 3 { // Host, User-Agent and the Upgrade are the others
 				fields = append(fields, "X-H"+strconv.Itoa(i)+": v")
 			}
 			answer, _ := rawExchange(t, e.listener.addr, true, unreadRequest("GET /long HTTP/1.1", fields...))
 			if status, _, _, _ := rawAnswerParts(answer); status != want {
-				t.Errorf("%d fields and an Upgrade to %s: %s, want %s", n, protocol, status, want)
+				t.Errorf("%d fields, an Upgrade to %s among them, and Connection: %s, want %s", n, protocol, status, want)
 			}
+		}
+		answer, _ := rawExchange(t, e.listener.addr, true, unreadRequest("GET /100% HTTP/1.1", "Connection: close", "Upgrade: "+protocol))
+		if status, _, _, body := rawAnswerParts(answer); status != "HTTP/1.1 400 Bad Request" || body != "400 Bad Request" {
+			t.Errorf("a cut-short escape and an Upgrade to %s: %q, want the 400 of Render's proxy", protocol, answer)
 		}
 	}
 }

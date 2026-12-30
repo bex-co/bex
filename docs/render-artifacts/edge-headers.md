@@ -862,7 +862,7 @@ A request with two faults gets the answer of the one its fields show first, a ps
 | an `Upgrade` that lists `websocket`, in any case | the same, with `Upgrade: websocket`. A WebSocket opens with `Connection: close`, `keep-alive`, `x-foo` or none, and over HTTP/1.0 |
 | an empty first `Upgrade`, or one that holds `h2c` anywhere, in any case (`foo, h2c`, `xh2c`) | served, without the field, and without `HTTP2-Settings` for the second |
 | `HTTP2-Settings` with no such `Upgrade`, named in `Connection` or not | served, and the app receives it |
-| 300 lines of `Connection`, `TE`, `Keep-Alive` or `Upgrade`; of `HTTP2-Settings` or `Proxy-Connection` | served: none of the four counts against the 256; Cloudflare's empty `400` |
+| 300 lines of `Connection`, `TE`, `Keep-Alive` or `Upgrade`; of `HTTP2-Settings` or `Proxy-Connection` | served: no line of the first three counts against the 256, and of `Upgrade` one does; Cloudflare's empty `400` |
 
 `Proxy-Connection`, `Proxy-Authorization` and `Trailer` reach no app on either edge.
 
@@ -875,7 +875,7 @@ A WebSocket's handshake reaches the app with `X-Forwarded-Proto: https`, as on R
 
 ### The answer to a WebSocket's handshake (w8-routine/576)
 
-**Captured:** 2026-12-30 07:39–07:46 UTC on `go-httpbin.onrender.com` (the `mccutchen/go-httpbin` image, whose `/websocket/echo` opens a WebSocket and whose other paths refuse one), `vue.onrender.com` and a host no service owns, HTTP/1.1 and HTTP/1.0 requests by hand over TLS; 39 answers with chosen fields 3 or 4 times each, to `Upgrade: websocket`, to `Upgrade: foo` and to none.
+**Captured:** 2026-12-30 07:39–07:46 UTC, and the last two rows at 08:56–08:59, on `go-httpbin.onrender.com` (the `mccutchen/go-httpbin` image, whose `/websocket/echo` opens a WebSocket and whose other paths refuse one), `vue.onrender.com` and a host no service owns, HTTP/1.1 and HTTP/1.0 requests by hand over TLS; 39 answers with chosen fields 3 or 4 times each, to `Upgrade: websocket`, to `Upgrade: foo` and to none.
 
 Render's proxy does not pass a WebSocket's handshake on: it opens a WebSocket of its own with the app, and one with the client once the app has taken it. Cloudflare asks that proxy over HTTP/1.1 for a request with any `Upgrade`, and over HTTP/2 otherwise.
 
@@ -889,9 +889,10 @@ Render's proxy does not pass a WebSocket's handshake on: it opens a WebSocket of
 | any `Upgrade`, `foo` too | the origin's fields as `Etag`, `Rndr-Id`, `X-Api-Key`, not in lower case, a static site's and the unknown host's too |
 | the same, where the edge puts its own fields | `cf-cache-status` after the app's, but in the place of the `Accept-Ranges` it took out with an `ETag` that is no quoted tag; the `vary` it adds in the place of the `Content-Encoding` it took out, or after `cf-cache-status` |
 | any `Upgrade` over HTTP/1.0 with `Connection: keep-alive`, and an answer with a length | the connection kept |
-| 256 header fields, `Connection` and `Upgrade` beside them | neither counts |
+| 256 header fields, `Connection` beside them | served: `Connection` counts nowhere, however often it comes. An `Upgrade` counts once, however often it comes, and one that holds `h2c`, which the edge leaves out, not at all; a static site's 255 are counted so too |
+| a cut-short escape (`/100%`) over HTTPS with an `Upgrade` | the `400` with which Render's proxy refuses it, `400 Bad Request` as text, with `cf-cache-status`, `Server` and `CF-RAY`, on a kept connection, where one with none gets the `520` |
 
-**bex answered** on `bex.58` with the app's own `101`, its fields sorted by name with a `Rndr-Id` and no `cf-cache-status` or `Server`, and passed the client's handshake on as it came, its method, body and key. A refusal read as any other answer, an HTTP/1.0 connection closed after one, and `Connection` and `Upgrade` counted for one field each. **bex answers** as Render's hosts do since the build's `bex.59` index, whose patch `0045` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) opens a WebSocket of the edge's own with a web service, whose route the edge plugin marks. `TestWebSocketAnswerOnTheDeployedTraefik` pins it, and `bex.58` fails it. These differences stay:
+**bex answered** on `bex.58` with the app's own `101`, its fields sorted by name with a `Rndr-Id` and no `cf-cache-status` or `Server`, and passed the client's handshake on as it came, its method, body and key. A refusal read as any other answer, an HTTP/1.0 connection closed after one, and `Connection` counted for one field. **bex answers** as Render's hosts do since the build's `bex.60` index, whose patch `0045` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) opens a WebSocket of the edge's own with a web service, whose route the edge plugin marks. `TestWebSocketAnswerOnTheDeployedTraefik` pins it, and `bex.58` fails it. These differences stay:
 
 - bex passes the body of a refusal on whole. Cut at 1,024 bytes, a page or a JSON error reaches the client broken, and nothing says so. It waits for the user's sign-off (ADR018 edge-headers (23), [w8-routine/579](../../.pm/w8-routine/blocked/579.md)).
 - What else the app reads of a handshake, `Sec-WebSocket-Extensions` first, which Render's proxy leaves out, and a static site's stored copy, which Render's edge does not answer a request with an `Upgrade` from ([w8-routine/580](../../.pm/w8-routine/580.md)).
