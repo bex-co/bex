@@ -111,8 +111,10 @@ func TestNativeSSHKeyOwnedSessionEndsWhenItsEnvironmentVariableViewIsRevoked(t *
 
 	mark := grants.Set("key-1", "services:read_write")
 	waitRevoked(t, st, exec)
-	if n := grants.Reads() - mark; n != 2 {
-		t.Fatalf("the session ended after %d grant reads since the revocation, want 2 (the first tick's two)", n)
+	// One when the revocation lands between a tick's two questions: that tick
+	// is the first to be refused.
+	if n := grants.Reads() - mark; n != 1 && n != 2 {
+		t.Fatalf("the session ended after %d grant reads since the revocation, want at most the first tick's two", n)
 	}
 }
 
