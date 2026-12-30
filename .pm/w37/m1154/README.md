@@ -1,21 +1,21 @@
 # w37 · m1154 — `/mcp/cloud-agents` reads every request as Devin's MCP server's transport and request models read it, and answers their refusals
 
-**Worker:** worker37 **Goal:** on `/mcp/cloud-agents`, what Devin's MCP server (`mcp.devin.ai`, read on `mcp.deepwiki.com/mcp`) refuses before or instead of a method's handler answers as it does there: its transport's HTTP 400 and 202, the `initialize`, `ping` and `tools/list` params its request models do not hold, an unknown method, and the input responses of a `tools/call`. `/mcp` keeps mcp-go's answers. **Status:** todo
+**Worker:** worker37 **Goal:** on `/mcp/cloud-agents`, what Devin's MCP server (`mcp.devin.ai`, read on `mcp.deepwiki.com/mcp`) refuses before or instead of a method's handler answers as it does there: its transport's HTTP 400 and 202, the `initialize`, `ping` and `tools/list` params its request models do not hold, an unknown method, and the input responses of a `tools/call`. `/mcp` keeps mcp-go's answers. **Status:** in progress (t001 to t006 and t008 to t010 done; t007 waits for production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Read Devin's transport and request models live, and record each row bex answers otherwise | 45m | — |
-| [t002](t002.md) | A message Devin's transport cannot read answers its HTTP 400, `"id":null` and pydantic's words | 1h30m | t001 |
-| [t003](t003.md) | A message Devin's transport reads as a notification or a response is acknowledged with 202, and an unknown method answers its `-32601` | 45m | t001 |
-| [t004](t004.md) | `initialize`, `ping` and `tools/list` params are read as Devin's request models read them | 1h | t001 |
-| [t005](t005.md) | Each input response of a `tools/call` is read as an elicitation, sampling or roots result | 45m | t001 |
-| [t006](t006.md) | The replay holds Devin's answers, `/mcp` keeps mcp-go's, and Claude Code and Codex still connect and recover from a refused call | 45m | t002, t003, t004, t005 |
+| [t001](done/t001.md) | Read Devin's transport and request models live, and record each row bex answers otherwise — **DONE** | 45m | — |
+| [t002](done/t002.md) | A message Devin's transport cannot read answers its HTTP 400, `"id":null` and pydantic's words — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | A message Devin's transport reads as a notification or a response is acknowledged with 202, and an unknown method answers its `-32601` — **DONE** | 45m | t001 |
+| [t004](done/t004.md) | `initialize`, `ping` and `tools/list` params are read as Devin's request models read them — **DONE** | 1h | t001 |
+| [t005](done/t005.md) | Each input response of a `tools/call` is read as an elicitation, sampling or roots result — **DONE** | 45m | t001 |
+| [t006](done/t006.md) | The replay holds Devin's answers, `/mcp` keeps mcp-go's, and Claude Code and Codex still connect and recover from a refused call — **DONE** | 45m | t002, t003, t004, t005 |
 | [t007](t007.md) | Live check on production as the QA user | 30m | t006 |
-| [t008](t008.md) | Render parity (Devin, the reference for `/mcp/cloud-agents`) | 30m | t007 |
-| [t009](t009.md) | Simplify | 20m | t008 |
-| [t010](t010.md) | Test coverage | 30m | t008 |
+| [t008](done/t008.md) | Render parity (Devin, the reference for `/mcp/cloud-agents`) — **DONE** | 30m | t007 |
+| [t009](done/t009.md) | Simplify — **DONE** | 20m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008 |
 | [t011](t011.md) | Closeout | 10m | t010 |
 
 Total: **11 tasks, ~7h30m**.

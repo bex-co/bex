@@ -84,7 +84,8 @@ func mcpListedNames(answer []byte) (names []string, nextCursor *string) {
 // Every tools/list answer is, to the byte, the one the SDK encodes itself as
 // mcp-go writes it (mcpGoBytes, which TestMCPServedAnswersAreMCPGos pins): on
 // both endpoints, plain and compressed, with a progress token or none, from
-// any cursor on, and whatever id the request carries.
+// any cursor on, and whatever id the request carries. /mcp/cloud-agents lists
+// every tool from any cursor, as Devin's server does (w37/m1154).
 func TestMCPListingIsTheSDKsAnswer(t *testing.T) {
 	srv := fullyWiredServer()
 	for path, server := range map[string]*mcp.Server{
@@ -118,7 +119,12 @@ func TestMCPListingIsTheSDKsAnswer(t *testing.T) {
 			for _, id := range []string{`1`, `"\"tools\":[]"`, `"` + strings.Repeat("i", 70000) + `"`} {
 				for _, meta := range []string{``, `"_meta":{"progressToken":"p"},`} {
 					body := `{"jsonrpc":"2.0","id":` + id + `,"method":"tools/list","params":{` + meta + params + `}}`
-					want := mcpServed{method: "tools/list"}.mcpGoBytes(postMCP(t, sdkJSON, body, nil).Body.Bytes(), "application/json")
+					sent := body
+					if path == cloudAgentsMountPath {
+						// Devin's server lists every tool whatever the cursor (w37/m1154).
+						sent = `{"jsonrpc":"2.0","id":` + id + `,"method":"tools/list","params":{}}`
+					}
+					want := mcpServed{method: "tools/list"}.mcpGoBytes(postMCP(t, sdkJSON, sent, nil).Body.Bytes(), "application/json")
 					same(name, postMCP(t, h, body, nil).Body.Bytes(), want)
 					zipped := postMCP(t, h, body, map[string]string{"Accept-Encoding": "gzip"})
 					if encoding := zipped.Header().Get("Content-Encoding"); encoding != "gzip" {
@@ -155,9 +161,34 @@ func TestMCPListingFollowsTheRegistry(t *testing.T) {
 // the go-sdk's own among them, answers HTTP 200 -32602 in base64's words. The
 // go-sdk answered each of these -32602 "invalid params", or for its own
 // cursor the listing after the name. No listing carries a nextCursor.
+//
+// /mcp/cloud-agents lists every tool for a cursor that is a str, under its
+// exact name, as Devin's server does, and refuses any other value as its
+// request model does (w37/m1154).
 func TestMCPListCursorIsMCPGos(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	for path, e := range mcpServedEndpoints(srv) {
+		if path == cloudAgentsMountPath {
+			whole := func(params string) []string {
+				names, _ := mcpListedNames(postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":`+params+`}`, nil).Body.Bytes())
+				return names
+			}
+			all := whole(`{}`)
+			for _, cursor := range []string{`"bGlzdF93b3Jrc3BhY2Vz"`, `"x"`, `""`, `null`, `"bGlzdF93b3Jrc3BhY2Vz."`, `"F38DAQL_gAABAQEHTGFzdFVJRAEMAAAAFP-AAQ9saXN0X3dvcmtzcGFjZXMA"`} {
+				for _, params := range []string{`{"cursor":` + cursor + `}`, `{"CURSOR":1,"cursor":` + cursor + `}`, `{"cursor":1,"cursor":` + cursor + `}`} {
+					if got := whole(params); len(all) < 2 || !slices.Equal(got, all) {
+						t.Errorf("%s tools/list %s lists %d tools, want all %d, as Devin's server lists them", path, params, len(got), len(all))
+					}
+				}
+			}
+			refused := `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}` + "\n"
+			for _, params := range []string{`{"cursor":1}`, `{"cursor":{}}`, `{"cursor":"x","cursor":[]}`, `{"cursor":true}`} {
+				if rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":`+params+`}`, nil); rec.Body.String() != refused {
+					t.Errorf("%s tools/list %s = %q, want Devin's %q", path, params, rec.Body.String(), refused)
+				}
+			}
+			continue
+		}
 		list := func(params string) (*httptest.ResponseRecorder, []string) {
 			t.Helper()
 			rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":`+params+`}`, nil)

@@ -115,28 +115,49 @@ func mcpSessionFrom(ctx context.Context) string {
 // (serveAsMCPGo). It reports false when it has answered the request, and
 // otherwise returns the request as the go-sdk handler is to see it
 // (mcpGoSDKRequest) and how its answer is to be written.
+//
+// /mcp/cloud-agents reads a POST as Devin's MCP server's transport does
+// instead, right after its content type, unless its protocol version header
+// names a version neither SDK serves before 2026-07-28, which Devin's server
+// reads elsewhere (w37/m1154, readDevinMessage): its parse error and its
+// refusal of a message no JSON-RPC model holds, HTTP 400 with id null; a
+// client's response or error acknowledged with 202 in any session; and,
+// after the session, a notification acknowledged with 202 and a request
+// read as Devin's request models read it (devinMessage.dispatch).
 func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byte) (*http.Request, mcpServed, bool) {
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
 		http.Error(w, "Invalid content type: must be 'application/json'", http.StatusBadRequest)
 		return r, mcpServed{}, false
 	}
+	version := r.Header.Get(mcpProtocolVersionHeader)
 	var message mcpMessage
-	if json.Unmarshal(body, &message) != nil {
+	var devin *devinMessage
+	if at.path == cloudAgentsMountPath && version < mcpSessionlessProtocol && !mcpUnknownProtocolVersion(version) {
+		read, ok := readDevinMessage(w, body)
+		if !ok {
+			return r, mcpServed{}, false
+		}
+		if read.kind == devinResponse {
+			answerDevinAccepted(w)
+			return r, mcpServed{}, false
+		}
+		message, devin = read.message, &read
+	} else if json.Unmarshal(body, &message) != nil {
 		writeMCPGoError(w, http.StatusBadRequest, nil, jsonrpc.CodeParseError, "request body is not valid json", nil)
 		return r, mcpServed{}, false
 	}
-	version, metaVersion := r.Header.Get(mcpProtocolVersionHeader), message.protocolVersion()
+	metaVersion := message.protocolVersion()
 	if version >= mcpSessionlessProtocol || metaVersion >= mcpSessionlessProtocol {
 		answerSessionlessProtocol(w, r, message, version, metaVersion)
 		return r, mcpServed{}, false
 	}
 	id := r.Header.Get(mcpSessionHeader)
-	initialize, devin := message.Method == "initialize", at.path == cloudAgentsMountPath
+	initialize := message.Method == "initialize"
 	switch {
 	case !initialize && mcpUnknownProtocolVersion(version):
 		http.Error(w, "Unsupported protocol version: "+version, http.StatusBadRequest)
 		return r, mcpServed{}, false
-	case message.isResponse():
+	case devin == nil && message.isResponse():
 		at.answerClientResponse(w, id, message)
 		return r, mcpServed{}, false
 	case initialize:
@@ -147,10 +168,7 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 				at.active.open(issued)
 			}
 		}()
-		if message.answerUnserved(w, issued) {
-			return r, mcpServed{}, false
-		}
-		served, ok := message.serveAsMCPGo(w, body, issued, devin)
+		served, ok := message.dispatch(w, body, issued, devin)
 		if !ok {
 			return r, mcpServed{}, false
 		}
@@ -168,14 +186,25 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 		return r, mcpServed{}, false
 	}
 	at.active.touch(id)
-	if message.answerUnserved(w, "") {
-		return r, mcpServed{}, false
-	}
-	served, ok := message.serveAsMCPGo(w, body, "", devin)
+	served, ok := message.dispatch(w, body, "", devin)
 	if !ok {
 		return r, mcpServed{}, false
 	}
 	return mcpGoSDKRequest(withMCPSession(r.Context(), id), r, served.body), served, true
+}
+
+// dispatch answers what the dispatcher refuses before the go-sdk sees the
+// message, Devin's on /mcp/cloud-agents (devin set) and mcp-go's elsewhere,
+// and otherwise reports how the go-sdk is to read it. session is the id an
+// initialize opens.
+func (m mcpMessage) dispatch(w http.ResponseWriter, body []byte, session string, devin *devinMessage) (mcpServed, bool) {
+	if devin != nil {
+		return devin.dispatch(w)
+	}
+	if m.answerUnserved(w, session) {
+		return mcpServed{}, false
+	}
+	return m.serveAsMCPGo(w, body, session)
 }
 
 // answerSessionlessProtocol answers a message in the 2026-07-28 protocol as
@@ -280,29 +309,27 @@ type mcpServed struct {
 //     read.
 //
 // A notification, which has no request type, is the go-sdk's as it was sent.
-//
-// With devin, on /mcp/cloud-agents, a tools/call is read as Devin's MCP
-// server reads it instead (readDevinCall), and one that server refuses is
-// answered with its refusal, the same way, before any tool is looked up.
-func (m mcpMessage) serveAsMCPGo(w http.ResponseWriter, body []byte, session string, devin bool) (mcpServed, bool) {
+func (m mcpMessage) serveAsMCPGo(w http.ResponseWriter, body []byte, session string) (mcpServed, bool) {
 	id, _ := m.dispatchedID()
 	if id == nil || !slices.Contains(mcpRequestMethods, m.Method) {
 		return mcpServed{}, true
 	}
-	var read mcpGoRead
-	if devin && m.Method == "tools/call" {
-		var refusal *jsonrpc.Error
-		if read, refusal = readDevinCall(body); refusal != nil {
-			writeMCPGoError(w, http.StatusOK, id, refusal.Code, refusal.Message, refusal.Data)
-			return mcpServed{}, false
-		}
-	} else if read = readMCPGo(m.Method, body); read.fault != "" {
+	read := readMCPGo(m.Method, body)
+	if read.fault != "" {
 		if session != "" {
 			w.Header().Set(mcpSessionHeader, session)
 		}
 		writeMCPGoError(w, http.StatusOK, id, jsonrpc.CodeInvalidRequest, "unparsable "+m.Method+" request: "+read.fault, nil)
 		return mcpServed{}, false
 	}
+	return m.served(read), true
+}
+
+// served is how the go-sdk is to read the request, whose params were read
+// as read holds them: written anew unless read is canonical, and with a
+// stand-in for an id the go-sdk does not keep.
+func (m mcpMessage) served(read mcpGoRead) mcpServed {
+	id, _ := m.dispatchedID()
 	served := mcpServed{method: m.Method, progress: read.progress}
 	sent := bytes.TrimSpace(m.ID)
 	if !mcpGoSDKKeepsID(id) {
@@ -314,7 +341,7 @@ func (m mcpMessage) serveAsMCPGo(w http.ResponseWriter, body []byte, session str
 		method, _ := json.Marshal(m.Method)
 		served.body = slices.Concat([]byte(`{"jsonrpc":"2.0","id":`), sent, []byte(`,"method":`), method, []byte(`,"params":`), read.params, []byte(`}`))
 	}
-	return served, true
+	return served
 }
 
 // mcpStandInIDPrefix begins the id bex hands the go-sdk for one it does not

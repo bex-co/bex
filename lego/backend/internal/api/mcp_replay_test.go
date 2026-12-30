@@ -101,25 +101,58 @@ func mcpGoReplayServer(instructions string, tools []string, noWorkspace bool) ht
 }
 
 // mcpGoAsDevin serves h as /mcp/cloud-agents follows Devin's MCP server, on
-// each line of an event stream too. A tools/call is read as Devin's server
-// reads it, and one that server refuses is answered with its refusal in place
-// of mcp-go's answer, with the id mcp-go writes back (readDevinCall, whose
-// verdicts TestMCPUnparsableParamsAnswerMCPGos pins to Devin's own, w37/083,
-// w37/085). A tool it does not serve is a tool result with the refusal's id,
-// naming the tool mcp-go read (mcpUnknownCloudAgentsTool, w37/082). Devin's
-// server has no no-workspace refusal, so Render's is answered without the
-// sentence that points at select_workspace, which /mcp/cloud-agents does not
-// serve (errNoWorkspaceCloudAgents, w37/084).
+// each line of an event stream too (w37/083, w37/085, w37/m1154). A POST is
+// read as Devin's transport reads it (readDevinMessage, whose answers
+// TestMCPUnparsableParamsAnswerMCPGos and TestMCPDevinTransportAnswers pin to
+// Devin's own): its 400s and its 202 for a client's response are answered
+// before mcp-go sees anything, a notification is answered with Devin's 202
+// once mcp-go accepts it in the session, and a request goes to mcp-go as
+// Devin's server read it. A request that server refuses (an unknown method,
+// params its request model does not hold) goes to mcp-go as one mcp-go
+// answers with the request's id, and gets the refusal in place of mcp-go's
+// answer, with no session for an initialize. A tool it does not serve is a
+// tool result with the refusal's id, naming the tool mcp-go read
+// (mcpUnknownCloudAgentsTool, w37/082). Devin's server has no no-workspace
+// refusal, so Render's is answered without the sentence that points at
+// select_workspace, which /mcp/cloud-agents does not serve
+// (errNoWorkspaceCloudAgents, w37/084).
 func mcpGoAsDevin(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		var sent mcpMessage
-		_ = json.Unmarshal(body, &sent)
 		var refusal *jsonrpc.Error
-		if id, _ := sent.dispatchedID(); sent.Method == "tools/call" && id != nil && !sent.answerUnserved(httptest.NewRecorder(), "") {
-			var read mcpGoRead
-			if read, refusal = readDevinCall(body); refusal == nil {
-				body = withDevinParams(body, read.params)
+		notification := false
+		if version := r.Header.Get(mcpProtocolVersionHeader); r.Method == http.MethodPost && version < mcpSessionlessProtocol && !mcpUnknownProtocolVersion(version) {
+			devin := httptest.NewRecorder()
+			read, ok := readDevinMessage(devin, body)
+			m := read.message
+			method, _ := json.Marshal(m.Method)
+			canonical := func(method []byte, params string) []byte {
+				return slices.Concat([]byte(`{"jsonrpc":"2.0","id":`), m.ID, []byte(`,"method":`), method, []byte(params), []byte(`}`))
+			}
+			switch {
+			case !ok || read.kind == devinResponse:
+				if ok {
+					answerDevinAccepted(devin)
+				}
+				maps.Copy(w.Header(), devin.Header())
+				w.WriteHeader(devin.Code)
+				_, _ = w.Write(devin.Body.Bytes())
+				return
+			case read.kind == devinNotification:
+				body, notification = []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`), true
+			case !slices.Contains(mcpRequestMethods, m.Method):
+				refusal = &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "Method not found", Data: method}
+				body = canonical([]byte(`"ping"`), "")
+			default:
+				served, refused := read.readRequest()
+				switch refusal = refused; {
+				case refusal == nil:
+					body = canonical(method, `,"params":`+string(served.params))
+				case m.Method == "initialize":
+					body = canonical(method, `,"params":{"protocolVersion":"2025-06-18"}`)
+				default:
+					body = canonical([]byte(`"ping"`), "")
+				}
 			}
 		}
 		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
@@ -142,17 +175,16 @@ func mcpGoAsDevin(h http.Handler) http.Handler {
 		}
 		maps.Copy(w.Header(), rec.Header())
 		w.Header().Del("Content-Length")
+		switch {
+		case notification && rec.Code == http.StatusAccepted:
+			answerDevinAccepted(w)
+			return
+		case refusal != nil:
+			w.Header().Del(mcpSessionHeader)
+		}
 		w.WriteHeader(rec.Code)
 		_, _ = w.Write(out)
 	})
-}
-
-// withDevinParams is message with params, the params Devin's server read, in
-// place of every member mcp-go reads as params.
-func withDevinParams(message, params json.RawMessage) json.RawMessage {
-	members, _ := mcpObjectMembers(message)
-	members = slices.DeleteFunc(members, func(m mcpGoMember) bool { return strings.EqualFold(m.key, "params") })
-	return mcpObject(append(members, mcpGoMember{"params", params}))
 }
 
 func devinUnknownToolAnswer(message []byte) []byte {
@@ -524,6 +556,11 @@ func mcpReplayRows() []mcpReplayRow {
 				add(method+" "+path+"="+value, `{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":`+nested+`}`)
 			}
 		}
+	}
+	// The rows Devin's server answered live (TestMCPDevinAnswers, w37/m1154):
+	// mcp-go's answers on /mcp, and Devin's on /mcp/cloud-agents.
+	for _, row := range devinAnswers() {
+		add("Devin's "+row.Body, row.Body)
 	}
 	// A client's response in the session its initialize opened, in one this
 	// instance never issued, in none, and after the session's DELETE

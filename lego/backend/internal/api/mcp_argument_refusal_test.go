@@ -719,9 +719,14 @@ func TestMCPArgumentsThatAreNoObject(t *testing.T) {
 	if got, want := call(cloudAgentsMountPath, `{"name":"get_service","arguments":{}}`), `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Unknown tool: 'get_service'"}],"isError":true}}`+"\n"; got != want {
 		t.Errorf("%s get_service {} = %q, want Devin's unknown tool %q", cloudAgentsMountPath, got, want)
 	}
-	// An id the go-sdk cannot keep is answered as mcp-go writes it back.
-	if got := postMCP(t, endpoints[cloudAgentsMountPath].h, `{"jsonrpc":"2.0","id":{"b":1,"a":"<"},"method":"tools/call","params":{"name":"list_workspaces","arguments":"x"}}`, nil).Body.String(); got != strings.Replace(devin, `"id":1`, `"id":{"a":"\u003c","b":1}`, 1) {
-		t.Errorf("%s with an object id = %q", cloudAgentsMountPath, got)
+	// An id the go-sdk cannot keep is answered as mcp-go writes it back, and
+	// one Devin's transport reads as no request's id is a notification's: 202
+	// and no body (w37/m1154).
+	if got := postMCP(t, endpoints[cloudAgentsMountPath].h, `{"jsonrpc":"2.0","id":"<a>","method":"tools/call","params":{"name":"list_workspaces","arguments":"x"}}`, nil).Body.String(); got != strings.Replace(devin, `"id":1`, `"id":"\u003ca\u003e"`, 1) {
+		t.Errorf("%s with an id in markup = %q", cloudAgentsMountPath, got)
+	}
+	if rec := postMCP(t, endpoints[cloudAgentsMountPath].h, `{"jsonrpc":"2.0","id":{"b":1,"a":"<"},"method":"tools/call","params":{"name":"list_workspaces","arguments":"x"}}`, nil); rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
+		t.Errorf("%s with an object id = %d %q, want Devin's 202", cloudAgentsMountPath, rec.Code, rec.Body.String())
 	}
 }
 

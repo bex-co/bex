@@ -348,7 +348,8 @@ func TestMCPUncodedErrorAnswersInternalError(t *testing.T) {
 // A method bex does not serve answers what mcp-go v1.4.0's dispatcher answers
 // for Render's server (w34-routine/559): the JSON-RPC error -32601 under HTTP
 // 200 with the request's own id, 202 for a message without one, and with no
-// session still the 404 that tells the client to initialize.
+// session still the 404 that tells the client to initialize. /mcp/cloud-agents
+// answers Devin's -32601 "Method not found" instead, the method as data.
 func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
 	srv := fullyWiredServer()
 	for path, h := range map[string]http.Handler{
@@ -378,6 +379,11 @@ func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
 			{`1`, "subscriptions/listen", `\"subscriptions/listen\" requires protocol version 2026-07-28 or later`},
 		} {
 			want := `{"jsonrpc":"2.0","id":` + c.id + `,"error":{"code":-32601,"message":"` + c.message + `"}}` + "\n"
+			if path == cloudAgentsMountPath {
+				// Devin's words for a method its server does not serve, the
+				// method as data (w37/m1154).
+				want = `{"jsonrpc":"2.0","id":` + c.id + `,"error":{"code":-32601,"message":"Method not found","data":"` + c.method + `"}}` + "\n"
+			}
 			// mcp-go refuses the method before it reads the params, so a
 			// request without the ones it needs answers the same. The progress
 			// token would otherwise pick the event stream.
