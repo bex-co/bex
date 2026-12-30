@@ -1240,6 +1240,7 @@ CloudNativePG 1.30 starts no failover while the primary's Pod is Ready ("Primary
 
 - **The check started neither.** After the six failovers `bex_database_node_failovers_total` had no series, so no outcome, started or refused, was counted, and the Database had no event of it. CloudNativePG recorded a `FailingOver` event of its own for each deleted Pod.
 - **The Services follow** when CloudNativePG moves the `primary` label, which `<id>-a` selects: within 0.4 s of the promotion after a deleted Pod, and 3.5 to 5.6 s after it in a manual failover.
+- **The old primary is back as the standby** about 68 s after its Pod is deleted ([w6/517](../.pm/w6/done/517.md), 2026-12-30): 68 to 69 s in nine of ten runs, and 78 s in one. The new Pod is scheduled after 29 s, its volume is attached 16 s later, and PostgreSQL is Ready about 20 s after that. Until then the database has nothing to fail over to. It took 3 min 12 s once, when Hetzner needed 29 s to detach the volume and Kubernetes then waited its own 2 minutes.
 - **A node fault is not caused on production,** so its time there is an estimate: a few seconds more than on dev-6, because the standby restores the last WAL from the archive before it is promoted. Render's 30 s are when it triggers a failover, not when that ends.
 
 #### A failover held by a WAL receiver (w1/m1202)
