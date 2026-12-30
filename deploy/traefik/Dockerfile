@@ -322,6 +322,12 @@
 # Content-Length, Transfer-Encoding or Connection but for such a byte, get the
 # 400 page, where Render's edge serves the request (w8-routine/569).
 #
+# patches/0041-net-http-end-an-idle-http-2-connection-from-the-client-s-last-frame-as-render-s-edge-does.patch
+# has Go's HTTP/2 server count IdleTimeout from the last frame the client sent,
+# a PING among them, as Render's edge does, where it counted from the end of its
+# last stream, so a client that pinged to keep its connection lost it
+# (w8-routine/570).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

@@ -1,0 +1,285 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 18:02:42 -0800
+Subject: [PATCH 41/41] net/http: end an idle HTTP/2 connection from the
+ client's last frame, as Render's edge does
+
+Render's edge, Cloudflare, ends an HTTP/2 connection that has no stream open
+400 s after the last frame its client sent. Any frame 150 s after the answer
+moved the end from 400.0 s to 550.1 s: a PING or its ACK, a SETTINGS, an ACK
+of settings it never sent, a WINDOW_UPDATE, a PRIORITY, a RST_STREAM or DATA
+on the closed stream, a HEADERS that resets its stream and a frame of an
+unknown type, on a connection with no request yet too. One with a PING every
+60 s stayed open (httpbin.onrender.com and wc3v.onrender.com, 2026-12-29 and
+2026-12-30, bex w8-routine/570, docs/render-artifacts/slow-uploads.md).
+
+The server counted from the end of its last stream, so a client that pings to
+keep its connection for the next call, as OkHttp's pingInterval and Go's
+ReadIdleTimeout do, lost it all the same, and it ended the connection for an
+ACK it was not waiting for.
+
+When the idle timer fires, edgeIdle now reads when the client's last frame
+came and waits on for the rest of IdleTimeout. A frame that comes as the timer
+fires keeps the connection, and a request that does is answered with no
+GOAWAY. The DATA on a closed stream that patch 35 moved the timer on for is
+one such frame. A SETTINGS ACK the server is not waiting for is read and
+changes nothing.
+---
+ src/net/http/internal/http2/edgebody.go    |  20 +---
+ src/net/http/internal/http2/edgeidle.go    |  31 ++++++
+ src/net/http/internal/http2/export_test.go |   4 +
+ src/net/http/internal/http2/server.go      |  16 ++--
+ src/net/http/internal/http2/server_test.go | 104 +++++++++++++++++++++
+ 5 files changed, 148 insertions(+), 27 deletions(-)
+ create mode 100644 src/net/http/internal/http2/edgeidle.go
+
+diff --git a/src/net/http/internal/http2/edgebody.go b/src/net/http/internal/http2/edgebody.go
+index c295ce7f..cde0b349 100644
+--- a/src/net/http/internal/http2/edgebody.go
++++ b/src/net/http/internal/http2/edgebody.go
+@@ -13,11 +13,9 @@ import "net/http/internal/httpcommon"
+ // connection's limit. What the client sends on it later draws no frame,
+ // whether 1 MiB at once or 3 bytes 75 seconds on, and neither does DATA on any
+ // other stream that has ended or been reset. While such DATA comes the
+-// connection is not idle: 1 KiB every 10 seconds kept one past 440 seconds,
+-// where one that got nothing ended after 400. Go's server reset the stream
+-// with NO_ERROR, which a client may report as a failed request, and again for
+-// each DATA sent later (bex w8-routine/561,
+-// docs/render-artifacts/edge-headers.md).
++// connection is not idle (edgeidle.go). Go's server reset the stream with
++// NO_ERROR, which a client may report as a failed request, and again for each
++// DATA sent later (bex w8-routine/561, docs/render-artifacts/edge-headers.md).
+ 
+ // edgeAnswers reports whether w heads an answer of Cloudflare's own that
+ // lists its order (httpcommon.EdgeOrderKey), as bex's edge marks each one it
+@@ -40,15 +38,3 @@ func (sc *serverConn) edgeLetBodyFinish(st *stream) {
+ 		sc.writeFrame(FrameWriteRequest{write: writeWindowUpdate{streamID: st.id, n: uint32(n)}})
+ 	}
+ }
+-
+-// edgeDiscarded notes DATA that came on a closed stream, whose bytes
+-// processData has given back to the connection's window: a client still
+-// sending the body of a request that has its answer does not leave the
+-// connection idle.
+-func (sc *serverConn) edgeDiscarded() {
+-	sc.serveG.check()
+-	// The timer runs only while no stream is open.
+-	if idle := sc.hs.IdleTimeout(); idle > 0 && sc.idleTimer != nil && len(sc.streams) == 0 {
+-		sc.idleTimer.Reset(idle)
+-	}
+-}
+diff --git a/src/net/http/internal/http2/edgeidle.go b/src/net/http/internal/http2/edgeidle.go
+new file mode 100644
+index 00000000..aaf005bd
+--- /dev/null
++++ b/src/net/http/internal/http2/edgeidle.go
+@@ -0,0 +1,31 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2
++
++import "time"
++
++// bex: Render's edge, Cloudflare, ends an HTTP/2 connection with no stream
++// open 400 seconds after the last frame its client sent, whatever the frame:
++// a PING, a SETTINGS, a WINDOW_UPDATE, a PRIORITY or one of a type it does not
++// know, on a connection that has had no request yet too. Go's server counted
++// from its last stream's end alone, so a client that pings to keep its
++// connection for the next call lost it (bex w8-routine/570,
++// docs/render-artifacts/slow-uploads.md).
++
++// edgeIdle runs once idleTimer has fired. lastFrame is when the client's last
++// frame was read. The connection ends when that is IdleTimeout ago; a frame
++// that came since, or as the timer fired, has it wait on for the rest.
++func (sc *serverConn) edgeIdle(lastFrame time.Time) {
++	sc.serveG.check()
++	if len(sc.streams) > 0 {
++		return // a request came as the timer fired; closeStream sets it again
++	}
++	if left := time.Until(lastFrame.Add(sc.hs.IdleTimeout())); left > 0 {
++		sc.idleTimer.Reset(left)
++		return
++	}
++	sc.vlogf("connection is idle")
++	sc.goAway(ErrCodeNo)
++}
+diff --git a/src/net/http/internal/http2/export_test.go b/src/net/http/internal/http2/export_test.go
+index 570fd3f8..91ce826c 100644
+--- a/src/net/http/internal/http2/export_test.go
++++ b/src/net/http/internal/http2/export_test.go
+@@ -98,6 +98,10 @@ func (sc *serverConn) TestStreamState(id uint32) streamState {
+ 
+ func (sc *serverConn) StartGracefulShutdown() { sc.startGracefulShutdown() }
+ 
++// TestIdleTimerFired has the idle timer's message reach the serve loop, as
++// when the timer fires.
++func (sc *serverConn) TestIdleTimerFired() { sc.onIdleTimer() }
++
+ func (sc *serverConn) TestHPACKEncoder() *hpack.Encoder {
+ 	return sc.hpackEncoder
+ }
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index dd4ef4d8..8965e45b 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -868,8 +868,7 @@ func (sc *serverConn) serve(conf Config) {
+ 					sc.logf("timeout waiting for SETTINGS frames from %v", sc.conn.RemoteAddr())
+ 					return
+ 				case idleTimerMsg:
+-					sc.vlogf("connection is idle")
+-					sc.goAway(ErrCodeNo)
++					sc.edgeIdle(lastFrameTime) // bex
+ 				case readIdleTimerMsg:
+ 					sc.handlePingTimer(lastFrameTime)
+ 				case shutdownTimerMsg:
+@@ -1619,12 +1618,10 @@ func (sc *serverConn) closeStream(st *stream, err error) {
+ func (sc *serverConn) processSettings(f *SettingsFrame) error {
+ 	sc.serveG.check()
+ 	if f.IsAck() {
+-		sc.unackedSettings--
+-		if sc.unackedSettings < 0 {
+-			// Why is the peer ACKing settings we never sent?
+-			// The spec doesn't mention this case, but
+-			// hang up on them anyway.
+-			return sc.countError("ack_mystery", ConnectionError(ErrCodeProtocol))
++		// bex: an ACK of settings the server never sent is a frame like any
++		// other, as on Render's edge, where Go hung up (w8-routine/570).
++		if sc.unackedSettings > 0 {
++			sc.unackedSettings--
+ 		}
+ 		return nil
+ 	}
+@@ -1740,8 +1737,7 @@ func (sc *serverConn) processData(f *DataFrame) error {
+ 			return nil
+ 		}
+ 		if state == stateClosed || state == stateIdle {
+-			sc.edgeDiscarded() // bex: no reset
+-			return nil
++			return nil // bex: no reset
+ 		}
+ 		return sc.countError("closed", streamError(id, ErrCodeStreamClosed))
+ 	}
+diff --git a/src/net/http/internal/http2/server_test.go b/src/net/http/internal/http2/server_test.go
+index 9d7611a7..430c0773 100644
+--- a/src/net/http/internal/http2/server_test.go
++++ b/src/net/http/internal/http2/server_test.go
+@@ -2315,6 +2315,7 @@ func TestServer_Rejects_Too_Many_Streams(t *testing.T) {
+ func testServer_Rejects_Too_Many_Streams(t *testing.T) {
+ 	st := newServerTester(t, nil)
+ 	st.greet()
++	st.writeSettingsAck() // bex: one the server is not waiting for changes nothing
+ 	nextStreamID := uint32(1)
+ 	streamID := func() uint32 {
+ 		defer func() { nextStreamID += 2 }()
+@@ -5343,6 +5344,109 @@ func testServerIdleTimeoutWaitsForTheBodyOfARefusedRequest(t *testing.T) {
+ 	st.wantGoAway(3, ErrCodeNo)
+ }
+ 
++// Render's edge, Cloudflare, ends a connection with no stream open once the
++// client has sent no frame for the idle timeout, whatever the frame and whether
++// or not a request came before it (bex, w8-routine/570). Go's server counted
++// from its last stream's end alone. Each frame here comes a second before the
++// connection would end but for the frame before it.
++func TestServerIdleTimeoutCountsFromTheLastFrame(t *testing.T) {
++	synctest.Test(t, testServerIdleTimeoutCountsFromTheLastFrame)
++}
++func testServerIdleTimeoutCountsFromTheLastFrame(t *testing.T) {
++	const idle = 400 * time.Second
++	for _, request := range []bool{false, true} {
++		st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {}, func(s *http.Server) { s.IdleTimeout = idle })
++		defer st.Close()
++		st.greet()
++		last := uint32(1) // the last stream the client opened, once it opens one
++		if request {
++			st.bodylessReq1()
++			st.wantHeaders(wantHeader{streamID: 1, endStream: true})
++		}
++		for _, frame := range []struct {
++			name string
++			send func()
++		}{
++			{"PING", func() {
++				st.writePing(false, [8]byte{1})
++				if f := readFrame[*PingFrame](t, st); !f.IsAck() {
++					t.Fatal("a PING got a PING that is no ACK")
++				}
++			}},
++			{"PING ACK", func() { st.writePing(true, [8]byte{1}) }},
++			{"SETTINGS", func() {
++				st.writeSettings()
++				st.wantSettingsAck()
++			}},
++			{"SETTINGS ACK the server is not waiting for", func() { st.writeSettingsAck() }},
++			{"WINDOW_UPDATE", func() { st.writeWindowUpdate(0, 1) }},
++			{"WINDOW_UPDATE on a closed stream", func() { st.writeWindowUpdate(1, 1) }},
++			{"PRIORITY", func() { st.writePriority(1, PriorityParam{Weight: 16}) }},
++			{"RST_STREAM", func() { st.writeRSTStream(1, ErrCodeCancel) }},
++			{"DATA", func() {
++				st.writeData(1, false, make([]byte, 4096))
++				st.wantWindowUpdate(0, 4096)
++			}},
++			{"frame of an unknown type", func() { st.fr.WriteRawFrame(0xbe, 0, 0, []byte("x")) }},
++			{"HEADERS that resets its stream", func() {
++				last += 2
++				st.writeHeaders(HeadersFrameParam{
++					StreamID:      last,
++					BlockFragment: st.encodeHeaderRaw(":method", "GET", ":scheme", "https", ":authority", "example.com", ":path", "/", "X-Upper", "1"),
++					EndStream:     true,
++					EndHeaders:    true,
++				})
++				st.wantRSTStream(last, ErrCodeProtocol)
++			}},
++		} {
++			st.advance(idle - time.Second)
++			if f := st.readFrame(); f != nil {
++				t.Fatalf("request %v: %v a second before the idle timeout, before the %s", request, f, frame.name)
++			}
++			frame.send()
++			st.wantIdle()
++		}
++		st.advance(idle - time.Second)
++		st.wantIdle()
++		st.advance(time.Second)
++		st.wantGoAway(last, ErrCodeNo)
++	}
++}
++
++// A frame that comes as the idle timer fires keeps the connection, and a
++// request that does is answered on it with no GOAWAY: the timer's message
++// reaches the server after the frame (bex, w8-routine/570).
++func TestServerIdleTimerFiresAsAFrameComes(t *testing.T) {
++	synctest.Test(t, testServerIdleTimerFiresAsAFrameComes)
++}
++func testServerIdleTimerFiresAsAFrameComes(t *testing.T) {
++	const idle = 400 * time.Second
++	leave := make(chan bool)
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		<-leave
++	}, func(s *http.Server) { s.IdleTimeout = idle })
++	defer st.Close()
++	st.greet()
++	st.advance(idle - time.Second)
++	st.writePing(true, [8]byte{1})
++	st.sync()
++	st.sc.TestIdleTimerFired()
++	st.advance(idle - time.Second)
++	st.wantIdle()
++
++	st.bodylessReq1()
++	st.sync()
++	st.sc.TestIdleTimerFired()
++	st.advance(2 * idle)
++	st.wantIdle()
++	leave <- true
++	st.wantHeaders(wantHeader{streamID: 1, endStream: true})
++	st.advance(idle - time.Second)
++	st.wantIdle()
++	st.advance(time.Second)
++	st.wantGoAway(1, ErrCodeNo)
++}
++
+ // DATA past the end of a body whose answer is still to come draws
+ // STREAM_CLOSED, as on Render's edge, where on a stream that is done it draws
+ // nothing (bex, w8-routine/561).
