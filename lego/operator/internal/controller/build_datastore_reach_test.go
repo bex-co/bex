@@ -557,14 +557,17 @@ func TestBuildReachFollowsTheEnvironmentsBoundary(t *testing.T) {
 
 	ordinary, openApp := reachApp("ordinary", wsA), inEnvironment(reachApp("open-app", wsA), open)
 	prodApp := isolatedIn(reachApp("prod-app", wsA), prod)
+	// lateApp is isolated by its environment's boundary alone, as yet.
+	lateApp := inEnvironment(reachApp("late-app", wsA), prod)
 	prodSvc := inEnvironment(reachService("prod-svc", wsA, appv1alpha1.TypePrivateService, "starter"), prod)
+	plainSvc := reachService("plain-svc", wsA, appv1alpha1.TypePrivateService, "starter")
 	// prodApp stays out of the listing: its label would name the environment.
-	r, cl := reachReconciler(t, boundary, foreign, ordinary, openApp, prodSvc,
+	r, cl := reachReconciler(t, boundary, foreign, ordinary, openApp, lateApp, prodSvc, plainSvc,
 		inEnvironment(&appv1alpha1.KeyValue{ObjectMeta: meta("red-prod")}, prod),
 		inEnvironment(&appv1alpha1.KeyValue{ObjectMeta: meta("red-open")}, open),
 		inEnvironment(&appv1alpha1.Database{ObjectMeta: meta("dpg-prod")}, prod),
 		inEnvironment(&appv1alpha1.Database{ObjectMeta: meta("dpg-open")}, open))
-	for _, app := range []*appv1alpha1.App{ordinary, openApp, prodApp} {
+	for _, app := range []*appv1alpha1.App{ordinary, openApp, prodApp, lateApp} {
 		if err := r.reconcileBuildReach(ctx, app, reachBuildNs, true); err != nil {
 			t.Fatal(err)
 		}
@@ -573,8 +576,13 @@ func TestBuildReachFollowsTheEnvironmentsBoundary(t *testing.T) {
 	pod := func(key, name, env string) endpoint {
 		return endpoint{ns: wsA, labels: map[string]string{key: name, labelWorkspace: wsA, labelEnvironment: env}}
 	}
-	pooler := func(db string) endpoint {
-		return endpoint{ns: wsA, labels: map[string]string{cnpgPoolerNameLabel: poolerName(db), labelWorkspace: wsA}}
+	plain := func(key, name string) endpoint {
+		return endpoint{ns: wsA, labels: map[string]string{key: name, labelWorkspace: wsA}}
+	}
+	pooler := func(db string) endpoint { return plain(cnpgPoolerNameLabel, poolerName(db)) }
+	// labelled is a pod of prod the isolation label has reached.
+	labelled := func(p endpoint) endpoint {
+		return endpoint{ns: p.ns, labels: withInPlaceLabels(p.labels, map[string]string{labelEnvironment: prod, labelNetworkIsolation: prod})}
 	}
 	for _, tc := range []struct {
 		name      string
@@ -596,6 +604,15 @@ func TestBuildReachFollowsTheEnvironmentsBoundary(t *testing.T) {
 		{"isolated build → its Key Value", prodApp, pod(labelKeyValue, "red-prod", prod), kvPort, true},
 		{"isolated build → its Postgres", prodApp, pod(cnpgClusterLabel, "dpg-prod", prod), pgPort, true},
 		{"isolated build → its service", prodApp, newbornPod(prodSvc), 8080, true},
+
+		{"unlabelled isolated build → ordinary Key Value", lateApp, plain(labelKeyValue, "red-plain"), kvPort, false},
+		{"unlabelled isolated build → ordinary Postgres", lateApp, plain(cnpgClusterLabel, "dpg-plain"), pgPort, false},
+		{"unlabelled isolated build → ordinary service", lateApp, servingPod(plainSvc), 8080, false},
+		{"unlabelled isolated build → open environment's Postgres", lateApp, pod(cnpgClusterLabel, "dpg-open", open), pgPort, false},
+		{"unlabelled isolated build → its unlabelled Key Value", lateApp, pod(labelKeyValue, "red-prod", prod), kvPort, true},
+		{"unlabelled isolated build → its Key Value", lateApp, labelled(pod(labelKeyValue, "red-prod", prod)), kvPort, true},
+		{"unlabelled isolated build → its Postgres", lateApp, labelled(pod(cnpgClusterLabel, "dpg-prod", prod)), pgPort, true},
+		{"unlabelled isolated build → its service", lateApp, labelled(newbornPod(prodSvc)), 8080, true},
 	} {
 		if got := policyAllows(t, policies, buildPod(tc.app), tc.dst, tc.port); got != tc.wantAllow {
 			t.Errorf("%s: allowed=%v, want %v", tc.name, got, tc.wantAllow)

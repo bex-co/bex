@@ -320,17 +320,25 @@ func buildReachServices(app *appv1alpha1.App, siblings []appv1alpha1.App, isolat
 	return names
 }
 
-// foreignIsolation is the isolated environment obj belongs to when app is not
-// a member of it, or "" when isolation does not separate them. obj is isolated
-// when it says so itself or when its environment is one of isolated
-// (isolatedEnvironments). Membership counts by either label, so while an
-// isolation toggle is still reaching an environment's resources one by one, a
-// build keeps its own environment.
-func foreignIsolation(app *appv1alpha1.App, obj client.Object, isolated []string) string {
-	env := obj.GetLabels()[labelNetworkIsolation]
-	if member := obj.GetLabels()[labelEnvironment]; env == "" && slices.Contains(isolated, member) {
-		env = member
+// isolationOf is the environment obj is isolated in, or "" for none: obj says so
+// itself, or its environment is one of isolated (isolatedEnvironments).
+func isolationOf(obj client.Object, isolated []string) string {
+	if env := obj.GetLabels()[labelNetworkIsolation]; env != "" {
+		return env
 	}
+	if env := obj.GetLabels()[labelEnvironment]; slices.Contains(isolated, env) {
+		return env
+	}
+	return ""
+}
+
+// foreignIsolation is the isolated environment obj belongs to (isolationOf) when
+// app is not a member of it, or "" when isolation does not separate them.
+// Membership counts by either label, so while an isolation toggle is still
+// reaching an environment's resources one by one, a build keeps its own
+// environment.
+func foreignIsolation(app *appv1alpha1.App, obj client.Object, isolated []string) string {
+	env := isolationOf(obj, isolated)
 	if env == app.Labels[labelNetworkIsolation] || env == app.Labels[labelEnvironment] {
 		return ""
 	}
@@ -429,8 +437,8 @@ func buildServiceTargets(targets metav1.LabelSelector, services []string) metav1
 // buildReachTargets selects the workspace pods a build may reach, honoring a
 // protected environment exactly as allow-same-namespace does: an ordinary
 // App's build reaches only pods outside every isolated environment, and an
-// isolated App's build only pods of its own environment, by the environment-id
-// every datastore pod of it carries (w4/m342). exclusions
+// isolated App's build (isolationOf) only pods of its own environment, by the
+// environment-id every datastore pod of it carries (w4/m342). exclusions
 // (buildReachExclusions) hold from a pod's first second; the isolation label's
 // absence covers an environment isolated since they were computed. Like the
 // runtime's, its reach spans every region: a region partitions nothing since
@@ -438,11 +446,11 @@ func buildServiceTargets(targets metav1.LabelSelector, services []string) metav1
 // DATABASE_URL whatever region the App and the database name. Like the
 // runtime's, it never reaches an HA Postgres's standby (w6/287): Render's "you
 // can't connect to a HA database's standby instance".
-func buildReachTargets(app *appv1alpha1.App, exclusions []metav1.LabelSelectorRequirement) metav1.LabelSelector {
+func buildReachTargets(app *appv1alpha1.App, isolated []string, exclusions []metav1.LabelSelectorRequirement) metav1.LabelSelector {
 	expressions := append([]metav1.LabelSelectorRequirement{{
 		Key: cnpgInstanceRoleLabel, Operator: metav1.LabelSelectorOpNotIn, Values: []string{cnpgReplicaRole},
 	}}, exclusions...)
-	if env := app.Labels[labelNetworkIsolation]; env != "" {
+	if env := isolationOf(app, isolated); env != "" {
 		return metav1.LabelSelector{
 			MatchLabels:      map[string]string{labelEnvironment: env},
 			MatchExpressions: expressions,
@@ -524,7 +532,7 @@ func (r *AppReconciler) reconcileBuildReach(ctx context.Context, app *appv1alpha
 	if err != nil {
 		return err
 	}
-	targets := buildReachTargets(app, exclusions)
+	targets := buildReachTargets(app, isolated, exclusions)
 	sources := build.AppBuildPodSelector(app.Name, string(app.UID), app.Labels[labelWorkspace])
 	grants := []buildReachGrant{{ingress: buildIngressPolicyName(app.Name), targets: targets, ports: buildReachPorts()}}
 	if len(services) > 0 {
