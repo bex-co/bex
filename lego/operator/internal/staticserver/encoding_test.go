@@ -923,13 +923,15 @@ func TestCompressionOf(t *testing.T) {
 		originCompressed: {
 			"text/html; charset=utf-8", "TEXT/CSS", "text/plain", "text/javascript", "application/javascript",
 			"application/json", "application/json; charset=utf-8", "application/xml", "image/svg+xml",
-			"application/wasm", "font/ttf", "font/otf", "application/vnd.ms-fontobject",
+			"application/wasm", "font/ttf", "application/vnd.ms-fontobject",
 			// No Render sample.
-			"text/xml", "application/rss+xml", "application/xhtml+xml",
+			"font/otf", "text/xml", "application/rss+xml",
 		},
 		edgeCompressed: {
 			"image/vnd.microsoft.icon", "image/x-icon", "text/markdown; charset=utf-8", "text/markdown",
 			"application/manifest+json", "application/ld+json",
+			// No Render sample: on Cloudflare's list alone.
+			"application/xhtml+xml",
 		},
 		uncompressed: {
 			"image/png", "image/webp", "font/woff", "font/woff2", "application/pdf", "application/zip",
@@ -937,6 +939,7 @@ func TestCompressionOf(t *testing.T) {
 			"text/csv; charset=utf-8", "text/vtt; charset=utf-8", "text/calendar; charset=utf-8",
 			"text/tab-separated-values", "text/vcard", "text/x-python; charset=utf-8", "text/x-sh", "text/x-bibtex",
 			"application/yaml", "application/x-sql",
+			"application/vnd.google-earth.kml+xml", "application/rdf+xml", "application/atom+xml",
 			`application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"`, "application/speculationrules+json",
 			// Cloudflare reads a type in its own case.
 			"application/x-mpegURL",

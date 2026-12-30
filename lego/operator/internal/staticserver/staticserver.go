@@ -42,7 +42,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -122,7 +121,7 @@ const defaultMaxLiveBodyBytes = 384 << 20 // 384 MiB
 // Object is a fetched origin object.
 type Object struct {
 	Body        []byte
-	ContentType string // from the origin; may be empty (then inferred from extension)
+	ContentType string // from the origin: its extension's, and whether its text is UTF-8 (contentType)
 	// Open marks an object larger than maxOriginObjectBytes, which the origin
 	// returns without its Body: Open reads its bytes start through end
 	// (inclusive) from the store, for one response (stream.go, w6/m737).
@@ -1791,57 +1790,6 @@ func hasGitSegment(p string) bool {
 func hostOnly(host string) string {
 	h, _, _ := strings.Cut(host, ":")
 	return h
-}
-
-// contentType serves Render's type for the extensions renderExtensionTypes
-// names, else prefers the origin's content type, else infers from the
-// extension, else falls back to binary/octet-stream. An unknown origin type in
-// either spelling counts as none: the publish upload sets no type for an
-// extension the AWS CLI doesn't know, and the store then reports
-// binary/octet-stream (w4/581). The fallback is Render's answer for a file it
-// has no type for (LICENSE, .nojekyll; w6/209, captured 2026-12-01).
-func contentType(servedPath, originType string) string {
-	ext := strings.ToLower(path.Ext(servedPath))
-	if ct := renderExtensionTypes[ext]; ct != "" {
-		return ct
-	}
-	if originType != "" && originType != "application/octet-stream" && originType != "binary/octet-stream" {
-		return originType
-	}
-	if ct := staticExtensionTypes[ext]; ct != "" {
-		return ct
-	}
-	if ct := mime.TypeByExtension(ext); ct != "" {
-		return ct
-	}
-	return "binary/octet-stream"
-}
-
-// staticExtensionTypes are the IANA types of web extensions Go's built-in
-// table lacks; the distroless image has no /etc/mime.types to add them.
-var staticExtensionTypes = map[string]string{
-	".woff":  "font/woff",
-	".woff2": "font/woff2",
-	".ttf":   "font/ttf",
-	".otf":   "font/otf",
-	".map":   "application/json",
-	".yaml":  "application/yaml",
-	".yml":   "application/yaml",
-	".ogg":   "audio/ogg",
-}
-
-// renderExtensionTypes are the types Render's static sites serve for these
-// extensions whatever the upload guessed (w8/326, captured 2026-11-14 on five
-// Render sites). The publish uploader's Python 3.12 table stores text/javascript,
-// text/xml and application/manifest+json instead. Render sends no charset on
-// any of the three and leaves a manifest uncompressed. .mjs and .cjs were not
-// captured, so they follow .js.
-var renderExtensionTypes = map[string]string{
-	".js":          "application/javascript",
-	".mjs":         "application/javascript",
-	".cjs":         "application/javascript",
-	".xml":         "application/xml",
-	".webmanifest": "binary/octet-stream",
 }
 
 // renderUnrewrittenExtensions are the extensions whose GET or HEAD miss no

@@ -26,8 +26,9 @@ import "strings"
 // none. This is that function over Python's built-in tables: suffixes such as
 // .tgz are expanded first, a compression suffix (case-sensitive) is set aside,
 // and the extension before it is looked up lowercased. The type is bare,
-// never with a charset: the static server declares UTF-8 from the bytes
-// (S3Origin.declareUTF8Text). testdata/awscli-2.22.35-types.tsv is what that
+// never with a charset. The static server serves a file under its extension's
+// type on Render whatever is stored (staticserver.renderType,
+// w8-routine/588). testdata/awscli-2.22.35-types.tsv is what that
 // uploader stored for every extension of these tables and the edge cases.
 func guessType(name string) string {
 	base, ext := splitext(name)

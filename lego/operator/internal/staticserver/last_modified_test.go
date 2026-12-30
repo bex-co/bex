@@ -61,14 +61,14 @@ func lastModifiedSite(t *testing.T, site Site) (*Handler, *fakeOrigin) {
 	})
 }
 
-// largeTimedFileHandler serves largeFile at /big.bin, streamed, uploaded at
+// largeTimedFileHandler serves largeFile at /big.mp4, streamed, uploaded at
 // assetUploaded.
 func largeTimedFileHandler(t *testing.T) (*Handler, *fakeOrigin, *fakeStream) {
 	t.Helper()
 	stream := &fakeStream{data: largeFile()}
 	obj := stream.object("video/mp4", largeStoreTag)
 	obj.LastModified = assetUploaded
-	h, origin := newTestHandler(t, Site{}, map[string]Object{key("big.bin"): obj})
+	h, origin := newTestHandler(t, Site{}, map[string]Object{key("big.mp4"): obj})
 	return h, origin, stream
 }
 
@@ -110,7 +110,7 @@ func TestFilesCarryTheirUploadTimeInRendersForm(t *testing.T) {
 
 	big, _, _ := largeTimedFileHandler(t)
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		if got := do(big, method, "/big.bin").Header().Get("Last-Modified"); got != assetLastModified {
+		if got := do(big, method, "/big.mp4").Header().Get("Last-Modified"); got != assetLastModified {
 			t.Errorf("%s streamed file Last-Modified = %q, want %q", method, got, assetLastModified)
 		}
 	}
@@ -146,7 +146,7 @@ func TestIfModifiedSinceStillAnswersTheFile(t *testing.T) {
 				t.Errorf("%s %s: %s => %d %q Last-Modified %q, want 200 %q with %q", method, tc.header, tc.value, rec.Code, rec.Body, rec.Header().Get("Last-Modified"), wantBody, assetLastModified)
 			}
 		}
-		if rec := doWith(big, http.MethodHead, "/big.bin", precondition); rec.Code != http.StatusOK {
+		if rec := doWith(big, http.MethodHead, "/big.mp4", precondition); rec.Code != http.StatusOK {
 			t.Errorf("HEAD streamed file %s: %s => %d, want 200", tc.header, tc.value, rec.Code)
 		}
 	}
@@ -170,7 +170,7 @@ func TestA304KeepsTheFilesLastModified(t *testing.T) {
 	}
 
 	big, _, stream := largeTimedFileHandler(t)
-	rec := doWith(big, http.MethodGet, "/big.bin", http.Header{"If-None-Match": {streamETag(largeStoreTag, "video/mp4")}})
+	rec := doWith(big, http.MethodGet, "/big.mp4", http.Header{"If-None-Match": {streamETag(largeStoreTag, "video/mp4")}})
 	if rec.Code != http.StatusNotModified || rec.Header().Get("Last-Modified") != assetLastModified {
 		t.Errorf("streamed file If-None-Match => %d Last-Modified %q, want 304 with %q", rec.Code, rec.Header().Get("Last-Modified"), assetLastModified)
 	}
@@ -210,7 +210,7 @@ func TestIfRangeWithTheLastModifiedValueTakesTheRange(t *testing.T) {
 			t.Errorf("If-Range %q Content-Range = %q", tc.ifRange, rec.Header().Get("Content-Range"))
 		}
 
-		rec = doWith(big, http.MethodGet, "/big.bin", header)
+		rec = doWith(big, http.MethodGet, "/big.mp4", header)
 		want, wantBody = http.StatusOK, data
 		if tc.ranged {
 			want, wantBody = http.StatusPartialContent, data[:10]
@@ -230,7 +230,7 @@ func TestACachedObjectKeepsItsUploadTime(t *testing.T) {
 		h      *Handler
 		origin *fakeOrigin
 		path   string
-	}{{h, origin, "/style.css"}, {big, bigOrigin, "/big.bin"}} {
+	}{{h, origin, "/style.css"}, {big, bigOrigin, "/big.mp4"}} {
 		got := make([]string, 0, 2)
 		for range 2 {
 			rec := do(tc.h, http.MethodGet, tc.path)

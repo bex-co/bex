@@ -36,7 +36,9 @@ import (
 	"github.com/bex-co/bex/lego/operator/internal/byterange"
 )
 
-const bigObjectPath = "/bex-static/site/rev-1/big.txt"
+// bigObjectPath is the path of the object a fakeS3Object serves, but for its
+// extension, which types it.
+const bigObjectPath = "/bex-static/site/rev-1/big."
 
 // fakeS3Object serves one object of size bytes (byte i is 'a'+i%26) at
 // bigObjectPath with tag as its ETag and lastModified as its Last-Modified,
@@ -68,7 +70,7 @@ func (f *fakeS3Object) bytes(start, end int64) []byte {
 }
 
 func (f *fakeS3Object) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead || r.URL.Path != bigObjectPath {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead || !strings.HasPrefix(r.URL.Path, bigObjectPath) {
 		http.NotFound(w, r)
 		return
 	}
@@ -168,25 +170,23 @@ func TestS3OriginStreamsAnObjectPastTheBound(t *testing.T) {
 }
 
 // Head reads an object past the bound by its metadata alone: one HEAD, then
-// only the ranges its responses send. An identity text type that names no
-// charset has its first utf8PrefixBytes read in one ranged request, held to
-// the tag, to declare UTF-8 as Get does; a declared charset, a binary type
-// and a stored variant's encoded bytes need none.
+// only the ranges its responses send. An identity text file has its first
+// utf8PrefixBytes read in one ranged request, held to the tag, to declare
+// UTF-8 as Get does; another type and an encoded body need none.
 func TestS3OriginHeadReadsALargeObjectByItsMetadata(t *testing.T) {
 	const tag = `"5d41402abc4b2a76b9719d911017c592-7"`
 	modified := time.Date(2026, time.December, 20, 9, 30, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		name, contentType, encoding, want string
-		sniff                             bool
+		name, key, encoding, want string
+		sniff                     bool
 	}{
-		{name: "binary", contentType: "video/mp4", want: "video/mp4"},
-		{name: "text without a charset", contentType: "text/plain", want: "text/plain; charset=utf-8", sniff: true},
-		{name: "text with a charset", contentType: "text/plain; charset=iso-8859-1", want: "text/plain; charset=iso-8859-1"},
-		{name: "a stored variant", contentType: "text/plain", encoding: "br", want: "text/plain"},
+		{name: "binary", key: "big.mp4", want: "video/mp4"},
+		{name: "text", key: "big.txt", want: "text/plain; charset=utf-8", sniff: true},
+		{name: "encoded text", key: "big.txt", encoding: "br", want: "text/plain"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := &fakeS3Object{size: maxOriginObjectBytes + 1, tag: tag, contentType: tc.contentType, contentEncoding: tc.encoding, lastModified: modified}
-			obj, err := newTestS3Origin(t, store).Head(t.Context(), "site/rev-1/big.txt")
+			store := &fakeS3Object{size: maxOriginObjectBytes + 1, tag: tag, contentType: "binary/octet-stream", contentEncoding: tc.encoding, lastModified: modified}
+			obj, err := newTestS3Origin(t, store).Head(t.Context(), "site/rev-1/"+tc.key)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -301,7 +301,7 @@ func TestS3OriginReadsEachSpanOfAMultipartAnswerHeldToTheTag(t *testing.T) {
 	far := []byterange.Range{{First: 0, Last: 9}, {First: 30000000, Last: 30000009}}
 	header := http.Header{"Range": {byterange.Format(far, store.size)}}
 
-	res, body := roundTripTo(t, server.URL, http.MethodGet, "/big.txt", header)
+	res, body := roundTripTo(t, server.URL, http.MethodGet, "/big.mp4", header)
 	mediaType, params, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
 	if res.StatusCode != http.StatusPartialContent || err != nil || mediaType != "multipart/byteranges" {
 		t.Fatalf("GET => %d %q, want a multipart 206", res.StatusCode, res.Header.Get("Content-Type"))
@@ -325,7 +325,7 @@ func TestS3OriginReadsEachSpanOfAMultipartAnswerHeldToTheTag(t *testing.T) {
 	mu.Lock()
 	replaced, ranged = true, 0
 	mu.Unlock()
-	req, err := http.NewRequest(http.MethodGet, server.URL+"/big.txt", nil)
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/big.mp4", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

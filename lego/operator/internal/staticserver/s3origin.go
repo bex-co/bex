@@ -21,10 +21,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -142,7 +140,7 @@ func (o *S3Origin) Get(ctx context.Context, key string) (Object, error) {
 		}
 		return Object{}, fmt.Errorf("staticserver: get %q: %w", key, err)
 	}
-	ct := aws.ToString(out.ContentType)
+	ct := renderType(key)
 	// An encoded body's bytes are not its text, so they say nothing of its
 	// charset.
 	identity := aws.ToString(out.ContentEncoding) == ""
@@ -152,7 +150,7 @@ func (o *S3Origin) Get(ctx context.Context, key string) (Object, error) {
 	// body whose length the store did not report.
 	size := aws.ToInt64(out.ContentLength)
 	if size > maxOriginObjectBytes {
-		if identity && strings.HasPrefix(strings.ToLower(strings.TrimSpace(ct)), "text/") {
+		if identity && isText(ct) {
 			prefix, _ := io.ReadAll(io.LimitReader(out.Body, utf8PrefixBytes))
 			ct = declareUTF8Text(ct, validUTF8Prefix(prefix))
 		}
@@ -187,10 +185,10 @@ func (o *S3Origin) streamed(key, contentType string, size int64, storeTag string
 // Head is Get for an object its revision's manifest lists past
 // maxOriginObjectBytes (Handler.read): the store is asked for the object's
 // metadata alone, so no body is started and dropped, which costs the
-// connection it came on. An identity text type that names no charset still
-// has its first utf8PrefixBytes read, in one ranged request, for
-// declareUTF8Text to judge, as Get reads them. An object no longer past the
-// bound is read by Get, so only those past it stream.
+// connection it came on. An identity text file still has its first
+// utf8PrefixBytes read, in one ranged request, for declareUTF8Text to judge,
+// as Get reads them. An object no longer past the bound is read by Get, so
+// only those past it stream.
 func (o *S3Origin) Head(ctx context.Context, key string) (Object, error) {
 	out, err := o.client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: aws.String(o.bucket),
@@ -206,8 +204,8 @@ func (o *S3Origin) Head(ctx context.Context, key string) (Object, error) {
 	if size <= maxOriginObjectBytes {
 		return o.Get(ctx, key)
 	}
-	obj := o.streamed(key, aws.ToString(out.ContentType), size, aws.ToString(out.ETag), aws.ToTime(out.LastModified))
-	if aws.ToString(out.ContentEncoding) != "" || !undeclaredText(obj.ContentType) {
+	obj := o.streamed(key, renderType(key), size, aws.ToString(out.ETag), aws.ToTime(out.LastModified))
+	if aws.ToString(out.ContentEncoding) != "" || !isText(obj.ContentType) {
 		return obj, nil
 	}
 	body, err := obj.Open(ctx, 0, utf8PrefixBytes-1)
@@ -310,35 +308,18 @@ func (o *S3Origin) opener(key, storeTag string) func(ctx context.Context, start,
 	}
 }
 
-// declareUTF8Text declares UTF-8 on a text/* type that names no charset when the
-// bytes are valid UTF-8, as Render's static sites declare it on the text types
-// captured (text/html, text/css, text/markdown, text/plain; w8/323,
-// 2026-11-14). The publisher's uploader guesses a bare type, which a browser
-// may decode as windows-1252, so UTF-8 text showed as mojibake (w4/335, for
-// text/plain first). Judged once per fetch, before the object is cached:
-// an explicit charset, invalid UTF-8, a malformed type and every non-text
-// type stay as the origin sent them.
+// declareUTF8Text declares UTF-8 on a text type of renderType's when the bytes
+// are valid UTF-8, as Render's static sites declare it on every text type read
+// (w8/323, w8-routine/588). A browser may decode a bare type as windows-1252,
+// so UTF-8 text showed as mojibake (w4/335, for text/plain first). Judged once
+// per fetch, before the object is cached. No text in another encoding was
+// found on Render, whose answer to one is not known: bex names no charset, so
+// a page's own <meta charset> holds.
 func declareUTF8Text(contentType string, body []byte) string {
-	mediaType, params, err := mime.ParseMediaType(contentType)
-	if err != nil || !strings.HasPrefix(mediaType, "text/") {
-		return contentType
-	}
-	if _, declared := params["charset"]; declared || !utf8.Valid(body) {
-		return contentType
-	}
-	params["charset"] = "utf-8"
-	if utf8Type := mime.FormatMediaType(mediaType, params); utf8Type != "" {
-		return utf8Type
+	if isText(contentType) && utf8.Valid(body) {
+		return contentType + utf8Charset
 	}
 	return contentType
-}
-
-// undeclaredText reports whether contentType is a text type that names no
-// charset, which declareUTF8Text declares from the bytes.
-func undeclaredText(contentType string) bool {
-	mediaType, params, err := mime.ParseMediaType(contentType)
-	_, declared := params["charset"]
-	return err == nil && strings.HasPrefix(mediaType, "text/") && !declared
 }
 
 // isNotFound recognizes a missing-key error across the typed errors and the

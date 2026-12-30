@@ -46,12 +46,11 @@ var VariantCodings = []string{codingBrotli, codingGzip}
 
 // Precompressed reports whether a publish stores variants of the file at
 // sitePath, size bytes long: a type Render compresses, larger than the
-// server's own encode bound. The publisher has no store type, so the type is
-// the one the file's extension gives. A file the server classes otherwise (a
-// header rule retyping it, an upload guess that differs) has no variant and
-// is served identity.
+// server's own encode bound. The type is the one the file's extension gives,
+// as the server's is. A file a header rule retypes into another class has no
+// variant and is served identity.
 func Precompressed(sitePath string, size int64) bool {
-	return size > maxBrotliBytes && compressionOf(contentType(sitePath, "")) != uncompressed
+	return size > maxBrotliBytes && compressionOf(renderType(sitePath)) != uncompressed
 }
 
 // VariantPath is where the coding variant of the file at sitePath lives

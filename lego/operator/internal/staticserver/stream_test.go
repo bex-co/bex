@@ -113,12 +113,12 @@ func (b *trackedBody) Close() error {
 
 const largeStoreTag = `"9b2cf535f27731c974343645a3985328-5"`
 
-// newLargeFileHandler serves largeFile at /big.bin as video/mp4.
+// newLargeFileHandler serves largeFile at /big.mp4 as video/mp4.
 func newLargeFileHandler(t *testing.T, site Site) (*Handler, *fakeOrigin, *fakeStream) {
 	t.Helper()
 	stream := &fakeStream{data: largeFile()}
 	h, origin := newTestHandler(t, site, map[string]Object{
-		key("big.bin"): stream.object("video/mp4", largeStoreTag),
+		key("big.mp4"): stream.object("video/mp4", largeStoreTag),
 	})
 	return h, origin, stream
 }
@@ -126,7 +126,7 @@ func newLargeFileHandler(t *testing.T, site Site) (*Handler, *fakeOrigin, *fakeS
 func TestLargeFileServesItsWholeBodyWithFileHeaders(t *testing.T) {
 	h, origin, stream := newLargeFileHandler(t, Site{})
 	for i, wantStatus := range []string{"MISS", "HIT"} {
-		rec := do(h, http.MethodGet, "/big.bin")
+		rec := do(h, http.MethodGet, "/big.mp4")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET #%d => %d, want 200 (body %.80q)", i, rec.Code, rec.Body)
 		}
@@ -150,7 +150,7 @@ func TestLargeFileServesItsWholeBodyWithFileHeaders(t *testing.T) {
 			}
 		}
 	}
-	if got := origin.gets[key("big.bin")]; got != 1 {
+	if got := origin.gets[key("big.mp4")]; got != 1 {
 		t.Errorf("origin metadata fetches = %d, want 1: the cache keeps a streamed object's metadata", got)
 	}
 	whole := fmt.Sprintf("0-%d", largeFileBytes-1)
@@ -212,7 +212,7 @@ func TestLargeFileAnswersHeadRangesAndValidatorsWithoutReadingMore(t *testing.T)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, stream := newLargeFileHandler(t, Site{})
-			rec := doWith(h, tc.method, "/big.bin", tc.header)
+			rec := doWith(h, tc.method, "/big.mp4", tc.header)
 			if rec.Code != tc.status {
 				t.Fatalf("%s => %d, want %d (body %.80q)", tc.name, rec.Code, tc.status, rec.Body)
 			}
@@ -298,7 +298,7 @@ func TestLargeFileAnswersSeveralRangesWithAMultipart206(t *testing.T) {
 			form := servedRange(rangeHeader(tc.ranges), tc.ranges...)
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
 				before := len(stream.reads())
-				rec := doWith(h, method, "/big.bin", http.Header{"Range": form.header})
+				rec := doWith(h, method, "/big.mp4", http.Header{"Range": form.header})
 				checkRangeAnswer(t, method+" "+tc.name, rec, method, largeFile(), form)
 				want := tc.reads
 				if method == http.MethodHead {
@@ -360,9 +360,9 @@ func TestLargeFileFollowsTheSiteHeaderRulesAndRoutes(t *testing.T) {
 		Headers: []StaticHeader{
 			{Path: "/*", Name: "Cache-Control", Value: "public, max-age=3600"},
 			{Path: "/movie", Name: "X-Frame-Options", Value: "DENY"},
-			{Path: "/big.bin", Name: "X-Frame-Options", Value: "must-not-apply"},
+			{Path: "/big.mp4", Name: "X-Frame-Options", Value: "must-not-apply"},
 		},
-		Routes: []StaticRoute{{Type: "rewrite", Source: "/movie", Destination: "/big.bin"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/movie", Destination: "/big.mp4"}},
 	})
 	rec := doWith(h, http.MethodGet, "/movie", http.Header{"Accept-Encoding": {"br, gzip"}})
 	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), largeFile()) {
@@ -429,7 +429,7 @@ func TestLargeFileOpenFailureAnswersItsErrorClass(t *testing.T) {
 					t.Fatal("could not take the only stream slot")
 				}
 			}
-			rec := do(h, http.MethodGet, "/big.bin")
+			rec := do(h, http.MethodGet, "/big.mp4")
 			if rec.Code != tc.status {
 				t.Fatalf("GET => %d, want %d", rec.Code, tc.status)
 			}
@@ -451,8 +451,8 @@ func TestLargeFileOpenFailureAnswersItsErrorClass(t *testing.T) {
 
 func TestLargeFileWithoutAStoreTagHasNoETag(t *testing.T) {
 	stream := &fakeStream{data: largeFile()}
-	h, _ := newTestHandler(t, Site{}, map[string]Object{key("big.bin"): stream.object("video/mp4", "")})
-	rec := do(h, http.MethodGet, "/big.bin")
+	h, _ := newTestHandler(t, Site{}, map[string]Object{key("big.mp4"): stream.object("video/mp4", "")})
+	rec := do(h, http.MethodGet, "/big.mp4")
 	if rec.Code != http.StatusOK || rec.Body.Len() != largeFileBytes {
 		t.Fatalf("GET => %d with %d bytes, want 200 and the whole file", rec.Code, rec.Body.Len())
 	}

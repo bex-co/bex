@@ -156,8 +156,8 @@ func encodingCandidate(hdr http.Header) compression {
 // types), after w8/361 and w8/363. Its origin compresses a short list, and
 // Cloudflare those of the other types that are on its own. A type on neither
 // list goes out as it is, text or not: text/csv, text/vtt, text/calendar,
-// text/x-python, application/linkset+json, and application/yaml, which bex
-// gives a .yaml that Render sends as binary/octet-stream.
+// text/x-python, application/linkset+json, and the +xml types of a .kml and an
+// .rdf (w8-routine/588).
 func compressionOf(contentType string) compression {
 	mediaType, _, _ := strings.Cut(contentType, ";")
 	mediaType = strings.TrimSpace(mediaType)
@@ -166,14 +166,9 @@ func compressionOf(contentType string) compression {
 	case "text/html", "text/css", "text/javascript", "text/plain",
 		"application/javascript", "application/json", "application/xml", "application/wasm",
 		"image/svg+xml", "font/ttf", "application/vnd.ms-fontobject",
-		// The type bex gives an .otf, which Render types font/ttf.
-		"font/otf",
-		// No Render static site was found sending these, nor any other +xml.
-		"application/x-javascript", "application/ecmascript", "text/xml", "image/bmp",
-		"application/x-font-ttf", "application/x-font-otf":
-		return originCompressed
-	}
-	if strings.HasSuffix(lower, "+xml") {
+		// No Render static site was found sending these.
+		"font/otf", "application/x-javascript", "application/ecmascript", "text/xml", "image/bmp",
+		"application/rss+xml", "application/x-font-ttf", "application/x-font-otf":
 		return originCompressed
 	}
 	// text/markdown is on Render's proxy's list as well as Cloudflare's, but

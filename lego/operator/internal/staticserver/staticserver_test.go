@@ -480,8 +480,8 @@ func TestExistingObjectWinsOverCatchAllRewrite(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s /render.yaml => %d, want 200", method, rec.Code)
 		}
-		if ct := rec.Header().Get("Content-Type"); ct != "application/yaml" {
-			t.Errorf("%s content-type = %q, want the YAML type, not the store's binary/octet-stream (w4/581)", method, ct)
+		if ct := rec.Header().Get("Content-Type"); ct != "binary/octet-stream" {
+			t.Errorf("%s content-type = %q, want the file's own, not the index's", method, ct)
 		}
 		if cc := rec.Header().Get("Cache-Control"); cc != renderCacheControl {
 			t.Errorf("%s cache-control = %q, want the default %q", method, cc, renderCacheControl)
@@ -851,45 +851,5 @@ func TestUnresolvedHostStaysHeaderless(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("POST to an unknown host => %d, want 404", rec.Code)
-	}
-}
-
-// w4/581: an origin type that says nothing (none, application/octet-stream,
-// or the store's binary/octet-stream for an upload with no type) gives way to
-// the extension's IANA type, including the web types Go's table lacks; a
-// specific origin type still wins. A file no table types (an unknown
-// extension, LICENSE, .nojekyll) is served Render's binary/octet-stream
-// (w6/209), as is .webmanifest (w8/326, TestRenderExtensionTypes).
-func TestContentTypeForUntypedObjects(t *testing.T) {
-	for ext, want := range map[string]string{
-		".webp": "image/webp", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
-		".map": "application/json", ".yaml": "application/yaml", ".yml": "application/yaml",
-		".ogg": "audio/ogg", ".TTF": "font/ttf",
-	} {
-		for _, origin := range []string{"", "application/octet-stream", "binary/octet-stream"} {
-			if got := contentType("/assets/f"+ext, origin); got != want {
-				t.Errorf("contentType(f%s, %q) = %q, want %q", ext, origin, got, want)
-			}
-		}
-	}
-	for _, file := range []string{"/LICENSE", "/.nojekyll", "/docs/CNAME", "/assets/f.unknownext"} {
-		for _, origin := range []string{"", "application/octet-stream", "binary/octet-stream"} {
-			if got := contentType(file, origin); got != "binary/octet-stream" {
-				t.Errorf("contentType(%s, %q) = %q, want Render's binary/octet-stream", file, origin, got)
-			}
-		}
-	}
-	if got := contentType("/a.md", "text/markdown"); got != "text/markdown" {
-		t.Errorf("a specific origin type = %q, want it kept", got)
-	}
-	// A corrected type is a new entity: a cache holding the old type
-	// revalidates into a 200 that carries it (a 304 would not).
-	if contentETag([]byte("x"), "font/ttf") == contentETag([]byte("x"), "binary/octet-stream") {
-		t.Error("the ETag ignores the served type")
-	}
-	for _, ct := range []string{"font/ttf", "font/otf", "application/json"} {
-		if compressionOf(ct) != originCompressed {
-			t.Errorf("%s is not origin compressed", ct)
-		}
 	}
 }

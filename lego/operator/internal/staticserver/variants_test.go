@@ -425,7 +425,7 @@ func TestAnAuthoredEncodingOrNoTransformSkipsTheStoredVariants(t *testing.T) {
 // looked up.
 func TestALargeUncompressedFileLooksUpNoVariant(t *testing.T) {
 	h, origin, _ := newLargeFileHandler(t, Site{})
-	rec := doWith(h, http.MethodGet, "/big.bin", offerHeader("br, gzip", "Range", "bytes=0-99"))
+	rec := doWith(h, http.MethodGet, "/big.mp4", offerHeader("br, gzip", "Range", "bytes=0-99"))
 	if rec.Code != http.StatusPartialContent || rec.Header().Get("Content-Encoding") != "" {
 		t.Fatalf("a br range of an .mp4 => %d (%q), want 206 identity", rec.Code, rec.Header().Get("Content-Encoding"))
 	}
@@ -521,13 +521,13 @@ func TestStoredVariantDownloadsKeepTheHeapFlat(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newTestHandler(t, Site{}, map[string]Object{
-				key("big.bin"): {ContentType: "application/wasm", Size: whole.size, StoreETag: `"zero"`, Open: whole.open},
-				Site{AppID: appID, Revision: rev}.variantKeyFor(codingBrotli, "/big.bin"): tc.variant,
+				key("big.wasm"): {ContentType: "application/wasm", Size: whole.size, StoreETag: `"zero"`, Open: whole.open},
+				Site{AppID: appID, Revision: rev}.variantKeyFor(codingBrotli, "/big.wasm"): tc.variant,
 			})
 			server := httptest.NewServer(h)
 			t.Cleanup(server.Close)
 			download := func() (int64, error) {
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/big.bin", nil)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/big.wasm", nil)
 				if err != nil {
 					return 0, err
 				}

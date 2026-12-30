@@ -74,46 +74,44 @@ func fakeS3Origin(t *testing.T, objects map[string]s3Object) (*S3Origin, func(ke
 	}
 }
 
-// A valid UTF-8 text/* object that names no charset is declared UTF-8, as on
-// Render (w8/323); every non-text type, an explicit charset and bytes that are
-// not UTF-8 keep what the origin sent. The bytes never change (w4/335).
-func TestS3OriginDeclaresUTF8OnUndeclaredUTF8Text(t *testing.T) {
-	latin1 := "caf\xe9\n"
+// A valid UTF-8 file of a text type is declared UTF-8, as on Render (w8/323),
+// and every other type goes with no charset. The type is the one Render gives
+// the key's extension, whatever was stored with the object (w8-routine/588),
+// and the bytes never change (w4/335).
+func TestS3OriginDeclaresUTF8OnUTF8Text(t *testing.T) {
 	cases := []struct {
 		name string
 		obj  s3Object
 		want string
 	}{
-		{"UTF-8 text", s3Object{contentType: "text/plain", body: utf8Text}, "text/plain; charset=utf-8"},
-		{"ASCII text", s3Object{contentType: "text/plain", body: "hello\n"}, "text/plain; charset=utf-8"},
-		{"empty text", s3Object{contentType: "text/plain"}, "text/plain; charset=utf-8"},
-		{"respelled type", s3Object{contentType: "Text/Plain", body: utf8Text}, "text/plain; charset=utf-8"},
-		{"other parameters", s3Object{contentType: "text/plain; format=flowed", body: utf8Text}, "text/plain; charset=utf-8; format=flowed"},
-		{"declared UTF-8", s3Object{contentType: "text/plain; charset=UTF-8", body: utf8Text}, "text/plain; charset=UTF-8"},
-		{"declared legacy charset", s3Object{contentType: "text/plain; charset=iso-8859-1", body: latin1}, "text/plain; charset=iso-8859-1"},
-		{"invalid UTF-8", s3Object{contentType: "text/plain", body: latin1}, "text/plain"},
-		{"encoded body", s3Object{contentType: "text/plain", contentEncoding: "gzip", body: "hello\n"}, "text/plain"},
-		{"JSON", s3Object{contentType: "application/json", body: `{"name":"café"}`}, "application/json"},
-		{"HTML", s3Object{contentType: "text/html", body: "<p>café</p>"}, "text/html; charset=utf-8"},
-		{"CSS", s3Object{contentType: "text/css", body: "a::after{content:'→'}"}, "text/css; charset=utf-8"},
-		{"Markdown", s3Object{contentType: "text/markdown", body: "# café\n"}, "text/markdown; charset=utf-8"},
-		{"CSV", s3Object{contentType: "text/csv", body: "café,1\n"}, "text/csv; charset=utf-8"},
-		{"respelled HTML", s3Object{contentType: "TEXT/HTML", body: "<p>hi</p>"}, "text/html; charset=utf-8"},
-		{"Latin-1 CSV", s3Object{contentType: "text/csv", body: "caf\xe9,1\n"}, "text/csv"},
-		{"declared HTML charset", s3Object{contentType: "text/html; charset=windows-1252", body: "<p>hi</p>"}, "text/html; charset=windows-1252"},
-		{"binary", s3Object{contentType: "image/png", body: "\x89PNG\r\n"}, "image/png"},
-		{"octet-stream", s3Object{contentType: "application/octet-stream", body: utf8Text}, "application/octet-stream"},
-		{"malformed type", s3Object{contentType: "text/plain; =bad", body: utf8Text}, "text/plain; =bad"},
-		{"no stored type", s3Object{body: utf8Text}, ""},
+		{"UTF-8.txt", s3Object{contentType: "text/plain", body: utf8Text}, "text/plain; charset=utf-8"},
+		{"ASCII.txt", s3Object{contentType: "text/plain", body: "hello\n"}, "text/plain; charset=utf-8"},
+		{"empty.txt", s3Object{contentType: "text/plain"}, "text/plain; charset=utf-8"},
+		{"latin-1.txt", s3Object{contentType: "text/plain", body: "caf\xe9\n"}, "text/plain"},
+		{"encoded.txt", s3Object{contentType: "text/plain", contentEncoding: "gzip", body: "hello\n"}, "text/plain"},
+		{"untyped.txt", s3Object{body: utf8Text}, "text/plain; charset=utf-8"},
+		{"page.HTML", s3Object{contentType: "text/html", body: "<p>café</p>"}, "text/html; charset=utf-8"},
+		{"site.css", s3Object{contentType: "text/css", body: "a::after{content:'→'}"}, "text/css; charset=utf-8"},
+		{"README.md", s3Object{contentType: "text/markdown", body: "# café\n"}, "text/markdown; charset=utf-8"},
+		{"latin-1.csv", s3Object{contentType: "text/csv", body: "caf\xe9,1\n"}, "text/csv"},
+		// Text on Render, and stored with no type or another.
+		{"refs.bib", s3Object{body: "@book{a}\n"}, "text/x-bibtex; charset=utf-8"},
+		{"install.sh", s3Object{contentType: "application/x-sh", body: "set -e\n"}, "text/x-sh; charset=utf-8"},
+		// Text by its bytes alone.
+		{"app.js", s3Object{contentType: "text/javascript", body: "x()\n"}, "application/javascript"},
+		{"data.json", s3Object{contentType: "application/json", body: `{"name":"café"}`}, "application/json"},
+		{"run.bat", s3Object{contentType: "text/plain", body: "dir\n"}, "application/x-msdos-program"},
+		{"LICENSE", s3Object{body: utf8Text}, "binary/octet-stream"},
+		{"a.png", s3Object{contentType: "image/png", body: "\x89PNG\r\n"}, "image/png"},
 	}
 	objects := map[string]s3Object{}
 	for _, tc := range cases {
-		objects[tc.name] = tc.obj
+		objects[key(tc.name)] = tc.obj
 	}
 	origin, _ := fakeS3Origin(t, objects)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := origin.Get(context.Background(), tc.name)
+			got, err := origin.Get(context.Background(), key(tc.name))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -101,7 +101,7 @@ func TestHealthPathsReachTheSite(t *testing.T) {
 		if rr.Code != http.StatusOK || rr.Body.String() != indexHTML {
 			t.Fatalf("GET %s = %d %q, want the site's index", target, rr.Code, rr.Body.String())
 		}
-		if got := rr.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+		if got := rr.Header().Get("Content-Type"); got != "text/html" {
 			t.Fatalf("GET %s Content-Type = %q", target, got)
 		}
 	}

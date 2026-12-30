@@ -295,7 +295,6 @@ func TestS3OriginFetchesAreCountedOnBothPaths(t *testing.T) {
 	origin := newTestS3Origin(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/bex-static/site/rev-1/big.bin": // not text, so a Range addresses it
-			r.URL.Path = bigObjectPath
 			big.ServeHTTP(w, r)
 		case "/bex-static/site/rev-1/index.html":
 			w.Header().Set("Content-Type", "text/html")

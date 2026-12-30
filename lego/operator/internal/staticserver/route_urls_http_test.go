@@ -53,7 +53,7 @@ func TestRouteURLRedirectPreservesCapturedFilename(t *testing.T) {
 				{"a%3Fb.yaml", "a?b.yaml"}, {"a%23b.yaml", "a#b.yaml"}, {"a%25b.yaml", "a%b.yaml"}, {"a%20b.yaml", "a b.yaml"}, {"caf%C3%A9.yaml", "café.yaml"}, {"nested/a%3Fb.yaml", "nested/a?b.yaml"}, {"a%253Fb.yaml", "a%3Fb.yaml"}, {"plain.yaml", "plain.yaml"},
 			}
 			for _, tc := range cases {
-				objects[key("docs/"+tc.decoded)] = Object{Body: []byte(tc.decoded), ContentType: "application/yaml"}
+				objects[key("docs/"+tc.decoded)] = Object{Body: []byte(tc.decoded), ContentType: "binary/octet-stream"}
 			}
 			h, _ := newTestHandler(t, Site{Routes: []StaticRoute{{Type: "redirect", Source: "/jump/*", Destination: destination}}, Headers: []StaticHeader{{Path: "/jump/*", Name: "X-Original", Value: "yes"}}}, objects)
 			server := httptest.NewServer(h)
@@ -102,7 +102,7 @@ func TestRouteURLRewriteResolvesConfiguredURLPath(t *testing.T) {
 		{"/docs/a%255Cb.yaml", "docs/a%5Cb.yaml"},
 	} {
 		t.Run(tc.destination, func(t *testing.T) {
-			h, origin := newTestHandler(t, Site{Routes: []StaticRoute{{Type: "rewrite", Source: "/rewrite.yaml", Destination: tc.destination}}, Headers: []StaticHeader{{Path: "/rewrite.yaml", Name: "X-Original", Value: "yes"}, {Path: "/docs/*", Name: "X-Destination", Value: "no"}}}, map[string]Object{key(tc.object): {Body: []byte("original " + tc.object), ContentType: "application/yaml"}})
+			h, origin := newTestHandler(t, Site{Routes: []StaticRoute{{Type: "rewrite", Source: "/rewrite.yaml", Destination: tc.destination}}, Headers: []StaticHeader{{Path: "/rewrite.yaml", Name: "X-Original", Value: "yes"}, {Path: "/docs/*", Name: "X-Destination", Value: "no"}}}, map[string]Object{key(tc.object): {Body: []byte("original " + tc.object), ContentType: "binary/octet-stream"}})
 			server := httptest.NewServer(h)
 			defer server.Close()
 			parsed, err := url.Parse(tc.destination)
@@ -118,7 +118,7 @@ func TestRouteURLRewriteResolvesConfiguredURLPath(t *testing.T) {
 				if response.Header.Get("Location") != "" || response.Header.Get("X-Original") != "yes" || response.Header.Get("X-Destination") != "" {
 					t.Fatalf("rewrite headers=%v", response.Header)
 				}
-				if response.Header.Get("Content-Type") != "application/yaml" {
+				if response.Header.Get("Content-Type") != "binary/octet-stream" {
 					t.Fatal("rewrite changed object MIME")
 				}
 			}
