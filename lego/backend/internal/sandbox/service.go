@@ -988,6 +988,7 @@ func (s *Service) resolveSandbox(ctx context.Context, key, idStr string) (osSand
 // (liveOrRecorded). The meter's sample, which every lookup writes, tells, and
 // reads no record for a sandbox it has seen running (w6/485).
 func (s *Service) ownedSandbox(ctx context.Context, key, workspace, id string) (osSandbox, error) {
+	asked := s.Meter.now()
 	raw, err := s.resolveSandbox(ctx, key, id)
 	if err != nil {
 		if errors.Is(err, errOpenSandboxNotFound) {
@@ -1002,7 +1003,7 @@ func (s *Service) ownedSandbox(ctx context.Context, key, workspace, id string) (
 	if !allowed {
 		return osSandbox{}, sandboxNotFound(id)
 	}
-	if s.Meter.Observe(ctx, raw) {
+	if s.Meter.ObserveRead(ctx, raw, asked) {
 		return osSandbox{}, sandboxNotFound(id)
 	}
 	return raw, nil
@@ -1756,11 +1757,10 @@ func (s *Service) endAgentSandbox(ctx context.Context, workspaceID, sessionID, s
 	return nil
 }
 
-// terminateObserved meters the live sandbox, terminates it, then meters the
-// terminal state so usage closes the compute window. Shared by cancel, dispatch
-// cleanup, and inventory reconcile.
+// terminateObserved terminates the sandbox, then meters the terminal state so
+// usage closes the compute window. Shared by cancel, dispatch cleanup, and
+// inventory reconcile.
 func (s *Service) terminateObserved(ctx context.Context, key string, raw *osSandbox) error {
-	s.Meter.Observe(ctx, *raw)
 	if err := s.Client.Terminate(ctx, key, raw.ID); err != nil {
 		return err
 	}

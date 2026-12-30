@@ -54,7 +54,7 @@ func TestASandboxOfAWorkspaceWithoutAKeyEndsAtItsDeadline(t *testing.T) {
 	}
 	if err := st.ObserveSandboxMeter(ctx, store.SandboxMeterObservation{
 		WorkspaceID: tenant.ID, SandboxID: id, Phase: "suspended", Tier: "1c-2g", WeightMilli: 1000,
-		StorageRef: "os-keyless", Polled: true, UsageBilled: true, ObservedAt: suspended,
+		StorageRef: "os-keyless", Read: true, UsageBilled: true, ObservedAt: suspended,
 	}); err != nil {
 		t.Fatal(err)
 	}

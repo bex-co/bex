@@ -103,7 +103,7 @@ func TestClaimUnsizedSandboxStorageSaysWhenTheSandboxLastRanPG(t *testing.T) {
 		t.Helper()
 		if err := s.ObserveSandboxMeter(ctx, SandboxMeterObservation{
 			WorkspaceID: tenant.ID, SandboxID: id, Phase: phase, Tier: "1c-2g", WeightMilli: 1000,
-			StorageRef: "os-" + id, PodName: pod, Polled: true, ObservedAt: at,
+			StorageRef: "os-" + id, PodName: pod, Read: true, ObservedAt: at,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -165,11 +165,11 @@ func TestSandboxStorageMeterPG(t *testing.T) {
 	ws := tenant.ID
 
 	t0 := time.Date(2026, 8, 1, 0, 0, 10, 0, time.UTC)
-	observe := func(id, phase string, polled bool, at time.Time) {
+	observe := func(id, phase string, read bool, at time.Time) {
 		t.Helper()
 		if err := s.ObserveSandboxMeter(ctx, SandboxMeterObservation{
 			WorkspaceID: ws, SandboxID: id, Phase: phase, Tier: "1c-2g", WeightMilli: 1000,
-			StorageRef: "os-" + id, Polled: polled, ObservedAt: at,
+			StorageRef: "os-" + id, Read: read, ObservedAt: at,
 		}); err != nil {
 			t.Fatalf("observe %s %s at %s: %v", id, phase, at, err)
 		}
@@ -353,7 +353,7 @@ func TestSandboxStorageReapAndCapPG(t *testing.T) {
 		t.Helper()
 		if err := s.ObserveSandboxMeter(ctx, SandboxMeterObservation{
 			WorkspaceID: ws, SandboxID: id, Phase: phase, Tier: "1c-2g", WeightMilli: 1000,
-			StorageRef: ref, Polled: true, ObservedAt: at,
+			StorageRef: ref, Read: true, ObservedAt: at,
 		}); err != nil {
 			t.Fatalf("observe %s %s: %v", id, phase, err)
 		}
@@ -470,11 +470,11 @@ func TestSandboxStorageQuickSuspendReapedPG(t *testing.T) {
 	}
 	ws := tenant.ID
 	t0 := time.Date(2026, 12, 14, 22, 6, 0, 0, time.UTC)
-	observe := func(id, ref, phase string, polled bool, at time.Time) {
+	observe := func(id, ref, phase string, read bool, at time.Time) {
 		t.Helper()
 		if err := s.ObserveSandboxMeter(ctx, SandboxMeterObservation{
 			WorkspaceID: ws, SandboxID: id, Phase: phase, Tier: "1c-2g", WeightMilli: 1000,
-			StorageRef: ref, Polled: polled, ObservedAt: at,
+			StorageRef: ref, Read: read, ObservedAt: at,
 		}); err != nil {
 			t.Fatalf("observe %s %s: %v", id, phase, err)
 		}

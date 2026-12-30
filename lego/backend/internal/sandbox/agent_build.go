@@ -229,7 +229,6 @@ func (s *Service) pauseAgentSandbox(ctx context.Context, key string, raw osSandb
 	if err := s.checkStorageCap(ctx, raw, c.verb); err != nil {
 		return time.Time{}, fmt.Errorf("%w: %w", ErrAgentImageStorageLimit, err)
 	}
-	s.Meter.Observe(ctx, raw)
 	asked := s.Now()
 	if err := s.Client.Suspend(ctx, key, c.sandboxID); err != nil {
 		return time.Time{}, fmt.Errorf("pause the sandbox: %w", err)

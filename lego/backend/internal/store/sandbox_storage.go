@@ -370,7 +370,7 @@ func endSandboxStorageTx(ctx context.Context, tx pgx.Tx, workspaceID, objectID s
 // sandbox with no object yet: a closed, empty, never-sized period at at. It
 // bills nothing (accrual reads sized objects, the cap and the unsized queue
 // open ones, the unsized-loss count periods longer than StorageUnsizedGrace),
-// and a polled `suspended` later reopens it from the poll's time, as it would
+// and a `suspended` OpenSandbox answers later reopens it from then, as it would
 // have opened it. What it adds is a row for queueSandboxImageReapTx: a suspend
 // and a resume inside one poll interval still commit and push an image, and
 // without a row the sandbox's end queued nothing, so the image stayed for good

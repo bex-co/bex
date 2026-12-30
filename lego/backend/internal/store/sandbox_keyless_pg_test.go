@@ -68,7 +68,7 @@ func TestEndKeylessSandboxesPG(t *testing.T) {
 		for _, at := range samples {
 			if err := st.ObserveSandboxMeter(ctx, SandboxMeterObservation{
 				WorkspaceID: sb.ws, SandboxID: sb.id, Phase: sb.phase, Tier: "1c-2g", WeightMilli: 1000, MemoryMiB: 2048,
-				StorageRef: "os-" + sb.id, Polled: true, UsageBilled: true, ObservedAt: at,
+				StorageRef: "os-" + sb.id, Read: true, UsageBilled: true, ObservedAt: at,
 			}); err != nil {
 				t.Fatal(err)
 			}

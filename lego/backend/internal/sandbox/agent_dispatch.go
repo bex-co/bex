@@ -108,6 +108,7 @@ func (s *Service) earlierAttempt(ctx context.Context, workspace string, bindings
 	if err != nil {
 		return Sandbox{}, false, err
 	}
+	asked := s.Meter.now()
 	rows, err := s.Client.ListByMetadata(ctx, key, map[string]string{agentsession.LabelSession: session, agentsession.LabelDispatchTurn: turn})
 	if err != nil {
 		return Sandbox{}, false, err
@@ -131,7 +132,7 @@ func (s *Service) earlierAttempt(ctx context.Context, workspace string, bindings
 		return Sandbox{}, false, nil
 	}
 	log.Printf("sandbox create: a repeat takes running sandbox %s an earlier attempt made (workspace=%s session=%s turn=%s)", kept.ID, workspace, session, turn)
-	s.Meter.Observe(ctx, *kept)
+	s.Meter.ObserveRead(ctx, *kept, asked)
 	s.Meter.Label(ctx, *kept)
 	return s.sandboxView(*kept), true, nil
 }

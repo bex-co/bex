@@ -50,11 +50,12 @@ type SandboxMeterObservation struct {
 	// Empty opts the sandbox out of the storage meter (agent-session sandboxes,
 	// whose cost is the session's, ADR047 D6).
 	StorageRef string
-	// Polled marks a sample from the authoritative tenant-scoped list. Only a
-	// polled `suspended` opens the sandbox's storage object: a request-path
-	// `suspended` is recorded when the pause is accepted, before its image commit
-	// has succeeded and while the registry holds no image to size.
-	Polled bool
+	// Read marks a phase OpenSandbox answered, to a poll's list or to a by-id
+	// lookup. Only a `suspended` it answered opens the sandbox's storage object:
+	// a suspend's own `suspended` is recorded when the pause is accepted, before
+	// its image commit has succeeded and while the registry holds no image to
+	// size.
+	Read bool
 	// PodName is the pod running the sandbox, in the workspace's sandbox
 	// namespace. A running sample with a pod name opens (or continues) the
 	// sandbox's running interval, which the used-CPU meter reads by pod name
@@ -68,7 +69,10 @@ type SandboxMeterObservation struct {
 	// recorded beside it as unbilled rows, and from then on is billed on use
 	// too (w6/m566).
 	UsageBilled bool
-	ObservedAt  time.Time
+	// ObservedAt is when the sandbox was in Phase. A phase OpenSandbox answered
+	// is dated as early as the answer can be from (sandbox.Meter.ObserveRead),
+	// so the sample of a verb that finished meanwhile is the newer one.
+	ObservedAt time.Time
 }
 
 // retainsImage reports whether a phase holds a suspend image the storage meter
@@ -77,13 +81,14 @@ type SandboxMeterObservation struct {
 func retainsImage(phase string) bool { return phase == "suspended" || phase == "suspending" }
 
 // syncSandboxStorage drives the storage object from a phase transition, inside
-// the cursor's transaction: a polled `suspended` opens it (idempotently), and
-// leaving suspended/suspending for anything else closes it. Any other
-// suspending or suspended sample (the request path's, a poll still in Pausing)
-// records the image's ref without opening anything, so a sandbox resumed or
-// ended before a poll saw it suspended still has its image reaped (w9/m1170).
+// the cursor's transaction: a `suspended` OpenSandbox answered opens it
+// (idempotently), and leaving suspended/suspending for anything else closes it.
+// Any other suspending or suspended sample (a suspend's own, a read still in
+// Pausing) records the image's ref without opening anything, so a sandbox
+// resumed or ended before a read saw it suspended still has its image reaped
+// (w9/m1170).
 func syncSandboxStorage(ctx context.Context, tx pgx.Tx, obs SandboxMeterObservation, priorPhase string) error {
-	if obs.Polled && obs.Phase == "suspended" && obs.StorageRef != "" {
+	if obs.Read && obs.Phase == "suspended" && obs.StorageRef != "" {
 		return startSandboxStorageTx(ctx, tx, obs.WorkspaceID, obs.SandboxID, StorageKindRootfs, obs.StorageRef, obs.ObservedAt)
 	}
 	if retainsImage(obs.Phase) && obs.StorageRef != "" {

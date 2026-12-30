@@ -208,7 +208,7 @@ func TestMeterPollUsesTenantScopeAndAuthoritativePhase(t *testing.T) {
 		t.Fatalf("observations = %+v", fake.observations)
 	}
 	obs := fake.observations[0]
-	if obs.Phase != "running" || obs.WeightMilli != 553 || obs.Tier != "starter" || !obs.ObservedAt.Equal(at) || !obs.Polled || obs.StorageRef != "os-1" {
+	if obs.Phase != "running" || obs.WeightMilli != 553 || obs.Tier != "starter" || !obs.ObservedAt.Equal(at) || !obs.Read || obs.StorageRef != "os-1" {
 		t.Fatalf("observation = %+v", obs)
 	}
 	if fake.missingWS != "tea-a" || len(fake.missingSeen) != 1 || fake.missingSeen[0] != "os-1" {
@@ -263,9 +263,9 @@ func TestSandboxMemoryMiB(t *testing.T) {
 	}
 }
 
-// A request-path sample records a pause when it is only accepted, before its
+// A suspend's own sample records a pause when it is only accepted, before its
 // image is committed, so it must never open the storage object (w22/m313).
-func TestRequestPathObservationIsNotPolled(t *testing.T) {
+func TestASuspendsOwnSampleIsNotARead(t *testing.T) {
 	fake := &fakeMeterStore{}
 	m := &Meter{Store: fake, Now: func() time.Time { return time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC) }}
 	raw := osSandbox{ID: "os-1", Metadata: map[string]string{
@@ -274,8 +274,8 @@ func TestRequestPathObservationIsNotPolled(t *testing.T) {
 	}}
 	raw.Status.State = string(StatusSuspended)
 	m.Observe(context.Background(), raw)
-	if len(fake.observations) != 1 || fake.observations[0].Polled || fake.observations[0].Phase != "suspended" {
-		t.Fatalf("observations = %+v, want one unpolled suspended sample", fake.observations)
+	if len(fake.observations) != 1 || fake.observations[0].Read || fake.observations[0].Phase != "suspended" {
+		t.Fatalf("observations = %+v, want one suspended sample that is not a read", fake.observations)
 	}
 }
 

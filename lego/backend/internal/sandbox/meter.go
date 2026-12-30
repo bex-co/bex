@@ -110,7 +110,7 @@ const (
 )
 
 func (m *Meter) now() time.Time {
-	if m.Now != nil {
+	if m != nil && m.Now != nil {
 		return m.Now().UTC()
 	}
 	return time.Now().UTC()
@@ -260,23 +260,56 @@ func storageRef(raw osSandbox) string {
 	return raw.ID
 }
 
-// Observe records one request-path phase sample. Metering failure is logged but
-// never changes an already-successful OpenSandbox lifecycle operation into an
-// API failure (which would invite a duplicate create or hide a successful stop).
-// It reports whether a terminate ended the sandbox during its create, so that
-// raw only waits to be removed (store.ErrSandboxCreateEnded).
-func (m *Meter) Observe(ctx context.Context, raw osSandbox) (ended bool) {
+// Observe records the phase a verb has just moved raw to, as of now. A phase
+// OpenSandbox answered is ObserveRead's. Metering failure is logged but never
+// changes an already-successful OpenSandbox lifecycle operation into an API
+// failure (which would invite a duplicate create or hide a successful stop).
+func (m *Meter) Observe(ctx context.Context, raw osSandbox) {
+	if m == nil || m.Store == nil {
+		return
+	}
+	if obs, ok := meterObservation(raw, m.now()); ok {
+		m.record(ctx, obs)
+	}
+}
+
+// ObserveRead records the phase OpenSandbox answered for raw when it was asked
+// at asked (m.now() before the call). It reports whether a terminate ended the
+// sandbox during its create, so that raw only waits to be removed
+// (store.ErrSandboxCreateEnded).
+func (m *Meter) ObserveRead(ctx context.Context, raw osSandbox, asked time.Time) (ended bool) {
 	if m == nil || m.Store == nil {
 		return false
 	}
-	obs, ok := meterObservation(raw, m.now())
-	if !ok {
-		return false
-	}
-	return m.record(ctx, obs)
+	obs, ok := m.readObservation(raw, asked)
+	return ok && m.record(ctx, obs)
 }
 
-// record writes one sample, and reports what Observe does.
+func (m *Meter) readObservation(raw osSandbox, asked time.Time) (store.SandboxMeterObservation, bool) {
+	obs, ok := meterObservation(raw, readAt(raw, asked, m.now()))
+	obs.Read = true
+	return obs, ok
+}
+
+// readAt dates a phase OpenSandbox answered at now to a question asked at
+// asked: as early as the answer can be from, so that a terminate, a suspend or
+// a resume that finished between the two is the later sample and stands
+// (w6/520). Dated now, the answer would reopen the meter of a sandbox that has
+// ended and charge it until the next poll. A phase the sandbox reached in
+// between is dated then, to the provider's second, so that a slow answer does
+// not charge a sandbox for time before it ran.
+func readAt(raw osSandbox, asked, now time.Time) time.Time {
+	reached := raw.transitionAt()
+	switch {
+	case reached == nil || reached.Before(asked):
+		return asked
+	case reached.After(now):
+		return now
+	}
+	return *reached
+}
+
+// record writes one sample, and reports what ObserveRead does.
 func (m *Meter) record(ctx context.Context, obs store.SandboxMeterObservation) (ended bool) {
 	err := m.Store.ObserveSandboxMeter(ctx, obs)
 	if errors.Is(err, store.ErrSandboxCreateEnded) {
@@ -367,23 +400,24 @@ func (m *Meter) poll(ctx context.Context) {
 		return
 	}
 	for _, key := range keys {
+		asked := m.now()
 		raw, err := m.Client.List(ctx, key.APIKey)
 		if err != nil {
 			log.Printf("sandbox meter: list workspace=%s: %v", key.WorkspaceID, err)
 			continue
 		}
-		at := m.now()
 		seen := make([]string, 0, len(raw))
 		for _, sb := range raw {
-			obs, ok := meterObservation(sb, at)
+			obs, ok := m.readObservation(sb, asked)
 			if !ok || obs.WorkspaceID != key.WorkspaceID {
 				continue
 			}
 			seen = append(seen, obs.SandboxID)
-			obs.Polled = true // the authoritative list, not a request-path sample
 			m.record(ctx, obs)
 		}
-		if err := m.Store.TerminateMissingSandboxMeters(ctx, key.WorkspaceID, seen, at); err != nil {
+		// A sandbox created since the list was asked for is missing from it, and
+		// its own sample is later than asked.
+		if err := m.Store.TerminateMissingSandboxMeters(ctx, key.WorkspaceID, seen, asked); err != nil {
 			log.Printf("sandbox meter: close missing workspace=%s: %v", key.WorkspaceID, err)
 		}
 	}
