@@ -224,7 +224,17 @@ Render's static sites send a PNG or a JPEG re-encoded smaller: as WebP to a clie
   | at once | two images, the step's two encoders and cores |  |
   | bytes written | what the large files left of the step's 512 MiB | the form is left out |
 
-- **Why five seconds.** The forms are made while the `upload` container stores the site, so most sites see none of it: 18 images of public pages (5.9 MB) took 0.9 s on two fast cores of an ARM64 workstation and 1.7 s on two slow ones. Of 200 grainy photos of 1.1 MB it reached 34 and 20. The largest files come first, as they save the most. The rest get their forms once the deploy is live (§ Images left).
+- **Why five seconds.** That is the most a deploy waits for its images. The forms are made beside the `upload` container, but a site of a few megabytes is stored long before its images are encoded, so on production most of that time shows. The largest files come first, as they save the most, and the rest get their forms once the deploy is live (§ Images left). Whether a deploy should wait at all is [w8-routine/611](../.pm/w8-routine/611.md).
+
+  | Images | On production, two cores of an AMD EPYC Rome | On an ARM64 workstation, two cores |
+  | --- | --- | --- |
+  | 19, 4.3 MB | 4.1 s more from build to live than the same files under names that are no image's (8.1 s and 4.0 s, medians of six deploys) | 2.3 s |
+  | 80 photos of 0.84 MB | 6 to 8 reached in the five seconds | 14 reached |
+  | 18 of public pages, 5.9 MB | not read | 0.9 s on fast cores, 1.7 s on slow ones |
+  | 200 grainy photos of 1.1 MB | not read | 34 and 20 reached |
+
+  Production, read on pin `1c55e0776e65` on 2026-12-31 ([w8-routine/m1002/t006](../.pm/w8-routine/done/m1002/done/t006.md)), takes 1.8 times as long as that workstation.
+
 - **The forms.** `webp/<path>` is a lossy WebP, its transparency lossless, and `smaller/<path>` the image in its own format: a PNG with the same pixels, or a JPEG at quality 85. Each is stored under the revision's variant prefix, as the Brotli forms are, only if it is smaller than what it stands in for, and the revision's manifest lists it. So a rollback copies the forms, a purge removes them, and a revision published before them, or with no manifest, goes out as published.
 - **What is left as published:** an animated PNG, more than 8 bits a channel, a CMYK JPEG, a PNG with a gamma or primaries other than sRGB's, and anything that does not decode. An ICC profile goes with both forms, and a camera's orientation is turned into the pixels, since a decoder drops both.
 - **Serving.** `imageForms` reads from the manifest which forms exist and `imageForms.pick` picks by `Accept`, and `imageBody` reads the form through the path the stored Brotli forms take. The answer keeps the published file's `ETag`, `Last-Modified` and `Cache-Control`, a `Range` counts the bytes of the form sent, `Vary` is `accept, accept-encoding` where there is a WebP, and `cf-polished` says what was done. A header rule that gives the image another type, a `Content-Encoding`, a `no-transform` or a `Vary` of its own keeps it as published. A form the store cannot give is answered with the published file. One strong tag for two bodies breaks RFC 9110's rule for a resumed download, as it does on Render: `If-Range` answers with a range of the form the request takes.

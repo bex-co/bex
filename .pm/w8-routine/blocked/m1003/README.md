@@ -51,7 +51,7 @@ Total: **10 tasks, about 8h**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/608](../../done/608.md) on 2026-12-31 by `/loopx w8-routine`, itself from the measurements of [w8-routine/m1002](../m1002/README.md).
+- **Source:** promoted from [w8-routine/608](../../done/608.md) on 2026-12-31 by `/loopx w8-routine`, itself from the measurements of [w8-routine/m1002](../../done/m1002/README.md).
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). ADR018's Static site row lists the difference as unsigned, and this milestone owns it.
 - **Expected outcome:** a photographer's or a shop's site weighs on bex what it weighs on Render, not only its largest 20 to 34 photos.
 - **Why now:** the encoder, the forms and the serving rules are on `main` since `5f4c021231`, and each deploy of such a site starts again with the same largest images.

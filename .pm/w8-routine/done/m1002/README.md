@@ -1,6 +1,6 @@
 # w8-routine · m1002 — A static site's PNG and JPEG images go out recompressed, and as WebP to a browser that takes it, as on Render
 
-**Worker:** worker8 **Goal:** a site's images weigh on bex what they weigh on Render, with nothing for the customer to set. **Status:** blocked (t001 to t005, t008 and t009 done; t006 waits for a production pin)
+**Worker:** worker8 **Goal:** a site's images weigh on bex what they weigh on Render, with nothing for the customer to set. **Status:** done 2026-12-31 (walked on production pin `1c55e0776e65`)
 
 ## Tasks (in order)
 
@@ -11,11 +11,11 @@
 | [t003](done/t003.md) | A publish stores each image's smaller forms beside the site — **DONE** | 1h | t001, t002 |
 | [t004](done/t004.md) | The static server answers with the form the request takes — **DONE** | 1h | t001, t003 |
 | [t005](done/t005.md) | ADR029 and the ledger carry the rules and what is left — **DONE** | 30m | t004 |
-| [t006](t006.md) | Production is walked beside Render | 45m | t005 |
-| [t007](t007.md) | Render parity | 30m | t006 |
+| [t006](done/t006.md) | Production is walked beside Render — **DONE** | 45m | t005 |
+| [t007](done/t007.md) | Render parity — **DONE** | 30m | t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
-| [t010](t010.md) | Closeout | 10m | t008, t009 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t008, t009 |
 
 ## Definition of done
 
@@ -65,7 +65,17 @@ The eight images of public sites weigh 3,733,490 bytes on bex and 566,756 on Ren
 
 `5f4c021231`: t001 to t005, t008 and t009. What was unverified below is read, or listed as unread, in [static-site-images.md](../../../../docs/render-artifacts/static-site-images.md).
 
+## Unblocked and walked (2026-12-31)
+
+The gate cleared by itself: production runs pin `1c55e0776e65`, which carries `5f4c021231`. Every line of the definition of done holds there ([t006](done/t006.md)), on every way to publish and to reach a site ([t007](done/t007.md)).
+
+- **On production the images add their whole time to a deploy:** 4.1 s for 19 images of 4.3 MB, where the note this milestone shipped with expected under two. It stays within the five seconds, and ADR029 § Images has the figures. [w8-routine/611](../../611.md) asks whether a deploy should wait for images at all.
+- **Seen on the way:** two of this walk's builds failed because Docker Hub refused the platform's own base images: [w8-routine/610](../../610.md).
+
 ## Unverified
+
+What is left here belongs to [w8-routine/609](../../609.md), but for `no-transform`, the web service with edge caching and Render's billing, which nobody has read.
+
 
 - GIF, animated images, very large ones, CMYK or 16-bit ones, and what a header rule's `Cache-Control: no-transform` does.
 - A custom domain on Render, and a web service with edge caching on. A web service without it is not touched: `httpbin.onrender.com/image/png` is passed on as the app wrote it ([edge-headers.md](../../../../docs/render-artifacts/edge-headers.md)).
