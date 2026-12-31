@@ -70,8 +70,12 @@ func Prefixed(prefix, raw string) string {
 		return prefix + raw
 	}
 	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(raw)))[:8]
-	keep := MaxLabel - len(prefix) - len(sum) - 1
-	return prefix + raw[:keep] + "-" + sum
+	keep := max(MaxLabel-len(prefix)-len(sum)-1, 0)
+	base := strings.TrimRight(raw[:keep], "-.")
+	if base == "" {
+		return prefix + sum
+	}
+	return prefix + base + "-" + sum
 }
 
 // FitCronJob is Fit bounded by MaxCronJob. Names that already fit keep their

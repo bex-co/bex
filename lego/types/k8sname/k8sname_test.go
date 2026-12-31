@@ -86,6 +86,29 @@ func TestStableNeverEndsTheBaseOnASeparator(t *testing.T) {
 	}
 }
 
+// TestPrefixedTrimsSeparatorsAndHandlesLongPrefix ensures Prefixed never leaves
+// a separator run at the truncation cut and never panics when len(prefix) > 54.
+func TestPrefixedTrimsSeparatorsAndHandlesLongPrefix(t *testing.T) {
+	prefix := "app-"
+	raw := strings.Repeat("a", 46) + "----------" + strings.Repeat("b", 20)
+	got := Prefixed(prefix, raw)
+	if strings.Contains(got, "--") || strings.Contains(got, ".-") {
+		t.Fatalf("Prefixed(%q, %q) = %q, left a separator run at the cut", prefix, raw, got)
+	}
+	if len(got) > MaxLabel {
+		t.Fatalf("Prefixed(%q, %q) = %q is %d chars, over %d", prefix, raw, got, len(got), MaxLabel)
+	}
+
+	longPrefix := strings.Repeat("p", 55) + "-"
+	out := Prefixed(longPrefix, "example-service-name")
+	if !strings.HasPrefix(out, longPrefix) {
+		t.Fatalf("Prefixed lost prefix: %q", out)
+	}
+	if strings.HasPrefix(strings.TrimPrefix(out, longPrefix), "-") {
+		t.Fatalf("Prefixed(%q, ...) = %q, emitted an extra separator when base was empty", longPrefix, out)
+	}
+}
+
 // TestFitCronJobBoundsLongNamesAndKeepsFittingOnes (w7/m154): a 54-character
 // App name failed CronJob admission on every reconcile. Names at the boundary
 // keep their identity; longer ones fit and stay distinct across shared prefixes.
