@@ -605,7 +605,7 @@ A deployment of one lone service proves nothing about the file: a service keeps 
 
 Render sells no Free background worker, but its sync does not refuse a file that declares one. It creates the file's other resources and fails at the worker. bex refused the whole file until then.
 
-**What the records show.** Four public repositories have Render deployment records at a commit whose file has a new worker on `plan: free` ([w8-routine/m1000](../.pm/w8-routine/blocked/m1000/README.md#evidence-from-render) names them). None has a record of the worker.
+**What the records show.** Four public repositories have Render deployment records at a commit whose file has a new worker on `plan: free` ([w8-routine/m1000](../.pm/w8-routine/done/m1000/README.md#evidence-from-render) names them). None has a record of the worker.
 
 - At two of them Render created a database, which only a Blueprint ties to a repository, and those are the first Render records of either repository. So the sync had started to apply the file.
 - At a third, a push that changed only the worker's plan deployed the worker five seconds later. So a Blueprint applied with the worker on Free was already attached.
@@ -616,7 +616,7 @@ Render sells no Free background worker, but its sync does not refuse a file that
 - Validate answers `valid: true`, and the plan (create, plan, sync, preview) carries one `warning` notice at the worker's `plan`: `a background_worker requires a paid plan; plan must be one of …`. The plan lists the worker's `create`. The worker has no price and asks for no card.
 - The sync writes projects, environments, env groups, datastores and build sources as ever, then every service that references no service it has still to create. The worker's own create fails there, and the sync ends in `error`. The page of the sync shows each action's state: `success`, the worker's `error` with that reason, and `created` for what the sync never reached.
 - What it wrote is the Blueprint's. The next push, a manual sync, or the same create with a corrected file (the worker on a paid plan, or gone) finishes the same Blueprint and creates only what is missing.
-- Every verb answers `400` with the worker's refusal, coded `BLUEPRINT_PARTIALLY_APPLIED`, and says what was created and what waits. A create, an approval and a sync name the Blueprint and the sync too.
+- Every verb answers `400` with the worker's refusal, coded `BLUEPRINT_PARTIALLY_APPLIED`, and says what was created and what waits. REST's approval leaves the code out: it is Render's own operation, where bex writes only the codes Render's spec has (w8/411). A create, an approval and a sync name the Blueprint and the sync too.
 - A value given for a `sync: false` variable of a service that was not created is not kept, and later syncs ask for none. The answer and the note on the sync's page name each.
 - A `deploy` that ends there records no sync and registers no Blueprint, as any deploy that fails. The next one that applies the whole file registers it. Its answer also names the `sync: false` variables it left without a value.
 
@@ -629,7 +629,7 @@ Render sells no Free background worker, but its sync does not refuse a file that
 
 **Everything else still refuses the whole file before the first write**, any other fault of the worker's entry included, and the errors then list the worker's plan too. So do a private service on Free, an existing worker or private service whose entry turns to Free, and a cron job, whose plans in Render's schema have no `free` (w8-routine/048).
 
-**What no record shows:** the words Render uses; whether its validate reports the plan; and what it does with a new private service on Free, or with an existing paid worker whose entry turns to Free. Render's published schema gives a private service and a worker the same plans, `free` among them. Of 20 public files a search for a Free private service returned, 12 have one, and none of the 12 repositories has a Render deployment record.
+**What no record shows** ([w8-routine/604](../.pm/w8-routine/blocked/604.md) holds these for a capture or the user's sign-off): the words Render uses; whether its validate reports the plan; and what it does with a new private service on Free, or with an existing paid worker whose entry turns to Free. Render's published schema gives a private service and a worker the same plans, `free` among them. Of 20 public files a search for a Free private service returned, 12 have one, and none of the 12 repositories has a Render deployment record.
 
 ### The `render-examples` corpus and later rules
 

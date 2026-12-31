@@ -1,6 +1,6 @@
 # w8-routine · m1000 — A Blueprint with a Free background worker creates the file's other resources and fails at the worker, as on Render
 
-**Worker:** worker8 **Goal:** a `render.yaml` whose new worker says `plan: free` plans and applies on bex; its other resources are created, and the sync fails at the worker and names the refusal. **Status:** blocked (t001–t005, t007 and t008 done in `8f3f6ddb20`; t006's production walk and t009 wait for the pin to carry it)
+**Worker:** worker8 **Goal:** a `render.yaml` whose new worker says `plan: free` plans and applies on bex; its other resources are created, and the sync fails at the worker and names the refusal. **Status:** done
 
 ## Tasks (in order)
 
@@ -11,10 +11,10 @@
 | [t003](done/t003.md) | The apply creates what waits for no other new service, fails at the worker, and keeps what it wrote under the Blueprint — **DONE** | 1h30m | t002 |
 | [t004](done/t004.md) | Every verb that applies a file answers the partial apply the same way, and the next sync finishes it — **DONE** | 1h | t003 |
 | [t005](done/t005.md) | The dashboard and the CLI show which resources were created and why the worker was not — **DONE** | 45m | t004 |
-| [t006](t006.md) | Render parity, with a production walk | 45m | t005 |
+| [t006](done/t006.md) | Render parity, with a production walk — **DONE** | 45m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t007, t008 |
 
 Total: **9 tasks, about 6h40m**.
 
@@ -77,3 +77,9 @@ A cron job stays refused with the whole file: its enum (`cronPlan`) has no `free
   - the claim. `stampBlueprintOwnership` runs only after a complete apply, so what a failed one wrote does not belong to the Blueprint;
   - the tail. The groups' moves and links, the held environment settings and the recorded ports also run only after a complete apply.
 - **Text to amend in ADR049:** "What validate refuses, the apply refuses before it writes". Both quotes from Render there still hold, because to Render a Free worker is not an error in the file.
+
+## Unblocked and closed 2026-12-31
+
+- **Unblocked (`/pm unblock`, verified evidence):** production's pin `8f3f6ddb2044` (`chore(deploy)` `54ed4263ed`) carries `8f3f6ddb20`: `git merge-base --is-ancestor 8f3f6ddb20 8f3f6ddb2044` exits 0, and the `deploy` job that rolled it succeeded at 12:19:51Z (run `52959951408`). No other gate was left.
+- **Definition of done, on that pin:** all four points hold. Of the second point's two ways, the file without the worker was walked, by an approval in `bex-canary` and by a push in workspace `bex`. The worker on a paid plan rests on a test of the deployed commit, because the walk was to cost $0. [t006](done/t006.md) has the answers of each surface and the cleanup.
+- **What still differs, or may:** no Render record answers it. ADR018's Blueprint row lists it as an unsigned divergence, and [w8-routine/604](../../blocked/604.md) owns it.
