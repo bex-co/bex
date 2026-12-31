@@ -44,6 +44,21 @@ spec:
             # removes its etcd member (w9/m1192). ../apiserver-handoff does the
             # stopping, so the two ship together (scripts/gitops-validate.sh).
             - --control-plane-selector=cluster.x-k8s.io/control-plane
+          # Environment variables, not arguments: Argo applies this before the
+          # image is pinned, and an older binary ignores a variable but exits on
+          # a flag it lacks (w8/331).
+          env:
+            # The sandbox pool: a drain ends every sandbox and agent session on
+            # the node, and nothing can move one, so the old node waits for them
+            # to end (docs/runbooks/drain-guard.md § Sandbox node rolls).
+            - name: BEX_DRAIN_GUARD_SANDBOX_MACHINE_SELECTOR
+              value: nodepool=bex-sandbox
+            # The longest it waits, from the Machine's deletion; change it here.
+            # 6h is a turn's 4 h (BEX_AGENT_TURN_TIMEOUT) and then the longest
+            # idle close, 2 h (idleTimeoutMinutes). A sandbox still running at
+            # the bound ends with the node, and BexDrainGuardHoldTimedOut fires.
+            - name: BEX_DRAIN_GUARD_SANDBOX_MAX_HOLD
+              value: 6h
           ports:
             - name: health
               containerPort: 8081

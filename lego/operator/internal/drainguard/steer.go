@@ -25,6 +25,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -78,8 +79,8 @@ const (
 // and no pod has been stranded by it during this drain.
 func (r *Reconciler) steer(ctx context.Context) (bool, error) {
 	machines := capi.NewMachineList()
-	if err := r.Machines.List(ctx, machines, client.MatchingLabelsSelector{Selector: r.Selector}); err != nil {
-		return false, fmt.Errorf("list guarded Machines: %w", err)
+	if err := r.Machines.List(ctx, machines); err != nil {
+		return false, fmt.Errorf("list Machines: %w", err)
 	}
 	var nodes corev1.NodeList
 	if err := r.Workload.List(ctx, &nodes); err != nil {
@@ -92,6 +93,7 @@ func (r *Reconciler) steer(ctx context.Context) (bool, error) {
 
 	pools := map[string]*leavingPool{}
 	deploymentOf := make(map[string]string, len(machines.Items)) // by node
+	// Of every pool, for r.holding remembers the sandbox pool's Machines too.
 	deleting := map[types.UID]bool{}
 	for i := range machines.Items {
 		m := &machines.Items[i]
@@ -99,7 +101,7 @@ func (r *Reconciler) steer(ctx context.Context) (bool, error) {
 			deleting[m.GetUID()] = true
 		}
 		name := m.GetLabels()[machineDeploymentLabel]
-		if name == "" {
+		if name == "" || !r.Selector.Matches(labels.Set(m.GetLabels())) {
 			continue
 		}
 		pool := pools[name]

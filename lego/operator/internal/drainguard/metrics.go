@@ -25,8 +25,8 @@ import (
 const (
 	// releaseReady: nothing left on the node a hold protects.
 	releaseReady = "ready"
-	// releaseTimeout: the hold reached MaxHold with a service or a cron run
-	// still on the node.
+	// releaseTimeout: the hold reached its bound with a service, a cron run or
+	// a sandbox still on the node.
 	releaseTimeout = "timeout"
 	// releaseNodeNotReady: nothing on the node was serving.
 	releaseNodeNotReady = "node_not_ready"
@@ -39,6 +39,7 @@ const (
 const (
 	leftDiskService = "disk_service"
 	leftDatastore   = "datastore"
+	leftSandbox     = "sandbox"
 )
 
 // drain-guard's metrics (docs/runbooks/drain-guard.md). A hold in progress when
@@ -55,11 +56,11 @@ var (
 	holdSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name:    "bex_drain_guard_hold_duration_seconds",
 		Help:    "Time from a Machine's deletion to the release of its drain.",
-		Buckets: []float64{5, 15, 30, 60, 120, 300, 600, 900},
+		Buckets: []float64{5, 15, 30, 60, 120, 300, 600, 900, 3600, 7200, 14400, 21600, 28800}, // hours: the sandbox pool
 	})
 	leftToDrainTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "bex_drain_guard_left_to_drain_total",
-		Help: "Instances a release left for the drain to take down, by kind: disk_service (cannot overlap two instances) and datastore (Postgres and Key Value pods).",
+		Help: "Instances a release left for the drain to take down, by kind: disk_service (cannot overlap two instances), datastore (Postgres and Key Value pods) and sandbox (still running when the hold reached its bound).",
 	}, []string{"kind"})
 	steeringRelaxedTotal = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "bex_drain_guard_steering_relaxed_total",
@@ -73,7 +74,7 @@ func init() {
 	for _, reason := range []string{releaseReady, releaseTimeout, releaseNodeNotReady, releaseNoNode} {
 		releasesTotal.WithLabelValues(reason)
 	}
-	for _, kind := range []string{leftDiskService, leftDatastore} {
+	for _, kind := range []string{leftDiskService, leftDatastore, leftSandbox} {
 		leftToDrainTotal.WithLabelValues(kind)
 	}
 }

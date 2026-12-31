@@ -34,7 +34,7 @@ A Primary IPv4 adds $0.60. `ccx43` (16 dedicated vCPU / 64 GB / 360 GB) is $325.
 3. **`bex-tenant-0` is held at eight cx43** (§ Fixed at eight), because a node handed back during a stock-out may not come back.
 4. **`bex-tenant-0` overflows onto up to three cpx42, which the autoscaler adds and removes** (§ Overflow onto cpx). Only pods the autoscaler can move back go there.
 5. **`bex-tenant-xl` stays on cx53 and has no overflow** (the user, 2026-11-02, kept on 2026-12-27). It has run two cx53 since 2026-12-20 (w4/761). While cx53 has no stock, `pro-plus` and `pro-max` services wait for a node.
-6. **The control plane, `bex-platform`, `bex-tenant-lg` and `bex-tenant-burst` fall back to cpx of the same size by hand, and return to cx by themselves** (§ Fallback). They are fixed in size, so a stock-out matters only when a node must be replaced or a Kubernetes hop rolls the pool. Git names each pool's cx template throughout; the fallback is chosen in the cluster, and the cx-return CronJob moves the pool back once a probe create of its cx type succeeds (the user, 2026-12-28, w22/m1235).
+6. **The control plane, `bex-platform`, `bex-tenant-lg`, `bex-tenant-burst` and `bex-sandbox` fall back to cpx by hand, and return to cx by themselves** (§ Fallback). The fallback is the same size, except `bex-sandbox`'s: a cpx42 for its cx53, half the vCPU and memory on the 320 GB disk its images need. These pools are fixed in size, so a stock-out matters only when a node must be replaced or a Kubernetes hop rolls the pool. Git names each pool's cx template throughout; the fallback is chosen in the cluster, and the cx-return CronJob moves the pool back once a probe create of its cx type succeeds (the user, 2026-12-28, w22/m1235).
 7. **The control plane never runs on the 4 GB cx23.** Its live memory is about 3.8 GiB.
 
 ## Pools
@@ -148,6 +148,16 @@ For a fixed pool or the control plane that must replace nodes while Hetzner has 
 4. **While Hetzner refuses the probe, the next is 24 hours later**; a run that starts up to two hours early on the next day still probes. After seven refusals in a row, a week of daily probes, the move goes to the user: the run lists the seven dates, the pool is not probed again, and every run exits 3, so `CxReturnNeedsYou` fires once the CronJob has not succeeded for 26 hours. `cx_return.py clear <pool>` starts the probes again.
 
 **Order.** One pool at a time: nothing starts while any pool's Machines run a template other than the one the pool names. Worker pools go first, by name, then the control plane, which replaces one member at a time so etcd keeps quorum. A worker whose probe was refused, or that went to the user, does not hold the control plane back: its cx type is not the control plane's.
+
+**A move of `bex-sandbox` waits for its sandboxes (2026-12-30).** Its one node runs every customer's sandboxes and agent sessions, and a drain ends them: the turn fails and undelivered work is lost. The moves before this were held by hand (w22/m1232/t001, w4/m1209/t003). Now drain-guard holds the old node's drain, whatever deleted its Machine: the CronJob, `fallback`, a template change or a Kubernetes hop.
+
+- **What holds.** Every running sandbox on the old node, those started while Hetzner was still refusing the new server included. One that finished, or was suspended and saved, does not. Nothing holds a node that is gone or not Ready.
+- **Why not in the CronJob.** A check before the move is stale by the time it matters: a surge has waited 27 to 68 minutes for its server, and sessions start meanwhile. The CronJob also starts only one of the four kinds of roll.
+- **New sandboxes always have a node.** drain-guard cordons the old node only once another node of the pool is Ready and takes them. A rollout guarantees that (`maxSurge: 1`, `maxUnavailable: 0`: the old Machine is deleted after the new one is Ready). A Machine deleted by hand does not, because its MachineSet counts it as a replica until it is gone; that node stays open while it is held.
+- **Six hours at most**, from the Machine's deletion: the 4 h a turn may run, then the longest idle close, 2 h. A sandbox still running then ends with the node, and `BexDrainGuardHoldTimedOut` fires. The bound is `BEX_DRAIN_GUARD_SANDBOX_MAX_HOLD` in `lego/operator/config/drain-guard/deployment.yaml`.
+- **What waits meanwhile.** Both servers are paid for (a cx53 is about $0.05 an hour), and the CronJob starts no other pool's move, since the pool still has a Machine on the old template; a run that finds the hold ends after its 50 minutes, without failing, and the next day's goes on.
+
+Operating it: [runbooks/drain-guard.md § Sandbox node rolls](runbooks/drain-guard.md#sandbox-node-rolls).
 
 **History.** Each pool's refusals are in ConfigMap `bex-capi/cx-return-history`, one JSON value per pool. A pool back on cx, by the CronJob or by hand, drops its entry.
 

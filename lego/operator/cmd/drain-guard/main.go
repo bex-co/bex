@@ -18,9 +18,11 @@ limitations under the License.
 // and, when one is deleted or Cluster Autoscaler marks its node for removal,
 // hands its single-instance Apps over to another node — and on CAPI node
 // rolls, waits for active cron run pods up to --max-hold — before the drain
-// (w1/m186, w1/m187, w35/004, internal/drainguard). It is deliberately not
-// part of the operator: it runs as its own narrowly scoped ServiceAccount so
-// the operator never gains rights in the locked-down CAPI namespace.
+// (w1/m186, w1/m187, w35/004, internal/drainguard). On the sandbox pool it
+// waits for the running sandboxes instead, up to --sandbox-max-hold. It is
+// deliberately not part of the operator: it runs as its own narrowly scoped
+// ServiceAccount so the operator never gains rights in the locked-down CAPI
+// namespace.
 package main
 
 import (
@@ -43,6 +45,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/bex-co/bex/lego/operator/internal/drainguard"
+	"github.com/bex-co/bex/lego/types/env"
 )
 
 var scheme = runtime.NewScheme()
@@ -55,6 +58,9 @@ func init() {
 type options struct {
 	namespace, selector, capiKubeconfig, metricsAddr, probeAddr string
 	maxHold                                                     time.Duration
+	// The sandbox pool's hold: empty selector, none.
+	sandboxSelector string
+	sandboxMaxHold  time.Duration
 	// The control-plane hand-off (w9/m1192): empty selector, none.
 	controlPlaneSelector          string
 	handoffMaxHold, handoffSettle time.Duration
@@ -67,6 +73,10 @@ func main() {
 	flag.StringVar(&o.capiKubeconfig, "capi-kubeconfig", "",
 		"kubeconfig of the cluster that holds the Machines; empty means the cluster drain-guard runs in")
 	flag.DurationVar(&o.maxHold, "max-hold", drainguard.DefaultMaxHold, "longest a deleting Machine's drain is held")
+	if err := sandboxFlags(flag.CommandLine, &o); err != nil {
+		fmt.Fprintf(os.Stderr, "drain-guard: %v\n", err)
+		os.Exit(2)
+	}
 	flag.StringVar(&o.controlPlaneSelector, "control-plane-selector", "",
 		"label selector of the control-plane Machines whose API server stops before their etcd member goes; empty disables")
 	flag.DurationVar(&o.handoffMaxHold, "handoff-max-hold", drainguard.DefaultHandoffMaxHold,
@@ -84,6 +94,23 @@ func main() {
 		fmt.Fprintf(os.Stderr, "drain-guard: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// sandboxFlags defines the sandbox pool's two flags. The Deployment sets them
+// through the environment: Argo applies a manifest before the image it names is
+// pinned, and an older binary ignores a variable but exits on a flag (w8/331,
+// scripts/manifest_flag_guard.py).
+func sandboxFlags(fs *flag.FlagSet, o *options) error {
+	bound := env.Or("BEX_DRAIN_GUARD_SANDBOX_MAX_HOLD", drainguard.DefaultSandboxMaxHold.String())
+	maxHold, err := time.ParseDuration(bound)
+	if err != nil {
+		return fmt.Errorf("BEX_DRAIN_GUARD_SANDBOX_MAX_HOLD: %w", err)
+	}
+	fs.StringVar(&o.sandboxSelector, "sandbox-machine-selector", os.Getenv("BEX_DRAIN_GUARD_SANDBOX_MACHINE_SELECTOR"),
+		"label selector of the sandbox pool's Machines, whose drain waits for their running sandboxes; empty disables")
+	fs.DurationVar(&o.sandboxMaxHold, "sandbox-max-hold", maxHold,
+		"longest a deleting sandbox Machine's drain is held; a sandbox still running then ends with the node")
+	return nil
 }
 
 func run(o options) error {
@@ -139,6 +166,12 @@ func run(o options) error {
 	}
 	r := &drainguard.Reconciler{Machines: mgr.GetClient(), Workload: workload, Selector: sel, MaxHold: o.maxHold,
 		Events: mgr.GetEventRecorder("bex-drain-guard")}
+	if o.sandboxSelector != "" {
+		if r.SandboxSelector, err = labels.Parse(o.sandboxSelector); err != nil {
+			return fmt.Errorf("--sandbox-machine-selector: %w", err)
+		}
+		r.SandboxMaxHold = o.sandboxMaxHold
+	}
 	if err := r.SetupWithManager(mgr, workloadCluster.GetCache()); err != nil {
 		return err
 	}
@@ -156,6 +189,7 @@ func run(o options) error {
 			"selector", o.controlPlaneSelector, "maxHold", o.handoffMaxHold.String(), "settle", o.handoffSettle.String())
 	}
 	ctrl.Log.WithName("drain-guard").Info("guarding Machines",
-		"namespace", o.namespace, "selector", o.selector, "maxHold", o.maxHold.String())
+		"namespace", o.namespace, "selector", o.selector, "maxHold", o.maxHold.String(),
+		"sandboxSelector", o.sandboxSelector, "sandboxMaxHold", o.sandboxMaxHold.String())
 	return mgr.Start(ctrl.SetupSignalHandler())
 }

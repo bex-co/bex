@@ -415,6 +415,72 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 			t.Fatal("pre-drain hook outlived DefaultMaxHold")
 		}
 	})
+
+	t.Run("sandbox hold and release under admission", func(t *testing.T) { checkSandboxHoldPasses(ctx, t, admin, guard) })
+}
+
+// checkSandboxHoldPasses holds and releases a deleting Machine of the sandbox
+// pool. That needs no write of its own: the same cordon and the same hook, with
+// the API server's own field and label selectors.
+func checkSandboxHoldPasses(ctx context.Context, t *testing.T, admin, guard client.Client) {
+	t.Helper()
+	sandboxNS := tenantNS + "-sandbox"
+	must(t, admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: sandboxNS}}))
+	for _, name := range []string{"sandbox-old", "sandbox-new"} {
+		n := sandboxNode(name, true)
+		status := n.Status
+		must(t, admin.Create(ctx, n))
+		// The API server's own admission taints a new node not-ready.
+		n.Spec.Taints = []corev1.Taint{sandboxTaint}
+		must(t, admin.Update(ctx, n))
+		n.Status = status
+		must(t, admin.Status().Update(ctx, n))
+
+		m := testMachine(name, true)
+		m.SetLabels(map[string]string{"nodepool": "bex-sandbox"})
+		m.SetFinalizers([]string{"machine.cluster.x-k8s.io"})
+		must(t, admin.Create(ctx, m))
+		_ = unstructured.SetNestedField(m.Object, name, "status", "nodeRef", "name")
+		must(t, admin.Status().Update(ctx, m))
+	}
+	turn := sandboxPod("turn", "sandbox-old", corev1.PodRunning)
+	turn.Spec.Containers = []corev1.Container{{Name: "sandbox", Image: "example.invalid/agent:1"}}
+	must(t, admin.Create(ctx, turn))
+	turn.Status.Phase = corev1.PodRunning
+	must(t, admin.Status().Update(ctx, turn))
+
+	key := types.NamespacedName{Namespace: capiNS, Name: "sandbox-old"}
+	old := capi.NewMachine()
+	must(t, admin.Get(ctx, key, old))
+	must(t, admin.Delete(ctx, old))
+	r := &Reconciler{
+		Machines: guard, Workload: guard,
+		Selector: labels.SelectorFromSet(labels.Set{"nodepool": "bex-tenant-0"}), MaxHold: DefaultMaxHold,
+		SandboxSelector: labels.SelectorFromSet(labels.Set{"nodepool": "bex-sandbox"}), SandboxMaxHold: DefaultSandboxMaxHold,
+	}
+	reconciled := func() (cordoned, hooked bool) {
+		t.Helper()
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+			t.Fatal(err)
+		}
+		var n corev1.Node
+		must(t, admin.Get(ctx, types.NamespacedName{Name: "sandbox-old"}, &n))
+		m := capi.NewMachine()
+		must(t, admin.Get(ctx, key, m))
+		_, hooked = m.GetAnnotations()[HookAnnotation]
+		return n.Spec.Unschedulable, hooked
+	}
+	for range 2 {
+		if cordoned, hooked := reconciled(); !cordoned || !hooked {
+			t.Fatalf("cordoned=%v hooked=%v while a sandbox runs, want both", cordoned, hooked)
+		}
+	}
+	must(t, admin.Get(ctx, client.ObjectKeyFromObject(turn), turn))
+	turn.Status.Phase = corev1.PodSucceeded
+	must(t, admin.Status().Update(ctx, turn))
+	if _, hooked := reconciled(); hooked {
+		t.Fatal("the hook was not released once the sandbox ended")
+	}
 }
 
 // checkRollWritesPass runs drain-guard's own writes for a roll, not hand-written

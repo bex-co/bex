@@ -242,15 +242,15 @@ groups:
           description: "For 10 minutes the node fence has failed to label {{ $value }} bex-platform server(s) bex.co/edge=true, the label the edge load balancer bex-traefik selects its targets by. Such a server receives no edge traffic, and if every platform server is replaced while this lasts, the edge has no target at all. The log names the server and the Hetzner API error: kubectl -n bex-capi logs deploy/bex-node-fence. Runbook: docs/runbooks/node-fence.md#the-edge-label"
 
       # drain-guard (w9/m1194, docs/runbooks/drain-guard.md) holds a node's
-      # drain until its services run elsewhere. A hold that reached its bound
-      # let the drain take down whatever had not moved.
+      # drain until its services run elsewhere, or its sandboxes have ended. A
+      # hold that reached its bound let the drain take down whatever was left.
       - alert: BexDrainGuardHoldTimedOut
         expr: sum(increase(bex_drain_guard_releases_total{reason="timeout"}[15m])) > 0
         labels:
           severity: warning
         annotations:
-          summary: "A node was drained before its services had moved"
-          description: "drain-guard held a node's drain for its 10-minute bound and then let it go, so a service on that node may have gone down with it: a replacement never became Ready, or a cron run was still active. The log names the node and what was waited for: kubectl -n bex-system logs deploy/bex-drain-guard, or Loki {service=\"drain-guard\"}. Check the service's rollout before the roll reaches the next node. Runbook: docs/runbooks/drain-guard.md"
+          summary: "A node was drained before its services had moved or its sandboxes had ended"
+          description: "drain-guard held a node's drain for its bound (10 minutes, or the sandbox node's BEX_DRAIN_GUARD_SANDBOX_MAX_HOLD) and then let it go, so what was still there may have gone down with it: a service whose replacement never became Ready, an active cron run, or a running sandbox with its unsaved files. The log names the node and what was waited for: kubectl -n bex-system logs deploy/bex-drain-guard, or Loki {service=\"drain-guard\"}. On a serving pool, check the service's rollout before the roll reaches the next node. Runbook: docs/runbooks/drain-guard.md"
 
       # The shared-filesystems store (w6/m888, lego/operator/config/sfs-store)
       # is one XFS volume under every workspace's shared filesystems. Each has

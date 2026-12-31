@@ -121,8 +121,8 @@ tests:
           - exp_labels:
               severity: warning
             exp_annotations:
-              summary: "A node was drained before its services had moved"
-              description: "drain-guard held a node's drain for its 10-minute bound and then let it go, so a service on that node may have gone down with it: a replacement never became Ready, or a cron run was still active. The log names the node and what was waited for: kubectl -n bex-system logs deploy/bex-drain-guard, or Loki {service=\"drain-guard\"}. Check the service's rollout before the roll reaches the next node. Runbook: docs/runbooks/drain-guard.md"
+              summary: "A node was drained before its services had moved or its sandboxes had ended"
+              description: "drain-guard held a node's drain for its bound (10 minutes, or the sandbox node's BEX_DRAIN_GUARD_SANDBOX_MAX_HOLD) and then let it go, so what was still there may have gone down with it: a service whose replacement never became Ready, an active cron run, or a running sandbox with its unsaved files. The log names the node and what was waited for: kubectl -n bex-system logs deploy/bex-drain-guard, or Loki {service=\"drain-guard\"}. On a serving pool, check the service's rollout before the roll reaches the next node. Runbook: docs/runbooks/drain-guard.md"
       - eval_time: 60m
         alertname: BexDrainGuardHoldTimedOut
         exp_alerts: []

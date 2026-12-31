@@ -97,9 +97,9 @@ spec:
         has(object.spec.configSource) == has(oldObject.spec.configSource) &&
         (!has(object.spec.configSource) || object.spec.configSource == oldObject.spec.configSource)
     # A cordon: unschedulable ends true, and every other spec field, label and
-    # annotation is untouched. Never a control-plane node: drain-guard guards
-    # only the serving pools, and Cluster API's own drain cordons a control-plane
-    # node it removes.
+    # annotation is untouched. Never a control-plane node: drain-guard cordons
+    # only the serving pools' and the sandbox pool's, and Cluster API's own drain
+    # cordons a control-plane node it removes.
     - name: nodeWrite
       expression: >-
         variables.sameNode &&

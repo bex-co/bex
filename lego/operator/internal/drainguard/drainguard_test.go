@@ -223,6 +223,7 @@ func newPoolFixture(t *testing.T, funcs interceptor.Funcs, machines []client.Obj
 			Build(),
 		Selector: labels.SelectorFromSet(labels.Set{"nodepool": "bex-tenant-0"}),
 		MaxHold:  DefaultMaxHold, Now: func() time.Time { return f.now },
+		SandboxSelector: labels.SelectorFromSet(labels.Set{"nodepool": "bex-sandbox"}), SandboxMaxHold: DefaultSandboxMaxHold,
 	}
 	return f
 }

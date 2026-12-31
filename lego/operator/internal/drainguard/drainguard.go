@@ -40,6 +40,9 @@ limitations under the License.
 // During a pool's roll it also keeps what a drain moves off the nodes the roll
 // will drain next (steer.go, w9/m1194).
 //
+// The sandbox pool's hold is another kind: a drain ends a sandbox, and nothing
+// can move one, so the hold waits hours for them to end (sandboxes.go).
+//
 // It runs as its own ServiceAccount, never the operator's; an admission policy
 // confines its writes to the hook, the cordon, the leaving taint, the
 // evacuation annotation and the notice of a disk service's move (pullahead.go)
@@ -127,7 +130,11 @@ type Reconciler struct {
 	// whether or not it still matches.
 	Selector labels.Selector
 	MaxHold  time.Duration
-	Now      func() time.Time
+	// SandboxSelector picks the Machines of the sandbox pool, whose hold waits
+	// for the sandboxes there to end, SandboxMaxHold at most. Nil: none.
+	SandboxSelector labels.Selector
+	SandboxMaxHold  time.Duration
+	Now             func() time.Time
 	// Events records each hold and release on its Machine.
 	Events events.EventRecorder
 
@@ -164,7 +171,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 	_, hooked := m.GetAnnotations()[HookAnnotation]
-	guarded := r.Selector.Matches(labels.Set(m.GetLabels()))
+	guarded := r.Selector.Matches(labels.Set(m.GetLabels())) || r.sandboxPool(m)
 	if m.GetDeletionTimestamp() != nil {
 		if !hooked && !guarded {
 			return ctrl.Result{}, nil
@@ -193,7 +200,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 // hold keeps a deleting Machine's hook until no App Deployment on its node is
 // at risk, no active cron run pod remains on it and no disk service on it still
-// has its images being pulled elsewhere, then releases it.
+// has its images being pulled elsewhere, then releases it. On a sandbox node it
+// waits for the sandboxes alone (awaitSandboxes).
 func (r *Reconciler) hold(ctx context.Context, m *unstructured.Unstructured) (ctrl.Result, error) {
 	log := logf.FromContext(ctx).WithValues("machine", m.GetName())
 	nodeName := capi.NodeOf(m)
@@ -210,8 +218,17 @@ func (r *Reconciler) hold(ctx context.Context, m *unstructured.Unstructured) (ct
 		return release(releaseNoNode, "the Machine has no node")
 	}
 	log = log.WithValues("node", nodeName)
-	if held >= r.MaxHold {
-		return release(releaseTimeout, "the hold reached its bound"+r.stillWaiting(ctx, nodeName))
+	sandboxes, bound, waitedFor := r.sandboxPool(m), r.MaxHold, r.appsWaitedFor
+	if sandboxes {
+		bound, waitedFor = r.SandboxMaxHold, r.sandboxesWaitedFor
+	}
+	if held >= bound {
+		message := "the hold reached its bound"
+		// What cannot be read is left out: the bound holds without it.
+		if names, err := waitedFor(ctx, nodeName); err == nil && len(names) > 0 {
+			message += " waiting for " + strings.Join(names, ", ")
+		}
+		return release(releaseTimeout, message)
 	}
 	var node corev1.Node
 	if err := r.Workload.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
@@ -223,17 +240,24 @@ func (r *Reconciler) hold(ctx context.Context, m *unstructured.Unstructured) (ct
 	if !nodeReady(&node) {
 		return release(releaseNodeNotReady, "the node is not Ready, so nothing on it is serving")
 	}
-	r.announce(m)
+	if sandboxes {
+		waiting, err := r.awaitSandboxes(logf.IntoContext(ctx, log), m, &node)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !waiting {
+			return release(releaseReady, "no sandbox runs on the node")
+		}
+		return ctrl.Result{RequeueAfter: sandboxRecheck}, nil
+	}
+	r.announce(m, "while its services move")
 	if !node.Spec.Unschedulable {
 		// Cordon first, so neither a Deployment replacement nor a new cron run
 		// lands on the node it leaves. CAPI's own drain would cordon it next
 		// anyway.
-		before := node.DeepCopy()
-		node.Spec.Unschedulable = true
-		if err := r.Workload.Patch(ctx, &node, client.MergeFrom(before)); err != nil {
-			return ctrl.Result{}, fmt.Errorf("cordon node %s: %w", nodeName, err)
+		if err := r.cordon(logf.IntoContext(ctx, log), &node); err != nil {
+			return ctrl.Result{}, err
 		}
-		log.Info("cordoned the node")
 	}
 
 	onNode, err := r.appPodsOnNode(ctx, nodeName)
@@ -263,25 +287,32 @@ func (r *Reconciler) hold(ctx context.Context, m *unstructured.Unstructured) (ct
 	return ctrl.Result{RequeueAfter: recheck}, nil
 }
 
-// stillWaiting names what a hold on its bound was waiting for, as the end of a
-// sentence; "" when that cannot be read.
-func (r *Reconciler) stillWaiting(ctx context.Context, node string) string {
+func (r *Reconciler) cordon(ctx context.Context, node *corev1.Node) error {
+	before := node.DeepCopy()
+	node.Spec.Unschedulable = true
+	if err := r.Workload.Patch(ctx, node, client.MergeFrom(before)); err != nil {
+		return fmt.Errorf("cordon node %s: %w", node.Name, err)
+	}
+	logf.FromContext(ctx).Info("cordoned the node")
+	return nil
+}
+
+// appsWaitedFor names the Deployments and cron runs a serving node's hold waits
+// for.
+func (r *Reconciler) appsWaitedFor(ctx context.Context, node string) ([]string, error) {
 	onNode, err := r.appPodsOnNode(ctx, node)
 	if err != nil {
-		return ""
+		return nil, err
 	}
 	atRisk, _, err := r.atRisk(ctx, node, onNode)
 	if err != nil {
-		return ""
+		return nil, err
 	}
 	waiting := activeCronRuns(onNode)
 	for i := range atRisk {
 		waiting = append(waiting, atRisk[i].Namespace+"/"+atRisk[i].Name)
 	}
-	if len(waiting) == 0 {
-		return ""
-	}
-	return " waiting for " + strings.Join(waiting, ", ")
+	return waiting, nil
 }
 
 // steered runs steer and paces the next look while it is steering. A failure is
@@ -300,8 +331,8 @@ func (r *Reconciler) steered(ctx context.Context) ctrl.Result {
 	return ctrl.Result{}
 }
 
-// announce records the start of m's hold, once.
-func (r *Reconciler) announce(m *unstructured.Unstructured) {
+// announce records the start of m's hold, once, and what ends it.
+func (r *Reconciler) announce(m *unstructured.Unstructured, ends string) {
 	if r.holding[m.GetUID()] {
 		return
 	}
@@ -310,7 +341,7 @@ func (r *Reconciler) announce(m *unstructured.Unstructured) {
 	}
 	r.holding[m.GetUID()] = true
 	holdsTotal.Inc()
-	r.event(m, corev1.EventTypeNormal, "DrainHeld", "HoldDrain", "holding the drain of node "+capi.NodeOf(m)+" while its services move")
+	r.event(m, corev1.EventTypeNormal, "DrainHeld", "HoldDrain", "holding the drain of node "+capi.NodeOf(m)+" "+ends)
 }
 
 // released records the end of m's hold: why, how long it was, and what it
@@ -328,16 +359,17 @@ func (r *Reconciler) released(ctx context.Context, m *unstructured.Unstructured,
 		}
 		leftToDrainTotal.WithLabelValues(leftDiskService).Add(float64(left.diskServices))
 		leftToDrainTotal.WithLabelValues(leftDatastore).Add(float64(left.datastores))
+		leftToDrainTotal.WithLabelValues(leftSandbox).Add(float64(left.sandboxes))
 	}
 	took := held.Round(time.Second).String()
 	log.Info("releasing the pre-drain hook: "+message, "reason", reason, "held", took,
-		"diskServices", left.diskServices, "datastores", left.datastores)
+		"diskServices", left.diskServices, "datastores", left.datastores, "sandboxes", left.sandboxes)
 	eventType := corev1.EventTypeNormal
 	if reason == releaseTimeout {
 		eventType = corev1.EventTypeWarning
 	}
-	r.event(m, eventType, "DrainReleased", "ReleaseDrain", fmt.Sprintf("released the drain after %s (%s): %s; left to the drain: %d disk-backed services, %d datastore pods",
-		took, reason, message, left.diskServices, left.datastores))
+	r.event(m, eventType, "DrainReleased", "ReleaseDrain", fmt.Sprintf("released the drain after %s (%s): %s; left to the drain: %d disk-backed services, %d datastore pods, %d sandboxes",
+		took, reason, message, left.diskServices, left.datastores, left.sandboxes))
 }
 
 func (r *Reconciler) event(m *unstructured.Unstructured, eventType, reason, action, note string) {
@@ -350,19 +382,21 @@ func (r *Reconciler) event(m *unstructured.Unstructured, eventType, reason, acti
 	}
 }
 
-// leftToDrain is what a hold never protects: the instances that cannot overlap
-// a replacement, which the drain takes down.
-type leftToDrain struct{ diskServices, datastores int }
+// leftToDrain is what the drain takes down: the instances no hold protects,
+// which cannot overlap a replacement, and the sandboxes that outlived theirs.
+type leftToDrain struct{ diskServices, datastores, sandboxes int }
 
 func (r *Reconciler) leftToDrain(ctx context.Context, node string) (leftToDrain, error) {
 	var left leftToDrain
-	var pods corev1.PodList
-	if err := r.Workload.List(ctx, &pods, client.MatchingFields{nodeNameField: node}); err != nil {
-		return left, fmt.Errorf("list pods on node %s: %w", node, err)
+	pods, err := r.podsOnNode(ctx, node)
+	if err != nil {
+		return left, err
 	}
-	for i := range pods.Items {
-		pod := &pods.Items[i]
+	for i := range pods {
+		pod := &pods[i]
 		switch {
+		case runningSandbox(pod):
+			left.sandboxes++
 		case !podReady(pod) || pod.DeletionTimestamp != nil || ownedByJob(pod):
 		case pod.Labels[cnpgClusterLabel] != "" || pod.Labels[keyValueLabel] != "":
 			left.datastores++
@@ -463,8 +497,12 @@ func (r *Reconciler) evacuate(ctx context.Context, node string, atRisk []appsv1.
 }
 
 func (r *Reconciler) appPodsOnNode(ctx context.Context, node string) ([]corev1.Pod, error) {
+	return r.podsOnNode(ctx, node, client.HasLabels{appLabel})
+}
+
+func (r *Reconciler) podsOnNode(ctx context.Context, node string, opts ...client.ListOption) ([]corev1.Pod, error) {
 	var onNode corev1.PodList
-	if err := r.Workload.List(ctx, &onNode, client.MatchingFields{nodeNameField: node}, client.HasLabels{appLabel}); err != nil {
+	if err := r.Workload.List(ctx, &onNode, append(opts, client.MatchingFields{nodeNameField: node})...); err != nil {
 		return nil, fmt.Errorf("list pods on node %s: %w", node, err)
 	}
 	return onNode.Items, nil
