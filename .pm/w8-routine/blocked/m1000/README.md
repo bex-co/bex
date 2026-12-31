@@ -44,7 +44,7 @@ Read 2026-12-31 with `GET` requests alone, every Render deployment record of the
 
 **What they do not prove: that Render creates everything else.** In the second row it did not. The service left out is the one that references another service of the same sync, and it came as soon as the worker was gone. Two other explanations fail:
 
-- Render waiting for the referenced service, whose first build failed at 17:19:14Z: `pramod213/pramod-portfolio@a37f7ada` ([w8-routine/m998](../m998/README.md#evidence-from-render)) has two services that reference each other's `host`, and Render deployed them a second apart, twice.
+- Render waiting for the referenced service, whose first build failed at 17:19:14Z: `pramod213/pramod-portfolio@a37f7ada` ([w8-routine/m998](../../done/m998/README.md#evidence-from-render)) has two services that reference each other's `host`, and Render deployed them a second apart, twice.
 - A fault in the entry itself: the next commit left it as it was.
 
 **The rule bex takes, which fits all four files:** the sync writes every service that references no service still to be created, the worker's own create fails among them, and the sync ends there. The part about what comes after rests on one repository.

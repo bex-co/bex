@@ -599,7 +599,7 @@ Two kinds of record prove that Render took the `render.yaml` at that commit:
 - a deployment of a **database**, which has no repository of its own, so only a Blueprint ties it to one;
 - deployments, seconds apart, of **two or more services of the file under one new four-character suffix**, the one Render gives a second set of a Blueprint's resources.
 
-A deployment of one lone service proves nothing about the file: a service keeps deploying while its Blueprint is broken. A record never shows a value, so it says that Render accepts a shape and not what it makes of it. The repositories and commits behind the four rules are in [w8-routine/m998](../.pm/w8-routine/blocked/m998/README.md#evidence-from-render).
+A deployment of one lone service proves nothing about the file: a service keeps deploying while its Blueprint is broken. A record never shows a value, so it says that Render accepts a shape and not what it makes of it. The repositories and commits behind the four rules are in [w8-routine/m998](../.pm/w8-routine/done/m998/README.md#evidence-from-render).
 
 ### A new background worker on Free ends the sync (w8-routine/m1000, 2026-12-31)
 

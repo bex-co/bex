@@ -40,7 +40,7 @@ Read from public repositories with `gh api`, 2026-12-31.
 
 ## Source + Goal linkage
 
-- **Source:** routine `cli-qa`, sweep `d31a`, 2026-12-31. The records were read as evidence for [w8-routine/m998](../m998/README.md); w2/m1205 used them the same way for `checksPass`. Neither the board nor ADR018 says that bex writes none.
+- **Source:** routine `cli-qa`, sweep `d31a`, 2026-12-31. The records were read as evidence for [w8-routine/m998](../../done/m998/README.md); w2/m1205 used them the same way for `checksPass`. Neither the board nor ADR018 says that bex writes none.
 - **Severity:** minor. **Attribution:** server (bex-api and the GitHub App). No CLI command shows it.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** a team that moves a Blueprint from Render keeps its repository's Environments list and **View deployment** links, and its GitHub Actions workflows on `deployment_status` still run.
