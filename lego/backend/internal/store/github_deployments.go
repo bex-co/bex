@@ -73,11 +73,11 @@ func (s *PGStore) OpenGitHubDeployments(ctx context.Context, now, since time.Tim
 		  JOIN blueprints b ON b.id = c.blueprint_id
 		 WHERE (d.finished_at IS NULL OR d.finished_at > $2)
 		   AND NOT d.status = ANY($4) AND NOT (d.status = $5 AND d.started_at IS NULL)
-		   AND NOT a.type = ANY($6) AND COALESCE(a.repo, '') <> '' AND b.repo <> ''
+		   AND `+serviceAppsOnly+` AND a.type <> $6 AND COALESCE(a.repo, '') <> '' AND b.repo <> ''
 		   AND NOT EXISTS (SELECT 1 FROM github_deployments g WHERE g.deploy_id = d.id)
 		ON CONFLICT (deploy_id) DO NOTHING`,
 		now.UTC(), since.UTC(), BlueprintClaimService, []string{DeployCreated, DeployQueued}, DeployCanceled,
-		[]string{appv1alpha1.TypeCronJob, TypeBuildSource}); err != nil {
+		appv1alpha1.TypeCronJob); err != nil {
 		return classify("github deployment", err)
 	}
 	_, err := s.Pool.Exec(ctx, `
@@ -209,7 +209,7 @@ func (s *PGStore) GetGitHubDeploymentSource(ctx context.Context, deployID string
 		  JOIN apps a ON a.id = d.app_id
 		  JOIN blueprint_resource_claims c ON c.tenant_id = a.tenant_id AND c.kind = $2 AND c.name = a.name
 		  JOIN blueprints b ON b.id = c.blueprint_id
-		 WHERE d.id = $1`, deployID, BlueprintClaimService,
+		 WHERE d.id = $1 AND `+serviceAppsOnly, deployID, BlueprintClaimService,
 	).Scan(&out.ServiceName, &out.ShownName, &out.ServiceType, &out.Repo, &out.Branch,
 		&out.Commit, &out.DeployBlueprintID, &out.BlueprintID, &out.BlueprintRepo, &out.BlueprintBranch)
 	return out, classify("github deployment", err)
