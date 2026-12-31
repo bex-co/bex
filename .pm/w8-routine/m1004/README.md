@@ -1,6 +1,6 @@
 # w8-routine · m1004 — A native build no longer fails because Docker Hub refuses the platform's own base images
 
-**Worker:** worker8 **Goal:** a customer's native build asks Docker Hub only for a version bex has not reviewed, and waits when Docker Hub refuses that. **Status:** todo
+**Worker:** worker8 **Goal:** a customer's native build asks Docker Hub only for a version bex has not reviewed, and waits when Docker Hub refuses that. **Status:** todo (t001 done)
 
 ## Rules for whoever works on this
 
@@ -12,7 +12,7 @@
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The resolver knows what every reviewed image holds and asks Docker Hub nothing about it (ships alone) | 1h | — |
+| [t001](done/t001.md) | The resolver knows what every reviewed image holds and asks Docker Hub nothing about it (ships alone) — **DONE** | 1h | — |
 | [t002](t002.md) | The resolver waits out a `429`, as an image deploy does, before it gives up or takes another version | 1h | t001 |
 | [t003](t003.md) | BuildKit pulls the platform's own images from `ghcr.io/bex-co`, under the same digests | 1h30m | t001 |
 | [t004](t004.md) | A service with no version setting asks Docker Hub nothing, whatever its creation date | 1h | t001, t003 |

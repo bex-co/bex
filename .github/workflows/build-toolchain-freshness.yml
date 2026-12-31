@@ -2,7 +2,9 @@ name: Build toolchain freshness
 
 # Weekly re-resolve of digest-pinned builder, native-base, and helper images.
 # Opens/updates one tracking issue when an upstream digest moves; closes it
-# when drift clears. Never edits, commits, or merges a pin. Public registry
+# when drift clears. Never edits, commits, or merges a pin. It fails when
+# native-images.json is not what a registry serves for the pinned runtime images,
+# which native builds take its word for (w8-routine/m1004). Public registry
 # metadata and github.token only — no cluster, registry-push, or tenant credentials.
 
 on:
@@ -56,3 +58,11 @@ jobs:
         if: steps.check.outputs.action == 'close'
         run: |
           bash scripts/ops/lib/tracking-issue.sh close --label build-toolchain-stale --comment "Upstream digests match the committed pins again."
+      - name: The runtime images hold what native-images.json says
+        run: |
+          for attempt in 1 2 3; do
+            python3 scripts/lib/toolchain-freshness.py native-images --check && break
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "::warning::native-images attempt $attempt failed; retrying in $((attempt * 30)) s"
+            sleep $((attempt * 30))
+          done

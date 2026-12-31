@@ -8,8 +8,9 @@ name: Rust line bump
 # rust:1-bookworm index carries that release on linux/amd64 and linux/arm64,
 # both architectures build a crate declaring it as its rust-version offline.
 # The test job rewrites the line's version and digest (the line stays "1" on
-# rust:1-bookworm) and its inventory entry, and runs the inventory validation,
-# the image digest-pin guard and the operator's build package tests. The bump
+# rust:1-bookworm), its inventory entry and what native-images.json says the
+# image holds, and runs the inventory validation, the image digest-pin guard and
+# the operator's build package tests. The bump
 # job, the only one that may write, then makes the same change itself and
 # pushes it to main. deploy.yml picks it up like any deployable commit
 # and runs every suite before production gets it. A new digest with the same
@@ -186,8 +187,8 @@ jobs:
           RELEASE: ${{ needs.plan.outputs.release }}
           IMAGE: ${{ needs.plan.outputs.image }}
         run: |
-          changed="$(git diff --name-only | sort | tr '\n' ' ')"
-          if [ "$changed" != "lego/operator/internal/build/native.go lego/operator/internal/build/toolchain-freshness.json " ]; then
+          changed="$(git diff --name-only | LC_ALL=C sort | tr '\n' ' ')"
+          if [ "$changed" != "lego/operator/internal/build/native-images.json lego/operator/internal/build/native.go lego/operator/internal/build/toolchain-freshness.json " ]; then
             echo "::error::rust-apply changed more than the Rust pin: $changed"
             exit 1
           fi

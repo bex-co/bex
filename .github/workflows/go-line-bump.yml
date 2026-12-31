@@ -7,9 +7,9 @@ name: Go line bump
 # with the GOLANG_VERSION of the pinned image. Once the official
 # golang:<line>-bookworm index carries that release on linux/amd64 and
 # linux/arm64, both architectures build a module declaring it offline. The test
-# job rewrites the pin (still by digest) and its inventory entry, and runs the
-# inventory validation, the image digest-pin guard and the operator's build
-# package tests. The bump job, the only one that may write, then makes the same
+# job rewrites the pin (still by digest), its inventory entry and what
+# native-images.json says the image holds, and runs the inventory validation, the
+# image digest-pin guard and the operator's build package tests. The bump job, the only one that may write, then makes the same
 # change itself and pushes it to main. deploy.yml picks it up like any
 # deployable commit and runs every suite before production gets it. A new
 # digest with the same Go (a Debian rebuild) stays a reviewed change through
@@ -185,8 +185,8 @@ jobs:
           RELEASE: ${{ needs.plan.outputs.release }}
           IMAGE: ${{ needs.plan.outputs.image }}
         run: |
-          changed="$(git diff --name-only | sort | tr '\n' ' ')"
-          if [ "$changed" != "lego/operator/internal/build/native.go lego/operator/internal/build/toolchain-freshness.json " ]; then
+          changed="$(git diff --name-only | LC_ALL=C sort | tr '\n' ' ')"
+          if [ "$changed" != "lego/operator/internal/build/native-images.json lego/operator/internal/build/native.go lego/operator/internal/build/toolchain-freshness.json " ]; then
             echo "::error::go-apply changed more than the Go pin: $changed"
             exit 1
           fi

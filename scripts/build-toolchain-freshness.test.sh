@@ -311,12 +311,14 @@ else
   echo "ok: freshness workflow permissions are least privilege"
 fi
 
-if ! grep -q '!operator/internal/build/toolchain-freshness.json' "$root/lego/.dockerignore"; then
-  echo "FAIL: image build context must re-include the embedded freshness inventory" >&2
-  fails=$((fails + 1))
-else
-  echo "ok: dockerignore admits the embedded freshness inventory"
-fi
+for embedded in toolchain-freshness.json native-images.json; do
+  if ! grep -qxF "!operator/internal/build/$embedded" "$root/lego/.dockerignore"; then
+    echo "FAIL: image build context must re-include the embedded $embedded" >&2
+    fails=$((fails + 1))
+  else
+    echo "ok: dockerignore admits the embedded $embedded"
+  fi
+done
 
 # Line staleness (w5/m144): a Go pin one minor behind upstream's newest line is
 # drift even when its own tag's digest has not moved; a current line is not.
@@ -500,10 +502,19 @@ def fake_json(url, headers=None):
     if url.endswith("/blobs/sha256:cfg"):
         return {"config": configs[name]}
     raise AssertionError(url)
-m.http_json = fake_json
+m.http_json = m.http_pinned_json = fake_json
 digest = "sha256:" + "a" * 64
 assert m.image_version("docker.io/library/ruby:3.4-bookworm", digest) == "3.4.13"
 assert not any("sha256:arm" in url for url in calls), calls
+# Docker Hub's quota is spent only on what its mirror does not have.
+assert all(url.startswith("https://mirror.gcr.io/") for url in calls), calls
+def no_mirror(url, headers=None):
+    if url.startswith("https://mirror.gcr.io/"):
+        raise RuntimeError("404")
+    return fake_json(url, headers)
+m.http_pinned_json = no_mirror
+assert m.image_version("docker.io/library/ruby:3.4-bookworm", digest) == "3.4.13"
+m.http_pinned_json = fake_json
 assert m.image_version("docker.io/oven/bun:1.4", digest) == "1.4.5"
 calls.clear()
 assert m.image_version("docker.io/library/golang:1.27-bookworm", digest) is None and calls == [], calls
@@ -512,6 +523,71 @@ PY
   echo "ok: image versions come from the linux/amd64 config's Env or label"
 else
   echo "FAIL: image version read — $version_out" >&2
+  fails=$((fails + 1))
+fi
+
+# native-images writes what the pinned runtime images hold, reads only the ones
+# it lacks, drops the ones nothing pins, and --check refuses an entry that is not
+# what a registry serves. A body that is not its digest's is refused too.
+if native_out="$(python3 - "$here/lib/toolchain-freshness.py" "$tmp/native" <<'PY' 2>&1
+import hashlib, importlib.util, json, os, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("freshness", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+root = Path(sys.argv[2])
+os.environ["FRESHNESS_ROOT"] = str(root)
+blobs, asked = {}, []
+def blob(value):
+    body = json.dumps(value).encode()
+    digest = "sha256:" + hashlib.sha256(body).hexdigest()
+    blobs[digest] = body
+    return digest
+def image(version):
+    config = blob({"config": {"Env": ["NODE_VERSION=" + version]}, "history": [{"created_by": "RUN " + version}, {}]})
+    manifest = blob({"config": {"digest": config}})
+    return blob({"manifests": [{"digest": manifest, "platform": {"os": "linux", "architecture": "amd64"}}]})
+def http_bytes(url, headers=None):
+    asked.append(url)
+    return blobs[url.rsplit("/", 1)[1]]
+m.http_bytes = http_bytes
+old, new = "node:24-bookworm@" + image("24.1.0"), "node:24-bookworm@" + image("24.2.0")
+line, exact = "golang:1.27-bookworm@" + image("1.27.5"), "node:24.0.1-bookworm@" + image("24.0.1")
+def pin(node):
+    for rel, text in zip(m.NATIVE_IMAGE_SITES, (f'"{node}" "oven/bun:1@{new[-71:]}"', f'"{line}"', f'"{exact}": "x"'), strict=True):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+pin(old)
+m.main(["x", "native-images"])
+written = json.loads(m.native_images_path().read_text())
+assert written[0] == {"image": line, "env": ["NODE_VERSION=1.27.5"], "history": ["RUN 1.27.5", ""]}, written
+assert [entry["image"] for entry in written] == sorted([line, old, exact]), written
+m.main(["x", "native-images", "--check"])
+asked.clear()
+pin(new)
+def refused(what):
+    try:
+        m.main(["x", "native-images", "--check"])
+    except SystemExit:
+        return
+    sys.exit("--check passed " + what)
+refused("a pin with no entry")
+asked.clear()
+m.main(["x", "native-images"])
+assert len(asked) == 3 and all(url.startswith("https://mirror.gcr.io/v2/library/node/") for url in asked), asked
+assert {entry["image"] for entry in json.loads(m.native_images_path().read_text())} == {line, new, exact}
+written[0]["history"] = ["RUN something else"]
+m.native_images_path().write_text(json.dumps(written))
+pin(old)
+refused("an entry the registry does not serve")
+blobs[old.split("@")[1]] = b"{}"
+m.native_images_path().unlink()
+refused("a body that is not its digest's")
+PY
+)"; then
+  echo "ok: native-images writes, prunes and checks what the runtime images hold"
+else
+  echo "FAIL: native-images — $native_out" >&2
   fails=$((fails + 1))
 fi
 
@@ -624,7 +700,8 @@ fi
 # The native Go line moves itself (w4/719): go-release plans a bump once
 # go.dev's newest stable release is newer than the pinned image's Go and the
 # official golang:<line>-bookworm index carries it on both platforms;
-# go-apply rewrites native.go's Go entry and the inventory, nothing else.
+# go-apply rewrites native.go's Go entry, the inventory and what
+# native-images.json says the image holds, nothing else.
 DIGEST_D='sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd'
 # line_fixture <go|rust> <pinned release>: a tree whose inventory pins the line
 # at $DIGEST_B beside a builder entry with non-ASCII text, as the real
@@ -656,7 +733,13 @@ text, count = line.entry_re.subn(lambda m: "".join(t + v for t, v in zip(m.group
 if count != 1:
     sys.exit(f"FAIL: native.go's {line.label} entry is not in its entry_re shape, so {cmd}-apply could not bump it")
 (root / "native.go").write_text(text)
+held = [{"image": name + "@" + digest, "env": ["RELEASE=" + digest[-1]], "history": ["RUN " + digest[-1]]}
+        for name, digest in sorted({"node:24-bookworm": a, line.tag(release): b}.items())]
+(root / "native-images.json").write_text(json.dumps(held, indent=2) + "\n")
+(root / "held.json").write_text(json.dumps({digest: {"config": {"Env": ["RELEASE=" + digest[-1]]}, "history": [{"created_by": "RUN " + digest[-1]}]}
+                                            for digest in ("sha256:" + c * 64 for c in "cd")}))
 PYFIXTURE
+  cp "$tmp/$1/native-images.json" "$tmp/$1/native-images.json.orig"
   cp "$tmp/$1/native.go" "$tmp/$1/native.go.orig"
   cp "$tmp/$1/inv.json" "$tmp/$1/inv.json.orig"
 }
@@ -665,7 +748,8 @@ line_env() {
   shift
   env FRESHNESS_ROOT="$tmp/$line" FRESHNESS_INVENTORY="$tmp/$line/inv.json" FRESHNESS_PIN_SITES="pin.go" \
       FRESHNESS_DIGESTS="$tmp/$line/digests.json" FRESHNESS_PLATFORM_VERSIONS="$tmp/$line/versions.json" \
-      FRESHNESS_LATEST_LINES="$tmp/$line/latest.json" FRESHNESS_NOW="2026-11-23T12:00:00Z" "$@"
+      FRESHNESS_LATEST_LINES="$tmp/$line/latest.json" FRESHNESS_NOW="2026-11-23T12:00:00Z" \
+      FRESHNESS_NATIVE_IMAGES="$tmp/$line/held.json" "$@"
 }
 # line_plan <go|rust> <the feed's newest release>
 line_plan() {
@@ -723,6 +807,12 @@ if old[0] != new[0]:
 go = new[1]
 want = {"upstream": "docker.io/library/golang:1.28-bookworm", "committed": "golang:1.28-bookworm@" + d,
         "resolved_at": "2026-11-23T12:00:00Z"}
+held = {entry["image"]: entry for entry in json.loads((root / "native-images.json").read_text())}
+kept = {entry["image"]: entry for entry in json.loads((root / "native-images.json.orig").read_text())}
+kept.pop(old[1]["committed"])
+moved = want["committed"]
+if held != kept | {moved: {"image": moved, "env": ["RELEASE=d"], "history": ["RUN d"]}}:
+    sys.exit(f"FAIL: native-images.json {held!r}")
 if any(go[k] != v for k, v in want.items()) or "Go 1.28.0 (was 1.27.4)" not in go["source"]:
     sys.exit(f"FAIL: native-go entry {go!r}")
 inv_changed = [l for l in difflib.unified_diff((root / "inv.json.orig").read_text().splitlines(),
@@ -740,8 +830,9 @@ assert_stdout "a plan made before main moved is a no-op" "noop: native Go moved"
   line_env go "$SCRIPT" go-apply <(sed "s/1.28-bookworm@$DIGEST_D/1.28-bookworm@$DIGEST_C/" "$tmp/go/bump.json")
 cmp -s "$tmp/go/native.go" "$tmp/go/native.go.bumped" && echo "ok: a no-op leaves native.go alone" \
   || { echo "FAIL: a no-op go-apply rewrote native.go" >&2; fails=$((fails + 1)); }
-cp "$tmp/go/native.go.orig" "$tmp/go/native.go"
-cp "$tmp/go/inv.json.orig" "$tmp/go/inv.json"
+for file in native.go inv.json native-images.json; do cp "$tmp/go/$file.orig" "$tmp/go/$file"; done
+printf '{}\n' >"$tmp/go/nothing.json"
+assert "go-apply refuses an image it cannot read" 1 line_env go env FRESHNESS_NATIVE_IMAGES="$tmp/go/nothing.json" "$SCRIPT" go-apply "$tmp/go/bump.json"
 line_plan go go1.27.4 >"$tmp/go/current.json"
 assert "go-apply refuses a plan that is not a bump" 1 line_env go "$SCRIPT" go-apply "$tmp/go/current.json"
 sed 's/"golang:1.28-bookworm@/"golang:1.28-alpine@/' "$tmp/go/bump.json" >"$tmp/go/alpine.json"
@@ -821,6 +912,12 @@ if old[0] != new[0]:
 rust = new[1]
 want = {"upstream": "docker.io/library/rust:1-bookworm", "committed": "rust:1-bookworm@" + c,
         "resolved_at": "2026-11-23T12:00:00Z"}
+held = {entry["image"]: entry for entry in json.loads((root / "native-images.json").read_text())}
+kept = {entry["image"]: entry for entry in json.loads((root / "native-images.json.orig").read_text())}
+kept.pop(old[1]["committed"])
+moved = want["committed"]
+if held != kept | {moved: {"image": moved, "env": ["RELEASE=c"], "history": ["RUN c"]}}:
+    sys.exit(f"FAIL: native-images.json {held!r}")
 if any(rust[k] != v for k, v in want.items()) or "Rust 1.101.0 (was 1.100.0)" not in rust["source"] \
         or "RUST_VERSION=1.101.0" not in rust["source"] or "rust-line-bump.yml" not in rust["source"]:
     sys.exit(f"FAIL: native-rust entry {rust!r}")
@@ -839,8 +936,7 @@ assert_stdout "a Rust plan made before main moved is a no-op" "noop: native Rust
   line_env rust "$SCRIPT" rust-apply <(sed "s/rust:1-bookworm@$DIGEST_C/rust:1-bookworm@$DIGEST_D/" "$tmp/rust/bump.json")
 cmp -s "$tmp/rust/native.go" "$tmp/rust/native.go.bumped" && echo "ok: a Rust no-op leaves native.go alone" \
   || { echo "FAIL: a no-op rust-apply rewrote native.go" >&2; fails=$((fails + 1)); }
-cp "$tmp/rust/native.go.orig" "$tmp/rust/native.go"
-cp "$tmp/rust/inv.json.orig" "$tmp/rust/inv.json"
+for file in native.go inv.json native-images.json; do cp "$tmp/rust/$file.orig" "$tmp/rust/$file"; done
 line_plan rust 1.100.0 >"$tmp/rust/current.json"
 assert "rust-apply refuses a plan that is not a bump" 1 line_env rust "$SCRIPT" rust-apply "$tmp/rust/current.json"
 assert "rust-apply refuses a Go plan" 1 line_env rust "$SCRIPT" rust-apply "$tmp/go/bump.json"
@@ -903,8 +999,9 @@ if -1 in order or order != sorted(order):
     problems.append("test must apply, validate, then run the pin guard and the build tests")
 if "persist-credentials: false" not in test:
     problems.append("test must keep no token in its checkout")
-if "lego/operator/internal/build/native.go lego/operator/internal/build/toolchain-freshness.json " not in bump:
-    problems.append("bump must refuse a diff beyond native.go and the inventory")
+build = "lego/operator/internal/build/"
+if f'"{build}native-images.json {build}native.go {build}toolchain-freshness.json "' not in bump or "LC_ALL=C sort" not in bump:
+    problems.append("bump must refuse a diff beyond native.go, native-images.json and the inventory")
 plan = next((job for job in jobs if job.startswith("plan:")), "")
 if f"toolchain-freshness.py {line}-release" not in plan:
     problems.append(f"plan must run {line}-release")
@@ -927,7 +1024,7 @@ text, line, fixture, root = Path(sys.argv[1]).read_text(), sys.argv[2], Path(sys
 repo, runner = fixture / "repo", fixture / "runner"
 (repo / "scripts/lib").mkdir(parents=True)
 runner.mkdir()
-for name in ("native.go", "inv.json"):
+for name in ("native.go", "inv.json", "native-images.json"):
     shutil.copy(fixture / f"{name}.orig", repo / name)
 shutil.copy(fixture / "pin.go", repo)
 shutil.copy(root / "scripts/lib/toolchain-freshness.py", repo / "scripts/lib")

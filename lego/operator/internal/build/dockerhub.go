@@ -228,6 +228,8 @@ const imageMetadataAttempts = 3
 
 var imageMetadataRetryPause = 2 * time.Second
 
+// ImageMetadata implements ExactImageResolver. It asks Docker Hub only for an
+// image the binary does not know (shippedImage).
 func (d *DockerHubResolver) ImageMetadata(ctx context.Context, image string) (env, history []string, err error) {
 	ref, digest, pinned := strings.Cut(image, "@")
 	repo, _, tagged := strings.Cut(ref, ":")
@@ -238,6 +240,9 @@ func (d *DockerHubResolver) ImageMetadata(ctx context.Context, image string) (en
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
+	}
+	if known, ok := shippedImage(digest); ok {
+		return slices.Clone(known.Env), slices.Clone(known.History), nil
 	}
 	// Only this resolver's verified immutable metadata is reused. The endpoint
 	// is part of the key so a custom registry cannot borrow another's result.

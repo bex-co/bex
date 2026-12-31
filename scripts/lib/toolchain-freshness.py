@@ -4,7 +4,8 @@
 A changed upstream digest is a review request: nothing here commits or merges
 a pin, and only go-apply and rust-apply edit one, the native Go and Rust lines
 that follow each new stable release (w4/719 go-line-bump.yml, w3/m638
-rust-line-bump.yml). Public registry metadata only; no cluster or push
+rust-line-bump.yml). native-images writes what the pinned runtime images hold,
+which a pin's digest decides. Public registry metadata only; no cluster or push
 credentials.
 """
 from __future__ import annotations
@@ -248,12 +249,19 @@ def fixture_digests() -> dict[str, str] | None:
     return data
 
 
-def http_text(url: str, headers: dict[str, str] | None = None) -> str:
+def http_bytes(url: str, headers: dict[str, str] | None = None) -> bytes:
     req = urllib.request.Request(url, headers=headers or {})
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            return resp.read().decode("utf-8")
-    except (urllib.error.URLError, UnicodeDecodeError, TimeoutError) as err:
+            return resp.read()
+    except (urllib.error.URLError, TimeoutError) as err:
+        raise RuntimeError(f"{url}: {err}") from err
+
+
+def http_text(url: str, headers: dict[str, str] | None = None) -> str:
+    try:
+        return http_bytes(url, headers).decode("utf-8")
+    except UnicodeDecodeError as err:
         raise RuntimeError(f"{url}: {err}") from err
 
 
@@ -262,6 +270,15 @@ def http_json(url: str, headers: dict[str, str] | None = None) -> dict:
         return json.loads(http_text(url, headers))
     except json.JSONDecodeError as err:
         raise RuntimeError(f"{url}: {err}") from err
+
+
+def http_pinned_json(url: str, headers: dict[str, str]) -> dict:
+    """The manifest or blob that url names by digest, refused unless it has that digest."""
+    body = http_bytes(url, headers)
+    digest = "sha256:" + hashlib.sha256(body).hexdigest()
+    if not url.endswith("/" + digest):
+        raise RuntimeError(f"{url}: served {digest}")
+    return json.loads(body)
 
 
 class NotFound(RuntimeError):
@@ -350,20 +367,40 @@ def registry_headers(registry: str, repo: str) -> dict[str, str]:
     return headers
 
 
-def platform_configs(upstream: str, digest: str, platforms: tuple[str, ...]) -> dict[str, dict]:
-    """The image config of each of platforms ("linux/amd64") under one index digest."""
+# A digest names the same bytes wherever they are served, so an image pinned by
+# one is read from Google's mirror of Docker Hub first, whose quota nobody
+# shares with us, and from Docker Hub only when the mirror lacks a part of it.
+DOCKER_HUB_MIRROR = "mirror.gcr.io"
+
+
+def platform_images(upstream: str, digest: str, platforms: tuple[str, ...]) -> dict[str, dict]:
+    """The image config document of each of platforms ("linux/amd64") under one index digest."""
     registry, repo, _ = parse_upstream(upstream)
+    if registry == "docker.io":
+        try:
+            return index_images(DOCKER_HUB_MIRROR, repo, digest, platforms)
+        except RuntimeError:
+            pass
+    return index_images(registry, repo, digest, platforms)
+
+
+def index_images(registry: str, repo: str, digest: str, platforms: tuple[str, ...]) -> dict[str, dict]:
     base = f"https://{REGISTRY_API.get(registry, registry)}/v2/{repo}"
     headers = registry_headers(registry, repo)
-    configs: dict[str, dict] = {}
-    for entry in http_json(f"{base}/manifests/{digest}", headers).get("manifests") or []:
+    images: dict[str, dict] = {}
+    for entry in http_pinned_json(f"{base}/manifests/{digest}", headers).get("manifests") or []:
         platform = entry.get("platform") or {}
         key = f"{platform.get('os')}/{platform.get('architecture')}"
-        if key not in platforms or key in configs:
+        if key not in platforms or key in images:
             continue
-        config = http_json(f"{base}/manifests/{entry['digest']}", headers)["config"]["digest"]
-        configs[key] = http_json(f"{base}/blobs/{config}", headers).get("config") or {}
-    return configs
+        config = http_pinned_json(f"{base}/manifests/{entry['digest']}", headers)["config"]["digest"]
+        images[key] = http_pinned_json(f"{base}/blobs/{config}", headers)
+    return images
+
+
+def platform_configs(upstream: str, digest: str, platforms: tuple[str, ...]) -> dict[str, dict]:
+    """platform_images' runtime configs alone: Env, Labels and the like."""
+    return {key: image.get("config") or {} for key, image in platform_images(upstream, digest, platforms).items()}
 
 
 def config_env(config: dict, name: str) -> str | None:
@@ -453,6 +490,64 @@ def line_version_mismatches(images: list[dict], fields: dict[str, dict[str, str 
         if carried and carried != fields[digest]["version"]:
             mismatches[image["id"]] = {"field": fields[digest]["version"], "image": carried}
     return mismatches
+
+
+# native-images.json holds what the operator reads of each runtime image a
+# reviewed pin names: the environment and the build history of its linux/amd64
+# config. The images are pinned by digest, so neither ever changes, and a
+# customer's build asks no registry for them (w8-routine/m1004). go-apply and
+# rust-apply move their image's entry with its pin; native-images writes the
+# entry of any other new pin, and TestReviewedImagesShipTheirMetadata names it.
+NATIVE_IMAGES = "native-images.json"
+NATIVE_IMAGE_SITES = (*LINE_VERSION_SITES, "lego/operator/internal/build/nativebases.go")
+NATIVE_IMAGE_RE = re.compile(r'"((?:elixir|golang|node|python|ruby|rust):[A-Za-z0-9._-]+@sha256:[a-f0-9]{64})"')
+
+
+def native_images_path() -> Path:
+    return repo_root() / "lego/operator/internal/build" / NATIVE_IMAGES
+
+
+def pinned_native_images() -> set[str]:
+    return {image for rel in NATIVE_IMAGE_SITES
+            for image in NATIVE_IMAGE_RE.findall((repo_root() / rel).read_text(encoding="utf-8"))}
+
+
+def native_image(image: str) -> dict:
+    """image's entry, read from a registry (FRESHNESS_NATIVE_IMAGES, digest → config document, in tests)."""
+    upstream, digest = image.split("@")
+    fixture = os.environ.get("FRESHNESS_NATIVE_IMAGES")
+    if fixture:
+        document = json.loads(Path(fixture).read_text(encoding="utf-8")).get(digest) or {}
+    else:
+        document = platform_images(upstream, digest, ("linux/amd64",)).get("linux/amd64") or {}
+    env = (document.get("config") or {}).get("Env")
+    if not env:
+        raise RuntimeError(f"{image}: no linux/amd64 config with an environment")
+    return {"image": image, "env": env, "history": [step.get("created_by", "") for step in document.get("history") or []]}
+
+
+def read_native_images(path: Path) -> dict[str, dict]:
+    return {entry["image"]: entry for entry in json.loads(path.read_text(encoding="utf-8"))} if path.is_file() else {}
+
+
+def write_native_images(path: Path, images: set[str]) -> list[str]:
+    """Bring path to exactly images, reading only the entries it lacks. Returns those."""
+    entries = read_native_images(path)
+    missing = sorted(images - set(entries))
+    entries |= {image: native_image(image) for image in missing}
+    path.write_text(json.dumps([entries[image] for image in sorted(images)], indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8")
+    return missing
+
+
+def check_native_images() -> None:
+    """Fail unless each entry is what a registry serves for its digest now."""
+    entries, images = read_native_images(native_images_path()), pinned_native_images()
+    wrong = sorted(images ^ set(entries)) + [
+        image for image in sorted(images & set(entries)) if native_image(image) != entries[image]]
+    if wrong:
+        fail(f"{NATIVE_IMAGES} is not what these images hold; delete their entries and run native-images:\n  "
+             + "\n  ".join(wrong))
 
 
 # A moved digest is reported by what moved (w37/m1151), so the issue opens
@@ -878,6 +973,11 @@ def line_apply(spec: MovingLine, plan_path: Path, path: Path) -> str:
         target.read_text(encoding="utf-8"))
     if count != 1:
         fail(f"{entry['files'][0]}: want one native {spec.label} entry in {spec.cmd}'s entry_re shape, found {count}")
+    native_images = target.with_name(NATIVE_IMAGES)
+    try:
+        write_native_images(native_images, set(read_native_images(native_images)) - {entry["committed"]} | {image})
+    except (RuntimeError, KeyError, TypeError, ValueError) as err:
+        fail(f"{spec.cmd}-apply cannot read what {image} holds: {err}")
     target.write_text(rewritten, encoding="utf-8")
     now = os.environ.get("FRESHNESS_NOW") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     latest_name, current_name = release_name(latest), release_name(current)
@@ -980,6 +1080,7 @@ def main(argv: list[str]) -> None:
             "       toolchain-freshness.py resolve [inventory]\n"
             "       toolchain-freshness.py issue-body <resolve.json>\n"
             "       toolchain-freshness.py issue-action <resolve.json>\n"
+            "       toolchain-freshness.py native-images [--check]\n"
             "       toolchain-freshness.py go-release|rust-release [inventory]\n"
             "       toolchain-freshness.py go-apply|rust-apply <plan.json> [inventory]",
             file=sys.stderr,
@@ -1003,6 +1104,17 @@ def main(argv: list[str]) -> None:
         if not rest:
             fail("issue-action requires a resolve JSON path")
         print(issue_action(load_report(Path(rest[0]))))
+        return
+    if cmd == "native-images":
+        try:
+            if rest == ["--check"]:
+                check_native_images()
+                print(f"PASS: {NATIVE_IMAGES}")
+            else:
+                read = write_native_images(native_images_path(), pinned_native_images())
+                print(f"{NATIVE_IMAGES}: {len(read)} images read" + "".join(f"\n  {image}" for image in read))
+        except (OSError, RuntimeError, KeyError, TypeError, ValueError) as err:
+            fail(f"{cmd}: {err}")
         return
     line, _, verb = cmd.partition("-")
     if line in MOVING_LINES and verb == "release":

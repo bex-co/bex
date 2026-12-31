@@ -19,7 +19,8 @@
 # the branded-email HTML layout, the instance-tier catalog, the usage price
 # sheet, the pinned Render API/Blueprint schemas, the pinned official MCP tool
 # list and result shapes, the agent setup documents, the alert texts, and the
-# operator's build-toolchain freshness inventory and Postgres monitoring queries)
+# operator's build-toolchain freshness inventory, what the pinned runtime images
+# hold, and its Postgres monitoring queries)
 !**/*.sql
 !**/*.tmpl
 !types/tiers/tiers.yaml
@@ -33,6 +34,7 @@
 !backend/internal/agentsetup/docs/*.md
 !backend/internal/agentsetup/docs/agents/*.md
 !operator/internal/build/toolchain-freshness.json
+!operator/internal/build/native-images.json
 !operator/internal/build/nativenodepython.py
 !operator/internal/controller/postgres-monitoring.yaml
 

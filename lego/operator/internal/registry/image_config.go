@@ -61,6 +61,10 @@ var hostingPlatform = DefaultPlatform
 // and verifies. The manager calls it once, before starting controllers.
 func SetHostingPlatform(p Platform) { hostingPlatform = p }
 
+// HostingPlatform is the platform SetHostingPlatform selected, DefaultPlatform
+// without one.
+func HostingPlatform() Platform { return hostingPlatform }
+
 // ImageConfig is verified metadata for an immutable image reference, with its
 // hosting-platform config (Linux/amd64 in production) selected for the
 // current hosting node pool.
