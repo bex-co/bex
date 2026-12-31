@@ -21,7 +21,9 @@ cp -R infra/wasabi "$STUBS/repo/infra/"
 
 # Every writer Secret exists and holds the key STUB_INSTALLED names; unset, none
 # exists. STUB_CLUSTERS is the CloudNativePG Cluster list, by default none, and
-# "refused" when it cannot be read.
+# "refused" when it cannot be read. STUB_MINTER is the policy the cluster's
+# tenant backup minter names, by default the installed one; "none" is no minter,
+# and "refused" one that cannot be read.
 cat >"$STUBS/bin/kubectl" <<'EOF_STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$STUB_CALLS"
@@ -31,6 +33,12 @@ case "$*" in
   "get clusters.postgresql.cnpg.io -A -o json")
     [ "${STUB_CLUSTERS:-}" != refused ] || { echo 'Error from server (Forbidden)' >&2; exit 1; }
     cat "${STUB_CLUSTERS:-/dev/stdin}" <<<'{"items":[]}' ;;
+  "-n bex-system get secret bex-tenant-backup-minter --ignore-not-found -o json")
+    case "${STUB_MINTER:=arn:aws:iam::123456789012:policy/bex-tenant-backup}" in
+      none) ;;
+      refused) echo 'Error from server (Forbidden)' >&2; exit 1 ;;
+      *) jq -cn --arg arn "$STUB_MINTER" '{data: {POLICY_ARN: ($arn | @base64)}}' ;;
+    esac ;;
   *" get secret "*" -o name") [ -z "${STUB_INSTALLED:-}" ] || echo "secret/$5" ;;
   *" get secret "*" -o json") [ -z "${STUB_INSTALLED:-}" ] ||
     jq -cn --arg id "$STUB_INSTALLED" '{data:{AWS_ACCESS_KEY_ID:($id|@base64),AWS_SECRET_ACCESS_KEY:("kept"|@base64)}}' ;;
@@ -94,6 +102,10 @@ case "$AWS_ACCESS_KEY_ID $all" in
 esac
 EOF_STUB
 chmod +x "$STUBS"/bin/*
+# What another run left: macOS's mktemp fills in only X's that end a template,
+# so one with a suffix would name this very file.
+mkdir "$STUBS/tmp"
+touch "$STUBS/tmp/bex-backup-policy.XXXXXX.json" "$STUBS/tmp/bex-backup-minter.XXXXXX.json"
 
 # run <command> [store ...] [ENV=VALUE ...]: sets $rc and $out, $calls, the kubectl
 # calls and any key minted, and $written, the Secret document sent.
@@ -106,7 +118,7 @@ run() {
   rm -rf "$STUBS/state"
   mkdir "$STUBS/state"
   rc=0
-  out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" STUB_CALLS="$STUBS/calls" STUB_WRITTEN="$STUBS/written" STUB_STATE="$STUBS/state" BEX_RETRY_SECONDS=0 \
+  out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" TMPDIR="$STUBS/tmp" STUB_CALLS="$STUBS/calls" STUB_WRITTEN="$STUBS/written" STUB_STATE="$STUBS/state" BEX_RETRY_SECONDS=0 \
     WASABI_ROOT_ACCESS_KEY=root WASABI_ROOT_SECRET_KEY=root-value TF_STATE_ACCESS_KEY=state TF_STATE_SECRET_KEY=state-value \
     TF_STATE_ENDPOINT=https://s3.example.test \
     TF_STATE_REGION=r BACKUP_READER_CREDS_FILE="$STUBS/readers" "$@" \
@@ -352,6 +364,35 @@ if [ "$rc" != 0 ] && [ -z "$(published)" ] && grep -q 'could not list the Postgr
 else
   fail "provision tenant-policy without a Cluster list (exit $rc): $out"
 fi
+
+# The policy is the account's, and the check above reads one cluster, so a
+# version is published only where the keys that follow it are minted.
+other=arn:aws:iam::210987654321:policy/bex-tenant-backup
+for case in "without a minter|STUB_MINTER=none" "without a minter, DRY_RUN|STUB_MINTER=none DRY_RUN=1" \
+  "with another account's minter|STUB_MINTER=$other" "whose minter cannot be read|STUB_MINTER=refused" \
+  "with another account's minter and a marked Cluster|STUB_MINTER=$other STUB_CLUSTERS=$STUBS/marked.json" \
+  "without a minter, another context confirmed|STUB_MINTER=none CONFIRM_CONTEXT=production"; do
+  read -ra settings <<<"${case#*|}"
+  for target in tenant-policy tenant-minter; do
+    run provision "$target" STUB_POLICY="$STUBS/earlier.json" STUB_VERSIONS="v7 v10 v2 v11 v3" "${settings[@]}"
+    if [ "$rc" != 0 ] && [ -z "$(published)" ] && ! grep -Eq 'create-policy|delete-policy-version|^minted$' <<<"$calls" &&
+       grep -q '^error: .*bex-system/bex-tenant-backup-minter' <<<"$out" && grep -q '^error: .*stub-context' <<<"$out"; then
+      pass "provision $target publishes nothing from a cluster ${case%%|*}"
+    else
+      fail "provision $target from a cluster ${case%%|*} (exit $rc): $out"
+    fi
+  done
+done
+for case in "a rebuilt cluster, once its context is confirmed|STUB_POLICY=$STUBS/earlier.json STUB_VERSIONS=v7 CONFIRM_CONTEXT=stub-context" \
+  "a first cluster, with no policy yet|"; do
+  read -ra settings <<<"${case#*|}"
+  run provision tenant-policy STUB_MINTER=none ${settings[@]+"${settings[@]}"}
+  if [ "$rc" = 0 ] && [ "$(published)" = "$reviewed" ]; then
+    pass "the policy is published from ${case%%|*}"
+  else
+    fail "provision tenant-policy from ${case%%|*} (exit $rc): $out"
+  fi
+done
 
 run verify tenant-policy STUB_POLICY="$STUBS/current.json"
 if [ "$rc" = 0 ] && ! grep -q FAIL <<<"$out" && grep -q 'deny   workspace key overwrites another workspace.s disk snapshot' <<<"$out" &&

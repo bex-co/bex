@@ -67,6 +67,10 @@
 # provision, provision-reader and verify tenant-policy make IAM users, policies
 # and keys with Wasabi's root key (scripts/ops/lib/wasabi-root.sh), never the
 # TF_STATE_* key.
+#
+# A changed tenant policy is published only from the cluster whose operator mints
+# the workspace keys that follow it. CONFIRM_CONTEXT=<its kubectl context>
+# publishes from one that has no minter yet, such as a rebuilt cluster.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/ops/lib/require-bash.sh
@@ -217,7 +221,7 @@ render_policy() {
 
 put_scoped_policy() {
   local user="$1" policy_name="$2" template="$3" prefix="$4" tmp
-  tmp="$(mktemp "${TMPDIR:-/tmp}/bex-backup-policy.XXXXXX.json")"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/bex-backup-policy.XXXXXX")"
   render_policy "$template" "$prefix" >"$tmp"
   root_iam "$tmp" put-user-policy --user-name "$user" \
     --policy-name "$policy_name" --policy-document file:///policy.json >/dev/null
@@ -327,6 +331,7 @@ ensure_writer() {
 }
 
 TENANT_POLICY=bex-tenant-backup
+TENANT_MINTER=bex-tenant-backup-minter # the IAM user, and its Secret in bex-system
 # tenant-backup-policy.json names this bucket and prefix literally.
 DISK_BUCKET=bex-disk-snapshots
 DISK_PREFIX=disks
@@ -372,12 +377,32 @@ require_archives_tested() {
   echo "the $(jq length <<<"$clusters") archiving Postgres Clusters of $context need no whole-bucket listing" >&2
 }
 
+# require_minting_context refuses a kubectl context whose operator does not mint
+# keys with the policy $1. That policy is the Wasabi account's, and
+# require_archives_tested reads this one cluster: in another it finds no Cluster
+# to refuse for, whatever the keys' own cluster holds.
+require_minting_context() {
+  local context minted
+  context="$(kubectl config current-context)" || return
+  [ "${CONFIRM_CONTEXT:-}" != "$context" ] || return 0
+  minted="$(kubectl -n bex-system get secret "$TENANT_MINTER" --ignore-not-found -o json |
+    jq -r '.data.POLICY_ARN // "" | @base64d')" || {
+    echo "error: could not read bex-system/$TENANT_MINTER of $context, so $TENANT_POLICY stays as it is" >&2
+    return 1
+  }
+  [ "$minted" = "$1" ] || {
+    echo "error: refusing to publish $TENANT_POLICY: the keys that follow it are not minted in $context, whose bex-system/$TENANT_MINTER is missing or names another policy" >&2
+    echo "Select the cluster that mints them. If this is it, rebuilt and without its minter yet, set CONFIRM_CONTEXT=$context." >&2
+    return 1
+  }
+}
+
 # ensure_tenant_backup_policy makes the managed policy of every workspace's key
 # the reviewed one and prints its ARN. A changed policy is published as a new
 # default version, which every key already minted follows at once; the difference
-# goes to stderr, and require_archives_tested has to pass first. IAM keeps five
-# versions, so the oldest one makes room. Every step checks itself: errexit is
-# off in the command substitution it runs in.
+# goes to stderr, and require_minting_context and require_archives_tested have to
+# pass first. IAM keeps five versions, so the oldest one makes room. Every step
+# checks itself: errexit is off in the command substitution it runs in.
 ensure_tenant_backup_policy() (
   local tmp policy arn version versions oldest
   tmp="$(mktemp -d)" || return
@@ -404,6 +429,7 @@ ensure_tenant_backup_policy() (
   if [ "$(jq -cS . "$tmp/installed")" != "$(jq -cS . "$tmp/reviewed")" ]; then
     echo "publishing a new version of $TENANT_POLICY in place of $version:" >&2
     diff -u -L "installed ($version)" -L "infra/wasabi/tenant-backup-policy.json" "$tmp/installed" "$tmp/reviewed" >&2 || true
+    require_minting_context "$arn" || return
     require_archives_tested || return
     if [ "${DRY_RUN:-}" = "1" ]; then
       echo "DRY_RUN: published nothing" >&2
@@ -510,14 +536,14 @@ verify_tenant_policy() (
 put_probe() { printf 'probe\n' | credential_s3 "$1" "$2" s3 cp - "s3://$3/$4" --only-show-errors; }
 
 provision_tenant_minter() (
-  local user=bex-tenant-backup-minter ns=bex-system arn account tmp current prior credentials access secret
+  local user="$TENANT_MINTER" ns=bex-system arn account tmp current prior credentials access secret
   arn="$(ensure_tenant_backup_policy)"
   if [[ ! "$arn" =~ ^arn:aws:iam::([0-9]{12}):policy/bex-tenant-backup$ ]]; then
     echo "error: unexpected Wasabi tenant backup policy ARN" >&2
     return 1
   fi
   account="${BASH_REMATCH[1]}"
-  tmp="$(mktemp "${TMPDIR:-/tmp}/bex-backup-minter.XXXXXX.json")"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/bex-backup-minter.XXXXXX")"
   trap 'rm -f -- "$tmp"' EXIT
   sed -e "s|__USER_ARN__|arn:aws:iam::$account:user/tea-*|g" \
     -e "s|__POLICY_ARN__|$arn|g" infra/wasabi/tenant-backup-minter-policy.json >"$tmp"
