@@ -98,8 +98,9 @@ func (p portalChange) current() bool {
 // The endpoint is account-wide, so a Customer that is not a bex workspace's
 // current Customer is ignored.
 //
-// The new card passes the check Checkout makes before anything is recorded or
-// moved (ADR091 D10.5–D10.6); one that fails it is refused (refusePortalCard).
+// The new card passes the checks Checkout makes before anything is recorded or
+// moved: one chosen while none can be added waits (refuseLockedCard), and one
+// that fails ADR091 D10.5–D10.6 is refused (refusePortalCard).
 // An accepted change is audited: Render's audit log records
 // UpdateWorkspacePaymentMethodEvent whichever way the card changed. The row id
 // derives from the event, so Stripe's retries cannot record it twice. The new
@@ -163,6 +164,9 @@ func (c *StripeClient) RecordPortalPaymentMethodChange(ctx context.Context, even
 	}
 	paymentMethod, err := c.paymentMethod(ctx, change.chosen)
 	if err != nil {
+		return err
+	}
+	if refused, err := c.refuseLockedCard(ctx, workspaceID, change.chosen); err != nil || refused {
 		return err
 	}
 	reason, err := c.cardRejection(ctx, paymentMethod)

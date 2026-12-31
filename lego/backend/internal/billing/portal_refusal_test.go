@@ -87,6 +87,17 @@ func newPortalStripe(t *testing.T) (*StripeClient, *portalStripe, *portalStores)
 	return c, s, stores
 }
 
+// newRemovedPortalStripe is newPortalStripe once pm_old was removed through bex.
+// None can be added until lockedUntil; nil is a wait that has ended.
+func newRemovedPortalStripe(t *testing.T, lockedUntil *time.Time) (*StripeClient, *portalStripe, *portalStores) {
+	t.Helper()
+	c, s, stores := newPortalStripe(t)
+	stores.state.eligibility = store.PaymentEligibility{Bound: true, Removed: true, LockedUntil: lockedUntil}
+	s.cards["pm_old"].detached = true
+	s.def, s.subDef = "", ""
+	return c, s, stores
+}
+
 type portalStores struct {
 	state *billingStateStoreFake
 	cards *cardScreenFake
@@ -353,6 +364,76 @@ func TestPortalEventsOutOfOrder(t *testing.T) {
 				t.Fatalf("rejections = %v, presence = %v", stores.cards.rejections, stores.state.present)
 			}
 		})
+	}
+}
+
+// A card chosen in a portal page opened before the workspace's card was removed
+// waits as one from Checkout does (TestCheckoutCompletedAfterARemoval): until
+// the wait ends each such card is detached, whichever event comes first and
+// whatever its check would say. The Subscription and the audit log are left
+// alone.
+func TestPortalCardChosenDuringTheWaitIsDetached(t *testing.T) {
+	until := time.Now().Add(time.Hour)
+	for _, chosen := range [][]string{{"pm_good"}, {"pm_prepaid"}, {"pm_good", "pm_better"}} {
+		t.Run(strings.Join(chosen, " then "), func(t *testing.T) {
+			c, s, stores := newRemovedPortalStripe(t, &until)
+			for _, id := range chosen {
+				s.setDefault(id)
+			}
+			for range 2 { // a redelivery changes nothing
+				s.deliver(c, 0)
+				s.requireDefaults("", "")
+				for _, id := range chosen {
+					if !s.cards[id].detached {
+						t.Fatalf("%s is still attached", id)
+					}
+				}
+				if len(stores.audit.events) != 0 || len(stores.cards.rejections) != 0 || slices.Contains(stores.state.present, true) {
+					t.Fatalf("audits = %+v, rejections = %v, presence = %v, want no change", stores.audit.events, stores.cards.rejections, stores.state.present)
+				}
+			}
+			if slices.Contains(s.calls, "POST /v1/subscriptions/sub_1") {
+				t.Fatal("the Subscription was written")
+			}
+		})
+	}
+}
+
+// While the removal runs, the event of such a card fails and changes nothing.
+// Stripe sends it again, by when the removal has ended and the card waits.
+func TestPortalCardChosenDuringTheRemovalIsDeliveredAgain(t *testing.T) {
+	c, s, stores := newPortalStripe(t)
+	stores.state.eligibility = store.PaymentEligibility{Bound: true, Removing: true}
+	s.setDefault("pm_good")
+	if err := c.RecordPortalPaymentMethodChange(context.Background(), s.events[0]); !errors.Is(err, errRemovalInProgress) {
+		t.Fatalf("err = %v, want %v", err, errRemovalInProgress)
+	}
+	s.requireDefaults("pm_good", "pm_old")
+	if s.writes() != 0 || len(stores.audit.events) != 0 || len(stores.state.present) != 0 {
+		t.Fatalf("writes = %d, audits = %+v, presence = %v, want none", s.writes(), stores.audit.events, stores.state.present)
+	}
+
+	// The removal had listed its cards before pm_good was chosen.
+	if err := c.DetachPaymentMethods(context.Background(), "tea-a", []string{"pm_old"}); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(time.Hour)
+	stores.state.eligibility = store.PaymentEligibility{Bound: true, Removed: true, LockedUntil: &until}
+	s.deliver(c, 0)
+	s.requireDefaults("", "")
+	if !s.cards["pm_good"].detached || len(stores.audit.events) != 0 {
+		t.Fatalf("detached = %t, audits = %+v, want the card gone and no change", s.cards["pm_good"].detached, stores.audit.events)
+	}
+}
+
+// Once the wait has ended, a card chosen in the portal counts again.
+func TestPortalCardChosenAfterTheWaitIsAccepted(t *testing.T) {
+	c, s, stores := newRemovedPortalStripe(t, nil)
+	s.setDefault("pm_good")
+	s.deliver(c, 0)
+	s.requireDefaults("pm_good", "")
+	if s.cards["pm_good"].detached || len(stores.audit.events) != 1 || !slices.Equal(stores.state.present, []bool{true}) {
+		t.Fatalf("detached = %t, audits = %+v, presence = %v", s.cards["pm_good"].detached, stores.audit.events, stores.state.present)
 	}
 }
 

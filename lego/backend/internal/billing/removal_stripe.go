@@ -129,9 +129,9 @@ func (c *StripeClient) AuditPaymentMethodRemoval(ctx context.Context, workspaceI
 	return c.auditPaymentMethodChange(ctx, rowID, workspaceID, caller, method)
 }
 
-// errRemovalInProgress fails a Checkout's webhook while the workspace's card is
-// being removed. Stripe delivers it again, by when the removal has ended and
-// says whether the new card stays.
+// errRemovalInProgress fails the webhook of a card added in Checkout or the
+// portal while the workspace's card is being removed. Stripe delivers it again,
+// by when the removal has ended and says whether the new card stays.
 var errRemovalInProgress = errors.New("the workspace's payment method is being removed")
 
 // removalState reads whether the workspace's card is being removed, and until
@@ -147,9 +147,10 @@ func (c *StripeClient) removalState(ctx context.Context, workspaceID string) (st
 	return eligibility, nil
 }
 
-// refuseLockedCard detaches a method that a Checkout opened before the removal
-// of the workspace's card added after it, and reports whether it did. Nothing
-// was charged, and the billing page says when a card can be added.
+// refuseLockedCard detaches a method that a Checkout or portal page opened
+// before the removal of the workspace's card added after it, and reports whether
+// it did. Nothing was charged, and the billing page says when a card can be
+// added.
 func (c *StripeClient) refuseLockedCard(ctx context.Context, workspaceID, paymentMethodID string) (bool, error) {
 	eligibility, err := c.removalState(ctx, workspaceID)
 	if err != nil {
