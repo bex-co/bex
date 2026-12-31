@@ -40,6 +40,9 @@ const CLIENTS: Record<string, Client> = {
   "route-destination": (text) =>
     routeErrors({ type: "redirect", source: "/docs/*", destination: text })
       .destination === undefined,
+  "rewrite-host": (text) =>
+    routeErrors({ type: "rewrite", source: "/docs/*", destination: text })
+      .destination === undefined,
 };
 
 const FAMILIES = Object.keys(CLIENTS).sort();

@@ -32,6 +32,17 @@ func TestRouteDestinationCorpus(t *testing.T) {
 	})
 }
 
+// TestRewriteHostCorpus pins the literal hosts a static-site rewrite may name:
+// both ends of every range netutil.UnsafeOriginIP refuses, and the public
+// addresses beside them. The dashboard's one copy of that list
+// (dashboard/src/common/lib/unsafe-origin-ip.ts) answers the same file.
+func TestRewriteHostCorpus(t *testing.T) {
+	t.Parallel()
+	validationcorpus.Check(t, "rewrite-host", func(c validationcorpus.Case) error {
+		return validateRoutes([]StaticRouteView{{Type: "rewrite", Source: "/docs/*", Destination: c.Text()}})
+	})
+}
+
 // TestCustomDomainCorpus pins a name claimed as a custom domain (see
 // core/validation_corpus_test.go): claimableHostname, which every claim passes.
 func TestCustomDomainCorpus(t *testing.T) {

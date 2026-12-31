@@ -4,6 +4,11 @@
 // host. The public/trusted-registry decision stays with the server, which
 // resolves (or refuses) the registry itself.
 
+import {
+  isUnsafeIPv4Parts,
+  parseCanonicalIPv4,
+} from "@/common/lib/unsafe-origin-ip";
+
 export type DockerImageProblem = "malformed" | "tooLong" | "privateHost";
 
 const MAX_IMAGE_BYTES = 512;
@@ -22,46 +27,12 @@ const IMAGE_REF_RE = new RegExp(
   String.raw`^(?:(${DOMAIN})/)?(${NAME_COMPONENT}(?:/${NAME_COMPONENT})*)(?::(${TAG}))?(?:@(${DIGEST}))?$`,
 );
 
-// Non-public IPv4 ranges (netutil.UnsafeOriginIP): loopback, RFC1918,
-// link-local, CGNAT, the special-purpose registries, multicast, reserved.
-const UNSAFE_IPV4: ReadonlyArray<readonly [number, number]> = [
-  [0x00000000, 8], // 0.0.0.0/8 "this network"
-  [0x0a000000, 8], // 10.0.0.0/8
-  [0x64400000, 10], // 100.64.0.0/10 CGNAT
-  [0x7f000000, 8], // 127.0.0.0/8 loopback
-  [0xa9fe0000, 16], // 169.254.0.0/16 link-local
-  [0xac100000, 12], // 172.16.0.0/12
-  [0xc0000000, 24], // 192.0.0.0/24
-  [0xc0000200, 24], // 192.0.2.0/24 TEST-NET-1
-  [0xc0586300, 24], // 192.88.99.0/24 6to4 relay
-  [0xc0a80000, 16], // 192.168.0.0/16
-  [0xc6120000, 15], // 198.18.0.0/15 benchmarking
-  [0xc6336400, 24], // 198.51.100.0/24 TEST-NET-2
-  [0xcb007100, 24], // 203.0.113.0/24 TEST-NET-3
-  [0xe0000000, 4], // 224.0.0.0/4 multicast
-  [0xf0000000, 4], // 240.0.0.0/4 reserved
-];
-
-function ipv4Value(host: string): number | null {
-  const parts = host.split(".");
-  if (parts.length !== 4) return null;
-  let value = 0;
-  for (const part of parts) {
-    if (!/^(0|[1-9][0-9]{0,2})$/.test(part)) return null;
-    const octet = Number(part);
-    if (octet > 255) return null;
-    value = value * 256 + octet;
-  }
-  return value;
-}
-
+// The IPv4 half is the shared UnsafeOriginIP classifier; the IPv6 half
+// below stays the shallow check it has always been (the special-purpose
+// IPv6 registry hosts stay server-only, per the validation fixture).
 function unsafeIPv4(host: string): boolean {
-  const value = ipv4Value(host);
-  if (value === null) return false;
-  return UNSAFE_IPV4.some(([base, bits]) => {
-    const shift = 32 - bits;
-    return value >>> shift === base >>> shift;
-  });
+  const parts = parseCanonicalIPv4(host);
+  return parts !== null && isUnsafeIPv4Parts(parts);
 }
 
 function unsafeIPv6(host: string): boolean {
