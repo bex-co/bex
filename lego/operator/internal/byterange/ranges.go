@@ -58,7 +58,9 @@ func (r Range) Length() int64 {
 //     int64, a last byte before the first ("9-2"), a zero suffix ("-0"), a
 //     suffix past int64, and a bare "-". A last byte past the end or past
 //     int64 is the last byte, and a suffix longer than the body is the whole
-//     body.
+//     body. Of a body of no bytes that is no range at all, so the header is
+//     ignored ("-1", "0-1,-1"; captured 2026-12-31 on the empty 200 of four
+//     static sites, w8-routine/596), where any other spec is dropped.
 //   - The ranges left must ascend without overlapping, adjacent ones allowed
 //     ("0-9,10-19" is read, "0-9,9-19" and "20-29,0-9" ignored), and the
 //     header may name at most MaxEdgeRangeSpecs specs.
@@ -85,6 +87,9 @@ func Parse(value string, size int64) (ranges []Range, ok bool) {
 		if !satisfiable {
 			continue
 		}
+		if r.Length() < 1 {
+			return nil, false
+		}
 		if n := len(ranges); n > 0 && r.First <= ranges[n-1].Last {
 			return nil, false
 		}
@@ -94,12 +99,10 @@ func Parse(value string, size int64) (ranges []Range, ok bool) {
 }
 
 // spanOf is the span a spec's first and last positions, decimal digits or
-// empty, name in a body of size bytes; ok=false when no byte satisfies it.
-// strconv fails on such a position only when it is empty or past int64.
+// empty, name in a body of size bytes, of no length for a suffix of no bytes;
+// ok=false when no byte satisfies it. strconv fails on such a position only
+// when it is empty or past int64.
 func spanOf(first, last string, size int64) (r Range, ok bool) {
-	if size <= 0 || first == "" && last == "" {
-		return Range{}, false
-	}
 	if first == "" {
 		suffix, err := strconv.ParseInt(last, 10, 64)
 		if err != nil || suffix == 0 {

@@ -749,6 +749,7 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	sized := []string{"Date", "Content-Type", "Content-Length", "Connection"}
 	chunked := []string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}
 	bodyless := []string{"Date", "Connection"}
+	empty := []string{"Date", "Content-Length", "Connection"}
 	for _, row := range []struct {
 		what, base, request string
 		want                []string
@@ -790,6 +791,21 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat(chunked, []string{"rndr-id", "vary", "x-content-type-options", "cf-cache-status", "Server", "CF-RAY"})},
 		{"POST", tlsBase, request("POST / HTTP/1.1", "Content-Length: 0\r\n"),
 			[]string{"Date", "Content-Length", "Connection", "rndr-id", "cf-cache-status", "Server", "CF-RAY"}},
+		// The empty 200 of a path no key can name (w8-routine/596), made for the
+		// request, then stored, and to an Upgrade. Render's hosts write its Vary
+		// so, and an Upgrade's last-modified in lower case (w8-routine/598).
+		{"the empty 200, fetched", tlsBase, request("GET /%ff HTTP/1.1", ""),
+			slices.Concat(empty, []string{"last-modified", "vary", "rndr-id", "Accept-Ranges", "cf-cache-status", "Server", "CF-RAY"})},
+		{"the empty 200, stored", tlsBase, request("GET /%ff HTTP/1.1", ""),
+			slices.Concat(empty, []string{"last-modified", "Age", "rndr-id", "Accept-Ranges", "vary", "cf-cache-status", "Server", "CF-RAY"})},
+		{"the empty 200, stored, to a HEAD", tlsBase, request("HEAD /%ff HTTP/1.1", ""),
+			slices.Concat(empty, []string{"last-modified", "Age", "rndr-id", "Accept-Ranges", "cf-cache-status", "vary", "Server", "CF-RAY"})},
+		{"the empty 200's 304", tlsBase, request("GET /%ff HTTP/1.1", "If-Modified-Since: Fri, 01 Jan 2100 00:00:00 GMT\r\n"),
+			slices.Concat(bodyless, []string{"last-modified", "rndr-id", "Age", "cf-cache-status", "vary", "Server", "CF-RAY"})},
+		{"the empty 200's 416", tlsBase, request("GET /%ff HTTP/1.1", "Range: bytes=0-1\r\n"),
+			slices.Concat(empty, []string{"content-range", "vary", "rndr-id", "Age", "cf-cache-status", "Server", "CF-RAY"})},
+		{"the empty 200 to an Upgrade", tlsBase, request("GET /%ff HTTP/1.1", "Upgrade: foo\r\n"),
+			slices.Concat(empty, []string{"Last-Modified", "Rndr-Id", "Accept-Ranges", "cf-cache-status", "Server", "CF-RAY"})},
 		// A rewrite whose destination gives no answer (w8-routine/595), whose
 		// Vary Render spells so.
 		{"a rewrite's 502", tlsBase, request("GET /gone/x HTTP/1.1", ""),
@@ -857,6 +873,8 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		{"a.example:8081", "/favicon.ico", "MISS"}, {"a.example:8081", "/favicon.ico", "HIT"},
 		{"a.example", "/%2Ffavicon.ico", "MISS"}, {"a.example", "/%2ffavicon.ico", "HIT"},
 		{"a.example", "//favicon%2Eico", "HIT"}, {"a.example", "/", "MISS"}, {"a.example", "/index.html", "MISS"},
+		// A path no key can name, whose escapes the edge leaves in too.
+		{"a.example", "/caf%E9", "MISS"}, {"a.example", "/%63af%e9?q=1", "HIT"}, {"a.example:8081", "/caf%E9", "MISS"},
 	} {
 		answers, _ := keepAliveExchange(t, tlsBase, "GET "+row.path+" HTTP/1.1\r\nHost: "+row.host+"\r\nConnection: close\r\n\r\n")
 		if len(answers) != 1 || answers[0].header.Get("Cf-Cache-Status") != row.status {
@@ -876,6 +894,8 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat([]string{":status", "date", "content-type", "cache-control"}, h2file, []string{"cf-cache-status", "content-encoding", "cf-ray"})},
 		{"a stylesheet, stored, to a client that takes Brotli", "GET", "/h2.css", []string{"accept-encoding", "gzip, deflate, br, zstd"},
 			slices.Concat([]string{":status", "date", "content-type", "content-length", "cache-control", "content-encoding"}, h2file, []string{"accept-ranges", "cf-cache-status", "cf-ray"})},
+		{"the empty 200, stored", "GET", "/%ff", nil,
+			[]string{":status", "date", "content-length", "last-modified", "age", "rndr-id", "accept-ranges", "cf-cache-status", "vary", "server", "cf-ray"}},
 		{"a rewrite's 502", "GET", "/gone/x", nil,
 			[]string{":status", "date", "content-length", "rndr-id", "x-render-routing", "cf-cache-status", "vary", "server", "cf-ray"}},
 		{"a bare 404", "GET", "/missing.js", nil,

@@ -50,7 +50,6 @@ import (
 	"sync"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"golang.org/x/sync/semaphore"
 	"golang.org/x/sync/singleflight"
@@ -321,7 +320,7 @@ type Handler struct {
 	// manifests, when set (UseManifests), has each revision's manifest read
 	// before its objects are asked of the store (manifest.go).
 	manifests bool
-	// edgeCopies are the files Render's edge would hold a copy of
+	// edgeCopies are the answers Render's edge would hold a copy of
 	// (edgemarks.go), and missMarks the missing paths whose next HEAD reads
 	// Render's origin's own answer (missmark.go).
 	edgeCopies, missMarks *edgeMarks
@@ -427,7 +426,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, site Site, ok bo
 	// Render answers a path its store cannot look up before any rule
 	// (w8-routine/483, w8-routine/500).
 	if answersEmptyMiss(requestPath) {
-		serveEmptyMiss(w, r)
+		h.serveEmptyMiss(w, r, site)
 		return
 	}
 
@@ -540,48 +539,6 @@ func (h *Handler) serveOtherMethod(w http.ResponseWriter, r *http.Request, site 
 	noteOutcome(r, outcomeOtherMethod)
 	w.Header().Set("Content-Length", "0")
 	listOwnOrder(w.Header())
-	w.WriteHeader(http.StatusOK)
-}
-
-// renderEmptyMissKeyBytes is the length of a looked-up key, in decoded bytes
-// and without the leading slash, from which Render's static sites answer the
-// empty 200 (w8-routine/500, captured 2026-12-24 on wc3v.onrender.com,
-// create-react-app.onrender.com, vue.onrender.com and
-// sveltekit-static.onrender.com): a key of 949 bytes gets the site's miss and
-// one of 950 the empty 200, as `/<948 bytes>/` does, whose key ends in
-// index.html. A query does not count.
-const renderEmptyMissKeyBytes = 950
-
-// answersEmptyMiss reports whether Render's static sites answer a GET or HEAD
-// of requestPath with the empty 200 before any rule: a path that is not UTF-8
-// once decoded, which no object key can name (w8-routine/483), or one whose
-// looked-up key is renderEmptyMissKeyBytes or longer (w8-routine/500).
-func answersEmptyMiss(requestPath string) bool {
-	return !utf8.ValidString(requestPath) ||
-		len(strings.TrimPrefix(lookupPath(requestPath), "/")) >= renderEmptyMissKeyBytes
-}
-
-// serveEmptyMiss answers a GET or HEAD of a path answersEmptyMiss names
-// (`/%ff`, a Latin-1 `/caf%e9.txt`, 950 `x`) as Render's static sites do
-// before any rule (w8-routine/483, captured 2026-12-22 on four Render static
-// sites and 2026-12-23 on vue.onrender.com, beeblog.onrender.com and
-// wc3v.onrender.com; w8-routine/500 for the long key): 200 with an empty body,
-// Content-Length: 0, a Last-Modified of the moment it answers, Accept-Ranges
-// and Vary, and no Content-Type, cache policy, nosniff, HSTS or header rule
-// (wc3v's "/*" rules are absent). Render's CDN reads MISS and then caches it;
-// nothing here is cached, so every answer reads MISS. The store is never
-// asked, and the request counts as not_found: the site has no such file.
-func serveEmptyMiss(w http.ResponseWriter, r *http.Request) {
-	noteOutcome(r, outcomeNotFound)
-	hdr := w.Header()
-	hdr.Set(cachepolicy.StatusHeader, "MISS")
-	hdr.Set("Content-Length", "0")
-	hdr.Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
-	hdr.Set("Accept-Ranges", "bytes")
-	hdr.Set("Vary", "accept-encoding")
-	// In the order Render's hosts wrote it, MISS (vue.onrender.com/%ff,
-	// captured 2026-12-27, w8-routine/537).
-	listEdgeOrder(hdr, []string{"Last-Modified", "Vary", "Rndr-Id", "Accept-Ranges"}, []string{cacheStatusKey, serverKey})
 	w.WriteHeader(http.StatusOK)
 }
 

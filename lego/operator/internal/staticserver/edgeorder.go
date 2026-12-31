@@ -62,9 +62,12 @@ var edgeLeadFields = []string{"Date", "Content-Type", "Content-Length", "Transfe
 // serverKey is the field Cloudflare names itself in.
 const serverKey = "Server"
 
+// rndrIDKey is the field the edge plugin mints a request's id in.
+const rndrIDKey = "Rndr-Id"
+
 // edgeAddedFields are the fields the edge adds to every answer of this
 // server's: the Rndr-Id the edge plugin mints and Cloudflare's Server.
-var edgeAddedFields = []string{"Rndr-Id", serverKey}
+var edgeAddedFields = []string{rndrIDKey, serverKey}
 
 // cacheStatusKey is the canonical key of the CF-Cache-Status every answer
 // carries (cachestatus.go).
@@ -139,6 +142,26 @@ func listOwnOrder(hdr http.Header) {
 	listEdgeOrder(hdr, nil, []string{cacheStatusKey, serverKey})
 }
 
+// listEmptyMissOrder lists the order of the answer with code to r for a path no
+// key can name (serveEmptyMiss). Its Vary is Cloudflare's own, and reads right
+// ahead of Server, but to a GET over HTTP/1.1 ahead of Rndr-Id, and of
+// cf-cache-status in a stored 200; a 304 has one order (captured 2026-12-31 on
+// wc3v, create-react-app and vue .onrender.com, w8-routine/596).
+func listEmptyMissOrder(hdr http.Header, r *http.Request, code int) {
+	order := []string{"Content-Range", "Last-Modified", rndrIDKey, "Age", cacheStatusKey, serverKey}
+	if code == http.StatusOK {
+		order = []string{"Last-Modified", "Age", rndrIDKey, "Accept-Ranges", cacheStatusKey, serverKey}
+	}
+	next := serverKey
+	if r.Method == http.MethodGet && r.Header.Get(edgeHTTP2Header) == "" && code != http.StatusNotModified {
+		next = rndrIDKey
+		if code == http.StatusOK && hdr.Get(cacheStatusKey) == cachepolicy.StatusHit {
+			next = cacheStatusKey
+		}
+	}
+	setEdgeOrder(hdr, slices.Insert(order, slices.Index(order, next), "Vary"))
+}
+
 // edgeCopyLife is how long Cloudflare's cache answers with a static site's
 // file before it revalidates its copy with Render's origin, whatever lifetime
 // the file's Cache-Control names: 57 files of eleven sites read HIT until 296
@@ -211,7 +234,7 @@ func (f edgeFile) cacheControl(stored bool) string {
 //     icon's, comes last; Render's origin's Brotli among the origin's fields.
 func listFileOrder(hdr http.Header, r *http.Request, code int, coding string, file edgeFile) {
 	status := hdr.Get(cacheStatusKey)
-	stored := status == "HIT"
+	stored := status == cachepolicy.StatusHit
 	if code == http.StatusNotModified {
 		listNotModifiedOrder(hdr, r, stored, file)
 		return
@@ -228,7 +251,7 @@ func listFileOrder(hdr http.Header, r *http.Request, code int, coding string, fi
 	} else {
 		head = append(head, "Accept-Ranges")
 	}
-	fetched := status == "MISS" || status == "EXPIRED"
+	fetched := status == cachepolicy.StatusMiss || status == cachepolicy.StatusExpired
 	upgrade := r.Header.Get("Upgrade") != ""
 	refused := code == http.StatusRequestedRangeNotSatisfiable
 	decoded := file.class == originCompressed && coding != codingBrotli && !refused

@@ -61,6 +61,6 @@ var emptyBrotli = sync.OnceValue(func() []byte { return brotliOf(nil) })
 // serveMarkedHead answers a HEAD takeMissMark found marked, as Render's origin
 // answers a HEAD of a missing path.
 func serveMarkedHead(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set(cachepolicy.StatusHeader, "MISS")
+	w.Header().Set(cachepolicy.StatusHeader, cachepolicy.StatusMiss)
 	writeBareNotFound(w, r, nil, emptyBrotli())
 }

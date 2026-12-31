@@ -66,22 +66,24 @@ func assertNoUnnameableKey(t *testing.T, origin *fakeOrigin) {
 // assertRendersEmpty200 checks Render's answer to a path that is not UTF-8
 // (captured 2026-12-23 on vue.onrender.com, beeblog.onrender.com and
 // wc3v.onrender.com): 200, no body, Content-Length: 0, Last-Modified now,
-// Accept-Ranges, Vary, CF-Cache-Status MISS, and nothing else of a file's or
-// the site's.
+// Accept-Ranges, Vary, and nothing else of a file's or the site's, but the Age
+// of a copy that reads HIT (TestTheEmpty200IsStoredPerHostAndPath).
 func assertRendersEmpty200(t *testing.T, what string, code int, hdr http.Header, body string) {
 	t.Helper()
 	if code != http.StatusOK || body != "" {
 		t.Fatalf("%s = %d %q, want 200 with an empty body", what, code, body)
 	}
 	for name, want := range map[string]string{
-		"Content-Length":  "0",
-		"Accept-Ranges":   "bytes",
-		"Vary":            "accept-encoding",
-		"Cf-Cache-Status": "MISS",
+		"Content-Length": "0",
+		"Accept-Ranges":  "bytes",
+		"Vary":           "accept-encoding",
 	} {
 		if got := hdr.Values(name); len(got) != 1 || got[0] != want {
 			t.Errorf("%s: %s = %q, want %q", what, name, got, want)
 		}
+	}
+	if got := hdr.Get("Cf-Cache-Status") + " " + hdr.Get("Age"); got != "MISS " && got != "HIT 0" {
+		t.Errorf("%s: Cf-Cache-Status and Age = %q, want MISS and none, or HIT and 0", what, got)
 	}
 	if lm, err := http.ParseTime(hdr.Get("Last-Modified")); err != nil || time.Since(lm) > time.Minute || !strings.HasSuffix(hdr.Get("Last-Modified"), " GMT") {
 		t.Errorf("%s: Last-Modified = %q, want this moment in GMT", what, hdr.Get("Last-Modified"))
@@ -364,9 +366,8 @@ func TestAnUnnameableRewriteTargetIsAMiss(t *testing.T) {
 	assertNoUnnameableKey(t, origin)
 }
 
-// No replica forwards a path that is not UTF-8, and a path with trailing
-// white space goes to the replica that owns the object it serves, so the pool
-// still fetches that object once.
+// A path with trailing white space goes to the replica that owns the object it
+// serves, so the pool still fetches that object once.
 func TestPeersRouteByTheObjectAPathNames(t *testing.T) {
 	origin := newFakeOrigin(map[string]Object{})
 	pool := newPool(t, peerSite, origin, nil)
@@ -395,11 +396,5 @@ func TestPeersRouteByTheObjectAPathNames(t *testing.T) {
 	}
 	if n := origin.gets[key(strings.TrimPrefix(p, "/"))]; n != 1 {
 		t.Errorf("%s fetched %d times across the pool, want once", p, n)
-	}
-	before := forwards(pool[0].m, peerForwarded)
-	res, body := getVia(t, pool[0], "/%ff", nil)
-	assertRendersEmpty200(t, "GET /%ff", res.StatusCode, res.Header, string(body))
-	if got := forwards(pool[0].m, peerForwarded); got != before {
-		t.Errorf("GET /%%ff was forwarded (%v forwards, want %v)", got, before)
 	}
 }

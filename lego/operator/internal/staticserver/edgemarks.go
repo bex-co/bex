@@ -37,11 +37,13 @@ import (
 //
 // This server stores a file once for its site (Site.cacheKey), so it marks what
 // Render's edge would hold: in Handler.edgeCopies the files it has answered
-// with, and in Handler.missMarks the missing paths (missmark.go).
+// with and the empty 200s (emptymiss.go), and in Handler.missMarks the missing
+// paths (missmark.go).
 
-// maxEdgeCopies bounds the files marked at once, on every site, in about 7 MiB:
-// a flood of ports or of paths a rewrite serves overwrites the oldest marks,
-// and a file that loses its mark only reads MISS once more.
+// maxEdgeCopies bounds the answers marked at once, on every site, in about
+// 7 MiB: a flood of ports, or of paths a rewrite or the empty 200 answers,
+// overwrites the oldest marks, and an answer that loses its mark only reads
+// MISS once more.
 const maxEdgeCopies = 1 << 16
 
 // edgeMarks is a set of marks, by a hash of their keys (edgeKey), in a ring of
@@ -65,30 +67,31 @@ func newEdgeMarks(n int) *edgeMarks {
 	return &edgeMarks{seed: maphash.MakeSeed(), marks: map[uint64]edgeMark{}, ring: make([]uint64, n)}
 }
 
-// mark marks key now, overwriting the oldest mark once the ring is full. A key
-// marked already keeps its place.
-func (m *edgeMarks) mark(key string) {
+// mark marks key now, the time it returns, overwriting the oldest mark once the
+// ring is full. A key marked already keeps its place.
+func (m *edgeMarks) mark(key string) time.Time {
 	k, now := maphash.String(m.seed, key), time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if old, marked := m.marks[k]; marked {
 		m.marks[k] = edgeMark{old.slot, now}
-		return
+		return now
 	}
 	if old := m.ring[m.next]; m.marks[old].slot == m.next {
 		delete(m.marks, old)
 	}
 	m.ring[m.next], m.marks[k] = k, edgeMark{m.next, now}
 	m.next = (m.next + 1) % len(m.ring)
+	return now
 }
 
-// age is how long ago key was marked, and whether it is.
-func (m *edgeMarks) age(key string) (time.Duration, bool) {
+// madeAt is when key was last marked, and whether it is.
+func (m *edgeMarks) madeAt(key string) (at time.Time, marked bool) {
 	k := maphash.String(m.seed, key)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	mark, marked := m.marks[k]
-	return time.Since(mark.at), marked
+	return mark.at, marked
 }
 
 // take clears key's mark, and reports whether it had one.
@@ -140,8 +143,8 @@ func (h *Handler) edgeCopy(r *http.Request, site Site, cached bool) (stored, rev
 		return false, false
 	}
 	key := edgeKey(r, site)
-	if age, marked := h.edgeCopies.age(key); cached && marked {
-		return true, age >= edgeCopyLife
+	if at, marked := h.edgeCopies.madeAt(key); cached && marked {
+		return true, time.Since(at) >= edgeCopyLife
 	}
 	h.edgeCopies.mark(key)
 	return false, false

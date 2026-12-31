@@ -121,8 +121,30 @@ func TestAnswersListTheOrderCloudflaresCacheWritesThem(t *testing.T) {
 		{"a bare 404 to a client that takes Brotli", "GET", "/missing.js", with(h1, "Accept-Encoding", "br"), 404,
 			"Content-Encoding, Rndr-Id, Vary, X-Content-Type-Options, Cf-Cache-Status, Server"},
 		{"POST", "POST", "/", h1, 200, "Rndr-Id, Cf-Cache-Status, Server"},
-		{"the empty 200 of a path no key can name", "GET", "/%ff", h1, 200,
+		// The empty 200 of a path no key can name, and what a stored copy of it
+		// answers (wc3v, create-react-app and vue .onrender.com, w8-routine/596).
+		{"the empty 200, fetched", "GET", "/%ff", h1, 200,
 			"Last-Modified, Vary, Rndr-Id, Accept-Ranges, Cf-Cache-Status, Server"},
+		{"the empty 200, stored", "GET", "/%ff", h1, 200,
+			"Last-Modified, Age, Rndr-Id, Accept-Ranges, Vary, Cf-Cache-Status, Server"},
+		{"HEAD of the empty 200, stored", "HEAD", "/%ff", h1, 200,
+			"Last-Modified, Age, Rndr-Id, Accept-Ranges, Cf-Cache-Status, Vary, Server"},
+		{"the empty 200, stored, over HTTP/2", "GET", "/%ff", h2, 200,
+			"Last-Modified, Age, Rndr-Id, Accept-Ranges, Cf-Cache-Status, Vary, Server"},
+		{"HEAD of the empty 200, fetched", "HEAD", "/%fe", h1, 200,
+			"Last-Modified, Rndr-Id, Accept-Ranges, Cf-Cache-Status, Vary, Server"},
+		{"the empty 200, fetched, over HTTP/2", "GET", "/%fd", h2, 200,
+			"Last-Modified, Rndr-Id, Accept-Ranges, Cf-Cache-Status, Vary, Server"},
+		{"the empty 200 to an Upgrade", "GET", "/%ff", with(h1, "Upgrade", "foo"), 200,
+			"Last-Modified, Rndr-Id, Accept-Ranges, Cf-Cache-Status, Server"},
+		{"the empty 200's 304", "GET", "/%ff", with(h1, "If-Modified-Since", "Fri, 01 Jan 2100 00:00:00 GMT"), 304,
+			"Last-Modified, Rndr-Id, Age, Cf-Cache-Status, Vary, Server"},
+		{"the empty 200's 416, fetched", "GET", "/%fc", with(h1, "Range", "bytes=0-"), 416,
+			"Content-Range, Vary, Rndr-Id, Cf-Cache-Status, Server"},
+		{"the empty 200's 416, stored", "GET", "/%fc", with(h1, "Range", "bytes=0-"), 416,
+			"Content-Range, Vary, Rndr-Id, Age, Cf-Cache-Status, Server"},
+		{"HEAD of the empty 200's 416, stored", "HEAD", "/%fc", with(h1, "Range", "bytes=0-"), 416,
+			"Content-Range, Rndr-Id, Age, Cf-Cache-Status, Vary, Server"},
 	} {
 		header := row.header.Clone()
 		if inm := header.Get("If-None-Match"); inm != "" {

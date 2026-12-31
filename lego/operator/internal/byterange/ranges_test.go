@@ -65,6 +65,8 @@ func TestParseAndFormat(t *testing.T) {
 		{"overlapping", "bytes=0-9,9-19", size, false, nil},
 		{"descending", "bytes=20-29,0-9", size, false, nil},
 		{"over 499 specs", rangeSpecs(MaxEdgeRangeSpecs + 1), size, false, nil},
+		{"empty body suffix", "bytes=-1", 0, false, nil},
+		{"empty body suffix after a dropped spec", "bytes=1-0,-1", 0, false, nil},
 		{"over 499 with unsat", rangeSpecs(MaxEdgeRangeSpecs, "99999999-"), size, false, nil},
 
 		// Unsatisfiable (ok=true, empty ranges)
@@ -77,7 +79,9 @@ func TestParseAndFormat(t *testing.T) {
 		{"start overflow", "bytes=99999999999999999999-", size, true, nil},
 		{"suffix overflow", "bytes=-99999999999999999999", size, true, nil},
 		{"empty body", "bytes=0-0", 0, true, nil},
-		{"empty body suffix", "bytes=-1", 0, true, nil},
+		{"empty body bare dash", "bytes=-", 0, true, nil},
+		{"empty body zero suffix", "bytes=-0,0-1", 0, true, nil},
+		{"empty body suffix overflow", "bytes=-99999999999999999999", 0, true, nil},
 
 		// Satisfiable
 		{"single", "bytes=0-9", size, true, []Range{firstTen}},

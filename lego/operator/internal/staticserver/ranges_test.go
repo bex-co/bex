@@ -364,16 +364,16 @@ func FuzzEdgeRanges(f *testing.F) {
 // satisfies nothing — byterange.Parse answers ([], true), which the edge reads
 // as its empty 416 (w6/213, w6/215; the edgecache sibling pins Content-Range
 // bytes */0) — but ServeContent answers any Range on an empty body with 200,
-// so fileResponseWriter answers the 416. Ignored forms still answer as the
-// plain GET, as does any Range on a compressible file's identity body, which
+// so fileResponseWriter answers the 416. Ignored forms, a suffix among them
+// (w8-routine/596), still answer as the plain GET, as does any Range on a compressible file's identity body, which
 // takes no ranges at any size (ADR029 § Range). By GET and HEAD alike.
 func TestARangeOnAnEmptyFileIsRefused(t *testing.T) {
 	h, _ := newTestHandler(t, Site{}, map[string]Object{
 		key("empty.png"): {Body: []byte{}, ContentType: "image/png"},
 		key("empty.txt"): {Body: []byte{}, ContentType: "text/plain"},
 	})
-	refused := []string{"bytes=0-", "bytes=0-0", "bytes=-3", "bytes=5-", "bytes="}
-	ignored := []string{"items=0-9", "bytes=0-9,", "bytes=0 - 9"}
+	refused := []string{"bytes=0-", "bytes=0-0", "bytes=-0", "bytes=5-", "bytes="}
+	ignored := []string{"items=0-9", "bytes=0-9,", "bytes=0 - 9", "bytes=-3"}
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		for _, path := range []string{"/empty.png", "/empty.txt"} {
 			plain := doWith(h, method, path, nil)
