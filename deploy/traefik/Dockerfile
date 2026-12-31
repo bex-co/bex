@@ -438,6 +438,11 @@
 # is, and in capitals as Cloudflare spells a field it adds, the Vary of an
 # external rewrite's answer whose destination sent none (w8-routine/597).
 #
+# patches/0056-net-http-write-a-location-that-names-no-path-from-the-root-ahead-of-the-others-over-http-2-as-render-s-edge-does.patch
+# writes one Location of an HTTP/2 answer right after date, content-type and
+# content-length, ahead of the origin's other fields, as Render's edge does: the
+# last that does not start with a slash (w8-routine/599).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

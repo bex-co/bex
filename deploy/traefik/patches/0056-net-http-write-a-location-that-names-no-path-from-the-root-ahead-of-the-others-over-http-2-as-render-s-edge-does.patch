@@ -1,0 +1,300 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 23:43:34 -0800
+Subject: [PATCH] net/http: write a Location that names no path from the root
+ ahead of the others over HTTP/2, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Over HTTP/2 Render's edge writes one Location of an answer right after
+date, content-type and content-length, ahead of the fields it passes on:
+the last that does not start with a slash, a relative path ("x", "?a=1")
+as much as a URL. Where that one is empty none leads, and every other
+stands by name, as each does over HTTP/1.1. It is nginx's rule for an
+upstream's answer (ngx_http_upstream_rewrite_location,
+ngx_http_v2_header_filter). Read on go-httpbin.onrender.com in 132 shapes
+over HTTP/2, twice each: 34 values, one to three Locations, six methods,
+statuses 200 to 308, four Accept-Encodings, beside an ETag and Accept-Ranges
+(2026-12-31, bex w8-routine/599, docs/render-artifacts/edge-headers.md
+§ A Location over HTTP/2).
+
+EdgeOrder learns from EdgeAsk which server writes the answer and moves
+that value (edgeLeadingLocation), for an answer whose origin lists its
+order too. An answer whose Handler lists its order (EdgeOrderKey) keeps
+it.
+---
+ src/net/http/edgeorder_test.go                |  10 +-
+ src/net/http/internal/http2/edgeorder.go      |   5 +-
+ src/net/http/internal/http2/edgeorder_test.go | 105 +++++++++++++++++-
+ src/net/http/internal/httpcommon/edgeorder.go |  37 +++++-
+ 4 files changed, 152 insertions(+), 5 deletions(-)
+
+diff --git a/src/net/http/edgeorder_test.go b/src/net/http/edgeorder_test.go
+index ab4dc883..7b5239c7 100644
+--- a/src/net/http/edgeorder_test.go
++++ b/src/net/http/edgeorder_test.go
+@@ -66,7 +66,9 @@ import (
+ // Cloudflare encodes reads the ETag it weakened after the app's fields, ahead of
+ // cf-cache-status, which reads in the Accept-Ranges' place; and where the app
+ // named no length, that ETag in the Accept-Ranges' place, or with none after
+-// cf-cache-status (bex w8-routine/568).
++// cf-cache-status (bex w8-routine/568). A Location stands by name, whatever it
++// names, where one that names no path from the root leads over HTTP/2 (bex
++// w8-routine/599).
+ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 	l := edgeReadListeners[0]
+ 	addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
+@@ -269,6 +271,10 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			case "/static/absent":
+ 				h["Edge Origin Order"] = []string{"X-Absent"}
+ 			}
++		// go-httpbin's /response-headers with a Location.
++		case "/located":
++			h.Set("Content-Type", "image/png")
++			h.Set("Location", "https://example.com/a")
+ 		case "/static/redirect":
+ 			h.Set("Rndr-Id", "0123abcd-4567-89ab")
+ 			h.Set("Vary", "Accept-Encoding")
+@@ -505,6 +511,8 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "X-Render-Origin-Server", "last-modified", "Rndr-Id", "Server", "X-A", "cf-cache-status", "CF-RAY"}},
+ 		{"an origin's list with names that are not field names", "GET /static/bad-list HTTP/1.1",
+ 			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Accept-Ranges", "cf-cache-status", "etag", "rndr-id", "Server", "vary", "x-content-type-options", "x-extra", "CF-RAY"}},
++		{"an absolute Location", "GET /located HTTP/1.1",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("location"), sorted, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
+ 		// With no mark, or one naming a field the answer lacks, the origin's
+ 		// list is a field like any other, and the answer reads as an app's.
+ 		{"an origin's list with no mark", "GET /static/unmarked HTTP/1.1",
+diff --git a/src/net/http/internal/http2/edgeorder.go b/src/net/http/internal/http2/edgeorder.go
+index 28704140..6f4ef863 100644
+--- a/src/net/http/internal/http2/edgeorder.go
++++ b/src/net/http/internal/http2/edgeorder.go
+@@ -18,7 +18,8 @@ import (
+ // first, then the origin's fields by name, and cf-cache-status and cf-ray
+ // last, as encodeHeaders encodes each field. The fields Render's edge adds to
+ // an answer it decodes sit elsewhere over HTTP/2 than over HTTP/1.1
+-// (httpcommon.EdgeCoding). An answer whose origin lists its order
++// (httpcommon.EdgeCoding), and so does a Location that names no path from the
++// root (httpcommon.EdgeAsk.HTTP2, bex w8-routine/599). An answer whose origin lists its order
+ // (httpcommon.EdgeOriginOrder) gets it, as over HTTP/1.1, less the field
+ // that lists it (bex w8-routine/537).
+ func encodeEdgeHeaders(enc *hpack.Encoder, w *writeResHeaders) {
+@@ -37,7 +38,7 @@ func encodeEdgeHeaders(enc *hpack.Encoder, w *writeResHeaders) {
+ 	add("Date", w.date)
+ 	add("Content-Type", w.contentType)
+ 	add("Content-Length", w.contentLength)
+-	for _, f := range httpcommon.EdgeOrder(fields, w.h[httpcommon.EdgeOrderKey], origin, httpcommon.EdgeAsk{}, w.edgeTranscoded, w.edgePlaces) {
++	for _, f := range httpcommon.EdgeOrder(fields, w.h[httpcommon.EdgeOrderKey], origin, httpcommon.EdgeAsk{HTTP2: true}, w.edgeTranscoded, w.edgePlaces) {
+ 		k, _ := httpcommon.LowerHeader(f.Key)
+ 		isTE := k == "transfer-encoding"
+ 		for _, v := range f.Values {
+diff --git a/src/net/http/internal/http2/edgeorder_test.go b/src/net/http/internal/http2/edgeorder_test.go
+index 3088fd26..71d79521 100644
+--- a/src/net/http/internal/http2/edgeorder_test.go
++++ b/src/net/http/internal/http2/edgeorder_test.go
+@@ -8,6 +8,7 @@ import (
+ 	"io"
+ 	"net/http"
+ 	"slices"
++	"strconv"
+ 	"strings"
+ 	"testing"
+ 	"testing/synctest"
+@@ -58,7 +59,9 @@ import (
+ // encodes reads its cf-cache-status after the app's fields, but in the
+ // Accept-Ranges' place where Cloudflare dropped the ETag too and the app named a
+ // length, and the ETag it weakened ahead of that, or in the Accept-Ranges' place
+-// where the app named none (bex w8-routine/568).
++// where the app named none (bex w8-routine/568). A Location that does not start
++// with a slash leads the origin's fields, whoever lists them (bex
++// w8-routine/599).
+ func TestServerWritesHeaderInRenderOrder(t *testing.T) {
+ 	synctest.Test(t, testServerWritesHeaderInRenderOrder)
+ }
+@@ -227,6 +230,22 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			h.Set("X-Bex-Edge-Order", "Location, Rndr-Id, Vary, Cf-Cache-Status, Server")
+ 			w.WriteHeader(http.StatusMovedPermanently)
+ 			return
++		// An external rewrite's answer, whose destination redirects.
++		case "/static/relayed":
++			h.Set("Rndr-Id", "0123abcd-4567-89ab")
++			h.Set("Cache-Control", "no-store")
++			h["Location"] = r.URL.Query()["location"]
++			h["Edge Origin Order"] = []string{"X-Bex-Edge-Order"}
++			h.Set("X-Bex-Edge-Order", "Cache-Control, Location, Rndr-Id, Server, Cf-Cache-Status")
++			w.WriteHeader(http.StatusFound)
++			return
++		// go-httpbin's /response-headers with a Location or more.
++		case "/located":
++			h.Set("Content-Type", "application/json")
++			h.Set("Vary", "Accept-Encoding")
++			h["Edge Decoded"] = []string{"1"}
++			h.Set("Content-Location", "https://example.com/a")
++			h["Location"] = r.URL.Query()["location"]
+ 		}
+ 		if r.Method == "HEAD" {
+ 			return
+@@ -399,6 +418,17 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			[]string{":status", "date", "content-type", "content-length", "cache-control", "age", "etag", "rndr-id", "server", "vary", "x-content-type-options", "cf-cache-status", "cf-ray"}},
+ 		{"a site's own answer the origin lists", "GET", "/static/redirect", "",
+ 			[]string{":status", "date", "content-type", "content-length", "location", "rndr-id", "vary", "cf-cache-status", "server", "cf-ray"}},
++		// An external rewrite's answer (2026-12-31, bex w8-routine/597).
++		{"a rewritten answer's absolute Location", "GET", "/static/relayed?location=https://example.com/a", "",
++			[]string{":status", "date", "content-length", "location", "cache-control", "rndr-id", "server", "cf-cache-status", "cf-ray"}},
++		{"a rewritten answer's Location of a path", "GET", "/static/relayed?location=/a", "",
++			[]string{":status", "date", "content-length", "cache-control", "location", "rndr-id", "server", "cf-cache-status", "cf-ray"}},
++		// go-httpbin's /response-headers (captured 2026-12-31, bex
++		// w8-routine/599): a Content-Location stands by name.
++		{"an absolute Location", "GET", "/located?location=https://example.com/a", "",
++			slices.Concat(sized, []string{"location"}, app("content-location"), cookies, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "cf-ray"})},
++		{"a POST's absolute Location", "POST", "/located?location=https://example.com/a", "",
++			slices.Concat(sized, []string{"location"}, app("cf-cache-status", "content-location"), cookies, []string{"vary", "x-render-origin-server", "x-zeta", "cf-ray"})},
+ 		// With no mark the origin's list is a field like any other.
+ 		{"an origin's list with no mark", "GET", "/static/unmarked", "",
+ 			[]string{":status", "date", "content-type", "content-length", "age", "cache-control", "etag", "rndr-id", "server", "vary", "x-bex-edge-order", "x-content-type-options", "cf-cache-status", "cf-ray"}},
+@@ -447,3 +477,76 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 		}
+ 	}
+ }
++
++// Of an HTTP/2 answer's Location values the last that does not start with a
++// slash leads its origin's fields, unless it is empty, and each other stands by
++// name, in its order (go-httpbin.onrender.com's /response-headers, captured
++// with curl --http2 2026-12-31, bex w8-routine/599).
++func TestServerLeadsWithALocation(t *testing.T) { synctest.Test(t, testServerLeadsWithALocation) }
++func testServerLeadsWithALocation(t *testing.T) {
++	const abs, abs2 = "https://example.com/a", "http://b/"
++	rows := []struct{ sent, lead, named []string }{
++		{[]string{abs}, []string{abs}, nil},
++		{[]string{"HTTPS://EXAMPLE.com"}, []string{"HTTPS://EXAMPLE.com"}, nil},
++		{[]string{"mailto:a@b.c"}, []string{"mailto:a@b.c"}, nil},
++		{[]string{"x"}, []string{"x"}, nil}, // a relative path
++		{[]string{"?u=/x"}, []string{"?u=/x"}, nil},
++		{[]string{"#x"}, []string{"#x"}, nil},
++		{[]string{"/x"}, nil, []string{"/x"}},
++		{[]string{"//x/y"}, nil, []string{"//x/y"}},
++		{[]string{"/x?u=https://x"}, nil, []string{"/x?u=https://x"}},
++		{[]string{""}, nil, []string{""}},
++		{[]string{abs, "/p"}, []string{abs}, []string{"/p"}},
++		{[]string{"/p", abs}, []string{abs}, []string{"/p"}},
++		{[]string{"/p", abs, "/q"}, []string{abs}, []string{"/p", "/q"}},
++		{[]string{abs, abs2}, []string{abs2}, []string{abs}},
++		{[]string{abs, "/p", abs2}, []string{abs2}, []string{abs, "/p"}},
++		{[]string{abs, ""}, nil, []string{abs, ""}},
++		{[]string{"", abs}, []string{abs}, []string{""}},
++		{[]string{"/p", "/q"}, nil, []string{"/p", "/q"}},
++	}
++	sent := make([][]string, len(rows)) // each row's values once the answer is written
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		i, _ := strconv.Atoi(r.URL.Path[1:])
++		sent[i] = slices.Clone(rows[i].sent)
++		h := w.Header()
++		h.Set("A-Alpha", "2")
++		h.Set("Rndr-Id", "0123abcd-4567-89ab")
++		h["Location"] = sent[i]
++		w.WriteHeader(http.StatusFound)
++	})
++	st.greet()
++	for i, row := range rows {
++		id := uint32(2*i + 1)
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeader(":path", "/"+strconv.Itoa(i)),
++			EndStream:     true,
++			EndHeaders:    true,
++		})
++		hf, ok := st.readFrame().(*HeadersFrame)
++		if !ok || hf.StreamID != id {
++			t.Fatalf("%q: no HEADERS frame of stream %d", row.sent, id)
++		}
++		var got []string
++		st.dec.SetEmitFunc(func(f hpack.HeaderField) {
++			switch f.Name {
++			case ":status", "date", "content-length":
++			case "location":
++				got = append(got, f.Value)
++			default:
++				got = append(got, f.Name)
++			}
++		})
++		if _, err := st.dec.Write(hf.HeaderBlockFragment()); err != nil {
++			t.Fatalf("%q: hpack decoding error: %v", row.sent, err)
++		}
++		st.dec.SetEmitFunc(nil)
++		if want := slices.Concat(row.lead, []string{"a-alpha"}, row.named, []string{"rndr-id"}); !slices.Equal(got, want) {
++			t.Errorf("Location %q:\n got %q\nwant %q", row.sent, got, want)
++		}
++		if !slices.Equal(sent[i], row.sent) {
++			t.Errorf("Location %q: the Handler's values read %q after the answer", row.sent, sent[i])
++		}
++	}
++}
+diff --git a/src/net/http/internal/httpcommon/edgeorder.go b/src/net/http/internal/httpcommon/edgeorder.go
+index 8a32e689..b08e8eb1 100644
+--- a/src/net/http/internal/httpcommon/edgeorder.go
++++ b/src/net/http/internal/httpcommon/edgeorder.go
+@@ -130,6 +130,9 @@ type EdgeAsk struct {
+ 	// edge's own, written after its cf-cache-status, unless the app sent one
+ 	// (the same).
+ 	WebSocket bool
++	// HTTP2: over HTTP/2, where one Location leads the origin's fields
++	// (edgeLeadingLocation).
++	HTTP2 bool
+ }
+ 
+ // An EdgeField is a header field of an answer: its key, or the name to write
+@@ -145,6 +148,27 @@ type EdgeField struct {
+ // An HTTP/2 answer has no Transfer-Encoding or Connection.
+ var edgeLead = [...]string{"Date", "Content-Type", "Content-Length", "Transfer-Encoding", "Connection"}
+ 
++// edgeLeadingLocation returns which of an answer's Location values vv Render's
++// edge writes right after edgeLead over HTTP/2: the last that does not start
++// with a slash, a relative path among them, or -1 where there is none or that
++// one is empty. It writes every other by name, and over HTTP/1.1 every one, as
++// nginx does with an upstream's answer (ngx_http_upstream_rewrite_location keeps
++// that Location apart, and ngx_http_v2_header_filter writes it ahead of the
++// fields it passes on; go-httpbin.onrender.com, 132 shapes, 2026-12-31, bex
++// w8-routine/599, docs/render-artifacts/edge-headers.md § A Location over
++// HTTP/2).
++func edgeLeadingLocation(vv []string) int {
++	for i, v := range slices.Backward(vv) {
++		if v == "" {
++			return -1
++		}
++		if v[0] != '/' {
++			return i
++		}
++	}
++	return -1
++}
++
+ // edgeSpelling is how Render's hosts spell a field wherever they write it,
+ // in place of Go's canonical key: Cloudflare's own as Cloudflare spells them,
+ // and vary in lower case, as Render's proxy sends an app's Vary and
+@@ -401,7 +425,9 @@ func edgePlaces(h map[string][]string, method string, http2, upgrade, own bool)
+ // last, Cloudflare's own. The other fields Cloudflare adds to it sit among
+ // the origin's where places names one, and follow them where it names none.
+ // Any other answer, Cloudflare's or Render's own, ends with
+-// cf-cache-status and Server. CF-RAY ends every one.
++// cf-cache-status and Server. CF-RAY ends every one. Over HTTP/2 a Location
++// that names no path from the root comes right after the fields of edgeLead,
++// whoever lists the origin's (edgeLeadingLocation).
+ //
+ // An answer Render's origin sent, which carries one of edgeOriginKeys and
+ // whose Handler lists no order, reads its fields' names in lower case, as
+@@ -459,6 +485,15 @@ func EdgeOrder(fields []EdgeField, order, origin []string, ask EdgeAsk, transcod
+ 		for _, key := range edgeLead {
+ 			add(key, take(key))
+ 		}
++		if ask.HTTP2 {
++			if i := slices.IndexFunc(fields, func(f EdgeField) bool { return f.Key == "Location" }); i >= 0 {
++				vv := fields[i].Values
++				if lead := edgeLeadingLocation(vv); lead >= 0 {
++					add("Location", vv[lead:lead+1])
++					fields[i].Values = slices.Concat(vv[:lead], vv[lead+1:]) // nil when none is left
++				}
++			}
++		}
+ 		passedOn := slices.ContainsFunc(fields, func(f EdgeField) bool { return f.Key == "Rndr-Id" })
+ 		keys := edgeLastFields
+ 		switch {
