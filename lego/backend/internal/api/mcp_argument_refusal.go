@@ -277,6 +277,11 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboard
 		if !ok {
 			return "", false
 		}
+		if tool == "get_service" {
+			// RequireString's words too, null included (w37/105). A call that
+			// names its workspace met the gate's first (mcpMistypedResource).
+			return fmt.Sprintf("argument %q is not a string", arg), true
+		}
 		return renderParameterError(tool, arg, fmt.Sprintf("parameter %s is not of expected type: %s", arg, goType)), true
 	case sub == "/items" && keyword == "type" && want.Type == "array":
 		if tool == "get_metrics" && arg == "metricTypes" {

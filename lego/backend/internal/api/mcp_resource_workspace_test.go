@@ -249,21 +249,24 @@ func TestMCPResourceCheckRunsBeforeTheNamedWorkspaceLookup(t *testing.T) {
 }
 
 // Only the first of Render's arguments a call carries is checked, in Render's
-// order, and a refused call never reaches the tool.
+// order, one that is no string by its type (w37/105), and a refused call never
+// reaches the tool.
 func TestMCPResourceCheckReadsTheFirstArgumentOnly(t *testing.T) {
 	_, cl, first, second := resourceWorkspaceServer(t)
 	base := &core.Base{Client: cl, Namespace: "default", Workspace: twoWorkspaceResolverFor(first.ID, second.ID)}
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "person", Method: "session", Human: true})
+	elsewhere := renderResourceWorkspace(second.ID, first.ID)
 	for _, c := range []struct {
-		args    string
-		refused bool
+		args string
+		want string // "" runs the tool
 	}{
-		{`{"serviceId":"first-web","postgresId":"` + secondPostgresID + `"}`, false},
-		{`{"postgresId":"` + secondPostgresID + `","serviceId":"` + firstServiceID + `"}`, false},
-		{`{"keyValueId":"` + secondKeyValueID + `","resourceId":"` + firstServiceID + `"}`, true},
-		{`{"resourceId":"` + secondServiceID + `"}`, true},
-		{`{"resource":["` + secondServiceID + `"]}`, false},
-		{`{"serviceId":42}`, false},
+		{`{"serviceId":"first-web","postgresId":"` + secondPostgresID + `"}`, ""},
+		{`{"postgresId":"` + secondPostgresID + `","serviceId":"` + firstServiceID + `"}`, ""},
+		{`{"keyValueId":"` + secondKeyValueID + `","resourceId":"` + firstServiceID + `"}`, elsewhere},
+		{`{"resourceId":"` + secondServiceID + `"}`, elsewhere},
+		{`{"resource":["` + secondServiceID + `"]}`, ""},
+		{`{"serviceId":42,"resourceId":"` + secondServiceID + `"}`, "parameter serviceId is not of expected type: string"},
+		{`{"serviceId":"first-web","resourceId":42}`, ""},
 	} {
 		ran := false
 		next := func(context.Context, string, mcp.Request) (mcp.Result, error) {
@@ -277,9 +280,8 @@ func TestMCPResourceCheckReadsTheFirstArgumentOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, _ := result.(*mcp.CallToolResult)
-		refused := res != nil && res.IsError && strings.HasPrefix(mcpText(res), "resource belongs to workspace "+second.ID)
-		if refused != c.refused || ran == c.refused {
-			t.Errorf("%s: refused=%t ran=%t (%q), want refused=%t", c.args, refused, ran, mcpText(res), c.refused)
+		if got := mcpText(res); got != c.want || res.IsError == ran || ran != (c.want == "") {
+			t.Errorf("%s: error=%t ran=%t %q, want %q", c.args, res.IsError, ran, got, c.want)
 		}
 	}
 }

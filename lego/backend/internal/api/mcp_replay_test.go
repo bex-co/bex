@@ -65,15 +65,16 @@ const renderMCPGoVersion = "v1.4.0"
 // need as Render's handlers do (render-mcp-server 7466ded): mcp-go's
 // RequireString (pkg/service/tools.go) and validate.RequiredToolParam
 // (pkg/deploy/tools.go), each through GetArguments. With noWorkspace, every
-// tool but list_workspaces answers Render's config.ErrNoWorkspace instead, as
-// a workspace-scoped tool of Render's answers a caller in several workspaces
-// who names none (pkg/workspace/tools.go withSoleWorkspace).
+// tool but list_workspaces and get_service, which read none, answers Render's
+// config.ErrNoWorkspace instead, as a workspace-scoped tool of Render's
+// answers a caller in several workspaces who names none
+// (pkg/workspace/tools.go withSoleWorkspace).
 func mcpGoReplayServer(instructions string, tools []string, noWorkspace bool) http.Handler {
 	s := mcpgoserver.NewMCPServer("render-mcp-server", "dev",
 		mcpgoserver.WithInstructions(instructions), mcpgoserver.WithHooks(new(mcpgoserver.Hooks)))
 	for _, name := range tools {
 		s.AddTool(mcpgo.NewTool(name), func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			if noWorkspace && name != "list_workspaces" {
+			if noWorkspace && name != "list_workspaces" && name != "get_service" {
 				return mcpgo.NewToolResultError(renderNoWorkspace), nil
 			}
 			switch name {
@@ -542,6 +543,16 @@ func mcpReplayRows() []mcpReplayRow {
 		add("tools/call "+tool+" arguments \"x\" and an odd id", strings.Replace(call(`{"name":"`+tool+`","arguments":"x"}`), `"id":1`, `"id":{"x":[1.50]}`, 1))
 		for i := range rows[start:] {
 			rows[start+i].words = true
+		}
+	}
+	// A serviceId that is no string, to get_service in words, from a caller
+	// whose workspace is known and from one with several: mcp-go's
+	// RequireString refuses it, null included (w37/105).
+	for _, several := range []bool{false, true} {
+		for _, id := range []string{`null`, `7`, `1.5`, `true`, `[]`, `["srv-x"]`, `{}`, `"srv-x","serviceId":7`} {
+			params := `{"name":"get_service","arguments":{"serviceId":` + id + `}}`
+			add(fmt.Sprintf("tools/call several=%t %s", several, params), call(params))
+			rows[len(rows)-1].words, rows[len(rows)-1].several = true, several
 		}
 	}
 	// The params Devin's server refuses or reads (devinCallParams, w37/085),

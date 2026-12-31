@@ -284,6 +284,80 @@ func TestMCPWorkspaceFreeToolsServeACallerWithSeveral(t *testing.T) {
 	}
 }
 
+// get_service's handler refuses a serviceId that is no string in mcp-go's
+// words, with no workspace, a sole one or a selected one. A call that names
+// its workspaceId meets the resolver's sentence first
+// (TestMCPNamedWorkspaceReadsTheResourceIDFirst); a serviceId left out is the
+// handler's to refuse either way (w37/105).
+func TestMCPGetServiceRefusesAMistypedIDWhereRenderReadsIt(t *testing.T) {
+	srv, _, first, _ := soleWorkspaceServer(t)
+	person := core.Identity{Subject: "person", Method: "session", Human: true}
+	selected := mcpSelectingSession(t, srv, person)
+	if failed, got := callResult(t, selected, "select_workspace", map[string]any{"ownerID": first.ID}); failed {
+		t.Fatalf("select_workspace: %s", got)
+	}
+	const missing = `required argument "serviceId" not found`
+	for name, cs := range map[string]*mcp.ClientSession{
+		"several workspaces": mcpSelectingSession(t, srv, person),
+		"sole workspace":     mcpSelectingSession(t, srv, core.Identity{Subject: "solo", Method: "session", Human: true}),
+		"selected workspace": selected,
+	} {
+		for _, id := range []any{nil, 7, true, []any{firstServiceID}} {
+			for _, tc := range []struct {
+				args map[string]any
+				want string
+			}{
+				{map[string]any{"serviceId": id}, `argument "serviceId" is not a string`},
+				{map[string]any{"serviceId": id, "workspaceId": first.ID}, "parameter serviceId is not of expected type: string"},
+			} {
+				if failed, got := callResult(t, cs, "get_service", tc.args); !failed || got != tc.want {
+					t.Errorf("%s: get_service %v = error=%t %q, want %q", name, tc.args, failed, got, tc.want)
+				}
+			}
+		}
+		for _, args := range []map[string]any{{}, {"workspaceId": first.ID}} {
+			if failed, got := callResult(t, cs, "get_service", args); !failed || got != missing {
+				t.Errorf("%s: get_service %v = error=%t %q, want %q", name, args, failed, got, missing)
+			}
+		}
+	}
+}
+
+// A call that names its workspaceId has its resource id read by Render's
+// resolver, through pkg/validate, to look the owner up (render-mcp-server
+// 7466ded, pkg/workspace/tools.go resourceOwner, run in-process 2026-12-30):
+// one that is no string answers before the workspace's own lookup, before
+// another argument the tool would refuse and without get_metrics' lead
+// (w37/105). A tool of bex's own keeps its schema's refusal.
+func TestMCPNamedWorkspaceReadsTheResourceIDFirst(t *testing.T) {
+	srv, _, first, _ := soleWorkspaceServer(t)
+	cs := mcpSelectingSession(t, srv, core.Identity{Subject: "person", Method: "session", Human: true})
+	for _, workspaceID := range []string{first.ID, "tea-d0000000000000000000"} {
+		for _, tc := range []struct {
+			tool, arg string
+			args      map[string]any
+		}{
+			{"get_service", "serviceId", map[string]any{"serviceId": 7}},
+			{"trigger_deploy", "serviceId", map[string]any{"serviceId": nil, "clearCache": 7}},
+			{"list_deploys", "serviceId", map[string]any{"serviceId": 7, "limit": "x"}},
+			{"get_postgres", "postgresId", map[string]any{"postgresId": 7}},
+			{"get_key_value", "keyValueId", map[string]any{"keyValueId": 7}},
+			{"get_blueprint", "blueprintId", map[string]any{"blueprintId": 7}},
+			{"get_metrics", "resourceId", map[string]any{"resourceId": 7}},
+		} {
+			tc.args["workspaceId"] = workspaceID
+			want := "parameter " + tc.arg + " is not of expected type: string"
+			if failed, got := callResult(t, cs, tc.tool, tc.args); !failed || got != want {
+				t.Errorf("%s %v = error=%t %q, want %q", tc.tool, tc.args, failed, got, want)
+			}
+		}
+	}
+	want := `validating "arguments": validating root: validating /properties/serviceId: type: the value has type "integer", want "string"`
+	if failed, got := callResult(t, cs, "list_env_vars", map[string]any{"serviceId": 7, "workspaceId": first.ID}); !failed || got != want {
+		t.Errorf("list_env_vars = error=%t %q, want %q", failed, got, want)
+	}
+}
+
 func TestMCPSoleWorkspaceCallerIsServed(t *testing.T) {
 	srv, _, first, _ := soleWorkspaceServer(t)
 	for _, id := range []core.Identity{

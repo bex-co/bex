@@ -54,10 +54,14 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"mistyped", "create_blueprint", map[string]any{"repoUrl": 1}, "parameter repoUrl is not of expected type: string"},
 		{"off-enum", "create_blueprint", map[string]any{"repoUrl": repo, "existingResources": "keep"}, "existingResources must be adopt or create_new"},
 		{"mistyped bool", "create_blueprint", map[string]any{"repoUrl": repo, "autoSync": "yes"}, "parameter autoSync is not of expected type: bool"},
-		{"null", "get_service", map[string]any{"serviceId": nil}, "parameter serviceId is not of expected type: string"},
-		// get_service's handler reads serviceId with mcp-go's RequireString
-		// (pkg/service/tools.go), once ScopeTools has read it with pkg/validate.
+		{"null", "trigger_deploy", map[string]any{"serviceId": nil}, "parameter serviceId is not of expected type: string"},
+		// get_service's handler, alone in Render's server, reads its argument
+		// with mcp-go's RequireString (pkg/service/tools.go), which refuses a
+		// null as any other value that is no string (w37/105).
 		{"missing", "get_service", map[string]any{}, `required argument "serviceId" not found`},
+		{"null", "get_service", map[string]any{"serviceId": nil}, `argument "serviceId" is not a string`},
+		{"number", "get_service", map[string]any{"serviceId": 7}, `argument "serviceId" is not a string`},
+		{"object", "get_service", map[string]any{"serviceId": map[string]any{"id": "srv-x"}}, `argument "serviceId" is not a string`},
 		// A JSON number is a float64 to mcp-go, and a bex union type still
 		// refuses what Render's reader refuses.
 		{"number as string", "list_deploys", map[string]any{"serviceId": "web", "limit": "5"}, "parameter limit is not of expected type: float64"},

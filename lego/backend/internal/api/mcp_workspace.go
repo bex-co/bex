@@ -737,11 +737,41 @@ func (o mcpWorkspaceGate) requireCallResource(ctx context.Context, tool string, 
 	if !named && tool == "get_metrics" {
 		return nil
 	}
+	if named {
+		if err := mcpMistypedResource(tool, arguments); err != nil {
+			return err
+		}
+	}
 	err := o.requireNamedResource(ctx, arguments, workspaceID, tool == "get_metrics")
 	if err != nil && !named && tool == "update_blueprint" {
 		return apps.BlueprintNotRetrieved(err)
 	}
 	return err
+}
+
+// mcpMistypedResource refuses a call of a tool Render serves that names its
+// workspace and whose resource id is no string. Render's Resolve reads the id
+// through pkg/validate to look its owner up (pkg/workspace/tools.go
+// resourceOwner at 7466ded), so its sentence comes before the workspace's own
+// lookup and whatever the tool's handler would say, get_service's
+// RequireString and get_metrics' lead included (w37/105). A tool of bex's own
+// keeps its schema's refusal.
+func mcpMistypedResource(tool string, arguments json.RawMessage) error {
+	pin, err := renderMCPPin()
+	if err != nil {
+		return nil
+	}
+	var args map[string]json.RawMessage
+	if _, ok := pin.Tool(tool); !ok || json.Unmarshal(arguments, &args) != nil {
+		return nil
+	}
+	for _, arg := range mcpResourceArguments {
+		if raw, ok := args[arg]; ok {
+			_, err := decodeMCPStringParam(raw, arg)
+			return err
+		}
+	}
+	return nil
 }
 
 // mcpSelectionReadsByID reports whether a call that runs in the session's
