@@ -327,6 +327,7 @@ var accountDeletionDispositions = map[string]string{
 	"user_theme_settings.subject":                  "delete: CleanupAccountSubject removes the account's Dashboard and Log Explorer themes (w3/m531)",
 	"mcp_session_workspaces.subject":               "delete: CleanupAccountSubject removes the workspaces the account selected in its MCP sessions, which expire within 24 hours anyway (w37/m946)",
 	"avatar_uploads.subject":                       "delete: CleanupAccountSubject removes the account's open avatar upload slots, which expire within 10 minutes anyway; its avatar (keyed by own- id) goes with them (w1/m648)",
+	"avatar_uploads.oauth_client_id":               "delete: the app whose token asked for the slot goes with the slot, as avatar_uploads.subject",
 	"agent_session_attachments.created_by":         "anonymize: CleanupAccountSubject replaces the uploader; an unbound upload then has no owner and expires within 24 hours",
 	"agent_skills.updated_by":                      "anonymize: CleanupAccountSubject replaces the last editor on surviving workspace skills (ADR099)",
 	"agent_skill_versions.created_by":              "anonymize: CleanupAccountSubject replaces the saver on surviving skill versions (ADR099)",

@@ -204,6 +204,12 @@ func TestAvatarsE2E(t *testing.T) {
 	if code, out := upload(alice, acme.ID, "WORKSPACE", testPNG(t, 3, 3)); code != http.StatusOK {
 		t.Fatalf("workspace PUT = %d %s", code, out)
 	}
+	// So may an app she let write, with her token.
+	app := core.Identity{Subject: alice.Subject, Method: core.MethodOAuth2, Human: true, ClientID: "avatar-app-" + e.stamp,
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite}
+	if code, out := upload(app, acme.ID, "WORKSPACE", testPNG(t, 3, 3)); code != http.StatusOK {
+		t.Fatalf("an app's workspace PUT = %d %s", code, out)
+	}
 
 	// It is its Admins' when the image arrives too: bob, an Admin at the mint
 	// and a developer again at the PUT, is refused.
@@ -222,17 +228,18 @@ func TestAvatarsE2E(t *testing.T) {
 
 	// The workspace's audit log, oldest first: bob's two refusals, alice's
 	// upload, which her URL's maker is named for though the PUT has no session,
-	// and bob's refused PUT. Neither person's URL has a row, nor has any
-	// account avatar.
+	// her app's, which names the app too, and bob's refused PUT. No URL has a
+	// row, nor has any account avatar.
 	wantLog := []string{
 		"avatars.PresignedUpload denied " + bob.Email,
 		"avatars.DeleteAvatar denied " + bob.Email,
 		"avatars.UploadAvatar success " + alice.Email,
+		"avatars.UploadAvatar success " + alice.Email + " with " + app.ClientID + " bex.read bex.write",
 		"avatars.UploadAvatar denied " + bob.Email,
 	}
 	checkLog := func() {
 		t.Helper()
-		rows, _ := e.ok(alice, fmt.Sprintf(`{ auditLogs(ownerId: %q, direction: "forward", limit: 100) { action status actorEmail actorMethod resource sourceIp } }`, acme.ID))["auditLogs"].([]any)
+		rows, _ := e.ok(alice, fmt.Sprintf(`{ auditLogs(ownerId: %q, direction: "forward", limit: 100) { action status actorEmail actorMethod oauthClientId oauthScopes resource sourceIp } }`, acme.ID))["auditLogs"].([]any)
 		var got []string
 		for _, r := range rows {
 			row, _ := r.(map[string]any)
@@ -241,9 +248,13 @@ func TestAvatarsE2E(t *testing.T) {
 				continue
 			}
 			email, _ := row["actorEmail"].(string)
-			got = append(got, strings.TrimSpace(fmt.Sprintf("%s %s %s", action, row["status"], email)))
-			if row["resource"] != core.WorkspaceObject(acme.ID) || row["actorMethod"] != core.MethodSession {
-				t.Errorf("row = %v, want the workspace's, by a person", row)
+			line, method := strings.TrimSpace(fmt.Sprintf("%s %s %s", action, row["status"], email)), core.MethodSession
+			if client, _ := row["oauthClientId"].(string); client != "" {
+				line, method = line+" with "+client+" "+strings.Trim(fmt.Sprint(row["oauthScopes"]), "[]"), core.MethodOAuth2
+			}
+			got = append(got, line)
+			if row["resource"] != core.WorkspaceObject(acme.ID) || row["actorMethod"] != method {
+				t.Errorf("row = %v, want the workspace's, by %s", row, method)
 			}
 			if action == avatars.AuditVerbUploadAvatar && (row["sourceIp"] == "192.0.2.1") != (email != "") {
 				t.Errorf("row = %v, want the address the image came from beside its maker, and no other", row)
@@ -257,6 +268,7 @@ func TestAvatarsE2E(t *testing.T) {
 			AuditLog struct {
 				Event, Status string
 				Actor         struct{ Type, Email string }
+				Metadata      map[string]string
 			}
 		}
 		if err := json.Unmarshal(raw, &page); status != http.StatusOK || err != nil {
@@ -265,9 +277,13 @@ func TestAvatarsE2E(t *testing.T) {
 		got = nil
 		for _, r := range page {
 			if l := r.AuditLog; strings.HasPrefix(l.Event, "avatars.") {
-				got = append(got, strings.TrimSpace(l.Event+" "+strings.Replace(l.Status, "error", "denied", 1)+" "+l.Actor.Email))
-				if l.Actor.Type != "user" {
-					t.Errorf("REST row = %+v, want a user's", l)
+				line, actor := strings.TrimSpace(l.Event+" "+strings.Replace(l.Status, "error", "denied", 1)+" "+l.Actor.Email), "user"
+				if client := l.Metadata["oauthClientId"]; client != "" {
+					line, actor = line+" with "+client+" "+l.Metadata["oauthScopes"], "rest_api"
+				}
+				got = append(got, line)
+				if l.Actor.Type != actor {
+					t.Errorf("REST row = %+v, want a %s's", l, actor)
 				}
 			}
 		}

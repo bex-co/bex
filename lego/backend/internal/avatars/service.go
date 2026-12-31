@@ -164,9 +164,15 @@ func (s *Service) PresignedUpload(ctx context.Context, ownerID, avatarType strin
 	if err != nil {
 		return PresignedUpload{}, err
 	}
-	if err := s.Store.CreateAvatarUpload(ctx, store.AvatarUpload{
+	caller, _ := core.IdentityFrom(ctx)
+	slot := store.AvatarUpload{
 		TokenHash: hash, Owner: owner, SizeBytes: sizeBytes, Subject: subject, ExpiresAt: s.Base.Now().Add(UploadTTL),
-	}); err != nil {
+		Method: caller.CallerMethod(),
+	}
+	if caller.Human { // an API key is its own client, not an app acting for a person
+		slot.OAuthClientID, slot.OAuthAudience, slot.OAuthScopes = caller.ClientID, caller.AcceptedAudience, caller.CanonicalScopes
+	}
+	if err := s.Store.CreateAvatarUpload(ctx, slot); err != nil {
 		return PresignedUpload{}, mapStoreErr(err)
 	}
 	return PresignedUpload{URL: s.url(UploadPath + token), Verb: UploadVerb}, nil

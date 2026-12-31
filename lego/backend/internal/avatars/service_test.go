@@ -26,6 +26,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -354,9 +355,12 @@ func (creatorsDown) APIKeyCreator(context.Context, string) (string, bool, error)
 // set when the image arrives, not only when its URL was made, and a refused
 // upload leaves the image as it was. An API key is held to its creator. The
 // workspace's audit log has one row for the upload or its refusal and none for
-// the URL, naming the URL's maker while they belong to the workspace.
+// the URL, naming the URL's maker while they belong to the workspace, and the
+// app whose token they made it with.
 func TestWorkspaceUploadIsItsAdminsAtThePut(t *testing.T) {
 	key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-a", ClientID: "key-a", Method: core.MethodOAuth2})
+	app := core.WithIdentity(context.Background(), core.Identity{Subject: "identity-a", Method: core.MethodOAuth2, Human: true, ClientID: "app-a",
+		AcceptedAudience: "https://api.bex.test", CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite})
 	nothing := func(*Service, *roles) {}
 	for name, tc := range map[string]struct {
 		maker  context.Context
@@ -367,6 +371,11 @@ func TestWorkspaceUploadIsItsAdminsAtThePut(t *testing.T) {
 		"an Admin":           {person("identity-a"), nothing, http.StatusOK, "identity-a"},
 		"no longer an Admin": {person("identity-a"), func(_ *Service, r *roles) { r.admins["identity-a"] = false }, http.StatusForbidden, "identity-a"},
 		"no longer in the workspace": {person("identity-a"), func(s *Service, r *roles) {
+			r.admins["identity-a"], s.Workspace = false, without{subject: "identity-a"}
+		}, http.StatusForbidden, ""},
+		"an Admin's app":       {app, nothing, http.StatusOK, "identity-a"},
+		"a former Admin's app": {app, func(_ *Service, r *roles) { r.admins["identity-a"] = false }, http.StatusForbidden, "identity-a"},
+		"a former member's app": {app, func(s *Service, r *roles) {
 			r.admins["identity-a"], s.Workspace = false, without{subject: "identity-a"}
 		}, http.StatusForbidden, ""},
 		"an Admin's key":                   {key, nothing, http.StatusOK, "key-a"},
@@ -414,7 +423,40 @@ func TestWorkspaceUploadIsItsAdminsAtThePut(t *testing.T) {
 				ev.Caller != tc.caller || ev.CallerMethod != maker.Method || ev.Relation != core.RelCanManage {
 				t.Fatalf("row = %+v, want %s by %q", ev, outcome, tc.caller)
 			}
+			var token core.AuditEvent
+			if tc.caller != "" {
+				maker.AttachOAuthProvenance(&token)
+			}
+			if ev := log.rows[0]; ev.OAuthClientID != token.OAuthClientID || ev.OAuthAudience != token.OAuthAudience || !slices.Equal(ev.OAuthScopes, token.OAuthScopes) {
+				t.Fatalf("row = %+v, want the app and grant of %+v", ev, token)
+			}
 		})
+	}
+}
+
+// TestUploadToAnOlderReplicasURL: during a rollout an older replica makes URLs
+// that say nothing of how their maker was signed in. The upload is stored, and
+// its row names the maker as their stored identity does.
+func TestUploadToAnOlderReplicasURL(t *testing.T) {
+	st, log := newFakeStore(), &auditLog{}
+	s := newService(st)
+	s.Audit = log
+	s.KeyCreators = coretest.KeyCreators{"key-a": "identity-a"}
+	img := encodePNG(t, 4, 4)
+	for subject, method := range map[string]string{"identity-a": core.MethodSession, "key-a": core.MethodOAuth2} {
+		token, hash, err := newUploadToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.slots[string(hash)] = store.AvatarUpload{TokenHash: hash, Owner: core.WorkspaceAvatar("tea-acme"),
+			SizeBytes: len(img), Subject: subject, ExpiresAt: s.Now().Add(UploadTTL)}
+		log.rows = nil
+		if rec := serve(routes(s), http.MethodPut, UploadPath+token, img); rec.Code != http.StatusOK {
+			t.Fatalf("%s: PUT = %d %s", subject, rec.Code, rec.Body)
+		}
+		if len(log.rows) != 1 || log.rows[0].Caller != subject || log.rows[0].CallerMethod != method {
+			t.Fatalf("%s: rows = %+v, want one by %s", subject, log.rows, method)
+		}
 	}
 }
 

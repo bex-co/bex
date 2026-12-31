@@ -125,8 +125,9 @@ func (s *Service) UploadHandler() http.Handler {
 // avatar now: a workspace's needs can_manage, decided uncached and, for an API
 // key, capped by its creator. An account's depends on no role. HoldsFresh, not
 // AuthorizeFreshOn: the PUT carries no session for the two-factor rule to read.
-// The context it answers carries a workspace upload's maker, whom the upload's
-// audit row names; an account's avatar is in no workspace's log.
+// The context it answers carries a workspace upload's maker as signedIn has
+// them, whom the upload's audit row names; an account's avatar is in no
+// workspace's log.
 func (s *Service) makerMayUpload(ctx context.Context, slot store.AvatarUpload) (context.Context, bool, error) {
 	if slot.Owner.Type != core.AvatarTypeWorkspace {
 		return ctx, true, nil
@@ -135,9 +136,23 @@ func (s *Service) makerMayUpload(ctx context.Context, slot store.AvatarUpload) (
 	if err != nil {
 		return ctx, false, err
 	}
-	ctx = core.WithIdentity(ctx, maker)
-	allowed, err := s.HoldsFresh(ctx, core.RelCanManage, core.WorkspaceObject(slot.Owner.ID))
-	return ctx, allowed, err
+	allowed, err := s.HoldsFresh(core.WithIdentity(ctx, maker), core.RelCanManage, core.WorkspaceObject(slot.Owner.ID))
+	return core.WithIdentity(ctx, signedIn(maker, slot)), allowed, err
+}
+
+// signedIn is maker as they were signed in when they asked for slot's URL, for
+// the upload's audit row alone: what the upload may do is decided as maker,
+// whichever app asked. A slot an older replica made does not say.
+func signedIn(maker core.Identity, slot store.AvatarUpload) core.Identity {
+	if slot.Method == "" {
+		return maker
+	}
+	maker.Method = slot.Method
+	if slot.OAuthClientID != "" {
+		maker.Human = true
+		maker.ClientID, maker.AcceptedAudience, maker.CanonicalScopes = slot.OAuthClientID, slot.OAuthAudience, slot.OAuthScopes
+	}
+	return maker
 }
 
 // imageType answers the type of a PNG or JPEG image whose header decodes to

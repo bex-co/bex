@@ -62,6 +62,14 @@ type AvatarUpload struct {
 	SizeBytes int
 	Subject   string
 	ExpiresAt time.Time
+	// Method and, for a person's OAuth token, its client, audience and scopes
+	// (space-separated) are how Subject was signed in when they asked for the
+	// slot (migration 0481). They are for the upload's audit row and decide
+	// nothing. Empty on a slot an older replica made.
+	Method        string
+	OAuthClientID string
+	OAuthAudience string
+	OAuthScopes   string
 }
 
 // CreateAvatarUpload records an upload slot. Slots that have expired are
@@ -72,9 +80,11 @@ func (s *PGStore) CreateAvatarUpload(ctx context.Context, u AvatarUpload) error 
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO avatar_uploads
-			(token_hash, owner_id, avatar_type, workspace_id, size_bytes, subject, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			u.TokenHash, u.Owner.ID, u.Owner.Type, avatarWorkspaceID(u.Owner), u.SizeBytes, u.Subject, u.ExpiresAt)
+			(token_hash, owner_id, avatar_type, workspace_id, size_bytes, subject, expires_at,
+			 method, oauth_client_id, oauth_audience, oauth_scopes)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			u.TokenHash, u.Owner.ID, u.Owner.Type, avatarWorkspaceID(u.Owner), u.SizeBytes, u.Subject, u.ExpiresAt,
+			u.Method, u.OAuthClientID, u.OAuthAudience, u.OAuthScopes)
 		return err
 	}))
 }
@@ -85,8 +95,10 @@ func (s *PGStore) CreateAvatarUpload(ctx context.Context, u AvatarUpload) error 
 func (s *PGStore) RedeemAvatarUpload(ctx context.Context, tokenHash []byte, now time.Time) (AvatarUpload, error) {
 	u := AvatarUpload{TokenHash: tokenHash}
 	err := s.Pool.QueryRow(ctx, `DELETE FROM avatar_uploads WHERE token_hash = $1
-		RETURNING owner_id, avatar_type, size_bytes, subject, expires_at`, tokenHash,
-	).Scan(&u.Owner.ID, &u.Owner.Type, &u.SizeBytes, &u.Subject, &u.ExpiresAt)
+		RETURNING owner_id, avatar_type, size_bytes, subject, expires_at,
+			method, oauth_client_id, oauth_audience, oauth_scopes`, tokenHash,
+	).Scan(&u.Owner.ID, &u.Owner.Type, &u.SizeBytes, &u.Subject, &u.ExpiresAt,
+		&u.Method, &u.OAuthClientID, &u.OAuthAudience, &u.OAuthScopes)
 	if err != nil {
 		return AvatarUpload{}, classify("avatar upload", err)
 	}

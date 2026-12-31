@@ -68,6 +68,24 @@ func TestAvatarsPG(t *testing.T) {
 	if _, err := st.RedeemAvatarUpload(ctx, []byte("stale"), now.Add(2*time.Minute)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expired redemption = %v, want ErrNotFound", err)
 	}
+	// A slot keeps the OAuth token its URL was asked for with. One an older
+	// replica makes, which knows none of those columns, says nothing of it.
+	app := AvatarUpload{TokenHash: []byte("app"), Owner: workspace, SizeBytes: 10, Subject: "identity-avatar", Method: core.MethodOAuth2,
+		OAuthClientID: "app-a", OAuthAudience: "https://api.bex.test", OAuthScopes: "bex.read bex.write", ExpiresAt: now.Add(time.Minute)}
+	if err := st.CreateAvatarUpload(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = st.RedeemAvatarUpload(ctx, app.TokenHash, now); err != nil || got.Method != app.Method ||
+		got.OAuthClientID != app.OAuthClientID || got.OAuthAudience != app.OAuthAudience || got.OAuthScopes != app.OAuthScopes {
+		t.Fatalf("redeem an app's slot = %+v, %v, want %+v", got, err, app)
+	}
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO avatar_uploads (token_hash, owner_id, avatar_type, workspace_id, size_bytes, subject, expires_at)
+		VALUES ('older', $1, 'WORKSPACE', $1, 10, 'identity-avatar', now() + interval '1 minute')`, ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = st.RedeemAvatarUpload(ctx, []byte("older"), now); err != nil || got.Subject != "identity-avatar" || got.Method != "" || got.OAuthClientID != "" {
+		t.Fatalf("redeem an older replica's slot = %+v, %v", got, err)
+	}
 	// A slot naming a workspace that does not exist is refused.
 	if err := st.CreateAvatarUpload(ctx, AvatarUpload{TokenHash: []byte("ghost"), Owner: AvatarOwner{ID: "tea-ghost", Type: core.AvatarTypeWorkspace},
 		SizeBytes: 10, Subject: "identity-avatar", ExpiresAt: now.Add(time.Minute)}); !errors.Is(err, ErrNotFound) {
