@@ -185,7 +185,9 @@ case "$all" in
   *) echo "stub kubectl: unexpected call: $*" >&2; exit 99 ;;
 esac
 EOF_STUB
-# STUB_IAM_KEYS is the write identity's key ids; STUB_REFUSED cannot write.
+# STUB_IAM_KEYS is the write identity's key ids; STUB_REFUSED cannot write. An
+# upload is read to its end, as the AWS CLI reads it: a stub that exits first can
+# leave the writer a closed pipe, which fails the caller's pipeline under pipefail.
 cat >"$STUBS/bin/docker" <<'EOF_STUB'
 #!/usr/bin/env bash
 echo "docker as $AWS_ACCESS_KEY_ID: $*" >>"$STUB_CALLS"
@@ -194,7 +196,7 @@ case "$*" in
   *" create-access-key "*) echo '{"AccessKey":{"AccessKeyId":"stub-id","SecretAccessKey":"stub-value"}}' ;;
   *" get-bucket-encryption "*) echo '{"ServerSideEncryptionConfiguration":{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}}' ;;
   *" list-objects-v2 "*) echo "${STUB_OBJECTS:-}" ;;
-  *" s3 cp - "*) [ "$AWS_ACCESS_KEY_ID" != "${STUB_REFUSED:-}" ] ;;
+  *" s3 cp - "*) cat >/dev/null; [ "$AWS_ACCESS_KEY_ID" != "${STUB_REFUSED:-}" ] ;;
   *) echo '{"PolicyNames":[],"AttachedPolicies":[],"Groups":[],"AccessKeyMetadata":[]}' ;;
 esac
 EOF_STUB
