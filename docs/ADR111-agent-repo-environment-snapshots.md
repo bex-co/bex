@@ -1,6 +1,6 @@
 # ADR111 — Repository environment snapshots: sessions boot from a build of the setup steps (phase 2)
 
-**Status:** Accepted, 2026-11-14. Implemented by w9-routine/m407 and verified on production the same day (builds, snapshot boots with the latest code, rebuild on change, phase 1 fallback). Closes [ADR109](ADR109-agent-repo-environment.md) D2's divergence and amends its D3. Amended 2026-12-22 by w22/m1216: every repository a session or automation uses keeps a snapshot, a clone alone when it has no setup steps (D12), and a clone-only snapshot outlives an agent image change (D4). Corrected 2026-12-29: a failed build leaves sessions on the success before it (D4), and a snapshot keeps the programs a step leaves, which later sessions run (D6).
+**Status:** Accepted, 2026-11-14. Implemented by w9-routine/m407 and verified on production the same day (builds, snapshot boots with the latest code, rebuild on change, phase 1 fallback). Closes [ADR109](ADR109-agent-repo-environment.md) D2's divergence and amends its D3. Amended 2026-12-22 by w22/m1216: every repository a session or automation uses keeps a snapshot, a clone alone when it has no setup steps (D12), and a clone-only snapshot outlives an agent image change (D4). Corrected 2026-12-29: a failed build leaves sessions on the success before it (D4), and a snapshot keeps the programs a step leaves, which later sessions run (D6). Amended 2026-12-31 by w22/m1216: a snapshot boot's checkout rewrites only the files that changed (D4).
 
 **Related decisions:**
 
@@ -76,6 +76,7 @@ At most 12 builds per repository start in any 24 hours. A trigger past that is r
 At dispatch, bex-api resolves the newest `success` build whose version equals the environment's current version (D7), whose image still exists, and whose builder ran the session template's current agent image. A build therefore never boots a session into an older driver or toolchain than the template's; the daily refresh rebuilds after an agent image change. The session's sandbox boots from that image, and the driver runs in **prebuilt mode**:
 
 - The driver fetches and checks out the session's branch over the existing checkout, as `ensureRepo` already does for a reused sandbox. The session therefore starts from the latest code, as Devin's do.
+- Git compares the checkout's files by whole-second mtime and size only (`core.checkStat=minimal` in the repository's own configuration, which the agent's Git keeps). Unpacking the image gives every file a new inode and change time, which Git's default stat check reads as a change to every file, so the forced checkout rewrote every tracked file: about 16 s of a snapshot boot on the larger repository sessions use, 40,000 files under gVisor (w22/m1216/t007).
 - It skips the setup steps. The prompt overlay lists them as already run in the snapshot, so the agent can rerun one when the dependencies changed (Devin shows `maintenance` and does not run it).
 - The overlay still lists the checks (ADR109 D6).
 

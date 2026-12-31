@@ -452,8 +452,18 @@ async function checkOutRepo(
     (await currentBranch(config.cwd)) !== config.branch;
   // A pre-cloned workspace is tenant-controlled state. Reset origin to
   // the control-plane supplied proxy before reading any remote identity.
-  if (existing)
+  if (existing) {
     await git(config.cwd, ["remote", "set-url", "origin", config.repoUrl]);
+    // The checkout came out of an image (a snapshot build's, a stopped
+    // turn's disk): its files kept their contents and mtimes but have new
+    // inodes and change times, which Git's default stat check takes for a
+    // change to every file. The forced checkout below would rewrite them
+    // all (about 16 s of a snapshot boot on a 40,000-file repository under
+    // gVisor, w22/m1216) and the agent's first `git status` reread them.
+    // `minimal` compares the whole-second mtime and the size only; the
+    // agent's Git keeps it.
+    await git(config.cwd, ["config", "--local", "core.checkStat", "minimal"]);
+  }
   await validBranch(config.cwd, config.branch);
   const baseline = existing
     ? await remoteBaseline(config)

@@ -19,7 +19,7 @@
 // names them as already run. Without a usable image, phase 1 runs as before.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { BootTimer } from "../src/boot.js";
@@ -53,9 +53,11 @@ const environment: RepoEnvironment = {
 };
 
 // snapshotImage builds the environment into a workspace the way a build
-// sandbox does, then moves the remote's main past it: the session must start
-// from the newer commit.
-async function snapshotImage() {
+// sandbox does, then moves the remote's main past it with latestFiles: the
+// session must start from the newer commit.
+async function snapshotImage(
+  latestFiles: Record<string, string> = { "README.md": "latest\n" },
+) {
   const image = await tempConfig();
   const remote = await seedBareRemote(image.root);
   await pushToRemote(image.root, remote, "main", {
@@ -76,10 +78,16 @@ async function snapshotImage() {
     { env: { PATH: process.env.PATH ?? "" }, cloneRetry: { attempts: 1 } },
   );
   assert.equal(built.state, "succeeded");
-  const latest = await pushToRemote(image.root, remote, "main", {
-    "README.md": "latest\n",
-  });
+  const latest = await pushToRemote(image.root, remote, "main", latestFiles);
   return { workspace: image.cwd, remote, latest, built };
+}
+
+// unpack copies a built workspace the way a sandbox unpacks its image: every
+// file keeps its contents and mtime and gets a new inode and change time.
+async function unpack(workspace: string): Promise<string> {
+  const unpacked = `${workspace}-unpacked`;
+  await cp(workspace, unpacked, { recursive: true, preserveTimestamps: true });
+  return unpacked;
 }
 
 async function sessionConfig(
@@ -172,6 +180,44 @@ test("a prebuilt session pulls the latest code, keeps what setup installed and d
   await ensureRepo(config);
   assert.equal(git(workspace, ["rev-parse", "HEAD"]), latest);
   assert.equal(git(workspace, ["status", "--porcelain"]), "A  work.txt");
+});
+
+// w22/m1216: unpacking the image gives every file a new inode and change
+// time, and the session's checkout must not take that for a change: it
+// rewrites only what the latest code or the setup steps changed.
+test("a session booted from an unpacked snapshot rewrites only the files that changed", async () => {
+  const { workspace, remote, latest } = await snapshotImage({
+    "app.txt": "latest\n",
+  });
+  const unpacked = await unpack(workspace);
+  const untouched = path.join(unpacked, ".gitignore");
+  const before = (await stat(untouched)).ino;
+  const config = await sessionConfig({
+    cwd: unpacked,
+    repoUrl: remote,
+    prebuilt: "agb-1",
+  });
+  assert.equal(await checkout(config), true);
+  assert.equal(git(unpacked, ["rev-parse", "HEAD"]), latest);
+  assert.equal(
+    (await stat(untouched)).ino,
+    before,
+    "a file neither the latest code nor setup changed was rewritten",
+  );
+  assert.equal(
+    await readFile(path.join(unpacked, "app.txt"), "utf8"),
+    "latest\n",
+  );
+  // The setup step's change to a tracked file is still the old commit's.
+  assert.equal(
+    await readFile(path.join(unpacked, "README.md"), "utf8"),
+    "seed\n",
+  );
+  assert.equal(git(unpacked, ["status", "--porcelain"]), "");
+  assert.equal(
+    git(unpacked, ["config", "--local", "core.checkStat"]),
+    "minimal",
+  );
 });
 
 // ADR111 D12: a repository with no setup steps boots from a clone-only
