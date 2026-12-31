@@ -444,7 +444,8 @@ func resumedSpec(raw []byte, sessionID string, turn int) (dispatchSpec, error) {
 // found it due, which a replica still waiting never lets it be. One
 // compare-and-set claims it, so of the replicas that find it at once exactly
 // one resumes it. It reports false when recovery must abandon the dispatch as
-// before: its session is gone or its stored input cannot be read.
+// before: its session is gone or no longer starts its turn, or its stored input
+// cannot be read.
 func (s *Service) resumeWait(ctx context.Context, d store.AgentDispatch) bool {
 	raw, err := s.Store.ResumeAgentDispatchWait(ctx, d, time.Now().Add(sandboxWaitLease))
 	if err != nil {
@@ -460,6 +461,10 @@ func (s *Service) resumeWait(ctx context.Context, d store.AgentDispatch) bool {
 		// the wait to the next lease.
 		log.Printf("agent-session dispatch: read the session whose wait to resume failed (session=%s turn=%d): %v", d.SessionID, d.Turn, err)
 		return !errors.Is(err, store.ErrNotFound)
+	}
+	if record.Turns != d.Turn || !startingPhase(record.Phase) {
+		// What began since has the session, and the kept disk this wait held.
+		return false
 	}
 	spec, err := resumedSpec(raw, record.ID, d.Turn)
 	if err != nil {

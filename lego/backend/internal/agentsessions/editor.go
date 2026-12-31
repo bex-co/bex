@@ -247,16 +247,16 @@ func (s *Service) startEditorSandbox(ctx context.Context, record, prev store.Age
 		// As a message does, it waits for the save of the closing sandbox's
 		// disk, or makes it.
 		var held bool
-		if spec.retained, held = s.Completer.continueFrom(ctx, prev, spec.template); held {
+		if spec.retained, held = s.Completer.continueFrom(ctx, prev, record, spec.template); held {
 			return errors.New("the closing sandbox's disk is not saved yet")
 		}
 	} else {
-		spec.retained = s.Retention.claim(ctx, s.Now, record.ID, spec.template)
+		spec.retained = s.Retention.claim(ctx, s.Now, record, spec.template)
 	}
 	claimed, bound := spec.retained, false
 	defer func() {
 		if claimed != nil && !bound {
-			s.Retention.unclaim(claimed.ID)
+			s.Retention.unclaim(record, claimed.ID)
 		}
 	}()
 	if prev.SandboxID != "" {
@@ -279,7 +279,7 @@ func (s *Service) startEditorSandbox(ctx context.Context, record, prev store.Age
 	bound = true
 	if boot.retained != nil {
 		// The sandbox holds the kept disk's work now; its close keeps it again.
-		s.Retention.finish(ctx, s.Now, record.ID, boot.retained.ID)
+		s.Retention.finish(ctx, s.Now, record, boot.retained.ID)
 	}
 	// The checkout is ready within seconds: look for it on the short tick.
 	s.Stops.Note(record.ID, s.Now())

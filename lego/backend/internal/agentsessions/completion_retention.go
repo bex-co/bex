@@ -336,14 +336,14 @@ const (
 	replacedDiskHeld
 )
 
-// continueFrom readies what the message, or the editor's start, replacing prev
-// continues from: prev's disk, saved now or by a save already running, which it
-// waits for. held says that the disk is still only in prev's sandbox, so
-// nothing must replace it.
-func (c *Completer) continueFrom(ctx context.Context, prev store.AgentSession, template string) (img *store.AgentRetainedImage, held bool) {
+// continueFrom readies what begun, the message or the editor's start replacing
+// prev, continues from: prev's disk, saved now or by a save already running,
+// which it waits for. held says that the disk is still only in prev's sandbox,
+// so nothing must replace it.
+func (c *Completer) continueFrom(ctx context.Context, prev, begun store.AgentSession, template string) (img *store.AgentRetainedImage, held bool) {
 	for range 2 {
 		disk := c.retainReplaced(ctx, prev)
-		if img := c.Retention.claim(ctx, c.now, prev.ID, template); img != nil {
+		if img := c.Retention.claim(ctx, c.now, begun, template); img != nil {
 			return img, false
 		}
 		if disk != replacedDiskSaving {

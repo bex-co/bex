@@ -37,6 +37,10 @@ import (
 //	                   a reason that is not the image's)
 //	any     → released the image is to be deleted from the registry
 //
+// An image belongs to the turn or the editor's start that the session began
+// last (whileBegunLast): its claim takes the image over from an earlier one
+// that is over but still runs, and nothing the earlier one does then changes it.
+//
 // A released row is deleted from the registry by the purge, then removed.
 const (
 	RetainedImageSaving   = "saving"
@@ -433,45 +437,71 @@ func (s *PGStore) AgentSessionRetainedImages(ctx context.Context, sessionID stri
 	return rows, nil
 }
 
-// ClaimAgentSessionRetainedImage takes the session's kept image for a
-// dispatch that will boot from it: kept and not past its time at now, which
-// is decided in this one statement, so an expiry and a claim cannot both win.
-// The claim lasts lease; an unfinished one is let go by the sweep.
-// ErrNotFound when there is nothing to take.
-func (s *PGStore) ClaimAgentSessionRetainedImage(ctx context.Context, sessionID string, now time.Time, lease time.Duration) (AgentRetainedImage, error) {
-	row, err := scanAgentRetainedImage(s.Pool.QueryRow(ctx, `
-		UPDATE agent_session_retained_images
-		SET state = 'in_use', claimed_until = $2::timestamptz + make_interval(secs => $3)
-		WHERE session_id = $1 AND state = 'kept' AND retained_until > $2
-		RETURNING `+agentRetainedImageColumns, sessionID, now, lease.Seconds()))
-	if err != nil {
-		return AgentRetainedImage{}, classify("agent session retained image", err)
-	}
-	return row, nil
+// whileBegunLast runs fn while begun, a session as the begin of a turn or of an
+// editor's start returned it, is the last thing the session began, and holds the
+// next begin back until fn is committed. ErrNotFound, and nothing done, when
+// another has begun since: the session's retained image is that one's.
+func (s *PGStore) whileBegunLast(ctx context.Context, begun AgentSession, fn func(tx pgx.Tx) error) error {
+	return classify("agent session retained image", s.withTx(ctx, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id FROM agent_sessions
+			WHERE id = $1 AND turns = $2 AND editor_starts = $3 FOR UPDATE`, begun.ID, begun.Turns, begun.EditorStarts).Scan(new(string)); err != nil {
+			return err
+		}
+		return fn(tx)
+	}))
 }
 
-// UnclaimAgentSessionRetainedImage lets go of a claim whose dispatch did not
-// use the image, so a later message can. A claim already released, by a
-// cancel or the sweep, stays released.
-func (s *PGStore) UnclaimAgentSessionRetainedImage(ctx context.Context, id string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE agent_session_retained_images
-		SET state = 'kept', claimed_until = NULL WHERE id = $1 AND state = 'in_use'`, id)
-	return err
+// ClaimAgentSessionRetainedImage takes the session's image for begun
+// (whileBegunLast), which will boot from it: kept, or still held by an earlier
+// start that is over, and not past its time at now, which is decided in this
+// one statement, so an expiry and a claim cannot both win. The claim lasts
+// lease; an unfinished one is let go by the sweep. ErrNotFound when there is
+// nothing to take.
+func (s *PGStore) ClaimAgentSessionRetainedImage(ctx context.Context, begun AgentSession, now time.Time, lease time.Duration) (row AgentRetainedImage, err error) {
+	err = s.whileBegunLast(ctx, begun, func(tx pgx.Tx) error {
+		row, err = scanAgentRetainedImage(tx.QueryRow(ctx, `
+			UPDATE agent_session_retained_images
+			SET state = 'in_use', claimed_until = $2::timestamptz + make_interval(secs => $3)
+			WHERE session_id = $1 AND state IN ('kept', 'in_use') AND retained_until > $2
+			RETURNING `+agentRetainedImageColumns, begun.ID, now, lease.Seconds()))
+		return err
+	})
+	return row, err
 }
 
-// FinishAgentSessionRetainedImages settles a session's retained images once a
-// turn has started in a sandbox: the one the turn booted from (usedID, or ""
-// for a turn that started fresh) is released as continued, and every other
-// live one as superseded, since a turn has since changed the session's disk
-// and an older image would carry it back. Their turns record the outcome.
-func (s *PGStore) FinishAgentSessionRetainedImages(ctx context.Context, sessionID, usedID string, now time.Time) error {
-	return s.withTx(ctx, func(tx pgx.Tx) error {
+// UnclaimAgentSessionRetainedImage lets go of the claim of begun, which did not
+// use the image, so a later message can. A claim already released, by a cancel
+// or the sweep, stays released. ErrNotFound as for whileBegunLast.
+func (s *PGStore) UnclaimAgentSessionRetainedImage(ctx context.Context, begun AgentSession, id string) error {
+	return s.whileBegunLast(ctx, begun, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_session_retained_images
+			SET state = 'kept', claimed_until = NULL WHERE id = $1 AND state = 'in_use'`, id)
+		return err
+	})
+}
+
+// RefuseAgentSessionRetainedImage releases the image begun claimed and cannot
+// use, for reason. ErrNotFound as for whileBegunLast.
+func (s *PGStore) RefuseAgentSessionRetainedImage(ctx context.Context, begun AgentSession, id, reason string, now time.Time) error {
+	return s.whileBegunLast(ctx, begun, func(tx pgx.Tx) error {
+		return releaseRetainedImagesTx(ctx, tx, `id = $1`, reason, now, id)
+	})
+}
+
+// FinishAgentSessionRetainedImages settles a session's retained images once
+// begun has its sandbox: the one the sandbox booted from (usedID, or "" for a
+// turn that started fresh) is released as continued, and every other live one
+// as superseded, since a turn has since changed the session's disk and an older
+// image would carry it back. Their turns record the outcome. ErrNotFound as for
+// whileBegunLast.
+func (s *PGStore) FinishAgentSessionRetainedImages(ctx context.Context, begun AgentSession, usedID string, now time.Time) error {
+	return s.whileBegunLast(ctx, begun, func(tx pgx.Tx) error {
 		if usedID != "" {
-			if err := releaseRetainedImagesTx(ctx, tx, `id = $1 AND session_id = $2 AND state = 'in_use'`, RetainedReleaseContinued, now, usedID, sessionID); err != nil {
+			if err := releaseRetainedImagesTx(ctx, tx, `id = $1 AND session_id = $2 AND state = 'in_use'`, RetainedReleaseContinued, now, usedID, begun.ID); err != nil {
 				return err
 			}
 		}
-		return releaseRetainedImagesTx(ctx, tx, `session_id = $1`, RetainedReleaseSuperseded, now, sessionID)
+		return releaseRetainedImagesTx(ctx, tx, `session_id = $1`, RetainedReleaseSuperseded, now, begun.ID)
 	})
 }
 

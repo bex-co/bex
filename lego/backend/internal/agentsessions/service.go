@@ -985,7 +985,7 @@ func (s *Service) dispatch(ctx context.Context, record store.AgentSession, spec 
 	claimed, bound := spec.retained, false
 	defer func() {
 		if claimed != nil && !bound {
-			s.Retention.unclaim(claimed.ID)
+			s.Retention.unclaim(record, claimed.ID)
 		}
 	}()
 	// CreateAgentSessionSandbox blocks until the pod is Running with an IP (or
@@ -1108,7 +1108,7 @@ func (s *Service) dispatch(ctx context.Context, record store.AgentSession, spec 
 		if retained != nil {
 			usedID = retained.ID
 		}
-		s.Retention.finish(ctx, s.Now, record.ID, usedID)
+		s.Retention.finish(ctx, s.Now, record, usedID)
 	}
 	return boundRecord, nil
 }
@@ -1167,7 +1167,7 @@ func (s *Service) bootSandbox(ctx context.Context, record store.AgentSession, sp
 	if err != nil {
 		return bootedSandbox{waited: waited + again}, err
 	}
-	s.Retention.release(ctx, s.Now, retained.ID, store.RetainedReleaseUnusable)
+	s.Retention.refuse(ctx, s.Now, record, retained.ID, store.RetainedReleaseUnusable)
 	if noteErr := s.Retention.Store.SetAgentSessionTurnStartNote(ctx, record.ID, spec.turn, note); noteErr != nil {
 		log.Printf("agent-session dispatch: record the fresh start failed (session=%s): %v", record.ID, noteErr)
 	}
@@ -2636,13 +2636,13 @@ func (s *Service) runSteerDispatch(ctx context.Context, record store.AgentSessio
 		prev.Turns, prev.SandboxID = spec.turn-1, spec.previousSandboxID
 		stop := s.keepDispatchIntent(ctx, record.ID, spec.turn)
 		var held bool
-		spec.retained, held = s.Completer.continueFrom(ctx, prev, spec.template)
+		spec.retained, held = s.Completer.continueFrom(ctx, prev, record, spec.template)
 		stop()
 		if held && s.holdDispatch(ctx, record, spec) {
 			return
 		}
 	} else {
-		spec.retained = s.Retention.claim(ctx, s.Now, record.ID, spec.template)
+		spec.retained = s.Retention.claim(ctx, s.Now, record, spec.template)
 	}
 	// Tell the agent where its checkout comes from, and, when the previous
 	// turn's undelivered work was lost, the user too (the turn's start note).

@@ -50,7 +50,8 @@ import (
 //     save, up to its deadline, instead of racing it;
 //   - a dispatch claims it (kept → in_use) in one statement that also checks
 //     its time, so an expiry and a Steer never both win, and releases it once
-//     its sandbox is up;
+//     its sandbox is up. It takes it over from an earlier dispatch or editor's
+//     start that is over and still holds it, whose own end then leaves it alone;
 //   - expiry, Cancel, archive, Delete, a turn that started in another sandbox
 //     and the workspace delete release it, and the purge deletes every
 //     released image from the registry before its row goes, so none is left.
@@ -126,9 +127,10 @@ type RetainedImageStore interface {
 	ExtendAgentSessionRetention(ctx context.Context, id string, until time.Time) (bool, error)
 	AgentSessionRetainedImage(ctx context.Context, sessionID string) (store.AgentRetainedImage, error)
 	AgentSessionRetainedImages(ctx context.Context, sessionID string) ([]store.AgentRetainedImage, error)
-	ClaimAgentSessionRetainedImage(ctx context.Context, sessionID string, now time.Time, lease time.Duration) (store.AgentRetainedImage, error)
-	UnclaimAgentSessionRetainedImage(ctx context.Context, id string) error
-	FinishAgentSessionRetainedImages(ctx context.Context, sessionID, usedID string, now time.Time) error
+	ClaimAgentSessionRetainedImage(ctx context.Context, begun store.AgentSession, now time.Time, lease time.Duration) (store.AgentRetainedImage, error)
+	UnclaimAgentSessionRetainedImage(ctx context.Context, begun store.AgentSession, id string) error
+	RefuseAgentSessionRetainedImage(ctx context.Context, begun store.AgentSession, id, reason string, now time.Time) error
+	FinishAgentSessionRetainedImages(ctx context.Context, begun store.AgentSession, usedID string, now time.Time) error
 	ReleaseAgentSessionRetainedImage(ctx context.Context, id, reason string, now time.Time) (bool, error)
 	ReleaseAgentSessionRetainedImages(ctx context.Context, sessionID, reason string, now time.Time) error
 	ExpireAgentSessionRetainedImages(ctx context.Context, now time.Time) (int64, error)
@@ -186,17 +188,21 @@ func (r *Retention) saveSlots() chan struct{} {
 	return r.slots
 }
 
-// claim readies the image a session's next turn continues from: it waits for
-// a save in progress, for as long as its owner extends it (at most
-// retentionSaveTimeout and the save's cleanup), and then claims the kept image
-// in one compare-and-set that also reads its time. It returns nil, so the turn
-// starts from a fresh sandbox, when there is nothing to continue from: no
-// image, one that expired, one still being saved at its deadline, or one saved
-// on an older agent image than the template's now.
-func (r *Retention) claim(ctx context.Context, now func() time.Time, sessionID, template string) *store.AgentRetainedImage {
+// claim readies the image that begun, a session as the begin of a turn or of an
+// editor's start returned it, continues from: it waits for a save in progress,
+// for as long as its owner extends it (at most retentionSaveTimeout and the
+// save's cleanup), and then claims the image in one compare-and-set that also
+// reads its time. It does not wait for an earlier start that is over and still
+// holds the image: it takes the image over. It returns nil, so begun starts
+// from a fresh sandbox, when there is nothing to continue from: no image, one
+// that expired, one still being saved at its deadline, one saved on an older
+// agent image than the template's now, or one that is for what began after
+// begun.
+func (r *Retention) claim(ctx context.Context, now func() time.Time, begun store.AgentSession, template string) *store.AgentRetainedImage {
 	if !r.active() {
 		return nil
 	}
+	sessionID := begun.ID
 	for {
 		img, err := r.Store.AgentSessionRetainedImage(ctx, sessionID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -218,7 +224,7 @@ func (r *Retention) claim(ctx context.Context, now func() time.Time, sessionID, 
 		case <-time.After(retentionWaitPoll):
 		}
 	}
-	claimed, err := r.Store.ClaimAgentSessionRetainedImage(ctx, sessionID, now(), retentionClaimLease)
+	claimed, err := r.Store.ClaimAgentSessionRetainedImage(ctx, begun, now(), retentionClaimLease)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			log.Printf("agent-session retention: claim the retained image failed (session=%s): %v", sessionID, err)
@@ -228,18 +234,27 @@ func (r *Retention) claim(ctx context.Context, now func() time.Time, sessionID, 
 	if base := r.Sandboxes.AgentTemplateImage(template); claimed.BaseImage != base {
 		// The disk carries an older driver than the template boots now.
 		log.Printf("agent-session retention: the retained image ran on agent image %q, the template is now %q; starting fresh (session=%s)", claimed.BaseImage, base, sessionID)
-		r.release(ctx, now, claimed.ID, store.RetainedReleaseNewAgent)
+		r.refuse(ctx, now, begun, claimed.ID, store.RetainedReleaseNewAgent)
 		return nil
 	}
 	return &claimed
 }
 
-// unclaim lets go of an image a dispatch claimed and did not use.
-func (r *Retention) unclaim(id string) {
+// unclaim lets go of an image begun claimed and did not use. Once another turn
+// or start has begun the image is that one's, and this changes nothing.
+func (r *Retention) unclaim(begun store.AgentSession, id string) {
 	ctx, done := context.WithTimeout(context.Background(), retentionSettleTimeout)
 	defer done()
-	if err := r.Store.UnclaimAgentSessionRetainedImage(ctx, id); err != nil {
+	if err := r.Store.UnclaimAgentSessionRetainedImage(ctx, begun, id); err != nil && !errors.Is(err, store.ErrNotFound) {
 		log.Printf("agent-session retention: let go of the retained image failed (id=%s): %v", id, err)
+	}
+}
+
+// refuse marks an image begun claimed and cannot use for deletion, unless it is
+// another's by now, as for unclaim.
+func (r *Retention) refuse(ctx context.Context, now func() time.Time, begun store.AgentSession, id, reason string) {
+	if err := r.Store.RefuseAgentSessionRetainedImage(ctx, begun, id, reason, now()); err != nil && !errors.Is(err, store.ErrNotFound) {
+		log.Printf("agent-session retention: release the refused image failed (id=%s reason=%s): %v", id, reason, err)
 	}
 }
 
@@ -250,18 +265,20 @@ func (r *Retention) release(ctx context.Context, now func() time.Time, id, reaso
 	}
 }
 
-// finish settles the session's retained images once a turn is running in a
-// sandbox: the one the turn booted from is spent, any other is stale. Both go
-// to the purge, which deletes them at once.
-func (r *Retention) finish(ctx context.Context, now func() time.Time, sessionID, usedID string) {
+// finish settles the session's retained images once begun has its sandbox: the
+// one the sandbox booted from is spent, any other is stale. Both go to the
+// purge, which deletes them at once. It leaves them to what began after begun.
+func (r *Retention) finish(ctx context.Context, now func() time.Time, begun store.AgentSession, usedID string) {
 	if !r.active() {
 		return
 	}
-	if err := r.Store.FinishAgentSessionRetainedImages(ctx, sessionID, usedID, now()); err != nil {
-		log.Printf("agent-session retention: settle the retained images failed (session=%s): %v", sessionID, err)
+	if err := r.Store.FinishAgentSessionRetainedImages(ctx, begun, usedID, now()); err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			log.Printf("agent-session retention: settle the retained images failed (session=%s): %v", begun.ID, err)
+		}
 		return
 	}
-	r.purge(ctx, now(), sessionID)
+	r.purge(ctx, now(), begun.ID)
 }
 
 // purge deletes the released images that are due from the registry, then

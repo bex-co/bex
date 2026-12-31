@@ -262,7 +262,7 @@ func TestPGRetainedImageStateMachine(t *testing.T) {
 	ctx := context.Background()
 	session, img := f.saving()
 	// Nothing is kept, so nothing can be used, while it is still saving.
-	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, session.ID, f.now, time.Minute); !errors.Is(err, ErrNotFound) {
+	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, session, f.now, time.Minute); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("claim while saving = %v, want ErrNotFound", err)
 	}
 	if err := f.s.ReserveAgentSessionRetainedImage(ctx, f.ws, img.ID, 4096, 1<<40); err != nil {
@@ -283,22 +283,18 @@ func TestPGRetainedImageStateMachine(t *testing.T) {
 		t.Fatalf("kept = %+v", got)
 	}
 
-	claimed, err := f.s.ClaimAgentSessionRetainedImage(ctx, session.ID, f.now, 10*time.Minute)
+	claimed, err := f.s.ClaimAgentSessionRetainedImage(ctx, session, f.now, 10*time.Minute)
 	if err != nil || claimed.ID != img.ID || claimed.State != RetainedImageInUse {
 		t.Fatalf("claim = %+v / %v", claimed, err)
 	}
-	// One dispatch uses it: a second claim finds nothing.
-	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, session.ID, f.now, 10*time.Minute); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("a second claim = %v, want ErrNotFound", err)
-	}
 	// A dispatch that did not use it lets it go, and a later message can.
-	if err := f.s.UnclaimAgentSessionRetainedImage(ctx, img.ID); err != nil {
+	if err := f.s.UnclaimAgentSessionRetainedImage(ctx, session, img.ID); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := f.s.ClaimAgentSessionRetainedImage(ctx, session.ID, f.now, 10*time.Minute); err != nil || again.ID != img.ID {
+	if again, err := f.s.ClaimAgentSessionRetainedImage(ctx, session, f.now, 10*time.Minute); err != nil || again.ID != img.ID {
 		t.Fatalf("claim after unclaim = %+v / %v", again, err)
 	}
-	if err := f.s.FinishAgentSessionRetainedImages(ctx, session.ID, img.ID, f.now); err != nil {
+	if err := f.s.FinishAgentSessionRetainedImages(ctx, session, img.ID, f.now); err != nil {
 		t.Fatal(err)
 	}
 	f.none(session)
@@ -312,6 +308,102 @@ func TestPGRetainedImageStateMachine(t *testing.T) {
 	}
 }
 
+// The image is what the session began last's: an editor's start takes it over
+// from one that is over and still holds it, a turn from that start, and none of
+// them can claim it, let go of it, refuse it or spend it once another has begun.
+func TestPGRetainedImageIsForWhatBeganLast(t *testing.T) {
+	f := newRetainedFixture(t, "retain-last")
+	ctx := context.Background()
+	session, img := f.kept(10, time.Hour)
+	inUse := func(when string) {
+		t.Helper()
+		if got := f.live(session); got.ID != img.ID || got.State != RetainedImageInUse {
+			t.Fatalf("%s the image is %+v, want %s in use", when, got, img.ID)
+		}
+	}
+	claim := func(begun AgentSession, lease time.Duration) {
+		t.Helper()
+		got, err := f.s.ClaimAgentSessionRetainedImage(ctx, begun, f.now, lease)
+		if err != nil || got.ID != img.ID || got.ClaimedUntil == nil || !got.ClaimedUntil.Equal(f.now.Add(lease)) {
+			t.Fatalf("claim = %+v / %v, want %s for %s", got, err, img.ID, lease)
+		}
+	}
+	over := func(begun AgentSession) {
+		t.Helper()
+		_, claimErr := f.s.ClaimAgentSessionRetainedImage(ctx, begun, f.now, time.Minute)
+		for what, err := range map[string]error{
+			"claim":   claimErr,
+			"unclaim": f.s.UnclaimAgentSessionRetainedImage(ctx, begun, img.ID),
+			"refuse":  f.s.RefuseAgentSessionRetainedImage(ctx, begun, img.ID, RetainedReleaseUnusable, f.now),
+			"finish":  f.s.FinishAgentSessionRetainedImages(ctx, begun, img.ID, f.now),
+		} {
+			if !errors.Is(err, ErrNotFound) {
+				t.Fatalf("%s by a start that is over = %v, want ErrNotFound", what, err)
+			}
+		}
+		inUse("after a start that is over ran on")
+	}
+	editorStart := func() AgentSession {
+		t.Helper()
+		begun, err := f.s.BeginAgentSessionEditorStart(ctx, session.ID, "", "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return begun
+	}
+
+	first := editorStart()
+	claim(first, 10*time.Minute)
+	if _, err := f.s.SettleAgentSessionEditorStart(ctx, session.ID, first.EditorStarts); err != nil {
+		t.Fatal(err)
+	}
+	second := editorStart()
+	over(first)
+	claim(second, 20*time.Minute)
+	over(first)
+	if _, err := f.s.SettleAgentSessionEditorStart(ctx, session.ID, second.EditorStarts); err != nil {
+		t.Fatal(err)
+	}
+	turn, err := f.s.BeginAgentSessionTurn(ctx, session.ID, "carry on", "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, nil, "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim(turn, 30*time.Minute)
+	over(second)
+
+	// It is the turn's to let go of, for the next claim, and to spend.
+	if err := f.s.UnclaimAgentSessionRetainedImage(ctx, turn, img.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.live(session); got.State != RetainedImageKept || got.ClaimedUntil != nil {
+		t.Fatalf("let go = %+v, want kept", got)
+	}
+	claim(turn, 30*time.Minute)
+	if err := f.s.FinishAgentSessionRetainedImages(ctx, turn, img.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.none(session)
+	if n := f.rows(`SELECT count(*) FROM agent_session_turns WHERE session_id = $1 AND turn = 1 AND retention = 'continued'`, session.ID); n != 1 {
+		t.Fatal("turn 1 does not read continued")
+	}
+
+	// A claim nobody follows ends with its lease, and an image past its time is
+	// not taken over.
+	stopped, stoppedImg := f.kept(10, time.Hour)
+	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, stopped, f.now, 15*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, stopped, f.now.Add(time.Hour), 15*time.Minute); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("claim of a held image past its time = %v, want ErrNotFound", err)
+	}
+	if _, err := f.s.ExpireAgentSessionRetainedImages(ctx, f.now.Add(15*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.live(stopped); got.ID != stoppedImg.ID || got.State != RetainedImageKept {
+		t.Fatalf("after the lease = %+v, want kept", got)
+	}
+}
+
 // A claim is decided against the clock in the statement that makes it, and an
 // expiry in the one that releases: a kept image past its time cannot be
 // claimed, and a claimed one cannot be expired out from under its dispatch.
@@ -322,7 +414,7 @@ func TestPGRetainedImageExpiryAndClaimExcludeEachOther(t *testing.T) {
 	past, _ := f.kept(10, time.Hour)
 	// The claim and the sweep read the same later instant.
 	later := f.now.Add(2 * time.Hour)
-	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, past.ID, later, time.Minute); !errors.Is(err, ErrNotFound) {
+	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, past, later, time.Minute); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("claim of an image past its time = %v, want ErrNotFound", err)
 	}
 	if n, err := f.s.ExpireAgentSessionRetainedImages(ctx, later); err != nil || n < 1 {
@@ -336,7 +428,7 @@ func TestPGRetainedImageExpiryAndClaimExcludeEachOther(t *testing.T) {
 	// A claim whose dispatch died lapses: the sweep lets the image go while
 	// it is still within its time, and expires it only once that has passed.
 	lapsed, lapsedImg := f.kept(10, time.Hour)
-	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, lapsed.ID, f.now, 30*time.Minute); err != nil {
+	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, lapsed, f.now, 30*time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.ExpireAgentSessionRetainedImages(ctx, f.now.Add(10*time.Minute)); err != nil {
@@ -359,7 +451,7 @@ func TestPGRetainedImageExpiryAndClaimExcludeEachOther(t *testing.T) {
 	// A claim that is still held is not expired, even past the retention time:
 	// the image is not released from under the dispatch booting from it.
 	held, heldImg := f.kept(10, time.Hour)
-	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, held.ID, f.now, 4*time.Hour); err != nil {
+	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, held, f.now, 4*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.ExpireAgentSessionRetainedImages(ctx, f.now.Add(2*time.Hour)); err != nil {
@@ -380,7 +472,7 @@ func TestPGRetainedImageExpiryAndClaimExcludeEachOther(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_, err := f.s.ClaimAgentSessionRetainedImage(ctx, session.ID, boundary.Add(-time.Second), time.Minute)
+			_, err := f.s.ClaimAgentSessionRetainedImage(ctx, session, boundary.Add(-time.Second), time.Minute)
 			claimed = err == nil
 		}()
 		go func() {
@@ -522,7 +614,7 @@ func TestPGRetainedImageListings(t *testing.T) {
 	}
 	// A turn that starts fresh, in a sandbox that is not the retained disk,
 	// supersedes every image of the session, a saving one included.
-	if err := f.s.FinishAgentSessionRetainedImages(ctx, saving.ID, "", f.now); err != nil {
+	if err := f.s.FinishAgentSessionRetainedImages(ctx, saving, "", f.now); err != nil {
 		t.Fatal(err)
 	}
 	f.none(saving)
@@ -609,10 +701,10 @@ func TestPGTurnRecordsWhyItsDiskWasLost(t *testing.T) {
 	// A continuation records no reason, and a later release of another image
 	// does not turn it into a loss.
 	continued, used := f.kept(4096, time.Hour)
-	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, continued.ID, f.now, time.Minute); err != nil {
+	if _, err := f.s.ClaimAgentSessionRetainedImage(ctx, continued, f.now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.FinishAgentSessionRetainedImages(ctx, continued.ID, used.ID, f.now); err != nil {
+	if err := f.s.FinishAgentSessionRetainedImages(ctx, continued, used.ID, f.now); err != nil {
 		t.Fatal(err)
 	}
 	if turn := f.turn(continued); turn.Retention != TurnRetentionContinued || turn.RetentionReason != "" {
