@@ -28,7 +28,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/registry"
@@ -103,20 +102,7 @@ type DockerHubResolver struct {
 
 	// wait is how the reads wait out Docker Hub's rate limit (registryWait).
 	wait registryWait
-
-	metadataMu    sync.Mutex
-	metadataCache map[dockerHubMetadataKey]dockerHubMetadata
 }
-
-type dockerHubMetadataKey struct {
-	registry, repo, digest string
-}
-
-type dockerHubMetadata struct {
-	env, history []string
-}
-
-const maxImageMetadataCacheEntries = 64
 
 func (d *DockerHubResolver) NodeSourceDigest(ctx context.Context, version string) (string, error) {
 	if !fullVersion.MatchString(version) {
@@ -260,39 +246,17 @@ func (d *DockerHubResolver) ImageMetadata(ctx context.Context, image string) (en
 	if known, ok := shippedImage(digest); ok {
 		return slices.Clone(known.Env), slices.Clone(known.History), nil
 	}
-	// Only this resolver's verified immutable metadata is reused. The endpoint
-	// is part of the key so a custom registry cannot borrow another's result.
-	endpoint := d.RegistryURL
-	key := dockerHubMetadataKey{endpoint, repoPath(repo), digest}
-	d.metadataMu.Lock()
-	cached, found := d.metadataCache[key]
-	d.metadataMu.Unlock()
-	if found {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
-		return slices.Clone(cached.env), slices.Clone(cached.history), nil
-	}
 	err = d.wait.read(ctx, ref, func() (err error) {
-		env, history, err = registry.ReadImageRuntimeMetadata(ctx, d.Client, endpoint, repoPath(repo), digest, "")
+		env, history, err = registry.ReadImageRuntimeMetadata(ctx, d.Client, d.RegistryURL, repoPath(repo), digest, "")
 		return err
 	})
-	if err == nil && len(env) == 0 {
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(env) == 0 {
 		return nil, nil, fmt.Errorf("pinned runtime image %s has no environment", image)
 	}
-	if err == nil {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
-		d.metadataMu.Lock()
-		if d.metadataCache == nil || len(d.metadataCache) >= maxImageMetadataCacheEntries {
-			d.metadataCache = make(map[dockerHubMetadataKey]dockerHubMetadata)
-		}
-		d.metadataCache[key] = dockerHubMetadata{env, history}
-		d.metadataMu.Unlock()
-		return slices.Clone(env), slices.Clone(history), nil
-	}
-	return env, history, err
+	return env, history, nil
 }
 
 const (
@@ -324,7 +288,7 @@ func (d *DockerHubResolver) ListTags(ctx context.Context, repo, prefix string) (
 		q := url.Values{"name": {prefix}, "page_size": {strconv.Itoa(tagPageSize)}, "page": {strconv.Itoa(page)}}
 		var names []string
 		var more bool
-		err := d.wait.read(ctx, "the tags of "+repo, func() (err error) {
+		err := d.wait.read(ctx, repo+" tags", func() (err error) {
 			names, more, err = d.tagPage(ctx, fmt.Sprintf("%s/v2/repositories/%s/tags?%s", d.HubURL, path, q.Encode()))
 			return err
 		})

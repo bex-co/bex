@@ -156,6 +156,12 @@ func packNativeSourceEntry(w *tar.Writer, path, name string, info fs.FileInfo) e
 	return err
 }
 
+// cutAtSource splits a generated Dockerfile at its source copy. What precedes
+// it is the platform's own; what follows holds the service's command.
+func cutAtSource(dockerfile string) (toolchain, rest string, found bool) {
+	return strings.Cut(dockerfile, "\n"+nativeSourceCopyLine+"\n")
+}
+
 // AddNativeSource makes the Dockerfile add the archive PackNativeSource wrote
 // in place of its `COPY . .`, the first one: a later one would be a line of the
 // service's own command. A Dockerfile it cannot rewrite is left whole.
@@ -164,7 +170,7 @@ func AddNativeSource(dockerfile string) error {
 	if err != nil {
 		return err
 	}
-	toolchain, rest, found := strings.Cut(string(b), "\n"+nativeSourceCopyLine+"\n")
+	toolchain, rest, found := cutAtSource(string(b))
 	if !found {
 		return fmt.Errorf("the Dockerfile has no %q line", nativeSourceCopyLine)
 	}

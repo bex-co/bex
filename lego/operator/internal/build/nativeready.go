@@ -25,7 +25,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -203,14 +202,11 @@ func (s nativeReadyShape) prefix(ctx context.Context, exact ExactImageResolver, 
 	if reads.err != nil {
 		return "", reads.err
 	}
-	if err := PullNativeImagesFromCopies(dockerfile); err != nil {
-		return "", err
-	}
 	resolved, err := os.ReadFile(dockerfile)
 	if err != nil {
 		return "", err
 	}
-	prefix, _, found := strings.Cut(string(resolved), "\n"+nativeSourceCopyLine+"\n")
+	prefix, _, found := cutAtSource(pulledFromCopies(string(resolved)))
 	if !found {
 		return "", fmt.Errorf("its Dockerfile has no %q line", nativeSourceCopyLine)
 	}

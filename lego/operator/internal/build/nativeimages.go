@@ -132,7 +132,7 @@ func PullNativeImagesFromCopies(path string) error {
 // image. Up to the source copy every line is the platform's own; what follows
 // holds the customer's build command and is left alone.
 func pulledFromCopies(dockerfile string) string {
-	toolchain, rest, found := strings.Cut(dockerfile, "\n"+nativeSourceCopyLine+"\n")
+	toolchain, rest, found := cutAtSource(dockerfile)
 	toolchain = nativeImageRef.ReplaceAllStringFunc(toolchain, copyOfImage)
 	if !found {
 		return toolchain

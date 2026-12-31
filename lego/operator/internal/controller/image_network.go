@@ -846,7 +846,7 @@ func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.
 	// Consecutive failures of one App back off, 30 s doubling to 5 minutes,
 	// whatever the registry's own Retry-After asks for within that range.
 	failures := r.registryReads().appFailed(app.Namespace + "/" + app.Name)
-	return ctrl.Result{RequeueAfter: min(max(transient.RetryAfter, registryRetryDelay(failures)), imageRegistryRetryMax, registryWaitLeft(app, now))}, true
+	return ctrl.Result{RequeueAfter: min(max(transient.RetryAfter, registry.RetryDelay(failures)), imageRegistryRetryMax, registryWaitLeft(app, now))}, true
 }
 
 // endRegistryWait ends the App's registry wait: its failures start over, and a
@@ -979,8 +979,8 @@ func (e *unreachableRegistryError) Error() string { return e.msg }
 // imageRegistryRetry and imageRegistryRetryMax bound a throttled read's
 // requeue, whatever Retry-After the registry names.
 const (
-	imageRegistryRetry    = 30 * time.Second
-	imageRegistryRetryMax = 5 * time.Minute
+	imageRegistryRetry    = registry.RetryFirst
+	imageRegistryRetryMax = registry.RetryMost
 
 	imageRegistryWaitMessage        = "Waiting for the image registry to answer the image metadata read; bex retries it automatically"
 	imageInternalWaitMessage        = "Waiting to read the image metadata: an internal system error stopped the read, not a problem with your code or settings; bex retries it automatically"

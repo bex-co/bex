@@ -218,7 +218,7 @@ func TestPerAppRegistryBackoffDoublesAndResets(t *testing.T) {
 	g, _ := newTestGate()
 	got := make([]time.Duration, 0, 7)
 	for range 7 {
-		got = append(got, registryRetryDelay(g.appFailed("ns/app")))
+		got = append(got, registry.RetryDelay(g.appFailed("ns/app")))
 	}
 	want := []time.Duration{30 * time.Second, 60 * time.Second, 120 * time.Second, 240 * time.Second,
 		imageRegistryRetryMax, imageRegistryRetryMax, imageRegistryRetryMax}
@@ -228,10 +228,10 @@ func TestPerAppRegistryBackoffDoublesAndResets(t *testing.T) {
 		}
 	}
 	g.appSucceeded("ns/app")
-	if d := registryRetryDelay(g.appFailed("ns/app")); d != imageRegistryRetry {
+	if d := registry.RetryDelay(g.appFailed("ns/app")); d != imageRegistryRetry {
 		t.Fatalf("after a success the delay is %v, want %v", d, imageRegistryRetry)
 	}
-	if other := registryRetryDelay(g.appFailed("ns/other")); other != imageRegistryRetry {
+	if other := registry.RetryDelay(g.appFailed("ns/other")); other != imageRegistryRetry {
 		t.Fatalf("another App's first failure = %v", other)
 	}
 }

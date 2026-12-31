@@ -34,35 +34,46 @@ import (
 // w8-routine/m1004). Docker Hub counts anonymous requests by address, and every
 // workspace's builds leave through the same few, so a refusal says nothing
 // about the customer's code and usually ends by itself. An image deploy waits
-// for the same answer (controller.imageRegistryWait), and a build does by the
-// same rule: 30 s doubling to 5 minutes, or as long as Retry-After says, for
+// for the same answer (controller.imageRegistryWait), and a build waits on the
+// same schedule (registry.RetryDelay), or as long as Retry-After says, for
 // RegistryWaitBound from the first refusal.
 //
 // The bound is the whole build's. The resolve and buildkit phases of an attempt
 // share one end through RegistryWaitFile, and an attempt that has waited is the
 // build's last: another pod cannot know how long this one waited, so a failure
-// that would earn a retry ends the Job instead (ExitWaited).
+// that would earn a retry ends the Job instead (ExitWaited). Two attempts start
+// over all the same, their wait too: one on a node that was drained, and one
+// whose image could not be signed, as cosign's exit is its own.
 const (
 	// RegistryWaitBound is how long a build waits in all.
 	RegistryWaitBound = 15 * time.Minute
-	registryWaitFirst = 30 * time.Second
-	registryWaitMost  = 5 * time.Minute
 	// RegistryWaitFile holds the wait's end in epoch seconds, written at the
 	// first refusal. Its presence says the attempt waited.
 	RegistryWaitFile = outputMount + "/bex-registry-wait"
 )
 
-// registryWaitLine is the build log's line when a wait begins, in the words of
-// an image deploy's stall message (imageRegistryRateLimitedMessage).
-func registryWaitLine(what string) string {
-	return fmt.Sprintf(registryWaitLinePrefix+"it rate-limited the read of %s (HTTP 429); bex retries it automatically for up to %d minutes",
-		what, int(RegistryWaitBound.Minutes()))
+// registryWaitLine is the build log's line when a phase's wait begins, in the
+// words of an image deploy's stall message (imageRegistryRateLimitedMessage):
+// what it reads, and the minutes the wait may still last. Both are strings, so
+// that waitingSolve can leave them to printf.
+func registryWaitLine(what, minutes string) string {
+	return registryWaitLinePrefix + "it rate-limited the read of " + what + " (HTTP 429); bex retries it automatically for up to " + minutes + " minutes"
 }
 
 const registryWaitLinePrefix = "==> Waiting for Docker Hub: "
 
+// ExitAfterWait is the exit of a phase that ends with code: ExitWaited for one
+// the Job would retry, when file says that the attempt has waited.
+func ExitAfterWait(code int, file string) int {
+	if _, err := os.Stat(file); err == nil && code != 0 && code != ExitTenantError {
+		return ExitWaited
+	}
+	return code
+}
+
 // RateLimitedError is a read Docker Hub still refused when the build's wait was
-// over: the platform's failure, never the customer's.
+// over: the platform's failure, never the customer's. What begins with the
+// repository: "node:25.8.1-bookworm" or "node tags".
 type RateLimitedError struct {
 	What string
 	err  error
@@ -73,15 +84,17 @@ const rateLimitedPrefix, rateLimitedSuffix = "Docker Hub still rate-limits the r
 func (e *RateLimitedError) Error() string { return rateLimitedPrefix + e.What + rateLimitedSuffix }
 func (e *RateLimitedError) Unwrap() error { return e.err }
 
-// rateLimitedRead is what a phase that ended on a RateLimitedError was reading,
-// from its output.
-func rateLimitedRead(output string) (what string, ok bool) {
+// rateLimitedFetch is the fetch that ended a resolve phase on a
+// RateLimitedError, from the phase's output, or nil when it ended on something
+// else.
+func rateLimitedFetch(output string) *PlatformFetch {
 	at := strings.LastIndex(output, rateLimitedPrefix)
 	if at < 0 {
-		return "", false
+		return nil
 	}
-	what, _, ok = strings.Cut(output[at+len(rateLimitedPrefix):], rateLimitedSuffix)
-	return what, ok
+	image, _, _ := strings.Cut(output[at+len(rateLimitedPrefix):], " ")
+	_, name := imageSource(image)
+	return &PlatformFetch{Tool: platformToolName(name), Host: dockerHubHost, Status: rateLimitedStatus}
 }
 
 // registryWait makes a resolver's reads and waits between them. The zero value
@@ -143,12 +156,11 @@ func (w *registryWait) refused(what string, retryAfter time.Duration) time.Durat
 			_ = os.WriteFile(w.file, []byte(strconv.FormatInt(w.end.Unix(), 10)+"\n"), 0o644)
 		}
 		if w.say != nil {
-			_, _ = fmt.Fprintln(w.say, registryWaitLine(what))
+			_, _ = fmt.Fprintln(w.say, registryWaitLine(what, strconv.Itoa(int(RegistryWaitBound.Minutes()))))
 		}
 	}
 	w.refusals++
-	pause := min(registryWaitFirst<<min(w.refusals-1, 4), registryWaitMost)
-	return min(max(pause, retryAfter), w.end.Sub(now()))
+	return min(max(registry.RetryDelay(w.refusals), retryAfter), w.end.Sub(now()))
 }
 
 func (w *registryWait) pause(ctx context.Context, d time.Duration) error {
@@ -191,10 +203,10 @@ bex_wait() {
     echo "$bex_end" > ` + RegistryWaitFile + ` ;;
   esac
   [ "$bex_now" -lt "$bex_end" ] || return 1
-  [ "$bex_refusals" -gt 0 ] || printf '` + registryWaitLine("%s") + `\n' "$(cat ` + refusedSolveFile + `.image)"
-  bex_pause=$(( ` + strconv.Itoa(int(registryWaitFirst.Seconds())) + ` << bex_refusals ))
+  [ "$bex_refusals" -gt 0 ] || printf '` + registryWaitLine("%s", "%d") + `\n' "$(cat ` + refusedSolveFile + `.image)" $(( (bex_end - bex_now + 59) / 60 ))
+  bex_pause=$(( ` + strconv.Itoa(int(registry.RetryFirst.Seconds())) + ` << bex_refusals ))
   bex_refusals=$(( bex_refusals < 4 ? bex_refusals + 1 : 4 ))
-  [ "$bex_pause" -le ` + strconv.Itoa(int(registryWaitMost.Seconds())) + ` ] || bex_pause=` + strconv.Itoa(int(registryWaitMost.Seconds())) + `
+  [ "$bex_pause" -le ` + strconv.Itoa(int(registry.RetryMost.Seconds())) + ` ] || bex_pause=` + strconv.Itoa(int(registry.RetryMost.Seconds())) + `
   [ "$bex_pause" -le $(( bex_end - bex_now )) ] || bex_pause=$(( bex_end - bex_now ))
   sleep "$bex_pause"
 }
@@ -210,10 +222,11 @@ while :; do
       return h ~ /^[^\/]*[.:][^\/]*\// ? "" : h
     }
     refused { print > held; next }
+    command { print; fflush(); next }
     /^#[0-9]+ / {
       if (!($1 in header)) header[$1] = $0
-      if (index($0, "] ` + nativeEnvRunMount + `")) command = 1
-      if ($2 == "ERROR:" && !command && /429 Too Many Requests|toomanyrequests/ && image(header[$1]) != "") {
+      command = index($0, "] ` + nativeEnvRunMount + `")
+      if ($2 == "ERROR:" && /429 Too Many Requests|toomanyrequests/ && image(header[$1]) != "") {
         refused = 1
         print image(header[$1]) > (held ".image")
         print > held

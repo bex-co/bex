@@ -41,6 +41,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/bex-co/bex/lego/operator/internal/registry"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -582,7 +583,7 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 		}
 
 		// requeue is the wait's own cadence on the second failed read: the
-		// registry's Retry-After, else the App's backoff (registryRetryDelay).
+		// registry's Retry-After, else the App's backoff (registry.RetryDelay).
 		DescribeTable("keeps the serving release following the App while the deploy waits",
 			func(status int, reason, message string, requeue time.Duration) {
 				name := fmt.Sprintf("delayed-%d", status)
@@ -630,7 +631,7 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 				Expect(envtestDeployment(f.nn).Spec.Template.Labels[labelRevision]).To(Equal(fmt.Sprintf("rev-%d", gen)))
 			},
 			Entry("a rate limit (429)", http.StatusTooManyRequests, reasonImageRegistryRateLimited, imageRegistryRateLimitedMessage, 2*time.Minute),
-			Entry("a failed request", 0, reasonImageRegistryUnavailable, imageRegistryWaitMessage, registryRetryDelay(2)),
+			Entry("a failed request", 0, reasonImageRegistryUnavailable, imageRegistryWaitMessage, registry.RetryDelay(2)),
 		)
 
 		// A disk's first deploy reads the image's layers for the user it runs as,

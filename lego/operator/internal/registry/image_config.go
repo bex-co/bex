@@ -96,6 +96,19 @@ type TransientError struct {
 	err        error
 }
 
+// RetryFirst and RetryMost bound the wait between two asks of a registry that
+// gives no answer: an image deploy's reads and a native build's.
+const (
+	RetryFirst = 30 * time.Second
+	RetryMost  = 5 * time.Minute
+)
+
+// RetryDelay is the wait after the nth consecutive transient failure:
+// RetryFirst, doubling to RetryMost.
+func RetryDelay(failures int) time.Duration {
+	return min(RetryFirst<<min(max(failures-1, 0), 4), RetryMost)
+}
+
 // NewTransientError wraps err as a transient failure that a caller may retry
 // after retryAfter (zero for no registry-stated delay).
 func NewTransientError(err error, retryAfter time.Duration) *TransientError {
@@ -164,11 +177,7 @@ func (b answerBody) Read(p []byte) (int, error) {
 // StatusFailure classifies a non-200 registry answer: 429 and 5xx are
 // transient, anything else is the registry's definitive refusal.
 func StatusFailure(what string, status int, header http.Header) error {
-	err := fmt.Errorf("%s returned status %d", what, status)
-	if status != http.StatusTooManyRequests && status < 500 {
-		return &RefusedError{Status: status, err: err}
-	}
-	return &TransientError{Status: status, RetryAfter: retryAfter(header), err: err}
+	return copyStatusError(status, header, fmt.Errorf("%s returned status %d", what, status))
 }
 
 // retryAfter is the registry's Retry-After answer in seconds, as an HTTP

@@ -130,6 +130,9 @@ func TestRunNeedsNothingOfDockerHubForADefaultRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A phase that did ask would wait on the real clock.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
 	pulled := regexp.MustCompile(`(?m)(?:^FROM |from=)(\S+@sha256:\S+)`)
 	day := func(month time.Month, day int) time.Time { return time.Date(2026, month, day, 0, 0, 0, 0, time.UTC) }
 	for runtime, image := range map[string]string{ // the line the preparer's Dockerfile starts from
@@ -146,7 +149,7 @@ func TestRunNeedsNothingOfDockerHubForADefaultRuntime(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out, errOut bytes.Buffer
-			code := run(t.Context(), exact, created, created, runtime, dir, build.NativeWorkdir, bundle, dockerfile, "",
+			code := run(ctx, exact, created, created, runtime, dir, build.NativeWorkdir, bundle, dockerfile, "",
 				false, &out, io.Discard, &errOut)
 			if code != 0 || asked.Load() != 0 {
 				t.Fatalf("%s created %s: exit %d after %d requests: %s%s",

@@ -58,19 +58,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
 )
 
 func main() {
-	// The phase is its container's PID 1. A canceled deploy's SIGTERM ends its
-	// wait for a registry at once.
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
-	defer stop()
 	exact := build.NewDockerHubResolver()
 	exact.WaitAsOneBuild(build.RegistryWaitFile, os.Stdout)
 	created, _ := time.Parse(time.RFC3339, os.Getenv(build.NativeServiceCreatedEnv))
@@ -78,7 +72,9 @@ func main() {
 	quietDefaultNode := os.Getenv(build.NativeQuietDefaultNodeEnv) == "1"
 	var narration, pip strings.Builder
 	packed := packSource(os.Getenv(build.NativeSourceEnv), build.NativeSourceArchive)
-	code := run(ctx, exact, created, time.Now(),
+	// A canceled deploy's SIGTERM ends the phase at once, a wait included: Go's
+	// own answer to it, which a handler here would only delay.
+	code := run(context.Background(), exact, created, time.Now(),
 		os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
 		"/native/render-env", "/native/Dockerfile", os.Getenv(build.NativeBuildCommandEnv), quietDefaultNode,
 		&narration, &pip, os.Stderr)
@@ -92,6 +88,7 @@ func main() {
 			code = 1
 		}
 	}
+	code = build.ExitAfterWait(code, build.RegistryWaitFile)
 	build.SayNativeNarration(narration.String(), pip.String(), code == 0, os.Getenv(build.NativeInstallNarrationEnv),
 		os.Getenv(build.NativeCacheTransferEnv), build.NativeNarrationFile, os.Stdout)
 	if staged != nil {

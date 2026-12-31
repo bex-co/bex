@@ -101,7 +101,7 @@ func refuse(retryAfter string) http.HandlerFunc {
 // linux/amd64 config has env.
 func serve(t *testing.T, tag string, env []string) (digest string, answer http.HandlerFunc) {
 	t.Helper()
-	fixture := metadataCacheImage(t, tag, env)
+	fixture := metadataImage(t, tag, env)
 	_, digest, _ = strings.Cut(fixture.image, "@")
 	return digest, func(w http.ResponseWriter, r *http.Request) {
 		_, reference, _ := strings.Cut(r.URL.Path, "/manifests/")
@@ -207,13 +207,13 @@ func isRateLimited(err error) bool {
 func TestAReleaseWithoutALineFailsOnDockerHubsLimit(t *testing.T) {
 	o := nativeOptions()
 	for name, tc := range map[string]struct {
-		env    map[string]string
-		answer func(t *testing.T) http.HandlerFunc
-		what   string
+		env        map[string]string
+		answer     func(t *testing.T) http.HandlerFunc
+		what, tool string
 	}{
-		"Node.js 25.8.1":        {map[string]string{"NODE_VERSION": "25.8.1"}, func(*testing.T) http.HandlerFunc { return refuse("") }, "node:25.8.1-bookworm"},
-		"Bun 1.1.38":            {map[string]string{"BUN_VERSION": "1.1.38"}, func(*testing.T) http.HandlerFunc { return refuse("") }, "oven/bun:1.1.38"},
-		"a range on Node.js 21": {map[string]string{"NODE_VERSION": ">=21 <21.7"}, func(*testing.T) http.HandlerFunc { return refuse("") }, "the tags of node"},
+		"Node.js 25.8.1":        {map[string]string{"NODE_VERSION": "25.8.1"}, func(*testing.T) http.HandlerFunc { return refuse("") }, "node:25.8.1-bookworm", "node toolchain"},
+		"Bun 1.1.38":            {map[string]string{"BUN_VERSION": "1.1.38"}, func(*testing.T) http.HandlerFunc { return refuse("") }, "oven/bun:1.1.38", "bun toolchain"},
+		"a range on Node.js 21": {map[string]string{"NODE_VERSION": ">=21 <21.7"}, func(*testing.T) http.HandlerFunc { return refuse("") }, "node tags", "node toolchain"},
 		"an image found and unread": {map[string]string{"NODE_VERSION": "22.1.0"}, func(t *testing.T) http.HandlerFunc {
 			_, served := serve(t, "22.1.0-bookworm", nil)
 			return func(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +223,7 @@ func TestAReleaseWithoutALineFailsOnDockerHubsLimit(t *testing.T) {
 				}
 				refuse("")(w, r)
 			}
-		}, "node:22.1.0-bookworm"},
+		}, "node:22.1.0-bookworm", "node toolchain"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			hub := newFakeHub(t)
@@ -234,8 +234,9 @@ func TestAReleaseWithoutALineFailsOnDockerHubsLimit(t *testing.T) {
 			if !ok || limited.What != tc.what || hub.now().Sub(fakeHubEpoch) != RegistryWaitBound {
 				t.Fatalf("%v after %v, want %s still rate-limited after %v", err, hub.now().Sub(fakeHubEpoch), tc.what, RegistryWaitBound)
 			}
-			if what, ok := rateLimitedRead("==> " + limited.Error() + "\n"); !ok || what != tc.what {
-				t.Errorf("the operator reads %q %v from the phase's output, want %s", what, ok, tc.what)
+			want := PlatformFetch{Tool: tc.tool, Host: "docker.io", Status: "429"}
+			if fetch := rateLimitedFetch("==> " + limited.Error() + "\n"); fetch == nil || *fetch != want {
+				t.Errorf("the operator reads %+v from the phase's output, want %+v", fetch, want)
 			}
 		})
 	}
@@ -276,10 +277,12 @@ func TestAnAttemptThatWaitedIsThePlatformsAndTheLast(t *testing.T) {
 		fault Fault
 		fetch *PlatformFetch
 	}{
-		"the resolver's wait ended": {terminatedWith(nativeResolveContainer, ExitWaited, registryWaitLine(limited.What)+"\n==> "+limited.Error()+"\n"),
-			FaultInfra, &PlatformFetch{Tool: "node:25.8.1-bookworm image", Host: "docker.io", Status: "429"}},
+		"the resolver's wait ended": {terminatedWith(nativeResolveContainer, ExitWaited, registryWaitLine(limited.What, "15")+"\n==> "+limited.Error()+"\n"),
+			FaultInfra, &PlatformFetch{Tool: "node toolchain", Host: "docker.io", Status: "429"}},
 		"a transient failure after a wait": {terminatedWith(buildkitPhase, ExitWaited, "bex-exit 1\nerror: dial tcp: connection refused"), FaultInfra, nil},
-		"the build command after a wait":   {terminatedWith(buildkitPhase, ExitTenantError, "bex-exit 1\nnpm ERR! 429 Too Many Requests"), FaultTenant, nil},
+		"a customer's value that reads like it": {terminatedWith(nativeResolveContainer, ExitTenantError,
+			`POETRY_VERSION="`+limited.Error()+`" is not a version`), FaultTenant, nil},
+		"the build command after a wait": {terminatedWith(buildkitPhase, ExitTenantError, "bex-exit 1\nnpm ERR! 429 Too Many Requests"), FaultTenant, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			j := failedJob(verdictJob(o), batchv1.JobReasonPodFailurePolicy, time.Minute)
@@ -397,6 +400,10 @@ func TestBuildKitWaitsOutDockerHub(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(b.output, filepath.Base(imageReadyFile))); err != nil {
 		t.Errorf("the push was not told the image is ready: %v", err)
 	}
+	// Minutes of waiting are no measure of the toolchain.
+	if strings.Contains(b.message, "prepare ") {
+		t.Errorf("the phase reports the wait as the toolchain's time:\n%s", b.message)
+	}
 }
 
 // One wait serves both phases: BuildKit's ends when the resolver's would have,
@@ -407,22 +414,49 @@ func TestBuildKitsWaitEndsWithTheBuilds(t *testing.T) {
 	for name, tc := range map[string]struct {
 		left  time.Duration
 		slept []string
+		said  string
 	}{
-		"a wait of its own":            {0, []string{"30", "60", "120", "240", "300", "150"}},
-		"the rest of the resolver's":   {100 * time.Second, []string{"30", "60", "10"}},
-		"nothing left of the resolver": {-time.Second, nil},
+		"a wait of its own":            {0, []string{"30", "60", "120", "240", "300", "150"}, "for up to 15 minutes"},
+		"the rest of the resolver's":   {100 * time.Second, []string{"30", "60", "10"}, "for up to 2 minutes"},
+		"nothing left of the resolver": {-time.Second, nil, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := runSolves(t, o, tc.left, refused)
 			if b.exit != ExitTenantError || b.solves != len(tc.slept)+1 || !slices.Equal(b.slept, tc.slept) {
 				t.Fatalf("exit %d after %d solves and pauses of %v, want pauses of %v:\n%s", b.exit, b.solves, b.slept, tc.slept, b.log)
 			}
-			if strings.Count(b.log, "Waiting for Docker Hub") != min(len(tc.slept), 1) || strings.Count(b.log, "Preparing the build failed") != 1 {
+			if strings.Count(b.log, "Waiting for Docker Hub") != min(len(tc.slept), 1) || !strings.Contains(b.log, tc.said) || strings.Count(b.log, "Preparing the build failed") != 1 {
 				t.Errorf("log:\n%s", b.log)
 			}
 			obs := failedBuildkit(t, o, b.exit, b.message)
 			if obs.Fault != FaultInfra || obs.PlatformFetch == nil || !obs.PlatformFetch.RateLimited() || obs.PlatformFetch.Tool != "node toolchain" {
 				t.Errorf("observation = %+v (fetch %+v)", obs, obs.PlatformFetch)
+			}
+		})
+	}
+}
+
+// Every step that BuildKit pulls an image in is known to both readers of its
+// name: the wrapper, which waits for it, and the operator, which says whose
+// failure it is. A generated Dockerfile writes an official image without a slash.
+func TestEveryPullOfDockerHubsIsWaitedForAndThePlatforms(t *testing.T) {
+	const image = "python:3.11.9-bookworm@sha256:aa"
+	for name, step := range map[string]string{
+		"its config":          "[internal] load metadata for docker.io/library/" + image,
+		"a base's layers":     "[stage-0  1/20] FROM docker.io/library/" + image,
+		"a copied toolchain":  "[stage-0  3/20] COPY --link --from=" + image + " /usr/local/ /usr/local/",
+		"another's toolchain": "[stage-0  4/20] COPY --link --from=oven/bun:1.1.38@sha256:aa /usr/local/bin/bun /usr/local/bin/bun",
+		"the frontend":        "resolve image config for docker-image://docker.io/docker/dockerfile:1.7",
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := nativeLogOptions("npm run build")
+			b := runSolves(t, o, 10*time.Second, solve{"#7 " + step + "\n#7 ERROR: failed to copy: httpReadSeeker: failed open: 429 Too Many Requests\n" +
+				"------\n > " + step + ":\n------\nerror: failed to solve: 429 Too Many Requests\n", 1})
+			if !slices.Equal(b.slept, []string{"10"}) {
+				t.Errorf("waited %v, want the 10 s left:\n%s", b.slept, b.log)
+			}
+			if obs := failedBuildkit(t, o, b.exit, b.message); obs.Fault != FaultInfra || obs.PlatformFetch == nil || !obs.PlatformFetch.RateLimited() {
+				t.Errorf("observation = %+v (fetch %+v), want Docker Hub's limit", obs, obs.PlatformFetch)
 			}
 		})
 	}
@@ -464,5 +498,17 @@ func TestATransientFailureAfterAWaitEndsTheJob(t *testing.T) {
 	}
 	if b := runSolves(t, nativeLogOptions("npm run build"), time.Minute, transient); b.exit != ExitWaited {
 		t.Errorf("after a wait: exit %d, want %d", b.exit, ExitWaited)
+	}
+	// The resolve phase, for what it ends on besides Docker Hub's limit.
+	waited, never := filepath.Join(t.TempDir(), "wait"), filepath.Join(t.TempDir(), "wait")
+	writeFile(t, waited, "1\n")
+	for _, tc := range []struct {
+		code int
+		file string
+		want int
+	}{{1, never, 1}, {1, waited, ExitWaited}, {ExitTenantError, waited, ExitTenantError}, {0, waited, 0}} {
+		if got := ExitAfterWait(tc.code, tc.file); got != tc.want {
+			t.Errorf("exit %d becomes %d, want %d (waited: %v)", tc.code, got, tc.want, tc.file == waited)
+		}
 	}
 }

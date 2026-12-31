@@ -17,6 +17,7 @@ limitations under the License.
 package build
 
 import (
+	"cmp"
 	"regexp"
 	"strings"
 )
@@ -44,7 +45,7 @@ var (
 	// progress and in that block. It alone names no stage.
 	frontendStep   = regexp.MustCompile(`^(#[0-9]+ | > )(resolve image config for )`)
 	platformStage  = regexp.MustCompile(`^bex-([a-z0-9]+)`)
-	fetchImageStep = regexp.MustCompile(`^(?:load metadata for |resolve image config for docker-image://|FROM |COPY (?:--\S+ )*--from=)(\S+/\S+)`)
+	fetchImageStep = regexp.MustCompile(`^(?:load metadata for |resolve image config for docker-image://|FROM |COPY (?:--\S+ )*--from=)(\S+[/:]\S+)`)
 	fetchURL       = regexp.MustCompile(`https?://([^/\s]+)/(?:\S*/)?([^/\s]+)`)
 	// The HTTP status of a failed fetch, as BuildKit's HTTP source
 	// (`invalid response status 504`) or a registry client (`… 503 Service
@@ -73,6 +74,10 @@ var platformToolNames = map[string]string{
 	"static-ffmpeg": "FFmpeg toolchain",
 	"busybox":       "build helper image",
 	"dockerfile":    "Dockerfile frontend",
+}
+
+func platformToolName(name string) string {
+	return cmp.Or(platformToolNames[name], name+" toolchain")
 }
 
 // PlatformFetch is a native build step that failed fetching something bex
@@ -124,10 +129,7 @@ func platformFetchFailure(transcript string) *PlatformFetch {
 	if m := platformStage.FindStringSubmatch(stage); m != nil {
 		tool = m[1] // a helper stage names its tool: bex-hugo-amd64
 	}
-	fetch.Tool = platformToolNames[tool]
-	if fetch.Tool == "" {
-		fetch.Tool = tool + " toolchain"
-	}
+	fetch.Tool = platformToolName(tool)
 	// The verdict is the failed step's own lines and BuildKit's closing
 	// error, so a parallel step's status cannot be read as this one's.
 	var verdict strings.Builder
@@ -148,18 +150,11 @@ func platformFetchFailure(transcript string) *PlatformFetch {
 // is ("ghcr.io", "hugo"), docker.io/library/busybox:… is ("docker.io", "busybox").
 // A copy goes by its upstream's name.
 func imageSource(ref string) (host, name string) {
-	upstream := upstreamOfCopy(ref)
-	image, _, _ := strings.Cut(ref, "@")
-	if slash := strings.LastIndexByte(image, '/'); strings.LastIndexByte(image, ':') > slash {
-		image = image[:strings.LastIndexByte(image, ':')]
-	}
 	host = dockerHubHost
-	if first, rest, found := strings.Cut(image, "/"); found && strings.ContainsAny(first, ".:") {
-		host, image = first, rest
+	if first, _, found := strings.Cut(ref, "/"); found && strings.ContainsAny(first, ".:") {
+		host = first
 	}
-	if host != dockerHubHost && upstream != ref {
-		_, name = imageSource(upstream)
-		return host, name
-	}
-	return host, strings.TrimPrefix(image[strings.LastIndexByte(image, '/')+1:], "bex-")
+	name, _, _ = strings.Cut(upstreamOfCopy(ref), "@")
+	name, _, _ = strings.Cut(name[strings.LastIndexByte(name, '/')+1:], ":")
+	return host, strings.TrimPrefix(name, "bex-")
 }

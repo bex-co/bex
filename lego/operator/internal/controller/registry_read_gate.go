@@ -79,14 +79,6 @@ func newRegistryReadGate() *registryReadGate {
 	}
 }
 
-// registryRetryDelay is the wait after the nth consecutive transient failure of
-// one registry read, and the window a host's breaker stays closed after its nth
-// consecutive failed read: 30 s, doubling to 5 minutes.
-func registryRetryDelay(failures int) time.Duration {
-	shift := min(max(failures-1, 0), 4)
-	return min(imageRegistryRetry<<shift, imageRegistryRetryMax)
-}
-
 // acquire admits one read of host by workspace, or says how long to wait. The
 // caller reports the outcome through release: failure is the error of a read
 // that did not get an answer (a timeout or a transient status),
@@ -138,7 +130,7 @@ func (g *registryReadGate) finish(host, workspace string, failure error) {
 	case failure != nil:
 		h.atProxy = netutil.ProxyFailed(failure)
 		h.failures++
-		h.openUntil = g.now().Add(registryRetryDelay(h.failures))
+		h.openUntil = g.now().Add(registry.RetryDelay(h.failures))
 	default:
 		h.atProxy, h.failures, h.openUntil = false, 0, time.Time{}
 	}

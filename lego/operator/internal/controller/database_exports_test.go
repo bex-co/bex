@@ -150,7 +150,7 @@ func TestLogicalExportAdoptsUploadKeyFromLegacyJob(t *testing.T) {
 // Keep the test independent of publish's package export while still pinning
 // the exact platform uploader image selected by exportJob.
 func publishDefaultAWSCLIImageForTest() string {
-	return "amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2"
+	return "ghcr.io/bex-co/bex-cnb-run:amazon-aws-cli-2.22.35-6977c83ae3dc@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2"
 }
 
 func envValue(env []corev1.EnvVar, name string) string {

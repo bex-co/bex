@@ -357,7 +357,7 @@ bex_display() {
     # The stretch before the command, once its step starts (w8-routine/m984).
     function prepared(  t, k, own) {
       t = now()
-      if (t == "" || t0 == "") {
+      if (t == "" || t0 == "" || waited) {
         return
       }
       for (k in vstep) {
@@ -566,11 +566,12 @@ bex_display() {
       said = now()
       next
     }
-    # The solve starts over, with steps numbered afresh (waitingSolve).
+    # The solve starts over after a wait (waitingSolve), its steps numbered
+    # afresh. What came before the command then says nothing of the toolchain.
     /^` + registryWaitLinePrefix + `/ {
       print
       fflush()
-      split("", part); split("", vseen); split("", vstep); split("", vdone); split("", vpull); split("", vunpack)
+      waited = 1
       next
     }
     /^(error|ERROR): / {
@@ -1726,9 +1727,9 @@ func failureDetail(o Options, pods []corev1.Pod) Observation {
 			detail.ExitCode = failureExit(cs.Name, t, failed, ran)
 			if t.ExitCode == ExitWaited {
 				detail.Fault = FaultInfra // the Job failed on the tenant rule (buildPodFailurePolicy)
-			}
-			if what, limited := rateLimitedRead(said); limited && cs.Name == nativeResolveContainer {
-				detail.PlatformFetch = &PlatformFetch{Tool: what + " image", Host: dockerHubHost, Status: rateLimitedStatus}
+				if cs.Name == nativeResolveContainer {
+					detail.PlatformFetch = rateLimitedFetch(said)
+				}
 			}
 			if cs.Name != buildkitPhase {
 				continue
