@@ -1,6 +1,6 @@
 # w8-routine · m1005 — A static site's GIFs go out smaller, and the images nobody has read on Render go out as Render sends them
 
-**Worker:** worker8 **Goal:** every kind of image a static site publishes weighs on bex what it weighs on Render, or the ledger says why not. **Status:** todo (all but the production walk, t006, and the closeout done)
+**Worker:** worker8 **Goal:** every kind of image a static site publishes weighs on bex what it weighs on Render, or the ledger says why not. **Status:** blocked (all but the production walk, t006, and the closeout done in `a740d78b3d`; pin must carry `a740d78b3d`)
 
 ## Tasks (in order)
 
@@ -20,7 +20,7 @@ Total: **9 tasks, about 8h30m**.
 
 ## Definition of done
 
-1. [static-site-images.md](../../../docs/render-artifacts/static-site-images.md) says what Render sends for each kind in t001's list, with the time and the count, or that no public site with one was found.
+1. [static-site-images.md](../../../../docs/render-artifacts/static-site-images.md) says what Render sends for each kind in t001's list, with the time and the count, or that no public site with one was found.
 2. On production, in `bex-canary`, an animated GIF comes by those rules: to a browser's `Accept` as an animated WebP where that is the smaller form, and to `*/*` as a GIF no larger than published. Each plays the published frames, for as long and as often. `ETag`, `Last-Modified`, `Cache-Control`, `Vary`, `HEAD`, a `Range` and `If-None-Match` answer as for a PNG.
 3. Every other kind Render re-encodes comes re-encoded, or ADR018's Static site row names it with a live owner.
 4. An image that is broken, or past a bound with all its frames counted, publishes and is served as published. The site's other images still get their forms, and no deploy waits longer for its images than today's five seconds.
@@ -43,15 +43,15 @@ Total: **9 tasks, about 8h30m**.
 
 - **No second decoder reads an animated WebP whole.** `faithful` reads each WebP back with `golang.org/x/image/webp`, which knows no animation. Each frame has to be taken out and read as a still.
 - **A small file can ask for a lot.** `gif.DecodeAll` keeps every frame, and a compressed byte may stand for thousands of pixels. A frame of one pixel on a canvas of 16,383 × 16,383 is one pixel to decode and 268 million to draw, so a bound on the frames' own rectangles alone is not one.
-- **One GIF can take the pass's time from the rest.** The pass takes the largest files first, two at a time, and what is in hand when it is stopped is lost. The clip and the recording went in at 7 and 19 million pixels a second, and production took 1.8 times as long as this workstation ([w8-routine/m1002/t006](../done/m1002/done/t006.md)).
+- **One GIF can take the pass's time from the rest.** The pass takes the largest files first, two at a time, and what is in hand when it is stopped is lost. The clip and the recording went in at 7 and 19 million pixels a second, and production took 1.8 times as long as this workstation ([w8-routine/m1002/t006](../../done/m1002/done/t006.md)).
 - **What Cloudflare documents** ([configure Polish](https://developers.cloudflare.com/images/polish/configure-polish/), [troubleshooting](https://developers.cloudflare.com/images/polish/troubleshooting-polish/), read 2026-12-31): it compresses "JPEG, PNG, and eligible GIF images", converts a GIF to WebP and never to AVIF, leaves a published WebP alone, and asks for an image under 20 MB and under 4,000 pixels in any dimension. A phone's photo of 4,032 × 3,024 is past that, and bex re-encodes one today. It also says that "sometimes animations with little motion are more efficient as GIF than animated WebP" ([when WebP is skipped](https://developers.cloudflare.com/images/polish/no-webp/)).
 
 ## Source + Goal linkage
 
-- **Source:** points 1 to 3 of [w8-routine/609](../done/609.md), promoted on 2026-12-31 by `/loopx w8-routine`. The note came from [w8-routine/m1002](../done/m1002/README.md).
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). ADR018's Static site row lists the difference as unsigned, and this milestone owns it.
+- **Source:** points 1 to 3 of [w8-routine/609](../../done/609.md), promoted on 2026-12-31 by `/loopx w8-routine`. The note came from [w8-routine/m1002](../../done/m1002/README.md).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). ADR018's Static site row lists the difference as unsigned, and this milestone owns it.
 - **Expected outcome:** a page with an animated GIF or a camera's photos loads on bex with about the bytes it takes on Render.
 - **Why now:** the publish step, the pass after a deploy and the serving rules are on `main` for PNG and JPEG, so a new kind needs only its own reader, writer and bounds.
 - **Severity:** minor. Every image shows.
 - **Render parity is included:** a tenant's site is what visitors see. REST, GraphQL, MCP, the CLI and the dashboard do not change.
-- **Not in this milestone:** points 4 and 5 of the note, which are the user's to sign off ([w8-routine/614](../blocked/614.md)) and hold nothing here, and how long a deploy may wait for images ([w8-routine/611](../611.md)).
+- **Not in this milestone:** points 4 and 5 of the note, which are the user's to sign off ([w8-routine/614](../614.md)) and hold nothing here, and how long a deploy may wait for images ([w8-routine/611](../../611.md)).
