@@ -234,6 +234,14 @@ describe("sessionLoginAccept", () => {
       ],
       ["a request object", authorizeWith("request=eyJhbGciOi")],
       ["a request_uri", authorizeWith("request_uri=urn%3Aexample")],
+      // Pairs Go's url.ParseQuery, and so Hydra, does not read as
+      // URLSearchParams does.
+      ["a malformed escape", authorizeWith("nonce=n%zz")],
+      ["a trailing %", authorizeWith("nonce=n%")],
+      ["a short escape", authorizeWith("nonce=n%2")],
+      ["a semicolon", authorizeWith("nonce=n;x")],
+      ["a control character", authorizeWith("non\nce=n")],
+      ["a fragment", `${AUTHORIZE}#x`],
     ])("%s", (_what, requestURL) => {
       expect(
         sessionLoginAccept(
@@ -595,6 +603,11 @@ describe("handleLoginChallenge", () => {
         "ory_kratos_session=live; bex_device_code=/evil.example",
       ],
       ["a POST authorize", `${ISSUER}/oauth2/auth`, "ory_kratos_session=live"],
+      [
+        "an authorize URL it cannot read",
+        authorizeWith("nonce=n%zz"),
+        "ory_kratos_session=live",
+      ],
     ])(
       "leaves %s to the page, and Hydra's memory alone",
       async (_what, request_url, cookie) => {

@@ -51,6 +51,14 @@ hydra:
           # fresh device-code login. 60s lets near-simultaneous refreshes of the
           # same token succeed; schema max without a reuse count is 5m.
           rotation_grace_period: 60s
+      pkce:
+        # Hydra itself refuses a public client's authorization request that
+        # carries no code_challenge, beside the dashboard's consent route, which
+        # requires one S256 challenge of every client (pkceSatisfied). Device
+        # logins (RFC 8628) and confidential clients are not affected; `enforced`
+        # stays off so a confidential client is held to the consent route's rule
+        # alone.
+        enforced_for_public_clients: true
     urls:
       self:
         issuer: https://oauth.bex.co # must match the public host (t005/ingress)

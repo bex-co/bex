@@ -11,6 +11,7 @@ import {
   listConsentSessions,
   LOGIN_REQUIRED_DESCRIPTION,
   lookupFailure,
+  readableAuthorizeURL,
 } from "@/common/server-fn/hydra-admin";
 import { fetchSession } from "@/common/server-fn/session";
 import type { SessionState } from "@/common/server-fn/session";
@@ -244,14 +245,9 @@ function profileClaimsClients(): Set<string> {
  * `redirect_uri`, or the client's one registered redirect when it names none.
  * Undefined when that is not one readable URL. */
 function consentRedirect(consent: OAuth2ConsentRequest): URL | undefined {
-  let redirects: string[];
-  try {
-    redirects = consent.request_url
-      ? new URL(consent.request_url).searchParams.getAll("redirect_uri")
-      : [];
-  } catch {
-    return undefined;
-  }
+  const authorize = authorizeURL(consent);
+  if (!authorize) return undefined;
+  let redirects = authorize.searchParams.getAll("redirect_uri");
   if (redirects.length === 0 && consent.client?.redirect_uris?.length === 1) {
     redirects = consent.client.redirect_uris;
   }
@@ -332,10 +328,10 @@ const REQUIRED_PKCE_METHOD = "S256";
 
 /**
  * Require PKCE **with S256** for every authorization_code grant (w6/003, method
- * check w1/m66 F8). Hydra enforces PKCE only when `oauth2.pkce.enforced` (or
- * `enforced_for_public_clients`) is set; both are off by default and bex sets
- * neither. Consent is the one place bex sees every flow, so the rule holds here
- * for each client.
+ * check w1/m66 F8). Hydra requires a challenge of a public client only
+ * (`oauth2.pkce.enforced_for_public_clients` in hydra.values.yaml), and of a
+ * confidential one not at all. Consent is the one place bex sees every flow, so
+ * the rule holds here for each client.
  *
  * Presence of a code_challenge is NOT proof of S256: until F8 this only checked
  * that the parameter existed, so `code_challenge_method=plain` (or an omitted
@@ -346,22 +342,18 @@ const REQUIRED_PKCE_METHOD = "S256";
  * Returns true when the request satisfies the policy.
  */
 function pkceSatisfied(consent: OAuth2ConsentRequest): boolean {
-  let requestUrl: URL | null;
-  try {
-    requestUrl = consent.request_url ? new URL(consent.request_url) : null;
-  } catch {
-    return false; // unparseable authorize URL: refuse, never assume
-  }
-  if (!requestUrl) return false;
   // RFC 8628 device authorization has no authorization-code redirect and no
   // PKCE verifier. Hydra still routes it through the same consent provider;
   // requiring code_challenge here would reject every legitimate CLI login.
   if (isDeviceLogin(consent.request_url)) return true;
+  // An authorize URL that cannot be read as Hydra read it: refuse, never assume.
+  const authorize = authorizeURL(consent);
+  if (!authorize) return false;
 
   // Exactly one of each: a duplicated parameter is ambiguous, and which copy
   // Hydra used is not something this gate can know.
-  const challenges = requestUrl.searchParams.getAll("code_challenge");
-  const methods = requestUrl.searchParams.getAll("code_challenge_method");
+  const challenges = authorize.searchParams.getAll("code_challenge");
+  const methods = authorize.searchParams.getAll("code_challenge_method");
   if (challenges.length !== 1 || !challenges[0]) return false;
   if (methods.length !== 1) return false;
   return methods[0] === REQUIRED_PKCE_METHOD;
@@ -418,13 +410,7 @@ type GrantDecision =
  * `resource` in `request_url` alone.
  */
 function requestedResources(consent: OAuth2ConsentRequest): string[] | null {
-  try {
-    return consent.request_url
-      ? new URL(consent.request_url).searchParams.getAll("resource")
-      : [];
-  } catch {
-    return null;
-  }
+  return authorizeURL(consent)?.searchParams.getAll("resource") ?? null;
 }
 
 /**
@@ -519,13 +505,10 @@ function skippedConsent(consent: OAuth2ConsentRequest): boolean {
   return consent.skip === true && consent.client?.skip_consent !== true;
 }
 
-/** The authorize request's URL, or undefined when Hydra sent none that parses. */
+/** The authorize request's URL, or undefined when Hydra sent none this can
+ * read as Hydra did (readableAuthorizeURL). */
 function authorizeURL(consent: OAuth2ConsentRequest): URL | undefined {
-  try {
-    return consent.request_url ? new URL(consent.request_url) : undefined;
-  } catch {
-    return undefined;
-  }
+  return readableAuthorizeURL(consent.request_url);
 }
 
 /** VS Code's web redirect (w4/m629): it hands the code on to the `vscode://`
@@ -593,13 +576,14 @@ async function recentlyApproved(
  * The same authorization, restarted so that Hydra asks for the consent instead
  * of skipping it (`prompt=consent`). Only a consent that was not skipped is
  * listed at Hydra, which Connected agents and the audit log read. A
- * `prompt=login` is not repeated: this browser has just met it.
+ * `prompt=login` is not repeated: this browser has just met it. Undefined when
+ * the request URL cannot be read.
  */
-function askAgain(consent: OAuth2ConsentRequest): Response {
-  // It parses: pkceSatisfied has read it.
-  const authorize = new URL(consent.request_url ?? "");
+function askAgainURL(consent: OAuth2ConsentRequest): string | undefined {
+  const authorize = authorizeURL(consent);
+  if (!authorize) return undefined;
   authorize.searchParams.set("prompt", "consent");
-  return Response.redirect(authorize.toString(), 302);
+  return authorize.toString();
 }
 
 /** What a client adds to its authorize request to be asked which account goes
@@ -619,9 +603,7 @@ function switchAccountURL(consent: OAuth2ConsentRequest): string | undefined {
   const authorize = authorizeURL(consent);
   if (!authorize || isDeviceLogin(consent.request_url)) return undefined;
   const params = authorize.searchParams;
-  if (["request", "request_uri", "id_token_hint"].some((p) => params.has(p))) {
-    return undefined;
-  }
+  if (params.has("id_token_hint")) return undefined;
   params.set(
     "prompt",
     asksPrompt(consent.request_url, "consent") ? "login consent" : "login",
@@ -1262,7 +1244,8 @@ export async function handleConsent(
       (await recentlyApproved(hydra, consent, grant))
     )
   ) {
-    return silent ? consentRequired() : askAgain(consent);
+    const again = silent ? undefined : askAgainURL(consent);
+    return again ? Response.redirect(again, 302) : consentRequired();
   }
 
   if (isTrusted(consent)) {

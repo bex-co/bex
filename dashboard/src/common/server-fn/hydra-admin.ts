@@ -44,17 +44,44 @@ export function lookupFailure(
     : "provider_unavailable";
 }
 
+/**
+ * The authorize request at `requestURL`, or undefined when its query may not
+ * read here as it read at Hydra. Hydra reads it with Go's `url.ParseQuery`,
+ * which leaves out a pair holding a malformed percent-escape or a `;` where
+ * `URLSearchParams` keeps it. A request object (`request`, `request_uri`) and a
+ * POST authorize carry parameters the query does not show, and every authorize
+ * request names its `client_id`. So each read of an authorize parameter in the
+ * login and consent routes goes through here, and what it cannot read is a no.
+ * A device login's request URL is no authorize request: callers that take one
+ * check isDeviceLogin first.
+ */
+export function readableAuthorizeURL(
+  requestURL: string | undefined,
+): URL | undefined {
+  if (!requestURL || !URL.canParse(requestURL)) return undefined;
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f]/.test(requestURL)) return undefined;
+  const url = new URL(requestURL);
+  const query = url.search.slice(1);
+  if (url.hash || query.includes(";") || /%(?![0-9A-Fa-f]{2})/.test(query)) {
+    return undefined;
+  }
+  const params = url.searchParams;
+  if (!params.get("client_id")) return undefined;
+  if (params.has("request") || params.has("request_uri")) return undefined;
+  return url;
+}
+
 /** Whether the authorize request at `requestURL` carries this `prompt` value
  * (OIDC Core §3.1.2.1): `login` for a fresh sign-in, `consent` for the page
- * again, `none` for no page. */
+ * again, `none` for no page. False when it cannot be read. */
 export function asksPrompt(
   requestURL: string | undefined,
   value: "login" | "consent" | "none",
 ): boolean {
-  if (!requestURL || !URL.canParse(requestURL)) return false;
-  return new URL(requestURL).searchParams
-    .getAll("prompt")
-    .some((p) => p.split(" ").includes(value));
+  return (
+    readableAuthorizeURL(requestURL)?.searchParams.getAll("prompt") ?? []
+  ).some((p) => p.split(" ").includes(value));
 }
 
 /** Hydra's RFC 8628 verification path: the request URL of a device login's

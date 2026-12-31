@@ -9,6 +9,7 @@ import {
   hydraAdmin,
   isDeviceLogin,
   LOGIN_REQUIRED_DESCRIPTION,
+  readableAuthorizeURL,
 } from "@/common/server-fn/hydra-admin";
 import { pairedDevicePath } from "@/common/server-fn/hydra-device";
 import { localRedirect } from "@/common/server-fn/local-redirect";
@@ -66,31 +67,22 @@ import {
  * Whether the authorize request leaves the login to the session: it did not
  * ask for a fresh login or for one more recent than the session's. Hydra checks
  * neither for a browser it does not remember, so this must. Unreadable
- * parameters are a no: a POST authorize or a request object carries them
- * where the request URL does not show them.
+ * parameters are a no (readableAuthorizeURL).
  */
 function authorizeAllowsSession(
   requestURL: string,
   authenticatedAt: number | undefined,
   now: number,
 ): boolean {
-  let url: URL;
-  try {
-    url = new URL(requestURL);
-  } catch {
-    return false;
-  }
   if (isDeviceLogin(requestURL)) return true;
-
-  const params = url.searchParams;
-  if (!params.get("client_id")) return false;
-  if (params.has("request") || params.has("request_uri")) return false;
+  const url = readableAuthorizeURL(requestURL);
+  if (!url) return false;
 
   if (asksPrompt(requestURL, "login") || asksPrompt(requestURL, "none")) {
     return false;
   }
 
-  for (const raw of params.getAll("max_age")) {
+  for (const raw of url.searchParams.getAll("max_age")) {
     if (!/^\d+$/.test(raw) || authenticatedAt === undefined) return false;
     // Zero is prompt=login by another name: no sign-in is recent enough.
     if (Number(raw) === 0) return false;
@@ -149,7 +141,8 @@ export function sessionLoginAccept(
 /**
  * The redirect that makes the same request again: an authorize URL as the client
  * sent it, or a device login from the code this browser has just paired. Null
- * for a request that its address does not repeat (a POST authorize).
+ * for a request that its address does not repeat (a POST authorize, a request
+ * object) or that cannot be read (readableAuthorizeURL).
  */
 function sameRequestAgain(
   requestURL: string,
@@ -159,8 +152,7 @@ function sameRequestAgain(
     const path = pairedDevicePath(request);
     return path ? localRedirect(path, 302) : null;
   }
-  return URL.canParse(requestURL) &&
-    new URL(requestURL).searchParams.get("client_id")
+  return readableAuthorizeURL(requestURL)
     ? Response.redirect(requestURL, 302)
     : null;
 }

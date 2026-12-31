@@ -52,7 +52,7 @@ function consentRequest(overrides: Record<string, unknown> = {}) {
     // request_url carries the original authorize URL incl. a PKCE code_challenge
     // (w6/003) — present by default so the existing happy-path tests pass.
     request_url:
-      "https://oauth.bex.co/oauth2/auth?response_type=code&code_challenge=abc&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fevil.example%2Foauth%2Fcallback",
+      "https://oauth.bex.co/oauth2/auth?response_type=code&client_id=some-client&code_challenge=abc&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fevil.example%2Foauth%2Fcallback",
     ...overrides,
   };
 }
@@ -479,17 +479,20 @@ describe("handleConsent (GET)", () => {
       client: Record<string, unknown>,
       overrides: Record<string, unknown> = {},
       extra = "",
-    ) =>
-      consentRequest({
+    ) => {
+      const clientId =
+        (client.client_id as string | undefined) ?? "bex-desktop";
+      return consentRequest({
         client: {
-          client_id: "bex-desktop",
+          client_id: clientId,
           client_name: "bex Desktop",
           token_endpoint_auth_method: "none",
           ...client,
         },
-        request_url: `https://oauth.bex.co/oauth2/auth?response_type=code&code_challenge=abc&code_challenge_method=S256&redirect_uri=${encodeURIComponent(redirect)}${extra}`,
+        request_url: `https://oauth.bex.co/oauth2/auth?response_type=code&client_id=${clientId}&code_challenge=abc&code_challenge_method=S256&redirect_uri=${encodeURIComponent(redirect)}${extra}`,
         ...overrides,
       });
+    };
 
     it.each([
       ["a loopback IP", "http://127.0.0.1:54321/callback", "bex-desktop"],
@@ -549,7 +552,7 @@ describe("handleConsent (GET)", () => {
             redirect_uris: ["co.bex.mobile:/oauth2redirect"],
           },
           request_url:
-            "https://oauth.bex.co/oauth2/auth?response_type=code&code_challenge=abc&code_challenge_method=S256",
+            "https://oauth.bex.co/oauth2/auth?response_type=code&client_id=bex-mobile&code_challenge=abc&code_challenge_method=S256",
         }),
       });
       const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
@@ -764,7 +767,8 @@ describe("handleConsent (GET)", () => {
   it("rejects an authorization_code grant without a PKCE code_challenge (w6/003)", async () => {
     const calls = mockUpstreams({
       lookupBody: consentRequest({
-        request_url: "https://oauth.bex.co/oauth2/auth?response_type=code",
+        request_url:
+          "https://oauth.bex.co/oauth2/auth?response_type=code&client_id=some-client",
       }),
     });
     const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
@@ -1498,7 +1502,8 @@ describe("handleConsentDecision (POST)", () => {
   it("refuses an approve for a flow that never carried PKCE", async () => {
     const calls = mockUpstreams({
       lookupBody: consentRequest({
-        request_url: "https://oauth.bex.co/oauth2/auth?response_type=code",
+        request_url:
+          "https://oauth.bex.co/oauth2/auth?response_type=code&client_id=some-client",
       }),
     });
     const res = await handleConsentDecision(decisionReq(approve));
@@ -1816,7 +1821,7 @@ describe("PKCE S256 enforcement (w1/m66 F8)", () => {
   // An https callback, so a skippable consent is accepted headless once PKCE
   // passes.
   const authorize =
-    "https://oauth.bex.co/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fagent.example%2Fcb";
+    "https://oauth.bex.co/oauth2/auth?response_type=code&client_id=some-client&redirect_uri=https%3A%2F%2Fagent.example%2Fcb";
   const approve = {
     consent_challenge: CHALLENGE,
     decision: "approve",
@@ -1910,6 +1915,186 @@ describe("PKCE S256 enforcement (w1/m66 F8)", () => {
     const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
     expect(view).not.toBeInstanceOf(Response);
     expect(accepts(calls)).toHaveLength(0);
+  });
+});
+
+// Every authorize parameter the consent reads is one Hydra read too. A query
+// that Go's url.ParseQuery would not read as URLSearchParams does, a request
+// object, or a request that names no client is refused on both paths, for a
+// platform app, an agent and a confidential client alike, before anything is
+// accepted.
+describe("an authorize request read as Hydra read it", () => {
+  const MCP = "https://api.bex.co/mcp";
+  const S256 = "code_challenge_method=S256";
+  const HTTPS_CB = encodeURIComponent("https://x.example/cb");
+  /** Each client as auth-bootstrap-client.sh seeds it, the request its app
+   * makes, and how that request goes: a page or an accept with none. */
+  const clients = {
+    "bex-mobile": {
+      client: {
+        client_id: "bex-mobile",
+        client_name: "bex mobile",
+        token_endpoint_auth_method: "none",
+        skip_consent: true,
+        redirect_uris: ["co.bex.mobile:/oauth2redirect"],
+        audience: [MCP],
+      },
+      skip: false,
+      redirect: encodeURIComponent("co.bex.mobile:/oauth2redirect"),
+      readable: "page",
+    },
+    // An approval Hydra remembers, to an https callback.
+    zed: {
+      client: {
+        client_id: "zed",
+        client_name: "Zed",
+        token_endpoint_auth_method: "none",
+        skip_consent: false,
+        audience: [MCP],
+      },
+      skip: true,
+      redirect: HTTPS_CB,
+      readable: "accepted",
+    },
+    "bex-obs": {
+      client: {
+        client_id: "bex-obs",
+        client_name: "bex observability",
+        token_endpoint_auth_method: "client_secret_basic",
+        skip_consent: true,
+      },
+      skip: false,
+      redirect: HTTPS_CB,
+      readable: "accepted",
+    },
+  } as const;
+  type ClientId = keyof typeof clients;
+
+  const consentOf = (id: ClientId, query: string, skip: boolean) =>
+    consentRequest({
+      client: clients[id].client,
+      skip,
+      request_url: `https://oauth.bex.co/oauth2/auth?response_type=code&state=s1&${query}`,
+    });
+
+  /** The authorize query of each case, for the client `id`. */
+  const unreadable: Array<[string, (id: string) => string]> = [
+    [
+      "a malformed escape in redirect_uri and code_challenge",
+      (id) =>
+        `client_id=${id}&redirect_uri=${HTTPS_CB}%zz&code_challenge=abc%zz&${S256}`,
+    ],
+    [
+      "a malformed escape in code_challenge",
+      (id) => `client_id=${id}&code_challenge=abc%zz&${S256}`,
+    ],
+    [
+      "a trailing % in code_challenge",
+      (id) => `client_id=${id}&code_challenge=abc%&${S256}`,
+    ],
+    [
+      "a short escape in code_challenge",
+      (id) => `client_id=${id}&code_challenge=abc%2&${S256}`,
+    ],
+    [
+      "a semicolon in code_challenge",
+      (id) => `client_id=${id}&code_challenge=abc;x&${S256}`,
+    ],
+    [
+      "a malformed escape in redirect_uri",
+      (id) =>
+        `client_id=${id}&redirect_uri=${HTTPS_CB}%zz&code_challenge=abc&${S256}`,
+    ],
+    [
+      "a semicolon in redirect_uri",
+      (id) =>
+        `client_id=${id}&redirect_uri=${HTTPS_CB};x&code_challenge=abc&${S256}`,
+    ],
+    [
+      "a malformed escape in resource",
+      (id) =>
+        `client_id=${id}&redirect_uri=${HTTPS_CB}&code_challenge=abc&${S256}&resource=${encodeURIComponent(MCP)}%zz`,
+    ],
+    [
+      "a semicolon in resource",
+      (id) =>
+        `client_id=${id}&redirect_uri=${HTTPS_CB}&code_challenge=abc&${S256}&resource=${encodeURIComponent(MCP)};x`,
+    ],
+    [
+      "a control character",
+      (id) =>
+        `client_id=${id}&redirect_uri=${HTTPS_CB}&code_challenge=abc&code_challenge_\nmethod=S256`,
+    ],
+    [
+      "a fragment",
+      (id) =>
+        `client_id=${id}&redirect_uri=${HTTPS_CB}&code_challenge=abc&${S256}#x`,
+    ],
+    [
+      "a request object",
+      (id) =>
+        `client_id=${id}&redirect_uri=${HTTPS_CB}&code_challenge=abc&${S256}&request=eyJhbGciOi`,
+    ],
+    [
+      "a request_uri",
+      (id) =>
+        `client_id=${id}&redirect_uri=${HTTPS_CB}&code_challenge=abc&${S256}&request_uri=urn%3Aexample`,
+    ],
+    [
+      "no client_id",
+      () => `redirect_uri=${HTTPS_CB}&code_challenge=abc&${S256}`,
+    ],
+  ];
+
+  describe.each(Object.keys(clients) as ClientId[])("%s", (id) => {
+    it("goes on as before when the request is well formed", async () => {
+      const { skip, redirect, readable } = clients[id];
+      const calls = mockUpstreams({
+        lookupBody: consentOf(
+          id,
+          `client_id=${id}&redirect_uri=${redirect}&code_challenge=abc&${S256}`,
+          skip,
+        ),
+      });
+      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      if (readable === "page") {
+        expect(res).toMatchObject({ clientId: id, remembered: false });
+        expect(accepts(calls)).toHaveLength(0);
+      } else {
+        expect((res as Response).status).toBe(302);
+        expect(accepts(calls)).toHaveLength(1);
+      }
+    });
+
+    it.each(unreadable)(
+      "refuses %s with no page and no accept",
+      async (_what, query) => {
+        const calls = mockUpstreams({
+          lookupBody: consentOf(id, query(id), clients[id].skip),
+        });
+        const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+        expect(res).toEqual({ errorCode: "pkce_required" });
+        expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+      },
+    );
+
+    it.each(unreadable)("refuses an approve of %s", async (_what, query) => {
+      const calls = mockUpstreams({
+        lookupBody: consentOf(id, query(id), false),
+      });
+      const res = await handleConsentDecision(
+        decisionReq({
+          consent_challenge: CHALLENGE,
+          decision: "approve",
+          csrf_token: csrf(),
+        }),
+      );
+      expect(res.status).toBe(303);
+      const location = localLocation(res);
+      expect(location.pathname).toBe("/auth/consent");
+      expect(location.searchParams.get("consent_error")).toBe("pkce_required");
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+    });
   });
 });
 
@@ -3419,6 +3604,17 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
         "an approval whose callback Hydra does not say",
         {
           approvals: [approval({ ...remembered(), request_url: undefined })],
+        },
+      ],
+      [
+        "an approval whose authorize URL cannot be read",
+        {
+          approvals: [
+            approval({
+              ...remembered(),
+              request_url: `${remembered().request_url}&state=s%zz`,
+            }),
+          ],
         },
       ],
       ["no approval", { approvals: [] }],
