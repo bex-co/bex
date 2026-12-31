@@ -1,6 +1,6 @@
 # w22 · m1216 — Every repository a session or automation uses has a snapshot, so the agent's first model request comes within 15 s of its sandbox running
 
-**Worker:** worker22 **Goal:** a session's sandbox boots from a clone-only snapshot of its repository and only pulls the latest code, as Devin's sessions boot from the latest successful build's snapshot, so the agent starts about 25 s sooner on every turn than the clone [w22/m1172](../m1172/README.md) left. **Status:** blocked (t001 to t006 and t008 to t010 done in `ed4eeb79af`; t007 reads 7 days of production once bex-api and the agent image run a pin carrying it)
+**Worker:** worker22 **Goal:** a session's sandbox boots from a clone-only snapshot of its repository and only pulls the latest code, as Devin's sessions boot from the latest successful build's snapshot, so the agent starts about 25 s sooner on every turn than the clone [w22/m1172](../m1172/README.md) left. **Status:** blocked (t001 to t010 and t012 done: `ed4eeb79af`, `8c51010775`; t007's 7 days found point 2 unmet, t012 fixed the cause, and t013 reads 7 days again once bex-api and the agent image run a pin carrying `8c51010775`)
 
 ## Tasks (in order)
 
@@ -12,13 +12,15 @@
 | [t004](done/t004.md) | A snapshot stays bootable when the agent image changes — **DONE** | 1h30m | t002 |
 | [t005](done/t005.md) | The driver's clone-only build and snapshot boot, and a boot metric that tells them from a clone — **DONE** | 45m | t002 |
 | [t006](done/t006.md) | REST, GraphQL, MCP and the dashboard show every such repository's build — **DONE** | 1h15m | t003 |
-| [t007](t007.md) | Production: 7 days of boots from snapshots | 45m | t003, t004, t005, t006 |
+| [t007](done/t007.md) | Production: 7 days of boots from snapshots — **DONE** | 45m | t003, t004, t005, t006 |
 | [t008](done/t008.md) | Devin parity — **DONE** | 30m | t003, t004, t005, t006 |
 | [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
 | [t010](done/t010.md) | Test coverage — **DONE** | 45m | t008 |
-| [t011](t011.md) | Closeout | 10m | t007, t009, t010 |
+| [t012](done/t012.md) | A snapshot boot's checkout rewrites only the files that changed — **DONE** | 1h | t007 |
+| [t013](t013.md) | Production: 7 days of snapshot boots after t012 | 45m | t012 |
+| [t011](t011.md) | Closeout | 10m | t013, t009, t010 |
 
-Total: **11 tasks, ~9h25m**.
+Total: **13 tasks, ~11h10m**.
 
 ## Definition of done
 
@@ -61,3 +63,37 @@ Total: **11 tasks, ~9h25m**.
 - **Expected outcome:** the agent's first model request comes within 15 s of its sandbox running on the larger repository, and each repository's snapshot is visible and rebuildable from Agent settings, the API and MCP.
 - **Why now:** w22/m1172's definition of done point 2 (p50 ≤ 30 s) cannot hold with the clone alone; it needs this milestone or the user's acceptance of ~40 s through `/unblock w22`. The build pipeline, the prebuilt boot and the surfaces exist since w9-routine/m407; what is missing is a build for repositories with no setup steps and a snapshot that outlives a deploy.
 - **Devin parity included (t008):** the environment's REST, GraphQL and MCP fields and the dashboard change (a build for a repository with no setup steps or no environment, Build now no longer refused for it), and for agent sessions the reference product is Devin.
+
+## Unblock record (2026-12-31T00:20Z)
+
+- **Finding (verified, `/loopx w22`):** the gate cleared. Production's pin `852a2b2747cb` carries `ed4eeb79af` (`git merge-base --is-ancestor`), and the date gate 2026-12-31T00:00Z passed at 00:00:29Z.
+  - The first pin carrying `ed4eeb79af` is `93e023a28f2b` (pin commit `593bfa5cea`, 2026-12-23T05:33Z). bex-api first ran its image (`bex-operator@sha256:b59cd739…`) at 05:41Z, and the first sandbox ran its agent image (`bex-agent-sandbox@sha256:a7a06d69…`) the same minute. That is Prometheus's `kube_pod_container_info`.
+  - t007's 7 days are therefore 2026-12-23T05:41Z to 2026-12-30T05:41Z. bex-db and Prometheus hold them whole: 290 turns.
+- **Method.** This is w22/m1172's method, from bex-db's replica in a read-only transaction. Prompt accepted is `agent_session_turns.created_at`, sandbox running is `started_at`, and the first model request is the session's first `agentsessions.MintModelCredential` audit event at or after `started_at`. Each turn's sandbox pod comes from Loki's `agent_session` label, and its image from `kube_pod_container_info`: a snapshot build's image from the registry, or the plain agent image. Boot phases come from the raw counters of 161 bex-api pods, with their resets.
+
+| 7 days from 2026-12-23T05:41Z, 290 turns | p50 | p90 | definition of done |
+| --- | --- | --- | --- |
+| sandbox running → first model request, larger repository (223 turns) | 26.9 s | 36.5 s | point 2, at most 15 s: **not met** (was 40.2 s) |
+| the same, smaller repository (56 turns) | 16.7 s | 21.2 s | |
+| the same, two other repositories (11 turns) | 8.5 s | 10.0 s | |
+| prompt accepted → first model request, every turn | 26.2 s | 42.4 s | point 2, at most 20 s: **not met** (was 43.6 s) |
+| prompt accepted → sandbox running, every turn | 3.3 s | 8.3 s | was 3.7 s: the image's pull did not move the wait in front of sandbox running |
+
+- **`bex_agent_session_boot_seconds{phase,source}`, means.**
+  - 293 `snapshot` boots: `checkout` 23.1 s, `setup` 0.04 s, `first_model_request` 0.65 s.
+  - 7 `clone` boots: `clone` 10.1 s, `checkout` 0.51 s, `setup` 0.03 s, `first_model_request` 2.5 s.
+  - 54 `none` boots: `setup` 0.84 s, `first_model_request` 2.7 s.
+  - The 10 repository samples beyond bex-db's 290 turns belong to sessions since deleted: 8 `snapshot` and 2 `clone`, the clones on first-use builds of QA fixture repositories.
+- **Point 3 holds, with each exception named.** Each of the 290 turns was matched to its sandbox: 285 booted from a snapshot image and 5 from the plain agent image, which clones.
+  - 4 had no successful build when they started. Each was turn 1 or 2 of two repositories in their first use, and the first use queued the build (`first_use`, ADR111 D3). Both builds succeeded in 130 to 140 s, but each repository's second turn started within 2 minutes of its first.
+  - 1 is an automation turn on the larger repository, at 2026-12-26T03:00:07Z. Its sandbox ran the new agent image `8b59773b…` 19 s before the builder re-based the repository onto it (03:00:26Z), so no snapshot matched yet, and it cloned (38 s to its first model request). Until a re-base lands, sessions clone, as ADR111 D4 says. This was 1 turn of the 286 that had a build.
+  - Agent image changes: the agent image changed 26 times in the window, and the larger repository was re-based onto each of the 26. In all, 240 re-bases were recorded over 12 repositories, and Loki holds no `rebase failed`. 24 of the larger repository's re-based images booted sessions. The other 2 were replaced by the next deploy within 20 and 30 minutes, before any session started.
+- **Why point 2 fails: the snapshot boot's checkout rewrites every tracked file.**
+  - The audit timeline is the same in every turn. The `ls-remote` mints at about 3 s after sandbox running, and the fetch at about 4.5 to 6.5 s. Nothing more is minted until the first model request, at 23 to 33 s on the larger repository. The time after the fetch is local work.
+  - It grows with the repository's file count, from the first Git mint to the first model request at p50: 24.3 s on the larger repository (39,917 files), 14.4 s on the smaller (19,553) and 5.8 s on the smallest. That is about 0.45 ms a file in both cases.
+  - The cause: unpacking the image gives every file a new inode and change time, which Git's default stat check reads as a change to every file. The driver's `git checkout --force` then rewrites all of them. Sandboxes run under gVisor (`gvisor-docker`), where each file system call costs several times more.
+  - Reproduced locally in Docker with git 2.39.5, the agent image's: a `blob:limit=1m` clone of this repository at a day-old commit, committed as an image, then a new container on 2 CPUs. The index's inode and ctime no longer match, and an unchanged file gets a new inode from the forced checkout. That checkout takes 2.9 s (4.3 s on 1 CPU), against 0.27 s (0.54 s) with `core.checkStat=minimal`.
+- **Fixed in t012 (`8c51010775`).** A checkout restored from an image sets `core.checkStat=minimal` in its local configuration before the checkout. That covers a snapshot or a stopped turn's disk, and the agent's Git keeps the setting. ADR111 D4 and ADR047 § w22/m1172 say so.
+- **Remaining gate:** ``pin must carry `8c51010775` `` and `date gate: 2027-01-07T01:00Z`, 7 days after the earliest the pin can reach production. The 7 days start when bex-api and the agent image first run a pin carrying `8c51010775`. Park again if fewer have passed.
+- **Next:** t013 reads points 2 and 3 over those 7 days, then t011.
+
