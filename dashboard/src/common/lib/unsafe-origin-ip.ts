@@ -46,8 +46,7 @@ export function parseCanonicalIPv4(
 
 export function isUnsafeIPv4Parts(parts: readonly number[]): boolean {
   const value =
-    (((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>>
-      0);
+    ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
   return UNSAFE_IPV4.some(([base, bits]) => {
     const shift = 32 - bits;
     return value >>> shift === base >>> shift;
