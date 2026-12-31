@@ -180,11 +180,11 @@ func TestAChildSessionAsksAboutItsParentsRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SpawnChild(context.Background(), parent.ID, SpawnRequest{Task: "child"}); err != nil || len(repos.asked) != 2 || repos.asked[1] != "tea-a bex-co/example" {
+	if _, err := spawnUnder(context.Background(), svc, parent.ID, SpawnRequest{Task: "child"}); err != nil || len(repos.asked) != 2 || repos.asked[1] != "tea-a bex-co/example" {
 		t.Fatalf("child on a connected repository: %v, asked %q", err, repos.asked)
 	}
 	repos.reached = nil
-	_, err = svc.SpawnChild(context.Background(), parent.ID, SpawnRequest{Task: "another"})
+	_, err = spawnUnder(context.Background(), svc, parent.ID, SpawnRequest{Task: "another"})
 	if refusal := spawnRefusal(parent.ID, err); refusal.Code != CodeRepoNotConnected || len(st.rows) != 2 {
 		t.Fatalf("child after the disconnect = %+v, %d sessions", refusal, len(st.rows))
 	}

@@ -28,16 +28,36 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/authz"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/tenancy"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
-// stoppableLifecycle is a sandbox runtime whose agents stop when asked.
+// stoppableLifecycle is a sandbox runtime that starts any sandbox and whose
+// agents stop when asked.
 type stoppableLifecycle struct{ apiNoopSessionLifecycle }
+
+func (stoppableLifecycle) CreateAgentSessionSandbox(_ context.Context, spec sandbox.AgentSessionSandbox) (sandbox.Sandbox, error) {
+	return sandbox.Sandbox{ID: "sbx-" + spec.SessionID, Status: sandbox.StatusRunning}, nil
+}
+
+func (stoppableLifecycle) EnterAgentSessionPhase(context.Context, string, string, string, string, sessionegress.Egress) error {
+	return nil
+}
+
+func (stoppableLifecycle) CleanupAgentDispatches(context.Context, []store.AgentDispatch) error {
+	return nil
+}
+
+func (stoppableLifecycle) CancelAgentSessionSandbox(context.Context, string, string, string) error {
+	return nil
+}
 
 func (stoppableLifecycle) InterruptSessionTurn(context.Context, string, string, string, int) error {
 	return nil
@@ -249,6 +269,31 @@ func TestARoleChangeEndsTheMembersAgentTurnsOnEverySurfaceE2E(t *testing.T) {
 				if got != [3]string{"running", "", ""} {
 					t.Errorf("a colleague's turn on the session of the member who left, %s reads %q, want it running", surface, got)
 				}
+			}
+			// That turn's agent goes on starting children, as the colleague's.
+			child, err := srv.AgentSessions.SpawnSession(ctx, agentsession.SpawnEnvelope{
+				Kind: agentsession.SpawnKind, Op: agentsession.SpawnOpCreate, Workspace: ws.ID, SessionID: colleagues,
+				PodName: "sbx-" + colleagues + "-0", PodUID: "uid", Spawn: &agentsession.SpawnContent{Task: "help"},
+			})
+			if err != nil {
+				t.Fatalf("the colleague's turn starts a child: %v", err)
+			}
+			if row, err := st.GetAgentSession(ctx, child.SessionID); err != nil || row.CreatedBy != admin.Subject {
+				t.Errorf("the child is %q's / %v, want the colleague's", row.CreatedBy, err)
+			}
+			// Once it ends, a failed check starts a turn that is the colleague's too.
+			if _, _, err := st.FinalizeAgentSession(ctx, colleagues, 2, agentsessions.PhaseCompleted, "", "", ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.QueueAgentSessionFeedback(ctx, store.AgentSessionFeedback{SessionID: colleagues, SourceKey: "suite:1",
+				Kind: store.FeedbackCIFailure, Actor: member, Body: "CI failed"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := (&agentsessions.PRFeedback{Sessions: srv.AgentSessions, Store: st}).RunOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if starter, err := st.AgentSessionTurnStarter(ctx, colleagues, 3); err != nil || starter != admin.Subject {
+				t.Errorf("the failed check's turn works for %q / %v, want the colleague", starter, err)
 			}
 		})
 	}

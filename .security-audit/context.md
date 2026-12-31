@@ -63,7 +63,7 @@ Signals: datadog, podrole, cnpg, egressdeny, endpointselector
 
 Signals: childsession, child_session, spawn, descendant
 
-- Accepted residual: a parent session reads the outcome of a session it started without a new check of its creator's role (`.pm/DO_NOT_DO.md` `#CHILD-SESSION-READ`, ADR102). The other child verbs act as the creator. When a member's role or membership no longer lets them start agent turns, the turns they started end, on any session, and colleagues' turns go on (ADR047), so a parent that still runs after that works for someone who may open the child. Can a parent read a session outside its descendants?
+- Accepted residual: a parent session reads the outcome of a session it started without a new check of its creator's role (`.pm/DO_NOT_DO.md` `#CHILD-SESSION-READ`, ADR102). The other child verbs act as the member the parent's current turn works for, who is its creator only when that turn is theirs (ADR102 D9). When a member's role or membership no longer lets them start agent turns, the turns they started end, on any session, and colleagues' turns go on (ADR047), so a parent that still runs after that works for someone who may open the child. Can a parent read a session outside its descendants?
 
 ## The exported .env file is Render's format (#ENV-EXPORT-FORMAT)
 

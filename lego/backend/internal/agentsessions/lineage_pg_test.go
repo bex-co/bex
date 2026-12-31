@@ -514,7 +514,7 @@ func TestOneSessionAtWorkPerBranch(t *testing.T) {
 	if _, err := e.svc.Create(caller("alice"), named(branch)); codeOf(err) != BranchInUseCode {
 		t.Fatalf("a create on a working session's branch = %v, want %s", err, BranchInUseCode)
 	}
-	if _, err := e.svc.SpawnChild(caller("alice"), holder.ID, SpawnRequest{Task: "help", Branch: branch}); codeOf(err) != BranchInUseCode {
+	if _, err := spawnUnder(caller("alice"), e.svc, holder.ID, SpawnRequest{Task: "help", Branch: branch}); codeOf(err) != BranchInUseCode {
 		t.Fatalf("a spawn onto the parent's working branch = %v, want %s", err, BranchInUseCode)
 	}
 	// Archiving does not stop a turn, so it does not free the branch.
@@ -531,7 +531,7 @@ func TestOneSessionAtWorkPerBranch(t *testing.T) {
 	// Finished but still messageable: a child may not take it, a person may.
 	e.setPhase(t, holder.ID, PhaseCompleted)
 	other := e.create(t, "")
-	if _, err := e.svc.SpawnChild(caller("alice"), other.ID, SpawnRequest{Task: "help", Branch: branch}); codeOf(err) != BranchInUseCode {
+	if _, err := spawnUnder(caller("alice"), e.svc, other.ID, SpawnRequest{Task: "help", Branch: branch}); codeOf(err) != BranchInUseCode {
 		t.Fatalf("a spawn onto a finished session's branch = %v, want %s", err, BranchInUseCode)
 	}
 	if _, err := e.svc.Create(caller("alice"), named(branch)); err != nil {

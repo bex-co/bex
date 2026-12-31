@@ -1462,17 +1462,17 @@ func isVerbMethod(recv reflect.Type, m reflect.Method) bool {
 	}
 	// The in-sandbox spawn verbs (ADR102 D9) are gateway-only entries too: the
 	// :8091 spawn handler's signed envelope names the verified parent session
-	// and Pod. SpawnChild then creates the child through Service.Create as the
-	// parent's recorded creator, so can_create and can_operate are checked there
+	// and Pod. SpawnSession then creates the child through Service.Create as the
+	// member the parent's turn works for, so can_create and can_operate are checked there
 	// (agentsessions/spawn_pg_test.go); ReadChildSession is limited to the
 	// verified session's descendants. Envelope, replay and Pod-binding contracts
 	// live in agentsession/spawn_test.go and sshgateway/agentcred/spawn_test.go.
 	// The coordinator verbs (w9/m346) are the same kind: MessageChildSession,
 	// CancelChildSession and WaitChildSessions are limited to the verified
 	// session's descendants and then call Steer, Cancel and Wait as the
-	// parent's creator, which authorize there.
+	// member the parent's turn works for, which authorize there.
 	coordinator := m.Name == "MessageChildSession" || m.Name == "CancelChildSession" || m.Name == "WaitChildSessions"
-	if recv == reflect.TypeFor[*agentsessions.Service]() && (m.Name == "SpawnChild" || m.Name == "SpawnSession" || m.Name == "ReadChildSession" || coordinator) {
+	if recv == reflect.TypeFor[*agentsessions.Service]() && (m.Name == "SpawnSession" || m.Name == "ReadChildSession" || coordinator) {
 		return false
 	}
 	if !declaredMethodsOn(recv)[m.Name] {

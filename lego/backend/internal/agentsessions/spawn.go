@@ -17,7 +17,6 @@ limitations under the License.
 package agentsessions
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,19 +35,22 @@ import (
 //     SpawnSession re-checks that the Pod is that session's current sandbox in
 //     a working phase. That session IS the parent; the request body cannot
 //     name another.
-//  2. The child is created as the person who started the parent: the identity
-//     recorded on the parent row (agent_sessions.created_by) goes through the
-//     same Create as any client, so can_create on the workspace and
-//     can_operate on the parent are re-checked now. A person who lost access
-//     cannot keep spawning through a session they started earlier, and a
-//     session created before the column existed (no recorded creator) cannot
-//     spawn at all.
+//  2. The agent acts as the member its current turn works for
+//     (agent_session_turns.started_by), whoever created the session: that
+//     identity goes through the same Create, Steer, Cancel and Wait as any
+//     client, so can_create on the workspace and can_operate on the session
+//     are re-checked now. A turn so reaches what its own member may, never
+//     what the session's creator may, and a colleague's turn starts children
+//     after the creator has left. The child is that member's session.
+//     A turn that names nobody (from before the column) works for the
+//     session's creator; with no creator either, there is no one to act as.
 
 const (
-	// SpawnNoCreatorCode: the parent records no creating subject.
+	// SpawnNoCreatorCode: neither the parent's turn nor the parent records a
+	// member to act as.
 	SpawnNoCreatorCode = "AGENT_SESSION_SPAWN_NO_CREATOR"
-	// SpawnCreatorForbiddenCode: the person who started the parent can no
-	// longer start sessions here.
+	// SpawnCreatorForbiddenCode: the member the parent's turn works for may not
+	// do this here.
 	SpawnCreatorForbiddenCode = "AGENT_SESSION_SPAWN_CREATOR_FORBIDDEN"
 	// ChildRepoMismatchCode: a child works in its parent's repository.
 	ChildRepoMismatchCode = "AGENT_SESSION_CHILD_REPO_MISMATCH"
@@ -81,20 +83,16 @@ const forbiddenCode = "FORBIDDEN"
 // spawnKeyPrefix keeps spawn keys apart from client and automation keys.
 const spawnKeyPrefix = "spawn:"
 
-// SpawnChild starts one child of parentSessionID. The caller must already
-// have proven that the request comes from the parent's current sandbox
-// (SpawnSession does); this method decides what the child may do and creates
-// it through Create, so the limits, spend, secrets and persistence are the
-// ones every client gets. The returned view has Created false on an
-// idempotent replay.
-func (s *Service) SpawnChild(ctx context.Context, parentSessionID string, req SpawnRequest) (View, error) {
-	parent, err := s.Store.GetAgentSession(ctx, parentSessionID)
+// spawnChild starts one child of parent, the session as it was when the
+// request was proven to come from its current sandbox (SpawnSession): the child
+// is started for that turn's member, also when another turn has begun since.
+// This method decides what the child may do and creates it through Create, so
+// the limits, spend, secrets and persistence are the ones every client gets.
+// The returned view has Created false on an idempotent replay.
+func (s *Service) spawnChild(ctx context.Context, parent store.AgentSession, req SpawnRequest) (View, error) {
+	ctx, err := s.asTurnStarter(ctx, parent)
 	if err != nil {
-		return View{}, mapStoreError(parentSessionID, err)
-	}
-	if parent.CreatedBy == "" {
-		return View{}, core.NewForbiddenError(SpawnNoCreatorCode,
-			"this session does not record who started it, so it cannot start child sessions; start a new session to use this", nil)
+		return View{}, err
 	}
 	var config AgentConfig
 	if err := json.Unmarshal(parent.AgentConfig, &config); err != nil {
@@ -116,32 +114,34 @@ func (s *Service) SpawnChild(ctx context.Context, parentSessionID string, req Sp
 	if req.IdempotencyKey != nil {
 		create.IdempotencyKey, create.platformKey = new(spawnKeyPrefix+parent.ID+":"+*req.IdempotencyKey), true
 	}
-	if create.startedBy, err = s.turnStarter(ctx, parent); err != nil {
-		return View{}, err
-	}
-	// Act as the person who started the parent (ADR101 D4's rule).
-	id, err := s.StoredIdentity(ctx, parent.CreatedBy)
-	if err != nil {
-		return View{}, err
-	}
-	ctx = core.WithIdentity(ctx, id)
 	view, err := s.Create(ctx, create)
 	var coded *core.CodedError
 	if errors.Is(err, core.ErrForbidden) && errors.As(err, &coded) && coded.Code == forbiddenCode {
 		// The bare authorization denial: a feature-specific forbidden keeps its own code.
 		return View{}, core.NewForbiddenError(SpawnCreatorForbiddenCode,
-			"the person who started this session can no longer start sessions in this workspace", nil)
+			"the person this turn works for can no longer start sessions in this workspace", nil)
 	}
 	return view, err
 }
 
-// turnStarter is the member session's current turn works for
-// (store.AgentSessionTurn.StartedBy). What the turn's agent starts works for
-// them too, though it acts as the session's creator: it ends when they may
-// start no more turns, and goes on when only the creator may not.
-func (s *Service) turnStarter(ctx context.Context, session store.AgentSession) (string, error) {
-	turn, err := s.turnLoader(ctx, session.ID, session.Turns)()
-	return cmp.Or(turn.StartedBy, session.CreatedBy), err
+// asTurnStarter is ctx acting, in parent's workspace, as the member the turn
+// parent was read in works for (store.AgentSessionTurn.StartedBy). It is a
+// stored subject's identity, as an automation's creator is (ADR101 D4), so
+// every verb called with it decides again what that member may do.
+func (s *Service) asTurnStarter(ctx context.Context, parent store.AgentSession) (context.Context, error) {
+	starter, err := s.Store.AgentSessionTurnStarter(ctx, parent.ID, parent.Turns)
+	if err != nil {
+		return nil, mapStoreError(parent.ID, err)
+	}
+	if starter == "" {
+		return nil, core.NewForbiddenError(SpawnNoCreatorCode,
+			"this session does not record who it works for, so it cannot start or manage child sessions; a new message to it starts a turn that can", nil)
+	}
+	id, err := s.StoredIdentity(ctx, starter)
+	if err != nil {
+		return nil, err
+	}
+	return core.WithWorkspace(core.WithIdentity(ctx, id), parent.WorkspaceID), nil
 }
 
 // childRepo is the repository a child works in: the parent's own.
@@ -159,12 +159,14 @@ func childRepo(parent store.AgentSession, requested string) (string, error) {
 }
 
 // verifiedParent re-reads the session the gateway named and holds the Pod to
-// the same current-sandbox rule as every other gateway verb. A session that
-// reviews a pull request (ADR047 D11) gets no child-session verb: a child,
-// one a person started under it too, can push and merge, which it may not.
+// the same current-sandbox rule as every other gateway verb. A sandbox starting
+// for a person's editor (resuming) runs no turn, so there is no member it would
+// act for. A session that reviews a pull request (ADR047 D11) gets no
+// child-session verb: a child, one a person started under it too, can push and
+// merge, which it may not.
 func (s *Service) verifiedParent(ctx context.Context, envelope agentsession.SpawnEnvelope) (store.AgentSession, error) {
 	record, err := s.Store.GetAgentSession(ctx, envelope.SessionID)
-	if err != nil || !agentsession.CurrentSandboxCaller(record, envelope.Workspace, envelope.PodName, envelope.PodUID) {
+	if err != nil || record.Phase == PhaseResuming || !agentsession.CurrentSandboxCaller(record, envelope.Workspace, envelope.PodName, envelope.PodUID) {
 		return store.AgentSession{}, agentsession.NewSpawnError(agentsession.SpawnForbidden, "this session is not running a sandbox")
 	}
 	if record.IsReview() {
@@ -173,7 +175,7 @@ func (s *Service) verifiedParent(ctx context.Context, envelope agentsession.Spaw
 	return record, nil
 }
 
-// SpawnSession is the internal spawn verb: SpawnChild for a gateway-verified
+// SpawnSession is the internal spawn verb: spawnChild for a gateway-verified
 // Pod, with every refusal in the sandbox's vocabulary. Named refusals of the
 // create path (depth, fan-out, spend, secrets, ...) pass through under their
 // own code and message.
@@ -187,7 +189,7 @@ func (s *Service) SpawnSession(ctx context.Context, envelope agentsession.SpawnE
 	// records an origin. The child is agent work over MCP (ADR113 D7).
 	ctx = core.WithRequestOrigin(ctx, core.RequestOrigin{Transport: core.TransportMCP})
 	content := envelope.Spawn
-	view, err := s.SpawnChild(ctx, parent.ID, SpawnRequest{
+	view, err := s.spawnChild(ctx, parent, SpawnRequest{
 		Task: content.Task, Repo: content.Repo, Branch: content.Branch, Title: content.Title, Tags: content.Tags,
 		MaxSpendUSD: content.MaxSpendUSD, SecretNames: content.SecretNames, IdempotencyKey: content.IdempotencyKey,
 	})
@@ -206,11 +208,12 @@ func spawnRefusal(parentID string, err error) *agentsession.SpawnError {
 
 // childRefusal is spawnRefusal for any child verb; done names what failed
 // ("started", "messaged", "canceled", "waited on"). The bare authorization
-// denial reads as the creator's lost access, as on a spawn.
+// denial reads as the lost access of the member the turn works for, as on a
+// spawn.
 func childRefusal(parentID, done string, err error) *agentsession.SpawnError {
 	var coded *core.CodedError
 	if errors.As(err, &coded) && coded.Code == forbiddenCode {
-		return agentsession.NewSpawnError(SpawnCreatorForbiddenCode, "the person who started this session can no longer act in this workspace")
+		return agentsession.NewSpawnError(SpawnCreatorForbiddenCode, "the person this turn works for can no longer act in this workspace")
 	}
 	if errors.As(err, &coded) && coded.Code != "" {
 		return agentsession.NewSpawnError(coded.Code, coded.Error())
@@ -235,32 +238,29 @@ func (s *Service) ReadChildSession(ctx context.Context, envelope agentsession.Sp
 }
 
 // MessageChildSession starts a follow-up turn on one of the parent's
-// descendants (w9/m346), as the parent's creator: Steer's own can_create
-// check and every steer rule apply, and its refusals pass through by name.
+// descendants (w9/m346), or queues the message behind the child's running one,
+// as the member the parent's turn works for: Steer's own can_create check and
+// every steer rule apply, and its refusals pass through by name.
 func (s *Service) MessageChildSession(ctx context.Context, envelope agentsession.SpawnEnvelope) (agentsession.ChildView, error) {
-	parent, creatorCtx, err := s.coordinatingParent(ctx, envelope, envelope.ChildID)
+	parent, starterCtx, err := s.coordinatingParent(ctx, envelope, envelope.ChildID)
 	if err != nil {
 		return agentsession.ChildView{}, err
 	}
-	startedBy, err := s.turnStarter(ctx, parent)
-	if err != nil {
-		return agentsession.ChildView{}, childRefusal(parent.ID, "messaged", err)
-	}
-	view, err := s.Steer(creatorCtx, SteerRequest{SessionID: envelope.ChildID, Prompt: envelope.Message.Prompt, startedBy: startedBy})
+	view, err := s.Steer(starterCtx, SteerRequest{SessionID: envelope.ChildID, Prompt: envelope.Message.Prompt})
 	if err != nil {
 		return agentsession.ChildView{}, childRefusal(parent.ID, "messaged", err)
 	}
 	return childViewOf(view), nil
 }
 
-// CancelChildSession cancels one of the parent's descendants, as the
-// parent's creator.
+// CancelChildSession cancels one of the parent's descendants, as the member
+// the parent's turn works for.
 func (s *Service) CancelChildSession(ctx context.Context, envelope agentsession.SpawnEnvelope) (agentsession.ChildView, error) {
-	parent, creatorCtx, err := s.coordinatingParent(ctx, envelope, envelope.ChildID)
+	parent, starterCtx, err := s.coordinatingParent(ctx, envelope, envelope.ChildID)
 	if err != nil {
 		return agentsession.ChildView{}, err
 	}
-	view, err := s.Cancel(creatorCtx, envelope.ChildID)
+	view, err := s.Cancel(starterCtx, envelope.ChildID)
 	if err != nil {
 		return agentsession.ChildView{}, childRefusal(parent.ID, "canceled", err)
 	}
@@ -268,10 +268,11 @@ func (s *Service) CancelChildSession(ctx context.Context, envelope agentsession.
 }
 
 // WaitChildSessions blocks until every named descendant has settled or the
-// deadline passes (Wait's LISTEN-driven loop), as the parent's creator. It
-// answers with each child's state; outcomes are read with ReadChildSession.
+// deadline passes (Wait's LISTEN-driven loop), as the member the parent's turn
+// works for. It answers with each child's state; outcomes are read with
+// ReadChildSession.
 func (s *Service) WaitChildSessions(ctx context.Context, envelope agentsession.SpawnEnvelope) (agentsession.SpawnWaitResponse, error) {
-	parent, creatorCtx, err := s.coordinatingParent(ctx, envelope, envelope.Wait.ChildIDs...)
+	parent, starterCtx, err := s.coordinatingParent(ctx, envelope, envelope.Wait.ChildIDs...)
 	if err != nil {
 		return agentsession.SpawnWaitResponse{}, err
 	}
@@ -280,7 +281,7 @@ func (s *Service) WaitChildSessions(ctx context.Context, envelope agentsession.S
 		t := envelope.Wait.TimeoutSeconds
 		timeout = &t
 	}
-	result, err := s.Wait(creatorCtx, WaitRequest{IDs: envelope.Wait.ChildIDs, TimeoutSeconds: timeout}, nil)
+	result, err := s.Wait(starterCtx, WaitRequest{IDs: envelope.Wait.ChildIDs, TimeoutSeconds: timeout}, nil)
 	if err != nil {
 		return agentsession.SpawnWaitResponse{}, childRefusal(parent.ID, "waited on", err)
 	}
@@ -296,26 +297,20 @@ func (s *Service) WaitChildSessions(ctx context.Context, envelope agentsession.S
 
 // coordinatingParent is the verified parent of a coordinator verb, every
 // named child checked to be its descendant, and a context acting as the
-// person who started it (ADR101 D4's rule, as SpawnChild does).
+// member its turn works for (asTurnStarter, as spawnChild does).
 func (s *Service) coordinatingParent(ctx context.Context, envelope agentsession.SpawnEnvelope, childIDs ...string) (store.AgentSession, context.Context, error) {
 	parent, err := s.verifiedParent(ctx, envelope)
 	if err != nil {
 		return store.AgentSession{}, nil, err
 	}
-	if parent.CreatedBy == "" {
-		return store.AgentSession{}, nil, agentsession.NewSpawnError(SpawnNoCreatorCode,
-			"this session does not record who started it, so it cannot manage child sessions")
-	}
 	if err := s.requireDescendants(ctx, parent, childIDs...); err != nil {
 		return store.AgentSession{}, nil, err
 	}
-	id, err := s.StoredIdentity(ctx, parent.CreatedBy)
+	starterCtx, err := s.asTurnStarter(ctx, parent)
 	if err != nil {
-		log.Printf("agent-session child access: creator lookup failed (parent=%s): %v", parent.ID, err)
-		return store.AgentSession{}, nil, agentsession.NewSpawnError(agentsession.SpawnUnavailable, "the child session could not be acted on")
+		return store.AgentSession{}, nil, childRefusal(parent.ID, "acted on", err)
 	}
-	ctx = core.WithIdentity(ctx, id)
-	return parent, core.WithWorkspace(ctx, parent.WorkspaceID), nil
+	return parent, starterCtx, nil
 }
 
 // childViewOf is a session view as the parent's agent reads a child, without

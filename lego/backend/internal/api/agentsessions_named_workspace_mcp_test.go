@@ -87,6 +87,10 @@ func (f *apiFakeAgentSessionStore) AgentSessionTurnStart(context.Context, string
 	return time.Time{}, store.ErrNotFound
 }
 
+func (f *apiFakeAgentSessionStore) AgentSessionTurnStarter(context.Context, string, int) (string, error) {
+	return "", store.ErrNotFound
+}
+
 func (f *apiFakeAgentSessionStore) AgentSessionTranscript(context.Context, string, int64, int64, int) ([]store.AgentSessionTranscriptPart, error) {
 	return nil, nil
 }

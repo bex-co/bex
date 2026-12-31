@@ -31,7 +31,7 @@ import (
 )
 
 // ADR102 D9 against the real store: the in-sandbox spawn creates the child
-// through Service.Create as the person who started the parent, so every rule
+// through Service.Create as the member the parent's turn works for, so every rule
 // of lineage.go applies, and the sandbox holds no credential.
 
 // pod is the gateway-verified identity of a session's current sandbox.
@@ -63,7 +63,7 @@ func spawnCode(err error) string {
 	return ""
 }
 
-func TestSpawnSessionCreatesAChildOfTheCallingSessionAsItsCreator(t *testing.T) {
+func TestSpawnSessionCreatesAChildOfTheCallingSession(t *testing.T) {
 	e := newLineageEnv(t)
 	parent := e.create(t, "")
 	row, err := e.pg.GetAgentSession(context.Background(), parent.ID)
@@ -122,7 +122,7 @@ func TestSpawnSessionParentComesOnlyFromTheVerifiedPod(t *testing.T) {
 		}
 	}
 	// A session that is not working has no sandbox to spawn from.
-	for _, phase := range []string{PhaseCompleted, PhaseFailed, PhaseCanceled, PhaseCanceling} {
+	for _, phase := range []string{PhaseCompleted, PhaseFailed, PhaseCanceled, PhaseCanceling, PhaseResuming} {
 		e.setPhase(t, parent.ID, phase)
 		if err := call(func(*agentsession.SpawnEnvelope) {}); spawnCode(err) != agentsession.SpawnForbidden {
 			t.Errorf("a %s session spawning = %v, want forbidden", phase, err)
@@ -295,9 +295,21 @@ func TestSpawnSessionIsIdempotentPerParentAndKey(t *testing.T) {
 	}
 }
 
-// Authority is the creator's, re-checked on every spawn: a person who lost
-// access to the workspace (or cannot operate the parent) cannot keep spawning.
-func TestSpawnSessionStopsWhenTheCreatorLostAccess(t *testing.T) {
+// nameNobody makes the session one from before a session or a turn recorded
+// anyone.
+func (e lineageEnv) nameNobody(t *testing.T, sessionID string) {
+	t.Helper()
+	for _, sql := range []string{`UPDATE agent_sessions SET created_by = '' WHERE id = $1`, `UPDATE agent_session_turns SET started_by = '' WHERE session_id = $1`} {
+		if _, err := e.pg.Pool.Exec(context.Background(), sql, sessionID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Authority is that of the member the parent's turn works for, re-checked on
+// every spawn: one who lost access to the workspace (or cannot operate the
+// parent) cannot keep spawning.
+func TestSpawnSessionStopsWhenItsTurnsMemberLostAccess(t *testing.T) {
 	e := newLineageEnv(t)
 	parent := e.create(t, "")
 	if _, err := e.spawn(t, parent.ID, agentsession.SpawnContent{Task: "t"}); err != nil {
@@ -315,7 +327,7 @@ func TestSpawnSessionStopsWhenTheCreatorLostAccess(t *testing.T) {
 	})
 	_, err := e.spawn(t, parent.ID, agentsession.SpawnContent{Task: "t2"})
 	if spawnCode(err) != SpawnCreatorForbiddenCode {
-		t.Fatalf("a creator without can_create = %v, want %s", err, SpawnCreatorForbiddenCode)
+		t.Fatalf("a member without can_create = %v, want %s", err, SpawnCreatorForbiddenCode)
 	}
 	// Lost can_operate on the parent.
 	e.svc.Authz = checkerFunc(func(ctx context.Context, subject, relation, object string) (bool, error) {
@@ -325,19 +337,17 @@ func TestSpawnSessionStopsWhenTheCreatorLostAccess(t *testing.T) {
 		return allow.Check(ctx, subject, relation, object)
 	})
 	if _, err := e.spawn(t, parent.ID, agentsession.SpawnContent{Task: "t3"}); spawnCode(err) != SpawnCreatorForbiddenCode {
-		t.Fatalf("a creator who cannot operate the parent = %v", err)
+		t.Fatalf("a member who cannot operate the parent = %v", err)
 	}
 	if kids := e.children(t, parent.ID); len(kids) != 1 {
 		t.Fatalf("refused spawns created children: %d", len(kids))
 	}
 	e.svc.Authz = allow
 
-	// A session with no recorded creator (older than the column) cannot spawn.
-	if _, err := e.pg.Pool.Exec(context.Background(), `UPDATE agent_sessions SET created_by = '' WHERE id = $1`, parent.ID); err != nil {
-		t.Fatal(err)
-	}
+	// A session that names nobody (older than the columns) cannot spawn.
+	e.nameNobody(t, parent.ID)
 	if _, err := e.spawn(t, parent.ID, agentsession.SpawnContent{Task: "t4"}); spawnCode(err) != SpawnNoCreatorCode {
-		t.Fatalf("a session without a creator = %v, want %s", err, SpawnNoCreatorCode)
+		t.Fatalf("a session that names nobody = %v, want %s", err, SpawnNoCreatorCode)
 	}
 }
 
@@ -399,8 +409,8 @@ func TestReadChildSessionIsLimitedToDescendants(t *testing.T) {
 }
 
 // The coordinator verbs (w9/m346) against the real store: a parent waits on,
-// messages and cancels its own descendants as its creator, and reaches
-// nothing outside its tree.
+// messages and cancels its own descendants as the member its turn works for,
+// and reaches nothing outside its tree.
 func TestCoordinatorVerbsActOnlyOnDescendants(t *testing.T) {
 	e := newLineageEnv(t)
 	ctx := context.Background()
@@ -455,7 +465,7 @@ func TestCoordinatorVerbsActOnlyOnDescendants(t *testing.T) {
 		t.Fatalf("wait on a finished and a working child = %+v / %v", got, err)
 	}
 
-	// A message to a working child reaches Steer as the creator and relays its refusal.
+	// A message to a working child reaches Steer as that member and relays its refusal.
 	if _, err := childOp(agentsession.SpawnOpMessage, parent.ID, working.SessionID); spawnCode(err) != codeTurnInFlight {
 		t.Fatalf("message to a working child = %v, want %s", err, codeTurnInFlight)
 	}
@@ -489,7 +499,7 @@ func TestCoordinatorVerbsActOnlyOnDescendants(t *testing.T) {
 		t.Fatalf("a stale pod = %v", err)
 	}
 
-	// The creator lost can_create: a message to the finished child, which
+	// That member lost can_create: a message to the finished child, which
 	// would otherwise start its next turn, reads as the lost access.
 	allow := e.svc.Authz
 	e.svc.Authz = checkerFunc(func(ctx context.Context, subject, relation, object string) (bool, error) {
@@ -499,15 +509,13 @@ func TestCoordinatorVerbsActOnlyOnDescendants(t *testing.T) {
 		return allow.Check(ctx, subject, relation, object)
 	})
 	if _, err := childOp(agentsession.SpawnOpMessage, parent.ID, done.SessionID); spawnCode(err) != SpawnCreatorForbiddenCode {
-		t.Fatalf("a message after the creator lost can_create = %v, want %s", err, SpawnCreatorForbiddenCode)
+		t.Fatalf("a message after the member lost can_create = %v, want %s", err, SpawnCreatorForbiddenCode)
 	}
 	e.svc.Authz = allow
 
-	// A parent recording no creator has no one to act as.
-	if _, err := e.pg.Pool.Exec(ctx, `UPDATE agent_sessions SET created_by = '' WHERE id = $1`, parent.ID); err != nil {
-		t.Fatal(err)
-	}
+	// A parent that names nobody has no one to act as.
+	e.nameNobody(t, parent.ID)
 	if _, err := wait(parent.ID, 1, done.SessionID); spawnCode(err) != SpawnNoCreatorCode {
-		t.Fatalf("a wait under a creator-less parent = %v, want %s", err, SpawnNoCreatorCode)
+		t.Fatalf("a wait under a parent that names nobody = %v, want %s", err, SpawnNoCreatorCode)
 	}
 }

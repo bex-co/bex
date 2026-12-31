@@ -260,10 +260,6 @@ type CreateRequest struct {
 	// takeover, a review or an automation run), which may use the namespaces a client
 	// key may not.
 	platformKey bool
-	// startedBy is the member the first turn works for when that is not the
-	// session's creator: the one the spawning agent's own turn works for
-	// (Service.turnStarter). No surface reads it.
-	startedBy string
 	// invalid is an argument the GraphQL adapter could not read (an
 	// outputSchema that is no JSON object), refused once the caller is
 	// authorized, so a caller with no access reads that refusal
@@ -310,9 +306,6 @@ type SteerRequest struct {
 	// delivered in the transaction that starts it.
 	mode            steerMode
 	queuedMessageID string
-	// startedBy is CreateRequest's, for a message a parent's agent sends its
-	// child; "" is the caller.
-	startedBy string
 	// invalid is CreateRequest's: an argument the GraphQL adapter could not
 	// read, refused once the caller is authorized.
 	invalid         error
@@ -399,9 +392,10 @@ type View struct {
 	AutomationID string `json:"automationId,omitempty"`
 	// CreatedBy is the subject that started the session (w7/m296, Devin's
 	// user_id): a member's identity id, or a machine API key's client id.
-	// An automation's sessions carry the automation creator and a child
-	// session its parent's creator: the person whose authority it runs with
-	// (ADR101 D4, ADR102 D9). Absent on rows from before it was recorded.
+	// An automation's sessions carry the automation creator, and a child an
+	// agent started the member that agent's turn worked for: the person whose
+	// authority it runs with (ADR101 D4, ADR102 D9). Absent on rows from
+	// before it was recorded.
 	CreatedBy string `json:"createdBy,omitempty"`
 	// ParentSessionID, RootSessionID and Depth are the ADR102 lineage: the
 	// session that spawned this one (absent on a top-level session), the top

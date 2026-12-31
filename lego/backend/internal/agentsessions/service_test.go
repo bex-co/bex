@@ -1,6 +1,7 @@
 package agentsessions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -459,6 +460,14 @@ func (f *fakeStore) AgentSessionTurnStart(_ context.Context, id string, turn int
 	return *row.StartedAt, nil
 }
 
+func (f *fakeStore) AgentSessionTurnStarter(_ context.Context, id string, turn int) (string, error) {
+	row, ok := f.rows[id]
+	if !ok {
+		return "", store.ErrNotFound
+	}
+	return cmp.Or(f.turns[id][turn].StartedBy, row.CreatedBy), nil
+}
+
 func (f *fakeStore) AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (int, json.RawMessage, bool, error) {
 	latest := -1
 	var result json.RawMessage
@@ -646,7 +655,7 @@ func (f *fakeStore) CreateAgentSession(ctx context.Context, in store.AgentSessio
 	return in, nil
 }
 
-func (f *fakeStore) BeginAgentSessionTurn(_ context.Context, id, prompt, delivery, phase, status string, _ store.AgentAttachmentBinding, output store.AgentTurnOutput, secretNames []string, skills []store.TurnSkill, model *string, _ string) (store.AgentSession, error) {
+func (f *fakeStore) BeginAgentSessionTurn(_ context.Context, id, prompt, delivery, phase, status string, _ store.AgentAttachmentBinding, output store.AgentTurnOutput, secretNames []string, skills []store.TurnSkill, model *string, startedBy string) (store.AgentSession, error) {
 	row, ok := f.rows[id]
 	if !ok {
 		return store.AgentSession{}, store.ErrNotFound
@@ -672,6 +681,9 @@ func (f *fakeStore) BeginAgentSessionTurn(_ context.Context, id, prompt, deliver
 	}
 	previousSandboxID := row.SandboxID
 	f.recordTurn(id, row.Turns+1, prompt, delivery)
+	turn := f.turns[id][row.Turns+1]
+	turn.StartedBy = startedBy
+	f.turns[id][row.Turns+1] = turn
 	f.setTurnOutput(id, row.Turns+1, output)
 	f.setTurnSkills(id, row.Turns+1, skills)
 	row.Turns++
@@ -1208,6 +1220,16 @@ func fixtureModelKeys(workspaces ...string) *fakeModelKeys {
 		keys.data[modelKeySecretPath(ws)] = map[string]string{sandbox.ModelAPIKeyEnvVar: "sk-fixture-" + ws}
 	}
 	return keys
+}
+
+// spawnUnder starts a child as the agent of the parent's current turn does,
+// past the check of its sandbox (SpawnSession).
+func spawnUnder(ctx context.Context, svc *Service, parentID string, req SpawnRequest) (View, error) {
+	parent, err := svc.Store.GetAgentSession(ctx, parentID)
+	if err != nil {
+		return View{}, err
+	}
+	return svc.spawnChild(ctx, parent, req)
 }
 
 func caller(subject string) context.Context {

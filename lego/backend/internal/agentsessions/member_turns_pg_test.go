@@ -266,44 +266,199 @@ func TestATurnNamesWhoStartedIt(t *testing.T) {
 	}
 }
 
-// What a turn's agent starts works for whom the turn works for, though it acts
-// as the session's creator: bob's turn on alice's session, and the child it
-// started and messaged, go on when alice may start no more, and end with bob.
-func TestAnAgentsChildWorksForWhomItsTurnWorksFor(t *testing.T) {
+// child makes one of the child-session calls of the agent whose turn runs on
+// parentID.
+func (e queueEnv) child(t *testing.T, op, parentID, childID string) error {
+	t.Helper()
+	call := e.pod(t, parentID)
+	call.Op, call.ChildID = op, childID
+	var err error
+	switch op {
+	case agentsession.SpawnOpMessage:
+		call.Message = &agentsession.SpawnMessage{Prompt: "keep going"}
+		_, err = e.svc.MessageChildSession(context.Background(), call)
+	case agentsession.SpawnOpCancel:
+		_, err = e.svc.CancelChildSession(context.Background(), call)
+	case agentsession.SpawnOpWait:
+		// No LISTEN connection: it would hold a pooled one the test's pool
+		// cleanup waits on forever.
+		e.svc.busOnce.Do(func() { e.svc.stateBus = &stateBus{} })
+		call.Wait = &agentsession.SpawnWait{ChildIDs: []string{childID}, TimeoutSeconds: 1}
+		_, err = e.svc.WaitChildSessions(context.Background(), call)
+	}
+	return err
+}
+
+// What a turn's agent does with child sessions, it does as whom the turn works
+// for. With alice gone, bob's turn on her session starts a child that is his,
+// and messages, waits on and cancels it; the child's own agent acts for him too.
+func TestAnAgentActsOnChildSessionsAsWhomItsTurnWorksFor(t *testing.T) {
+	e := newQueueEnv(t)
+	e.settle(t, e.id)
+	e.steerAs(t, "bob", e.id)
+	e.roles["alice"] = "viewer"
+
+	spawned, err := e.spawn(t, e.id, agentsession.SpawnContent{Task: "help"})
+	if err != nil {
+		t.Fatalf("bob's turn starts a child: %v", err)
+	}
+	grandchild, err := e.spawn(t, spawned.SessionID, agentsession.SpawnContent{Task: "help the helper"})
+	if err != nil {
+		t.Fatalf("the child of bob's turn starts one: %v", err)
+	}
+	e.settle(t, spawned.SessionID)
+	if err := e.child(t, agentsession.SpawnOpMessage, e.id, spawned.SessionID); err != nil {
+		t.Fatalf("bob's turn messages its child: %v", err)
+	}
+	for id, want := range map[string][]string{spawned.SessionID: {"bob", "bob"}, grandchild.SessionID: {"bob"}} {
+		row, err := e.pg.GetAgentSession(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := e.starters(t, id); row.CreatedBy != "bob" || !reflect.DeepEqual(got, want) {
+			t.Errorf("child %s is %s's and its turns were started by %v, want bob's and %v", id, row.CreatedBy, got, want)
+		}
+	}
+	// A message to a child that is still working waits as bob's own.
+	if err := e.child(t, agentsession.SpawnOpMessage, e.id, spawned.SessionID); err != nil {
+		t.Fatalf("bob's turn messages its working child: %v", err)
+	}
+	queued, err := e.svc.QueuedMessages(caller("bob"), spawned.SessionID)
+	if err != nil || len(queued.QueuedMessages) != 1 || queued.QueuedMessages[0].Author != "bob" {
+		t.Errorf("the child's queue = %+v / %v, want one message of bob's", queued, err)
+	}
+	for _, op := range []string{agentsession.SpawnOpWait, agentsession.SpawnOpCancel} {
+		if err := e.child(t, op, e.id, spawned.SessionID); err != nil {
+			t.Errorf("bob's turn, %s its child: %v", op, err)
+		}
+	}
+}
+
+// A turn gains nothing from whose session it runs on: once the member it works
+// for may not, its agent may not, whatever the session's creator may.
+func TestAnAgentGainsNoRightsFromTheSessionsCreator(t *testing.T) {
+	e := newQueueEnv(t)
+	e.settle(t, e.id)
+	e.steerAs(t, "bob", e.id)
+	spawned, err := e.spawn(t, e.id, agentsession.SpawnContent{Task: "help"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.settle(t, spawned.SessionID)
+
+	e.roles["bob"] = "viewer" // the moment before his turn is ended
+	if _, err := e.spawn(t, e.id, agentsession.SpawnContent{Task: "help"}); spawnCode(err) != SpawnCreatorForbiddenCode {
+		t.Errorf("a child for a member who may start none = %v, want %s", err, SpawnCreatorForbiddenCode)
+	}
+	for _, op := range []string{agentsession.SpawnOpMessage, agentsession.SpawnOpWait, agentsession.SpawnOpCancel} {
+		if err := e.child(t, op, e.id, spawned.SessionID); spawnCode(err) != SpawnCreatorForbiddenCode {
+			t.Errorf("%s for a member who may not = %v, want %s", op, err, SpawnCreatorForbiddenCode)
+		}
+	}
+	if kids := e.children(t, e.id); len(kids) != 1 || kids[0].Turns != 1 || kids[0].Phase != PhaseCompleted {
+		t.Errorf("the refused calls left %d children, want the first alone and as it was", len(kids))
+	}
+}
+
+// A call belongs to the turn whose sandbox made it, also when a colleague's
+// turn has begun by the time it is answered.
+func TestAChildIsForTheTurnThatAskedForIt(t *testing.T) {
 	e := newQueueEnv(t)
 	ctx := context.Background()
 	e.settle(t, e.id)
 	e.steerAs(t, "bob", e.id)
-	child, err := e.svc.SpawnChild(ctx, e.id, SpawnRequest{Task: "help"})
+	bobs, err := e.pg.GetAgentSession(ctx, e.id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.settle(t, child.ID)
-	parent, err := e.pg.GetAgentSession(ctx, e.id)
+	e.settle(t, e.id)
+	e.steerAs(t, "alice", e.id)
+	child, err := e.svc.spawnChild(ctx, bobs, SpawnRequest{Task: "help"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.MessageChildSession(ctx, agentsession.SpawnEnvelope{
-		Kind: agentsession.SpawnKind, Workspace: e.ws, SessionID: parent.ID, PodName: parent.SandboxID + "-0", PodUID: "uid",
-		Op: agentsession.SpawnOpMessage, ChildID: child.ID, Message: &agentsession.SpawnMessage{Prompt: "keep going"},
+	if got := e.starters(t, child.ID); child.CreatedBy != "bob" || !reflect.DeepEqual(got, []string{"bob"}) {
+		t.Fatalf("the child is %s's and works for %v, want bob's", child.CreatedBy, got)
+	}
+}
+
+// A child ends with the turn that started it, and not with the creator of the
+// session that turn ran on.
+func TestAChildEndsWithTheMemberItsTurnWorksFor(t *testing.T) {
+	e := newQueueEnv(t)
+	ctx := context.Background()
+	e.settle(t, e.id)
+	e.steerAs(t, "bob", e.id)
+	spawned, err := e.spawn(t, e.id, agentsession.SpawnContent{Task: "help"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exit := MemberExit{Service: e.svc}
+	for _, step := range []struct{ who, phase string }{{"alice", PhaseRunning}, {"bob", PhaseFailed}} {
+		if err := exit.EndMemberTurns(ctx, e.ws, []string{step.who}); err != nil {
+			t.Fatal(err)
+		}
+		if a, b := e.phase(t, e.id), e.phase(t, spawned.SessionID); a != step.phase || b != step.phase {
+			t.Fatalf("with %s's turns ended, bob's turn = %s and its child = %s, want both %s", step.who, a, b, step.phase)
+		}
+	}
+}
+
+// failedCheck queues a failed check on the session's head and runs one
+// delivery pass.
+func (e queueEnv) failedCheck(t *testing.T, id, key string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := e.pg.QueueAgentSessionFeedback(ctx, store.AgentSessionFeedback{
+		SessionID: id, SourceKey: key, Kind: store.FeedbackCIFailure, Actor: "alice", Body: "CI failed",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.starters(t, child.ID); child.CreatedBy != "alice" || !reflect.DeepEqual(got, []string{"bob", "bob"}) {
-		t.Fatalf("the child is %s's and its turns were started by %v, want alice's and bob twice", child.CreatedBy, got)
-	}
-	exit := MemberExit{Service: e.svc}
-	if err := exit.EndMemberTurns(ctx, e.ws, []string{"alice"}); err != nil {
+	if err := (&PRFeedback{Sessions: e.svc, Store: e.pg}).RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if a, b := e.phase(t, e.id), e.phase(t, child.ID); a != PhaseRunning || b != PhaseRunning {
-		t.Fatalf("with alice's turns ended, bob's turn = %s and its child = %s, want both running", a, b)
+}
+
+// A failed check starts a turn for whom the session's last turn worked for,
+// also when its creator is gone, and none once that member may start none,
+// whatever the creator may.
+func TestAFailedCheckStartsATurnForWhomTheLastOneWorkedFor(t *testing.T) {
+	e := newQueueEnv(t)
+	e.settle(t, e.id)
+	e.failedCheck(t, e.id, "suite:1")
+	if got, want := e.starters(t, e.id), []string{"alice", "alice"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the turns were started by %v, want %v", got, want)
 	}
-	if err := exit.EndMemberTurns(ctx, e.ws, []string{"bob"}); err != nil {
+	e.settle(t, e.id)
+	e.steerAs(t, "bob", e.id)
+	e.settle(t, e.id)
+
+	e.roles["alice"] = "viewer"
+	e.failedCheck(t, e.id, "suite:2")
+	if got, want := e.starters(t, e.id), []string{"alice", "alice", "bob", "bob"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("with alice gone, the turns were started by %v, want %v", got, want)
+	}
+	e.settle(t, e.id)
+
+	e.roles["alice"], e.roles["bob"] = "", "viewer"
+	e.failedCheck(t, e.id, "suite:3")
+	if got := e.starters(t, e.id); len(got) != 4 {
+		t.Fatalf("with bob gone, the turns were started by %v, want no fifth", got)
+	}
+	var dropped string
+	if err := e.pg.Pool.QueryRow(context.Background(), `SELECT COALESCE(dropped_reason, '') FROM agent_session_feedback WHERE session_id=$1 AND source_key='suite:3'`, e.id).Scan(&dropped); err != nil || dropped == "" {
+		t.Fatalf("the check bob may not answer was dropped for %q / %v, want a reason", dropped, err)
+	}
+
+	// A turn from before turns named anyone is its session creator's.
+	older := e.create(t, "").ID
+	e.settle(t, older)
+	if _, err := e.pg.Pool.Exec(context.Background(), `UPDATE agent_session_turns SET started_by='' WHERE session_id=$1`, older); err != nil {
 		t.Fatal(err)
 	}
-	if a, b := e.phase(t, e.id), e.phase(t, child.ID); a != PhaseFailed || b != PhaseFailed {
-		t.Fatalf("with bob's turns ended, his turn = %s and its child = %s, want both failed", a, b)
+	e.failedCheck(t, older, "suite:4")
+	if got, want := e.starters(t, older), []string{"", "alice"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the older session's turns were started by %v, want %v", got, want)
 	}
 }
 

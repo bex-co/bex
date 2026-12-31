@@ -664,7 +664,7 @@ func TestDispatchResolvesTheGitHubCLIBindingChain(t *testing.T) {
 	row = st.rows[parent.ID]
 	row.CreatedBy = "alice"
 	st.rows[parent.ID] = row
-	if _, err := svc.SpawnChild(context.Background(), parent.ID, SpawnRequest{Task: "a sub-task"}); err != nil {
+	if _, err := spawnUnder(context.Background(), svc, parent.ID, SpawnRequest{Task: "a sub-task"}); err != nil {
 		t.Fatal(err)
 	}
 	expect("a spawned child of a session with gh off", "session")
@@ -674,7 +674,7 @@ func TestDispatchResolvesTheGitHubCLIBindingChain(t *testing.T) {
 	row = st.rows[automated.ID]
 	row.Phase, row.CreatedBy = PhaseRunning, "alice"
 	st.rows[automated.ID] = row
-	if _, err := svc.SpawnChild(context.Background(), automated.ID, SpawnRequest{Task: "a sub-task"}); err != nil {
+	if _, err := spawnUnder(context.Background(), svc, automated.ID, SpawnRequest{Task: "a sub-task"}); err != nil {
 		t.Fatal(err)
 	}
 	expect("a child of an automation's session", "automation")
@@ -948,7 +948,7 @@ func TestDispatchFollowsAChangedSessionBinding(t *testing.T) {
 	row := st.rows[root.ID]
 	row.Phase = PhaseRunning
 	st.rows[root.ID] = row
-	child, err := svc.SpawnChild(context.Background(), root.ID, SpawnRequest{Task: "a sub-task"})
+	child, err := spawnUnder(context.Background(), svc, root.ID, SpawnRequest{Task: "a sub-task"})
 	if err != nil {
 		t.Fatal(err)
 	}

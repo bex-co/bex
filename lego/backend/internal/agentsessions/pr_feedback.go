@@ -149,6 +149,7 @@ type PRFeedbackStore interface {
 	DropEndedSessionsFeedback(ctx context.Context, endedPhases []string) error
 	FeedbackTurns(ctx context.Context, sessionID string) ([]store.FeedbackTurn, error)
 	HasAgentSessionFeedback(ctx context.Context, sessionID, sourceKey string) (bool, error)
+	AgentSessionTurnStarter(ctx context.Context, sessionID string, turn int) (string, error)
 	ListMembersOfTenants(ctx context.Context, tenantIDs []string) ([]store.TenantMember, error)
 }
 
@@ -525,14 +526,15 @@ func (f *PRFeedback) steeringMember(ctx context.Context, installationID int64, o
 }
 
 // queueCIFailure queues a failed check suite for every session whose current
-// head it ran on and whose pull request it belongs to.
+// head it ran on and whose pull request it belongs to, unless nobody is
+// recorded whom a turn on it would work for.
 func (f *PRFeedback) queueCIFailure(ctx context.Context, ev feedbackEvent, workspaceIDs []string) (int, error) {
 	sessions, err := f.Store.FindAgentSessionsForHead(ctx, workspaceIDs, ev.Repository.FullName, ev.CheckSuite.HeadSHA)
 	if err != nil {
 		return 0, err
 	}
 	sessions = slices.DeleteFunc(sessions, func(s store.AgentSession) bool {
-		return !sessionTakesFeedback(s) || s.CreatedBy == "" || !suiteCoversPR(ev.CheckSuite.PullRequests, s.PRNumber)
+		return !sessionTakesFeedback(s) || !suiteCoversPR(ev.CheckSuite.PullRequests, s.PRNumber)
 	})
 	if len(sessions) == 0 {
 		return 0, nil
@@ -550,6 +552,13 @@ func (f *PRFeedback) queueCIFailure(ctx context.Context, ev feedbackEvent, works
 	onBase := map[string]map[string]string{} // base branch → failing check → its commit there
 	queued := 0
 	for _, s := range sessions {
+		actor, err := f.Store.AgentSessionTurnStarter(ctx, s.ID, s.Turns)
+		if err != nil {
+			return queued, err
+		}
+		if actor == "" {
+			continue
+		}
 		if s.PRState == store.PRStateClosed {
 			f.rereadClosed(ctx, ev.Installation.ID, owner, repo, s)
 		}
@@ -569,7 +578,7 @@ func (f *PRFeedback) queueCIFailure(ctx context.Context, ev feedbackEvent, works
 		}
 		n, err := f.queue(ctx, store.AgentSessionFeedback{
 			SessionID: s.ID, SourceKey: keySuite + strconv.FormatInt(ev.CheckSuite.ID, 10), Kind: store.FeedbackCIFailure,
-			Actor: s.CreatedBy, URL: link, Body: truncateFeedback(ciFailureBody(ev.CheckSuite.HeadSHA, failed, base, failing)),
+			Actor: actor, URL: link, Body: truncateFeedback(ciFailureBody(ev.CheckSuite.HeadSHA, failed, base, failing)),
 			HeadSHA: ev.CheckSuite.HeadSHA, BaseFailingRef: baseFailingRef,
 		})
 		if err != nil {
@@ -826,8 +835,15 @@ func (f *PRFeedback) deliver(ctx context.Context, batch store.FeedbackBatch) {
 			f.drop(ctx, session.ID, turn, fmt.Sprintf("%d CI-failure steers in a row with no other turn", streak))
 			return
 		}
-		if actor = session.CreatedBy; actor == "" {
-			f.drop(ctx, session.ID, turn, "the session has no creator to steer as")
+		// Whom the session's last turn worked for, never its creator when that
+		// is someone else: a failed check answers that turn's work, and the
+		// creator may be gone.
+		if actor, err = f.Store.AgentSessionTurnStarter(ctx, session.ID, session.Turns); err != nil {
+			f.release(ctx, session.ID, turn)
+			return
+		}
+		if actor == "" {
+			f.drop(ctx, session.ID, turn, "the session records no member to steer as")
 			return
 		}
 	}

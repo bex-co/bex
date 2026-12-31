@@ -17,6 +17,7 @@ limitations under the License.
 package agentsessions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,14 @@ type fakeFeedbackStore struct {
 	// queued before it; prStateErr fails it.
 	prStates   []string
 	prStateErr error
+	// starter is whom the session's last turn worked for, "" for its creator;
+	// starterErr fails that read.
+	starter    string
+	starterErr error
+}
+
+func (f *fakeFeedbackStore) AgentSessionTurnStarter(context.Context, string, int) (string, error) {
+	return cmp.Or(f.starter, f.session.CreatedBy), f.starterErr
 }
 
 func (f *fakeFeedbackStore) RecordPullRequestState(_ context.Context, ws []string, repo string, n int, read store.PRStateRead, at time.Time, next *time.Time) (int, error) {
@@ -672,6 +681,65 @@ func TestPRFeedbackDeliveryRetriesLimitsAndStopsACILoop(t *testing.T) {
 	_ = f.RunOnce(context.Background())
 	if !strings.Contains(st.dropped["comment:3"], "lost access") || st.dropped["comment:4"] != "" || len(st.released) != 1 || st.released[0] != "comment:4" {
 		t.Fatalf("dropped=%v released=%v, want only alice's item dropped and dan's kept", st.dropped, st.released)
+	}
+}
+
+// A failed check is answered for whom the session's last turn worked for when
+// it is delivered, whoever that was when it was queued and whoever created the
+// session. One nobody can answer is not queued, and is dropped when it was.
+func TestPRFeedbackAFailedCheckSteersAsWhomTheLastTurnWorkedFor(t *testing.T) {
+	f, st, gh, steer := feedbackFixture()
+	gh.runs = []github.CheckRun{{Name: "lint", Conclusion: "failure"}}
+	st.headHits = []store.AgentSession{st.session}
+	handle := func(id int) (int, error) {
+		return f.HandlePRFeedback(context.Background(), "check_suite", baseSuiteEvent(id), []string{"tea-a"})
+	}
+	deliver := func() {
+		t.Helper()
+		for i := range st.queued {
+			st.queued[i].CreatedAt = feedbackNow
+		}
+		st.batches, st.queued = []store.FeedbackBatch{{Session: st.session, Items: st.queued}}, nil
+		if err := f.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	st.starter = "alice"
+	if n, err := handle(1); n != 1 || err != nil || st.queued[0].Actor != "alice" {
+		t.Fatalf("queued %d as %+v / %v, want one for alice", n, st.queued, err)
+	}
+	st.starter = "bob" // a turn of his ended before the check was delivered
+	deliver()
+	if len(steer.calls) != 1 || steer.calls[0].subject != "bob" {
+		t.Fatalf("steers = %+v, want one as bob", steer.calls)
+	}
+
+	// Whom the turn worked for cannot be read now: tried again later.
+	if _, err := handle(2); err != nil {
+		t.Fatal(err)
+	}
+	st.starterErr = errors.New("database down")
+	deliver()
+	if len(steer.calls) != 1 || !slices.Equal(st.released, []string{"suite:2"}) || len(st.dropped) != 0 {
+		t.Fatalf("steers = %d released = %v dropped = %v, want a retry", len(steer.calls), st.released, st.dropped)
+	}
+	if n, err := handle(3); n != 0 || err == nil {
+		t.Fatalf("queued %d / %v, want the delivery refused for GitHub to repeat", n, err)
+	}
+	st.starterErr = nil
+
+	// Neither the turn nor the session names anyone.
+	if _, err := handle(4); err != nil {
+		t.Fatal(err)
+	}
+	st.starter, st.session.CreatedBy = "", ""
+	deliver()
+	if len(steer.calls) != 1 || !strings.Contains(st.dropped["suite:4"], "no member") {
+		t.Fatalf("steers = %d dropped = %v, want it dropped", len(steer.calls), st.dropped)
+	}
+	if n, err := handle(5); n != 0 || err != nil {
+		t.Fatalf("queued %d / %v, want none", n, err)
 	}
 }
 

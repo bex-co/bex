@@ -141,13 +141,13 @@ func TestAPIKeySpawnAndFeedbackKeyCeilingPG(t *testing.T) {
 	// Revoking key-alice still lets the parent spawn because its creator is "alice".
 	e.fga.remove("key-alice")
 	delete(creators, "key-alice")
-	child, err := e.svc.SpawnChild(context.Background(), created.ID, SpawnRequest{Task: "child task"})
+	child, err := spawnUnder(context.Background(), e.svc, created.ID, SpawnRequest{Task: "child task"})
 	if err != nil || child.CreatedBy != "alice" {
-		t.Fatalf("SpawnChild after key revoke = %+v / %v, want createdBy=alice", child, err)
+		t.Fatalf("spawnChild after key revoke = %+v / %v, want createdBy=alice", child, err)
 	}
 
 	// 2. Legacy parent session with created_by="key-stale" (stale developer FGA tuple, creator bob demoted to viewer):
-	//    SpawnChild, MessageChildSession, and PRFeedback must all enforce keyCeiling and deny.
+	//    spawnChild, MessageChildSession, and PRFeedback must all enforce keyCeiling and deny.
 	in2 := createInput()
 	in2.OwnerID = e.ws
 	in2.Branch = ""
@@ -159,9 +159,9 @@ func TestAPIKeySpawnAndFeedbackKeyCeilingPG(t *testing.T) {
 		legacyParent.ID, PhaseRunning, "sbx-"+legacyParent.ID); err != nil {
 		t.Fatal(err)
 	}
-	legacyChild, err := e.svc.SpawnChild(context.Background(), legacyParent.ID, SpawnRequest{Task: "before demote"})
+	legacyChild, err := spawnUnder(context.Background(), e.svc, legacyParent.ID, SpawnRequest{Task: "before demote"})
 	if err != nil {
-		t.Fatalf("SpawnChild before bob demote: %v", err)
+		t.Fatalf("spawnChild before bob demote: %v", err)
 	}
 	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), legacyChild.ID, legacyChild.Turns, PhaseCompleted, "0123456789abcdef0123", "", ""); err != nil {
 		t.Fatal(err)
@@ -173,8 +173,8 @@ func TestAPIKeySpawnAndFeedbackKeyCeilingPG(t *testing.T) {
 	// Demote bob while key-stale keeps its stale developer tuple.
 	e.fga.roles["bob"] = "viewer"
 
-	if _, err := e.svc.SpawnChild(context.Background(), legacyParent.ID, SpawnRequest{Task: "after demote"}); err == nil {
-		t.Fatal("SpawnChild on legacy key-stale after creator demote succeeded, want forbidden")
+	if _, err := spawnUnder(context.Background(), e.svc, legacyParent.ID, SpawnRequest{Task: "after demote"}); err == nil {
+		t.Fatal("spawnChild on legacy key-stale after creator demote succeeded, want forbidden")
 	}
 	env := agentsession.SpawnEnvelope{
 		Kind: agentsession.SpawnKind, Workspace: e.ws, SessionID: legacyParent.ID,

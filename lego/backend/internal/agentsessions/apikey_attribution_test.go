@@ -435,7 +435,7 @@ func TestBackgroundWorkersEnforceKeyCeilingOnLegacyAPIKeyRows(t *testing.T) {
 		t.Fatalf("decideAutomationRun(key-stale with demoted creator) = (%q, %v), want (%q, nil)", decision.outcome, err, store.AutomationRunDenied)
 	}
 
-	// 2. SpawnChild: legacy parent session with CreatedBy="key-stale" must be denied via keyCeiling.
+	// 2. spawnChild: legacy parent session with CreatedBy="key-stale" must be denied via keyCeiling.
 	cfgBytes, _ := json.Marshal(AgentConfig{Agent: "codex", Model: "gpt-5", Task: "parent"})
 	parentID := ids.New(ids.AgentSession)
 	st.rows[parentID] = store.AgentSession{
@@ -443,8 +443,8 @@ func TestBackgroundWorkersEnforceKeyCeilingOnLegacyAPIKeyRows(t *testing.T) {
 		AgentConfig: cfgBytes, Phase: PhaseRunning, SandboxID: "sbx-" + parentID, CreatedBy: "key-stale",
 	}
 	fga.parents[parentID] = ws
-	if _, err := svc.SpawnChild(context.Background(), parentID, SpawnRequest{Task: "child"}); !errors.Is(err, core.ErrForbidden) {
-		t.Fatalf("SpawnChild(key-stale with demoted creator) err = %v, want ErrForbidden", err)
+	if _, err := spawnUnder(context.Background(), svc, parentID, SpawnRequest{Task: "child"}); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("spawnChild(key-stale with demoted creator) err = %v, want ErrForbidden", err)
 	}
 
 	// 3. coordinatingParent (MessageChildSession): legacy parent session with CreatedBy="key-stale" must be denied via keyCeiling.
@@ -493,8 +493,8 @@ func TestBackgroundWorkersEnforceKeyCeilingOnLegacyAPIKeyRows(t *testing.T) {
 	}); !errors.Is(err, core.ErrAuthzUnavailable) {
 		t.Fatalf("decideAutomationRun on outage err = %v, want ErrAuthzUnavailable", err)
 	}
-	if _, err := svc.SpawnChild(context.Background(), parentID, SpawnRequest{Task: "child"}); !errors.Is(err, core.ErrAuthzUnavailable) {
-		t.Fatalf("SpawnChild on outage err = %v, want ErrAuthzUnavailable", err)
+	if _, err := spawnUnder(context.Background(), svc, parentID, SpawnRequest{Task: "child"}); !errors.Is(err, core.ErrAuthzUnavailable) {
+		t.Fatalf("spawnChild on outage err = %v, want ErrAuthzUnavailable", err)
 	}
 	if _, err := svc.MessageChildSession(context.Background(), env); spawnCode(err) != agentsession.SpawnUnavailable {
 		t.Fatalf("MessageChildSession on outage code = %q (%v), want %s", spawnCode(err), err, agentsession.SpawnUnavailable)

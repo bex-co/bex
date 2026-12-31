@@ -17,7 +17,6 @@ limitations under the License.
 package store
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -102,11 +101,12 @@ type AgentSessionTurn struct {
 	SessionID string
 	Turn      int
 	Prompt    string
-	// StartedBy is the member the turn works for: who created the session,
-	// sent the message or wrote the pull-request comment that started it, and
-	// for a turn another session's agent started, whoever that agent's own turn
-	// works for. "" on a turn from before it was recorded, which counts as the
-	// session creator's.
+	// StartedBy is the member the turn works for, and whom its agent acts as on
+	// child sessions: who created the session, sent the message or wrote the
+	// pull-request comment that started it; for a failed check, whoever the
+	// turn before it worked for; for a turn another session's agent started,
+	// whoever that agent's own turn works for. "" on a turn from before it was
+	// recorded, which counts as the session creator's.
 	StartedBy           string
 	DeliveryMode        string
 	TranscriptComplete  bool
@@ -315,8 +315,9 @@ type AgentSession struct {
 	ParentSessionID string
 	RootSessionID   string
 	Depth           int
-	// CreatedBy is the subject that created the session (ADR102 D9): the
-	// authority its in-sandbox spawn acts with. Empty for older rows.
+	// CreatedBy is the subject that created the session (ADR102 D9), whom a
+	// turn that names nobody works for (AgentSessionTurn.StartedBy). Empty for
+	// older rows.
 	CreatedBy string
 	// TakeoverPR is the pull request a `/bex` comment handed the session
 	// (ADR047 D11), 0 for every other session, and TakeoverHeadRef that pull
@@ -363,9 +364,6 @@ type AgentSession struct {
 	InitialOutput AgentTurnOutput
 	// InitialSkills is create-only input stored on turn 1 (ADR099 D4); never scanned.
 	InitialSkills []TurnSkill
-	// InitialStartedBy is create-only input: the member turn 1 works for when
-	// that is not CreatedBy; never scanned.
-	InitialStartedBy string
 	// AdmissionLimit is create-only input: when positive, the insert is
 	// refused with ErrAgentSessionAdmissionLimit if the workspace already has
 	// that many active sessions matching AdmissionCount. The count and the
@@ -560,7 +558,7 @@ func (s *PGStore) CreateAgentSession(ctx context.Context, in AgentSession) (Agen
 		if in.InitialPrompt != "" {
 			_, err = tx.Exec(ctx, `
 				INSERT INTO agent_session_turns (session_id, turn, prompt, delivery_mode, output_schema, output_required, skills, started_by)
-				VALUES ($1, 1, $2, '', $3, $4, $5, $6)`, in.ID, in.InitialPrompt, in.InitialOutput.nullable(), in.InitialOutput.Required, turnSkillsJSON(in.InitialSkills), cmp.Or(in.InitialStartedBy, in.CreatedBy))
+				VALUES ($1, 1, $2, '', $3, $4, $5, $6)`, in.ID, in.InitialPrompt, in.InitialOutput.nullable(), in.InitialOutput.Required, turnSkillsJSON(in.InitialSkills), in.CreatedBy)
 			if err == nil {
 				err = bindAgentAttachments(ctx, tx, in.WorkspaceID, in.ID, 1, in.InitialAttachments)
 			}
@@ -904,6 +902,20 @@ func (s *PGStore) AgentSessionTurnStart(ctx context.Context, sessionID string, t
 		return time.Time{}, classify("agent session turn", err)
 	}
 	return start, nil
+}
+
+// AgentSessionTurnStarter is the member the turn works for (turnStarterSQL), ""
+// when neither the turn nor its session names one. An agent that waits on its
+// children asks it again and again, so it reads none of the prompts.
+func (s *PGStore) AgentSessionTurnStarter(ctx context.Context, sessionID string, turn int) (string, error) {
+	var starter string
+	err := s.Pool.QueryRow(ctx, `SELECT `+turnStarterSQL+` FROM agent_sessions s
+		LEFT JOIN agent_session_turns t ON t.session_id = s.id AND t.turn = $2
+		WHERE s.id = $1`, sessionID, turn).Scan(&starter)
+	if err != nil {
+		return "", classify("agent session", err)
+	}
+	return starter, nil
 }
 
 // CompleteAgentSessionTurn records whether the persisted assistant transcript
@@ -1607,9 +1619,13 @@ type EndedAgentTurn struct {
 	Fact    TerminalTurnFact
 }
 
-// startedByAnySQL holds for a turn t of the session s, or a session with no
-// turn yet, that works for one of the subjects in $2.
-const startedByAnySQL = `COALESCE(NULLIF(t.started_by, ''), s.created_by) = ANY($2)`
+// turnStarterSQL is the member turn t of the session s works for
+// (AgentSessionTurn.StartedBy): the session's creator when the turn names
+// nobody, or there is no such turn yet.
+const turnStarterSQL = `COALESCE(NULLIF(t.started_by, ''), s.created_by)`
+
+// startedByAnySQL holds for a turn that works for one of the subjects in $2.
+const startedByAnySQL = turnStarterSQL + ` = ANY($2)`
 
 // EndMemberAgentTurns ends as failed, for failure, the turn of every session
 // in workspaceID that is starting or running for one of starters

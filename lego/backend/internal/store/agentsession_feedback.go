@@ -42,7 +42,9 @@ type AgentSessionFeedback struct {
 	// "comment:<id>", "suite:<id>"), unique per session.
 	SourceKey string
 	Kind      string
-	// Actor is the bex subject the steer runs as.
+	// Actor is the bex subject the steer runs as. A CI failure names whom the
+	// session's last turn worked for when it was queued, and its delivery asks
+	// that again.
 	Actor string
 	// Author is the commenter's GitHub login, empty for a CI failure.
 	Author string
