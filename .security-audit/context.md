@@ -48,9 +48,10 @@ Signals: account_choice, select_account, screen_hint, auth_session, oauth2redire
 
 ## Running code in a service implies its environment (#CODE-IMPLIES-ENV)
 
-Signals: appjob, one_off, start_command, startcommand, jobs
+Signals: appjob, one_off, start_command, startcommand, build_command, buildcommand, jobs
 
-- Accepted residual: a one-off job runs with the service's environment variables and secret files, for an API key with Services Read & write and for a Developer in a Protected Environment (`.pm/DO_NOT_DO.md` `#CODE-IMPLIES-ENV`, ADR118, ADR018 services lifecycle). Both can also change the start command or image. Does the caller reach a value that no such change gives, or does an OAuth app create a job without `bex.sensitive`?
+- Accepted residual: a one-off job runs with the service's environment variables and secret files, for an API key with Services Read & write and for a Developer in a Protected Environment (`.pm/DO_NOT_DO.md` `#CODE-IMPLIES-ENV`, ADR118, ADR018 services lifecycle). Both can also change the start command or image. It holds on a suspended service there too, where such a change waits for an Admin's resume (user decision 2026-12-28).
+- Accepted residual: a connected app with `bex.write` may change what a service runs, and so can reach its variables and secret files (user decision 2026-12-28, ADR012 §7). Does an app create a job or read the values without `bex.sensitive`, or does a caller reach the values of a service whose code it may not change?
 
 ## What a compromised operator already holds (#OPERATOR-COMPROMISE)
 
@@ -62,7 +63,7 @@ Signals: datadog, podrole, cnpg, egressdeny, endpointselector
 
 Signals: childsession, child_session, spawn, descendant
 
-- Accepted residual: a parent session reads the outcome of a session it started without a new check of its creator's role (`.pm/DO_NOT_DO.md` `#CHILD-SESSION-READ`, ADR102). The other child verbs act as the creator, and a removed member's sessions are stopped. Can a parent read a session outside its descendants?
+- Accepted residual: a parent session reads the outcome of a session it started without a new check of its creator's role (`.pm/DO_NOT_DO.md` `#CHILD-SESSION-READ`, ADR102). The other child verbs act as the creator. When a member's role or membership no longer lets them start agent turns, the turns they started end, on any session, and colleagues' turns go on (ADR047), so a parent that still runs after that works for someone who may open the child. Can a parent read a session outside its descendants?
 
 ## The exported .env file is Render's format (#ENV-EXPORT-FORMAT)
 
