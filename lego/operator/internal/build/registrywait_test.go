@@ -337,7 +337,7 @@ func runSolves(t *testing.T, o Options, end time.Duration, solves ...solve) wait
 		"date":  `cat "$RIG/clock"`,
 		"sleep": `echo "$1" >> "$RIG/slept"; echo $(( $(cat "$RIG/clock") + $1 )) > "$RIG/clock.new"; mv "$RIG/clock.new" "$RIG/clock"`,
 		"buildctl": `case " $* " in *" build "*) ;; *) exit 0 ;; esac
-echo solve >> "$RIG/solves"; n=$(wc -l < "$RIG/solves"); [ -e "$RIG/solve.$n" ] || n=$(ls "$RIG" | grep -c '^solve\.')
+echo solve >> "$RIG/solves"; n=$(($(wc -l < "$RIG/solves"))); [ -e "$RIG/solve.$n" ] || n=$(ls "$RIG" | grep -c '^solve\.')
 cat "$RIG/solve.$n"; exit "$(cat "$RIG/code.$n")"`,
 		"buildctl-daemonless.sh": `exec $BUILDCTL --addr=unix:///x "$@"`,
 	} {
