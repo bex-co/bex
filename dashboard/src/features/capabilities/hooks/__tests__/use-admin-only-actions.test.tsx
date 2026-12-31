@@ -107,7 +107,9 @@ describe("useAdminOnlyActions", () => {
       { action: "update_ip_allow_list", outcome: "allowed", reason: null },
     ]);
     const other = renderHook(() => useAdminOnlyActions("keyValue", "red-1"));
-    expect(other.result.current("update_ip_allow_list")).toBeDefined();
+    expect(other.result.current("update_ip_allow_list")).toBe(
+      "The server could not confirm this action right now. Try again.",
+    );
   });
 
   // w4/724: a service's delete reads its own serverActions row.
@@ -173,6 +175,8 @@ describe("useAdminOnlyActions", () => {
 describe("useAdminOnlyGates", () => {
   const ADMIN_ONLY = "This action is limited to admins.";
   const CHECKING = "Checking whether you can perform this action…";
+  const UNAVAILABLE =
+    "The server could not confirm this action right now. Try again.";
   const row = (outcome: string, reason: string | null = null) => ({
     __typename: "ActionDecision" as const,
     action: "manage_credentials",
@@ -211,9 +215,7 @@ describe("useAdminOnlyGates", () => {
     expect(gate()).toEqual({ reason: CHECKING, refused: false });
 
     projection.state = ready("dpg-1", [row("unavailable")]);
-    const undecided = gate();
-    expect(undecided.refused).toBe(false);
-    expect(undecided.reason).toBeDefined();
+    expect(gate()).toEqual({ reason: UNAVAILABLE, refused: false });
   });
 
   it("keeps the last answer's refusal through a re-check, and only a refusal", () => {
@@ -256,8 +258,6 @@ describe("useAdminOnlyGates", () => {
 
     remember("dpg-1", DENIED);
     projection.state = unsettled("unavailable");
-    const failed = gate();
-    expect(failed.refused).toBe(false);
-    expect(failed.reason).toBeDefined();
+    expect(gate()).toEqual({ reason: UNAVAILABLE, refused: false });
   });
 });
