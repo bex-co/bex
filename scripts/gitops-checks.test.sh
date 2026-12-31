@@ -384,6 +384,10 @@ refuses $platform_hosts 'objects.onbex.co' "$platform_host |= sub(\"objects\|\",
 refuses $platform_hosts '^pub-[0-9a-v]{20}\.onbex\.co$' "$platform_host |= sub(\"pub-\", \"pab-\")" prod-apps
 refuses $platform_hosts 'status.onbex.co' \
   '(select(.kind == "Ingress" and .metadata.name == "bex-platform-host-fallback") | .spec.rules[0].host) = "status.onbex.co"'
+refuses $platform_hosts 'has no servedHost' "${platform_host/platformHost/servedHost} = \"\"" prod-apps
+refuses $platform_hosts '*.kv.bex.co' "${platform_host/platformHost/servedHost} |= sub(\"kv\|\", \"\")" prod-apps
+refuses $platform_hosts 'leaves to the ops workspace; add them to its servedHost' \
+  '(select(.kind == "Ingress" and .metadata.name == "bex-api") | .spec.rules[0].host) = "status.bex.co"'
 backup_key=platform-backups-share-operator-age-key
 for ns in kube-system secrets monitoring; do
   key_map="select(.kind == \"ConfigMap\" and .metadata.name == \"bex-backup-age\" and .metadata.namespace == \"$ns\")"

@@ -56,15 +56,21 @@ var _ = Describe("Operator platform host admission", func() {
 	})
 
 	It("admits what the controllers route and certify, and none of the platform's hosts", func() {
-		const workspace = "tea-00000000000000000000"
+		const (
+			workspace = "tea-00000000000000000000"
+			// The ops workspace's namespace, as the policy names it.
+			ops = "tea-d98210cbbpdc73dcrkvg"
+		)
 		admin, operator := operatorAdmissionServer()
 		for _, object := range yamlObjects("../../../../deploy/gitops/overlays/prod/operator-platform-hosts-admission.yaml") {
 			Expect(admin.Create(ctx, object)).To(Succeed(), object.GetName())
 		}
-		Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: workspace, Labels: map[string]string{
-			"app.kubernetes.io/managed-by": "bex-controlplane", "app.kubernetes.io/part-of": "bex",
-			"app.bex.co/regime": "hosting", labelWorkspace: workspace,
-		}}})).To(Succeed())
+		for _, name := range []string{workspace, ops} {
+			Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{
+				"app.kubernetes.io/managed-by": "bex-controlplane", "app.kubernetes.io/part-of": "bex",
+				"app.bex.co/regime": "hosting", labelWorkspace: name,
+			}}})).To(Succeed())
+		}
 
 		type ingressChange func(*networkingv1.Ingress)
 		type certificateSpec map[string]any
@@ -91,6 +97,7 @@ var _ = Describe("Operator platform host admission", func() {
 		annotated := func(key, value string) ingressChange {
 			return func(ing *networkingv1.Ingress) { ing.Annotations[key] = value }
 		}
+		inOps := func(ing *networkingv1.Ingress) { ing.Namespace = ops }
 		fallback := func(service string) ingressChange {
 			return func(ing *networkingv1.Ingress) { ing.Spec.DefaultBackend = ingressBackend(service) }
 		}
@@ -117,7 +124,7 @@ var _ = Describe("Operator platform host admission", func() {
 		}
 
 		By("refusing the platform's hosts, whatever part of an Ingress names them")
-		platform := []string{"bex.co", "api.bex.co", "a.b.bex.co", "dpg-1.db.bex.co", "*.bex.co", "*.api.bex.co", "*.co", "onbex.co", "*.onbex.co",
+		platform := []string{"bex.co", "forum.bex.co", "api.bex.co", "a.b.bex.co", "dpg-1.db.bex.co", "*.bex.co", "*.api.bex.co", "*.co", "onbex.co", "*.onbex.co",
 			"objects.onbex.co", "www.shop.onbex.co", "pub-0123456789abcdefghij.onbex.co", "sbx-0123456789abcdefghij--3000.onbex.co",
 			"onbex.run", "*.onbex.run", "sbx-0123456789abcdefghij--3000.onbex.run", "shop.onbex.run", "a.b.onbex.run"}
 		for _, host := range platform {
@@ -158,6 +165,23 @@ var _ = Describe("Operator platform host admission", func() {
 			spec[field] = value
 			verdict("a Certificate with "+field, create(certificate("new", spec)), certificateNameRule)
 		}
+
+		By("letting the ops workspace alone serve the operator's own sites, and none of the platform's hosts")
+		own := []string{"bex.co", "forum.bex.co", "a.b.bex.co"}
+		for _, host := range append(slices.Clone(own), "www.bex.co", "api-docs.bex.co", "api.docs.bex.co") {
+			verdict("the ops workspace's rule for "+host, create(ingress("new", inOps, serving(host))), "")
+			verdict("the ops workspace's TLS entry for "+host, create(ingress("new", inOps, certifying(host))), "")
+		}
+		for _, host := range append(slices.DeleteFunc(slices.Clone(platform), func(host string) bool { return slices.Contains(own, host) }),
+			"auth.bex.co", "dashboard.bex.co", "oauth.bex.co", "obs.bex.co", "oidc.bex.co", "ssh.bex.co",
+			"v1.api.bex.co", "db.bex.co", "kv.bex.co", "oregon-keyvalue.kv.bex.co", "*.db.bex.co") {
+			verdict("the ops workspace's rule for "+host, create(ingress("new", inOps, serving(host))), ingressHostRule)
+			verdict("the ops workspace's TLS entry for "+host, create(ingress("new", inOps, certifying(host))), ingressHostRule)
+		}
+		verdict("the ops workspace's rule for any host", create(ingress("new", inOps, serving(""))), ingressHostRule)
+		opsCertificate := certificate("new", named("forum.bex.co"))
+		opsCertificate.SetNamespace(ops)
+		verdict("a Certificate the operator itself writes for an own site", create(opsCertificate), certificateNameRule)
 
 		By("letting an update keep what the stored object names, and add none")
 		type update struct {
@@ -252,6 +276,13 @@ var _ = Describe("Operator platform host admission", func() {
 				}
 			}
 			Expect(routed).To(ConsistOf(hosts))
+		}
+
+		site := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "srv-site", Namespace: ops, Labels: map[string]string{labelWorkspace: ops}},
+			Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "example.test/app:1", Port: 3000}}
+		Expect(admin.Create(ctx, site)).To(Succeed())
+		for _, hosts := range [][]string{{"site.onbex.co", "example.org"}, {"site.onbex.co", "example.org", "bex.co", "forum.bex.co"}} {
+			Expect(apps.reconcileIngress(ctx, site, hosts, "svc", 80, nil)).To(Succeed(), "the ops workspace's %v", hosts)
 		}
 
 		By("moving a customer's certificate to the other CA")

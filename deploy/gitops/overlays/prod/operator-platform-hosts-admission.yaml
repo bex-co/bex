@@ -6,8 +6,8 @@
 # rules refuse, so an older object never stops its service from deploying.
 #
 # Production only: the names are production's. A new host GitOps serves under
-# onbex.co, or a domain it serves whole such as onbex.run, is added to
-# platformHost in the same commit
+# bex.co is added to servedHost, and one under onbex.co, or a domain it serves
+# whole such as onbex.run, to platformHost, in the same commit
 # (scripts/gitops-checks/operator-serves-no-platform-host.sh), and so is a new
 # Traefik or cert-manager annotation the operator writes to its rule.
 apiVersion: admissionregistration.k8s.io/v1
@@ -38,6 +38,18 @@ spec:
     - name: platformHost
       expression: >-
         '^(.+[.])?bex[.]co$|^(([*]|objects|pub-[0-9a-v]{20}|sbx-[0-9a-v]{20}--[1-9][0-9]{0,4})[.])?onbex[.]co$|^.+[.][^.]+[.]onbex[.]co$|^(.+[.])?onbex[.]run$|^[*][.][^.]+$'
+    # What the platform serves under bex.co: the hosts GitOps routes, the
+    # datastores' names, and every name under each.
+    - name: servedHost
+      expression: >-
+        '^(.+[.])?(api|auth|dashboard|db|kv|oauth|obs|oidc|ssh)[.]bex[.]co$'
+    # Every other concrete name there may be a site of the operator's own, which
+    # a service of the ops workspace serves. bex-api lets no other workspace
+    # claim one (docs/ADR005-custom-domain.md, Reserved hosts). The namespace is
+    # the workspace BEX_OPS_WORKSPACE names; elsewhere no host is an own site.
+    - name: ownSite
+      expression: >-
+        request.namespace == 'tea-d98210cbbpdc73dcrkvg' ? '^([a-z0-9-]+[.])*bex[.]co$' : '^$'
     - name: spec
       expression: dyn(object).spec
     - name: stored
@@ -47,10 +59,10 @@ spec:
         request.resource.resource != 'ingresses' ||
         ((!has(variables.spec.defaultBackend) || variables.stored[?'defaultBackend'] == optional.of(variables.spec.defaultBackend)) &&
          variables.spec.?rules.orValue([]).map(r, r.?host.orValue('')).all(h,
-           (h != '' && !h.matches(variables.platformHost)) ||
+           (h != '' && (!h.matches(variables.platformHost) || (h.matches(variables.ownSite) && !h.matches(variables.servedHost)))) ||
            variables.stored.?rules.orValue([]).exists(r, r.?host.orValue('') == h)) &&
          variables.spec.?tls.orValue([]).all(t, t.?hosts.orValue([]).all(h,
-           !h.matches(variables.platformHost) ||
+           !h.matches(variables.platformHost) || (h.matches(variables.ownSite) && !h.matches(variables.servedHost)) ||
            variables.stored.?tls.orValue([]).exists(s, h in s.?hosts.orValue([])))))
       reason: Forbidden
       message: an Ingress the bex operator writes names every host it serves, and none of the platform's own
