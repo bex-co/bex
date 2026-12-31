@@ -120,6 +120,21 @@ func (s steppedEnvironments) ChangeEnvironmentServices(ctx context.Context, envi
 	return s.PGStore.ChangeEnvironmentServices(ctx, environmentID, projectID, tenantID, serviceIDs, add, exit)
 }
 
+// refusableEnvironments is other's environments table. It says when a call
+// finds the turn at an environment's settings taken, and so waits for it.
+type refusableEnvironments struct {
+	*store.PGStore
+	f *duringChange
+}
+
+func (s refusableEnvironments) WithEnvironmentLock(ctx context.Context, id string, fn func(context.Context) error) error {
+	err := s.PGStore.WithEnvironmentLock(ctx, id, fn)
+	if errors.Is(err, store.ErrEnvironmentLocked) && s.f.refused != nil {
+		s.f.refused()
+	}
+	return err
+}
+
 // steppedRules is the workspaces' IP rules, with a step around each read and
 // each save.
 type steppedRules struct {
@@ -153,6 +168,7 @@ type duringChange struct {
 	otherServices  *Server
 	steps          *callSteps
 	fixtures       int
+	refused        func() // runs when a call of other's has to wait for its turn
 }
 
 func newDuringChange(t *testing.T, pool *pgxpool.Pool, project store.Project, prefix string) *duringChange {
@@ -177,7 +193,7 @@ func newDuringChange(t *testing.T, pool *pgxpool.Pool, project store.Project, pr
 	}
 	own := store.NewPGStore(pool)
 	f.placing, f.services = replica(f.steps.cluster(f.cl), own, steppedEnvironments{own, f.steps}, steppedRules{own, f.steps})
-	f.other, f.otherServices = replica(f.cl, f.st, f.st, f.st)
+	f.other, f.otherServices = replica(f.cl, f.st, refusableEnvironments{f.st, f}, f.st)
 	return f
 }
 

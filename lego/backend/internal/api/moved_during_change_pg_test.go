@@ -23,8 +23,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -395,7 +395,10 @@ func (s steppedProjector) WorkspaceIPAllowList(ctx context.Context, id string) (
 // w34-routine/636: a member whose environment saved its rules without giving
 // them to it, as one placed during a change once was, has them after one pass
 // of the projector. So has one whose App is created again. A move or another
-// change at any one step of that pass is not undone by it.
+// change that comes and ends at any one step of that pass is not undone by it.
+// A move with the pass between its two writes takes one more pass, which the
+// first asks for: TestAPassBetweenTheTwoWritesOfAMoveAsksForAnother
+// (internal/store).
 func TestAPassGivesAMemberItsEnvironmentsRulesPG(t *testing.T) {
 	_, pool, st := ownerGuardPG(t)
 	during := map[string]func(t *testing.T, f *duringChange, id string, from, to store.Environment) error{
@@ -441,19 +444,18 @@ func TestAPassGivesAMemberItsEnvironmentsRulesPG(t *testing.T) {
 					if again {
 						clear()
 					}
-					// A change that comes while the pass has the environment's
-					// turn is saved, and waits for the pass to end.
+					// The pass goes on once the change has ended. One that
+					// comes while the pass has the environment's turn is saved,
+					// and waits for that turn: the pass goes on once it does.
 					interrupted := make(chan error, 1)
 					*f.steps = callSteps{at: at, change: func() {
-						done := make(chan struct{})
+						goOn := make(chan struct{})
+						f.refused = sync.OnceFunc(func() { close(goOn) })
 						go func() {
-							defer close(done)
+							defer f.refused()
 							interrupted <- interrupt(t, f, id, from, to)
 						}()
-						select {
-						case <-done:
-						case <-time.After(300 * time.Millisecond):
-						}
+						<-goOn
 					}}
 					f.served(t, kind, id)
 					cl := interceptor.NewClient(f.cl.(client.WithWatch), rendertest.DatastorePatches())

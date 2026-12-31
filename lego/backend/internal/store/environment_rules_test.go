@@ -24,6 +24,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -231,6 +232,30 @@ func TestAPassLeavesAnEnvironmentWhoseTurnIsTaken(t *testing.T) {
 				t.Errorf("with the turn taken: %v, %T enforces %v", busy, member, layer)
 			}
 		}
+	}
+}
+
+// A move writes a service's row, then its App. A pass that gives the App its
+// environment's rules between the two asks for another, which gives it those of
+// where it is (w3-routine/364).
+func TestAPassBetweenTheTwoWritesOfAMoveAsksForAnother(t *testing.T) {
+	r, st, cl := rulesReconciler(t)
+	st.environments["env-a"] = Environment{ID: "env-a", ProjectID: "prj-a", TenantID: "tea-a", IPAllowList: officeOnly, NetworkIsolationEnabled: true}
+	app := st.member(t, r, cl, "service", "env-a", nil, "")
+	r.Client = interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{
+		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			row := st.apps[app.GetLabels()[LabelAppID]]
+			row.ProjectID, row.EnvironmentID = "", ""
+			st.apps[row.ID] = row
+			return cl.Patch(ctx, obj, patch, opts...)
+		},
+	})
+	if passed(t, r, cl, app); len(r.kick) != 1 {
+		t.Errorf("%d passes asked for, want 1", len(r.kick))
+	}
+	after := passed(t, r, cl, app)
+	if layer := *environmentLayer(after); layer != nil || core.HasNetworkIsolation(after.GetLabels()) {
+		t.Errorf("taken out of its environment, it enforces %v with labels %v, want nothing", layer, after.GetLabels())
 	}
 }
 
