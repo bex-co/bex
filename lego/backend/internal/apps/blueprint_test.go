@@ -908,6 +908,10 @@ func (f *fakeBlueprintStore) RecordBlueprintResourceID(_ context.Context, tenant
 	return nil
 }
 
+func (f *fakeBlueprintStore) OpenDatabaseGitHubDeployment(context.Context, store.GitHubDeployment, time.Time) error {
+	return nil
+}
+
 func (f *fakeBlueprintStore) ReleaseBlueprintResourceClaims(_ context.Context, tenantID, blueprintID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

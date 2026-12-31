@@ -7289,6 +7289,7 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 	}); err != nil {
 		return StackDatabaseView{}, err
 	}
+	s.openDatabaseDeployment(ctx, tenantID, d)
 	if err := s.SettleNewMember(ctx, s.Environments, d, d.Spec.EnvironmentIPAllowList); err != nil {
 		return StackDatabaseView{}, err
 	}

@@ -27,20 +27,25 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // github_deployments.go writes each deploy of a Blueprint's service on GitHub
 // as a deployment of the Blueprint's repository, as Render does
-// (w8-routine/m999, ADR026 §9, docs/render-artifacts/github-deployments.md).
+// (w8-routine/m999, ADR026 §9, docs/render-artifacts/github-deployments.md),
+// and each database a Blueprint's sync creates as one of its own
+// (w8-routine/602).
 //
-// It only follows the deploy rows: no deploy waits for it, and GitHub being
-// slow, down or without the permission changes nothing but the record. Every
-// replica passes; each row is one replica's at a time, under a lease.
+// It only follows the deploy rows and what is recorded of a database: neither
+// waits for it, and GitHub being slow, down or without the permission changes
+// nothing but the record. Every replica passes; each row is one replica's at a
+// time, under a lease.
 
 const (
 	gitHubDeploymentInterval = 5 * time.Second
@@ -70,9 +75,13 @@ const (
 	// gitHubClockSkew is how much earlier than bex's clock GitHub may date a
 	// deployment bex asked for.
 	gitHubClockSkew = time.Minute
+	// gitHubDeletionRecheck is when a database whose delete is recorded, and
+	// that is still there, is looked for again.
+	gitHubDeletionRecheck = time.Minute
 )
 
-// Why a deploy's record is given up (github_deployments.gave_up).
+// Why a record is given up (github_deployments.gave_up). A database deleted
+// before its record exists reads service_deleted too.
 const (
 	noRecordServiceDeleted = gaveUp("service_deleted")
 	noRecordNotInBlueprint = gaveUp("not_in_blueprint")
@@ -89,6 +98,10 @@ func (g gaveUp) Error() string { return "gave up: " + string(g) }
 
 // errDeploymentLeaseLost is a row another claim has by now.
 var errDeploymentLeaseLost = errors.New("the lease ran out")
+
+// errDatabaseKept is a database that is still there while a delete of it is
+// recorded: it is about to go, or the delete failed.
+var errDatabaseKept = errors.New("the database is still there")
 
 // DeploymentsAPI is what the pass needs of GitHub. Implemented by
 // *github.Client.
@@ -188,6 +201,12 @@ func (g *GitHubDeployments) record(ctx context.Context, row *store.GitHubDeploym
 		row.Failures = 0
 		// The row of a deploy still running stays open, and is due once it ends.
 		closed = row.State != github.DeploymentInProgress
+		if row.Database {
+			// Its one record stays its live one through a delete that failed.
+			row.Live = row.State == github.DeploymentSuccess
+		}
+	case errors.Is(err, errDatabaseKept):
+		next = next.Add(gitHubDeletionRecheck)
 	case errors.As(err, &reason):
 		closed = true
 	case errors.Is(err, github.ErrDeploymentsNotGranted):
@@ -234,6 +253,11 @@ func (g *GitHubDeployments) save(ctx context.Context, row *store.GitHubDeploymen
 // and says how the deploy ended once it has. Each answer of GitHub's is stored
 // before the next question, so a pass cut off anywhere is taken up from there.
 func (g *GitHubDeployments) write(ctx context.Context, row *store.GitHubDeployment) error {
+	if row.Database && row.DeployStatus == "" {
+		if err := g.confirmDeleted(ctx, row); err != nil {
+			return err
+		}
+	}
 	var source store.GitHubDeploymentSource
 	if row.GitHubID == 0 {
 		if row.DeployStatus == "" {
@@ -263,6 +287,17 @@ func (g *GitHubDeployments) write(ctx context.Context, row *store.GitHubDeployme
 		return g.tell(ctx, row, in, end)
 	}
 	return nil
+}
+
+// confirmDeleted is nil once row's database is gone or going. Its delete is
+// recorded before it runs, so the record alone does not say so.
+func (g *GitHubDeployments) confirmDeleted(ctx context.Context, row *store.GitHubDeployment) error {
+	var d appv1alpha1.Database
+	err := g.Apps.Client.Get(ctx, client.ObjectKey{Namespace: g.Apps.TenantNamespace(row.TenantID), Name: row.DeployID}, &d)
+	if err == nil && d.DeletionTimestamp.IsZero() {
+		return errDatabaseKept
+	}
+	return client.IgnoreNotFound(err)
 }
 
 // tell gives row's deployment state, and stores that GitHub took it.
@@ -298,8 +333,12 @@ func deploymentEnd(status string) string {
 
 // settle decides what row's record says and where it goes. The record is the
 // Blueprint's: it goes in the Blueprint's repository, also for a service that
-// builds another one.
+// builds another one. The sync that created a database settled its row
+// (openDatabaseDeployment).
 func (g *GitHubDeployments) settle(ctx context.Context, row *store.GitHubDeployment) (store.GitHubDeploymentSource, error) {
+	if row.Database {
+		return store.GitHubDeploymentSource{Branch: row.Ref}, nil
+	}
 	source, err := g.Store.GetGitHubDeploymentSource(ctx, row.DeployID)
 	if errors.Is(err, store.ErrNotFound) {
 		return source, noRecordNotInBlueprint
@@ -435,4 +474,27 @@ func (g *GitHubDeployments) ref(ctx context.Context, in repositoryAccess, branch
 		return commit
 	}
 	return branch
+}
+
+// openDatabaseDeployment opens the GitHub deployment of d, which the Blueprint
+// sync that ctx applies has just created. Render writes one, of the branch's
+// head, as the database is created, so a database the Blueprint finds gets
+// none. A failure does not fail the sync: the next one would find the database
+// and open none either.
+func (s *Service) openDatabaseDeployment(ctx context.Context, tenantID string, d *appv1alpha1.Database) {
+	req, _ := ctx.Value(deployAuthorityKey{}).(DeployRequest)
+	if req.BlueprintID == "" || tenantID == "" || s.Blueprints == nil {
+		return
+	}
+	b, err := s.Blueprints.GetBlueprint(ctx, req.BlueprintID, tenantID)
+	if owner, repo, ok := github.OwnerRepo(b.Repo); err == nil && ok {
+		err = s.Blueprints.OpenDatabaseGitHubDeployment(ctx, store.GitHubDeployment{
+			DeployID: d.Name, TenantID: tenantID, Repo: owner + "/" + repo,
+			Environment: b.Branch + " - " + d.Spec.Name, Ref: b.Branch,
+			LogURL: s.Metadata.DashboardURL(resourcemeta.PostgresDashboardRoute, d.Name),
+		}, s.Now())
+	}
+	if err != nil {
+		log.Printf("github deployments: database %s gets no record: %v", d.Name, err)
+	}
 }

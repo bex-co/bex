@@ -33,9 +33,11 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
 	"github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // deploymentsGitHub is GitHub as the pass sees it: what it holds, and what it
@@ -711,4 +713,245 @@ func TestGitHubDeploymentBackoff(t *testing.T) {
 			t.Errorf("wait after %d (%v) = %s, want %s", tc.failures, tc.err, got, tc.want)
 		}
 	}
+}
+
+const databaseManifest = `databases:
+  - name: orders
+    plan: free
+`
+
+// sync applies manifest to the fixture's Blueprint.
+func (f *deploymentsFixture) sync(manifest string) {
+	f.t.Helper()
+	if _, err := f.svc.SyncBlueprint(f.ctx, f.bp, f.ws, manifest, "", nil); err != nil {
+		f.t.Fatalf("sync: %v", err)
+	}
+}
+
+// database is the workspace's one database.
+func (f *deploymentsFixture) database() *appv1alpha1.Database {
+	f.t.Helper()
+	var all appv1alpha1.DatabaseList
+	if err := f.svc.Client.List(f.ctx, &all); err != nil || len(all.Items) != 1 {
+		f.t.Fatalf("databases = %d, %v, want one", len(all.Items), err)
+	}
+	return &all.Items[0]
+}
+
+// observe records d as the control plane's reconciler sees it.
+func (f *deploymentsFixture) observe(d *appv1alpha1.Database, availability string) {
+	f.t.Helper()
+	obs := store.ObservedDatastoreState{DatastoreID: d.Name, WorkspaceID: f.ws, Kind: store.DatastoreKindPostgres, At: time.Now(),
+		Availability: availability, AvailabilityObserved: availability != ""}
+	if obs.AvailabilityObserved {
+		obs.ReadyTransitionAt = obs.At
+	}
+	if _, err := f.st.RecordObservedDatastoreState(f.ctx, obs); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *deploymentsFixture) deleteDatabase(d *appv1alpha1.Database) {
+	f.t.Helper()
+	if err := (&postgres.Service{Base: f.svc.Base, Retirements: f.st}).DeletePostgres(f.ctx, d.Name); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// restart is a bex-api that starts anew.
+func (f *deploymentsFixture) restart() {
+	f.pass = &GitHubDeployments{GitHub: f.gh, Store: f.st, Apps: f.svc, Now: f.pass.Now}
+}
+
+// wantsNoDatabaseRecord checks that the workspace's database opened none.
+func (f *deploymentsFixture) wantsNoDatabaseRecord() {
+	f.t.Helper()
+	var rows int
+	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM github_deployments WHERE app_id = $1`, f.database().Name).Scan(&rows); err != nil || rows != 0 {
+		f.t.Fatalf("rows = %d, %v, want none", rows, err)
+	}
+}
+
+// A database a sync creates has one record for its whole life
+// (w8-routine/602).
+func TestPGGitHubDeploymentFollowsADatabase(t *testing.T) {
+	f := newDeploymentsFixture(t, "")
+	f.sync(databaseManifest)
+	d := f.database()
+	f.run()
+	f.observe(d, "") // provisioning
+	f.run()
+	f.wants("created", "in_progress")
+	record := f.gh.held[0]
+	page := "https://dashboard.bex.co/d/" + d.Name
+	if record.repo != f.repo || record.environment != "main - orders" || record.Ref != "main" ||
+		record.statuses[0] != (github.DeploymentStatus{State: "in_progress", LogURL: page}) {
+		t.Fatalf("record = %+v", record)
+	}
+
+	// A restart and another sync of the file, with a change to the database in
+	// it, repeat nothing.
+	f.restart()
+	f.sync(strings.Replace(databaseManifest, "plan: free", "plan: basic-256mb", 1))
+	if got := f.database().Spec.Plan; got != "basic-256mb" {
+		t.Fatalf("plan = %q", got)
+	}
+	f.run()
+	f.wants("restarted", "in_progress")
+
+	f.observe(d, "healthy")
+	f.run()
+	f.wants("available", "in_progress success")
+	if record.statuses[1] != (github.DeploymentStatus{State: "success", LogURL: page}) {
+		t.Fatalf("success = %+v", record.statuses[1])
+	}
+	f.restart()
+	f.observe(d, "unhealthy")
+	f.observe(d, "healthy")
+	f.sync(databaseManifest)
+	f.run()
+	f.wants("an outage is no deploy", "in_progress success")
+
+	// Its object stays until the operator has torn the database down.
+	finalize := func(finalizers ...string) {
+		t.Helper()
+		going := f.database()
+		going.Finalizers = finalizers
+		if err := f.svc.Client.Update(f.ctx, going); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finalize("bex.co/test")
+	f.deleteDatabase(d)
+	f.run()
+	f.wants("deleted", "in_progress success inactive")
+	finalize()
+	if record.statuses[2] != (github.DeploymentStatus{State: "inactive"}) {
+		t.Fatalf("a deleted database links nothing: %+v", record.statuses[2])
+	}
+	f.restart()
+	f.ahead += 24 * time.Hour
+	f.run()
+	f.wants("a day later", "in_progress success inactive")
+
+	// The next sync creates it anew, under an id and a record of its own.
+	f.sync(databaseManifest)
+	f.run()
+	f.wants("created again", "in_progress success inactive", "in_progress")
+}
+
+func TestPGGitHubDeploymentOfADatabaseIsCreatedOnce(t *testing.T) {
+	f := newDeploymentsFixture(t, "")
+	f.sync(databaseManifest)
+	f.gh.lost = true
+	f.run()
+	f.restart()
+	f.observe(f.database(), "healthy")
+	f.ahead += gitHubDeploymentRetry + time.Second
+	f.run()
+	f.wants("GitHub's answer was lost", "in_progress success")
+}
+
+func TestPGGitHubDeploymentOfADatabaseDeletedEarly(t *testing.T) {
+	f := newDeploymentsFixture(t, "")
+	f.sync(databaseManifest)
+	f.run()
+	f.deleteDatabase(f.database())
+	f.run()
+	f.wants("before it was available", "in_progress inactive")
+
+	f.sync(databaseManifest)
+	d := f.database()
+	f.deleteDatabase(d)
+	f.run()
+	f.wants("before its record", "in_progress inactive")
+	if got := f.gaveUp(d.Name); got != string(noRecordServiceDeleted) {
+		t.Fatalf("gave up as %q", got)
+	}
+}
+
+// A delete is recorded before it runs, so one that failed leaves the record as
+// it was, and the one that follows is still told.
+func TestPGGitHubDeploymentOfADatabaseWhoseDeleteFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		then func(*deploymentsFixture)
+	}{
+		{"the next delete is soon", func(*deploymentsFixture) {}},
+		{"the next delete is days later", func(f *deploymentsFixture) {
+			if _, err := f.pool.Exec(f.ctx, `DELETE FROM usage_retired_resources WHERE workspace_id = $1`, f.ws); err != nil {
+				f.t.Fatal(err)
+			}
+			f.ahead += gitHubDeletionRecheck
+			f.run()
+			f.wants("the failed delete is forgotten", "in_progress success")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDeploymentsFixture(t, "")
+			f.sync(databaseManifest)
+			d := f.database()
+			f.observe(d, "healthy")
+			f.run()
+			retired, _ := store.RetiredDatastoreFor(d)
+			if err := f.st.RecordRetiredUsageResource(f.ctx, retired); err != nil {
+				t.Fatal(err)
+			}
+			for range maxGitHubDeploymentFailures + 1 {
+				f.run()
+				f.ahead += gitHubDeletionRecheck
+			}
+			f.wants("the delete failed", "in_progress success")
+			tc.then(f)
+			f.deleteDatabase(d)
+			f.ahead += gitHubDeletionRecheck
+			f.run()
+			f.wants("deleted", "in_progress success inactive")
+		})
+	}
+}
+
+// Only a database that a sync created, in a workspace GitHub is connected to,
+// has a record.
+func TestPGGitHubDeploymentIsOfADatabaseASyncCreated(t *testing.T) {
+	t.Run("a database the Blueprint finds", func(t *testing.T) {
+		f := newDeploymentsFixture(t, "")
+		if _, err := (&postgres.Service{Base: f.svc.Base}).CreatePostgres(f.ctx, postgres.CreatePostgresRequest{Name: "orders", Plan: core.FreePlanID}); err != nil {
+			t.Fatal(err)
+		}
+		f.sync(databaseManifest)
+		if got := f.database().Labels[core.LabelBlueprint]; got != f.bp {
+			t.Fatalf("the database is managed by %q, want %s", got, f.bp)
+		}
+		f.wantsNoDatabaseRecord()
+	})
+	t.Run("a file deployed with no Blueprint", func(t *testing.T) {
+		f := newDeploymentsFixture(t, "")
+		if _, err := f.svc.DeployStack(f.ctx, DeployRequest{Manifest: databaseManifest}); err != nil {
+			t.Fatal(err)
+		}
+		f.wantsNoDatabaseRecord()
+	})
+	t.Run("no GitHub connection", func(t *testing.T) {
+		f := newDeploymentsFixture(t, "")
+		if _, err := f.pool.Exec(f.ctx, `DELETE FROM git_connections WHERE workspace_id = $1`, f.ws); err != nil {
+			t.Fatal(err)
+		}
+		f.sync(databaseManifest)
+		f.wantsNoDatabaseRecord()
+	})
+}
+
+// A record that cannot be opened does not hold the sync up.
+func TestPGGitHubDeploymentNeverFailsTheSyncOfADatabase(t *testing.T) {
+	f := newDeploymentsFixture(t, "")
+	f.svc.Blueprints = refusesRecords{f.svc.Blueprints}
+	f.sync(databaseManifest)
+	f.database()
+}
+
+type refusesRecords struct{ BlueprintStore }
+
+func (refusesRecords) OpenDatabaseGitHubDeployment(context.Context, store.GitHubDeployment, time.Time) error {
+	return errors.New("connection reset by peer")
 }

@@ -79,9 +79,8 @@ Its next deploy uses an environment of the new name, and the old environment kee
 
 ## What bex does
 
-[ADR026 § 9](../ADR026-github-integration.md#9-a-blueprint-services-deploys-are-github-deployments-w8-routinem999) has the design. It follows the tables above and differs in four places:
+[ADR026 § 9](../ADR026-github-integration.md#9-a-blueprint-services-deploys-are-github-deployments-w8-routinem999) has the design. It follows the tables above and differs in three places:
 
 - **The commit.** The record names the deployed commit. While that is the branch's head, `ref` is the branch, as Render's is. A rollback or a deploy of an older commit has the commit as its `ref`, because a workflow that runs on `deployment_status` checks out what the record names.
 - **The connection.** The record is written through the workspace's own GitHub connection. A repository the workspace reads as a public URL gets none.
-- **A database** gets none yet ([w8-routine/602](../../.pm/w8-routine/602.md)).
 - **Render's slips** (an end written on another deploy's record) are not copied.

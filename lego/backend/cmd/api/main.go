@@ -738,9 +738,10 @@ func main() {
 	if ghClient != nil && cfg.GitHubWebhookSecret != "" {
 		go (&apps.Redeliverer{GitHub: ghClient, Store: st, Metrics: apps.NewRedeliveryMetrics(metricRegistry)}).Run(ctx)
 	}
-	// Each deploy of a Blueprint's service is a GitHub deployment, as on Render
-	// (w8-routine/m999, ADR026 §9). An installation that has not granted
-	// Deployments: write gets none, and no deploy waits for one.
+	// Each deploy of a Blueprint's service, and each database a Blueprint
+	// creates, is a GitHub deployment, as on Render (w8-routine/m999,
+	// w8-routine/602, ADR026 §9). An installation that has not granted
+	// Deployments: write gets none, and neither waits for one.
 	if ghClient != nil {
 		go (&apps.GitHubDeployments{GitHub: ghClient, Store: st, Apps: srv.Apps}).Run(ctx)
 	}

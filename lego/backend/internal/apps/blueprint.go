@@ -146,6 +146,9 @@ type BlueprintStore interface {
 	// blueprintID's claim on (kind, name) holds, while it holds it, so a sync
 	// follows the datastore through a rename outside the file (w33/m959).
 	RecordBlueprintResourceID(ctx context.Context, tenantID string, kind store.BlueprintClaimKind, name, blueprintID, resourceID string) error
+	// OpenDatabaseGitHubDeployment opens the GitHub deployment of a database a
+	// sync created (w8-routine/602, openDatabaseDeployment).
+	OpenDatabaseGitHubDeployment(ctx context.Context, row store.GitHubDeployment, now time.Time) error
 	// ListBlueprintResourceClaims lists durable claims owned by blueprintID —
 	// also what a sync diffs against the manifest's declarations (w4/m125).
 	ListBlueprintResourceClaims(ctx context.Context, tenantID, blueprintID string) ([]store.BlueprintResourceClaim, error)

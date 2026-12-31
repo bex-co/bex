@@ -289,3 +289,103 @@ func TestPGClaimGitHubDeploymentsInDeployOrder(t *testing.T) {
 		})
 	}
 }
+
+// A database's record is due when it is opened, once the database has been
+// available, and once a delete of it is recorded (w8-routine/602).
+func TestPGClaimGitHubDeploymentsOfADatabase(t *testing.T) {
+	st, tenantID, _ := gitHubDeploymentWorkspace(t)
+	ctx, now := context.Background(), time.Now()
+	id := ids.New(ids.Postgres)
+	t.Cleanup(func() {
+		_, _ = st.Pool.Exec(ctx, `DELETE FROM usage_retired_resources WHERE workspace_id = $1`, tenantID)
+	})
+	open := func() []string {
+		t.Helper()
+		if err := st.OpenDatabaseGitHubDeployment(ctx, GitHubDeployment{DeployID: id, TenantID: tenantID, Repo: "acme/shop",
+			Environment: "main - orders", Ref: "main", LogURL: "https://dashboard.bex.co/d/" + id}, now); err != nil {
+			t.Fatal(err)
+		}
+		return gitHubDeploymentRows(t, st, tenantID)
+	}
+	if got := open(); len(got) != 0 {
+		t.Fatalf("with no GitHub connection, rows = %v", got)
+	}
+	if _, err := st.BindGitConnection(ctx, GitConnection{WorkspaceID: tenantID, InstallationID: now.UnixNano(), AccountLogin: "acme"}, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := open(); !slices.Equal(got, []string{id}) {
+		t.Fatalf("rows = %v, want %s", got, id)
+	}
+
+	at := now
+	claim := func() *GitHubDeployment {
+		t.Helper()
+		if err := st.OpenGitHubDeployments(ctx, at, at.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := st.ClaimGitHubDeployments(ctx, at, at.Add(time.Minute), 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at = at.Add(2 * time.Minute)
+		for _, row := range rows {
+			if row.DeployID == id {
+				return &row
+			}
+		}
+		return nil
+	}
+	save := func(row *GitHubDeployment, state string, closed bool) {
+		t.Helper()
+		row.State, row.Live = state, state == "success"
+		if held, err := st.SaveGitHubDeployment(ctx, row, at, closed); err != nil || !held {
+			t.Fatalf("save = %v, %v", held, err)
+		}
+	}
+	observe := func(availability string) {
+		t.Helper()
+		if _, err := st.RecordObservedDatastoreState(ctx, ObservedDatastoreState{DatastoreID: id, WorkspaceID: tenantID, Kind: DatastoreKindPostgres,
+			At: at, Availability: availability, AvailabilityObserved: true, ReadyTransitionAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	row := claim()
+	if row == nil || !row.Database || row.AppID != id || row.DeployStatus != DeployUpdateInProgress || row.Repo != "acme/shop" ||
+		row.Environment != "main - orders" || row.Ref != "main" || row.LogURL != "https://dashboard.bex.co/d/"+id || row.EnvironmentURL != "" {
+		t.Fatalf("opened = %+v", row)
+	}
+	save(row, "in_progress", false)
+	if got := open(); len(got) != 1 {
+		t.Fatalf("opened twice: %v", got)
+	}
+	if row := claim(); row != nil {
+		t.Fatalf("due before anything is known of the database: %+v", row)
+	}
+	observe("unhealthy") // provisioning: never available yet
+	if row := claim(); row != nil {
+		t.Fatalf("due while it provisions: %+v", row)
+	}
+	observe("healthy")
+	observe("unhealthy") // it was available, if only for a moment
+	if row = claim(); row == nil || row.DeployStatus != DeployLive || row.State != "in_progress" {
+		t.Fatalf("available = %+v", row)
+	}
+	save(row, "success", true)
+	if row := claim(); row != nil {
+		t.Fatalf("due while it lives: %+v", row)
+	}
+	if err := st.PruneGitHubDeployments(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordRetiredUsageResource(ctx, RetiredUsageResource{ResourceKind: ResourceKindPostgres, ResourceID: id, WorkspaceID: tenantID, Name: id, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if row = claim(); row == nil || row.DeployStatus != "" || row.State != "success" {
+		t.Fatalf("deleted = %+v", row)
+	}
+	save(row, "inactive", true)
+	if row := claim(); row != nil {
+		t.Fatalf("due after its end: %+v", row)
+	}
+}

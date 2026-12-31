@@ -239,6 +239,10 @@ func (f *blueprintFixtureStore) RecordBlueprintResourceID(context.Context, strin
 	return nil
 }
 
+func (f *blueprintFixtureStore) OpenDatabaseGitHubDeployment(context.Context, store.GitHubDeployment, time.Time) error {
+	return nil
+}
+
 func (f *blueprintFixtureStore) ListBlueprintResourceClaims(context.Context, string, string) ([]store.BlueprintResourceClaim, error) {
 	return nil, nil
 }

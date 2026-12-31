@@ -26,14 +26,19 @@ import (
 )
 
 // GitHubDeployment is a github_deployments row: the GitHub deployment of one
-// deploy of a Blueprint's service (w8-routine/m999, ADR026 §9).
+// deploy of a Blueprint's service (w8-routine/m999, ADR026 §9), or of a
+// database a Blueprint's sync created (w8-routine/602).
 type GitHubDeployment struct {
 	DeployID string
 	AppID    string
 	TenantID string
+	// Database marks a database's row, whose DeployID and AppID are both the
+	// database's own id.
+	Database bool
 	// Repo is the GitHub repository (owner/name) that holds the record, and
 	// Environment, Ref and the two URLs what it says. They are empty until
-	// they are settled, just before the first write.
+	// they are settled, just before the first write; a database's are settled
+	// as its row opens.
 	Repo           string
 	Environment    string
 	Ref            string
@@ -51,7 +56,9 @@ type GitHubDeployment struct {
 	// GaveUp is why the row closed before the deploy's end was written.
 	GaveUp string
 	// DeployStatus is the deploy's status when the row was claimed, "" once the
-	// deploy is gone with its service. It is read, never saved.
+	// deploy is gone with its service. A database's row reads as a deploy that
+	// updates until the database is available, then live, and "" once a delete
+	// of the database is recorded. It is read, never saved.
 	DeployStatus string
 	// lease is next_attempt_at as this claim set it: a save applies only while
 	// it holds.
@@ -62,7 +69,7 @@ type GitHubDeployment struct {
 // Blueprint's service that has none: the deploys still running and those that
 // ended after since. A deploy canceled before it started gets none, nor does a
 // cron job, a build source or a service with no repository. It also makes the
-// live record of each deleted service due again.
+// live record of each deleted service or database due again.
 func (s *PGStore) OpenGitHubDeployments(ctx context.Context, now, since time.Time) error {
 	if _, err := s.Pool.Exec(ctx, `
 		INSERT INTO github_deployments (deploy_id, app_id, tenant_id, next_attempt_at)
@@ -82,39 +89,68 @@ func (s *PGStore) OpenGitHubDeployments(ctx context.Context, now, since time.Tim
 	}
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE github_deployments g SET live = FALSE, closed_at = NULL, failures = 0, next_attempt_at = $1
-		 WHERE g.live AND NOT EXISTS (SELECT 1 FROM apps a WHERE a.id = g.app_id)`, now.UTC())
+		 WHERE g.live AND CASE WHEN g.for_database THEN `+databaseRetired+`
+		       ELSE NOT EXISTS (SELECT 1 FROM apps a WHERE a.id = g.app_id) END`, now.UTC())
+	return classify("github deployment", err)
+}
+
+// databaseRetired reads whether a delete of row g's database is recorded.
+// Every delete is, before the database goes (RetiredDatastoreFor), so one that
+// then failed is too.
+const databaseRetired = `EXISTS (SELECT 1 FROM usage_retired_resources r
+	WHERE r.resource_kind = '` + ResourceKindPostgres + `' AND r.resource_id = g.deploy_id)`
+
+// OpenDatabaseGitHubDeployment opens the row of a database a Blueprint's sync
+// created, due at now, unless it has one. row holds the database's id, its
+// workspace and all its record says. A workspace with no GitHub connection gets
+// no row, since nothing could write its record.
+func (s *PGStore) OpenDatabaseGitHubDeployment(ctx context.Context, row GitHubDeployment, now time.Time) error {
+	_, err := s.Pool.Exec(ctx, `
+		INSERT INTO github_deployments (deploy_id, app_id, tenant_id, for_database, repo, environment, ref, log_url, next_attempt_at)
+		SELECT $1, $1, $2, TRUE, $3, $4, $5, $6, $7
+		 WHERE EXISTS (SELECT 1 FROM git_connections WHERE workspace_id = $2)
+		ON CONFLICT (deploy_id) DO NOTHING`,
+		row.DeployID, row.TenantID, row.Repo, row.Environment, row.Ref, row.LogURL, now.UTC())
 	return classify("github deployment", err)
 }
 
 // ClaimGitHubDeployments leases to leaseUntil up to limit rows due at now that
-// have something to write: a record not yet begun, or one whose deploy ended
-// or is gone. FOR UPDATE SKIP LOCKED keeps two replicas off one row. GitHub
-// reads the newest record of an environment as its present one, so an app's
-// records begin in the order of its deploys: one waits while an older one is
-// still to be created, unless that one is failing.
+// have something to write: a record not yet begun, one whose deploy ended or is
+// gone, or one whose database became available or has a delete recorded. FOR
+// UPDATE SKIP LOCKED keeps two replicas off one row. GitHub reads the newest
+// record of an environment as its present one, so an app's records begin in the
+// order of its deploys: one waits while an older one is still to be created,
+// unless that one is failing.
 func (s *PGStore) ClaimGitHubDeployments(ctx context.Context, now, leaseUntil time.Time, limit int) ([]GitHubDeployment, error) {
 	rows, err := collectWith(scanGitHubDeployment)(s.Pool.Query(ctx, `
 		UPDATE github_deployments g SET next_attempt_at = $2
-		  FROM (SELECT g.deploy_id, COALESCE(d.status, '') AS deploy_status
-		          FROM github_deployments g LEFT JOIN deploys d ON d.id = g.deploy_id
+		  FROM (SELECT g.deploy_id, s.deploy_status
+		          FROM github_deployments g
+		          LEFT JOIN deploys d ON d.id = g.deploy_id
+		          LEFT JOIN datastore_observed_checkpoints p ON g.for_database AND p.datastore_id = g.deploy_id
+		         CROSS JOIN LATERAL (SELECT CASE WHEN NOT g.for_database THEN COALESCE(d.status, '')
+		                                         WHEN `+databaseRetired+` THEN ''
+		                                         WHEN p.healthy_transition_at IS NOT NULL THEN $4
+		                                         ELSE $5 END AS deploy_status) s
 		         WHERE g.closed_at IS NULL AND g.next_attempt_at <= $1
-		           AND (g.state = '' OR d.id IS NULL OR d.finished_at IS NOT NULL)
+		           AND (g.state = '' OR CASE WHEN g.for_database THEN s.deploy_status <> $5
+		                                     ELSE d.id IS NULL OR d.finished_at IS NOT NULL END)
 		           AND (g.github_id IS NOT NULL OR NOT EXISTS (
 		                SELECT 1 FROM github_deployments o
 		                 WHERE o.app_id = g.app_id AND o.deploy_id < g.deploy_id
 		                   AND o.closed_at IS NULL AND o.github_id IS NULL AND o.failures = 0))
 		         ORDER BY g.next_attempt_at, g.deploy_id LIMIT $3 FOR UPDATE OF g SKIP LOCKED) due
 		 WHERE g.deploy_id = due.deploy_id
-		RETURNING g.deploy_id, g.app_id, g.tenant_id, g.repo, g.environment, g.ref, g.environment_url, g.log_url,
+		RETURNING g.deploy_id, g.app_id, g.tenant_id, g.for_database, g.repo, g.environment, g.ref, g.environment_url, g.log_url,
 		          g.sent_at, COALESCE(g.github_id, 0), g.state, g.live, g.failures, g.gave_up, due.deploy_status, g.next_attempt_at`,
-		now.UTC(), leaseUntil.UTC(), limit))
+		now.UTC(), leaseUntil.UTC(), limit, DeployLive, DeployUpdateInProgress))
 	return rows, classify("github deployment", err)
 }
 
 func scanGitHubDeployment(row pgx.Row) (GitHubDeployment, error) {
 	var g GitHubDeployment
 	var sent *time.Time
-	err := row.Scan(&g.DeployID, &g.AppID, &g.TenantID, &g.Repo, &g.Environment, &g.Ref, &g.EnvironmentURL, &g.LogURL,
+	err := row.Scan(&g.DeployID, &g.AppID, &g.TenantID, &g.Database, &g.Repo, &g.Environment, &g.Ref, &g.EnvironmentURL, &g.LogURL,
 		&sent, &g.GitHubID, &g.State, &g.Live, &g.Failures, &g.GaveUp, &g.DeployStatus, &g.lease)
 	g.SentAt = timeOrZero(sent)
 	return g, err
@@ -172,7 +208,7 @@ func (s *PGStore) KnownGitHubDeployments(ctx context.Context, ids []int64) (map[
 }
 
 // PruneGitHubDeployments deletes the rows closed before before, and keeps each
-// app's live one: its deletion still has to be told.
+// app's or database's live one: its deletion still has to be told.
 func (s *PGStore) PruneGitHubDeployments(ctx context.Context, before time.Time) error {
 	_, err := s.Pool.Exec(ctx, `DELETE FROM github_deployments WHERE closed_at < $1 AND NOT live`, before.UTC())
 	return classify("github deployment", err)
