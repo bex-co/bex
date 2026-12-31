@@ -1,6 +1,6 @@
 # w8-routine · m1001 — A build unpacks an archive whose files belong to a user id above 65,535, as on Render, so `flutter build web` works
 
-**Worker:** worker8 **Goal:** root in a build or a service can give a file any owner id an archive in common use names, so the Flutter sites and Dockerfiles that build on Render build on bex. **Status:** in progress (t001, t002, t003, t006 and t007 done)
+**Worker:** worker8 **Goal:** root in a build or a service can give a file any owner id an archive in common use names, so the Flutter sites and Dockerfiles that build on Render build on bex. **Status:** blocked (t001, t002, t003, t006 and t007 done; t004 waits for a production pin, then for cluster access)
 
 ## Tasks (in order)
 
@@ -54,9 +54,9 @@ Flutter could not download and/or extract https://storage.googleapis.com/flutter
 
 ## Cause
 
-- Builds, services, cron runs and pre-deploy commands run in a pod user namespace (`hostUsers: false`; [ADR022](../../../docs/ADR022-tenant-isolation.md), [ADR089](../../../docs/ADR089-render-container-compatibility.md)). The kubelet maps 65,536 ids into each, its default (`userNamespaces.idsPerPod` in `KubeletConfiguration`, a setting since the gate bex already turns on). The kernel refuses `chown` to an id with no mapping with `EINVAL`.
+- Builds, services, cron runs and pre-deploy commands run in a pod user namespace (`hostUsers: false`; [ADR022](../../../../docs/ADR022-tenant-isolation.md), [ADR089](../../../../docs/ADR089-render-container-compatibility.md)). The kubelet maps 65,536 ids into each, its default (`userNamespaces.idsPerPod` in `KubeletConfiguration`, a setting since the gate bex already turns on). The kernel refuses `chown` to an id with no mapping with `EINVAL`.
 - GNU `tar` restores the owner when it runs as root, and exits 2 when it cannot. Flutter runs `tar -xzf` on an archive Google packed as `397546:5000` (`gradle-wrapper.tgz`), on the first `flutter build web` or `flutter precache` after a clone, in the three versions built here.
-- **Render runs its services in no user namespace** ([container-privileges.md](../../../docs/render-artifacts/container-privileges.md), the `uid_map` row), so root there can give a file any owner. Four public repositories whose `render.yaml` builds Flutter for a static site were live on Render on 2026-12-31, the newest published 2026-12-12.
+- **Render runs its services in no user namespace** ([container-privileges.md](../../../../docs/render-artifacts/container-privileges.md), the `uid_map` row), so root there can give a file any owner. Four public repositories whose `render.yaml` builds Flutter for a static site were live on Render on 2026-12-31, the newest published 2026-12-12.
 
 ## Fix
 
