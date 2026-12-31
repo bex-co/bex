@@ -121,7 +121,7 @@ const (
 // RetainedImageStore is the handle table of retained images; *store.PGStore
 // implements it.
 type RetainedImageStore interface {
-	FinalizeAgentSessionRetaining(ctx context.Context, id, headSHA, deliveryNote string, in store.NewAgentRetainedImage) (store.AgentSession, store.TerminalTurnFact, *store.AgentRetainedImage, error)
+	FinalizeAgentSessionRetaining(ctx context.Context, id string, turn int, headSHA, deliveryNote string, in store.NewAgentRetainedImage) (store.AgentSession, store.TerminalTurnFact, *store.AgentRetainedImage, error)
 	KeepAgentSessionRetainedImage(ctx context.Context, id, digest string, until time.Time) (bool, error)
 	ExtendAgentSessionRetention(ctx context.Context, id string, until time.Time) (bool, error)
 	AgentSessionRetainedImage(ctx context.Context, sessionID string) (store.AgentRetainedImage, error)
@@ -136,7 +136,7 @@ type RetainedImageStore interface {
 	DeleteAgentSessionRetainedImage(ctx context.Context, id string) error
 	AgentSessionsSavingRetainedImage(ctx context.Context, sessionIDs []string) (map[string]bool, error)
 	SetAgentSessionTurnStartNote(ctx context.Context, sessionID string, turn int, note string) error
-	FinalizeAgentSessionNotRetaining(ctx context.Context, id, headSHA, deliveryNote, reason string) (store.AgentSession, store.TerminalTurnFact, error)
+	FinalizeAgentSessionNotRetaining(ctx context.Context, id string, turn int, headSHA, deliveryNote, reason string) (store.AgentSession, store.TerminalTurnFact, error)
 	RecordAgentSessionTurnCheckout(ctx context.Context, sessionID string, turn int, c store.TurnCheckout) error
 	BeginAgentSessionRetention(ctx context.Context, sessionID string, turn int, sandboxID, cause string, c store.TurnCheckout, in store.NewAgentRetainedImage) (*store.AgentRetainedImage, error)
 	LoseAgentSessionTurnRetention(ctx context.Context, sessionID string, turn int, cause, reason string, c *store.TurnCheckout) error

@@ -524,7 +524,7 @@ func (m *ModelMinter) now() time.Time {
 // the reported session and CAS a live one to failed. *store.PGStore satisfies it.
 type ModelSessionFailer interface {
 	GetAgentSession(context.Context, string) (store.AgentSession, error)
-	FinalizeAgentSession(ctx context.Context, id, phase, headSHA, deliveryNote, failureReason string) (store.AgentSession, store.TerminalTurnFact, error)
+	FinalizeAgentSession(ctx context.Context, id string, turn int, phase, headSHA, deliveryNote, failureReason string) (store.AgentSession, store.TerminalTurnFact, error)
 }
 
 // ModelAuthFailer terminalizes a live session whose workspace BYO model key the
@@ -593,11 +593,11 @@ func (f *ModelAuthFailer) Fail(ctx context.Context, req ModelMintRequest) (respo
 			reason = status.SpendCapReachedReason()
 		}
 	}
-	// CAS the live session to failed. The phase guard handles the concurrent race
-	// where two reports both read `running`: the loser's CAS matches no live row and
-	// returns ErrNotFound, which we acknowledge rather than surface — the desired end
-	// state (failed) already holds.
-	if _, fact, finErr := f.Sessions.FinalizeAgentSession(ctx, req.SessionID, modelFailedPhase, "", "", reason); finErr != nil {
+	// CAS the reported turn to failed. When another report or the Completer settled
+	// it first, the CAS matches no row and returns ErrNotFound, which we acknowledge
+	// rather than surface: the turn has ended, and one a message began since is not
+	// the one reported.
+	if _, fact, finErr := f.Sessions.FinalizeAgentSession(ctx, req.SessionID, session.Turns, modelFailedPhase, "", "", reason); finErr != nil {
 		if !errors.Is(finErr, store.ErrNotFound) {
 			return ModelAuthFailureResponse{}, finErr
 		}

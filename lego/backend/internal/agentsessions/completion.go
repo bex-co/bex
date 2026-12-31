@@ -185,7 +185,7 @@ type Completer struct {
 	InventoryInterval time.Duration
 	lastInventory     time.Time
 	statusFailuresMu  sync.Mutex
-	statusFailures    map[string]time.Time
+	statusFailures    map[string]statusFailure
 	idleMu            sync.Mutex
 	idle              map[string]idleSandbox
 	// LiveTranscriptInterval overrides liveTranscriptInterval (tests).
@@ -203,6 +203,13 @@ type Completer struct {
 	// retainRunner runs a save; nil starts a goroutine and tests run it inline.
 	retainRunner func(func())
 	retainWG     sync.WaitGroup
+}
+
+// statusFailure is since when this replica has failed to read the status of a
+// session's turn.
+type statusFailure struct {
+	turn  int
+	since time.Time
 }
 
 // liveHarvest is one running turn's periodic harvest on this replica: when it
@@ -366,18 +373,20 @@ func statusRetryWindow(configured time.Duration) time.Duration {
 	return defaultStatusReadFailureTTL
 }
 
-func (c *Completer) noteStatusFailure(id string) bool {
+// noteStatusFailure records a failed read of the turn record is on and reports
+// whether its reads have failed for the whole retry window.
+func (c *Completer) noteStatusFailure(record store.AgentSession) bool {
 	c.statusFailuresMu.Lock()
 	defer c.statusFailuresMu.Unlock()
 	if c.statusFailures == nil {
-		c.statusFailures = map[string]time.Time{}
+		c.statusFailures = map[string]statusFailure{}
 	}
-	since, ok := c.statusFailures[id]
-	if !ok {
-		c.statusFailures[id] = c.now()
+	first, ok := c.statusFailures[record.ID]
+	if !ok || first.turn != record.Turns {
+		c.statusFailures[record.ID] = statusFailure{turn: record.Turns, since: c.now()}
 		return false
 	}
-	return c.now().Sub(since) >= c.statusReadFailureTTL()
+	return c.now().Sub(first.since) >= c.statusReadFailureTTL()
 }
 
 func (c *Completer) clearStatusFailure(id string) {
@@ -913,9 +922,9 @@ func (c *Completer) settleCompleted(ctx context.Context, record store.AgentSessi
 	case keeps:
 		// An editor is open: nothing is kept, and the same write that settles
 		// the turn records why, so the API never shows it settled without it.
-		final, fact, err = c.Retention.Store.FinalizeAgentSessionNotRetaining(ctx, record.ID, headSHA, note, store.RetainedNotSavedEditorOpen)
+		final, fact, err = c.Retention.Store.FinalizeAgentSessionNotRetaining(ctx, record.ID, record.Turns, headSHA, note, store.RetainedNotSavedEditorOpen)
 	default:
-		final, fact, err = c.Store.FinalizeAgentSession(ctx, record.ID, PhaseCompleted, headSHA, note, "")
+		final, fact, err = c.Store.FinalizeAgentSession(ctx, record.ID, record.Turns, PhaseCompleted, headSHA, note, "")
 	}
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
@@ -1039,12 +1048,6 @@ func (c *Completer) settleFailed(ctx context.Context, record store.AgentSession,
 // failed turn's does, with its undelivered work kept for the next message
 // (ADR047 D12).
 func (c *Completer) failOverdueTurn(ctx context.Context, record store.AgentSession) {
-	// Another replica may have ended this turn since the tick listed it, and a
-	// waiting message begun the next one, which has its whole ceiling ahead.
-	current, err := c.Store.GetAgentSession(ctx, record.ID)
-	if err != nil || current.Turns != record.Turns {
-		return
-	}
 	reason := fmt.Sprintf("The turn was stopped because its sandbox had not reported an end %s after its %s time limit; send a message to continue, or wait for the next run if an automation started it.",
 		shortDuration(c.turnEndGrace()), shortDuration(turnCeiling(c.TurnTimeout)))
 	final, ok := c.settleFailed(ctx, record, statusReport{}, reason, FailureCodeTurnLimitReached, failureCauseTurnTimeout)
@@ -1088,7 +1091,7 @@ func (c *Completer) statusReadFailed(ctx context.Context, record store.AgentSess
 		reason := fmt.Sprintf("sandbox status could not be read for %s after the turn's %s limit",
 			shortDuration(c.turnEndGrace()), shortDuration(turnCeiling(c.TurnTimeout)))
 		c.failLostSandbox(ctx, record, reason, convergenceStatusDeadline)
-	case transient && c.noteStatusFailure(record.ID):
+	case transient && c.noteStatusFailure(record):
 		c.failLostSandbox(ctx, record, c.retryWindowReason(err), convergenceStatusUnavailable)
 	}
 }
@@ -1119,7 +1122,7 @@ func (c *Completer) failLostSandbox(ctx context.Context, record store.AgentSessi
 }
 
 func (c *Completer) finalizeFailure(ctx context.Context, record store.AgentSession, reason string) (store.AgentSession, store.TerminalTurnFact, bool) {
-	final, fact, err := c.Store.FinalizeAgentSession(ctx, record.ID, PhaseFailed, "", "", reason)
+	final, fact, err := c.Store.FinalizeAgentSession(ctx, record.ID, record.Turns, PhaseFailed, "", "", reason)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			log.Printf("agent-session completer: finalize failed-state write errored (session=%s reason=%q): %v", record.ID, reason, err)

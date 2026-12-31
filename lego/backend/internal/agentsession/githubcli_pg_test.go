@@ -367,14 +367,14 @@ func TestPGAChildWokenAfterItsParentsDeleteKeepsGitHubCLIOff(t *testing.T) {
 	parent := create(store.AgentSession{AutomationID: automation.ID})
 	child := create(store.AgentSession{ParentSessionID: parent.ID})
 	expectOff("before the delete", child.ID)
-	if _, _, err := pg.FinalizeAgentSession(ctx, parent.ID, "completed", "", "", ""); err != nil {
+	if _, _, err := pg.FinalizeAgentSession(ctx, parent.ID, parent.Turns, "completed", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := pg.DeleteAgentSession(ctx, parent.ID); err != nil {
 		t.Fatal(err)
 	}
 	expectOff("while it works", child.ID)
-	if _, _, err := pg.FinalizeAgentSession(ctx, child.ID, "completed", "", "", ""); err != nil {
+	if _, _, err := pg.FinalizeAgentSession(ctx, child.ID, child.Turns, "completed", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pg.BeginAgentSessionTurn(ctx, child.ID, "go on", "redispatch", "redispatching", "redispatching", store.AgentAttachmentBinding{}, store.AgentTurnOutput{}, nil, nil, nil, ""); err != nil {

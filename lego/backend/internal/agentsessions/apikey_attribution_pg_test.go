@@ -83,7 +83,7 @@ func TestAPIKeyAutomationLifecycleAndKeyRevocationPG(t *testing.T) {
 		t.Fatalf("automation after key revoke = enabled:%v paused:%q err:%v, want enabled", row.Enabled, row.PausedReason, err)
 	}
 	// Mark the started session completed so the next tick does not skip for overlap.
-	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), runs[0].SessionID, PhaseCompleted, "", "", ""); err != nil {
+	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), runs[0].SessionID, 1, PhaseCompleted, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -163,7 +163,7 @@ func TestAPIKeySpawnAndFeedbackKeyCeilingPG(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnChild before bob demote: %v", err)
 	}
-	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), legacyChild.ID, PhaseCompleted, "0123456789abcdef0123", "", ""); err != nil {
+	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), legacyChild.ID, legacyChild.Turns, PhaseCompleted, "0123456789abcdef0123", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.pool.Exec(context.Background(), `UPDATE agent_sessions SET created_by='key-stale', pr_number=7, pr_url='https://github.com/bex-co/app/pull/7' WHERE id=$1`, legacyChild.ID); err != nil {
@@ -266,7 +266,7 @@ func TestAPIKeyUnboundAttachmentCrossCallerAndQuotaPG(t *testing.T) {
 	}
 
 	// 2. Human uploads; key-alice binds via real SQL Steer and key-alice-2 deletes another.
-	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), sess.ID, PhaseCompleted, "", "", ""); err != nil {
+	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), sess.ID, sess.Turns, PhaseCompleted, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	humanAtt1, err := e.svc.UploadAttachment(aliceCtx, UploadAttachmentRequest{

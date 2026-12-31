@@ -151,7 +151,7 @@ func TestPGAgentDispatchRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		row, _, err = s.FinalizeAgentSession(ctx, row.ID, "completed", "", "", "")
+		row, _, err = s.FinalizeAgentSession(ctx, row.ID, row.Turns, "completed", "", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

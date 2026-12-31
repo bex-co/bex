@@ -329,7 +329,7 @@ var freeTextWriters = []struct {
 	}},
 	{"FinalizeAgentSession", "agent_sessions.delivery_note agent_sessions.failure_reason", func(f *freeTextRows) (wrote, error) {
 		id := f.session("running")
-		_, _, err := f.st.FinalizeAgentSession(f.ctx, id, "failed", "", unstorable, unstorable)
+		_, _, err := f.st.FinalizeAgentSession(f.ctx, id, 1, "failed", "", unstorable, unstorable)
 		return byID("agent_sessions", id), err
 	}},
 	{"SetAgentSessionCancelCause", "agent_sessions.failure_reason", func(f *freeTextRows) (wrote, error) {

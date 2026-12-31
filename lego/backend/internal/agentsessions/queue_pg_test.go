@@ -79,7 +79,11 @@ func newQueueEnv(t *testing.T) queueEnv {
 // finished on its own.
 func (e queueEnv) settle(t *testing.T, id string) {
 	t.Helper()
-	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), id, PhaseCompleted, "", "", ""); err != nil {
+	row, err := e.pg.GetAgentSession(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), id, row.Turns, PhaseCompleted, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -476,8 +480,8 @@ func TestDispatcherRunsOneMessagePerSettledTurnInOrder(t *testing.T) {
 	}
 	// A failed turn settles the queue too.
 	e.settle(t, e.id)
-	e.send(t, "alice", "after the failure")
-	if _, _, err := e.pg.FinalizeAgentSession(ctx, e.id, PhaseFailed, "", "", "boom"); err != nil {
+	failing := e.send(t, "alice", "after the failure")
+	if _, _, err := e.pg.FinalizeAgentSession(ctx, e.id, failing.Turns, PhaseFailed, "", "", "boom"); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.RunOnce(ctx); err != nil || len(e.prompts(t, e.id)) != 5 {

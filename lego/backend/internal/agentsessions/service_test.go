@@ -959,13 +959,13 @@ func (f *fakeStore) EndMemberAgentTurns(context.Context, string, []string, store
 func (f *fakeStore) EndMemberAgentEditors(context.Context, string, []string) ([]string, error) {
 	return nil, nil
 }
-func (f *fakeStore) FinalizeAgentSession(_ context.Context, id, phase, headSHA, deliveryNote, failureReason string) (store.AgentSession, store.TerminalTurnFact, error) {
+func (f *fakeStore) FinalizeAgentSession(_ context.Context, id string, turn int, phase, headSHA, deliveryNote, failureReason string) (store.AgentSession, store.TerminalTurnFact, error) {
 	row, ok := f.rows[id]
-	if !ok {
+	if !ok || row.Turns != turn {
 		return store.AgentSession{}, store.TerminalTurnFact{}, store.ErrNotFound
 	}
 	switch row.Phase {
-	case PhaseCreating, PhaseRunning, PhaseResuming, PhaseRedispatching:
+	case PhaseCreating, PhaseRunning, PhaseRedispatching:
 	default:
 		return store.AgentSession{}, store.TerminalTurnFact{}, store.ErrNotFound
 	}

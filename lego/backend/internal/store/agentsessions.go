@@ -1552,23 +1552,27 @@ func (s *PGStore) RecordAgentSessionDispatch(ctx context.Context, id, sandboxID,
 	return out, nil
 }
 
-// FinalizeAgentSession records a terminal turn outcome: the phase, the remote
+// FinalizeAgentSession records turn's terminal outcome: the phase, the remote
 // head, the turn's delivery note on success, or a named reason on failure. It
 // never writes the pull request — that is RecordAgentSessionPullRequest's
 // alone, mid-turn (ADR090) — so a later failed or no-op turn never erases a
 // delivered PR. An empty head leaves the stored one untouched; the delivery
-// note always reflects THIS turn. The phase guard is the cross-replica CAS: two
-// Completers may observe the same running row, but only one can own its
-// terminal transition.
+// note always reflects THIS turn.
+//
+// The guard on turn and phase is the cross-replica CAS: every replica may
+// observe the same running turn, but only one owns its terminal transition.
+// ErrNotFound when the session does not run turn any more: it was settled, and
+// a message may have begun the next one, or resume an editor's start, since the
+// caller read it.
 //
 // The returned TerminalTurnFact carries the current turn's durable timing for
 // metrics (w5/m88). Callers must observe only when err == nil.
-func (s *PGStore) FinalizeAgentSession(ctx context.Context, id, phase, headSHA, deliveryNote, failureReason string) (AgentSession, TerminalTurnFact, error) {
+func (s *PGStore) FinalizeAgentSession(ctx context.Context, id string, turn int, phase, headSHA, deliveryNote, failureReason string) (AgentSession, TerminalTurnFact, error) {
 	var out AgentSession
 	var fact TerminalTurnFact
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		var err error
-		out, fact, err = finalizeAgentSessionTx(ctx, tx, id, phase, headSHA, deliveryNote, failureReason)
+		out, fact, err = finalizeAgentSessionTx(ctx, tx, id, turn, phase, headSHA, deliveryNote, failureReason)
 		return err
 	})
 	if err != nil {
@@ -1579,20 +1583,20 @@ func (s *PGStore) FinalizeAgentSession(ctx context.Context, id, phase, headSHA, 
 
 // finalizeAgentSessionTx is FinalizeAgentSession's write, for a caller that
 // does more in the same transaction.
-func finalizeAgentSessionTx(ctx context.Context, tx pgx.Tx, id, phase, headSHA, deliveryNote, failureReason string) (AgentSession, TerminalTurnFact, error) {
+func finalizeAgentSessionTx(ctx context.Context, tx pgx.Tx, id string, turn int, phase, headSHA, deliveryNote, failureReason string) (AgentSession, TerminalTurnFact, error) {
 	out, err := scanAgentSession(tx.QueryRow(ctx, `
 		UPDATE agent_sessions
 		SET phase=$2, status=$3,
 		    head_sha = CASE WHEN $4 <> '' THEN $4 ELSE head_sha END,
 		    delivery_note=$5,
 		    failure_reason=$6, failure_reason_code='', failure_cause='', updated_at=now()
-		WHERE id=$1 AND phase IN ('creating','running','resuming','redispatching')
+		WHERE id=$1 AND turns=$7 AND phase IN ('creating','running','redispatching')
 		RETURNING `+agentSessionColumns,
-		id, phase, phase, headSHA, storable(deliveryNote), storable(failureReason)))
+		id, phase, phase, headSHA, storable(deliveryNote), storable(failureReason), turn))
 	if err != nil {
 		return AgentSession{}, TerminalTurnFact{}, err
 	}
-	fact, err := stampTerminalTurn(ctx, tx, id, out.Turns, out.UpdatedAt)
+	fact, err := stampTerminalTurn(ctx, tx, id, turn, out.UpdatedAt)
 	return out, fact, err
 }
 
@@ -1653,13 +1657,14 @@ func (s *PGStore) endAgentTurns(ctx context.Context, sessionIDs, starters []stri
 				WHERE id = $1 AND phase IN ('creating','running','redispatching') FOR UPDATE`, id).Scan(new(string)); err != nil {
 				return err
 			}
-			if err := tx.QueryRow(ctx, `SELECT s.id FROM agent_sessions s
+			var turn int
+			if err := tx.QueryRow(ctx, `SELECT s.turns FROM agent_sessions s
 				LEFT JOIN agent_session_turns t ON t.session_id = s.id AND t.turn = s.turns
-				WHERE s.id = $1 AND `+startedByAnySQL, id, starters).Scan(new(string)); err != nil {
+				WHERE s.id = $1 AND `+startedByAnySQL, id, starters).Scan(&turn); err != nil {
 				return err
 			}
 			var err error
-			if one.Session, one.Fact, err = finalizeAgentSessionTx(ctx, tx, id, "failed", "", "", failure.Reason); err != nil {
+			if one.Session, one.Fact, err = finalizeAgentSessionTx(ctx, tx, id, turn, "failed", "", "", failure.Reason); err != nil {
 				return err
 			}
 			one.Session.FailureReasonCode = failure.Code

@@ -110,7 +110,7 @@ func TestARoleChangeEndsTheMembersAgentTurnsOnEverySurfaceE2E(t *testing.T) {
 		if err := tuples.GrantAgentSessionWorkspace(ctx, row.ID, ws.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := st.FinalizeAgentSession(ctx, row.ID, agentsessions.PhaseCompleted, "", "", ""); err != nil {
+		if _, _, err := st.FinalizeAgentSession(ctx, row.ID, row.Turns, agentsessions.PhaseCompleted, "", "", ""); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.BeginAgentSessionTurn(ctx, row.ID, "go on", "redispatch", "redispatching", "redispatching", store.AgentAttachmentBinding{}, store.AgentTurnOutput{}, nil, nil, nil, starter); err != nil {

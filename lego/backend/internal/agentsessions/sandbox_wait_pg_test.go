@@ -332,7 +332,7 @@ func TestAnArchiveDuringTheWaitEndsIt(t *testing.T) {
 func TestARedispatchWaitsToo(t *testing.T) {
 	e := waitEnv(t)
 	created := e.create(t, "")
-	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), created.ID, PhaseCompleted, "", "", ""); err != nil {
+	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), created.ID, created.Turns, PhaseCompleted, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	e.lc.createQueue = []error{startFailure(sandbox.StartCausePoolFull), nil}

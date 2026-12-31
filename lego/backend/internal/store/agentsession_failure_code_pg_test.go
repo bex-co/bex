@@ -101,7 +101,7 @@ func TestPGAgentSessionFailureCode(t *testing.T) {
 	t.Run("a stamp stores the cause and needs the same sentence", func(t *testing.T) {
 		row := create(t)
 		// Stored without its NUL, the sentence must still match itself.
-		if _, _, err := s.FinalizeAgentSession(ctx, row.ID, "failed", "", "", "provider\x00 down"); err != nil {
+		if _, _, err := s.FinalizeAgentSession(ctx, row.ID, row.Turns, "failed", "", "", "provider\x00 down"); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.StampAgentSessionFailureCode(ctx, row.ID, "another sentence", "OTHER", "other"); err != nil {
@@ -138,7 +138,7 @@ func TestPGAgentSessionFailureCode(t *testing.T) {
 		// set by hand.
 		row := refused(t)
 		setPhase(t, row.ID, "running")
-		row, _, err := s.FinalizeAgentSession(ctx, row.ID, "failed", "", "", capacity.Reason)
+		row, _, err := s.FinalizeAgentSession(ctx, row.ID, row.Turns, "failed", "", "", capacity.Reason)
 		if err != nil {
 			t.Fatal(err)
 		}

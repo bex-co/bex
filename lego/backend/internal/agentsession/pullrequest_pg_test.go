@@ -153,7 +153,7 @@ func TestPGPullRequestVerbRecordsThePRMidTurn(t *testing.T) {
 	}
 
 	// Once the turn is terminal the verb refuses and the record is not touched.
-	if _, _, err := pg.FinalizeAgentSession(ctx, session.ID, "completed", "", "", ""); err != nil {
+	if _, _, err := pg.FinalizeAgentSession(ctx, session.ID, session.Turns, "completed", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.Sync(ctx, request("Late", "late")); err == nil {

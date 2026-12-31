@@ -114,7 +114,7 @@ func (s *usageStore) advance(d time.Duration) {
 	s.mu.Unlock()
 }
 
-func (s *usageStore) FinalizeAgentSession(_ context.Context, _, _, _, _, reason string) (store.AgentSession, store.TerminalTurnFact, error) {
+func (s *usageStore) FinalizeAgentSession(_ context.Context, _ string, _ int, _, _, _, reason string) (store.AgentSession, store.TerminalTurnFact, error) {
 	s.mu.Lock()
 	s.reason = reason
 	s.mu.Unlock()

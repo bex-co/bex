@@ -237,11 +237,11 @@ func assertAgentSessions(ctx context.Context, t *testing.T, s *PGStore, tenant T
 	if err != nil || mid.Phase != record.Phase || mid.PRNumber != 7 || mid.HeadSHA != "abc123" || !mid.UpdatedAt.Equal(record.UpdatedAt) {
 		t.Fatalf("record pull request mid-turn = %+v err=%v", mid, err)
 	}
-	record, _, err = s.FinalizeAgentSession(ctx, record.ID, "completed", "", "1 commit is not pushed", "")
+	record, _, err = s.FinalizeAgentSession(ctx, record.ID, record.Turns, "completed", "", "1 commit is not pushed", "")
 	if err != nil || record.Phase != "completed" || record.HeadSHA != "abc123" || record.PRNumber != 7 || record.DeliveryNote != "1 commit is not pushed" {
 		t.Fatalf("finalize agent session = %+v err=%v", record, err)
 	}
-	if _, _, err := s.FinalizeAgentSession(ctx, record.ID, "failed", "", "", "stale observer"); !errors.Is(err, ErrNotFound) {
+	if _, _, err := s.FinalizeAgentSession(ctx, record.ID, record.Turns, "failed", "", "", "stale observer"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second terminal finalize = %v, want CAS ErrNotFound", err)
 	}
 	if err := s.RecordAgentSessionPullRequest(ctx, record.ID, "https://github.com/bex-co/example/pull/8", 8, ""); err != nil {
@@ -297,10 +297,10 @@ func assertAgentSessionTurnRecordsTheModel(ctx context.Context, t *testing.T, s 
 	}
 	turn := func(prompt string, m *string) error {
 		t.Helper()
-		if _, _, err := s.FinalizeAgentSession(ctx, record.ID, "completed", "", "", ""); err != nil && !errors.Is(err, ErrNotFound) {
+		if _, _, err := s.FinalizeAgentSession(ctx, record.ID, record.Turns, "completed", "", "", ""); err != nil {
 			t.Fatal(err)
 		}
-		_, err := s.BeginAgentSessionTurn(ctx, record.ID, prompt, "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, m, "")
+		record, err = s.BeginAgentSessionTurn(ctx, record.ID, prompt, "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, m, "")
 		return err
 	}
 	opus := "anthropic/claude-opus-5.5"
@@ -339,7 +339,7 @@ func assertAgentSessionRetryClearsFailure(ctx context.Context, t *testing.T, s *
 	if _, err := s.SetAgentSessionLifecycle(ctx, record.ID, "sandbox-1", "running", "running", false); err != nil {
 		t.Fatalf("start retry session: %v", err)
 	}
-	if _, _, err := s.FinalizeAgentSession(ctx, record.ID, "failed", "", "", "old push failure"); err != nil {
+	if _, _, err := s.FinalizeAgentSession(ctx, record.ID, record.Turns, "failed", "", "", "old push failure"); err != nil {
 		t.Fatalf("fail retry session: %v", err)
 	}
 	record, err = s.BeginAgentSessionTurn(ctx, record.ID, "retry", "redispatch", "redispatching", "redispatching", AgentAttachmentBinding{}, AgentTurnOutput{}, nil, nil, nil, "")

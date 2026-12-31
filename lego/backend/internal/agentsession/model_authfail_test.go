@@ -30,6 +30,7 @@ type failerStore struct {
 	getErr    error
 	finErr    error
 	finalized bool
+	finTurn   int
 	finPhase  string
 	finReason string
 }
@@ -44,9 +45,9 @@ func (f *failerStore) GetAgentSession(_ context.Context, id string) (store.Agent
 	return f.session, nil
 }
 
-func (f *failerStore) FinalizeAgentSession(_ context.Context, _, phase, _, _, reason string) (store.AgentSession, store.TerminalTurnFact, error) {
+func (f *failerStore) FinalizeAgentSession(_ context.Context, _ string, turn int, phase, _, _, reason string) (store.AgentSession, store.TerminalTurnFact, error) {
 	f.finalized = true
-	f.finPhase, f.finReason = phase, reason
+	f.finTurn, f.finPhase, f.finReason = turn, phase, reason
 	if f.finErr != nil {
 		return store.AgentSession{}, store.TerminalTurnFact{}, f.finErr
 	}
@@ -55,17 +56,17 @@ func (f *failerStore) FinalizeAgentSession(_ context.Context, _, phase, _, _, re
 	return s, store.TerminalTurnFact{Turn: s.Turns, AcceptedAt: s.CreatedAt, TerminalAt: s.UpdatedAt}, nil
 }
 
-// A vendor auth rejection on a live, correctly-bound session terminalizes it with
-// the actionable reason.
+// A vendor auth rejection on a live, correctly-bound session terminalizes the
+// turn the report was checked against, with the actionable reason.
 func TestModelAuthFailerTerminalizesLiveSession(t *testing.T) {
-	st := &failerStore{session: activeSession()}
+	st := &failerStore{session: sessionWith(func(s *store.AgentSession) { s.Turns = 3 })}
 	f := &ModelAuthFailer{Sessions: st}
 	resp, err := f.Fail(context.Background(), validModelRequest())
 	if err != nil || !resp.Acknowledged {
 		t.Fatalf("fail = %+v err=%v", resp, err)
 	}
-	if !st.finalized || st.finPhase != modelFailedPhase || st.finReason != ModelAuthFailureReason {
-		t.Fatalf("finalize phase=%q reason=%q finalized=%v", st.finPhase, st.finReason, st.finalized)
+	if !st.finalized || st.finTurn != 3 || st.finPhase != modelFailedPhase || st.finReason != ModelAuthFailureReason {
+		t.Fatalf("finalize turn=%d phase=%q reason=%q finalized=%v", st.finTurn, st.finPhase, st.finReason, st.finalized)
 	}
 }
 
@@ -84,7 +85,7 @@ func TestModelAuthFailerRejectsCrossCaller(t *testing.T) {
 	}
 }
 
-// The concurrent-race loser (its CAS finds the row already failed → ErrNotFound)
+// The concurrent-race loser (its CAS finds the turn already ended → ErrNotFound)
 // is acknowledged, not surfaced as an error — the desired end state already holds.
 func TestModelAuthFailerAcknowledgesAlreadyFinalized(t *testing.T) {
 	st := &failerStore{session: activeSession(), finErr: store.ErrNotFound}

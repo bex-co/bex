@@ -217,14 +217,14 @@ func (s *PGStore) HoldAgentSessionSandbox(ctx context.Context, sessionID string,
 // session that is not archived and whose turn is flagged interrupted, and not
 // when one is already live; with none the returned row is nil and the session
 // is finalized as FinalizeAgentSession would. ErrNotFound, as for that, when
-// the session already left its live phase.
-func (s *PGStore) FinalizeAgentSessionRetaining(ctx context.Context, id, headSHA, deliveryNote string, in NewAgentRetainedImage) (AgentSession, TerminalTurnFact, *AgentRetainedImage, error) {
+// the session does not run turn any more.
+func (s *PGStore) FinalizeAgentSessionRetaining(ctx context.Context, id string, turn int, headSHA, deliveryNote string, in NewAgentRetainedImage) (AgentSession, TerminalTurnFact, *AgentRetainedImage, error) {
 	var out AgentSession
 	var fact TerminalTurnFact
 	var retained *AgentRetainedImage
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		var err error
-		if out, fact, err = finalizeAgentSessionTx(ctx, tx, id, "completed", headSHA, deliveryNote, ""); err != nil {
+		if out, fact, err = finalizeAgentSessionTx(ctx, tx, id, turn, "completed", headSHA, deliveryNote, ""); err != nil {
 			return err
 		}
 		row, err := scanAgentRetainedImage(tx.QueryRow(ctx, `
@@ -258,18 +258,18 @@ func (s *PGStore) FinalizeAgentSessionRetaining(ctx context.Context, id, headSHA
 // sandbox, which Stop must not end): the same transaction that settles the turn
 // records on it that its disk was lost and why, so no read sees the settled turn
 // without the reason and no failed second write leaves it unsaid. No image is
-// begun. ErrNotFound, as for FinalizeAgentSession, when the session already left
-// its live phase, in which case nothing is recorded.
-func (s *PGStore) FinalizeAgentSessionNotRetaining(ctx context.Context, id, headSHA, deliveryNote, reason string) (AgentSession, TerminalTurnFact, error) {
+// begun. ErrNotFound, as for FinalizeAgentSession, when the session does not
+// run turn any more, in which case nothing is recorded.
+func (s *PGStore) FinalizeAgentSessionNotRetaining(ctx context.Context, id string, turn int, headSHA, deliveryNote, reason string) (AgentSession, TerminalTurnFact, error) {
 	var out AgentSession
 	var fact TerminalTurnFact
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		var err error
-		if out, fact, err = finalizeAgentSessionTx(ctx, tx, id, "completed", headSHA, deliveryNote, ""); err != nil {
+		if out, fact, err = finalizeAgentSessionTx(ctx, tx, id, turn, "completed", headSHA, deliveryNote, ""); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE agent_session_turns SET retention = $4, retention_reason = $3, retention_cause = $5
-			WHERE session_id = $1 AND turn = $2 AND interrupted AND retention = ''`, id, out.Turns, reason, TurnRetentionLost, TurnRetentionCauseStopped)
+			WHERE session_id = $1 AND turn = $2 AND interrupted AND retention = ''`, id, turn, reason, TurnRetentionLost, TurnRetentionCauseStopped)
 		return err
 	})
 	if err != nil {

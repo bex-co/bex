@@ -1257,9 +1257,9 @@ type settleCounter struct {
 	plain int
 }
 
-func (c *settleCounter) FinalizeAgentSession(ctx context.Context, id, phase, headSHA, note, failure string) (store.AgentSession, store.TerminalTurnFact, error) {
+func (c *settleCounter) FinalizeAgentSession(ctx context.Context, id string, turn int, phase, headSHA, note, failure string) (store.AgentSession, store.TerminalTurnFact, error) {
 	c.plain++
-	return c.sshOpenStore.FinalizeAgentSession(ctx, id, phase, headSHA, note, failure)
+	return c.sshOpenStore.FinalizeAgentSession(ctx, id, turn, phase, headSHA, note, failure)
 }
 
 type notRetainingSpy struct {
@@ -1267,9 +1267,9 @@ type notRetainingSpy struct {
 	reasons []string
 }
 
-func (s *notRetainingSpy) FinalizeAgentSessionNotRetaining(ctx context.Context, id, headSHA, note, reason string) (store.AgentSession, store.TerminalTurnFact, error) {
+func (s *notRetainingSpy) FinalizeAgentSessionNotRetaining(ctx context.Context, id string, turn int, headSHA, note, reason string) (store.AgentSession, store.TerminalTurnFact, error) {
 	s.reasons = append(s.reasons, reason)
-	return s.RetainedImageStore.FinalizeAgentSessionNotRetaining(ctx, id, headSHA, note, reason)
+	return s.RetainedImageStore.FinalizeAgentSessionNotRetaining(ctx, id, turn, headSHA, note, reason)
 }
 
 // The stopped turn with an open editor is settled by ONE write that also says

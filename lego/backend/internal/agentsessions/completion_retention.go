@@ -49,10 +49,10 @@ import (
 func (c *Completer) finalizeRetaining(ctx context.Context, record store.AgentSession, headSHA, note string) (store.AgentSession, store.TerminalTurnFact, *store.AgentRetainedImage, error) {
 	in, ok := c.newRetainedImage(record)
 	if !ok {
-		final, fact, err := c.Store.FinalizeAgentSession(ctx, record.ID, PhaseCompleted, headSHA, note, "")
+		final, fact, err := c.Store.FinalizeAgentSession(ctx, record.ID, record.Turns, PhaseCompleted, headSHA, note, "")
 		return final, fact, nil, err
 	}
-	return c.Retention.Store.FinalizeAgentSessionRetaining(ctx, record.ID, headSHA, note, in)
+	return c.Retention.Store.FinalizeAgentSessionRetaining(ctx, record.ID, record.Turns, headSHA, note, in)
 }
 
 // newRetainedImage is the retention to begin for the session's sandbox: a new

@@ -89,7 +89,7 @@ type Store interface {
 	// read found stored unredacted (storedResult), unless the row changed.
 	RedactAgentSessionResult(ctx context.Context, sessionID string, turn int, stored, redacted json.RawMessage) error
 	RecordAgentSessionDispatch(context.Context, string, string, string, string, string, int) (store.AgentSession, error)
-	FinalizeAgentSession(ctx context.Context, id, phase, headSHA, deliveryNote, failureReason string) (store.AgentSession, store.TerminalTurnFact, error)
+	FinalizeAgentSession(ctx context.Context, id string, turn int, phase, headSHA, deliveryNote, failureReason string) (store.AgentSession, store.TerminalTurnFact, error)
 	// StampAgentSessionFailureCode sets the stable failureReasonCode, and its
 	// failureCause if it has one, on a session just failed with exactly that
 	// reason.

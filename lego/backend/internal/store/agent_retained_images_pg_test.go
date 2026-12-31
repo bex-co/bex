@@ -69,7 +69,7 @@ func (f *retainedFixture) stop(session AgentSession) {
 // and, for a stopped turn, its retention begins in the same transaction.
 func (f *retainedFixture) settle(session AgentSession) (AgentSession, *AgentRetainedImage, error) {
 	f.t.Helper()
-	out, _, img, err := f.s.FinalizeAgentSessionRetaining(context.Background(), session.ID, "", "", NewAgentRetainedImage{
+	out, _, img, err := f.s.FinalizeAgentSessionRetaining(context.Background(), session.ID, session.Turns, "", "", NewAgentRetainedImage{
 		ID: ids.New(ids.AgentRetainedImage), BaseImage: "agent:1", SaveDeadline: f.now.Add(5 * time.Minute)})
 	return out, img, err
 }
@@ -637,7 +637,7 @@ func TestPGStoppedTurnSettlesAndRecordsWhyNothingIsKeptTogether(t *testing.T) {
 	editor := f.running()
 	f.stop(editor)
 
-	out, fact, err := f.s.FinalizeAgentSessionNotRetaining(ctx, editor.ID, "", "a delivery note", RetainedNotSavedEditorOpen)
+	out, fact, err := f.s.FinalizeAgentSessionNotRetaining(ctx, editor.ID, editor.Turns, "", "a delivery note", RetainedNotSavedEditorOpen)
 	if err != nil || out.Phase != "completed" || fact.Turn != 1 || out.DeliveryNote != "a delivery note" {
 		t.Fatalf("settle = %+v / %+v / %v", out, fact, err)
 	}
@@ -650,9 +650,9 @@ func TestPGStoppedTurnSettlesAndRecordsWhyNothingIsKeptTogether(t *testing.T) {
 		t.Fatalf("%d retained images for a turn that kept nothing", n)
 	}
 
-	// A session that has already left its live phase settles nothing and so
+	// A session that no longer runs the turn settles nothing and so
 	// records nothing: ErrNotFound, and the first record stands.
-	if _, _, err := f.s.FinalizeAgentSessionNotRetaining(ctx, editor.ID, "", "", RetainedReleaseExpired); !errors.Is(err, ErrNotFound) {
+	if _, _, err := f.s.FinalizeAgentSessionNotRetaining(ctx, editor.ID, editor.Turns, "", "", RetainedReleaseExpired); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a second settle = %v, want ErrNotFound", err)
 	}
 	if turn := f.turn(editor); turn.RetentionReason != RetainedNotSavedEditorOpen {
@@ -660,7 +660,7 @@ func TestPGStoppedTurnSettlesAndRecordsWhyNothingIsKeptTogether(t *testing.T) {
 	}
 	// A turn nobody stopped records nothing either.
 	running := f.running()
-	if _, _, err := f.s.FinalizeAgentSessionNotRetaining(ctx, running.ID, "", "", RetainedNotSavedEditorOpen); err != nil {
+	if _, _, err := f.s.FinalizeAgentSessionNotRetaining(ctx, running.ID, running.Turns, "", "", RetainedNotSavedEditorOpen); err != nil {
 		t.Fatal(err)
 	}
 	if turn := f.turn(running); turn.Retention != "" || turn.RetentionReason != "" {
