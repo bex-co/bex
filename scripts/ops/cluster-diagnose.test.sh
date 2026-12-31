@@ -8,8 +8,8 @@
 #     tenant event text, and still reports counts, reasons, readiness,
 #     allocation and autoscaler state;
 #   * the local run prints the full detail;
-#   * the redactor's patterns, keyed and stable hashes, and the
-#     ::add-mask:: passthrough; mask-inputs.
+#   * the redactor's patterns, one id of every kind id.go declares, keyed and
+#     stable hashes, and no workflow command let through; mask-inputs.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -89,7 +89,7 @@ for needle in tea-c0ffee srv-c0ffee secret-shop acme-billing acme-handmade acme-
     fail "--public-log printed '$needle': $(grep -F -- "$needle" "$work/public.out" | head -1)"
   fi
 done
-leak_re='(^|[^a-z0-9])[a-z]{3}-[0-9a-v]{20}|([0-9]{1,3}\.){3}[0-9]{1,3}'
+leak_re='(^|[^a-z0-9])[a-z][a-z0-9]{1,3}-[0-9a-v]{20}|([0-9]{1,3}\.){3}[0-9]{1,3}'
 if grep -qE "$leak_re" "$work/public.out"; then
   fail "--public-log printed an id- or IPv4-shaped string: $(grep -E "$leak_re" "$work/public.out" | head -1)"
 fi
@@ -218,11 +218,25 @@ expect "127.0.0.1 ::1 0.0.0.0 at 07:13:20 v1.34.9 6.8.0-149" "127.0.0.1 ::1 0.0.
 case "$(redact 'https://secret-shop.onbex.co and https://api.bex.co')" in
   "https://host#"??????".onbex.co and https://api.bex.co") ;; *) fail "a tenant hostname is not hashed" ;;
 esac
+expect https://Secret-Shop.OnBex.CO "$(redact https://secret-shop.onbex.co)"
 case "$(redact 'providerID hcloud://123456789')" in "providerID hcloud://server#"??????) ;; *) fail "a Hetzner id is not hashed" ;; esac
-expect "::add-mask::tea-c0ffee00000000000001" "::add-mask::tea-c0ffee00000000000001"
+# An id of every kind, its prefix read from where the backend declares it.
+id_go=lego/backend/internal/id/id.go
+prefixes="$(sed -nE 's/^[[:space:]]*[A-Za-z]+[[:space:]]*= Kind\{prefix: "([^"]+)".*/\1/p' "$id_go")"
+[ -n "$prefixes" ] && [ "$(wc -l <<<"$prefixes")" -eq "$(grep -c 'Kind{prefix:' "$id_go")" ] \
+  || fail "could not read every id prefix from $id_go"
+kinds="$(redact "$(sed 's/$/-c0ffee00000000000001/' <<<"$prefixes")")"
+kept="$(paste -d' ' <(echo "$prefixes") <(echo "$kinds") | grep -vE '^[^ ]+ [a-z][a-z0-9]*#[0-9a-f]{6}$' || true)"
+[ -z "$kept" ] || fail "ids of these kinds are not hashed: $kept"
+# A workflow command prints as text, wherever the runner would read one.
+expect "::add-mask::tea-c0ffee00000000000001" ": :add-mask::$ws"
+expect "$(printf ' \t::error title=x::y')" "$(printf ' \t: :error title=x::y')"
+expect "$(printf 'done\r::stop-commands::x')" "$(printf 'done\r: :stop-commands::x')"
+expect "##[error]x and ##[group]y" "## [error]x and ## [group]y"
+expect "::1 is up, std::string::npos" "::1 is up, std::string::npos"
 [ "$(printf 'tea-c0ffee00000000000001\n' | PUBLIC_LOG_KEY=k2 python3 scripts/ops/lib/public_log.py)" != "$ws" ] \
   || fail "the hash does not depend on PUBLIC_LOG_KEY"
-ok "the redactor hashes ids, names built on them, object UIDs, nodes, addresses, tenant hosts, and server and volume ids, and nothing else"
+ok "the redactor hashes ids, names built on them, object UIDs, nodes, addresses, tenant hosts, and server and volume ids, breaks workflow commands, and changes nothing else"
 
 # --- mask-inputs -------------------------------------------------------------------
 printf '{"inputs": {"service_id": "srv-c0ffee0000000000000a", "namespace": "tea-c0ffee00000000000001", "confirm": "", "mode": "diagnose"}}' >"$work/event.json"

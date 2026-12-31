@@ -20,9 +20,13 @@ one name throughout a log while the name itself stays private:
   - Kubernetes object UIDs, also inside a pvc-<uid> volume name
   - the cluster's node and Machine names
   - IPv4 and IPv6 addresses
-  - hostnames under the tenant domain (onbex.co)
+  - hostnames under the tenant domain (onbex.co), in any case
   - Hetzner provider ids (hcloud://<n>) and volume ids (HC_Volume_<n>, a
     volumeHandle)
+
+A workflow command in the piped text is broken, so the runner prints the line
+and acts on none of it. A script that has a command to give the runner writes
+it past this module, as mask-inputs does.
 
 The key is the cluster's kube-system namespace UID (PUBLIC_LOG_KEY overrides
 it). Only a kubeconfig holder can read it, so the public cannot confirm a
@@ -42,11 +46,12 @@ import secrets
 import subprocess
 import sys
 
-# bex ids are "<3-letter prefix>-<20-char xid>" (lego/backend/internal/id).
+# bex ids are "<prefix>-<20-char xid>", shaped as wellFormed in
+# lego/backend/internal/id/id.go has them: a prefix may carry a digit.
 # A name built on one keeps going in hyphenated segments: the rest of the
 # token is the tenant's service name and a pod or job suffix, where hyphens may
 # stand in a row.
-ID_RE = re.compile(r"(?<![A-Za-z0-9])([a-z]{3})-([0-9a-v]{20})((?:-+[a-z0-9]+)*)(?![A-Za-z0-9])")
+ID_RE = re.compile(r"(?<![A-Za-z0-9])([a-z][a-z0-9]{1,3})-([0-9a-v]{20})((?:-+[a-z0-9]+)*)(?![A-Za-z0-9])")
 ID_LABELS = {"tea": "ws", "srv": "srv", "dpg": "pg", "red": "kv"}
 # Suffixes the platform appends to a workspace id; kept so the namespace's
 # role stays readable.
@@ -54,7 +59,7 @@ PLATFORM_SUFFIXES = ("-sandbox",)
 # What redact() leaves of a tenant name: an optional short platform prefix
 # (bld-, disk-, ...) and a tag, nothing of the original.
 TAGGED_RE = re.compile(
-    r"(?:[a-z]{2,8}-)?[a-z]+#[0-9a-f]{6}(?:~[0-9a-f]{6}|" + "|".join(map(re.escape, PLATFORM_SUFFIXES)) + r")?"
+    r"(?:[a-z]{2,8}-)?[a-z][a-z0-9]*#[0-9a-f]{6}(?:~[0-9a-f]{6}|" + "|".join(map(re.escape, PLATFORM_SUFFIXES)) + r")?"
 )
 
 # Namespaces whose pods are platform components: their pod and workload names
@@ -80,7 +85,7 @@ NODE_RE = re.compile(
     r"(?<![A-Za-z0-9])bex-(?:control-plane-[a-z0-9]{5}"
     r"|(?:platform|sandbox|tenant(?:-[a-z0-9]+)?)-[a-z0-9]{5}-[a-z0-9]{5})(?![A-Za-z0-9-])"
 )
-HOST_RE = re.compile(r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)+)onbex\.co(?![A-Za-z0-9-])")
+HOST_RE = re.compile(r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)+)onbex\.co(?![A-Za-z0-9-])", re.IGNORECASE)
 UID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 HCLOUD_RE = re.compile(r"hcloud://(\d+)")
 # A volume id is a bare number, so only where the text says it is one: the
@@ -88,6 +93,11 @@ HCLOUD_RE = re.compile(r"hcloud://(\d+)")
 VOLUME_RE = re.compile(r'(HC_Volume_|bounded-ext4-v1:|"volumeHandle":\s*")(\d+)')
 IPV4_RE = re.compile(r"(?<![0-9.])(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
 IPV6_RE = re.compile(r"(?<![0-9A-Za-z:])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?![0-9A-Za-z:])")
+# What the Actions runner reads as a command (actions/runner, ActionCommand.cs):
+# `::name::` or `::name key=value::` at the start of a line, after any white
+# space, and `##[name]` anywhere in one. It ends a line at a lone carriage
+# return too.
+COMMAND_RE = re.compile(r"((?:^|[\r\n])[^\S\r\n]*):(?=:[A-Za-z-]+(?: [^\r\n]*)?::)")
 
 
 def _kubectl(*args: str) -> str:
@@ -161,7 +171,9 @@ class Redactor:
         return self.tag("ip", str(ip))
 
     def redact(self, text: str) -> str:
-        text = HOST_RE.sub(lambda m: self.tag("host", m.group(1)) + ".onbex.co", text)
+        # First, or the start of `::add-mask::` reads as the address ::add.
+        text = COMMAND_RE.sub(r"\1: ", text).replace("##[", "## [")
+        text = HOST_RE.sub(lambda m: self.tag("host", m.group(1).lower()) + ".onbex.co", text)
         text = ID_RE.sub(self._id, text)
         text = UID_RE.sub(lambda m: self.tag("uid", m.group(0)), text)
         if self.node_re is not None:
@@ -197,11 +209,7 @@ def main(argv: list[str]) -> int:
     redactor = cluster_redactor()
     out = sys.stdout
     for raw in iter(sys.stdin.buffer.readline, b""):
-        line = raw.decode("utf-8", "replace")
-        # A mask a piped command registers must reach the runner as written:
-        # rewriting it would leave the real value unmasked. The runner never
-        # prints the line itself.
-        out.write(line if line.lstrip().startswith("::add-mask::") else redactor.redact(line))
+        out.write(redactor.redact(raw.decode("utf-8", "replace")))
         out.flush()
     return 0
 
