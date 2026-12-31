@@ -30,6 +30,9 @@ vi.mock("lucide-react", () => ({
 
 import { MarkdownRenderer } from "../markdown-renderer";
 
+const repeat = (unit: string, chars: number) =>
+  unit.repeat(Math.floor(chars / unit.length));
+
 describe("MarkdownRenderer", () => {
   it("renders plain text", () => {
     render(<MarkdownRenderer content="Hello world" />);
@@ -330,6 +333,81 @@ describe("streaming Markdown", () => {
   });
 });
 
+describe("a long streaming answer", () => {
+  // GFM pads each short row to the header's 30 cells.
+  const padded = repeat(
+    "|a".repeat(30) + "\n" + "|-".repeat(30) + "\n" + "a\n".repeat(60) + "\n",
+    60_000,
+  );
+  const section = `## Move the worker onto the queue
+
+The worker reads its jobs from **Redis** today, which loses a job whenever the process restarts between the read and the write. Moving the read into \`queue.Claim\` keeps the job owned until the write commits.
+
+| File | Change | Lines |
+| --- | --- | --- |
+| \`claim.go\` | new claim with a lease | 84 |
+| \`worker.go\` | reads through the claim | 31 |
+
+\`\`\`go
+job, err := w.queue.Claim(ctx, w.id, leaseTTL)
+
+return job, err
+\`\`\`
+
+The lease is thirty seconds, twice the slowest job seen in the last week. See [the design note](https://example.com/design) for the numbers behind that choice.
+
+`;
+  const stream = (content: string) => (
+    <MarkdownRenderer streaming content={content} />
+  );
+  const tables = (container: HTMLElement) =>
+    container.querySelectorAll("table").length;
+
+  it("bounds the elements of many padded tables and shows all their text", () => {
+    const { container } = render(stream(padded));
+    expect(tables(container)).toBeGreaterThan(1);
+    expect(container.querySelectorAll("*").length).toBeLessThan(60_000);
+    const letters = (text: string | null) => text?.match(/a/g)?.length;
+    expect(letters(container.textContent)).toBe(letters(padded));
+  });
+
+  it("formats all of an ordinary answer", () => {
+    const answer = repeat(section, 60_000);
+    const { container } = render(stream(answer));
+    expect(tables(container)).toBe(answer.split("| File |").length - 1);
+    expect(container.querySelector(".whitespace-pre-wrap")).toBeNull();
+  });
+
+  it("never turns a table plain once it is formatted", () => {
+    const table =
+      "| a | b | c | d |\n| - | - | - | - |\n" +
+      "| one | two | three | four |\n".repeat(330) +
+      "\n";
+    const answer = table.repeat(7);
+    const { container, rerender } = render(stream(""));
+    let formatted = 0;
+    // Uneven steps, so some end inside a table and some between two.
+    for (let end = 0; end < answer.length; end += 3_701) {
+      // A new table shows as text until its second line is complete.
+      rerender(stream(answer.slice(0, end) + "\n"));
+      expect(tables(container)).toBeGreaterThanOrEqual(formatted);
+      formatted = tables(container);
+    }
+    expect(formatted).toBeGreaterThan(2);
+    expect(formatted).toBeLessThan(7);
+  });
+
+  it("shows the text past the budget as written, in one paragraph", () => {
+    const tail = "| x | y |\n| - | - |\n| 1 | 2 |\n\nAn *end*";
+    const { container } = render(stream(padded + tail));
+    const plain = container.querySelectorAll(".whitespace-pre-wrap");
+    expect(plain).toHaveLength(1);
+    expect(plain[0]).toBe(container.firstElementChild?.lastElementChild);
+    expect(padded + tail).toContain(plain[0].textContent);
+    expect(plain[0].textContent?.endsWith("\n\n" + tail)).toBe(true);
+  });
+});
+
 describe("a long streaming chunk", () => {
   // One paragraph with no blank line: the whole text is the trailing chunk.
   const long = (n: number) => "word ".repeat(n).trim();
@@ -411,8 +489,6 @@ describe("MarkdownRenderer reads text that is not well-formed UTF-16", () => {
 });
 
 describe("Markdown the renderer will not format", () => {
-  const repeat = (unit: string, chars: number) =>
-    unit.repeat(Math.floor(chars / unit.length));
   const formatted = "ul,ol,li,blockquote,strong,em,a,img,table,h1,h2,code";
   const openTags = Array.from({ length: 250 }, (_, i) => `<b a${i}>`).join("");
 

@@ -33,6 +33,8 @@ const FENCE_LINE_COST = 8;
 const BLANK_LINE_COST = 8;
 const MARKER_COST = 60;
 const MARK_COST = 25;
+// An empty cell GFM adds to a table row shorter than the table's header.
+const PADDED_CELL_COST = 10;
 const MAX_LINEAR_COST = 100_000;
 
 // Work that grows with the square of what one block (the lines between two
@@ -63,6 +65,8 @@ const BULLET = /^ {0,3}[-+*][ \t]+[^ \t]/;
 const FENCE_OPEN = /^(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const TAG_NAME_START = /[A-Za-z!?/]/;
+// The row under a table's header, or a line that looks like one.
+const DELIMITER_ROW = /^[ \t>]*[|:-][ \t|:-]*$/;
 
 // Autolink literals. A word shorter than LONG_WORD costs no more than its
 // characters do.
@@ -118,12 +122,17 @@ interface Fence {
   length: number;
 }
 
+interface MarkdownCost {
+  linear: number;
+  quadratic: number;
+}
+
 /**
- * Whether `text` can be formatted as Markdown within the budget. It reads the
- * text once, line by line, and errs toward refusing.
+ * What formatting `text` as Markdown costs, or undefined when that is over the
+ * budget. It reads the text once, line by line, and errs toward refusing.
  */
-export function markdownFitsBudget(text: string): boolean {
-  if (text.length > MAX_MARKDOWN_CHARS) return false;
+function markdownCost(text: string): MarkdownCost | undefined {
+  if (text.length > MAX_MARKDOWN_CHARS) return undefined;
   // A fenced code block's lines are cheap, but only a fence micromark is
   // sure to open counts as one: one at column 0, outside any container, with
   // no raw HTML before it (an HTML block can hold a fence line). Any other
@@ -145,6 +154,8 @@ export function markdownFitsBudget(text: string): boolean {
   let tickRuns = new Set<number>();
   let escapedTicks = 0;
   let longTags = 0;
+  // Cells in the header of the table this paragraph may be.
+  let columns = 0;
   // Lists and footnote definitions that may still be open. A list takes two
   // columns of indentation or more, but one indent of four columns continues
   // every open footnote definition, so those nest without getting deeper.
@@ -156,7 +167,7 @@ export function markdownFitsBudget(text: string): boolean {
       paragraphChars *
         (CODE_SCAN_COST * (tickRuns.size + escapedTicks) +
           TAG_SCAN_COST * longTags);
-    openWords = paragraphChars = escapedTicks = longTags = 0;
+    openWords = paragraphChars = escapedTicks = longTags = columns = 0;
     tickRuns = new Set();
     bracketOpen = false;
   };
@@ -196,7 +207,7 @@ export function markdownFitsBudget(text: string): boolean {
     let markers = 0;
     let footnotes = 0;
     for (let m = CONTAINER_MARKER.exec(content); m;) {
-      if (++markers > MAX_CONTAINER_MARKERS) return false;
+      if (++markers > MAX_CONTAINER_MARKERS) return undefined;
       content = content.slice(m[0].length);
       if (m[1]) footnotes++;
       else if (!footnotes) rest = content;
@@ -240,6 +251,7 @@ export function markdownFitsBudget(text: string): boolean {
     for (const [run] of rest.matchAll(TICK_RUN)) tickRuns.add(run.length);
     linear += MARK_COST * count(rest, LINK);
     quadratic += autolinkCost(rest);
+    let cells = 1;
     let openFrom = bracketOpen ? 0 : rest.length;
     for (let i = 0; i < rest.length; i++) {
       switch (rest.charCodeAt(i)) {
@@ -277,16 +289,23 @@ export function markdownFitsBudget(text: string): boolean {
           if (TAG_NAME_START.test(rest.charAt(i + 1))) htmlTags++;
           linear += MARK_COST;
           break;
+        case 0x7c: // |
+          cells++;
+          linear += MARK_COST;
+          break;
         case 0x26: // &
         case 0x28: // (
         case 0x29: // )
         case 0x3e: // >
         case 0x5c: // \
         case 0x60: // `
-        case 0x7c: // |
           linear += MARK_COST;
           break;
       }
+    }
+    linear += PADDED_CELL_COST * Math.max(0, columns - cells);
+    if (blockLines > 1 && DELIMITER_ROW.test(rest)) {
+      columns = Math.max(columns, cells);
     }
     openWords += count(rest.slice(openFrom), WORD_START);
     if (
@@ -294,11 +313,49 @@ export function markdownFitsBudget(text: string): boolean {
       quadratic > MAX_QUADRATIC_COST ||
       htmlTags > MAX_HTML_TAGS
     ) {
-      return false;
+      return undefined;
     }
   }
   endBlock();
-  return linear <= MAX_LINEAR_COST && quadratic <= MAX_QUADRATIC_COST;
+  return linear <= MAX_LINEAR_COST && quadratic <= MAX_QUADRATIC_COST
+    ? { linear, quadratic }
+    : undefined;
+}
+
+/** Whether `text` can be formatted as Markdown within the budget. */
+export function markdownFitsBudget(text: string): boolean {
+  return markdownCost(text) !== undefined;
+}
+
+// A streaming block is formatted part by part, each part once, so its parts
+// may cost more together than one chunk may: a typical answer as long as the
+// transcript keeps (100,000 characters) costs about 2.3 budgets.
+const STREAMING_BUDGETS = 3;
+// What a part costs besides its text: a component and a parser run of its own.
+const PART_COST = 60;
+
+/**
+ * How many of a streaming block's parts, from the first, to format: every part
+ * up to the one that takes them past STREAMING_BUDGETS. Only the parts before
+ * it decide whether a part is formatted, and those are complete, so a part
+ * that is formatted stays so as it and the parts after it grow.
+ */
+export function partsWithinBudget(parts: readonly string[]): number {
+  let linear = 0;
+  let quadratic = 0;
+  for (let i = 0; i < parts.length - 1; i++) {
+    // A part over its own budget is plain text, which costs next to nothing.
+    const cost = markdownCost(parts[i]);
+    linear += PART_COST + (cost?.linear ?? 0);
+    quadratic += cost?.quadratic ?? 0;
+    if (
+      linear > STREAMING_BUDGETS * MAX_LINEAR_COST ||
+      quadratic > STREAMING_BUDGETS * MAX_QUADRATIC_COST
+    ) {
+      return i + 1;
+    }
+  }
+  return parts.length;
 }
 
 /** Deepest mdast tree the renderer turns into elements (to-hast recurses). */

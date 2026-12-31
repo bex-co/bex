@@ -23,6 +23,7 @@ import {
   htmlTreeFitsBudget,
   markdownFitsBudget,
   markdownTreeFitsBudget,
+  partsWithinBudget,
   rawHtmlFitsBudget,
 } from "@/common/lib/markdown-budget";
 import { ExternalLink } from "lucide-react";
@@ -471,11 +472,14 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
 }: MarkdownRendererProps) {
   const parts = streaming ? streamingBlocks(content) : [content];
   const last = parts.length - 1;
+  const formatted = partsWithinBudget(parts);
+  // Each part ends with its line break; the blank line after it is put back.
+  const rest = parts.slice(formatted).join("\n");
   return (
     <div
       className={`prose prose-sm dark:prose-invert max-w-full overflow-x-auto break-words ${className ?? ""}`}
     >
-      {parts.map((part, index) => (
+      {parts.slice(0, formatted).map((part, index) => (
         <PlainOnError key={index} text={part}>
           <MarkdownChunk
             content={part}
@@ -485,6 +489,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           />
         </PlainOnError>
       ))}
+      {rest && <PlainText text={rest} />}
     </div>
   );
 });

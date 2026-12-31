@@ -10,6 +10,7 @@ import {
   MAX_TREE_NODES,
   markdownFitsBudget,
   markdownTreeFitsBudget,
+  partsWithinBudget,
   rawHtmlFitsBudget,
 } from "../markdown-budget";
 
@@ -270,6 +271,91 @@ describe("markdownFitsBudget", () => {
     expect(markdownFitsBudget("~~~\r\ncode\r\n~~~\r\n" + pathological)).toBe(
       false,
     );
+  });
+});
+
+// A table whose header has `columns` cells and whose rows have `cells`.
+const tableText = (columns: number, rows: number, cells: number) =>
+  "|a".repeat(columns) +
+  "\n" +
+  "|-".repeat(columns) +
+  "\n" +
+  ("|a".repeat(cells) + "\n").repeat(rows);
+
+describe("a table's padded cells", () => {
+  it.each([
+    ["at the margin", ""],
+    ["under a paragraph", "a\n"],
+  ])("count toward the budget: a table %s", (_name, head) => {
+    // The same rows, but the wide header pads each of them.
+    expect(markdownFitsBudget(head + tableText(100, 200, 1))).toBe(false);
+    expect(markdownFitsBudget(head + tableText(1, 200, 1))).toBe(true);
+  });
+
+  it("count in a quote and in a list item", () => {
+    const [header, delimiters, ...rows] = tableText(100, 200, 1).split("\n");
+    const quoted = [header, delimiters, ...rows].map((line) => `> ${line}`);
+    expect(markdownFitsBudget(quoted.join("\n"))).toBe(false);
+    const item = [`- ${header}`, `  ${delimiters}`];
+    expect(
+      markdownFitsBudget([...item, ...rows.map((r) => `  ${r}`)].join("\n")),
+    ).toBe(false);
+  });
+
+  it("are none in full rows, nor in what follows the table", () => {
+    const full = tableText(8, 200, 8);
+    expect(markdownFitsBudget(full)).toBe(true);
+    const wide = tableText(100, 1, 100);
+    expect(markdownFitsBudget(wide + "\n" + "a\n".repeat(200))).toBe(true);
+    expect(markdownFitsBudget(wide + "- a\n" + "- b\n".repeat(200))).toBe(true);
+  });
+});
+
+describe("partsWithinBudget", () => {
+  const heavy = tableText(8, 330, 8);
+
+  it("formats a single part, whatever it costs", () => {
+    expect(partsWithinBudget(["a"])).toBe(1);
+    expect(partsWithinBudget([pathological])).toBe(1);
+  });
+
+  it("formats every part of a dense 60,000-character answer", () => {
+    // A list or a quote keeps a block from being split at all.
+    const message = agentMessage
+      .split("\n\n")
+      .filter((part) => !/^[->]/.test(part))
+      .join("\n\n");
+    const parts = repeat(message, 60_000).split(/(?<=\n)\n/);
+    expect(parts.length).toBeGreaterThan(500);
+    expect(partsWithinBudget(parts)).toBe(parts.length);
+  });
+
+  it("stops after the part that takes them past the budget", () => {
+    const parts = Array.from({ length: 20 }, () => heavy);
+    const formatted = partsWithinBudget(parts);
+    expect(formatted).toBeGreaterThan(1);
+    expect(formatted).toBeLessThan(6);
+  });
+
+  it("gives a part the same answer whatever it and later parts grow to", () => {
+    const parts = Array.from({ length: 8 }, () => heavy);
+    const formatted = partsWithinBudget(parts);
+    for (let count = 1; count <= parts.length; count++) {
+      for (const last of ["", "a", heavy, pathological]) {
+        const seen = [...parts.slice(0, count - 1), last];
+        expect(partsWithinBudget(seen)).toBe(Math.min(count, formatted));
+      }
+    }
+  });
+
+  it("charges little for a part that is plain text anyway", () => {
+    const parts = Array.from({ length: 50 }, () => pathological);
+    expect(partsWithinBudget([...parts, "a"])).toBe(51);
+  });
+
+  it("charges for the parts themselves, however short", () => {
+    const parts = Array.from({ length: 30_000 }, () => "a\n");
+    expect(partsWithinBudget(parts)).toBeLessThan(5_000);
   });
 });
 
