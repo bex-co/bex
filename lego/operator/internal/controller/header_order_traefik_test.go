@@ -500,7 +500,12 @@ type h2Conn struct {
 // HTTP/2 and sent nothing of it.
 func h2DialRaw(t *testing.T, tlsBase string) net.Conn {
 	t.Helper()
-	conn, err := tls.Dial("tcp", strings.TrimPrefix(tlsBase, "https://"),
+	return h2DialRawWith(t, &net.Dialer{}, tlsBase)
+}
+
+func h2DialRawWith(t *testing.T, dialer *net.Dialer, tlsBase string) net.Conn {
+	t.Helper()
+	conn, err := tls.DialWithDialer(dialer, "tcp", strings.TrimPrefix(tlsBase, "https://"),
 		&tls.Config{InsecureSkipVerify: true, ServerName: "probe.onbex.co", NextProtos: []string{"h2"}})
 	if err != nil {
 		t.Fatal(err)
@@ -516,7 +521,12 @@ func h2DialRaw(t *testing.T, tlsBase string) net.Conn {
 // preface and settings written.
 func h2Dial(t *testing.T, tlsBase string) h2Conn {
 	t.Helper()
-	conn := h2DialRaw(t, tlsBase)
+	return h2DialWith(t, &net.Dialer{}, tlsBase)
+}
+
+func h2DialWith(t *testing.T, dialer *net.Dialer, tlsBase string) h2Conn {
+	t.Helper()
+	conn := h2DialRawWith(t, dialer, tlsBase)
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	fr := http2.NewFramer(conn, conn)
 	fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)

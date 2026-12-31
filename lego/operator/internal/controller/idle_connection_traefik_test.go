@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -385,17 +386,27 @@ func TestClientThatDoesNotReadOnTheDeployedTraefik(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := net.JoinHostPort(strings.TrimSpace(string(ip)), "8443")
+	// small's sockets hold little that is not read. The buffer is set before a
+	// socket connects: a window it has offered is not taken back, and macOS
+	// offers 128 KiB, which the slow reader needs longer than wait to read before
+	// it takes any more.
+	small := &net.Dialer{Control: func(_, _ string, raw syscall.RawConn) error {
+		var err error
+		if ctlErr := raw.Control(func(fd uintptr) {
+			err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 16<<10)
+		}); ctlErr != nil {
+			return ctlErr
+		}
+		return err
+	}}
 	// ask requests path on an HTTP/2 connection with windows wider than the
-	// answer, and returns its socket, which holds little that is not read.
+	// answer, and returns its socket.
 	ask := func(t *testing.T, path string) net.Conn {
 		t.Helper()
-		c := h2Dial(t, "https://"+addr)
+		c := h2DialWith(t, small, "https://"+addr)
 		t.Cleanup(func() { _ = c.conn.Close() })
 		_ = c.conn.SetDeadline(time.Now().Add(time.Minute))
 		socket := c.conn.(*tls.Conn).NetConn()
-		if err := socket.(*net.TCPConn).SetReadBuffer(16 << 10); err != nil {
-			t.Fatal(err)
-		}
 		c.setWindow(t, 1<<30)
 		if err := c.fr.WriteWindowUpdate(0, 1<<30); err != nil {
 			t.Fatal(err)
