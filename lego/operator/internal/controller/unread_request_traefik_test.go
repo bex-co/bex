@@ -83,7 +83,8 @@ const (
 // A field a request's Connection names reaches the app (testConnection). The
 // bex.55 build fails those rows. The host a request names is read as
 // Cloudflare reads it (testHost). The bex.56 build fails those rows. A line's
-// target is read before its version. The bex.67 build fails those rows.
+// target is read before its version. The bex.67 build fails those rows. A line
+// the front refuses is answered as it ends. The bex.68 build fails those rows.
 // Opt-in: needs Docker.
 func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -184,6 +185,22 @@ func (e *unreadEdge) testPages(t *testing.T) {
 		{unreadRequest("GET foo HTTP/2.0"), "400 Bad Request", badRequestPage, false},
 		{unreadRequest("get / HTTP/9"), "400 Bad Request", badRequestPage, false},
 		{unreadRequest("GET http://a_b/ HTTP/1.1"), "400 Bad Request", badRequestPage, false},
+		// It answers what it refuses as the line ends, or at the byte that has
+		// it refuse a method, a host or a version, with the header still to
+		// come (w8-routine/592).
+		{"GET foo HTTP/1.1\r\n", "400 Bad Request", badRequestPage, false},
+		{"GET /%zz HTTP/1.1\r\n", "400 Bad Request", badRequestPage, false},
+		{"GET /a%00b HTTP/1.1\r\n", "400 Bad Request", badRequestPage, false},
+		{"get / HTTP/1.1\r\n", "400 Bad Request", badRequestPage, false},
+		{"HEAD /%zz HTTP/1.1\r\n", "400 Bad Request", badRequestPage, true},
+		{"GET / HTTP/1.1\r\nHost: a,b\r\n", "400 Bad Request", badRequestPage, false},
+		{"GET / HTTP/1.1\r\nX-V: \x00", "400 Bad Request", badRequestPage, false},
+		{"g", "400 Bad Request", badRequestPage, false},
+		{"GET http://a_", "400 Bad Request", badRequestPage, false},
+		{"GET / HTTP/2", "505 HTTP Version Not Supported", versionPage, false},
+		// An unknown transfer coding comes after a header with no Host and TRACE.
+		{"GET / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n", "400 Bad Request", badRequestPage, false},
+		{unreadRequest("TRACE / HTTP/1.1", "Transfer-Encoding: gzip"), "405 Method Not Allowed", notAllowedPage, false},
 	} {
 		want := row.page
 		if row.head {
@@ -330,6 +347,7 @@ func (e *unreadEdge) testUnreadBody(t *testing.T) {
 		{"a target Go cannot parse", unreadRequest("POST /%zz HTTP/1.1", "Content-Length: 3") + "a", false},
 		{"a method Cloudflare cannot read", unreadRequest("get / HTTP/1.1", "Content-Length: 3") + "a", false},
 		{"TRACE", unreadRequest("TRACE / HTTP/1.1", "Content-Length: 3") + "a", true},
+		{"an unknown transfer coding", unreadRequest("POST / HTTP/1.1", "Transfer-Encoding: gzip", "Content-Length: 3") + "a", true},
 	} {
 		want := map[bool]string{false: "at once", true: "after nginx's five-second linger"}[row.lingers]
 		for _, l := range e.listeners {

@@ -833,7 +833,27 @@ Brackets that hold no address (`http://[a]/`) are a host the edge does not serve
 
 **bex answers** these rows as Render's hosts do since the build's `bex.68` index, whose patch `0052` reads a target as the front does before it looks at the version ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/589](../../.pm/w8-routine/done/589.md)). `TestUnreadRequestsOnTheDeployedTraefik` pins them, and `bex.67` fails them. **Walked on production** on 2026-12-30 (pinned in `e7eb81e033`) on a disposable web service of the same image beside `go-httpbin.onrender.com`: of 1,182 lines, all but 21 with no version, 569 read as Render's at 22:51 UTC on `bex.67` and every one at 23:14 UTC on `bex.68`, and so did the rows above with a version.
 
-What still differs is [w8-routine/592](../../.pm/w8-routine/592.md)'s: the front answers what it refuses at the end of that line, where bex waits for the end of the header.
+### When the front answers (w8-routine/592)
+
+**Captured:** 2026-12-31 00:09–00:27 UTC on `go-httpbin.onrender.com`, about 2,500 requests by hand over TLS, on port 80 and as plain HTTP to port 443, most of them sent up to a point and the rest 2 seconds later. The front answers what it refuses as it reads it, and closes the connection.
+
+| What came | Render's answer |
+| --- | --- |
+| a byte that no method, scheme, host or port may hold (`g`, `GET foo` and a space, `GET *`, `GET http:x`, `GET http://a_`, `GET http://a:x`), one that makes the version none or past 1 (`GET / Hx`, `HTTP/0`, `HTTP/2`), a NUL, or a CR no line feed follows, in the request line or in a field | the `400` page, or the `505`, at that byte, the line not ended |
+| the end of a line whose path the front refuses (`/%zz`, `/a%00`, `/../`), or whose host is none (`http://a..b/`), and of a `Host` it refuses (`a,b`, `a..b`, `:443`, an empty one), after a good one too | the `400` page at the line's end |
+| a second line of a field it reads once | the `400` page as that line ends |
+| no `Host` with HTTP/1.1; then a `Content-Length` that is no length, one with a control byte too; then `TRACE`; then a transfer coding it does not know, one with a control byte too | the `400` page, the `400` page, the `405` and the `501`, in that order, once the header has ended |
+| what the front reads: a control byte or a space in the query, `/%e`, `PURGE`, `FOO`, a host with a port that is none | nothing until the header has ended |
+
+The client of a request refused so that is still sending reads the page and then the end of the connection: 573 of 573 tries over TLS and on port 80, with 1 KB to 1 MB behind the line. On port 80 some of them read the end as a reset. After its `501` the front waits up to 5 seconds for a declared body, as after `TRACE`'s `405`.
+
+CRs ahead of a request line are skipped, and so are CRs repeated at the end of a field line: `X-A: a\r\r\n` reaches the app as `a`. Two CRs at the end of the request line or of the header get the `400` page.
+
+On port 80 an absolute-form target whose brackets are empty (`http://[]/a`, with a port or none) gets the `403` of a port that is none, with its 57 bytes, ahead of `PURGE`'s `400`, where `http://[a]/a` gets error `1003`.
+
+**bex answered** all but a second `Content-Length` and a NUL once the header had ended, or its 15 seconds had passed; the `501` ahead of a header with no `Host`, a `Content-Length` that is no length and `TRACE`, and at once where the coding or the length held a control byte; and `http://[]/a` with error `1003`. It closed the connection after the `501` at once, and gave a CR ahead of a line, or repeated at a field line's end, the `400` page.
+
+**bex answers** these rows as Render's hosts do since the build's `bex.69` index, whose patch `0053` answers a line it refuses as it reads it ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/592](../../.pm/w8-routine/592.md)). `TestUnreadRequestsOnTheDeployedTraefik` pins them, and `bex.68` fails them. A NUL more than 4 KiB into a field's line is answered as the line ends, the size of the server's buffer. A path that climbs above the root and `CONNECT`'s authority still wait for the header's end ([w8-routine/498](../../.pm/w8-routine/blocked/498.md)).
 
 ### A control byte over HTTP/2 (w8-routine/566)
 

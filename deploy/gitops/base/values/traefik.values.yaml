@@ -315,14 +315,16 @@ image:
   # host no route takes reads what any other path of it does (w8-routine/584),
   # and a target with a fragment (/a#b) is served without it, and one with a
   # byte past ASCII refused (w8-routine/587), and a request line's target is
-  # read before its version, one with no version too (w8-routine/589)
+  # read before its version, one with no version too (w8-routine/589), and a
+  # request line or a Host the edge refuses answered as that line ends
+  # (w8-routine/592)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.68-56c95d398ede. The chart uses the version before
+  # traefik-3.7.17-bex.69-21b67782a015. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:d24d2f23c342aead715cc90c11f77ab022c06ccf9be2a0fb3322d73f12198ce0
+  tag: v3.7.17@sha256:ab57b0076db1ec3c1a152ecdd7cdf8766fe7270e53a007d2810479a7ae779a3a
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
