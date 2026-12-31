@@ -47,12 +47,12 @@ This sweep indexed 10,059 public repositories with a `render.yaml` through GitHu
 | --- | --- |
 | `postgresMajorVersion: 16`, unquoted | `viniciusadrian1/deliveryhub`: in the three hours after its first version the owner changed the file three times to get past other refusals (a retired database plan, then the plans, then a pre-deploy command on Free), with the unquoted `16` in every version. `db4564b0` was committed 2026-05-14 03:55:33Z, and `main - deliveryhub-postgres` was deployed at 03:56:35Z. `uufkkgkg-netizen/project@c491906f`: `15`, `main - femcare-prod-db`, 2026-06-11. `dulanitrading-web/patientplex-ai@4f7e341a`: `16`, `patientplex-staging-web-47h0`, 2026-12-06, the morning after the file last changed (one service only, so weaker). |
 | an env group with only a `name` | `chandan-droid/ITEA_Dept-Portal@d9e56af0`: three services take the group with `fromGroup`. `idp-service-gdqr` and `itea-dept-portal-frontend-gdqr` were deployed 2026-07-21 07:05:45Z and :46Z, four minutes after the commit. |
-| `prefix` and `suffix` in `fromService` | a public repository, not named here because its file also holds a mail password. The owner's commits before it read "remove disk section and static site region" and "Remove plan property from static site service", so Render refused those and then took the file with three `prefix` and one `suffix`. It created both services twice more under suffixes (`-ejpd`, `-hiln`), 2026-08-23. |
+| `prefix` and `suffix` in `fromService` | a public repository, not named or described here because its file also holds a credential. Render refused earlier versions of the file for settings bex refuses too, then took a version with both keys, and later created its services again under suffixed names. |
 | `transform` on an `envVars` entry, and `buildCommand: ''` with `startCommand: ''` on Docker | `pramod213/pramod-portfolio@a37f7ada`: `portfolio-frontend-os06` and `portfolio-backend-os06`, 2026-09-26 18:51:08Z and :09Z. |
 
-**Render ignores the unknown keys.** In both repositories the owner later replaced the reference with the full URL as a literal ("use explicit production backend URL for Vite build"), which a working `prefix` or `transform` would have made needless. No record shows the value itself.
+**Render ignores the unknown keys.** In both repositories the owner later replaced the reference with the full URL as a literal, which a working `prefix` or `transform` would have made needless. No record shows the value itself.
 
-**What the same records confirm bex already does as Render:** `plan` and `region` on a static site are refused (the commit messages above, and `render-examples/vibe-code-demo-apps@29095990e1`).
+**What the same records confirm bex already does as Render:** `plan` and `region` on a static site are refused (`render-examples/vibe-code-demo-apps@29095990e1`).
 
 ## Source + Goal linkage
 
