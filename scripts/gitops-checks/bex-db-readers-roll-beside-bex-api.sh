@@ -26,3 +26,22 @@ else
     }
   done <<<"$readers"
 fi
+
+# In production only bex-api connects as the database's owner. Every other
+# program has a login of its own (docs/runbooks/control-plane-db-logins.md), and
+# a Secret that is missing must stop its new pod, not start it with none.
+secret_env() { # secret_env SELECT: <kind>/<name> of each workload with such a secretKeyRef or secretRef
+  yq -N 'select(.spec.template.spec.containers) |
+    select([.spec.template.spec | (.containers[], .initContainers[]) | (.env[].valueFrom.secretKeyRef, .envFrom[].secretRef) | select('"$1"')] | length > 0) |
+    .kind + "/" + .metadata.name' "$(gitops_render bex-operator-prod)"
+}
+owners="$(secret_env '.name == "bex-db-app"')"
+[ "$owners" = "Deployment/bex-api" ] || {
+  echo "FAIL: in config/prod, what connects to bex-db as its owner (Secret bex-db-app) is '$owners', want bex-api alone. Give the program a login: docs/runbooks/control-plane-db-logins.md" >&2
+  fail=1
+}
+optional="$(secret_env '(.name | test("^bex-db-")) and .name != "bex-db-app" and .optional == true')"
+[ -z "$optional" ] || {
+  echo "FAIL: in config/prod, the bex-db login of $optional is optional: without its Secret the pod would start with no database" >&2
+  fail=1
+}

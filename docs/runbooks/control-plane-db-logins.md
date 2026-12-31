@@ -8,7 +8,7 @@ bex-api owns the control plane's database, `bex-db`, and connects with the Secre
 | `bex-s3gw` ([ADR112](../ADR112-object-storage.md)) | `bex_s3gw` | `bex-db-s3gw` | [`s3gw.sql`](../../lego/backend/internal/dbrole/s3gw.sql) |
 | `bex-log-forwarder` ([ADR129](../ADR129-telemetry-streams.md)) | `bex_log_forwarder` | `bex-db-log-forwarder` | [`log-forwarder.sql`](../../lego/backend/internal/dbrole/log-forwarder.sql) |
 
-The SSH gateway always connects with its own. In `lego/operator/config/s3gw` and `lego/operator/config/logforwarder` the other two connect with `bex-db-app`, so an install works without the steps below.
+The SSH gateway always connects with its own. In `lego/operator/config/s3gw` and `lego/operator/config/logforwarder` the other two connect with `bex-db-app`, so an install works without the steps below. Production (`lego/operator/config/prod`) gives both their own, and `scripts/gitops-checks/bex-db-readers-roll-beside-bex-api.sh` holds that bex-api alone connects as the owner there.
 
 ## Turn a login on
 

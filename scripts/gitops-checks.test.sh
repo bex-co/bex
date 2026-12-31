@@ -71,6 +71,11 @@ for name in bex-ssh-gateway bex-log-forwarder; do
     "del(select(.kind == \"Deployment\" and .metadata.name == \"$name\") | $wave)"
 done
 refuses $readers "so this check looks at nothing" "del($api)"
+for name in bex-s3gw bex-log-forwarder; do
+  login="select(.kind == \"Deployment\" and .metadata.name == \"$name\") | .spec.template.spec.containers[].env[] | select(.name == \"BEX_CP_DB_URI\") | .valueFrom.secretKeyRef"
+  refuses $readers "want bex-api alone" "($login | .name) = \"bex-db-app\""
+  refuses $readers "the bex-db login of Deployment/$name is optional" "($login | .optional) = true"
+done
 credentials=operator-credentials-keep-sessions-apart
 # grant ROLE GROUP RESOURCE VERB: the yq edit that adds the grant to the ClusterRole.
 grant() {

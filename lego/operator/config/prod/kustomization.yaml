@@ -302,6 +302,55 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 2
+  # The S3 gateway and the log forwarder connect to bex-db with logins of their
+  # own, which hold what each program needs (lego/backend/internal/dbrole). Not
+  # optional: without its Secret a new pod does not start, rather than run with
+  # another login. To go back, remove these two patches
+  # (docs/runbooks/control-plane-db-logins.md).
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: bex-s3gw
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: bex-s3gw
+      spec:
+        template:
+          spec:
+            containers:
+              - name: s3gw
+                env:
+                  - name: BEX_CP_DB_URI
+                    valueFrom:
+                      secretKeyRef:
+                        name: bex-db-s3gw
+                        key: uri
+                        optional: false
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: bex-log-forwarder
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: bex-log-forwarder
+      spec:
+        template:
+          spec:
+            containers:
+              - name: log-forwarder
+                env:
+                  - name: BEX_CP_DB_URI
+                    valueFrom:
+                      secretKeyRef:
+                        name: bex-db-log-forwarder
+                        key: uri
+                        optional: false
   - target:
       group: apps
       version: v1
