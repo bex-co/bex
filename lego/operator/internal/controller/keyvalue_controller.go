@@ -1103,13 +1103,19 @@ func valkeyReadinessProbe() *corev1.Probe {
 	}
 }
 
+// forgetDeletedKeyValue drops the series of the store key that err says is
+// gone, and returns any other failure to read it.
+func forgetDeletedKeyValue(key client.ObjectKey, err error) error {
+	if apierrors.IsNotFound(err) {
+		forgetServedCertificateFailures(key)
+	}
+	return client.IgnoreNotFound(err)
+}
+
 func (r *KeyValueReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var kv appv1alpha1.KeyValue
 	if err := r.Get(ctx, req.NamespacedName, &kv); err != nil {
-		if apierrors.IsNotFound(err) {
-			forgetServedCertificateFailures(req.NamespacedName)
-		}
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		return ctrl.Result{}, forgetDeletedKeyValue(req.NamespacedName, err)
 	}
 	if !kv.DeletionTimestamp.IsZero() {
 		return r.handleKeyValueDeletion(ctx, &kv)
