@@ -23,12 +23,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"filippo.io/age"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 // Every snapshot is encrypted with a file key of its own, which age wraps for
@@ -66,7 +68,7 @@ func (s Store) Header(ctx context.Context, key string) ([]byte, error) {
 		Key:    aws.String(s.join(key)),
 		Range:  aws.String(fmt.Sprintf("bytes=0-%d", maxHeaderSize-1)),
 	})
-	if _, missing := errors.AsType[*types.NoSuchKey](err); missing {
+	if _, missing := errors.AsType[*types.NoSuchKey](err); missing || s.hidesAbsent(ctx, key, err) {
 		return nil, fmt.Errorf("%w at %s", ErrNoSnapshot, key)
 	}
 	if err != nil {
@@ -83,6 +85,19 @@ func (s Store) Header(ctx context.Context, key string) ([]byte, error) {
 		return nil, fmt.Errorf("%w at %s: %w", ErrNoSnapshot, key, err)
 	}
 	return header, nil
+}
+
+// hidesAbsent reports whether err, the refusal of a read of key, stands for an
+// object that is not there. S3 says so only to a key that may list the whole
+// bucket, and a workspace's own key may list its own prefix alone, so the
+// object is looked for there. A store that refuses the listing too, as it does
+// a key it does not know yet, has not said anything about the object.
+func (s Store) hidesAbsent(ctx context.Context, key string, err error) bool {
+	if refusal, ok := errors.AsType[smithy.APIError](err); !ok || refusal.ErrorCode() != "AccessDenied" {
+		return false
+	}
+	found, err := s.List(ctx, key)
+	return err == nil && !slices.ContainsFunc(found, func(o Object) bool { return o.Key == key })
 }
 
 // OpenHeader returns the file key a snapshot's header holds, opened with

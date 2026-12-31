@@ -19,6 +19,7 @@ package controller
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -53,8 +54,12 @@ type snapshotBucket struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	reads   []string
-	// allows, when set, is the store's policy: whether accessKey may read key.
+	// allows, when set, is the store's policy: whether accessKey may read key,
+	// or list what starts with it.
 	allows func(accessKey, key string) bool
+	// hidesAbsent is what S3 does for a key that may not list the whole bucket:
+	// it refuses the read of an object that is not there.
+	hidesAbsent bool
 }
 
 var signedAccessKey = regexp.MustCompile(`Credential=([^/]+)/`)
@@ -69,13 +74,27 @@ func newSnapshotBucket(tb testing.TB) *snapshotBucket {
 	b.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		listing := r.URL.Query().Has("list-type")
 		key := strings.TrimPrefix(r.URL.Path, "/snapshots/disks/")
-		b.reads = append(b.reads, key)
+		if listing {
+			key = strings.TrimPrefix(r.URL.Query().Get("prefix"), "disks/")
+		} else {
+			b.reads = append(b.reads, key)
+		}
 		signed := signedAccessKey.FindStringSubmatch(r.Header.Get("Authorization"))
 		body, ok := b.objects[key]
 		switch {
-		case r.Method != http.MethodGet || len(signed) != 2 || (b.allows != nil && !b.allows(signed[1], key)):
+		case r.Method != http.MethodGet || len(signed) != 2 || (b.allows != nil && !b.allows(signed[1], key)),
+			!listing && !ok && b.hidesAbsent:
 			http.Error(w, "<Error><Code>AccessDenied</Code></Error>", http.StatusForbidden)
+		case listing:
+			_, _ = fmt.Fprint(w, "<ListBucketResult>")
+			for stored := range b.objects {
+				if strings.HasPrefix(stored, key) {
+					_, _ = fmt.Fprintf(w, "<Contents><Key>disks/%s</Key></Contents>", stored)
+				}
+			}
+			_, _ = fmt.Fprint(w, "</ListBucketResult>")
 		case !ok:
 			http.Error(w, "<Error><Code>NoSuchKey</Code></Error>", http.StatusNotFound)
 		default:
@@ -112,6 +131,12 @@ func (b *snapshotBucket) putAt(tb testing.TB, key string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.objects[key] = archive.Bytes()
+}
+
+func (b *snapshotBucket) remove(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.objects, key)
 }
 
 // fileKey is what a restore Job of the snapshot at key has to be given.
@@ -555,6 +580,27 @@ func TestDiskRestoreAsksTheStoreAgain(t *testing.T) {
 	f.bucket.allows = nil
 	if f.pass() || !f.app.DiskRestoreRefused() {
 		t.Fatal("a snapshot that is not there is asked for again")
+	}
+}
+
+// A workspace's own key is not told that an object is gone, only refused it. A
+// snapshot that retention took is still refused at once, whether it went before
+// the service was stopped or after.
+func TestDiskRestoreOfAPrunedSnapshotIsNotRetried(t *testing.T) {
+	for name, stopped := range map[string]bool{"before the stop": false, "after the stop": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newDiskKeyFixture(t)
+			f.bucket.hidesAbsent = true
+			key := f.bucket.put(t, backupTestWorkspace, "web")
+			f.ask(key, time.Now().UTC().Format(time.RFC3339))
+			if stopped && (!f.pass() || f.replicas() != 0) {
+				t.Fatal("the restore did not stop the service")
+			}
+			f.bucket.remove(key)
+			if f.pass() || !f.app.DiskRestoreRefused() || f.restoreJob() != nil {
+				t.Fatalf("a snapshot that is gone was not refused at once: %v", f.app.Annotations)
+			}
+		})
 	}
 }
 

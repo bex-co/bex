@@ -18,6 +18,8 @@ package disksnapshot
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -69,6 +71,45 @@ func TestHeaderReadsTheStartOfTheSnapshot(t *testing.T) {
 			}
 			if !bytes.Equal(fileKey, fileKeyOf(t, archive.Bytes(), identity)) {
 				t.Fatal("the stored header gave another file key")
+			}
+		})
+	}
+}
+
+// A key that may list one prefix alone reads "access denied" for an object that
+// is not there, and for one it may not read. The listing tells them apart.
+func TestHeaderLooksForASnapshotItIsRefused(t *testing.T) {
+	const key = "tea-1/app/a.tar.gz.age"
+	for name, tc := range map[string]struct {
+		listed []string // nil: the listing is refused too
+		gone   bool
+	}{
+		"gone":                         {listed: []string{}, gone: true},
+		"gone, beside a longer name":   {listed: []string{key + SnapshotSuffix}, gone: true},
+		"there, but not to be read":    {listed: []string{key}},
+		"by a store that says nothing": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !r.URL.Query().Has("list-type") || tc.listed == nil {
+					http.Error(w, "<Error><Code>AccessDenied</Code></Error>", http.StatusForbidden)
+					return
+				}
+				if prefix := r.URL.Query().Get("prefix"); prefix != "disks/"+key {
+					t.Errorf("listed %q", prefix)
+				}
+				_, _ = fmt.Fprint(w, "<ListBucketResult>")
+				for _, object := range tc.listed {
+					_, _ = fmt.Fprintf(w, "<Contents><Key>disks/%s</Key></Contents>", object)
+				}
+				_, _ = fmt.Fprint(w, "</ListBucketResult>")
+			}))
+			defer server.Close()
+			store := Store{Endpoint: server.URL, Bucket: "bucket", Prefix: "disks",
+				Credentials: credentials.NewStaticCredentialsProvider("store-key", "store-secret", "")}
+			_, err := store.Header(t.Context(), key)
+			if err == nil || errors.Is(err, ErrNoSnapshot) != tc.gone {
+				t.Fatalf("Header = %v, want no snapshot: %v", err, tc.gone)
 			}
 		})
 	}
