@@ -180,9 +180,9 @@ restore_gunzip_checked() {
 # restore_prefer_reader_credential <store> — when a per-store reader credential
 # is present (BEX_BACKUP_READER_<STORE>_ACCESS_KEY_ID/_SECRET_ACCESS_KEY, recorded
 # in .env by scripts/backup-s3-credentials.sh, ADR050 §3), use it for object-store
-# reads instead of the shared TF_STATE_* key. Unset ⇒ no-op (TF_STATE
-# fallback, byte-identical to pre-ADR050). The writer credential is never used
-# for restore.
+# reads instead of the shared TF_STATE_* key. Unset ⇒ the credential stays, and a
+# TF_STATE_* one is named, since a bucket that keeps it to the state answers a
+# bare AccessDenied. The writer credential is never used for restore.
 restore_prefer_reader_credential() {
   local store="$1" up akv skv ak sk
   up="$(printf '%s' "$store" | tr 'a-z-' 'A-Z_')"
@@ -193,6 +193,8 @@ restore_prefer_reader_credential() {
   if [ -n "$ak" ] && [ -n "$sk" ]; then
     export AWS_ACCESS_KEY_ID="$ak"
     export AWS_SECRET_ACCESS_KEY="$sk"
+  elif [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ "$AWS_ACCESS_KEY_ID" = "${TF_STATE_ACCESS_KEY:-}" ]; then
+    echo "warning: $akv or $skv is not set, so the backups are read with TF_STATE_ACCESS_KEY, which production's bucket refuses. scripts/backup-s3-credentials.sh provision-reader $store makes a reader." >&2
   fi
 }
 

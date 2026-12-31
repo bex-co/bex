@@ -168,11 +168,17 @@ restore_prefer_reader_credential keyvalue
 if [ "$AWS_ACCESS_KEY_ID" != reader-access ] || [ "$AWS_SECRET_ACCESS_KEY" != reader-secret ]; then
   fail "per-store reader credential did not override AWS credentials"
 fi
-restore_prefer_reader_credential bex-db  # no env for bex-db ⇒ leaves reader creds untouched
+restore_prefer_reader_credential bex-db 2>"$TMP/error"  # no env for bex-db ⇒ leaves reader creds untouched
 [ "$AWS_ACCESS_KEY_ID" = reader-access ] || fail "absent reader credential must be a no-op"
+[ ! -s "$TMP/error" ] || fail "a credential that is not the state key drew a warning: $(cat "$TMP/error")"
 ok "per-store reader credential overrides the state key; absent one is a no-op"
 unset BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID BEX_BACKUP_READER_KEYVALUE_SECRET_ACCESS_KEY
 export AWS_ACCESS_KEY_ID=fake-access AWS_SECRET_ACCESS_KEY=fake-secret
+restore_prefer_reader_credential keyvalue 2>"$TMP/error"
+[ "$AWS_ACCESS_KEY_ID" = fake-access ] || fail "the state key must stay the fallback"
+grep -q 'BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID.*provision-reader keyvalue' "$TMP/error" || \
+  fail "a restore with the state key does not name the reader it lacks: $(cat "$TMP/error")"
+ok "a restore that falls back to the state key names the missing reader and how to make it"
 
 run_dry() {
   : >"$RESTORE_TEST_CALLS"

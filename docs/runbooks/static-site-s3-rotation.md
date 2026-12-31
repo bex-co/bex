@@ -2,7 +2,7 @@
 
 This runbook rotates the two bucket-scoped static-site identities without putting credential values in Git, shell arguments, logs, or evidence. It assumes `bex-static` already exists and Wasabi's root key is in the gitignored `.env` as `WASABI_ROOT_ACCESS_KEY`/`WASABI_ROOT_SECRET_KEY` (or exported as `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`): every step of `scripts/static-s3-credentials.sh` runs as it. `TF_STATE_*` is not it: that is an IAM user's key, which Wasabi refused `iam:ListPolicies` and `iam:CreatePolicy`, and the script never reads it ([ADR019](../ADR019-infra-credentials.md)). Provider users are `bex-static-reader` and `bex-static-publisher`; Kubernetes consumers are `bex-system/bex-static-read-s3` and `bex-build/bex-static-publish-s3`.
 
-The Terraform-state credential is not a runtime fallback. It remains in out-of-band custody because Terraform and the backup plane still use `bex-tfstate`, but after this migration no static workload mounts its old `static-s3` copy.
+The Terraform-state credential is not a runtime fallback. It remains in out-of-band custody because Terraform keeps its state in `bex-tfstate` with it, but after this migration no static workload mounts its old `static-s3` copy.
 
 ## Add and verify
 

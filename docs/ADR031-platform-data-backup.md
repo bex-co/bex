@@ -281,7 +281,7 @@ scripts/ops/restore-loki.sh --pod monitoring/loki-0   # into a cluster's running
 scripts/ops/restore-loki.sh /tmp/loki-drill           # into a directory, for a throwaway Loki
 ```
 
-It needs the reader's lines in `.env` (or `TF_STATE_*`) and `AGE_BACKUP_PRIVATE_KEY`. It replaces and deletes nothing in the target, so a run that was cut off can be run again. It names every object it could not restore and then exits 1. The step in a rebuild is [control-plane-restore.md § 7](runbooks/control-plane-restore.md#7-logs-put-the-last-30-days-back).
+It needs the reader's lines in `.env` and `AGE_BACKUP_PRIVATE_KEY`. It replaces and deletes nothing in the target, so a run that was cut off can be run again. It names every object it could not restore and then exits 1. The step in a rebuild is [control-plane-restore.md § 7](runbooks/control-plane-restore.md#7-logs-put-the-last-30-days-back).
 
 > **CNPG 1.31+ readiness:** PASS. The active Clusters, ScheduledBackups, on-demand Backup example, and recovery examples use the Barman Cloud plugin. The 2026-07-28 production drill restored tenant and control-plane data at explicit PITR targets, and the 2026-07-31 production drill restored Kratos from its new auth archive. The historical 2026-07-14 drill below used CNPG's former fields; do not copy that record as a current manifest.
 
