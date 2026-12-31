@@ -2,8 +2,8 @@
 # Self-test for scripts/github-repo-security-drift.sh (w3/m365 t004): every way
 # the repository's push-time secret refusal or main's history protection can
 # silently turn off must be reported — secret scanning or push protection
-# disabled, a missing deletion or non-fast-forward rule, a bypass actor — the
-# intended shape must pass, and what a non-admin token cannot read must be said,
+# disabled, a missing deletion or non-fast-forward rule, an owner's review that
+# is recorded as on and is missing or weaker, a bypass actor — the intended shape must pass, and what a non-admin token cannot read must be said,
 # never passed off as checked. Fixtures stand in for the GitHub API.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -23,6 +23,17 @@ fresh() { # a fixture dir holding the intended shape, read with an admin token
   admin_repo enabled enabled >"$dir/repo.json"
   printf '%s' "$both_rules" >"$dir/rules-main.json"
   printf '%s' "$no_bypass" >"$dir/ruleset-7.json"
+  printf '{"enforcement":"disabled"}' >"$dir/main-review.json"
+}
+
+# reviewed [<jq edit of the rule's parameters>] — the shape with the owner's review recorded and on.
+reviewed() {
+  fresh
+  printf '{"enforcement":"active"}' >"$dir/main-review.json"
+  printf '{"errors":[]}' >"$dir/codeowners-errors.json"
+  printf '{"id":9,"name":"main review","bypass_actors":[]}' >"$dir/ruleset-9.json"
+  jq -c --argjson rule '{"type":"pull_request","ruleset_id":9,"parameters":{"require_code_owner_review":true,"dismiss_stale_reviews_on_push":true}}' \
+    '. + [$rule | .parameters |= ('"${1:-.}"')]' <<<"$both_rules" >"$dir/rules-main.json"
 }
 
 # case_run <label> <want-rc> <needle> [<absent needle>] — runs against $dir.
@@ -128,6 +139,42 @@ case_run "a bypass on the only ruleset is drift for both rules" 1 "'non_fast_for
 fresh
 printf 'not json' >"$dir/rules-main.json"
 case_run "garbage read is unusable" 2 "UNUSABLE"
+
+fresh
+case_run "owner's review recorded as off: said, and no drift" 0 "REVIEW: off" "DRIFT"
+
+reviewed
+printf '{"enforcement":"disabled"}' >"$dir/main-review.json"
+case_run "owner's review on before it is recorded: said, and no drift" 0 "does not record it yet" "DRIFT"
+
+reviewed
+case_run "owner's review recorded and on" 0 "pull_request) match" "DRIFT"
+
+reviewed '.require_code_owner_review = false'
+case_run "a pull request without an owner's review is drift" 1 "DRIFT: main does not require an owner's review"
+
+reviewed '.dismiss_stale_reviews_on_push = false'
+case_run "an approval that outlives a later push is drift" 1 "DRIFT: main does not require an owner's review"
+
+reviewed
+printf '%s' "$both_rules" >"$dir/rules-main.json"
+case_run "owner's review removed" 1 "DRIFT: main does not require an owner's review"
+
+reviewed
+printf '{"id":9,"name":"main review","bypass_actors":[{"actor_type":"DeployKey"}]}' >"$dir/ruleset-9.json"
+case_run "a bypass of the owner's review is drift" 1 "'pull_request' rule can be bypassed by main review: DeployKey"
+
+reviewed
+printf '{"errors":[{"line":2,"kind":"Unknown owner"}]}' >"$dir/codeowners-errors.json"
+case_run "a CODEOWNERS line GitHub ignores is drift" 1 "DRIFT: GitHub ignores part of .github/CODEOWNERS: line 2: Unknown owner"
+
+reviewed
+rm "$dir/codeowners-errors.json"
+case_run "unread CODEOWNERS errors are unusable, never a pass" 2 "UNUSABLE"
+
+fresh
+rm "$dir/main-review.json"
+case_run "an unreadable record is unusable" 2 "UNUSABLE"
 
 if [ "$fails" -gt 0 ]; then
   echo "$fails case(s) failed" >&2

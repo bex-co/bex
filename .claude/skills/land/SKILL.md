@@ -3,7 +3,7 @@ name: land
 metadata:
   internal: true
 description: "Commit pending work and push to origin/main, rebasing and resolving conflicts autonomously. Use when the user runs /land ($land in Codex) or asks to land main. Not Claude Code's built-in /ship, which opens a PR."
-allowed-tools: Bash(git status:*), Bash(git pull:*), Bash(git fetch:*), Bash(git diff:*), Bash(git log:*), Bash(git add:*), Bash(git commit:*), Bash(git push:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git rebase:*), Bash(git show:*), Bash(git checkout:*), Bash(git reset:*), Bash(bash scripts/ship-gates.sh:*), Bash(gh run view:*), Bash(gh run rerun:*), Read, Edit, Grep, Glob
+allowed-tools: Bash(git status:*), Bash(git pull:*), Bash(git fetch:*), Bash(git diff:*), Bash(git log:*), Bash(git add:*), Bash(git commit:*), Bash(git push:*), Bash(bash scripts/ops/push-main.sh:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git rebase:*), Bash(git show:*), Bash(git checkout:*), Bash(git reset:*), Bash(bash scripts/ship-gates.sh:*), Bash(gh run view:*), Bash(gh run rerun:*), Read, Edit, Grep, Glob
 ---
 
 # Task: Land the current main branch
@@ -137,16 +137,25 @@ They report main's CI status and gate this push's own code. The code gates run i
 ## Step 6 — Push; on a lost race, pull and push again
 
 ```bash
-git push origin main
+bash scripts/ops/push-main.sh
 ```
+
+It pushes `HEAD` to `main`, and that is all it does while `main` takes direct pushes. When `main` requires a pull request ([runbook](../../../docs/runbooks/main-owner-review.md)), it opens one from a `land/<sha>` branch and pushes again, so your commits still land at once and keep their ids.
 
 A non-fast-forward rejection means `main` moved while the gate ran. Do not run the suites again for it: pull, rerun the gate in the foreground and push, as one loop, until the push goes. Do not force-push to `main`.
 
 ```bash
-git pull --rebase origin main && bash scripts/ship-gates.sh origin/main && git push origin main
+git pull --rebase origin main && bash scripts/ship-gates.sh origin/main && bash scripts/ops/push-main.sh
 ```
 
 A rebase that leaves this push's own change (its diff from `origin/main`) as it was reruns no suite: the gate says `this push's own change passed every suite at …`, and only the fast gates run (migration numbering, `.pm` board collisions, gitleaks, skip-CI markers, prettier, gofmt, links), in seconds, with golangci-lint again only for a module whose `.golangci.yml` or pinned version main changed. Main's newer commits are CI's to test, and the deploy tests them again before it builds an image; a clash they cause turns `main` red and is fixed forward, which never blocks a landing (user decision 2026-12-20). A rebase that needed a conflict resolved changes your own change, so the suites it reaches run again: resolve as in Step 4, and let that run finish as in Step 5.
+
+**Exit 3, `WAITS FOR REVIEW`:** the push changes a path whose owners have to approve it (`.github/CODEOWNERS`), and its pull request stays open. Never work around it.
+
+1. Take the waiting commits off local `main`, so that the next landing does not wait with them: `git fetch origin main && git reset --keep origin/main`. The `land/<sha>` branch holds them, and uncommitted edits stay. If Git refuses because such an edit is in the way, leave `main` as it is and say so.
+2. Report the pull request and the owners the script names. After one of them approves, `gh pr merge <number> --squash` lands it, under a new commit id.
+
+Everything in one push waits together, so land commits that touch no such path in a push of their own first.
 
 If the clone has run `bash scripts/install-git-hooks.sh` (idempotent), a `pre-push` hook refuses a push to `main` whose tree has no recorded passing gate and says what to run; never `--no-verify`. `python3 scripts/loopx-guard.py pushcheck` shows the verdict ahead of the push.
 
@@ -167,6 +176,8 @@ Once the push succeeds, the landing is done. Print one line — the landed `HEAD
 ```
 Landed: a1b2c3d feat: add tp-backend IDL + CLI
 ```
+
+For a push that waits (Step 6, exit 3), print `Waiting: <pull request> needs an approval from <owners>` instead.
 
 Do not watch CI runs, monitor the deploy, or report on them.
 

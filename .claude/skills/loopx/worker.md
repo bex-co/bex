@@ -147,6 +147,9 @@ Invoke **`/land`** ([`.claude/skills/land/SKILL.md`](../land/SKILL.md)). Because
 - **One outcome per ship.** Code and the item's own board move ship together, except a park whose gate names that code (code first, step 3); an outcome with no code (already met, blocked, deleted, promoted) ships alone as `docs(pm): <close|park|drop|promote> <target> — <one line>`. Never fold two items into one commit. A milestone large enough to need it may ship at task boundaries, provided every ship passes its gates and is self-contained.
 - `/land` ends at a successful push. It does not watch CI or the deploy, and neither do you: the orchestrator reads CI for your commits afterwards, and a workflow your push turns red comes back to the loop as a fix.
 - If `/land` surfaces a failure it cannot fix (a rebase conflict that needs the user, a rejected push), that is a block: report `outcome: blocked` with the failure in `notes`, and leave the board change unshipped in a named stash.
+- **A landing that waits for an owner's review is a block, and never holds up the next item** (`/land` Step 6, exit 3; it happens only while `main` requires that review).
+  - Commit a change to a path in `.github/CODEOWNERS` without its board move, so that the park below cannot conflict with it.
+  - Once `/land` has taken the commit off local `main`, park the item as `**BLOCKED (<pull request URL> needs an approval from <owners>, then a merge)**`. Ship that board change alone: it touches no path that waits, so it lands at once.
 
 What stops a ship is the push's **own** defect: `/land`'s real-DB backend suite or dashboard checks failing on your change. Fix that properly before pushing; it is never waived, and never worked around with `--no-verify` or by deleting, skipping, or weakening a check.
 

@@ -220,10 +220,50 @@ class Runs(Repo):
         self.assert_clean()
 
 
+class Owners(Repo):
+    def owners(self, *lines):
+        self.write(".github/CODEOWNERS", "\n".join(lines) + "\n")
+        return guard.check_owners(self.repo)
+
+    def test_codeowners_covers_every_reviewed_path(self):
+        lines = [f"/{path} @one @two" for path in guard.REVIEWED]
+        self.assertEqual(self.owners("# who approves", *lines), [])
+        for i, path in enumerate(guard.REVIEWED):
+            with self.subTest(path=path):
+                self.assertEqual(self.owners(*lines[:i], *lines[i + 1:]), [f"no line for /{path}"])
+
+    def test_a_codeowners_line_names_two_people_or_a_team(self):
+        rest = [f"/{path} @one @two" for path in guard.REVIEWED[1:]]
+        self.assertEqual(self.owners("/scripts/ops/ @org/team", *rest), [])
+        for line in ("/scripts/ops/ @one", "/scripts/ops/ @one @one", "/scripts/ops/", "/scripts/ops/ @one # @two"):
+            with self.subTest(line=line):
+                self.assertRegex(" ".join(self.owners(line, *rest)), "needs a team or two people")
+
+    def test_a_later_codeowners_line_cannot_take_a_path_over(self):
+        lines = [f"/{path} @one @two" for path in guard.REVIEWED]
+        self.assertRegex(" ".join(self.owners(*lines, "/scripts/ops/ @one")), "needs a team or two people")
+        for pattern in ("*", "/scripts/ops/lib/", "*.sh"):
+            with self.subTest(pattern=pattern):
+                self.assertRegex(" ".join(self.owners(*lines, f"{pattern} @one @two")), "not one of the reviewed paths")
+
+    def test_codeowners_may_be_missing_only_while_the_review_is_off(self):
+        self.assertEqual(guard.check_owners(self.repo), [])
+        self.write(".github/main-review.json", '{"enforcement": "disabled"}')
+        self.assertEqual(guard.check_owners(self.repo), [])
+        self.write(".github/main-review.json", '{"enforcement": "active"}')
+        self.assertRegex(" ".join(guard.check_owners(self.repo)), "^missing")
+
+    def test_a_gap_in_codeowners_fails_the_command(self):
+        self.assertEqual(guard.main(["--repo", str(self.repo)]), 0)
+        self.owners("/scripts/ops/ @one @two")
+        self.assertEqual(guard.main(["--repo", str(self.repo)]), 1)
+
+
 class RealTree(unittest.TestCase):
     def test_the_repository_keeps_its_boundary(self):
         root = HERE.parent
         self.assertEqual(guard.check(root, guard._tracked(root)), [])
+        self.assertEqual(guard.check_owners(root), [])
 
 
 if __name__ == "__main__":

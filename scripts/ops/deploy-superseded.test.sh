@@ -306,6 +306,7 @@ git() {
   fi
   command git "$@"
 }
+export -f git # push-main.sh pushes from a process of its own
 SH
 awk '
   /- name: pin image digests in GitOps/ { step=1 }
@@ -324,7 +325,7 @@ write_back_case() (
   # A newer run pins while this one, already checked out, waits for its turn.
   if [ "$mode" = newer ]; then (cd "$tmp/wt" && pin_newer_producer); fi
   mkdir -p scripts/ops
-  cp -R "$SCRIPT" "$(dirname "$SCRIPT")/operator-pins.sh" "$(dirname "$SCRIPT")/lib" scripts/ops/
+  cp -R "$SCRIPT" "$(dirname "$SCRIPT")"/{operator-pins.sh,push-main.sh,lib} scripts/ops/
   : >attempts
   export GITHUB_SHA="$BASE" GITHUB_ENV="$PWD/env" RACE="$mode" PROXY_PIN=""
   export IMAGE=ghcr.io/x DASHBOARD_IMAGE=ghcr.io/x AGENT_SANDBOX_IMAGE=ghcr.io/bex-co/bex-agent-sandbox

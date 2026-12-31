@@ -840,6 +840,7 @@ jobs:
     permissions:
       contents: write
       packages: write
+      pull-requests: write # the write-back, when main requires a pull request
     # Every test suite must pass before a pin; the build no longer waits for them.
     needs: [build, test-backend, test-operator, test-dashboard, test-opensandbox-controller, test-edge]
     if: github.ref == 'refs/heads/main'
@@ -937,6 +938,8 @@ jobs:
       # expect whichever digest was pinned.
       - name: pin image digests in GitOps (write-back)
         env:
+          # push-main.sh opens a pull request with it when main requires one.
+          GH_TOKEN: ${{ github.token }}
           PROXY_PIN: ${{ steps.proxy_pin.outputs.path }}
           OP_DIGEST: ${{ needs.build.outputs.operator_digest }}
           DASH_DIGEST: ${{ needs.build.outputs.dashboard_digest }}
@@ -1075,7 +1078,7 @@ jobs:
             fi
             git add deploy/gitops/base/bex.yaml deploy/gitops/base/dashboard.yaml deploy/opensandbox/kustomization.yaml deploy/gitops/base/values/opensandbox-controller.values.yaml
             git commit -m "chore(deploy): pin platform images to ${GITHUB_SHA::12} [skip ci]"
-            if result=$(LC_ALL=C git push origin HEAD:main --porcelain); then
+            if result=$(bash scripts/ops/push-main.sh); then
               printf '%s\n' "$result"
               break
             fi

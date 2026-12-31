@@ -6,7 +6,7 @@ A rewrite is sometimes the right call. On 2026-11-04 `main` was rewritten twice 
 
 ## Steps
 
-1. **Decide and announce.** A rewrite needs the user's decision. Every other session sharing a checkout must save its work first.
+1. **Decide and announce.** A rewrite needs the user's decision. Every other session sharing a checkout must save its work first. If `main` requires an owner's review, [switch that off](main-owner-review.md#switch-it-off) too, and on again afterwards: it refuses a force-push as well.
 2. **Disable the ruleset** (an admin token is required):
 
    ```bash

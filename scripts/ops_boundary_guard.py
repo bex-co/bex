@@ -20,8 +20,9 @@ cluster-diagnose.sh, restore-openbao.sh, lib/public_log.py), so that those
 jobs would send their secrets away on their next run. The scripts sat among
 some six hundred test and check scripts, and no review rule could single them
 out. scripts/ops/ holds them, their tests and the restore scripts operators
-run beside them, so one CODEOWNERS line can put every change to them before a
-person.
+run beside them, so one CODEOWNERS line can name who approves a change to them.
+Nobody has to approve one until main requires an owner's review
+(docs/runbooks/main-owner-review.md).
 
 A job holds a credential when it reads a secret other than the automatic
 GITHUB_TOKEN (`${{ secrets.NAME }}`, or its bracket form
@@ -38,8 +39,13 @@ an interpreter fed a file on stdin, a Go file built or run, and a Python
 import of a module beside the importer, in its lib/, or one directory up. A
 path built at run time from other words is not resolved.
 
-PINNED files keep a path outside scripts/ops/ that others depend on, and each
-needs its own CODEOWNERS line.
+PINNED files keep a path outside scripts/ops/ that others depend on.
+
+.github/CODEOWNERS lists scripts/ops/, .github/ and each PINNED file, and no
+other path, because the last line that matches a file decides its owners. Each
+line names a team or at least two people: GitHub waives the review of a change
+whose author is its only owner. The file may be missing only while
+.github/main-review.json records the review as off.
 
 Not covered: other code such a job runs (Go packages it builds or tests,
 terraform and packer configurations, npm packages), files it only reads, and
@@ -48,12 +54,14 @@ what the GITHUB_TOKEN's own write permissions allow.
   python3 scripts/ops_boundary_guard.py [--repo DIR]          # check
   python3 scripts/ops_boundary_guard.py [--repo DIR] --list   # what credential jobs run
 
-Exit 0 clean, 1 a script outside scripts/ops/ (each printed), 2 unusable.
+Exit 0 clean, 1 a script outside scripts/ops/ or a gap in CODEOWNERS (each
+printed), 2 unusable.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import pathlib
 import re
@@ -70,6 +78,9 @@ PINNED = {
     "scripts/install-bex.sh": "every released CLI and the install docs fetch it from "
                               "raw.githubusercontent.com/bex-co/bex/main/scripts/install-bex.sh",
 }
+CODEOWNERS = ".github/CODEOWNERS"
+REVIEW = ".github/main-review.json"
+REVIEWED = (OPS, ".github/", *PINNED)
 WORKFLOWS = ".github/workflows/"
 CODE = (".sh", ".bash", ".py", ".js", ".cjs", ".mjs")
 
@@ -244,6 +255,32 @@ def check(repo: pathlib.Path, tracked: set[str]) -> list[str]:
     return problems
 
 
+def owner_gaps(text: str) -> list[str]:
+    """Where a CODEOWNERS text asks for less than an owner's review of REVIEWED."""
+    owners = {}
+    for line in text.splitlines():
+        if words := line.split("#", 1)[0].split():
+            owners[words[0]] = set(words[1:])
+    wanted = [f"/{path}" for path in REVIEWED]
+    gaps = [f"no line for {path}" for path in wanted if path not in owners]
+    for path, named in owners.items():
+        if path not in wanted:
+            gaps.append(f"{path} is not one of the reviewed paths, and may take the owners of one")
+        elif len(named) < 2 and not any("/" in name for name in named):
+            gaps.append(f"{path} needs a team or two people, or its only owner lands a change unreviewed")
+    return gaps
+
+
+def check_owners(repo: pathlib.Path) -> list[str]:
+    path = repo / CODEOWNERS
+    if path.exists():
+        return owner_gaps(path.read_text(encoding="utf-8"))
+    review = repo / REVIEW
+    if review.exists() and json.loads(review.read_text(encoding="utf-8"))["enforcement"] == "active":
+        return [f"missing, and {REVIEW} records the review as on"]
+    return []
+
+
 def _tracked(repo: pathlib.Path) -> set[str]:
     return set(subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True,
                               text=True, check=True).stdout.split("\0")) - {""}
@@ -263,7 +300,8 @@ def main(argv: list[str]) -> int:
                 print(f"{path}\t{' '.join(jobs)}")
             return 0
         problems = check(repo, tracked)
-    except (OSError, subprocess.CalledProcessError) as exc:
+        gaps = check_owners(repo)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         print(f"ops-boundary: unusable: {exc}", file=sys.stderr)
         return 2
     for problem in problems:
@@ -271,6 +309,9 @@ def main(argv: list[str]) -> int:
     if problems:
         print("ops-boundary: a job that holds a credential runs only scripts under scripts/ops/: move each "
               "script above there with its tests (git mv), and point its callers at the new path", file=sys.stderr)
+    for gap in gaps:
+        print(f"FAIL: {CODEOWNERS}: {gap} (docs/runbooks/main-owner-review.md)", file=sys.stderr)
+    if problems or gaps:
         return 1
     print("ops-boundary: ok")
     return 0

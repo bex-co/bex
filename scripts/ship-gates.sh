@@ -129,7 +129,8 @@
 #      GITHUB_TOKEN, or id-token: write) runs a script outside scripts/ops/
 #      (scripts/ops_boundary_guard.py). Blocks: on 2026-12-15 a stolen token
 #      changed scripts such jobs run, and one CODEOWNERS line on scripts/ops/
-#      can put every change to them before a person.
+#      can name who approves a change to them. It also fails when CODEOWNERS
+#      leaves out a path whose owners approve changes, or names one person.
 #  21. A pushed commit's message, a line the push adds to Markdown under
 #      .pm/, docs/ or .claude/ or to an AGENTS.md or CLAUDE.md, or the comment
 #      on a line it adds to code names a milestone or task without its
@@ -1932,7 +1933,7 @@ security_rc=0
 wait "$security_pid" || security_rc=$?
 cd "$root"
 if [ "$security_rc" -eq 1 ]; then
-  echo "ship-gates: warning: the repository's secret scanning or main's history protection drifted (w3/m365):" >&2
+  echo "ship-gates: warning: the repository's secret scanning or a rule on main drifted (w3/m365):" >&2
   grep '^DRIFT' "$security_out" >&2 || true
 fi
 rm -f "$security_out"

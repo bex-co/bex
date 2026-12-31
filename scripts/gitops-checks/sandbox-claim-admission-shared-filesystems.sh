@@ -160,7 +160,7 @@ for required in \
   'grep -qF "digest: ${OPENSANDBOX_DIGEST}"' \
   'grep -qF "tag: ${OPENSANDBOX_CONTROLLER_TAG}@${CONTROLLER_DIGEST}"' \
   'deploy/opensandbox/kustomization.yaml' \
-  'git push origin HEAD:main' \
+  'bash scripts/ops/push-main.sh' \
   'bash scripts/ops/opensandbox-server-secret.sh' \
   'wait for OpenSandbox control plane' \
   'BEX_EXPECTED_OPENSANDBOX_IMAGE' \

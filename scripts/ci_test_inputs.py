@@ -149,6 +149,7 @@ SUITES = {
         "docs/ADR079-security-review-round18.md": "named in env-file.sh's permission error",
         "docs/cli-compatibility-checklist.md": "named in render-schema-drift.sh's drift report",
         "docs/runbooks/main-history-rewrite.md": "named in the repository security drift report",
+        "docs/runbooks/main-owner-review.md": "named in the repository security drift report and ops_boundary_guard.py's errors",
         "docs/runbooks/stripe-billing-setup.md": "named in stripe-webhook-drift.sh's drift report",
         "mobile/.prettierrc": "written into ship-gates.checks.test.sh's throwaway repository (gate 16's nested config)",
         "mobile/README.md": "written into ship-gates.checks.test.sh's throwaway repository (gate 16's nested config)",

@@ -4,8 +4,12 @@
 #     format GitHub recognizes is refused at push time instead of being found
 #     after it is public (the gitleaks job in deploy.yml only runs post-push);
 #   - `main` carries active `deletion` and `non_fast_forward` rules, from
-#     rulesets with no bypass actor, so it cannot be deleted or force-pushed.
-# Both live in repository settings, invisible to every file in this tree, so a
+#     rulesets with no bypass actor, so it cannot be deleted or force-pushed;
+#   - once .github/main-review.json says its rule is active, `main` requires a
+#     pull request and an owner's review as written there, with no bypass
+#     actor, and GitHub accepts every line of CODEOWNERS (it ignores a bad one).
+#     Until then the check says that the rule is off, and passes.
+# All live in repository settings, invisible to every file in this tree, so a
 # settings change could silently remove them. A deliberate history rewrite
 # disables the ruleset first (docs/runbooks/main-history-rewrite.md), and this
 # check is how its re-enable is confirmed.
@@ -27,7 +31,8 @@
 #   GH_RETRY_ATTEMPTS, GH_RETRY_DELAY  see scripts/ops/lib/gh-retry.sh
 #   BEX_REPO_SECURITY_FIXTURE_DIR      read fixtures instead of the API (self-test):
 #                                      repo.json, rules-main.json,
-#                                      ruleset-<id>.json, and
+#                                      ruleset-<id>.json, main-review.json,
+#                                      codeowners-errors.json, and
 #                                      secret-scanning-alerts.status (an HTTP code)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -101,10 +106,29 @@ else
 fi
 
 rules="$(fetch rules-main.json "repos/$repo/rules/branches/main" array)"
-# One verdict per ruleset carrying either rule, each fetched once:
+
+# The owner's review of main (docs/runbooks/main-owner-review.md). A rule that
+# asks for less than main-review.json does not count as that rule.
+review_file="$here/../.github/main-review.json"
+[ -z "$FIXTURES" ] || review_file="$FIXTURES/main-review.json"
+review="$(jq -r .enforcement "$review_file" 2>/dev/null)" || unusable "cannot read $review_file"
+required="deletion non_fast_forward"
+if [ "$review" = active ]; then
+  required="$required pull_request"
+  rules="$(printf '%s' "$rules" | jq -c '[.[] | select(.type != "pull_request" or
+    (.parameters | .require_code_owner_review and .dismiss_stale_reviews_on_push))]')"
+  errors="$(fetch codeowners-errors.json "repos/$repo/codeowners/errors" object | jq -r '[.errors[] | "line \(.line): \(.kind)"] | join("; ")')"
+  [ -z "$errors" ] || report "GitHub ignores part of .github/CODEOWNERS: $errors"
+elif printf '%s' "$rules" | jq -e 'any(.[]; .type == "pull_request")' >/dev/null; then
+  echo "REVIEW: main requires a pull request, and .github/main-review.json does not record it yet (docs/runbooks/main-owner-review.md)"
+else
+  echo "REVIEW: off; main takes direct pushes (docs/runbooks/main-owner-review.md)"
+fi
+
+# One verdict per ruleset carrying one of the rules, each fetched once:
 # "<id> clean", "<id> unread" or "<id> bypass <who>".
 verdicts=""
-for id in $(printf '%s' "$rules" | jq -r '[.[] | select(.type == "deletion" or .type == "non_fast_forward") | .ruleset_id // empty] | unique | .[]'); do
+for id in $(printf '%s' "$rules" | jq -r --arg required "$required" '[.[] | select(.type | IN($required | split(" ")[])) | .ruleset_id // empty] | unique | .[]'); do
   verdict="$(fetch "ruleset-$id.json" "repos/$repo/rulesets/$id" object | jq -r '
     if (.bypass_actors | type) != "array" then "unread"
     elif (.bypass_actors | length) == 0 then "clean"
@@ -112,10 +136,14 @@ for id in $(printf '%s' "$rules" | jq -r '[.[] | select(.type == "deletion" or .
     end')"
   verdicts="$verdicts$id $verdict"$'\n'
 done
-for rule in deletion non_fast_forward; do
+for rule in $required; do
   ids="$(printf '%s' "$rules" | jq -r --arg r "$rule" '[.[] | select(.type == $r) | .ruleset_id // empty] | unique | .[]')"
   if [ -z "$ids" ]; then
-    report "main has no active '$rule' rule; restore the 'main history' ruleset (docs/runbooks/main-history-rewrite.md)"
+    if [ "$rule" = pull_request ]; then
+      report "main does not require an owner's review as .github/main-review.json records; switch it on again (docs/runbooks/main-owner-review.md)"
+    else
+      report "main has no active '$rule' rule; restore the 'main history' ruleset (docs/runbooks/main-history-rewrite.md)"
+    fi
     continue
   fi
   mine="$(grep -E "^($(printf '%s' "$ids" | paste -sd'|' -)) " <<<"$verdicts" | cut -d' ' -f2-)"
@@ -131,6 +159,6 @@ done
 if [ "$drift" -eq 0 ]; then
   suffix=""
   [ "$notes" = 0 ] || suffix=" (except what the NOTE lines say was not read)"
-  echo "OK: secret scanning settings and main's deletion/non-fast-forward rules match w3/m365$suffix"
+  echo "OK: secret scanning settings and main's rules ($(tr ' ' ',' <<<"$required")) match what the repository records$suffix"
 fi
 exit "$drift"

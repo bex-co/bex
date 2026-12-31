@@ -3,7 +3,8 @@ name: GitHub repository security drift
 # The push-time refusal of leaked credentials and main's protection against
 # deletion and force-push live in repository settings no file in this tree can
 # see (w3/m365): secret scanning + push protection, and the `main history`
-# ruleset. A settings change, or a history rewrite that forgets to re-enable
+# ruleset. So does the owner's review .github/main-review.json records
+# (docs/runbooks/main-owner-review.md). A settings change, or a history rewrite that forgets to re-enable
 # the ruleset (docs/runbooks/main-history-rewrite.md), would silently remove
 # them. This reads the live settings daily and keeps one tracking issue open
 # while they drift.
@@ -59,10 +60,10 @@ jobs:
       - name: Open or update the tracking issue
         if: steps.check.outputs.drift == 'true'
         run: |
-          { cat drift.txt; echo; echo "Fix in repository Settings → Advanced Security and Settings → Rules → Rulesets (w3/m365). After a deliberate history rewrite, re-enable the ruleset per docs/runbooks/main-history-rewrite.md."; } > issue-body.md
+          { cat drift.txt; echo; echo "Fix in repository Settings → Advanced Security and Settings → Rules → Rulesets (w3/m365). After a deliberate history rewrite, re-enable the ruleset per docs/runbooks/main-history-rewrite.md; the owner's review is docs/runbooks/main-owner-review.md."; } > issue-body.md
           bash scripts/ops/lib/tracking-issue.sh open --label github-repo-security-drift \
             --color B60205 --description "Secret scanning, push protection or main's history rules drifted" \
-            --title "Repository secret scanning or main's history protection is off" --body-file issue-body.md
+            --title "Repository secret scanning or a rule on main is off" --body-file issue-body.md
       - name: Close the tracking issue once the settings match again
         if: steps.check.outputs.drift == 'false'
         run: |

@@ -151,6 +151,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.test.outputs.diff != ''
     permissions:
       contents: write
+      pull-requests: write # when main requires a pull request
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     # Takes no file from a cache another job wrote (github-actions-validate.sh
@@ -179,6 +180,8 @@ jobs:
           fi
       - name: Push to main
         env:
+          # push-main.sh opens a pull request with it when main requires one.
+          GH_TOKEN: ${{ github.token }}
           RELEASE: ${{ needs.plan.outputs.release }}
           IMAGE: ${{ needs.plan.outputs.image }}
         run: |
@@ -193,7 +196,7 @@ jobs:
             -m "build(native): native Go builds move to Go ${RELEASE}, its newest stable release" \
             -m "go-line-bump.yml pins ${IMAGE} after building a go ${RELEASE} module offline on linux/amd64 and linux/arm64 and passing the pin checks and the operator's build package tests (w4/719)."
           for attempt in 1 2 3; do
-            git push origin HEAD:main && exit 0
+            bash scripts/ops/push-main.sh && exit 0
             [ "$attempt" -lt 3 ] || break
             echo "::warning::push attempt $attempt was refused; rebasing onto main"
             git fetch --no-tags origin main

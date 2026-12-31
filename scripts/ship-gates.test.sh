@@ -156,7 +156,7 @@ case "\$*" in
 esac
 STUB
 GITHUB_REPOSITORY=o/r PP=disabled run_quiet HEAD
-grep -q "secret scanning or main's history protection drifted" "$tmp/err" || fail "push protection off gave no warning: $(cat "$tmp/err")"
+grep -q "secret scanning or a rule on main drifted" "$tmp/err" || fail "push protection off gave no warning: $(cat "$tmp/err")"
 grep -q "DRIFT: secret_scanning_push_protection is disabled" "$tmp/err" || fail "the warning does not name the setting: $(cat "$tmp/err")"
 GITHUB_REPOSITORY=o/r PP=enabled run_quiet HEAD
 if grep -q "drifted" "$tmp/err"; then fail "matching settings warned: $(cat "$tmp/err")"; fi

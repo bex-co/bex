@@ -149,6 +149,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.make.outputs.digest != ''
     permissions:
       contents: write
+      pull-requests: write # when main requires a pull request
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -162,6 +163,8 @@ jobs:
             !/.pm/
       - name: Pin it for the build nodes
         env:
+          # push-main.sh opens a pull request with it when main requires one.
+          GH_TOKEN: ${{ github.token }}
           KEY: ${{ needs.make.outputs.key }}
           DIGEST: ${{ needs.make.outputs.digest }}
         run: |
@@ -177,7 +180,7 @@ jobs:
             -m "native-ready-image.yml made $IMAGE@$DIGEST for key ${KEY::16} and started a build's state from it (w33/m984)." \
             -- "$MANIFEST"
           for attempt in 1 2 3; do
-            git push origin HEAD:main && exit 0
+            bash scripts/ops/push-main.sh && exit 0
             [ "$attempt" -lt 3 ] || break
             echo "::warning::push attempt $attempt was refused; rebasing onto main"
             git fetch --no-tags origin main
