@@ -215,6 +215,8 @@ class ManifestSecretGuardTest(unittest.TestCase):
         message = stderr.getvalue()
         self.assertIn(f"needs Secret {DNS_TOKEN}, which {DNS_INSTALLER} installs", message)
         self.assertIn("dispatch deploy.yml", message)
+        # deploy.yml pushes the pin before it installs the Secret, so the pin alone is no go-ahead.
+        self.assertIn("once that run succeeds", message)
 
 
 class WithoutPyYAMLTest(unittest.TestCase):

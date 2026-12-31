@@ -67,9 +67,9 @@
 #      or deploy.yml names and the pin's commit does not
 #      (scripts/manifest_secret_guard.py). Blocks: Argo applies the reference
 #      at the push while the Secret comes only with the next deploy, up to 6
-#      hours later (a64ac7af7d's Issuer went live without its token and took
-#      sandbox URLs down, w22/059). Ship the installer, dispatch deploy.yml,
-#      then the reference.
+#      hours later (a64ac7af7d's Issuer went live without its token while
+#      sandbox URLs moved to its domain, w22/059). Ship the installer,
+#      dispatch deploy.yml, then the reference once that run succeeds.
 #  10. The push adds a backend migration numbered at or below the highest one
 #      on the base (scripts/migration_order_guard.py). Blocks: a database
 #      already past that number, production included, skips it for good while

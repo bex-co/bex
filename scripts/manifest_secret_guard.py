@@ -7,7 +7,8 @@ deploy.yml step (scripts/ops/*), and deploy.yml deploys at most every 6 hours.
 A push that adds a reference together with its installer therefore runs without
 the Secret until the next deploy: a64ac7af7d's Issuer needed the onbex.run
 DNS-01 token's Secret in traefik, which a script the same commit added
-installs, and sandbox URLs were down for over an hour (w22/059).
+installs. The same commit moved the sandbox URLs to onbex.run, which had no DNS
+record yet either, and they were down for over an hour (w22/059).
 
 For every manifest under those paths that the push changes, each Secret it newly
 references (the .name of secretKeyRef, secretRef and any *SecretRef but
@@ -17,7 +18,10 @@ marked optional: true, must not be named as a whole word by scripts/ops or
 deploy.yml at the push but not at the commit production is pinned to. A Secret
 Git produces (a Certificate's spec.secretName, a Secret or SealedSecret under
 those paths) passes, as does one no deploy step names. Ship the installer
-first, dispatch deploy.yml, and push the reference once a pin carries it.
+first, dispatch deploy.yml, and push the reference once that run succeeds. The
+pin is not enough: deploy.yml pushes it before it installs the Secrets, so this
+check passes even if the run then fails. Nor does it see a route, a setting or
+a DNS record, so whatever relies on the Secret waits with the reference.
 
     python3 -B scripts/manifest_secret_guard.py <base> [<head>]
 
@@ -162,7 +166,9 @@ def main(argv: list[str]) -> int:
             f"manifest-secret-guard: {path} now needs Secret {name}, which {', '.join(steps)} installs and the "
             f"production pin ({pin}) does not carry. Argo applies {path} as soon as it is pushed; ship "
             f"{', '.join(steps)} first, then dispatch deploy.yml (`gh workflow run deploy.yml`: a dispatch deploys "
-            "main unconditionally), then push the reference once that deploy's pin lands (w22/059).",
+            "main unconditionally), then push the reference once that run succeeds: its pin lands before it installs "
+            "Secrets. Hold back every route and setting that relies on the Secret too, and create the DNS records they "
+            "need first (w22/059).",
             file=sys.stderr,
         )
     return 1 if refused else 0
