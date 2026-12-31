@@ -840,15 +840,16 @@ func (f *fakeStore) BeginAgentSessionEditorStart(_ context.Context, id, closing,
 	}, func(r *store.AgentSession) {
 		r.Phase, r.Status, r.SandboxID, r.EditorSandboxID = PhaseResuming, "resuming", "", closing
 		r.EditorOpenedBy = openedBy
+		r.EditorStarts++
 	})
 }
-func (f *fakeStore) BindAgentSessionEditorSandbox(_ context.Context, id, sandboxID string) (store.AgentSession, error) {
+func (f *fakeStore) BindAgentSessionEditorSandbox(_ context.Context, id string, start int, sandboxID string) (store.AgentSession, error) {
 	return f.editorWrite(id, func(r store.AgentSession) bool {
-		return r.Phase == PhaseResuming && r.SandboxID == "" && r.ArchivedAt == nil
+		return r.Phase == PhaseResuming && r.EditorStarts == start && r.SandboxID == "" && r.ArchivedAt == nil
 	}, func(r *store.AgentSession) { r.SandboxID, r.EditorSandboxID = sandboxID, sandboxID })
 }
-func (f *fakeStore) SettleAgentSessionEditorStart(_ context.Context, id string) (store.AgentSession, error) {
-	return f.editorWrite(id, func(r store.AgentSession) bool { return r.Phase == PhaseResuming }, func(r *store.AgentSession) {
+func (f *fakeStore) SettleAgentSessionEditorStart(_ context.Context, id string, start int) (store.AgentSession, error) {
+	return f.editorWrite(id, func(r store.AgentSession) bool { return r.Phase == PhaseResuming && r.EditorStarts == start }, func(r *store.AgentSession) {
 		r.Phase = PhaseCompleted
 		if r.FailureReason != "" {
 			r.Phase = PhaseFailed
@@ -2505,10 +2506,15 @@ func (f *fakeStore) DeferAgentDispatchCleanup(_ context.Context, d store.AgentDi
 	f.dispatches[key] = intent
 	return nil
 }
-func (f *fakeLifecycle) CleanupAgentDispatches(context.Context, []store.AgentDispatch) error {
+func (f *fakeLifecycle) CleanupAgentDispatches(_ context.Context, dispatches []store.AgentDispatch) error {
 	f.cleanups++
 	if f.cleanupErr != nil {
 		return f.cleanupErr
+	}
+	for _, d := range dispatches {
+		if d.PreviousSandboxID != "" {
+			f.end(d.PreviousSandboxID)
+		}
 	}
 	if f.created > 0 {
 		f.canceled++

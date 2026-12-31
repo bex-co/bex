@@ -68,10 +68,11 @@ type Store interface {
 	// to resuming, binds the sandbox the start made, and settles back to its
 	// finished phase with it; one whose sandbox is still up keeps it. One whose
 	// sandbox is closing begins with that sandbox's id. Both name the member
-	// the sandbox is opened for.
+	// the sandbox is opened for. The bind and the settle name the start
+	// (AgentSession.EditorStarts), and change nothing once it is over.
 	BeginAgentSessionEditorStart(ctx context.Context, id, closing, openedBy string) (store.AgentSession, error)
-	BindAgentSessionEditorSandbox(ctx context.Context, id, sandboxID string) (store.AgentSession, error)
-	SettleAgentSessionEditorStart(ctx context.Context, id string) (store.AgentSession, error)
+	BindAgentSessionEditorSandbox(ctx context.Context, id string, start int, sandboxID string) (store.AgentSession, error)
+	SettleAgentSessionEditorStart(ctx context.Context, id string, start int) (store.AgentSession, error)
 	KeepAgentSessionSandboxForEditor(ctx context.Context, id, sandboxID, openedBy string) (store.AgentSession, error)
 	// SetAgentSessionCanceled terminalizes Cancel with a CAS + turn timing fact.
 	SetAgentSessionCanceled(context.Context, string) (store.AgentSession, store.TerminalTurnFact, error)

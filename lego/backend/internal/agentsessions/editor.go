@@ -194,7 +194,7 @@ func (s *Service) runEditorStart(ctx context.Context, record, prev store.AgentSe
 		return
 	}
 	log.Printf("agent-session resume: the editor's sandbox did not start (session=%s): %v", record.ID, err)
-	if _, settleErr := s.Store.SettleAgentSessionEditorStart(context.WithoutCancel(ctx), record.ID); settleErr != nil && !errors.Is(settleErr, store.ErrNotFound) {
+	if _, settleErr := s.Store.SettleAgentSessionEditorStart(context.WithoutCancel(ctx), record.ID, record.EditorStarts); settleErr != nil && !errors.Is(settleErr, store.ErrNotFound) {
 		// The Completer settles it once editorStartBound has passed.
 		log.Printf("agent-session resume: return the session to its finished phase failed (session=%s): %v", record.ID, settleErr)
 	}
@@ -260,7 +260,7 @@ func (s *Service) startEditorSandbox(ctx context.Context, record, prev store.Age
 		}
 	}()
 	if prev.SandboxID != "" {
-		if err := s.endClosingSandbox(ctx, prev); err != nil {
+		if err := s.endClosingSandbox(ctx, record, prev); err != nil {
 			return err
 		}
 	}
@@ -268,17 +268,13 @@ func (s *Service) startEditorSandbox(ctx context.Context, record, prev store.Age
 	if err != nil {
 		return err
 	}
-	end := func(cause error) error {
-		if err := s.Sandbox.CancelAgentSessionSandbox(context.WithoutCancel(ctx), record.WorkspaceID, record.ID, boot.ID); err != nil {
-			log.Printf("agent-session resume: end the unbound sandbox failed (session=%s sandbox=%s): %v", record.ID, boot.ID, err)
-		}
-		return cause
-	}
 	if err := s.Sandbox.EnterAgentSessionPhase(ctx, record.WorkspaceID, record.ID, boot.ID, modelEndpoint, spec.egress); err != nil {
-		return end(err)
+		s.endUnboundSandbox(ctx, record, boot.ID)
+		return err
 	}
-	if _, err := s.Store.BindAgentSessionEditorSandbox(ctx, record.ID, boot.ID); err != nil {
-		return end(err)
+	if _, err := s.Store.BindAgentSessionEditorSandbox(ctx, record.ID, record.EditorStarts, boot.ID); err != nil {
+		s.endUnboundSandbox(ctx, record, boot.ID)
+		return err
 	}
 	bound = true
 	if boot.retained != nil {
@@ -290,12 +286,37 @@ func (s *Service) startEditorSandbox(ctx context.Context, record, prev store.Age
 	return nil
 }
 
-// endClosingSandbox ends the closing sandbox an editor's start replaces, whose
-// disk is saved or owes nothing, and drops it from the session. It refuses, and
-// the start with it, when that sandbox runs after all or the runtime cannot
-// say, since a save that failed may leave it running, and when the session
-// stopped waiting for the start meanwhile.
-func (s *Service) endClosingSandbox(ctx context.Context, prev store.AgentSession) error {
+// endUnboundSandbox ends the sandbox an editor's start made and did not bind.
+// The session's egress policy goes with it, unless another start or a turn has
+// begun since, whose sandbox uses that policy, or the session cannot be read.
+func (s *Service) endUnboundSandbox(ctx context.Context, start store.AgentSession, sandboxID string) {
+	ctx = context.WithoutCancel(ctx)
+	current, err := s.Store.GetAgentSession(ctx, start.ID)
+	if err == nil && current.EditorStarts == start.EditorStarts && current.Turns == start.Turns {
+		err = s.Sandbox.CancelAgentSessionSandbox(ctx, start.WorkspaceID, start.ID, sandboxID)
+	} else {
+		// It names no turn, so no turn's sandbox ends with this one.
+		err = s.Sandbox.CleanupAgentDispatches(ctx, []store.AgentDispatch{{SessionID: start.ID, WorkspaceID: start.WorkspaceID, PreviousSandboxID: sandboxID}})
+	}
+	if err != nil {
+		log.Printf("agent-session resume: end the unbound sandbox failed (session=%s sandbox=%s): %v", start.ID, sandboxID, err)
+	}
+}
+
+// endClosingSandbox ends the closing sandbox that start replaces, whose disk is
+// saved or owes nothing, and drops it from the session. It refuses, and the
+// start with it, when the session stopped waiting for the start meanwhile,
+// since the end deletes the egress policy a later start or turn uses, and when
+// that sandbox runs after all or the runtime cannot say, since a save that
+// failed may leave it running.
+func (s *Service) endClosingSandbox(ctx context.Context, start, prev store.AgentSession) error {
+	current, err := s.Store.GetAgentSession(ctx, start.ID)
+	if err != nil {
+		return err
+	}
+	if current.Phase != PhaseResuming || current.EditorStarts != start.EditorStarts || current.ArchivedAt != nil {
+		return fmt.Errorf("the session no longer waits for this start (phase=%s)", current.Phase)
+	}
 	up, err := sandboxUp(ctx, s.Sandbox, prev)
 	if err != nil {
 		return fmt.Errorf("read whether the closing sandbox still runs: %w", err)
@@ -308,13 +329,6 @@ func (s *Service) endClosingSandbox(ctx context.Context, prev store.AgentSession
 	}
 	if err := s.Store.ClearAgentSessionSandbox(ctx, prev.ID, prev.SandboxID); err != nil {
 		return fmt.Errorf("drop the closing sandbox: %w", err)
-	}
-	current, err := s.Store.GetAgentSession(ctx, prev.ID)
-	if err != nil {
-		return err
-	}
-	if current.Phase != PhaseResuming || current.ArchivedAt != nil {
-		return fmt.Errorf("the session no longer waits for a sandbox (phase=%s)", current.Phase)
 	}
 	return nil
 }
@@ -353,9 +367,9 @@ func (c *Completer) settleEditorStart(ctx context.Context, record store.AgentSes
 }
 
 // endEditorStart returns the session to its finished phase, and with lost its
-// sandbox is dropped.
+// sandbox is dropped. It changes nothing once the start record is on is over.
 func (c *Completer) endEditorStart(ctx context.Context, record store.AgentSession, why string, lost bool) {
-	settled, err := c.Store.SettleAgentSessionEditorStart(ctx, record.ID)
+	settled, err := c.Store.SettleAgentSessionEditorStart(ctx, record.ID, record.EditorStarts)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			log.Printf("agent-session completer: settle the editor's start failed (session=%s): %v", record.ID, err)

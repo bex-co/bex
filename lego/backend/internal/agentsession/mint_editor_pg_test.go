@@ -98,16 +98,17 @@ func TestPGGitMintAdmitsACompletedSessionsEditorSandbox(t *testing.T) {
 	if err := pg.ClearAgentSessionSandbox(ctx, session.ID, turnSandbox); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pg.BeginAgentSessionEditorStart(ctx, session.ID, "", "alice"); err != nil {
+	started, err := pg.BeginAgentSessionEditorStart(ctx, session.ID, "", "alice")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pg.BindAgentSessionEditorSandbox(ctx, session.ID, editorSandbox); err != nil {
+	if _, err := pg.BindAgentSessionEditorSandbox(ctx, session.ID, started.EditorStarts, editorSandbox); err != nil {
 		t.Fatal(err)
 	}
 	if err := mint((*Minter).Mint, session, editorSandbox); err != nil {
 		t.Fatalf("the checkout's fetch while the start runs: %v", err)
 	}
-	settled, err := pg.SettleAgentSessionEditorStart(ctx, session.ID)
+	settled, err := pg.SettleAgentSessionEditorStart(ctx, session.ID, started.EditorStarts)
 	if err != nil {
 		t.Fatal(err)
 	}

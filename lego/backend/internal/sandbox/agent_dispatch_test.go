@@ -35,7 +35,9 @@ func TestDispatchCleanupFindsOnlyOwnedGenerationAndPredecessor(t *testing.T) {
 			metadataOwner: "alice", metadataWorkspace: workspace, metadataRegime: metadataSandboxRegime, metadataNetworkPolicy: string(NetworkPolicyDenyAll), agentsession.LabelSession: session, agentsession.LabelDispatchTurn: turn,
 		}}
 	}
-	rows := []osSandbox{raw("orphan", "tea-a", "ags-a", "2"), raw("previous", "tea-a", "ags-a", "1"), raw("newer", "tea-a", "ags-a", "3"), raw("foreign", "tea-b", "ags-a", "2"), raw("other", "tea-a", "ags-b", "2"), raw("legacy", "tea-a", "ags-legacy", ""), raw("new-legacy", "tea-a", "ags-legacy", "4")}
+	rows := []osSandbox{raw("orphan", "tea-a", "ags-a", "2"), raw("previous", "tea-a", "ags-a", "1"), raw("newer", "tea-a", "ags-a", "3"), raw("foreign", "tea-b", "ags-a", "2"), raw("other", "tea-a", "ags-b", "2"), raw("legacy", "tea-a", "ags-legacy", ""), raw("new-legacy", "tea-a", "ags-legacy", "4"),
+		// A sandbox started for an editor carries no turn label (ADR054 D8).
+		raw("unbound-editor", "tea-a", "ags-editor", ""), raw("newer-editor", "tea-a", "ags-editor", ""), raw("editor-turn", "tea-a", "ags-editor", "2")}
 	deleted := []string{}
 	lists := 0
 	svc := stubServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -56,11 +58,12 @@ func TestDispatchCleanupFindsOnlyOwnedGenerationAndPredecessor(t *testing.T) {
 	err := NewAgentSessionLifecycle(svc).CleanupAgentDispatches(context.Background(), []store.AgentDispatch{
 		{SessionID: "ags-a", WorkspaceID: "tea-a", Turn: 2, PreviousSandboxID: "previous"},
 		{SessionID: "ags-legacy", WorkspaceID: "tea-a", Turn: 1, Legacy: true},
+		{SessionID: "ags-editor", WorkspaceID: "tea-a", PreviousSandboxID: "unbound-editor"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lists != 1 || !slices.Equal(deleted, []string{"orphan", "previous", "legacy"}) {
+	if lists != 1 || !slices.Equal(deleted, []string{"orphan", "previous", "legacy", "unbound-editor"}) {
 		t.Fatalf("lists=%d deleted=%v", lists, deleted)
 	}
 	if len(eg.calls) != 0 {

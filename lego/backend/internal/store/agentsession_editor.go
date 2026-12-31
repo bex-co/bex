@@ -33,25 +33,27 @@ func (s AgentSession) EditorSandbox() bool {
 // openedBy, a member. closing is the sandbox the session still names although it no longer
 // runs, "" for none: the session stops naming it, and editor_sandbox_id holds
 // it until it is ended (ClearAgentSessionSandbox) or the start settles without
-// a sandbox, which gives it back. ErrNotFound when the session is no longer in
+// a sandbox, which gives it back. The row it returns names the start
+// (AgentSession.EditorStarts). ErrNotFound when the session is no longer in
 // that state: a turn began, a start already runs, its sandbox changed, or it
 // was archived or canceled.
 func (s *PGStore) BeginAgentSessionEditorStart(ctx context.Context, id, closing, openedBy string) (AgentSession, error) {
 	return s.updateAgentSession(ctx, `
-		UPDATE agent_sessions SET phase='resuming', status='resuming', sandbox_id='', editor_sandbox_id=$2, editor_opened_by=$3, updated_at=now()
+		UPDATE agent_sessions SET phase='resuming', status='resuming', sandbox_id='', editor_sandbox_id=$2, editor_opened_by=$3, editor_starts=editor_starts+1, updated_at=now()
 		WHERE id=$1 AND phase IN ('completed','failed') AND sandbox_id=$2 AND archived_at IS NULL
 		RETURNING `+agentSessionColumns, id, closing, openedBy)
 }
 
-// BindAgentSessionEditorSandbox records the sandbox an editor start made, on
-// a session still resuming with none and not archived. ErrNotFound when it is
-// not: a cancel, an archive or the Completer's convergence came first, and the
-// caller ends the sandbox it made.
-func (s *PGStore) BindAgentSessionEditorSandbox(ctx context.Context, id, sandboxID string) (AgentSession, error) {
+// BindAgentSessionEditorSandbox records the sandbox the editor start numbered
+// start made, on a session still resuming for it with none and not archived.
+// ErrNotFound when it is not: a cancel, an archive or a settle came first,
+// after which a later resume may have begun another start, and the caller ends
+// the sandbox it made.
+func (s *PGStore) BindAgentSessionEditorSandbox(ctx context.Context, id string, start int, sandboxID string) (AgentSession, error) {
 	return s.updateAgentSession(ctx, `
-		UPDATE agent_sessions SET sandbox_id=$2, editor_sandbox_id=$2, updated_at=now()
-		WHERE id=$1 AND phase='resuming' AND sandbox_id='' AND archived_at IS NULL
-		RETURNING `+agentSessionColumns, id, sandboxID)
+		UPDATE agent_sessions SET sandbox_id=$3, editor_sandbox_id=$3, updated_at=now()
+		WHERE id=$1 AND phase='resuming' AND editor_starts=$2 AND sandbox_id='' AND archived_at IS NULL
+		RETURNING `+agentSessionColumns, id, start, sandboxID)
 }
 
 // settleEditorStartSQL returns resuming sessions to the terminal phase they were
@@ -68,10 +70,12 @@ const settleEditorStartSQL = `
 	    updated_at = now()
 	WHERE phase = 'resuming'`
 
-// SettleAgentSessionEditorStart settles the start of an editor's sandbox
-// (settleEditorStartSQL). ErrNotFound when the session is not resuming.
-func (s *PGStore) SettleAgentSessionEditorStart(ctx context.Context, id string) (AgentSession, error) {
-	return s.updateAgentSession(ctx, settleEditorStartSQL+` AND id=$1 RETURNING `+agentSessionColumns, id)
+// SettleAgentSessionEditorStart settles the editor start numbered start
+// (settleEditorStartSQL). ErrNotFound when the session is not resuming for it
+// any more: it was settled, and a later resume may have begun another since the
+// caller read it.
+func (s *PGStore) SettleAgentSessionEditorStart(ctx context.Context, id string, start int) (AgentSession, error) {
+	return s.updateAgentSession(ctx, settleEditorStartSQL+` AND id=$1 AND editor_starts=$2 RETURNING `+agentSessionColumns, id, start)
 }
 
 // KeepAgentSessionSandboxForEditor marks a finished session's live sandbox as

@@ -265,9 +265,13 @@ type AgentSession struct {
 	// Empty once that member may start no more turns (EndMemberAgentEditors),
 	// and on a sandbox opened before it was recorded.
 	EditorOpenedBy string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	CanceledAt     *time.Time
+	// EditorStarts counts the starts Resume began (BeginAgentSessionEditorStart).
+	// It names the start a resuming session waits for, as Turns names the turn a
+	// running one is on.
+	EditorStarts int
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	CanceledAt   *time.Time
 	// ArchivedAt is the ADR065 D1 archive flag: LIST-state, orthogonal to phase.
 	// NULL ⇒ the session is in the working set; set ⇒ it is archived (hidden from
 	// the default list, mutation verbs refused) but still viewable.
@@ -447,7 +451,7 @@ const agentSessionColumns = `id, workspace_id, repo, branch, agent_config, sandb
 	failure_reason, failure_reason_code, created_at, updated_at, canceled_at,
 	archived_at, title, tags, max_spend_microusd, secret_names, coalesce(automation_id, ''),
 	coalesce(parent_session_id, ''), coalesce(root_session_id, ''), depth, created_by, takeover_pr_number, takeover_head_ref,
-	applied_secrets, pr_state, pr_state_at, environment_build_id, failure_cause, sandbox_wait_since, editor_sandbox_id, editor_opened_by,
+	applied_secrets, pr_state, pr_state_at, environment_build_id, failure_cause, sandbox_wait_since, editor_sandbox_id, editor_opened_by, editor_starts,
 	pr_auto_merge, pr_merge_queued, review_pr_number, review_head_ref, review_fork_sha`
 
 func scanAgentSession(row pgx.Row) (AgentSession, error) {
@@ -464,7 +468,7 @@ func agentSessionDest(s *AgentSession) []any {
 		&s.Turns, &s.DeliveryMode, &s.DeliveryNote, &s.FailureReason, &s.FailureReasonCode,
 		&s.CreatedAt, &s.UpdatedAt, &s.CanceledAt, &s.ArchivedAt, &s.Title, &s.Tags, &s.MaxSpendMicroUSD, &s.SecretNames, &s.AutomationID,
 		&s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.CreatedBy, &s.TakeoverPR, &s.TakeoverHeadRef,
-		&s.AppliedSecrets, &s.PRState, &s.PRStateAt, &s.EnvironmentBuildID, &s.FailureCause, &s.SandboxWaitSince, &s.EditorSandboxID, &s.EditorOpenedBy,
+		&s.AppliedSecrets, &s.PRState, &s.PRStateAt, &s.EnvironmentBuildID, &s.FailureCause, &s.SandboxWaitSince, &s.EditorSandboxID, &s.EditorOpenedBy, &s.EditorStarts,
 		&s.PRAutoMerge, &s.PRMergeQueued, &s.ReviewPR, &s.ReviewCheckoutRef, &s.ReviewForkSHA}
 }
 

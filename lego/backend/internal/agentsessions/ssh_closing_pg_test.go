@@ -154,7 +154,7 @@ func TestALoginAsksWhetherAFinishedSessionsSandboxIsClosingPG(t *testing.T) {
 	if closed, err := e.svc.namedSandboxClosing(context.Background(), e.id, closing); err != nil || !closed {
 		t.Fatalf("a sandbox the session no longer names = closing %t / %v, want it closing", closed, err)
 	}
-	if _, err := e.pg.SettleAgentSessionEditorStart(context.Background(), e.id); err != nil {
+	if _, err := e.pg.SettleAgentSessionEditorStart(context.Background(), e.id, e.session(t).EditorStarts); err != nil {
 		t.Fatal(err)
 	}
 	if row := e.session(t); row.SandboxID != closing {
