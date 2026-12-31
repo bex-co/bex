@@ -174,7 +174,7 @@ func (s *Service) checkEmptyPathFilterSuggestions(q PathFilterSuggestionsQuery) 
 	if err != nil {
 		return err
 	}
-	if _, _, _, err := pathSuggestionFilters(q); err != nil {
+	if _, err := pathSuggestionFilters(q); err != nil {
 		return err
 	}
 	_, _, err = s.normalizeFilterWindow(start, q.End)

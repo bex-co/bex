@@ -121,6 +121,10 @@ type ScopeRequest struct {
 	// a region alone, and beside a project or environment RegionErr answers
 	// before the scope is looked up.
 	RegionErr error
+	// Refusal refuses the project and environment a read names before either
+	// is looked up, two of one or a blank one alone, as Render's REST
+	// /metrics reads do (w6/539).
+	Refusal error
 }
 
 // Trimmed is r as a read takes it (w37/m923): each value without the spaces

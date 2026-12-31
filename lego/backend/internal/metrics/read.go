@@ -191,6 +191,8 @@ func (s *Service) loadMetricScope(ctx context.Context, read metricRead) (savedse
 		err      error
 	)
 	switch {
+	case req.Refusal != nil:
+		err = req.Refusal
 	case read.view:
 		resolved.Scoped = true
 		resolved.WorkspaceID, resolved.Resources, err = s.loadProjectMetricsResources(ctx, req.Project)
@@ -297,10 +299,11 @@ func (read metricRead) argumentsErr(scopeErr error) error {
 // parseErr, a parameter that did not parse, answers first on any scope, as
 // Render's does, a scope that names nothing or a region alone included
 // (savedsearch.IsScopeMissing, read live 2026-12-22, w6/337), and a region
-// that names no one region (ScopeRequest.RegionErr, w6/384). judge refuses
-// what a read of no resource refuses (the window, the step, the percentiles,
-// the filters), on a read that names its resources alone. Any other refusal
-// that is not a 404 or 403 (a scope too large, a store that is down) stands.
+// that names no one region (ScopeRequest.RegionErr, w6/384) or no one project
+// or environment (ScopeRequest.Refusal, w6/539). judge refuses what a read of
+// no resource refuses (the window, the step, the percentiles, the filters), on
+// a read that names its resources alone. Any other refusal that is not a 404
+// or 403 (a scope too large, a store that is down) stands.
 func argumentsBeforeResource(scopeErr error, scope savedsearch.ScopeRequest, parseErr error, judge func() error) error {
 	if scopeErr == nil {
 		return parseErr
@@ -309,7 +312,7 @@ func argumentsBeforeResource(scopeErr error, scope savedsearch.ScopeRequest, par
 	// environment outside the project included (savedsearch.ScopeNotFound).
 	var lost *savedsearch.ScopeNotFound
 	unread := unreadable(scopeErr) || errors.As(scopeErr, &lost) || errors.Is(scopeErr, errResourcesOfTwoWorkspaces)
-	if parseErr != nil && (unread || savedsearch.IsScopeMissing(scopeErr) || errors.Is(scopeErr, scope.RegionErr)) {
+	if parseErr != nil && (unread || savedsearch.IsScopeMissing(scopeErr) || errors.Is(scopeErr, scope.RegionErr) || errors.Is(scopeErr, scope.Refusal)) {
 		return parseErr
 	}
 	if !unread || scope.Project != "" || scope.Environment != "" || judge == nil {

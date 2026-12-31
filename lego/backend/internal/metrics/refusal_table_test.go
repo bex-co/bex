@@ -266,15 +266,15 @@ func restRead(name, path string, scopes []refusalScope, datastore bool, args ...
 	return refusalRead{
 		surface: "REST", name: name, scopes: scopes, datastore: datastore, args: args,
 		request: func(sc refusalScope, target string, arg refusalArg) string {
-			sep := "?"
+			read, sep := path, "?"
 			if strings.Contains(path, "?") {
 				sep = "&"
 			}
 			if sc.project != "" {
-				path += sep + "project=" + sc.project
+				read += sep + "project=" + sc.project
 				sep = "&"
 			}
-			return path + sep + sc.resourceArg + "=" + target + arg.value
+			return read + sep + sc.resourceArg + "=" + target + arg.value
 		},
 	}
 }
@@ -318,7 +318,7 @@ func refusalReads() []refusalRead {
 		restRead("replication-lag", "/v1/metrics/replication-lag", allScopes, true, restArgs...),
 		restRead("filters/application", "/v1/metrics/filters/application", allScopes, false, restArgs...),
 		restRead("filters/http", "/v1/metrics/filters/http", allScopes, false, restArgs...),
-		restRead("filters/path", "/v1/metrics/filters/path", allScopes, false, restValid, refusalArg{name: "refused", value: "&statusCode=bogus"}, restRegion),
+		restRead("filters/path", "/v1/metrics/filters/path", allScopes, false, restValid, refusalArg{name: "refused", value: "&path=" + strings.Repeat("/*", maxPathWildcards+1)}, restRegion),
 		restRead("bandwidth", "/v1/metrics/bandwidth", allScopes, false, restArgs...),
 		restRead("bandwidth-sources", "/v1/metrics/bandwidth-sources", allScopes, false, append(restArgs, refusalArg{name: "floor", value: "&startTime=1970-01-12T00:00:00Z"})...),
 		{

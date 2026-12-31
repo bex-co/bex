@@ -381,9 +381,6 @@ func lokiOrFilter(field string, values []string) string {
 // a path containing `*` compiles to an anchored RE2 regex (`field=~"^...$"`)
 // with every literal segment escaped via regexp.QuoteMeta and `%q`-escaped so
 // regex metacharacters are literal and LogQL injection is impossible.
-// A value starting with neither `/` nor `*` gains a leading `/` first, since
-// Traefik request paths always carry one (as w6/239 does for request logs), so
-// `api/*` and `/api/*` are the same filter.
 func lokiPathFilter(field string, paths []string) string {
 	parts := make([]string, 0, len(paths))
 	seen := make(map[string]bool, len(paths))
@@ -391,9 +388,7 @@ func lokiPathFilter(field string, paths []string) string {
 		if p == "" {
 			continue
 		}
-		if p[0] != '/' && p[0] != '*' {
-			p = "/" + p
-		}
+		p = slashedPath(p)
 		if seen[p] {
 			continue
 		}
@@ -402,16 +397,27 @@ func lokiPathFilter(field string, paths []string) string {
 			parts = append(parts, fmt.Sprintf("%s=%q", field, p))
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("%s=~%q", field, wildcardPathRegex(p)))
+		parts = append(parts, fmt.Sprintf("%s=~%q", field, wildcardRegex(p)))
 	}
 	return strings.Join(parts, " or ")
 }
 
-// wildcardPathRegex turns a `*`-glob path pattern (such as `/api/*/items`) into
-// an anchored RE2 regular expression (`^/api/.*/items$`). Consecutive `*` runs
-// collapse into one `.*`, and every literal segment is escaped with
-// regexp.QuoteMeta so `.`, `+`, `?`, `(`, `)`, etc. match literally.
-func wildcardPathRegex(pattern string) string {
+// slashedPath is a path filter with the leading `/` it may leave out, since
+// Traefik request paths always carry one (as w6/239 does for request logs), so
+// `api/*` and `/api/*` are the same filter. One starting with `*` stays.
+func slashedPath(p string) string {
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "*") {
+		return p
+	}
+	return "/" + p
+}
+
+// wildcardRegex turns a `*`-glob pattern of a path, host or status code (such
+// as `/api/*/items`) into an anchored RE2 regular expression
+// (`^/api/.*/items$`). Consecutive `*` runs collapse into one `.*`, and every
+// literal segment is escaped with regexp.QuoteMeta so `.`, `+`, `?`, `(`, `)`,
+// etc. match literally.
+func wildcardRegex(pattern string) string {
 	var b strings.Builder
 	b.WriteByte('^')
 	for i := 0; i < len(pattern); {
@@ -642,10 +648,17 @@ func lokiHTTPFilterValuesQueryFor(req HTTPFilterValuesRequest) string {
 // and projecting each matching line to its RequestPath.
 func lokiPathSuggestionsQueryFor(req PathFilterSuggestionsRequest) string {
 	fields := fmt.Sprintf(`%s="RequestHost", %s="RequestPath"`, lokiLabelRequestHost, lokiLabelRequestPath)
-	if _, own := statusLabelPattern(req.StatusCodes); own != "" {
+	if _, own := statusLabelPattern(req.StatusCodes); own != "" || req.StatusPattern != "" {
 		fields += fmt.Sprintf(", %s=%q", lokiOwnStatus, core.RequestStatusField)
 	}
 	q := lokiFilteredRequestLines(RequestMetricsRequest{Namespace: req.Namespace, App: req.App, StatusCodes: req.StatusCodes}, fields)
+	for _, f := range []struct{ field, pattern string }{
+		{lokiOwnStatus, req.StatusPattern}, {lokiLabelRequestHost, req.HostPattern}, {lokiLabelRequestPath, req.PathPattern},
+	} {
+		if f.pattern != "" {
+			q += fmt.Sprintf(" | %s=~%q", f.field, f.pattern)
+		}
+	}
 	if f := lokiOrFilter(lokiLabelRequestHost, req.Hosts); f != "" {
 		q += " | " + f
 	}

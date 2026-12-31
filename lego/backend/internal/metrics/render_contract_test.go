@@ -499,15 +499,12 @@ func TestRESTFilterPathsUseRenderShapes(t *testing.T) {
 		!strings.Contains(rec.Body.String(), "LOG_STORE_UNAVAILABLE") {
 		t.Errorf("narrowed filters/http without Loki = %d %s, want 503 LOG_STORE_UNAVAILABLE", rec.Code, rec.Body)
 	}
-	if rec := serveREST(svc, "/v1/metrics/filters/http?resource=web&statusCode=&statusCode=404"); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("narrowed filters/http with leading empty statusCode without Loki = %d, want 503", rec.Code)
-	}
 	// With Loki wired, filters/http discovers real observed hosts and honors host/statusCode cross-filtering.
 	svc.HTTPFilterValuesSource = func(_ context.Context, req HTTPFilterValuesRequest) (HTTPFilterValues, error) {
 		switch {
 		case slices.Equal(req.Hosts, []string{"api.example.com"}):
 			return HTTPFilterValues{Hosts: []string{"api.example.com"}, StatusCodes: []string{"200", "404"}}, nil
-		case slices.Equal(req.StatusCodes, []string{"5xx"}):
+		case slices.Equal(req.StatusCodes, []string{"502"}):
 			return HTTPFilterValues{Hosts: []string{"err.example.com"}, StatusCodes: []string{"502"}}, nil
 		default:
 			return HTTPFilterValues{Hosts: []string{"api.example.com", "err.example.com"}, StatusCodes: []string{"200", "404", "502"}}, nil
@@ -524,7 +521,7 @@ func TestRESTFilterPathsUseRenderShapes(t *testing.T) {
 		strings.Join(httpFilters[0].Values, ",") != "200,404" || strings.Join(httpFilters[1].Values, ",") != "api.example.com" {
 		t.Fatalf("filters/http narrowed by host = %d %s, want statusCode [200 404] and host [api.example.com]", rec.Code, rec.Body)
 	}
-	rec = serveREST(svc, "/v1/metrics/filters/http?resource=web&statusCode=5xx")
+	rec = serveREST(svc, "/v1/metrics/filters/http?resource=web&statusCode=502")
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &httpFilters) != nil ||
 		strings.Join(httpFilters[0].Values, ",") != "502" || strings.Join(httpFilters[1].Values, ",") != "err.example.com" {
 		t.Fatalf("filters/http narrowed by statusCode = %d %s, want statusCode [502] and host [err.example.com]", rec.Code, rec.Body)

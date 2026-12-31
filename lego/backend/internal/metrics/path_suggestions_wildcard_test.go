@@ -94,9 +94,9 @@ func TestLokiPathFilterWildcardsAndEscaping(t *testing.T) {
 			},
 		}
 		for _, tc := range cases {
-			re, err := regexp.Compile(wildcardPathRegex(tc.pattern))
+			re, err := regexp.Compile(wildcardRegex(tc.pattern))
 			if err != nil {
-				t.Fatalf("wildcardPathRegex(%q) failed RE2 compile: %v", tc.pattern, err)
+				t.Fatalf("wildcardRegex(%q) failed RE2 compile: %v", tc.pattern, err)
 			}
 			for _, p := range tc.match {
 				if !re.MatchString(p) {

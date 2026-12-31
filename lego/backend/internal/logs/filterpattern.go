@@ -17,10 +17,8 @@ limitations under the License.
 package logs
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
-	"regexp/syntax"
 	"slices"
 	"strings"
 
@@ -39,14 +37,6 @@ import (
 // store or the line matcher expensive.
 const maxFilterPatternLen = 1024
 
-// regexFilterBody reports a `/…/` value's expression.
-func regexFilterBody(v string) (string, bool) {
-	if len(v) >= 3 && strings.HasPrefix(v, "/") && strings.HasSuffix(v, "/") {
-		return v[1 : len(v)-1], true
-	}
-	return "", false
-}
-
 // validateFilterPatterns refuses a filter value that is too long or a regex
 // that does not compile, naming the filter and the rule, instead of letting
 // the search silently match nothing.
@@ -62,10 +52,8 @@ func (q LogQuery) validateFilterPatterns() error {
 			if len(v) > maxFilterPatternLen {
 				return fmt.Errorf("%w: invalid %s filter: the value is longer than %d bytes", core.ErrBadRequest, f.name, maxFilterPatternLen)
 			}
-			if body, ok := regexFilterBody(v); ok {
-				if _, err := regexp.Compile(body); err != nil {
-					return regexRefusal(f.name, err)
-				}
+			if err := core.CheckFilterExpression(f.name, v); err != nil {
+				return err
 			}
 		}
 	}
@@ -105,30 +93,17 @@ func checkInstanceIDs(values []string) error {
 // exactly, never as an expression: the same value less the slug's last
 // character reads no line (read live 2026-12-29, w6/362).
 func unslashedInstanceID(v string) string {
-	if body, ok := regexFilterBody(v); ok {
+	if body, ok := core.FilterExpression(v); ok {
 		return body
 	}
 	return v
-}
-
-// regexRefusal is the 400 for a `/…/` filter value that does not compile. It
-// names the filter and what RE2 objected to (syntax.ErrorCode, a fixed
-// phrase such as "missing closing ]"), never the value: regexp's own error
-// quotes the expression, which may be a secret pasted into the filter
-// (w34-routine/436, w22/m1214).
-func regexRefusal(filter string, err error) error {
-	var synErr *syntax.Error
-	if errors.As(err, &synErr) {
-		return fmt.Errorf("%w: invalid %s filter: a /…/ value must be an RE2 regular expression (%s)", core.ErrBadRequest, filter, synErr.Code)
-	}
-	return fmt.Errorf("%w: invalid %s filter: a /…/ value must be an RE2 regular expression", core.ErrBadRequest, filter)
 }
 
 // textMatcher compiles one normalized `text` term. Regexes run on the message
 // as written; literals and wildcards on its lowercase form (normalizeLogText
 // lowercased them), as the literal search always has.
 func textMatcher(term string) func(original, lower string) bool {
-	if body, ok := regexFilterBody(term); ok {
+	if body, ok := core.FilterExpression(term); ok {
 		re, err := regexp.Compile(body)
 		if err != nil {
 			return func(string, string) bool { return false }
@@ -154,7 +129,7 @@ func labelValueAlternative(v string) string {
 }
 
 func labelValueAlternativeWith(v string, normalizeLiteral func(string) string) string {
-	if body, ok := regexFilterBody(v); ok {
+	if body, ok := core.FilterExpression(v); ok {
 		return ".*(?:" + body + ").*"
 	}
 	if normalizeLiteral != nil {
@@ -168,7 +143,7 @@ func labelValueAlternativeWith(v string, normalizeLiteral func(string) string) s
 // view's saved `INSTANCE` can: a caller's `instance` names ids alone
 // (checkInstanceIDs).
 func isInstancePattern(selector string) bool {
-	if _, ok := regexFilterBody(selector); ok {
+	if _, ok := core.FilterExpression(selector); ok {
 		return true
 	}
 	return strings.Contains(selector, "*")
@@ -178,7 +153,7 @@ func isInstancePattern(selector string) bool {
 // selector. A `/…/` regex matches unanchored (matching Render's log filter
 // syntax); a `*` wildcard is anchored across the whole candidate string.
 func compileInstancePattern(selector string) *regexp.Regexp {
-	if body, ok := regexFilterBody(selector); ok {
+	if body, ok := core.FilterExpression(selector); ok {
 		re, err := regexp.Compile(body)
 		if err != nil {
 			return nil

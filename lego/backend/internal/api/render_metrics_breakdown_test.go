@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -87,6 +88,19 @@ func requestLogOf(at time.Time, lines map[string][]requestLine) metrics.RequestM
 			out = append(out, metrics.MetricSeries{Labels: labels, Points: []metrics.MetricPoint{{Timestamp: at.Format(time.RFC3339), Value: value}}})
 		}
 		return out, nil
+	}
+}
+
+// filterValuesOf lists the hosts and status codes of each service's lines, by
+// App name, that a filter read keeps.
+func filterValuesOf(lines map[string][]requestLine) metrics.HTTPFilterValuesSource {
+	return func(_ context.Context, req metrics.HTTPFilterValuesRequest) (got metrics.HTTPFilterValues, _ error) {
+		for _, l := range lines[req.App] {
+			if (len(req.Hosts) == 0 || slices.Contains(req.Hosts, l.host)) && (len(req.StatusCodes) == 0 || slices.Contains(req.StatusCodes, l.code)) {
+				got.Hosts, got.StatusCodes = append(got.Hosts, l.host), append(got.StatusCodes, l.code)
+			}
+		}
+		return got, nil
 	}
 }
 
@@ -368,15 +382,7 @@ func TestRenderFilterValuesNameNoHostOrPathBelowPro(t *testing.T) {
 		}, Deps{APIKeys: newFakeKeyStore(), HTTPFilterValues: values, PathFilterSuggestions: paths})
 		return h
 	}
-	values := func(_ context.Context, req metrics.HTTPFilterValuesRequest) (metrics.HTTPFilterValues, error) {
-		var got metrics.HTTPFilterValues
-		for _, l := range lines[req.App] {
-			if (len(req.Hosts) == 0 || slices.Contains(req.Hosts, l.host)) && (len(req.StatusCodes) == 0 || slices.Contains(req.StatusCodes, l.code)) {
-				got.Hosts, got.StatusCodes = append(got.Hosts, l.host), append(got.StatusCodes, l.code)
-			}
-		}
-		return got, nil
-	}
+	values := filterValuesOf(lines)
 	paths := func(_ context.Context, req metrics.PathFilterSuggestionsRequest) ([]string, error) {
 		var got []string
 		for _, l := range lines[req.App] {
@@ -473,4 +479,201 @@ func TestRenderFilterValuesNameNoHostOrPathBelowPro(t *testing.T) {
 			t.Errorf("on %s GraphQL %s = %s, want %s", tc.plan, tc.query, got, tc.want)
 		}
 	}
+}
+
+// w6/539: what Render's filters/http and filters/path answer to a statusCode,
+// host, path or scope that is odd, read live 2026-12-31 with the reference
+// account's Render CLI login, read-only, on services of a workspace that
+// filters by host and path and of its Hobby one. filters/http takes statusCode
+// as http-requests and http-latency do, one integer. filters/path compares a
+// request line's own text without case, and refuses none: a literal is the
+// whole of it, `*` any run of characters, and a statusCode or host between
+// slashes an expression. A blank path is `/`. Every read splits its scope and
+// filters at their commas, and refuses a scope of two projects or
+// environments, or of a blank one alone.
+//
+// Four of Render's answers are its own faults and stay out (ADR018 § Metrics):
+// filters/path finds a `*` path and several paths anywhere in a path, and a
+// `*` that ends a statusCode or host anywhere in it, reads a path between
+// slashes as an expression, and answers a malformed expression with a 500.
+func TestRenderFilterReadsTakeOddArgumentsAsRenderDoes(t *testing.T) {
+	const web, small, nowhere = "srv-aaaaaaaaaaaaaaaaaaaa", "srv-bbbbbbbbbbbbbbbbbbbb", "srv-cccccccccccccccccccc"
+	now := currentHour()
+	webApp, smallApp := tenantWebApp("tea-a", web, "web"), tenantWebApp("tea-h", small, "small")
+	lines := map[string][]requestLine{webApp.Name: {
+		{"web.example.com", "200", "/", 1},
+		{"web.example.com", "404", "/auth/login", 1},
+		{"web.example.com", "304", "/app/auth/login", 1},
+		{"www.example.com", "308", "/old/", 1},
+	}}
+	lines[smallApp.Name] = lines[webApp.Name]
+	matches := func(pattern, value string) bool {
+		return pattern == "" || regexp.MustCompile(pattern).MatchString(value)
+	}
+	h, _ := serverWith(t, &core.Base{
+		Client: fakeClient(webApp, smallApp), Namespace: "default", Workspace: coretest.Workspaces{"tea-a", "tea-h"},
+		Clock: func() time.Time { return now },
+		Plans: core.WorkspacePlanFunc(func(_ context.Context, workspace string) (string, error) {
+			if workspace == "tea-h" {
+				return store.PlanHobby, nil
+			}
+			return store.PlanPro, nil
+		}),
+	}, Deps{
+		APIKeys:           newFakeKeyStore(),
+		RequestLogMetrics: requestLogOf(now, lines),
+		HTTPFilterValues:  filterValuesOf(lines),
+		PathFilterSuggestions: func(_ context.Context, req metrics.PathFilterSuggestionsRequest) (got []string, _ error) {
+			for _, l := range lines[req.App] {
+				if matches(req.StatusPattern, l.code) && matches(req.HostPattern, l.host) && matches(req.PathPattern, l.path) {
+					got = append(got, l.path)
+				}
+			}
+			return got, nil
+		},
+	})
+	// answer is a read's refusal, or else the values it lists.
+	answer := func(read string) string {
+		t.Helper()
+		body := do(t, h, http.MethodGet, "/v1/metrics/"+read, testToken, "").Body.Bytes()
+		var refusal struct{ Message string }
+		if json.Unmarshal(body, &refusal) == nil {
+			return refusal.Message
+		}
+		var paths []string
+		if json.Unmarshal(body, &paths) == nil {
+			return strings.Join(paths, " ")
+		}
+		var filters []struct{ Values []string }
+		if err := json.Unmarshal(body, &filters); err != nil {
+			t.Fatalf("GET %s = %s", read, body)
+		}
+		var values []string
+		for _, f := range filters {
+			values = append(values, f.Values...)
+		}
+		return strings.Join(values, " ")
+	}
+	check := func(read, want string) {
+		t.Helper()
+		if got := answer(read); got != want {
+			t.Errorf("GET %s = %q, want %q", read, got, want)
+		}
+	}
+
+	const (
+		one     = "field statusCode only accepts one value"
+		noParse = "invalid filter parameter: could not parse input for field statusCode" // a value that is not made of an id's characters is not repeated (ADR006)
+	)
+	parse := func(value string) string {
+		return "invalid filter parameter: could not parse input " + value + " for field statusCode"
+	}
+	for value, want := range map[string]string{
+		"404": "404", "0404": "404", "%252B404": "404",
+		"599": "", "600": "", "99": "", "0": "", "-1": "", "9223372036854775807": "",
+		"2xx": parse("2xx"), "2XX": noParse, "2e2": parse("2e2"), "0xC8": noParse, "bogus": parse("bogus"),
+		"99999999999999999999": parse("99999999999999999999"),
+		"":                     parse(""), "%20": noParse, "%2B404": noParse, "%20404": noParse, "404%20": noParse, "404.0": noParse, "4*": noParse,
+		"404,200": one, "404,": one, ",": one, "404&statusCode=404": one, "&statusCode=404": one,
+	} {
+		for _, id := range []string{web, small} {
+			listed := want
+			if want == "404" && id == web {
+				listed = "404 web.example.com"
+			}
+			check("filters/http?statusCode="+value+"&service="+id, listed)
+		}
+		if want == "404" || want == "" {
+			continue
+		}
+		// Before the scope, beside a parameter Render refuses, and on the two
+		// request reads.
+		for _, read := range []string{
+			"filters/http?service=" + nowhere, "filters/http?resolutionSeconds=5&service=" + web, "filters/http?region=oregon&service=" + web,
+			"filters/http?foo=1&service=" + web, "filters/http?startTime=bogus&service=" + web,
+			"http-requests?resource=" + web, "http-latency?quantile=0.5&resource=" + web,
+		} {
+			check(read+"&statusCode="+value, want)
+		}
+	}
+	check("filters/http?statusCode=600&service="+nowhere, "not found: "+nowhere)
+
+	const (
+		all     = "/ /auth/login /app/auth/login /old/"
+		byWeb   = "/ /auth/login /app/auth/login"
+		badText = " filter: a /…/ value must be an RE2 regular expression (missing closing ])"
+	)
+	for query, want := range map[string]string{
+		"":               all,
+		"statusCode=404": "/auth/login", "statusCode=404,308": "/auth/login /old/", "statusCode=404&statusCode=bogus": "/auth/login",
+		"statusCode=": all, "statusCode=,": all, "statusCode=,404": "/auth/login",
+		"statusCode=4xx": "", "statusCode=bogus": "", "statusCode=600": "", "statusCode=0404": "", "statusCode=404%20": "", "statusCode=%252B404": "",
+		"statusCode=40": "", "statusCode=4..": "", "statusCode=404|308": "",
+		"statusCode=*": all, "statusCode=4*": "/auth/login", "statusCode=*04": "/auth/login /app/auth/login", "statusCode=4*4": "/auth/login",
+		"statusCode=/4../": "/auth/login", "statusCode=/404|308/": "/auth/login /old/", "statusCode=/40/": "",
+		"statusCode=/[/": "bad request: invalid statusCode" + badText,
+
+		"host=web.example.com": byWeb, "host=WEB.example.com": byWeb, "host=": all, "host=,web.example.com": byWeb, "host=web.example.com,www.example.com": all,
+		"host=web.*": byWeb, "host=*.example.com": all, "host=/WEB.*/": byWeb, "host=/web/": "", "host=web": "", "host=web.example.com:443": "", "host=//": "",
+		"host=/[/": "bad request: invalid host" + badText,
+
+		"path=": "/", "path=&path=": "/", "path=,": "/", "path=/": "/", "path=,/auth/login": "/ /auth/login",
+		"path=/auth/login": "/auth/login", "path=/AUTH/login": "/auth/login", "path=auth/login": "/auth/login", "path=%20": "", "path=/auth/log": "",
+		"path=/auth/*": "/auth/login", "path=*/login": "/auth/login /app/auth/login", "path=*": all,
+		"path=/auth/log,/nope": "", "path=/auth/login,/old/": "/auth/login /old/", "path=/old/": "/old/", "path=/[/": "",
+
+		"path=/auth/login&host=www.example.com": "", "path=/auth/*&statusCode=4*&host=/web.*/": "/auth/login",
+	} {
+		check("filters/path?resource="+web+"&"+query, want)
+		if !strings.HasPrefix(want, "bad request") {
+			check("filters/path?resource="+small+"&"+query, "")
+		}
+	}
+
+	const (
+		twoProjects     = "querying metrics for multiple projects is not supported"
+		twoEnvironments = "querying metrics for multiple environments is not supported"
+		blank           = "a project or environment is required"
+	)
+	for _, read := range []string{"cpu?", "http-requests?", "bandwidth?", "bandwidth-sources?", "active-connections?", "filters/application?", "filters/http?", "filters/path?"} {
+		for query, want := range map[string]string{
+			"project=prj-a&project=prj-b":                            twoProjects,
+			"project=prj-a,prj-a":                                    twoProjects,
+			"project=prj-a,&region=":                                 twoProjects,
+			"environment=evm-a,evm-b":                                twoEnvironments,
+			"environment=evm-a,evm-b&project=prj-a,prj-b":            twoProjects,
+			"environment=evm-a,evm-b&resource=" + nowhere:            twoEnvironments,
+			"project=&resource=" + nowhere:                           blank,
+			"environment=":                                           blank,
+			"project=&region=&resource=" + web:                       "the region filter must name a region",
+			"project=&environment=&endTime=2026-07-05T09:00:00Z":     blank,
+			"resource=" + web + "," + nowhere:                        "not found: " + nowhere,
+			"region=oregon,ohio&project=prj-a":                       "querying metrics for multiple regions is not supported",
+			"project=prj-a,prj-b&region=oregon,ohio&resource=" + web: twoProjects,
+		} {
+			switch read {
+			case "filters/http?":
+				query = strings.Replace(query, "resource=", "service=", 1)
+			case "filters/path?":
+				// It takes no window, names no missing resource, and reads a
+				// blank project or environment as none.
+				switch {
+				case strings.Contains(query, "endTime"):
+					continue
+				case strings.HasPrefix(want, "not found"), query == "project=&resource="+nowhere:
+					want = "not found"
+				case want == blank:
+					want = "at least one serviceID, project, or environment is required"
+				}
+			}
+			check(read+query, want)
+		}
+	}
+	for _, scope := range []string{"project=prj-a,prj-b", "project=&resource=" + web} {
+		check("cpu?resolutionSeconds=5&"+scope, "resolutionSeconds must be >= 30")
+		check("cpu?startTime=bogus&"+scope, "invalid filter parameter: could not parse input bogus for field startTime")
+		check("http-requests?aggregateBy=bogus&"+scope, "field aggregateBy has invalid value: bogus")
+		check("http-latency?quantile=2&"+scope, "quantile must be between 0 and 1")
+	}
+	check("cpu?instance=bogus&project=&resource="+web, blank)
 }

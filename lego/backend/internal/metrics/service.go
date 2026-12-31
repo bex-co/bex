@@ -526,7 +526,11 @@ type PathFilterSuggestionsRequest struct {
 	Hosts       []string
 	StatusCodes []string
 	Paths       []string
-	Limit       int
+	// StatusPattern, HostPattern and PathPattern are RE2 expressions of a
+	// line's own code, host and path that REST's filters/path names in place
+	// of those lists, "" for any (textPattern).
+	StatusPattern, HostPattern, PathPattern string
+	Limit                                   int
 }
 
 // PathFilterSuggestionsSource discovers distinct HTTP request paths observed
@@ -542,6 +546,9 @@ type PathFilterSuggestionsQuery struct {
 	Hosts       []string
 	StatusCodes []string
 	Paths       []string
+	// asText reads StatusCodes and Hosts as Render's live filters/path does,
+	// and Paths without case (textPattern, w6/539).
+	asText bool
 }
 
 // Service is the single metrics read every adapter calls, plus the dashboard's
@@ -2098,8 +2105,11 @@ type MetricsFiltersQuery struct {
 	Instances     []string
 	OutputFilters []string
 	// blankHosts counts the blank `host` values REST's filters/http names, as
-	// MetricQuery.blankHosts does (read live 2026-12-31, w6/527).
-	blankHosts int
+	// MetricQuery.blankHosts does (read live 2026-12-31, w6/527), and
+	// statusCodeMatchesNone marks its statusCode as MetricQuery's does
+	// (w6/539).
+	blankHosts            int
+	statusCodeMatchesNone bool
 	// datastoresAnswerNoHTTP marks REST's filters/http, which answers a
 	// Postgres or Key Value no status code and no host, as Render's does (read
 	// live 2026-12-27, w6/455). GraphQL refuses the HTTP fields of one.
@@ -2496,7 +2506,7 @@ func (s *Service) discoverHTTPFilterValues(ctx context.Context, targets []filter
 		requests.GroupBy = groupByHost
 	}
 	requests, none, err := s.requestFiltersInPlan(ctx, workspace, requests)
-	if err != nil || none {
+	if err != nil || none || q.statusCodeMatchesNone {
 		return []string{}, []string{}, err
 	}
 	needsHost = groupsByHost(requests.GroupBy)
@@ -2676,7 +2686,7 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		return nil, err
 	}
-	statusCodes, hosts, paths, err := pathSuggestionFilters(q)
+	req, err := pathSuggestionFilters(q)
 	if err != nil {
 		return nil, err
 	}
@@ -2700,16 +2710,8 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 		if !kept {
 			continue
 		}
-		got, err := s.PathFilterSuggestionsSource(ctx, PathFilterSuggestionsRequest{
-			Namespace:   app.Namespace,
-			App:         app.Name,
-			Start:       clampedStart,
-			End:         q.End,
-			Hosts:       hosts,
-			StatusCodes: statusCodes,
-			Paths:       paths,
-			Limit:       lokiPathSuggestionsLimit,
-		})
+		req.Namespace, req.App, req.Start, req.End, req.Limit = app.Namespace, app.Name, clampedStart, q.End, lokiPathSuggestionsLimit
+		got, err := s.PathFilterSuggestionsSource(ctx, req)
 		if err != nil {
 			return nil, err
 		}
@@ -2720,19 +2722,62 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 	return mergePathSuggestions(perApp, maxPathFilterSuggestions), nil
 }
 
-// pathSuggestionFilters normalizes a path-suggestion query's statusCode, host
-// and path filters, refusing a malformed or oversized one.
-func pathSuggestionFilters(q PathFilterSuggestionsQuery) (statusCodes, hosts, paths []string, err error) {
-	if statusCodes, err = normalizeStatusCodeFilters(q.StatusCodes); err != nil {
-		return nil, nil, nil, err
+// pathSuggestionFilters is a request of a path-suggestion query's statusCode,
+// host and path filters, or the refusal of a malformed or oversized one.
+func pathSuggestionFilters(q PathFilterSuggestionsQuery) (req PathFilterSuggestionsRequest, err error) {
+	if q.asText {
+		req.StatusCodes, err = normalizeStringFilters("statusCode", q.StatusCodes, maxStatusCodeFilters, maxHostPatternLen)
+	} else {
+		req.StatusCodes, err = normalizeStatusCodeFilters(q.StatusCodes)
 	}
-	if hosts, err = normalizeHostFilters(q.Hosts); err != nil {
-		return nil, nil, nil, err
+	if err != nil {
+		return req, err
 	}
-	if paths, err = normalizePathFilters(q.Paths); err != nil {
-		return nil, nil, nil, err
+	if req.Hosts, err = normalizeHostFilters(q.Hosts); err != nil {
+		return req, err
 	}
-	return statusCodes, hosts, paths, nil
+	if req.Paths, err = normalizePathFilters(q.Paths); err != nil || !q.asText {
+		return req, err
+	}
+	for _, f := range []struct {
+		name   string
+		values []string
+	}{{"statusCode", req.StatusCodes}, {"host", req.Hosts}} {
+		for _, v := range f.values {
+			if err := core.CheckFilterExpression(f.name, v); err != nil {
+				return req, err
+			}
+		}
+	}
+	return PathFilterSuggestionsRequest{
+		StatusPattern: textPattern(req.StatusCodes, textOrExpressionRegex),
+		HostPattern:   textPattern(req.Hosts, textOrExpressionRegex),
+		PathPattern:   textPattern(req.Paths, wildcardRegex),
+	}, nil
+}
+
+// textPattern is an RE2 expression of the text any of values keeps, "" when
+// there are none. Render's live filters/path compares a request line's code,
+// host and path as its log reads compare them (read 2026-12-31, w6/539):
+// without case, a literal the whole text and `*` any run of characters.
+func textPattern(values []string, regex func(string) string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	alternatives := make([]string, len(values))
+	for i, v := range values {
+		alternatives[i] = regex(v)
+	}
+	return "(?i)(?:" + strings.Join(alternatives, "|") + ")"
+}
+
+// textOrExpressionRegex is wildcardRegex, but for a `/…/` value: an
+// expression of the whole text. A path is never one, as `/login/` is a path.
+func textOrExpressionRegex(v string) string {
+	if body, ok := core.FilterExpression(v); ok {
+		return "^(?:" + body + ")$"
+	}
+	return wildcardRegex(v)
 }
 
 // mergePathSuggestions combines per-App ranked suggestion lists into one

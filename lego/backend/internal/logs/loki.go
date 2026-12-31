@@ -1081,8 +1081,8 @@ func labelMatcher(name string, values []string, negate bool) string {
 // slash (e.g. Render's `path:api/resource/*/subresource` or `path:api/orders`,
 // w6/239). Empty values and values already starting with `/` or `*` (whose `.*`
 // already matches a leading `/` and lets `*/sub` match `/sub`) stay as written.
-// Callers must check regexFilterBody on the raw value first so a slashless path
-// ending in `/` (like `api/`) is never promoted to a `/regex/`.
+// Callers must check core.FilterExpression on the raw value first so a
+// slashless path ending in `/` (like `api/`) is never promoted to a `/regex/`.
 func normalizePathValue(v string) string {
 	if v == "" || strings.HasPrefix(v, "/") || strings.HasPrefix(v, "*") {
 		return v
@@ -1104,7 +1104,7 @@ func labelMatcherWith(name string, values []string, negate bool, normalizeLitera
 	if negate {
 		equal, match = "!=", "!~"
 	}
-	if _, regex := regexFilterBody(values[0]); len(values) == 1 && !regex && !strings.Contains(values[0], "*") {
+	if _, regex := core.FilterExpression(values[0]); len(values) == 1 && !regex && !strings.Contains(values[0], "*") {
 		v := values[0]
 		if normalizeLiteral != nil {
 			v = normalizeLiteral(v)

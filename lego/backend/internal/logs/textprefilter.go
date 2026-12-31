@@ -21,6 +21,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // lokiTextPrefilter is the LogQL line filter a `text` read sends Loki
@@ -102,7 +104,7 @@ func (q LogQuery) mayReadRequestLines() bool {
 // wildcard; the longest needle any of them gives is kept. A `/…/` regex runs
 // on the message as written and has no needle.
 func termNeedle(term string, request bool) string {
-	if _, regex := regexFilterBody(term); regex {
+	if _, regex := core.FilterExpression(term); regex {
 		return ""
 	}
 	best := ""

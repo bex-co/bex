@@ -684,7 +684,7 @@ func normalizeLogText(values []string) []string {
 			continue
 		}
 		// A regex is matched as written: lowercasing would turn \D into \d.
-		if _, regex := regexFilterBody(term); !regex {
+		if _, regex := core.FilterExpression(term); !regex {
 			term = strings.ToLower(term)
 		}
 		terms = append(terms, term)
@@ -1784,7 +1784,7 @@ func (q *LogQuery) compileLevelFilter() error {
 	}
 	filter, err := regexp.Compile(labelValuePattern(q.storedLevels()))
 	if err != nil {
-		return regexRefusal("level", err)
+		return core.FilterExpressionRefusal("level", err)
 	}
 	q.levelFilter = filter
 	return nil

@@ -821,16 +821,17 @@ func admitAggregationMethod(operationID string, validationRequest *http.Request)
 	}
 }
 
-// judgeStatusCodeFirst refuses http-requests' and http-latency's statusCode
-// as Render's live reads do: before every other parameter, one their document
-// does not declare, a startTime that does not parse and an aggregateBy or
-// quantile they do not take included (read 2026-12-23, w6/351;
-// metrics.CheckRESTStatusCode).
+// judgeStatusCodeFirst refuses the statusCode of http-requests, http-latency
+// and filters/http as Render's live reads do, before the scope
+// (metrics.CheckRESTStatusCode). Beside another parameter Render refuses, one
+// the document does not declare or a startTime that does not parse, it names
+// either, at random (read 2026-12-31, w6/539), and bex the statusCode.
 func judgeStatusCodeFirst(operationID string, r *http.Request) error {
-	if operationID != "get-http-requests" && operationID != "get-http-latency" {
-		return nil
+	switch operationID {
+	case "get-http-requests", "get-http-latency", "list-http-filter-values":
+		return metrics.CheckRESTStatusCode(r.URL.Query())
 	}
-	return metrics.CheckRESTStatusCode(r.URL.Query())
+	return nil
 }
 
 // judgeEventTypes refuses list-events' `type` as Render's live list does:

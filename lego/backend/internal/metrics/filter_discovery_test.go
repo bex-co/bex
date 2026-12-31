@@ -352,7 +352,7 @@ func TestMultiResourceCrossFilteredHTTPAndAuthz(t *testing.T) {
 			if slices.Contains(req.Hosts, "api.example.com") && !slices.Contains(req.Hosts, "web.example.com") {
 				return HTTPFilterValues{}, nil
 			}
-			if slices.Contains(req.StatusCodes, "5xx") {
+			if len(req.StatusCodes) > 0 {
 				return HTTPFilterValues{}, nil
 			}
 			return HTTPFilterValues{Hosts: []string{"web.example.com"}, StatusCodes: []string{"200", "404"}}, nil
@@ -362,6 +362,9 @@ func TestMultiResourceCrossFilteredHTTPAndAuthz(t *testing.T) {
 			}
 			if slices.Contains(req.StatusCodes, "5xx") {
 				return HTTPFilterValues{Hosts: []string{"api.example.com"}, StatusCodes: []string{"500", "503"}}, nil
+			}
+			if slices.Equal(req.StatusCodes, []string{"503"}) {
+				return HTTPFilterValues{Hosts: []string{"api.example.com"}, StatusCodes: []string{"503"}}, nil
 			}
 			return HTTPFilterValues{Hosts: []string{"api.example.com"}, StatusCodes: []string{"200", "500"}}, nil
 		default:
@@ -400,17 +403,17 @@ func TestMultiResourceCrossFilteredHTTPAndAuthz(t *testing.T) {
 		t.Fatalf("multi-resource GraphQL = %+v, want codes %v hosts %v", gqlOut, wantCodes, wantHosts)
 	}
 
-	// 2. Cross-filter by STATUS_CODE=5xx narrows hosts identically on REST and GraphQL without calling Prometheus.
+	// 2. A status code narrows codes and hosts on REST, and a class of them on GraphQL, without calling Prometheus.
 	promCalls = 0
-	rec = serveREST(svc, "/v1/metrics/filters/http?service=web&service=api&statusCode=5xx")
+	rec = serveREST(svc, "/v1/metrics/filters/http?service=web&service=api&statusCode=503")
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &restOut) != nil {
 		t.Fatalf("cross-filtered REST = %d %s", rec.Code, rec.Body)
 	}
 	if promCalls != 0 {
 		t.Errorf("cross-filtered query called Prometheus %d times, want 0", promCalls)
 	}
-	if !slices.Equal(restOut[0].Values, []string{"500", "503"}) || !slices.Equal(restOut[1].Values, []string{"api.example.com"}) {
-		t.Fatalf("cross-filtered REST = %+v, want codes [500 503] hosts [api.example.com]", restOut)
+	if !slices.Equal(restOut[0].Values, []string{"503"}) || !slices.Equal(restOut[1].Values, []string{"api.example.com"}) {
+		t.Fatalf("cross-filtered REST = %+v, want codes [503] hosts [api.example.com]", restOut)
 	}
 	gqlCross := execMetricsFiltersGQL(t, svc, `{
 		metricsFilters(query: {

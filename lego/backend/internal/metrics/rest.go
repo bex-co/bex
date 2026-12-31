@@ -17,6 +17,7 @@ limitations under the License.
 package metrics
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -138,6 +139,23 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 // Hobby (read live 2026-12-30, w6/502).
 const hobbyRefusal = "query is not allowed for plan: Hobby"
 
+// restListParameters are the /metrics parameters Render's filter parser splits
+// at their commas, as it does repeated ones (read live 2026-12-31, w6/539). The
+// readers of the others split their own.
+var restListParameters = []string{"resource", "service", "project", "environment", "region", "host", "path", "instance"}
+
+// restQuery is a REST /metrics read's query with a value for each piece of its
+// restListParameters.
+func restQuery(r *http.Request) url.Values {
+	v := r.URL.Query()
+	for _, name := range restListParameters {
+		if v.Has(name) {
+			v[name] = core.ListedValues(v, name)
+		}
+	}
+	return v
+}
+
 // metricScopeFromQuery is Render's resource/project/environment/region scope,
 // with `service` an alias of `resource` (namedByBoth is what a read of both
 // answers), each id trimmed (ScopeRequest.Trimmed, w37/m923) and the region as
@@ -151,6 +169,7 @@ func metricScopeFromQuery(v url.Values) savedsearch.ScopeRequest {
 		Environment: v.Get("environment"),
 	}.Trimmed()
 	scope.Region, scope.RegionErr = restMetricRegion(v["region"])
+	scope.Refusal = restScopeRefusal(v, scope.RegionErr)
 	for _, resource := range slices.Concat(v["resource"], v["service"]) {
 		scope.Resources = append(scope.Resources, strings.TrimSpace(resource))
 	}
@@ -234,6 +253,31 @@ var (
 	errRegionMultiple = core.BadRequestSentence("querying metrics for multiple regions is not supported")
 )
 
+// Render's REST /metrics refusals of a scope that names no one project or
+// environment (read live 2026-12-31, w6/539).
+var (
+	errProjectMultiple     = core.BadRequestSentence("querying metrics for multiple projects is not supported")
+	errEnvironmentMultiple = core.BadRequestSentence("querying metrics for multiple environments is not supported")
+	errScopeBlank          = core.BadRequestSentence("a project or environment is required")
+)
+
+// restScopeRefusal refuses a scope of two projects, or else two environments,
+// the same one twice included, before its region, and a blank project or
+// environment beside no other once a region that names no one region has
+// answered, whatever resource it names. filters/path reads a blank one as
+// absent.
+func restScopeRefusal(v url.Values, regionErr error) error {
+	switch {
+	case len(v["project"]) > 1:
+		return errProjectMultiple
+	case len(v["environment"]) > 1:
+		return errEnvironmentMultiple
+	case (v.Has("project") || v.Has("environment")) && v.Get("project") == "" && v.Get("environment") == "":
+		return cmp.Or(regionErr, errScopeBlank)
+	}
+	return nil
+}
+
 // restMetricRegion is the region a REST /metrics read names, as sent: Render
 // refuses a blank one (errRegionBlank) and more than one, the same one twice
 // or two blank ones included (errRegionMultiple), and reads a padded one as a
@@ -314,10 +358,15 @@ func renderFilters(values []MetricsFilterValues, names ...string) []renderFilter
 // authorizes) first, and a resource the caller cannot read gives way to the
 // arguments' refusal, like metricQuery.
 func (s *Service) restFilterValues(r *http.Request, httpOnly bool, q MetricsFiltersQuery) ([]MetricsFilterValues, error) {
-	v := r.URL.Query()
+	v := restQuery(r)
 	scopeReq := instanceScope(metricScopeFromQuery(v), q.Instances)
 	start, end, _, parseErr := parseTimeWindow(v)
 	q.Start, q.End = start, end
+	if httpOnly {
+		codes, none, err := parseRESTStatusCode(v)
+		q.StatusCodes, q.statusCodeMatchesNone = codes, none
+		parseErr = cmp.Or(err, parseErr)
+	}
 	read := metricRead{
 		scope:        scopeReq,
 		maxResources: maxMetricResources,
@@ -349,7 +398,7 @@ func (s *Service) restFilterValues(r *http.Request, httpOnly bool, q MetricsFilt
 // refused in Render's sentence.
 func (s *Service) applicationFilters(r *http.Request) (any, error) {
 	values, err := s.restFilterValues(r, false, MetricsFiltersQuery{
-		Instances:     r.URL.Query()["instance"],
+		Instances:     restQuery(r)["instance"],
 		OutputFilters: []string{filterFieldInstance},
 	})
 	if err != nil {
@@ -365,12 +414,11 @@ func (s *Service) applicationFilters(r *http.Request) (any, error) {
 // w6/327). Render lists the two filters in either order from one request to
 // the next; bex always answers statusCode first.
 func (s *Service) httpFilters(r *http.Request) (any, error) {
-	v := r.URL.Query()
+	v := restQuery(r)
 	hosts := nonEmptyValues(v["host"])
 	values, err := s.restFilterValues(r, true, MetricsFiltersQuery{
 		Hosts:                  hosts,
 		blankHosts:             len(v["host"]) - len(hosts),
-		StatusCodes:            nonEmptyValues(v["statusCode"]),
 		OutputFilters:          []string{filterFieldStatusCode, filterFieldHost},
 		datastoresAnswerNoHTTP: true,
 	})
@@ -394,7 +442,7 @@ var errPathFiltersScopeMissing = core.BadRequestSentence("at least one serviceID
 // refuses startTime, endTime and resolutionSeconds here, and so does the REST
 // gate (w6/327), so the read covers the default hour before now.
 func (s *Service) pathFilters(r *http.Request) (any, error) {
-	v := r.URL.Query()
+	v := restQuery(r)
 	// The scope resolves (and authorizes) before the filters are judged: an
 	// unauthorized caller reads 403/404, as Render's filters/path answers a
 	// missing resource before a bad filter (read live 2026-12-22, w6/329).
@@ -411,8 +459,11 @@ func (s *Service) pathFilters(r *http.Request) (any, error) {
 		v.Del(order[0])
 	}
 	scopeReq := metricScopeFromQuery(v)
-	if scopeReq.RegionErr != nil {
-		return nil, scopeReq.RegionErr
+	if scopeReq.Refusal == errScopeBlank {
+		scopeReq.Refusal = nil
+	}
+	if err := cmp.Or(scopeReq.Refusal, scopeReq.RegionErr); err != nil {
+		return nil, err
 	}
 	if len(scopeReq.Resources) == 0 && scopeReq.Project == "" && scopeReq.Environment == "" {
 		return nil, errPathFiltersScopeMissing
@@ -429,10 +480,17 @@ func (s *Service) pathFilters(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, restScopeNotFound(err)
 	}
+	// A blank path is `/`, and a blank host or statusCode counts for nothing
+	// (read live 2026-12-31, w6/539).
+	paths := v["path"]
+	for i, path := range paths {
+		paths[i] = slashedPath(path)
+	}
 	return s.pathFilterValues(r.Context(), PathFilterSuggestionsQuery{
 		Hosts:       nonEmptyValues(v["host"]),
-		StatusCodes: nonEmptyValues(v["statusCode"]),
-		Paths:       nonEmptyValues(v["path"]),
+		StatusCodes: nonEmptyValues(core.ListedValues(v, "statusCode")),
+		Paths:       paths,
+		asText:      true,
 	}, scopeReq, resolved)
 }
 
@@ -444,7 +502,7 @@ func (s *Service) metricQuery(r *http.Request, metric string, agg restAggregatio
 	// The scope resolves (and authorizes) first, so a denied caller leaves
 	// its denied row, and a resource it cannot read then gives way to the
 	// arguments' refusal, as Render's does (argumentsBeforeResource).
-	v := r.URL.Query()
+	v := restQuery(r)
 	scopeReq := metricScopeFromQuery(v)
 	if instanceFilterSupported(metric) {
 		scopeReq = instanceScope(scopeReq, v["instance"])
@@ -529,7 +587,7 @@ func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch
 	// Render's document asks for one Postgres at a time on the gauges whose
 	// series name no resource (unlabeledPostgresGauge), but its live reads
 	// take several and answer each one's series (read 2026-12-23, w6/348).
-	v := r.URL.Query()
+	v := restQuery(r)
 	scopeReq := metricScopeFromQuery(v)
 	_, base, parseErr := parseDatastoreMetricParams(r, agg)
 	var instances []string
@@ -695,7 +753,7 @@ const (
 // lists work on Render's disk-usage, disk-capacity, and active-connections
 // endpoints (w34/m589, w4/m596).
 func parseDatastoreMetricParams(r *http.Request, agg restAggregation) (savedsearch.ScopeRequest, DatastoreMetricQuery, error) {
-	v := r.URL.Query()
+	v := restQuery(r)
 	start, end, resolution, err := parseTimeWindow(v)
 	if err != nil {
 		return savedsearch.ScopeRequest{}, DatastoreMetricQuery{}, err
@@ -729,11 +787,12 @@ func nonEmptyValues(values []string) []string {
 // (pkg/metrics/repo.go), and GraphQL keeps that default.
 var errQuantileRequired = core.BadRequestSentence("required parameter [quantile] not present")
 
-// parseRESTStatusCode reads statusCode as Render's live http-requests and
-// http-latency take it (read 2026-12-22, w6/342): one value, a base-10
-// integer, which Render judges before any other parameter: `+200`, sent as
-// `%252B200`, reads (read 2026-12-26, w6/419). A code outside 100-599, which
-// no response carries, matches nothing (none).
+// parseRESTStatusCode reads statusCode as Render's live http-requests,
+// http-latency and filters/http take it (read 2026-12-22 and 2026-12-31,
+// w6/342, w6/539): one value, a base-10 integer, which bex judges before any
+// other parameter: `+200`, sent as `%252B200`, reads (read 2026-12-26,
+// w6/419). A code outside 100-599, which no response carries, matches nothing
+// (none).
 func parseRESTStatusCode(v url.Values) (codes []string, none bool, err error) {
 	value, ok, err := core.FilterSingleValue(v, "statusCode")
 	if !ok || err != nil {
@@ -749,10 +808,11 @@ func parseRESTStatusCode(v url.Values) (codes []string, none bool, err error) {
 	return []string{strconv.FormatInt(code, 10)}, false, nil
 }
 
-// CheckRESTStatusCode refuses the statusCode of a REST http-requests or
-// http-latency read as parseRESTStatusCode does. Render judges it before every
-// other parameter, one its document does not declare included (read live
-// 2026-12-23, w6/351), so the REST gate calls it first.
+// CheckRESTStatusCode refuses the statusCode of a REST http-requests,
+// http-latency or filters/http read as parseRESTStatusCode does. Render judges
+// it before the scope, and in no fixed order beside another parameter it
+// refuses, one its document does not declare included (read live 2026-12-31,
+// w6/539), so the REST gate calls it first.
 func CheckRESTStatusCode(v url.Values) error {
 	_, _, err := parseRESTStatusCode(v)
 	return err
@@ -878,7 +938,7 @@ func instanceArgument(takes bool, v url.Values, scopeErr error, scope savedsearc
 	if !v.Has("instance") {
 		return nil
 	}
-	if scopeErr != nil && (scope.Project != "" || scope.Environment != "" || errors.Is(scopeErr, savedsearch.ErrMetricsRegionAlone)) {
+	if scopeErr != nil && (scope.Project != "" || scope.Environment != "" || scope.Refusal != nil || errors.Is(scopeErr, savedsearch.ErrMetricsRegionAlone)) {
 		return nil
 	}
 	if !takes {
@@ -994,7 +1054,7 @@ func restScopeNotFound(err error) error {
 // parseMetricParams maps Render's metrics query string onto a ScopeRequest + a
 // MetricQuery.
 func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, error) {
-	v := r.URL.Query()
+	v := restQuery(r)
 	statusCodes, statusNone, err := parseRESTStatusCode(v)
 	if err != nil {
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err

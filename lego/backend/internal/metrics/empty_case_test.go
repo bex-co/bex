@@ -180,7 +180,7 @@ func TestEmptyScopeRefusesWhatAResourceRefuses(t *testing.T) {
 		// REST: filters, the reads and a datastore read (479 repros 1 and 2).
 		"REST filters/http statusCode":      restRefusal("/v1/metrics/filters/http", "statusCode=BOGUS"),
 		"REST filters/http host length":     restRefusal("/v1/metrics/filters/http", "host="+strings.Repeat("h", maxHostPatternLen+1)),
-		"REST filters/path statusCode":      restRefusal("/v1/metrics/filters/path", "statusCode=BOGUS"),
+		"REST filters/path statusCode":      restRefusal("/v1/metrics/filters/path", "statusCode=/[/"),
 		"REST filters/path wildcards":       restRefusal("/v1/metrics/filters/path", "path="+ninePaths),
 		"REST http-requests wildcards":      restRefusal("/v1/metrics/http-requests", "path="+ninePaths),
 		"REST cpu blank instance":           restRefusal("/v1/metrics/cpu", "instance="),
@@ -285,7 +285,7 @@ func TestInstanceRefusalsNameTheArgumentTheCallSent(t *testing.T) {
 func TestEmptyScopeStillAnswersAValidRead(t *testing.T) {
 	const empty = 2
 	reads := map[string]refusal{
-		"REST filters/http":  restRefusal("/v1/metrics/filters/http", "statusCode=5xx&host=example.com"),
+		"REST filters/http":  restRefusal("/v1/metrics/filters/http", "statusCode=500&host=example.com"),
 		"REST filters/path":  restRefusal("/v1/metrics/filters/path", "path=/api/*"),
 		"REST http-requests": restRefusal("/v1/metrics/http-requests", "path=/api/*&host=example.com&statusCode=500"),
 		// No instance: a project read looks up the resource one names, and

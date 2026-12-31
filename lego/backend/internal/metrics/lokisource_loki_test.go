@@ -24,6 +24,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -354,6 +355,29 @@ func TestLokiRequestMetricsClipToWindowOnLoki(t *testing.T) {
 		}
 		if len(filtered) != 1 || filtered[0] != "/api/health" {
 			t.Errorf("filtered suggestions = %v, want [/api/health]", filtered)
+		}
+
+		// REST's filters/path compares a line's own text, without case (w6/539).
+		for _, tc := range []struct {
+			q    PathFilterSuggestionsQuery
+			want []string
+		}{
+			{PathFilterSuggestionsQuery{Paths: []string{"/API/Health", "/v1.0/(a+b)?*"}}, []string{"/api/health", "/v1.0/(a+b)?ok"}},
+			{PathFilterSuggestionsQuery{Paths: []string{"/api/*"}, StatusCodes: []string{"4*", "bogus"}}, []string{"/api/health"}},
+			{PathFilterSuggestionsQuery{Hosts: []string{"API.*"}, StatusCodes: []string{"/4../"}}, []string{"/api/health"}},
+			{PathFilterSuggestionsQuery{StatusCodes: []string{"4xx"}}, nil},
+			{PathFilterSuggestionsQuery{Hosts: []string{"/api/"}}, nil},
+			{PathFilterSuggestionsQuery{Hosts: []string{"/\\w+[.]example[.]com/"}, Paths: []string{"*/\"quoted\"", "/api/users"}}, []string{"/api/users"}},
+		} {
+			tc.q.asText = true
+			req, err := pathSuggestionFilters(tc.q)
+			if err != nil {
+				t.Fatalf("pathSuggestionFilters(%+v): %v", tc.q, err)
+			}
+			req.Namespace, req.App, req.Start, req.End = ns, "wild", start, end
+			if got, err := suggestionsSrc(context.Background(), req); err != nil || !slices.Equal(got, tc.want) {
+				t.Errorf("suggestions of %+v = %v, %v; want %v", tc.q, got, err, tc.want)
+			}
 		}
 	})
 

@@ -71,8 +71,8 @@ func TestLogFilterRefusalsDoNotRepeatTheValue(t *testing.T) {
 	}
 	// compileLevelFilter refuses with the same sentence should the combined
 	// pattern ever fail where each value compiled.
-	if err := regexRefusal("level", errors.New(valueFreeMarker)); !errors.Is(err, core.ErrBadRequest) || strings.Contains(err.Error(), valueFreeMarker) {
-		t.Errorf("regexRefusal = %v, want a 400 without the parser's error", err)
+	if err := core.FilterExpressionRefusal("level", errors.New(valueFreeMarker)); !errors.Is(err, core.ErrBadRequest) || strings.Contains(err.Error(), valueFreeMarker) {
+		t.Errorf("FilterExpressionRefusal = %v, want a 400 without the parser's error", err)
 	}
 }
 
