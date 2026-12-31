@@ -309,6 +309,29 @@ services:
 	}
 }
 
+// The variable gets what it gets without the ignored keys: the service's plain
+// host.
+func TestBlueprintIgnoredKeyChangesNoValue(t *testing.T) {
+	value := func(manifest string) string {
+		w := newPushWorkspace(t)
+		w.mustSyncAsAdmin(t, manifest)
+		for _, env := range w.app(t, "site").Spec.Env {
+			if env.Name == "API_URL" {
+				return env.Value
+			}
+		}
+		t.Fatalf("site has no API_URL:\n%s", manifest)
+		return ""
+	}
+	plain := value(syncedShapeAPI)
+	if !strings.HasPrefix(plain, "api") || strings.ContainsAny(plain, ":/") {
+		t.Fatalf("API_URL = %q, want a plain host", plain)
+	}
+	if got := value(syncedShapeAPI + "          prefix: \"https://\"\n          suffix: /v1\n        transform: uppercase\n"); got != plain {
+		t.Errorf("with ignored keys API_URL = %q, want %q", got, plain)
+	}
+}
+
 // A created Blueprint's plan carries the warnings as its notices.
 func TestBlueprintIgnoredKeyIsAPlanNotice(t *testing.T) {
 	svc, _, ctx := newOnboardingService(t, syncedShapeAPI+"          prefix: \"https://\"\n")
