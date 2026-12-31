@@ -8214,11 +8214,11 @@ func (r *AppReconciler) stuckPodMessage(ctx context.Context, app *appv1alpha1.Ap
 				// once the pod has been on its node as long as a container still
 				// being created. The kubelet's text can name the node's own
 				// paths, so the message leaves it out.
-				if at := boundAt(p); at.IsZero() || time.Since(at) <= containerCreatingStallAfter {
+				if at := predeploy.BoundAt(p); at.IsZero() || time.Since(at) <= containerCreatingStallAfter {
 					continue
 				}
 				return createContainerError,
-					"The image was pulled, but its container could not be created. " + uncreatedContainerAdvice + "."
+					"The image was pulled, but its container could not be created. " + predeploy.UncreatedContainerAdvice + "."
 			case createContainerConfigError:
 				// The pod's configuration cannot be resolved — almost always an
 				// env var or file whose Secret/ConfigMap is absent from the
@@ -9355,8 +9355,8 @@ func (r *AppReconciler) settlePreDeployJob(ctx context.Context, app *appv1alpha1
 		return ctrl.Result{}, false, nil // proceed to the rollout
 	}
 	// Pending/Running — keep the old revision serving and requeue, unless its
-	// image can never be pulled.
-	switch msg, err := r.endedByPullFailure(ctx, job); {
+	// image can never be pulled or its container never created.
+	switch msg, err := r.endedBeforeStart(ctx, job); {
 	case err != nil:
 		return ctrl.Result{}, true, err
 	case msg != "":
@@ -9388,15 +9388,19 @@ func (r *AppReconciler) outOfBuildMinutes(ctx context.Context, app *appv1alpha1.
 	return false, err
 }
 
-// endedByPullFailure is why a pending pre-deploy plane Job can never start
+// endedBeforeStart is why a pending pre-deploy plane Job can never start
 // its command, "" while it still may: a malformed reference at once, a
-// permanent pull error after the retry grace window. The Job is deleted
-// before the message is returned, so a late pull cannot run the command after
-// its failure is on record; a failed delete is an error, never a verdict it
-// cannot back. A build's failure is worded as the rollout words it, never
-// with the kubelet's line.
-func (r *AppReconciler) endedByPullFailure(ctx context.Context, job *batchv1.Job) (string, error) {
+// permanent pull error after the retry grace window, or a container the
+// runtime still cannot create predeploy.ContainerCreateGrace after its pod was
+// scheduled. The Job is deleted before the message is returned, so a late pull
+// cannot run the command after its failure is on record; a failed delete is an
+// error, never a verdict it cannot back. A build's failure is worded as the
+// rollout words it, never with the kubelet's line.
+func (r *AppReconciler) endedBeforeStart(ctx context.Context, job *batchv1.Job) (string, error) {
 	msg := predeploy.PullFailure(ctx, r.Client, job, time.Now(), r.platformBuild)
+	if msg == "" {
+		msg = predeploy.CreateFailure(ctx, r.Client, job, time.Now())
+	}
 	if msg == "" {
 		return "", nil
 	}

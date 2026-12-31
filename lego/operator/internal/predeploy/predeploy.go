@@ -536,6 +536,55 @@ func jobCredential(ctx context.Context, cl client.Reader, j *batchv1.Job) PullCr
 	return PodCredential(ctx, cl, j.Namespace, j.Spec.Template.Labels[LabelService], j.Spec.Template.Spec.ImagePullSecrets)
 }
 
+// ContainerCreateGrace is how long after its pod was scheduled a pre-deploy
+// step or a cron run may keep failing to create its container
+// (CreateContainerError) before it ends. The kubelet's next try may pass: on a
+// new node the container fails this way until the node has its seccomp profile.
+// Counted from scheduling (BoundAt), so the wait for that node is free.
+const ContainerCreateGrace = 10 * time.Minute
+
+// UncreatedContainerAdvice is what the user can check when a pre-deploy step, a
+// one-off job or a cron run ends on CreateContainerError, or a service's
+// rollout stalls on it. The kubelet's own text can name the node's paths, so it
+// is logged instead.
+const UncreatedContainerAdvice = "If the image sets a USER, check that the image has that user"
+
+// CreateFailure explains a pending pre-deploy Job whose container the runtime
+// still cannot create ContainerCreateGrace after its pod was scheduled, for
+// example because the image sets a USER that it does not have. It is "" while
+// the Job may still start. Only a pending Job can say so: at the Job's
+// deadline its pod is stopped first and no longer shows why it waited.
+//
+// CreateContainerConfigError is not judged here: a referenced Secret can still
+// arrive, as on a rollout, and the Job's deadline bounds that wait.
+func CreateFailure(ctx context.Context, cl client.Reader, j *batchv1.Job, now time.Time) string {
+	for _, p := range jobPods(ctx, cl, j) {
+		at := BoundAt(&p)
+		if at.IsZero() || now.Sub(at) < ContainerCreateGrace {
+			continue
+		}
+		for _, cs := range p.Status.ContainerStatuses {
+			if w := cs.State.Waiting; cs.Name == containerName && w != nil && w.Reason == appv1alpha1.ReasonCreateContainerError {
+				logf.FromContext(ctx).Info("a pre-deploy container could not be created", "job", j.Name, "image", cs.Image, "kubelet", w.Message)
+				return wordedFor(j, "The image was pulled, but its container could not be created. "+
+					UncreatedContainerAdvice+"; the pre-deploy command never ran")
+			}
+		}
+	}
+	return ""
+}
+
+// BoundAt is when pod was bound to its node, zero when its status does not say
+// yet.
+func BoundAt(pod *corev1.Pod) time.Time {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionTrue {
+			return c.LastTransitionTime.Time
+		}
+	}
+	return time.Time{}
+}
+
 // PermanentPullStatus reports whether a kubelet pull error message names a
 // permanent registry refusal (404 not found, 401/403 access or credential
 // denied) rather than a transient rate limit, 5xx, network error or bare

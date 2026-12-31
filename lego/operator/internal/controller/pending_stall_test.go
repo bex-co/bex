@@ -29,6 +29,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 )
 
 // noNodeComing is a pod the cluster autoscaler adds no node for.
@@ -194,7 +196,7 @@ func TestPendingPodWaitingForANewNode(t *testing.T) {
 // profile, and keeps the deadline it had.
 func TestRolloutNamesAContainerThatCannotBeCreated(t *testing.T) {
 	const kubelet = `failed to create containerd container: cannot load seccomp profile "/var/lib/kubelet/seccomp/profiles/p.json"`
-	const want = "The image was pulled, but its container could not be created. " + uncreatedContainerAdvice + "."
+	const want = "The image was pulled, but its container could not be created. " + predeploy.UncreatedContainerAdvice + "."
 	for _, tc := range []struct {
 		name string
 		// placed is how long ago the pod got its node, 0 for not known.

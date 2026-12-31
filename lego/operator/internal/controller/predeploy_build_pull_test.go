@@ -146,3 +146,83 @@ func TestInitialDeployHookBuildPullFailureReadsInProductTerms(t *testing.T) {
 		t.Errorf("the stuck hook Job must be deleted; get err = %v", err)
 	}
 }
+
+// A pre-deploy container the runtime cannot create, because the image sets a
+// USER that it does not have, ends the step with that cause and deletes its
+// Job. The step's end stays on record, and the next release runs its own.
+func TestPreDeployUncreatedContainerEndsTheStepWithItsCause(t *testing.T) {
+	ctx := context.Background()
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-ws", Generation: 2, UID: "app-uid-1"},
+		Spec:       appv1alpha1.AppSpec{Repo: "https://github.com/acme/web", Port: 3000, PreDeployCommand: "./migrate"},
+		Status: appv1alpha1.AppStatus{
+			ReleaseGeneration: 2,
+			ImageRevision:     &appv1alpha1.ImageRevisionStatus{Image: buildPullImage},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(rolloutFailScheme(t)).WithObjects(app).
+		WithStatusSubresource(&appv1alpha1.App{}).Build()
+	r := &AppReconciler{Client: cl, BuildClient: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes, Registry: buildPullRegistry}
+
+	if _, halt, err := r.reconcilePreDeploy(ctx, app, buildPullImage, 3000); err != nil || !halt {
+		t.Fatalf("first pass: halt=%v err=%v", halt, err)
+	}
+	var job batchv1.Job
+	jobKey := client.ObjectKey{Namespace: app.Namespace, Name: predeploy.JobName(app.Name, appv1alpha1.BuildRevision(2))}
+	if err := cl.Get(ctx, jobKey, &job); err != nil {
+		t.Fatalf("pre-deploy Job: %v", err)
+	}
+	job.UID = "job-uid-3"
+	if err := cl.Update(ctx, &job); err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: job.Name + "-wxyz", Namespace: job.Namespace,
+			Labels:            map[string]string{batchv1.ControllerUidLabel: string(job.UID)},
+			CreationTimestamp: metav1.NewTime(time.Now().Add(-time.Hour)),
+		},
+		Status: corev1.PodStatus{
+			Conditions: []corev1.PodCondition{{
+				Type: corev1.PodScheduled, Status: corev1.ConditionTrue,
+				LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Hour)),
+			}},
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name:  "predeploy",
+				Image: buildPullImage,
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: createContainerError, Message: "failed to create containerd container: no users found"}},
+			}},
+		},
+	}
+	if err := cl.Create(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, halt, _ := r.reconcilePreDeploy(ctx, app, buildPullImage, 3000); !halt {
+		t.Fatal("a step whose container cannot be created did not hold the rollout")
+	}
+	want := "The image was pulled, but its container could not be created. If the image sets a USER, check that the image has that user; the pre-deploy command never ran"
+	stored := storedApp(t, cl, app)
+	if pd := stored.Status.PreDeploy; pd == nil || pd.Status != appv1alpha1.PreDeployFailed || pd.Message != want {
+		t.Fatalf("status.preDeploy = %+v, want Failed with %q", pd, want)
+	}
+	if err := cl.Get(ctx, jobKey, &job); !apierrors.IsNotFound(err) {
+		t.Errorf("the stuck Job must be deleted; get err = %v", err)
+	}
+
+	// Another pass over the failed release starts nothing.
+	if _, halt, _ := r.reconcilePreDeploy(ctx, &stored, buildPullImage, 3000); !halt {
+		t.Fatal("the failed step no longer holds the rollout")
+	}
+	if err := cl.Get(ctx, jobKey, &job); !apierrors.IsNotFound(err) {
+		t.Errorf("the failed step ran again; get err = %v", err)
+	}
+	// A new deploy does.
+	stored.Generation, stored.Status.ReleaseGeneration = 3, 3
+	if _, halt, err := r.reconcilePreDeploy(ctx, &stored, buildPullImage, 3000); err != nil || !halt {
+		t.Fatalf("next release: halt=%v err=%v", halt, err)
+	}
+	if pd := stored.Status.PreDeploy; pd == nil || pd.Status != appv1alpha1.PreDeployRunning || pd.Generation != 3 {
+		t.Fatalf("status.preDeploy = %+v, want release 3's step running", pd)
+	}
+}

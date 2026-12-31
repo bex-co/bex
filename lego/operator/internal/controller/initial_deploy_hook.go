@@ -65,9 +65,10 @@ func (r *AppReconciler) observeInitialDeployHook(ctx context.Context, app *appv1
 	}
 	ended, ok := r.preDeployEnded(ctx, job, *hook)
 	if !ok {
-		// A pull that cannot succeed never runs the command: it ends the run
-		// now, as it ends a pre-deploy step.
-		msg, err := r.endedByPullFailure(ctx, job)
+		// A pull that cannot succeed, or a container that cannot be created,
+		// never runs the command: it ends the run now, as it ends a pre-deploy
+		// step.
+		msg, err := r.endedBeforeStart(ctx, job)
 		if err != nil || msg == "" {
 			return true
 		}

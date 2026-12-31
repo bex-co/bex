@@ -461,10 +461,10 @@ func TestCronPodContainerCreateFailure(t *testing.T) {
 		want      time.Duration
 		failed    bool
 	}{
-		{name: "first try on a new node", condition: corev1.ConditionTrue, at: scheduled.Add(5 * time.Second), want: cronRunTransientPullTimeout - 5*time.Second},
-		{name: "past the pull grace", condition: corev1.ConditionTrue, at: scheduled.Add(predeploy.ImagePullGrace), want: cronRunTransientPullTimeout - predeploy.ImagePullGrace},
-		{name: "a second before the bound", condition: corev1.ConditionTrue, at: scheduled.Add(cronRunTransientPullTimeout - time.Second), want: time.Second},
-		{name: "at the bound", condition: corev1.ConditionTrue, at: scheduled.Add(cronRunTransientPullTimeout), failed: true},
+		{name: "first try on a new node", condition: corev1.ConditionTrue, at: scheduled.Add(5 * time.Second), want: predeploy.ContainerCreateGrace - 5*time.Second},
+		{name: "past the pull grace", condition: corev1.ConditionTrue, at: scheduled.Add(predeploy.ImagePullGrace), want: predeploy.ContainerCreateGrace - predeploy.ImagePullGrace},
+		{name: "a second before the bound", condition: corev1.ConditionTrue, at: scheduled.Add(predeploy.ContainerCreateGrace - time.Second), want: time.Second},
+		{name: "at the bound", condition: corev1.ConditionTrue, at: scheduled.Add(predeploy.ContainerCreateGrace), failed: true},
 		{name: "not known to be scheduled", condition: corev1.ConditionFalse, at: scheduled.Add(time.Hour)},
 		{name: "running", condition: corev1.ConditionTrue, at: scheduled.Add(time.Hour),
 			state: &corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(scheduled)}}},
@@ -485,7 +485,7 @@ func TestCronPodContainerCreateFailure(t *testing.T) {
 			if !tc.failed {
 				return
 			}
-			if !strings.Contains(got.message, "The image was pulled") || !strings.Contains(got.message, uncreatedContainerAdvice) || got.image != img {
+			if !strings.Contains(got.message, "The image was pulled") || !strings.Contains(got.message, predeploy.UncreatedContainerAdvice) || got.image != img {
 				t.Errorf("failure = %+v, want the cause, what to check and the image", got)
 			}
 			if strings.Contains(got.message, "kubelet") || strings.Contains(got.message, "containerd") {
