@@ -302,6 +302,7 @@ func TestHTTP2ClientWithNoWindowOnTheDeployedTraefik(t *testing.T) {
 			defer func() { _ = c.conn.Close() }()
 			c.setWindow(t, row.window)
 			_ = c.conn.SetWriteDeadline(time.Now().Add(time.Minute))
+			asked := time.Now() // ahead of the edge's clock, where a loaded host reads last well behind it
 			c.request(t, 3, true, "GET", row.path)
 			n, last, reset := c.untilReset(t, stall/2)
 			if n != row.bytes || reset {
@@ -311,6 +312,7 @@ func TestHTTP2ClientWithNoWindowOnTheDeployedTraefik(t *testing.T) {
 				t.Fatal(err)
 			}
 			if row.window == 100 { // a byte more, and its time again
+				asked = time.Now()
 				if err := c.fr.WriteWindowUpdate(3, 1); err != nil {
 					t.Fatal(err)
 				}
@@ -319,8 +321,8 @@ func TestHTTP2ClientWithNoWindowOnTheDeployedTraefik(t *testing.T) {
 				}
 			}
 			n, _, reset = c.untilReset(t, 2*stall)
-			if after := time.Since(last); n != 0 || !reset || after < stall-gap/10 || after > stall+gap {
-				t.Fatalf("%d bytes more, a reset %v %v after the last, want one after %v", n, reset, after, stall)
+			if after := time.Since(last); n != 0 || !reset || time.Since(asked) < stall || after > stall+gap {
+				t.Fatalf("%d bytes more, a reset %v %v after the last and %v after it was asked for, want one after %v", n, reset, after, time.Since(asked), stall)
 			}
 			if err := c.fr.WriteWindowUpdate(0, 1<<20); err != nil {
 				t.Fatal(err)
