@@ -14,6 +14,7 @@ import {
   PanelCenteredState,
   PanelTableHeader,
 } from "@/common/components/panel-states";
+import { focusAfterPress } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useActiveSessions } from "@/features/sessions/hooks/use-active-sessions";
 import { orderSessions } from "@/features/sessions/lib/order-sessions";
@@ -42,6 +43,12 @@ export function ActiveSessionsPanel() {
   const hasOtherSessions = sessions.some((s) => !s.current);
   const columns = activeSessionsColumns(t);
 
+  async function handleSignOutOthers() {
+    // The button stays off with no other session left.
+    const focusNext = focusAfterPress();
+    if (await signOutOthers()) focusNext();
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -63,7 +70,7 @@ export function ActiveSessionsPanel() {
             description={t("activeSessions.signOutOthersConfirmBody")}
             cancelLabel={t("activeSessions.revokeCancel")}
             confirmLabel={t("activeSessions.signOutOthers")}
-            onConfirm={() => void signOutOthers()}
+            onConfirm={() => void handleSignOutOthers()}
           />
         </CardAction>
       </CardHeader>

@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
+import { press } from "@/test/press";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -17,7 +20,10 @@ import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-onl
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { BuildSourceView } from "@/features/build-sources/types";
 import { MASKED_VALUE } from "@/features/services/lib/environment-draft";
-import { BuildSourceDetailContext } from "../build-source-detail-context";
+import {
+  BuildSourceDetailContext,
+  useBuildSourceDetailContext,
+} from "../build-source-detail-context";
 import { BuildSourceServicesTab } from "../build-source-services-tab";
 import { BuildSourceEnvironmentTab } from "../build-source-environment-tab";
 import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
@@ -935,7 +941,9 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     expect(cards[1].querySelector("[data-env-empty-skeleton]")).not.toBeNull();
     // An editable empty Secret Files card starts directly in edit mode with
     // Add secret file and Upload files in the header (w35/006).
-    const emptyFilesAction = cards[1].querySelector('[data-slot="card-action"]');
+    const emptyFilesAction = cards[1].querySelector(
+      '[data-slot="card-action"]',
+    );
     expect(emptyFilesAction).not.toBeNull();
     expect(emptyFilesAction!.textContent).toContain("Add secret file");
     expect(emptyFilesAction!.textContent).toContain("Upload files");
@@ -989,9 +997,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     const secondFiles = await screen.findByRole("region", {
       name: "Secret Files",
     });
-    await user.click(
-      within(secondFiles).getByRole("button", { name: "Edit" }),
-    );
+    await user.click(within(secondFiles).getByRole("button", { name: "Edit" }));
     await user.click(
       within(secondFiles).getByRole("button", {
         name: "Delete secret file only.pem",
@@ -1874,9 +1880,9 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     const dockerDialog = await screen.findByRole("dialog", {
       name: "Verify Settings",
     });
-    expect(
-      within(dockerDialog).getByLabelText("Dockerfile Path"),
-    ).toHaveValue("./Dockerfile");
+    expect(within(dockerDialog).getByLabelText("Dockerfile Path")).toHaveValue(
+      "./Dockerfile",
+    );
     expect(
       within(dockerDialog).getByLabelText("Docker Build Context Directory"),
     ).toHaveValue(".");
@@ -2042,6 +2048,44 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
       rootDir: "packages/api",
       buildCommand: "pnpm build",
     });
+  });
+
+  // Save stays off once all is saved (w3-routine/353).
+  it("puts the keyboard in the first field once Verify Settings has saved", async () => {
+    function Saved() {
+      const context = useBuildSourceDetailContext();
+      const [buildSource, setBuildSource] = useState(context.buildSource);
+      updateMock.mockImplementation(async () => {
+        const saved = {
+          ...GIT_SOURCE,
+          git: { ...GIT_SOURCE.git!, rootDir: "packages/api" },
+        };
+        setBuildSource(saved);
+        return saved;
+      });
+      return (
+        <BuildSourceDetailContext.Provider value={{ ...context, buildSource }}>
+          <FocusKeeper />
+          <BuildSourceSettingsTab />
+        </BuildSourceDetailContext.Provider>
+      );
+    }
+    const user = userEvent.setup();
+    renderTab(<Saved />);
+    await user.type(
+      await screen.findByLabelText("Root Directory"),
+      "packages/api",
+    );
+    await press(user, screen.getByRole("button", { name: "Save changes" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    await press(
+      user,
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    );
+    await waitFor(() => expect(screen.getByLabelText("Name")).toHaveFocus());
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 
   it("opens Verify Settings for a Docker build source and saves nothing when canceled", async () => {

@@ -3,6 +3,9 @@
 const SURFACE =
   "[role=menu], [role=listbox], [role=dialog], [role=alertdialog]";
 
+/** The menu, list, dialog, popover or sheet a control is in. */
+export const surfaceOf = (control: Element) => control.closest(SURFACE);
+
 /** The focused control, then what opened each surface it is in, innermost
  *  first. */
 let path: HTMLElement[] = [];
@@ -22,7 +25,7 @@ function menuButton(surface: Element): HTMLElement[] {
 
 function follow({ target }: FocusEvent) {
   if (!(target instanceof HTMLElement) || target === document.body) return;
-  const innermost = target.closest(SURFACE);
+  const innermost = surfaceOf(target);
   for (
     let surface = innermost;
     surface;
@@ -38,6 +41,12 @@ if (typeof document !== "undefined") {
   document.addEventListener("focusin", follow);
 }
 
+/** What opened `surface`, then what opened the surface that is in, and so on.
+ *  Some may have left the page. */
+export function openersOf(surface: Element | null): HTMLElement[] {
+  return (surface && openers.get(surface)) ?? [];
+}
+
 /**
  * Where the focus goes as a dialog closes: the control that opened it, or, once
  * a menu item or another dialog's button is gone, what opened that menu or
@@ -51,6 +60,6 @@ if (typeof document !== "undefined") {
  */
 export function openerOf(dialog: EventTarget | null): HTMLElement | undefined {
   return dialog instanceof Element
-    ? openers.get(dialog)?.find((opener) => opener.isConnected)
+    ? openersOf(dialog).find((opener) => opener.isConnected)
     : undefined;
 }

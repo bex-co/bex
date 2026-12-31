@@ -10,6 +10,7 @@ import {
 } from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
 import { isValidCIDR } from "@/common/lib/cidr";
+import { focusAfterPress } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -251,6 +252,15 @@ export function IPAllowListEditor({
     setInvalid(false);
   }
 
+  async function send(rules: IPAllowListEntryDraft[]) {
+    // Save stays off once all is saved. The page's one editor may be drawn anew
+    // from the saved rules by then, so the ref would find nothing.
+    const focusNext = focusAfterPress();
+    if (await onSave(rules)) {
+      focusNext(() => document.querySelector<HTMLElement>("[data-new-cidr]"));
+    }
+  }
+
   function save() {
     if (addRowFilled) {
       add();
@@ -260,7 +270,7 @@ export function IPAllowListEditor({
       }
     }
     if (nextEntries.length === 0) setConfirmingEmpty(true);
-    else void onSave(nextEntries);
+    else void send(nextEntries);
   }
 
   function replace(
@@ -454,6 +464,7 @@ export function IPAllowListEditor({
         <div className="relative w-full max-w-xs">
           <Input
             ref={cidrInputRef}
+            data-new-cidr=""
             value={cidr}
             onChange={(event) => {
               setCIDR(event.target.value);
@@ -547,7 +558,7 @@ export function IPAllowListEditor({
         phrase={`block all internet traffic to ${phraseType}`}
         confirmLabel={t("common.inboundIpBlockAllTitle")}
         confirmDisabled={off}
-        onConfirm={() => void onSave([])}
+        onConfirm={() => void send([])}
       />
     </section>
   );

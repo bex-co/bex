@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { tableHeaders } from "@/test/table";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import { ActiveSessionsPanel } from "@/features/sessions/components/active-sessions-panel";
 import type { SessionView } from "@/features/sessions/types";
+import { press } from "@/test/press";
 
 const sessionsState: {
   sessions: SessionView[];
@@ -125,6 +127,42 @@ describe("ActiveSessionsPanel", () => {
     );
 
     expect(signOutOthers).toHaveBeenCalled();
+  });
+
+  // The button stays off with no other session left (w3-routine/353).
+  it("goes on to the control after it once the others are signed out", async () => {
+    const session = { authenticatedAt: null, userAgent: "Chrome on macOS" };
+    sessionsState.sessions = [
+      { ...session, id: "session-current", current: true },
+      { ...session, id: "session-other", current: false },
+    ];
+    const page = () => (
+      <>
+        <FocusKeeper />
+        <ActiveSessionsPanel />
+        <button>After</button>
+      </>
+    );
+    const { rerender } = render(page());
+    signOutOthers.mockImplementation(async () => {
+      sessionsState.sessions = sessionsState.sessions.slice(0, 1);
+      rerender(page());
+      return true;
+    });
+    const user = userEvent.setup();
+    const signOut = () =>
+      screen.getByRole("button", { name: "Sign out other sessions" });
+    await press(user, signOut());
+    await press(
+      user,
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Sign out other sessions",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "After" })).toHaveFocus(),
+    );
+    expect(signOut()).toBeDisabled();
   });
 
   it("confirming a row's sign-out calls revoke with that session's id", async () => {

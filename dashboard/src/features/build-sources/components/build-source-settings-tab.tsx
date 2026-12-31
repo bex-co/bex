@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -36,6 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
+import { focusAfterPress } from "@/common/hooks/use-focus-next";
 import {
   useTranslations,
   type Translate,
@@ -229,6 +230,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
   } = useUpdateBuildSource();
 
   const [draft, setDraft] = useState(() => initialDraft(source));
+  const nameRef = useRef<HTMLInputElement>(null);
   const [verifyBranch, setVerifyBranch] = useState<string | null>(null);
 
   const isGit = source.kind === "git";
@@ -321,9 +323,12 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
   }
 
   async function persist(variables: UpdateBuildSourceMutationVariables) {
+    // Save stays off once all is saved.
+    const focusNext = focusAfterPress();
     const updated = await update(variables);
     if (updated) {
       setDraft(initialDraft(updated));
+      focusNext(() => nameRef.current);
     }
     return Boolean(updated);
   }
@@ -380,6 +385,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
                 {t("buildSources.fieldName")}
               </Label>
               <Input
+                ref={nameRef}
                 id="bds-settings-name"
                 value={draft.name}
                 disabled={fieldsDisabled}

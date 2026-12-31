@@ -1,11 +1,17 @@
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import { IPAllowListEditor } from "@/common/components/ip-allow-list-editor";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
-import type { IPAllowListEntryDraft } from "@/common/lib/ip-allow-list";
+import {
+  ipAllowListEntryKey,
+  type IPAllowListEntryDraft,
+} from "@/common/lib/ip-allow-list";
 import type { AdminOnlyGate } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { CHECKING } from "@/test/mocks/admin-only";
+import { press } from "@/test/press";
 import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import i18n, { ensureLanguage } from "@/i18n/init";
 
@@ -807,6 +813,54 @@ describe("IPAllowListEditor Save (w3-routine/316)", () => {
     );
     expect(onSave).toHaveBeenCalledExactlyOnceWith([]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  /** As the pages draw it: anew from the rules it saved (w3-routine/353). */
+  function renderSaving() {
+    function Saving() {
+      const [entries, setEntries] = useState<IPAllowListEntryDraft[]>([corp]);
+      return (
+        <IPAllowListEditor
+          {...guarded}
+          key={ipAllowListEntryKey(entries)}
+          entries={entries}
+          labels={labels}
+          saving={false}
+          onSave={async (next) => {
+            setEntries(next);
+            return true;
+          }}
+        />
+      );
+    }
+    render(
+      <>
+        <FocusKeeper />
+        <Saving />
+      </>,
+    );
+    return userEvent.setup();
+  }
+
+  it("puts the keyboard in the empty CIDR block field once it has saved", async () => {
+    const user = renderSaving();
+    await user.type(field("New CIDR block"), "192.0.2.0/24");
+    await press(user, save());
+    await waitFor(() => expect(field("New CIDR block")).toHaveFocus());
+    expect(field("New CIDR block")).toHaveValue("");
+    expect(save()).toBeDisabled();
+  });
+
+  it("does so once it has blocked all traffic", async () => {
+    const user = renderSaving();
+    await press(user, button("Remove 10.0.0.0/8"));
+    await press(user, save());
+    await user.type(
+      within(screen.getByRole("alertdialog")).getByRole("textbox"),
+      "block all internet traffic to Web Service{Enter}",
+    );
+    await waitFor(() => expect(field("New CIDR block")).toHaveFocus());
+    expect(save()).toBeDisabled();
   });
 
   it("holds the dialog through a permission check, and closes it for good on a refusal", async () => {

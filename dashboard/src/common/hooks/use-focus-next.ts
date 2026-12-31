@@ -31,6 +31,28 @@ const awaited = new Set<RefObject<FindControl | null>>();
 /** Whether a hook knows what comes next, and has the focus to move. */
 export const isFocusAwaited = () => awaited.size > 0;
 
+type FocusAfter = (next?: FindControl) => void;
+
+/** FocusKeeper's, while it follows a press by keyboard. */
+let follower: FocusAfter | null = null;
+export const followPress = (goOn: FocusAfter | null) => {
+  follower = goOn;
+};
+
+/**
+ * For a button that stays off once its action has gone well, as a Save does
+ * with all saved: FocusKeeper would wait for it to come on again. Call this as
+ * the action starts, and what it returns once that has gone well, with the
+ * control that comes next, or with none for the one after the button. It does
+ * nothing after a press by mouse, a later press, or a move of the focus.
+ */
+export function focusAfterPress(): FocusAfter {
+  const pressed = follower;
+  return (next) => {
+    if (pressed === follower) pressed?.(next);
+  };
+}
+
 /** Ends every wait. A new press starts from where the keyboard is now, so an
  *  answer to the last one moves nothing. */
 export function dropAwaited() {
@@ -134,9 +156,9 @@ export function firstControl(
 }
 
 /** Finds where Tab goes from `button`'s place once it has gone or is off: what
- *  follows it on the page, else what came before it. Nothing once another page
- *  is open, which starts at its own top. Call it while the button is still
- *  there. */
+ *  follows it on the page, else what came before it. Not a toast, which goes by
+ *  itself, and nothing once another page is open, which starts at its own top.
+ *  Call it while the button is still there. */
 export function controlAfter(button: HTMLElement): FindControl {
   const page = window.location.pathname;
   const controls = controlsIn(document);
@@ -148,6 +170,30 @@ export function controlAfter(button: HTMLElement): FindControl {
     );
     const now = controlsIn(document);
     const from = previous ? now.indexOf(previous) + 1 : 0;
-    return now.slice(from).find(isTabStop) ?? previous;
+    const isNext = (control: HTMLElement) =>
+      isTabStop(control) && !control.closest("[data-sonner-toaster]");
+    return now.slice(from).find(isNext) ?? previous;
+  };
+}
+
+/** Finds what came in `button`'s place once it has gone, in the box it was in:
+ *  the button made anew, or the one that replaced it. That may be off. Call it
+ *  while the button is still there. */
+export function controlInPlace(button: HTMLElement): FindControl {
+  const box = button.parentElement;
+  const controls = box ? controlsIn(box) : [];
+  const at = controls.indexOf(button);
+  const before = controls.slice(0, at).reverse();
+  const after = controls.slice(at + 1);
+  return () => {
+    if (!box?.isConnected) return null;
+    const now = controlsIn(box);
+    const isStill = (control: HTMLElement) => box.contains(control);
+    const from = now.indexOf(before.find(isStill)!) + 1;
+    const next = after.find(isStill);
+    const came = now
+      .slice(from, next && now.indexOf(next))
+      .filter((control) => isDrawn(control));
+    return came.find(isTabStop) ?? came[0];
   };
 }
