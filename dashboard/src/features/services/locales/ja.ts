@@ -290,7 +290,7 @@ const jaServices: Record<string, string> = {
   "services.envShowLess": "表示を減らす",
   "services.envManifestManaged": "Blueprint で管理",
   "services.envManifestManagedBody":
-    "この変数はサービスの render.yaml で宣言されています。ここで変更できますが、次の Blueprint 同期でファイルの値に戻ります。",
+    "この変数は Blueprint の render.yaml で宣言されています。ここで変更できますが、次の Blueprint 同期でファイルの値に戻ります。",
   "services.envShowSecret": "シークレットを表示",
   "services.envShowSecretOne": "{name} のシークレットを表示",
   "services.envHideSecret": "シークレットを非表示",

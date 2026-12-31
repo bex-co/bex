@@ -38,6 +38,7 @@ import { CommitSha } from "@/features/deploys/components/commit-sha";
 import type { EventSourceFactory } from "@/features/logs/hooks/use-live-logs";
 import { useServices } from "@/features/services/hooks/use-services";
 import { repoCommitUrl } from "@/features/services/lib/repo";
+import { runtimeLabel } from "@/features/services/lib/runtime";
 import { BuildLogPanel } from "@/features/build-sources/components/build-log-panel";
 import { buildLogDownload } from "@/features/build-sources/lib/build-log-download";
 import { BuildCommits } from "@/features/build-sources/components/build-commits";
@@ -239,7 +240,7 @@ export function BuildDetailPage({
                 <Cpu className="size-3.5" aria-hidden="true" />
                 {t("buildSources.fieldRuntime")}
               </dt>
-              <dd className="font-mono font-medium">{build.runtime}</dd>
+              <dd className="font-medium">{runtimeLabel(t, build.runtime)}</dd>
             </div>
           ) : null}
 

@@ -162,6 +162,18 @@ const esBuildSources: Record<string, string> = {
     "Solo guardar aplica los cambios en la próxima compilación. Guardar y recompilar la inicia ahora.",
   "buildSources.envVarsDescription":
     "Disponibles durante las compilaciones de esta fuente. Los cambios surten efecto en la próxima compilación.",
+  "buildSources.envVarsEmptyBody":
+    "Añade una variable para usarla en las compilaciones de esta fuente.",
+  "buildSources.envVarsForbiddenBody":
+    "No tienes permiso para ver las variables de entorno de esta fuente de compilación.",
+  "buildSources.secretFilesEmptyBody":
+    "Añade un archivo para que lo lean las compilaciones de esta fuente.",
+  "buildSources.secretFilesForbiddenBody":
+    "No tienes permiso para ver los archivos secretos de esta fuente de compilación.",
+  "buildSources.secretFileDialogDescription":
+    "Las compilaciones de esta fuente pueden leer este archivo en /etc/secrets a partir de la próxima compilación.",
+  "buildSources.secretFileDialogDescriptionDocker":
+    "A partir de la próxima compilación, Docker encuentra este archivo en la raíz de su contexto de compilación. Inclúyelo en .dockerignore para mantenerlo fuera de tu imagen.",
   "buildSources.envGroupsPanelDescription":
     "Grupos de entorno a nivel de espacio de trabajo vinculados a la compilación. Los cambios se aplican en la siguiente compilación sin desplegar.",
   "buildSources.envGroupsNoneLinked":

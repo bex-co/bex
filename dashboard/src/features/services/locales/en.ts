@@ -1053,13 +1053,13 @@ const enServices: Record<string, TranslationEntry> = {
   "services.envManifestManaged": {
     message: "Managed by blueprint",
     description:
-      "Badge on an environment row the service's render.yaml declares with a value, which the next Blueprint sync writes back",
+      "Badge on an environment row the Blueprint's render.yaml declares with a value, which the next Blueprint sync writes back",
   },
   "services.envManifestManagedBody": {
     message:
-      "This variable is declared in the service's render.yaml. You can change it here, but the next Blueprint sync sets it back to the file's value.",
+      "This variable is declared in the Blueprint's render.yaml. You can change it here, but the next Blueprint sync sets it back to the file's value.",
     description:
-      "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
+      "Note under an environment row the Blueprint's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
     message: "Show secret",

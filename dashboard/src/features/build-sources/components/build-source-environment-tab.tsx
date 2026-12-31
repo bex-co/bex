@@ -49,12 +49,12 @@ import { useEnvironmentDraftSave } from "@/features/services/hooks/use-environme
 import { useSecretFileNames } from "@/features/services/hooks/use-secret-files";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import { compareEnvName } from "@/features/services/lib/env-sort";
-import { SECRET_FILES_DESCRIPTION } from "@/features/services/lib/service-type";
 import { useBuildSourceDetailContext } from "@/features/build-sources/components/build-source-detail-context";
 import {
   useRevealBuildSourceEnvVar,
   useRevealBuildSourceSecretFile,
 } from "@/features/build-sources/hooks/use-build-source-env";
+import { buildSourceEditorCopy } from "@/features/build-sources/lib/editor-copy";
 
 /**
  * Build-time Environment tab (`/build-sources/$buildSourceId/environment`,
@@ -116,6 +116,7 @@ function GitBuildSourceEnvironment({
   const revealEnv = useRevealBuildSourceEnvVar(buildSourceId);
   const revealFile = useRevealBuildSourceSecretFile(buildSourceId);
   const { save, saving } = useEnvironmentDraftSave();
+  const copy = buildSourceEditorCopy(t, dockerBuild);
 
   return (
     <div data-region="build-environment" className="space-y-6">
@@ -134,20 +135,7 @@ function GitBuildSourceEnvironment({
         // No Managed OIDC recommendation (oidcRecommendation unset): a build
         // source's builds get no OIDC token (ADR116 D12), so there is
         // nothing to switch to (w1/m701).
-        copy={{
-          envDescription: t("buildSources.envVarsDescription"),
-          // Render's card for a build source: "during builds" (w4/m738).
-          secretFilesDescription: t(
-            SECRET_FILES_DESCRIPTION["build-time-only"],
-          ),
-          ...(dockerBuild
-            ? {
-                secretFileDialogDescription: t(
-                  "services.secretFileContentDialogDescriptionDocker",
-                ),
-              }
-            : {}),
-        }}
+        copy={copy}
         envKeys={env.keys}
         secretFileNames={files.names}
         loading={
@@ -189,7 +177,7 @@ function GitBuildSourceEnvironment({
       <BuildSourceEnvGroupsPanel
         buildSourceId={buildSourceId}
         buildSourceName={buildSourceName}
-        dockerBuild={dockerBuild}
+        secretFileDialogDescription={copy.secretFileDialogDescription}
       />
     </div>
   );
@@ -203,11 +191,11 @@ function GitBuildSourceEnvironment({
 function BuildSourceEnvGroupsPanel({
   buildSourceId,
   buildSourceName,
-  dockerBuild,
+  secretFileDialogDescription,
 }: {
   buildSourceId: string;
   buildSourceName: string;
-  dockerBuild: boolean;
+  secretFileDialogDescription?: string;
 }) {
   const { t } = useTranslations();
   const capabilities = useCapabilities();
@@ -282,7 +270,7 @@ function BuildSourceEnvGroupsPanel({
                       group={group}
                       target={target}
                       linked
-                      dockerBuild={dockerBuild}
+                      secretFileDialogDescription={secretFileDialogDescription}
                       canCreate={canCreate}
                       createReason={createReason}
                       busy={busy}
@@ -335,7 +323,7 @@ function BuildSourceEnvGroupRow({
   group,
   target,
   linked,
-  dockerBuild = false,
+  secretFileDialogDescription,
   canCreate,
   createReason,
   busy,
@@ -344,7 +332,7 @@ function BuildSourceEnvGroupRow({
   group: EnvGroupView;
   target: DeployChoiceTarget;
   linked: boolean;
-  dockerBuild?: boolean;
+  secretFileDialogDescription?: string;
   canCreate: boolean;
   createReason?: string;
   busy: boolean;
@@ -392,7 +380,7 @@ function BuildSourceEnvGroupRow({
             group={group}
             envVarKeys={sortedEnvVarKeys}
             secretFileNames={sortedSecretFileNames}
-            dockerBuild={dockerBuild}
+            secretFileDialogDescription={secretFileDialogDescription}
           />
         ) : (
           <div className="col-span-2 flex flex-wrap gap-1">

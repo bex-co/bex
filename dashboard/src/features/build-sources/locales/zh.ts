@@ -135,6 +135,14 @@ const zhBuildSources: Record<string, string> = {
     "“仅保存”会在下次构建时应用更改，“保存并重新构建”会立即开始构建。",
   "buildSources.envVarsDescription":
     "在此构建源执行构建时可用，更改将在下次构建时生效。",
+  "buildSources.envVarsEmptyBody": "添加一个变量，供此构建源的构建使用。",
+  "buildSources.envVarsForbiddenBody": "你没有查看此构建源环境变量的权限。",
+  "buildSources.secretFilesEmptyBody": "添加一个文件，供此构建源的构建读取。",
+  "buildSources.secretFilesForbiddenBody": "你没有查看此构建源机密文件的权限。",
+  "buildSources.secretFileDialogDescription":
+    "从下次构建开始，此构建源的构建可在 /etc/secrets 读取此文件。",
+  "buildSources.secretFileDialogDescriptionDocker":
+    "从下次构建开始，Docker 构建可在构建上下文根目录中找到此文件。将其列入 .dockerignore 可避免写入镜像。",
   "buildSources.envGroupsPanelDescription":
     "关联到构建时的工作区级环境组。更改将在下次构建时生效，不会触发部署。",
   "buildSources.envGroupsNoneLinked": "此构建源尚未关联任何环境组。",

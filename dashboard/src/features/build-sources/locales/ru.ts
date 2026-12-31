@@ -168,6 +168,18 @@ const ruBuildSources: Record<string, string> = {
     "«Только сохранить» применяет изменения при следующей сборке. «Сохранить и пересобрать» запускает её сейчас.",
   "buildSources.envVarsDescription":
     "Доступны во время сборок этого источника. Изменения вступят в силу при следующей сборке.",
+  "buildSources.envVarsEmptyBody":
+    "Добавьте переменную, чтобы использовать её в сборках этого источника.",
+  "buildSources.envVarsForbiddenBody":
+    "У вас нет прав просматривать переменные окружения этого источника сборки.",
+  "buildSources.secretFilesEmptyBody":
+    "Добавьте файл, чтобы сборки этого источника могли его читать.",
+  "buildSources.secretFilesForbiddenBody":
+    "У вас нет прав просматривать секретные файлы этого источника сборки.",
+  "buildSources.secretFileDialogDescription":
+    "Начиная со следующей сборки, сборки этого источника могут читать этот файл в /etc/secrets.",
+  "buildSources.secretFileDialogDescriptionDocker":
+    "Начиная со следующей сборки, Docker найдёт этот файл в корне контекста сборки. Добавьте его в .dockerignore, чтобы он не попал в образ.",
   "buildSources.envGroupsPanelDescription":
     "Группы окружения уровня рабочего пространства для этапа сборки. Изменения применяются при следующей сборке без развёртывания.",
   "buildSources.envGroupsNoneLinked":

@@ -153,6 +153,18 @@ const koBuildSources: Record<string, string> = {
     "저장만 하기는 다음 빌드에 변경 사항을 적용합니다. 저장 후 다시 빌드는 지금 빌드를 시작합니다.",
   "buildSources.envVarsDescription":
     "이 빌드 소스의 빌드 중에 사용할 수 있습니다. 변경 사항은 다음 빌드에 적용됩니다.",
+  "buildSources.envVarsEmptyBody":
+    "이 빌드 소스의 빌드에서 사용할 변수를 추가하세요.",
+  "buildSources.envVarsForbiddenBody":
+    "이 빌드 소스의 환경 변수를 볼 권한이 없습니다.",
+  "buildSources.secretFilesEmptyBody":
+    "이 빌드 소스의 빌드에서 읽을 파일을 추가하세요.",
+  "buildSources.secretFilesForbiddenBody":
+    "이 빌드 소스의 시크릿 파일을 볼 권한이 없습니다.",
+  "buildSources.secretFileDialogDescription":
+    "다음 빌드부터 이 빌드 소스의 빌드가 /etc/secrets에서 이 파일을 읽을 수 있습니다.",
+  "buildSources.secretFileDialogDescriptionDocker":
+    "다음 빌드부터 Docker 빌드가 빌드 컨텍스트의 루트에서 이 파일을 찾을 수 있습니다. 이미지에 포함되지 않도록 .dockerignore에 나열하세요.",
   "buildSources.envGroupsPanelDescription":
     "빌드 시점에 연결되는 워크스페이스 수준 환경 그룹입니다. 변경 사항은 배포 없이 다음 빌드에 적용됩니다.",
   "buildSources.envGroupsNoneLinked":

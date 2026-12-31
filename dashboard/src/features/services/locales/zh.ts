@@ -265,7 +265,7 @@ const zhServices: Record<string, string> = {
   "services.envShowLess": "收起",
   "services.envManifestManaged": "由蓝图管理",
   "services.envManifestManagedBody":
-    "该变量在此服务的 render.yaml 中声明。你可以在这里修改它，但下一次蓝图同步会把它恢复为文件中的值。",
+    "该变量在蓝图的 render.yaml 中声明。你可以在这里修改它，但下一次蓝图同步会把它恢复为文件中的值。",
   "services.envShowSecret": "显示机密",
   "services.envShowSecretOne": "显示 {name} 的机密",
   "services.envHideSecret": "隐藏机密",

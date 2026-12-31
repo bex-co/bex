@@ -26,7 +26,6 @@ import {
 } from "@/features/services/components/env-rows-skeleton";
 import { useCachedEnvironmentFrame } from "@/features/services/hooks/use-cached-environment-frame";
 import {
-  SECRET_FILES_DESCRIPTION,
   SERVICE_TYPE_LABEL,
   deriveServiceType,
 } from "@/features/services/lib/service-type";
@@ -35,6 +34,7 @@ import type { SourceTab } from "@/features/services/components/service-source-pi
 import { dataCenterLabel } from "@/common/lib/data-center";
 import { CreateDataCenterFieldSkeleton } from "@/common/components/create-data-center-field";
 import { useCachedLinkableServices } from "@/features/build-sources/hooks/use-cached-linkable-services";
+import { buildSourceEditorCopy } from "@/features/build-sources/lib/editor-copy";
 import { EnvGroupsListSkeleton } from "@/features/services/components/env-groups-skeleton";
 import {
   Table,
@@ -559,12 +559,7 @@ export function BuildSourceEnvironmentTabSkeleton() {
       <EnvironmentCardsSkeleton
         counts={counts}
         headingLevel="h2"
-        copy={{
-          envDescription: t("buildSources.envVarsDescription"),
-          secretFilesDescription: t(
-            SECRET_FILES_DESCRIPTION["build-time-only"],
-          ),
-        }}
+        copy={buildSourceEditorCopy(t)}
       />
       {/* The Build-time Environment Group card: its header's copy laid out
           in this language, then the lists the card draws while its groups

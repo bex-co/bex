@@ -22,6 +22,7 @@ import { cn } from "@/common/lib/utils/utils";
 import { useTriggerBuildGate } from "@/features/build-sources/hooks/use-trigger-build-gate";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 import { formatRepoLabel } from "@/features/services/lib/repo";
+import { runtimeLabel } from "@/features/services/lib/runtime";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
 import { BuildSourceDetailContext } from "@/features/build-sources/components/build-source-detail-context";
 import { BuildSourceDetailRouteSkeleton } from "@/features/build-sources/components/build-source-skeletons";
@@ -147,8 +148,8 @@ export function BuildSourceLayout({
                     )}
                   </Badge>
                   {isGit && buildSource.git?.runtime ? (
-                    <Badge variant="outline" className="font-mono text-xs">
-                      {buildSource.git.runtime}
+                    <Badge variant="outline">
+                      {runtimeLabel(t, buildSource.git.runtime)}
                     </Badge>
                   ) : null}
                   {dataCenter ? (

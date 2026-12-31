@@ -176,7 +176,7 @@ describe("BuildSourceLayout (w2/m614/t001)", () => {
       await screen.findByRole("heading", { name: "shared-backend" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Git")).toBeInTheDocument();
-    expect(screen.getByText("go")).toBeInTheDocument();
+    expect(screen.getByText("Go")).toBeInTheDocument();
     expect(screen.getByText("Falkenstein, Germany")).toBeInTheDocument();
     expect(screen.getByText("Core")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Builds" })).toBeInTheDocument();
@@ -189,6 +189,21 @@ describe("BuildSourceLayout (w2/m614/t001)", () => {
       screen.getByRole("button", { name: "Manual Build" }),
     ).not.toBeDisabled();
     expect(screen.getByTestId("outlet-builds")).toBeInTheDocument();
+  });
+
+  // w3-routine/356: the header names the runtime as Settings does, and one the
+  // picker lacks as bex-api sent it.
+  it.each([
+    ["python", "Python 3"],
+    ["docker", "Docker"],
+    ["bun", "bun"],
+  ])("names the runtime %s as %s", async (runtime, label) => {
+    sourceState.buildSource = {
+      ...GIT_SOURCE,
+      git: { ...GIT_SOURCE.git!, runtime },
+    };
+    renderLayout(GIT_SOURCE.id);
+    expect(await screen.findByText(label)).toBeInTheDocument();
   });
 
   // w2/m862: Render's Manual Build menu holds its three entries, and Build

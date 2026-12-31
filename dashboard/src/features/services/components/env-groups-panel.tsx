@@ -691,7 +691,11 @@ function EnvGroupItem({
             shadowedKeys={shadowedKeys}
             shadowedFiles={shadowedFiles}
             oidcProviders={oidcProviders}
-            dockerBuild={dockerBuild}
+            secretFileDialogDescription={
+              dockerBuild
+                ? t("services.secretFileContentDialogDescriptionDocker")
+                : undefined
+            }
           />
         ) : (
           <div className="col-span-2 flex flex-wrap gap-1">
@@ -749,7 +753,7 @@ export function LinkedEnvGroupContents({
   shadowedKeys,
   shadowedFiles,
   oidcProviders = NO_PROVIDERS,
-  dockerBuild = false,
+  secretFileDialogDescription,
 }: {
   group: EnvGroupView;
   envVarKeys: readonly string[];
@@ -759,7 +763,8 @@ export function LinkedEnvGroupContents({
   shadowedKeys?: ReadonlyMap<string, string>;
   shadowedFiles?: ReadonlyMap<string, string>;
   oidcProviders?: readonly OidcProvider[];
-  dockerBuild?: boolean;
+  /** The file dialog's sentence, where it is not a native service's. */
+  secretFileDialogDescription?: string;
 }) {
   const { t } = useTranslations();
   const capabilities = useCapabilities();
@@ -985,11 +990,7 @@ export function LinkedEnvGroupContents({
           readOnly
           name={viewingFile}
           content={null}
-          description={
-            dockerBuild
-              ? t("services.secretFileContentDialogDescriptionDocker")
-              : undefined
-          }
+          description={secretFileDialogDescription}
           reveal={() => revealFile(viewingFile)}
           onOpenChange={(open) => {
             if (!open) setViewingFile(null);

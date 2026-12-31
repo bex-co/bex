@@ -296,7 +296,7 @@ const deServices: Record<string, string> = {
   "services.envShowLess": "Weniger anzeigen",
   "services.envManifestManaged": "Von Blueprint verwaltet",
   "services.envManifestManagedBody":
-    "Diese Variable ist in der render.yaml des Service deklariert. Du kannst sie hier ändern, aber die nächste Blueprint-Synchronisierung setzt sie auf den Wert aus der Datei zurück.",
+    "Diese Variable ist in der render.yaml des Blueprints deklariert. Du kannst sie hier ändern, aber die nächste Blueprint-Synchronisierung setzt sie auf den Wert aus der Datei zurück.",
   "services.envShowSecret": "Secret anzeigen",
   "services.envShowSecretOne": "Secret für {name} anzeigen",
   "services.envHideSecret": "Secret ausblenden",

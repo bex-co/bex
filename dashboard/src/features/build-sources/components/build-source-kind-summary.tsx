@@ -2,6 +2,7 @@ import { Box, GitBranch } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatRepoLabel } from "@/features/services/lib/repo";
+import { runtimeLabel } from "@/features/services/lib/runtime";
 import type { BuildSourceView } from "@/features/build-sources/types";
 
 /**
@@ -27,8 +28,8 @@ export function BuildSourceKindSummary({
             {t("buildSources.kindGit")}
           </Badge>
           {showRuntime && source.git.runtime ? (
-            <Badge variant="outline" className="font-mono text-xs">
-              {source.git.runtime}
+            <Badge variant="outline">
+              {runtimeLabel(t, source.git.runtime)}
             </Badge>
           ) : null}
         </div>

@@ -158,6 +158,18 @@ const deBuildSources: Record<string, string> = {
     "Nur speichern übernimmt Änderungen beim nächsten Build. Speichern und neu bauen startet ihn sofort.",
   "buildSources.envVarsDescription":
     "Während der Builds dieser Build-Quelle verfügbar. Änderungen gelten ab dem nächsten Build.",
+  "buildSources.envVarsEmptyBody":
+    "Füge eine Variable für die Builds dieser Build-Quelle hinzu.",
+  "buildSources.envVarsForbiddenBody":
+    "Du hast keine Berechtigung, die Umgebungsvariablen dieser Build-Quelle einzusehen.",
+  "buildSources.secretFilesEmptyBody":
+    "Füge eine Datei hinzu, die die Builds dieser Build-Quelle lesen können.",
+  "buildSources.secretFilesForbiddenBody":
+    "Du hast keine Berechtigung, die Secret-Dateien dieser Build-Quelle einzusehen.",
+  "buildSources.secretFileDialogDescription":
+    "Die Builds dieser Build-Quelle können diese Datei ab dem nächsten Build unter /etc/secrets lesen.",
+  "buildSources.secretFileDialogDescriptionDocker":
+    "Ein Docker-Build findet diese Datei ab dem nächsten Build im Root seines Build-Kontexts. Trage sie in .dockerignore ein, damit sie nicht in dein Image gelangt.",
   "buildSources.envGroupsPanelDescription":
     "Workspace-weite Umgebungsgruppen für die Build-Zeit. Änderungen gelten ab dem nächsten Build ohne Deploy.",
   "buildSources.envGroupsNoneLinked":

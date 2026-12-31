@@ -327,6 +327,10 @@ describe("BuildSourceBuildsTab & BuildDetailPage (w2/m614/t003-t004)", () => {
     expect(screen.getByTestId("build-skipped-services")).toHaveTextContent(
       "jobs-worker",
     );
+    // The runtime by its Settings label (w3-routine/356).
+    expect(screen.getByText("Runtime").parentElement).toHaveTextContent(
+      "RuntimeGo",
+    );
     expect(buildLogsCalls.at(-1)).toMatchObject({
       buildSourceId: "bds-git-1",
       buildId: "bld-1",

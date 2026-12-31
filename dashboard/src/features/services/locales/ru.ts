@@ -291,7 +291,7 @@ const ruServices: Record<string, string> = {
   "services.envShowLess": "Показать меньше",
   "services.envManifestManaged": "Управляется Blueprint",
   "services.envManifestManagedBody":
-    "Эта переменная объявлена в render.yaml сервиса. Её можно изменить здесь, но следующая синхронизация Blueprint вернёт значение из файла.",
+    "Эта переменная объявлена в render.yaml этого Blueprint. Её можно изменить здесь, но следующая синхронизация Blueprint вернёт значение из файла.",
   "services.envShowSecret": "Показать секрет",
   "services.envShowSecretOne": "Показать секрет для {name}",
   "services.envHideSecret": "Скрыть секрет",

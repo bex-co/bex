@@ -196,6 +196,24 @@ describe("BuildSourcesListPage", () => {
     expect(input).toHaveFocus();
   });
 
+  // w3-routine/356: a search finds the runtime by the name its row shows.
+  it("names each runtime as Settings does, and finds it by that name", async () => {
+    listState.buildSources = [
+      { ...GIT_SOURCE, git: { ...GIT_SOURCE.git!, runtime: "python" } },
+      IMAGE_SOURCE,
+    ];
+    const user = userEvent.setup();
+    renderPage(<BuildSourcesListPage />);
+
+    expect((await screen.findAllByText("Python 3")).length).toBeGreaterThan(0);
+    await user.type(
+      screen.getByRole("textbox", { name: "Search build sources" }),
+      "python 3",
+    );
+    expect(screen.getAllByText("monorepo-backend").length).toBeGreaterThan(0);
+    expect(screen.queryByText("nginx-base")).not.toBeInTheDocument();
+  });
+
   it("hides create CTAs for Viewers without can_create", async () => {
     capabilitiesState.canCreate = false;
     listState.buildSources = [];

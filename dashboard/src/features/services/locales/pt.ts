@@ -292,7 +292,7 @@ const ptServices: Record<string, string> = {
   "services.envShowLess": "Mostrar menos",
   "services.envManifestManaged": "Gerenciada pelo Blueprint",
   "services.envManifestManagedBody":
-    "Esta variável é declarada no render.yaml do serviço. Você pode alterá-la aqui, mas a próxima sincronização do Blueprint a volta para o valor do arquivo.",
+    "Esta variável é declarada no render.yaml do Blueprint. Você pode alterá-la aqui, mas a próxima sincronização do Blueprint a volta para o valor do arquivo.",
   "services.envShowSecret": "Mostrar segredo",
   "services.envShowSecretOne": "Mostrar segredo de {name}",
   "services.envHideSecret": "Ocultar segredo",

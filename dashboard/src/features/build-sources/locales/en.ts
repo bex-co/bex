@@ -522,6 +522,40 @@ const enBuildSources: Record<string, TranslationEntry> = {
     description:
       "Environment Variables card description on Build-time Environment tab",
   },
+  "buildSources.envVarsEmptyBody": {
+    message: "Add a variable for this build source's builds to use.",
+    description:
+      "Empty state of the Environment Variables card on Build-time Environment tab: a build source's builds use the variable, not a service",
+  },
+  "buildSources.envVarsForbiddenBody": {
+    message:
+      "You don't have permission to view this build source's environment variables.",
+    description:
+      "Environment Variables card on Build-time Environment tab when the caller may not read them (403)",
+  },
+  "buildSources.secretFilesEmptyBody": {
+    message: "Add a file for this build source's builds to read.",
+    description:
+      "Empty state of the Secret Files card on Build-time Environment tab: a build source's builds read the file, not a service",
+  },
+  "buildSources.secretFilesForbiddenBody": {
+    message:
+      "You don't have permission to view this build source's secret files.",
+    description:
+      "Secret Files card on Build-time Environment tab when the caller may not read them (403)",
+  },
+  "buildSources.secretFileDialogDescription": {
+    message:
+      "This build source's builds can read this file at /etc/secrets, starting with the next build.",
+    description:
+      "Secret-file content dialog on Build-time Environment tab, native runtime: where a build finds the file and from when",
+  },
+  "buildSources.secretFileDialogDescriptionDocker": {
+    message:
+      "A Docker build finds this file in the root of its build context, starting with the next build. List it in .dockerignore to keep it out of your image.",
+    description:
+      "Secret-file content dialog on Build-time Environment tab, Docker runtime: where a build finds the file and from when",
+  },
   "buildSources.envGroupsPanelDescription": {
     message:
       "Workspace-level environment groups linked into build time. Changes apply on the next build without deploying.",

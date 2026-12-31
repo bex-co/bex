@@ -1,3 +1,5 @@
+import type { Translate } from "@/common/hooks/use-translations";
+
 /** Render's native runtimes — everything the platform can build without a Dockerfile. */
 export type NativeRuntime =
   "elixir" | "go" | "node" | "python" | "ruby" | "rust";
@@ -76,3 +78,9 @@ export const RUNTIME_DEFS: { id: GitRuntime; labelKey: string }[] = [
   { id: "elixir", labelKey: "services.createRuntimeElixir" },
   { id: "docker", labelKey: "services.createRuntimeDocker" },
 ];
+
+/** A runtime by the picker's name for it; one the picker lacks, as stored. */
+export function runtimeLabel(t: Translate, runtime: string): string {
+  const def = RUNTIME_DEFS.find(({ id }) => id === runtime);
+  return def ? t(def.labelKey) : runtime;
+}

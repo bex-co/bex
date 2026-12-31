@@ -288,7 +288,7 @@ const koServices: Record<string, string> = {
   "services.envShowLess": "간단히 보기",
   "services.envManifestManaged": "Blueprint에서 관리됨",
   "services.envManifestManagedBody":
-    "이 변수는 서비스의 render.yaml에 선언되어 있습니다. 여기서 바꿀 수 있지만, 다음 Blueprint 동기화 때 파일의 값으로 되돌아갑니다.",
+    "이 변수는 Blueprint의 render.yaml에 선언되어 있습니다. 여기서 바꿀 수 있지만, 다음 Blueprint 동기화 때 파일의 값으로 되돌아갑니다.",
   "services.envShowSecret": "시크릿 표시",
   "services.envShowSecretOne": "{name} 시크릿 표시",
   "services.envHideSecret": "시크릿 숨기기",

@@ -153,6 +153,18 @@ const jaBuildSources: Record<string, string> = {
     "「保存のみ」は次回のビルドで変更を適用します。「保存して再ビルド」はすぐにビルドを開始します。",
   "buildSources.envVarsDescription":
     "このビルドソースのビルド時に利用されます。変更は次回のビルドから反映されます。",
+  "buildSources.envVarsEmptyBody":
+    "変数を追加すると、このビルドソースのビルドで使えます。",
+  "buildSources.envVarsForbiddenBody":
+    "このビルドソースの環境変数を表示する権限がありません。",
+  "buildSources.secretFilesEmptyBody":
+    "ファイルを追加すると、このビルドソースのビルドで読み取れます。",
+  "buildSources.secretFilesForbiddenBody":
+    "このビルドソースのシークレットファイルを表示する権限がありません。",
+  "buildSources.secretFileDialogDescription":
+    "次回のビルドから、このビルドソースのビルドはこのファイルを /etc/secrets で読み取れます。",
+  "buildSources.secretFileDialogDescriptionDocker":
+    "次回のビルドから、Docker ビルドのビルドコンテキストのルートにこのファイルが含まれます。イメージに含めないようにするには、.dockerignore に記載してください。",
   "buildSources.envGroupsPanelDescription":
     "ビルド時に連携するワークスペースレベルの環境グループです。変更はデプロイを行わずに次回ビルドから適用されます。",
   "buildSources.envGroupsNoneLinked":

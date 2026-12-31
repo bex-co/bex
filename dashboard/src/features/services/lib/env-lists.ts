@@ -18,10 +18,13 @@ export interface EnvironmentEditorCopy {
   envDescription?: string;
   envEmptyTitle?: string;
   envEmptyBody?: string;
+  /** A refused list's sentence, unless `refusalBody` gives the reason. */
+  envForbiddenBody?: string;
   secretFilesTitle?: string;
   secretFilesDescription?: string;
   secretFilesEmptyTitle?: string;
   secretFilesEmptyBody?: string;
+  secretFilesForbiddenBody?: string;
   /** Each card's title when its list is refused or hidden ("forbidden"). */
   envForbiddenTitle?: string;
   secretFilesForbiddenTitle?: string;

@@ -33,6 +33,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { dataCenterLabel } from "@/common/lib/data-center";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useProjects } from "@/features/projects/hooks/use-projects";
+import { runtimeLabel } from "@/features/services/lib/runtime";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { BuildSourceKindSummary } from "@/features/build-sources/components/build-source-kind-summary";
 import { BuildSourcesListContentSkeleton } from "@/features/build-sources/components/build-source-skeletons";
@@ -132,7 +133,7 @@ export function BuildSourcesListPage({
           item.id,
           item.git?.repoUrl,
           item.git?.branch,
-          item.git?.runtime,
+          item.git?.runtime ? runtimeLabel(t, item.git.runtime) : null,
           item.image?.imageUrl,
           projectName,
         ]
@@ -141,7 +142,7 @@ export function BuildSourcesListPage({
           .toLocaleLowerCase();
         return haystack.includes(normalizedQuery);
       }),
-    [buildSources, kind, normalizedQuery, projectNames],
+    [buildSources, kind, normalizedQuery, projectNames, t],
   );
 
   const hasFilters = query.trim() !== "" || kind !== "all";

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n, { switchLanguage } from "@/i18n/init";
 import { FocusKeeper } from "@/common/components/focus-keeper";
 import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
 import { press } from "@/test/press";
@@ -275,17 +276,19 @@ const buildSourceEnvState = vi.hoisted(() => ({
   keys: [{ id: "API_TOKEN", key: "API_TOKEN" }] as Array<{
     id: string;
     key: string;
+    managedBy?: string;
   }>,
   files: [{ id: "cert.pem", name: "cert.pem" }] as Array<{
     id: string;
     name: string;
   }>,
+  error: undefined as Error | undefined,
 }));
 vi.mock("@/features/services/hooks/use-env-vars", () => ({
   useEnvVarKeys: () => ({
     keys: buildSourceEnvState.keys,
     loading: false,
-    error: undefined,
+    error: buildSourceEnvState.error,
     refetch: vi.fn(async () => []),
   }),
 }));
@@ -293,7 +296,7 @@ vi.mock("@/features/services/hooks/use-secret-files", () => ({
   useSecretFileNames: () => ({
     names: buildSourceEnvState.files,
     loading: false,
-    error: undefined,
+    error: buildSourceEnvState.error,
     refetch: vi.fn(async () => []),
   }),
 }));
@@ -506,6 +509,7 @@ beforeEach(() => {
   envGroupsState.groups = null;
   buildSourceEnvState.keys = [{ id: "API_TOKEN", key: "API_TOKEN" }];
   buildSourceEnvState.files = [{ id: "cert.pem", name: "cert.pem" }];
+  buildSourceEnvState.error = undefined;
   revealGroupEnvMock.mockReset().mockResolvedValue("group-secret");
   revealGroupFileMock.mockReset().mockResolvedValue("group-file-content");
   adminOnlyAs("admin");
@@ -949,6 +953,114 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     expect(emptyFilesAction!.textContent).toContain("Upload files");
   });
 
+  // w3-routine/356: a Build Source's builds read its variables and files, and
+  // no service does. Each sentence below was a service's, which the shared
+  // editor draws unless this page has its own.
+  describe("speaks of the Build Source, never of a service", () => {
+    const card = (name: string) => screen.findByRole("region", { name });
+
+    it.each([
+      {
+        lng: "en",
+        service: /this service/i,
+        words: [
+          "Add a variable for this build source's builds to use.",
+          "Add a file for this build source's builds to read.",
+        ],
+      },
+      {
+        lng: "de",
+        service: /diese[mnrs]? Service/i,
+        words: [
+          "Füge eine Variable für die Builds dieser Build-Quelle hinzu.",
+          "Füge eine Datei hinzu, die die Builds dieser Build-Quelle lesen können.",
+        ],
+      },
+    ])(
+      "in the empty cards and their loading frame ($lng)",
+      async ({ lng, service, words }) => {
+        buildSourceEnvState.keys = [];
+        buildSourceEnvState.files = [];
+        vi.mocked(useCachedEnvironmentFrame).mockReturnValue({
+          env: 0,
+          files: 0,
+        });
+        await act(() => switchLanguage(lng));
+        try {
+          const { container, unmount } = renderTab(
+            <BuildSourceEnvironmentTab />,
+          );
+          for (const body of words) {
+            expect(await screen.findByText(body)).toBeInTheDocument();
+          }
+          expect(container).not.toHaveTextContent(service);
+          unmount();
+
+          // The frame draws the same words, or the page jumps as it loads.
+          const frame = render(<BuildSourceEnvironmentTabSkeleton />).container;
+          expect(
+            [...frame.querySelectorAll("[data-env-empty-skeleton]")].map(
+              (empty) => empty.querySelectorAll("p")[1].textContent,
+            ),
+          ).toEqual(words);
+          expect(frame).not.toHaveTextContent(service);
+        } finally {
+          await act(() => i18n.changeLanguage("en"));
+        }
+      },
+    );
+
+    it("in both cards when the read is refused", async () => {
+      buildSourceEnvState.error = codedGraphQLError("FORBIDDEN");
+      const { container } = renderTab(<BuildSourceEnvironmentTab />);
+      expect(await card("Environment Variables")).toHaveTextContent(
+        "You don't have permission to view this build source's environment variables.",
+      );
+      expect(await card("Secret Files")).toHaveTextContent(
+        "You don't have permission to view this build source's secret files.",
+      );
+      expect(container).not.toHaveTextContent(/this service/i);
+    });
+
+    it("beside a variable its Blueprint declares", async () => {
+      buildSourceEnvState.keys = [
+        { id: "NODE_ENV", key: "NODE_ENV", managedBy: "blueprint" },
+      ];
+      const { container } = renderTab(<BuildSourceEnvironmentTab />);
+      expect(await card("Environment Variables")).toHaveTextContent(
+        "This variable is declared in the Blueprint's render.yaml.",
+      );
+      expect(container).not.toHaveTextContent(/(this|the) service/i);
+    });
+
+    // A Build Source never deploys, and only its builds have the file.
+    it.each([
+      {
+        runtime: "node",
+        where:
+          "This build source's builds can read this file at /etc/secrets, starting with the next build.",
+      },
+      {
+        runtime: "docker",
+        where:
+          "A Docker build finds this file in the root of its build context, starting with the next build.",
+      },
+    ])("in a secret file's dialog ($runtime)", async ({ runtime, where }) => {
+      const user = userEvent.setup();
+      renderTab(<BuildSourceEnvironmentTab />, {
+        ...GIT_SOURCE,
+        git: { ...GIT_SOURCE.git!, runtime },
+      });
+      await user.click(await editFiles());
+      await user.click(
+        screen.getByRole("button", { name: "View contents of cert.pem" }),
+      );
+      const dialog = screen.getByRole("dialog");
+      expect(dialog).toHaveTextContent(where);
+      expect(dialog).not.toHaveTextContent(/deploy/i);
+    });
+  });
+
   // w35/006: editable empty cards on a build source's Environment tab start
   // directly in edit mode and stay there after Cancel or a save leaving 0 rows.
   it("starts empty cards directly in edit mode and keeps them there on Cancel or Save leaving 0 rows (w35/006)", async () => {
@@ -1249,6 +1361,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       const dialog = screen.getByRole("dialog");
       expect(dialog).toHaveTextContent("Contents of npm.cert");
       expect(dialog).toHaveTextContent(".dockerignore");
+      expect(dialog).not.toHaveTextContent(/deploy/i);
       const textbox = await within(dialog).findByRole("textbox", {
         name: "Contents",
       });

@@ -162,6 +162,18 @@ const ptBuildSources: Record<string, string> = {
     "Somente salvar aplica as alterações no próximo build. Salvar e refazer o build inicia um agora.",
   "buildSources.envVarsDescription":
     "Disponíveis durante os builds desta fonte. As alterações entram em vigor no próximo build.",
+  "buildSources.envVarsEmptyBody":
+    "Adicione uma variável para usar nos builds desta fonte.",
+  "buildSources.envVarsForbiddenBody":
+    "Você não tem permissão para ver as variáveis de ambiente desta fonte de build.",
+  "buildSources.secretFilesEmptyBody":
+    "Adicione um arquivo para os builds desta fonte lerem.",
+  "buildSources.secretFilesForbiddenBody":
+    "Você não tem permissão para ver os arquivos secretos desta fonte de build.",
+  "buildSources.secretFileDialogDescription":
+    "Os builds desta fonte podem ler este arquivo em /etc/secrets a partir do próximo build.",
+  "buildSources.secretFileDialogDescriptionDocker":
+    "A partir do próximo build, o Docker encontra este arquivo na raiz do contexto de build. Liste-o em .dockerignore para mantê-lo fora da sua imagem.",
   "buildSources.envGroupsPanelDescription":
     "Grupos de ambiente do espaço de trabalho vinculados ao build. As alterações se aplicam no próximo build sem implantar.",
   "buildSources.envGroupsNoneLinked":

@@ -1643,8 +1643,9 @@ export function EnvironmentEditor({
                     ? copy?.envForbiddenTitle
                     : undefined) ?? t(ENV_ERROR_COPY[errorKind].title),
                 body:
-                  (errorKind === "forbidden" ? refusalBody : undefined) ??
-                  t(ENV_ERROR_COPY[errorKind].body),
+                  (errorKind === "forbidden"
+                    ? (refusalBody ?? copy?.envForbiddenBody)
+                    : undefined) ?? t(ENV_ERROR_COPY[errorKind].body),
                 onRetry,
               }
             : undefined
@@ -1814,8 +1815,9 @@ export function EnvironmentEditor({
                 body:
                   errorKind === "generic"
                     ? t("services.secretFilesReloadWithVariables")
-                    : ((errorKind === "forbidden" ? refusalBody : undefined) ??
-                      t(FILES_ERROR_COPY[errorKind].body)),
+                    : ((errorKind === "forbidden"
+                        ? (refusalBody ?? copy?.secretFilesForbiddenBody)
+                        : undefined) ?? t(FILES_ERROR_COPY[errorKind].body)),
                 compact: true,
               }
             : undefined
