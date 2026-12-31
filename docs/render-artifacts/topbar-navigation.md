@@ -26,13 +26,26 @@ The bex sidebar already followed Render's contextual switching, but the shared 4
 The shared `DashboardLayout` now supplies the navigation on every authenticated page:
 
 - route-aware page labels for workspace, settings, creation, and resource pages;
-- switchable Project / Environment / resource breadcrumbs on service, Postgres, Key Value, environment group and sandbox group pages, a project switcher on project pages, and a switcher on a deploy's, a Blueprint's and a webhook's crumb ([the resource switcher](#the-resource-switcher), [the other crumbs' menus](#the-other-crumbs-menus)), then the resource's open page with a menu of its pages ([the open page](#the-open-page));
+- switchable Project / Environment / resource breadcrumbs on service, Postgres, Key Value, environment group and sandbox group pages, a project switcher on project pages, and a switcher on a deploy's, a Blueprint's and a webhook's crumb ([the resource switcher](#the-resource-switcher), [the other crumbs' menus](#the-other-crumbs-menus)), then the resource's open page with a menu of its pages ([the open page](#the-open-page)). A crumb's name is a link and the arrow after it opens the menu ([a crumb's name and arrow](#a-crumbs-name-and-arrow));
 - lazy workspace-wide command search over pages, projects, services, Postgres, Key Value, and environment groups, opened by `⌘K` / `Ctrl+K`;
 - a persistent create menu for the supported service, Postgres, Key Value, project, and webhook flows;
 - help links plus the existing account menu;
 - on narrow screens, the trail in a row of its own under the bar ([the trail's width](#the-trails-width)), and the sidebar trigger on a phone.
 
 Resource search queries mount only while the command dialog is open. This keeps the persistent topbar from adding API traffic to every normal page load. The bar and the row are both 48px tall.
+
+## A crumb's name and arrow
+
+Read without signing in on 2026-12-30 from Render's entry chunk `index-D8BgFBVb.js` and its `Breadcrumbs` and `useDeployDetails` chunks ([w3-routine/347](../../.pm/w3-routine/done/347.md)). Nobody watched a signed-in Render session. Find the code by `hideNavigationSeparator:n.menu`.
+
+- **The name**, with its icon, is a link to the crumb's own page. While that page is the open one it is plain text. So a deploy's crumb is text on the deploy's page and a link on its Confirm Rollback page.
+- **The arrow** after it is a button of its own, named by its menu ("Switch Service"), so Tab goes from the name to the menu. It stands where the separator would, points on to the next crumb and turns down while its menu is open. The last crumb's points down and turns up. Only a crumb without a menu has a plain separator after it.
+- **A create page's crumb**, "New Web Service", is always text, and its menu is "Choose a service type".
+
+bex does the same. What is its own:
+
+- The service types' menu does not end with Render's "Which to use?".
+- Reaching the name, not only the arrow, fetches the rows' chunk and reads the deploy and Blueprint lists.
 
 ## The resource switcher
 
@@ -84,19 +97,21 @@ bex does the same on all of these that it has, from the lists its sidebars and t
 - An organization's pages do not have it yet ([w3-routine/349](../../.pm/w3-routine/349.md)).
 - The crumb is in the chunk of the sidebar that draws the same list, loaded before the page is drawn, and not in the entry chunk.
 
-Two more things on Render's trail are not on bex's yet: a crumb's name as a link ([w3-routine/347](../../.pm/w3-routine/347.md)), and the workspace's Projects, as an icon, before every resource's trail ([w3-routine/348](../../.pm/w3-routine/348.md)).
+One more thing on Render's trail is not on bex's yet: the workspace's Projects, as an icon, before every resource's trail ([w3-routine/348](../../.pm/w3-routine/348.md)).
 
 ## The trail's width
 
 Read in the same chunk and its stylesheet, and the `Breadcrumbs` and `AppContext` chunks (w3-routine/346).
 
 - **When the trail does not fit**, the crumbs give way from the left: each label shrinks to its icon and arrow before the next one gives up a pixel. The last crumb's label never goes.
+- **Shrunk, a crumb** is a link about 36px wide and an arrow of 24px.
 - **At 768px and narrower** the crumbs leave the bar for a row of their own under it, 48px tall. The row does not scroll in practice: the same rule shrinks the labels. A trail of one crumb without a menu has no row.
 
 bex does the same. What is its own:
 
 - The row starts at 1023px, not 768px: beside bex's sidebar the bar has 281px for the trail at 768px, about one crumb.
 - A page with one crumb and no menu (Billing, Projects) keeps it in the bar at every width.
+- In the row, every link and arrow takes a touch over the row's whole 48px of height. An arrow is 44px wide while the names leave it that. In a full trail it narrows to 30px, beside a link of 36px, before any name is cut further; the last arrow takes a touch 44px wide always, over the end of its name.
 - The row is in the server's page and is CSS alone, so nothing moves once a page has loaded.
 - A crumb with no icon (a Blueprint's or webhook's name) keeps about eight letters. A name with no room for a letter and an ellipsis goes whole.
 

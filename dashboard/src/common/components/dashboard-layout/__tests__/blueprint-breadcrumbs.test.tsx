@@ -149,9 +149,12 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
     expect(blueprintsLink).toHaveAttribute("href", "/blueprints");
 
     const trigger = screen.getByRole("button", {
-      name: "platform: switch Blueprint",
+      name: "Switch Blueprint",
     });
-    expect(trigger).toHaveTextContent("platform");
+    expect(screen.getByRole("link", { name: "platform" })).toHaveAttribute(
+      "href",
+      "/blueprints/exs-platform",
+    );
     expect(
       state.blueprintCalls.every(
         (call) => call.id === "exs-platform" && call.poll === false,
@@ -209,7 +212,7 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
 
       await user.click(
         await screen.findByRole("button", {
-          name: "platform: switch Blueprint",
+          name: "Switch Blueprint",
         }),
       );
       await user.click(screen.getByRole("menuitem", { name: "docs-site" }));
@@ -223,7 +226,7 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
     const { router, unmount } = renderAt("/blueprints/exs-platform/settings");
 
     const trigger = await screen.findByRole("button", {
-      name: "platform: switch Blueprint",
+      name: "Switch Blueprint",
     });
     const closedHtml = document.body.innerHTML;
 
@@ -273,7 +276,7 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
 
     await user.click(
       await screen.findByRole("button", {
-        name: "platform: switch Blueprint",
+        name: "Switch Blueprint",
       }),
     );
 
@@ -293,7 +296,7 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
 
     await user.click(
       await screen.findByRole("button", {
-        name: "billing-stack: switch Blueprint",
+        name: "Switch Blueprint",
       }),
     );
 
@@ -308,16 +311,13 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
     state.blueprints = [state.blueprint, bp("exs-billing", "billing-stack")];
     renderAt("/blueprints/exs-platform");
 
-    const trigger = await screen.findByRole("button", {
-      name: `${longName}: switch Blueprint`,
-    });
-    // Mirrors w4/374: tailwind-merge replaces Button's shrink-0 with the
-    // crumb's own factor, so it truncates instead of pushing the page's crumb
-    // off a 390px trail.
-    const tokens = trigger.className.split(/\s+/);
+    const name = await screen.findByText(longName);
+    expect(name).toHaveClass("truncate");
+    // Mirrors w4/374: the crumb has a factor of its own, so it truncates
+    // instead of pushing the page's crumb off a 390px trail.
+    const tokens = name.parentElement!.parentElement!.className.split(/\s+/);
     expect(tokens).toContainEqual(expect.stringMatching(/^shrink-\[/));
     expect(tokens).not.toContain("shrink-0");
-    expect(trigger.querySelector(".truncate")).toHaveTextContent(longName);
   });
 
   it("reads the cached list name while the single-Blueprint read loads, and shows a skeleton on a cold read", async () => {
@@ -326,11 +326,7 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
     state.cached = state.blueprints;
     const { router, unmount } = renderAt("/blueprints/exs-platform");
 
-    expect(
-      await screen.findByRole("button", {
-        name: "platform: switch Blueprint",
-      }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("platform")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/blueprints/exs-platform");
     // The name came from the cache: the list's own read is still held back.
     expect(state.blueprintsCalls.every((call) => call.enabled === false)).toBe(
@@ -356,7 +352,7 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
 
     await user.click(
       await screen.findByRole("button", {
-        name: "fresh-stack: switch Blueprint",
+        name: "Switch Blueprint",
       }),
     );
 

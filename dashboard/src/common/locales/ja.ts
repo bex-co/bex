@@ -111,10 +111,8 @@ const jaCommon: Record<string, string> = {
   "common.topbarSwitchWebhook": "Webhook を切り替え",
   "common.topbarSwitchEnvGroup": "環境グループを切り替え",
   "common.topbarSwitchBlueprint": "Blueprint を切り替え",
-  "common.topbarBlueprintSwitcher": "{name}：Blueprint を切り替え",
   "common.topbarSwitchPage": "ページを切り替え",
   "common.topbarSwitchDeploy": "デプロイを切り替え",
-  "common.topbarDeploySwitcher": "{id}：デプロイを切り替え",
   "common.topbarAllDeploys": "すべてのデプロイ",
   "common.topbarDeploysLoadError":
     "デプロイを読み込めませんでした。閉じて開き直すと再試行します。",
@@ -322,7 +320,7 @@ const jaCommon: Record<string, string> = {
   "common.createBlockedFields":
     "続行するには、上の項目を入力または修正してください。",
   "common.createTypePostgres": "Postgres",
-  "common.createTypeSwitcher": "{type}：サービスの種類を選択",
+  "common.createTypeSwitcher": "サービスの種類を選択",
   "common.createTypeProject": "プロジェクト",
   "common.createTypeBlueprint": "Blueprint",
   "common.createTypeBuildSource": "ビルドソース",

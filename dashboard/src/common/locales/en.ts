@@ -470,11 +470,6 @@ const enCommon: Record<string, TranslationEntry> = {
     message: "Switch Blueprint",
     description: "Heading in a Blueprint breadcrumb dropdown",
   },
-  "common.topbarBlueprintSwitcher": {
-    message: "{name}: switch Blueprint",
-    description:
-      "Accessible name of the breadcrumb menu that switches to another Blueprint ({name} = the open Blueprint's name)",
-  },
   "common.topbarSwitchPage": {
     message: "Switch page",
     description:
@@ -483,11 +478,6 @@ const enCommon: Record<string, TranslationEntry> = {
   "common.topbarSwitchDeploy": {
     message: "Switch deploy",
     description: "Heading in a deploy breadcrumb dropdown (w1/165)",
-  },
-  "common.topbarDeploySwitcher": {
-    message: "{id}: switch deploy",
-    description:
-      "Accessible name of the breadcrumb menu that switches to another deploy of the service ({id} = the open deploy's id)",
   },
   "common.topbarAllDeploys": {
     message: "All deploys",
@@ -1321,9 +1311,9 @@ const enCommon: Record<string, TranslationEntry> = {
       "Postgres in the New menu and a create page's type switcher (Render's product name)",
   },
   "common.createTypeSwitcher": {
-    message: "{type}: choose a service type",
+    message: "Choose a service type",
     description:
-      "Accessible name of the breadcrumb menu that switches a create page to another resource type ({type} = the current page's heading)",
+      "Heading in a create page's breadcrumb dropdown, which switches to another resource type",
   },
   "common.createTypeProject": {
     message: "Project",

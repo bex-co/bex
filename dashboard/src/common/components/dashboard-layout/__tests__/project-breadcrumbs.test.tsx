@@ -125,18 +125,18 @@ describe("project breadcrumbs", () => {
     renderAt("/project/prj-shop/environment/evm-staging/settings");
 
     expect(
-      await screen.findByRole("button", { name: /storefront/ }),
+      await screen.findByRole("link", { name: "storefront" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Staging/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Staging" })).toBeInTheDocument();
   });
 
   it("keeps the project alone at the environment's URL", async () => {
     renderAt("/project/prj-shop/environment/evm-staging");
 
     expect(
-      await screen.findByRole("button", { name: /storefront/ }),
+      await screen.findByRole("link", { name: "storefront" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Staging/ })).toBeNull();
+    expect(screen.queryByText("Staging")).toBeNull();
     // Nor does it read the environments it would not show.
     expect(environmentsFor).toHaveBeenLastCalledWith(null);
   });
@@ -147,16 +147,16 @@ describe("project breadcrumbs", () => {
     renderAt("/project/prj-shop/environment/evm-staging/new");
 
     expect(
-      await screen.findByRole("button", { name: /storefront/ }),
+      await screen.findByRole("link", { name: "storefront" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Staging/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Staging" })).toBeInTheDocument();
     expect(screen.queryByText("New Environment Group")).toBeNull();
   });
 
   it("names New Environment Group after its environment, and under Environment Groups outside one", async () => {
     renderAt("/project/prj-shop/environment/evm-staging/new/env-group");
     expect(
-      await screen.findByRole("button", { name: /Staging/ }),
+      await screen.findByRole("link", { name: "Staging" }),
     ).toBeInTheDocument();
     expect(screen.getByText("New Environment Group")).toBeInTheDocument();
   });
@@ -185,13 +185,15 @@ describe("project breadcrumbs", () => {
       name: "Breadcrumbs",
     });
     expect(
-      within(trail).getByRole("button", { name: "storefront" }),
+      within(trail).getByRole("link", { name: "storefront" }),
     ).toBeInTheDocument();
     // The environment's crumb waits on a bar of a fixed size.
     const environment = within(trail).getByRole("button", {
       name: "Switch environment",
     });
-    expect(environment.querySelector('[data-slot="skeleton"]')).not.toBeNull();
+    expect(
+      environment.parentElement!.querySelector('[data-slot="skeleton"]'),
+    ).not.toBeNull();
     expect(trail).not.toHaveTextContent(/prj-shop|evm-staging/);
     // The crumb made no read of its own; the page's crumb reads the views its
     // menu lists, as the sidebar does.
@@ -209,7 +211,8 @@ describe("project breadcrumbs", () => {
       name: "Switch project",
     });
     expect(
-      project.querySelector('[data-slot="skeleton"]')?.parentElement,
+      project.parentElement!.querySelector('[data-slot="skeleton"]')
+        ?.parentElement,
     ).toHaveClass("h-4", "w-24");
     expect(trail).not.toHaveTextContent("prj-shop");
     expect(sent).toEqual([]);
@@ -223,7 +226,7 @@ describe("project breadcrumbs", () => {
     renderAt(`/project/prj-shop/environment/env-${suffix}/settings`);
 
     expect(
-      await screen.findByRole("button", { name: /Staging/ }),
+      await screen.findByRole("link", { name: "Staging" }),
     ).toBeInTheDocument();
   });
 
@@ -233,9 +236,7 @@ describe("project breadcrumbs", () => {
       "/project/prj-shop/environment/evm-staging/web/new",
     );
     await user.click(
-      await screen.findByRole("button", {
-        name: "New Web Service: choose a service type",
-      }),
+      await screen.findByRole("button", { name: "Choose a service type" }),
     );
     expect(screen.getByRole("menuitem", { name: "Postgres" })).toHaveAttribute(
       "href",
@@ -247,11 +248,7 @@ describe("project breadcrumbs", () => {
     );
     // replace: the type switch adds no history entry.
     expect(router.history.length).toBe(1);
-    expect(
-      await screen.findByRole("button", {
-        name: "New Cron Job: choose a service type",
-      }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Staging/ })).toBeInTheDocument();
+    expect(await screen.findByText("New Cron Job")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Staging" })).toBeInTheDocument();
   });
 });

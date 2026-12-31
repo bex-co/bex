@@ -120,10 +120,8 @@ const ruCommon: Record<string, string> = {
   "common.topbarSwitchWebhook": "Сменить вебхук",
   "common.topbarSwitchEnvGroup": "Сменить группу окружения",
   "common.topbarSwitchBlueprint": "Сменить Blueprint",
-  "common.topbarBlueprintSwitcher": "{name}: сменить Blueprint",
   "common.topbarSwitchPage": "Сменить страницу",
   "common.topbarSwitchDeploy": "Сменить деплой",
-  "common.topbarDeploySwitcher": "{id}: сменить деплой",
   "common.topbarAllDeploys": "Все деплои",
   "common.topbarDeploysLoadError":
     "Не удалось загрузить деплои. Закройте и откройте снова, чтобы повторить.",
@@ -349,7 +347,7 @@ const ruCommon: Record<string, string> = {
   "common.createBlockedFields":
     "Заполните или исправьте поля выше, чтобы продолжить.",
   "common.createTypePostgres": "Postgres",
-  "common.createTypeSwitcher": "{type}: выбрать тип сервиса",
+  "common.createTypeSwitcher": "Выбрать тип сервиса",
   "common.createTypeProject": "Проект",
   "common.createTypeBlueprint": "Blueprint",
   "common.createTypeBuildSource": "Источник сборки",

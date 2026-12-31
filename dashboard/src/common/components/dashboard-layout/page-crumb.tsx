@@ -4,9 +4,10 @@ import type { LucideIcon } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { SidebarNav } from "./sidebar-nav-groups";
 import {
-  BreadcrumbSeparator,
+  Crumb,
   CrumbMenu,
   SwitcherRow,
+  type CrumbProps,
   type RenderLink,
 } from "./switcher-items";
 
@@ -18,6 +19,9 @@ export interface ResourcePage {
   badge?: ReactNode;
   /** Whether it is the one on screen. */
   open: boolean;
+  /** Its address, where it is the open one on others too: its crumb leads
+   *  back to it from those. */
+  page?: CrumbProps["page"];
   link: RenderLink;
 }
 
@@ -40,37 +44,28 @@ export function PageCrumb({ pages }: { pages: ResourcePage[] }) {
   const open = pages.find((page) => page.open);
   if (menuOn !== null && menuOn !== open?.key) setMenuOn(null);
   if (!open) return null;
-  const { icon: Icon, name } = open;
+  const { name, icon, badge, page } = open;
+  const crumb = { name, icon, badge, page };
+  if (pages.length === 1)
+    return <Crumb {...crumb} className="min-w-17 shrink" />;
   return (
-    <>
-      <BreadcrumbSeparator />
-      {pages.length > 1 ? (
-        <CrumbMenu
-          title={t("common.topbarSwitchPage")}
-          name={name}
-          icon={Icon}
-          badge={open.badge}
-          open={menuOn === open.key}
-          onOpenChange={(opens) => setMenuOn(opens ? open.key : null)}
-        >
-          {pages.map((page) => (
-            <SwitcherRow
-              key={page.key}
-              icon={page.icon}
-              name={page.name}
-              badge={page.badge}
-              selected={page === open}
-              link={page.link}
-            />
-          ))}
-        </CrumbMenu>
-      ) : (
-        <span className="flex min-w-24 items-center gap-1 px-2.5 text-sm font-medium">
-          <Icon aria-hidden="true" className="size-4 shrink-0" />
-          <span className="truncate">{name}</span>
-        </span>
-      )}
-    </>
+    <CrumbMenu
+      title={t("common.topbarSwitchPage")}
+      {...crumb}
+      open={menuOn === open.key}
+      onOpenChange={(opens) => setMenuOn(opens ? open.key : null)}
+    >
+      {pages.map((row) => (
+        <SwitcherRow
+          key={row.key}
+          icon={row.icon}
+          name={row.name}
+          badge={row.badge}
+          selected={row === open}
+          link={row.link}
+        />
+      ))}
+    </CrumbMenu>
   );
 }
 
@@ -89,6 +84,7 @@ export function NavPageCrumb({ nav }: { nav: SidebarNav | null }) {
           icon: item.icon,
           badge: item.badge,
           open: nav.isItemActive(item.to),
+          page: { to: item.to, params: nav.linkParams },
           link: (props) => (
             <Link
               to={item.to}

@@ -188,10 +188,10 @@ describe("sandbox-group breadcrumbs (w3-routine/209)", () => {
         name: "Breadcrumbs",
       });
       expect(
-        within(nav).getByRole("button", { name: /Storefront/ }),
+        within(nav).getByRole("link", { name: "Storefront" }),
       ).toBeInTheDocument();
       expect(
-        within(nav).getByRole("button", { name: /Staging/ }),
+        within(nav).getByRole("link", { name: "Staging" }),
       ).toBeInTheDocument();
       expect(
         within(nav).queryByRole("link", {
@@ -214,9 +214,7 @@ describe("sandbox-group breadcrumbs (w3-routine/209)", () => {
     const { unmount } = renderAt("/sandbox-groups/sbg-scoped1");
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
-    expect(
-      within(nav).queryByRole("button", { name: /Storefront/ }),
-    ).toBeNull();
+    expect(within(nav).queryByRole("link", { name: "Storefront" })).toBeNull();
     expect(
       within(nav).getByRole("link", { name: en["common.navSandboxGroups"] }),
     ).toHaveAttribute("href", "/sandbox-groups");
@@ -233,9 +231,7 @@ describe("sandbox-group breadcrumbs (w3-routine/209)", () => {
     renderAt("/sandbox-groups/sbg-foreign-env");
 
     const nav2 = await screen.findByRole("navigation", { name: "Breadcrumbs" });
-    expect(
-      within(nav2).queryByRole("button", { name: /Storefront/ }),
-    ).toBeNull();
+    expect(within(nav2).queryByRole("link", { name: "Storefront" })).toBeNull();
     expect(
       within(nav2).getByRole("link", { name: en["common.navSandboxGroups"] }),
     ).toHaveAttribute("href", "/sandbox-groups");

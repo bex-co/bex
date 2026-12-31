@@ -105,6 +105,7 @@ function useProjectPages({
     name: t("common.navProjectOverview"),
     icon: FolderKanban,
     open: !onSettings && !onObservability,
+    page: { to: "/project/$projectId", params: { projectId } },
     link: (props) => (
       <Link
         to="/project/$projectId"

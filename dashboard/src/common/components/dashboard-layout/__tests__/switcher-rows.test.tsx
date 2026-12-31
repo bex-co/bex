@@ -34,6 +34,8 @@ import { PageCrumb } from "../page-crumb";
 // open on the current one too.
 // w3-routine/346: the trail ends with the open page, whose crumb opens Render's
 // "Switch page" menu: the resource's pages in the order of its sidebar or tabs.
+// w3-routine/347: a crumb's name is a link to its page, or on that page plain
+// text, and the arrow after it is the button that opens its menu.
 
 vi.mock("@/features/workspaces/context/hooks", async () =>
   (await import("@/test/mocks/workspace")).mockWorkspaceContext("tea-1"),
@@ -181,6 +183,7 @@ async function renderAt(
     ...resources,
     ...resources.map((path) => `${path}/$page`),
     "/services/$serviceId/deploys/$deployId",
+    "/services/$serviceId/deploys/$deployId/rollback",
     "/project/$projectId/observability/logs/$type",
     "/blueprints/$blueprintId/sync/$syncId",
     "/build-sources/$buildSourceId/builds/$buildId",
@@ -200,7 +203,7 @@ async function renderAt(
     </ApolloProvider>,
   );
   await settle();
-  return api;
+  return { ...api, router };
 }
 
 /** An element's icons, by lucide's own names. */
@@ -209,13 +212,16 @@ const icons = (element: Element) =>
     icon.classList[1].replace("lucide-", ""),
   );
 
+/** The trail's crumbs in order: each is a link, a name, or what holds one of
+ *  them and its menu's arrow. */
+const crumbs = () =>
+  [...screen.getByRole("navigation", { name: "Breadcrumbs" }).children].filter(
+    (child) => child.matches("a, span"),
+  );
+
 /** The trail's crumbs in order, each one's name and first icon. */
-const trail = () => {
-  const nav = screen.getByRole("navigation", { name: "Breadcrumbs" });
-  return [...nav.children]
-    .filter((child) => child.matches("a, button, span"))
-    .map((child) => [child.textContent, icons(child)[0]]);
-};
+const trail = () =>
+  crumbs().map((child) => [child.textContent, icons(child)[0]]);
 
 /** The open menu's rows without the links at its foot: each one's name,
  *  icons and address. */
@@ -226,7 +232,16 @@ const rows = (links = 1) => {
     .map((row) => [row.textContent, icons(row), row.getAttribute("href")]);
 };
 
-const crumb = (name: string) => screen.findByRole("button", { name });
+const crumb = (name: string) =>
+  waitFor(() => {
+    const found = crumbs().find((child) => child.textContent === name);
+    if (!found) throw new Error(`no crumb ${name} in ${trail()}`);
+    return found as HTMLElement;
+  });
+
+/** The button that opens a crumb's menu. */
+const arrow = async (name: string) =>
+  within(await crumb(name)).getByRole("button");
 
 describe("the resource crumb's icon and Switch service menu (w3-routine/337)", () => {
   it.each([
@@ -239,7 +254,10 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
     await renderAt("/services/srv-1", {
       Server: { server: service("srv-1", type, "2026-12-01T00:00:00Z") },
     });
-    expect(icons(await crumb(`${type}-srv-1`))).toEqual([icon, "chevron-down"]);
+    expect(icons(await crumb(`${type}-srv-1`))).toEqual([
+      icon,
+      "chevron-right",
+    ]);
   });
 
   it("lists a cron job's environment, each row with its type's icon and page", async () => {
@@ -248,7 +266,7 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
       ...answers(),
       Server: { server: { ...SERVICES[3], ...IN_PRODUCTION } },
     });
-    await user.click(await crumb("cron_job-crn-4"));
+    await user.click(await arrow("cron_job-crn-4"));
 
     await screen.findByRole("menuitem", { name: "orders" });
     expect(rows()).toEqual([
@@ -269,7 +287,7 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
       ...answers(),
       Server: { server: SERVICES[6] },
     });
-    await user.click(await crumb("web_service-srv-loose"));
+    await user.click(await arrow("web_service-srv-loose"));
 
     await screen.findByRole("menuitem", { name: "scratch" });
     expect(rows()).toEqual([
@@ -287,7 +305,7 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
       ...answers(),
       Server: { server: { ...SERVICES[3], ...IN_PRODUCTION } },
     });
-    (await crumb("cron_job-crn-4")).focus();
+    (await arrow("cron_job-crn-4")).focus();
     await user.keyboard("{Enter}");
 
     const current = await screen.findByRole("menuitem", {
@@ -322,9 +340,8 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
         keyValue: { __typename: "KeyValue", id, name, ...IN_PRODUCTION },
       },
     });
-    const button = await crumb(name);
-    expect(icons(button)).toEqual([icon, "chevron-down"]);
-    await user.click(button);
+    expect(icons(await crumb(name))).toEqual([icon, "chevron-right"]);
+    await user.click(await arrow(name));
 
     const current = await screen.findByRole("menuitem", { name });
     expect(current).toHaveAttribute("aria-current", "page");
@@ -343,7 +360,7 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
         },
       },
     });
-    await user.click(await crumb("cron_job-srv-new"));
+    await user.click(await arrow("cron_job-srv-new"));
 
     await screen.findByRole("menuitem", { name: "orders" });
     expect(rows()[0]).toEqual([
@@ -364,7 +381,7 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
       Server: { server: { ...SERVICES[3], ...IN_PRODUCTION } },
     };
     await renderAt("/services/crn-4", given);
-    await user.click(await crumb("cron_job-crn-4"));
+    await user.click(await arrow("cron_job-crn-4"));
 
     const failed = "Couldn't load some resources. Close and reopen to retry.";
     await screen.findByRole("menuitem", { name: failed });
@@ -375,7 +392,7 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
     given.Databases = answers().Databases;
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    await user.click(await crumb("cron_job-crn-4"));
+    await user.click(await arrow("cron_job-crn-4"));
     expect(
       await screen.findByRole("menuitem", { name: "orders" }),
     ).toBeInTheDocument();
@@ -401,9 +418,9 @@ describe("the resource crumb's icon and Switch service menu (w3-routine/337)", (
         },
         breadcrumbs.DashboardBreadcrumbs,
       );
-      const button = await crumb("cron_job-crn-4");
-      await user.hover(button);
+      await user.hover(screen.getByText("cron_job-crn-4"));
       await waitFor(() => expect(chunk).toHaveBeenCalled());
+      const button = await arrow("cron_job-crn-4");
       await user.click(button);
       expect(
         await screen.findByRole("menuitem", {
@@ -499,7 +516,7 @@ describe("the other crumbs' menus (w3-routine/342)", () => {
       ]);
       expect(api.names()).not.toContain("SandboxGroups");
 
-      await user.click(await crumb(name));
+      await user.click(await arrow(name));
       await expectOpenOn(name);
       expect(screen.getByText("Switch sandbox group")).toBeInTheDocument();
       const marked = (row: string) => (row === name ? ["check"] : []);
@@ -521,13 +538,13 @@ describe("the other crumbs' menus (w3-routine/342)", () => {
     [
       "an environment's",
       ENV_GROUPS[1],
-      ["layers", "chevron-down"],
+      ["layers", "chevron-right"],
       ["search", "payments"],
     ],
     [
       "the workspace's",
       ENV_GROUPS[0],
-      ["chevron-down"],
+      ["chevron-right"],
       ["search", "staging", "payments", "shared"],
     ],
   ])(
@@ -539,11 +556,10 @@ describe("the other crumbs' menus (w3-routine/342)", () => {
         EnvGroup: { envGroup: group },
         EnvGroups: { envGroups: ENV_GROUPS },
       });
-      const button = await crumb(group.name);
-      expect(icons(button)).toEqual(icon);
+      expect(icons(await crumb(group.name))).toEqual(icon);
       expect(api.names()).not.toContain("EnvGroups");
 
-      await user.click(button);
+      await user.click(await arrow(group.name));
       await expectOpenOn(group.name);
       expect(screen.getByText("Switch environment groups")).toBeInTheDocument();
       expect(rows(0)).toEqual(
@@ -562,11 +578,10 @@ describe("the other crumbs' menus (w3-routine/342)", () => {
       WebhookEndpoint: { webhookEndpoint: WEBHOOKS[0] },
       WebhookEndpoints: { webhookEndpoints: WEBHOOKS },
     });
-    const button = await crumb("oldest");
-    expect(icons(button)).toEqual(["chevron-down"]);
+    expect(icons(await crumb("oldest"))).toEqual(["chevron-right"]);
     expect(api.names()).toEqual(["WebhookEndpoint"]);
 
-    await user.click(button);
+    await user.click(await arrow("oldest"));
     await expectOpenOn("oldest");
     expect(screen.getByText("Switch webhook")).toBeInTheDocument();
     expect(rows(0)).toEqual([
@@ -586,7 +601,7 @@ describe("the other crumbs' menus (w3-routine/342)", () => {
       WebhookEndpoint: { webhookEndpoint: WEBHOOKS[0] },
       WebhookEndpoints: "fail",
     });
-    await user.click(await crumb("oldest"));
+    await user.click(await arrow("oldest"));
 
     await expectOpenOn("oldest");
     expect(
@@ -610,7 +625,7 @@ describe("the other crumbs' menus (w3-routine/342)", () => {
         ],
       },
     });
-    await user.click(await crumb("Core"));
+    await user.click(await arrow("Core"));
 
     await expectOpenOn("Core");
     expect(rows(2)).toEqual([
@@ -637,9 +652,11 @@ describe("the other crumbs' menus (w3-routine/342)", () => {
         },
       },
     });
-    const button = await crumb("Staging");
-    expect(icons(button)).toEqual(["lock-keyhole", "chevron-down"]);
-    await user.click(button);
+    expect(icons(await crumb("Staging"))).toEqual([
+      "lock-keyhole",
+      "chevron-right",
+    ]);
+    await user.click(await arrow("Staging"));
 
     await expectOpenOn("Staging");
     expect(rows(0)).toEqual([
@@ -910,7 +927,7 @@ describe("the open page's crumb and Switch page menu (w3-routine/346)", () => {
       await renderAt(path, given);
       expect(trail().at(-1)).toEqual([open, icon]);
 
-      await user.click(screen.getByRole("button", { name: open }));
+      await user.click(await arrow(open));
       await expectOpenOn(open);
       expect(screen.getByText("Switch page")).toBeInTheDocument();
       expect(rows(0)).toEqual(
@@ -930,9 +947,9 @@ describe("the open page's crumb and Switch page menu (w3-routine/346)", () => {
       ...answers(),
       Server: { server: { ...SERVICES[0], plan: "free" } },
     });
-    const button = screen.getByRole("button", { name: "Shell" });
-    expect(button.querySelector("[data-upgrade-badge]")).toBeInTheDocument();
-    await user.click(button);
+    const shell = await crumb("Shell");
+    expect(shell.querySelector("[data-upgrade-badge]")).toBeInTheDocument();
+    await user.click(await arrow("Shell"));
     const marked = screen
       .getAllByRole("menuitem")
       .flatMap((row) => row.querySelector("[data-upgrade-badge]") ?? []);
@@ -987,9 +1004,238 @@ describe("the open page's crumb and Switch page menu (w3-routine/346)", () => {
   });
 });
 
+const servicePage = {
+  ...answers(),
+  Server: { server: { ...SERVICES[0], ...IN_PRODUCTION } },
+};
+const inProduction = { given: servicePage, path: "/services/srv-1/logs" };
+
+/** A crumb on a page other than its own: where its name leads, and its menu. */
+const LINKS: {
+  kind: string;
+  path: string;
+  given: Given;
+  name: string;
+  href: string;
+  menu: string;
+}[] = [
+  {
+    kind: "a project's",
+    ...inProduction,
+    name: "Core",
+    href: "/project/prj-1",
+    menu: "Switch project",
+  },
+  {
+    kind: "an environment's",
+    ...inProduction,
+    name: "Production",
+    href: "/project/prj-1/environment/evm-production",
+    menu: "Switch environment",
+  },
+  {
+    kind: "a service's",
+    ...inProduction,
+    name: "web_service-srv-1",
+    href: "/services/srv-1",
+    menu: "Switch service",
+  },
+  {
+    kind: "a static site's",
+    path: "/static/srv-5/headers",
+    given: { ...answers(), Server: { server: SERVICES[4] } },
+    name: "static_site-srv-5",
+    href: "/static/srv-5",
+    menu: "Switch service",
+  },
+  {
+    kind: "a Postgres's",
+    path: "/databases/dpg-1/logs",
+    given: {
+      ...answers(),
+      Database: {
+        database: { __typename: "Database", id: "dpg-1", name: "orders" },
+      },
+    },
+    name: "orders",
+    href: "/databases/dpg-1",
+    menu: "Switch service",
+  },
+  {
+    kind: "a Key Value's",
+    path: "/keyvalue/red-1/logs",
+    given: {
+      ...answers(),
+      KeyValue: {
+        keyValue: { __typename: "KeyValue", id: "red-1", name: "sessions" },
+      },
+    },
+    name: "sessions",
+    href: "/keyvalue/red-1",
+    menu: "Switch service",
+  },
+  {
+    kind: "a sandbox group's",
+    path: "/sandbox-groups/sbg-1/settings",
+    given: {
+      ...answers(),
+      SandboxGroup: {
+        sandboxGroup: {
+          __typename: "SandboxGroup",
+          id: "sbg-1",
+          name: "agents",
+        },
+      },
+    },
+    name: "agents",
+    href: "/sandbox-groups/sbg-1",
+    menu: "Switch sandbox group",
+  },
+  {
+    kind: "a webhook's",
+    path: "/webhook/whk-oldest/settings",
+    given: {
+      WebhookEndpoint: { webhookEndpoint: WEBHOOKS[0] },
+      WebhookEndpoints: { webhookEndpoints: WEBHOOKS },
+    },
+    name: "oldest",
+    href: "/webhook/whk-oldest",
+    menu: "Switch webhook",
+  },
+  {
+    kind: "a Blueprint's",
+    path: "/blueprints/exs-1/settings",
+    given: {
+      Blueprint: {
+        blueprint: { __typename: "Blueprint", id: "exs-1", name: "platform" },
+      },
+    },
+    name: "platform",
+    href: "/blueprints/exs-1",
+    menu: "Switch Blueprint",
+  },
+  {
+    kind: "a deploy's",
+    path: "/services/srv-1/deploys/dep-1/rollback",
+    given: servicePage,
+    name: "dep-1",
+    href: "/services/srv-1/deploys/dep-1",
+    menu: "Switch deploy",
+  },
+  {
+    kind: "the service's Deploys",
+    path: "/services/srv-1/deploys/dep-1",
+    given: servicePage,
+    name: "Deploys",
+    href: "/services/srv-1/deploys",
+    menu: "Switch page",
+  },
+  {
+    kind: "the project's Overview",
+    path: "/project/prj-1/environment/evm-staging/settings",
+    given: project(),
+    name: "Overview",
+    href: "/project/prj-1",
+    menu: "Switch page",
+  },
+];
+
+describe("a crumb's name and arrow (w3-routine/347)", () => {
+  it.each(LINKS)(
+    "opens $kind page from its name and its menu from the arrow, by pointer",
+    async ({ path, given, name, href, menu }) => {
+      const user = userEvent.setup();
+      const { router } = await renderAt(path, given);
+      const button = within(await crumb(name)).getByRole("button", {
+        name: menu,
+      });
+      await user.click(button);
+      expect(
+        within(await screen.findByRole("menu")).getByText(menu),
+      ).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(path);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+      const link = within(await crumb(name)).getByRole("link", { name });
+      // The page is under its own, and not it.
+      expect(link).not.toHaveAttribute("aria-current");
+      await user.click(link);
+      expect(router.state.location.pathname).toBe(href);
+      expect(screen.queryByRole("menu")).toBeNull();
+    },
+  );
+
+  it.each(LINKS)(
+    "opens $kind page from its name and its menu from the arrow, by keyboard",
+    async ({ path, given, name, href, menu }) => {
+      const user = userEvent.setup();
+      const { router } = await renderAt(path, given);
+      const link = within(await crumb(name)).getByRole("link", { name });
+      link.focus();
+      await user.tab();
+      expect(screen.getByRole("button", { name: menu })).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(await screen.findByRole("menu")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+      await user.tab({ shift: true });
+      expect(link).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(router.state.location.pathname).toBe(href);
+    },
+  );
+
+  it.each([
+    ["a project", "/project/prj-1", project(), ["Core", "Overview"]],
+    [
+      "a project, whatever the search",
+      "/project/prj-1?q=api",
+      project(),
+      ["Core", "Overview"],
+    ],
+    ["a page", "/services/srv-1/logs", servicePage, ["Logs"]],
+    ["a deploy", "/services/srv-1/deploys/dep-1", servicePage, ["dep-1"]],
+    [
+      "an environment group",
+      "/env-groups/evg-shared",
+      { ...answers(), EnvGroup: { envGroup: ENV_GROUPS[0] } },
+      ["shared"],
+    ],
+  ])(
+    "leaves the name of %s plain text on its own page",
+    async (_, path, given, names) => {
+      await renderAt(path, given);
+      for (const name of names) {
+        const own = within(await crumb(name));
+        expect(own.queryByRole("link")).toBeNull();
+        expect(own.getByRole("button")).toBeInTheDocument();
+      }
+    },
+  );
+
+  it("links a build source's name, which has no menu, from its other pages", async () => {
+    await renderAt("/build-sources/bds-1/services", buildSource({}));
+    const name = await crumb("api");
+    expect(name).toHaveAttribute("href", "/build-sources/bds-1");
+    expect(within(name).queryByRole("button")).toBeNull();
+  });
+
+  it("has no accessibility violations", async () => {
+    await renderAt(inProduction.path, inProduction.given);
+    await crumb("Core");
+    expect(
+      await a11yViolations(
+        screen.getByRole("navigation", { name: "Breadcrumbs" }),
+      ),
+    ).toEqual([]);
+  });
+});
+
 describe("PageCrumb", () => {
-  it("draws the only page a menu would list as a crumb alone", () => {
-    render(
+  it("draws the only page a menu would list as a crumb alone", async () => {
+    await renderAt("/project/prj-1", {}, () => (
       <PageCrumb
         pages={[
           {
@@ -1000,8 +1246,8 @@ describe("PageCrumb", () => {
             link: (props) => <a href="/logs" {...props} />,
           },
         ]}
-      />,
-    );
+      />
+    ));
     expect(screen.getByText("Logs")).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
   });

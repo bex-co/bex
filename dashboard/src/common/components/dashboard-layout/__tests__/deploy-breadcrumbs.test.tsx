@@ -132,17 +132,14 @@ function renderAt(pathname: string) {
   return { router, unmount: view.unmount };
 }
 
-const trigger = () =>
-  screen.findByRole("button", { name: "dep-open: switch deploy" });
+const trigger = () => screen.findByRole("button", { name: "Switch deploy" });
 
 describe("the deploy crumb's Switch deploy menu (w1/165)", () => {
   it("lists the recent deploys with the open one checked, and All deploys at the foot", async () => {
     const user = userEvent.setup();
     renderAt("/services/srv-api/deploys/dep-open");
 
-    const button = await trigger();
-    expect(button).toHaveTextContent("dep-open");
-    await user.click(button);
+    await user.click(await trigger());
 
     const menu = screen.getByRole("menu");
     expect(within(menu).getByText("Switch deploy")).toBeInTheDocument();
@@ -201,14 +198,13 @@ describe("the deploy crumb's Switch deploy menu (w1/165)", () => {
         `${base}/srv-api/deploys/dep-new`,
       );
 
-      await user.click(
-        await screen.findByRole("button", { name: "dep-new: switch deploy" }),
-      );
+      expect(screen.getByText("dep-new")).toBeInTheDocument();
+      await user.click(await trigger());
       await user.click(screen.getByRole("menuitem", { name: "All deploys" }));
       expect(router.state.location.pathname).toBe(`${base}/srv-api/deploys`);
       // The list is the service's page again: its trail ends at the service.
       expect(
-        screen.queryByRole("button", { name: /switch deploy/ }),
+        screen.queryByRole("button", { name: "Switch deploy" }),
       ).toBeNull();
     },
   );
@@ -221,7 +217,7 @@ describe("the deploy crumb's Switch deploy menu (w1/165)", () => {
         await screen.findByRole("navigation", { name: "Breadcrumbs" }),
       ).toHaveTextContent("storefront-api");
       expect(
-        screen.queryByRole("button", { name: /switch deploy/ }),
+        screen.queryByRole("button", { name: "Switch deploy" }),
       ).toBeNull();
       expect(state.calls).toEqual([]);
     },
@@ -230,11 +226,12 @@ describe("the deploy crumb's Switch deploy menu (w1/165)", () => {
   it("reads the list only once the crumb is hovered, focused or opened", async () => {
     const user = userEvent.setup();
     renderAt("/services/srv-api/deploys/dep-open");
-    const button = await trigger();
+    await trigger();
     expect(state.calls.length).toBeGreaterThan(0);
     expect(state.calls.every((call) => call.skip)).toBe(true);
 
-    await user.hover(button);
+    // Its name is as much of the crumb as its arrow.
+    await user.hover(screen.getByText("dep-open"));
     expect(state.calls.at(-1)).toEqual({ serviceId: "srv-api", skip: false });
   });
 
@@ -258,7 +255,10 @@ describe("the deploy crumb's Switch deploy menu (w1/165)", () => {
       const button = await trigger();
       await user.hover(button);
       // Radix numbers its ids per mount; the rest is the crumb's markup.
-      const html = button.outerHTML.replace(/radix-[^"]*/g, "radix");
+      const html = button.parentElement!.outerHTML.replace(
+        /radix-[^"]*/g,
+        "radix",
+      );
       await user.click(button);
       const items = screen
         .getAllByRole("menuitem")

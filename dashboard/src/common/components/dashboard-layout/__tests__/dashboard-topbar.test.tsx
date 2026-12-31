@@ -299,13 +299,13 @@ describe("dashboard topbar navigation", () => {
       await screen.findByRole("navigation", { name: "Breadcrumbs" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Storefront/ }),
+      screen.getByRole("link", { name: "Storefront" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Production/ }),
+      screen.getByRole("link", { name: "Production" }),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /storefront-api/ }));
+    await user.click(screen.getByRole("button", { name: "Switch service" }));
     expect(
       await screen.findByRole("menuitem", { name: /queue-worker/ }),
     ).toHaveAttribute("href", "/services/srv-worker");
@@ -331,16 +331,16 @@ describe("dashboard topbar navigation", () => {
     );
 
     expect(
-      await screen.findByRole("button", { name: /Storefront/ }),
+      await screen.findByRole("link", { name: "Storefront" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Production/ }),
+      screen.getByRole("link", { name: "Production" }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: "Projects" }),
     ).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /storefront-api/ }));
+    await user.click(screen.getByRole("button", { name: "Switch service" }));
     expect(
       await screen.findByRole("menuitem", { name: /storefront-api/ }),
     ).toHaveAttribute("href", "/services/srv-api");
@@ -363,7 +363,7 @@ describe("dashboard topbar navigation", () => {
         router={buildRouter("/services/srv-api/settings", DashboardBreadcrumbs)}
       />,
     );
-    const crumb = await screen.findByRole("button", { name: /storefront-api/ });
+    const crumb = await screen.findByRole("link", { name: "storefront-api" });
     expect(crumb.querySelector(".lucide-clock")).toBeInTheDocument();
     expect(screen.queryByText("srv-api")).not.toBeInTheDocument();
     view.unmount();
@@ -375,29 +375,26 @@ describe("dashboard topbar navigation", () => {
         router={buildRouter("/services/srv-api/settings", DashboardBreadcrumbs)}
       />,
     );
-    const unread = await screen.findByRole("button", { name: /srv-api/ });
-    // No icon but the menu's own: a guessed type would be the wrong one.
-    expect(
-      [...unread.querySelectorAll("svg")].map((icon) => icon.classList[1]),
-    ).toEqual(["lucide-chevron-down"]);
+    const unread = await screen.findByRole("link", { name: "srv-api" });
+    // No icon: a guessed type would be the wrong one.
+    expect(unread.querySelector("svg")).toBeNull();
   });
 
-  it("lets the crumb buttons shrink so long labels truncate instead of overlapping Search (w4/374)", async () => {
+  it("lets the crumbs shrink so long labels truncate instead of overlapping Search (w4/374)", async () => {
     const router = buildRouter(
       "/services/srv-api/settings",
       DashboardBreadcrumbs,
     );
     render(<RouterProvider router={router} />);
 
-    for (const name of [/Storefront/, /Production/, /storefront-api/]) {
-      const button = await screen.findByRole("button", { name });
-      // tailwind-merge keeps the caller's factor, dropping the shared
-      // button base's `shrink-0` — the pin that kept every crumb at content
-      // width until it painted over the header's Search button.
-      const tokens = button.className.split(/\s+/);
+    for (const name of ["Storefront", "Production", "storefront-api"]) {
+      const crumb = await screen.findByRole("link", { name });
+      // A `shrink-0` kept every crumb at content width until it painted over
+      // the header's Search button.
+      const tokens = crumb.className.split(/\s+/);
       expect(tokens).toContainEqual(expect.stringMatching(/^shrink-\[/));
       expect(tokens).not.toContain("shrink-0");
-      expect(button.querySelector(".truncate")).toHaveTextContent(name);
+      expect(crumb.querySelector(".truncate")).toHaveTextContent(name);
     }
   });
 

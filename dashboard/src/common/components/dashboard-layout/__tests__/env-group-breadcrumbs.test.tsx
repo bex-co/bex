@@ -87,9 +87,9 @@ describe("environment-group breadcrumbs (w4/212)", () => {
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
     expect(
-      screen.getByRole("button", { name: /Storefront/ }),
+      screen.getByRole("link", { name: "Storefront" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Staging/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Staging" })).toBeInTheDocument();
     expect(nav).toHaveTextContent("shared-config");
     expect(nav).not.toHaveTextContent("evg-1");
   });
@@ -132,7 +132,7 @@ describe("environment-group breadcrumbs (w4/212)", () => {
     };
     renderAt("/env-groups/evg-1");
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
-    expect(screen.queryByRole("button", { name: /Storefront/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Storefront" })).toBeNull();
     expect(nav).toHaveTextContent("shared-config");
 
     state.group = null;

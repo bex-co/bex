@@ -119,9 +119,9 @@ describe("datastore breadcrumbs (w4/144)", () => {
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
     expect(
-      screen.getByRole("button", { name: /Storefront/ }),
+      screen.getByRole("link", { name: "Storefront" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Staging/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Staging" })).toBeInTheDocument();
     expect(nav).toHaveTextContent("primary-db");
     expect(nav).not.toHaveTextContent("dpg-main");
   });
@@ -137,9 +137,7 @@ describe("datastore breadcrumbs (w4/144)", () => {
         name: "Breadcrumbs",
       });
       expect(nav).toHaveTextContent("primary-db");
-      expect(
-        screen.getByRole("button", { name: /Staging/ }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Staging" })).toBeInTheDocument();
     },
   );
 
@@ -150,7 +148,7 @@ describe("datastore breadcrumbs (w4/144)", () => {
     expect(nav).toHaveTextContent("Key Value");
     expect(nav).toHaveTextContent("session-cache");
     expect(nav).not.toHaveTextContent("red-cache");
-    expect(screen.queryByRole("button", { name: /Storefront/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Storefront" })).toBeNull();
   });
 
   // Logs and Metrics draw no Key Value header (w3/128): the trail still
@@ -180,9 +178,9 @@ describe("datastore placement from the store's own read (w3-routine/234)", () =>
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
     expect(
-      screen.getByRole("button", { name: /Storefront/ }),
+      screen.getByRole("link", { name: "Storefront" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Staging/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Staging" })).toBeInTheDocument();
     expect(nav).toHaveTextContent("primary-db");
     expect(nav).not.toHaveTextContent("Database");
   });
@@ -198,9 +196,9 @@ describe("datastore placement from the store's own read (w3-routine/234)", () =>
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
     expect(
-      screen.getByRole("button", { name: /Storefront/ }),
+      screen.getByRole("link", { name: "Storefront" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Staging/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Staging" })).toBeInTheDocument();
     expect(nav).toHaveTextContent("session-cache");
     expect(nav).not.toHaveTextContent("Key Value");
   });
@@ -217,7 +215,7 @@ describe("datastore placement from the store's own read (w3-routine/234)", () =>
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
     expect(nav).toHaveTextContent("Database");
     expect(nav).toHaveTextContent("primary-db");
-    expect(screen.queryByRole("button", { name: /Storefront/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Storefront" })).toBeNull();
   });
 
   it("draws a placeholder, not the type crumb, while the store's read is pending", async () => {
@@ -228,6 +226,6 @@ describe("datastore placement from the store's own read (w3-routine/234)", () =>
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
     expect(nav).not.toHaveTextContent("Key Value");
     expect(nav.querySelector('[data-slot="skeleton"]')).not.toBeNull();
-    expect(screen.queryByRole("button", { name: /Storefront/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Storefront" })).toBeNull();
   });
 });

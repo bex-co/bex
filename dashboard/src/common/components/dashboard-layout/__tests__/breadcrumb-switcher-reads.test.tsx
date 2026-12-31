@@ -162,12 +162,11 @@ describe("a resource's breadcrumb reads only what its closed trail draws (w36/m1
       const { asked } = await renderAt(pathname, grouped);
       const loaded = asked().length;
 
-      const crumb = screen.getByRole("button", { name });
-      await user.hover(crumb);
+      await user.hover(screen.getByText(name));
       await settle();
       expect(asked()).toHaveLength(loaded);
 
-      await user.click(crumb);
+      await user.click(screen.getByRole("button", { name: "Switch service" }));
       await screen.findByRole("menuitem", { name });
       await settle();
       expect(asked().slice(loaded).sort()).toEqual([...lists].sort());
@@ -177,14 +176,12 @@ describe("a resource's breadcrumb reads only what its closed trail draws (w36/m1
   it("reads a Blueprint's switcher list once its crumb is hovered", async () => {
     const user = userEvent.setup();
     const { asked } = await renderAt("/blueprints/exs-1");
-    const crumb = await screen.findByRole("button", {
-      name: "platform: switch Blueprint",
-    });
+    const name = await screen.findByText("platform");
     expect(asked()).toEqual([]);
 
-    await user.hover(crumb);
+    await user.hover(name);
     await waitFor(() => expect(asked()).toEqual(["Blueprints"]));
-    await user.click(crumb);
+    await user.click(screen.getByRole("button", { name: "Switch Blueprint" }));
     expect(
       (await screen.findAllByRole("menuitem")).map((item) => item.textContent),
     ).toEqual(["platform", "docs"]);

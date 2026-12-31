@@ -58,11 +58,12 @@ describe("create page breadcrumb type switcher", () => {
     const user = userEvent.setup();
     renderAt("/cron/new");
 
-    const trigger = await screen.findByRole("button", {
-      name: "New Cron Job: choose a service type",
-    });
-    expect(trigger).toHaveTextContent("New Cron Job");
-    await user.click(trigger);
+    // Its own page's name is no link; the arrow after it has the menu.
+    const name = await screen.findByText("New Cron Job");
+    expect(name.closest("a, button")).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Choose a service type" }),
+    );
 
     const items = screen.getAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
@@ -87,7 +88,7 @@ describe("create page breadcrumb type switcher", () => {
     const user = userEvent.setup();
     const router = renderAt("/web/new?projectId=prj-a&environmentId=env-a");
     await user.click(
-      await screen.findByRole("button", { name: /choose a service type/ }),
+      await screen.findByRole("button", { name: "Choose a service type" }),
     );
     const menu = screen.getByRole("menu");
     const href = within(menu)
@@ -113,9 +114,7 @@ describe("create page breadcrumb type switcher", () => {
     const user = userEvent.setup();
     renderAt("/new/redis");
     await user.click(
-      await screen.findByRole("button", {
-        name: "New Key Value: choose a service type",
-      }),
+      await screen.findByRole("button", { name: "Choose a service type" }),
     );
     expect(screen.getByRole("menuitem", { name: "Postgres" })).toHaveAttribute(
       "href",
@@ -136,7 +135,7 @@ describe("create page breadcrumb type switcher", () => {
       await screen.findByRole("navigation", { name: /breadcrumb/i }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /choose a service type/ }),
+      screen.queryByRole("button", { name: "Choose a service type" }),
     ).toBeNull();
   });
 });

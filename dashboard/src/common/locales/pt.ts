@@ -118,10 +118,8 @@ const ptCommon: Record<string, string> = {
   "common.topbarSwitchWebhook": "Trocar de webhook",
   "common.topbarSwitchEnvGroup": "Trocar de grupo de ambiente",
   "common.topbarSwitchBlueprint": "Trocar de Blueprint",
-  "common.topbarBlueprintSwitcher": "{name}: trocar de Blueprint",
   "common.topbarSwitchPage": "Trocar de página",
   "common.topbarSwitchDeploy": "Trocar de deploy",
-  "common.topbarDeploySwitcher": "{id}: trocar de deploy",
   "common.topbarAllDeploys": "Todos os deploys",
   "common.topbarDeploysLoadError":
     "Não foi possível carregar os deploys. Feche e abra de novo para tentar outra vez.",
@@ -341,7 +339,7 @@ const ptCommon: Record<string, string> = {
   "common.createBlockedFields":
     "Preencha ou corrija os campos acima para continuar.",
   "common.createTypePostgres": "Postgres",
-  "common.createTypeSwitcher": "{type}: escolher um tipo de serviço",
+  "common.createTypeSwitcher": "Escolher um tipo de serviço",
   "common.createTypeProject": "Projeto",
   "common.createTypeBlueprint": "Blueprint",
   "common.createTypeBuildSource": "Fonte de build",
