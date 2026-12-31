@@ -56,6 +56,7 @@ type fakeStore struct {
 	owners  map[string]string
 	slots   map[string]store.AvatarUpload // by string(hash)
 	avatars map[core.AvatarOwner]store.Avatar
+	putErr  error
 	reads   int
 	asked   int // owners the last batch read named
 }
@@ -87,6 +88,9 @@ func (f *fakeStore) RedeemAvatarUpload(_ context.Context, hash []byte, now time.
 }
 
 func (f *fakeStore) PutAvatar(_ context.Context, a store.Avatar, _ string) error {
+	if f.putErr != nil {
+		return f.putErr
+	}
 	f.avatars[a.Owner] = a
 	return nil
 }
@@ -318,6 +322,28 @@ func (r *roles) CheckFresh(_ context.Context, user, _, _ string) (bool, error) {
 	return r.admins[strings.TrimPrefix(user, "user:")], nil
 }
 
+// auditLog is a core.AuditSink that, as Postgres does, keeps no row of a
+// context that is over.
+type auditLog struct{ rows []core.AuditEvent }
+
+func (l *auditLog) Record(ctx context.Context, ev core.AuditEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l.rows = append(l.rows, ev)
+	return nil
+}
+
+// without is workspaceResolver after one person left the workspace.
+type without struct {
+	workspaceResolver
+	subject string
+}
+
+func (w without) IsMember(_ context.Context, id core.Identity, _ string) (bool, error) {
+	return id.Subject != w.subject, nil
+}
+
 type creatorsDown struct{}
 
 func (creatorsDown) APIKeyCreator(context.Context, string) (string, bool, error) {
@@ -326,7 +352,9 @@ func (creatorsDown) APIKeyCreator(context.Context, string) (string, bool, error)
 
 // TestWorkspaceUploadIsItsAdminsAtThePut: a workspace's image is its Admins' to
 // set when the image arrives, not only when its URL was made, and a refused
-// upload leaves the image as it was. An API key is held to its creator.
+// upload leaves the image as it was. An API key is held to its creator. The
+// workspace's audit log has one row for the upload or its refusal and none for
+// the URL, naming the URL's maker while they belong to the workspace.
 func TestWorkspaceUploadIsItsAdminsAtThePut(t *testing.T) {
 	key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-a", ClientID: "key-a", Method: core.MethodOAuth2})
 	nothing := func(*Service, *roles) {}
@@ -334,18 +362,23 @@ func TestWorkspaceUploadIsItsAdminsAtThePut(t *testing.T) {
 		maker  context.Context
 		change func(*Service, *roles) // between the mint and the PUT
 		status int
+		caller string // whom the row names
 	}{
-		"an Admin":                         {person("identity-a"), nothing, http.StatusOK},
-		"no longer an Admin":               {person("identity-a"), func(_ *Service, r *roles) { r.admins["identity-a"] = false }, http.StatusForbidden},
-		"an Admin's key":                   {key, nothing, http.StatusOK},
-		"a key without the role":           {key, func(_ *Service, r *roles) { r.admins["key-a"] = false }, http.StatusForbidden},
-		"a key whose creator lost it":      {key, func(_ *Service, r *roles) { r.admins["identity-a"] = false }, http.StatusForbidden},
-		"the role cannot be read":          {person("identity-a"), func(_ *Service, r *roles) { r.down = true }, http.StatusServiceUnavailable},
-		"the key's creator cannot be read": {key, func(s *Service, _ *roles) { s.KeyCreators = creatorsDown{} }, http.StatusServiceUnavailable},
+		"an Admin":           {person("identity-a"), nothing, http.StatusOK, "identity-a"},
+		"no longer an Admin": {person("identity-a"), func(_ *Service, r *roles) { r.admins["identity-a"] = false }, http.StatusForbidden, "identity-a"},
+		"no longer in the workspace": {person("identity-a"), func(s *Service, r *roles) {
+			r.admins["identity-a"], s.Workspace = false, without{subject: "identity-a"}
+		}, http.StatusForbidden, ""},
+		"an Admin's key":                   {key, nothing, http.StatusOK, "key-a"},
+		"a key without the role":           {key, func(_ *Service, r *roles) { r.admins["key-a"] = false }, http.StatusForbidden, "key-a"},
+		"a key whose creator lost it":      {key, func(_ *Service, r *roles) { r.admins["identity-a"] = false }, http.StatusForbidden, "key-a"},
+		"the role cannot be read":          {person("identity-a"), func(_ *Service, r *roles) { r.down = true }, http.StatusServiceUnavailable, ""},
+		"the key's creator cannot be read": {key, func(s *Service, _ *roles) { s.KeyCreators = creatorsDown{} }, http.StatusServiceUnavailable, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			st := newFakeStore()
+			st, log := newFakeStore(), &auditLog{}
 			s := newService(st)
+			s.Audit = log
 			held := &roles{admins: map[string]bool{"identity-a": true, "key-a": true}}
 			s.Authz, s.KeyCreators = held, coretest.KeyCreators{"key-a": "identity-a"}
 			acme := core.WorkspaceAvatar("tea-acme")
@@ -356,6 +389,9 @@ func TestWorkspaceUploadIsItsAdminsAtThePut(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if len(log.rows) != 0 {
+				t.Fatalf("the URL alone recorded %+v", log.rows)
+			}
 			tc.change(s, held)
 			if rec := serve(routes(s), http.MethodPut, up.URL, img); rec.Code != tc.status {
 				t.Fatalf("PUT = %d %s, want %d", rec.Code, rec.Body, tc.status)
@@ -363,8 +399,99 @@ func TestWorkspaceUploadIsItsAdminsAtThePut(t *testing.T) {
 			if kept := st.avatars[acme].DownloadKey == before.DownloadKey; kept == (tc.status == http.StatusOK) {
 				t.Fatalf("PUT = %d, image unchanged = %v", tc.status, kept)
 			}
+			outcome, decided := map[int]core.AuditOutcome{http.StatusOK: core.AuditAllowed, http.StatusForbidden: core.AuditDenied}[tc.status]
+			if !decided {
+				if len(log.rows) != 0 {
+					t.Fatalf("an upload nobody could decide recorded %+v", log.rows)
+				}
+				return
+			}
+			if len(log.rows) != 1 {
+				t.Fatalf("rows = %+v, want one", log.rows)
+			}
+			maker, _ := core.IdentityFrom(tc.maker)
+			if ev := log.rows[0]; ev.Verb != AuditVerbUploadAvatar || ev.Outcome != outcome || ev.Resource != core.WorkspaceObject("tea-acme") ||
+				ev.Caller != tc.caller || ev.CallerMethod != maker.Method || ev.Relation != core.RelCanManage {
+				t.Fatalf("row = %+v, want %s by %q", ev, outcome, tc.caller)
+			}
 		})
 	}
+}
+
+// TestOnlyAChangedWorkspaceImageIsRecorded: an upload that stored nothing, and
+// a person's own avatar, which is in no workspace, leave the audit log as it
+// was; a refused URL leaves its denial.
+func TestOnlyAChangedWorkspaceImageIsRecorded(t *testing.T) {
+	st, log := newFakeStore(), &auditLog{}
+	s := newService(st)
+	s.Audit = log
+	img := encodePNG(t, 4, 4)
+	for name, tc := range map[string]struct {
+		owner, kind string
+		body        []byte
+		putErr      error
+		status      int
+	}{
+		"not the size asked for": {"tea-acme", core.AvatarTypeWorkspace, img[:10], nil, http.StatusBadRequest},
+		"not an image":           {"tea-acme", core.AvatarTypeWorkspace, make([]byte, len(img)), nil, http.StatusBadRequest},
+		"a workspace now gone":   {"tea-acme", core.AvatarTypeWorkspace, img, store.ErrNotFound, http.StatusNotFound},
+		"a store that is down":   {"tea-acme", core.AvatarTypeWorkspace, img, errors.New("postgres down"), http.StatusInternalServerError},
+		"a person's own avatar":  {ownUserID, core.AvatarTypeAccount, img, nil, http.StatusOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			up, err := s.PresignedUpload(person("identity-a"), tc.owner, tc.kind, len(img))
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.putErr = tc.putErr
+			if rec := serve(routes(s), http.MethodPut, up.URL, tc.body); rec.Code != tc.status {
+				t.Fatalf("PUT = %d %s, want %d", rec.Code, rec.Body, tc.status)
+			}
+			if len(log.rows) != 0 {
+				t.Fatalf("rows = %+v, want none", log.rows)
+			}
+		})
+	}
+	s.Authz = &roles{}
+	if _, err := s.PresignedUpload(person("identity-a"), "tea-acme", core.AvatarTypeWorkspace, len(img)); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("a URL asked for without the role: %v, want ErrForbidden", err)
+	}
+	if len(log.rows) != 1 || log.rows[0].Verb != "avatars.PresignedUpload" || log.rows[0].Outcome != core.AuditDenied || log.rows[0].Caller != "identity-a" {
+		t.Fatalf("rows = %+v, want the URL's denial", log.rows)
+	}
+}
+
+// TestAStoredImageIsRecordedAfterItsClientLeft: the row outlives the request
+// that earned it.
+func TestAStoredImageIsRecordedAfterItsClientLeft(t *testing.T) {
+	log := &auditLog{}
+	st := &leavingStore{fakeStore: newFakeStore()}
+	s := newService(st.fakeStore)
+	s.Store, s.Audit = st, log
+	img := encodePNG(t, 4, 4)
+	up, err := s.PresignedUpload(person("identity-a"), "tea-acme", core.AvatarTypeWorkspace, len(img))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st.leave = cancel
+	req := httptest.NewRequest(http.MethodPut, up.URL[strings.Index(up.URL, "/v1/"):], bytes.NewReader(img)).WithContext(ctx)
+	routes(s).ServeHTTP(httptest.NewRecorder(), req)
+	if ctx.Err() == nil || len(log.rows) != 1 {
+		t.Fatalf("client gone = %v, rows = %+v, want one", ctx.Err(), log.rows)
+	}
+}
+
+// leavingStore is a fakeStore whose client hangs up as its image is stored.
+type leavingStore struct {
+	*fakeStore
+	leave context.CancelFunc
+}
+
+func (s *leavingStore) PutAvatar(ctx context.Context, a store.Avatar, subject string) error {
+	defer s.leave()
+	return s.fakeStore.PutAvatar(ctx, a, subject)
 }
 
 // TestAccountUploadDependsOnNoRole: a person's own avatar stays theirs to set,

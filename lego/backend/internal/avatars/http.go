@@ -48,7 +48,8 @@ const maxDimension = 4096
 // first PUT, whatever its body: a refused body needs a new URL. The body must
 // be exactly the size the URL was minted for, and a PNG or JPEG of at most
 // maxDimension pixels a side. A workspace's avatar is its Admins' to set at the
-// PUT as at the mint (makerMayUpload).
+// PUT as at the mint (makerMayUpload), and its audit log records the upload
+// (AuditVerbUploadAvatar) in the name of the URL's maker.
 func (s *Service) UploadHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.Store == nil {
@@ -70,12 +71,13 @@ func (s *Service) UploadHandler() http.Handler {
 			core.WriteErrStatus(w, http.StatusInternalServerError, "the upload could not be stored")
 			return
 		}
-		allowed, err := s.makerMayUpload(r.Context(), slot)
+		ctx, allowed, err := s.makerMayUpload(r.Context(), slot)
 		if err != nil {
 			core.WriteErr(w, err)
 			return
 		}
 		if !allowed {
+			s.RecordRefusedWrite(ctx, AuditVerbUploadAvatar, core.RelCanManage, slot.Owner.ID)
 			core.WriteErrStatus(w, http.StatusForbidden, "only workspace admins can set the workspace image")
 			return
 		}
@@ -95,7 +97,7 @@ func (s *Service) UploadHandler() http.Handler {
 			core.WriteErrStatus(w, http.StatusInternalServerError, "the upload could not be stored")
 			return
 		}
-		err = s.Store.PutAvatar(r.Context(), store.Avatar{
+		err = s.Store.PutAvatar(ctx, store.Avatar{
 			Owner: slot.Owner, DownloadKey: key, ContentType: contentType, Content: body,
 		}, slot.Subject)
 		switch {
@@ -110,6 +112,10 @@ func (s *Service) UploadHandler() http.Handler {
 			core.WriteErrStatus(w, http.StatusInternalServerError, "the upload could not be stored")
 			return
 		}
+		if slot.Owner.Type == core.AvatarTypeWorkspace {
+			// The image is stored: a client that hung up still leaves the row.
+			s.RecordAllowedWrite(context.WithoutCancel(ctx), AuditVerbUploadAvatar, core.RelCanManage, slot.Owner.ID, "", "")
+		}
 		w.Header().Set("ETag", strconv.Quote(key))
 		w.WriteHeader(http.StatusOK)
 	})
@@ -119,15 +125,19 @@ func (s *Service) UploadHandler() http.Handler {
 // avatar now: a workspace's needs can_manage, decided uncached and, for an API
 // key, capped by its creator. An account's depends on no role. HoldsFresh, not
 // AuthorizeFreshOn: the PUT carries no session for the two-factor rule to read.
-func (s *Service) makerMayUpload(ctx context.Context, slot store.AvatarUpload) (bool, error) {
+// The context it answers carries a workspace upload's maker, whom the upload's
+// audit row names; an account's avatar is in no workspace's log.
+func (s *Service) makerMayUpload(ctx context.Context, slot store.AvatarUpload) (context.Context, bool, error) {
 	if slot.Owner.Type != core.AvatarTypeWorkspace {
-		return true, nil
+		return ctx, true, nil
 	}
 	maker, err := s.StoredIdentity(ctx, slot.Subject)
 	if err != nil {
-		return false, err
+		return ctx, false, err
 	}
-	return s.HoldsFresh(core.WithIdentity(ctx, maker), core.RelCanManage, core.WorkspaceObject(slot.Owner.ID))
+	ctx = core.WithIdentity(ctx, maker)
+	allowed, err := s.HoldsFresh(ctx, core.RelCanManage, core.WorkspaceObject(slot.Owner.ID))
+	return ctx, allowed, err
 }
 
 // imageType answers the type of a PNG or JPEG image whose header decodes to

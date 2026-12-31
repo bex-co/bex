@@ -174,7 +174,7 @@ var heldElsewhere = map[string]string{
 	"sandbox.Create":                        "deferred inline (w2/138): recorded once the create answers, naming the sandbox",
 	"sandbox.CreateSnapshot":                "held by the adapters; this fixture builds no sandbox service",
 	"sandbox.StopExecution":                 "held by the adapters; this fixture builds no sandbox service",
-	"avatars.PresignedUpload":               "held by the adapters; this fixture builds no avatar store",
+	"avatars.PresignedUpload":               "deferred inline: the URL changes nothing, and the upload records avatars.UploadAvatar",
 	"avatars.DeleteAvatar":                  "held by the adapters; this fixture builds no avatar store",
 	"objectstorage.CreateAccessKey":         "held by the adapters; this fixture builds no access-key store",
 	"objectstorage.RevokeAccessKey":         "held by the adapters; this fixture builds no access-key store",

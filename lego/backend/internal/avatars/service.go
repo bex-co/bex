@@ -84,6 +84,10 @@ const UploadTTL = 10 * time.Minute
 // UploadVerb is the HTTP method the browser uploads with, Render's `verb`.
 const UploadVerb = "PUT"
 
+// AuditVerbUploadAvatar is the audit row of an image PUT to a workspace's
+// upload URL: the change itself, which UploadHandler has no verb method to name.
+const AuditVerbUploadAvatar = "avatars.UploadAvatar"
+
 // PresignedUpload is Render's PresignedUpload: where and how to upload.
 type PresignedUpload struct {
 	URL  string
@@ -143,9 +147,11 @@ func (s *Service) owner(ctx context.Context, ownerID, avatarType string) (core.A
 
 // PresignedUpload is Render's avatarPresignedUpload: a URL the caller PUTs
 // the owner's new image to, good once and for UploadTTL, for exactly
-// sizeBytes of PNG or JPEG.
+// sizeBytes of PNG or JPEG. The URL changes nothing, so a workspace's audit log
+// has a row for the upload (AuditVerbUploadAvatar) and none for the URL, unless
+// it was refused.
 func (s *Service) PresignedUpload(ctx context.Context, ownerID, avatarType string, sizeBytes int) (PresignedUpload, error) {
-	owner, subject, err := s.owner(ctx, ownerID, avatarType)
+	owner, subject, err := s.owner(core.WithDeferredAllowedWriteAudit(ctx), ownerID, avatarType)
 	if err != nil {
 		return PresignedUpload{}, err
 	}

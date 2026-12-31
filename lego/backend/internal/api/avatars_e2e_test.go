@@ -19,6 +19,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -26,6 +27,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,7 +42,8 @@ import (
 // Postgres and OpenFGA: Render's avatarPresignedUpload, the PUT to the URL it
 // mints, the avatarDownload every type that shows a person or a workspace
 // answers, and deleteAvatar. A person sets only their own avatar; a
-// workspace's is its Admins'; a refused size or body stores nothing; and an
+// workspace's is its Admins'; a refused size or body stores nothing; the
+// workspace's audit log has a row for each upload and none for a URL; and an
 // avatar goes with its workspace.
 
 // testPNG is a w x h PNG.
@@ -59,7 +62,7 @@ func testPNG(t *testing.T, w, h int) []byte {
 // them, and answers a request's status and body.
 type avatarHTTP struct {
 	t   *testing.T
-	mux *http.ServeMux
+	mux http.Handler
 }
 
 func (h avatarHTTP) do(method, url string, body []byte) (int, http.Header, []byte) {
@@ -92,7 +95,7 @@ func TestAvatarsE2E(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle(avatars.UploadPattern, e.srv.Avatars.UploadHandler())
 	mux.Handle(avatars.DownloadPattern, e.srv.Avatars.DownloadHandler())
-	h := avatarHTTP{t: t, mux: mux}
+	h := avatarHTTP{t: t, mux: RequestOriginMiddleware(nil, withHeldAuditRows(mux))}
 
 	alice, bob := e.person("alice"), e.person("bob")
 	acme, err := e.st.CreateWorkspace(ctx, "avatars-"+e.stamp, store.PlanPro, alice.Subject)
@@ -217,6 +220,63 @@ func TestAvatarsE2E(t *testing.T) {
 		t.Fatalf("a developer's workspace PUT = %d %s, want 403", code, out)
 	}
 
+	// The workspace's audit log, oldest first: bob's two refusals, alice's
+	// upload, which her URL's maker is named for though the PUT has no session,
+	// and bob's refused PUT. Neither person's URL has a row, nor has any
+	// account avatar.
+	wantLog := []string{
+		"avatars.PresignedUpload denied " + bob.Email,
+		"avatars.DeleteAvatar denied " + bob.Email,
+		"avatars.UploadAvatar success " + alice.Email,
+		"avatars.UploadAvatar denied " + bob.Email,
+	}
+	checkLog := func() {
+		t.Helper()
+		rows, _ := e.ok(alice, fmt.Sprintf(`{ auditLogs(ownerId: %q, direction: "forward", limit: 100) { action status actorEmail actorMethod resource sourceIp } }`, acme.ID))["auditLogs"].([]any)
+		var got []string
+		for _, r := range rows {
+			row, _ := r.(map[string]any)
+			action, _ := row["action"].(string)
+			if !strings.HasPrefix(action, "avatars.") {
+				continue
+			}
+			email, _ := row["actorEmail"].(string)
+			got = append(got, strings.TrimSpace(fmt.Sprintf("%s %s %s", action, row["status"], email)))
+			if row["resource"] != core.WorkspaceObject(acme.ID) || row["actorMethod"] != core.MethodSession {
+				t.Errorf("row = %v, want the workspace's, by a person", row)
+			}
+			if action == avatars.AuditVerbUploadAvatar && (row["sourceIp"] == "192.0.2.1") != (email != "") {
+				t.Errorf("row = %v, want the address the image came from beside its maker, and no other", row)
+			}
+		}
+		if !slices.Equal(got, wantLog) {
+			t.Fatalf("GraphQL audit log = %q, want %q", got, wantLog)
+		}
+		status, raw := restRaw(t, e.srv, alice, http.MethodGet, "/v1/owners/"+acme.ID+"/audit-logs?limit=100&direction=forward&includeBexEvents=true")
+		var page []struct {
+			AuditLog struct {
+				Event, Status string
+				Actor         struct{ Type, Email string }
+			}
+		}
+		if err := json.Unmarshal(raw, &page); status != http.StatusOK || err != nil {
+			t.Fatalf("REST audit log = %d %s (%v)", status, raw, err)
+		}
+		got = nil
+		for _, r := range page {
+			if l := r.AuditLog; strings.HasPrefix(l.Event, "avatars.") {
+				got = append(got, strings.TrimSpace(l.Event+" "+strings.Replace(l.Status, "error", "denied", 1)+" "+l.Actor.Email))
+				if l.Actor.Type != "user" {
+					t.Errorf("REST row = %+v, want a user's", l)
+				}
+			}
+		}
+		if !slices.Equal(got, wantLog) {
+			t.Fatalf("REST audit log = %q, want %q", got, wantLog)
+		}
+	}
+	checkLog()
+
 	// Every type that shows a person or a workspace answers its avatar.
 	listed, _ := e.ok(bob, `{ workspaces { id avatarDownload { url } } }`)["workspaces"].([]any)
 	var wsURL string
@@ -246,6 +306,26 @@ func TestAvatarsE2E(t *testing.T) {
 	if code, _, _ := h.do(http.MethodGet, url, nil); code != http.StatusNotFound {
 		t.Fatalf("GET after reset = %d, want 404", code)
 	}
+
+	// Bob makes a URL as an Admin and leaves the workspace: his upload is
+	// refused, and the log says so without his name.
+	if err := e.fga.(members.RoleGranter).GrantWorkspaceRole(ctx, acme.ID, bobSubject, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = e.ok(bob, presign(bob, acme.ID, "WORKSPACE", len(img)))["avatarPresignedUpload"].(map[string]any)
+	minted, _ = got["url"].(string)
+	if err := e.fga.(members.RoleRevoker).RevokeWorkspaceMember(ctx, acme.ID, bobSubject, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RemoveMember(ctx, acme.ID, bob.Subject); err != nil {
+		t.Fatal(err)
+	}
+	e.tenants.InvalidateMembership(bob.Subject, acme.ID)
+	if code, _, out := h.do(http.MethodPut, minted, img); code != http.StatusForbidden {
+		t.Fatalf("a former member's workspace PUT = %d %s, want 403", code, out)
+	}
+	wantLog = append(wantLog, "avatars.UploadAvatar denied")
+	checkLog()
 
 	// The workspace's avatar goes with the workspace.
 	if err := e.st.DeleteTenant(ctx, acme.ID); err != nil {

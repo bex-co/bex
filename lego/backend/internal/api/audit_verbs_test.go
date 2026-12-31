@@ -270,15 +270,6 @@ func TestTheAuditedReadAllowlistIsPinned(t *testing.T) {
 	}
 }
 
-// readsThatWrite are the reads that may record a success row because they also
-// write, each with the verb it records.
-var readsThatWrite = map[string]string{
-	// Render's avatarPresignedUpload is a query that mints an upload slot; a
-	// workspace's avatar is decided on can_manage, so its success is recorded
-	// (w1/m648). The sweep asks for that one (gqlSampleLiteral).
-	"graphql avatarPresignedUpload": "avatars.PresignedUpload",
-}
-
 // checkReadRecordsNoSuccess fails a read (a GET route, a GraphQL query field, a
 // read MCP tool) that an allowed caller sees record a success row (w4/683).
 // Render's audit log records actions and two views; a read a write relation
@@ -287,7 +278,7 @@ var readsThatWrite = map[string]string{
 func checkReadRecordsNoSuccess(t *testing.T, surface, route string, events []core.AuditEvent) {
 	t.Helper()
 	for _, ev := range events {
-		if ev.Outcome == core.AuditAllowed && !renderAuditedViews[ev.Verb] && readsThatWrite[surface+" "+route] != ev.Verb {
+		if ev.Outcome == core.AuditAllowed && !renderAuditedViews[ev.Verb] {
 			t.Errorf("%s %s is a read and recorded an allowed %q row: list the verb in core's readVerbs", surface, route, ev.Verb)
 		}
 	}

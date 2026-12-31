@@ -1626,6 +1626,15 @@ func (b *Base) RecordAllowedWrite(ctx context.Context, verb, relation, workspace
 	b.recordAudit(ctx, ev)
 }
 
+// RecordRefusedWrite writes the refused row of a workspace-wide verb that
+// decided its caller through HoldsFresh, which records nothing: one done
+// without a credential of theirs, as a stored identity (an avatar upload). ctx
+// carries that identity, and the row names it only when the workspace's log may
+// (withholdOutsider), as an authorization's own refusal does.
+func (b *Base) RecordRefusedWrite(ctx context.Context, verb, relation, workspaceID string) {
+	b.emit(ctx, verb, relation, WorkspaceObject(workspaceID), "", ErrForbidden)
+}
+
 // RecordEphemeralShellCreated writes AuditVerbCreateEphemeralShell's row once
 // the instance runs, in the service's workspace: the service by its srv- id
 // and, as Render's metadata.instance, the instance (`<shellId>.<serviceId>`)
