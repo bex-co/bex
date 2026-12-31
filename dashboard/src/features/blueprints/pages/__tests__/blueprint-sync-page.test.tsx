@@ -492,3 +492,57 @@ it("shows the action refusal once while keeping separate file errors", () => {
   );
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
 });
+
+// w8-routine/601: the page of a sync that waits for approval said nothing of
+// what its plan warned about.
+describe("BlueprintSyncPage warnings", () => {
+  const warning = {
+    code: "",
+    error: `"prefix" does nothing here; the variable gets the service's host`,
+    path: "services[1].envVars[0].fromService.prefix",
+    line: 13,
+    column: 11,
+  };
+
+  it("lists each at its line, and the plan can still be approved", () => {
+    read = {
+      sync: { ...waitingSync, requiredManualEnvVars: [], warnings: [warning] },
+      error: undefined,
+    };
+    render(<BlueprintSyncPage syncId={waitingSync.id} />);
+
+    const warnings = screen.getByRole("status");
+    expect(warnings).toHaveTextContent("Blueprint file has warnings");
+    expect(warnings).toHaveTextContent(
+      `line 13, column 11 · ${warning.path}${warning.error}`,
+    );
+    expect(screen.queryByTestId("blueprint-sync-errors")).toBeNull();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  it("keeps them apart from the errors of the sync that failed", () => {
+    read = {
+      sync: {
+        ...waitingSync,
+        state: "error",
+        errors: [{ ...warning, error: "a worker requires a paid plan" }],
+        warnings: [warning],
+      },
+      error: undefined,
+    };
+    render(<BlueprintSyncPage syncId={waitingSync.id} />);
+
+    const errors = screen.getByTestId("blueprint-sync-errors");
+    expect(errors).toHaveTextContent("There was a problem syncing");
+    expect(errors).not.toHaveTextContent("does nothing here");
+    expect(screen.getByRole("status")).toHaveTextContent("does nothing here");
+  });
+
+  it("says nothing of warnings for a file with none", () => {
+    read = { sync: { ...waitingSync, warnings: [] }, error: undefined };
+    render(<BlueprintSyncPage syncId={waitingSync.id} />);
+
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("Blueprint file has warnings")).toBeNull();
+  });
+});

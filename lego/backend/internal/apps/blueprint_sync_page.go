@@ -373,10 +373,13 @@ type BlueprintSyncDetail struct {
 	// ActionsRecorded is false for a sync recorded before every sync kept its
 	// actions (migration 0353), which the page says instead of claiming the
 	// sync changed nothing.
-	ActionsRecorded       bool
-	Actions               []BlueprintPlanAction
-	ActionStates          []BlueprintSyncActionState
-	Errors                []BlueprintNotice
+	ActionsRecorded bool
+	Actions         []BlueprintPlanAction
+	ActionStates    []BlueprintSyncActionState
+	Errors          []BlueprintNotice
+	// Warnings are what the plan of a planned sync warned about, for a reader
+	// who may read the file (GetBlueprintSync).
+	Warnings              []BlueprintNotice
 	RequiredManualEnvVars []ManualEnvVar
 	DashboardURL          string
 	// Regions are the Render regions the file of a planned sync names, as
@@ -411,6 +414,10 @@ func (s *Service) GetBlueprintSync(ctx context.Context, bpID, ownerID, syncID st
 	}
 	detail, err := s.blueprintSyncDetail(b, p)
 	s.filterStoredServiceEnv(ctx, detail.Actions)
+	// A warning can name a variable, as the file does.
+	if len(detail.Warnings) > 0 && !s.canReadManifest(ctx) {
+		detail.Warnings = []BlueprintNotice{}
+	}
 	return detail, err
 }
 
@@ -471,11 +478,10 @@ func (s *Service) blueprintSyncDetail(b store.Blueprint, p store.PlannedBlueprin
 			d.ActionStates[i] = state
 		}
 	}
-	errs, err := blueprintSyncErrors(p)
+	d.Errors, d.Warnings, err = blueprintSyncNotices(p)
 	if err != nil {
-		return BlueprintSyncDetail{}, fmt.Errorf("read sync %s's errors: %w", d.ID, err)
+		return BlueprintSyncDetail{}, fmt.Errorf("read sync %s's notices: %w", d.ID, err)
 	}
-	d.Errors = errs
 	return d, nil
 }
 
@@ -514,24 +520,25 @@ func blueprintSyncActionState(state string) BlueprintSyncActionState {
 	}
 }
 
-// blueprintSyncErrors are a sync's errors as Render's located list: a failed
-// plan's notices of severity error, else the one message a failed sync
-// recorded.
-func blueprintSyncErrors(p store.PlannedBlueprintSync) ([]BlueprintNotice, error) {
-	if len(p.ErrorNotices) > 0 {
-		var notices []BlueprintNotice
-		if err := json.Unmarshal(p.ErrorNotices, &notices); err != nil {
-			return nil, err
-		}
-		notices = slices.DeleteFunc(notices, func(n BlueprintNotice) bool { return n.Severity != "error" })
-		if len(notices) > 0 {
-			return notices, nil
+// blueprintSyncNotices are a sync's errors and warnings as located lists. Its
+// errors are its notices of severity error, else the one message a failed sync
+// recorded. A warning the sync then failed on (a new worker on Free) is its
+// error alone.
+func blueprintSyncNotices(p store.PlannedBlueprintSync) (errs, warnings []BlueprintNotice, err error) {
+	var notices []BlueprintNotice
+	if len(p.Notices) > 0 {
+		if err = json.Unmarshal(p.Notices, &notices); err != nil {
+			return nil, nil, err
 		}
 	}
-	if p.ErrorMessage != nil && *p.ErrorMessage != "" {
-		return []BlueprintNotice{{Severity: "error", Message: *p.ErrorMessage}}, nil
+	errs = core.Filter(notices, func(n BlueprintNotice) bool { return n.Severity == "error" })
+	warnings = core.Filter(notices, func(n BlueprintNotice) bool {
+		return n.Severity == "warning" && !slices.ContainsFunc(errs, func(e BlueprintNotice) bool { return e.Message == n.Message })
+	})
+	if len(errs) == 0 && p.ErrorMessage != nil && *p.ErrorMessage != "" {
+		errs = []BlueprintNotice{{Severity: "error", Message: *p.ErrorMessage}}
 	}
-	return []BlueprintNotice{}, nil
+	return errs, warnings, nil
 }
 
 // waitingBlueprintPlan is the plan of Blueprint bpID (its storage id, in a
@@ -597,6 +604,7 @@ var blueprintSyncDetailGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// actionStates is parallel to actions, as Render's is to its plan's.
 		"actionStates": gqlutil.Typed(graphql.NewList(blueprintSyncActionStateGQLType), func(d BlueprintSyncDetail) any { return d.ActionStates }),
 		"errors":       gqlutil.Typed(graphql.NewList(blueprintNoticeGQLType), func(d BlueprintSyncDetail) any { return d.Errors }),
+		"warnings":     gqlutil.Typed(graphql.NewList(blueprintNoticeGQLType), func(d BlueprintSyncDetail) any { return d.Warnings }),
 		"requiredManualEnvVars": gqlutil.Typed(graphql.NewList(manualEnvVarGQLType),
 			func(d BlueprintSyncDetail) any { return d.RequiredManualEnvVars }),
 		"dashboardUrl": gqlutil.StrField(func(d BlueprintSyncDetail) any { return d.DashboardURL }),

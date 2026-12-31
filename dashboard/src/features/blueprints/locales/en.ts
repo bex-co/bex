@@ -293,6 +293,11 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Review section error title when the fetched manifest fails validation",
   },
+  "blueprints.fileWarnings": {
+    message: "Blueprint file has warnings",
+    description:
+      "Title above the warnings of a file that applies, such as a key that does nothing, each with its line: on /blueprint/new and on a sync's page",
+  },
   "blueprints.previewValid_one": {
     message:
       "Blueprint file parsed successfully — {count} resource will change.",

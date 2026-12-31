@@ -395,16 +395,23 @@ func (s *Service) planBlueprintSync(ctx context.Context, plans blueprintPlanStor
 	if err != nil {
 		return BlueprintPlanResult{}, err
 	}
+	// The sync's page lists the warnings until and after it is approved.
+	warnings := blueprintWarningNotices(validation)
+	rawWarnings, err := json.Marshal(warnings)
+	if err != nil {
+		return BlueprintPlanResult{}, err
+	}
 	now := s.Now().UTC()
 	planned, err := plans.InsertPlannedBlueprintSync(ctx, store.PlannedBlueprintSync{
 		BlueprintSync: store.BlueprintSync{BlueprintID: b.ID, CommitID: commitSHA, State: store.BlueprintSyncStateCreated, StartedAt: now,
 			CommitMessage: s.blueprintCommitMessage(ctx, b.TenantID, b.Repo, commitSHA)},
 		Path: b.Path, Branch: b.Branch, RequiredManualEnvVars: rawRequired, PlanActions: rawActions, Regions: validation.Plan.Regions,
+		Notices: rawWarnings,
 	})
 	if err != nil {
 		return BlueprintPlanResult{}, err
 	}
-	return BlueprintPlanResult{PlanningOutcome: PlanningPlanned, Notices: blueprintWarningNotices(validation), Sync: s.syncWithPlan(*b, planned, actions, required)}, nil
+	return BlueprintPlanResult{PlanningOutcome: PlanningPlanned, Notices: warnings, Sync: s.syncWithPlan(*b, planned, actions, required)}, nil
 }
 
 // blueprintWarningNotices are a valid plan's warnings as Render's notices.
@@ -439,7 +446,7 @@ func (s *Service) recordFailedPlan(ctx context.Context, plans blueprintPlanStore
 			StartedAt: now, CompletedAt: &now, ErrorMessage: &summary,
 			CommitMessage: s.blueprintCommitMessage(ctx, b.TenantID, b.Repo, commitSHA),
 			FailureReason: string(reason)},
-		Path: b.Path, Branch: b.Branch, ErrorNotices: rawNotices,
+		Path: b.Path, Branch: b.Branch, Notices: rawNotices,
 	})
 	if err != nil {
 		return BlueprintPlanResult{}, err

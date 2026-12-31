@@ -3,19 +3,21 @@ import { useMutation } from "@apollo/client/react";
 import { PlanBlueprintSyncDocument } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import { toNotices } from "@/features/blueprints/lib/views";
+import type { BlueprintValidationError } from "@/features/blueprints/types";
 
 /** Where Manual sync's plan sends the user, or why it could not plan. */
 export type PlanBlueprintSyncResult =
   | { status: "planned"; syncId: string }
-  | { status: "no_changes" }
+  | { status: "no_changes"; warnings: BlueprintValidationError[] }
   | { status: "error"; reason: string };
 
 /**
  * Manual sync, as Render's (w3/m678, docs/render-artifacts/blueprint-pages.md
  * § Manual sync): plan a sync at the branch head (`planBlueprintSync`), whose
  * page the caller opens. A plan that saves a sync, planned or failed, names
- * it; a plan with no changes saves none. A refused plan's reason is the
- * server's, for Render's Sync Error banner.
+ * it; a plan with no changes saves none, so its warnings are answered here. A
+ * refused plan's reason is the server's, for Render's Sync Error banner.
  */
 export function usePlanBlueprintSync() {
   const { t } = useTranslations();
@@ -30,10 +32,11 @@ export function usePlanBlueprintSync() {
       setBusy(true);
       try {
         const res = await mutate({ variables: { id: blueprintId } });
-        const syncId = res.data?.planBlueprintSync?.sync?.id;
+        const planned = res.data?.planBlueprintSync;
+        const syncId = planned?.sync?.id;
         if (syncId) return { status: "planned", syncId };
-        if (res.data?.planBlueprintSync?.planningOutcome === "no_changes") {
-          return { status: "no_changes" };
+        if (planned?.planningOutcome === "no_changes") {
+          return { status: "no_changes", warnings: toNotices(planned.notices) };
         }
         return {
           status: "error",

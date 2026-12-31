@@ -89,7 +89,7 @@ func (r *recordedSyncs) BlueprintPlannedSync(ctx context.Context, blueprintID, s
 	if raw := r.plans[syncID]; raw != nil && p.PlanActions == nil {
 		p.PlanActions = raw
 	}
-	p.ActionStates, p.ErrorNotices = r.states[syncID], r.notices[syncID]
+	p.ActionStates, p.Notices = r.states[syncID], r.notices[syncID]
 	return p, err
 }
 

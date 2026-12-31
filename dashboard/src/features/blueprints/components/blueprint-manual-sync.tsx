@@ -46,7 +46,10 @@ export function BlueprintManualSync({
       await navigate({
         to: "/blueprints/$blueprintId/sync",
         params: { blueprintId: linkId },
-        state: NO_CHANGES_PLAN_STATE,
+        state: {
+          ...NO_CHANGES_PLAN_STATE,
+          blueprintPlanWarnings: result.warnings,
+        },
       });
     } else {
       onError(result.reason);

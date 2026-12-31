@@ -84,6 +84,7 @@ const ruBlueprints: Record<string, string> = {
     "Этот Blueprint совпадает с ресурсами, которые уже есть в вашем рабочем пространстве. Новые ресурсы будут созданы с суффиксом «-{suffix}» в названии. Существующие ресурсы не изменятся.",
   "blueprints.previewMatchListLabel": "Уже есть в вашем рабочем пространстве:",
   "blueprints.previewInvalid": "В файле Blueprint есть ошибки",
+  "blueprints.fileWarnings": "В файле Blueprint есть предупреждения",
   "blueprints.previewValid_one":
     "Файл Blueprint успешно разобран — изменится {count} ресурс.",
   "blueprints.previewValid_few":

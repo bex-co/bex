@@ -1,4 +1,5 @@
 import type { HistoryState } from "@tanstack/history";
+import type { BlueprintValidationError } from "@/features/blueprints/types";
 
 declare module "@tanstack/history" {
   interface HistoryState {
@@ -8,6 +9,8 @@ declare module "@tanstack/history" {
      * Render's hands over its planned sync (w3/m678).
      */
     blueprintPlanNoChanges?: boolean;
+    /** What that plan warned about in the file (w8-routine/601). */
+    blueprintPlanWarnings?: BlueprintValidationError[];
   }
 }
 

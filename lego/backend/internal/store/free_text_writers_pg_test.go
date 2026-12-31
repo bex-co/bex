@@ -402,7 +402,7 @@ var freeTextWriters = []struct {
 	{"InsertPlannedBlueprintSync", "blueprint_syncs.commit_message blueprint_syncs.error_message blueprint_syncs.note blueprint_syncs.plan_actions blueprint_syncs.error_notices", func(f *freeTextRows) (wrote, error) {
 		run, err := f.st.InsertPlannedBlueprintSync(f.ctx, PlannedBlueprintSync{
 			BlueprintSync: BlueprintSync{BlueprintID: f.blueprint().ID, State: BlueprintSyncStateError, StartedAt: time.Now(), CommitMessage: unstorable, Note: unstorable, ErrorMessage: new(unstorable)},
-			Path:          "render.yaml", PlanActions: unstorableJSON(), ErrorNotices: unstorableJSON(),
+			Path:          "render.yaml", PlanActions: unstorableJSON(), Notices: unstorableJSON(),
 		})
 		return byID("blueprint_syncs", run.ID), err
 	}},

@@ -72,7 +72,8 @@ func TestWithWaitingPlanPlacesThePlanByItsStart(t *testing.T) {
 // A sync's page shows each planned action in the sync's state while it waits,
 // runs or has succeeded, and in no state once it failed: bex records a failed
 // sync's error, not which action met it. A failed plan's errors are its
-// error notices, warnings left out; any other failed sync's is its message.
+// error notices; any other failed sync's is its message. Its plan's warnings are
+// listed apart, but for one it then failed on, which is its error.
 func TestBlueprintSyncDetailStatesAndErrors(t *testing.T) {
 	svc := &Service{}
 	b := store.Blueprint{ID: "blp-x"}
@@ -83,6 +84,7 @@ func TestBlueprintSyncDetailStatesAndErrors(t *testing.T) {
 		notices          json.RawMessage
 		message          *string
 		wantErrors       string
+		wantWarnings     string
 	}{
 		{state: store.BlueprintSyncStateCreated, wantState: "created", wantErrors: ""},
 		{state: store.BlueprintSyncStateRunning, wantState: "running", wantErrors: ""},
@@ -90,11 +92,18 @@ func TestBlueprintSyncDetailStatesAndErrors(t *testing.T) {
 		{state: store.BlueprintSyncStateError, wantState: "", message: &msg, wantErrors: msg},
 		{state: store.BlueprintSyncStateError, wantState: "", message: &msg,
 			notices:    json.RawMessage(`[{"severity":"warning","message":"w"},{"severity":"error","message":"runtime rocket is not supported","line":4}]`),
-			wantErrors: "runtime rocket is not supported"},
+			wantErrors: "runtime rocket is not supported", wantWarnings: "w"},
+		{state: store.BlueprintSyncStateCreated, wantState: "created",
+			notices: json.RawMessage(`[{"severity":"warning","message":"w"},{"severity":"warning","message":"jobs is on Free"}]`), wantWarnings: "w|jobs is on Free"},
+		{state: store.BlueprintSyncStateError, wantState: "", message: &msg,
+			notices: json.RawMessage(`[{"severity":"warning","message":"w"}]`), wantErrors: msg, wantWarnings: "w"},
+		{state: store.BlueprintSyncStateError, wantState: "", message: &msg,
+			notices:    json.RawMessage(`[{"severity":"warning","message":"w"},{"severity":"warning","message":"jobs is on Free"},{"severity":"error","message":"jobs is on Free"}]`),
+			wantErrors: "jobs is on Free", wantWarnings: "w"},
 	} {
 		d, err := svc.blueprintSyncDetail(b, store.PlannedBlueprintSync{
 			BlueprintSync: store.BlueprintSync{ID: "bsr-1", State: tc.state, ErrorMessage: tc.message},
-			PlanActions:   actions, ErrorNotices: tc.notices,
+			PlanActions:   actions, Notices: tc.notices,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -107,12 +116,18 @@ func TestBlueprintSyncDetailStatesAndErrors(t *testing.T) {
 				t.Errorf("%s: an action reads %q, want %q", tc.state, s.State, tc.wantState)
 			}
 		}
-		var got []string
-		for _, e := range d.Errors {
-			got = append(got, e.Message)
+		messages := func(notices []BlueprintNotice) string {
+			var got []string
+			for _, n := range notices {
+				got = append(got, n.Message)
+			}
+			return strings.Join(got, "|")
 		}
-		if strings.Join(got, "|") != tc.wantErrors {
+		if got := messages(d.Errors); got != tc.wantErrors {
 			t.Errorf("%s: errors %q, want %q", tc.state, got, tc.wantErrors)
+		}
+		if got := messages(d.Warnings); got != tc.wantWarnings {
+			t.Errorf("%s: warnings %q, want %q", tc.state, got, tc.wantWarnings)
 		}
 	}
 }

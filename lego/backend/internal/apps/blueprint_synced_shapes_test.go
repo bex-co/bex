@@ -18,11 +18,17 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
@@ -342,6 +348,79 @@ func TestBlueprintIgnoredKeyIsAPlanNotice(t *testing.T) {
 	if n := res.Notices[0]; n.Severity != "warning" || n.Path == nil || *n.Path != "services[1].envVars[0].fromService.prefix" ||
 		n.Line == nil || *n.Line != 13 || n.Column == nil || *n.Column != 11 {
 		t.Errorf("notice = %+v, want a warning at the key", n)
+	}
+}
+
+// The preview answers the warnings on every surface, and the page of a planned
+// sync lists them (w8-routine/601): while the plan waits and once it applied, to
+// a reader who may read the file, since a warning can name a variable.
+func TestBlueprintIgnoredKeyWarnsOnThePreviewAndTheSyncsPage(t *testing.T) {
+	for name, tc := range map[string]struct{ file, want string }{
+		"an ignored key": {syncedShapeAPI + "          prefix: \"https://\"\n",
+			`[map[column:11 line:13 message:"prefix" does nothing here; the variable gets the service's host path:services[1].envVars[0].fromService.prefix severity:warning]]`},
+		"no warning": {syncedShapeAPI, "[]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, _, ctx := newOnboardingService(t, tc.file)
+			schema := blueprintSchema(t, svc)
+			read := func(query string, field ...string) string {
+				t.Helper()
+				out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: query})
+				if len(out.Errors) > 0 {
+					t.Fatalf("%s: %v", query, out.Errors)
+				}
+				got := out.Data
+				for _, f := range field {
+					got = got.(map[string]any)[f]
+				}
+				return fmt.Sprint(got)
+			}
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/blueprints/preview",
+				strings.NewReader(`{"ownerId":"tea-a","repo":"https://github.com/a/app","branch":"main"}`)).WithContext(ctx))
+			tool, err := blueprintMCPSession(t, svc, ctx).CallTool(ctx, &mcp.CallToolParams{Name: "preview_blueprint", Arguments: map[string]any{"repo": "https://github.com/a/app", "branch": "main"}})
+			if err != nil || tool.IsError {
+				t.Fatalf("preview_blueprint = %+v, %v", tool, err)
+			}
+			structured, _ := json.Marshal(tool.StructuredContent)
+			for surface, raw := range map[string][]byte{"REST": rec.Body.Bytes(), "MCP": structured} {
+				var preview struct {
+					Found   bool             `json:"found"`
+					Notices []map[string]any `json:"notices"`
+				}
+				if err := json.Unmarshal(raw, &preview); err != nil || !preview.Found || fmt.Sprint(preview.Notices) != tc.want {
+					t.Errorf("the %s preview = %s, %v; want the notices %s", surface, raw, err, tc.want)
+				}
+			}
+			if got := read(`{ blueprintPreview(repo:"https://github.com/a/app", branch:"main", ownerId:"tea-a") { notices { severity message path line column } } }`,
+				"blueprintPreview", "notices"); got != tc.want {
+				t.Errorf("the GraphQL preview warns %s, want %s", got, tc.want)
+			}
+			res, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "stack", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"}})
+			if err != nil || res.Sync == nil {
+				t.Fatalf("plan = %+v, %v", res, err)
+			}
+			page := func() string {
+				t.Helper()
+				return read(fmt.Sprintf(`{ blueprintSync(id:%q, syncId:%q, ownerId:"tea-a") { warnings { severity message path line column } } }`, res.Blueprint.ID, res.Sync.ID), "blueprintSync", "warnings")
+			}
+			if got := page(); got != tc.want {
+				t.Errorf("the waiting plan's page warns %s, want %s", got, tc.want)
+			}
+			svc.Authz = denyRelationChecker{deny: core.RelCanViewSensitive}
+			if got := page(); got != "[]" {
+				t.Errorf("a reader without the file reads %s, want no warning", got)
+			}
+			svc.Authz = nil
+			if _, err := svc.ApproveBlueprint(ctx, res.Blueprint.ID, "tea-a", res.Sync.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := page(); got != tc.want {
+				t.Errorf("the applied sync's page warns %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 

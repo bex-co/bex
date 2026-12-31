@@ -772,6 +772,60 @@ describe("NewBlueprintPage", () => {
       expect(router.state.location.pathname).toBe("/blueprints/blp-new1");
     });
 
+    // w8-routine/601: the review showed none of them.
+    it.each([
+      [
+        [
+          {
+            message: `"prefix" does nothing here; the variable gets the service's host`,
+            path: "services[1].envVars[0].fromService.prefix",
+            line: 13,
+            column: 11,
+          },
+        ],
+        [
+          `line 13, column 11 · services[1].envVars[0].fromService.prefix"prefix" does nothing here; the variable gets the service's host`,
+        ],
+      ],
+      [[], []],
+    ])(
+      "lists what the plan warns about, each at its line, and still deploys: %j",
+      async (notices, want) => {
+        realPreview.on = true;
+        reposState.repos = [repo()];
+        const preview = validPreview();
+        previewQuery.mockImplementation((_document, { skip }) => ({
+          data: skip
+            ? undefined
+            : {
+                blueprintPreview: { ...preview, notices },
+              },
+          loading: false,
+          error: undefined,
+          refetch: vi.fn(),
+        }));
+        const user = userEvent.setup();
+        renderPage();
+        await user.click(await screen.findByText("acme/hello-go"));
+
+        expect(
+          await screen.findByText(/Blueprint file parsed successfully/),
+        ).toBeInTheDocument();
+        const title = screen.queryByText("Blueprint file has warnings");
+        expect(title !== null).toBe(want.length > 0);
+        expect(
+          want.length > 0
+            ? within(screen.getByRole("status"))
+                .getAllByRole("listitem")
+                .map((item) => item.textContent)
+            : [],
+        ).toEqual(want);
+        expect(
+          screen.getByRole("button", { name: /deploy blueprint/i }),
+        ).toBeEnabled();
+      },
+    );
+
     it("keeps the notice above the errors of a suffixed file that does not validate", async () => {
       reposState.repos = [repo()];
       const preview = matchedPreview();

@@ -85,6 +85,7 @@ const jaBlueprints: Record<string, string> = {
     "この Blueprint は、ワークスペースにすでに存在するリソースと一致します。新しいリソースは、各名前に接尾辞「-{suffix}」を付けて作成されます。既存のリソースは変更されません。",
   "blueprints.previewMatchListLabel": "ワークスペースにすでにあるもの:",
   "blueprints.previewInvalid": "Blueprint ファイルにエラーがあります",
+  "blueprints.fileWarnings": "Blueprint ファイルに警告があります",
   "blueprints.previewValid_other":
     "Blueprint ファイルを正常に解析しました。{count} 個のリソースが変更されます。",
   "blueprints.previewValidEnvironments_other":

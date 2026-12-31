@@ -157,6 +157,13 @@ query BlueprintSync($id: String!, $syncId: String!, $ownerId: String) {
       line
       column
     }
+    # What the plan warned about in the file (w8-routine/601).
+    warnings {
+      message
+      path
+      line
+      column
+    }
     requiredManualEnvVars {
       serviceType
       serviceName
@@ -238,6 +245,13 @@ query BlueprintPreview(
     # its own copy per failure instead of rendering raw backend text.
     reason
     retryable
+    # What a plan of the file would warn about (w8-routine/601).
+    notices {
+      message
+      path
+      line
+      column
+    }
     validation {
       valid
       errors
@@ -414,13 +428,17 @@ mutation DisconnectBlueprint($id: String!, $ownerId: String) {
 
 # --- plan-then-approve (w2/m256 t012) ---
 
-# Manual sync (w3/m678): the planned sync's page opens with its id.
+# Manual sync (w3/m678): the planned sync's page opens with its id. That page
+# reads the plan's notices; a plan with no changes saves no sync, so its warnings
+# are read here.
 mutation PlanBlueprintSync($id: String!, $ownerId: String) {
   planBlueprintSync(id: $id, ownerId: $ownerId) {
     planningOutcome
     notices {
-      severity
       message
+      path
+      line
+      column
     }
     sync {
       id

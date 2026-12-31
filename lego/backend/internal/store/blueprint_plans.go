@@ -59,10 +59,12 @@ type PlannedBlueprintSync struct {
 	// (JSON the apps layer owns), null before apply starts or for a row from
 	// before migration 0357 (w3/136).
 	ActionStates json.RawMessage
-	// ErrorNotices are a failed plan's notices, or the located refusals a sync
-	// that applied part of its file ended at (JSON the apps layer owns), null for
-	// every other sync (migration 0353, RecordBlueprintSyncErrorNotices).
-	ErrorNotices json.RawMessage
+	// Notices are what the file earned, each with its severity (JSON the apps
+	// layer owns): a plan's errors or warnings, and the located refusals a sync
+	// that applied part of its file ended at (RecordBlueprintSyncErrorNotices).
+	// Null for any other sync. The column is error_notices (migration 0353),
+	// which held errors alone before w8-routine/601.
+	Notices json.RawMessage
 	// Regions are the Render regions the planned file's resources name, sorted
 	// (migration 0407, w10/m1021): nil for a sync that was not planned first,
 	// a failed plan, or a row from before the migration.
@@ -156,7 +158,7 @@ func (s *PGStore) InsertPlannedBlueprintSync(ctx context.Context, p PlannedBluep
 		return PlannedBlueprintSync{}, fmt.Errorf("planned sync state %q path %q: %w", p.State, p.Path, ErrInvalid)
 	}
 	p.ErrorMessage, p.Note, p.CommitMessage = storablePtr(p.ErrorMessage), storable(p.Note), storable(p.CommitMessage)
-	p.PlanActions, p.ErrorNotices = storableJSON(p.PlanActions), storableJSON(p.ErrorNotices)
+	p.PlanActions, p.Notices = storableJSON(p.PlanActions), storableJSON(p.Notices)
 	required := p.RequiredManualEnvVars
 	if len(required) == 0 {
 		required = json.RawMessage("[]")
@@ -167,7 +169,7 @@ func (s *PGStore) InsertPlannedBlueprintSync(ctx context.Context, p PlannedBluep
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		RETURNING created_at`,
 		p.ID, p.BlueprintID, p.CommitID, p.State, p.StartedAt, p.CompletedAt, p.ErrorMessage,
-		p.Path, nullIfEmpty(p.Branch), required, nullJSON(p.PlanActions), p.Note, p.CommitMessage, nullJSON(p.ErrorNotices), p.FailureReason, p.Regions,
+		p.Path, nullIfEmpty(p.Branch), required, nullJSON(p.PlanActions), p.Note, p.CommitMessage, nullJSON(p.Notices), p.FailureReason, p.Regions,
 	).Scan(&p.CreatedAt)
 	if err != nil {
 		return PlannedBlueprintSync{}, classify("Blueprint sync", err)
@@ -267,7 +269,7 @@ func (s *PGStore) scanPlannedSync(ctx context.Context, where string, args ...any
 		       plan_regions
 		FROM blueprint_syncs `+where, args...,
 	).Scan(&p.ID, &p.BlueprintID, &p.CommitID, &p.State, &p.StartedAt, &p.CompletedAt, &p.CreatedAt, &p.ErrorMessage,
-		&path, &branch, &p.RequiredManualEnvVars, &p.PlanActions, &p.ActionStates, &p.Note, &p.CommitMessage, &p.ErrorNotices, &p.FailureReason,
+		&path, &branch, &p.RequiredManualEnvVars, &p.PlanActions, &p.ActionStates, &p.Note, &p.CommitMessage, &p.Notices, &p.FailureReason,
 		&p.Regions)
 	if err != nil {
 		return PlannedBlueprintSync{}, classify("Blueprint sync", err)

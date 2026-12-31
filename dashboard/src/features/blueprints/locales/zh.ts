@@ -84,6 +84,7 @@ const zhBlueprints: Record<string, string> = {
     "此蓝图中的部分资源与工作区中已有的资源同名。部署时会新建资源，并在每个名称后加上后缀“-{suffix}”，已有的资源不会改动。",
   "blueprints.previewMatchListLabel": "工作区中已有：",
   "blueprints.previewInvalid": "蓝图文件存在错误",
+  "blueprints.fileWarnings": "蓝图文件存在警告",
   "blueprints.previewValid_other": "蓝图文件解析成功 — 将变更 {count} 个资源。",
   "blueprints.previewValidEnvironments_other":
     "蓝图文件解析成功 — 将变更 {count} 个环境。",

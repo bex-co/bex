@@ -685,8 +685,8 @@ type BlueprintValidation struct {
 	// only when the manifest is valid; an all-free stack carries empty lines
 	// and a "0.00" total (the dashboard hides the panel).
 	EstimatedPricing *pricing.MonthlyEstimate `json:"estimatedPricing,omitempty"`
-	// warnings are located entries a valid manifest earns, which a plan
-	// reports as Render's warning notices; Render's validate has none.
+	// warnings are located entries a valid manifest earns, which a plan and a
+	// preview report as Render's warning notices; Render's validate has none.
 	warnings []BlueprintValidationError
 }
 
@@ -720,6 +720,9 @@ type BlueprintPreview struct {
 	// picks its own copy instead of parsing prose. Empty on success.
 	Reason     BlueprintPreviewReason `json:"reason,omitempty"`
 	Validation *BlueprintValidation   `json:"validation,omitempty"`
+	// Notices are the warnings a plan of the file would carry
+	// (BlueprintPlanResult.Notices).
+	Notices []BlueprintNotice `json:"notices,omitempty"`
 	// ExistingResources is the mode the file was reviewed in (adopt or
 	// create_new) and ResourceSuffix the suffix a create_new review used; a
 	// create passes both back so it makes exactly what was reviewed.
@@ -1652,7 +1655,7 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 	if err != nil {
 		return BlueprintPreview{}, err
 	}
-	preview.Validation = &validation
+	preview.Validation, preview.Notices = &validation, blueprintWarningNotices(validation)
 	if filePath == "" && discoveredPath == LegacyBlueprintFilename {
 		preview.Warning = "bex.yml is a deprecated filename-only alias; rename it to render.yaml"
 	}

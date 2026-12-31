@@ -85,6 +85,7 @@ const deBlueprints: Record<string, string> = {
     "Dieser Blueprint entspricht Ressourcen, die in deinem Workspace bereits existieren. Neue Ressourcen werden mit dem Suffix „-{suffix}“ am Namen erstellt. Die vorhandenen Ressourcen bleiben unverändert.",
   "blueprints.previewMatchListLabel": "Bereits in deinem Workspace:",
   "blueprints.previewInvalid": "Blueprint-Datei enthält Fehler",
+  "blueprints.fileWarnings": "Blueprint-Datei enthält Warnungen",
   "blueprints.previewValid_one":
     "Blueprint-Datei erfolgreich geparst — {count} Ressource wird geändert.",
   "blueprints.previewValid_other":

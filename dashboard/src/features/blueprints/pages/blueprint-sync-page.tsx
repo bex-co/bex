@@ -15,6 +15,7 @@ import { BlueprintRegionsNote } from "@/features/blueprints/components/blueprint
 import { BlueprintSecretInput } from "@/features/blueprints/components/blueprint-secret-input";
 import { BlueprintSyncCard } from "@/features/blueprints/components/blueprint-sync-card";
 import { BlueprintSyncActions } from "@/features/blueprints/components/blueprint-sync-actions";
+import { BlueprintWarnings } from "@/features/blueprints/components/blueprint-warnings";
 import { useBuildSourcesList } from "@/features/build-sources/hooks/use-build-sources-list";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
@@ -140,7 +141,7 @@ function ApproveSync({
  * What a sync did, in Render's order (docs/render-artifacts/blueprint-pages.md
  * § A sync's page): its heading and card, the card of its actions with, while
  * it waits, where the regions its file names run (w10/m1021) and Approve, then
- * its errors. The actions' card shows when the
+ * its errors, then the warnings of its plan. The actions' card shows when the
  * sync planned changes or has no errors, so a failed plan shows its errors
  * alone.
  */
@@ -223,6 +224,7 @@ function BlueprintSyncDetail({
           </CardContent>
         </Card>
       ) : null}
+      <BlueprintWarnings warnings={sync.warnings} />
       {sync.note ? (
         <p className="whitespace-pre-line text-sm text-muted-foreground">
           {sync.note}
@@ -304,6 +306,7 @@ export function BlueprintPlannedSyncPage() {
           />
         </CardContent>
       </Card>
+      <BlueprintWarnings warnings={state.blueprintPlanWarnings} />
     </>
   );
 }

@@ -670,10 +670,11 @@ func (s *PGStore) RecordBlueprintSyncPlan(ctx context.Context, runID string, act
 }
 
 // RecordBlueprintSyncErrorNotices stores where the file has the refusals a sync
-// run ended at (JSON the apps layer owns), as a failed plan stores its own.
+// run ended at (a JSON array the apps layer owns), as a failed plan stores its
+// own. The warnings of the plan the run was approved from stay.
 func (s *PGStore) RecordBlueprintSyncErrorNotices(ctx context.Context, runID string, notices json.RawMessage) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE blueprint_syncs SET error_notices = $2 WHERE id = $1`,
-		runID, nullJSON(storableJSON(notices)))
+	_, err := s.Pool.Exec(ctx, `UPDATE blueprint_syncs SET error_notices = COALESCE(error_notices, '[]') || $2::jsonb WHERE id = $1`,
+		runID, storableJSON(notices))
 	return err
 }
 

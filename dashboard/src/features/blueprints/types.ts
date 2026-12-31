@@ -69,6 +69,8 @@ export interface BlueprintSyncDetailView extends BlueprintSyncView {
   actions: BlueprintSyncAction[];
   /** Its errors, where the Blueprint file has them. */
   errors: BlueprintValidationError[];
+  /** What a planned sync's plan warned about in the file (w8-routine/601). */
+  warnings?: BlueprintValidationError[];
   /** Set only while the sync waits for approval. */
   requiredManualEnvVars: BlueprintManualEnvVar[];
   /** The Render regions a planned sync's file names (w10/m1021). */
@@ -84,8 +86,9 @@ export interface BlueprintRegion {
   dataCenter: DataCenterRef;
 }
 
-/** One validation error with its source location (w8/019). line/column are 0
- *  when the position is unknown; path is "" for a document-level error. */
+/** One validation error or warning with its source location (w8/019).
+ *  line/column are 0 when the position is unknown; path is "" for a
+ *  document-level one. */
 export interface BlueprintValidationError {
   /** bex-api's code for the problem, "" when it has none (w5/m125). */
   code: string;
@@ -260,5 +263,7 @@ export interface BlueprintPreviewResult {
   autoSync: boolean | null;
   /** Declared resources whose names already exist in the workspace. */
   matchedResources: BlueprintMatchedResource[];
+  /** What a plan of the file would warn about (w8-routine/601). */
+  warnings?: BlueprintValidationError[];
   validation: BlueprintPreviewValidation | null;
 }

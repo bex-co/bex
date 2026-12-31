@@ -129,13 +129,8 @@ export function toBlueprintSyncDetailView(
           ]
         : [],
     ),
-    errors: (row.errors ?? []).filter(nonNull).map((e) => ({
-      code: "",
-      error: e.message ?? "",
-      path: e.path ?? "",
-      line: e.line ?? 0,
-      column: e.column ?? 0,
-    })),
+    errors: toNotices(row.errors),
+    warnings: toNotices(row.warnings),
     requiredManualEnvVars: (row.requiredManualEnvVars ?? [])
       .filter(nonNull)
       .map((v) => ({
@@ -145,6 +140,24 @@ export function toBlueprintSyncDetailView(
       })),
     regions: toRegions(row.regions),
   };
+}
+
+/** A plan's or a sync's notices, as the file's errors are listed. */
+export function toNotices(
+  notices: ReadonlyArray<{
+    message: string | null;
+    path: string | null;
+    line: number | null;
+    column: number | null;
+  } | null> | null,
+): BlueprintValidationError[] {
+  return (notices ?? []).filter(nonNull).map((n) => ({
+    code: "",
+    error: n.message ?? "",
+    path: n.path ?? "",
+    line: n.line ?? 0,
+    column: n.column ?? 0,
+  }));
 }
 
 export function toBlueprintValidationResult(
@@ -327,6 +340,7 @@ export function toBlueprintPreviewResult(
     matchedResources: (preview.matchedResources ?? []).map(
       ({ kind, name }) => ({ kind, name }),
     ),
+    warnings: toNotices(preview.notices),
     validation: preview.validation
       ? toPreviewValidation(preview.validation)
       : null,

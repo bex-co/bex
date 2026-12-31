@@ -1742,7 +1742,18 @@ describe("Manual sync (w3/m678)", () => {
   });
 
   it("opens a page saying Resources already up to date for a plan with no changes", async () => {
-    plan.mockResolvedValueOnce({ status: "no_changes" });
+    plan.mockResolvedValueOnce({
+      status: "no_changes",
+      warnings: [
+        {
+          code: "",
+          error: '"prefix" does nothing here',
+          path: "services[1].envVars[0].fromService.prefix",
+          line: 13,
+          column: 11,
+        },
+      ],
+    });
     blueprintDetailState.blueprint = bp();
     const user = userEvent.setup();
     const router = renderDetailPage(SYNCS);
@@ -1751,6 +1762,10 @@ describe("Manual sync (w3/m678)", () => {
     expect(
       await screen.findByText("Resources already up to date"),
     ).toBeVisible();
+    // No sync keeps this plan's warnings, so it hands them over too.
+    expect(screen.getByRole("status")).toHaveTextContent(
+      'line 13, column 11 · services[1].envVars[0].fromService.prefix"prefix" does nothing here',
+    );
     expect(
       screen.getByRole("heading", { level: 2, name: "Sync" }),
     ).toBeVisible();

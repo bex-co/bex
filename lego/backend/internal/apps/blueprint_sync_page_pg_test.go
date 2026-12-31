@@ -710,7 +710,7 @@ func TestASyncThatEndsAtAFreeWorkerIsRecordedPG(t *testing.T) {
 	page := func(bpID, syncID string) string {
 		t.Helper()
 		out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: fmt.Sprintf(`{ blueprintSync(id:%q, syncId:%q) {
-			state errors { message path line } actions { name } actionStates { state message } } }`, bpID, syncID)})
+			state errors { message path line } warnings { path line } actions { name } actionStates { state message } } }`, bpID, syncID)})
 		if len(out.Errors) > 0 {
 			t.Fatalf("blueprintSync errors: %v", out.Errors)
 		}
@@ -727,6 +727,9 @@ func TestASyncThatEndsAtAFreeWorkerIsRecordedPG(t *testing.T) {
 		for _, e := range got["errors"].([]any) {
 			e := e.(map[string]any)
 			line = append(line, fmt.Sprintf("%v at %v:%v", strings.HasPrefix(e["message"].(string), refusal), e["path"], e["line"]))
+		}
+		for _, w := range got["warnings"].([]any) {
+			line = append(line, fmt.Sprintf("warns at %v:%v", w.(map[string]any)["path"], w.(map[string]any)["line"]))
 		}
 		return strings.Join(line, ", ")
 	}
@@ -810,16 +813,24 @@ func TestASyncThatEndsAtAFreeWorkerIsRecordedPG(t *testing.T) {
 		t.Errorf("claimed %q after the failed sync, want the dropped services' kept", got)
 	}
 
-	// 3. An approval.
-	svc.GitFetcher = fakeBlueprintFetcher{contents: file("plan-", "free")}
+	// 3. An approval, of a file that also has a key that does nothing. The plan
+	// warns about both, and the sync that ends at the worker keeps the other
+	// warning beside its error.
+	svc.GitFetcher = fakeBlueprintFetcher{contents: strings.Replace(file("plan-", "free"), "property: host}", `property: host, prefix: "https://"}`, 1)}
 	planned, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "planned-worker", OwnerID: wsID, Source: RenderBlueprintSource{Repo: repo + "-planned"}})
 	if err != nil || planned.Sync == nil {
 		t.Fatalf("planned create = %+v, %v", planned, err)
 	}
+	const ignoredKey = "warns at services[2].envVars[0].fromService.prefix:4"
+	const waitingPage = "created, plan-api created, plan-front created, plan-jobs created, " + ignoredKey + ", warns at services[1].plan:3"
+	if got := page(planned.Blueprint.ID, planned.Sync.ID); got != waitingPage {
+		t.Errorf("the waiting plan = %s\nwant %s", got, waitingPage)
+	}
 	if _, err := svc.ApproveBlueprint(ctx, planned.Blueprint.ID, wsID, planned.Sync.ID, nil); !refusedBy(BlueprintStoppedCode, err) {
 		t.Fatalf("approve = %v, want %s", err, BlueprintStoppedCode)
 	}
-	if got := page(planned.Blueprint.ID, planned.Sync.ID); !strings.HasPrefix(got, "error, plan-api success, plan-front created, plan-jobs error") {
+	if got := page(planned.Blueprint.ID, planned.Sync.ID); !strings.HasPrefix(got, "error, plan-api success, plan-front created, plan-jobs error") ||
+		!strings.HasSuffix(got, " at services[1].plan:3, "+ignoredKey) {
 		t.Errorf("the approved sync = %s", got)
 	}
 	if got := claimed(planned.Blueprint.ID); got != "plan-api" {

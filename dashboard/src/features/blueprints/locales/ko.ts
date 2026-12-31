@@ -84,6 +84,7 @@ const koBlueprints: Record<string, string> = {
     "이 Blueprint는 워크스페이스에 이미 있는 리소스와 일치합니다. 새 리소스는 각 이름에 “-{suffix}” 접미사가 붙어 생성되며, 기존 리소스는 변경되지 않습니다.",
   "blueprints.previewMatchListLabel": "이미 워크스페이스에 있음:",
   "blueprints.previewInvalid": "Blueprint 파일에 오류가 있습니다",
+  "blueprints.fileWarnings": "Blueprint 파일에 경고가 있습니다",
   "blueprints.previewValid_other":
     "Blueprint 파일을 성공적으로 파싱했습니다. 리소스 {count}개가 변경됩니다.",
   "blueprints.previewValidEnvironments_other":

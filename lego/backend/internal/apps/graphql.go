@@ -1592,6 +1592,7 @@ var blueprintPreviewGQLType = graphql.NewObject(graphql.ObjectConfig{
 			}
 			return *p.Validation
 		})},
+		"notices": gqlutil.Typed(graphql.NewList(blueprintNoticeGQLType), func(p BlueprintPreview) any { return p.Notices }),
 	},
 })
 

@@ -57,6 +57,7 @@ import { BlueprintPlanSummary } from "@/features/blueprints/components/blueprint
 import { BlueprintPreviewLoading } from "@/features/blueprints/components/blueprint-preview-loading";
 import { BlueprintSecretInput } from "@/features/blueprints/components/blueprint-secret-input";
 import { BlueprintErrorList } from "@/features/blueprints/components/blueprint-error-list";
+import { BlueprintWarnings } from "@/features/blueprints/components/blueprint-warnings";
 import { BlueprintConfirmationDialog } from "@/features/blueprints/components/blueprint-confirmation-dialog";
 import { blueprintKindLabel } from "@/features/blueprints/lib/kind-labels";
 import {
@@ -506,6 +507,7 @@ function BlueprintReview({
   ) : preview ? (
     <>
       <ReviewMatchNotice reviewed={reviewedAsNew} />
+      <BlueprintWarnings warnings={preview.warnings} />
       <ReviewPlan preview={preview} {...secrets} />
     </>
   ) : previewError ? (

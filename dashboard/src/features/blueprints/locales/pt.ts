@@ -85,6 +85,7 @@ const ptBlueprints: Record<string, string> = {
     "Este Blueprint corresponde a recursos que já existem no seu workspace. Os novos recursos serão criados com o sufixo “-{suffix}” adicionado a cada nome. Os recursos existentes não são alterados.",
   "blueprints.previewMatchListLabel": "Já no seu workspace:",
   "blueprints.previewInvalid": "O arquivo de Blueprint tem erros",
+  "blueprints.fileWarnings": "O arquivo de Blueprint tem avisos",
   "blueprints.previewValid_one":
     "Arquivo de Blueprint analisado com sucesso — {count} recurso será alterado.",
   "blueprints.previewValid_many":

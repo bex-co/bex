@@ -1109,6 +1109,7 @@ type BlueprintPreview {
   found: Boolean
   manifest: String
   matchedResources: [BlueprintResourceRef!]
+  notices: [BlueprintNotice]
   reason: String
   resourceSuffix: String
   retryable: Boolean
@@ -1183,6 +1184,7 @@ type BlueprintSyncDetail {
   requiredManualEnvVars: [BlueprintManualEnvVar]
   startedAt: String
   state: String
+  warnings: [BlueprintNotice]
 }
 
 type BlueprintValidation {

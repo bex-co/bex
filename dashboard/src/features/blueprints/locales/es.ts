@@ -86,6 +86,7 @@ const esBlueprints: Record<string, string> = {
     "Este Blueprint coincide con recursos que ya existen en tu espacio de trabajo. Los recursos nuevos se crearán con el sufijo “-{suffix}” añadido a cada nombre. Los recursos existentes no se modifican.",
   "blueprints.previewMatchListLabel": "Ya están en tu espacio de trabajo:",
   "blueprints.previewInvalid": "El archivo Blueprint tiene errores",
+  "blueprints.fileWarnings": "El archivo Blueprint tiene advertencias",
   "blueprints.previewValid_one":
     "El archivo Blueprint se analizó correctamente: cambiará {count} recurso.",
   "blueprints.previewValid_many":

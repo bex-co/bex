@@ -58,6 +58,7 @@ function sync(state: string, overrides: Record<string, unknown> = {}) {
       { __typename: "BlueprintSyncActionState", state, message: "" },
     ],
     errors: [],
+    warnings: [],
     requiredManualEnvVars:
       state === "created"
         ? [
@@ -163,6 +164,32 @@ describe("useBlueprintSync", () => {
           ],
         },
       },
+    ]);
+  });
+
+  it("reads the plan's warnings apart from its errors", async () => {
+    const notice = (message: string, line: number) => ({
+      __typename: "BlueprintNotice",
+      message,
+      path: "services[0].plan",
+      line,
+      column: 5,
+    });
+    const data = sync("error", {
+      errors: [{ ...notice("requires a paid plan", 4), severity: "error" }],
+      warnings: [notice("does nothing here", 13)],
+    });
+    const link = new MockLink([
+      { request: syncQuery, result: { data: { blueprintSync: data } } },
+    ]);
+    const { result } = render(link, () => useBlueprintSync(ID, SYNC));
+    await waitFor(() => expect(result.current.sync?.id).toBe(SYNC));
+    const at = { code: "", path: "services[0].plan", column: 5 };
+    expect(result.current.sync!.errors).toEqual([
+      { ...at, error: "requires a paid plan", line: 4 },
+    ]);
+    expect(result.current.sync!.warnings).toEqual([
+      { ...at, error: "does nothing here", line: 13 },
     ]);
   });
 
@@ -483,12 +510,16 @@ describe("usePlanBlueprintSync", () => {
     query: PlanBlueprintSyncDocument,
     variables: { id: ID },
   };
-  const planned = (outcome: string, syncId: string | null) => ({
+  const planned = (
+    outcome: string,
+    syncId: string | null,
+    notices: object[] = [],
+  ) => ({
     data: {
       planBlueprintSync: {
         __typename: "BlueprintPlanResult",
         planningOutcome: outcome,
-        notices: [],
+        notices,
         sync: syncId
           ? { __typename: "BlueprintPlannedSync", id: syncId, state: "created" }
           : null,
@@ -502,7 +533,44 @@ describe("usePlanBlueprintSync", () => {
       planned("failed", "exe-failed"),
       { status: "planned", syncId: "exe-failed" },
     ],
-    [planned("no_changes", null), { status: "no_changes" }],
+    [
+      planned("no_changes", null, [
+        {
+          __typename: "BlueprintNotice",
+          message: '"prefix" does nothing here',
+          path: "services[1].envVars[0].fromService.prefix",
+          line: 13,
+          column: 11,
+        },
+        // One about the whole file has no place in it.
+        {
+          __typename: "BlueprintNotice",
+          message: "only the first 50 of 60 keys that do nothing are listed",
+          path: null,
+          line: null,
+          column: null,
+        },
+      ]),
+      {
+        status: "no_changes",
+        warnings: [
+          {
+            code: "",
+            error: '"prefix" does nothing here',
+            path: "services[1].envVars[0].fromService.prefix",
+            line: 13,
+            column: 11,
+          },
+          {
+            code: "",
+            error: "only the first 50 of 60 keys that do nothing are listed",
+            path: "",
+            line: 0,
+            column: 0,
+          },
+        ],
+      },
+    ],
     [
       {
         errors: [
