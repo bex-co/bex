@@ -6,7 +6,7 @@
 # `codex`, `cursor` and `pi` (w4/m743), bex's own ids `vscode` and `zed` for two
 # more agent clients (w4/m629), the confidential `bex-obs` Grafana client
 # (docs/ADR088-platform-observability-ui.md §3), the confidential
-# `bex-openstatus` client (self-hosted openstatus at openstatus.onbex.co), and
+# `bex-openstatus` client (self-hosted openstatus at openstatus.blockeden.xyz), and
 # the confidential `bex-forum` client (the blockeden forum's Discourse at
 # forum.blockeden.xyz). None is a tenant-created API key. Idempotent: re-running
 # resets every client to its intended grants without minting a public-client
@@ -46,8 +46,9 @@ OBS_CLIENT_ID=bex-obs
 # Byte-exact Grafana generic_oauth callback (ADR088 §3) — the single entry.
 OBS_REDIRECT_URI=https://obs.bex.co/login/generic_oauth
 OPENSTATUS_CLIENT_ID=bex-openstatus
-# Auth.js callback of openstatus's generic OIDC provider (id `oidc`).
-OPENSTATUS_REDIRECT_URI=https://openstatus.onbex.co/api/auth/callback/oidc
+# Auth.js callback of openstatus's generic OIDC provider (id `oidc`). An ops
+# tool's host is on a domain that serves no tenant content (ADR088 §2).
+OPENSTATUS_REDIRECT_URI=https://openstatus.blockeden.xyz/api/auth/callback/oidc
 FORUM_CLIENT_ID=bex-forum
 # Discourse's openid_connect callback on the forum's canonical host (its first
 # multisite host name), under the forum's /forum path.
@@ -343,7 +344,7 @@ provision_signin_client() {
 # Grafana at obs.bex.co (ADR088 §3).
 provision_signin_client "$OBS_CLIENT_ID" "bex observability (Grafana)" \
   "$OBS_REDIRECT_URI" BEX_OBS_OAUTH_CLIENT_SECRET "$obs_secret"
-# Self-hosted openstatus at openstatus.onbex.co.
+# Self-hosted openstatus at openstatus.blockeden.xyz (ADR088 §2).
 provision_signin_client "$OPENSTATUS_CLIENT_ID" "bex status (openstatus)" \
   "$OPENSTATUS_REDIRECT_URI" BEX_OPENSTATUS_OAUTH_CLIENT_SECRET "$openstatus_secret"
 # The blockeden forum (Discourse) at forum.blockeden.xyz/forum.

@@ -13,6 +13,9 @@ ForumClientTest pins the forum's `bex-forum`: a confidential, identity-only
 client on the forum's own host, which the dashboard stamps profile claims for,
 and which a run without its secret leaves out while it seeds the rest.
 
+OpsClientsTest keeps each ops client's callback off the domains that serve
+tenants' pages (docs/ADR088-platform-observability-ui.md §2).
+
 SecretsStayOffArgvTest runs it with a stub kubectl and a curl that records its
 argv, on the default path (a port-forward) and with HYDRA_ADMIN_URL: each
 client secret reaches Hydra in a request body on stdin, never in any argv.
@@ -34,6 +37,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "ops" / "auth-bootstrap-client.sh"
@@ -320,6 +324,25 @@ class ForumClientTest(unittest.TestCase):
         self.assertNotIn(("POST", "bex-forum"), fake.writes)
         for cid in ("bex-bootstrap", "bex-obs", "bex-openstatus", *AGENT_IDS):
             self.assertIn(cid, fake.clients)
+
+
+# Where tenants' pages are served: Apps' hosts, and sandboxes' public URLs.
+TENANT_DOMAINS = (".onbex.co", ".onbex.run")
+
+
+class OpsClientsTest(unittest.TestCase):
+    def test_no_ops_client_signs_in_on_a_domain_that_serves_tenants(self):
+        fake = FakeHydraAdmin()
+        self.addCleanup(fake.close)
+        result = run_bootstrap(fake)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ops_clients = registry(ROOT / "dashboard/deploy/deployment.yaml", "OAUTH_OPS_CLIENTS")
+        self.assertTrue(ops_clients, "OAUTH_OPS_CLIENTS lists no client")
+        for cid in sorted(ops_clients):
+            with self.subTest(client=cid):
+                self.assertIn(cid, fake.clients, "the script seeds no such client")
+                for uri in fake.clients[cid]["redirect_uris"]:
+                    self.assertFalse(f".{urlsplit(uri).hostname}".endswith(TENANT_DOMAINS), f"{uri} is on a tenant domain")
 
 
 # kubectl: a Running Hydra pod to find, and a port-forward that is up at once,

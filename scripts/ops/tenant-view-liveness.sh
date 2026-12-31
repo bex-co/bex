@@ -430,7 +430,7 @@ held_awake_check() {
   echo "      (${count} requests besides this probe's, longest gap ${longest}s, under the"
   echo "      ${IDLE_WINDOW}s idle window), so it never hibernated and woke: the events"
   echo "      stage could not run. This is not an events outage. Stop the caller (an"
-  echo "      uptime monitor such as OpenStatus at openstatus.onbex.co) from"
+  echo "      uptime monitor such as OpenStatus at openstatus.blockeden.xyz) from"
   echo "      requesting the canary host, or give it an interval over ${IDLE_WINDOW}s."
   exit 7
 }
