@@ -51,6 +51,18 @@ describe("isUnreachableWebhookDestination", () => {
     // The URL parser reads these numeric spellings as 127.0.0.1.
     "https://2130706433/x",
     "https://0x7f.1/x",
+    // A legacy spelling of a public address is refused outright, as
+    // netutil.UnsafeOriginHost refuses it: the URL parser folds it to the
+    // canonical public quad (8.8.8.8), but bex-api never reads the fold.
+    "https://134744072/x",
+    "https://0x08080808/x",
+    "https://8.8.2056/x",
+    // A numeric or hex final label makes the host a non-canonical IPv4
+    // spelling to bex-api (the URL parser refuses these outright).
+    "https://example.123/x",
+    "https://foo.0x1/x",
+    // A zoned IPv6 literal is link-scoped, never public.
+    "https://[fe80::1%25eth0]/x",
   ])("flags %s", (url) => {
     expect(isUnreachableWebhookDestination(url)).toBe(true);
   });

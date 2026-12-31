@@ -50,8 +50,33 @@ function v4ToNumber(parts: number[]): number {
 function parseV4(host: string): number[] | null {
   const parts = host.split(".");
   if (parts.length !== 4) return null;
-  const numbers = parts.map((part) => (/^\d{1,3}$/.test(part) ? +part : NaN));
+  // Canonical quads only, as net.ParseIP reads them: no leading zeros.
+  const numbers = parts.map((part) =>
+    /^(0|[1-9]\d{0,2})$/.test(part) ? +part : NaN,
+  );
   return numbers.every((n) => n >= 0 && n <= 255) ? numbers : null;
+}
+
+// Go's isNumericIPv4Label: all digits, or 0x plus zero or more hex digits.
+const NUMERIC_IPV4_LABEL = /^(?:\d+|0x[0-9a-f]*)$/i;
+
+// The host as typed, before the URL parser folds a legacy IPv4 spelling
+// (134744072, 0x08080808) to its canonical quad or refuses a numeric final
+// label outright (example.123): bex-api's guard judges the typed spelling
+// (netutil.UnsafeOriginHost), so this mirror must too. The authority ends at
+// the first path, query or fragment delimiter; userinfo ends at the last "@".
+function rawHost(value: string): string | null {
+  const authority =
+    /^[a-z][a-z0-9+.-]*:\/\/(.*)$/i
+      .exec(value.trim())?.[1]
+      ?.split(/[/?#\\]/)[0] ?? null;
+  if (authority === null || authority === "") return null;
+  const hostPort = authority.slice(authority.lastIndexOf("@") + 1);
+  if (hostPort.startsWith("[")) {
+    const close = hostPort.indexOf("]");
+    return close === -1 ? null : hostPort.slice(0, close + 1);
+  }
+  return hostPort.split(":", 1)[0];
 }
 
 function unsafeV4(parts: number[]): boolean {
@@ -119,6 +144,29 @@ function unsafeV6(groups: number[]): boolean {
 }
 
 export function isUnreachableWebhookDestination(value: string): boolean {
+  const raw = rawHost(value);
+  if (raw !== null) {
+    if (raw.startsWith("[")) {
+      const inner = raw.slice(1, -1);
+      // A zoned literal is interface-scoped, never public (Go's netip zone
+      // check); an unparseable one is not a public address either.
+      if (inner.includes("%")) return true;
+      const groups = parseV6(inner);
+      return groups === null || unsafeV6(groups);
+    }
+    const host = raw.toLowerCase().replace(/\.+$/, "");
+    if (host !== "") {
+      const v4 = parseV4(host);
+      if (v4) return unsafeV4(v4);
+      if (!host.includes(".")) return true;
+      if (NUMERIC_IPV4_LABEL.test(host.slice(host.lastIndexOf(".") + 1))) {
+        return true;
+      }
+      return LOCAL_SUFFIXES.some(
+        (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+      );
+    }
+  }
   let hostname: string;
   try {
     hostname = new URL(value.trim()).hostname;
