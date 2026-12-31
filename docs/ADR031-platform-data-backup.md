@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | **etcd** | App/Database/KeyValue CRs (user deployments) | CronJob `kube-system/etcd-backup` → `etcd-snapshots/` in `bex-tfstate` | 03:15 UTC daily | 7 snapshots (rolling) | `scripts/ops/restore-etcd.sh` → local throwaway etcd → sanitized CR manifests | 2026-08-04 (production decrypt + scripted extraction; CI key custody re-proven 2026-08-26 against the shared Tier-A recipient) |
 | **OpenBao** | All tenant env-var secrets | CronJob `secrets/openbao-backup` → `openbao-snapshots/` in `bex-tfstate` | 03:45 UTC daily | 7 snapshots (rolling) | `scripts/ops/restore-openbao.sh` → force-restore into a new isolated Raft target | 2026-08-26 (production encrypted-snapshot scripted restore, run `33007385050`) |
-| **paid KeyValue** | Tenant Valkey data for every non-Free managed Key Value | Operator-owned `kvbak-<id>` CronJob → `keyvalue/<id>/<RFC3339-UTC>.rdb.gz` in `bex-tfstate` | One stable per-id slot from 03:20–03:39 UTC daily | 7 snapshots (rolling) | `scripts/ops/restore-keyvalue.sh` → fresh PVC, AOF-safe seed/rewrite/restart | 2026-09-01 (production scheduled encrypted-snapshot scripted restore, run `33467191581`) |
+| **paid KeyValue** | Tenant Valkey data for every non-Free managed Key Value | Operator-owned `kvbak-<id>` CronJob → `keyvalue/<id>/<RFC3339-UTC>.rdb.gz` in `bex-tfstate` | One stable per-id slot from 03:20–03:39 UTC daily | 7 snapshots (rolling) | `scripts/ops/restore-keyvalue.sh` → fresh PVC, AOF-safe seed/rewrite/restart | 2026-12-31 (production scheduled encrypted-snapshot scripted restore; [drill](#paid-keyvalue-restore-with-the-stores-own-reader--2026-12-31-production)) |
 | **tenant Postgres** | Tenant-managed relational data | Barman Cloud plugin → ObjectStore `default/bex-tenant-postgres`, one `serverName` per Database/major + continuous WAL | Daily base backup per backed-up Database; WAL continuous | 30 days of base backups + WAL | `scripts/ops/restore-postgres.sh` → cloned ObjectStore contract and new recovery Cluster | 2026-07-31 (production scripted restore, PostgreSQL 16, w7/m69) |
 | **tenant disks** | Persistent service disks ([ADR082](ADR082-persistent-disks.md), paid plans) | Operator-owned `dskbak-<app>` CronJob (one per disk): file-level, encrypted snapshot to the disk-snapshot object store (`scripts/disk-snapshot-secret.sh`) | One stable per-App slot 02:00–02:59 UTC daily | 7 snapshots (`diskBackupRetention`) | `POST /v1/disks/{id}/snapshots/restore` → restore Job wipes and extracts into the volume | never drilled as a store (ADR082 D5 verified the mechanism) |
 | **bex-db** | Workspaces, members, audit log, usage, API keys, deploy history | Barman Cloud plugin → ObjectStore `bex-system/bex-db` → `bex-db/` in `bex-tfstate` + continuous WAL | 04:00 UTC daily (full base backup via plugin `ScheduledBackup`); WAL archiving is continuous | 7 days of base backups + WAL (ObjectStore retention) | `scripts/ops/restore-postgres.sh` → new recovery Cluster | 2026-08-25 (production scripted restore, verification drill) |
@@ -295,6 +295,16 @@ The first Key Value restore since the 2026-12-18 rebuild, and the first that rea
 - **Result.** The snapshot was decrypted and checksum-validated, and the marker read back with AOF off and again after the AOF rewrite and restart. That took 65 seconds. `restore-kv-20261230` was deleted, and the source stayed `Ready`.
 - **Every reader works.** `scripts/backup-s3-credentials.sh verify` passed for `etcd`, `openbao`, `keyvalue`, `bex-db`, `auth-dbs`, `prometheus` and `loki` the same day, writer and reader: 19 checks each.
 
+### Metrics store restore from production's bucket — 2026-12-31 (w7/m1096)
+
+`restore-prometheus.sh` put production's blocks into an empty directory on an operator's machine, with the store's reader and `AGE_BACKUP_PRIVATE_KEY`. Production's Prometheus image (v3.13.5) then started on that directory with no scrape target.
+
+- **Restore.** 16 blocks, none failed, in 12 minutes 35 seconds over that machine's own connection: 14 GB on disk. The bucket's 17th object ended more than 30 days before, so the script left it out. The server was ready 5 seconds after it started, with 16 blocks loaded.
+- **How far back.** `prometheus_tsdb_lowest_timestamp_seconds` was 1796061600 (2026-11-30T18:00:00Z), the oldest block's `minTime` to the second, and the same as production's.
+- **Same samples.** At 12 moments from 2026-11-30 to 2026-12-30, `count(container_cpu_usage_seconds_total)` and `sum(container_memory_working_set_bytes)` answered the same in both. So did a count of every series at one of them, 120,409.
+
+The directory was deleted afterwards: it holds every workspace's metrics.
+
 ### Log store restore from production's bucket — 2026-12-31
 
 `restore-loki.sh` put production's backup into an empty directory on an operator's machine, with the store's reader and `AGE_BACKUP_PRIVATE_KEY`. Production's Loki image (3.6.7) and configuration then started on that directory, with retention off, and answered beside production's own.
@@ -514,6 +524,7 @@ Repeat this verifier on the tenant-Postgres cadence below and after changing Dat
 | paid KeyValue | 2026-12-31 | Annually or after Valkey major/image, snapshot-job, or restore-script changes | Scheduled encrypted snapshot restored with AOF off, rewritten/restarted with AOF on, verified, and torn down |
 | tenant Postgres | 2026-09-05 | Annually or after CNPG/plugin, recovery projection, backup RBAC, or restore-script changes | [Managed Database exact-marker recovery passed twice](drills/2026-09-05-managed-postgres-recovery.md), including provisioning and cleanup |
 | log store | 2026-12-31 | Annually or after a Loki major, schema, backup-job, or restore-script change | Production's backup restored into a throwaway Loki, which answered the same lines as production |
+| metrics store | 2026-12-31 | Annually or after a Prometheus major, backup-job, or restore-script change | Production's blocks restored into a throwaway server, which answered the same samples as production |
 | bex-db/auth DBs | 2026-08-25 | Annually or after a CNPG/plugin major, backup-transport, or restore-script change | Fresh production archives recovered through the generic driver |
 
 Once [ADR050](ADR050-encrypted-platform-backups.md) encryption/credential-scoping is enabled, every Tier A (etcd/OpenBao/KeyValue) re-drill must prove **decrypt-then-restore** (not just restore), and every store's re-drill must run against its **write-only writer credential** for the backup and its **read-only reader credential** for the restore — enabling either is itself a re-drill trigger.

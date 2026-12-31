@@ -1,6 +1,6 @@
 # w7 · m1096 — A cluster rebuild keeps the metrics history every plan reads
 
-**Worker:** worker7 **Goal:** the metrics store is a platform store with a backup, like etcd, OpenBao and the databases. Prometheus's closed blocks are copied to object storage on a schedule and kept for at least 30 days. A new cluster gets them back with a script that has been run once, so a Scale workspace reads back its 30 days and a Pro workspace its 14 after a rebuild, as on Render. First, the blocks the 2026-12-18 rebuild left on the old cluster's volume are copied back, while they can still fill today's window. **Status:** todo (t001, t002, t003, t005, t008 and t009 done). t004's gate cleared on 2026-12-30 ([t004](t004.md#unblocked-2026-12-30-the-keys-exist-and-the-schedule-runs)); t006, t007 and t010 follow it.
+**Worker:** worker7 **Goal:** the metrics store is a platform store with a backup, like etcd, OpenBao and the databases. Prometheus's closed blocks are copied to object storage on a schedule and kept for at least 30 days. A new cluster gets them back with a script that has been run once, so a Scale workspace reads back its 30 days and a Pro workspace its 14 after a rebuild, as on Render. First, the blocks the 2026-12-18 rebuild left on the old cluster's volume are copied back, while they can still fill today's window. **Status:** todo (t001 to t006, t008 and t009 done, t004 and t006 on 2026-12-31). t007 and t010 are left.
 
 ## Tasks (in order)
 
@@ -9,9 +9,9 @@
 | t001 | [Copy the old cluster's blocks back into production Prometheus](done/t001.md) — **DONE** | 1h30m | — |
 | t002 | [A CronJob copies Prometheus's closed blocks to object storage](done/t002.md) — **DONE** | 2h | — |
 | t003 | [A metrics backup that stops running alerts](done/t003.md) — **DONE** | 40m | t002 |
-| [t004](t004.md) | Production runs the backup | 45m | t002, t003 |
+| t004 | [Production runs the backup](done/t004.md) — **DONE** | 45m | t002, t003 |
 | t005 | [`scripts/ops/restore-prometheus.sh` puts the blocks back in a server's data directory](done/t005.md) — **DONE** | 1h15m | t002 |
-| [t006](t006.md) | Run the restore once into a throwaway server | 45m | t004, t005 |
+| t006 | [Run the restore once into a throwaway server](done/t006.md) — **DONE** | 45m | t004, t005 |
 | [t007](t007.md) | The backup policy and the runbooks name the metrics store | 45m | t006 |
 | t008 | [Simplify](done/t008.md) — **DONE** | 20m | t002, t003, t005 |
 | t009 | [Test coverage](done/t009.md) — **DONE** | 40m | t002, t003, t005 |
