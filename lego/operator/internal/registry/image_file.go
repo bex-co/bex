@@ -132,7 +132,7 @@ func getBlob(ctx context.Context, client *http.Client, target string) (*http.Res
 		_ = resp.Body.Close()
 		challenge, ok := exchangesForBearer("", resp.Header)
 		if resp.StatusCode != http.StatusUnauthorized || bearer != "" || !ok {
-			return nil, statusFailure("image layer request", resp.StatusCode, resp.Header)
+			return nil, StatusFailure("image layer request", resp.StatusCode, resp.Header)
 		}
 		if bearer, err = bearerToken(ctx, client, challenge, ""); err != nil {
 			return nil, err

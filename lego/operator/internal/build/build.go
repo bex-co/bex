@@ -104,6 +104,11 @@ const (
 	ExitTenantError = 90
 	// ExitTransient is a failure a retry might fix (network, registry 5xx, DNS).
 	ExitTransient = 91
+	// ExitWaited is the platform's failure of an attempt that waited out a
+	// registry's rate limit (registrywait.go): the wait ended without an answer,
+	// or a later phase failed with what is otherwise ExitTransient. podFailurePolicy
+	// fails the Job at once, as the next attempt could wait as long again.
+	ExitWaited = 93
 )
 
 // exitKilled is a phase's exit when the kernel killed it with SIGKILL
@@ -189,14 +194,13 @@ bex_run() {
   } 2>/dev/null > "$bex_message" || :
   if [ "$bex_rc" = missing ]; then
     echo "bex: phase exit status unavailable; treating as retryable" >&2
+  elif ! grep -v '^#[0-9][0-9]* ' "$bex_log" 2>/dev/null | grep -qiE %s; then
     exit %d
   fi
-  if grep -v '^#[0-9][0-9]* ' "$bex_log" 2>/dev/null | grep -qiE %s; then
-    exit %d
-  fi
+  [ ! -e %s ] || exit %d
   exit %d
 }
-`, classifyBufferBytes, terminationMessageBytes, phaseExitMarker, ExitTransient, shellSingleQuote(transientLogPattern), ExitTransient, ExitTenantError)
+`, classifyBufferBytes, terminationMessageBytes, phaseExitMarker, shellSingleQuote(transientLogPattern), ExitTenantError, RegistryWaitFile, ExitWaited, ExitTransient)
 
 // phaseExitMarker opens the termination message of a phase whose command's
 // exit bex replaced with a class (classifyPrelude, bex_fail): `bex-exit <n>`
@@ -562,6 +566,13 @@ bex_display() {
       said = now()
       next
     }
+    # The solve starts over, with steps numbered afresh (waitingSolve).
+    /^` + registryWaitLinePrefix + `/ {
+      print
+      fflush()
+      split("", part); split("", vseen); split("", vstep); split("", vdone); split("", vpull); split("", vunpack)
+      next
+    }
     /^(error|ERROR): / {
       if (!failed && !uploading) {
         pip_versions()
@@ -722,7 +733,8 @@ const skopeoQuiet = `bex_skopeo() {
 // layer cache's export runs after the push and counts in neither (w22/m1174),
 // unless BuildKit runs whole before the push (buildkitBesidePush).
 // Render's upload lines and verdict are in its runtime forms (w32/m576); bex's
-// own failure line is plain.
+// own failure line is plain. A push keeps its own exit, which the Job retries,
+// but after a build that waited for a registry (ExitWaited).
 var nativePushNarration = skopeoQuiet + awaitImage + `bex_now() { ` + monotonicNowCommand + `; }
 bex_started=$(cat ` + uploadStartedFile + ` 2>/dev/null)
 bex_stamped=
@@ -732,7 +744,11 @@ else
   ` + shellLine(renderlog.BuildRuntime, "Uploading build...") + `
   bex_started=$(bex_now)
 fi
-bex_skopeo "$@" >/dev/null || { bex_failed=$?; echo '==> Uploading build failed'; exit $bex_failed; }
+bex_skopeo "$@" >/dev/null || {
+  bex_failed=$?; echo '==> Uploading build failed'
+  [ ! -e ` + RegistryWaitFile + ` ] || bex_failed=` + strconv.Itoa(ExitWaited) + `
+  exit $bex_failed
+}
 bex_comp=
 [ -z "$bex_stamped" ] || bex_comp=$(cat ` + uploadCompressionFile + ` 2>/dev/null)
 bex_summary=$(LC_ALL=C awk -v start="$bex_started" -v end="$(bex_now)" -v comp="$bex_comp" 'BEGIN {
@@ -1506,7 +1522,7 @@ func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image str
 		obs := failureDetail(o, pods)
 		obs.Phase, obs.Message = PhaseFailed, execution.JobFailureMessage(cur, "unknown build failure")
 		obs.StartedAt, obs.FinishedAt, obs.RunSeconds = start, finish, windowSeconds(start, finish)
-		obs.Fault = faultFromJob(execution.JobFailedReason(cur))
+		obs.Fault = cmp.Or(obs.Fault, faultFromJob(execution.JobFailedReason(cur)))
 		if obs.Fault == FaultTenant && failedAfterTheImage(pods) {
 			// The push beside the phase that failed after the image was
 			// built failed too, on its own: not a tenant-classified failure.
@@ -1681,8 +1697,10 @@ const (
 // captureFailureTail arranges, which nothing read before w6/m123 — and, for
 // the buildkit phase, whether it ran out of its memory (buildkitOutOfMemory,
 // w33/m590) or, in a native build, failed fetching a toolchain bex supplies
-// (platformFetchFailure). It fills FailedStep, Tail, PlatformFetch, OOMKilled,
-// MemoryLimit and ExitCode (failureExit). Best-effort by design: a reaped pod
+// (platformFetchFailure). The resolve phase reports an image Docker Hub would
+// not let it read the same way. It fills FailedStep, Tail, PlatformFetch,
+// OOMKilled, MemoryLimit and ExitCode (failureExit), and Fault where the
+// phase's exit says more than the Job's reason (ExitWaited). Best-effort by design: a reaped pod
 // (Job TTL, a gone node) or a List error leaves them empty, and the caller's
 // message must stand without them. When backoff spent a second attempt, the most recently
 // finished failed container wins, among those that decide an attempt
@@ -1706,6 +1724,12 @@ func failureDetail(o Options, pods []corev1.Pod) Observation {
 			msg, failed := nativeCommandFailure(said)
 			detail.Tail = execution.FailureTail(buildkitFailureSummary(msg))
 			detail.ExitCode = failureExit(cs.Name, t, failed, ran)
+			if t.ExitCode == ExitWaited {
+				detail.Fault = FaultInfra // the Job failed on the tenant rule (buildPodFailurePolicy)
+			}
+			if what, limited := rateLimitedRead(said); limited && cs.Name == nativeResolveContainer {
+				detail.PlatformFetch = &PlatformFetch{Tool: what + " image", Host: dockerHubHost, Status: rateLimitedStatus}
+			}
 			if cs.Name != buildkitPhase {
 				continue
 			}
@@ -1774,7 +1798,7 @@ func failureExit(name string, t *corev1.ContainerStateTerminated, step string, r
 		}
 	}
 	switch t.ExitCode {
-	case ExitTenantError, ExitTransient:
+	case ExitTenantError, ExitTransient, ExitWaited:
 		return ran
 	case 0, exitImageNotBuilt:
 		return nil
@@ -3021,6 +3045,8 @@ fi
 //     and what a future move to interruptible capacity depends on.
 //   - ExitTenantError => FailJob. Deterministic tenant input; a second attempt
 //     cannot succeed and would hold a 7 GiB node-exclusive slot to prove it.
+//   - ExitWaited => FailJob (w8-routine/m1004). The attempt has waited out a
+//     registry's rate limit, and the next could wait as long again.
 //   - an OOM kill of the buildkit phase (exit 137) => FailJob (w33/m590). The
 //     phase runs the tenant's Dockerfile or build command under the build's
 //     8 GB limit, Render's Starter pipeline, and a build that ran out of it
@@ -3087,7 +3113,7 @@ func clonePodFailurePolicy() *batchv1.PodFailurePolicy {
 				Action: batchv1.PodFailurePolicyActionFailJob,
 				OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
 					Operator: batchv1.PodFailurePolicyOnExitCodesOpIn,
-					Values:   []int32{ExitTenantError},
+					Values:   []int32{ExitTenantError, ExitWaited},
 				},
 			},
 		},

@@ -161,9 +161,9 @@ func (b answerBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// statusFailure classifies a non-200 registry answer: 429 and 5xx are
+// StatusFailure classifies a non-200 registry answer: 429 and 5xx are
 // transient, anything else is the registry's definitive refusal.
-func statusFailure(what string, status int, header http.Header) error {
+func StatusFailure(what string, status int, header http.Header) error {
 	err := fmt.Errorf("%s returned status %d", what, status)
 	if status != http.StatusTooManyRequests && status < 500 {
 		return &RefusedError{Status: status, err: err}
@@ -460,7 +460,7 @@ func bearerToken(ctx context.Context, client *http.Client, params map[string]str
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", statusFailure("registry token request", resp.StatusCode, resp.Header)
+		return "", StatusFailure("registry token request", resp.StatusCode, resp.Header)
 	}
 	data, err := boundedhttp.ReadAll(answerBody{resp.Body})
 	if err != nil {
@@ -554,7 +554,7 @@ func newRepoSession(httpClient *http.Client, base, authorization string) *repoSe
 }
 
 // do sends method to the repository's path and returns a 200's body; any other
-// answer is statusFailure's.
+// answer is StatusFailure's.
 //
 // A registry may answer with a Bearer challenge: an anonymous read (w4/m243)
 // fetches a token without credentials, a Basic-credentialed read (w6/095)
@@ -583,7 +583,7 @@ func (s *repoSession) do(ctx context.Context, method, path string) ([]byte, erro
 				continue
 			}
 		}
-		return nil, statusFailure("image metadata request", status, header)
+		return nil, StatusFailure("image metadata request", status, header)
 	}
 }
 
@@ -610,7 +610,7 @@ func (s *repoSession) doStream(ctx context.Context, method, path string) (*http.
 				continue
 			}
 		}
-		return nil, statusFailure("image layer request", status, header)
+		return nil, StatusFailure("image layer request", status, header)
 	}
 }
 

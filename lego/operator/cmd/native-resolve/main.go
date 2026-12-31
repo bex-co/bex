@@ -44,6 +44,11 @@ limitations under the License.
 // With BEX_NATIVE_QUIET_DEFAULT_NODE=1 it
 // omits the unpinned default Node.js version and docs lines, matching Render's
 // no-build static site logs (w6/231).
+//
+// When Docker Hub rate-limits it, it waits and says so at once
+// (build.RegistryWaitBound), leaving the wait's end in build.RegistryWaitFile
+// for the buildkit phase. It exits build.ExitWaited when the wait ends without
+// the answer, so that the Job does not start it again.
 package main
 
 import (
@@ -53,19 +58,27 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
 )
 
 func main() {
+	// The phase is its container's PID 1. A canceled deploy's SIGTERM ends its
+	// wait for a registry at once.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	exact := build.NewDockerHubResolver()
+	exact.WaitAsOneBuild(build.RegistryWaitFile, os.Stdout)
 	created, _ := time.Parse(time.RFC3339, os.Getenv(build.NativeServiceCreatedEnv))
 	projectDir := cmp.Or(os.Getenv(build.NativeProjectDirEnv), build.NativeWorkdir)
 	quietDefaultNode := os.Getenv(build.NativeQuietDefaultNodeEnv) == "1"
 	var narration, pip strings.Builder
 	packed := packSource(os.Getenv(build.NativeSourceEnv), build.NativeSourceArchive)
-	code := run(created, time.Now(), os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
+	code := run(ctx, exact, created, time.Now(), os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
 		"/native/render-env", "/native/Dockerfile", os.Getenv(build.NativeBuildCommandEnv), quietDefaultNode,
 		&narration, &pip, os.Stderr)
 	// Last, on the Dockerfile the resolver rewrote.
@@ -95,21 +108,22 @@ func packSource(dir, archive string) <-chan error {
 	return done
 }
 
-// exactImages resolves a service's exact pinned version to an official image
-// (w8/175); tests replace it so no unit test reaches the registry.
-var exactImages build.ExactImageResolver = build.NewDockerHubResolver()
-
 // run writes the narration to stdout, and a static site's Python, Poetry and
-// uv lines to pip (build.NarrateNativeChoices).
-func run(created, now time.Time, runtime, sourceDir, projectDir, bundle, dockerfile, buildCommand string,
+// uv lines to pip (build.NarrateNativeChoices). exact resolves a service's
+// exact pinned version to an official image (w8/175).
+func run(ctx context.Context, exact build.ExactImageResolver, created, now time.Time, runtime, sourceDir, projectDir, bundle, dockerfile, buildCommand string,
 	quietDefaultNode bool, stdout, pip, stderr io.Writer) int {
-	choices, err := build.ResolveNativeBuildExact(context.Background(), exactImages, created, runtime,
+	choices, err := build.ResolveNativeBuildExact(ctx, exact, created, runtime,
 		bundle, dockerfile, sourceDir, buildCommand)
 	var unsupported *build.UnsupportedVersionError
+	var limited *build.RateLimitedError
 	switch {
 	case errors.As(err, &unsupported):
 		_, _ = fmt.Fprintln(stderr, unsupported.Error())
 		return build.ExitTenantError
+	case errors.As(err, &limited):
+		_, _ = fmt.Fprintln(stderr, "==> "+limited.Error())
+		return build.ExitWaited
 	case err != nil:
 		_, _ = fmt.Fprintf(stderr, "native-resolve: %v\n", err)
 		return 1

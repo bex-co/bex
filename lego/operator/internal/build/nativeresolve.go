@@ -777,6 +777,7 @@ func nativeVersionResolver(o Options) corev1.Container {
 	mounts := []corev1.VolumeMount{
 		{Name: "native-build", MountPath: "/native"},
 		{Name: sourceVolume, MountPath: sourceMount, ReadOnly: true},
+		{Name: "output", MountPath: outputMount}, // RegistryWaitFile
 	}
 	if o.xdgCache() && !o.SkipCacheImport {
 		env = append(env, corev1.EnvVar{Name: NativeCacheTransferEnv, Value: xdgTransfer})
@@ -878,13 +879,14 @@ func pinExactVersion(ctx context.Context, exact ExactImageResolver, choice Nativ
 	}
 	digest, found, err := exact.ResolveTag(ctx, repo, tag)
 	if err == nil && !found {
-		if donor, ok := olderVariantImage(ctx, exact, repo, tag); ok {
+		var donor string
+		if donor, err = olderVariantImage(ctx, exact, repo, tag); donor != "" {
 			return withOlderVariant(choice, repo, tag, donor)
 		}
 	}
 	switch {
 	case err != nil:
-		choice.note = fmt.Sprintf("==> Could not look up %s:%s (%v); using the reviewed %s %s image", repo, tag, err, choice.Label, choice.Line)
+		choice.note = fmt.Sprintf("==> %s; using the reviewed %s %s image", lookupFailure("Could not look up "+repo+":"+tag, err), choice.Label, choice.Line)
 	case !found:
 		choice.note = fmt.Sprintf("==> No official image %s:%s; using the reviewed %s %s image", repo, tag, choice.Label, choice.Line)
 	default:
@@ -892,6 +894,14 @@ func pinExactVersion(ctx context.Context, exact ExactImageResolver, choice Nativ
 		choice.Line = choice.Exact
 	}
 	return choice
+}
+
+// lookupFailure says in the build log why a lookup gave no answer.
+func lookupFailure(what string, err error) string {
+	if limited, ok := errors.AsType[*RateLimitedError](err); ok {
+		return limited.Error()
+	}
+	return fmt.Sprintf("%s (%v)", what, err)
 }
 
 // withOlderVariant installs choice's exact release from donor, its official
@@ -1022,7 +1032,8 @@ func pinRangeRelease(ctx context.Context, exact ExactImageResolver, choice Nativ
 	}
 	tags, err := exact.ListTags(ctx, repo, choice.Line+".")
 	if err != nil {
-		choice.note = fmt.Sprintf("==> Could not list %s releases for %s (%v); using the reviewed %s %s image (%s)", repo, choice.rangeRequest, err, choice.Label, choice.Line, reviewed)
+		choice.note = fmt.Sprintf("==> %s; using the reviewed %s %s image (%s)",
+			lookupFailure(fmt.Sprintf("Could not list %s releases for %s", repo, choice.rangeRequest), err), choice.Label, choice.Line, reviewed)
 		return choice
 	}
 	best := newestTagRelease(tags, suffix, constraint)
@@ -1120,18 +1131,23 @@ func olderVariants(repo string) []string {
 }
 
 // olderVariantImage is the digest-pinned official image of a release whose
-// bookworm tag does not exist, in the newest older Debian variant that has it.
-func olderVariantImage(ctx context.Context, exact ExactImageResolver, repo, tag string) (string, bool) {
+// bookworm tag does not exist, in the newest older Debian variant that has it,
+// or "" when none does. A variant that could not be looked up is an error only
+// when no other has the release.
+func olderVariantImage(ctx context.Context, exact ExactImageResolver, repo, tag string) (string, error) {
 	release, ok := strings.CutSuffix(tag, "-bookworm")
 	if !ok {
-		return "", false
+		return "", nil
 	}
+	var failed error
 	for _, variant := range olderVariants(repo) {
-		if digest, found, err := exact.ResolveTag(ctx, repo, release+variant); err == nil && found {
-			return repo + ":" + release + variant + "@" + digest, true
+		digest, found, err := exact.ResolveTag(ctx, repo, release+variant)
+		if err == nil && found {
+			return repo + ":" + release + variant + "@" + digest, nil
 		}
+		failed = cmp.Or(failed, err)
 	}
-	return "", false
+	return "", failed
 }
 
 // nativeNodeDonorLines copies an exact Node release's binary, global

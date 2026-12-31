@@ -113,7 +113,7 @@ func (m *manifestRequester) do(method, path, contentType string, body []byte) (r
 }
 
 // copyStatusError classifies a non-2xx answer to a copy or tag request the
-// way statusFailure classifies a metadata read's: 429 and 5xx are transient
+// way StatusFailure classifies a metadata read's: 429 and 5xx are transient
 // (a later request may repeat a different answer, so the deploy waits),
 // anything else is the registry's definitive refusal (it fails fast). err
 // carries the request-specific message.

@@ -101,6 +101,9 @@ type DockerHubResolver struct {
 	HubURL      string // Hub API base, for tag listings; defaults to Docker Hub's
 	NodeDistURL string // official Node source metadata; tests may use a local server
 
+	// wait is how the reads wait out Docker Hub's rate limit (registryWait).
+	wait registryWait
+
 	metadataMu    sync.Mutex
 	metadataCache map[dockerHubMetadataKey]dockerHubMetadata
 }
@@ -169,6 +172,12 @@ func NewDockerHubResolver() *DockerHubResolver {
 	}
 }
 
+// WaitAsOneBuild has the resolver say in log when its wait for Docker Hub
+// begins, and leave in file when it ends, for the build's later phases.
+func (d *DockerHubResolver) WaitAsOneBuild(file string, log io.Writer) {
+	d.wait.file, d.wait.say = file, log
+}
+
 const maxTokenBytes = 64 << 10
 
 // ResolveTag implements ExactImageResolver. It asks Docker Hub only for a tag
@@ -180,6 +189,16 @@ func (d *DockerHubResolver) ResolveTag(ctx context.Context, repo, tag string) (s
 	if digest := shippedDigest(repo, tag); digest != "" {
 		return digest, true, nil
 	}
+	digest, found := "", false
+	err := d.wait.read(ctx, repo+":"+tag, func() (err error) {
+		digest, found, err = d.tagDigest(ctx, repo, tag)
+		return err
+	})
+	return digest, found, err
+}
+
+// tagDigest asks the registry once for the digest repo:tag has now.
+func (d *DockerHubResolver) tagDigest(ctx context.Context, repo, tag string) (string, bool, error) {
 	token, err := d.token(ctx, repo)
 	if err != nil {
 		return "", false, err
@@ -193,7 +212,7 @@ func (d *DockerHubResolver) ResolveTag(ctx context.Context, repo, tag string) (s
 	req.Header.Set("Accept", "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json")
 	resp, err := d.Client.Do(req)
 	if err != nil {
-		return "", false, err
+		return "", false, registry.NewTransientError(err, 0)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
@@ -209,7 +228,7 @@ func (d *DockerHubResolver) ResolveTag(ctx context.Context, repo, tag string) (s
 	case http.StatusNotFound:
 		return "", false, nil
 	default:
-		return "", false, fmt.Errorf("registry answered %d", resp.StatusCode)
+		return "", false, registry.StatusFailure("the registry", resp.StatusCode, resp.Header)
 	}
 }
 
@@ -224,13 +243,6 @@ const schema1MediaType = "application/vnd.docker.distribution.manifest.v1+"
 // errV1Manifest is ResolveTag's answer for a tag whose only manifest is in
 // Docker's retired v1 format: the image exists, but no build can pull it.
 var errV1Manifest = errors.New("the image is in Docker's retired v1 manifest format, which the builder cannot pull")
-
-// imageMetadataAttempts bounds ImageMetadata's reads of one image;
-// imageMetadataRetryPause is the pause before the second, doubled before the
-// third. A var so tests need not wait.
-const imageMetadataAttempts = 3
-
-var imageMetadataRetryPause = 2 * time.Second
 
 // ImageMetadata implements ExactImageResolver. It asks Docker Hub only for an
 // image the binary does not know (shippedImage).
@@ -261,21 +273,10 @@ func (d *DockerHubResolver) ImageMetadata(ctx context.Context, image string) (en
 		}
 		return slices.Clone(cached.env), slices.Clone(cached.history), nil
 	}
-	// A failed request, rate limit or 5xx from Docker Hub is retried twice
-	// with a short pause: one slow read must not fail the build that needs
-	// it. A registry refusal (404, 401) fails at once.
-	for attempt := 1; ; attempt++ {
+	err = d.wait.read(ctx, ref, func() (err error) {
 		env, history, err = registry.ReadImageRuntimeMetadata(ctx, d.Client, endpoint, repoPath(repo), digest, "")
-		var transient *registry.TransientError
-		if err == nil || attempt == imageMetadataAttempts || !errors.As(err, &transient) || ctx.Err() != nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return nil, nil, ctx.Err()
-		case <-time.After(time.Duration(attempt) * imageMetadataRetryPause):
-		}
-	}
+		return err
+	})
 	if err == nil && len(env) == 0 {
 		return nil, nil, fmt.Errorf("pinned runtime image %s has no environment", image)
 	}
@@ -321,7 +322,12 @@ func (d *DockerHubResolver) ListTags(ctx context.Context, repo, prefix string) (
 	var tags []string
 	for page := 1; page <= maxTagPages; page++ {
 		q := url.Values{"name": {prefix}, "page_size": {strconv.Itoa(tagPageSize)}, "page": {strconv.Itoa(page)}}
-		names, more, err := d.tagPage(ctx, fmt.Sprintf("%s/v2/repositories/%s/tags?%s", d.HubURL, path, q.Encode()))
+		var names []string
+		var more bool
+		err := d.wait.read(ctx, "the tags of "+repo, func() (err error) {
+			names, more, err = d.tagPage(ctx, fmt.Sprintf("%s/v2/repositories/%s/tags?%s", d.HubURL, path, q.Encode()))
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -345,11 +351,11 @@ func (d *DockerHubResolver) tagPage(ctx context.Context, u string) (names []stri
 	}
 	resp, err := d.Client.Do(req)
 	if err != nil {
-		return nil, false, err
+		return nil, false, registry.NewTransientError(err, 0)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("tag listing answered %d for %s", resp.StatusCode, u)
+		return nil, false, registry.StatusFailure("the tag listing "+u, resp.StatusCode, resp.Header)
 	}
 	var body struct {
 		Next    *string `json:"next"`
@@ -374,11 +380,11 @@ func (d *DockerHubResolver) token(ctx context.Context, repo string) (string, err
 	}
 	resp, err := d.Client.Do(req)
 	if err != nil {
-		return "", err
+		return "", registry.NewTransientError(err, 0)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("registry token endpoint answered %d", resp.StatusCode)
+		return "", registry.StatusFailure("the registry token endpoint", resp.StatusCode, resp.Header)
 	}
 	var body struct {
 		Token string `json:"token"`

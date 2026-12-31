@@ -426,10 +426,11 @@ func TestExactErlangCandidatesComeFromTheOfficialRepository(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			resolver := &DockerHubResolver{Client: server.Client(), AuthURL: server.URL + "/token", RegistryURL: server.URL, HubURL: server.URL}
+			resolver.wait.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 			choice, err := pinErlangVersion(t.Context(), resolver, NativeChoice{Exact: "1.18.5", erlang: "28.0", Source: "ERLANG_VERSION=28.0"})
 			if failed != "" {
 				var unsupported *UnsupportedVersionError
-				if err == nil || errors.As(err, &unsupported) || !strings.Contains(err.Error(), "tag listing answered 503") || choice.Image != "" || len(heads) != 0 {
+				if err == nil || errors.As(err, &unsupported) || !strings.Contains(err.Error(), "returned status 503") || choice.Image != "" || len(heads) != 0 {
 					t.Fatalf("a failed listing did not remain a lookup failure: choice=%+v err=%v", choice, err)
 				}
 				return

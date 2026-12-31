@@ -113,6 +113,12 @@ func buildFailureMessage(v buildFaultView, obs build.Observation) string {
 // (w8/m148): a tenant reading "digest mismatch sha256:…" blames their own
 // build, and the remedy is a retry, not a code change.
 func platformFetchMessage(f build.PlatformFetch) string {
+	if f.RateLimited() {
+		// Another deploy now would be refused too, and spend more of the limit.
+		return fmt.Sprintf("Docker Hub limits how many images bex may download, and bex could not get its %s (HTTP %s from %s) in the %d minutes a build waits; "+
+			"this is a platform problem, not a problem with your code — wait an hour before you deploy again, and contact support if it keeps happening",
+			f.Tool, f.Status, f.Host, int(build.RegistryWaitBound.Minutes()))
+	}
 	var how string
 	switch {
 	case f.Status != "" && f.Host != "":

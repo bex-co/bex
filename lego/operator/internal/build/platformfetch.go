@@ -49,6 +49,19 @@ var (
 	fetchStatus = regexp.MustCompile(`invalid response status ([0-9]{3})|: ([45][0-9]{2}) [A-Z][A-Za-z]+(?: [A-Z][A-Za-z]+)*`)
 )
 
+const (
+	// dockerHubHost is the host PlatformFetch names for an image of Docker Hub's.
+	dockerHubHost = "docker.io"
+	// rateLimitedStatus is http.StatusTooManyRequests as PlatformFetch has it.
+	rateLimitedStatus = "429"
+)
+
+// RateLimited reports whether Docker Hub's limit on anonymous pulls is what
+// stopped the fetch, after the build waited for it to lift (registrywait.go).
+func (f PlatformFetch) RateLimited() bool {
+	return f.Host == dockerHubHost && f.Status == rateLimitedStatus
+}
+
 // platformToolNames names what a fetched stage, file or image supplies, where
 // the default "<name> toolchain" would not read right.
 var platformToolNames = map[string]string{
@@ -133,7 +146,7 @@ func imageSource(ref string) (host, name string) {
 	if slash := strings.LastIndexByte(ref, '/'); strings.LastIndexByte(ref, ':') > slash {
 		ref = ref[:strings.LastIndexByte(ref, ':')]
 	}
-	host = "docker.io"
+	host = dockerHubHost
 	if first, rest, found := strings.Cut(ref, "/"); found && strings.ContainsAny(first, ".:") {
 		host, ref = first, rest
 	}

@@ -120,6 +120,7 @@ Two codes, not one per phase — **which** phase failed is already carried by th
 | `90` | `ExitTenantError` | deterministic failure caused by tenant input | `FailJob` — no retry |
 | `91` | `ExitTransient` | network / registry 5xx / DNS; a retry may genuinely fix it | counts against `backoffLimit` |
 | `92` | `exitImageNotBuilt` | a `push` beside BuildKit that saw it end without the image (w22/m1174); BuildKit's own exit decides the attempt | none names it |
+| `93` | `ExitWaited` | the platform's failure of an attempt that waited out a registry's rate limit ([below](#d2-amendment-w8-routinem1004--a-native-build-waits-out-docker-hubs-rate-limit)) | `FailJob`; the operator reads it as the platform's |
 | anything else | unclassified | treated as possibly-transient | counts against `backoffLimit` |
 
 The band is deliberately below 126 (the shell's "not executable"/"not found") and below 128 (so it can never collide with a 128+N signal exit — 137 OOM and 143 SIGTERM must stay distinguishable from a classified failure).
@@ -129,6 +130,19 @@ The band is deliberately below 126 (the shell's "not executable"/"not found") an
 **Classification is by matched error text, defaulting to tenant.** The two misclassifications are not symmetric: calling a transient failure "tenant" costs one free retry, while calling a tenant failure "transient" burns two doomed attempts each holding a 7 GiB node-exclusive slot — the exact production waste measured on 2026-08-17. Infrastructure disruption proper (eviction, preemption, drain) never reaches the classifier: it surfaces as the `DisruptionTarget` pod condition, which the policy ignores before any exit code is considered.
 
 The wrapper passes each phase's arguments through `"$@"` as discrete positional parameters, so tenant-controlled values (context dir, Dockerfile path) never become shell syntax — preserving the property the signing path's original comment protected by avoiding `sh -c` entirely. Phase output still streams unbuffered (the exit code is written inside the brace group rather than read from the pipeline, since `set -o pipefail` is not portable across the busybox shells these images ship), so build logs keep reaching the log shipper live.
+
+#### D2 amendment (w8-routine/m1004) — a native build waits out Docker Hub's rate limit
+
+A version bex has not reviewed (`PYTHON_VERSION=3.11.9`) has to be asked for on Docker Hub, which counts anonymous requests by address, and every workspace's builds leave through the same few. A `429` there used to fail the build in seconds, in the resolve phase after three tries 2 and 4 seconds apart, in BuildKit after none. A refused tag lookup was worse: it kept the line's reviewed patch, so the service went live on another version.
+
+**Decision (from [ADR008 § Render parity first](ADR008-vision.md#render-parity-first), not a user decision): a native build waits for Docker Hub as an image deploy does** ([ADR004](ADR004-app-deployment.md), "An image read waiting on the registry").
+
+- **How long.** 30 s, doubling to 5 minutes, or as long as the answer's `Retry-After` says. The whole build waits at most 15 minutes from the first refusal (`RegistryWaitBound`): the resolve phase leaves the end in `/output/bex-registry-wait`, and BuildKit's phase counts to the same one. A `Retry-After` past the end is asked once more at the end. BuildKit does not pass `Retry-After` on, so its pauses are the plain ones.
+- **What waits.** Every read of `DockerHubResolver` (a tag, a listing, an image, a token), and BuildKit's pull of a Docker Hub image, by solving again in the same daemon (`waitingSolve`). A pull that fails once the build command has started is not solved again, so that command never runs twice, and a `429` that the command prints is the customer's own failure. A `5xx` or a lost connection keeps its two quick retries, which a tag lookup and a listing now get too. A Dockerfile build is unchanged: its `FROM` is the customer's, and Render's remedy there is a registry credential.
+- **What the log says.** One line when a wait begins, at once: `==> Waiting for Docker Hub: it rate-limited the read of python:3.11.9-bookworm (HTTP 429); bex retries it automatically for up to 15 minutes`. The deploy stays `build_in_progress`.
+- **When the wait ends without an answer.** A version on a reviewed line falls back to the line's patch, as [D7](#d7--the-baseline-is-checked-in-not-ambient) has it, and the log says that Docker Hub's limit is why. Any other build fails as the platform's, with a reason that names the limit and says to wait an hour, not to deploy again at once.
+- **An attempt that waited is the build's last.** A new pod cannot know how long the last one waited, so a failure that would earn a retry exits `93` instead and ends the Job. A drained node still starts the build over, its wait too.
+- **What a waiting build costs.** It keeps its place among the active builds (D6) and its pod's room on the node, up to 15 minutes. When Docker Hub answers in the end, the minutes count as the build's ([ADR023](ADR023-usage-metering.md)). That is accepted: since the reviewed versions ask Docker Hub nothing, only a build that names another version can wait, and a build that gave its place up would let the next one spend the same quota.
 
 ### D3 — Per-App remote build cache in Zot (registry backend, `mode=max`)
 

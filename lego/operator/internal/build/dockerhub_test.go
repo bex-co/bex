@@ -33,33 +33,36 @@ import (
 	"time"
 )
 
-// A transient Docker Hub answer is retried a bounded number of times before
-// a native resolve gives up; a definitive refusal is not retried.
-func TestImageMetadataRetriesOnlyTransientReads(t *testing.T) {
-	pause := imageMetadataRetryPause
-	imageMetadataRetryPause = time.Millisecond
-	t.Cleanup(func() { imageMetadataRetryPause = pause })
+// Every read of the resolver asks again, twice, when it gets no answer, and
+// takes a definitive refusal at once. None sleeps: the clock is the test's.
+func TestResolverReadsRetryOnlyWithoutAnAnswer(t *testing.T) {
 	image := "node:24-bookworm@sha256:" + strings.Repeat("a", 64)
-	for _, tc := range []struct {
-		status int
-		want   int32
-	}{
-		{http.StatusServiceUnavailable, imageMetadataAttempts},
-		{http.StatusTooManyRequests, imageMetadataAttempts},
-		{http.StatusNotFound, 1},
+	for _, tc := range []struct{ status, want int }{
+		{http.StatusServiceUnavailable, registryReadAttempts},
+		{http.StatusForbidden, 1},
 	} {
-		var reads atomic.Int32
-		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			reads.Add(1)
-			w.WriteHeader(tc.status)
-		}))
-		resolver := &DockerHubResolver{Client: server.Client(), RegistryURL: server.URL}
-		if _, _, err := resolver.ImageMetadata(context.Background(), image); err == nil {
-			t.Fatalf("status %d: want an error", tc.status)
-		}
-		server.Close()
-		if got := reads.Load(); got != tc.want {
-			t.Fatalf("status %d: %d reads, want %d", tc.status, got, tc.want)
+		for name, read := range map[string]func(*DockerHubResolver) error{
+			"metadata": func(d *DockerHubResolver) error {
+				_, _, err := d.ImageMetadata(t.Context(), image)
+				return err
+			},
+			"tag": func(d *DockerHubResolver) error {
+				_, _, err := d.ResolveTag(t.Context(), nativePythonRuntime, "3.11.9-bookworm")
+				return err
+			},
+			"listing": func(d *DockerHubResolver) error {
+				_, err := d.ListTags(t.Context(), nativeNodeRuntime, "16.")
+				return err
+			},
+		} {
+			hub := newFakeHub(t)
+			hub.answer = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(tc.status) }
+			if err := read(hub.resolver); err == nil {
+				t.Errorf("%s on %d: want an error", name, tc.status)
+			}
+			if asked := hub.asked(); len(asked) != tc.want {
+				t.Errorf("%s on %d: asked %v, want %d requests", name, tc.status, asked, tc.want)
+			}
 		}
 	}
 }

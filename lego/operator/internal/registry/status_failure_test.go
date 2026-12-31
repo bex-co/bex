@@ -27,14 +27,14 @@ import (
 func TestStatusFailureTypesARefusal(t *testing.T) {
 	for _, status := range []int{http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden} {
 		var refused *RefusedError
-		if err := statusFailure("image metadata request", status, http.Header{}); !errors.As(err, &refused) || refused.Status != status {
+		if err := StatusFailure("image metadata request", status, http.Header{}); !errors.As(err, &refused) || refused.Status != status {
 			t.Errorf("%d = %v, want a RefusedError", status, err)
 		}
 	}
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusBadGateway} {
 		var transient *TransientError
 		var refused *RefusedError
-		err := statusFailure("image metadata request", status, http.Header{})
+		err := StatusFailure("image metadata request", status, http.Header{})
 		if !errors.As(err, &transient) || errors.As(err, &refused) {
 			t.Errorf("%d = %v, want transient only", status, err)
 		}

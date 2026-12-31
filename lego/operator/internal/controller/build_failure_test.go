@@ -123,6 +123,15 @@ func TestBuildFailureMessageNamesAPlatformFetch(t *testing.T) {
 			t.Errorf("view = %+v, want the infrastructure class", view)
 		}
 	}
+	// Docker Hub refused every ask of a build that waited for it: another deploy
+	// at once would be refused too (w8-routine/m1004).
+	limited := build.Observation{Phase: build.PhaseFailed, Fault: build.FaultInfra,
+		PlatformFetch: &build.PlatformFetch{Tool: "node:25.8.1-bookworm image", Host: "docker.io", Status: "429"}}
+	const want = "Docker Hub limits how many images bex may download, and bex could not get its node:25.8.1-bookworm image (HTTP 429 from docker.io) " +
+		"in the 15 minutes a build waits; this is a platform problem, not a problem with your code — wait an hour before you deploy again, and contact support if it keeps happening"
+	if got := buildFailureMessage(viewForBuildFault(limited.Fault), limited); got != want {
+		t.Errorf("message = %q, want %q", got, want)
+	}
 }
 
 func TestBuildFailureClassesStayDistinct(t *testing.T) {

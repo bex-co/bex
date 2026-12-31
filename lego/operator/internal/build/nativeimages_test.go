@@ -18,12 +18,8 @@ package build
 
 import (
 	"cmp"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -56,23 +52,8 @@ func TestReviewedImagesShipTheirMetadata(t *testing.T) {
 // Docker Hub does once the address has used up its anonymous quota. asked
 // lists what it was sent.
 func refusingDockerHub(t *testing.T) (resolver *DockerHubResolver, asked func() []string) {
-	t.Helper()
-	var mu sync.Mutex
-	var requests []string
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		requests = append(requests, r.Method+" "+r.URL.String())
-		w.WriteHeader(http.StatusTooManyRequests)
-	}))
-	t.Cleanup(server.Close)
-	resolver = &DockerHubResolver{Client: server.Client(), AuthURL: server.URL + "/token",
-		RegistryURL: server.URL, HubURL: server.URL, NodeDistURL: server.URL + "/dist"}
-	return resolver, func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(requests)
-	}
+	hub := newFakeHub(t)
+	return hub.resolver, hub.asked
 }
 
 // resolveRefused runs the resolve phase for o, a service created at created,
@@ -191,12 +172,7 @@ func TestPinnedImagesAnswerForTheirTags(t *testing.T) {
 // its own from the registry.
 func TestShippedMetadataIsLinuxAMD64Alone(t *testing.T) {
 	image := nativeToolchains[nativeNodeRuntime].defaultImage()
-	pause := imageMetadataRetryPause
-	imageMetadataRetryPause = time.Millisecond
-	t.Cleanup(func() {
-		imageMetadataRetryPause = pause
-		registry.SetHostingPlatform(registry.DefaultPlatform)
-	})
+	t.Cleanup(func() { registry.SetHostingPlatform(registry.DefaultPlatform) })
 	exact, asked := refusingDockerHub(t)
 	env, history, err := exact.ImageMetadata(t.Context(), image)
 	if err != nil || len(asked()) != 0 {

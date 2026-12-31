@@ -657,7 +657,7 @@ func (r *wrapperRig) run(args []string, env ...string) (string, error) {
 	script := strings.NewReplacer("/native/Dockerfile", filepath.Join(r.dir, "native", "Dockerfile"),
 		xdgInMount, r.xin, xdgOutMount, r.xout, cacheOutMount, r.cacheOut, outputMount+"/", r.output+"/",
 		pushStateMount+"/", r.pushState+"/", snapshotterFile, r.snapshotterFile(), nativeReadyFile, r.readyFile(),
-		nativeReadyToolchains, r.toolchains()).Replace(buildctlWrapper(r.opts))
+		nativeReadyToolchains, r.toolchains(), refusedSolveFile, filepath.Join(r.dir, "refused")).Replace(buildctlWrapper(r.opts))
 	_ = os.Remove(r.log)
 	// Bound to the test, so a wrapper that never ends does not outlive it.
 	cmd := exec.CommandContext(r.t.Context(), "sh", append([]string{"-c", script, "bex-buildctl", "--addr=unix:///run/buildkit/buildkitd.sock"}, args...)...)

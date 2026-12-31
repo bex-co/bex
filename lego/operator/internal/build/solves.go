@@ -268,7 +268,9 @@ const cacheExportSeconds = `awk '
 //   - on a native build, the snapshotter for its report (snapshotterReport);
 //   - on a native build that keeps $XDG_CACHE_HOME, the seed (xdgSeed);
 //   - the image's solve, exactly as asked: its archive and nothing else. A
-//     failure is the wrapper's exit status, and nothing after it runs;
+//     failure is the wrapper's exit status, and nothing after it runs. A
+//     native build's is asked again while Docker Hub rate-limits one of bex's
+//     images (waitingSolve);
 //   - imageReadyFile;
 //   - with anything after the image and the push beside it, the push's end
 //     (awaitPush), so no solve runs while it uploads;
@@ -303,8 +305,12 @@ exit 0
 	if o.xdgCache() {
 		b.WriteString(xdgSeed)
 	}
-	b.WriteString(`buildctl "$bex_addr" "$@" || exit
-: > ` + imageReadyFile + "\n")
+	if o.Builder == BuilderNative {
+		b.WriteString(waitingSolve)
+	} else {
+		b.WriteString(`buildctl "$bex_addr" "$@" || exit` + "\n")
+	}
+	b.WriteString(`: > ` + imageReadyFile + "\n")
 	if cache && o.buildkitBesidePush() {
 		b.WriteString(awaitPush)
 	}
