@@ -720,8 +720,8 @@ func (orderSite) Resolve(host string) (staticserver.Site, bool) {
 // every HEAD (w8-routine/580). A file reads MISS once under each host, port and
 // path the edge passes on (w8-routine/581), and its 304 in an order that tells
 // a fetched copy from a stored one (w8-routine/583). The Vary of a rewrite's 502
-// is one Cloudflare adds, which it spells Vary (w8-routine/597), and bex.70 fails
-// it. Opt-in: needs Docker.
+// and of the empty 200 is one Cloudflare adds, which it spells Vary
+// (w8-routine/597, w8-routine/598), and bex.70 fails it. Opt-in: needs Docker.
 func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of a static site's answers on the deployed Traefik build")
@@ -794,20 +794,23 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		{"POST", tlsBase, request("POST / HTTP/1.1", "Content-Length: 0\r\n"),
 			[]string{"Date", "Content-Length", "Connection", "rndr-id", "cf-cache-status", "Server", "CF-RAY"}},
 		// The empty 200 of a path no key can name (w8-routine/596), made for the
-		// request, then stored, and to an Upgrade. Render's hosts write its Vary
-		// so, and an Upgrade's last-modified in lower case (w8-routine/598).
+		// request, then stored, and to an Upgrade. Its Vary is Cloudflare's own,
+		// and its last-modified and content-range read in lower case to an
+		// Upgrade too, beside Rndr-Id (w8-routine/598).
 		{"the empty 200, fetched", tlsBase, request("GET /%ff HTTP/1.1", ""),
-			slices.Concat(empty, []string{"last-modified", "vary", "rndr-id", "Accept-Ranges", "cf-cache-status", "Server", "CF-RAY"})},
+			slices.Concat(empty, []string{"last-modified", "Vary", "rndr-id", "Accept-Ranges", "cf-cache-status", "Server", "CF-RAY"})},
 		{"the empty 200, stored", tlsBase, request("GET /%ff HTTP/1.1", ""),
-			slices.Concat(empty, []string{"last-modified", "Age", "rndr-id", "Accept-Ranges", "vary", "cf-cache-status", "Server", "CF-RAY"})},
+			slices.Concat(empty, []string{"last-modified", "Age", "rndr-id", "Accept-Ranges", "Vary", "cf-cache-status", "Server", "CF-RAY"})},
 		{"the empty 200, stored, to a HEAD", tlsBase, request("HEAD /%ff HTTP/1.1", ""),
-			slices.Concat(empty, []string{"last-modified", "Age", "rndr-id", "Accept-Ranges", "cf-cache-status", "vary", "Server", "CF-RAY"})},
+			slices.Concat(empty, []string{"last-modified", "Age", "rndr-id", "Accept-Ranges", "cf-cache-status", "Vary", "Server", "CF-RAY"})},
 		{"the empty 200's 304", tlsBase, request("GET /%ff HTTP/1.1", "If-Modified-Since: Fri, 01 Jan 2100 00:00:00 GMT\r\n"),
-			slices.Concat(bodyless, []string{"last-modified", "rndr-id", "Age", "cf-cache-status", "vary", "Server", "CF-RAY"})},
+			slices.Concat(bodyless, []string{"last-modified", "rndr-id", "Age", "cf-cache-status", "Vary", "Server", "CF-RAY"})},
 		{"the empty 200's 416", tlsBase, request("GET /%ff HTTP/1.1", "Range: bytes=0-1\r\n"),
-			slices.Concat(empty, []string{"content-range", "vary", "rndr-id", "Age", "cf-cache-status", "Server", "CF-RAY"})},
+			slices.Concat(empty, []string{"content-range", "Vary", "rndr-id", "Age", "cf-cache-status", "Server", "CF-RAY"})},
 		{"the empty 200 to an Upgrade", tlsBase, request("GET /%ff HTTP/1.1", "Upgrade: foo\r\n"),
-			slices.Concat(empty, []string{"Last-Modified", "Rndr-Id", "Accept-Ranges", "cf-cache-status", "Server", "CF-RAY"})},
+			slices.Concat(empty, []string{"last-modified", "Rndr-Id", "Accept-Ranges", "cf-cache-status", "Server", "CF-RAY"})},
+		{"the empty 200's 416 to an Upgrade", tlsBase, request("GET /%ff HTTP/1.1", "Upgrade: foo\r\nRange: bytes=0-1\r\n"),
+			slices.Concat(empty, []string{"content-range", "Rndr-Id", "cf-cache-status", "Server", "CF-RAY"})},
 		// A rewrite whose destination gives no answer (w8-routine/595), whose
 		// Vary is Cloudflare's own and reads so (w8-routine/597).
 		{"a rewrite's 502", tlsBase, request("GET /gone/x HTTP/1.1", ""),

@@ -144,14 +144,17 @@ func listOwnOrder(hdr http.Header) {
 }
 
 // listEmptyMissOrder lists the order of the answer with code to r for a path no
-// key can name (serveEmptyMiss). Its Vary is Cloudflare's own, and reads right
-// ahead of Server, but to a GET over HTTP/1.1 ahead of Rndr-Id, and of
-// cf-cache-status in a stored 200; a 304 has one order (captured 2026-12-31 on
-// wc3v, create-react-app and vue .onrender.com, w8-routine/596).
+// key can name (serveEmptyMiss). Its Vary is Cloudflare's own (ownVaryName), and
+// reads right ahead of Server, but to a GET over HTTP/1.1 ahead of Rndr-Id, and
+// of cf-cache-status in a stored 200; a 304 has one order (captured 2026-12-31 on
+// wc3v, create-react-app and vue .onrender.com, w8-routine/596). Its
+// last-modified and content-range read in lower case to every request, and are
+// listed so because to an Upgrade the edge would else write them by Go's
+// canonical key (w8-routine/598).
 func listEmptyMissOrder(hdr http.Header, r *http.Request, code int) {
-	order := []string{"Content-Range", "Last-Modified", rndrIDKey, "Age", cacheStatusKey, serverKey}
+	order := []string{"content-range", "last-modified", rndrIDKey, "Age", cacheStatusKey, serverKey}
 	if code == http.StatusOK {
-		order = []string{"Last-Modified", "Age", rndrIDKey, "Accept-Ranges", cacheStatusKey, serverKey}
+		order = []string{"last-modified", "Age", rndrIDKey, "Accept-Ranges", cacheStatusKey, serverKey}
 	}
 	next := serverKey
 	if r.Method == http.MethodGet && r.Header.Get(edgeHTTP2Header) == "" && code != http.StatusNotModified {
@@ -160,7 +163,7 @@ func listEmptyMissOrder(hdr http.Header, r *http.Request, code int) {
 			next = cacheStatusKey
 		}
 	}
-	setEdgeOrder(hdr, slices.Insert(order, slices.Index(order, next), "Vary"))
+	setEdgeOrder(hdr, slices.Insert(order, slices.Index(order, next), ownVaryName))
 }
 
 // edgeCopyLife is how long Cloudflare's cache answers with a static site's
