@@ -373,9 +373,9 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
     renderAt("/blueprints/exs-missing");
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
-    expect(
-      within(nav).getByRole("link", { name: "Blueprints" }),
-    ).toBeInTheDocument();
+    const link = within(nav).getByRole("link", { name: "Blueprints" });
+    // With nothing after it, it keeps its name in view.
+    expect(link.querySelector(".sr-only")).toBeNull();
     expect(within(nav).queryByRole("button")).toBeNull();
     expect(nav.querySelector("[data-slot='skeleton']")).toBeNull();
   });

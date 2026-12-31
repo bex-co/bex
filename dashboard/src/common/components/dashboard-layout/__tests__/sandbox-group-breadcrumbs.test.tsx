@@ -203,7 +203,7 @@ describe("sandbox-group breadcrumbs (w3-routine/209)", () => {
     },
   );
 
-  it("falls back to Sandbox Groups › name while the environment index is unresolved or unauthorized", async () => {
+  it("names no project while the environment index is unresolved or unauthorized", async () => {
     state.indexReady = false;
     state.group = {
       id: "sbg-scoped1",
@@ -216,8 +216,8 @@ describe("sandbox-group breadcrumbs (w3-routine/209)", () => {
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
     expect(within(nav).queryByRole("link", { name: "Storefront" })).toBeNull();
     expect(
-      within(nav).getByRole("link", { name: en["common.navSandboxGroups"] }),
-    ).toHaveAttribute("href", "/sandbox-groups");
+      within(nav).getByRole("link", { name: en["common.navProjects"] }),
+    ).toHaveAttribute("href", "/");
     expect(nav).toHaveTextContent("staging-runners");
     unmount();
 
@@ -233,8 +233,8 @@ describe("sandbox-group breadcrumbs (w3-routine/209)", () => {
     const nav2 = await screen.findByRole("navigation", { name: "Breadcrumbs" });
     expect(within(nav2).queryByRole("link", { name: "Storefront" })).toBeNull();
     expect(
-      within(nav2).getByRole("link", { name: en["common.navSandboxGroups"] }),
-    ).toHaveAttribute("href", "/sandbox-groups");
+      within(nav2).getByRole("link", { name: en["common.navProjects"] }),
+    ).toHaveAttribute("href", "/");
     expect(nav2).toHaveTextContent("isolated-runners");
   });
 
@@ -288,6 +288,8 @@ describe("sandbox-group breadcrumbs (w3-routine/209)", () => {
     });
     expect(link).toHaveAttribute("href", "/sandbox-groups");
     expect(link).not.toHaveAttribute("aria-current");
+    // With nothing after it, it keeps its name in view.
+    expect(link.querySelector(".sr-only")).toBeNull();
     expect(nav.querySelector("[data-slot='skeleton']")).toBeNull();
     expect(nav).not.toHaveTextContent("sbg-missing1");
     expect(nav).not.toHaveTextContent("Deleted Group");

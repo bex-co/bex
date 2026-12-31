@@ -26,15 +26,18 @@ const BETWEEN_CRUMBS =
 
 /** What follows a crumb that has no menu; an arrow stands there for the
  *  others. None after the last. */
-export function BreadcrumbSeparator() {
+export function BreadcrumbSeparator({ className }: { className?: string }) {
   return (
-    <ChevronRight
+    <div
       aria-hidden="true"
       className={cn(
         BETWEEN_CRUMBS,
-        "h-3.5 shrink-0 last:hidden max-lg:min-w-3.5",
+        "flex min-w-3.5 shrink-[1e25] justify-center last:hidden",
+        className,
       )}
-    />
+    >
+      <ChevronRight className="size-3.5 shrink-0" />
+    </div>
   );
 }
 
@@ -69,6 +72,8 @@ export interface CrumbProps {
   icon: LucideIcon | null | undefined;
   /** Drawn after the name. */
   badge?: ReactNode;
+  /** Whether the name is for screen readers alone. */
+  iconOnly?: boolean;
   /** When the crumb gives way, in a trail that does not fit. */
   className?: string;
 }
@@ -80,6 +85,7 @@ export function Crumb({
   page,
   icon: Icon,
   badge,
+  iconOnly = false,
   className,
 }: CrumbProps) {
   const matchRoute = useMatchRoute();
@@ -91,15 +97,23 @@ export function Crumb({
       ) : Icon === undefined ? (
         <span aria-hidden="true" className="size-4 shrink-0" />
       ) : null}
-      <CrumbName name={name} />
+      {iconOnly ? (
+        <span className="sr-only">{name}</span>
+      ) : (
+        <CrumbName name={name} />
+      )}
       {badge}
     </>
   );
   const box = cn(
     // Narrowest, the icon; the trail's last crumb gives way after all the
     // others, and keeps some of its name.
-    "flex h-8 max-w-43 min-w-9 shrink-[1e5] items-center gap-1 pr-0.5 pl-2 text-sm font-medium whitespace-nowrap group-last/crumb:max-w-59 group-last/crumb:min-w-17 group-last/crumb:shrink sm:pr-2",
+    "flex h-8 max-w-43 min-w-7.5 shrink-[1e5] items-center gap-1 pr-0.5 pl-2 text-sm font-medium whitespace-nowrap group-last/crumb:max-w-59 group-last/crumb:min-w-17 group-last/crumb:shrink sm:pr-2",
     Icon === null && "min-w-17 justify-center",
+    // It narrows with the arrows, before any name does. In the row its touch
+    // reaches over the separator.
+    iconOnly &&
+      "w-9 min-w-7 shrink-[1e25] justify-center px-0 max-lg:first:after:-right-3.5 sm:px-0",
     className,
   );
   return link ? (
@@ -160,7 +174,7 @@ export function CrumbMenu({
               "group-last/crumb:[&>svg]:rotate-90 data-[state=open]:[&>svg]:rotate-90 group-last/crumb:data-[state=open]:[&>svg]:-rotate-90",
               // In the row the last one always takes a touch 44px wide, over
               // the end of its name.
-              "max-lg:min-w-7.5 max-lg:group-last/crumb:after:-left-3.5",
+              "max-lg:min-w-6 max-lg:group-last/crumb:after:-left-5",
             )}
             aria-label={title}
           >

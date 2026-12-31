@@ -1,4 +1,4 @@
-import { Suspense, useState, type ReactNode } from "react";
+import { Children, Suspense, useState, type ReactNode } from "react";
 import { Link, useParams, useRouterState } from "@tanstack/react-router";
 import {
   Activity,
@@ -82,6 +82,7 @@ import { inEnvironment } from "@/features/environments/lib/link-id";
 import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
 import { workspaceAliasLandingPath } from "@/common/lib/render-alias";
 import { PAGE_CRUMBS, type PageCrumbKind } from "./contextual-rails";
+import { NAV_GROUPS } from "./dashboard-nav";
 import { isCatchAllRouteMatch } from "./nav-active";
 import {
   BreadcrumbSeparator,
@@ -109,11 +110,22 @@ type DashboardParams = {
   webhookId?: string;
 };
 
+/** The entries of the workspace's navigation that a trail leads back to. */
+type Section =
+  | "/"
+  | "/automations"
+  | "/billing"
+  | "/blueprints"
+  | "/build-sources"
+  | "/env-groups"
+  | "/sandbox-groups"
+  | "/webhooks";
+
 /**
- * How the crumbs give way when the trail does not fit, as on Render: from the
- * left, each down to its icon and arrow before the next gives up a pixel,
- * which is what the distance between the factors does. `Crumb` has the open
- * page's, and the last crumb's.
+ * How the crumbs after the section's give way when the trail does not fit, as
+ * on Render: from the left, each down to its icon and arrow before the next
+ * gives up a pixel, which is what the distance between the factors does.
+ * `Crumb` has the open page's, and the last crumb's.
  */
 const FIRST_CRUMB = "shrink-[1e20]";
 const SECOND_CRUMB = "shrink-[1e15]";
@@ -127,8 +139,18 @@ const TRAIL_CLASS =
  * menu. Below `lg` the bar has no room for it, so it takes a row of its own
  * under the bar, as Render's does on a small screen (w3-routine/346). That is
  * CSS alone, so the server draws the row and no page moves once it loads.
+ *
+ * It starts with an icon that leads to the open entry of the workspace's
+ * navigation, or where Render has none open to its Projects (w3-routine/348).
+ * With nothing after it, a resource that is gone, it has its name.
  */
-function Trail({ children }: { children: ReactNode }) {
+function Trail({
+  section = "/",
+  children,
+}: {
+  section?: Section;
+  children: ReactNode;
+}) {
   const { t } = useTranslations();
   return (
     <nav
@@ -140,9 +162,34 @@ function Trail({ children }: { children: ReactNode }) {
         "max-lg:[&_:is(a,button)]:relative max-lg:[&_:is(a,button)]:after:absolute max-lg:[&_:is(a,button)]:after:inset-x-0 max-lg:[&_:is(a,button)]:after:-inset-y-2 max-lg:[&_:is(a,button)]:after:content-['']",
       )}
     >
+      <SectionCrumb
+        to={section}
+        iconOnly={Children.toArray(children).length > 0}
+      />
+      {/* Narrowest, its mark is over the room beside the two icons. */}
+      <BreadcrumbSeparator className="min-w-0.5" />
       {children}
     </nav>
   );
+}
+
+/** An entry of the workspace's navigation, as the sidebar names it. */
+function SectionCrumb({
+  to,
+  ...crumb
+}: { to: Section } & Pick<CrumbProps, "iconOnly" | "className">) {
+  const { t } = useTranslations();
+  const entry = NAV_GROUPS.flatMap((group) => group.items).find(
+    (item) => item.to === to,
+  );
+  return entry ? (
+    <Crumb
+      name={t(entry.labelKey)}
+      page={{ to }}
+      icon={entry.icon}
+      {...crumb}
+    />
+  ) : null;
 }
 
 /** The crumb of the open page of a resource, and the menu of its pages. */
@@ -373,7 +420,6 @@ function ServiceBreadcrumbs({
   /** A deploy's page or its Confirm Rollback page adds the deploy (w1/165). */
   deployId?: string;
 }) {
-  const { t } = useTranslations();
   const { service, loading } = useServer(serviceId, { poll: false });
   // While the read loads, the cached name the sidebar and the header's frame
   // show, not the id (w3/119), and the cached type's icon.
@@ -395,13 +441,7 @@ function ServiceBreadcrumbs({
         <PendingCrumb />
       ) : projectId ? (
         <ProjectMenu currentId={projectId} projects={projects} />
-      ) : (
-        <BreadcrumbLink
-          to="/"
-          icon={FolderKanban}
-          label={t("common.navProjects")}
-        />
-      )}
+      ) : null}
       {projectId && environmentId ? (
         <EnvironmentMenu
           projectId={projectId}
@@ -543,13 +583,7 @@ function CreateTypeBreadcrumbs({
           projectId={scope.projectId}
           environmentId={scope.environmentId}
         />
-      ) : (
-        <BreadcrumbLink
-          to="/"
-          icon={FolderKanban}
-          label={t("common.navProjects")}
-        />
-      )}
+      ) : null}
       <CrumbMenu
         title={t("common.createTypeSwitcher")}
         name={t(current.titleKey)}
@@ -601,7 +635,6 @@ function CreateTypeBreadcrumbs({
 // the page polls that query and this leaf follows the cache, instead of a
 // second timer drifting beside it (as ServiceBreadcrumbs does with useServer).
 function DatabaseBreadcrumbs({ id }: { id: string }) {
-  const { t } = useTranslations();
   const { database, loading } = useDatabase(id, { poll: false });
   return (
     <DatastoreBreadcrumbs
@@ -611,7 +644,6 @@ function DatabaseBreadcrumbs({ id }: { id: string }) {
       current={{ database }}
       placement={placementOf(database, loading)}
       icon={Database}
-      typeLabel={t("databases.resourceType")}
     >
       <OpenPage kind="database" id={id} />
     </DatastoreBreadcrumbs>
@@ -619,7 +651,6 @@ function DatabaseBreadcrumbs({ id }: { id: string }) {
 }
 
 function KeyValueBreadcrumbs({ id }: { id: string }) {
-  const { t } = useTranslations();
   const { keyValue, loading } = useKeyValue(id, { poll: false });
   return (
     <DatastoreBreadcrumbs
@@ -629,7 +660,6 @@ function KeyValueBreadcrumbs({ id }: { id: string }) {
       current={{ keyValue }}
       placement={placementOf(keyValue, loading)}
       icon={KeyRound}
-      typeLabel={t("keyvalue.resourceType")}
     >
       <OpenPage kind="keyValue" id={id} />
     </DatastoreBreadcrumbs>
@@ -691,8 +721,8 @@ function PendingCrumb() {
 
 /**
  * Project › Environment › name for a Postgres or Key Value page, the same
- * trail (and switchers) a service gets. A store in no project keeps its type
- * crumb, but the leaf is its name either way, not the raw id (w4/144).
+ * trail (and switchers) a service gets, by its name and not the raw id
+ * (w4/144). A store in no project has its name alone after Projects.
  */
 function DatastoreBreadcrumbs({
   id,
@@ -700,8 +730,7 @@ function DatastoreBreadcrumbs({
   page,
   current,
   placement,
-  icon: Icon,
-  typeLabel,
+  icon,
   children,
 }: Pick<CrumbProps, "page"> & {
   id: string;
@@ -709,13 +738,11 @@ function DatastoreBreadcrumbs({
   current: SwitcherResource;
   placement: Placement;
   icon: LucideIcon;
-  typeLabel: string;
   /** The open page's crumb. */
   children: ReactNode;
 }) {
   const { projectId, environmentId, projects, environments } =
     usePlacementLists(placement);
-  const ungrouped = placement !== undefined && !projectId;
 
   return (
     <Trail>
@@ -723,12 +750,7 @@ function DatastoreBreadcrumbs({
         <PendingCrumb />
       ) : projectId ? (
         <ProjectMenu currentId={projectId} projects={projects} />
-      ) : (
-        <>
-          <Crumb name={typeLabel} icon={Icon} className={FIRST_CRUMB} />
-          <BreadcrumbSeparator />
-        </>
-      )}
+      ) : null}
       {projectId && environmentId ? (
         <EnvironmentMenu
           projectId={projectId}
@@ -740,8 +762,7 @@ function DatastoreBreadcrumbs({
         id={id}
         name={name}
         page={page}
-        // The type's crumb before it has the icon.
-        icon={ungrouped ? null : Icon}
+        icon={icon}
         current={current}
         placement={placement}
       />
@@ -791,8 +812,9 @@ function GroupPlacementCrumbs({
 
 /**
  * Project › Environment › name for an environment-scoped group, with the same
- * switchers a service gets; Environment Groups › name for a workspace group
- * (w4/212: the leaf was the raw evg- id, hidden on mobile, with no project).
+ * switchers a service gets, and the name alone for a workspace group (w4/212:
+ * the leaf was the raw evg- id, hidden on mobile, with no project). Both start
+ * with Environment Groups, which is open in Render's navigation there.
  * The name opens the groups beside it (w3-routine/342).
  * The project comes only from the authorized environment index: while that is
  * unresolved no project is painted, and the leaf waits on the group's own
@@ -804,16 +826,8 @@ function EnvGroupBreadcrumbs({ id }: { id: string }) {
   const placement = useGroupPlacement(group?.environmentId);
 
   return (
-    <Trail>
-      {placement ? (
-        <GroupPlacementCrumbs {...placement} />
-      ) : (
-        <BreadcrumbLink
-          to="/env-groups"
-          icon={Boxes}
-          label={t("common.navEnvGroups")}
-        />
-      )}
+    <Trail section="/env-groups">
+      {placement ? <GroupPlacementCrumbs {...placement} /> : null}
       {group ? (
         <SwitcherMenu
           title={t("common.topbarSwitchEnvGroup")}
@@ -831,16 +845,10 @@ function EnvGroupBreadcrumbs({ id }: { id: string }) {
 }
 
 function BuildSourceBreadcrumbs({ id }: { id: string }) {
-  const { t } = useTranslations();
   // The Build Source's layout loader reads it on every entry.
   const { buildSource } = useBuildSource(id, { primed: true });
   return (
-    <Trail>
-      <BreadcrumbLink
-        to="/build-sources"
-        icon={Package}
-        label={t("common.navBuildSources")}
-      />
+    <Trail section="/build-sources">
       <Crumb
         name={buildSource?.name ?? id}
         page={{
@@ -890,12 +898,7 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
       : blueprints;
 
   return (
-    <Trail>
-      <BreadcrumbLink
-        to="/blueprints"
-        icon={Layers}
-        label={t("common.navBlueprints")}
-      />
+    <Trail section="/blueprints">
       {current ? (
         <>
           <CrumbMenu
@@ -944,7 +947,8 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
 /**
  * Project › Environment › name for an environment-scoped sandbox group, with
  * the same switchers a service or environment group gets; Sandbox Groups › name
- * for a workspace-scoped group (w3-routine/209). While loading, read the cached
+ * for a workspace-scoped group (w3-routine/209), an entry bex's navigation has
+ * and Render's does not. While loading, read the cached
  * group name or reserve a fixed-width bar — never flash the raw sbg- id. Once
  * settled without a group (not-found, forbidden, or error), keep the clickable
  * Sandbox Groups link without an infinite skeleton. The name opens what is in
@@ -960,16 +964,8 @@ function SandboxGroupBreadcrumbs({ id }: { id: string }) {
   const name = group?.name?.trim() || (pending ? cached?.name : null) || null;
 
   return (
-    <Trail>
-      {placement ? (
-        <GroupPlacementCrumbs {...placement} />
-      ) : (
-        <BreadcrumbLink
-          to="/sandbox-groups"
-          icon={Box}
-          label={t("common.navSandboxGroups")}
-        />
-      )}
+    <Trail section={group?.environmentId ? "/" : "/sandbox-groups"}>
+      {placement ? <GroupPlacementCrumbs {...placement} /> : null}
       {name ? (
         <SwitcherMenu
           title={t("common.topbarSwitchSandboxGroup")}
@@ -997,7 +993,8 @@ function SandboxGroupBreadcrumbs({ id }: { id: string }) {
 }
 
 /**
- * Webhooks › name on `/webhook/$webhookId` and its tabs (w3-routine/213).
+ * Webhooks › name on `/webhook/$webhookId` and its tabs (w3-routine/213),
+ * after Projects: Render's navigation has Webhooks open on the list alone.
  * Reads the cached detail query without starting a second poll alongside
  * `webhook.$webhookId.tsx`; shows a fixed-width skeleton while pending so the
  * raw `whk-` id never flashes, and drops the skeleton once settled empty
@@ -1012,11 +1009,8 @@ function WebhookBreadcrumbs({ id }: { id: string }) {
 
   return (
     <Trail>
-      <BreadcrumbLink
-        to="/webhooks"
-        icon={Webhook}
-        label={t("common.navWebhooks")}
-      />
+      <SectionCrumb to="/webhooks" className={FIRST_CRUMB} />
+      <BreadcrumbSeparator />
       {endpoint && name ? (
         <>
           <SwitcherMenu
@@ -1198,46 +1192,13 @@ function EnvironmentMenu({
   );
 }
 
-/** A section's or the workspace's crumb, which has no menu. */
-function BreadcrumbLink({
-  to,
-  icon,
-  label,
-}: {
-  to: "/" | NonNullable<PageDefinition["parent"]>["to"];
-  icon: LucideIcon;
-  label: string;
-}) {
-  return (
-    <>
-      <Crumb
-        name={label}
-        page={{ to }}
-        icon={icon}
-        className={cn("max-w-none", FIRST_CRUMB)}
-      />
-      <BreadcrumbSeparator />
-    </>
-  );
-}
-
 type PageDefinition = {
   match: (pathname: string) => boolean;
   labelKey: keyof typeof en;
   icon: LucideIcon;
-  /** The section a create or detail page sits under ("Blueprints › New …", "Billing › Invoice"). */
-  parent?: {
-    to:
-      | "/automations"
-      | "/billing"
-      | "/blueprints"
-      | "/build-sources"
-      | "/env-groups"
-      | "/sandbox-groups"
-      | "/webhooks";
-    labelKey: keyof typeof en;
-    icon: LucideIcon;
-  };
+  /** What a create or detail page sits under ("Blueprints › New …",
+   *  "Billing › Invoice"). */
+  parent?: Section;
 };
 
 const PAGE_DEFINITIONS: PageDefinition[] = [
@@ -1254,6 +1215,7 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path === "/new" || path === "/new/",
     labelKey: "services.createTitle",
     icon: Plus,
+    parent: "/",
   },
   {
     match: (path) =>
@@ -1268,11 +1230,7 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path === "/blueprint/new",
     labelKey: "blueprints.createTitle",
     icon: Plus,
-    parent: {
-      to: "/blueprints",
-      labelKey: "common.navBlueprints",
-      icon: Layers,
-    },
+    parent: "/blueprints",
   },
   {
     // Render's topbar names the page Generate Blueprint opens "Create
@@ -1280,11 +1238,7 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path === "/blueprint/generate",
     labelKey: "blueprints.generateBreadcrumb",
     icon: Plus,
-    parent: {
-      to: "/blueprints",
-      labelKey: "common.navBlueprints",
-      icon: Layers,
-    },
+    parent: "/blueprints",
   },
   {
     match: (path) => path.startsWith("/blueprints"),
@@ -1296,11 +1250,7 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path === "/new/env-group",
     labelKey: "envGroups.newButton",
     icon: Plus,
-    parent: {
-      to: "/env-groups",
-      labelKey: "common.navEnvGroups",
-      icon: Boxes,
-    },
+    parent: "/env-groups",
   },
   {
     match: (path) => path.startsWith("/env-groups"),
@@ -1311,11 +1261,7 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path === "/build-sources/new",
     labelKey: "buildSources.createTitle",
     icon: Plus,
-    parent: {
-      to: "/build-sources",
-      labelKey: "common.navBuildSources",
-      icon: Package,
-    },
+    parent: "/build-sources",
   },
   {
     match: (path) => path.startsWith("/build-sources"),
@@ -1326,31 +1272,19 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path === "/sandbox-group/new",
     labelKey: "sandboxGroups.createTitle",
     icon: Plus,
-    parent: {
-      to: "/sandbox-groups",
-      labelKey: "common.navSandboxGroups",
-      icon: Box,
-    },
+    parent: "/sandbox-groups",
   },
   {
     match: (path) => path.startsWith("/sandboxes/"),
     labelKey: "sandboxGroupPages.navSandboxes",
     icon: Box,
-    parent: {
-      to: "/sandbox-groups",
-      labelKey: "common.navSandboxGroups",
-      icon: Box,
-    },
+    parent: "/sandbox-groups",
   },
   {
     match: (path) => path.startsWith("/sandbox-snapshots/"),
     labelKey: "sandboxGroupPages.navSnapshots",
     icon: Box,
-    parent: {
-      to: "/sandbox-groups",
-      labelKey: "common.navSandboxGroups",
-      icon: Box,
-    },
+    parent: "/sandbox-groups",
   },
   {
     match: (path) => path.startsWith("/sandbox-groups"),
@@ -1361,11 +1295,7 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path === "/webhooks/new",
     labelKey: "webhooks.newTitle",
     icon: Plus,
-    parent: {
-      to: "/webhooks",
-      labelKey: "common.navWebhooks",
-      icon: Webhook,
-    },
+    parent: "/webhooks",
   },
   {
     match: (path) => path.startsWith("/webhook") || path === "/webhooks",
@@ -1386,11 +1316,7 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path === "/automations/new",
     labelKey: "agentAutomations.createTitle",
     icon: Plus,
-    parent: {
-      to: "/automations",
-      labelKey: "common.navAutomations",
-      icon: CalendarClock,
-    },
+    parent: "/automations",
   },
   {
     match: (path) => path.startsWith("/automations"),
@@ -1416,31 +1342,19 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path.startsWith("/i/"),
     labelKey: "usage.invoicePageTitle",
     icon: CreditCard,
-    parent: {
-      to: "/billing",
-      labelKey: "common.navUsage",
-      icon: CreditCard,
-    },
+    parent: "/billing",
   },
   {
     match: (path) => path.startsWith("/usage/"),
     labelKey: "usage.usagePageTitle",
     icon: CreditCard,
-    parent: {
-      to: "/billing",
-      labelKey: "common.navUsage",
-      icon: CreditCard,
-    },
+    parent: "/billing",
   },
   {
     match: (path) => path.startsWith("/pending-invoice/"),
     labelKey: "usage.pendingInvoicePageTitle",
     icon: CreditCard,
-    parent: {
-      to: "/billing",
-      labelKey: "common.navUsage",
-      icon: CreditCard,
-    },
+    parent: "/billing",
   },
   {
     match: (path) =>
@@ -1449,11 +1363,7 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
       path === "/billing/update-plan-confirm",
     labelKey: "workspaces.updatePlanPageTitle",
     icon: CreditCard,
-    parent: {
-      to: "/billing",
-      labelKey: "common.navUsage",
-      icon: CreditCard,
-    },
+    parent: "/billing",
   },
   {
     match: (path) => path.startsWith("/billing"),
@@ -1484,6 +1394,7 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path.startsWith("/settings"),
     labelKey: "common.userMenuSettings",
     icon: UserRound,
+    parent: "/",
   },
   {
     match: (path) => path.startsWith("/databases"),
@@ -1519,12 +1430,7 @@ function PageBreadcrumb({
 
   if (definition.parent) {
     return (
-      <Trail>
-        <BreadcrumbLink
-          to={definition.parent.to}
-          icon={definition.parent.icon}
-          label={t(definition.parent.labelKey)}
-        />
+      <Trail section={definition.parent}>
         <span className="max-w-56 truncate px-2 text-sm font-medium">
           {t(definition.labelKey)}
         </span>

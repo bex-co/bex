@@ -26,7 +26,7 @@ The bex sidebar already followed Render's contextual switching, but the shared 4
 The shared `DashboardLayout` now supplies the navigation on every authenticated page:
 
 - route-aware page labels for workspace, settings, creation, and resource pages;
-- switchable Project / Environment / resource breadcrumbs on service, Postgres, Key Value, environment group and sandbox group pages, a project switcher on project pages, and a switcher on a deploy's, a Blueprint's and a webhook's crumb ([the resource switcher](#the-resource-switcher), [the other crumbs' menus](#the-other-crumbs-menus)), then the resource's open page with a menu of its pages ([the open page](#the-open-page)). A crumb's name is a link and the arrow after it opens the menu ([a crumb's name and arrow](#a-crumbs-name-and-arrow));
+- an icon that leads to where the page is listed ([the first crumb](#the-first-crumb)), then switchable Project / Environment / resource breadcrumbs on service, Postgres, Key Value, environment group and sandbox group pages, a project switcher on project pages, and a switcher on a deploy's, a Blueprint's and a webhook's crumb ([the resource switcher](#the-resource-switcher), [the other crumbs' menus](#the-other-crumbs-menus)), then the resource's open page with a menu of its pages ([the open page](#the-open-page)). A crumb's name is a link and the arrow after it opens the menu ([a crumb's name and arrow](#a-crumbs-name-and-arrow));
 - lazy workspace-wide command search over pages, projects, services, Postgres, Key Value, and environment groups, opened by `⌘K` / `Ctrl+K`;
 - a persistent create menu for the supported service, Postgres, Key Value, project, and webhook flows;
 - help links plus the existing account menu;
@@ -46,6 +46,20 @@ bex does the same. What is its own:
 
 - The service types' menu does not end with Render's "Which to use?".
 - Reaching the name, not only the arrow, fetches the rows' chunk and reads the deploy and Blueprint lists.
+
+## The first crumb
+
+Read without signing in on 2026-12-30 from Render's entry chunk `index-D8BgFBVb.js` and `Breadcrumbs-v0clClFV.js`, as the `Breadcrumbs` chunk it names answered 404 that day ([w3-routine/348](../../.pm/w3-routine/done/348.md)). Nobody watched a signed-in Render session. Find the code by `Switch page`, which builds the last crumb, and read on.
+
+- **Every trail** starts with the open entry of the workspace's navigation, or with Projects where none is open. A trail that already starts there does not get it twice.
+- **It is an icon alone**, a link whose name only a screen reader gets, at every width. It has its name in view where nothing follows it, as on Projects itself.
+- **Projects** starts the trail of a project, a service, a cron job, a Postgres, a Key Value and a sandbox group, whether they are in a project or not: `Projects › orders › Info` for a Postgres in none. So does a create page's and the account settings'. A webhook's reads `Projects › Webhooks › name`, as the Webhooks entry is open on the list alone.
+- **Environment Groups** starts an environment group's, also in a project: `Environment Groups › project › environment › group`. Blueprints, Build Sources and Billing start the trails of the pages under them.
+
+bex does the same. What is its own:
+
+- The trail of a sandbox group in no project starts with Sandbox Groups. bex's navigation has that entry and Render's does not.
+- New Automation starts with bex's own Automations entry.
 
 ## The resource switcher
 
@@ -94,10 +108,8 @@ Read in the same chunk on the same day, with the `DeployContainer`, `CronJobDepl
 
 bex does the same on all of these that it has, from the lists its sidebars and tabs draw. What is its own:
 
-- An organization's pages do not have it yet ([w3-routine/349](../../.pm/w3-routine/349.md)).
+- An organization's pages do not have it yet ([w3-routine/349](../../.pm/w3-routine/349.md)). On Render their trail starts with [Projects](#the-first-crumb) too.
 - The crumb is in the chunk of the sidebar that draws the same list, loaded before the page is drawn, and not in the entry chunk.
-
-One more thing on Render's trail is not on bex's yet: the workspace's Projects, as an icon, before every resource's trail ([w3-routine/348](../../.pm/w3-routine/348.md)).
 
 ## The trail's width
 
@@ -111,7 +123,8 @@ bex does the same. What is its own:
 
 - The row starts at 1023px, not 768px: beside bex's sidebar the bar has 281px for the trail at 768px, about one crumb.
 - A page with one crumb and no menu (Billing, Projects) keeps it in the bar at every width.
-- In the row, every link and arrow takes a touch over the row's whole 48px of height. An arrow is 44px wide while the names leave it that. In a full trail it narrows to 30px, beside a link of 36px, before any name is cut further; the last arrow takes a touch 44px wide always, over the end of its name.
+- In the row, every link and arrow takes a touch over the row's whole 48px of height. An arrow is 44px wide while the names leave it that. In a full trail it narrows to 24px, as Render's is, before any name is cut; a shrunk link is 30px wide, and the first crumb 28px. The last arrow takes a touch 44px wide always, over the end of its name.
+- So a deploy's six crumbs fit a phone 360px wide, and adding the first crumb cut no last name further ([w3-routine/348](../../.pm/w3-routine/done/348.md)).
 - The row is in the server's page and is CSS alone, so nothing moves once a page has loaded.
 - A crumb with no icon (a Blueprint's or webhook's name) keeps about eight letters. A name with no room for a letter and an ellipsis goes whole.
 

@@ -336,9 +336,6 @@ describe("dashboard topbar navigation", () => {
     expect(
       screen.getByRole("link", { name: "Production" }),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: "Projects" }),
-    ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Switch service" }));
     expect(

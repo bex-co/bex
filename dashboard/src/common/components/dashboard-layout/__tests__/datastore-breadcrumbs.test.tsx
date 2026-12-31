@@ -141,11 +141,12 @@ describe("datastore breadcrumbs (w4/144)", () => {
     },
   );
 
-  it("keeps an ungrouped Key Value's type crumb, with its name as the leaf", async () => {
+  it("puts an ungrouped Key Value under Projects, by name", async () => {
     renderAt("/keyvalue/red-cache");
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
-    expect(nav).toHaveTextContent("Key Value");
+    expect(screen.getByRole("link", { name: "Projects" })).toBeInTheDocument();
+    expect(nav).not.toHaveTextContent("Key Value");
     expect(nav).toHaveTextContent("session-cache");
     expect(nav).not.toHaveTextContent("red-cache");
     expect(screen.queryByRole("link", { name: "Storefront" })).toBeNull();
@@ -161,7 +162,6 @@ describe("datastore breadcrumbs (w4/144)", () => {
       const nav = await screen.findByRole("navigation", {
         name: "Breadcrumbs",
       });
-      expect(nav).toHaveTextContent("Key Value");
       expect(nav).toHaveTextContent("session-cache");
       expect(nav).not.toHaveTextContent("red-cache");
     },
@@ -182,7 +182,6 @@ describe("datastore placement from the store's own read (w3-routine/234)", () =>
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Staging" })).toBeInTheDocument();
     expect(nav).toHaveTextContent("primary-db");
-    expect(nav).not.toHaveTextContent("Database");
   });
 
   it("places a new Key Value the cached lists do not hold yet", async () => {
@@ -200,10 +199,9 @@ describe("datastore placement from the store's own read (w3-routine/234)", () =>
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Staging" })).toBeInTheDocument();
     expect(nav).toHaveTextContent("session-cache");
-    expect(nav).not.toHaveTextContent("Key Value");
   });
 
-  it("keeps the type crumb for a store its read puts in no project, whatever the lists say", async () => {
+  it("names no project for a store its read puts in none, whatever the lists say", async () => {
     state.database = {
       id: "dpg-main",
       name: "primary-db",
@@ -213,18 +211,16 @@ describe("datastore placement from the store's own read (w3-routine/234)", () =>
     renderAt("/databases/dpg-main");
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
-    expect(nav).toHaveTextContent("Database");
     expect(nav).toHaveTextContent("primary-db");
     expect(screen.queryByRole("link", { name: "Storefront" })).toBeNull();
   });
 
-  it("draws a placeholder, not the type crumb, while the store's read is pending", async () => {
+  it("draws a placeholder while the store's read is pending", async () => {
     state.keyValue = null;
     state.loading = true;
     renderAt("/keyvalue/red-cache");
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
-    expect(nav).not.toHaveTextContent("Key Value");
     expect(nav.querySelector('[data-slot="skeleton"]')).not.toBeNull();
     expect(screen.queryByRole("link", { name: "Storefront" })).toBeNull();
   });

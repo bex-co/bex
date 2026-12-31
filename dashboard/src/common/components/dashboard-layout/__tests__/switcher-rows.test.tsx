@@ -36,6 +36,8 @@ import { PageCrumb } from "../page-crumb";
 // "Switch page" menu: the resource's pages in the order of its sidebar or tabs.
 // w3-routine/347: a crumb's name is a link to its page, or on that page plain
 // text, and the arrow after it is the button that opens its menu.
+// w3-routine/348: the trail starts with an icon that leads to the workspace's
+// Projects, or to the entry of its navigation the page is under.
 
 vi.mock("@/features/workspaces/context/hooks", async () =>
   (await import("@/test/mocks/workspace")).mockWorkspaceContext("tea-1"),
@@ -184,6 +186,11 @@ async function renderAt(
     ...resources.map((path) => `${path}/$page`),
     "/services/$serviceId/deploys/$deployId",
     "/services/$serviceId/deploys/$deployId/rollback",
+    "/new",
+    "/web/new",
+    "/settings",
+    "/project/$projectId/environment/$environmentId/web/new",
+    "/project/$projectId/environment/$environmentId/new/env-group",
     "/project/$projectId/observability/logs/$type",
     "/blueprints/$blueprintId/sync/$syncId",
     "/build-sources/$buildSourceId/builds/$buildId",
@@ -492,6 +499,7 @@ describe("the other crumbs' menus (w3-routine/342)", () => {
       "sbg-placed",
       "placed",
       [
+        ["Projects", "folder-kanban"],
         ["Core", "folder-kanban"],
         ["Production", "boxes"],
       ],
@@ -974,6 +982,7 @@ describe("the open page's crumb and Switch page menu (w3-routine/346)", () => {
       Server: { server: { ...SERVICES[0], ...IN_PRODUCTION } },
     });
     expect(trail()).toEqual([
+      ["Projects", "folder-kanban"],
       ["Core", "folder-kanban"],
       ["Production", "boxes"],
       ["web_service-srv-1", "globe"],
@@ -1231,6 +1240,201 @@ describe("a crumb's name and arrow (w3-routine/347)", () => {
       ),
     ).toEqual([]);
   });
+});
+
+const database = (more: Answers = {}) => ({
+  ...answers(),
+  Database: {
+    database: { __typename: "Database", id: "dpg-1", name: "orders", ...more },
+  },
+});
+const keyValue = (more: Answers = {}) => ({
+  ...answers(),
+  KeyValue: {
+    keyValue: {
+      __typename: "KeyValue",
+      id: "red-1",
+      name: "sessions",
+      ...more,
+    },
+  },
+});
+const sandboxGroup = (more: Answers = {}) => ({
+  ...answers(),
+  SandboxGroup: {
+    sandboxGroup: {
+      __typename: "SandboxGroup",
+      id: "sbg-1",
+      name: "agents",
+      ...more,
+    },
+  },
+});
+const envGroupPage = (group: (typeof ENV_GROUPS)[number]) => ({
+  ...answers(),
+  EnvGroup: { envGroup: group },
+});
+
+const PROJECTS_CRUMB = ["Projects", "folder-kanban", "/"];
+const ENV_GROUPS_CRUMB = ["Environment Groups", "boxes", "/env-groups"];
+
+/** Every kind of page: what its trail starts with (its name, icon and
+ *  address), and the crumb after that. */
+const FIRST: [
+  kind: string,
+  path: string,
+  given: Given,
+  first: string[],
+  second: string,
+][] = [
+  ["a project", "/project/prj-1", project(), PROJECTS_CRUMB, "Core"],
+  [
+    "an environment's settings",
+    "/project/prj-1/environment/evm-staging/settings",
+    project(),
+    PROJECTS_CRUMB,
+    "Core",
+  ],
+  [
+    "a service in a project",
+    inProduction.path,
+    inProduction.given,
+    PROJECTS_CRUMB,
+    "Core",
+  ],
+  [
+    "a deploy of a service in a project",
+    "/services/srv-1/deploys/dep-1",
+    servicePage,
+    PROJECTS_CRUMB,
+    "Core",
+  ],
+  [
+    "a service in no project",
+    "/services/srv-loose",
+    { ...answers(), Server: { server: SERVICES[6] } },
+    PROJECTS_CRUMB,
+    "web_service-srv-loose",
+  ],
+  [
+    "a Postgres in a project",
+    "/databases/dpg-1/logs",
+    database(IN_PRODUCTION),
+    PROJECTS_CRUMB,
+    "Core",
+  ],
+  [
+    "a Postgres in no project",
+    "/databases/dpg-1",
+    database(),
+    PROJECTS_CRUMB,
+    "orders",
+  ],
+  [
+    "a Key Value in a project",
+    "/keyvalue/red-1/logs",
+    keyValue(IN_PRODUCTION),
+    PROJECTS_CRUMB,
+    "Core",
+  ],
+  [
+    "a Key Value in no project",
+    "/keyvalue/red-1",
+    keyValue(),
+    PROJECTS_CRUMB,
+    "sessions",
+  ],
+  [
+    "a sandbox group in a project",
+    "/sandbox-groups/sbg-1/images",
+    sandboxGroup({ environmentId: "evm-production" }),
+    PROJECTS_CRUMB,
+    "Core",
+  ],
+  [
+    "a sandbox group in no project",
+    "/sandbox-groups/sbg-1",
+    sandboxGroup(),
+    ["Sandbox Groups", "box", "/sandbox-groups"],
+    "agents",
+  ],
+  [
+    "an environment group in a project",
+    "/env-groups/evg-payments",
+    envGroupPage(ENV_GROUPS[1]),
+    ENV_GROUPS_CRUMB,
+    "Core",
+  ],
+  [
+    "an environment group in no project",
+    "/env-groups/evg-shared",
+    envGroupPage(ENV_GROUPS[0]),
+    ENV_GROUPS_CRUMB,
+    "shared",
+  ],
+  [
+    "a Blueprint",
+    "/blueprints/exs-1/syncs",
+    {
+      Blueprint: {
+        blueprint: { __typename: "Blueprint", id: "exs-1", name: "platform" },
+      },
+    },
+    ["Blueprints", "layers", "/blueprints"],
+    "platform",
+  ],
+  [
+    "a build source",
+    "/build-sources/bds-1/services",
+    buildSource({}),
+    ["Build Sources", "package", "/build-sources"],
+    "api",
+  ],
+  [
+    "a webhook",
+    "/webhook/whk-oldest/settings",
+    { WebhookEndpoint: { webhookEndpoint: WEBHOOKS[0] } },
+    PROJECTS_CRUMB,
+    "Webhooks",
+  ],
+  ["a create page", "/web/new", {}, PROJECTS_CRUMB, "New Web Service"],
+  [
+    "an environment's create page",
+    "/project/prj-1/environment/evm-staging/web/new",
+    project(),
+    PROJECTS_CRUMB,
+    "Core",
+  ],
+  [
+    "an environment's New Environment Group page",
+    "/project/prj-1/environment/evm-staging/new/env-group",
+    project(),
+    PROJECTS_CRUMB,
+    "Core",
+  ],
+  ["the service types", "/new", {}, PROJECTS_CRUMB, "New Service"],
+  ["the account", "/settings", {}, PROJECTS_CRUMB, "Account Settings"],
+];
+
+describe("the trail's first crumb (w3-routine/348)", () => {
+  it.each(FIRST)(
+    "leads from %s to where it is listed, by an icon alone",
+    async (_, path, given, [name, icon, href], second) => {
+      const user = userEvent.setup();
+      const { router } = await renderAt(path, given);
+      await crumb(second);
+      const [first, next] = crumbs();
+      expect(next).toHaveTextContent(second);
+      expect(first).toHaveAccessibleName(name);
+      expect(icons(first)).toEqual([icon]);
+      expect(within(first as HTMLElement).getByText(name)).toHaveClass(
+        "sr-only",
+      );
+
+      await user.click(first);
+      expect(router.state.location.pathname).toBe(href);
+    },
+  );
 });
 
 describe("PageCrumb", () => {

@@ -125,6 +125,7 @@ vi.mock("@/features/environments/hooks/use-environments", () => ({
 const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
 const UNKNOWN_FALLBACK_PATH = "/__unknown-breadcrumb-sentinel";
 const EXTRA_BREADCRUMB_PATHS = [
+  "/new",
   "/settings",
   "/webhooks/new",
   "/automations/new",
@@ -261,6 +262,18 @@ describe("create-page and ancestor breadcrumbs (w3-routine/206)", () => {
       parentLabel: en["common.navSandboxGroups"],
       leafLabel: en["sandboxGroups.createTitle"],
     },
+    {
+      path: "/new",
+      parentHref: "/",
+      parentLabel: en["common.navProjects"],
+      leafLabel: en["services.createTitle"],
+    },
+    {
+      path: "/settings",
+      parentHref: "/",
+      parentLabel: en["common.navProjects"],
+      leafLabel: en["common.userMenuSettings"],
+    },
   ])(
     "renders a non-current parent link on $path",
     async ({ path, parentHref, parentLabel, leafLabel }) => {
@@ -306,14 +319,15 @@ describe("create-page and ancestor breadcrumbs (w3-routine/206)", () => {
     },
     {
       path: "/webhook/whk-1",
-      parentHref: "/webhooks",
-      parentLabel: en["common.navWebhooks"],
+      parentHref: "/",
+      parentLabel: en["common.navProjects"],
+      then: ["/webhooks"],
     },
   ])(
-    "does not mark BreadcrumbLink ancestor current on $path",
-    async ({ path, parentHref, parentLabel }) => {
+    "does not mark the section it starts with current on $path",
+    async ({ path, parentHref, parentLabel, then = [] }) => {
       const result = await renderBreadcrumb(path);
-      expect(result.links).toHaveLength(1);
+      expect(result.links.slice(1).map((link) => link.href)).toEqual(then);
       expect(result.links[0]).toEqual({
         text: parentLabel,
         href: parentHref,
@@ -359,7 +373,6 @@ describe("catch-all /$ Overview fallback breadcrumbs (w3-routine/218)", () => {
   );
 
   it.each([
-    ["/settings", en["common.userMenuSettings"], "lucide-user-round"],
     ["/notifications", en["common.navNotifications"], "lucide-bell"],
     ["/network-access", en["common.navNetworkAccess"], "lucide-shield"],
     [
