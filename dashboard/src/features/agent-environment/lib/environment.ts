@@ -84,7 +84,21 @@ const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/:@~+[\]-]{0,254}$/;
 // before its private/cluster-local and baseline checks (those stay server-side).
 const DNS_LABEL = "[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?";
 const HOSTNAME_PATTERN = new RegExp(`^${DNS_LABEL}(\\.${DNS_LABEL})+$`);
-const IPV4_PATTERN = /^\d{1,3}(\.\d{1,3}){3}$/;
+
+/**
+ * Whether host is an IPv4 literal in a canonical or legacy inet_aton /
+ * WHATWG spelling (127.1, 2130706433, 0x7f.0.0.1, a trailing dot): the
+ * backend's ip_literal classification (sessionegress.IsIPLiteral, whose
+ * legacy half is netutil.IsLegacyIPv4Literal), so the form refuses with the
+ * server's reason instead of enabling a save the server refuses.
+ */
+function isIPLiteralHost(host: string): boolean {
+  const parts = host.replace(/\.+$/, "").split(".");
+  if (parts.length > 4) return false;
+  return parts.every((part) =>
+    /^0[xX][0-9a-fA-F]*$/.test(part) ? true : /^\d+$/.test(part),
+  );
+}
 
 /** The editable fields, as the form holds them. */
 export interface AgentEnvironmentDraft {
@@ -129,7 +143,7 @@ export function validateCustomHosts(hosts: string[]): HostsProblem | null {
   const seen = new Set<string>();
   for (const host of hosts) {
     if (/[:/*?#@]/.test(host)) return { reason: "not_a_hostname", entry: host };
-    if (IPV4_PATTERN.test(host)) return { reason: "ip_literal", entry: host };
+    if (isIPLiteralHost(host)) return { reason: "ip_literal", entry: host };
     if (host.length > 253 || !HOSTNAME_PATTERN.test(host)) {
       return { reason: "not_a_hostname", entry: host };
     }

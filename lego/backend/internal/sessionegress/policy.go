@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -328,49 +329,13 @@ func ModelEndpointHost(raw string) (string, error) {
 // legacy non-canonical inet_aton / WHATWG-URL IPv4 form (shorthand 1–3 part
 // dotted forms like "127.1", single-integer forms like "0x7f000001" or
 // "2130706433", or hex/octal octets like "127.0.0.0x1", "169.254.169.0xfe",
-// "0177.0.0.0x1").
+// "0177.0.0.0x1"). The legacy half is netutil's classification, the one the
+// registry and proxy validators share, so the spellings cannot drift apart.
 func IsIPLiteral(host string) bool {
 	if net.ParseIP(host) != nil {
 		return true
 	}
-	return isLegacyIPv4Literal(host)
-}
-
-func isLegacyIPv4Literal(host string) bool {
-	if host == "" {
-		return false
-	}
-	parts := strings.Split(host, ".")
-	if len(parts) > 4 {
-		return false
-	}
-	for _, p := range parts {
-		if !isIPv4NumericPart(p) {
-			return false
-		}
-	}
-	return true
-}
-
-func isIPv4NumericPart(part string) bool {
-	if part == "" {
-		return false
-	}
-	if len(part) > 2 && part[0] == '0' && (part[1] == 'x' || part[1] == 'X') {
-		for i := 2; i < len(part); i++ {
-			c := part[i]
-			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-				return false
-			}
-		}
-		return true
-	}
-	for i := range len(part) {
-		if part[i] < '0' || part[i] > '9' {
-			return false
-		}
-	}
-	return true
+	return netutil.IsLegacyIPv4Literal(host)
 }
 
 // HasPublicDNSTLD reports whether a lowercased multi-label DNS hostname ends
