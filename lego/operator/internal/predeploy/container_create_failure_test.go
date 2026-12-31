@@ -50,10 +50,10 @@ func scheduledWaitingPod(uid types.UID, namespace string, state corev1.Container
 	return p
 }
 
-func uncreatedWaiting(kubelet string) corev1.ContainerState {
+func uncreatedWaiting() corev1.ContainerState {
 	return corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{
 		Reason:  appv1alpha1.ReasonCreateContainerError,
-		Message: kubelet,
+		Message: kubeletCreateText,
 	}}
 }
 
@@ -72,14 +72,14 @@ func TestCreateFailureAfterGrace(t *testing.T) {
 		fail bool
 	}{
 		"uncreated past grace": {
-			pod:  scheduledWaitingPod(jobUID, job.Namespace, uncreatedWaiting(kubeletCreateText), now.Add(-ContainerCreateGrace-time.Minute)),
+			pod:  scheduledWaitingPod(jobUID, job.Namespace, uncreatedWaiting(), now.Add(-ContainerCreateGrace-time.Minute)),
 			fail: true,
 		},
 		"uncreated inside grace": {
-			pod: scheduledWaitingPod(jobUID, job.Namespace, uncreatedWaiting(kubeletCreateText), now.Add(-ContainerCreateGrace+time.Minute)),
+			pod: scheduledWaitingPod(jobUID, job.Namespace, uncreatedWaiting(), now.Add(-ContainerCreateGrace+time.Minute)),
 		},
 		"uncreated, never scheduled": {
-			pod: scheduledWaitingPod(jobUID, job.Namespace, uncreatedWaiting(kubeletCreateText), time.Time{}),
+			pod: scheduledWaitingPod(jobUID, job.Namespace, uncreatedWaiting(), time.Time{}),
 		},
 		"still creating": {
 			pod: scheduledWaitingPod(jobUID, job.Namespace, corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}, now.Add(-time.Hour)),
@@ -90,7 +90,7 @@ func TestCreateFailureAfterGrace(t *testing.T) {
 			pod: scheduledWaitingPod(jobUID, job.Namespace, corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: appv1alpha1.ReasonCreateContainerConfigError}}, now.Add(-time.Hour)),
 		},
 		"another Job's pod": {
-			pod:  scheduledWaitingPod("9f1e-earlier-run", job.Namespace, uncreatedWaiting(kubeletCreateText), now.Add(-time.Hour)),
+			pod:  scheduledWaitingPod("9f1e-earlier-run", job.Namespace, uncreatedWaiting(), now.Add(-time.Hour)),
 			fail: false,
 		},
 	} {
@@ -116,7 +116,7 @@ func TestCreateFailureAfterGrace(t *testing.T) {
 func TestFailureMessageNamesAnUncreatedContainer(t *testing.T) {
 	job := failedJob(batchv1.JobReasonDeadlineExceeded)
 	now := time.Now()
-	pod := scheduledWaitingPod(jobUID, job.Namespace, uncreatedWaiting(kubeletCreateText), now.Add(-time.Hour))
+	pod := scheduledWaitingPod(jobUID, job.Namespace, uncreatedWaiting(), now.Add(-time.Hour))
 	got := FailureMessage(context.Background(), fakeClient(job, pod), job, nil)
 	want := "The image was pulled, but its container could not be created. If the image sets a USER, check that the image has that user; the pre-deploy command never ran"
 	if got != want {
@@ -130,7 +130,7 @@ func TestCreateFailureWordsTheHook(t *testing.T) {
 	job := failedJob("")
 	job.Status.Conditions = nil
 	job.Labels = map[string]string{LabelStep: string(StepInitialDeployHook)}
-	pod := scheduledWaitingPod(jobUID, job.Namespace, uncreatedWaiting(kubeletCreateText), now.Add(-time.Hour))
+	pod := scheduledWaitingPod(jobUID, job.Namespace, uncreatedWaiting(), now.Add(-time.Hour))
 	got := CreateFailure(context.Background(), fakeClient(job, pod), job, now)
 	if !strings.Contains(got, "the initial deploy hook never ran") || strings.Contains(got, "pre-deploy command") {
 		t.Fatalf("message = %q, want hook wording", got)
