@@ -426,6 +426,12 @@
 # unknown transfer coding's 501 page, which waits for a declared body
 # (w8-routine/592).
 #
+# patches/0054-net-http-write-the-path-of-a-target-with-a-space-in-it-again-as-render-s-edge-does.patch
+# writes the path of a target with a space anywhere in it again, decoded,
+# cleaned and escaped, as Cloudflare's front does, where the server wrote a space
+# as %20 and refused a byte past ASCII beside it; and answers a NUL or a bare CR
+# past the server's buffer as it comes (w8-routine/594).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

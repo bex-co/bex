@@ -1,0 +1,529 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 18:34:45 -0800
+Subject: [PATCH] net/http: write the path of a target with a space in it
+ again, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Cloudflare's front, nginx, which Render's hosts sit behind, passes a request
+target on as it came unless a space is anywhere in it, its fragment included.
+It then writes the target again from the path it read: decoded, a slash and a
+dot too, without an escape the target's end cuts short, its slashes merged and
+its "." and ".." segments resolved, and escaped once more. So GET /café menu.pdf
+reaches the app as /caf%C3%A9%20menu.pdf, where a byte past ASCII, or a control
+byte, in a target with no space gets Cloudflare's empty 400. The query stays as
+it came, and still gets that 400 for such a byte or a space of its own
+(go-httpbin.onrender.com over HTTP/1.1 and HTTP/2 and in port 80's Location,
+2026-12-31, bex w8-routine/594, docs/render-artifacts/edge-headers.md § A target
+with a space in it).
+
+The server wrote each space as %20 and refused the rest.
+
+Beside it: a NUL or a bare CR more than 4 KiB, the server's buffer, into a line
+is answered as it comes; brackets around the name the Host field gives, in an
+absolute-form target, are read as if they were not there; and over plain HTTP the
+403 of empty brackets names its Server.
+---
+ src/net/http/edgehost.go                      |  6 +-
+ src/net/http/edgeline_internal_test.go        | 55 +++++++++++++++
+ src/net/http/edgeline_test.go                 | 12 ++++
+ src/net/http/edgerefusal.go                   |  5 +-
+ src/net/http/edgerequest.go                   | 30 +++++---
+ src/net/http/edgerequest_test.go              | 15 +++-
+ src/net/http/edgeunserved_test.go             | 19 +++++-
+ src/net/http/internal/http2/edgevalue_test.go |  4 ++
+ .../http/internal/httpcommon/edgetarget.go    | 60 ++++++++++++++--
+ .../internal/httpcommon/edgetarget_test.go    | 68 ++++++++++++++++++-
+ 10 files changed, 250 insertions(+), 24 deletions(-)
+
+diff --git a/src/net/http/edgehost.go b/src/net/http/edgehost.go
+index 0801b370..cf5f4a66 100644
+--- a/src/net/http/edgehost.go
++++ b/src/net/http/edgehost.go
+@@ -33,11 +33,15 @@ import (
+ // nothing. RFC 9112 section 3.2.2 has a server ignore the Host field there. A
+ // target whose brackets hold no address names a host nobody serves (bex
+ // w8-routine/589), and one whose brackets hold nothing reads over plain HTTP as a
+-// port that is none does (bex w8-routine/592).
++// port that is none does (bex w8-routine/592). Around the name the Host field gives
++// they are read as if they were not there (bex w8-routine/594).
+ func (srv *Server) edgeSettleHost(r *Request, field string) {
+ 	names := srv.edgeCerts.names(r.TLS)
+ 	name := httpcommon.EdgeHostName(field)
+ 	front := strings.TrimSuffix(name, ".")
++	if name != "" && httpcommon.EdgeHostName(r.URL.Host) == "["+name+"]" {
++		r.URL.Host = name
++	}
+ 	if r.URL.Host != "" && r.Method != "CONNECT" {
+ 		front = strings.TrimSuffix(httpcommon.EdgeHostName(r.URL.Host), ".")
+ 		r.Host = front
+diff --git a/src/net/http/edgeline_internal_test.go b/src/net/http/edgeline_internal_test.go
+index ee7f8ba2..b4ce2faa 100644
+--- a/src/net/http/edgeline_internal_test.go
++++ b/src/net/http/edgeline_internal_test.go
+@@ -5,7 +5,10 @@
+ package http
+ 
+ import (
++	"bufio"
++	"io"
+ 	"math/rand"
++	"net/textproto"
+ 	"strings"
+ 	"testing"
+ )
+@@ -63,3 +66,55 @@ func TestEdgeCutLine(t *testing.T) {
+ 		}
+ 	}
+ }
++
++// edgePieces gives a reader one piece at a time.
++type edgePieces []string
++
++func (p *edgePieces) Read(b []byte) (int, error) {
++	if len(*p) == 0 {
++		return 0, io.EOF
++	}
++	n := copy(b, (*p)[0])
++	if (*p)[0] = (*p)[0][n:]; (*p)[0] == "" {
++		*p = (*p)[1:]
++	}
++	return n, nil
++}
++
++// A line longer than the server's buffer is read as one that is not, however its
++// bytes come, and a NUL or a bare CR in one is refused before the line has ended
++// (bex w8-routine/594).
++func TestEdgeReadLinePastTheBuffer(t *testing.T) {
++	random := rand.New(rand.NewSource(594))
++	for range 100000 {
++		var line strings.Builder
++		line.WriteString(strings.Repeat("\r", random.Intn(2)*random.Intn(40)))
++		line.WriteString([]string{"HEAD /", "HEAD http://a.b/", "HEAD http://" + strings.Repeat("a", 20) + "/"}[random.Intn(3)])
++		for range random.Intn(60) {
++			line.WriteByte("aaa_~% "[random.Intn(7)])
++		}
++		want := strings.TrimLeft(line.String(), "\r") + "a"
++		refused := random.Intn(2) == 0
++		if refused {
++			line.WriteString([]string{"\x00", "\ra", "\r\ra"}[random.Intn(3)] + strings.Repeat("a", random.Intn(20)))
++		} else {
++			line.WriteString("a\r\nnext\r\n")
++		}
++		var pieces edgePieces
++		for rest := line.String(); rest != ""; {
++			n := 1 + random.Intn(min(len(rest), 30))
++			pieces, rest = append(pieces, rest[:n]), rest[n:]
++		}
++		tp := textproto.NewReader(bufio.NewReaderSize(&pieces, 16))
++		got, err := edgeReadLine(tp, edgeCutLine)
++		if unread, ok := err.(*edgeUnread); refused {
++			if !ok || !unread.head {
++				t.Fatalf("%q: %q, %v; want the front's page to a HEAD", line.String(), got, err)
++			}
++			continue
++		}
++		if next, _ := tp.ReadLine(); strings.TrimLeft(got, "\r") != want || err != nil || next != "next" {
++			t.Fatalf("%q: %q, %v, then %q", line.String(), got, err, next)
++		}
++	}
++}
+diff --git a/src/net/http/edgeline_test.go b/src/net/http/edgeline_test.go
+index d8959506..20c6d561 100644
+--- a/src/net/http/edgeline_test.go
++++ b/src/net/http/edgeline_test.go
+@@ -86,6 +86,18 @@ func TestEdgeAnswersALineAsItEnds(t *testing.T) {
+ 		"GET / HTTP/1.1\r\n" + host + "Transfer-Encoding: a\x01\r\n":    "",
+ 		"GET / HTTP/1.1\r\n" + host + "X: \x01\r\n":                     "",
+ 		"GET / HTTP/1.1\r\n" + host + "X: " + strings.Repeat("a", 5000): "",
++
++		// Past the server's buffer (bex w8-routine/594).
++		"GET /" + strings.Repeat("a", 5000) + strings.Repeat("\r", 9000) + "\n": badRequest,
++		"GET / HTTP/1.1\r\nX: " + strings.Repeat("a", 5000) + "\x00":            badRequest,
++		"GET / HTTP/1.1\r\nX: " + strings.Repeat("a", 20000) + "\rb":            badRequest,
++		"HEAD / HTTP/1.1\r\nX" + strings.Repeat("a", 9000) + "\x00":             head,
++		"GET /" + strings.Repeat("a", 5000) + " b\x00":                          badRequest,
++		"HEAD /?" + strings.Repeat("a", 4089) + "\rb":                           head,
++		"GET / HTTP/1.1\r\nX: " + strings.Repeat("a", 5000) + "\r\r\r":          "",
++		"GET /" + strings.Repeat("a", 5000) + "\r":                              "",
++		strings.Repeat("\r", 5000) + "GET /":                                    "",
++		"CONNECT /" + strings.Repeat("a", 5000) + "\x00":                        "", // bex w8-routine/498
+ 	}
+ 	for _, l := range edgeReadListeners {
+ 		addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) { t.Errorf("%s: the Handler served %s", l.name, r.RequestURI) }))
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index b6cff3a8..d8081c50 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -169,6 +169,9 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	case r.edgeHost == httpcommon.EdgeHostNoPort:
+ 		code, body, order = StatusForbidden, edgeNoHostBody, edgeNoHostOrder
+ 		edgeNoHostHeader(h)
++		if strings.HasPrefix(r.URL.Host, "[]") { // bex w8-routine/594
++			h.Set("Server", "cloudflare")
++		}
+ 	case r.Method == "PURGE" && !(r.edgeHost == httpcommon.EdgeHostUnserved && httpcommon.EdgeHostAddress(r.Host)):
+ 		edgeCodedRefusal(h, "text/html; charset=UTF-8")
+ 		order = edgePurgeOrder
+@@ -256,7 +259,7 @@ func edgeReadBody(r *Request) {
+ // read as one it passes on.
+ var (
+ 	edgeFrontOrder  = []string{"Server", "Date", "Content-Type", "Content-Length", "Connection", "CF-RAY"}
+-	edgeNoHostOrder = []string{"Date", "Content-Length", "Connection", "Cache-Control", "Referrer-Policy", "Expires", "CF-RAY"}
++	edgeNoHostOrder = []string{"Date", "Content-Length", "Connection", "Cache-Control", "Referrer-Policy", "Expires", "Server", "CF-RAY"}
+ 	edgePurgeOrder  = []string{"Date", "Content-Type", "Content-Length", "Connection", "X-Frame-Options", "Cache-Control", "Expires", "Referrer-Policy", "Server", "CF-RAY"}
+ 	edgeFieldsOrder = []string{"Date", "Content-Length", "Connection", "Server", "Cache-Control", "CF-RAY"}
+ 	// The empty 400 of a control byte, whose order says over HTTP/2 that it
+diff --git a/src/net/http/edgerequest.go b/src/net/http/edgerequest.go
+index 5978e90d..58307b83 100644
+--- a/src/net/http/edgerequest.go
++++ b/src/net/http/edgerequest.go
+@@ -5,6 +5,7 @@
+ package http
+ 
+ import (
++	"bufio"
+ 	"bytes"
+ 	"cmp"
+ 	"net/http/internal/ascii"
+@@ -72,19 +73,30 @@ func edgeRequestLine(line string) (method, target, proto string, minor int, unre
+ // edgeReadLine reads a line as tp does, but for one that has not ended whose
+ // client Cloudflare's front has answered: refused gives the error for cut, what
+ // has come of the line, or nil while the front still reads it (bex
+-// w8-routine/592).
++// w8-routine/592). Past tp's buffer only a NUL or a bare CR is one, and refused is
++// given the line's start and the rest of it, so that a piece of a long line costs
++// no more than one of a short line (bex w8-routine/594).
+ func edgeReadLine(tp *textproto.Reader, refused func(cut string) error) (string, error) {
++	var line []byte // what has left the buffer
+ 	for {
+ 		cut, _ := tp.R.Peek(tp.R.Buffered())
+-		if bytes.IndexByte(cut, '\n') >= 0 {
+-			return tp.ReadLine()
+-		}
+-		if err := refused(string(cut)); err != nil {
+-			return "", err
+-		}
+-		if _, err := tp.R.Peek(len(cut) + 1); err != nil {
+-			return tp.ReadLine() // it meets err too, or the line fills the buffer
++		if bytes.IndexByte(cut, '\n') < 0 {
++			if line == nil || bytes.ContainsAny(bytes.TrimRight(cut, "\r"), "\x00\r") {
++				if err := refused(string(line[:min(len(line), 16)]) + string(cut)); err != nil {
++					return "", err
++				}
++			}
++			if _, err := tp.R.Peek(len(cut) + 1); err == nil {
++				continue
++			} else if err == bufio.ErrBufferFull {
++				n := cmp.Or(len(bytes.TrimRight(cut, "\r")), len(cut)) // a line feed may follow CRs at its end
++				line = append(line, bytes.TrimLeft(cut[:n], "\r")...)  // the front skips them ahead of a line
++				tp.R.Discard(n)
++				continue
++			} // ReadLine meets any other error too
+ 		}
++		end, err := tp.ReadLine()
++		return string(line) + end, err
+ 	}
+ }
+ 
+diff --git a/src/net/http/edgerequest_test.go b/src/net/http/edgerequest_test.go
+index 37724fbd..6a10d606 100644
+--- a/src/net/http/edgerequest_test.go
++++ b/src/net/http/edgerequest_test.go
+@@ -71,9 +71,9 @@ func edgeServe(t *testing.T, l edgeReadListener, addr, request string, mu *sync.
+ 
+ // A request line nginx reads and Go's parser does not reaches the Handler
+ // with the target and version Render's app receives: runs of spaces around
+-// the target and after the version taken as one, a space in the path sent
+-// on as %20, and a minor version past 9. The connection is kept, as for any
+-// HTTP/1.1 request.
++// the target and after the version taken as one, the path of a target with a
++// space in it written again (bex w8-routine/594), and a minor version past 9. The
++// connection is kept, as for any HTTP/1.1 request.
+ func TestEdgeReadsRequestLineAsNginx(t *testing.T) {
+ 	var mu sync.Mutex
+ 	var seen []edgeSeen
+@@ -99,6 +99,9 @@ func TestEdgeReadsRequestLineAsNginx(t *testing.T) {
+ 			{"GET /headers HTTP/1.01", "/headers", "/headers", "HTTP/1.1"},
+ 			{"GET /headers HTTP/1.0 ", "/headers", "/headers", "HTTP/1.0"},
+ 			{"HEAD /a b HTTP/1.1", "/a%20b", "/a b", "HTTP/1.1"},
++			{"GET /café menu.pdf HTTP/1.1", "/caf%C3%A9%20menu.pdf", "/café menu.pdf", "HTTP/1.1"},
++			{"GET /x/../a\x01%2F/b%25%e9?q=%2F#c \x7f HTTP/1.1", "/a%01/b%25%E9?q=%2F", "/a\x01/b%\xe9", "HTTP/1.1"},
++			{"GET http://probe.onbex.co/é b%e HTTP/1.1", "http://probe.onbex.co/%C3%A9%20b", "/é b", "HTTP/1.1"},
+ 			// Lines Go's parser reads stay as it reads them.
+ 			{"GET /headers HTTP/1.1", "/headers", "/headers", "HTTP/1.1"},
+ 			{"GET /headers HTTP/1.2", "/headers", "/headers", "HTTP/1.2"},
+@@ -130,11 +133,15 @@ func TestEdgeRefusesRequestLineAsNginx(t *testing.T) {
+ 			{edgeRequestLine("GET /a Hb HTTP/1.1"), "HTTP/1.1 400 Bad Request", edgeBadRequestPage},
+ 			{edgeRequestLine("GET /a HTTP/1.1 HTTP/1.1"), "HTTP/1.1 400 Bad Request", edgeBadRequestPage},
+ 			{edgeRequestLine("GET  * HTTP/1.1"), "HTTP/1.1 400 Bad Request", edgeBadRequestPage},
++			{edgeRequestLine("GET /é b/%2e%2e/../ HTTP/1.1"), "HTTP/1.1 400 Bad Request", edgeBadRequestPage},
++			{edgeRequestLine("GET /a%4 é HTTP/1.1"), "HTTP/1.1 400 Bad Request", edgeBadRequestPage},
+ 			{edgeRequestLine("GET  /headers HTTP/01.1"), "HTTP/1.1 400 Bad Request", edgeBadRequestPage},
+ 			{edgeRequestLine("GET  /headers HTTP/2"), "HTTP/1.1 505 HTTP Version Not Supported", edgeVersionPage},
+ 			{edgeRequestLine("GET /a b HTTP/10.0"), "HTTP/1.1 505 HTTP Version Not Supported", edgeVersionPage},
+ 			{"GET  /a b\r\n", "", page09},
+ 			{"GET /a b  \r\n", "", page09},
++			{"GET /é b%e\r\n", "", page09},
++			{"GET /é#b \x01\r\n", "", page09},
+ 		} {
+ 			line, _, _ := strings.Cut(row.request, "\r\n")
+ 			answer, _, closed := edgeReadAll(t, l, addr, row.request, 10*time.Second)
+@@ -172,6 +179,8 @@ func TestEdgeRefusesTargetAfterTheFront(t *testing.T) {
+ 			"GET /a\x7fb HTTP/1.1",
+ 			"GET /a?x=\x1b HTTP/1.1",
+ 			"GET /é HTTP/1.1",
++			"GET /é  HTTP/1.1 ",
++			"GET /é b?é HTTP/1.1",
+ 			"GET /a?x=\xe9 HTTP/1.1",
+ 			"GET /a#\x01 HTTP/1.1",
+ 			"GET /a?x=1#b\xff HTTP/1.1",
+diff --git a/src/net/http/edgeunserved_test.go b/src/net/http/edgeunserved_test.go
+index 38d46f1d..81756adc 100644
+--- a/src/net/http/edgeunserved_test.go
++++ b/src/net/http/edgeunserved_test.go
+@@ -95,8 +95,10 @@ func edgeOutcome(answer string) string {
+ 		return "the 405 page"
+ 	case body == edgeNotImplementedPage:
+ 		return "the 501 page"
+-	case body == edgeNoHostBody:
++	case body == edgeNoHostBody && !slices.Contains(names, "Server"):
+ 		return "the 403 of no port"
++	case body == edgeNoHostBody && slices.Equal(names[len(names)-3:], []string{"Expires", "Server", "CF-RAY"}):
++		return "the 403 of no name"
+ 	case status == "HTTP/1.1 400 Bad Request" && body == "":
+ 		return "the empty 400"
+ 	case status == "HTTP/1.1 400 Bad Request" && ray && header["cf-cache-status"] == "DYNAMIC" && body == "f\r\n400 Bad Request\r\n0\r\n\r\n":
+@@ -482,8 +484,15 @@ func TestEdgeAsksTheRoutesForAHost(t *testing.T) {
+ 		{edgeLine("PURGE http://[a]/a HTTP/1.1", app, last), "PURGE's 400", "the 403 page, close"},
+ 		{edgeLine("GET http://[a]/a?b c HTTP/1.1", app, last), "the empty 400", "the 403 page, close"},
+ 		{edgeLine("TRACE http://[a]/a HTTP/1.1", app), "the 405 page", "the 405 page"},
+-		{edgeLine("PURGE http://[]:80/a HTTP/1.1", app, last), "the 403 of no port", "the 403 page, close"}, // bex w8-routine/592
+-		{edgeLine("GET http://[]/a HTTP/1.0", app+":0"), "the 403 of no port", "the 403 page, close"},
++		{edgeLine("PURGE http://[]:80/a HTTP/1.1", app, last), "the 403 of no name", "the 403 page, close"}, // bex w8-routine/592
++		{edgeLine("GET http://[]/a HTTP/1.0", app+":0"), "the 403 of no name", "the 403 page, close"},
++		{"GET http://[]/a HTTP/1.0\r\n\r\n", "the 403 of no port", "the 403 page, close"},
++		// The name the Host field gives, in brackets (bex w8-routine/594).
++		{edgeLine("GET http://[a]:80/a HTTP/1.1", "A:0", last), "the 403 of no port", "the 403 of no port"},
++		{edgeLine("GET http://[a]/a HTTP/1.1", "b:0", last), address, "the 403 page, close"},
++		{edgeLine("GET http://[a.b]/%e HTTP/1.1", "a.b", last), zone, "the 403 page, close"},
++		{edgeLine("GET http://["+app+"]/ HTTP/1.1", app+":81", last), "served " + app + ":81", "served " + app + ":81"},
++		{edgeLine("GET http://["+app+"]/ HTTP/1.1", app+".", last), address, "the 403 page, close"},
+ 		{edgeLine("GET http://[a]/a HTTP/1.1", "[a]"), "the 400 page with a ray", "the 400 page with a ray"},
+ 		{edgeLine("GET http://[a]/%zz HTTP/1.1", app), "the 400 page", "the 400 page"},
+ 		{edgeLine("GET http://[a]/../ HTTP/1.1", app), "the 400 page", "the 400 page"},
+@@ -522,6 +531,10 @@ func TestEdgeAsksTheRoutesForAHost(t *testing.T) {
+ 		edgeLine("PURGE http://"+app+"/%e HTTP/1.1", "a.b", last): "PURGE's 400",
+ 		"GET http://a.b/ HTTP/1.0\r\n\r\n":                        "the 403 page, close",
+ 		"GET http://" + app + "/ HTTP/1.0\r\n\r\n":                "the 403 of no port",
++
++		edgeLine("GET http://["+app+"]/ HTTP/1.1", app, last):      "served " + app,
++		edgeLine("GET http://["+app+"]/ HTTP/1.1", app+":0", last): "the 403 of no port",
++		edgeLine("GET http://[a.b]/ HTTP/1.1", "a.b:0", last):      "the 403 page, close",
+ 	} {
+ 		conn, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true, ServerName: app})
+ 		if err != nil {
+diff --git a/src/net/http/internal/http2/edgevalue_test.go b/src/net/http/internal/http2/edgevalue_test.go
+index 2adae9cb..e050a6ae 100644
+--- a/src/net/http/internal/http2/edgevalue_test.go
++++ b/src/net/http/internal/http2/edgevalue_test.go
+@@ -229,6 +229,8 @@ func testServerReadsFieldsAsRendersEdge(t *testing.T) {
+ 		{"a byte past ASCII in a fragment", edgeEmpty, cat(method, scheme, host, h{":path", "/x#é"})},
+ 		{"a byte past ASCII in the path", edgeEmpty, cat(method, scheme, host, h{":path", "/\xe9"})},
+ 		{"one in the query", edgeEmpty, cat(method, scheme, host, h{":path", "/x?é"})},
++		{"one in the query beside a space in the path", edgeEmpty, cat(method, scheme, host, h{":path", "/x y?é"})},
++		{"an escape cut short ahead of a space", edgeFront, cat(method, scheme, host, h{":path", "/é%4 "})},
+ 		{"a NUL in a fragment", edgeReset, cat(method, scheme, host, h{":path", "/x#\x00"})},
+ 
+ 		// A host (bex w8-routine/573).
+@@ -315,6 +317,8 @@ func testServerReadsFieldsAsRendersEdge(t *testing.T) {
+ 		{"a path after a field", cat(method, scheme, host, h{"x-a", "1"}, path), http.Header{"X-A": {"1"}}},
+ 		{"a fragment", cat(method, scheme, host, h{":path", "/x#a b"}), nil},
+ 		{"a query and a fragment", cat(method, scheme, host, h{":path", "/x?q=%4#a?b"}), http.Header{"*": {"GET", "a.example", "/x?q=%4"}}},
++		{"a space and a byte past ASCII", cat(method, scheme, host, h{":path", "/é%2F../x H%e"}), http.Header{"*": {"GET", "a.example", "/x%20H"}}},
++		{"a space at the end", cat(method, scheme, host, h{":path", "/\x01%2F "}), http.Header{"*": {"GET", "a.example", "/%01/%20"}}},
+ 		{"every pseudo-header after a field", cat(h{"x-a", "1"}, good), http.Header{"X-A": {"1"}}},
+ 		{"the scheme foo", cat(method, h{":scheme", "foo"}, host, path), nil},
+ 		{"the scheme HTTPS", cat(method, h{":scheme", "HTTPS"}, host, path), nil},
+diff --git a/src/net/http/internal/httpcommon/edgetarget.go b/src/net/http/internal/httpcommon/edgetarget.go
+index c389adbb..ddcedbec 100644
+--- a/src/net/http/internal/httpcommon/edgetarget.go
++++ b/src/net/http/internal/httpcommon/edgetarget.go
+@@ -5,6 +5,9 @@
+ package httpcommon
+ 
+ import (
++	"fmt"
++	"net/url"
++	"path"
+ 	"strconv"
+ 	"strings"
+ )
+@@ -62,17 +65,23 @@ func EdgeTargetHost(target string) (host string, ok bool) {
+ }
+ 
+ // EdgeTarget is target as Render's app receives it, with no fragment
+-// (edgeFragment) and a space in its path sent on as %20, and reports whether
+-// Cloudflare refuses it once its front has read it, with the empty 400 it
+-// gives a control byte in a header field's value: a space in the query, or an
+-// EdgeBadByte anywhere, the fragment included. Such a byte is escaped too, so
+-// the target parses, and no Handler sees it (bex w8-routine/m997, and over
+-// HTTP/2 w8-routine/566).
++// (edgeFragment) and, when a space is anywhere in it, its path written again
++// (edgeWritten), and reports whether Cloudflare refuses it once its front has
++// read it, with the empty 400 it gives a control byte in a header field's value:
++// for a space in the query, or an EdgeBadByte in the query or, in a target with
++// no space, anywhere. Such a byte is escaped too, so the target parses, and no
++// Handler sees it (bex w8-routine/m997, and over HTTP/2 w8-routine/566).
+ func EdgeTarget(target string) (string, bool) {
+ 	if !strings.ContainsFunc(target, func(r rune) bool { return r == ' ' || r == '#' || EdgeBadByte(r) }) {
+ 		return target, false
+ 	}
++	spaced := strings.Contains(target, " ")
+ 	target, fragment := edgeFragment(target)
++	if spaced {
++		if written, ok := edgeWritten(target); ok {
++			target, fragment = written, ""
++		}
++	}
+ 	refused, query := strings.ContainsFunc(fragment, EdgeBadByte), false
+ 	var b strings.Builder
+ 	for i := 0; i < len(target); i++ {
+@@ -90,6 +99,45 @@ func EdgeTarget(target string) (string, bool) {
+ 	return b.String(), refused
+ }
+ 
++// edgeWritten is target, whose fragment is cut, as Cloudflare's front, nginx,
++// writes one again that a space was anywhere in, or false when that front refuses
++// it. The path is decoded, but for an escape the target's end cuts short, which is
++// left out; its slashes are merged and each "." and ".." a slash follows is
++// resolved, those that came escaped too; and a space, a "#", a "%", a "?", a
++// control byte and one past ASCII are escaped. The query stays as it came, and an
++// empty one goes with its "?" (go-httpbin.onrender.com, 2026-12-31, bex
++// w8-routine/594).
++func edgeWritten(target string) (string, bool) {
++	_, read, ok := EdgeSplitTarget(target)
++	if !ok || read == "" {
++		return "", false
++	}
++	origin := strings.TrimSuffix(target, read)
++	read, query, asks := strings.Cut(read, "?")
++	if i := strings.LastIndexByte(read, '%'); !asks && i >= 0 && (i == len(read)-1 || i == len(read)-2 && isHex(read[i+1])) {
++		read = read[:i]
++	}
++	read, err := url.PathUnescape(read)
++	if err != nil || strings.IndexByte(read, 0) >= 0 || EdgeClimbs(read) {
++		return "", false
++	}
++	last := strings.LastIndexByte(read, '/')
++	read = strings.TrimSuffix(path.Clean(read[:last+1]), "/") + read[last:]
++	var b strings.Builder
++	b.WriteString(origin)
++	for i := range len(read) {
++		if c := read[i]; c <= ' ' || c >= 0x7f || strings.IndexByte("#%?", c) >= 0 {
++			fmt.Fprintf(&b, "%%%02X", c)
++		} else {
++			b.WriteByte(c)
++		}
++	}
++	if query != "" {
++		b.WriteString("?" + query)
++	}
++	return b.String(), true
++}
++
+ // edgeFragment cuts target at its first "#", since Cloudflare's front leaves the
+ // fragment out (bex w8-routine/587). A target the front refuses stays whole, and
+ // then does not parse or names no host: one with a NUL or a CR in its fragment,
+diff --git a/src/net/http/internal/httpcommon/edgetarget_test.go b/src/net/http/internal/httpcommon/edgetarget_test.go
+index 42db499a..b3bc4902 100644
+--- a/src/net/http/internal/httpcommon/edgetarget_test.go
++++ b/src/net/http/internal/httpcommon/edgetarget_test.go
+@@ -5,7 +5,9 @@
+ package httpcommon
+ 
+ import (
++	"math/rand"
+ 	"net/url"
++	"strings"
+ 	"testing"
+ )
+ 
+@@ -43,10 +45,74 @@ func TestEdgeTarget(t *testing.T) {
+ 	}
+ }
+ 
++// A target with a space anywhere in it, whose path Cloudflare's front writes again
++// (go-httpbin.onrender.com, over HTTP/1.1 and HTTP/2 and in port 80's Location,
++// 2026-12-31, bex w8-routine/594).
++func TestEdgeTargetWithASpace(t *testing.T) {
++	for target, want := range map[string]string{
++		"/a é": "/a%20%C3%A9", "/a \xe9?q=1": "/a%20%E9?q=1", "/a \t\x01\x7f\x80 b": "/a%20%09%01%7F%80%20b", "/ ": "/%20",
++		"/é#b c": "/%C3%A9", "/a#b \x01": "/a", "/a b#é": "/a%20b", "/a\x01?q#b c": "/a%01?q",
++		"/a b%2Fc": "/a%20b/c", "/a%2F?b%2F#c d": "/a/?b%2F", "/a b%3F%23%25%2F": "/a%20b%3F%23%25/", "/a b%252F": "/a%20b%252F", "/a%20 b%e9": "/a%20%20b%E9", "/a b%7e%41+%2B%0A": "/a%20b~A++%0A",
++		"/a b\"<>[]{}|\\^`~!$&'()*,;:@=": "/a%20b\"<>[]{}|\\^`~!$&'()*,;:@=",
++		"/a b%e":                         "/a%20b", "/a b%": "/a%20b", "/a \x01%2": "/a%20%01", "/a b/..%2": "/a%20b/..", "/a b?%e": "/a%20b?%e", "/a b?%zz": "/a%20b?%zz", "/a?q%4#b c": "/a?q%4",
++		"/a b//c///": "/a%20b/c/", "//a b": "/a%20b", "/a b%2f/%2F": "/a%20b/", "/a b/./c": "/a%20b/c", "/a b/%2e/": "/a%20b/", "/a b/.": "/a%20b/.",
++		"/x/a b/../c": "/x/c", "/a b%2F%2e.%2Fc": "/c", "/x/y//../b c": "/x/b%20c", "/a b/..": "/a%20b/..", "/ /../": "/", "/a b/..?c": "/a%20b/..?c",
++		"/a b/.../..c/.c": "/a%20b/.../..c/.c", "/a b/.%25/..%3F/%23..": "/a%20b/.%25/..%3F/%23..",
++		"/a b?/../c//d": "/a%20b?/../c//d", "/a b?": "/a%20b", "/a b?#c": "/a%20b", "/a b??": "/a%20b??",
++		"http://a.b:80/x%2Fé y//?q": "http://a.b:80/x/%C3%A9%20y/?q", "x://[::1]/a b": "x://[::1]/a%20b", "http://a.b/http://c d": "http://a.b/http:/c%20d",
++	} {
++		if got, refused := EdgeTarget(target); got != want || refused {
++			t.Errorf("%q: %q, refused %v; want %q served", target, got, refused, want)
++		}
++	}
++	for _, target := range []string{"/a?b c", "/a b?c d", "/a b?é", "/é?b c", "/a b?\x01#", "/a?\xe9#b c"} {
++		if got, refused := EdgeTarget(target); !refused {
++			t.Errorf("%q: %q, want it refused for its query", target, got)
++		}
++	}
++	// One the front refuses stays such, and any other is written as one the front
++	// passes on as it came.
++	words := []string{" ", " ", "/", "/", "/", ".", "..", "%2e", "%2F", "%", "%4", "%41", "%zz", "%00", "%25", "?", "#", "a", "é", "\x01", "\x00"}
++	random := rand.New(rand.NewSource(594))
++	served := 0
++	for range 100000 {
++		var b strings.Builder
++		for range 1 + random.Intn(8) {
++			b.WriteString(words[random.Intn(len(words))])
++		}
++		target := "/" + b.String() + []string{" ", "#a b", " b"}[random.Intn(3)]
++		read, fragment, _ := strings.Cut(target, "#")
++		path, _, asks := strings.Cut(read, "?")
++		if !asks && read == target { // an escape the target's end cuts short is none
++			path = strings.TrimSuffix(strings.TrimSuffix(path, "%"), "%4")
++		}
++		path, err := url.PathUnescape(path)
++		refused := err != nil || strings.Contains(path+target, "\x00") || EdgeClimbs(path)
++		if got := EdgeRefusesPath(target); got != refused {
++			t.Fatalf("%q refused: %v, want %v", target, got, refused)
++		}
++		if refused {
++			continue
++		}
++		got, silent := EdgeTarget(target)
++		if silent {
++			continue
++		}
++		served++
++		u, err := url.ParseRequestURI(got)
++		if again, silent := EdgeTarget(got); err != nil || again != got || silent || strings.Contains(got, "//") && !strings.Contains(got, "?") || EdgeClimbs(u.Path) {
++			t.Fatalf("%q (fragment %q): %q, %v; read again %q, %v", target, fragment, got, err, again, silent)
++		}
++	}
++	if served < 10000 {
++		t.Errorf("%d targets served, too few to say anything", served)
++	}
++}
++
+ // Whether the front refuses a :path, by its path alone and not by its fragment.
+ func TestEdgeRefusesPath(t *testing.T) {
+ 	for target, want := range map[string]bool{
+-		"/": false, "/a#b": false, "/#/../": false, "/a#%zz": false, "/a#%00": false, "/..#/a": false, "/a?%zz#b": false, "/%e": false, "/é": false, "/a#\x01": false,
++		"/": false, "/a#b": false, "/#/../": false, "/a#%zz": false, "/a#%00": false, "/..#/a": false, "/a?%zz#b": false, "/a b%e": false, "/a é/../": false, "/a%zz b": true, "/a b%e#": true, "/ /../../": true, "/a %00": true, "/%e": false, "/é": false, "/a#\x01": false,
+ 		"": true, "#": true, "a#b": true, "*#": true, "/../#a": true, "/a/../../#b": true, "/%2e%2e/#x": true, "/%00#a": true, "/%zz#a": true, "/%e#a": true, "/%#": true, "/../%4": true,
+ 	} {
+ 		if got := EdgeRefusesPath(target); got != want {
