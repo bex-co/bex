@@ -209,8 +209,9 @@ delete_workspace() {
 
 # remove_subjects deletes each fixture principal's Hydra client and every
 # OpenFGA tuple that names it. deleteWorkspace revokes only the people in a
-# workspace (ListTenantMembers reads kind='user'), never its API keys, and the
-# bootstrap's workspace:default grant lies outside every fixture workspace.
+# workspace (ListTenantMembers reads kind='user'), never its API keys, and an
+# older run's bootstrap also holds a grant on workspace:default, outside every
+# fixture workspace.
 # Its callers, the cleanup trap and the sweep, run it with errexit off.
 remove_subjects() {
   local subject code object_type read_body continuation tuple delete_body
@@ -378,7 +379,7 @@ for _ in $(seq 1 60); do
 done
 [ "$ready" = true ] || fail "private auth service forwards did not become ready"
 
-echo "==> create a short-lived bootstrap principal and default-workspace grant"
+echo "==> create a short-lived bootstrap principal"
 client_body="$fixture_dir/bootstrap-client.json"
 jq -Rnc --arg id "$bootstrap_client" \
   '{client_id:$id,client_name:"m35 disposable verifier",client_secret:input,
@@ -393,11 +394,6 @@ bootstrap_created=true
 code="$(fga_call GET '/stores?page_size=100' "$fixture_dir/fga-stores.json")"
 [ "$code" = 200 ] || fail "listing OpenFGA stores returned HTTP $code"
 store_id="$(jq -er 'first(.stores[] | select(.name == "bex")) | .id' "$fixture_dir/fga-stores.json")"
-grant_body="$(jq -nc --arg user "user:$bootstrap_client" \
-  '{writes:{tuple_keys:[{user:$user,relation:"admin",object:"workspace:default"}]}}')"
-code="$(fga_call POST "/stores/$store_id/write" "$fixture_dir/fga-grant.json" \
-  --header 'Content-Type: application/json' --data-binary "$grant_body")"
-[ "$code" = 200 ] || fail "granting disposable default-workspace authority returned HTTP $code"
 
 echo "==> open the control-plane forward (tenant create and the operators' workspace delete)"
 pf_start kubectl -n "$api_namespace" -- deploy/bex-api 8091 \

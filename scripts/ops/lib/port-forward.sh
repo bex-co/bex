@@ -41,7 +41,18 @@
 #   Call it in the shell that uses the forward: in $(...) the variables stay
 #   in the subshell, and so must the forward, stopped there with pf_stop.
 # pf_stop <pid>   stop that forward and delete its log.
-# pf_stop_all     stop every forward pf_start started. The helper sets no trap.
+# pf_stop_all     stop every forward pf_start started. The helper sets no EXIT
+#                 trap: the caller's own calls this.
+#
+# Ctrl-C, a harness timeout and a closed terminal signal a script's whole process
+# group. Its EXIT trap may still need the forward, to delete what the script made
+# through it, so the forward has a process group of its own and runs until
+# pf_stop. Two consequences:
+#   - A forward started in $(...) or ( ) stays in the script's group, and ends
+#     with it: the script's trap does not know its pid.
+#   - After a hangup during a $(...), bash 5 often skips the EXIT trap, and the
+#     forward would outlive the script. pf_start gives a script that has no HUP
+#     trap one that exits.
 
 # Sourced again (by two libraries one script uses), it keeps track of the
 # forwards already started.
@@ -55,7 +66,7 @@ fi
 
 # shellcheck disable=SC2034 # pf_pid, pf_addr and pf_log are the caller's results
 pf_start() {
-  local cmd=() locals=() resource remote log pid port deadline reason timeout="${PF_TIMEOUT:-90}"
+  local cmd=() locals=() resource remote log pid port deadline reason own_group=false timeout="${PF_TIMEOUT:-90}"
   pf_pid="" pf_port="" pf_addr="" pf_log="" pf_error=""
   pf_ports=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do
@@ -89,10 +100,19 @@ pf_start() {
   # The background job opens the log itself, possibly after the first read
   # below: create it first, so that read never fails on a missing file.
   log="$(mktemp "${TMPDIR:-/tmp}/port-forward.XXXXXX")" || return 1
-  "${cmd[@]}" port-forward --address 127.0.0.1 "$resource" "${locals[@]}" >"$log" 2>&1 &
+  # Under `set -m` a background job gets its own process group, and the script's
+  # stdin unless told otherwise. An interactive shell has it on, and keeps it.
+  case "$-" in *m*) ;; *) [ "$BASH_SUBSHELL" -gt 0 ] || own_group=true ;; esac
+  if [ "$own_group" = true ]; then
+    # A closed terminal can send a second hangup, which must not end the cleanup.
+    [ -n "$(trap -p HUP)" ] || trap 'trap "" HUP; exit 129' HUP
+    set -m
+  fi
+  "${cmd[@]}" port-forward --address 127.0.0.1 "$resource" "${locals[@]}" </dev/null >"$log" 2>&1 &
   pid=$!
   _pf_pids+=("$pid")
   _pf_logs+=("$log")
+  [ "$own_group" = false ] || set +m
 
   deadline=$((SECONDS + timeout))
   while :; do

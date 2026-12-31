@@ -30,8 +30,11 @@ mkdir -p "$tmp/bin"
 cat >"$tmp/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 # Stub kubectl: the reads the wrapper makes, port-forwards that block until
-# killed (their pids go to $STATE/forwards), and psql through exec, which logs
-# its variables and SQL and answers the stale-workspace query from a file.
+# killed (their pids go to $STATE/forwards, and by local port to
+# $STATE/forward-<port>), and psql through exec, which logs its variables and
+# SQL and answers the stale-workspace query from a file. A forward ends on
+# SIGINT, as kubectl's does: bash starts a background job with it ignored, and
+# kubectl takes it back.
 args=" $* "
 case "$args" in
   *" port-forward "*)
@@ -43,9 +46,12 @@ case "$args" in
     fi
     local_port="${last%%:*}"
     [ -n "$local_port" ] || local_port=$((20000 + RANDOM % 10000))
-    echo "Forwarding from 127.0.0.1:$local_port -> $remote"
     echo "$$" >>"$STATE/forwards"
-    exec sleep 600
+    echo "$$" >"$STATE/forward-$local_port"
+    exec python3 -c 'import signal, sys, time
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+print(f"Forwarding from 127.0.0.1:{sys.argv[1]} -> {sys.argv[2]}", flush=True)
+time.sleep(600)' "$local_port" "$remote"
     ;;
   *" get secret bex-openfga -o "*) printf 'fga-token' | base64 ;;
   *" get secret bex-control-plane -o "*) printf 'cp-token' | base64 ;;
@@ -66,6 +72,7 @@ cat >"$tmp/bin/curl" <<'STUB'
 # Stub curl. Hydra clients live in $STATE/clients.jsonl and OpenFGA tuples in
 # $STATE/tuples.jsonl; tokens are tok-N, and a token listed in $STATE/expired is
 # refused by bex-api with 401, as Hydra's introspection refuses an expired one.
+# A 127.0.0.1 port answers only while its forward runs.
 method=GET out="" wfmt="" data="" config="" headers="" fail=false url=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -89,6 +96,15 @@ esac
 token=""
 [ -z "$config" ] || token="$(sed -n 's/.*Bearer \([^"]*\)".*/\1/p' "$config")"
 path="/${url#http*://*/}"
+case "$url" in http://127.0.0.1:*)
+  port="${url#http://127.0.0.1:}"
+  if ! kill -0 "$(cat "$STATE/forward-${port%%/*}" 2>/dev/null)" 2>/dev/null; then
+    [ -z "$wfmt" ] || printf '000'
+    echo "curl: (7) Failed to connect to 127.0.0.1 port ${port%%/*}" >&2
+    exit 7
+  fi
+  ;;
+esac
 echo "$method $path $token" >>"$STATE/calls.log"
 expired() { [ -n "$token" ] && grep -qx "$token" "$STATE/expired" 2>/dev/null; }
 
@@ -194,12 +210,14 @@ STUB
 chmod +x "$tmp/bin/kubectl" "$tmp/bin/curl" "$tmp/bin/mktemp"
 
 # The probe stands in for a leg: "expire" marks every token issued so far as
-# expired before failing, the way a leg that outlives 15 minutes leaves them.
+# expired before failing, the way a leg that outlives 15 minutes leaves them, and
+# "hold" runs until a signal ends it.
 cat >"$tmp/probe.sh" <<'PROBE'
 #!/usr/bin/env bash
 case "${PROBE_MODE:-pass}" in
   expire) cut -d' ' -f1 "$STATE/tokens" >>"$STATE/expired"; echo "FAIL: syscall burst 1 did not complete" >&2; exit 1 ;;
   api-down) touch "$STATE/api-down"; exit 1 ;;
+  hold) cp "$STATE/tuples.jsonl" "$STATE/tuples-at-probe.jsonl"; touch "$STATE/holding"; exec sleep 600 ;;
   *) exit 0 ;;
 esac
 PROBE
@@ -215,14 +233,39 @@ new_state() {
   echo "$state"
 }
 
-# run_wrapper <state> VAR=value… — runs the wrapper against the stubs; prints its exit code.
-run_wrapper() {
-  local state="$1" rc=0
+# exec_wrapper <state> VAR=value… — becomes the wrapper, run against the stubs.
+exec_wrapper() {
+  local state="$1"
   shift
-  env PATH="$tmp/bin:$PATH" STATE="$state" BEX_LIVE_VERIFY=1 \
+  exec env PATH="$tmp/bin:$PATH" STATE="$state" BEX_LIVE_VERIFY=1 \
     BEX_API_URL=https://api.test KUBECONFIG=/dev/null BEX_VERIFY_PROBE="$tmp/probe.sh" "$@" \
-    bash "$SCRIPT" >"$state/out.txt" 2>&1 || rc=$?
+    bash "$SCRIPT" >"$state/out.txt" 2>&1
+}
+
+# run_wrapper <state> VAR=value… — runs the wrapper; prints its exit code.
+run_wrapper() {
+  local rc=0
+  (exec_wrapper "$@") || rc=$?
   echo "$rc"
+}
+
+# interrupt_wrapper <state> <signal> — runs the wrapper in a process group of its
+# own and sends the group <signal> while the probe runs, as Ctrl-C, `timeout` and
+# a closed terminal do.
+interrupt_wrapper() {
+  local state="$1" signal="$2" i=0 pid
+  set -m
+  exec_wrapper "$state" PROBE_MODE=hold </dev/null &
+  pid=$!
+  set +m
+  while [ ! -e "$state/holding" ] && [ "$i" -lt 300 ] && kill -0 "$pid" 2>/dev/null; do
+    sleep 0.2
+    i=$((i + 1))
+  done
+  { # The braces hide bash's own "Terminated" notice too.
+    kill -s "$signal" -- "-$pid" || true
+    wait "$pid" || true
+  } 2>/dev/null
 }
 
 check() {
@@ -236,6 +279,19 @@ check() {
   fi
 }
 
+forwards_stopped() {
+  local pid
+  for pid in $(cat "$1/forwards"); do
+    ! kill -0 "$pid" 2>/dev/null || return 1
+  done
+}
+no_credential_left() {
+  [ -s "$1/fixture-dir" ] && [ -z "$(find "$(cat "$1/fixture-dir")" -type f 2>/dev/null)" ]
+}
+both_workspaces_deleted() {
+  [ "$(jq -s 'map(.workspace) | sort == ["tea-00000000000000000001","tea-00000000000000000002"]' "$1/deleted-workspaces" 2>/dev/null)" = true ]
+}
+
 # --- 1. A leg that outlives the bootstrap's token still leaves nothing behind.
 s="$(new_state expired)"
 rc="$(run_wrapper "$s" PROBE_MODE=expire)"
@@ -243,7 +299,7 @@ check "expired token: the leg's failure is the exit code (1)" [ "$rc" = 1 ]
 check "expired token: no key revoke goes to the public API, which refuses a machine token" \
   bash -c '! grep -q "^DELETE /v1/api-keys/" "$1/calls.log"' _ "$s"
 check "expired token: both workspaces are deleted through the operators' delete" \
-  [ "$(jq -s 'map(.workspace) | sort == ["tea-00000000000000000001","tea-00000000000000000002"]' "$s/deleted-workspaces" 2>/dev/null)" = true ]
+  both_workspaces_deleted "$s"
 check "expired token: no workspace delete goes to the public deleteWorkspace" \
   bash -c '! grep -q "^POST /graphql" "$1/calls.log"' _ "$s"
 check "expired token: each delete carries the control-plane bearer" \
@@ -252,10 +308,8 @@ check "expired token: every Hydra client the run minted is deleted" \
   [ "$(jq -s length "$s/clients.jsonl")" = 0 ]
 check "expired token: no tuple is left naming an m35 principal" \
   [ "$(jq -s 'map(select(.user | startswith("user:m35-"))) | length' "$s/tuples.jsonl")" = 0 ]
-check "expired token: the port-forwards are stopped" \
-  bash -c 'for p in $(cat "$1/forwards"); do ! kill -0 "$p" 2>/dev/null || exit 1; done' _ "$s"
-check "expired token: no credential file is left on disk" \
-  bash -c '[ -s "$1/fixture-dir" ] && [ -z "$(find "$(cat "$1/fixture-dir")" -type f 2>/dev/null)" ]' _ "$s"
+check "expired token: the port-forwards are stopped" forwards_stopped "$s"
+check "expired token: no credential file is left on disk" no_credential_left "$s"
 
 # --- 2. The sweep removes an earlier run's leftovers and nothing else.
 s="$(new_state sweep)"
@@ -318,8 +372,7 @@ check "api down: every Hydra client the run minted is still deleted" \
   [ "$(jq -s length "$s/clients.jsonl")" = 0 ]
 check "api down: no tuple is left naming an m35 principal" \
   [ "$(jq -s 'map(select(.user | startswith("user:m35-"))) | length' "$s/tuples.jsonl")" = 0 ]
-check "api down: the port-forwards are stopped" \
-  bash -c 'for p in $(cat "$1/forwards"); do ! kill -0 "$p" 2>/dev/null || exit 1; done' _ "$s"
+check "api down: the port-forwards are stopped" forwards_stopped "$s"
 
 # --- 5. A control-plane forward that fails: the run ends before the
 # control-plane bearer goes anywhere, and prints kubectl's own words.
@@ -341,6 +394,23 @@ for case in "live $real_script 1" "tenant $here/verify-tenant-isolation.sh 2"; d
     bash -c '! grep -q "cp-token" "$1/calls.log" 2>/dev/null' _ "$s"
 done
 SCRIPT="$real_script"
+
+# --- 6. A signal that ends the wrapper and its probe leaves the port-forwards to
+# the cleanup, which removes every fixture through them.
+for signal in INT TERM HUP; do
+  s="$(new_state "signal-$signal")"
+  interrupt_wrapper "$s" "$signal"
+  check "SIG$signal: the wrapper had minted its five clients and was running the probe" \
+    [ "$(grep -c '^POST /admin/clients ' "$s/calls.log")$([ -e "$s/holding" ] && echo " held")" = "5 held" ]
+  check "SIG$signal: no fixture holds a grant outside the run's two workspaces" \
+    [ "$(jq -sr 'map(.object) | unique | join(" ")' "$s/tuples-at-probe.jsonl")" \
+    = "workspace:tea-00000000000000000001 workspace:tea-00000000000000000002" ]
+  check "SIG$signal: both workspaces are deleted" both_workspaces_deleted "$s"
+  check "SIG$signal: every Hydra client the run minted is deleted" [ "$(jq -s length "$s/clients.jsonl")" = 0 ]
+  check "SIG$signal: no tuple is left" [ "$(jq -s length "$s/tuples.jsonl")" = 0 ]
+  check "SIG$signal: the port-forwards are stopped" forwards_stopped "$s"
+  check "SIG$signal: no credential file is left on disk" no_credential_left "$s"
+done
 
 if [ "$fails" -gt 0 ]; then
   for s in "$tmp"/state-*; do

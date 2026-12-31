@@ -71,6 +71,18 @@ case "$FAKE" in
     echo 'Forwarding from 127.0.0.1:41000 -> 80'
     exec sleep 600
     ;;
+  reads-stdin)
+    cat >/dev/null
+    echo 'Forwarding from 127.0.0.1:41234 -> 8080'
+    exec sleep 600
+    ;;
+  interruptible)
+    # bash starts a background job with SIGINT ignored, and kubectl takes it back.
+    exec python3 -c 'import signal, time
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+print("Forwarding from 127.0.0.1:41234 -> 8080", flush=True)
+time.sleep(600)'
+    ;;
   *)
     for a in "$@"; do last="$a"; done
     echo "Forwarding from 127.0.0.1:4${last#:} -> ${last#:}"
@@ -110,6 +122,31 @@ run() {
   set -e
 }
 
+# run_signalled <bash> <signal> <snippet>: run's interruptible case in a process
+# group of its own, which gets <signal> once the snippet has made $STATE/ready.
+# HUP comes again 0.2 s later: a closed terminal can hang up twice.
+run_signalled() {
+  local bash_bin="$1" signal="$2" snippet="$3" pid i=0
+  STATE="$(mktemp -d "$tmp/state-XXXXXX")"
+  mkdir "$STATE/tmp"
+  : >"$STATE/pids"
+  set -m
+  env PF_TIMEOUT=5 STATE="$STATE" FAKE=interruptible TMPDIR="$STATE/tmp" PATH="$tmp/bin:$PATH" \
+    "$bash_bin" -c 'set -euo pipefail; . "$1"; eval "$2"' _ "$LIB" "$snippet" </dev/null >"$STATE/out" 2>&1 &
+  pid=$!
+  set +m
+  while [ ! -e "$STATE/ready" ] && [ "$i" -lt 100 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  sleep 0.2
+  { # The braces hide bash's own "Hangup" notice too.
+    kill -s "$signal" -- "-$pid" || true
+    [ "$signal" != HUP ] || { sleep 0.2; kill -s HUP -- "-$pid" || true; }
+    wait "$pid" || true
+  } 2>/dev/null
+}
+
 check() { # <label> <command...>
   local label="$1"
   shift
@@ -128,6 +165,14 @@ fakes_gone() {
   for pid in $(cat "$STATE/pids"); do
     ! kill -0 "$pid" 2>/dev/null || return 1
   done
+}
+soon() { # <command...>: succeeds within 2 s
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    "$@" && return 0
+    sleep 0.2
+  done
+  return 1
 }
 no_logs_left() { [ -z "$(ls -A "$STATE/tmp")" ]; }
 
@@ -227,6 +272,46 @@ for entry in "${bashes[@]}"; do
     pf_stop_all
     kill -0 "$a" 2>/dev/null && echo "a alive" || echo "a stopped"'
   check "$v: sourcing the helper again keeps track of the forwards already started" has "a stopped"
+
+  # What a script made through a forward is deleted through it too, by the EXIT
+  # trap, so the signal that ends the script must leave the forward to the trap.
+  for signal in INT TERM HUP; do
+    run_signalled "$b" "$signal" 'cleanup() {
+        sleep 0.5
+        kill -0 "$pf_pid" 2>/dev/null && echo "forward up in cleanup"
+        pf_stop_all
+        echo "cleaned up"
+      }
+      trap cleanup EXIT
+      pf_start kubectl -- service/openfga 8080
+      : >"$STATE/ready"
+      x="$(sleep 600)"
+      echo "went on"'
+    check "$v: SIG$signal to the script's group leaves the forward to its EXIT trap" has "forward up in cleanup"
+    check "$v: which runs to its end (SIG$signal)" has "cleaned up"
+    check "$v: and stops the forward (SIG$signal)" fakes_gone
+    check "$v: and the script ends (SIG$signal)" lacks "went on"
+
+    run_signalled "$b" "$signal" 'trap pf_stop_all EXIT
+      x="$(pf_start kubectl -- service/openfga 8080; : >"$STATE/ready"; sleep 600)"'
+    check "$v: a forward started in \$(...) ends with the script's group (SIG$signal)" soon fakes_gone
+  done
+
+  run "$b" ok 'trap "echo mine" HUP
+    pf_start kubectl -- service/a 8080
+    case "$-" in *m*) echo "monitor on" ;; *) echo "monitor off" ;; esac
+    trap -p HUP
+    set -m
+    pf_start kubectl -- service/b 9090
+    case "$-" in *m*) echo "monitor kept" ;; esac
+    pf_stop_all'
+  check "$v: a script's own HUP trap stays" has "trap -- 'echo mine' "
+  check "$v: job control stays off in a script" has "monitor off"
+  check "$v: and on in a shell that has it on" has "monitor kept"
+
+  run "$b" reads-stdin '{ pf_start kubectl -- service/a 8080; read -r line; echo "read $line"; } <<<"input"
+    pf_stop_all'
+  check "$v: the forward leaves the script's stdin alone" has "read input"
 
   run "$b" ok 'pf_stop_all; pf_stop 12345; echo "nothing to stop"'
   check "$v: stopping with nothing started is a no-op under set -u" has "nothing to stop"
