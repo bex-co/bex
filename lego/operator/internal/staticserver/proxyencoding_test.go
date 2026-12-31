@@ -271,8 +271,11 @@ func TestExternalRewriteAbortsAnEncodedAnswer(t *testing.T) {
 		w.Header().Set("Content-Length", "20")
 		_, _ = io.WriteString(w, strings.Repeat("1", 20-len(r.URL.Query().Get("short"))))
 	}))
-	h, base := serveRewrites(t, upstream)
-	get := func(path string) (string, error) {
+	// Each budget is set on a handler of its own: an answer that was broken off is
+	// still in its handler when the client has the error.
+	get := func(budget int64, path string) (string, error) {
+		h, base := serveRewrites(t, upstream)
+		h.external.maxResponse = budget
 		req, err := http.NewRequest(http.MethodGet, base+path, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -287,15 +290,13 @@ func TestExternalRewriteAbortsAnEncodedAnswer(t *testing.T) {
 		body, err := io.ReadAll(brotli.NewReader(resp.Body))
 		return string(body), err
 	}
-	h.external.maxResponse = 20
-	if body, err := get("/api/x"); err != nil || len(body) != 20 {
+	if body, err := get(20, "/api/x"); err != nil || len(body) != 20 {
 		t.Fatalf("an answer within the budget: %q, %v", body, err)
 	}
-	if body, err := get("/api/x?short=1"); err == nil {
+	if body, err := get(20, "/api/x?short=1"); err == nil {
 		t.Errorf("an answer that broke off reads as whole: %q", body)
 	}
-	h.external.maxResponse = 19
-	if body, err := get("/api/x"); err == nil {
+	if body, err := get(19, "/api/x"); err == nil {
 		t.Errorf("an answer over the budget reads as whole: %q", body)
 	}
 }
