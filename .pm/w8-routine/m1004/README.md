@@ -1,6 +1,6 @@
 # w8-routine · m1004 — A native build no longer fails because Docker Hub refuses the platform's own base images
 
-**Worker:** worker8 **Goal:** a customer's native build asks Docker Hub only for a version bex has not reviewed, and waits when Docker Hub refuses that. **Status:** todo (t001 to t006 done)
+**Worker:** worker8 **Goal:** a customer's native build asks Docker Hub only for a version bex has not reviewed, and waits when Docker Hub refuses that. **Status:** todo (t001 to t007 done)
 
 ## Rules for whoever works on this
 
@@ -18,7 +18,7 @@
 | [t004](done/t004.md) | A service with no version setting asks Docker Hub nothing, whatever its creation date — **DONE** | 1h | t001, t003 |
 | [t005](done/t005.md) | A native build's BuildKit waits out a `429` for what is still on Docker Hub, in place of failing at once — **DONE** | 45m | t002, t003 |
 | [t006](done/t006.md) | A new build node starts a build pod without Docker Hub — **DONE** | 45m | t003 |
-| [t007](t007.md) | Render parity | 30m | t004, t005, t006 |
+| [t007](done/t007.md) | Render parity — **DONE** | 30m | t004, t005, t006 |
 | [t008](t008.md) | Simplify | 20m | t007 |
 | [t009](t009.md) | Test coverage | 45m | t007 |
 | [t010](t010.md) | Closeout | 10m | t008, t009 |
