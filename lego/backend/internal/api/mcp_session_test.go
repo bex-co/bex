@@ -1019,6 +1019,138 @@ func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
 	}
 }
 
+// A request nested past the go-sdk's bound of 1,000 is served as mcp-go
+// v1.4.0 serves it for Render's server, up to encoding/json's own 10,000
+// (w37/103, replayed by TestMCPServedMethodsReplayMCPGo): the answer is the one
+// the same request gets with a shallow value there. The go-sdk's 400 in plain
+// text read as a broken transport. One nested past 10,000 answers mcp-go's
+// parse error, and a number past a float64's range is refused however deep.
+func TestMCPNestedParamsAnswerMCPGos(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	h := srv.mcpHTTPHandler()
+	message := func(method, params string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":` + params + `}`
+	}
+	for _, c := range []struct {
+		body  string // % is the value
+		level int    // how deep the message nests it
+		want  string // how the answer begins
+	}{
+		{message("ping", `{"_meta":{"x":%}}`), 3, `{"jsonrpc":"2.0","id":1,"result":{}}`},
+		{message("tools/list", `{"_meta":{"x":%}}`), 3, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{`},
+		{message("tools/call", `{"name":"list_workspaces","arguments":%}`), 2, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"[]"}]}}`},
+		{message("tools/call", `{"name":"list_workspaces","arguments":{"x":%}}`), 3, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"[]"}]}}`},
+		{message("tools/call", `{"name":"get_service","arguments":{"x":%}}`), 3, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"required argument \"serviceId\" not found"}],"isError":true}}`},
+		{message("tools/call", `{"name":"no_such","arguments":{"x":%}}`), 3, `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"tool 'no_such' not found: tool not found"}}`},
+		{message("initialize", `{"protocolVersion":"2025-06-18","capabilities":{"experimental":{"x":%}},"clientInfo":{"name":"t","version":"0"}}`), 4, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18",`},
+		{message("initialize", `{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0","x":%}}`), 3, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18",`},
+	} {
+		post := func(value string) *httptest.ResponseRecorder {
+			return postMCP(t, h, strings.Replace(c.body, "%", value, 1), nil)
+		}
+		nested := func(depth int, core string) string {
+			return strings.Repeat("[", depth-c.level) + core + strings.Repeat("]", depth-c.level)
+		}
+		want := mcpAnswered("/mcp", post(`[]`))
+		if !strings.HasPrefix(want, c.want) {
+			t.Fatalf("%s with [] = %.300q, want %q", c.body, want, c.want)
+		}
+		for _, depth := range []int{1000, 1001, 10000} {
+			if rec := post(nested(depth, "")); rec.Code != http.StatusOK || mcpAnswered("/mcp", rec) != want {
+				t.Errorf("%s nested %d deep = %d %.300q, want the answer with [], %.300q", c.body, depth, rec.Code, rec.Body.String(), want)
+			}
+		}
+		parse := `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"request body is not valid json"}}`
+		if rec := post(nested(10001, "")); rec.Code != http.StatusBadRequest || mcpAnswered("/mcp", rec) != parse {
+			t.Errorf("%s nested 10001 deep = %d %.300q, want %q", c.body, rec.Code, rec.Body.String(), parse)
+		}
+	}
+	past := message("tools/call", `{"name":"list_workspaces","arguments":`+strings.Repeat(`{"a":`, 1200)+"1e400"+strings.Repeat("}", 1200)+`}`)
+	refusal := `{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"unparsable tools/call request: json: cannot unmarshal number 1e400 into Go struct field ` +
+		strings.Repeat(".a", 1200) + ` of type float64"}}`
+	if rec := postMCP(t, h, past, nil); mcpAnswered("/mcp", rec) != refusal {
+		t.Errorf("1e400 nested 1202 deep = %d %.300q, want %.300q", rec.Code, rec.Body.String(), refusal)
+	}
+}
+
+// Past the go-sdk's bound a value reaches a tool as null, which an input that
+// takes any JSON object would keep in place of what was sent. So a call of a
+// tool with one is refused, with its id and before the tool runs, when its
+// arguments nest that deep, and mcpJSONInputs names every such input /mcp
+// lists.
+func TestMCPJSONInputsAreRefusedPastTheDepthBound(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	h := srv.mcpHTTPHandler()
+	var listing struct {
+		Result struct {
+			Tools []struct {
+				Name        string
+				InputSchema map[string]any
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(mcpAnswered("/mcp", postMCP(t, h, mcpToolsListBody, nil))), &listing); err != nil || len(listing.Result.Tools) == 0 {
+		t.Fatalf("tools/list: %v", err)
+	}
+	var listed, declared []string
+	for _, tool := range listing.Result.Tools {
+		_, objects := listedInputs(t, tool.Name, nil, tool.InputSchema)
+		for _, in := range objects {
+			if len(in.path) > 0 {
+				listed = append(listed, in.String())
+			}
+		}
+	}
+	for tool, paths := range mcpJSONInputs {
+		for _, path := range paths {
+			declared = append(declared, listedInput{tool: tool, path: path}.String())
+			call := func(depth int) string {
+				levels := depth - 3 - len(path) // the message, its params and arguments, and the members to the input
+				value := `{"const":` + strings.Repeat("[", levels) + strings.Repeat("]", levels) + `}`
+				for _, name := range slices.Backward(path) {
+					value = `{"` + name + `":` + value + `}`
+				}
+				return mcpAnswered("/mcp", postMCP(t, h, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+value+`}}`, nil))
+			}
+			if got := call(mcpGoSDKMaxDepth); !strings.HasPrefix(got, `{"jsonrpc":"2.0","id":7,"result":{`) {
+				t.Errorf("%s nested %d deep = %.300q, want the tool's answer", tool, mcpGoSDKMaxDepth, got)
+			}
+			want := `{"jsonrpc":"2.0","id":7,"error":{"code":-32600,"message":"unparsable tools/call request: json: exceeded maximum nesting depth of 1000"}}`
+			if got := call(mcpGoSDKMaxDepth + 1); got != want {
+				t.Errorf("%s nested %d deep = %.300q, want %q", tool, mcpGoSDKMaxDepth+1, got, want)
+			}
+		}
+	}
+	slices.Sort(listed)
+	slices.Sort(declared)
+	if !slices.Equal(listed, declared) {
+		t.Errorf("the inputs on /mcp that take any JSON are %v, mcpJSONInputs names %v", listed, declared)
+	}
+}
+
+func TestMCPWithinDepth(t *testing.T) {
+	for _, c := range []struct {
+		raw   string
+		depth int
+		want  string
+	}{
+		{`1`, 0, `1`},
+		{`[]`, 1, `[]`},
+		{`[]`, 0, `null`},
+		{`[[]]`, 1, `[null]`},
+		{`{"a":[1,{"b":2}],"c":{"d":[3]},"e":4}`, 2, `{"a":[1,null],"c":{"d":null},"e":4}`},
+		{`{"a":[1,{"b":2}],"c":{"d":[3]},"e":4}`, 1, `{"a":null,"c":null,"e":4}`},
+		{`{"a":[1,{"b":2}]}`, 3, `{"a":[1,{"b":2}]}`},
+		{`["[{",["]\"]\\",[5]],"}]"]`, 2, `["[{",["]\"]\\",null],"}]"]`},
+		{`{"[\\":[["\\\"["]],"\"]":[ [ ] , 6 ]}`, 2, `{"[\\":[null],"\"]":[ null , 6 ]}`},
+	} {
+		got, past := mcpWithinDepth(json.RawMessage(c.raw), c.depth)
+		if string(got) != c.want || past != (c.want != c.raw) {
+			t.Errorf("mcpWithinDepth(%s, %d) = %s, %t, want %s", c.raw, c.depth, got, past, c.want)
+		}
+	}
+}
+
 // devinCallParams are tools/call params, "" for none, by Devin's MCP server's
 // answer to each, read live on mcp.deepwiki.com (the server mcp.devin.ai
 // runs) with no token on 2026-12-29 (w37/085): refused as params its request

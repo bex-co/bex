@@ -22,6 +22,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -691,6 +692,45 @@ func mcpReplayRows() []mcpReplayRow {
 	const modern = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}`
 	for _, params := range []string{`"params":{` + modern + `,"_meta":{}}`, `"params":{` + modern + `,"_meta":null}`, `"params":[1],"params":{` + modern + `}`} {
 		add("a protocol version in "+params, `{"jsonrpc":"2.0","id":1,"method":"ping",`+params+`}`)
+	}
+	// A value nested to the go-sdk's bound, one past it and to encoding/json's
+	// own, 10,000, which mcp-go reads, and one past that (w37/103): % is the
+	// value, which the message nests level deep.
+	nested := func(message string, level, depth int, core string) string {
+		return strings.Replace(message, "%", strings.Repeat("[", depth-level)+core+strings.Repeat("]", depth-level), 1)
+	}
+	for _, at := range []struct {
+		message string
+		level   int
+	}{
+		{`{"jsonrpc":"2.0","id":%,"method":"ping"}`, 1},
+		{`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"x":%}}}`, 3},
+		{`{"jsonrpc":"2.0","id":{"a":1.50},"method":"ping","PARAMS":{"_META":{"x":%}}}`, 3},
+		{list(`{"cursor":%}`), 2},
+		{list(`{"cursor":"bGlzdF93b3Jrc3BhY2Vz","_meta":{"x":%}}`), 3},
+		{call(`{"name":"list_workspaces","arguments":%}`), 2},
+		{call(`{"name":"list_workspaces","arguments":{"x":%}}`), 3},
+		{call(`{"name":"list_workspaces","_meta":{"x":%}}`), 3},
+		{call(`{"name":"list_workspaces","task":{"x":%}}`), 3},
+		{call(`{"name":"get_service","arguments":{"x":%}}`), 3},
+		{call(`{"name":"trigger_deploy","arguments":{"x":%}}`), 3},
+		{call(`{"name":"no_such","arguments":{"x":%}}`), 3},
+		{call(`{"name":"tick","arguments":{},"_meta":{"x":%,"progressToken":"p"}}`), 3},
+		{initialize(`{"capabilities":{"experimental":{"x":%}}}`), 4},
+		{initialize(`{"protocolVersion":"2025-06-18","capabilities":{"x":%},"clientInfo":{"name":"t","version":"0"}}`), 3},
+		{initialize(`{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0","icons":[{"x":%}]}}`), 5},
+		{`{"jsonrpc":"2.0","method":"notifications/initialized","params":{"x":%}}`, 2},
+	} {
+		for _, depth := range []int{1000, 1001, 10000, 10001} {
+			for _, core := range []string{`"]"`, `1e400`} {
+				name := fmt.Sprintf("%s nested %d deep around %s", at.message, depth, core)
+				if strings.Contains(at.message, `"tick"`) {
+					name = "tick " + name
+				}
+				add(name, nested(at.message, at.level, depth, core))
+				rows[len(rows)-1].words = !strings.Contains(at.message, `"list_workspaces"`)
+			}
+		}
 	}
 	// The rows Devin's server answered live (TestMCPDevinAnswers, w37/m1154):
 	// mcp-go's answers on /mcp, and Devin's on /mcp/cloud-agents.

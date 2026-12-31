@@ -336,8 +336,8 @@ func (s mcpServed) modern() bool { return s.modernID != nil }
 //     name the request by its id;
 //   - a message the go-sdk reads otherwise than mcp-go (keys in another
 //     case, a key twice, members mcp-go does not read, no protocol version
-//     or params where mcp-go assumes them) is written anew from what mcp-go
-//     read.
+//     or params where mcp-go assumes them, values nested past
+//     mcpGoSDKMaxDepth) is written anew from what mcp-go read.
 func (m mcpMessage) serveAsMCPGo(w http.ResponseWriter, body []byte, session string) (mcpServed, bool) {
 	read := readMCPGo(m.Method, body)
 	if read.fault != "" {

@@ -195,7 +195,7 @@ func devinToolError(answer string) bool {
 //     refused as before, since no number can stand in for it there: NaN and
 //     the infinities as a body JSON cannot hold, and a number past a
 //     float64's range as the go-sdk refuses it. Such an input is in
-//     devinJSONInputs;
+//     mcpJSONInputs;
 //   - a member of _meta that holds one is not read, as bex reads nothing in
 //     it but the progress token.
 //
@@ -244,13 +244,12 @@ func TestMCPDevinNonFiniteArguments(t *testing.T) {
 		}
 	}
 	var declaredObjects []string
-	for tool, paths := range devinJSONInputs {
+	for tool, paths := range mcpJSONInputs {
+		if tools[tool] == nil {
+			continue // a tool only /mcp lists (TestMCPJSONInputsAreRefusedPastTheDepthBound)
+		}
 		for _, path := range paths {
 			declaredObjects = append(declaredObjects, listedInput{tool: tool, path: path}.String())
-			if tools[tool] == nil {
-				t.Errorf("devinJSONInputs names %s, which /mcp/cloud-agents does not list", tool)
-				continue
-			}
 			for _, modern := range []bool{false, true} {
 				kept := devinCall(t, h, tool, `,"arguments":`+devinArgumentsWith(t, tools[tool], path, `{"maximum":NaN}`), modern)
 				if !strings.Contains(kept, `"code":-32700,"message":"request body is not valid json"`) {
@@ -271,7 +270,7 @@ func TestMCPDevinNonFiniteArguments(t *testing.T) {
 	slices.Sort(listedObjects)
 	slices.Sort(declaredObjects)
 	if !slices.Equal(listedObjects, declaredObjects) {
-		t.Errorf("the inputs that take any JSON object are %v, devinJSONInputs names %v", listedObjects, declaredObjects)
+		t.Errorf("the inputs that take any JSON object are %v, mcpJSONInputs names %v", listedObjects, declaredObjects)
 	}
 
 	for _, modern := range []bool{false, true} {

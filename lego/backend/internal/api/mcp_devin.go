@@ -1198,7 +1198,7 @@ func (d devinMessage) readRequest() (mcpGoRead, *jsonrpc.Error) {
 		name := params.byKey["name"]
 		read := []mcpGoMember{{"name", name.raw}}
 		if arguments, _ := params.member("arguments"); !arguments.null() {
-			read = append(read, mcpGoMember{"arguments", devinStandIns(arguments, devinJSONInputs[name.text])})
+			read = append(read, mcpGoMember{"arguments", devinStandIns(arguments, mcpJSONInputs[name.text])})
 		}
 		meta, _ := params.member("_meta")
 		if !meta.null() {
@@ -1259,12 +1259,15 @@ func (v *pyValue) holdsNonFinite() bool {
 		slices.ContainsFunc(v.keys, func(key string) bool { return v.byKey[key].holdsNonFinite() })
 }
 
-// devinJSONInputs are the inputs of the /mcp/cloud-agents tools whose schema
-// takes any JSON object, a JSON Schema each, by the names of the members that
-// lead to them from the arguments (TestMCPDevinNonFiniteArguments).
-var devinJSONInputs = map[string][][]string{
+// mcpJSONInputs are the inputs whose schema takes any JSON object, a JSON
+// Schema each, by the names of the members that lead to them from the
+// arguments: each that /mcp lists (TestMCPJSONInputsAreRefusedPastTheDepthBound),
+// those of /mcp/cloud-agents among them (TestMCPDevinNonFiniteArguments).
+var mcpJSONInputs = map[string][][]string{
 	"create_agent_session":       {{"outputSchema"}},
 	"send_agent_session_message": {{"outputSchema"}},
+	"spawn_agent_session":        {{"outputSchema"}},
+	"steer_agent_session":        {{"outputSchema"}},
 	"create_agent_automation":    {{"template", "outputSchema"}},
 	"update_agent_automation":    {{"template", "outputSchema"}},
 }
