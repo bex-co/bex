@@ -74,6 +74,11 @@ describe("validateCustomHosts", () => {
     ).toBeNull();
   });
 
+  it("refuses a long run of dots without freezing the form", () => {
+    const host = `a${".".repeat(200_000)}x`;
+    expect(validateCustomHosts([host])?.reason).toBe("not_a_hostname");
+  });
+
   it("accepts exact multi-label names, up to 32", () => {
     expect(
       validateCustomHosts(
