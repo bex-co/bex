@@ -1,6 +1,6 @@
 # w8-routine · m999 — A Blueprint service's deploys show on GitHub as deployments, as Render's do
 
-**Worker:** worker8 **Goal:** each deploy of a Blueprint's service, on a repository connected through bex's GitHub App, is a GitHub deployment named `<branch> - <service>` with its state, the app's URL and a link to bex's deploy page. **Status:** blocked (t001–t004, t007 and t008 done in `0e7ae29f13`; t005's walk needs the App's new permission, and t006's comparison and t009 wait for the walk)
+**Worker:** worker8 **Goal:** each deploy of a Blueprint's service, on a repository connected through bex's GitHub App, is a GitHub deployment named `<branch> - <service>` with its state, the app's URL and a link to bex's deploy page. **Status:** blocked (t001–t004, t007 and t008 done in `0e7ae29f13`; t005 has shown on production that an installation without the App's new permission deploys as before; the rest of its walk needs the permission, and t006's comparison and t009 wait for that walk)
 
 ## Tasks (in order)
 
@@ -46,3 +46,8 @@ Read from public repositories with `gh api`, 2026-12-31.
 - **Expected outcome:** a team that moves a Blueprint from Render keeps its repository's Environments list and **View deployment** links, and its GitHub Actions workflows on `deployment_status` still run.
 - **Why now:** the contract can be read in full from public records, and a new App permission reaches customers only as each one approves it, so it should be asked for early.
 - **Not covered by an anti-goal:** [DO_NOT_DO](../../../DO_NOT_DO.md) rejects pull request previews. This is the production deploy only.
+
+## Gate rechecked 2026-12-31
+
+- **The pin part cleared:** production's pin `8f3f6ddb2044` carries `0e7ae29f13` (`git merge-base --is-ancestor 0e7ae29f13 8f3f6ddb2044` exits 0; its `deploy` job ended at 12:19:51Z). The step that needs the permission to be absent was walked: the third point of the definition of done holds as far as a user can see, and [t005](t005.md) says what only production access can read.
+- **What is left is the user's:** add `Deployments: Read and write` to the `bex-co` App and approve it on the `bex-co` installation. Neither had it when the walk ended.
