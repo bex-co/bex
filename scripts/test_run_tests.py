@@ -154,7 +154,7 @@ class Changed(Repo):
         # A test another job or a person runs is never this one's.
         self.assertEqual(self.changed("scripts/elsewhere.test.sh", "scripts/manual.test.sh")[0], sorted(rt.WHOLE_TREE))
 
-    def test_a_by_reads_test_runs_for_a_file_it_or_its_script_names_and_no_other_slow_test_does(self):
+    def test_a_by_reads_test_runs_for_a_file_it_or_its_script_names_and_no_other_test_does(self):
         slow = "scripts/clusterapi-validate.test.sh"
         for path in ("infra/x.yaml", "lego/y.go", "docs/a.md"):
             self.write(path, "")
@@ -169,6 +169,12 @@ class Changed(Repo):
             self.assertNotIn("scripts/ship-gates.test.sh", sum(self.changed("infra/x.yaml"), []))
             self.assertEqual(self.changed("scripts/ship-gates.test.sh"), ([], ["scripts/ship-gates.test.sh"]))
         self.assertEqual(self.changed("infra/x.yaml"), ([], []), "outside BY_READS, a file it reads selects nothing")
+        # A fast one too, and a test beside it that names the same file does not come along.
+        self.write("scripts/pass.test.sh", 'cp "$root/infra/x.yaml" "$tmp/x.yaml"\n')
+        self.write("scripts/fail.test.sh", 'cp "$root/infra/x.yaml" "$tmp/x.yaml"\n')
+        with mock.patch.object(rt, "BY_READS", ("scripts/pass.test.sh",)):
+            self.assertEqual(self.changed("infra/x.yaml"), (["scripts/pass.test.sh"], []))
+            self.assertEqual(self.changed("docs/a.md"), ([], []))
 
     def test_the_cli_reads_paths_on_stdin_and_names_each_slow_test_with_its_command(self):
         self.write("scripts/ship-gates.test.sh", "exit 1\n")
@@ -367,8 +373,6 @@ class Problems(Repo):
                                                  "scripts/pass.test.sh", "scripts/manual.test.sh")):
             self.assertEqual(self.problems(), [
                 "BY_READS lists scripts/gone.test.sh, which is no test this runs; remove it",
-                "BY_READS lists scripts/pass.test.sh, which is not in SLOWEST: a fast test runs for the scripts "
-                "it runs, not for every file it reads (w6/m1171); remove it",
                 "BY_READS lists scripts/manual.test.sh, which is no test this runs; remove it",
             ])
 
@@ -407,6 +411,16 @@ class RealTree(unittest.TestCase):
             run, slow = rt.changed(HERE.parent, tracked, [path])
             self.assertIn("scripts/clusterapi-validate.test.sh", run, path)
             self.assertNotIn("scripts/clusterapi-validate.test.sh", slow, path)
+
+    def test_a_render_ledger_change_runs_its_own_check_before_the_push(self):
+        # e2753878f (w37/098) changed render-changelog.md alone, and the test it broke was left to CI.
+        tracked = subprocess.run(["git", "-C", str(HERE.parent), "ls-files"], capture_output=True, text=True,
+                                 check=True).stdout.split()
+        for ledger, test in (("render-changelog", "render-changelog-drift"), ("docs-pages", "render-docs-drift"),
+                             ("dashboard-operations", "render-dashboard-ops.ledgers"),
+                             ("dashboard-routes", "render-dashboard-ops.ledgers")):
+            self.assertEqual(rt.changed(HERE.parent, tracked, [f"docs/render-artifacts/{ledger}.md"]),
+                             ([f"scripts/{test}.test.sh"], []), ledger)
 
 
 if __name__ == "__main__":

@@ -4,15 +4,13 @@
 # like Render's (scripts/fixtures/render-dashboard-ops/), so what is under test
 # is the script's own logic: the crawl through the page's import map, the
 # operation, fragment, enum, flag and URL parsers, the ledgers' rules, and that
-# a bundle it cannot read fails with a message instead of passing. The last
-# checks run the committed ledgers through the same rules.
+# a bundle it cannot read fails with a message instead of passing. The committed
+# ledgers go through the same rules in render-dashboard-ops.ledgers.test.sh.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 script="$repo_root/scripts/render-dashboard-ops.sh"
 fixtures="$repo_root/scripts/fixtures/render-dashboard-ops"
-committed_ledger="$repo_root/docs/render-artifacts/dashboard-operations.md"
-committed_routes="$repo_root/docs/render-artifacts/dashboard-routes.md"
 
 failures=0
 check() { # check <name> <expected exit> <expected text> <command...>
@@ -414,47 +412,6 @@ check "a URL table whose header drifts is not read, so its URLs have no row" 1 "
   run "$page" "$ledger" check "$(routes_with url-header 's#^| Render URL | bex | Disposition | Pointer |$#| Render URL | bex | Disposition | Note |#')"
 check "a file with no URL table fails" 1 "found no Render URL rows" run "$page" "$ledger" check "$ledger"
 RENDER_DASHBOARD_ROUTES_LEDGER="$sandbox/absent-routes.md" check "a missing URL ledger fails" 1 "absent-routes.md does not exist" "$script"
-
-# The committed ledgers themselves, offline: every row is well formed, and a
-# bundle built from their rows (each operation in the entry chunk, each flag
-# called there through both flag chunks' hooks, each fragment and enum bex
-# mirrors as its row has it, each URL a builder of the urls chunk) reads back
-# as all dispositioned and matching. The live comparison is the weekly job's;
-# this catches a bad row on the push that adds it.
-committed="$sandbox/committed"
-mkdir -p "$committed/assets"
-cp "$fixtures/index.html" "$committed/index.html"
-cp "$fixtures/assets/hooks-HooK5x9Q.js" "$fixtures/assets/featureflags-F1agsAbC.js" "$fixtures/assets/frontendFlag-Fr0ntF1g.js" \
-  "$committed/assets/"
-# The URL table's patterns, each a builder of the urls chunk, and the first one
-# also a route.
-awk '/^\| Render URL \| bex \| Disposition \| Pointer \|$/ { table = 1; next } !/^\|/ { table = 0 }
-  table && /^\| `\// { split($0, cell, "|"); gsub(/[` ]/, "", cell[2]); print cell[2] }' "$committed_routes" >"$sandbox/committed-urls.txt"
-{
-  awk '{ printf "%su%d=`%s`", (NR > 1 ? "," : "var "), NR, $0 } END { print ";" }' "$sandbox/committed-urls.txt"
-  awk '{ printf "%su%d", (NR > 1 ? "," : "export{"), NR } END { print "};" }' "$sandbox/committed-urls.txt"
-} >"$committed/assets/urls-Ur1s_bCd.js"
-{
-  echo 'import{n as Qe,y as V}from"./hooks-HooK5x9Q.js";import{t as Mx}from"./featureflags-F1agsAbC.js";import{o as So}from"./frontendFlag-Fr0ntF1g.js";import{u1 as Ux}from"./urls-Ur1s_bCd.js";'
-  echo "var Rt0={app:Ux,routes:[{path:\`$(head -1 "$sandbox/committed-urls.txt")\`,Component:Ux}]};"
-  # Each row by the table its header names: an operation selecting a field, a
-  # flag read through both flag chunks' hooks, a fragment with its row's
-  # selection, and an enum with its row's values.
-  awk -F'|' '!/^\|/ { table = ""; next } /^\|[ :|-]+\|$/ { next }
-    { key = $2; gsub(/[` ]/, "", key) }
-    key ~ /^(Operation|Flag|Fragment|Enum)$/ { table = key; next }
-    table == "Operation" { kind = $3; gsub(/ /, "", kind); printf "new Qe(V`\n  %s %s {\n    x\n  }\n`);\n", kind, key }
-    table == "Flag" { printf "Mx(`%s`,e);So(`%s`);\n", key, key }
-    table == "Fragment" { selection = $3; gsub(/^ *`|` *$/, "", selection); printf "V`\n  fragment %s on Mirrored %s\n`;\n", key, selection }
-    table == "Enum" {
-      count = split($3, values, /[` ]+/); printf "var e%d=function(e){return ", NR
-      for (i = 1; i <= count; i++) if (values[i] != "") printf "e.v%d=`%s`,", i, values[i]
-      print "e}({});"
-    }' "$committed_ledger"
-} >"$committed/assets/index-Ent1y-_A.js"
-check "the committed ledgers are well formed" 0 \
-  "every operation, flag and URL has a row, and the $(grep -c '^| `[A-Za-z_][A-Za-z0-9_]*` | `{' "$committed_ledger") fragments and" \
-  run "$committed/index.html" "$committed_ledger" check "$committed_routes"
 
 if [[ "$failures" -gt 0 ]]; then
   echo "$failures render-dashboard-ops test(s) failed" >&2

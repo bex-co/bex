@@ -204,14 +204,17 @@
 #      d3d96a67e9 and 5956e2a1f8). An alert the merge base already left without
 #      one only warns. The same for a change to the rules, the dashboards or the
 #      scrape configuration that reads a metric its scrape job drops
-#      (scripts/obs-scrape-keep-check.sh, about 3 seconds; 2b5c499580).
+#      (scripts/obs-scrape-keep-check.sh, under a second; 2b5c499580), or that
+#      fails that check's self-test, which edits the keep rules by their text
+#      (about 2 seconds; 305a874286 changed one and turned gitops.yml red).
 #  32. The push changes a path scripts.yml runs on (read from the workflow),
 #      and one of its static checks or a fast script test the push can break
 #      fails at HEAD, again when run alone, and not at the merge base
 #      (scripts/scripts_gate.py; the tests from run_tests.py --changed, the
-#      slowest named and left to CI but for its BY_READS, which run when the
-#      push changes a file they or their scripts name: w22/m1229's overlay
-#      change broke clusterapi-validate.test.sh unseen). Blocks: scripts
+#      slowest named and left to CI). The tests in its BY_READS also run when
+#      the push changes a file they or their scripts name: w22/m1229's overlay
+#      change broke clusterapi-validate.test.sh unseen, and e2753878f's ledger
+#      row render-changelog-drift.test.sh (w37/098). Blocks: scripts
 #      (test) was the workflow most often red on main, 37 of its newest 200
 #      failed runs (w6/m1171). A failure that does not repeat or that the
 #      merge base has too only warns; scripts.yml runs everything after the
@@ -780,7 +783,8 @@ alert_panels_changed=$(git diff --name-only "$base"...HEAD -- "${alert_panel_inp
 # Its readers are most of the tree, which would run it on nearly every push:
 # only the rules, the dashboards and the scrape configuration start it.
 scrape_keep_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/base/prometheus.yaml \
-  deploy/gitops/base/rules/alerting_rules.yml deploy/gitops/base/values/grafana.values.yaml scripts/obs-scrape-keep-check.sh)
+  deploy/gitops/base/rules/alerting_rules.yml deploy/gitops/base/values/grafana.values.yaml \
+  scripts/obs-scrape-keep-check.sh scripts/obs-scrape-keep-check.test.sh)
 # Gate 33: what each generator reads and the copy it writes. controller-gen
 # reads the types, and markers in any file of the operator: those that hold one
 # on either side of the change, as a marker removed changes a copy too. Of the
@@ -1073,10 +1077,21 @@ keep_errors() { # a crash gives its last line
   [ -e .git ] || git init -q . # the merge base's files: the check lists its readers with git
   out=$(bash scripts/obs-scrape-keep-check.sh 2>&1) || grep '^FAIL: ' <<<"$out" || tail -n 1 <<<"$out"
 }
+keep_test_errors() { # passes or fails as a whole; what it says goes to stderr, at HEAD alone
+  local out at_base=""
+  [ -e .git ] || { at_base=1 && git init -q .; } # as for keep_errors
+  out=$(bash scripts/obs-scrape-keep-check.test.sh 2>&1) && return
+  [ -n "$at_base" ] || printf '%s\n' "$out" >&2
+  echo "FAIL: scripts/obs-scrape-keep-check.test.sh"
+}
 if [ -n "$scrape_keep_changed" ]; then
   block_new_errors keep_errors \
     "this push leaves a metric something reads out of its scrape job's keep-list; add it in deploy/gitops/base/prometheus.yaml" \
     "metrics read but not stored, already so at the merge base (gitops.yml is red on them)" \
+    deploy lego scripts .github docs
+  block_new_errors keep_test_errors \
+    "this push breaks the keep-list check's self-test (above), which names the keep rules by their text; update it with them" \
+    "the keep-list check's self-test fails (above), already so at the merge base (gitops.yml is red on it)" \
     deploy lego scripts .github docs
 fi
 

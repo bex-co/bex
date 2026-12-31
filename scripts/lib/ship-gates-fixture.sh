@@ -262,6 +262,14 @@ if grep -vxF -f deploy/gitops/base/prometheus.yaml deploy/gitops/base/rules/aler
   exit 1
 fi
 STUB
+# And that check's self-test, which edits a keep rule by its text: fails, as it
+# does, when the scrape configuration no longer holds the rule.
+cat >"$repo/scripts/obs-scrape-keep-check.test.sh" <<STUB
+#!/bin/sh
+cd "\$(dirname "\$0")/.." && echo ran >>"$tmp/keep-test.log"
+git ls-files --cached --others deploy | grep -q . || { echo "FAIL: found no reader" >&2; exit 1; }
+grep -qx Newer deploy/gitops/base/prometheus.yaml || { echo "AssertionError: update this test with the keep rule: Newer (\$\$)" >&2; exit 1; }
+STUB
 cat >"$repo/scripts/backend-test-deps.sh" <<STUB
 #!/bin/sh
 echo "deps \$1" >>"$tmp/cli.log"

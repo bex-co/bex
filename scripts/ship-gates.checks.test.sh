@@ -362,5 +362,19 @@ commit "an edit of the rules beside it"
 gate HEAD~1 || fail "a metric main already dropped blocked a push: $(cat "$tmp/err")"
 grep -q "warning: metrics read but not stored" "$tmp/err" || fail "an inherited dropped metric was not reported: $(cat "$tmp/err")"
 git -C "$repo" reset -q --hard HEAD~2
+# That check's self-test, with it: a keep rule whose text changes can pass the
+# check and break the self-test, which gitops.yml alone would then run (w37/098).
+[ -e "$tmp/keep-test.log" ] || fail "a push that changes the alert rules did not run the keep-list check's self-test"
+printf 'Drawn\nUndrawn\nNewest\n' >"$repo/deploy/gitops/base/prometheus.yaml"
+commit "a keep rule the self-test names"
+if gate HEAD~1; then fail "a push that breaks only the keep-list check's self-test must be refused"; fi
+grep -q "this push breaks the keep-list check's self-test" "$tmp/err" && grep -q "AssertionError: update this test with the keep rule: Newer" "$tmp/err" \
+  || fail "the gate did not say what the self-test failed on: $(cat "$tmp/err")"
+echo Drawn >>"$rules" # the scrape configuration would start the CLI suite
+commit "an edit of the rules on top of it"
+gate HEAD~1 || fail "a self-test main already fails blocked a push: $(cat "$tmp/err")"
+grep -q "warning: the keep-list check's self-test fails" "$tmp/err" || fail "an inherited self-test failure was not reported: $(cat "$tmp/err")"
+[ "$(grep -c AssertionError "$tmp/err")" = 1 ] || fail "the merge base's self-test output was shown as this push's: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard HEAD~2
 
 echo "ship-gates.checks.test: ok"

@@ -165,15 +165,19 @@ for name in sorted(used):
 # The names each of these jobs can send. Traefik's and cAdvisor's families are
 # spelled out, because shell variables and database columns also start with
 # traefik_ and container_. A name after ^ is a grep of the page Traefik or the
-# kubelet serves, which a keep rule leaves whole.
+# kubelet serves, which a keep rule leaves whole. Before each regex, how every
+# name it matches starts: a file with none of those is not searched, as the
+# regexes took three quarters of this check's time on files that name no metric.
 custom = [r["metricNamePrefix"] for r in exporter["customResourceState"]["config"]["spec"]["resources"]]
+exported = [f"{prefix}_" for prefix in ("kube", *custom)]
 FAMILIES = {
-    "kube-state-metrics": rf"(?:{'|'.join(['kube', *custom])})_[a-z0-9_]*",
-    "traefik": r"(?<!\^)traefik_(?:config|entrypoint|open|router|service|tls)_[a-z0-9_]*",
-    "kubernetes-cadvisor": r"(?<!\^)(?:sandbox_pod_(?:cpu|memory)_[a-z0-9_]*"
-                           r"|container_(?:blkio|cpu|file|fs|hugetlb|last|llc|memory|network|oom|perf|pressure"
-                           r"|referenced|scrape|spec|start_time|tasks|threads|ulimits)_[a-z0-9_]*"
-                           r"|container_(?:processes|sockets|threads)(?![a-z0-9_]))",
+    "kube-state-metrics": (exported, rf"(?:{'|'.join(exported)})[a-z0-9_]*"),
+    "traefik": (["traefik_"], r"(?<!\^)traefik_(?:config|entrypoint|open|router|service|tls)_[a-z0-9_]*"),
+    "kubernetes-cadvisor": (["sandbox_pod_", "container_"],
+                            r"(?<!\^)(?:sandbox_pod_(?:cpu|memory)_[a-z0-9_]*"
+                            r"|container_(?:blkio|cpu|file|fs|hugetlb|last|llc|memory|network|oom|perf|pressure"
+                            r"|referenced|scrape|spec|start_time|tasks|threads|ulimits)_[a-z0-9_]*"
+                            r"|container_(?:processes|sockets|threads)(?![a-z0-9_]))"),
 }
 NOT_METRICS = {"kube_context", "kube_namespace"}  # shell variables
 SELECTED = re.compile(r'([A-Za-z_:][\w:]*)\{[^{}]*?\bjob=~?\\?"([\w-]+)\\?"')
@@ -195,7 +199,9 @@ for path in sorted(readers):
     # A dashboard's JSON writes a query's line break as \n, whose n would hide
     # the start of a name.
     text = open(path, encoding="utf-8", errors="replace").read().replace("\\n", "  ")
-    for job, family in FAMILIES.items():
+    for job, (starts, family) in FAMILIES.items():
+        if not any(start in text for start in starts):
+            continue
         for match in re.finditer(rf"(?<![A-Za-z0-9_]){family}", text):
             name = match.group()
             if not (name.endswith("_") and text[match.end():match.end() + 1] == "*"):  # prose: kube_pod_*
