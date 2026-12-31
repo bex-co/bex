@@ -871,9 +871,10 @@ assert_stdout "the issue says rust-line-bump.yml moves the Rust pin" \
 
 # Each bump workflow is the one writer for its line: main-only, no secret,
 # contents:write on the commit job alone, which runs no test and pushes only
-# after both smoke builds and the test job pass.
-for line in go rust; do
-bump_wf="$root/.github/workflows/$line-line-bump.yml"
+# after both smoke builds and the test job pass. Both files are named in full:
+# a push that changes one runs this test (run_tests.py's BY_READS).
+for bump_wf in "$root/.github/workflows/go-line-bump.yml" "$root/.github/workflows/rust-line-bump.yml"; do
+line="$(basename "$bump_wf" -line-bump.yml)"
 python3 - "$bump_wf" "$line" <<'PYCHECK' && echo "ok: $line-line-bump.yml writes only after its smoke builds and checks" || fails=$((fails + 1))
 import re, sys
 text, line = open(sys.argv[1]).read(), sys.argv[2]
@@ -893,7 +894,7 @@ for job in jobs:
 bump = next((job for job in jobs if job.startswith("bump:")), "")
 if "needs: [plan, smoke-arm64, smoke-amd64, test]" not in bump:
     problems.append("bump must need plan, both smoke builds and the test job")
-order = [bump.find(s) for s in (f"{line}-apply", '!= "$TESTED"', "git push")]
+order = [bump.find(s) for s in (f"{line}-apply", '!= "$TESTED"', "bash scripts/ops/push-main.sh")]
 if -1 in order or order != sorted(order):
     problems.append("bump must apply, compare with what the test job tested, then push")
 test = next((job for job in jobs if job.startswith("test:")), "")

@@ -157,6 +157,8 @@ BY_READS = (
     "scripts/render-changelog-drift.test.sh",
     "scripts/render-docs-drift.test.sh",
     "scripts/render-dashboard-ops.ledgers.test.sh",
+    # The push step of go-line-bump.yml and rust-line-bump.yml (4bbc6898c). Seconds.
+    "scripts/build-toolchain-freshness.test.sh",
 )
 
 # Tests that read the whole of scripts/ rather than one script, which --changed runs on any change there.
