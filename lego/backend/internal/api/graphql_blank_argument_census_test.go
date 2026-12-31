@@ -219,6 +219,9 @@ var graphQLBlankArguments = []struct{ does, why, args string }{
 	{does: blankLeftOut, why: "a value no service is named for is the bare key every service that declares it reads, as with serviceName left out", args: `
 		createBlueprint envVarValues[].serviceName
 	`},
+	{does: blankLeftOut, why: "a value with no type answers each resource of its serviceName, as with serviceType left out", args: `
+		createBlueprint envVarValues[].serviceType
+	`},
 	{does: blankLeftOut, why: "an image source keeps its image, as with imageUrl left out; a git source switching to an image is refused without one", args: `
 		updateBuildSource image.imageUrl
 	`},

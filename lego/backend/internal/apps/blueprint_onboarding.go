@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -871,15 +872,19 @@ func (s *Service) unsetManualEnvVars(ctx context.Context, st parsedStack, action
 	return unansweredManualEnvVars(requiredManualEnvVarsFromStack(st, actions), values)
 }
 
-// unsetManualEnvVarsNote names the variables a service was created without, never
-// a value, "" for none.
+// unsetManualEnvVarsNote names the variables a service or build source was
+// created without, never a value, "" for none.
 func unsetManualEnvVarsNote(unset []ManualEnvVar) string {
 	if len(unset) == 0 {
 		return ""
 	}
 	names := make([]string, len(unset))
 	for i, v := range unset {
-		names[i] = fmt.Sprintf("%s of %q", v.Key, v.ServiceName)
+		resource := strconv.Quote(v.ServiceName)
+		if v.ServiceType == "buildSource" { // a service can have its name
+			resource = "build source " + resource
+		}
+		names[i] = v.Key + " of " + resource
 	}
 	return "Created without a value, so set it: " + strings.Join(names, ", ")
 }

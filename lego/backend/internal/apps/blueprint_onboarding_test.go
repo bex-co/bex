@@ -425,6 +425,97 @@ func TestApprovalLeavesAVariableUnsetOnPurpose(t *testing.T) {
 	}
 }
 
+// w8-routine/607: a file can give a build source and a service one name, and
+// each asks for a value of its own.
+func TestBlueprintTellsABuildSourceFromAServiceOfItsName(t *testing.T) {
+	const manifest = `buildSources:
+  - name: shared
+    git:
+      repo: https://github.com/acme/mono
+      branch: main
+      runtime: docker
+      envVars:
+        - key: TOKEN
+          sync: false
+services:
+  - type: web
+    name: shared
+    buildSource: shared
+    envVars:
+      - key: TOKEN
+        sync: false
+`
+	const forSource, forService = "sk-build", "sk-run"
+	wantTokens := func(t *testing.T, svc *Service, source, service string) {
+		t.Helper()
+		got := map[bool]string{} // keyed by whether it is the build source
+		for _, seed := range svc.EnvSeeder.(*fakeSeeder).seeds {
+			got[strings.HasPrefix(seed.service, "bds-")] = seed.literals["TOKEN"]
+		}
+		if got[true] != source || got[false] != service {
+			t.Errorf("TOKEN of the build source = %q and of the service = %q, want %q and %q", got[true], got[false], source, service)
+		}
+	}
+
+	entry := func(serviceType, serviceName, value string) map[string]any {
+		return map[string]any{"serviceType": serviceType, "serviceName": serviceName, "key": "TOKEN", "value": value}
+	}
+	for name, tc := range map[string]struct {
+		values          []any
+		source, service string // the TOKEN each is created with, "" for none
+		refusal         string // which repeats no value
+	}{
+		"create with both":                  {[]any{entry("buildSource", "shared", forSource), entry("web", "shared", forService)}, forSource, forService, ""},
+		"create with the service's alone":   {[]any{entry("web", "shared", forService)}, "", forService, ""},
+		"create with the source's alone":    {[]any{entry("buildSource", "shared", forSource)}, forSource, "", ""},
+		"create with no type answers both":  {[]any{entry("", "shared", forService)}, forService, forService, ""},
+		"create with one resource twice":    {[]any{entry("web", "shared", forService), entry("web", "shared", forSource)}, "", "", "duplicate key"},
+		"create with a type of no resource": {[]any{entry("build_source", "shared", forSource)}, "", "", "serviceType must be one of web, pserv, worker, cron, buildSource"},
+		"create with a type and no name":    {[]any{entry("buildSource", "", forSource)}, "", "", "with serviceType needs serviceName"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, _, ctx := newOnboardingService(t, manifest)
+			out := graphql.Do(graphql.Params{
+				Schema: blueprintSchema(t, svc), Context: ctx, VariableValues: map[string]any{"values": tc.values},
+				RequestString: `mutation($values: [BlueprintEnvVarValueInput]) {
+					createBlueprint(repo: "https://github.com/acme/mono", branch: "main", ownerId: "tea-a", name: "stack", envVarValues: $values) { id } }`,
+			})
+			var refusal string
+			if len(out.Errors) > 0 {
+				refusal = out.Errors[0].Message
+			}
+			if (refusal == "") != (tc.refusal == "") || !strings.Contains(refusal, tc.refusal) || strings.Contains(refusal, forSource) || strings.Contains(refusal, forService) {
+				t.Fatalf("refusal = %q, want %q", refusal, tc.refusal)
+			}
+			wantTokens(t, svc, tc.source, tc.service)
+		})
+	}
+
+	t.Run("an approval's note names the one left unset", func(t *testing.T) {
+		svc, st, ctx := newOnboardingService(t, manifest)
+		p, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "stack", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/acme/mono"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		value := forService
+		if _, err := svc.ApproveBlueprint(ctx, p.Blueprint.ID, "tea-a", "", []ManualEnvVar{
+			{ServiceType: "buildSource", ServiceName: "shared", Key: "TOKEN", LeaveUnset: true},
+			{ServiceType: "web", ServiceName: "shared", Key: "TOKEN", Value: &value},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		wantTokens(t, svc, "", forService)
+		const note = `Created without a value, so set it: TOKEN of build source "shared"`
+		var notes []string
+		for _, run := range st.syncs {
+			notes = append(notes, run.Note)
+		}
+		if !slices.Equal(notes, []string{note}) {
+			t.Errorf("the sync's note = %q, want %q", notes, note)
+		}
+	})
+}
+
 // w2/m261: create_new manages a suffixed copy of every resource beside the
 // same-named ones another Blueprint already manages, and keeps managing that
 // copy on later plans.

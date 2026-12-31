@@ -65,8 +65,6 @@ const syncDetail: BlueprintSyncDetailView = {
 let read = syncDetail;
 
 vi.mock("@/features/blueprints/hooks/use-blueprint-sync", () => ({
-  manualEnvVarKey: (v: { serviceName: string; key: string }) =>
-    `${v.serviceName}/${v.key}`,
   useBlueprintSync: () => ({
     sync: read,
     loading: false,

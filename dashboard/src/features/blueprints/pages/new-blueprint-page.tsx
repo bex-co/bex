@@ -43,6 +43,11 @@ import {
   parseDeployRepo,
   type DeployLink,
 } from "@/features/blueprints/lib/deploy-link";
+import {
+  manualEnvVarKey,
+  manualEnvVarKind,
+  manualEnvVarResource,
+} from "@/features/blueprints/lib/manual-env-var";
 import { blueprintRepoHost } from "@/features/blueprints/lib/repo-host";
 import type { RepoView } from "@/features/services/hooks/use-repos";
 import { useRepoBranches } from "@/features/services/hooks/use-repo-branches";
@@ -73,9 +78,9 @@ import type {
   BlueprintPreviewResult,
 } from "@/features/blueprints/types";
 
-/** Collision-free state key for one service's sync:false prompt (w6/195). */
-function envVarStateKey(serviceName: string, key: string): string {
-  return `${serviceName}\0${key}`;
+/** Names a resource that asks for values, as its plan row does (w6/195). */
+function promptResourceKey(kind: string, name: string): string {
+  return `${kind}\0${name}`;
 }
 
 /**
@@ -195,9 +200,9 @@ function deployReadiness(
 }
 
 /**
- * The plan's sync:false prompts: per service when bex-api names them
- * (w6/195), split into those a create row of the plan shows and those no row
- * claims; or the flat keys an older bex-api returns.
+ * The plan's sync:false prompts: per service or build source when bex-api names
+ * them (w6/195), split into those a create row of the plan shows and those no
+ * row claims; or the flat keys an older bex-api returns.
  */
 function useSecretPrompts(plan: BlueprintPreviewPlan | null | undefined) {
   const hasPerServicePrompts = plan?.requiredManualEnvVars != null;
@@ -214,43 +219,50 @@ function useSecretPrompts(plan: BlueprintPreviewPlan | null | undefined) {
       hasPerServicePrompts ? [] : (plan?.syncFalseVars ?? []).filter(Boolean),
     [hasPerServicePrompts, plan?.syncFalseVars],
   );
-  const promptsByService = useMemo(() => {
+  const promptsByResource = useMemo(() => {
     const grouped = new Map<string, BlueprintManualEnvVar[]>();
     for (const entry of requiredPrompts) {
-      const list = grouped.get(entry.serviceName);
+      const resource = promptResourceKey(
+        manualEnvVarKind(entry),
+        entry.serviceName,
+      );
+      const list = grouped.get(resource);
       if (list) list.push(entry);
-      else grouped.set(entry.serviceName, [entry]);
+      else grouped.set(resource, [entry]);
     }
     return grouped;
   }, [requiredPrompts]);
   const promptIndex = useMemo(() => {
     const map = new Map<string, number>();
     requiredPrompts.forEach((v, i) => {
-      map.set(envVarStateKey(v.serviceName, v.key), i);
+      map.set(manualEnvVarKey(v), i);
     });
     return map;
   }, [requiredPrompts]);
-  const { inlineServices, unmatchedGroups } = useMemo(() => {
-    const matched = new Set<string>();
+  const { inlinePrompts, unmatchedGroups } = useMemo(() => {
+    const inline = new Map<BlueprintPlanAction, BlueprintManualEnvVar[]>();
     for (const action of plan?.actions ?? []) {
-      if (action.operation !== "create" || action.kind !== "service") continue;
-      const declared = action.displayName || action.name;
-      if (promptsByService.has(declared)) matched.add(declared);
-      else if (promptsByService.has(action.name)) matched.add(action.name);
+      if (action.operation !== "create") continue;
+      const named = (name: string) =>
+        promptsByResource.get(promptResourceKey(action.kind, name));
+      const entries =
+        named(action.displayName || action.name) ?? named(action.name);
+      if (entries) inline.set(action, entries);
     }
-    const unmatched: Array<[string, BlueprintManualEnvVar[]]> = [];
-    for (const [serviceName, entries] of promptsByService) {
-      if (!matched.has(serviceName)) unmatched.push([serviceName, entries]);
-    }
-    return { inlineServices: matched, unmatchedGroups: unmatched };
-  }, [plan?.actions, promptsByService]);
+    const shown = new Set(inline.values());
+    return {
+      inlinePrompts: inline,
+      unmatchedGroups: [...promptsByResource.values()].filter(
+        (entries) => !shown.has(entries),
+      ),
+    };
+  }, [plan?.actions, promptsByResource]);
   return {
     hasPerServicePrompts,
     requiredPrompts,
     legacyPromptKeys,
-    promptsByService,
     promptIndex,
-    inlineServices,
+    inlinePrompts,
     unmatchedGroups,
   };
 }
@@ -592,26 +604,19 @@ function ReviewPlan({
 }: { preview: BlueprintPreviewResult } & SecretInputs) {
   const { t } = useTranslations();
   const plan = preview.validation?.plan;
-  const {
-    requiredPrompts,
-    legacyPromptKeys,
-    promptsByService,
-    promptIndex,
-    inlineServices,
-    unmatchedGroups,
-  } = prompts;
+  const { legacyPromptKeys, promptIndex, inlinePrompts, unmatchedGroups } =
+    prompts;
 
-  function renderServicePromptFields(
-    serviceName: string,
-    entries: BlueprintManualEnvVar[],
-  ) {
+  function renderPromptFields(entries: BlueprintManualEnvVar[]) {
     return (
       <fieldset className="mt-2 ml-2 space-y-2 border-l-2 border-border pl-3">
         <legend className="sr-only">
-          {t("blueprints.promptServiceGroup", { service: serviceName })}
+          {t("blueprints.promptServiceGroup", {
+            service: manualEnvVarResource(t, entries[0]),
+          })}
         </legend>
         {entries.map((entry) => {
-          const stateKey = envVarStateKey(entry.serviceName, entry.key);
+          const stateKey = manualEnvVarKey(entry);
           const inputId = `${secretIdPrefix}-${promptIndex.get(stateKey) ?? entry.key}`;
           return (
             <div
@@ -643,29 +648,13 @@ function ReviewPlan({
   }
 
   function renderActionPrompts(action: BlueprintPlanAction) {
-    if (action.operation !== "create" || action.kind !== "service") return null;
-    const declared = action.displayName || action.name;
-    const entries =
-      promptsByService.get(declared) ?? promptsByService.get(action.name);
-    if (!entries || entries.length === 0) return null;
-    return renderServicePromptFields(entries[0].serviceName, entries);
+    const entries = inlinePrompts.get(action);
+    return entries ? renderPromptFields(entries) : null;
   }
 
-  const hasBlankInlinePrompt =
-    inlineServices.size > 0 &&
-    requiredPrompts.some(
-      (v) =>
-        inlineServices.has(v.serviceName) &&
-        !(envVarValues[envVarStateKey(v.serviceName, v.key)] ?? "").trim(),
-    );
-  const hasBlankUnmatchedPrompt =
-    unmatchedGroups.length > 0 &&
-    unmatchedGroups.some(([, entries]) =>
-      entries.some(
-        (v) =>
-          !(envVarValues[envVarStateKey(v.serviceName, v.key)] ?? "").trim(),
-      ),
-    );
+  // Blank is empty, as in what `handleCreate` leaves out: spaces are a value.
+  const hasBlank = (groups: Iterable<BlueprintManualEnvVar[]>) =>
+    [...groups].flat().some((v) => !envVarValues[manualEnvVarKey(v)]);
 
   return (
     <>
@@ -673,17 +662,17 @@ function ReviewPlan({
         plan={plan}
         pricing={preview.validation?.estimatedPricing}
         renderActionPrompts={
-          inlineServices.size > 0 ? renderActionPrompts : undefined
+          inlinePrompts.size > 0 ? renderActionPrompts : undefined
         }
         promptIntro={
-          inlineServices.size > 0 ? (
+          inlinePrompts.size > 0 ? (
             <p className="text-sm text-muted-foreground">
               {t("blueprints.promptHint")}
             </p>
           ) : undefined
         }
         promptFooter={
-          hasBlankInlinePrompt ? (
+          hasBlank(inlinePrompts.values()) ? (
             <p className="text-sm text-amber-600 dark:text-amber-500">
               {t("blueprints.promptEmptyWarning")}
             </p>
@@ -707,13 +696,15 @@ function ReviewPlan({
               {t("blueprints.promptHint")}
             </p>
           </div>
-          {unmatchedGroups.map(([serviceName, entries]) => (
-            <div key={serviceName} className="space-y-1">
-              <p className="text-sm font-medium">{quotedName(serviceName)}</p>
-              {renderServicePromptFields(serviceName, entries)}
+          {unmatchedGroups.map((entries) => (
+            <div key={manualEnvVarKey(entries[0])} className="space-y-1">
+              <p className="text-sm font-medium">
+                {manualEnvVarResource(t, entries[0])}
+              </p>
+              {renderPromptFields(entries)}
             </div>
           ))}
-          {hasBlankUnmatchedPrompt ? (
+          {hasBlank(unmatchedGroups) ? (
             <p className="text-sm text-amber-600 dark:text-amber-500">
               {t("blueprints.promptEmptyWarning")}
             </p>
@@ -749,7 +740,7 @@ function ReviewPlan({
               />
             </div>
           ))}
-          {legacyPromptKeys.some((key) => !(envVarValues[key] ?? "").trim()) ? (
+          {legacyPromptKeys.some((key) => !envVarValues[key]) ? (
             <p className="text-sm text-amber-600 dark:text-amber-500">
               {t("blueprints.promptEmptyWarning")}
             </p>
@@ -802,8 +793,8 @@ export function NewBlueprintPage() {
   // takeover of a resource another Blueprint manages.
   const [pendingConfirmation, setPendingConfirmation] =
     useState<BlueprintConfirmationRequired | null>(null);
-  // sync:false prompt values, keyed by service+key (`envVarStateKey`) when
-  // per-service prompts are available, or bare key on the legacy fallback.
+  // sync:false prompt values, keyed by `manualEnvVarKey` when per-service
+  // prompts are available, or bare key on the legacy fallback.
   // Secrets: kept only in this component's memory until submit, never in
   // router state or URLs.
   const [envVarValues, setEnvVarValues] = useState<Record<string, string>>({});
@@ -889,11 +880,7 @@ export function NewBlueprintPage() {
   async function handleCreate(confirmation?: string) {
     const suppliedValues = prompts.hasPerServicePrompts
       ? prompts.requiredPrompts
-          .map((v) => ({
-            serviceName: v.serviceName,
-            key: v.key,
-            value: envVarValues[envVarStateKey(v.serviceName, v.key)] ?? "",
-          }))
+          .map((v) => ({ ...v, value: envVarValues[manualEnvVarKey(v)] ?? "" }))
           .filter((entry) => entry.value !== "")
       : prompts.legacyPromptKeys
           .map((key) => ({ key, value: envVarValues[key] ?? "" }))

@@ -26,11 +26,12 @@ import {
   changingSyncActions,
   syncActionError,
 } from "@/features/blueprints/lib/sync-state";
+import { useBlueprintSync } from "@/features/blueprints/hooks/use-blueprint-sync";
+import { useBlueprintDetail } from "@/features/blueprints/lib/blueprint-detail";
 import {
   manualEnvVarKey,
-  useBlueprintSync,
-} from "@/features/blueprints/hooks/use-blueprint-sync";
-import { useBlueprintDetail } from "@/features/blueprints/lib/blueprint-detail";
+  manualEnvVarResource,
+} from "@/features/blueprints/lib/manual-env-var";
 import { handedOverNoChangesPlan } from "@/features/blueprints/lib/manual-sync";
 import type {
   BlueprintManualEnvVar,
@@ -95,11 +96,11 @@ function ApproveSync({
       {required.length > 0 ? (
         <div className="space-y-3">
           <p className="text-sm">{t("blueprints.promptHint")}</p>
-          {required.map((v) => {
+          {required.map((v, i) => {
             const key = manualEnvVarKey(v);
-            const id = `manual-env-${key}`;
+            const id = `manual-env-${i}`;
             const label = t("blueprints.plannedManualEnvVarLabel", {
-              service: v.serviceName,
+              service: manualEnvVarResource(t, v),
               key: v.key,
             });
             return (

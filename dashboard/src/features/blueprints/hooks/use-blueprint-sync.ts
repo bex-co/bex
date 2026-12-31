@@ -18,15 +18,8 @@ import {
   isApplyingSyncState,
   isSettledSyncState,
 } from "@/features/blueprints/lib/sync-state";
-import type {
-  BlueprintManualEnvVar,
-  BlueprintSyncDetailView,
-} from "@/features/blueprints/types";
-
-/** manualEnvVarKey names one required value in the Approve form. */
-export function manualEnvVarKey(v: BlueprintManualEnvVar): string {
-  return `${v.serviceName}/${v.key}`;
-}
+import { manualEnvVarKey } from "@/features/blueprints/lib/manual-env-var";
+import type { BlueprintSyncDetailView } from "@/features/blueprints/types";
 
 export interface UseBlueprintSyncResult {
   sync: BlueprintSyncDetailView | null;

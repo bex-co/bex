@@ -8,6 +8,7 @@ import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { of } from "rxjs";
 import { WorkspaceContext } from "@/features/workspaces/context/context";
 import { BlueprintSyncPage } from "@/features/blueprints/pages/blueprint-sync-page";
+import { manualEnvVarKey } from "@/features/blueprints/lib/manual-env-var";
 import type { BlueprintSyncDetailView } from "@/features/blueprints/types";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -84,8 +85,6 @@ let read: { sync: BlueprintSyncDetailView | null; error: Error | undefined } = {
 };
 
 vi.mock("@/features/blueprints/hooks/use-blueprint-sync", () => ({
-  manualEnvVarKey: (v: { serviceName: string; key: string }) =>
-    `${v.serviceName}/${v.key}`,
   useBlueprintSync: () => ({
     sync: read.sync,
     loading: false,
@@ -282,6 +281,9 @@ describe("BlueprintSyncPage workspace Build Sources", () => {
 });
 
 describe("BlueprintSyncPage ApproveSync secret inputs (w6/196)", () => {
+  const [dsnKey, sessionKey] =
+    waitingSync.requiredManualEnvVars.map(manualEnvVarKey);
+
   beforeEach(() => {
     approve.mockClear();
     read = { sync: waitingSync, error: undefined };
@@ -365,8 +367,8 @@ describe("BlueprintSyncPage ApproveSync secret inputs (w6/196)", () => {
     expect(approveBtn).toBeEnabled();
     await user.click(approveBtn);
     expect(approve).toHaveBeenCalledWith({
-      "api/SENTRY_DSN": "https://key@sentry.example/1",
-      "api/SESSION_SECRET": secretInput.value,
+      [dsnKey]: "https://key@sentry.example/1",
+      [sessionKey]: secretInput.value,
     });
   });
 
@@ -387,8 +389,33 @@ describe("BlueprintSyncPage ApproveSync secret inputs (w6/196)", () => {
 
     await user.click(screen.getByRole("button", { name: "Approve" }));
     expect(approve).toHaveBeenCalledWith({
-      "api/SENTRY_DSN": "",
-      "api/SESSION_SECRET": "typed",
+      [dsnKey]: "",
+      [sessionKey]: "typed",
+    });
+  });
+
+  // w8-routine/607: a file can give a build source and a service one name.
+  it("gives a build source and a service of one name each its own value", async () => {
+    const required = ["buildSource", "web"].map((serviceType) => ({
+      serviceType,
+      serviceName: "shared",
+      key: "TOKEN",
+    }));
+    read.sync = { ...waitingSync, requiredManualEnvVars: required };
+    const user = userEvent.setup();
+    render(<BlueprintSyncPage syncId="exe-wait" />);
+    const ofSource = screen.getByLabelText("build source shared: TOKEN");
+    const ofService = screen.getByLabelText("shared: TOKEN");
+
+    await user.type(ofSource, "for the build");
+    expect(ofService).toHaveValue("");
+    await user.type(ofService, "for the service");
+    expect(ofSource).toHaveValue("for the build");
+
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    expect(approve).toHaveBeenCalledWith({
+      [manualEnvVarKey(required[0])]: "for the build",
+      [manualEnvVarKey(required[1])]: "for the service",
     });
   });
 });

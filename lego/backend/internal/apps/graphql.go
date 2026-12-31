@@ -166,6 +166,7 @@ var maintenanceModeInputType = graphql.NewInputObject(graphql.InputObjectConfig{
 var blueprintEnvVarValueInputType = graphql.NewInputObject(graphql.InputObjectConfig{
 	Name: "BlueprintEnvVarValueInput",
 	Fields: graphql.InputObjectConfigFieldMap{
+		"serviceType": &graphql.InputObjectFieldConfig{Type: graphql.String},
 		"serviceName": &graphql.InputObjectFieldConfig{Type: graphql.String},
 		"key":         &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
 		"value":       &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
@@ -190,9 +191,11 @@ func gqlMaintenanceModeInput(args map[string]any, key string) *MaintenanceModeVi
 // input-map type. Entries carrying serviceName are qualified via
 // BlueprintEnvVarValueKey(serviceName, key) so two services sharing a
 // sync:false key receive distinct values (w6/195); entries without serviceName
-// stay bare keys for backward compatibility. Duplicate entries for the same
-// target key are rejected rather than making a secret's winner depend on input
-// ordering.
+// stay bare keys for backward compatibility. serviceType, one of
+// ManualEnvVarServiceTypes, tells a service from a build source of its name:
+// without it the value answers both (w8-routine/607). Duplicate entries for the
+// same target key are rejected rather than making a secret's winner depend on
+// input ordering.
 func blueprintEnvVarValues(raw any) (map[string]string, error) {
 	entries, ok := raw.([]any)
 	if !ok || len(entries) == 0 {
@@ -213,6 +216,15 @@ func blueprintEnvVarValues(raw any) (map[string]string, error) {
 		mapKey := key
 		if serviceName != "" {
 			mapKey = BlueprintEnvVarValueKey(serviceName, key)
+		}
+		if serviceType := gqlutil.Str(entry, "serviceType"); serviceType != "" {
+			if serviceName == "" {
+				return nil, fmt.Errorf("%w: an envVarValues entry with serviceType needs serviceName", core.ErrBadRequest)
+			}
+			if !slices.Contains(ManualEnvVarServiceTypes, serviceType) {
+				return nil, fmt.Errorf("%w: envVarValues serviceType must be one of %s", core.ErrBadRequest, strings.Join(ManualEnvVarServiceTypes, ", "))
+			}
+			mapKey = manualEnvVarValueKey(ManualEnvVar{ServiceType: serviceType, ServiceName: serviceName, Key: key})
 		}
 		if _, duplicate := values[mapKey]; duplicate {
 			if serviceName != "" {

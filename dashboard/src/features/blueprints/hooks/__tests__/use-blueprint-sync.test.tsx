@@ -12,6 +12,7 @@ import {
   PlanBlueprintSyncDocument,
 } from "@/graphql/definitions";
 import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
+import { manualEnvVarKey } from "@/features/blueprints/lib/manual-env-var";
 import { useBlueprintSync } from "../use-blueprint-sync";
 import { usePlanBlueprintSync } from "../use-plan-blueprint-sync";
 
@@ -73,6 +74,11 @@ function sync(state: string, overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+/** What the form holds for a variable of the plan's service `api`. */
+const typed = (key: string, value: string) => ({
+  [manualEnvVarKey({ serviceType: "web", serviceName: "api", key })]: value,
+});
 
 const syncQuery = {
   query: BlueprintSyncDocument,
@@ -269,6 +275,24 @@ describe("useBlueprintSync", () => {
         })),
       ],
     },
+    // w8-routine/607: a build source of the service's name asks for the same
+    // variable. The value typed for the service is not sent for it.
+    {
+      plan: "same-named",
+      prompts: ["buildSource", "web"].map((serviceType) => ({
+        ...sync("created").requiredManualEnvVars[0],
+        serviceType,
+      })),
+      answers: [
+        {
+          serviceType: "buildSource",
+          serviceName: "api",
+          key: "API_TOKEN",
+          leaveUnset: true,
+        },
+        ...approveRequest.variables.manualEnvVars,
+      ],
+    },
     { plan: "update", prompts: [], answers: [] },
   ])(
     "approves the $plan plan with only the requested values",
@@ -309,8 +333,8 @@ describe("useBlueprintSync", () => {
 
       await act(() =>
         result.current.approve({
-          "api/API_TOKEN": "s3cret",
-          "api/CLEARED": "",
+          ...typed("API_TOKEN", "s3cret"),
+          ...typed("CLEARED", ""),
         }),
       );
 
@@ -343,7 +367,7 @@ describe("useBlueprintSync", () => {
     const { result } = render(link, () => useBlueprintSync(ID, SYNC));
     await waitFor(() => expect(result.current.sync?.state).toBe("created"));
 
-    await act(() => result.current.approve({ "api/API_TOKEN": "s3cret" }));
+    await act(() => result.current.approve(typed("API_TOKEN", "s3cret")));
 
     expect(result.current.approveError).toBe(
       "Someone planned this Blueprint again. Review the newest plan, then approve it.",
@@ -375,11 +399,11 @@ describe("useBlueprintSync", () => {
     const { result } = render(link, () => useBlueprintSync(ID, SYNC));
     await waitFor(() => expect(result.current.sync?.state).toBe("created"));
 
-    await act(() => result.current.approve({ "api/API_TOKEN": "s3cret" }));
+    await act(() => result.current.approve(typed("API_TOKEN", "s3cret")));
     expect(result.current.approveError).toBe(
       'Another Blueprint named "app" was approved in this workspace',
     );
-    await act(() => result.current.approve({ "api/API_TOKEN": "s3cret" }));
+    await act(() => result.current.approve(typed("API_TOKEN", "s3cret")));
     expect(result.current.approveError).toBe(
       "Couldn't approve this sync. Try again.",
     );
@@ -782,7 +806,7 @@ it("does not pass an in-flight approval or its late rejection to another review"
   await waitFor(() => expect(result.current.sync?.id).toBe(SYNC));
   let pending: Promise<void>;
   act(() => {
-    pending = result.current.approve({ "api/API_TOKEN": "s3cret" });
+    pending = result.current.approve(typed("API_TOKEN", "s3cret"));
   });
   expect(result.current.approving).toBe(true);
   target = next;

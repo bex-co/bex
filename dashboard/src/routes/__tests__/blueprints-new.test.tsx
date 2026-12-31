@@ -10,7 +10,10 @@ import {
 } from "@tanstack/react-router";
 import { NewBlueprintPage } from "@/features/blueprints/pages/new-blueprint-page";
 import type { RepoView } from "@/features/services/hooks/use-repos";
-import type { BlueprintPreviewResult } from "@/features/blueprints/types";
+import type {
+  BlueprintPreviewPlan,
+  BlueprintPreviewResult,
+} from "@/features/blueprints/types";
 import i18n from "@/i18n/init";
 import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
 
@@ -1171,21 +1174,25 @@ describe("NewBlueprintPage", () => {
       undefined,
       [
         {
+          serviceType: "pserv",
           serviceName: "ccg-demo-neo4j",
           key: "NEO4J_AUTH",
           value: "neo4j/auth",
         },
         {
+          serviceType: "web",
           serviceName: "ccg-demo-backend",
           key: "NEO4J_PASSWORD",
           value: "backend-pw",
         },
         {
+          serviceType: "web",
           serviceName: "ccg-demo-backend",
           key: "ANTHROPIC_API_KEY",
           value: "backend-anthropic",
         },
         {
+          serviceType: "worker",
           serviceName: "ccg-demo-seed",
           key: "NEO4J_PASSWORD",
           value: "seed-pw",
@@ -1252,6 +1259,7 @@ describe("NewBlueprintPage", () => {
       undefined,
       [
         {
+          serviceType: "web",
           serviceName: "pgAdmin",
           key: "PGADMIN_DEFAULT_PASSWORD",
           value: "pg-secret",
@@ -1299,10 +1307,151 @@ describe("NewBlueprintPage", () => {
       "hello-go",
       undefined,
       [
-        { serviceName: "svc-a", key: "TOKEN", value: "val-a" },
-        { serviceName: "svc-b", key: "TOKEN", value: "val-b" },
+        {
+          serviceType: "web",
+          serviceName: "svc-a",
+          key: "TOKEN",
+          value: "val-a",
+        },
+        {
+          serviceType: "worker",
+          serviceName: "svc-b",
+          key: "TOKEN",
+          value: "val-b",
+        },
       ],
       undefined,
+    );
+  });
+
+  describe("sync:false values in the review (w8-routine/607)", () => {
+    const planRow = (kind: string) => ({
+      operation: "create",
+      kind,
+      name: "shared",
+      sourcePath: `${kind}[0]`,
+      resourceId: null,
+      changedFields: [],
+      message: null,
+    });
+    const asksFor = (serviceType: string) => ({
+      serviceType,
+      serviceName: "shared",
+      key: "TOKEN",
+    });
+
+    async function review(plan: Partial<BlueprintPreviewPlan>) {
+      reposState.repos = [repo()];
+      const preview = validPreview();
+      Object.assign(preview.validation!.plan!, plan);
+      previewState.preview = preview;
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByText("acme/hello-go"));
+      return {
+        user,
+        blankWarning: () => screen.queryByText(/blank values deploy as unset/i),
+        async deploy(values: unknown[]) {
+          await user.click(
+            screen.getByRole("button", { name: /deploy blueprint/i }),
+          );
+          expect(create).toHaveBeenCalledWith(
+            "https://github.com/acme/hello-go.git",
+            "main",
+            "render.yaml",
+            "hello-go",
+            undefined,
+            values,
+            undefined,
+          );
+        },
+      };
+    }
+
+    // A file can give a build source and a service one name.
+    it.each([
+      {
+        plan: "under each one's plan row",
+        actions: [planRow("service"), planRow("build_source")],
+        inSourceRow: { source: true, service: false },
+      },
+      {
+        plan: "with no plan rows",
+        actions: null,
+        inSourceRow: { source: undefined, service: undefined },
+      },
+    ])(
+      "asks a build source and a service of one name each for a value, $plan",
+      async ({ actions, inSourceRow }) => {
+        const { user, blankWarning, deploy } = await review({
+          requiredManualEnvVars: [asksFor("buildSource"), asksFor("web")],
+          actions,
+        });
+
+        const field = (group: string) =>
+          within(screen.getByRole("group", { name: group })).getByLabelText(
+            "TOKEN",
+          );
+        const ofSource = field("build source shared secret values");
+        const ofService = field("shared secret values");
+        const isInSourceRow = (input: HTMLElement) =>
+          input.closest("li")?.textContent?.includes("Build source");
+        expect({
+          source: isInSourceRow(ofSource),
+          service: isInSourceRow(ofService),
+        }).toEqual(inSourceRow);
+
+        await user.type(ofSource, "for the build");
+        expect(ofService).toHaveValue("");
+        expect(blankWarning()).toBeInTheDocument();
+        await user.type(ofService, "for the service");
+        expect(ofSource).toHaveValue("for the build");
+        expect(blankWarning()).not.toBeInTheDocument();
+
+        await deploy([
+          { ...asksFor("buildSource"), value: "for the build" },
+          { ...asksFor("web"), value: "for the service" },
+        ]);
+      },
+    );
+
+    it.each([
+      {
+        plan: "under its plan row",
+        required: [asksFor("web")],
+        actions: [planRow("service")],
+        sent: asksFor("web"),
+      },
+      {
+        plan: "with no plan row",
+        required: [asksFor("web")],
+        actions: null,
+        sent: asksFor("web"),
+      },
+      {
+        plan: "from an older bex-api",
+        required: null,
+        actions: null,
+        sent: { key: "TOKEN" },
+      },
+    ])(
+      "warns of a blank value only while the field is empty, $plan",
+      async ({ required, actions, sent }) => {
+        const { user, blankWarning, deploy } = await review({
+          syncFalseVars: ["TOKEN"],
+          requiredManualEnvVars: required,
+          actions,
+        });
+        const field = await screen.findByLabelText("TOKEN");
+
+        expect(blankWarning()).toBeInTheDocument();
+        await user.type(field, "  ");
+        expect(blankWarning()).not.toBeInTheDocument();
+        await user.clear(field);
+        expect(blankWarning()).toBeInTheDocument();
+        await user.type(field, "  ");
+        await deploy([{ ...sent, value: "  " }]);
+      },
     );
   });
 
@@ -1410,11 +1559,13 @@ describe("NewBlueprintPage", () => {
       undefined,
       [
         {
+          serviceType: "web",
           serviceName: "fastapi-backend",
           key: "FRONTEND_HOST",
           value: "https://app.example.com",
         },
         {
+          serviceType: "web",
           serviceName: "fastapi-backend",
           key: "SECRET_KEY",
           value: generated,

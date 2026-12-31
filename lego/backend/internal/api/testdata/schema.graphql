@@ -1019,6 +1019,7 @@ type BlueprintEnvChanges {
 input BlueprintEnvVarValueInput {
   key: String!
   serviceName: String
+  serviceType: String
   value: String!
 }
 

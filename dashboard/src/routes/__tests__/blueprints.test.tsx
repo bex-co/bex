@@ -24,6 +24,7 @@ import type {
   BlueprintSyncView,
   BlueprintView,
 } from "@/features/blueprints/types";
+import { manualEnvVarKey } from "@/features/blueprints/lib/manual-env-var";
 import type { PlanBlueprintSyncResult } from "@/features/blueprints/hooks/use-plan-blueprint-sync";
 import type {
   BlueprintUpdate,
@@ -1494,7 +1495,11 @@ describe("a sync's page (w3/m678)", () => {
     );
     await user.click(screen.getByRole("button", { name: "Approve" }));
     expect(approve).toHaveBeenCalledWith({
-      "express-hello-world/API_TOKEN": "s3cret",
+      [manualEnvVarKey({
+        serviceType: "web",
+        serviceName: "express-hello-world",
+        key: "API_TOKEN",
+      })]: "s3cret",
     });
   });
 

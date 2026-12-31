@@ -1219,7 +1219,7 @@ func TestBlueprintPreviewAndCreatePerServiceManualEnvVars(t *testing.T) {
 				"suffix": suffix,
 				"values": []any{
 					map[string]any{"serviceName": wantPG, "key": "SHARED_SECRET", "value": "pg-secret"},
-					map[string]any{"serviceName": wantLong, "key": "SHARED_SECRET", "value": "long-secret"},
+					map[string]any{"serviceType": "web", "serviceName": wantLong, "key": "SHARED_SECRET", "value": "long-secret"},
 				},
 			},
 			Context: ctx,
