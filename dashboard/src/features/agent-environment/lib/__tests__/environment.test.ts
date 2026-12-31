@@ -53,6 +53,12 @@ describe("validateCustomHosts", () => {
     [["*.example.com"], "not_a_hostname"],
     [["localhost"], "not_a_hostname"],
     [["10.0.0.1"], "ip_literal"],
+    [["127.1"], "ip_literal"],
+    [["127.1."], "ip_literal"],
+    [["0x7f.0.0.1"], "ip_literal"],
+    [["0x7f.0x"], "ip_literal"],
+    [["2130706433"], "ip_literal"],
+    [["169.254.169.0xfe"], "ip_literal"],
     [["a.example.com", "a.example.com"], "duplicate"],
     [
       Array.from({ length: 33 }, (_, i) => `h${i}.example.com`),
@@ -60,6 +66,17 @@ describe("validateCustomHosts", () => {
     ],
   ])("rejects %j as %s", (hosts, reason) => {
     expect(validateCustomHosts(hosts)?.reason).toBe(reason);
+  });
+
+  it("accepts numeric-looking DNS names that are not IP literals", () => {
+    expect(
+      validateCustomHosts(["0x1.example.com", "123.example.com"]),
+    ).toBeNull();
+  });
+
+  it("refuses a long run of dots without freezing the form", () => {
+    const host = `a${".".repeat(200_000)}x`;
+    expect(validateCustomHosts([host])?.reason).toBe("not_a_hostname");
   });
 
   it("accepts exact multi-label names, up to 32", () => {

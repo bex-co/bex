@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/types/netutil"
 )
 
 func TestExtraDestinationsCanonicalizesAndRejectsEveryInvalidEntry(t *testing.T) {
@@ -822,6 +824,9 @@ func TestNonCanonicalIPv4AndPublicTLDHostValidation(t *testing.T) {
 		"0x7f.0.0.1",
 		"0x7f.0x0.0x0.0x1",
 		"2130706433",
+		"127.1.",
+		"127.0x1.",
+		"0x7f.0x",
 	}
 	for _, host := range ipLiterals {
 		_, err := ExtraDestinations([]string{host})
@@ -857,6 +862,42 @@ func TestNonCanonicalIPv4AndPublicTLDHostValidation(t *testing.T) {
 	for _, host := range valid {
 		if gotHost, err := ModelEndpointHost("https://" + host + "/v1"); err != nil || gotHost != host {
 			t.Errorf("ModelEndpointHost(https://%s/v1) = (%q, %v), want (%q, nil)", host, gotHost, err, host)
+		}
+	}
+}
+
+// TestIsIPLiteralAgreesWithNetutil pins the one IP-literal classification:
+// sessionegress and netutil must agree on every canonical and legacy
+// spelling (#674 spelled the registry-host case in netutil; this package's
+// copy had drifted on trailing dots and empty hex parts), and numeric-looking
+// DNS names stay hostnames.
+func TestIsIPLiteralAgreesWithNetutil(t *testing.T) {
+	literals := []string{
+		"10.0.0.1", "127.0.0.1", "169.254.169.254", "::1", "::ffff:10.0.0.1",
+		"127.1", "127.0.1", "0177.0.0.1", "0x7f.0.0.1", "0x7f.0x0.0x0.0x1",
+		"127.0x1", "0x7f.0x1", "0177.0.0.0x1", "127.0.0.0x1", "169.254.169.0xfe",
+		"2130706433", "0x7f000001",
+		"127.1.", "127.0x1.", "0x7f.0x",
+	}
+	for _, host := range literals {
+		if !IsIPLiteral(host) {
+			t.Errorf("IsIPLiteral(%q) = false, want true", host)
+		}
+	}
+	hostnames := []string{
+		"api.example.com", "123.example.com", "0x1.example.com",
+		"example.xn--p1ai", "0x.locale", "1.2.3.4.5", "example.com.",
+	}
+	for _, host := range hostnames {
+		if IsIPLiteral(host) {
+			t.Errorf("IsIPLiteral(%q) = true, want false", host)
+		}
+	}
+	corpus := append(slices.Clone(literals), hostnames...)
+	for _, host := range corpus {
+		want := net.ParseIP(host) != nil || netutil.IsLegacyIPv4Literal(host)
+		if got := IsIPLiteral(host); got != want {
+			t.Errorf("IsIPLiteral(%q) = %v, netutil classification = %v", host, got, want)
 		}
 	}
 }
