@@ -1,6 +1,6 @@
 # w8-routine · m1004 — A native build no longer fails because Docker Hub refuses the platform's own base images
 
-**Worker:** worker8 **Goal:** a customer's native build asks Docker Hub only for a version bex has not reviewed, and waits when Docker Hub refuses that. **Status:** todo (t001 to t009 done)
+**Worker:** worker8 **Goal:** a customer's native build asks Docker Hub only for a version bex has not reviewed, and waits when Docker Hub refuses that. **Status:** done (2026-12-31)
 
 ## Rules for whoever works on this
 
@@ -21,7 +21,7 @@
 | [t007](done/t007.md) | Render parity — **DONE** | 30m | t004, t005, t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007 |
-| [t010](t010.md) | Closeout | 10m | t008, t009 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t008, t009 |
 
 Total: **10 tasks, about 7h45m**.
 
@@ -48,7 +48,7 @@ Read with a fake registry that answers `429` to every request, and with BuildKit
   | Python | both | the tag of 3.14.10, Render's default, as the line's image is 3.14.11 |
   | Elixir | both | the tag of 1.18.4 and two tag listings of hexpm's images |
 
-  A read by digest fetches two manifests and the config. Docker Hub counts a manifest's `GET` and not its `HEAD` ([ADR060](../../../docs/ADR060-build-worker-reliability-and-performance.md) D7).
+  A read by digest fetches two manifests and the config. Docker Hub counts a manifest's `GET` and not its `HEAD` ([ADR060](../../../../docs/ADR060-build-worker-reliability-and-performance.md) D7).
 
 - **Against a registry that answers `429` to everything, every one of them failed** after three or four requests with the message production showed.
 - **A refusal can also change a customer's version, which the note did not say.** A tag lookup (`ResolveTag`) is asked once, with no retry. When it fails, `pinExactVersion` keeps the line's reviewed patch, says so in the log, and the build goes on. So a service on Render's default of its day (Node.js 24.22.1 for one created on 2026-10-25), or one that pins `PYTHON_VERSION=3.11.9`, goes live on another patch.
@@ -64,10 +64,10 @@ Read with a fake registry that answers `429` to every request, and with BuildKit
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/610](../done/610.md) on 2026-12-31 by `/loopx w8-routine`, itself from the production walk of [w8-routine/m1002](../done/m1002/README.md).
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). Render's build host holds its runtimes, so no registry's limit fails a native build there.
+- **Source:** promoted from [w8-routine/610](../610.md) on 2026-12-31 by `/loopx w8-routine`, itself from the production walk of [w8-routine/m1002](../m1002/README.md).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). Render's build host holds its runtimes, so no registry's limit fails a native build there.
 - **Expected outcome:** one workspace's builds can no longer fail another's, and a deploy never moves to another runtime patch because a registry was busy.
 - **Why now:** it happened on 2026-12-31 after 24 builds in 18 minutes, which one busy customer can repeat.
 - **Severity:** major when it hits.
 - **Render parity is included:** the wait's line and the failure's reason reach the build log and the deploy on REST, GraphQL, MCP, the CLI and the dashboard.
-- **Not in this milestone:** an image the customer names, in an image deploy ([w4/429](../../w4/blocked/429.md)) or in a Dockerfile's `FROM`. A Docker Hub account for every anonymous read stays in `FUTURE-MAYBE.md` (user decision D4, 2026-11-05). Nothing here needs a credential.
+- **Not in this milestone:** an image the customer names, in an image deploy ([w4/429](../../../w4/blocked/429.md)) or in a Dockerfile's `FROM`. A Docker Hub account for every anonymous read stays in `FUTURE-MAYBE.md` (user decision D4, 2026-11-05). Nothing here needs a credential.
