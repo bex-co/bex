@@ -9,9 +9,8 @@
 #   ALLOW bex-builder  GET /v2/_catalog          (bootstrap cred works)    → 200
 #
 # This complements verify-tenant-isolation.sh (network policy) and
-# verify-per-app-registry-isolation.sh / verify-build-isolation.sh (per-App
-# repository scope and build-phase custody). A legacy shared bex-puller no
-# longer exists.
+# verify-build-isolation.sh (per-App repository scope and build-phase custody).
+# A legacy shared bex-puller no longer exists.
 #
 # The credentialed probes need the plaintext passwords (to build the Basic auth
 # header); they are read from .env (gitignored) — the same keys

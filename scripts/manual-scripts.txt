@@ -28,9 +28,8 @@
 2027-04-30 scripts/oidc-aws-verify.sh After a Managed OIDC token or refresh change
 2027-04-30 scripts/oidc-issuer-verify.sh After a Managed OIDC issuer or key change
 2027-04-30 scripts/ssh-verify.sh After an SSH gateway or edge change
-2027-04-30 scripts/verify-build-isolation.sh After a change to the untrusted build boundary
+2027-04-30 scripts/verify-build-isolation.sh After a change to the untrusted build boundary or to an App's registry access
 2027-04-30 scripts/verify-elastic.sh After an autoscaler or scheduler change
-2027-04-30 scripts/verify-per-app-registry-isolation.sh After a registry auth or pull-policy change
 2027-04-30 scripts/verify-registry-auth.sh After a Zot auth, credential or network-policy change
 2027-05-31 scripts/auth-verify.sh After a Kratos, Hydra or auth database change
 2027-05-31 scripts/samples-lifecycle.sh After a change to how a deploy, suspend or delete works, on a dev-N
