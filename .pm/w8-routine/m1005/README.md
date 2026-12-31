@@ -1,19 +1,19 @@
 # w8-routine · m1005 — A static site's GIFs go out smaller, and the images nobody has read on Render go out as Render sends them
 
-**Worker:** worker8 **Goal:** every kind of image a static site publishes weighs on bex what it weighs on Render, or the ledger says why not. **Status:** todo
+**Worker:** worker8 **Goal:** every kind of image a static site publishes weighs on bex what it weighs on Render, or the ledger says why not. **Status:** todo (all but the production walk, t006, and the closeout done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | What Render sends for each kind of image nobody has read is read and recorded | 1h15m | — |
-| [t002](t002.md) | ADR029 says how a GIF gets smaller and what bounds it, by measurement | 1h | t001 |
-| [t003](t003.md) | A GIF gets a smaller GIF and a WebP, each frame checked, within bounds that count every frame | 2h | t002 |
-| [t004](t004.md) | The other kinds Render re-encodes get their smaller forms | 1h30m | t001 |
-| [t005](t005.md) | A publish, the pass after it and the static server take a GIF | 45m | t003 |
+| [t001](done/t001.md) | What Render sends for each kind of image nobody has read is read and recorded — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | ADR029 says how a GIF gets smaller and what bounds it, by measurement — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | A GIF gets a smaller GIF and a WebP, each frame checked, within bounds that count every frame — **DONE** | 2h | t002 |
+| [t004](done/t004.md) | The other kinds Render re-encodes get their smaller forms — **DONE** | 1h30m | t001 |
+| [t005](done/t005.md) | A publish, the pass after it and the static server take a GIF — **DONE** | 45m | t003 |
 | [t006](t006.md) | Render parity, with a production walk | 45m | t004, t005 |
-| [t007](t007.md) | Simplify | 20m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, about 8h30m**.

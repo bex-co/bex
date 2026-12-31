@@ -72,7 +72,7 @@ func late(args []string, stderr io.Writer) int {
 			left = append(left, f)
 		}
 	}
-	all := images{files: largestFirst(left), siteDir: *siteDir, outDir: *out, stagingDir: *staging, prefix: *prefix}
+	all := images{files: inOrder(left), siteDir: *siteDir, outDir: *out, stagingDir: *staging, prefix: *prefix, slow: true}
 	deadline := time.Now().Add(*maxDuration)
 	if !until.IsZero() && until.Before(deadline) {
 		deadline = until

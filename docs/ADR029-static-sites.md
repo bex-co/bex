@@ -210,16 +210,18 @@ Edge rules live on the App CR (`spec.routes`/`spec.headers`) and the static-serv
 
 ### Images (w8-routine/m1002)
 
-Render's static sites send a PNG or a JPEG re-encoded smaller: as WebP to a client whose `Accept` names it, in its own format to any other ([capture](render-artifacts/static-site-images.md)). Eight images of public sites weighed 3.7 MB on bex and 0.57 MB there. bex makes both forms in the publish and its static server picks one.
+Render's static sites send a PNG, a JPEG or a GIF re-encoded smaller: as WebP to a client whose `Accept` names it, in its own format to any other ([capture](render-artifacts/static-site-images.md)). Eight images of public sites weighed 3.7 MB on bex and 0.57 MB there. bex makes both forms in the publish, or in a pass after it, and its static server picks one. § Animations has what is particular to a GIF.
 
-- **Where the images are decoded.** In the publish Job's `variants` step, which already reads the tenant's files and holds no store credential, and in the `images` step of the pass after it (§ Images left), which holds none either. In both it is a process of its own (`static-variants images`), started only for a PNG or a JPEG. The static server decodes nothing.
+- **Where the images are decoded.** In the publish Job's `variants` step, which already reads the tenant's files and holds no store credential, and in the `images` step of the pass after it (§ Images left), which holds none either. In both it is a process of its own (`static-variants images`), started only for a site with a PNG, a JPEG or a GIF. The static server decodes nothing.
 - **The bounds.** An image is tenant input, so nothing about it can fail or hold up a publish:
 
   | What | Bound | Past it |
   | --- | --- | --- |
   | time | 5 s for all images, inside the step's 2 minutes; the step kills the process | the images not reached go out as published until the pass after the deploy |
-  | memory | 432 MiB of images in hand by what each may take, a limit of 960 MiB on what the process maps, and 1 GiB on the container (its request is unchanged) | the image waits its turn, or is left as published; an outgrown process ends alone |
-  | pixels | by that memory: 12.2 million for a JPEG, 8.7 for an opaque PNG, 4.5 for a transparent one, 16,383 on a side, all read from the header before a pixel is | left as published |
+  | memory | 432 MiB of images in hand by what each may take, a limit of 960 MiB on what the process maps, and 1 GiB on the container (its request is unchanged) | the image waits its turn; an outgrown process ends alone |
+  | pixels | by that memory: 12.2 million for a JPEG, 10.7 for an opaque PNG, 4.7 for a transparent one, which is what fits were it noise | the pass after the deploy takes the image alone (§ A large image) |
+  | a side | 16,383 pixels, the longest a WebP has | left as published |
+  | a GIF | § Animations | left as published |
   | file size | 20 MiB, what Cloudflare documents for Polish | left as published |
   | at once | two images, the step's two encoders and cores |  |
   | bytes written | what the large files left of the step's 512 MiB | the form is left out |
@@ -236,7 +238,7 @@ Render's static sites send a PNG or a JPEG re-encoded smaller: as WebP to a clie
   Production, read on pin `1c55e0776e65` on 2026-12-31 ([w8-routine/m1002/t006](../.pm/w8-routine/done/m1002/done/t006.md)), takes 1.8 times as long as that workstation.
 
 - **The forms.** `webp/<path>` is a lossy WebP, its transparency lossless, and `smaller/<path>` the image in its own format: a PNG with the same pixels, or a JPEG at quality 85. Each is stored under the revision's variant prefix, as the Brotli forms are, only if it is smaller than what it stands in for, and the revision's manifest lists it. So a rollback copies the forms, a purge removes them, and a revision published before them, or with no manifest, goes out as published.
-- **What is left as published:** an animated PNG, more than 8 bits a channel, a CMYK JPEG, a PNG with a gamma or primaries other than sRGB's, and anything that does not decode. An ICC profile goes with both forms, and a camera's orientation is turned into the pixels, since a decoder drops both.
+- **What is left as published:** an animated PNG, a CMYK JPEG, a PNG with a gamma or primaries far from sRGB's, and anything that does not decode. A PNG of 16 bits a channel comes with 8, each rounded, as on Render. An ICC profile goes with both forms, and a camera's orientation is turned into the pixels, since a decoder drops both. Of a JPEG's Exif the copyright stays in both forms, as on Render, and nothing else does.
 - **Serving.** `imageForms` reads from the manifest which forms exist and `imageForms.pick` picks by `Accept`, and `imageBody` reads the form through the path the stored Brotli forms take. The answer keeps the published file's `ETag`, `Last-Modified` and `Cache-Control`, a `Range` counts the bytes of the form sent, `Vary` is `accept, accept-encoding` where there is a WebP, and `cf-polished` says what was done. A header rule that gives the image another type, a `Content-Encoding`, a `no-transform` or a `Vary` of its own keeps it as published. A form the store cannot give is answered with the published file. One strong tag for two bodies breaks RFC 9110's rule for a resumed download, as it does on Render: `If-Range` answers with a range of the form the request takes.
 
 **The encoder** is [`github.com/gen2brain/vpx`](https://github.com/gen2brain/vpx) v0.4.1, pure Go. Over seven of those images, on one core:
@@ -252,13 +254,66 @@ Render's static sites send a PNG or a JPEG re-encoded smaller: as WebP to a clie
 - **cgo:** none, so the image stays a static build. Google's `cwebp` would need a C cross-compiler in the image's build and a program no unit test has.
 - **Memory safety:** it sees only pixels that Go's own `image/png` and `image/jpeg` decoded. The step is built with `-tags noasm`, which leaves its assembly out, and what is left of it uses no `unsafe`.
 - **Upkeep:** active (last release and nightly fuzzing in December 2026), but young, with one author. So every WebP is read back with the Go project's decoder (`golang.org/x/image/webp`, the other new dependency) and compared with the image block by block before it is stored (`faithful`). Were it abandoned, `internal/staticimage` is the one package that imports it.
+- **The planes and the container are bex's** (w8-routine/m1005): it converts the pixels itself, has the encoder write the picture and its transparency one after the other, and puts the file together. That takes less memory than the encoder's own way, and a pixel that does not show gets the color of its neighbors, which made five transparent images 3% to 39% smaller.
 - **Not chosen:** `gen2brain/webp` is archived. `deepteams/webp` v1.2.9 wrote the three transparent images at 0.6 to 1.1 MB, where Render's are 24 to 84 KB. The PNG and JPEG forms come from Go's standard library. What bex sends in those formats is 4% to 48% larger than Render's, and only a client that takes no WebP gets it, which no current browser is.
+
+#### A large image (w8-routine/m1005)
+
+Render re-encodes images far larger than those that fit whatever is in them: a JPEG of 33 million pixels, a transparent PNG of 26. Most hold far less than noise does, so the pass after the deploy takes such an image alone, with all of the 432 MiB, and does as much as its content leaves room for. `Open` refuses one that would not fit even while it is decoded, and `planes.needs` says, once the pixels are there, what the WebP takes. Each was measured on generated noise, gradients and edges, and on 32 images of public sites.
+
+| Step | Bytes a pixel | What fits in 432 MiB |
+| --- | --- | --- |
+| decode a JPEG | 3 to 4.5, a progressive one 9 to 16.5 | 23 million pixels of the worst kind |
+| decode a PNG | 6.5; 10.5 with 16 bits a channel or interlaced | 37 million |
+| encode the picture | 5.5, and 40 for each byte a JPEG of it has at quality 85 | 45 million of a photo with 0.1 bytes a pixel, 12 of noise |
+| encode the transparency | 24.5 for one with soft edges, 9 for one of two levels, and 36 for each pixel unlike the last | 17 million with soft edges, 45 of a cut-out |
+
+A picture that does not fit gets its own format alone, which takes no more than decoding it. That leaves a transparent PNG with soft edges of over 17 million pixels without a WebP, and 1% of the PNGs read were as large ([w8-routine/616](../.pm/w8-routine/616.md)).
+
+#### Animations (w8-routine/m1005)
+
+A GIF gets an animated WebP and a smaller GIF, each only where it is smaller than what it stands in for, and each with the published pictures for as long and as often. A GIF of one frame gets a WebP that is a still. The two libraries do not make them: Go's encoder writes the frames back as it read them, and the WebP encoder stores every frame whole. So bex reads the GIF's blocks, draws the frames as a browser does, cuts each to what changes and writes both files (`internal/staticimage`: `gif.go`, `animation.go`, `gifwrite.go`, `webp.go`).
+
+- **The smaller GIF** keeps every pixel. It writes a pixel that does not change as transparent or in its color, whichever the codes are shorter for, and has one color table for all frames where they fit in it. It keeps the codes once their 4,096 places are full for as long as they go on fitting.
+- **The WebP** holds each frame lossless, with what does not change left out, or lossy and whole, whichever is smaller. Where one of the two is under 0.8 times the other, the next frames get that alone, and both again every eighth frame, which takes half the time.
+- **Frames that change nothing** are one with the frame before, for the time of both. A frame of 0 or 10 ms is never joined: a browser shows one for 100.
+- **Read back.** Go's GIF decoder and the Go project's WebP decoder read each file back whole before it is stored, the WebP a frame at a time, since that decoder knows no animation. After every frame the canvas is compared with the published one: to the pixel for the GIF, and as closely as a still for the WebP. Chrome's own decoders showed the same for 29 GIFs on 2026-12-31.
+- **When.** A GIF whose frames have at most a million pixels in all, each counted as large as the canvas, gets its forms in the publish, after the other images. Every other is left to the pass after the deploy, which takes GIFs last too, so no GIF holds up a deploy or takes an encoder from the photos.
+
+23 GIFs of public sites, against Render ([each kind](render-artifacts/static-site-images.md#a-gif)):
+
+|                 | Published  | Render     | bex        |
+| --------------- | ---------- | ---------- | ---------- |
+| to `*/*`, a GIF | 16,967,713 | 15,052,554 | 14,992,090 |
+| to a browser    | 16,967,713 | 13,538,401 | 6,682,456  |
+
+Generated GIFs, on one core of an ARM64 workstation:
+
+| GIF | Published | GIF form | WebP | Time |
+| --- | --- | --- | --- | --- |
+| a clip, 480 × 320, 30 frames, grain | 2,263,568 | no smaller | 957,480 | 1.2 s |
+| a recording of a screen, 640 × 400, 40 frames | 332,794 | 316,255 | 263,886 | 1.4 s |
+| the same, every frame whole | 1,039,665 | 316,255 | 263,886 | 1.4 s |
+| a sticker, 256 × 256, 24 frames, transparent | 21,583 | 18,916 | 6,998 | 0.1 s |
+| a still like a photo, 480 × 320 | 90,995 | 78,954 | 33,058 | 0.1 s |
+
+**The bounds,** all read from the GIF's blocks before a pixel is decoded, over all of its frames. A GIF past one is left as published:
+
+| What | Bound | Measured at it, on one core of that workstation |
+| --- | --- | --- |
+| the frames' own pixels together, which are encoded | 262 million | 146 million took 29 s, so about 55 s here and 100 s on production |
+| the same with each frame as large as the canvas, which is compared after every one | 1,074 million | 59 frames of one pixel on 18 million took 0.4 s |
+| frames | 5,000 | 5,000 of one pixel took 0.7 s |
+| the canvas | 24 bytes a pixel and twice the file in 432 MiB: 18.6 million pixels | 152 MiB resident at 18 million |
+| a frame in the WebP | what is left of the 432 MiB: 96 bytes a pixel for both ways, 42 for lossy alone | past it, the GIF form alone |
+
+**All bounds at once** (w8-routine/m1005/t008): under its container's limits, two cores and 1 GiB, the pass after the deploy took 57 to 74 s and at most 601 MiB over 20 files as large as each bound lets in, noise, GIFs and a PNG that claims 268 million pixels among them. In one run of three, and in one of three publishes of them, the kernel refused the process more than the 960 MiB it may map, with 12 million pixels of noise in hand. The pass started it again and every other image got its forms; a publish leaves what it had not done to the pass.
 
 ### Images left (w8-routine/m1003)
 
 A publish stops at its five seconds, so a deploy takes no longer for its images. The ones it did not get to get their forms a few minutes after the deploy is live, in a Job of their own.
 
-- **What the publish says.** The process that encodes names each image as it begins it and again once it is done with it, so the step knows how far it got even when it was killed. An image that is corrupt, over a bound or no smaller in any form is done. Every other is left: the manifest lists it a second time, as `/left/<path>`, a name no request asks for, so an older server reads the manifest as before. Listing them never costs the manifest: an image is left out of the list where the manifest, or the late one after it, has no room for it. The step reports how many it listed as its termination message, and the operator reads a number from it and nothing else.
+- **What the publish says.** The process that encodes names each image as it begins it and again once it is done with it, so the step knows how far it got even when it was killed. An image that is corrupt, over a bound or no smaller in any form is done. Every other is left, one too large or too long for a deploy to wait for among them: the manifest lists it a second time, as `/left/<path>`, a name no request asks for, so an older server reads the manifest as before. Listing them never costs the manifest: an image is left out of the list where the manifest, or the late one after it, has no room for it. The step reports how many it listed as its termination message, and the operator reads a number from it and nothing else.
 - **The pass** (`publish.ImagesJob`, `img-<app>-<revision>`) runs three containers in turn: `fetch` reads the listed images from the store into a volume, `images` encodes them into another with the publish's own process and memory limits, and `store` stores the forms. The first and the last hold the store's credential, and the one that decodes has none and runs while neither does. Nobody waits for a pass, so its steps need not run beside each other as the publish's do, which leaves out that pod's FIFOs and locks. `fetch` refuses a path or a size the manifest does not list for a file.
 - **The late manifest.** `store` ends by storing `<prefix>.encoded/late.gz`, in the first manifest's format, which lists the forms it stored. It is written from what was stored and after all of it, so it names no form that is not there, and a pod killed at any step leaves none. A pass that made no form stores an empty one: nothing more will come.
 - **Serving.** Where the first manifest lists the requested image as left, the server asks for the late one: at once, then at most every 30 seconds for all requests of a replica together, then once more an hour after the publish, when no pass can still be running. Then it asks no more. A replica that starts later asks once. A visitor waits at most a second for that answer, and a store that fails counts as one that has none. Once read the late manifest is kept as the first is, and the two share one manifest's budget. Its image forms go out as if the publish had made them, `Vary` and `cf-polished` with them, under the same `ETag`. A revision with no image left costs the server no request.
@@ -273,7 +328,7 @@ A publish stops at its five seconds, so a deploy takes no longer for its images.
 | time to encode | 15 min on two cores, and never past 22 min from the Job's creation | those took 200 s on two cores of an ARM64 workstation, and 160 of 200 such photos 18 s |
 | the whole Job | 25 min, its wait for a node included, and one more try | reading 2 GiB took 1 s and storing 1.7 GB 2 s against a store on the same machine, and the last step has at least 3 min |
 | start | within 30 min of the publish | so that a pass ends inside the server's hour |
-| memory | the publish's: 432 MiB of images in hand, 960 MiB mapped, 1 GiB for the container | nine images at the bounds of § Images, two at a time, took 542 MiB, and the 1,738 photos 178 MiB |
+| memory | the publish's: 432 MiB of images in hand, 960 MiB mapped, 1 GiB for the container | 20 images at the bounds of § Images took 601 MiB, and the 1,738 photos 178 MiB |
 | at once | four passes, one a site | eight of the tenant pool's 64 cores at most |
 
 An image past a bound stays as published, and the pass still ends with a late manifest of what it made.

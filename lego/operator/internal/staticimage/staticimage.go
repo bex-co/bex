@@ -14,29 +14,30 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package staticimage re-encodes a static site's PNG and JPEG images smaller,
-// as the edge in front of Render's static sites does (w8-routine/m1002,
-// docs/ADR029-static-sites.md § Images): to WebP, and in their own format.
+// Package staticimage re-encodes a static site's PNG, JPEG and GIF images
+// smaller, as the edge in front of Render's static sites does (w8-routine/m1002,
+// w8-routine/m1005, docs/ADR029-static-sites.md § Images): to WebP, and in
+// their own format.
 //
 // The images are tenant input. Every decoder here is Go's own or bex's, and
-// none allocates for an image before Open has read its header and Memory has
-// said what it will take. The WebP encoder (github.com/gen2brain/vpx) sees
-// only pixels decoded here, and what it writes is read back by another
-// decoder before anyone is sent it (faithful). The package bounds neither time
-// nor the images in hand at once: its caller does (cmd/static-variants).
+// none allocates for an image before Open has read its header, or all blocks of
+// a GIF, and Memory has said what it will take. The WebP encoder
+// (github.com/gen2brain/vpx) sees only pixels decoded here. What it writes, and
+// the animations put together here, are read back by another decoder before
+// anyone is sent them (faithful, animation.shows). The package bounds neither
+// the time nor the images in hand at once: its caller does
+// (cmd/static-variants).
 package staticimage
 
 import (
 	"bytes"
 	"errors"
 	"image"
-	"image/color"
 	"image/jpeg"
 	"image/png"
 	"io"
+	"math"
 	"slices"
-
-	vpxwebp "github.com/gen2brain/vpx/webp"
 )
 
 const (
@@ -52,6 +53,9 @@ const (
 	largeMethod = 2
 	// jpegQuality is the one Render's edge names (cf-bgj: imgq:85).
 	jpegQuality = 85
+	// quickPixels is what an animation's frames may have together, each as
+	// large as the canvas, to take well under a second.
+	quickPixels = 1 << 20
 	// maxWebPSide is the longest side a WebP can have.
 	maxWebPSide = 1<<14 - 1
 )
@@ -60,9 +64,13 @@ const (
 // pixels and encoder state included. It is what noise takes
 // (TestMemoryCoversTheEncode); a photo takes about a third.
 const (
-	planarBytes      = 37 // a JPEG in color, whose planes the encoder takes
-	opaqueBytes      = 52
-	transparentBytes = 100 // its transparency is a second, lossless image
+	planarBytes      = 37 // a JPEG in color
+	opaqueBytes      = 42
+	transparentBytes = 96 // its transparency is a second, lossless image
+	// fixedBytes is what an encode takes whatever the size.
+	fixedBytes = 4 << 20
+	// canvasBytes is of an animation's canvas, beside the frame in hand.
+	canvasBytes = 24
 )
 
 // errAsPublished is why an image is left as published: Render's edge might
@@ -71,9 +79,11 @@ var errAsPublished = errors.New("staticimage: served as published")
 
 // Image is an image whose header has been read and none of whose pixels have.
 type Image struct {
-	src    io.ReaderAt
-	size   int64
-	header header
+	src         io.ReaderAt
+	size, limit int64
+	// header is a still's, and animation a GIF's.
+	header    header
+	animation *animation
 }
 
 // Forms are the encodings of an image that are worth storing, nil for one
@@ -84,20 +94,34 @@ type Forms struct {
 	Own  []byte
 }
 
-// Open reads the header of the PNG or JPEG of size bytes in src. It refuses an
-// image it could not re-encode as a browser draws it: an animated one, one of
-// more than 8 bits a channel, a CMYK one, or one whose colors a profile it
-// does not carry over defines.
-func Open(src io.ReaderAt, size int64) (*Image, error) {
-	h, err := readHeader(src, size)
-	if err != nil {
+// Open reads what the PNG, the JPEG or the GIF of size bytes in src says of
+// itself. It refuses an image it could not re-encode as a browser draws it, and
+// one that takes over limit bytes of memory only to be decoded.
+func Open(src io.ReaderAt, size, limit int64) (*Image, error) {
+	m := &Image{src: src, size: size, limit: limit}
+	start := make([]byte, len(gifStart))
+	if _, err := io.ReadFull(io.NewSectionReader(src, 0, size), start); err != nil {
 		return nil, err
 	}
-	if h.width <= 0 || h.height <= 0 || h.width > maxWebPSide || h.height > maxWebPSide {
+	var err error
+	if s := string(start); s == gifStart || s == gifOlderStart {
+		if m.animation, err = readGIF(src, size); err != nil {
+			return nil, err
+		}
+		if m.animation.canvases()+2*size > limit {
+			return nil, asPublished("a GIF of %v pixels", m.animation.size)
+		}
+		return m, nil
+	}
+	if m.header, err = readHeader(src, size); err != nil {
+		return nil, err
+	}
+	h := &m.header
+	if h.width <= 0 || h.height <= 0 || h.width > maxWebPSide || h.height > maxWebPSide || m.decoded() > limit {
 		return nil, asPublished("%d x %d pixels", h.width, h.height)
 	}
-	// The decoder allocates by its own reading of the header, so Memory holds
-	// only where that is this one.
+	// The decoder allocates by its own reading of the header, so the memory is
+	// as said only where that is this one.
 	readConfig := png.DecodeConfig
 	if h.jpeg {
 		readConfig = jpeg.DecodeConfig
@@ -109,11 +133,14 @@ func Open(src io.ReaderAt, size int64) (*Image, error) {
 	if config.Width != h.width || config.Height != h.height {
 		return nil, asPublished("%d x %d pixels, or %d x %d", h.width, h.height, config.Width, config.Height)
 	}
-	return &Image{src: src, size: size, header: h}, nil
+	return m, nil
 }
 
-// Memory is the most Encode holds for the image, in bytes.
-func (m *Image) Memory() int64 {
+// most is what the image may take at most, were it noise.
+func (m *Image) most() int64 {
+	if a := m.animation; a != nil {
+		return a.canvases() + area(a.size)*transparentBytes + 2*m.size
+	}
 	per := int64(opaqueBytes)
 	switch {
 	case m.header.transparent:
@@ -121,40 +148,85 @@ func (m *Image) Memory() int64 {
 	case m.header.planar:
 		per = planarBytes
 	}
-	return int64(m.header.width) * int64(m.header.height) * per
+	return max(m.pixels()*per, m.decoded())
+}
+
+func (m *Image) pixels() int64 { return area(image.Pt(m.header.width, m.header.height)) }
+
+func area(size image.Point) int64 { return int64(size.X) * int64(size.Y) }
+
+// decoded is what the image takes until it is in planes and in its own format,
+// whose file grows by being copied.
+func (m *Image) decoded() int64 {
+	return int64(m.header.decodedBytes*float64(m.pixels())) + 3*m.size
+}
+
+// Memory is the most Encode holds for the image, in bytes: what noise of its
+// size takes, or all of Open's limit where that is less.
+func (m *Image) Memory() int64 { return min(m.most(), m.limit) }
+
+// Slow reports whether the image is one to take when no deploy waits for it: it
+// may need all the memory, or its frames have over quickPixels.
+func (m *Image) Slow() bool {
+	a := m.animation
+	return m.most() > m.limit || a != nil && int64(len(a.frames))*area(a.size) > quickPixels
 }
 
 // Encode decodes the image and returns the forms of it worth storing.
 func (m *Image) Encode() (Forms, error) {
-	decode := png.Decode
-	if m.header.jpeg {
-		decode = jpeg.Decode
+	if m.animation != nil {
+		return m.encodeGIF()
 	}
-	pixels, err := decode(io.NewSectionReader(m.src, 0, m.size))
+	p, own, err := m.decode()
 	if err != nil {
 		return Forms{}, err
 	}
-	if m.header.planar {
-		if pixels, err = halved(pixels); err != nil {
-			return Forms{}, err
-		}
-	}
-	pixels = m.header.orientation.apply(pixels)
-	forms := Forms{Own: m.own(pixels)}
 	limit := m.size
-	if forms.Own != nil {
-		limit = int64(len(forms.Own))
+	if own != nil {
+		limit = int64(len(own))
 	}
-	if forms.WebP, err = m.webp(pixels, limit); err != nil {
+	webp, err := m.webp(p, limit)
+	if err != nil {
 		return Forms{}, err
 	}
-	return forms, nil
+	return Forms{WebP: webp, Own: own}, nil
+}
+
+// decode is the pixels of a still as a browser draws them, in planes, and the
+// image in its own format, or nil when that is not smaller than the published
+// file.
+func (m *Image) decode() (*planes, []byte, error) {
+	file := io.NewSectionReader(m.src, 0, m.size)
+	if !m.header.jpeg {
+		pixels, err := png.Decode(file)
+		if err != nil {
+			return nil, nil, err
+		}
+		pixels = eightBits(pixels)
+		return planesOf(pixels.Bounds().Size(), rowsOf(pixels)), m.own(pixels), nil
+	}
+	pixels, err := jpeg.Decode(file)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !m.header.planar {
+		pixels = m.header.orientation.apply(pixels)
+		return planesOf(pixels.Bounds().Size(), rowsOf(pixels)), m.own(pixels), nil
+	}
+	half, err := halved(pixels)
+	if err != nil {
+		return nil, nil, err
+	}
+	half = m.header.orientation.apply(half).(*image.YCbCr)
+	own := m.own(half)
+	toVideo(half)
+	return &planes{YCbCr: *half}, own, nil
 }
 
 // own is pixels in the image's own format, or nil when that is not smaller
 // than the published file.
 func (m *Image) own(pixels image.Image) []byte {
-	out := &smaller{limit: m.size - int64(len(m.header.ownProfile))}
+	out := &smaller{limit: m.size - int64(len(m.header.ownExtra))}
 	var err error
 	if m.header.jpeg {
 		err = jpeg.Encode(out, pixels, &jpeg.Options{Quality: jpegQuality})
@@ -164,46 +236,118 @@ func (m *Image) own(pixels image.Image) []byte {
 	if err != nil {
 		return nil
 	}
-	// The color profile goes where its format has it: after a JPEG's first
-	// marker, after a PNG's first chunk.
+	// What it says beside its pixels goes where its format has it: after a
+	// JPEG's first marker, after a PNG's first chunk.
 	at := len(jpegStart)
 	if !m.header.jpeg {
 		at = len(pngStart) + pngChunkFrame + pngHeaderBytes
 	}
-	file := out.b.Bytes()
-	return slices.Concat(file[:at], m.header.ownProfile, file[at:])
+	file := slices.Concat(out.b.Bytes()[:at], m.header.ownExtra, out.b.Bytes()[at:])
+	// Go wrote the rest: what was added has to leave a file it can be read
+	// from.
+	if _, err := Open(bytes.NewReader(file), int64(len(file)), math.MaxInt64); err != nil {
+		return nil
+	}
+	return file
 }
 
-// encodeWebP is a variable for the tests, which have it go wrong.
-var encodeWebP = vpxwebp.Encode
-
-// webp is pixels as a lossy WebP, or nil when that is not smaller than limit.
-// It overwrites the pixels of a planar image.
-func (m *Image) webp(pixels image.Image, limit int64) ([]byte, error) {
-	pixels = videoRange(pixels)
-	size := pixels.Bounds().Size()
-	// One thread: a panic in one the encoder starts could not be recovered.
-	options := vpxwebp.EncodeOptions{Quality: webpQuality, Method: webpMethod, Threads: 1}
-	if m.header.planar && size.X*size.Y > largePixels {
-		options.Method = largeMethod
+// webp is p as a lossy WebP, or nil when that is not smaller than limit, or
+// takes more memory than there is.
+func (m *Image) webp(p *planes, limit int64) ([]byte, error) {
+	method := webpMethod
+	if m.header.planar && m.pixels() > largePixels {
+		method = largeMethod
 	}
-	var out bytes.Buffer
-	if err := encodeWebP(&out, pixels, options); err != nil {
+	tight := m.most() > m.limit
+	if tight && p.needs()+m.size > m.limit { // beside the image in its own format
+		return nil, nil
+	}
+	picture, err := lossy(p, method, tight)
+	if err != nil {
 		return nil, err
 	}
-	file := withProfile(out.Bytes(), m.header.profile, size)
+	file := stillWebP(p.Rect.Max, picture, m.header.profile, m.header.exif)
 	if int64(len(file)) >= limit {
 		return nil, nil
 	}
-	if err := faithful(out.Bytes(), pixels); err != nil {
+	if err := faithful(file, p); err != nil {
 		return nil, err
 	}
 	return file, nil
 }
 
+// needs is the most an image too large to be taken for noise holds while it is
+// encoded with nothing to spare (lossy). It is more the more there is in the
+// picture, which a JPEG of it tells, and in its transparency, by the pixels
+// that are not as the last one.
+func (p *planes) needs() int64 {
+	var size counter
+	_ = jpeg.Encode(&size, &p.YCbCr, &jpeg.Options{Quality: jpegQuality})
+	pixels := area(p.Rect.Max)
+	need := 11*pixels/2 + 40*int64(size)
+	if p.alpha != nil {
+		var levels [256]bool
+		changes, last := int64(0), p.alpha[0]
+		for _, a := range p.alpha {
+			if a != last {
+				changes, last = changes+1, a
+			}
+			levels[a] = true
+		}
+		n := 0
+		for _, seen := range levels {
+			if seen {
+				n++
+			}
+		}
+		// The encoder brings pixels together where there are few levels.
+		together := int64(1)
+		switch {
+		case n <= 2:
+			together = 8
+		case n <= 4:
+			together = 4
+		case n <= 16:
+			together = 2
+		}
+		need = max(need+pixels, 13*pixels/2+18*pixels/together+36*min(2*changes, pixels))
+	}
+	return fixedBytes + need
+}
+
+// counter counts the bytes written to it.
+type counter int64
+
+func (c *counter) Write(b []byte) (int, error) {
+	*c += counter(len(b))
+	return len(b), nil
+}
+
+// eightBits is pixels, a PNG's, with each channel rounded to 8 bits, as
+// Render's edge does, in the memory they are in.
+func eightBits(pixels image.Image) image.Image {
+	narrow := func(pix []uint8) []uint8 {
+		n := len(pix) / 2
+		for i := range n {
+			v := uint32(pix[2*i])<<8 | uint32(pix[2*i+1])
+			pix[i] = uint8((v*255 + 32895) >> 16) // the nearest, for every v
+		}
+		return pix[:n]
+	}
+	switch m := pixels.(type) {
+	case *image.Gray16:
+		return &image.Gray{Pix: narrow(m.Pix), Stride: m.Stride / 2, Rect: m.Rect}
+	case *image.RGBA64:
+		return &image.RGBA{Pix: narrow(m.Pix), Stride: m.Stride / 2, Rect: m.Rect}
+	case *image.NRGBA64:
+		return &image.NRGBA{Pix: narrow(m.Pix), Stride: m.Stride / 2, Rect: m.Rect}
+	}
+	return pixels
+}
+
 // halved is pixels, a color JPEG's, with one color sample for two by two
 // pixels, 4:2:0, as both encoders store them whatever they are given.
-func halved(pixels image.Image) (image.Image, error) {
+func halved(pixels image.Image) (*image.YCbCr, error) {
 	src, ok := pixels.(*image.YCbCr)
 	if !ok {
 		return nil, asPublished("a JPEG that is not in YCbCr")
@@ -230,30 +374,12 @@ func halved(pixels image.Image) (image.Image, error) {
 	return dst, nil
 }
 
-// videoRange is pixels as the WebP encoder reads them. It takes a JPEG's
-// planes for a video's, whose levels run from 16 to 235 (240 for color), where
-// a JPEG's run from 0 to 255: they are scaled in place, or the picture would
-// come out with its contrast stretched. Any other image it converts itself, but
-// reads a palette's pixels one call at a time.
-func videoRange(pixels image.Image) image.Image {
-	switch src := pixels.(type) {
-	case *image.YCbCr:
-		rescale(src.Y, &videoLuma)
-		rescale(src.Cb, &videoChroma)
-		rescale(src.Cr, &videoChroma)
-	case *image.Paletted:
-		var palette [256][4]uint8
-		for i, c := range src.Palette {
-			n := color.NRGBAModel.Convert(c).(color.NRGBA)
-			palette[i] = [4]uint8{n.R, n.G, n.B, n.A}
-		}
-		dst := image.NewNRGBA(src.Rect)
-		for i, v := range src.Pix {
-			copy(dst.Pix[4*i:], palette[v][:])
-		}
-		return dst
-	}
-	return pixels
+// toVideo brings a JPEG's planes, whose levels run from 0 to 255, to a
+// video's, which run from 16 to 235 (240 for color), as a WebP has them.
+func toVideo(m *image.YCbCr) {
+	rescale(m.Y, &videoLuma)
+	rescale(m.Cb, &videoChroma)
+	rescale(m.Cr, &videoChroma)
 }
 
 // videoLuma and videoChroma are a video's levels for a JPEG's.
@@ -271,8 +397,9 @@ func rescale(plane []uint8, levels *[256]uint8) {
 	}
 }
 
-// errNotSmaller ends an encode whose output has reached its limit.
-var errNotSmaller = errors.New("staticimage: not smaller")
+// errNoForm ends an encode whose output has reached its limit, or that nothing
+// smaller can come of.
+var errNoForm = errors.New("staticimage: no form worth storing")
 
 // smaller collects an encode's output for as long as it is under limit.
 type smaller struct {
@@ -282,7 +409,7 @@ type smaller struct {
 
 func (s *smaller) Write(p []byte) (int, error) {
 	if int64(s.b.Len()+len(p)) >= s.limit {
-		return 0, errNotSmaller
+		return 0, errNoForm
 	}
 	return s.b.Write(p)
 }

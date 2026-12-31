@@ -86,7 +86,7 @@ func assertImageAnswer(t *testing.T, h *Handler, method, path string, header htt
 // it at any weight but zero, the image's own format to any other.
 func TestAnImageGoesOutInTheFormTheRequestTakes(t *testing.T) {
 	const both, polished = "accept, accept-encoding", "ok, orig_size=200"
-	for _, path := range []string{"/a/photo.jpeg", "/a/logo.png"} {
+	for _, path := range []string{"/a/photo.jpeg", "/a/logo.png", "/a/clip.gif"} {
 		ownType := renderType(path)
 		h, _ := newManifestHandler(t, Site{}, imageObjects(path[1:], staticmanifest.ImageWebP, staticmanifest.ImageSmaller))
 		for _, value := range []string{browserAccept, webpType, "IMAGE/WEBP", "image/webp;q=0.1,image/png", "image/png, image/webp", "image/webp;foo=bar"} {
@@ -256,10 +256,10 @@ func TestAReencodedImagesFieldOrder(t *testing.T) {
 	}
 }
 
-func TestReencodedSelectsPNGAndJPEG(t *testing.T) {
+func TestReencodedSelectsPNGJPEGAndGIF(t *testing.T) {
 	for path, want := range map[string]bool{
-		"/a.png": true, "/a.PNG": true, "/a.jpg": true, "/a.jpeg": true, "/a.jpe": true,
-		"/a.webp": false, "/a.gif": false, "/a.svg": false, "/favicon.ico": false, "/a.avif": false, "/a.png.txt": false, "/png": false,
+		"/a.png": true, "/a.PNG": true, "/a.jpg": true, "/a.jpeg": true, "/a.jpe": true, "/a.gif": true,
+		"/a.webp": false, "/a.svg": false, "/favicon.ico": false, "/a.avif": false, "/a.png.txt": false, "/png": false,
 	} {
 		if got := Reencoded(path, 1000); got != want {
 			t.Errorf("Reencoded(%q) = %t, want %t", path, got, want)

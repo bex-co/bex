@@ -112,7 +112,7 @@ const (
 // encode bound (staticserver.Precompressed) into its own emptyDir, and the
 // upload stores them beside the revision (identity.StaticVariantPrefix), so the
 // shared server never encodes such a file. It stores smaller forms of the
-// site's PNG and JPEG images the same way (w8-routine/m1002, § Images). The step
+// site's images the same way (w8-routine/m1002, § Images). The step
 // never fails the publish: past its byte or time budget, a file has no variant
 // and is served identity.
 const (

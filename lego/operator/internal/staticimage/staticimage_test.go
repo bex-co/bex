@@ -25,6 +25,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"image/color/palette"
 	"image/draw"
 	"image/gif"
 	"image/jpeg"
@@ -66,6 +67,30 @@ func picture(w, h int, alpha func(x, y int) uint8) *image.NRGBA {
 }
 
 func opaque(int, int) uint8 { return 255 }
+
+func gamma(v uint32) []byte { return binary.BigEndian.AppendUint32(nil, v) }
+
+// interlaced is m, an opaque image, as an interlaced PNG, which Go's encoder
+// does not write.
+func interlaced(m *image.RGBA) []byte {
+	size := m.Rect.Size()
+	var raw bytes.Buffer
+	zw := zlib.NewWriter(&raw)
+	for _, pass := range [][4]int{{0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4}, {0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}} {
+		for y := pass[1]; y < size.Y; y += pass[3] {
+			row := []byte{0}
+			for x := pass[0]; x < size.X; x += pass[2] {
+				row = append(row, m.Pix[m.PixOffset(x, y):][:3]...)
+			}
+			if len(row) > 1 {
+				_, _ = zw.Write(row)
+			}
+		}
+	}
+	_ = zw.Close()
+	head := append(append(gamma(uint32(size.X)), gamma(uint32(size.Y))...), 8, 2, 0, 0, 1)
+	return slices.Concat([]byte(pngStart), chunk("IHDR", head), chunk("IDAT", raw.Bytes()), chunk("IEND", nil))
+}
 
 // round is a disc's transparency: none in it, all outside, a soft edge.
 func round(w, h int) func(x, y int) uint8 {
@@ -141,9 +166,16 @@ func exif(o uint16) string {
 	return string(append(b, 0, 0, 0, 0))
 }
 
+// room is the memory the pass gives an image (cmd/static-variants).
+const room = 432 << 20
+
+func open(file []byte) (*Image, error) {
+	return Open(bytes.NewReader(file), int64(len(file)), room)
+}
+
 func forms(t testing.TB, file []byte) Forms {
 	t.Helper()
-	m, err := Open(bytes.NewReader(file), int64(len(file)))
+	m, err := open(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,27 +187,30 @@ func forms(t testing.TB, file []byte) Forms {
 }
 
 // assertPicture compares a form with the picture it must show, by the average
-// of each macroblock: faithful's comparison, with colors as a browser has
-// them on both sides.
+// of each macroblock, with colors as a browser has them on both sides.
 func assertPicture(t *testing.T, form []byte, want image.Image) {
 	t.Helper()
-	if string(form[8:12]) == "WEBP" {
-		if err := faithful(form, nrgba(want)); err != nil {
-			t.Error(err)
-		}
-		return
-	}
 	got, _, err := image.Decode(bytes.NewReader(form))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var b bytes.Buffer
-	if err := vpxwebp.Encode(&b, nrgba(got), vpxwebp.EncodeOptions{Quality: 100, Method: 4}); err != nil {
-		t.Fatal(err)
+	if got.Bounds().Size() != want.Bounds().Size() {
+		t.Fatalf("the form is %v, the image %v", got.Bounds(), want.Bounds())
 	}
-	if err := faithful(b.Bytes(), nrgba(want)); err != nil {
+	sample := onCanvas(got).sample
+	if m, ok := got.(*image.YCbCr); ok && string(form[8:12]) != "WEBP" {
+		sample = onCanvas(nrgba(m)).sample // in a JPEG's levels
+	}
+	if err := alike(want.Bounds().Size(), onCanvas(nrgba(want)).sample, sample); err != nil {
 		t.Error(err)
 	}
+}
+
+// onCanvas is m, a decoded image or a WebP's planes, as a canvas shows it.
+func onCanvas(m image.Image) *canvas {
+	c := newCanvas(m.Bounds().Size())
+	c.draw(image.Rectangle{Max: c.size}, m, true)
+	return c
 }
 
 func nrgba(m image.Image) *image.NRGBA {
@@ -254,7 +289,8 @@ func TestAFullColorJPEGIsHalved(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, err := (&Image{}).webp(pixels, 1<<20)
+		toVideo(pixels)
+		b, err := (&Image{limit: room}).webp(&planes{YCbCr: *pixels}, 1<<20)
 		if err != nil {
 			t.Fatalf("%v: %v", ratio, err)
 		}
@@ -262,6 +298,170 @@ func TestAFullColorJPEGIsHalved(t *testing.T) {
 	}
 	if _, err := halved(photo); !errors.Is(err, errAsPublished) {
 		t.Errorf("a JPEG decoded to RGB: %v, want it left as published", err)
+	}
+}
+
+// What Render's edge re-encodes too: a PNG of 16 bits a channel comes with 8,
+// each rounded, and one in a Mac's Display P3 or with a gamma close to sRGB's
+// says so as before.
+func TestTheOtherPNGsAreReencoded(t *testing.T) {
+	const w, h = 211, 163
+	photo, logo := picture(w, h, opaque), picture(w, h, round(w, h))
+	deepen := func(dst draw.Image, src *image.NRGBA) image.Image {
+		n := 0
+		for y := range h {
+			for x := range w {
+				c := src.NRGBAAt(x, y)
+				at := func(v uint8) uint16 { // up to half a level off, either way
+					n++
+					return uint16(min(max(int(v)*257+n%257-128, 0), 0xffff))
+				}
+				dst.Set(x, y, color.NRGBA64{at(c.R), at(c.G), at(c.B), uint16(c.A) * 257})
+			}
+		}
+		return dst
+	}
+	profile := iccp([]byte("a profile of P3"))
+	p3, close45 := chunk("cICP", displayP3), chunk("gAMA", gamma(45000))
+	for name, tc := range map[string]struct {
+		file   []byte
+		want   image.Image
+		chunks []byte // the PNG goes with
+	}{
+		"16 bits":                   {pngOf(t, deepen(image.NewRGBA64(photo.Rect), photo)), photo, nil},
+		"16 bits and see-through":   {pngOf(t, deepen(image.NewNRGBA64(photo.Rect), logo)), logo, nil},
+		"16 bits of gray":           {pngOf(t, deepen(image.NewGray16(photo.Rect), photo)), nil, nil},
+		"interlaced":                {interlaced(opaqueRGB(photo)), photo, nil},
+		"a Mac's":                   {with(pngOf(t, opaqueRGB(photo)), profile, p3), photo, slices.Concat(profile, p3)},
+		"a gamma of close to 2.2":   {with(pngOf(t, opaqueRGB(photo)), close45), photo, close45},
+		"a gamma a twentieth less":  {with(pngOf(t, opaqueRGB(photo)), chunk("gAMA", gamma(43183))), photo, chunk("gAMA", gamma(43183))},
+		"a gamma a twentieth above": {with(pngOf(t, opaqueRGB(photo)), chunk("gAMA", gamma(47727))), photo, chunk("gAMA", gamma(47727))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := forms(t, tc.file)
+			own, err := png.Decode(bytes.NewReader(f.Own))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == nil {
+				published, err := png.Decode(bytes.NewReader(tc.file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				tc.want = published
+				if g, ok := own.(*image.Gray); !ok || g.Pix[0] != 0 {
+					t.Errorf("gray became %T", own)
+				}
+			} else if visible(own) != visible(tc.want) {
+				t.Error("the PNG has other pixels")
+			}
+			assertPicture(t, f.WebP, tc.want)
+			if at := len(pngStart) + pngChunkFrame + pngHeaderBytes; !bytes.HasPrefix(f.Own[at:], tc.chunks) || f.Own[24] != 8 {
+				t.Errorf("the PNG goes on with %q after a header of %d bits", f.Own[at:at+40], f.Own[24])
+			}
+			if len(f.Own) >= len(tc.file) || len(f.WebP) >= len(f.Own) {
+				t.Errorf("%d bytes got a PNG of %d and a WebP of %d", len(tc.file), len(f.Own), len(f.WebP))
+			}
+		})
+	}
+}
+
+// visible is the pixels of m, the same whatever color one has that does not
+// show.
+func visible(m image.Image) string {
+	n := nrgba(m)
+	for i := 0; i < len(n.Pix); i += 4 {
+		if n.Pix[i+3] == 0 {
+			clear(n.Pix[i:][:4])
+		}
+	}
+	return string(n.Pix)
+}
+
+// Of what a camera or an editor writes beside a JPEG, both forms keep whom the
+// copyright belongs to, as Render's do, and nothing else.
+func TestTheCopyrightIsKept(t *testing.T) {
+	const owner = "Ansel Example, all rights reserved\x00"
+	entry := func(b []byte, tag, kind uint16, n, value uint32) []byte {
+		b = binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(b, tag), kind)
+		return binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(b, n), value)
+	}
+	const at = 8 + 2 + 3*exifEntry + 4
+	written := func(kind uint16, n, from uint32) string {
+		b := []byte("Exif\x00\x00MM\x00*\x00\x00\x00\x08\x00\x03")
+		b = entry(b, 0x010f, 2, 6, at)
+		b = entry(b, exifOrientation, 3, 1, 1<<16)
+		b = entry(b, exifCopyright, kind, n, from)
+		return string(append(b, 0, 0, 0, 0)) + "Nikon\x00" + owner
+	}
+	photo := picture(200, 160, opaque)
+	file := jpegOf(t, photo, 95)
+	f := forms(t, with(file, segment(0xe1, written(2, uint32(len(owner)), at+6)), segment(0xe2, "ICC_PROFILE\x00\x01\x01profile")))
+	for form, b := range map[string][]byte{"JPEG": f.Own, "WebP": f.WebP} {
+		if !bytes.Contains(b, []byte(owner)) || bytes.Contains(b, []byte("Nikon")) {
+			t.Errorf("the %s does not keep the copyright alone", form)
+		}
+		assertPicture(t, b, photo)
+	}
+	own, err := open(f.Own)
+	if err != nil || !bytes.Equal(own.header.exif, exifOf([]byte(owner))) || string(own.header.profile) != "profile" {
+		t.Errorf("the JPEG reads back with other Exif or another profile (%v)", err)
+	}
+	if want := append([]byte("EXIF"), binary.LittleEndian.AppendUint32(nil, uint32(len(own.header.exif)))...); f.WebP[20] != hasExif|hasProfile || !bytes.Contains(f.WebP, append(want, own.header.exif...)) {
+		t.Errorf("the WebP has no Exif of its own, flags %#x", f.WebP[20])
+	}
+	for name, exif := range map[string]string{
+		"past the end":  written(2, 1000, at+6),
+		"a number":      written(3, uint32(len(owner)), at+6),
+		"of four bytes": written(2, 4, at+6),
+		"of the whole":  strings.Replace(written(2, 65000, 0), "Nikon", strings.Repeat("Nikon", 13000), 1),
+	} {
+		if f := forms(t, with(file, segment(0xe1, exif))); bytes.Contains(f.Own, []byte("Exif")) || bytes.Contains(f.WebP, []byte("EXIF")) {
+			t.Errorf("a copyright %s was kept", name)
+		}
+	}
+}
+
+// An image that would outgrow the memory were it noise is encoded as far as
+// what is in it leaves room: a flat one whole, and noise as its own format
+// alone.
+func TestALargeImageGetsWhatFitsTheMemory(t *testing.T) {
+	noise := rand.New(rand.NewPCG(5, 6))
+	grain := func(m *image.NRGBA, alpha bool) *image.NRGBA {
+		for i := range m.Pix {
+			if v := uint8(noise.Uint32()); alpha == (i%4 == 3) {
+				m.Pix[i] = v
+			}
+		}
+		return m
+	}
+	const w, h = 1200, 800
+	logo := picture(w, h, round(w, h))
+	for name, tc := range map[string]struct {
+		file []byte
+		webp bool
+	}{
+		"a photo":                  {jpegOf(t, picture(w, h, opaque), 95), true},
+		"a photo of noise":         {jpegOf(t, grain(picture(w, h, opaque), false), 95), false},
+		"a screenshot":             {pngOf(t, opaqueRGB(picture(w, h, opaque))), true},
+		"a logo":                   {pngOf(t, logo), true},
+		"a logo seen through mist": {pngOf(t, grain(logo, true)), false},
+	} {
+		m, err := open(tc.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Slow() {
+			t.Errorf("%s is slow with room for noise", name)
+		}
+		m.limit = m.pixels()*30 + 3*m.size
+		if !m.Slow() || m.Memory() != m.limit {
+			t.Errorf("%s is not taken alone, with %d bytes of %d", name, m.Memory(), m.limit)
+		}
+		f, err := m.Encode()
+		if err != nil || (f.WebP != nil) != tc.webp {
+			t.Errorf("%s got a WebP of %d bytes (%v), want one: %t", name, len(f.WebP), err, tc.webp)
+		}
 	}
 }
 
@@ -340,7 +540,7 @@ func TestTheColorProfileIsKept(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := forms(t, tc.file)
-			own, err := Open(bytes.NewReader(f.Own), int64(len(f.Own)))
+			own, err := open(f.Own)
 			if err != nil || !bytes.Equal(own.header.profile, profile) {
 				t.Errorf("the image's own form carries another profile (%v)", err)
 			}
@@ -362,11 +562,6 @@ func TestTheColorProfileIsKept(t *testing.T) {
 func TestOpenLeavesAsPublished(t *testing.T) {
 	photo := opaqueRGB(picture(40, 30, opaque))
 	pngFile, jpegFile := pngOf(t, photo), jpegOf(t, photo, 90)
-	deep := image.NewNRGBA64(image.Rect(0, 0, 9, 9))
-	var animated bytes.Buffer
-	if err := gif.Encode(&animated, photo, nil); err != nil {
-		t.Fatal(err)
-	}
 	claims := func(w, h uint32) []byte {
 		b := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, w), h)
 		return slices.Concat([]byte(pngStart), chunk("IHDR", append(b, 8, 2, 0, 0, 0)), chunk("IDAT", nil))
@@ -377,14 +572,14 @@ func TestOpenLeavesAsPublished(t *testing.T) {
 	for name, file := range map[string][]byte{
 		"text":                      []byte("not an image, whatever its name says"),
 		"nothing":                   nil,
-		"a GIF":                     animated.Bytes(),
 		"half a header":             pngFile[:20],
 		"a PNG with no pixels":      pngFile[:33],
 		"a JPEG with no pixels":     jpegFile[:200],
 		"an animated PNG":           with(pngFile, chunk("acTL", make([]byte, 8))),
-		"a PNG of 16 bits":          pngOf(t, deep),
-		"a PNG in video colors":     with(pngFile, chunk("cICP", []byte{9, 16, 0, 1})),
-		"a PNG with another gamma":  with(pngFile, chunk("gAMA", []byte{0, 1, 0x86, 0xa0})),
+		"a PNG in video colors":     with(pngFile, chunk("cICP", []byte{9, 16, 0, 1}), iccp([]byte("profile"))),
+		"Display P3 and no profile": with(pngFile, chunk("cICP", displayP3)),
+		"a PNG with another gamma":  with(pngFile, chunk("gAMA", gamma(47728))),
+		"a PNG with no gamma in it": with(pngFile, chunk("gAMA", nil)),
 		"a PNG with other colors":   with(pngFile, chunk("cHRM", make([]byte, 32))),
 		"a PNG turned on its side":  with(pngFile, chunk("eXIf", []byte(exif(6)[6:]))),
 		"a PNG with a huge profile": with(pngFile, iccp(make([]byte, maxMetadata+1))),
@@ -397,8 +592,29 @@ func TestOpenLeavesAsPublished(t *testing.T) {
 			segment(0xc0, "\x08\x20\x00\x20\x00\x01\x01\x11\x00"), segment(0xc0, frame(8, 3)), segment(0xda, "")),
 		"a JPEG missing a part of its profile": with(jpegFile, segment(0xe2, "ICC_PROFILE\x00\x02\x02x")),
 	} {
-		if _, err := Open(bytes.NewReader(file), int64(len(file))); err == nil {
+		if _, err := open(file); err == nil {
 			t.Errorf("%s was opened", name)
+		}
+	}
+	// What only a decoder would take more memory for than there is.
+	for name, tc := range map[string]struct {
+		file  []byte
+		bytes float64 // a pixel, planes included
+	}{
+		"a PNG":         {pngFile, 6.5},
+		"16 bits":       {pngOf(t, image.NewNRGBA64(photo.Rect)), 10.5},
+		"an interlaced": {interlaced(photo), 10.5},
+		"a JPEG":        {jpegFile, 3},
+		"a full-color":  {with([]byte(jpegStart), segment(0xc0, frame(8, 3)), segment(0xda, "")), 4.5},
+		"a progressive": {with([]byte(jpegStart), segment(0xc2, frame(8, 3)), segment(0xda, "")), 16.5},
+	} {
+		h, err := readHeader(bytes.NewReader(tc.file), int64(len(tc.file)))
+		if err != nil || h.decodedBytes != tc.bytes {
+			t.Errorf("%s takes %v bytes a pixel (%v), want %v", name, h.decodedBytes, err, tc.bytes)
+		}
+		need := (&Image{size: int64(len(tc.file)), header: h}).decoded()
+		if _, err := Open(bytes.NewReader(tc.file), int64(len(tc.file)), need-1); !errors.Is(err, errAsPublished) {
+			t.Errorf("%s was opened with less memory than it is decoded in (%v)", name, err)
 		}
 	}
 	// A segment behind a fill byte, which a decoder skips and this reading
@@ -409,16 +625,16 @@ func TestOpenLeavesAsPublished(t *testing.T) {
 		turned = append(turned, segment(0xfe, strings.Repeat(" ", min(left, 40000)-4))...)
 	}
 	turned = append(turned, jpegFile[2:]...)
-	if m, err := Open(bytes.NewReader(turned), int64(len(turned))); err == nil && m.header.orientation != 6 {
+	if m, err := open(turned); err == nil && m.header.orientation != 6 {
 		t.Error("an orientation behind a fill byte was missed")
 	}
 	// sRGB's own gamma and primaries, and those beside an sRGB chunk, change
 	// nothing.
 	for name, file := range map[string][]byte{
-		"sRGB's gamma and primaries": with(pngFile, chunk("gAMA", srgbGamma), chunk("cHRM", srgbPrimaries)),
+		"sRGB's gamma and primaries": with(pngFile, chunk("gAMA", gamma(srgbGamma)), chunk("cHRM", srgbPrimaries)),
 		"an sRGB chunk":              with(pngFile, chunk("sRGB", []byte{0}), chunk("gAMA", []byte{0, 1, 0x86, 0xa0})),
 	} {
-		if _, err := Open(bytes.NewReader(file), int64(len(file))); err != nil {
+		if _, err := open(file); err != nil {
 			t.Errorf("a PNG with %s: %v", name, err)
 		}
 	}
@@ -429,7 +645,7 @@ func TestABrokenImageHasNoForms(t *testing.T) {
 	photo := opaqueRGB(picture(200, 160, opaque))
 	for name, file := range map[string][]byte{"PNG": pngOf(t, photo), "JPEG": jpegOf(t, photo, 90)} {
 		short := file[:len(file)*2/3]
-		m, err := Open(bytes.NewReader(short), int64(len(short)))
+		m, err := open(short)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -439,33 +655,58 @@ func TestABrokenImageHasNoForms(t *testing.T) {
 	}
 }
 
+// What does not show takes the color of what does beside it, so that no other
+// color bleeds in, and the picture takes no room for what nobody sees.
+func TestAHiddenPixelTakesItsNeighborsColor(t *testing.T) {
+	const w, h = 48, 32
+	red, green := uint32(0xffd02010), uint32(0x0010ff20) // which does not show
+	of := func(shown func(x, y int) bool) *planes {
+		return planesOf(image.Pt(w, h), func(y int, px []uint32) {
+			for x := range px {
+				if px[x] = green; shown(x, y) {
+					px[x] = red
+				}
+			}
+		})
+	}
+	all := of(func(int, int) bool { return true })
+	some := of(func(x, y int) bool { return x > 4 && x < 27 && y%5 != 0 })
+	if all.alpha != nil || some.alpha == nil || some.alpha[1*w+5] != 255 || some.alpha[1*w+4] != 0 {
+		t.Fatal("the transparency is another")
+	}
+	if !bytes.Equal(all.Y, some.Y) || !bytes.Equal(all.Cb, some.Cb) || !bytes.Equal(all.Cr, some.Cr) {
+		t.Error("a hidden pixel brings in a color of its own")
+	}
+}
+
 // faithful refuses a WebP that is not the image: another size, one macroblock
 // of another picture, another transparency, a file no decoder reads, and the
 // levels the encoder writes when it takes a JPEG's planes for a video's.
 func TestFaithfulRefusesAnotherPicture(t *testing.T) {
-	encode := func(m image.Image) []byte {
-		var b bytes.Buffer
-		if err := vpxwebp.Encode(&b, m, vpxwebp.EncodeOptions{Quality: webpQuality, Method: webpMethod}); err != nil {
+	inPlanes := func(m image.Image) *planes { return planesOf(m.Bounds().Size(), rowsOf(m)) }
+	encode := func(p *planes) []byte {
+		picture, err := lossy(p, webpMethod, false)
+		if err != nil {
 			t.Fatal(err)
 		}
-		return b.Bytes()
+		return stillWebP(p.Rect.Max, picture, nil, nil)
 	}
-	want := picture(200, 160, opaque)
+	want := inPlanes(picture(200, 160, opaque))
 	if err := faithful(encode(want), want); err != nil {
 		t.Fatal(err)
 	}
 	patched := picture(200, 160, opaque)
 	draw.Draw(patched, image.Rect(96, 80, 112, 96), image.NewUniform(color.NRGBA{250, 40, 40, 255}), image.Point{}, draw.Src)
-	planes, err := jpeg.Decode(bytes.NewReader(jpegOf(t, want, 95)))
+	unscaled, err := jpeg.Decode(bytes.NewReader(jpegOf(t, picture(200, 160, opaque), 95)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, file := range map[string][]byte{
-		"another size":              encode(picture(200, 161, opaque)),
-		"one macroblock":            encode(patched),
-		"another transparency":      encode(picture(200, 160, round(200, 160))),
+		"another size":              encode(inPlanes(picture(200, 161, opaque))),
+		"one macroblock":            encode(inPlanes(patched)),
+		"another transparency":      encode(inPlanes(picture(200, 160, round(200, 160)))),
 		"a cut file":                encode(want)[:900],
-		"levels not made a video's": encode(planes),
+		"levels not made a video's": encode(&planes{YCbCr: *unscaled.(*image.YCbCr)}),
 	} {
 		if err := faithful(file, want); err == nil {
 			t.Errorf("%s passed", name)
@@ -480,7 +721,7 @@ func TestAWrongWebPIsNotKept(t *testing.T) {
 	encodeWebP = func(w io.Writer, m image.Image, o ...vpxwebp.EncodeOptions) error {
 		return vpxwebp.Encode(w, image.NewGray(m.Bounds()), o...)
 	}
-	m, err := Open(bytes.NewReader(file), int64(len(file)))
+	m, err := open(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,44 +737,76 @@ func TestALargeJPEGIsEncodedTheQuickWay(t *testing.T) {
 	defer func(encode func(io.Writer, image.Image, ...vpxwebp.EncodeOptions) error) { encodeWebP = encode }(encodeWebP)
 	encodeWebP = func(_ io.Writer, _ image.Image, o ...vpxwebp.EncodeOptions) error {
 		method = o[0].Method
-		return errNotSmaller
+		return errNoForm
 	}
 	for _, tc := range []struct {
 		width, method int
 		jpeg          bool
 	}{{1920, webpMethod, true}, {1950, largeMethod, true}, {1950, webpMethod, false}} {
-		m := &Image{header: header{planar: tc.jpeg}}
-		if _, err := m.webp(image.NewGray(image.Rect(0, 0, tc.width, 1080)), 1); err == nil || method != tc.method {
+		m := &Image{limit: room, header: header{planar: tc.jpeg, width: tc.width, height: 1080}}
+		if _, err := m.webp(&planes{}, 1); err == nil || method != tc.method {
 			t.Errorf("%d by 1080 pixels (JPEG: %t) were encoded with method %d (%v), want %d", tc.width, tc.jpeg, method, err, tc.method)
 		}
 	}
 }
 
 // Memory is no less than what an encode holds at its fullest, on the images
-// that take the most: noise, whose encodings are the largest. The collector
-// runs each time the heap grows by a tenth, and counts what is in use.
+// that take the most: noise, whose encodings are the largest. An image that
+// noise of its size leaves no room for holds no more than the room it is given.
+// The collector runs each time the heap grows by a tenth, and counts what is in
+// use.
 func TestMemoryCoversTheEncode(t *testing.T) {
 	noise := rand.New(rand.NewPCG(3, 4))
 	const side = 1000
 	loud := image.NewNRGBA(image.Rect(0, 0, side, side))
+	deep := image.NewNRGBA64(loud.Rect)
 	for i := range loud.Pix {
-		loud.Pix[i] = uint8(noise.Uint32())
+		v := noise.Uint32()
+		loud.Pix[i], deep.Pix[2*i], deep.Pix[2*i+1] = uint8(v), uint8(v), uint8(v>>8)
 	}
 	flat := opaqueRGB(loud)
 	for i := 3; i < len(flat.Pix); i += 4 {
 		flat.Pix[i] = 255
 	}
 	jpegFile := jpegOf(t, flat, 95)
-	for name, file := range map[string][]byte{
-		"transparent": pngOf(t, loud),
-		"opaque":      pngOf(t, flat),
-		"planar":      jpegFile,
-		"turned":      with(jpegFile, segment(0xe1, exif(6))),
+	loudGIF := &gif.GIF{Config: image.Config{Width: side, Height: side}}
+	for range 3 {
+		m := image.NewPaletted(flat.Rect, append(color.Palette{color.NRGBA{}}, palette.Plan9[:255]...))
+		for i := range m.Pix {
+			m.Pix[i] = uint8(noise.Uint32())
+		}
+		loudGIF.Image, loudGIF.Delay = append(loudGIF.Image, m), append(loudGIF.Delay, 5)
+		loudGIF.Disposal = append(loudGIF.Disposal, gif.DisposalPrevious)
+	}
+	calm, soft := picture(2*side, side, opaque), picture(2*side, side, round(2*side, side))
+	for name, tc := range map[string]struct {
+		file  []byte
+		tight bool // given less room than noise would take
+	}{
+		"transparent":        {pngOf(t, loud), false},
+		"opaque":             {pngOf(t, flat), false},
+		"16 bits":            {pngOf(t, deep), false},
+		"interlaced":         {interlaced(flat), false},
+		"planar":             {jpegFile, false},
+		"turned":             {with(jpegFile, segment(0xe1, exif(6))), false},
+		"a GIF":              {gifOf(t, loudGIF), false},
+		"a large photo":      {jpegOf(t, calm, 95), true},
+		"a large screenshot": {pngOf(t, opaqueRGB(calm)), true},
+		"a large logo":       {pngOf(t, soft), true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m, err := Open(bytes.NewReader(file), int64(len(file)))
+			m, err := open(tc.file)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.tight {
+				p, _, err := m.decode()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if m.limit = max(p.needs()+m.size, m.decoded()); m.limit >= m.most() {
+					t.Fatalf("it needs %d bytes, and noise %d", m.limit, m.most())
+				}
 			}
 			defer debug.SetGCPercent(debug.SetGCPercent(10))
 			for range 3 { // the encoder's pool keeps an earlier image's buffers for two
@@ -552,16 +825,16 @@ func TestMemoryCoversTheEncode(t *testing.T) {
 					}
 				}
 			}()
-			_, err = m.Encode()
+			f, err := m.Encode()
 			close(stop)
 			<-stopped
-			if err != nil {
-				t.Fatal(err)
+			if err != nil || f.WebP == nil {
+				t.Fatalf("no WebP (%v)", err)
 			}
-			t.Logf("%.1f bytes a pixel", float64(peak)/side/side)
+			t.Logf("%.1f MiB of %.1f", float64(peak)/(1<<20), float64(m.Memory())/(1<<20))
 			// A busy machine's collector finds a little more in use than is.
 			if peak > m.Memory()*11/10 {
-				t.Errorf("the encode held %d bytes a pixel, Memory says %d", peak/side/side, m.Memory()/side/side)
+				t.Errorf("the encode held %d bytes, Memory says %d", peak, m.Memory())
 			}
 		})
 	}
@@ -575,7 +848,8 @@ func liveBytes() int64 {
 }
 
 // Whatever the bytes, Open and Encode return: no panic, no form as large as
-// the file, and no WebP the Go project's decoder cannot read.
+// the file, no WebP the Go project's decoder cannot read, and no form of a GIF
+// that shows something else to decoders this package does not use.
 func FuzzEncode(f *testing.F) {
 	small := picture(40, 30, round(40, 30))
 	paletted := image.NewPaletted(image.Rect(0, 0, 20, 20), color.Palette{color.NRGBA{}, color.White})
@@ -583,17 +857,31 @@ func FuzzEncode(f *testing.F) {
 	f.Add(with(pngOf(f, opaqueRGB(small)), iccp([]byte("profile"))))
 	f.Add(pngOf(f, paletted))
 	f.Add(with(jpegOf(f, small, 90), segment(0xe1, exif(6)), segment(0xe2, "ICC_PROFILE\x00\x01\x01x")))
+	for _, g := range gifs() {
+		f.Add(gifOf(f, g))
+	}
 	f.Fuzz(func(t *testing.T, file []byte) {
-		m, err := Open(bytes.NewReader(file), int64(len(file)))
-		if err != nil || m.Memory() > 16<<20 {
+		m, err := Open(bytes.NewReader(file), int64(len(file)), 64<<20)
+		if err != nil || m.Slow() {
 			return
 		}
 		forms, err := m.Encode()
 		if err != nil {
 			return
 		}
-		if forms.WebP != nil {
-			if _, err := webp.Decode(bytes.NewReader(forms.WebP)); err != nil && m.header.profile == nil {
+		if a := m.animation; a != nil {
+			// Go's decoder reads fewer extensions than a browser, and has a
+			// frame that names no disposal take the last one's.
+			g, err := gif.DecodeAll(bytes.NewReader(file))
+			same := err == nil
+			for i := range a.frames {
+				same = same && a.frames[i].undo == map[byte]undo{0: undoNone, 1: undoNone, 2: undoClear, 3: undoRestore, 4: undoRestore}[g.Disposal[i]]
+			}
+			if same {
+				assertShows(t, file, forms)
+			}
+		} else if forms.WebP != nil {
+			if _, err := webp.Decode(bytes.NewReader(forms.WebP)); err != nil {
 				t.Errorf("the WebP cannot be read: %v", err)
 			}
 		}

@@ -56,9 +56,10 @@ const imagesMode = "images"
 
 const (
 	// maxImageMemory bounds the images in hand at once by what each takes
-	// (staticimage.Image.Memory), and with it the largest image: 12.2 million
-	// pixels of a JPEG, which is a phone's photo, 8.7 of an opaque PNG and 4.5
-	// of a transparent one. The collector keeps the process near it.
+	// (staticimage.Image.Memory). Two fit whatever is in them up to 6 million
+	// pixels of a JPEG each. One of over 12.2 million, or of 10.7 of an opaque
+	// PNG and 4.7 of a transparent one, may need all of it, and is encoded if
+	// it holds less than noise does. The collector keeps the process near it.
 	maxImageMemory = 432 << 20
 	// imageDataLimit is the memory the kernel lets the process map, for what
 	// Memory does not foresee and what the runtime has yet to give back. It
@@ -72,6 +73,9 @@ const (
 type images struct {
 	files                               []siteFile
 	siteDir, outDir, stagingDir, prefix string
+	// slow is whether the pass takes the images that are too slow for a
+	// deploy to wait for (staticimage.Image.Slow), or leaves them.
+	slow bool
 }
 
 // encode runs the image pass over i until deadline, within what b has left.
@@ -93,7 +97,7 @@ func (i images) encode(b *budget, deadline time.Time) (*progress, error) {
 	// The encoders of the large files have left their memory to this process.
 	debug.FreeOSMemory()
 	cmd := exec.CommandContext(ctx, self, imagesMode, "-site", i.siteDir, "-out", i.outDir, "-staging", staging,
-		"-prefix", i.prefix, "-max-bytes", strconv.FormatInt(b.remaining(), 10))
+		"-prefix", i.prefix, "-max-bytes", strconv.FormatInt(b.remaining(), 10), "-slow="+strconv.FormatBool(i.slow))
 	var names strings.Builder
 	for _, f := range i.files {
 		names.WriteString(f.rel + "\x00")
@@ -202,6 +206,7 @@ func imagePass(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	staging := flags.String("staging", "", "directory a form is written in until it is complete, outside -out")
 	prefix := flags.String("prefix", "", "the revision's key prefix the upload stores the site under, ending in /")
 	maxBytes := flags.Int64("max-bytes", 0, "bytes to write in all")
+	slow := flags.Bool("slow", false, "take the images no deploy should wait for too")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -234,8 +239,8 @@ func imagePass(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			for rel := range files {
 				report(stdout, rel, stageBegun)
 				// Any other error leaves the image as published, for good.
-				err := writeForms(site, rel, variantPrefix, *out, *staging, b, memory)
-				if !errors.Is(err, errNotPlaced) {
+				err := writeForms(site, rel, variantPrefix, *out, *staging, b, memory, *slow)
+				if !errors.Is(err, errLeft) {
 					report(stdout, rel, stageDone)
 				}
 			}
@@ -251,20 +256,29 @@ func imagePass(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// largestFirst orders images for the pass: the largest save the most, and its
-// time may not reach all.
-func largestFirst(files []siteFile) []siteFile {
-	slices.SortStableFunc(files, func(a, b siteFile) int { return cmp.Compare(b.listed.Size(), a.listed.Size()) })
+// inOrder orders images for the pass, whose time may not reach all: the largest
+// save the most, and a GIF takes the time of many stills.
+func inOrder(files []siteFile) []siteFile {
+	gif := func(f siteFile) int {
+		if strings.EqualFold(filepath.Ext(f.rel), ".gif") {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(files, func(a, b siteFile) int {
+		return cmp.Or(cmp.Compare(gif(a), gif(b)), cmp.Compare(b.listed.Size(), a.listed.Size()))
+	})
 	return files
 }
 
-// errNotPlaced is a form there was no room for: another pass may have it.
-var errNotPlaced = errors.New("the form was not kept")
+// errLeft is an image another pass may make the forms of: this one had no room
+// for them, or no time for such an image.
+var errLeft = errors.New("the image is left")
 
 // writeForms writes the forms of the image rel that are worth storing, once
 // memory has room for it.
 func writeForms(site *os.Root, rel, variantPrefix, outDir, stagingDir string, b *budget,
-	memory *semaphore.Weighted) (err error) {
+	memory *semaphore.Weighted, slow bool) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("%s: %v", rel, r)
@@ -279,12 +293,12 @@ func writeForms(site *os.Root, rel, variantPrefix, outDir, stagingDir string, b 
 		return err
 	}
 	defer func() { _ = src.Close() }()
-	img, err := staticimage.Open(src, listed.Size())
+	img, err := staticimage.Open(src, listed.Size(), maxImageMemory)
 	if err != nil {
 		return err
 	}
-	if img.Memory() > maxImageMemory {
-		return fmt.Errorf("%s takes %d bytes to encode", rel, img.Memory())
+	if img.Slow() && !slow {
+		return errLeft
 	}
 	if err := memory.Acquire(context.Background(), img.Memory()); err != nil {
 		return err
@@ -308,7 +322,7 @@ func writeForms(site *os.Root, rel, variantPrefix, outDir, stagingDir string, b 
 			return err
 		})
 		if err != nil {
-			return fmt.Errorf("%w: %w", errNotPlaced, err)
+			return fmt.Errorf("%w: %w", errLeft, err)
 		}
 	}
 	return nil

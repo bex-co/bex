@@ -57,13 +57,14 @@ func Precompressed(sitePath string, size int64) bool {
 const maxReencodedBytes = 20 << 20
 
 // Reencoded reports whether a publish stores forms of the file at sitePath,
-// size bytes long: a PNG or a JPEG, by its extension as Precompressed goes.
+// size bytes long: a PNG, a JPEG or a GIF, by its extension as Precompressed
+// goes.
 func Reencoded(sitePath string, size int64) bool {
 	return size <= maxReencodedBytes && reencodedType(renderType(sitePath))
 }
 
 func reencodedType(contentType string) bool {
-	return contentType == "image/png" || contentType == "image/jpeg"
+	return contentType == "image/png" || contentType == "image/jpeg" || contentType == "image/gif"
 }
 
 // variantKeyFor is the store key of the coding variant of the file a request

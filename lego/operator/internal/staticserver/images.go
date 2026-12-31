@@ -27,8 +27,9 @@ import (
 
 // An image's forms (w8-routine/m1002, docs/ADR029-static-sites.md § Images,
 // docs/render-artifacts/static-site-images.md). Cloudflare's Polish, in front
-// of Render's static sites, sends a PNG or a JPEG re-encoded smaller: as WebP
-// to a client whose Accept names it, in the image's own format to any other.
+// of Render's static sites, sends a PNG, a JPEG or a GIF re-encoded smaller: as
+// WebP to a client whose Accept names it, in the image's own format to any
+// other.
 // A publish stores both forms beside the revision (variants.go), so this
 // server encodes nothing: it picks one.
 

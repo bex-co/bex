@@ -24,17 +24,19 @@ limitations under the License.
 // file (staticserver.Precompressed) once per deploy, and the upload stores
 // them beside the revision (identity.StaticVariantPrefix).
 //
-// After those files it re-encodes the site's PNG and JPEG images smaller, as
-// WebP and in their own format (staticserver.Reencoded, staticmanifest.ImageForms,
-// w8-routine/m1002), in a process of its own (images.go).
+// After those files it re-encodes the site's PNG, JPEG and GIF images smaller,
+// as WebP and in their own format (staticserver.Reencoded,
+// staticmanifest.ImageForms, w8-routine/m1002, w8-routine/m1005), in a process
+// of its own (images.go).
 //
 // Beside them it writes the revision's manifest (staticmanifest.Manifest,
 // w37/m1137): every file the upload stores, and every variant this run
 // wrote, with their sizes, so the server answers a path the site has no file
 // for without asking the store. It lists every file even once the budgets
 // stop the variants, and only the variants actually written. An image the pass
-// did not get to in its time is listed as left too, for the pass that follows
-// the deploy to make its forms (late.go, this program's other mode,
+// did not get to in its time, or that is too slow for a deploy to wait for, is
+// listed as left too, for the pass that follows the deploy to make its forms
+// (late.go, this program's other mode,
 // w8-routine/m1003), and -termination-log says how many are. Git metadata,
 // which the server never serves, gets neither. A file whose key under the
 // revision prefix -prefix the store cannot name (identity.StaticKeyFault),
@@ -260,7 +262,7 @@ func run(siteDir, outDir, stagingDir, prefix string, b *budget,
 	}
 	stopped = encodeAll(site, large, identity.StaticVariantPrefix(prefix), outDir, stagingDir, b, &manifest)
 	if len(reencoded) > 0 {
-		all := images{files: largestFirst(reencoded),
+		all := images{files: inOrder(reencoded),
 			siteDir: siteDir, outDir: outDir, stagingDir: stagingDir, prefix: prefix}
 		deadline := time.Now().Add(maxImageDuration)
 		if deadline.After(b.deadline) {
