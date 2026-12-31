@@ -669,6 +669,14 @@ func (s *PGStore) RecordBlueprintSyncPlan(ctx context.Context, runID string, act
 	return err
 }
 
+// RecordBlueprintSyncErrorNotices stores where the file has the refusals a sync
+// run ended at (JSON the apps layer owns), as a failed plan stores its own.
+func (s *PGStore) RecordBlueprintSyncErrorNotices(ctx context.Context, runID string, notices json.RawMessage) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE blueprint_syncs SET error_notices = $2 WHERE id = $1`,
+		runID, nullJSON(storableJSON(notices)))
+	return err
+}
+
 // RecordBlueprintSyncActionStates stores the per-action outcome array (parallel
 // to plan_actions, JSON the apps layer owns) of an applying sync run (w3/136).
 func (s *PGStore) RecordBlueprintSyncActionStates(ctx context.Context, runID string, states json.RawMessage) error {

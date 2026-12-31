@@ -141,9 +141,10 @@ func TestBlueprintRejectsComputePlanSizesBexDoesNotOffer(t *testing.T) {
 }
 
 // Render sells no free cron, worker or private service (w8/048, w1/111). A
-// Blueprint refuses each at its own services[N].plan in Blueprint spelling,
+// Blueprint names each at its own services[N].plan in Blueprint spelling,
 // every hinted plan validates when written back (w6/093, w8/241), and a file
-// with all three reports all three in one run.
+// with all three reports all three in one run. A new worker alone refuses no
+// file: its refusal is a warning (w8-routine/m1000).
 func TestBlueprintPaidOnlyTypesRefuseFreeInBlueprintSpelling(t *testing.T) {
 	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default"}}
 	validate := func(t *testing.T, manifest string) BlueprintValidation {
@@ -162,11 +163,16 @@ func TestBlueprintPaidOnlyTypesRefuseFreeInBlueprintSpelling(t *testing.T) {
 		t.Run(tc.svcType, func(t *testing.T) {
 			manifest := "services:\n" + tc.entry
 			v := validate(t, manifest)
-			if v.Valid || len(v.Errors) != 1 || v.Errors[0].Path == nil || *v.Errors[0].Path != "services[0].plan" ||
-				!strings.Contains(v.Errors[0].Error, "a "+tc.svcType+" requires a paid plan; plan must be one of ") {
-				t.Fatalf("plan: free = %+v, want the named paid-plan refusal at services[0].plan", v.Errors)
+			named := v.Errors
+			if tc.svcType == appv1alpha1.TypeBackgroundWorker {
+				named = v.warnings
 			}
-			message := v.Errors[0].Error
+			if v.Valid != (tc.svcType == appv1alpha1.TypeBackgroundWorker) || len(v.Errors)+len(v.warnings) != 1 || len(named) != 1 ||
+				named[0].Path == nil || *named[0].Path != "services[0].plan" ||
+				!strings.Contains(named[0].Error, "a "+tc.svcType+" requires a paid plan; plan must be one of ") {
+				t.Fatalf("plan: free = %+v, want the named paid-plan refusal at services[0].plan", v)
+			}
+			message := named[0].Error
 			hinted := strings.Split(message[strings.Index(message, "one of ")+len("one of "):], "|")
 			if tc.hint != "" && strings.Join(hinted, "|") != tc.hint {
 				t.Errorf("hint = %v, want %s", hinted, tc.hint)

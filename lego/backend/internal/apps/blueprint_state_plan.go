@@ -96,6 +96,9 @@ func (s *Service) blueprintActionPlan(ctx context.Context, ir BlueprintIR, st pa
 	if err := resolver.refuseMisscopedGroupLinks(ctx); err != nil {
 		return BlueprintPlan{}, false, err
 	}
+	if err := resolver.refuseHalfMoves(ctx, plan.Actions); err != nil {
+		return BlueprintPlan{}, false, err
+	}
 	// The apply writes the environments before any resource placed in them.
 	environments, err := resolver.planEnvironments(ctx)
 	if err != nil {

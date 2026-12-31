@@ -97,7 +97,7 @@ export function BlueprintErrorFile({
                 >
                   <td
                     className={cn(
-                      "sticky left-0 select-none border-r px-3 py-0.5 text-right align-top tabular-nums",
+                      "sticky left-0 select-none whitespace-nowrap border-r px-3 py-0.5 text-right align-top tabular-nums",
                       hasError
                         ? "border-destructive/30 bg-destructive/15 font-semibold text-destructive"
                         : "border-border bg-muted/40 text-muted-foreground",

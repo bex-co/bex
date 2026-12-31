@@ -304,6 +304,7 @@ const jaBlueprints: Record<string, string> = {
   "blueprints.syncActionError": "{kind} {name} を適用できません",
   "blueprints.syncActionDetachNote":
     "引き続き実行され、料金が発生する場合があります。",
+  "blueprints.syncActionNotApplied": "未適用",
   "blueprints.syncActionStateUnknown": "状態不明",
   "blueprints.syncApproveFailed":
     "この同期を承認できませんでした。もう一度お試しください。",

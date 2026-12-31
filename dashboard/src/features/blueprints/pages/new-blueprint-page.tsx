@@ -930,6 +930,13 @@ export function NewBlueprintPage() {
         params: { blueprintId: result.blueprint.id },
       });
     }
+    if (result.status === "partly_applied") {
+      setPendingConfirmation(null);
+      void navigate({
+        to: "/blueprints/$blueprintId/sync/$syncId",
+        params: { blueprintId: result.blueprintId, syncId: result.syncId },
+      });
+    }
   }
 
   // w2/m97 t002: every fetch failure used to render as "Blueprint file not

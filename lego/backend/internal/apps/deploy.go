@@ -110,8 +110,9 @@ func requireDeployAuthority(ctx context.Context, s *Service) error {
 // A render.yaml carries the Render Blueprint shape: top-level `services:` +
 // `databases:` + `envVarGroups:`. All validation is all-or-nothing: one invalid entry rejects
 // the whole apply with a per-entry error before any resource is written (w1/m24
-// DoD). Re-applying an unchanged file is a per-resource idempotent no-op — no
-// spurious restarts, no new deploy records.
+// DoD), a new background worker on Free apart (freeWorkerRefusal). Re-applying an
+// unchanged file is a per-resource idempotent no-op — no spurious restarts, no new
+// deploy records.
 //
 // Blueprint field completeness (w1/m35): the five render.yaml env forms bex once
 // rejected now work — `envVarGroups:` blocks materialize env groups (create/update
@@ -671,6 +672,14 @@ type parsedStack struct {
 	// sourceProjects are the projects that declare build sources but no
 	// environment: the apply creates them for their build sources' scope.
 	sourceProjects []string
+	// source and ir are the file the stack was read from (located).
+	source *BlueprintSource
+	ir     BlueprintIR
+}
+
+// located are refusals of st's resources, each where the file has it.
+func (st parsedStack) located(refused blueprintResourceErrors) []BlueprintValidationError {
+	return blueprintResourceValidationErrors(st.source, st.ir, refused)
 }
 
 type parsedGrouping struct {
@@ -1054,6 +1063,9 @@ var kvPropertyKey = map[string]string{
 // reference them via fromDatabase), then services, each as an idempotent upsert.
 // Compilation and current-state admission run before any write — one invalid
 // entry rejects the whole apply with a per-entry error, nothing partially created.
+// The one exception is a new background worker on Free: the apply writes the rest
+// and fails there, as Render's sync does (freeWorkerStop), and its error names
+// what it created.
 func (s *Service) DeployStack(ctx context.Context, req DeployRequest) (StackResult, error) {
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
@@ -1104,8 +1116,15 @@ func (s *Service) deployStack(ctx context.Context, req DeployRequest) (StackResu
 	}
 	req.currentActions = plan.Actions
 	res, err := s.deployParsedStack(ctx, req, st, snap)
+	var stopped *stoppedApplyError
+	if errors.As(err, &stopped) {
+		st = stopped.stop.written(st)
+	}
 	res.RequiredManualEnvVars = unansweredManualEnvVars(requiredManualEnvVarsFromStack(st, plan.Actions), req.EnvVarValues)
-	return res, err
+	if stopped != nil {
+		stopped.unset = res.RequiredManualEnvVars
+	}
+	return res, answerStoppedApply(err)
 }
 
 // listWorkspaceDatabases fetches the workspace-scoped Database snapshot the
@@ -1136,7 +1155,10 @@ func (s *Service) listWorkspaceKeyValues(ctx context.Context, tenantID string) (
 // It is deliberately separate from deployStack for flows (Blueprint create and
 // sync) that must preflight before recording state, then apply that same result.
 //
-// Orchestration sequence (all-or-nothing, with dependencies):
+// Orchestration sequence (all-or-nothing, with dependencies, but for a file with
+// a new background worker on Free: step 7 then leaves out the workers and the
+// services that wait for a new one, every later step runs for what was written,
+// and the apply ends in the workers' refusal, w8-routine/m1000):
 // 1. Validate service specs (URL ownership, maintenance mode)
 // 2. Read the workspace's Apps and datastores through the request's snapshot
 // 3. Refuse another Blueprint's resources, then gate on payment method (paid plans)
@@ -1218,11 +1240,18 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// Each service as its own write left it, by manifest name.
 	serviceApps := make(map[string]*appv1alpha1.App, len(st.services))
 	written := false // set at the end alone: a panic runs the deferred steps too
+	var stopped *stoppedApplyError
+	defer func() { // the last to run: the sync's error once all else has landed
+		if err == nil && stopped != nil {
+			s.recordStoppedSync(ctx, st, stopped)
+			err = stopped
+		}
+	}()
 	defer func() {
 		if rollErr := rollStackEnvGroups(context.WithoutCancel(ctx), rolls, deployed); err == nil {
 			err = rollErr
 		}
-		if err = s.endStackHolds(ctx, groupHolds, held, written, err); err != nil {
+		if err = s.endStackHolds(ctx, groupHolds, held, pre.stop, written, err); err != nil {
 			return
 		}
 		if len(rolls) > 0 {
@@ -1230,7 +1259,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 		} else if snap.serviceMap == nil && !st.linksEnvGroups() {
 			return // no Blueprint's stamp listed the Apps again, and no link changed a view
 		}
-		s.readBackStackServices(ctx, st, snap, serviceApps, res.Services)
+		s.readBackStackServices(ctx, pre.stop.written(st), snap, serviceApps, res.Services)
 	}()
 	if err != nil {
 		return res, err
@@ -1295,10 +1324,11 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.requireBlueprintExecution(ctx, req); err != nil {
 		return res, err
 	}
-	deferred, err := s.applyStackServices(ctx, st, appsByName, carriers, assignments, dbRefs, kvCRNames, serviceApps, lookupTarget, leaving, &groupLinks, &res)
+	deferred, err := s.applyStackServices(ctx, pre.stop.written(st), appsByName, carriers, assignments, dbRefs, kvCRNames, serviceApps, lookupTarget, leaving, &groupLinks, &res)
 	if err != nil {
 		return res, err
 	}
+	pre.stop.fail(ctx)
 	if err := s.requireBlueprintExecution(ctx, req); err != nil {
 		return res, err
 	}
@@ -1321,21 +1351,25 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.recordInitialPorts(ctx, st, serviceApps, lookupTarget); err != nil {
 		return res, err
 	}
+	applied := st.appliedIDs(dbRefs, kvCRNames, res.BuildSources, serviceApps)
+	if pre.stop != nil {
+		stopped = pre.stop.stopped(req, applied, res.EnvGroups)
+	}
 	// Auto-register a blueprint row when called with a repo (w2/m15): lets
 	// list_blueprints surface it and sync_blueprint re-apply it later without
 	// the caller needing to register it separately. Blueprint sync/create
 	// already admitted the row — skip the unfenced upsert on those paths. The
 	// Blueprint it registers owns what the deploy wrote, as any Blueprint
 	// owns what it applied, so the stamp below claims and labels it and its
-	// read lists it (w36/m950, w34-routine/310).
-	if req.Repo != "" && req.BlueprintID == "" {
+	// read lists it (w36/m950, w34-routine/310). A deploy that failed registers
+	// none, and one that ended early (stopped) is one.
+	if req.Repo != "" && req.BlueprintID == "" && stopped == nil {
 		req.BlueprintID = s.upsertBlueprint(ctx, req)
 	}
 	if err := s.requireBlueprintExecution(ctx, req); err != nil {
 		return res, err
 	}
-	applied := st.appliedIDs(dbRefs, kvCRNames, res.BuildSources, serviceApps)
-	if err := s.stampBlueprintOwnership(ctx, req.BlueprintID, req.BlueprintGeneration, req.BlueprintRunID, st, applied, snap); err != nil {
+	if err := s.stampBlueprintOwnership(ctx, req.BlueprintID, req.BlueprintGeneration, req.BlueprintRunID, st, applied, stopped == nil, snap); err != nil {
 		return res, err
 	}
 	written = true
@@ -1349,6 +1383,8 @@ type parsedStackPreflight struct {
 	dbRefs          map[string]databaseRef
 	kvCRNames       map[string]string
 	envGroupRenames map[string]blueprintEnvGroupRename
+	// stop is where the apply ends early, nil when it writes the whole file.
+	stop *freeWorkerStop
 }
 
 // deployParsedStackPreflight runs deployParsedStack's refusals before any
@@ -1445,7 +1481,8 @@ func (s *Service) deployParsedStackPreflight(ctx context.Context, req DeployRequ
 	if err := s.requireCopyDeployGrant(ctx, st, existingServices); err != nil {
 		return ctx, parsedStackPreflight{}, err
 	}
-	return ctx, parsedStackPreflight{manager: manager, dbRefs: dbRefs, kvCRNames: kvCRNames, envGroupRenames: envGroupRenames}, nil
+	return ctx, parsedStackPreflight{manager: manager, dbRefs: dbRefs, kvCRNames: kvCRNames, envGroupRenames: envGroupRenames,
+		stop: st.freeWorkerStop(existingServices)}, nil
 }
 
 // rollStackEnvGroups runs every roll the changed groups owe their services, and
@@ -3263,7 +3300,8 @@ func (s *Service) resolveBlueprintRegistryCredentials(ctx context.Context, st *p
 // validateBlueprintServices runs the ordinary create boundary over every
 // parsed service before deployStack writes groupings or resources. URL
 // ownership needs the configured base domain, so it lives here rather than in
-// the context-free YAML parser and is shared by ValidateBlueprint.
+// the context-free YAML parser and is shared by ValidateBlueprint. The Free plan
+// of a new background worker is not among its problems (freeWorkerRefusal).
 func (s *Service) validateBlueprintServices(ctx context.Context, st parsedStack, snap *workspaceSnapshot) error {
 	if len(st.services) == 0 {
 		return nil
@@ -3284,7 +3322,7 @@ func (s *Service) validateBlueprintServices(ctx context.Context, st parsedStack,
 	}
 	problems = append(problems, live...)
 	for _, svc := range st.services {
-		err := s.validateBlueprintService(ctx, svc, appsByName)
+		err := s.validateBlueprintService(ctx, withoutFreeWorkerPlan(svc, appsByName[svc.req.Name]), appsByName)
 		if err == nil {
 			continue
 		}
@@ -3495,11 +3533,7 @@ func (s *Service) validateBlueprintService(ctx context.Context, svc parsedServic
 	}
 	desired, err := blueprintReadSpec(ctx, withCurrentSettings(svc.req, appsByName[svc.req.Name]))
 	if err != nil {
-		var free *freePlanForTypeError
-		if errors.As(err, &free) {
-			err = fmt.Errorf("%w: %s", core.ErrBadRequest, blueprintFreePlanMessage(free.svcType))
-		}
-		return err
+		return inBlueprintPlans(err)
 	}
 	if err := s.validateNewSpecMaintenanceMode(ctx, svc.req.Name, desired); err != nil {
 		return err
@@ -3812,7 +3846,11 @@ func (s *Service) applyHeldControls(ctx context.Context, held []heldControls) (e
 		return err
 	}
 	s.emitGroupingAudits(ctx, tenantID, audits)
-	return s.enforceHeldIsolation(ctx, tenantID, held)
+	if err := s.enforceHeldIsolation(ctx, tenantID, held); err != nil {
+		return err
+	}
+	tracker.succeedEnvironments(ctx, nil)
+	return nil
 }
 
 // enforceHeldIsolation puts the end of an environment's network isolation into
@@ -4477,7 +4515,7 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 			sourceProjects = append(sourceProjects, strings.TrimSpace(project.Name))
 		}
 	}
-	st := parsedStack{groupings: groupings, sourceProjects: sourceProjects}
+	st := parsedStack{groupings: groupings, sourceProjects: sourceProjects, source: source, ir: ir}
 	if len(services) == 0 && len(databases) == 0 && len(envGroups) == 0 && len(buildSources) == 0 {
 		return parsedStack{}, fmt.Errorf("%w: render.yaml must define at least one service, database, env group, build source, or project environment resource", core.ErrBadRequest)
 	}

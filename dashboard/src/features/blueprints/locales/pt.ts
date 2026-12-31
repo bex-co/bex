@@ -331,6 +331,7 @@ const ptBlueprints: Record<string, string> = {
   "blueprints.syncActionError": "Não é possível aplicar {kind} {name}",
   "blueprints.syncActionDetachNote":
     "Ele continua em execução e pode gerar cobranças.",
+  "blueprints.syncActionNotApplied": "Não aplicado",
   "blueprints.syncActionStateUnknown": "Estado desconhecido",
   "blueprints.syncApproveFailed":
     "Não foi possível aprovar esta sincronização. Tente novamente.",

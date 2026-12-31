@@ -696,3 +696,133 @@ func TestBlueprintSyncFailureReasonPG(t *testing.T) {
 		t.Fatalf("MCP list_blueprint_syncs = %s, %v; must not contain failureReason", raw, err)
 	}
 }
+
+// w8-routine/m1000 on real Postgres: the sync that ends at a new background worker
+// on Free. A one-step create, an approval and a manual sync each record the state
+// of every action and where the file has the refusal, claim what they wrote and
+// nothing else, and are failed syncs to the email worker. The same create with the
+// corrected file finishes the Blueprint it began.
+func TestASyncThatEndsAtAFreeWorkerIsRecordedPG(t *testing.T) {
+	svc, st, _, ctx, wsID := newRecreatePGService(t)
+	schema := blueprintSchema(t, svc)
+	repo := "https://github.com/acme/free-worker-" + wsID
+	const refusal = `service "jobs": a background_worker requires a paid plan; plan must be one of starter|`
+	page := func(bpID, syncID string) string {
+		t.Helper()
+		out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: fmt.Sprintf(`{ blueprintSync(id:%q, syncId:%q) {
+			state errors { message path line } actions { name } actionStates { state message } } }`, bpID, syncID)})
+		if len(out.Errors) > 0 {
+			t.Fatalf("blueprintSync errors: %v", out.Errors)
+		}
+		got := out.Data.(map[string]any)["blueprintSync"].(map[string]any)
+		states, line := got["actionStates"].([]any), []string{got["state"].(string)}
+		for i, a := range got["actions"].([]any) {
+			state := states[i].(map[string]any)
+			text := fmt.Sprintf("%v %v", a.(map[string]any)["name"], state["state"])
+			if message := state["message"].(string); message != "" {
+				text += fmt.Sprint(" ", strings.Contains(message, refusal))
+			}
+			line = append(line, text)
+		}
+		for _, e := range got["errors"].([]any) {
+			e := e.(map[string]any)
+			line = append(line, fmt.Sprintf("%v at %v:%v", strings.HasPrefix(e["message"].(string), refusal), e["path"], e["line"]))
+		}
+		return strings.Join(line, ", ")
+	}
+	const wantPage = "error, api success, front created, jobs error true, true at services[1].plan:3"
+	claimed := func(bpID string) string {
+		t.Helper()
+		claims, err := st.ListBlueprintResourceClaims(ctx, wsID, ids.BlueprintStorageID(bpID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, c := range claims {
+			names = append(names, c.Name)
+		}
+		slices.Sort(names)
+		return strings.Join(names, " ")
+	}
+	newest := func(bpID string) store.BlueprintSync {
+		t.Helper()
+		runs, err := st.ListBlueprintSyncs(ctx, ids.BlueprintStorageID(bpID), "", 1)
+		if err != nil || len(runs) != 1 {
+			t.Fatalf("list syncs = %+v, %v", runs, err)
+		}
+		return runs[0]
+	}
+	// front references api, the other new service, so it waits.
+	file := func(prefix, plan string) string {
+		return strings.ReplaceAll(`services:
+  - {type: web, name: P-api, runtime: image, image: {url: docker.io/library/nginx:1.27}, plan: free}
+  - {type: worker, name: P-jobs, runtime: image, image: {url: docker.io/library/nginx:1.27}, plan: `+plan+`}
+  - {type: web, name: P-front, runtime: image, image: {url: docker.io/library/nginx:1.27}, plan: free, envVars: [{key: API, fromService: {type: web, name: P-api, property: host}}]}
+`, "P-", prefix)
+	}
+
+	// 1. The one-step create, and its repeat with the corrected file.
+	svc.GitFetcher = fakeBlueprintFetcher{contents: file("", "free")}
+	create := CreateBlueprintRequest{Repo: repo, Branch: "main"}
+	_, err := svc.CreateBlueprint(ctx, wsID, create)
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != BlueprintStoppedCode {
+		t.Fatalf("create = %v, want %s", err, BlueprintStoppedCode)
+	}
+	bpID, syncID := coded.Params["blueprintId"].(string), coded.Params["syncId"].(string)
+	if got := page(bpID, syncID); got != wantPage {
+		t.Errorf("the create's sync = %s\nwant %s", got, wantPage)
+	}
+	if got := claimed(bpID); got != "api" {
+		t.Errorf("claimed %q after the failed create, want api alone", got)
+	}
+	failed, err := st.GetBlueprint(ctx, ids.BlueprintStorageID(bpID), wsID)
+	if err != nil || failed.Status != store.BlueprintStatusError || !failed.AutoSync {
+		t.Errorf("the Blueprint = %s, auto-sync %v, %v; want error, auto-syncing", failed.Status, failed.AutoSync, err)
+	}
+	emails, err := st.ListFailedBlueprintSyncs(ctx, time.Now().Add(-time.Hour), "", time.Now().Add(time.Hour), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(emails, func(f store.FailedBlueprintSync) bool {
+		return f.BlueprintID == failed.ID && strings.Contains(f.ErrorMessage, refusal)
+	}) {
+		t.Errorf("the failed syncs to mail = %+v, want this one", emails)
+	}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: file("", "starter")}
+	finished, err := svc.CreateBlueprint(ctx, wsID, create)
+	if err != nil || finished.ID != bpID || finished.Status != store.BlueprintStatusInSync {
+		t.Fatalf("the repeated create = %+v, %v; want Blueprint %s finished", finished, err, bpID)
+	}
+	if got := claimed(bpID); got != "api front jobs" {
+		t.Errorf("claimed %q after the repeat", got)
+	}
+	if got := page(bpID, newest(bpID).ID); !strings.HasPrefix(got, "success, ") || strings.Contains(got, " at ") {
+		t.Errorf("the repeat's sync = %s", got)
+	}
+
+	// 2. A manual sync of a file that also drops a service.
+	svc.GitFetcher = fakeBlueprintFetcher{contents: file("sync-", "free")}
+	if _, err := svc.SyncBlueprint(ctx, bpID, wsID, "", "", nil); !refusedBy(BlueprintStoppedCode, err) {
+		t.Fatalf("sync = %v, want %s", err, BlueprintStoppedCode)
+	}
+	if got := claimed(bpID); got != "api front jobs sync-api" {
+		t.Errorf("claimed %q after the failed sync, want the dropped services' kept", got)
+	}
+
+	// 3. An approval.
+	svc.GitFetcher = fakeBlueprintFetcher{contents: file("plan-", "free")}
+	planned, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "planned-worker", OwnerID: wsID, Source: RenderBlueprintSource{Repo: repo + "-planned"}})
+	if err != nil || planned.Sync == nil {
+		t.Fatalf("planned create = %+v, %v", planned, err)
+	}
+	if _, err := svc.ApproveBlueprint(ctx, planned.Blueprint.ID, wsID, planned.Sync.ID, nil); !refusedBy(BlueprintStoppedCode, err) {
+		t.Fatalf("approve = %v, want %s", err, BlueprintStoppedCode)
+	}
+	if got := page(planned.Blueprint.ID, planned.Sync.ID); !strings.HasPrefix(got, "error, plan-api success, plan-front created, plan-jobs error") {
+		t.Errorf("the approved sync = %s", got)
+	}
+	if got := claimed(planned.Blueprint.ID); got != "plan-api" {
+		t.Errorf("claimed %q after the failed approval, want plan-api alone", got)
+	}
+}

@@ -61,11 +61,14 @@ const syncDetail: BlueprintSyncDetailView = {
   requiredManualEnvVars: [],
 };
 
+// read is the sync the page reads.
+let read = syncDetail;
+
 vi.mock("@/features/blueprints/hooks/use-blueprint-sync", () => ({
   manualEnvVarKey: (v: { serviceName: string; key: string }) =>
     `${v.serviceName}/${v.key}`,
   useBlueprintSync: () => ({
-    sync: syncDetail,
+    sync: read,
     loading: false,
     error: undefined,
     refetch: vi.fn(),
@@ -96,6 +99,7 @@ vi.mock("@/features/blueprints/hooks/use-blueprint-file-at-commit", () => ({
 describe("inline Blueprint error file on Sync and Resources pages (w3/m719)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    read = syncDetail;
   });
 
   it("renders the inline Blueprint error file on a failed sync page", () => {
@@ -107,6 +111,74 @@ describe("inline Blueprint error file on Sync and Resources pages (w3/m719)", ()
     expect(
       within(line3 as HTMLElement).getByText("unsupported runtime"),
     ).toBeInTheDocument();
+  });
+
+  // w8-routine/m1000: a sync that ended at a new background worker on Free has
+  // created some resources and never reached others.
+  it("shows what a partly applied sync created, refused and never reached", () => {
+    const refusal =
+      'service "jobs": a background_worker requires a paid plan; plan must be one of starter|standard';
+    const create = (
+      name: string,
+      serviceType: string,
+      state: string,
+      message?: string,
+    ) => ({
+      action: {
+        operation: "create",
+        kind: "service",
+        name,
+        serviceType,
+        sourcePath: "",
+        resourceId: null,
+        changedFields: [],
+        message: null,
+      },
+      state,
+      message,
+    });
+    read = {
+      ...syncDetail,
+      errorMessage: refusal,
+      actions: [
+        create("api", "web_service", "success"),
+        create("front", "web_service", "created"),
+        create("jobs", "background_worker", "error", refusal),
+      ],
+      errors: [
+        {
+          code: "",
+          error: refusal,
+          line: 3,
+          column: 5,
+          path: "services[1].plan",
+        },
+      ],
+    };
+    render(<BlueprintSyncPage syncId="exe-fail" />);
+
+    const rows = within(
+      screen.getByTestId("blueprint-sync-actions"),
+    ).getAllByRole("listitem");
+    expect(
+      rows.map((row) => [
+        within(row).getByRole("img").getAttribute("aria-label"),
+        row.textContent,
+      ]),
+    ).toEqual([
+      ["Success", "Create web service api"],
+      ["Not applied", "Create web service front"],
+      ["Error", `Create background worker jobs${refusal}`],
+    ]);
+    const line = within(screen.getByTestId("blueprint-sync-errors"))
+      .getByTestId("blueprint-error-file")
+      .querySelector('tr[data-line="3"]');
+    expect(line).toHaveAttribute("data-error-line", "true");
+    expect(line).toHaveTextContent(refusal);
+    // Nothing waits for an approval any more.
+    expect(
+      screen.queryByRole("button", { name: "Approve" }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders the inline Blueprint error file on Resources when the newest sync failed on the file", () => {

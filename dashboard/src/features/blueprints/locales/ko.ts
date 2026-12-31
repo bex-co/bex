@@ -298,6 +298,7 @@ const koBlueprints: Record<string, string> = {
   "blueprints.syncActionAssociate": "{kind} {name}을(를) 이 Blueprint에 연결",
   "blueprints.syncActionError": "{kind} {name} 적용 불가",
   "blueprints.syncActionDetachNote": "계속 실행되며 요금이 발생할 수 있습니다.",
+  "blueprints.syncActionNotApplied": "적용되지 않음",
   "blueprints.syncActionStateUnknown": "상태 알 수 없음",
   "blueprints.syncApproveFailed":
     "이 동기화를 승인하지 못했습니다. 다시 시도하세요.",

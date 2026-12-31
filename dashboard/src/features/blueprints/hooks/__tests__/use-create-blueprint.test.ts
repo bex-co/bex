@@ -136,3 +136,44 @@ describe("useCreateBlueprint name refusal (w8/250)", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 });
+
+// w8-routine/m1000: the Blueprint exists and its first sync ended at a new
+// background worker on Free, so the way on is that sync, not a second create.
+describe("useCreateBlueprint partly applied (w8-routine/m1000)", () => {
+  const stopped = (params: Record<string, unknown>) =>
+    new CombinedGraphQLErrors({
+      errors: [
+        {
+          message: 'service "jobs": a background_worker requires a paid plan',
+          extensions: { code: "BLUEPRINT_PARTIALLY_APPLIED", ...params },
+        },
+      ],
+    });
+  const createFailing = async (err: unknown) => {
+    mutate.mockRejectedValue(err);
+    const { result } = renderHook(() => useCreateBlueprint());
+    let outcome;
+    await act(async () => {
+      outcome = await result.current.create(REPO, "main", "render.yaml", "app");
+    });
+    return outcome;
+  };
+
+  it("answers the Blueprint and its failed sync and shows no toast", async () => {
+    expect(
+      await createFailing(stopped({ blueprintId: "exs-1", syncId: "exe-1" })),
+    ).toEqual({
+      status: "partly_applied",
+      blueprintId: "exs-1",
+      syncId: "exe-1",
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("shows the refusal when the answer names no sync", async () => {
+    expect(await createFailing(stopped({}))).toEqual({ status: "error" });
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.stringContaining("a background_worker requires a paid plan"),
+    );
+  });
+});

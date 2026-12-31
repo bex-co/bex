@@ -1591,7 +1591,7 @@ describe("a sync's page (w3/m678)", () => {
     expect(rows[1]).toHaveTextContent("service quota reached");
 
     expect(
-      within(rows[2]).getByRole("img", { name: "Awaiting approval" }),
+      within(rows[2]).getByRole("img", { name: "Not applied" }),
     ).toBeVisible();
     expect(rows[2]).toHaveTextContent("cron");
     expect(rows[2]).not.toHaveTextContent("service quota reached");

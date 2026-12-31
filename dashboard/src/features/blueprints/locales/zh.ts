@@ -295,6 +295,7 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.syncActionAssociate": "将{kind} {name}关联到此 Blueprint",
   "blueprints.syncActionError": "无法应用{kind} {name}",
   "blueprints.syncActionDetachNote": "它会继续运行，并可能产生费用。",
+  "blueprints.syncActionNotApplied": "未应用",
   "blueprints.syncActionStateUnknown": "状态未知",
   "blueprints.syncApproveFailed": "无法批准此同步，请重试。",
   "blueprints.syncNotFound":

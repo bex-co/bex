@@ -921,6 +921,28 @@ describe("NewBlueprintPage", () => {
     });
   });
 
+  // w8-routine/m1000: the form would invite a second create.
+  it("opens the failed sync of a Blueprint that was partly applied", async () => {
+    reposState.repos = [repo()];
+    previewState.preview = validPreview();
+    create.mockResolvedValueOnce({
+      status: "partly_applied",
+      blueprintId: "exs-new1",
+      syncId: "exe-1",
+    } as never);
+    const user = userEvent.setup();
+    const router = renderPage();
+
+    await user.click(await screen.findByText("acme/hello-go"));
+    await user.click(screen.getByRole("button", { name: /deploy blueprint/i }));
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        "/blueprints/exs-new1/sync/exe-1",
+      ),
+    );
+  });
+
   it("prompts for sync:false values and sends them as envVarValues", async () => {
     reposState.repos = [repo()];
     const preview = validPreview();

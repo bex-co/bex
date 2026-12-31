@@ -122,8 +122,11 @@ func (s *Service) groupsPending(ctx context.Context, svc parsedService, listed *
 
 // endStackHolds ends, the last writes of a sync, what it held: env groups and the
 // environment settings left for later. written says that everything else has
-// landed, and err, which it answers, is what the sync failed with.
-func (s *Service) endStackHolds(ctx context.Context, groups heldGroups, controls []heldControls, written bool, err error) error {
+// landed, and err, which it answers, is what the sync failed with. stop is where a
+// sync ended that leaves some services to the next one: a group held for their
+// links stays held, and so do the stricter settings of the environments while one
+// of them exists, whose new settings have not landed.
+func (s *Service) endStackHolds(ctx context.Context, groups heldGroups, controls []heldControls, stop *freeWorkerStop, written bool, err error) error {
 	switch {
 	case err != nil:
 		s.releaseUnfinishedGroups(ctx, groups)
@@ -131,8 +134,11 @@ func (s *Service) endStackHolds(ctx context.Context, groups heldGroups, controls
 	case !written:
 		return nil // a panic runs the deferred steps too
 	}
-	if err := s.releaseStackGroups(ctx, groups, true); err != nil {
+	if err := s.releaseStackGroups(ctx, groups, stop == nil); err != nil {
 		return err
+	}
+	if stop != nil && stop.leavesExisting {
+		return nil
 	}
 	return s.applyHeldControls(ctx, controls)
 }

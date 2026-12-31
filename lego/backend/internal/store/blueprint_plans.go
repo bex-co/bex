@@ -59,8 +59,9 @@ type PlannedBlueprintSync struct {
 	// (JSON the apps layer owns), null before apply starts or for a row from
 	// before migration 0357 (w3/136).
 	ActionStates json.RawMessage
-	// ErrorNotices are a failed plan's notices (JSON the apps layer owns), null
-	// for every other sync (migration 0353).
+	// ErrorNotices are a failed plan's notices, or the located refusals a sync
+	// that applied part of its file ended at (JSON the apps layer owns), null for
+	// every other sync (migration 0353, RecordBlueprintSyncErrorNotices).
 	ErrorNotices json.RawMessage
 	// Regions are the Render regions the planned file's resources name, sorted
 	// (migration 0407, w10/m1021): nil for a sync that was not planned first,

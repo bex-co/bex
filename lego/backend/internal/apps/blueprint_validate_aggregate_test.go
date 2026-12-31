@@ -35,15 +35,15 @@ import (
 // Two independent semantic errors of the same kind (w8/019): past the schema
 // stage, validation used to stop at the first service, drop its location, and
 // leak "bad request:" mid-message.
-const twoFreeWorkers = `services:
-  - type: worker
-    name: qa5-wrk
+const twoFreePrivateServices = `services:
+  - type: pserv
+    name: qa5-priv
     runtime: image
     image:
       url: docker.io/library/busybox:1.36
     plan: free
-  - type: worker
-    name: qa5-wrk2
+  - type: pserv
+    name: qa5-priv2
     runtime: image
     image:
       url: docker.io/library/busybox:1.36
@@ -52,7 +52,7 @@ const twoFreeWorkers = `services:
 
 func TestValidateBlueprintAggregatesPerServiceErrorsWithLocations(t *testing.T) {
 	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default"}}
-	v, err := svc.ValidateBlueprint(context.Background(), "", twoFreeWorkers, "")
+	v, err := svc.ValidateBlueprint(context.Background(), "", twoFreePrivateServices, "")
 	if err != nil {
 		t.Fatalf("ValidateBlueprint: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestValidateBlueprintAggregatesPerServiceErrorsWithLocations(t *testing.T) 
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
-	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/blueprints/validate", strings.NewReader(fmt.Sprintf(`{"bexYaml":%q}`, twoFreeWorkers))))
+	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/blueprints/validate", strings.NewReader(fmt.Sprintf(`{"bexYaml":%q}`, twoFreePrivateServices))))
 	var rest BlueprintValidation
 	if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil {
 		t.Fatalf("REST unmarshal: %v (%s)", err, rec.Body.String())
@@ -94,7 +94,7 @@ func TestValidateBlueprintAggregatesPerServiceErrorsWithLocations(t *testing.T) 
 		t.Errorf("REST errors = %+v", rest.Errors)
 	}
 	res := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: context.Background(),
-		RequestString: fmt.Sprintf(`{ validateBlueprint(bexYaml: %q) { valid errorDetails { path line } } }`, twoFreeWorkers)})
+		RequestString: fmt.Sprintf(`{ validateBlueprint(bexYaml: %q) { valid errorDetails { path line } } }`, twoFreePrivateServices)})
 	if len(res.Errors) > 0 {
 		t.Fatalf("GraphQL: %v", res.Errors)
 	}
@@ -104,7 +104,7 @@ func TestValidateBlueprintAggregatesPerServiceErrorsWithLocations(t *testing.T) 
 	}
 	call, cleanup := appsMCPClient(t, svc)
 	defer cleanup()
-	mcpErrors, _ := call("validate_bex_yml", map[string]any{"bexYaml": twoFreeWorkers})["errors"].([]any)
+	mcpErrors, _ := call("validate_bex_yml", map[string]any{"bexYaml": twoFreePrivateServices})["errors"].([]any)
 	if len(mcpErrors) != 2 || mcpErrors[1].(map[string]any)["path"] != "services[1].plan" {
 		t.Errorf("MCP errors = %+v", mcpErrors)
 	}

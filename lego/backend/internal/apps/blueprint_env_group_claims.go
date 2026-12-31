@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -109,12 +110,20 @@ func (s *Service) renameBlueprintEnvGroupBack(ctx context.Context, name string, 
 
 // recordBlueprintEnvGroupClaims makes the groups this apply converged the
 // whole of blueprintID's env group claims, so a group the file stopped
-// declaring is no longer followed through a rename.
-func (s *Service) recordBlueprintEnvGroupClaims(ctx context.Context, tenantID, blueprintID string, st parsedStack) error {
+// declaring is no longer followed through a rename. An apply that is not finished
+// (stampBlueprintOwnership) only adds to them.
+func (s *Service) recordBlueprintEnvGroupClaims(ctx context.Context, tenantID, blueprintID string, st parsedStack, finished bool) error {
 	if s.Blueprints == nil {
 		return nil
 	}
 	groups := map[string]string{}
+	if !finished {
+		claims, err := s.Blueprints.BlueprintEnvGroupClaims(ctx, tenantID, blueprintID)
+		if err != nil {
+			return fmt.Errorf("reading the Blueprint's env group claims: %w", err)
+		}
+		maps.Copy(groups, claims)
+	}
 	if len(st.envGroups) > 0 && s.EnvGroups != nil {
 		byName, err := s.EnvGroups.GroupIDsByName(ctx)
 		if err != nil {

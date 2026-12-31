@@ -95,8 +95,8 @@ func TestSetPlanWorkerFreeRefused(t *testing.T) {
 
 // TestBlueprintWorkerPlanResolution: the Blueprint path sees the same policy —
 // a plan-less worker counts as a paid plan for the payment-method gate and is
-// priced at the paid default, and a manifest that declares a free worker fails
-// validation before any write.
+// priced at the paid default. A new worker on free is never created, so it asks
+// for no card and has no price (w8-routine/m1000).
 func TestBlueprintWorkerPlanResolution(t *testing.T) {
 	const planless = `services:
   - name: worker
@@ -125,7 +125,16 @@ func TestBlueprintWorkerPlanResolution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ValidateBlueprint: %v", err)
 	}
-	if v.Valid {
-		t.Fatalf("a free-worker manifest must fail validation, got %+v", v)
+	if !v.Valid || len(v.warnings) != 1 || !strings.Contains(v.warnings[0].Error, "a background_worker requires a paid plan") {
+		t.Fatalf("validate = %+v, want valid with the paid-plan refusal as its warning", v)
+	}
+	if st, err = parseStack(DeployRequest{Manifest: free}); err != nil {
+		t.Fatalf("parseStack: %v", err)
+	}
+	if stackHasPaidPlan(st) {
+		t.Error("a worker the apply never creates asks for a payment method")
+	}
+	if est := v.EstimatedPricing; est != nil && len(est.Lines) > 0 {
+		t.Errorf("a worker the apply never creates is priced: %+v", est.Lines)
 	}
 }

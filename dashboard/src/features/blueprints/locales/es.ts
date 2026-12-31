@@ -332,6 +332,7 @@ const esBlueprints: Record<string, string> = {
   "blueprints.syncActionError": "No se puede aplicar {kind} {name}",
   "blueprints.syncActionDetachNote":
     "Sigue en ejecución y puede generar cargos.",
+  "blueprints.syncActionNotApplied": "No aplicado",
   "blueprints.syncActionStateUnknown": "Estado desconocido",
   "blueprints.syncApproveFailed":
     "No se pudo aprobar esta sincronización. Inténtalo de nuevo.",

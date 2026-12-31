@@ -975,8 +975,11 @@ func blueprintUpdate(b store.Blueprint) bool {
 }
 
 // validateBlueprintManifest uses the same lifecycle and resource names as
-// the apply. An unsaved file is a preview of a new Blueprint.
-func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, bexYAML string, b store.Blueprint, snap *workspaceSnapshot) (BlueprintValidation, error) {
+// the apply. An unsaved file is a preview of a new Blueprint. The Free plan of a
+// new background worker, where the apply ends (freeWorkerStop), is a warning of a
+// file the apply takes and one more error of a file it refuses, so that the
+// reader fixes both at once (w8-routine/241).
+func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, bexYAML string, b store.Blueprint, snap *workspaceSnapshot) (v BlueprintValidation, err error) {
 	blueprintID := b.ID
 	// One memo for the whole validation: it writes nothing, so every check of
 	// the platform's host claims (domains, maintenance URIs) reads one index.
@@ -991,6 +994,12 @@ func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, b
 	if len(problems) > 0 {
 		return BlueprintValidation{Errors: blueprintCompilerValidationErrors(problems)}, nil
 	}
+	var freeWorkers []BlueprintValidationError
+	defer func() {
+		if err == nil && !v.Valid {
+			v.Errors = addValidationErrors(v.Errors, freeWorkers)
+		}
+	}()
 	overrides := blueprintParseOverrides{repo: repo, branch: branch, containing: true, blueprintUpdate: blueprintUpdate(b)}
 	st, _ := parseCompiledStack(overrides, source, ir)
 	if grantErr := s.requireBlueprintValidationKeyGrants(ctx, ir, st, blueprintID); grantErr != nil {
@@ -1007,6 +1016,11 @@ func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, b
 		return BlueprintValidation{}, err
 	}
 	st, err = parseCompiledStack(overrides, source, ir)
+	workers, workersErr := s.newFreeWorkers(ctx, st, snap)
+	if workersErr != nil {
+		return BlueprintValidation{}, workersErr
+	}
+	freeWorkers = st.located(workers)
 	var refused blueprintResourceErrors
 	if errors.As(err, &refused) {
 		// Some declarations were refused; the services that parsed still get
@@ -1113,7 +1127,7 @@ func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, b
 		}
 		return BlueprintValidation{Valid: true, Plan: &plan, EstimatedPricing: blueprintEstimatedPricing(kept),
 			warnings: slices.Concat(blueprintAliasWarnings(source), blueprintIgnoredGroupVars(source, ir, st),
-				blueprintInertPreviewWarnings(source), blueprintIgnoredKeyWarnings(source))}, nil
+				blueprintInertPreviewWarnings(source), blueprintIgnoredKeyWarnings(source), freeWorkers)}, nil
 	}
 	return blueprintRefusalValidation(source, ir, err)
 }
@@ -1205,16 +1219,36 @@ func blueprintResourceValidationErrors(source *BlueprintSource, ir BlueprintIR, 
 		out = append(out, entry)
 	}
 	// Parsing visits resource kinds separately; present refusals in source order.
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Line == nil {
+	sortValidationErrors(out)
+	return out
+}
+
+func sortValidationErrors(entries []BlueprintValidationError) {
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].Line == nil {
 			return false
 		}
-		if out[j].Line == nil {
+		if entries[j].Line == nil {
 			return true
 		}
-		return *out[i].Line < *out[j].Line
+		return *entries[i].Line < *entries[j].Line
 	})
-	return out
+}
+
+// addValidationErrors is entries with each of more that they lack, in source order.
+func addValidationErrors(entries, more []BlueprintValidationError) []BlueprintValidationError {
+	added := false
+	for _, e := range more {
+		if !slices.ContainsFunc(entries, func(have BlueprintValidationError) bool {
+			return have.Error == e.Error && derefString(have.Path) == derefString(e.Path)
+		}) {
+			entries, added = append(entries, e), true
+		}
+	}
+	if added {
+		sortValidationErrors(entries)
+	}
+	return entries
 }
 
 // blueprintConflictField is the declared field a sync's field conflict names
@@ -1930,7 +1964,7 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 
 	b, cerr := s.completeAdmittedSync(ctx, b, run, applyErr, "create")
 	if cerr != nil {
-		return BlueprintView{}, cerr
+		return BlueprintView{}, answerStoppedApply(cerr)
 	}
 	s.RecordAllowedWrite(ctx, "apps.CreateBlueprint", core.RelCanCreate, cmp.Or(b.TenantID, core.DefaultTenant),
 		core.BlueprintTarget(ids.BlueprintPublicID(b.ID)), b.Name)
@@ -2578,7 +2612,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 
 	b, cerr := s.completeAdmittedSync(ctx, b, run, applyErr, "sync")
 	if cerr != nil {
-		return SyncBlueprintResult{}, cerr
+		return SyncBlueprintResult{}, answerStoppedApply(cerr)
 	}
 	if len(baseline) > 0 {
 		names := make([]string, 0, len(baseline))

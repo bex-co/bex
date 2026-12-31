@@ -324,6 +324,7 @@ const deBlueprints: Record<string, string> = {
   "blueprints.syncActionError": "{kind} {name} kann nicht angewendet werden",
   "blueprints.syncActionDetachNote":
     "Sie läuft weiter und kann Kosten verursachen.",
+  "blueprints.syncActionNotApplied": "Nicht angewendet",
   "blueprints.syncActionStateUnknown": "Status unbekannt",
   "blueprints.syncApproveFailed":
     "Diese Synchronisierung konnte nicht genehmigt werden. Versuche es erneut.",

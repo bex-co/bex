@@ -604,17 +604,24 @@ function renderFieldUpdateSentence(
 
 function ActionRow({
   row,
+  syncState,
   resources,
   workspaceSourceIds,
 }: {
   row: SyncActionDisplayRow;
+  syncState: string;
   resources?: readonly BlueprintResource[] | null;
   workspaceSourceIds?: ReadonlyMap<string, string>;
 }) {
   const { t } = useTranslations();
   const { action, state } = row.syncAction;
   const { Icon, tone } = ACTION_STATE_ICON[state] ?? UNKNOWN_STATE;
-  const stateKey = SYNC_STATE_LABEL[state];
+  // An action a failed sync never reached keeps the state of a planned one,
+  // and awaits no approval.
+  const stateKey =
+    state === "created" && syncState === "error"
+      ? "blueprints.syncActionNotApplied"
+      : SYNC_STATE_LABEL[state];
   const { typeKey, displayName, href } = row.resource;
   const typeLabel = typeKey ? t(typeKey) : action.kind;
   const resourceNode = (
@@ -735,6 +742,7 @@ export function BlueprintSyncActions({
           <ActionRow
             key={row.key}
             row={row}
+            syncState={state}
             resources={resources}
             workspaceSourceIds={workspaceSourceIds}
           />

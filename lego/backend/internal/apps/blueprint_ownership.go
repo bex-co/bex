@@ -445,7 +445,12 @@ func (st parsedStack) appliedIDs(databases map[string]databaseRef, keyValues map
 // land on the objects it read, so a reader of snap after a successful stamp
 // sees the declared resources as the apply left them; a failed patch fails the
 // apply (w5/141).
-func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID string, generation int64, runID string, st parsedStack, applied map[store.BlueprintResourceKey]string, snap *workspaceSnapshot) error {
+//
+// finished is false for an apply that left some of the file to the next sync
+// (freeWorkerStop). It ends the management of nothing: a resource the file no
+// longer names keeps its claims until a sync that applies the whole file, whose
+// plan and note say so.
+func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID string, generation int64, runID string, st parsedStack, applied map[store.BlueprintResourceKey]string, finished bool, snap *workspaceSnapshot) error {
 	snap.forget()
 	if blueprintID == "" {
 		return nil
@@ -568,7 +573,7 @@ func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID strin
 			}
 		}
 	}
-	if err := s.recordBlueprintEnvGroupClaims(ctx, tenantID, blueprintID, st); err != nil {
+	if err := s.recordBlueprintEnvGroupClaims(ctx, tenantID, blueprintID, st, finished); err != nil || !finished {
 		return err
 	}
 	return s.releaseUndeclaredClaims(ctx, tenantID, blueprintID, st)

@@ -1173,6 +1173,11 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Under a 'stop managing' action: the resource is not deleted (w3/m678)",
   },
+  "blueprints.syncActionNotApplied": {
+    message: "Not applied",
+    description:
+      "Accessible name of the state icon of an action a failed sync ended before reaching (w8-routine/m1000)",
+  },
   "blueprints.syncActionStateUnknown": {
     message: "State unknown",
     description:

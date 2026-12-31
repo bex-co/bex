@@ -338,6 +338,7 @@ const ruBlueprints: Record<string, string> = {
   "blueprints.syncActionError": "Невозможно применить {kind} {name}",
   "blueprints.syncActionDetachNote":
     "Ресурс продолжит работать, и за него может взиматься плата.",
+  "blueprints.syncActionNotApplied": "Не применено",
   "blueprints.syncActionStateUnknown": "Состояние неизвестно",
   "blueprints.syncApproveFailed":
     "Не удалось одобрить эту синхронизацию. Попробуйте ещё раз.",

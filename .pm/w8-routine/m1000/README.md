@@ -1,19 +1,19 @@
 # w8-routine · m1000 — A Blueprint with a Free background worker creates the file's other resources and fails at the worker, as on Render
 
-**Worker:** worker8 **Goal:** a `render.yaml` whose new worker says `plan: free` plans and applies on bex; its other resources are created, and the sync fails at the worker and names the refusal. **Status:** todo
+**Worker:** worker8 **Goal:** a `render.yaml` whose new worker says `plan: free` plans and applies on bex; its other resources are created, and the sync fails at the worker and names the refusal. **Status:** todo (t001–t005, t007 and t008 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | ADR049 and ADR018 state what Render does with a Free worker, and what no record shows | 30m | — |
-| [t002](t002.md) | Validate and plan take a new Free worker, and the plan warns at its `plan` | 1h | t001 |
-| [t003](t003.md) | The apply creates what waits for no other new service, fails at the worker, and keeps what it wrote under the Blueprint | 1h30m | t002 |
-| [t004](t004.md) | Every verb that applies a file answers the partial apply the same way, and the next sync finishes it | 1h | t003 |
-| [t005](t005.md) | The dashboard and the CLI show which resources were created and why the worker was not | 45m | t004 |
+| [t001](done/t001.md) | ADR049 and ADR018 state what Render does with a Free worker, and what no record shows — **DONE** | 30m | — |
+| [t002](done/t002.md) | Validate and plan take a new Free worker, and the plan warns at its `plan` — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | The apply creates what waits for no other new service, fails at the worker, and keeps what it wrote under the Blueprint — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | Every verb that applies a file answers the partial apply the same way, and the next sync finishes it — **DONE** | 1h | t003 |
+| [t005](done/t005.md) | The dashboard and the CLI show which resources were created and why the worker was not — **DONE** | 45m | t004 |
 | [t006](t006.md) | Render parity, with a production walk | 45m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, about 6h40m**.

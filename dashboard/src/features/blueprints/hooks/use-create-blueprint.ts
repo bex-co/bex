@@ -28,6 +28,12 @@ export type BlueprintCreateActionResult =
    * form says so at the name field, so no toast is shown.
    */
   | { status: "name_taken"; name: string }
+  /**
+   * The Blueprint was created and its first sync ended at a new background
+   * worker on Free, with the file's other resources applied
+   * (w8-routine/m1000). The sync's page says so, so no toast is shown.
+   */
+  | { status: "partly_applied"; blueprintId: string; syncId: string }
   | { status: "error" };
 
 /**
@@ -110,6 +116,11 @@ export function useCreateBlueprint(): UseCreateBlueprintResult {
             status: "name_taken",
             name: typeof refused === "string" ? refused : name,
           };
+        }
+        const { blueprintId, syncId } =
+          graphQLErrorExtensions(err, "BLUEPRINT_PARTIALLY_APPLIED") ?? {};
+        if (typeof blueprintId === "string" && typeof syncId === "string") {
+          return { status: "partly_applied", blueprintId, syncId };
         }
         toast.error(mutationErrorMessage(err, t("blueprints.createError")));
         return { status: "error" };

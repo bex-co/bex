@@ -389,7 +389,7 @@ func TestBlueprintResourceConflictNamesTheManifestKind(t *testing.T) {
 		if err := svc.Client.Create(ctx, cache); err != nil {
 			t.Fatal(err)
 		}
-		expect(t, svc.stampBlueprintOwnership(ctx, "blp-b", 0, "", parsedStack{keyValues: []parsedKeyValue{{name: "cache"}}}, appliedAs(store.BlueprintClaimKeyValue, "cache", "red-1"), svc.newWorkspaceSnapshot(ctx)), keyValue)
+		expect(t, svc.stampBlueprintOwnership(ctx, "blp-b", 0, "", parsedStack{keyValues: []parsedKeyValue{{name: "cache"}}}, appliedAs(store.BlueprintClaimKeyValue, "cache", "red-1"), true, svc.newWorkspaceSnapshot(ctx)), keyValue)
 	})
 }
 
@@ -547,7 +547,7 @@ func TestADatastoresOnlyStampListsNoApps(t *testing.T) {
 	svc, _ := ownershipService(t)
 	lists := &workspaceListCounter{Client: svc.Client}
 	svc.Client = lists
-	if err := svc.stampBlueprintOwnership(ownershipCtx(), "blp-a", 0, "", parsedStack{keyValues: []parsedKeyValue{{name: "cache"}}}, nil, svc.newWorkspaceSnapshot(ownershipCtx())); err != nil {
+	if err := svc.stampBlueprintOwnership(ownershipCtx(), "blp-a", 0, "", parsedStack{keyValues: []parsedKeyValue{{name: "cache"}}}, nil, true, svc.newWorkspaceSnapshot(ownershipCtx())); err != nil {
 		t.Fatal(err)
 	}
 	if apps := lists.apps.Load(); apps != 0 {
@@ -618,7 +618,7 @@ func TestTheOwnershipStampLabelsTheCopyTheApplyResolved(t *testing.T) {
 	), Namespace: "workloads", Workspace: fakeWorkspace{"id-a": "tea-a"}}}
 	ctx := ownershipCtx()
 	st := parsedStack{services: []parsedService{{req: CreateRequest{Name: "web"}}}}
-	if err := svc.stampBlueprintOwnership(ctx, "blp-a", 0, "", st, appliedAs(store.BlueprintClaimService, "web", "web"), &workspaceSnapshot{s: svc, tenantID: "tea-a"}); err != nil {
+	if err := svc.stampBlueprintOwnership(ctx, "blp-a", 0, "", st, appliedAs(store.BlueprintClaimService, "web", "web"), true, &workspaceSnapshot{s: svc, tenantID: "tea-a"}); err != nil {
 		t.Fatalf("stamp: %v", err)
 	}
 	for namespace, want := range map[string]string{"tea-a": "blp-a", "workloads": "blp-old"} {
