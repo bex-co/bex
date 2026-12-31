@@ -20,10 +20,12 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -197,6 +199,109 @@ func TestStaticDeletionWithCredentialPurgesAPublishedSite(t *testing.T) {
 	}
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &appv1alpha1.App{}); err != nil {
 		t.Fatalf("static App finalized before its purge completed: %v", err)
+	}
+}
+
+// staticPublishRun is app's publish Job and its pod in phase, the pod held by a
+// finalizer so its deletion waits, as a real one's does for its containers.
+func staticPublishRun(app *appv1alpha1.App, phase corev1.PodPhase) (*batchv1.Job, *corev1.Pod) {
+	labels := execution.PodLabels(app.Name, string(app.UID), publish.Component, "", "", false)
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: publish.JobName(app.Name, "rev-2"), Namespace: app.Namespace, Labels: labels}}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-x7k2p", Namespace: app.Namespace, Labels: labels, Finalizers: []string{"test/hold"}},
+		Status:     corev1.PodStatus{Phase: phase},
+	}
+	if phase == corev1.PodSucceeded {
+		job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+	}
+	return job, pod
+}
+
+// The purge lists the store once, so an object a publish stores after that
+// outlives the site: its Job waits for the publish's pod to be gone, and
+// starts on the pass that finds it gone (w8-routine/m1003).
+func TestStaticDeletionStartsThePurgeOnlyOnceNoPublishCanWrite(t *testing.T) {
+	ctx := context.Background()
+	app := staticPurgeDecisionApp("static-publishing", nil)
+	job, pod := staticPublishRun(app, corev1.PodRunning)
+	cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).
+		WithObjects(app, staticPurgeCreds(app.Namespace), job, pod).
+		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+	r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes, StaticStore: staticPurgeStore, FinalizerOverrunAfter: time.Nanosecond}
+	purge := client.ObjectKeyFromObject(staticPurgeJob(t, app, staticPurgeStore))
+
+	for pass := 1; pass <= 3; pass++ {
+		if err := reconcileStaticDeletion(t, r, app, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := cl.Get(ctx, purge, &batchv1.Job{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("pass %d: the purge Job runs beside a publish pod that can still write (get: %v)", pass, err)
+		}
+	}
+	held := &corev1.Pod{}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(pod), held); err != nil || held.DeletionTimestamp.IsZero() {
+		t.Fatalf("publish pod = %+v (%v), want it terminating", held.ObjectMeta, err)
+	}
+	stored := &appv1alpha1.App{}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), stored); err != nil {
+		t.Fatal(err)
+	}
+	if cond := meta.FindStatusCondition(stored.Status.Conditions, conditionDeletionStalled); cond == nil || !strings.Contains(cond.Message, "pod "+pod.Name) {
+		t.Fatalf("DeletionStalled = %+v, want it to name the pod the purge waits for", cond)
+	}
+
+	held.Finalizers = nil
+	if err := cl.Update(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcileStaticDeletion(t, r, app, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(ctx, purge, &batchv1.Job{}); err != nil {
+		t.Fatalf("no purge Job on the pass after the publish pod is gone: %v", err)
+	}
+}
+
+// A publish that has ended writes nothing more, though its Job stays an hour:
+// the purge starts in the first pass, as for a site with no Job at all.
+func TestStaticDeletionPurgesAtOnceBesideAFinishedPublish(t *testing.T) {
+	app := staticPurgeDecisionApp("static-just-published", nil)
+	job, pod := staticPublishRun(app, corev1.PodSucceeded)
+	cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).
+		WithObjects(app, staticPurgeCreds(app.Namespace), job, pod).
+		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+	r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes, StaticStore: staticPurgeStore}
+	if err := reconcileStaticDeletion(t, r, app, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(staticPurgeJob(t, app, staticPurgeStore)), &batchv1.Job{}); err != nil {
+		t.Fatalf("a finished publish held the purge back: %v", err)
+	}
+}
+
+// A purge an earlier operator started beside a publish goes on to its end.
+func TestStaticDeletionLetsAStartedPurgeFinishBesideAPublish(t *testing.T) {
+	ctx := context.Background()
+	app := staticPurgeDecisionApp("static-purging", nil)
+	job, pod := staticPublishRun(app, corev1.PodRunning)
+	purge := staticPurgeJob(t, app, staticPurgeStore)
+	purge.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+	cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).
+		WithObjects(app, staticPurgeCreds(app.Namespace), job, pod, purge).
+		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+	r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes, StaticStore: staticPurgeStore}
+	if err := reconcileStaticDeletion(t, r, app, 2); err != nil {
+		t.Fatal(err)
+	}
+	stored := &appv1alpha1.App{}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), stored); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored.Annotations[annotStaticPurgeComplete]; got != string(app.UID) {
+		t.Fatalf("purge completion = %q, want %q", got, app.UID)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(purge), &batchv1.Job{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("the finished purge Job was not removed: %v", err)
 	}
 }
 

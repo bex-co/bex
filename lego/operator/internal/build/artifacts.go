@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/publish"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -52,9 +53,12 @@ func (i ArtifactInventory) Empty() bool {
 
 // Listing names the Secrets and NetworkPolicies, every owner's, that a
 // namespace held when ReclaimAppArtifacts listed it, so a caller deleting one
-// of them by name can skip the read of a name the listing lacks (w22/131).
+// of them by name can skip the read of a name the listing lacks (w22/131). It
+// also names what of the App could still write to the static-site store.
 type Listing struct {
 	secrets, policies map[string]bool // nil: that kind's list failed
+	listedRuns        bool            // both the Job and the pod list succeeded
+	storeWriter       string
 }
 
 // LacksSecret reports whether the listing proves the namespace held no Secret
@@ -67,6 +71,40 @@ func (l Listing) LacksSecret(name string) bool {
 // NetworkPolicy named name. A failed list, like the zero Listing, proves nothing.
 func (l Listing) LacksNetworkPolicy(name string) bool {
 	return l.policies != nil && !l.policies[name]
+}
+
+// StoreWriter names a Job or pod of the App that could still write to the
+// static-site store, or "" when the listing proves there was none. A failed
+// Job or pod list, like the zero Listing, proves nothing.
+func (l Listing) StoreWriter() string {
+	if !l.listedRuns {
+		return "Jobs and pods that could not be listed"
+	}
+	return l.storeWriter
+}
+
+// storeWriter is Listing.StoreWriter's answer for the App's own jobs and pods:
+// the first pod that has not ended, else the first Job that could still start
+// one. A pod ends when its containers have, so one that is only being deleted
+// still writes until then (w8-routine/m1003).
+func storeWriter(jobs []*batchv1.Job, pods []*corev1.Pod) string {
+	for _, pod := range pods {
+		if writesToStore(pod) && pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
+			return "pod " + pod.Name
+		}
+	}
+	for _, job := range jobs {
+		if writesToStore(job) && !execution.JobFinished(job) {
+			return "Job " + job.Name
+		}
+	}
+	return ""
+}
+
+// writesToStore reports whether obj, a Job or a pod, holds the static-site
+// store's credential to write with.
+func writesToStore(obj client.Object) bool {
+	return obj.GetLabels()[execution.LabelComponent] == publish.Component
 }
 
 type artifactObjects struct {
@@ -256,6 +294,8 @@ func inspectNamespacedArtifacts(ctx context.Context, namespace string, cl client
 	var out artifactObjects
 	var errs []error
 	listOpts := []client.ListOption{client.InNamespace(namespace)}
+	// A pod is made by its Job, so the Jobs are listed first: a pod made
+	// between the two lists is in the second.
 	var jobs batchv1.JobList
 	if listErr := cl.List(ctx, &jobs, listOpts...); listErr != nil {
 		errs = append(errs, fmt.Errorf("list Jobs: %w", listErr))
@@ -275,6 +315,9 @@ func inspectNamespacedArtifacts(ctx context.Context, namespace string, cl client
 				out.pods = append(out.pods, &pods.Items[idx])
 			}
 		}
+	}
+	if len(errs) == 0 {
+		out.listing.listedRuns, out.listing.storeWriter = true, storeWriter(out.jobs, out.pods)
 	}
 	var secrets corev1.SecretList
 	if listErr := cl.List(ctx, &secrets, listOpts...); listErr != nil {

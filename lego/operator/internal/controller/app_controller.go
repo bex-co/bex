@@ -10191,7 +10191,7 @@ func (r *AppReconciler) handleAppDeletion(ctx context.Context, app *appv1alpha1.
 		staticEvidenceErr := r.latchStaticPublishEvidence(ctx, app, ns, cl)
 		executionPending, listed, err := r.reclaimAppExecution(ctx, app, ns, cl)
 		errs = append(errs, err)
-		externalPending, err := r.reclaimAppExternalArtifacts(ctx, app, ns, cl, staticEvidenceErr)
+		externalPending, err := r.reclaimAppExternalArtifacts(ctx, app, ns, cl, listed.StoreWriter(), staticEvidenceErr)
 		errs = append(errs, err)
 		cleanupErr := errors.Join(errs...)
 		// A finalization that outruns its bound is surfaced, not hidden (w3/m81):
@@ -10209,7 +10209,11 @@ func (r *AppReconciler) handleAppDeletion(ctx context.Context, app *appv1alpha1.
 		}
 		if executionPending || externalPending {
 			if overran {
-				r.recordDeletionStalled(ctx, app, "external resource cleanup still pending")
+				step := "external resource cleanup still pending"
+				if writer := listed.StoreWriter(); writer != "" && app.Spec.Type == appv1alpha1.TypeStaticSite {
+					step = "static content is purged once nothing can write to it: waiting for " + writer
+				}
+				r.recordDeletionStalled(ctx, app, step)
 				return ctrl.Result{RequeueAfter: childHealthRequeue}, nil
 			}
 			log.Info("App finalization cleanup pending; preserving registry credentials",
@@ -10331,7 +10335,10 @@ func deleteOwnedObject(ctx context.Context, cl client.Client, namespace, name st
 	return false, nil
 }
 
-func (r *AppReconciler) reclaimAppExternalArtifacts(ctx context.Context, app *appv1alpha1.App, namespace string, cl client.Client, staticEvidenceErr error) (bool, error) {
+// reclaimAppExternalArtifacts drives the cleanup of what an App left outside
+// the cluster. storeWriter names what of it could still write to the
+// static-site store, "" for nothing (build.Listing.StoreWriter).
+func (r *AppReconciler) reclaimAppExternalArtifacts(ctx context.Context, app *appv1alpha1.App, namespace string, cl client.Client, storeWriter string, staticEvidenceErr error) (bool, error) {
 	var errs []error
 	pending := false
 	diskDone, diskErr := r.reconcileDiskSnapshotCleanup(ctx, app)
@@ -10374,13 +10381,7 @@ func (r *AppReconciler) reclaimAppExternalArtifacts(ctx context.Context, app *ap
 					"app", app.Name, "reason", unavailable.Error())
 			}
 		} else {
-			purgeJob, purgeErr := publish.PurgeJob(app.Name, string(app.UID), app.Labels[labelWorkspace],
-				app.Namespace, r.StaticStore, namespace, r.RegistryBuildPullSecret, "",
-				appIdentity(app).PurgePrefixes(app.Status.StaticPrefix)...)
-			done := false
-			if purgeErr == nil {
-				done, purgeErr = reconcileCleanupJob(ctx, cl, app, purgeJob, annotStaticPurgeComplete)
-			}
+			done, purgeErr := r.reconcileStaticPurge(ctx, app, namespace, cl, storeWriter)
 			pending = pending || !done
 			if purgeErr != nil {
 				errs = append(errs, fmt.Errorf("purge static content: %w", purgeErr))
@@ -10406,6 +10407,30 @@ func (r *AppReconciler) reclaimAppExternalArtifacts(ctx context.Context, app *ap
 		}
 	}
 	return pending, errors.Join(errs...)
+}
+
+// reconcileStaticPurge drives the purge of the App's files in the static-site
+// store, and reports whether it is done. The purge Job lists the store once,
+// so it is created only when storeWriter is "": an object stored after that
+// would outlive the site (w8-routine/m1003). A purge that already runs, or is
+// done, goes on.
+func (r *AppReconciler) reconcileStaticPurge(ctx context.Context, app *appv1alpha1.App, namespace string, cl client.Client, storeWriter string) (bool, error) {
+	job, err := publish.PurgeJob(app.Name, string(app.UID), app.Labels[labelWorkspace],
+		app.Namespace, r.StaticStore, namespace, r.RegistryBuildPullSecret, "",
+		appIdentity(app).PurgePrefixes(app.Status.StaticPrefix)...)
+	if err != nil {
+		return false, err
+	}
+	if storeWriter != "" && app.Annotations[annotStaticPurgeComplete] != string(app.UID) {
+		err := cl.Get(ctx, client.ObjectKeyFromObject(job), &batchv1.Job{})
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("read purge Job %s: %w", job.Name, err)
+		}
+	}
+	return reconcileCleanupJob(ctx, cl, app, job, annotStaticPurgeComplete)
 }
 
 // reclaimBuildCache deletes the App lifetime's S3 build caches (w9/m492) once

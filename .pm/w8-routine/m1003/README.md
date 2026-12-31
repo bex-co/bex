@@ -1,13 +1,13 @@
 # w8-routine · m1003 — A static site's images past the publish's five seconds get their smaller forms after the deploy is live
 
-**Worker:** worker8 **Goal:** every image of a site goes out smaller a few minutes after a deploy, however many it has, and no deploy takes longer for it. **Status:** todo
+**Worker:** worker8 **Goal:** every image of a site goes out smaller a few minutes after a deploy, however many it has, and no deploy takes longer for it. **Status:** todo (t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](t001.md) | ADR029 says how the images left over are named, made, bounded and found | 30m | — |
-| [t002](t002.md) | A deleted static site's purge starts once no Job that writes to the store is left | 45m | — |
+| [t002](done/t002.md) | A deleted static site's purge starts once no Job that writes to the store is left — **DONE** | 45m | — |
 | [t003](t003.md) | A publish says which images it did not reach | 1h | t001 |
 | [t004](t004.md) | One pod makes the forms left over, and decodes away from the store's credential | 1h30m | t003 |
 | [t005](t005.md) | The operator starts that pod once the revision is live, one per site, and only when images are left | 1h15m | t002, t004 |

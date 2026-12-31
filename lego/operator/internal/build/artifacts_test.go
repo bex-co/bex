@@ -109,6 +109,76 @@ func TestReclaimAppArtifactsListingProvesOnlyWhatItListed(t *testing.T) {
 	}
 }
 
+// StoreWriter names what could still store an object of a static site, and
+// says nothing could only on two lists that worked: the purge of a deleted
+// site starts on that proof (w8-routine/m1003).
+func TestReclaimAppArtifactsNamesWhatCanStillWriteToTheStaticStore(t *testing.T) {
+	identity := execution.ArtifactIdentity{Name: "hello", UID: "uid-current"}
+	job := func(name, component string, done batchv1.JobConditionType) *batchv1.Job {
+		j := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "build", Labels: identity.Labels(component)}}
+		if done != "" {
+			j.Status.Conditions = []batchv1.JobCondition{{Type: done, Status: corev1.ConditionTrue}}
+		}
+		return j
+	}
+	pod := func(name, component string, phase corev1.PodPhase) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "build", Labels: identity.Labels(component)}, Status: corev1.PodStatus{Phase: phase}}
+	}
+	foreign := pod("pub-other-1", "publish", corev1.PodRunning)
+	foreign.Labels = execution.ArtifactIdentity{Name: "hello", UID: "uid-other"}.Labels("publish")
+	for name, tc := range map[string]struct {
+		held []client.Object
+		want string
+	}{
+		"nothing":                         {nil, ""},
+		"another App's publish":           {[]client.Object{foreign}, ""},
+		"a build":                         {[]client.Object{job("build-1", "build", ""), pod("build-1-a", "build", corev1.PodRunning)}, ""},
+		"a publish with no pod yet":       {[]client.Object{job("pub-1", "publish", "")}, "Job pub-1"},
+		"a publish waiting for a node":    {[]client.Object{job("pub-1", "publish", ""), pod("pub-1-a", "publish", corev1.PodPending)}, "pod pub-1-a"},
+		"a running pod of a failed Job":   {[]client.Object{job("pub-1", "publish", batchv1.JobFailed), pod("pub-1-a", "publish", corev1.PodRunning)}, "pod pub-1-a"},
+		"a running pod without its Job":   {[]client.Object{pod("pub-1-a", "publish", corev1.PodRunning)}, "pod pub-1-a"},
+		"a publish between its two tries": {[]client.Object{job("pub-1", "publish", ""), pod("pub-1-a", "publish", corev1.PodFailed)}, "Job pub-1"},
+		"a publish that has ended":        {[]client.Object{job("pub-1", "publish", batchv1.JobComplete), pod("pub-1-a", "publish", corev1.PodSucceeded)}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, listing, err := ReclaimAppArtifacts(context.Background(), identity, "build", fakeClient(tc.held...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := listing.StoreWriter(); got != tc.want {
+				t.Fatalf("StoreWriter = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	for name, cl := range map[string]client.Client{"Jobs": jobListFails{fakeClient()}, "pods": podListFails{fakeClient()}} {
+		_, _, listing, err := ReclaimAppArtifacts(context.Background(), identity, "build", cl)
+		if err == nil || listing.StoreWriter() == "" {
+			t.Fatalf("a failed list of %s proved that nothing writes (err %v)", name, err)
+		}
+	}
+	if (Listing{}).StoreWriter() == "" {
+		t.Fatal("the zero Listing proved that nothing writes")
+	}
+}
+
+type jobListFails struct{ client.Client }
+
+func (c jobListFails) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*batchv1.JobList); ok {
+		return errors.New("jobs list refused")
+	}
+	return c.Client.List(ctx, list, opts...)
+}
+
+type podListFails struct{ client.Client }
+
+func (c podListFails) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*corev1.PodList); ok {
+		return errors.New("pods list refused")
+	}
+	return c.Client.List(ctx, list, opts...)
+}
+
 type secretListFails struct{ client.Client }
 
 func (c secretListFails) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
