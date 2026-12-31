@@ -185,3 +185,35 @@ func TestPendingPodWaitingForANewNode(t *testing.T) {
 		}
 	}
 }
+
+// A container the runtime cannot create (image pulled, cap-exceeded USER,
+// seccomp profile the node lacks) waits in CreateContainerError forever: it
+// never crash-loops and never pulls badly, so without its own case here the
+// deploy timed out as an unexplained health-check failure — the same gap
+// CreateContainerConfigError closed (w7/m79). Cron runs and one-off jobs
+// already end on this reason with the USER advice; a service's stall message
+// speaks it too, without passing the kubelet's node-local paths through.
+func TestStuckPodMessageCreateContainerError(t *testing.T) {
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-new", Namespace: "tea-a",
+		Labels: map[string]string{labelApp: "web"}},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app",
+			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{
+				Reason:  "CreateContainerError",
+				Message: "failed to create container task: exec: \"/var/lib/containerd/io.containerd.runtime.v2.task/k8s.io/web\": permission denied",
+			}}}}}}
+	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a"},
+		Spec: appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{labelApp: "web"}}}}
+	cl := fake.NewClientBuilder().WithObjects(pod).Build()
+	r := &AppReconciler{Client: cl}
+	reason, msg := r.stuckPodMessage(t.Context(), &appv1alpha1.App{}, dep, 8080)
+	if reason != "CreateContainerError" {
+		t.Fatalf("reason = %q, want CreateContainerError", reason)
+	}
+	if !strings.Contains(msg, "container could not be created") || !strings.Contains(msg, uncreatedContainerAdvice) {
+		t.Fatalf("message %q must name the failure and carry the advice", msg)
+	}
+	if strings.Contains(msg, "/var/lib/") {
+		t.Fatalf("message %q leaks the kubelet's node-local path", msg)
+	}
+}

@@ -797,7 +797,10 @@ const (
 	// image reference it cannot even parse, passed through the same way.
 	// ReasonCreateContainerConfigError is the kubelet's Waiting reason for a
 	// container whose Secret/ConfigMap reference cannot be resolved, passed
-	// through as the Ready reason. The operator writes all three; bex-api's
+	// through as the Ready reason. ReasonCreateContainerError is the kubelet's
+	// Waiting reason for a container the runtime could not create (the image
+	// was pulled; e.g. its USER does not exist in the image); the operator
+	// writes that one as the Ready reason too. The operator writes them all; bex-api's
 	// availability, stall and image-pull projections read them
 	// (lego/backend/internal/store/reconciler.go imagePullFailure,
 	// stallDiagnosis, concreteContainerFailure). They live here, the one
@@ -808,6 +811,7 @@ const (
 	ReasonImagePullBackOff           = "ImagePullBackOff"
 	ReasonInvalidImageName           = "InvalidImageName"
 	ReasonCreateContainerConfigError = "CreateContainerConfigError"
+	ReasonCreateContainerError       = "CreateContainerError"
 	// ReasonRolloutBlockedByQuota is the operator's Ready reason for a rollout
 	// whose surge pod a workspace ResourceQuota rejects, read back by bex-api's
 	// stall projection under the same spelling.

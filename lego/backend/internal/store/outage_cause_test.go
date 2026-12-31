@@ -88,6 +88,7 @@ func TestObservedOutageNamesItsCause(t *testing.T) {
 		{"a deploy's image cannot be pulled", crashedDeploy(appv1alpha1.ReasonImagePullBackOff, down, nil), true, EventReasonImagePullBackoff, nil, "", ""},
 		{"a deploy's image name is invalid", crashedDeploy(appv1alpha1.ReasonInvalidImageName, down, nil), true, EventReasonImagePullBackoff, nil, "", ""},
 		{"a deploy's configuration does not resolve", crashedDeploy(appv1alpha1.ReasonCreateContainerConfigError, down, nil), true, "", nil, "", ""},
+		{"a deploy's container cannot be created", crashedDeploy(appv1alpha1.ReasonCreateContainerError, down, nil), true, "", nil, "", ""},
 		{"the health check fails while a deploy builds", building, true, EventReasonReadinessFailed, nil, "", "HTTP health check failed with status code 503"},
 
 		{"a crash whose exit is not recorded", crashedDeploy(crash, down, nil), true, "", nil, "", ""},

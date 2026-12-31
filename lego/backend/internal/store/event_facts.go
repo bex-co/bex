@@ -675,7 +675,8 @@ type ObservedServiceState struct {
 	ReasonCode           string
 	// ConcreteFailure marks an unhealthy conclusion backed by a concrete
 	// container failure (concreteContainerFailure: CrashLoopBackOff,
-	// ImagePullBackOff, CreateContainerConfigError) rather than an instance
+	// ImagePullBackOff, CreateContainerConfigError, CreateContainerError)
+	// rather than an instance
 	// that is still starting. Only a concrete failure is an availability
 	// conclusion while a service comes up from Hibernated (heldAvailability).
 	ConcreteFailure bool

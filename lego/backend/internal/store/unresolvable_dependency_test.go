@@ -70,6 +70,31 @@ func TestFailureReasonCarriesTheUnresolvableDependency(t *testing.T) {
 	}
 }
 
+// TestFailureReasonCarriesTheUncreatableContainer is the CreateContainerError
+// sibling of w7/m79: the runtime cannot create the container, the pod waits
+// in that reason until the rollout budget expires, and the deploy must close
+// with the operator's diagnosis — never the generic health-gate line pointing
+// at logs that were never written.
+func TestFailureReasonCarriesTheUncreatableContainer(t *testing.T) {
+	const msg = "The image was pulled, but its container could not be created. " +
+		"If the image sets a USER, check that the image has that user."
+	app := readyCondition(appv1alpha1.ReasonCreateContainerError, msg, 7)
+
+	reason, code := failureReasonFor(&app, DeployUpdateFailed)
+	if reason != msg {
+		t.Errorf("failure_reason = %q\nwant the operator's diagnosis", reason)
+	}
+	if strings.Contains(reason, "health-gate window") {
+		t.Error("the deploy still closes with the generic timeout line — the diagnosis was discarded")
+	}
+	if code != "" {
+		t.Errorf("reason code = %q, want empty", code)
+	}
+	if !stallDiagnosis(appv1alpha1.ReasonCreateContainerError) {
+		t.Error("the in-flight stall projection must surface CreateContainerError")
+	}
+}
+
 // TestFailureReasonStillFallsBackWhenNothingWasDiagnosed pins the other half:
 // a deploy that times out with no concrete diagnosis must keep its honest
 // generic line rather than inventing a cause.
@@ -88,7 +113,7 @@ func TestFailureReasonStillFallsBackWhenNothingWasDiagnosed(t *testing.T) {
 // the whole health-gate window; too wide and every ordinary rollout reports a
 // failure, which trains users to ignore the signal.
 func TestConcreteContainerFailureClassification(t *testing.T) {
-	for _, reason := range []string{"ImagePullBackOff", "CrashLoopBackOff", "CreateContainerConfigError"} {
+	for _, reason := range []string{"ImagePullBackOff", "CrashLoopBackOff", "CreateContainerConfigError", "CreateContainerError"} {
 		if !concreteContainerFailure(reason) {
 			t.Errorf("%s must count as a concrete container failure — the pod will never start", reason)
 		}

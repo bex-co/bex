@@ -8215,6 +8215,17 @@ func (r *AppReconciler) stuckPodMessage(ctx context.Context, app *appv1alpha1.Ap
 					"container configuration cannot be resolved: " + w.Message +
 						" — a referenced Secret or ConfigMap must exist in this service's own namespace and carry the referenced key. " +
 						"A linked Postgres or Key Value provides its Secret once the instance is provisioned."
+			case createContainerError:
+				// The image was pulled but the runtime cannot create the
+				// container (its USER is not in the image, or the node lacks
+				// the seccomp profile the image needs): the kubelet retries
+				// on this pod for as long as it lives, so the container never
+				// starts, crash-loops or pulls badly — the same no-signal gap
+				// as CreateContainerConfigError above, and what cron runs and
+				// one-off jobs already end on. The kubelet's text can name
+				// the node's own paths, so it stays out of the message.
+				return appv1alpha1.ReasonCreateContainerError,
+					"The image was pulled, but its container could not be created. " + uncreatedContainerAdvice + "."
 			}
 		}
 	}

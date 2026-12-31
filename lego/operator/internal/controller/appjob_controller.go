@@ -78,11 +78,12 @@ const (
 
 // createContainerError is the kubelet's Waiting reason for a container the
 // runtime could not create, for example one whose image sets a USER that the
-// image does not have.
-const createContainerError = "CreateContainerError"
+// image does not have. It aliases the canonical key in lego/types
+// (v1alpha1), which the backend also reads.
+const createContainerError = appv1alpha1.ReasonCreateContainerError
 
 // uncreatedContainerAdvice is what the user can check when a one-off job or a
-// cron run ends on createContainerError.
+// cron run ends on createContainerError, or a service's rollout stalls on it.
 const uncreatedContainerAdvice = "If the image sets a USER, check that the image has that user"
 
 // AppJobReconciler reconciles AppJob objects.
