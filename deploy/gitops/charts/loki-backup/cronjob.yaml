@@ -35,11 +35,6 @@ metadata:
   namespace: monitoring
 spec:
   schedule: "20 */2 * * *"
-  # Until loki-backup-s3 exists no run can succeed, and BackupCronJobStale would
-  # page every day for it; it passes over a suspended CronJob. Once the Secret
-  # is there, run it by hand (kubectl create job --from=cronjob/loki-backup),
-  # and remove this line when that has succeeded.
-  suspend: true
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   failedJobsHistoryLimit: 3

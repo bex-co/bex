@@ -79,7 +79,7 @@ Loki runs **single-binary on a filesystem PVC** (no object store) — the same p
 The volume was the only copy: the 2026-12-18 rebuild started Loki empty, and ten days later a Pro workspace still lacked 4 of its 14 days and a Scale one 20 of its 30. Since 2026-12-28 the CronJob `monitoring/loki-backup` copies the store's files to object storage every 2 hours, encrypted, and `scripts/ops/restore-loki.sh` puts them into a new cluster's Loki ([ADR031 § Log store](ADR031-platform-data-backup.md#log-store-restore)).
 
 - **What a rebuild now costs:** the lines of the last four and a half hours at most. That is 2 hours between runs, 2 that Loki may keep a chunk in memory, and the 15 minutes its index takes to reach the store.
-- **It runs once its credential exists.** The CronJob is suspended until the user has minted its writer with Wasabi's root key ([ADR031 § One-time setup](ADR031-platform-data-backup.md#log-store)). Until then a rebuild still costs everything.
+- **It runs on production since 2026-12-30,** when its writer was minted ([ADR031 § One-time setup](ADR031-platform-data-backup.md#log-store)). The first run copied the whole store: 70,273 files in 291 objects, 1.00 GB, in 9 minutes 17 seconds.
 - **What it copies,** measured on production 10.8 days after the rebuild, 2026-12-28:
 
   |  |  |
@@ -521,7 +521,7 @@ Production Prometheus kept three days (`retention: 3d`), which cannot hold a mea
 
 **Production verification, 2026-12-08.** Prometheus reported 25.2 days of history on the 40Gi volume, the 30-day limit and a healthy, inactive fill alert. REST, GraphQL, and MCP returned the same 7-day Hobby window and the same 14 days requested on Scale. The dashboard applied the plan bounds to presets and custom starts and displayed the full 14-day Scale chart. The complete stored horizon and a restart measurement are scheduled under w7/097.
 
-**The 2026-12-18 rebuild restarted the horizon (read 2026-12-27).** The incident rebuild started Prometheus on a new volume, so its oldest sample is from 2026-12-18T07:57:57Z. On 2026-12-27 it held 9.1 days: Hobby's 7 in full, 9.1 of Pro's 14 and of Scale's 30. The full 30 days are stored from 2027-01-17T07:58Z, and [w7/097](../.pm/w7/blocked/097.md) measures them then. The platform backup policy ([ADR031](ADR031-platform-data-backup.md)) does not cover the metrics store; [w7/m1096](../.pm/w7/blocked/m1096/README.md) takes that up. Capacity that day:
+**The 2026-12-18 rebuild restarted the horizon (read 2026-12-27).** The incident rebuild started Prometheus on a new volume, so its oldest sample is from 2026-12-18T07:57:57Z. On 2026-12-27 it held 9.1 days: Hobby's 7 in full, 9.1 of Pro's 14 and of Scale's 30. The full 30 days are stored from 2027-01-17T07:58Z, and [w7/097](../.pm/w7/blocked/097.md) measures them then. The platform backup policy ([ADR031](ADR031-platform-data-backup.md)) does not cover the metrics store; [w7/m1096](../.pm/w7/m1096/README.md) takes that up. Capacity that day:
 
 - **Growth is below the sizing.** Blocks averaged 0.365 GB a day over the 9 days, against the 0.47 GB a day the volume was sized on. That was 0.46 to 0.49 GB a day until 2026-12-23, then 0.21 to 0.27 once w27/m1135 and w27/009 cut the stored series to 81,535 head series and 1,953 samples a second. At that rate 30 days are about 8 GB: a quarter of the 30 GB cap.
 - **The volume is 8.7% full.** 3.65 GB is used of 42 GB, and `MetricsStoreVolumeFillingUp` is healthy and inactive.
