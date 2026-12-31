@@ -538,10 +538,15 @@ type Base struct {
 	// refused reads (w3/158); nil disables hints (store-off mode).
 	CanSeeOrgWorkspace func(ctx context.Context, subject, workspaceID string) (bool, error)
 	// QueuedRole answers whether OpenFGA is still owed subject's role in
-	// workspaceID, and the role their membership has. The Admin's relations ask
-	// it (queuedrole.go). nil => the store-off mode, where no role is queued,
-	// and the SSH and S3 gateways, which decide none of those relations.
+	// workspaceID, and the role their membership has. Every relation that some
+	// role lacks asks it (queuedrole.go). nil => nothing is asked: the store-off
+	// mode, where no role is queued, or a program whose database login does not
+	// read the queue (internal/dbrole).
 	QueuedRole func(ctx context.Context, workspaceID, subject string) (role string, queued bool, err error)
+	// AnyRoleQueued answers from memory whether any role is queued
+	// (GlanceAtRoleQueue), so that a cached decision reads the member's row
+	// only then. nil => it always reads it.
+	AnyRoleQueued func(ctx context.Context) (bool, error)
 	// Audit records write-verb authorization decisions (w4/m10); nil => audit.go's
 	// NoopAuditSink, the store-off degrade every other store-backed feature uses.
 	Audit AuditSink
@@ -1305,6 +1310,11 @@ func (b *Base) checkAuthzFor(ctx context.Context, relation, object string) error
 // ErrAuthzUnavailable — never a pass-through, so the three surfaces stay
 // authorization-identical.
 func (b *Base) checkAuthz(ctx context.Context, relation, object string) error {
+	return b.decide(ctx, relation, object, false)
+}
+
+// decide is checkAuthz, and checkAuthzFresh when fresh.
+func (b *Base) decide(ctx context.Context, relation, object string, fresh bool) error {
 	if object == WorkspaceObject("") {
 		return fmt.Errorf("%w: workspace id is required", ErrBadRequest)
 	}
@@ -1321,11 +1331,11 @@ func (b *Base) checkAuthz(ctx context.Context, relation, object string) error {
 	if !validFGAObject(object) {
 		return ErrForbidden // an id OpenFGA cannot hold names nothing the caller may touch (w4/481)
 	}
-	if err := b.holds(ctx, id.Subject, "your", relation, object, b.Authz.Check); err != nil {
+	if err := b.holds(ctx, id.Subject, "your", relation, object, fresh); err != nil {
 		return err
 	}
 	// An API key is never allowed what its creator is not (keyrole.go).
-	return b.keyCeiling(ctx, id, relation, object, b.Authz.Check)
+	return b.keyCeiling(ctx, id, relation, object, fresh)
 }
 
 // authzUnavailable is the refusal of an OpenFGA check that could not be made.
@@ -1345,34 +1355,11 @@ func checkUnavailable(ctx context.Context, checked string, err error) error {
 }
 
 // checkAuthzFresh is checkAuthz that bypasses the positive-check cache when the
-// wired checker supports it (FreshChecker); otherwise it degrades to the cached
-// checkAuthz (an uncached checker is already authoritative). Same fail-closed
-// contract: nil checker allows, no identity (but for a Blueprint's own sync) or
-// a negative check is ErrForbidden, an unreachable checker is
-// ErrAuthzUnavailable.
+// wired checker supports it (FreshChecker; one without a cache is already
+// authoritative), for the caller and for an API key's creator alike. Same
+// fail-closed contract.
 func (b *Base) checkAuthzFresh(ctx context.Context, relation, object string) error {
-	if object == WorkspaceObject("") {
-		return fmt.Errorf("%w: workspace id is required", ErrBadRequest)
-	}
-	if err := checkCapability(ctx, relation); err != nil {
-		return err
-	}
-	fresh, ok := b.Authz.(FreshChecker)
-	if !ok {
-		return b.checkAuthz(ctx, relation, object)
-	}
-	id, ok := IdentityFrom(ctx)
-	if !ok {
-		return admitBlueprintSync(ctx, relation, object)
-	}
-	if !validFGAObject(object) {
-		return ErrForbidden // as checkAuthz: every freshRelations gate decides here (w4/518)
-	}
-	if err := b.holds(ctx, id.Subject, "your", relation, object, fresh.CheckFresh); err != nil {
-		return err
-	}
-	// The creator is re-checked as uncached as the key was (keyrole.go).
-	return b.keyCeiling(ctx, id, relation, object, fresh.CheckFresh)
+	return b.decide(ctx, relation, object, true)
 }
 
 // AuthorizeFreshOn re-checks relation against a specific object with an

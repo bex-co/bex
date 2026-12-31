@@ -26,6 +26,10 @@ GRANT SELECT ON ssh_keys TO __ROLE__;
 GRANT SELECT ON tenants TO __ROLE__;
 GRANT SELECT ON tenant_members TO __ROLE__;
 
+-- Whether OpenFGA is still owed a member's role (core.Base.QueuedRole): whose,
+-- and nothing else of the queue. The role itself is the membership's, above.
+GRANT SELECT (tenant_id, subject) ON membership_role_reconciliations TO __ROLE__;
+
 -- Its OWN session-audit rows: StartSSHSession INSERTs, EndSSHSession UPDATEs
 -- (whose WHERE also needs SELECT on this one table).
 GRANT SELECT, INSERT, UPDATE ON ssh_sessions TO __ROLE__;

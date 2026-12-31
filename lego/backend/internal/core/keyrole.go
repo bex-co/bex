@@ -74,17 +74,13 @@ var unattributedKeyRelations = map[string]bool{
 	RelCanViewBilling:   true,
 }
 
-// checkFunc is one OpenFGA decision for an explicit subject: the cached
-// Checker.Check or the uncached FreshChecker.CheckFresh.
-type checkFunc func(ctx context.Context, subject, relation, object string) (bool, error)
-
-// keyCeiling is the request-time half of the rule above, called by checkAuthz
-// and checkAuthzFresh after the caller's own positive decision, with the same
-// check function that decision used. A stream a key opened is held to it as the
-// key's own requests are, through StreamKeyCreators, because its identity names
-// the key only by its Subject (Identity.MayBeAPIKey). Anything that is not an
-// API key, or a deployment without the lookup, passes untouched.
-func (b *Base) keyCeiling(ctx context.Context, id Identity, relation, object string, check checkFunc) error {
+// keyCeiling is the request-time half of the rule above, called by decide after
+// the caller's own positive decision and as fresh as that one. A stream a key
+// opened is held to it as the key's own requests are, through
+// StreamKeyCreators, because its identity names the key only by its Subject
+// (Identity.MayBeAPIKey). Anything that is not an API key, or a deployment
+// without the lookup, passes untouched.
+func (b *Base) keyCeiling(ctx context.Context, id Identity, relation, object string, fresh bool) error {
 	keys, stream := b.KeyCreators, id.MayBeAPIKey()
 	if stream {
 		keys = b.StreamKeyCreators
@@ -115,7 +111,7 @@ func (b *Base) keyCeiling(ctx context.Context, id Identity, relation, object str
 			}
 			return nil
 		}
-		if err := b.holds(ctx, creator, "the key creator's", relation, object, check); err != nil {
+		if err := b.holds(ctx, creator, "the key creator's", relation, object, fresh); err != nil {
 			return err
 		}
 		clientID = creator
@@ -288,13 +284,14 @@ func (b *Base) AuthorizeExportClass(ctx context.Context) error {
 // check that could not answer is ErrAuthzUnavailable. The caller decides what
 // a nil checker means before asking.
 func (b *Base) HoldsFresh(ctx context.Context, relation, object string) (bool, error) {
-	err := b.checkAuthzFresh(ctx, relation, object)
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, ErrAuthzUnavailable):
+	return held(b.checkAuthzFresh(ctx, relation, object))
+}
+
+// held is a decision as a yes or a no: a refusal is a no, and a check that
+// could not answer stays an error.
+func held(err error) (bool, error) {
+	if errors.Is(err, ErrAuthzUnavailable) {
 		return false, err
-	default:
-		return false, nil
 	}
+	return err == nil, nil
 }

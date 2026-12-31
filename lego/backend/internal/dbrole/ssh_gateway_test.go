@@ -93,6 +93,20 @@ func TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest(t *testing.T) {
 		t.Errorf("APIKeyCreator under scoped role = %v, %v, want no key", isKey, err)
 	}
 
+	// Whether OpenFGA is still owed a member's role (core.Base.QueuedRole). The
+	// gateway reads whose role it is, and nothing else of the queue.
+	if _, queued, err := st.QueuedRole(ctx, "tea-none", "user-none"); err != nil || queued {
+		t.Errorf("QueuedRole under scoped role = %v, %v, want none queued", queued, err)
+	}
+	for _, stmt := range []string{
+		`SELECT last_error FROM membership_role_reconciliations LIMIT 1`,
+		`DELETE FROM membership_role_reconciliations`,
+	} {
+		if _, err := scoped.Exec(ctx, stmt); !permDenied(err) {
+			t.Errorf("%q was NOT denied for the gateway role (err=%v)", stmt, err)
+		}
+	}
+
 	// StartSSHSession (INSERT ssh_sessions) + EndSSHSession (SELECT+UPDATE).
 	sess := store.SSHSessionAudit{
 		ID: "sess-m56", Subject: "user:test", WorkspaceID: "tea-test",

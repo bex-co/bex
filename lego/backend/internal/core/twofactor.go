@@ -465,22 +465,30 @@ func (b *Base) requireTwoFactor(ctx context.Context, object string) error {
 		}
 		return nil
 	}
-	workspaceID, isWorkspace := strings.CutPrefix(object, WorkspaceObjectPrefix)
-	if !isWorkspace {
-		resolver, ok := b.TwoFactor.(TwoFactorObjectResolver)
-		if !ok {
-			return nil
-		}
-		var err error
-		if workspaceID, err = resolver.ObjectWorkspace(ctx, object); err != nil {
-			log.Printf("core: two-factor object resolution unavailable: %v", err)
-			return ErrAuthzUnavailable
-		}
-	}
-	if workspaceID == "" {
-		return nil
+	workspaceID, err := b.objectWorkspace(ctx, object)
+	if err != nil || workspaceID == "" {
+		return err
 	}
 	return b.TwoFactor.Check(ctx, workspaceID, id)
+}
+
+// objectWorkspace is the workspace an authorization object belongs to: the one
+// it names, or the one the gate resolves it to (TwoFactorObjectResolver). ""
+// when it is in none, or when no gate can say.
+func (b *Base) objectWorkspace(ctx context.Context, object string) (string, error) {
+	if workspaceID, isWorkspace := strings.CutPrefix(object, WorkspaceObjectPrefix); isWorkspace {
+		return workspaceID, nil
+	}
+	resolver, ok := b.TwoFactor.(TwoFactorObjectResolver)
+	if !ok {
+		return "", nil
+	}
+	workspaceID, err := resolver.ObjectWorkspace(ctx, object)
+	if err != nil {
+		log.Printf("core: workspace of an authorization object unavailable: %v", err)
+		return "", ErrAuthzUnavailable
+	}
+	return workspaceID, nil
 }
 
 // CheckTwoFactor asks the gate whether the caller may read workspaceID's own

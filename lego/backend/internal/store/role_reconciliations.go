@@ -92,6 +92,13 @@ func (s *PGStore) QueuedRole(ctx context.Context, tenantID, subject string) (rol
 	return role, err == nil, err
 }
 
+// AnyRoleQueued reports whether OpenFGA is still owed any member's role
+// (core.Base.AnyRoleQueued).
+func (s *PGStore) AnyRoleQueued(ctx context.Context) (queued bool, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM membership_role_reconciliations)`).Scan(&queued)
+	return queued, err
+}
+
 // MembershipRole returns the role subject's membership in tenantID has, "" when
 // they have none, and whether OpenFGA is still owed it. The transaction that
 // writes the role queues it, under the workspace's lock, so while the caller

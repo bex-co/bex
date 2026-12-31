@@ -1760,13 +1760,15 @@ func wireNewServerMemberWorkspaces(base *core.Base, d Deps) {
 		}
 		if queue, ok := d.WorkspaceStore.(roleQueue); ok {
 			base.QueuedRole = queue.QueuedRole
+			base.AnyRoleQueued = core.GlanceAtRoleQueue(queue.AnyRoleQueued)
 		}
 	}
 }
 
-// roleQueue answers core.Base.QueuedRole.
+// roleQueue answers core.Base.QueuedRole and AnyRoleQueued.
 type roleQueue interface {
 	QueuedRole(ctx context.Context, tenantID, subject string) (role string, queued bool, err error)
+	AnyRoleQueued(ctx context.Context) (bool, error)
 }
 
 // A store that stopped matching would leave the question unasked.

@@ -127,7 +127,7 @@ func newDeleteRace(t *testing.T) *deleteRace {
 	r.binder = &hookedBinder{Service: tenancy.NewTenantService(r.st, r.fga)}
 	base := &core.Base{Client: fakeClient(), Namespace: "default", Authz: checker, Workspace: r.binder.Service, KeyCreators: r.keys}
 	r.srv = NewServer(base, Deps{
-		Store: r.st, WorkspaceStore: r.st, MembersStore: r.st,
+		Store: r.st, WorkspaceStore: r.st, MembersStore: r.st, EventStore: r.st, SSHKeysStore: r.st,
 		WorkspaceGranter: checker.(workspaces.WorkspaceGranter), WorkspaceRevoker: r.fga,
 		MembersGranter: r.fga, MembersRevoker: r.fga,
 		APIKeys: r.keys, KeyBinder: r.binder, Secrets: newMemSecretStore(),

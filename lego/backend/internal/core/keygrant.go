@@ -853,20 +853,7 @@ func (b *Base) SubjectHoldsFresh(ctx context.Context, subject, relation, object 
 	if subject == "" || !validFGAObject(object) {
 		return false, nil
 	}
-	allowed, err := b.uncachedCheck()(ctx, "user:"+subject, relation, object)
-	if err != nil {
-		return false, authzUnavailable(ctx, err)
-	}
-	return allowed, nil
-}
-
-// uncachedCheck is the checker's authoritative decision: CheckFresh when it
-// offers one, else its Check.
-func (b *Base) uncachedCheck() checkFunc {
-	if fresh, ok := b.Authz.(FreshChecker); ok {
-		return fresh.CheckFresh
-	}
-	return b.Authz.Check
+	return held(b.holds(ctx, subject, "your", relation, object, true))
 }
 
 // KeyGrantCap answers which levels one person may grant a key in one

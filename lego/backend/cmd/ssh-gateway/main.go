@@ -186,12 +186,14 @@ func newInternalAPIURLs(base string) internalAPIURLs {
 }
 
 // newBase builds the authorization kernel every transport shares, all but its
-// two-factor gate. A stream an API key opened is held to its creator's role
-// from the same store the gateway resolves workspaces from.
+// two-factor gate. A stream an API key opened is held to its creator's role,
+// and everyone to a role that OpenFGA has not taken yet, from the same store
+// the gateway resolves workspaces from.
 func newBase(cl client.Client, checker core.Checker, st *store.PGStore) *core.Base {
 	return &core.Base{
 		Client: cl, Namespace: env.Or("BEX_API_NAMESPACE", "default"),
 		Authz: checker, Audit: st, Workspace: tenancy.NewTenantService(st, nil), StreamKeyCreators: st,
+		QueuedRole: st.QueuedRole,
 	}
 }
 

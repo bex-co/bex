@@ -206,15 +206,16 @@ func wantTwoFactorRefusal(t *testing.T, door string, err error) {
 	}
 }
 
-func TestEveryGatewayDoorRefusesAnUnenrolledMemberAndAdmitsAnEnrolledOne(t *testing.T) {
-	f := newGatewayFixture(t)
+// doors opens each door of the gateway that asks core.Base, in the enforcing
+// workspace, as the subject it is given.
+func (f *gatewayFixture) doors() map[string]func(subject string) error {
 	appResolver := &apps.Service{Base: f.base}
 	agentResolver := &agentsessions.SSHResolver{Base: f.base, Store: f.sessions}
 	attach := &agentsessions.AttachRevalidator{Base: f.base, Store: f.sessions}
 	exec := &sshgateway.ExecRevalidator{Base: f.base}
 	files := &sandboxfilegateway.ExecRevalidator{Base: f.base}
 
-	doors := map[string]func(subject string) error{
+	return map[string]func(subject string) error{
 		// Native SSH key login to a service, and the web shell's redemption of
 		// its ticket, resolve the same way with their own identity method.
 		"native ssh to a service": func(subject string) error {
@@ -245,6 +246,11 @@ func TestEveryGatewayDoorRefusesAnUnenrolledMemberAndAdmitsAnEnrolledOne(t *test
 			return files.RevalidateFiles(context.Background(), sandboxfilesticket.Claims{Subject: subject, Workspace: twoFactorOn})
 		},
 	}
+}
+
+func TestEveryGatewayDoorRefusesAnUnenrolledMemberAndAdmitsAnEnrolledOne(t *testing.T) {
+	f := newGatewayFixture(t)
+	doors := f.doors()
 	for door, open := range doors {
 		t.Run(door, func(t *testing.T) {
 			wantTwoFactorRefusal(t, door, open("unenrolled"))
@@ -270,6 +276,7 @@ func TestEveryGatewayDoorRefusesAnUnenrolledMemberAndAdmitsAnEnrolledOne(t *test
 	// The platform's own system ticket subject is never a member: the revalidator
 	// exempts it before any check, and a subject that is not a Kratos identity is
 	// exempt in the gate, so neither is refused.
+	exec := &sshgateway.ExecRevalidator{Base: f.base}
 	if err := exec.RevalidateExec(context.Background(), sandboxexec.Claims{Subject: sandboxexec.SystemSubject, Workspace: twoFactorOn}); err != nil {
 		t.Fatalf("system exec ticket = %v", err)
 	}
