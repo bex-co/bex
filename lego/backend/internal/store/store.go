@@ -1436,15 +1436,19 @@ var ErrRoleUnsettled = errors.New("the creator's workspace role change is still 
 // role it seated. The creator must be a person in the workspace, at any of the
 // five member roles, since every member mints keys as on Render (w9/m514):
 // anyone else is ErrNotFound. A creator whose own role intent is still queued
-// is ErrRoleUnsettled.
+// is ErrRoleUnsettled, and a workspace that is being deleted ErrWorkspaceDeleting.
 //
 // The mint calls it under the workspace advisory lock UpdateMemberRole also
 // takes (core.TenantAdvisoryLocker), so a role change and a mint in one workspace
 // never interleave: either the key is seated at the new role, or the change
-// re-seats the key it finds bound (enqueueRoleReconciliation).
+// re-seats the key it finds bound (enqueueRoleReconciliation). So it is with a
+// delete of the workspace (StartTenantDelete), which revokes the keys it finds.
 func (s *PGStore) BindClientForCreator(ctx context.Context, clientID, tenantID, creator string) (string, error) {
 	var role string
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if err := refuseDeletingTenant(ctx, tx, tenantID); err != nil {
+			return err
+		}
 		err := tx.QueryRow(ctx, `
 			SELECT role FROM tenant_members
 			WHERE tenant_id = $1 AND subject = $2 AND kind = 'user'

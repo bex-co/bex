@@ -21,6 +21,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,7 +83,7 @@ func TestOperatorDelete_TearsDownBehindTheControlPlaneBearer(t *testing.T) {
 	if _, err := st.GetTenant(context.Background(), w.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("row not deleted: %v", err)
 	}
-	if len(rev.revoked) != 1 || rev.revoked[0] != w.ID+"/user:m35-bootstrap-1/admin" || len(purge.purged) != 1 || kicks != 1 {
+	if !slices.Equal(rev.revoked, everyRoleOf(w.ID, "m35-bootstrap-1")) || len(purge.purged) != 1 || kicks != 1 {
 		t.Fatalf("teardown: revoked %v, purged %v, kicks %d; want Delete's", rev.revoked, purge.purged, kicks)
 	}
 	if got := postOperatorDelete(h, "cp-token", confirmed); got != http.StatusNotFound {

@@ -499,6 +499,36 @@ func (p *failOncePurger) PurgeWorkspace(context.Context, string) error {
 	return nil
 }
 
+// A delete that settled and then found the workspace locked ends nothing: the
+// workspace goes on, and the same delete later charges only what is new.
+func TestDeleteOfALockedWorkspaceChargesOnlyNewUsageWhenRepeated(t *testing.T) {
+	f := newSettleFixture(t)
+	ctx := context.Background()
+	f.svc.Store = &busyOnce{WorkspaceStore: f.pg, err: core.NewUnavailableError(store.WorkspaceBusyCode, "busy", nil)}
+	teardown := AccountTeardown{Service: f.svc}
+	if err := teardown.Delete(ctx, f.tenant.ID); !errors.Is(err, core.ErrUnavailable) {
+		t.Fatalf("the delete of a locked workspace = %v, want a 503", err)
+	}
+	started, err := f.pg.TenantDeleteStarted(ctx, f.tenant.ID)
+	if err != nil || started || f.stripe.canceled || f.stripe.retired || f.stripe.charged != 300 {
+		t.Fatalf("after the 503: started %v (%v), canceled %v, retired %v, charged %d; want only the 300 cents due",
+			started, err, f.stripe.canceled, f.stripe.retired, f.stripe.charged)
+	}
+	if err := f.pg.UpsertUsageHourly(ctx, store.HourlyRow{WorkspaceID: f.tenant.ID, ServiceID: "ags-settle-2", Kind: store.UsageKindAgentModelCostMicroUSD, Tier: "model",
+		ResourceKind: store.ResourceKindAgentSession, WindowStart: time.Now().UTC().Truncate(time.Hour), Quantity: 1_000_000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := teardown.Delete(ctx, f.tenant.ID); err != nil {
+		t.Fatalf("the same delete again: %v", err)
+	}
+	if f.stripe.charged != 400 || !f.stripe.canceled {
+		t.Fatalf("charged %d cents in all, canceled %v; want 400 and the contract ended", f.stripe.charged, f.stripe.canceled)
+	}
+	if _, err := f.pg.GetTenant(ctx, f.tenant.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the workspace after the second delete: %v, want gone", err)
+	}
+}
+
 // A retry after the Stripe purger already ran (the Subscription is cancelled
 // and the Customer retired) settles nothing and the deletion proceeds; so
 // does a Customer carrying the bex_deleted_at marker with a Subscription

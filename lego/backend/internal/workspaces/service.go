@@ -1993,7 +1993,7 @@ func DeleteConfirmation(name string) string { return "sudo delete workspace " + 
 
 // Delete tears a workspace down, in an order chosen so a transient failure is
 // recoverable: it marks the delete started, revokes each member's OpenFGA
-// tuple, runs the pre-cascade purgers (the API keys bound there, OpenBao
+// tuples, runs the pre-cascade purgers (the API keys bound there, OpenBao
 // secrets, env groups, managed Databases/KeyValues, OpenSandbox sandboxes, the
 // Stripe subscription) while the tenant row still exists, deletes the tenant
 // row (the FK cascade drops its apps, domains, memberships, sandbox
@@ -2117,8 +2117,8 @@ func (s *Service) deleteWorkspace(ctx context.Context, id string) error {
 	}
 	// Revoke authz tuples before dropping the rows: the tenant_members rows name
 	// exactly the subjects to revoke, and reading them after the cascade would be
-	// too late. Every m1 membership is admin (create is the only writer); the
-	// member's role is carried through so w4/m12's future roles revoke cleanly.
+	// too late. Every role, not only the row's: a change OpenFGA has not taken
+	// yet can have left another, and one that is not there is no error.
 	if s.Revoker != nil {
 		members, err := s.Store.ListTenantMembers(ctx, id)
 		if err != nil {
@@ -2126,8 +2126,10 @@ func (s *Service) deleteWorkspace(ctx context.Context, id string) error {
 		}
 		inv, _ := s.Workspace.(TenantResolutionInvalidator)
 		for _, m := range members {
-			if err := s.Revoker.RevokeWorkspaceMember(ctx, id, "user:"+m.Subject, m.Role); err != nil {
-				return fmt.Errorf("revoke %s from workspace %s: %w", m.Subject, id, err)
+			for _, role := range memberRoles {
+				if err := s.Revoker.RevokeWorkspaceMember(ctx, id, "user:"+m.Subject, role); err != nil {
+					return fmt.Errorf("revoke %s from workspace %s: %w", m.Subject, id, err)
+				}
 			}
 			if inv != nil {
 				inv.InvalidateTenant(m.Subject)

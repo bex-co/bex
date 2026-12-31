@@ -253,7 +253,8 @@ func (t *Service) EnsureTenant(ctx context.Context, identityID, email string) (s
 	tenant, err := t.personalTenant(ctx, identityID)
 	if errors.Is(err, errOwnerBindingEnded) {
 		// The binding ended while this request granted admin; the grant is taken
-		// back, and this resolves (or mints) the caller's new personal workspace.
+		// back, and this resolves (or mints) the caller's new personal workspace,
+		// or the one being deleted, which grants nothing (ensureGranted).
 		tenant, err = t.personalTenant(ctx, identityID)
 	}
 	if err != nil {
@@ -295,7 +296,8 @@ func (t *Service) servedThroughFault(identityID string, tenant store.Tenant, err
 }
 
 // errOwnerBindingEnded reports that the caller's personal-workspace binding
-// ended between its read and the admin grant that followed.
+// ended, or a delete of that workspace started, between its read and the admin
+// grant that followed.
 var errOwnerBindingEnded = errors.New("personal workspace binding ended during onboarding")
 
 // personalTenant resolves (or mints) the caller's personal workspace and makes
@@ -310,6 +312,10 @@ var errOwnerBindingEnded = errors.New("personal workspace binding ended during o
 // The remover covers the other order (a grant that lands before its commit) by
 // revoking the admin tuple again after it commits (members.endMembership; a
 // demotion already revokes after its commit).
+//
+// A delete of the workspace marks its start and then revokes everyone, so a
+// grant that lands after that revoke finds the mark here and is taken back in
+// the same way.
 //
 // The revoke cannot tell a creator removed or demoted from one demoted and then
 // promoted back to admin in the same instant; that member is left with no
@@ -338,11 +344,16 @@ func (t *Service) personalTenant(ctx context.Context, identityID string) (store.
 		return tenant, StepFailed(StepGrant, DepAuthz, err)
 	}
 	again, err := t.store.TenantForOwner(ctx, identityID)
-	switch {
-	case err == nil && again.ID == tenant.ID:
-		return tenant, nil
-	case err != nil && !errors.Is(err, store.ErrNotFound):
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return store.Tenant{}, StepFailed(StepReread, DepStore, err)
+	}
+	bound := err == nil && again.ID == tenant.ID
+	deleting, err := t.deleteStarted(ctx, tenant.ID)
+	if err != nil {
+		return store.Tenant{}, StepFailed(StepReread, DepStore, err)
+	}
+	if bound && !deleting {
+		return tenant, nil
 	}
 	if err := t.granter.RevokeWorkspaceMember(ctx, tenant.ID, "user:"+identityID, "admin"); err != nil {
 		return store.Tenant{}, StepFailed(StepRevoke, DepAuthz, err)
@@ -381,19 +392,23 @@ func (t *Service) ensureGranted(ctx context.Context, tenantID, identityID string
 	// resource or mints a key while its teardown runs, and the owner's next
 	// request would otherwise hand it straight back. They still resolve to the
 	// workspace, and retry the delete as its recorded admin.
-	if deletes, ok := t.store.(tenantDeleteReader); ok {
-		started, err := deletes.TenantDeleteStarted(ctx, tenantID)
-		if err != nil {
-			return false, err
-		}
-		if started {
-			return false, nil
-		}
+	if started, err := t.deleteStarted(ctx, tenantID); err != nil || started {
+		return false, err
 	}
 	if err := t.granter.GrantWorkspaceAdmin(ctx, tenantID, subject); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// deleteStarted reports whether tenantID is being deleted. A store with no such
+// mark deletes nothing in steps.
+func (t *Service) deleteStarted(ctx context.Context, tenantID string) (bool, error) {
+	deletes, ok := t.store.(tenantDeleteReader)
+	if !ok {
+		return false, nil
+	}
+	return deletes.TenantDeleteStarted(ctx, tenantID)
 }
 
 // Tenant resolves a caller to its tenant id via tenant_members — one lookup
@@ -505,6 +520,8 @@ func (t *Service) BindKey(ctx context.Context, clientID, tenantID, createdBy str
 		switch {
 		case errors.Is(err, store.ErrRoleUnsettled):
 			return fmt.Errorf("%w: your workspace role change is still being applied; retry shortly", core.ErrForbidden)
+		case errors.Is(err, store.ErrWorkspaceDeleting):
+			return fmt.Errorf("%w: this workspace is being deleted", core.ErrForbidden)
 		case errors.Is(err, store.ErrNotFound):
 			return fmt.Errorf("%w: you are no longer a member of this workspace", core.ErrForbidden)
 		case err != nil:

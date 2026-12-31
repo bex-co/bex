@@ -32,7 +32,7 @@ import (
 // Postgres. Once a workspace's delete has started, DeletingTenantAdmin names
 // exactly the people recorded as its admins, and no path seats anyone in it or
 // re-roles anyone there: not an invite by email or by link, not an org join,
-// not a role change, not the role outbox.
+// not an API key, not a role change, not the role outbox.
 //
 // Additive: subjects are unique per run, and it never truncates.
 func TestWorkspaceDeleteStartedPG(t *testing.T) {
@@ -193,6 +193,12 @@ func TestWorkspaceDeleteStartedPG(t *testing.T) {
 	}
 	if member(doomed.ID, "linked-"+run) {
 		t.Fatal("an invite link seated someone in a workspace being deleted")
+	}
+	if _, err := st.BindClientForCreator(ctx, "late-key-"+run, doomed.ID, admin); !errors.Is(err, ErrWorkspaceDeleting) {
+		t.Fatalf("a key minted in a workspace being deleted: %v, want ErrWorkspaceDeleting", err)
+	}
+	if member(doomed.ID, "late-key-"+run) {
+		t.Fatal("a key was bound in a workspace being deleted")
 	}
 	if _, err := st.JoinOrganizationWorkspace(ctx, doomed.ID, "owner-"+run, "admin"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("an org join into a workspace being deleted: %v, want not found", err)

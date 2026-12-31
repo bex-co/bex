@@ -779,8 +779,8 @@ func TestDelete_TearsDownEverything(t *testing.T) {
 	if _, err := st.GetTenant(context.Background(), w.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("row not deleted: %v", err)
 	}
-	if len(rev.revoked) != 1 || rev.revoked[0] != w.ID+"/user:user-a/admin" {
-		t.Fatalf("revoked = %v", rev.revoked)
+	if want := everyRoleOf(w.ID, "user-a"); !slices.Equal(rev.revoked, want) {
+		t.Fatalf("revoked = %v, want %v", rev.revoked, want)
 	}
 	if kicks != 1 {
 		t.Fatalf("kicks = %d, want 1", kicks)
@@ -788,6 +788,16 @@ func TestDelete_TearsDownEverything(t *testing.T) {
 	if len(purge.purged) != 1 || purge.purged[0] != w.ID {
 		t.Fatalf("purged = %v", purge.purged)
 	}
+}
+
+// everyRoleOf is what a delete revokes of one member, whatever role their row
+// names.
+func everyRoleOf(workspaceID, subject string) []string {
+	var out []string
+	for _, role := range memberRoles {
+		out = append(out, workspaceID+"/user:"+subject+"/"+role)
+	}
+	return out
 }
 
 func TestDelete_WrongConfirmationNoSideEffects(t *testing.T) {
@@ -1139,27 +1149,65 @@ func TestDelete_AdminRetriesAfterTheRevokeTookEveryTuple(t *testing.T) {
 	}
 }
 
-// settleRefusal declines every settle, as a declined card does.
-type settleRefusal struct{}
-
-func (settleRefusal) SettleWorkspace(context.Context, string) error {
-	return core.NewConflictError(core.CodeBillingBalanceDue, "balance due", nil)
+// settleOnce answers its first settle with err and accepts the next, as a card
+// that was declined and then replaced does.
+type settleOnce struct {
+	err   error
+	calls int
 }
 
-// A delete refused at its settle has not started (w9/121): the workspace and
-// its members are exactly as they were, so nobody is admitted on the store's
-// word.
-func TestDelete_RefusedSettleStartsNothing(t *testing.T) {
-	st := newFakeStore()
-	rev := &fakeRevoker{}
-	svc := allowSvc(st, &fakeGranter{}, rev, nil)
-	svc.Settler = settleRefusal{}
-	w, _ := svc.Create(ctxAs("user-a"), "acme", "hobby")
-	if err := svc.Delete(ctxAs("user-a"), w.ID, DeleteConfirmation("acme")); err == nil {
-		t.Fatal("want the settle's refusal")
+func (s *settleOnce) SettleWorkspace(context.Context, string) error {
+	s.calls++
+	if s.calls == 1 {
+		return s.err
 	}
-	if st.deleting[w.ID] || len(rev.revoked) != 0 {
-		t.Fatalf("a refused settle marked the delete (%v) or revoked %v", st.deleting[w.ID], rev.revoked)
+	return nil
+}
+
+// busyOnce is a store whose workspace is locked as the first delete starts.
+type busyOnce struct {
+	WorkspaceStore
+	err   error
+	calls int
+}
+
+func (b *busyOnce) StartTenantDelete(ctx context.Context, id string) error {
+	b.calls++
+	if b.calls == 1 && b.err != nil {
+		return b.err
+	}
+	return b.WorkspaceStore.StartTenantDelete(ctx, id)
+}
+
+// A delete refused at its settle, or by a workspace that stays locked, has not
+// started (w9/121): the workspace and its members are exactly as they were, so
+// nobody is admitted on the store's word, and the same delete sent again
+// completes.
+func TestDelete_RefusedBeforeItStartsCanBeRepeated(t *testing.T) {
+	for name, tc := range map[string]struct{ settle, start, want error }{
+		"the settle": {settle: core.NewConflictError(core.CodeBillingBalanceDue, "balance due", nil), want: core.ErrConflict},
+		"the lock":   {start: core.NewUnavailableError(store.WorkspaceBusyCode, "busy", nil), want: core.ErrUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := newFakeStore()
+			rev, purge := &fakeRevoker{}, &fakePurger{}
+			svc := allowSvc(st, &fakeGranter{}, rev, nil, purge)
+			svc.Settler = &settleOnce{err: tc.settle}
+			svc.Store = &busyOnce{WorkspaceStore: st, err: tc.start}
+			w, _ := svc.Create(ctxAs("user-a"), "acme", "hobby")
+			if err := svc.Delete(ctxAs("user-a"), w.ID, DeleteConfirmation("acme")); !errors.Is(err, tc.want) {
+				t.Fatalf("the refused delete = %v, want %v", err, tc.want)
+			}
+			if st.deleting[w.ID] || len(rev.revoked) != 0 || len(purge.purged) != 0 {
+				t.Fatalf("a refused delete marked its start (%v), revoked %v or purged %v", st.deleting[w.ID], rev.revoked, purge.purged)
+			}
+			if err := svc.Delete(ctxAs("user-a"), w.ID, DeleteConfirmation("acme")); err != nil {
+				t.Fatalf("the same delete again: %v", err)
+			}
+			if _, err := st.GetTenant(context.Background(), w.ID); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("the workspace after the second delete: %v, want not found", err)
+			}
+		})
 	}
 }
 

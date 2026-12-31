@@ -505,16 +505,28 @@ func (s *PGStore) DeleteTenant(ctx context.Context, id string) error {
 // so from then on DeletingTenantAdmin lets the workspace's recorded admins
 // retry the delete, and no path seats anyone in it again (refuseDeletingTenant).
 // A retry keeps the first start's time. ErrNotFound when the id doesn't exist.
+//
+// It takes the workspace's lock, under which members' roles change and API keys
+// are minted: one of those that has the lock has written its OpenFGA tuples
+// before the delete revokes, and a later one finds the mark. A workspace that
+// stays locked is not marked (lockTenant's 503), and its delete can be sent
+// again.
 func (s *PGStore) StartTenantDelete(ctx context.Context, id string) error {
-	tag, err := s.Pool.Exec(ctx,
-		`UPDATE tenants SET delete_started_at = COALESCE(delete_started_at, now()) WHERE id = $1`, id)
-	if err != nil {
-		return classify("workspace", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("workspace %s: %w", id, ErrNotFound)
-	}
-	return nil
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		if err := s.lockTenant(ctx, tx, id); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx,
+			`UPDATE tenants SET delete_started_at = COALESCE(delete_started_at, now()) WHERE id = $1`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("workspace %s: %w", id, ErrNotFound)
+		}
+		return nil
+	})
+	return classify("workspace", err)
 }
 
 // TenantDeleteStarted reports whether the workspace is being deleted: a delete

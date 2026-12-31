@@ -542,6 +542,7 @@ func TestWorkspaceLockWaitsAreBounded(t *testing.T) {
 			_, err := st.CreateWebhookEndpoint(ctx, ws.ID, "hook", "https://example.com/hook", "secret", nil, true, admin, 1)
 			return err
 		},
+		"the workspace's delete": func() error { return st.StartTenantDelete(ctx, ws.ID) },
 	} {
 		if err := st.WithTenantAdvisoryLock(ctx, ws.ID, func(context.Context) error {
 			err := write()
@@ -568,5 +569,14 @@ func TestWorkspaceLockWaitsAreBounded(t *testing.T) {
 	}
 	if err := st.UpdateMemberRole(ctx, ws.ID, member, "developer"); err != nil {
 		t.Errorf("a role change once the workspace is free: %v", err)
+	}
+	if started, err := st.TenantDeleteStarted(ctx, ws.ID); err != nil || started {
+		t.Errorf("a delete that never got the lock has started: %v (%v)", started, err)
+	}
+	if err := st.StartTenantDelete(ctx, ws.ID); err != nil {
+		t.Errorf("the delete once the workspace is free: %v", err)
+	}
+	if started, err := st.TenantDeleteStarted(ctx, ws.ID); err != nil || !started {
+		t.Errorf("the delete that got the lock has started: %v (%v)", started, err)
 	}
 }
