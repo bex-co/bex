@@ -398,12 +398,14 @@ func runNativeBuildShell(t *testing.T, o Options, bundle string) ([]byte, error)
 // an empty directory of its own, the stand-in for the image's working
 // directory, where the loader links the build's secret files. Each old, new
 // pair in replace is rewritten in the loader, as /etc/secrets to the
-// directory a test holds the files in.
+// directory a test holds the files in. An ARG's default above the RUN is in
+// its environment, as BuildKit puts it there.
 func nativeBuildShell(t *testing.T, o Options, bundle string, replace ...string) *exec.Cmd {
 	t.Helper()
 	loader := filepath.Join(t.TempDir(), "load-env")
 	var heredoc []string
 	inHeredoc := false
+	var args []string
 	for line := range strings.SplitSeq(nativeDockerfile(o), "\n") {
 		switch {
 		case line == "COPY <<'"+nativeEnvLoaderEOF+"' "+nativeEnvLoaderPath:
@@ -416,18 +418,20 @@ func nativeBuildShell(t *testing.T, o Options, bundle string, replace ...string)
 			}
 		case inHeredoc:
 			heredoc = append(heredoc, line)
+		case strings.HasPrefix(line, "ARG ") && strings.Contains(line, "="):
+			args = append(args, strings.TrimPrefix(line, "ARG "))
 		case strings.HasPrefix(line, "RUN --mount=type=secret,id=render-env,"): // the authored build, not bex's pnpm layer
 			if heredoc == nil {
 				t.Fatal("RUN precedes the env loader")
 			}
-			var args []string
-			if err := json.Unmarshal([]byte(line[strings.Index(line, "["):]), &args); err != nil {
+			var argv []string
+			if err := json.Unmarshal([]byte(line[strings.Index(line, "["):]), &argv); err != nil {
 				t.Fatal(err)
 			}
-			args[2] = strings.Replace(args[2], nativeEnvLoaderPath, loader, 1)
-			cmd := exec.Command(args[0], args[1:]...)
+			argv[2] = strings.Replace(argv[2], nativeEnvLoaderPath, loader, 1)
+			cmd := exec.Command(argv[0], argv[1:]...)
 			cmd.Dir = t.TempDir()
-			cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
+			cmd.Env = append(append(os.Environ(), "LC_ALL=C", "LANG=C"), args...)
 			return cmd
 		}
 	}
@@ -455,6 +459,7 @@ func TestNativeSecretFilesTransport(t *testing.T) {
 	// The one ARG is Render's public RENDER_GIT_COMMIT (w5/m148), never a file.
 	unexempt := strings.Replace(dockerfile, "ARG RENDER_GIT_COMMIT\n", "", 1)
 	unexempt = strings.Replace(unexempt, "ARG UV_LINK_MODE=copy\n", "", 1) // w9/m493, never a file
+	unexempt = strings.Replace(unexempt, nativeTarOptions, "", 1)          // w8-routine/m1001, never a file
 	for _, reject := range []string{"COPY /native", "ARG ", "ENV QA", "/native/files"} {
 		if strings.Contains(unexempt, reject) {
 			t.Fatalf("file transport must not use %q:\n%s", reject, dockerfile)

@@ -541,9 +541,9 @@ FROM %s
 %s%sCOPY <<'%s' %s
 %s%s
 %sARG RENDER_GIT_COMMIT
-%s%s %s
+%s%s%s %s
 %s`, from, nativeNodeTools(o)+nativeMediaTools+hugo+nativeBuildDefaults(o)+nativeXDGCacheDir, nativeSourceCopy(o), nativeEnvLoaderEOF, nativeEnvLoaderPath, loader, nativeEnvLoaderEOF,
-		installLines, nativeEnvRunMount, fileMounts+nativeOIDCMounts(o)+nativeXDGCacheMount+depsMount, run, depsSave)
+		installLines, nativeTarOptions, nativeEnvRunMount, fileMounts+nativeOIDCMounts(o)+nativeXDGCacheMount+depsMount, run, depsSave)
 	if o.StaticSite {
 		// No PORT/CMD: the image only carries the built site for the publish
 		// Job's extract initContainer (ADR029) and never runs as a workload.
@@ -781,6 +781,25 @@ const nativeXDGCacheID = "bex-xdg-cache"
 const nativeXDGCacheDir = "ENV XDG_CACHE_HOME=" + nativeXDGCacheHome + "\n" +
 	"ARG UV_LINK_MODE=copy\n" +
 	"RUN mkdir -p " + nativeXDGCacheHome + "\n"
+
+// nativeTarOptions has the build command's GNU tar leave out the owners an
+// archive records. A build runs as root of a pod user namespace, whose root
+// cannot give a file an id the namespace does not hold: tar, which restores
+// owners as root, then ends with "Cannot change ownership to uid 397546, gid
+// 5000: Invalid argument" and exit 2, as Flutter's first web build did. Render's
+// native builds unpack the same archive (w8-routine/m1001,
+// docs/render-artifacts/container-privileges.md). Without the owner every file
+// is root's, which is who runs the build and the service.
+//
+// It is an ARG, for the build alone: the image does not keep it, and a
+// service's own TAR_OPTIONS, an empty one included, replaces it (the env
+// loader's export). It follows the source copy, so the steps before it, which
+// the build nodes' ready copy holds (NativeReadyFiles), do not change.
+//
+// Build nodes made since w8-routine/m1001 give a pod 1,048,576 ids instead of
+// 65,536. Whether this then goes, or stays for an owner above that (OpenShift's
+// 1000660000), is settled when the older nodes are gone (w8-routine/m1001/t004).
+const nativeTarOptions = "ARG TAR_OPTIONS=--no-same-owner\n"
 
 // nativeXDGCacheMount is the build command's mount of $XDG_CACHE_HOME: a cache
 // mount, so the files it holds never reach a layer of the image, which is a
