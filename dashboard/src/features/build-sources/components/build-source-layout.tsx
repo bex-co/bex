@@ -1,7 +1,8 @@
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet } from "@tanstack/react-router";
 import { ArrowLeft, Box, FolderKanban, GitBranch } from "lucide-react";
 import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
+import { useShownPathname } from "@/common/components/dashboard-layout/resource-page-nav";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import {
   AccessDenied,
@@ -27,6 +28,11 @@ import { BuildSourceDetailRouteSkeleton } from "@/features/build-sources/compone
 import { ManualBuildMenu } from "@/features/build-sources/components/manual-build-menu";
 import { useBuildLatestCommit } from "@/features/build-sources/hooks/use-build-latest-commit";
 import { useBuildSource } from "@/features/build-sources/hooks/use-build-source";
+import {
+  BUILD_SOURCE_SERVICES,
+  buildSourcePages,
+  isBuildSourcePageOpen,
+} from "@/features/build-sources/lib/nav";
 
 export interface BuildSourceLayoutProps {
   buildSourceId: string;
@@ -60,9 +66,7 @@ export function BuildSourceLayout({
   const latest = useBuildLatestCommit(buildSourceId);
   const { projects } = useProjects({ poll: false });
 
-  const pathname = useRouterState({
-    select: (state) => (state.resolvedLocation ?? state.location).pathname,
-  });
+  const pathname = useShownPathname();
 
   // A dead id keeps its URL and draws Render's Page not found; a refused read
   // draws Access denied, which on Render's build source names no id; any
@@ -104,18 +108,6 @@ export function BuildSourceLayout({
       }`
     : (buildSource.image?.imageUrl ?? "");
 
-  const basePath = `/build-sources/${buildSource.id}`;
-  const matchesTab = (segment: string) =>
-    pathname === `${basePath}/${segment}` ||
-    pathname.startsWith(`${basePath}/${segment}/`);
-  const isBuildsTab =
-    pathname === basePath ||
-    pathname === `${basePath}/` ||
-    matchesTab("builds");
-  const isServicesTab = matchesTab("services");
-  const isEnvironmentTab = matchesTab("environment");
-  const isSettingsTab = matchesTab("settings");
-
   const contextValue = {
     buildSource,
     refetch,
@@ -151,9 +143,7 @@ export function BuildSourceLayout({
                       <Box className="size-3" aria-hidden="true" />
                     )}
                     {t(
-                      isGit
-                        ? "buildSources.kindGit"
-                        : "buildSources.kindImage",
+                      isGit ? "buildSources.kindGit" : "buildSources.kindImage",
                     )}
                   </Badge>
                   {isGit && buildSource.git?.runtime ? (
@@ -223,42 +213,28 @@ export function BuildSourceLayout({
               data-region="detail-tabs"
               className="flex gap-4 overflow-x-auto border-b"
             >
-              <DetailTabLink
-                to="/build-sources/$buildSourceId"
-                buildSourceId={buildSource.id}
-                active={isBuildsTab}
-              >
-                {t("buildSources.tabBuilds")}
-              </DetailTabLink>
-              <DetailTabLink
-                to="/build-sources/$buildSourceId/services"
-                buildSourceId={buildSource.id}
-                active={isServicesTab}
-              >
-                <span>{t("buildSources.tabServices")}</span>
-                <Badge
-                  variant="secondary"
-                  className="ml-1.5 px-1.5 py-0 text-xs tabular-nums"
-                >
-                  {buildSource.serviceLinks.length}
-                </Badge>
-              </DetailTabLink>
-              {isGit ? (
+              {buildSourcePages(buildSource.kind).map((page) => (
                 <DetailTabLink
-                  to="/build-sources/$buildSourceId/environment"
+                  key={page.to}
+                  to={page.to}
                   buildSourceId={buildSource.id}
-                  active={isEnvironmentTab}
+                  active={isBuildSourcePageOpen(
+                    pathname,
+                    buildSource.id,
+                    page.to,
+                  )}
                 >
-                  {t("buildSources.tabEnvironment")}
+                  <span>{t(page.labelKey)}</span>
+                  {page === BUILD_SOURCE_SERVICES ? (
+                    <Badge
+                      variant="secondary"
+                      className="ml-1.5 px-1.5 py-0 text-xs tabular-nums"
+                    >
+                      {buildSource.serviceLinks.length}
+                    </Badge>
+                  ) : null}
                 </DetailTabLink>
-              ) : null}
-              <DetailTabLink
-                to="/build-sources/$buildSourceId/settings"
-                buildSourceId={buildSource.id}
-                active={isSettingsTab}
-              >
-                {t("buildSources.tabSettings")}
-              </DetailTabLink>
+              ))}
             </nav>
           </div>
         }
@@ -283,11 +259,7 @@ function DetailTabLink({
   active,
   children,
 }: {
-  to:
-    | "/build-sources/$buildSourceId"
-    | "/build-sources/$buildSourceId/services"
-    | "/build-sources/$buildSourceId/environment"
-    | "/build-sources/$buildSourceId/settings";
+  to: string;
   buildSourceId: string;
   active: boolean;
   children: React.ReactNode;

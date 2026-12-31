@@ -109,6 +109,7 @@ const koCommon: Record<string, string> = {
   "common.topbarSwitchEnvGroup": "환경 그룹 전환",
   "common.topbarSwitchBlueprint": "Blueprint 전환",
   "common.topbarBlueprintSwitcher": "{name}: Blueprint 전환",
+  "common.topbarSwitchPage": "페이지 전환",
   "common.topbarSwitchDeploy": "배포 전환",
   "common.topbarDeploySwitcher": "{id}: 배포 전환",
   "common.topbarAllDeploys": "모든 배포",

@@ -90,6 +90,8 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedServiceName: () => mocks.cachedName,
   useCachedServiceType: () => mocks.cachedType,
+  useCachedServiceShellAccess: () => null,
+  useCachedUpgradeDialog: () => false,
 }));
 
 vi.mock("@/features/services/hooks/use-services", () => ({
@@ -389,13 +391,13 @@ describe("dashboard topbar navigation", () => {
 
     for (const name of [/Storefront/, /Production/, /storefront-api/]) {
       const button = await screen.findByRole("button", { name });
-      // tailwind-merge keeps the caller's `shrink`, dropping the shared
+      // tailwind-merge keeps the caller's factor, dropping the shared
       // button base's `shrink-0` — the pin that kept every crumb at content
       // width until it painted over the header's Search button.
       const tokens = button.className.split(/\s+/);
-      expect(tokens).toContain("shrink");
+      expect(tokens).toContainEqual(expect.stringMatching(/^shrink-\[/));
       expect(tokens).not.toContain("shrink-0");
-      expect(button.querySelector("span")?.className).toContain("truncate");
+      expect(button.querySelector(".truncate")).toHaveTextContent(name);
     }
   });
 

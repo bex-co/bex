@@ -20,9 +20,10 @@ import { ThemeScope } from "@/common/providers/theme-provider/theme-scope";
 // frame's row and divider, and Render's 96 px under it. The header's line is
 // two rows below 640 px and from 768 to 815 px, beside the sidebar, where it
 // is under 32rem. Below 1024 px, or on a touch screen, the instance row and
-// the Minimize row are 44 px tall.
+// the Minimize row are 44 px tall; below 1024 px the top bar has its trail in
+// a 48 px row of its own, which the maximized box covers.
 const ESTIMATE_CLASS: Record<ShellBoxSize, string> = {
-  page: "h-[max(300px,calc(100dvh-374px))] lg:pointer-coarse:h-[max(300px,calc(100dvh-386px))] sm:max-md:h-[max(300px,calc(100dvh-390px))] md:max-[816px]:h-[max(300px,calc(100dvh-406px))] min-[816px]:max-lg:h-[max(300px,calc(100dvh-386px))] max-sm:h-[max(300px,calc(100dvh-426px))]",
+  page: "h-[max(300px,calc(100dvh-374px))] lg:pointer-coarse:h-[max(300px,calc(100dvh-386px))] sm:max-md:h-[max(300px,calc(100dvh-438px))] md:max-[816px]:h-[max(300px,calc(100dvh-454px))] min-[816px]:max-lg:h-[max(300px,calc(100dvh-434px))] max-sm:h-[max(300px,calc(100dvh-474px))]",
   maximized:
     "h-[max(300px,calc(100dvh-76px))] max-lg:h-[max(300px,calc(100dvh-88px))] pointer-coarse:h-[max(300px,calc(100dvh-88px))]",
   sample: "h-[300px]",

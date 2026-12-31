@@ -103,6 +103,7 @@ const zhCommon: Record<string, string> = {
   "common.topbarSwitchEnvGroup": "切换环境组",
   "common.topbarSwitchBlueprint": "切换蓝图",
   "common.topbarBlueprintSwitcher": "{name}：切换蓝图",
+  "common.topbarSwitchPage": "切换页面",
   "common.topbarSwitchDeploy": "切换部署",
   "common.topbarDeploySwitcher": "{id}：切换部署",
   "common.topbarAllDeploys": "所有部署",

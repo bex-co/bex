@@ -120,6 +120,7 @@ const esCommon: Record<string, string> = {
   "common.topbarSwitchEnvGroup": "Cambiar de grupo de entorno",
   "common.topbarSwitchBlueprint": "Cambiar de Blueprint",
   "common.topbarBlueprintSwitcher": "{name}: cambiar de Blueprint",
+  "common.topbarSwitchPage": "Cambiar de página",
   "common.topbarSwitchDeploy": "Cambiar de despliegue",
   "common.topbarDeploySwitcher": "{id}: cambiar de despliegue",
   "common.topbarAllDeploys": "Todos los despliegues",

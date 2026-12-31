@@ -8,6 +8,7 @@ import {
   Plus,
   ScrollText,
   Settings,
+  type LucideIcon,
 } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { ENVIRONMENT_SETTINGS_ROUTE_ID } from "@/features/environments/lib/settings";
@@ -46,10 +47,125 @@ import { freeViewName } from "@/features/logs/lib/view-filters";
 import { useProject } from "@/features/projects/hooks/use-project";
 import { useSavedSearches } from "@/features/projects/hooks/use-saved-searches";
 import { SavedSearchType } from "@/graphql/definitions";
+import {
+  PageCrumb,
+  type PageCrumbProps,
+  type ResourcePage,
+} from "./page-crumb";
+import { useShownPathname } from "./resource-page-nav";
 import { SidebarBrand } from "./sidebar-brand";
 
 export interface ProjectSidebarProps {
   projectId: string;
+}
+
+/** Which of a project's page groups a path is in; Overview has the rest, an
+ *  environment's pages among them. */
+function projectPageGroup(projectId: string, pathname: string) {
+  const settingsPath = `/project/${projectId}/settings`;
+  return {
+    onSettings:
+      pathname === settingsPath || pathname.startsWith(`${settingsPath}/`),
+    onObservability: pathname.startsWith(
+      `/project/${projectId}/observability/`,
+    ),
+  };
+}
+
+/** The view a search opens, on a project's observability pages. */
+function openViewId(search: Record<string, unknown>): string | undefined {
+  const id = search.savedSearchId;
+  return typeof id === "string" ? id : undefined;
+}
+
+/**
+ * The project's pages, which the sidebar and the top bar's last crumb draw:
+ * Overview, a page per view it keeps, and Settings.
+ */
+function useProjectPages({
+  projectId,
+  pathname,
+  savedSearchId,
+}: {
+  projectId: string;
+  pathname: string;
+  savedSearchId: string | undefined;
+}) {
+  const { t } = useTranslations();
+  const { onSettings, onObservability } = projectPageGroup(projectId, pathname);
+  const { views, loading: viewsLoading } = useSavedSearches(projectId);
+  // A Billing member views no metrics (w9/m621), and neither a Viewer nor a
+  // Billing member views logs (w9/145): once capabilities confirm the role,
+  // the Observability group lists no view of what it may not read.
+  const { denied } = useCapabilities();
+  const metricsDenied = denied("can_view_activity");
+  const logsDenied = denied("can_view_logs");
+  const overview: ResourcePage = {
+    key: "overview",
+    name: t("common.navProjectOverview"),
+    icon: FolderKanban,
+    open: !onSettings && !onObservability,
+    link: (props) => (
+      <Link
+        to="/project/$projectId"
+        params={{ projectId }}
+        // The router would mark it current under every page of the project.
+        activeOptions={{ exact: true }}
+        {...props}
+      />
+    ),
+  };
+  const settings: ResourcePage = {
+    key: "settings",
+    name: t("common.navSettings"),
+    icon: Settings,
+    open: onSettings,
+    link: (props) => (
+      <Link
+        to="/project/$projectId/settings"
+        params={{ projectId }}
+        {...props}
+      />
+    ),
+  };
+  return {
+    overview,
+    views: views
+      .filter((view) =>
+        view.type === SavedSearchType.Metrics ? !metricsDenied : !logsDenied,
+      )
+      .map((view): ResourcePage => ({
+        key: view.id,
+        name: view.name,
+        icon: viewTypeIcon(view.type),
+        open: onObservability && savedSearchId === view.id,
+        link: (props) => (
+          <ProjectViewLink projectId={projectId} view={view} {...props} />
+        ),
+      })),
+    viewsLoading,
+    /** Every view's, listed or not. */
+    viewNames: views.map((view) => view.name),
+    settings,
+  };
+}
+
+/** The top bar's last crumb on a project's pages. */
+export function ProjectPageCrumb({ id }: PageCrumbProps) {
+  const pathname = useShownPathname();
+  const savedSearchId = useRouterState({
+    select: (state) => openViewId(state.matches.at(-1)?.search ?? {}),
+  });
+  const { project, loading } = useProject(id);
+  const { overview, views, settings } = useProjectPages({
+    projectId: id,
+    pathname,
+    savedSearchId,
+  });
+  // None for an id the caller cannot see, as in the sidebar.
+  return loading || project ? (
+    <PageCrumb pages={[overview, ...views, settings]} />
+  ) : null;
 }
 
 /**
@@ -82,12 +198,7 @@ export function ProjectSidebar({ projectId }: ProjectSidebarProps) {
   // project never flashes empty or its raw prj- id.
   const showNav = loading || project !== null;
   const projectName = project?.name ?? (loading ? null : projectId);
-  const settingsPath = `/project/${projectId}/settings`;
-  const onSettings =
-    pathname === settingsPath || pathname.startsWith(`${settingsPath}/`);
-  const onObservability = pathname.startsWith(
-    `/project/${projectId}/observability/`,
-  );
+  const { onSettings, onObservability } = projectPageGroup(projectId, pathname);
   // An environment's settings page goes back up to its environment, as
   // Render's does, with Overview still the open entry (w1/m683).
   const settingsEnvironmentId = useRouterState({
@@ -147,11 +258,7 @@ export function ProjectSidebar({ projectId }: ProjectSidebarProps) {
           )}
         </div>
         {showNav ? (
-          <ProjectSidebarNav
-            projectId={projectId}
-            onSettings={onSettings}
-            onObservability={onObservability}
-          />
+          <ProjectSidebarNav projectId={projectId} pathname={pathname} />
         ) : null}
       </SidebarContent>
     </Sidebar>
@@ -160,48 +267,24 @@ export function ProjectSidebar({ projectId }: ProjectSidebarProps) {
 
 function ProjectSidebarNav({
   projectId,
-  onSettings,
-  onObservability,
+  pathname,
 }: {
   projectId: string;
-  onSettings: boolean;
-  onObservability: boolean;
+  pathname: string;
 }) {
   const { t } = useTranslations();
   const savedSearchId = useRouterState({
-    select: (s): string | undefined => {
-      const id = (s.location.search as Record<string, unknown>).savedSearchId;
-      return typeof id === "string" ? id : undefined;
-    },
+    select: (state) => openViewId(state.location.search),
   });
-  const { views, loading: viewsLoading } = useSavedSearches(projectId);
-  // A Billing member views no metrics (w9/m621), and neither a Viewer nor a
-  // Billing member views logs (w9/145): once capabilities confirm the role,
-  // the Observability group lists no view of what it may not read.
-  const { denied } = useCapabilities();
-  const metricsDenied = denied("can_view_activity");
-  const logsDenied = denied("can_view_logs");
-  const shownViews = views.filter((view) =>
-    view.type === SavedSearchType.Metrics ? !metricsDenied : !logsDenied,
-  );
+  const { overview, views, viewsLoading, viewNames, settings } =
+    useProjectPages({ projectId, pathname, savedSearchId });
 
   return (
     <>
       <SidebarGroup>
         <SidebarGroupContent>
           <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                asChild
-                isActive={!onSettings && !onObservability}
-                tooltip={t("common.navProjectOverview")}
-              >
-                <Link to="/project/$projectId" params={{ projectId }}>
-                  <FolderKanban />
-                  <span>{t("common.navProjectOverview")}</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+            <ProjectPageItem page={overview} />
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
@@ -226,24 +309,10 @@ function ProjectSidebarNav({
                     </div>
                   </SidebarMenuItem>
                 ))
-              : shownViews.map((view) => (
-                  <SidebarMenuItem key={view.id}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={onObservability && savedSearchId === view.id}
-                      tooltip={view.name}
-                    >
-                      <ProjectViewLink projectId={projectId} view={view}>
-                        <ViewTypeIcon type={view.type} />
-                        <span>{view.name}</span>
-                      </ProjectViewLink>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
+              : views.map((view) => (
+                  <ProjectPageItem key={view.key} page={view} />
                 ))}
-            <NewViewItem
-              projectId={projectId}
-              takenNames={views.map((view) => view.name)}
-            />
+            <NewViewItem projectId={projectId} takenNames={viewNames} />
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
@@ -251,22 +320,29 @@ function ProjectSidebarNav({
         <SidebarGroupLabel>{t("common.navManageGroup")}</SidebarGroupLabel>
         <SidebarGroupContent>
           <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                asChild
-                isActive={onSettings}
-                tooltip={t("common.navSettings")}
-              >
-                <Link to="/project/$projectId/settings" params={{ projectId }}>
-                  <Settings />
-                  <span>{t("common.navSettings")}</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+            <ProjectPageItem page={settings} />
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
     </>
+  );
+}
+
+function ProjectPageItem({ page }: { page: ResourcePage }) {
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton asChild isActive={page.open} tooltip={page.name}>
+        {page.link({
+          "aria-current": page.open ? "page" : undefined,
+          children: (
+            <>
+              <page.icon />
+              <span>{page.name}</span>
+            </>
+          ),
+        })}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   );
 }
 
@@ -322,24 +398,27 @@ function NewViewItem({
           <DropdownMenuLabel className="text-xs tracking-wider text-muted-foreground uppercase">
             {t("logs.newViewTypeHeading")}
           </DropdownMenuLabel>
-          {PROJECT_VIEW_TYPES.map((type) => (
-            <DropdownMenuItem
-              key={type}
-              onSelect={() =>
-                setTarget({
-                  kind: "create",
-                  type,
-                  name: freeViewName(
-                    t(PROJECT_VIEW_TITLE_KEYS[type]),
-                    takenNames,
-                  ),
-                })
-              }
-            >
-              <ViewTypeIcon type={type} />
-              {t(PROJECT_VIEW_TITLE_KEYS[type])}
-            </DropdownMenuItem>
-          ))}
+          {PROJECT_VIEW_TYPES.map((type) => {
+            const Icon = viewTypeIcon(type);
+            return (
+              <DropdownMenuItem
+                key={type}
+                onSelect={() =>
+                  setTarget({
+                    kind: "create",
+                    type,
+                    name: freeViewName(
+                      t(PROJECT_VIEW_TITLE_KEYS[type]),
+                      takenNames,
+                    ),
+                  })
+                }
+              >
+                <Icon />
+                {t(PROJECT_VIEW_TITLE_KEYS[type])}
+              </DropdownMenuItem>
+            );
+          })}
         </DropdownMenuContent>
       </DropdownMenu>
       <EditViewDialog
@@ -354,13 +433,13 @@ function NewViewItem({
   );
 }
 
-function ViewTypeIcon({ type }: { type: SavedSearchType }) {
+function viewTypeIcon(type: SavedSearchType): LucideIcon {
   switch (type) {
     case SavedSearchType.RequestLogs:
-      return <Globe />;
+      return Globe;
     case SavedSearchType.Metrics:
-      return <ChartNoAxesCombined />;
+      return ChartNoAxesCombined;
     default:
-      return <ScrollText />;
+      return ScrollText;
   }
 }

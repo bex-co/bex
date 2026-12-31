@@ -26,13 +26,13 @@ The bex sidebar already followed Render's contextual switching, but the shared 4
 The shared `DashboardLayout` now supplies the navigation on every authenticated page:
 
 - route-aware page labels for workspace, settings, creation, and resource pages;
-- switchable Project / Environment / resource breadcrumbs on service, Postgres, Key Value, environment group and sandbox group pages, a project switcher on project pages, and a switcher on a deploy's, a Blueprint's and a webhook's crumb ([the resource switcher](#the-resource-switcher), [the other crumbs' menus](#the-other-crumbs-menus));
+- switchable Project / Environment / resource breadcrumbs on service, Postgres, Key Value, environment group and sandbox group pages, a project switcher on project pages, and a switcher on a deploy's, a Blueprint's and a webhook's crumb ([the resource switcher](#the-resource-switcher), [the other crumbs' menus](#the-other-crumbs-menus)), then the resource's open page with a menu of its pages ([the open page](#the-open-page));
 - lazy workspace-wide command search over pages, projects, services, Postgres, Key Value, and environment groups, opened by `⌘K` / `Ctrl+K`;
 - a persistent create menu for the supported service, Postgres, Key Value, project, and webhook flows;
 - help links plus the existing account menu;
-- responsive compaction to icons and the current sidebar trigger on narrow screens.
+- on narrow screens, the trail in a row of its own under the bar ([the trail's width](#the-trails-width)), and the sidebar trigger on a phone.
 
-Resource search queries mount only while the command dialog is open. This keeps the persistent topbar from adding API traffic to every normal page load. The topbar retains bex's established compact `h-12` chrome instead of copying Render's dimensions literally.
+Resource search queries mount only while the command dialog is open. This keeps the persistent topbar from adding API traffic to every normal page load. The bar and the row are both 48px tall.
 
 ## The resource switcher
 
@@ -49,7 +49,6 @@ bex does the same on all four of its kinds (it has no workflows). What is its ow
 - The menu ends with All resources, a link to the workspace's Overview.
 - When some lists were read and one failed, the rows that were read stay and one line says the rest is missing. A list the member may not read is left out without a word.
 - The rows and their reads are a chunk of their own, fetched when the crumb is hovered or focused. A page load asks for neither the chunk nor the lists.
-- Below 1024px a Postgres's or Key Value's trail shows its own crumb alone, as a service's does.
 
 ## The other crumbs' menus
 
@@ -68,9 +67,38 @@ bex does the same, and its deploy and Blueprint menus open on the current row to
 - The project and environment menus are drawn from the lists the page has already read to name their crumbs.
 - The project menu ends with Projects and Create project.
 - A protected environment's crumb has a lock.
-- Below 1024px an environment group or sandbox group in an environment shows its own crumb alone, as a service does. From 768px to 1023px, beside the sidebar, the crumb of a section (Webhooks, Environment Groups) is its icon, because its text cut the name after it.
 
-Two things on Render's trail are not on bex's yet: the open page as its last crumb ([w3-routine/346](../../.pm/w3-routine/346.md)), and a crumb's name as a link ([w3-routine/347](../../.pm/w3-routine/347.md)).
+## The open page
+
+Read in the same chunk on the same day, with the `DeployContainer`, `CronJobDeployContainer` and `useDeployDetails` chunks for a deploy's page ([w3-routine/346](../../.pm/w3-routine/done/346.md)). Find the code by `Switch page`.
+
+- **The last crumb** is the open entry of the side navigation, with its name and icon: `project › environment › service › Logs`. A page the navigation does not hold adds none.
+- **The menu**, "Switch page", lists the navigation's entries in their order across its groups, and starts on the open one. With one entry there is a crumb and no menu.
+- **The kinds** that have it: a service, a cron job, a Postgres, a Key Value, a project, a Blueprint, a webhook, a sandbox group, a build source, a workflow and its tasks, a private link, a dedicated IP, and an organization. An environment group has one page and no such crumb.
+- **An environment's settings** read `project › environment › Overview`, and an environment's own URL `project › Overview`.
+- **A deploy's page** has the Deploys crumb before the deploy's: `service › Deploys › dep-…`.
+- **The upgrade badge** of a Free service's Shell, Disk and One-Off Jobs is in the crumb and the rows too.
+
+bex does the same on all of these that it has, from the lists its sidebars and tabs draw. What is its own:
+
+- An organization's pages do not have it yet ([w3-routine/349](../../.pm/w3-routine/349.md)).
+- The crumb is in the chunk of the sidebar that draws the same list, loaded before the page is drawn, and not in the entry chunk.
+
+Two more things on Render's trail are not on bex's yet: a crumb's name as a link ([w3-routine/347](../../.pm/w3-routine/347.md)), and the workspace's Projects, as an icon, before every resource's trail ([w3-routine/348](../../.pm/w3-routine/348.md)).
+
+## The trail's width
+
+Read in the same chunk and its stylesheet, and the `Breadcrumbs` and `AppContext` chunks (w3-routine/346).
+
+- **When the trail does not fit**, the crumbs give way from the left: each label shrinks to its icon and arrow before the next one gives up a pixel. The last crumb's label never goes.
+- **At 768px and narrower** the crumbs leave the bar for a row of their own under it, 48px tall. The row does not scroll in practice: the same rule shrinks the labels. A trail of one crumb without a menu has no row.
+
+bex does the same. What is its own:
+
+- The row starts at 1023px, not 768px: beside bex's sidebar the bar has 281px for the trail at 768px, about one crumb.
+- A page with one crumb and no menu (Billing, Projects) keeps it in the bar at every width.
+- The row is in the server's page and is CSS alone, so nothing moves once a page has loaded.
+- A crumb with no icon (a Blueprint's or webhook's name) keeps about eight letters. A name with no room for a letter and an ellipsis goes whole.
 
 ## The sidebar
 

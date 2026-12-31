@@ -2,6 +2,7 @@ import { createElement, lazy, type ComponentType } from "react";
 import { createPreloadable } from "@/common/lib/preloadable";
 import { isNavItemActive } from "./nav-active";
 import { isEnvironmentCreatePath } from "@/features/environments/lib/environment-create-paths";
+import type { PageCrumbProps } from "./page-crumb";
 import type { ResourceSidebarBack } from "./resource-sidebar";
 
 // Render's back link from a Blueprint goes to the Blueprints list.
@@ -18,6 +19,10 @@ export type ContextualRailKind =
   | "blueprint"
   | "sandboxGroup";
 
+/** The resources whose trail ends with their open page: those with a rail,
+ *  and those whose pages are tabs. */
+export type PageCrumbKind = ContextualRailKind | "webhook" | "buildSource";
+
 export interface ContextualRailParams {
   projectId?: string;
   serviceId?: string;
@@ -25,6 +30,8 @@ export interface ContextualRailParams {
   keyValueId?: string;
   blueprintId?: string;
   sandboxGroupId?: string;
+  webhookId?: string;
+  buildSourceId?: string;
 }
 
 export interface PreloadableRail<P extends object> {
@@ -95,6 +102,40 @@ export const CONTEXTUAL_RAILS: {
 };
 
 /**
+ * The top bar's last crumb, the open page of a resource with a menu of its
+ * pages (w3-routine/346). It sits in the chunk of the rail that draws the
+ * same list, and out of the entry chunk as that is.
+ */
+export const PAGE_CRUMBS: Readonly<
+  Record<PageCrumbKind, PreloadableRail<PageCrumbProps>>
+> = {
+  project: createPreloadableRail(() =>
+    import("./project-sidebar").then((m) => m.ProjectPageCrumb),
+  ),
+  service: createPreloadableRail(() =>
+    import("./service-sidebar").then((m) => m.ServicePageCrumb),
+  ),
+  database: createPreloadableRail(() =>
+    import("./database-sidebar").then((m) => m.DatabasePageCrumb),
+  ),
+  keyValue: createPreloadableRail(() =>
+    import("./key-value-sidebar").then((m) => m.KeyValuePageCrumb),
+  ),
+  blueprint: createPreloadableRail(() =>
+    import("./blueprint-sidebar").then((m) => m.BlueprintPageCrumb),
+  ),
+  sandboxGroup: createPreloadableRail(() =>
+    import("./sandbox-group-sidebar").then((m) => m.SandboxGroupPageCrumb),
+  ),
+  webhook: createPreloadableRail(() =>
+    import("./tabbed-page-crumbs").then((m) => m.WebhookPageCrumb),
+  ),
+  buildSource: createPreloadableRail(() =>
+    import("./tabbed-page-crumbs").then((m) => m.BuildSourcePageCrumb),
+  ),
+};
+
+/**
  * Which contextual rail replaces the global workspace nav for this pathname and
  * route params, or `null` when the workspace nav stays mounted. Shared by
  * `DashboardSidebar` and the preloader so the two cannot disagree.
@@ -115,19 +156,26 @@ export function contextualRailKind(
 }
 
 /**
- * Resolves the contextual rail chunk for the matched route before hydration or
- * navigation commits, so the rail renders synchronously with no blank frame
- * (w3/170).
+ * Resolves the contextual rail and page crumb chunk for the matched route
+ * before hydration or navigation commits, so both render synchronously with no
+ * blank frame (w3/170).
  */
-export function preloadContextualRail(
+export async function preloadContextualRail(
   pathname: string,
   params: ContextualRailParams,
 ): Promise<void> {
   const kind = contextualRailKind(pathname, params);
-  if (kind) return CONTEXTUAL_RAILS[kind].preload();
+  if (kind) {
+    await Promise.all([
+      CONTEXTUAL_RAILS[kind].preload(),
+      PAGE_CRUMBS[kind].preload(),
+    ]);
+    return;
+  }
+  if (params.webhookId) return PAGE_CRUMBS.webhook.preload();
+  if (params.buildSourceId) return PAGE_CRUMBS.buildSource.preload();
   if (isNavItemActive(pathname, "/agents"))
     return AGENT_SESSIONS_RAIL.preload();
-  return Promise.resolve();
 }
 
 export function preloadContextualRailForMatches(

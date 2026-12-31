@@ -193,8 +193,9 @@ describe("project breadcrumbs", () => {
     });
     expect(environment.querySelector('[data-slot="skeleton"]')).not.toBeNull();
     expect(trail).not.toHaveTextContent(/prj-shop|evm-staging/);
-    // The crumb made no read of its own.
-    expect(sent).toEqual([]);
+    // The crumb made no read of its own; the page's crumb reads the views its
+    // menu lists, as the sidebar does.
+    expect(sent.filter((name) => name !== "SavedSearches")).toEqual([]);
   });
 
   it("draws a fixed-size bar, not the id, while no read names the project", async () => {

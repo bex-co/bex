@@ -15,7 +15,7 @@ import {
 export interface SidebarNavItem {
   labelKey: keyof typeof en;
   to: string;
-  icon?: LucideIcon;
+  icon: LucideIcon;
   /** Drawn after the label, as Render draws its upgrade badge (w1/m693). */
   badge?: ReactNode;
 }
@@ -26,21 +26,23 @@ export interface SidebarNavGroup {
   items: SidebarNavItem[];
 }
 
+/** A grouped nav's lists, and what varies between its consumers: the active
+ *  predicate and any route params the links need. */
+export interface SidebarNav {
+  groups: SidebarNavGroup[];
+  isItemActive: (to: string) => boolean;
+  linkParams?: Record<string, string>;
+}
+
 /**
  * The one grouped-nav renderer both the global sidebar and the service
  * sidebar draw with (w1/m45) — labeled `SidebarGroup`s of menu links.
- * Consumers own what varies: the active predicate and any route params the
- * links need.
  */
 export function SidebarNavGroups({
   groups,
   isItemActive,
   linkParams,
-}: {
-  groups: SidebarNavGroup[];
-  isItemActive: (to: string) => boolean;
-  linkParams?: Record<string, string>;
-}) {
+}: SidebarNav) {
   const { t } = useTranslations();
   return (
     <>
@@ -61,7 +63,7 @@ export function SidebarNavGroups({
                     tooltip={t(item.labelKey)}
                   >
                     <Link to={item.to} params={linkParams}>
-                      {item.icon ? <item.icon /> : null}
+                      <item.icon />
                       {item.badge ? (
                         // The label still truncates, with the badge after it.
                         <span className="flex min-w-0 items-center gap-2">

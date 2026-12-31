@@ -112,6 +112,7 @@ const jaCommon: Record<string, string> = {
   "common.topbarSwitchEnvGroup": "環境グループを切り替え",
   "common.topbarSwitchBlueprint": "Blueprint を切り替え",
   "common.topbarBlueprintSwitcher": "{name}：Blueprint を切り替え",
+  "common.topbarSwitchPage": "ページを切り替え",
   "common.topbarSwitchDeploy": "デプロイを切り替え",
   "common.topbarDeploySwitcher": "{id}：デプロイを切り替え",
   "common.topbarAllDeploys": "すべてのデプロイ",

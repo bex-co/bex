@@ -20,30 +20,29 @@ import {
 import { UpgradeBadge } from "@/features/services/components/upgrade-badge";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { isNavItemActive } from "./nav-active";
+import { NavPageCrumb, type PageCrumbProps } from "./page-crumb";
+import { useShownPathname } from "./resource-page-nav";
 import { ResourceSidebar } from "./resource-sidebar";
-import { SidebarNavGroups } from "./sidebar-nav-groups";
+import { SidebarNavGroups, type SidebarNav } from "./sidebar-nav-groups";
 
 export interface ServiceSidebarProps {
   serviceId: string;
 }
 
 /**
- * Render parity (w1/m45): a service's pages swap the global workspace nav for
- * a resource-scoped sidebar — a back link to the workspace overview, the
- * service name, then the service's own navigation in Render's grouping
- * (top-level items, Monitor, Manage — the item list lives in
- * features/services/components/service-nav.tsx, the single source of truth).
- * Same contextual-sidebar pattern the project pages established
- * (project-sidebar.tsx); the logo + workspace switcher stay pinned on top.
+ * The service's name and its pages, which the sidebar and the top bar's last
+ * crumb draw; no nav for an id the caller cannot see.
  *
  * Reads the service through `useServer(serviceId)` — the same document +
  * variables the detail layout already fetches, so Apollo dedupes this to zero
  * extra requests AND the sidebar's existence signal agrees with the shell's
  * not-found state by construction.
  */
-export function ServiceSidebar({ serviceId }: ServiceSidebarProps) {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  // ServiceSidebar mounts inside the root DashboardLayout, above
+function useServiceNav(
+  serviceId: string,
+  pathname: string,
+): { name: string; nav: SidebarNav | null } {
+  // The sidebar and the top bar mount inside the root DashboardLayout, above
   // ServiceDetailLayout's ServiceBaseProvider, so keep a /static/* route on
   // its canonical base instead of bouncing every tab click through /services.
   const contextBase = useServiceBase();
@@ -89,11 +88,11 @@ export function ServiceSidebar({ serviceId }: ServiceSidebarProps) {
       cachedShellAccess.upgrade;
   const badge = <UpgradeBadge serviceId={serviceId} />;
 
-  return (
-    <ResourceSidebar name={name}>
-      {showNav ? (
-        <SidebarNavGroups
-          groups={serviceNavGroups(
+  return {
+    name,
+    nav: showNav
+      ? {
+          groups: serviceNavGroups(
             type ? deriveServiceType(type) : null,
             base,
             {
@@ -105,13 +104,35 @@ export function ServiceSidebar({ serviceId }: ServiceSidebarProps) {
                 jobs: savedPlanUpgrade ? badge : undefined,
               },
             },
-          )}
-          linkParams={{ serviceId }}
-          isItemActive={(to) =>
-            isNavItemActive(pathname, to.replace("$serviceId", serviceId))
-          }
-        />
-      ) : null}
+          ),
+          linkParams: { serviceId },
+          isItemActive: (to) =>
+            isNavItemActive(pathname, to.replace("$serviceId", serviceId)),
+        }
+      : null,
+  };
+}
+
+/**
+ * Render parity (w1/m45): a service's pages swap the global workspace nav for
+ * a resource-scoped sidebar — a back link to the workspace overview, the
+ * service name, then the service's own navigation in Render's grouping
+ * (top-level items, Monitor, Manage — the item list lives in
+ * features/services/components/service-nav.tsx, the single source of truth).
+ * Same contextual-sidebar pattern the project pages established
+ * (project-sidebar.tsx); the logo + workspace switcher stay pinned on top.
+ */
+export function ServiceSidebar({ serviceId }: ServiceSidebarProps) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const { name, nav } = useServiceNav(serviceId, pathname);
+  return (
+    <ResourceSidebar name={name}>
+      {nav ? <SidebarNavGroups {...nav} /> : null}
     </ResourceSidebar>
   );
+}
+
+/** The top bar's last crumb on a service's pages. */
+export function ServicePageCrumb({ id }: PageCrumbProps) {
+  return <NavPageCrumb nav={useServiceNav(id, useShownPathname()).nav} />;
 }

@@ -28,6 +28,11 @@ import { DashboardBreadcrumbs } from "./dashboard-breadcrumbs";
 import { GlobalSearch } from "./global-search";
 import { NewResourceMenu } from "./new-resource-menu";
 
+/** Phones: every top-bar control gets a 44px hit area without changing how it
+ *  looks. */
+const TOUCH_TARGETS =
+  "max-md:[&_button]:relative max-md:[&_button]:min-w-10 max-md:[&_button]:after:absolute max-md:[&_button]:after:-inset-x-[3px] max-md:[&_button]:after:-inset-y-2 max-md:[&_button]:after:content-['']";
+
 /**
  * Render-style global topbar. Its left side always answers “where am I?” and
  * its right side keeps workspace search and creation one click away. It lives
@@ -54,20 +59,23 @@ export function DashboardHeader() {
   const showTrigger = isMobile && !openMobile;
 
   return (
-    <header className="sticky top-0 z-50 h-12 shrink-0 border-b bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60">
-      <div
-        className={cn(
-          "flex h-full min-w-0 items-center justify-between gap-2 px-3 sm:px-4",
-          // Phones: every top-bar control gets a 44px hit area without
-          // changing how it looks.
-          "max-md:[&_button]:relative max-md:[&_button]:min-w-10 max-md:[&_button]:after:absolute max-md:[&_button]:after:-inset-x-[3px] max-md:[&_button]:after:-inset-y-2 max-md:[&_button]:after:content-['']",
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-1">
-          {showTrigger ? <SidebarTrigger className="mr-1 -ml-1" /> : null}
-          <DashboardBreadcrumbs />
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+    <header className="sticky top-0 z-50 shrink-0 border-b bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60">
+      {/* It wraps below `lg` for a trail that takes a row of its own there
+          (`Trail` in dashboard-breadcrumbs.tsx). */}
+      <div className="flex min-w-0 items-center max-lg:flex-wrap">
+        {showTrigger ? (
+          <div className={cn("shrink-0 pl-2 sm:pl-3", TOUCH_TARGETS)}>
+            <SidebarTrigger />
+          </div>
+        ) : null}
+        <DashboardBreadcrumbs />
+        {/* With the header's border, 48px. */}
+        <div
+          className={cn(
+            "ml-auto flex h-11.75 shrink-0 items-center gap-1.5 pr-3 sm:pr-4",
+            TOUCH_TARGETS,
+          )}
+        >
           <GlobalSearch />
           <NewResourceMenu />
           <HelpMenu />

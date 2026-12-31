@@ -119,6 +119,7 @@ const ptCommon: Record<string, string> = {
   "common.topbarSwitchEnvGroup": "Trocar de grupo de ambiente",
   "common.topbarSwitchBlueprint": "Trocar de Blueprint",
   "common.topbarBlueprintSwitcher": "{name}: trocar de Blueprint",
+  "common.topbarSwitchPage": "Trocar de página",
   "common.topbarSwitchDeploy": "Trocar de deploy",
   "common.topbarDeploySwitcher": "{id}: trocar de deploy",
   "common.topbarAllDeploys": "Todos os deploys",

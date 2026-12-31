@@ -311,13 +311,13 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
     const trigger = await screen.findByRole("button", {
       name: `${longName}: switch Blueprint`,
     });
-    // Mirrors w4/374: tailwind-merge replaces Button's shrink-0 with shrink
-    // so the crumb truncates instead of overflowing into Search at 390px.
+    // Mirrors w4/374: tailwind-merge replaces Button's shrink-0 with the
+    // crumb's own factor, so it truncates instead of pushing the page's crumb
+    // off a 390px trail.
     const tokens = trigger.className.split(/\s+/);
-    expect(tokens).toContain("shrink");
+    expect(tokens).toContainEqual(expect.stringMatching(/^shrink-\[/));
     expect(tokens).not.toContain("shrink-0");
-    expect(tokens).toContain("min-w-0");
-    expect(trigger.querySelector("span")?.className).toContain("truncate");
+    expect(trigger.querySelector(".truncate")).toHaveTextContent(longName);
   });
 
   it("reads the cached list name while the single-Blueprint read loads, and shows a skeleton on a cold read", async () => {

@@ -1,3 +1,4 @@
+import { useRouterState } from "@tanstack/react-router";
 import type { SidebarNavGroup, SidebarNavItem } from "./sidebar-nav-groups";
 
 /**
@@ -12,6 +13,15 @@ export interface ResourcePageNavItem extends SidebarNavItem {
    * `/blueprint/:id/sync/:syncId` does (`/sync/*`).
    */
   alsoActiveOn: readonly string[];
+}
+
+/** The path of the page on screen, its loading frame included: what draws from
+ *  it changes together with the body, never ahead of it. */
+export function useShownPathname(): string {
+  return useRouterState({
+    select: (state) =>
+      state.matches.at(-1)?.pathname ?? state.location.pathname,
+  });
 }
 
 function matchesPath(pattern: string, path: string): boolean {

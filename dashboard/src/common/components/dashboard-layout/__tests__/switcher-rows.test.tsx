@@ -1,4 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApolloProvider } from "@apollo/client/react";
 import {
@@ -9,10 +15,15 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
+import { ScrollText } from "lucide-react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { a11yViolations } from "@/test/axe";
+import { ENVIRONMENT_SETTINGS_ROUTE_ID } from "@/features/environments/lib/settings";
 import { fakeBexApi, settle, type Answers } from "@/test/fake-bex-api";
+import { SavedSearchType } from "@/graphql/definitions";
+import { preloadContextualRailForMatches } from "../contextual-rails";
 import { DashboardBreadcrumbs } from "../dashboard-breadcrumbs";
+import { PageCrumb } from "../page-crumb";
 
 // w3-routine/337: a service's, Postgres's or Key Value's crumb has its own
 // type's icon and opens Render's "Switch Service" menu: the resources of its
@@ -21,6 +32,8 @@ import { DashboardBreadcrumbs } from "../dashboard-breadcrumbs";
 // w3-routine/342: a sandbox group's, webhook's and environment group's crumb
 // opens Render's menu of its own kind, and the project and environment menus
 // open on the current one too.
+// w3-routine/346: the trail ends with the open page, whose crumb opens Render's
+// "Switch page" menu: the resource's pages in the order of its sidebar or tabs.
 
 vi.mock("@/features/workspaces/context/hooks", async () =>
   (await import("@/test/mocks/workspace")).mockWorkspaceContext("tea-1"),
@@ -141,6 +154,9 @@ async function renderAt(
 ) {
   const api = fakeBexApi(given);
   const root = createRootRoute({
+    // As the app's root route does, so the trail is whole when it is drawn.
+    beforeLoad: ({ location, matches }) =>
+      preloadContextualRailForMatches(location.pathname, matches),
     component: () => (
       <>
         <Breadcrumbs />
@@ -148,16 +164,27 @@ async function renderAt(
       </>
     ),
   });
-  const routes = [
+  const resources = [
     "/services/$serviceId",
     "/static/$serviceId",
     "/databases/$databaseId",
     "/keyvalue/$keyValueId",
     "/sandbox-groups/$sandboxGroupId",
     "/env-groups/$groupId",
+    "/build-sources/$buildSourceId",
+    "/blueprints/$blueprintId",
     "/webhook/$webhookId",
     "/project/$projectId",
     "/project/$projectId/environment/$environmentId",
+  ];
+  const routes = [
+    ...resources,
+    ...resources.map((path) => `${path}/$page`),
+    "/services/$serviceId/deploys/$deployId",
+    "/project/$projectId/observability/logs/$type",
+    "/blueprints/$blueprintId/sync/$syncId",
+    "/build-sources/$buildSourceId/builds/$buildId",
+    ENVIRONMENT_SETTINGS_ROUTE_ID,
   ].map((path) =>
     createRoute({ getParentRoute: () => root, path, component: () => null }),
   );
@@ -166,6 +193,7 @@ async function renderAt(
     history: createMemoryHistory({ initialEntries: [pathname] }),
     context: {} as never,
   });
+  await router.load();
   render(
     <ApolloProvider client={api.client}>
       <RouterProvider router={router} />
@@ -180,6 +208,14 @@ const icons = (element: Element) =>
   [...element.querySelectorAll("svg")].map((icon) =>
     icon.classList[1].replace("lucide-", ""),
   );
+
+/** The trail's crumbs in order, each one's name and first icon. */
+const trail = () => {
+  const nav = screen.getByRole("navigation", { name: "Breadcrumbs" });
+  return [...nav.children]
+    .filter((child) => child.matches("a, button, span"))
+    .map((child) => [child.textContent, icons(child)[0]]);
+};
 
 /** The open menu's rows without the links at its foot: each one's name,
  *  icons and address. */
@@ -433,7 +469,7 @@ const WEBHOOKS = [
 
 describe("the other crumbs' menus (w3-routine/342)", () => {
   it.each([
-    ["in no environment", "sbg-1", "agents", []],
+    ["in no environment", "sbg-1", "agents", [["Sandbox Groups", "box"]]],
     [
       "in an environment",
       "sbg-placed",
@@ -456,12 +492,11 @@ describe("the other crumbs' menus (w3-routine/342)", () => {
           ).sandboxGroups.find((group) => group.id === id),
         },
       });
-      const nav = screen.getByRole("navigation", { name: "Breadcrumbs" });
-      expect(
-        within(nav)
-          .getAllByRole("button")
-          .map((button) => [button.textContent, icons(button)[0]]),
-      ).toEqual([...before, [name, "boxes"]]);
+      expect(trail()).toEqual([
+        ...before,
+        [name, "boxes"],
+        ["Sandboxes", "box"],
+      ]);
       expect(api.names()).not.toContain("SandboxGroups");
 
       await user.click(await crumb(name));
@@ -611,5 +646,363 @@ describe("the other crumbs' menus (w3-routine/342)", () => {
       ["Production", ["boxes"], "/project/prj-1/environment/evm-production"],
       ["Staging", ["boxes", "check"], "/project/prj-1/environment/evm-staging"],
     ]);
+  });
+});
+
+/** One kind's page: its trail's last crumb, and what its menu lists. */
+interface PageCase {
+  kind: string;
+  path: string;
+  given: Given;
+  /** The open page's icon. */
+  icon: string;
+  open: string;
+  /** Every page of the menu, in order: its name, icon and address. */
+  pages: [string, string, string][];
+}
+
+const under = (
+  base: string,
+  pages: [name: string, icon: string, path: string][],
+): PageCase["pages"] =>
+  pages.map(([name, icon, path]) => [name, icon, base + path]);
+
+const VIEWS = {
+  SavedSearches: {
+    savedSearches: [
+      { id: "ssh-1", name: "App Logs", type: SavedSearchType.ApplicationLogs },
+      { id: "ssh-2", name: "Traffic", type: SavedSearchType.RequestLogs },
+      { id: "ssh-3", name: "Usage", type: SavedSearchType.Metrics },
+    ].map((view) => ({ __typename: "SavedSearch", ...view })),
+  },
+};
+const PROJECT_PAGES = under("/project/prj-1", [
+  ["Overview", "folder-kanban", ""],
+  [
+    "App Logs",
+    "scroll-text",
+    "/observability/logs/application?savedSearchId=ssh-1",
+  ],
+  ["Traffic", "globe", "/observability/logs/request?savedSearchId=ssh-2"],
+  [
+    "Usage",
+    "chart-no-axes-combined",
+    "/observability/metrics?savedSearchId=ssh-3",
+  ],
+  ["Settings", "settings", "/settings"],
+]);
+const project = () => ({
+  ...answers(),
+  ...VIEWS,
+  Project: { project: PROJECT },
+});
+const buildSource = (more: Answers) => ({
+  BuildSource: {
+    buildSource: {
+      __typename: "BuildSource",
+      id: "bds-1",
+      name: "api",
+      ...more,
+    },
+  },
+});
+const BUILDS: [string, string, string] = ["Builds", "package", ""];
+
+const CASES: PageCase[] = [
+  {
+    kind: "a web service",
+    path: "/services/srv-1/env",
+    given: { ...answers(), Server: { server: SERVICES[0] } },
+    open: "Environment",
+    icon: "braces",
+    pages: under("/services/srv-1", [
+      ["Deploys", "rocket", "/deploys"],
+      ["Settings", "settings", "/settings"],
+      ["Events", "activity", "/events"],
+      ["Logs", "scroll-text", "/logs"],
+      ["Metrics", "chart-no-axes-combined", "/metrics"],
+      ["Compute", "cpu", "/compute"],
+      ["Environment", "braces", "/env"],
+      ["Shell", "square-terminal", "/shell"],
+      ["Disk", "hard-drive", "/disk"],
+      ["One-Off Jobs", "list-todo", "/jobs"],
+    ]),
+  },
+  {
+    kind: "a cron job",
+    path: "/services/crn-4/runs",
+    given: { ...answers(), Server: { server: SERVICES[3] } },
+    open: "Runs",
+    icon: "rotate-ccw-clock",
+    pages: under("/services/crn-4", [
+      ["Runs", "rotate-ccw-clock", "/runs"],
+      ["Deploys", "rocket", "/deploys"],
+      ["Settings", "settings", "/settings"],
+      ["Events", "activity", "/events"],
+      ["Logs", "scroll-text", "/logs"],
+      ["Metrics", "chart-no-axes-combined", "/metrics"],
+      ["Environment", "braces", "/env"],
+      ["Shell", "square-terminal", "/shell"],
+      ["One-Off Jobs", "list-todo", "/jobs"],
+    ]),
+  },
+  {
+    kind: "a static site",
+    path: "/static/srv-5/headers",
+    given: { ...answers(), Server: { server: SERVICES[4] } },
+    open: "Headers",
+    icon: "tags",
+    pages: under("/static/srv-5", [
+      ["Deploys", "rocket", "/deploys"],
+      ["Settings", "settings", "/settings"],
+      ["Events", "activity", "/events"],
+      ["Metrics", "chart-no-axes-combined", "/metrics"],
+      ["Environment", "braces", "/env"],
+      ["Redirects/Rewrites", "arrow-right-left", "/redirects"],
+      ["Headers", "tags", "/headers"],
+    ]),
+  },
+  {
+    kind: "a Postgres database",
+    path: "/databases/dpg-1/recovery",
+    given: {
+      Database: {
+        database: { __typename: "Database", id: "dpg-1", name: "orders" },
+      },
+    },
+    open: "Recovery",
+    icon: "rotate-ccw-clock",
+    pages: under("/databases/dpg-1", [
+      ["Info", "info", "/info"],
+      ["Logs", "scroll-text", "/logs"],
+      ["Metrics", "chart-no-axes-combined", "/metrics"],
+      ["Plan", "sliders-horizontal", "/plan"],
+      ["Apps", "app-window", "/apps"],
+      ["Recovery", "rotate-ccw-clock", "/recovery"],
+    ]),
+  },
+  {
+    kind: "a Key Value instance",
+    path: "/keyvalue/red-1",
+    given: {
+      KeyValue: {
+        keyValue: { __typename: "KeyValue", id: "red-1", name: "sessions" },
+      },
+    },
+    open: "Info",
+    icon: "info",
+    pages: under("/keyvalue/red-1", [
+      ["Info", "info", "/info"],
+      ["Logs", "scroll-text", "/logs"],
+      ["Metrics", "chart-no-axes-combined", "/metrics"],
+    ]),
+  },
+  {
+    kind: "a project",
+    path: "/project/prj-1",
+    given: project(),
+    open: "Overview",
+    icon: "folder-kanban",
+    pages: PROJECT_PAGES,
+  },
+  {
+    kind: "a project's view",
+    path: "/project/prj-1/observability/logs/request?savedSearchId=ssh-2",
+    given: project(),
+    open: "Traffic",
+    icon: "globe",
+    pages: PROJECT_PAGES,
+  },
+  {
+    kind: "a project's settings",
+    path: "/project/prj-1/settings",
+    given: project(),
+    open: "Settings",
+    icon: "settings",
+    pages: PROJECT_PAGES,
+  },
+  {
+    // Render's trail reads Project › Environment › Overview there.
+    kind: "an environment's settings",
+    path: "/project/prj-1/environment/evm-staging/settings",
+    given: project(),
+    open: "Overview",
+    icon: "folder-kanban",
+    pages: PROJECT_PAGES,
+  },
+  {
+    kind: "a Blueprint",
+    path: "/blueprints/exs-1/sync/exe-1",
+    given: {
+      Blueprint: {
+        blueprint: { __typename: "Blueprint", id: "exs-1", name: "platform" },
+      },
+    },
+    open: "Syncs",
+    icon: "refresh-ccw",
+    pages: under("/blueprints/exs-1", [
+      ["Resources", "boxes", "/resources"],
+      ["Syncs", "refresh-ccw", "/syncs"],
+      ["Settings", "settings", "/settings"],
+    ]),
+  },
+  {
+    kind: "a sandbox group",
+    path: "/sandbox-groups/sbg-1/snapshots",
+    given: {
+      SandboxGroup: {
+        sandboxGroup: { __typename: "SandboxGroup", id: "sbg-1", name: "ag" },
+      },
+    },
+    open: "Snapshots",
+    icon: "camera",
+    pages: under("/sandbox-groups/sbg-1", [
+      ["Sandboxes", "box", ""],
+      ["Settings", "settings", "/settings"],
+      ["Credentials", "key-round", "/credentials"],
+      ["Snapshots", "camera", "/snapshots"],
+      ["Images", "layers", "/images"],
+    ]),
+  },
+  {
+    kind: "a webhook",
+    path: "/webhook/whk-oldest",
+    given: { WebhookEndpoint: { webhookEndpoint: WEBHOOKS[0] } },
+    open: "Activity",
+    icon: "activity",
+    pages: under("/webhook/whk-oldest", [
+      ["Activity", "activity", "/activity"],
+      ["Settings", "settings", "/settings"],
+    ]),
+  },
+  {
+    kind: "a build source made from a repository",
+    path: "/build-sources/bds-1/builds/bld-1",
+    given: buildSource({ git: { __typename: "GitBuildSource" } }),
+    open: "Builds",
+    icon: "package",
+    pages: under("/build-sources/bds-1", [
+      BUILDS,
+      ["Services", "rocket", "/services"],
+      ["Environment", "braces", "/environment"],
+      ["Settings", "settings", "/settings"],
+    ]),
+  },
+  {
+    kind: "a build source made from an image",
+    path: "/build-sources/bds-1/services",
+    given: buildSource({}),
+    open: "Services",
+    icon: "rocket",
+    pages: under("/build-sources/bds-1", [
+      BUILDS,
+      ["Services", "rocket", "/services"],
+      ["Settings", "settings", "/settings"],
+    ]),
+  },
+];
+
+describe("the open page's crumb and Switch page menu (w3-routine/346)", () => {
+  it.each(CASES)(
+    "ends the trail of $kind with the open page and its pages' menu",
+    async ({ path, given, open, icon, pages }) => {
+      const user = userEvent.setup();
+      await renderAt(path, given);
+      expect(trail().at(-1)).toEqual([open, icon]);
+
+      await user.click(screen.getByRole("button", { name: open }));
+      await expectOpenOn(open);
+      expect(screen.getByText("Switch page")).toBeInTheDocument();
+      expect(rows(0)).toEqual(
+        pages.map(([name, pageIcon, href]) => [
+          name,
+          name === open ? [pageIcon, "check"] : [pageIcon],
+          href,
+        ]),
+      );
+      expect(await a11yViolations(screen.getByRole("menu"))).toEqual([]);
+    },
+  );
+
+  it("marks what a Free service must upgrade for, as its sidebar does", async () => {
+    const user = userEvent.setup();
+    await renderAt("/services/srv-1/shell", {
+      ...answers(),
+      Server: { server: { ...SERVICES[0], plan: "free" } },
+    });
+    const button = screen.getByRole("button", { name: "Shell" });
+    expect(button.querySelector("[data-upgrade-badge]")).toBeInTheDocument();
+    await user.click(button);
+    const marked = screen
+      .getAllByRole("menuitem")
+      .flatMap((row) => row.querySelector("[data-upgrade-badge]") ?? []);
+    expect(marked.map((badge) => badge.closest("a")?.textContent)).toEqual([
+      "Shell",
+      "Disk",
+      "One-Off Jobs",
+    ]);
+
+    // The badge's own link opens a page, and leaves no menu open over it.
+    await user.hover(marked[1]);
+    fireEvent.click(
+      await screen.findByRole("link", { name: "Upgrade your compute plan" }),
+    );
+    expect(await crumb("Compute")).toBeInTheDocument();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("puts Deploys before a deploy's own crumb", async () => {
+    await renderAt("/services/srv-1/deploys/dep-1", {
+      ...answers(),
+      Server: { server: { ...SERVICES[0], ...IN_PRODUCTION } },
+    });
+    expect(trail()).toEqual([
+      ["Core", "folder-kanban"],
+      ["Production", "boxes"],
+      ["web_service-srv-1", "globe"],
+      ["Deploys", "rocket"],
+      ["dep-1", "rocket"],
+    ]);
+  });
+
+  it.each([
+    ["the service's not-found page", "/services/srv-gone", "srv-gone"],
+    [
+      "a page its pages do not hold",
+      "/services/srv-1/plan",
+      "web_service-srv-1",
+    ],
+    [
+      "an environment group, which has one page",
+      "/env-groups/evg-shared",
+      "shared",
+    ],
+  ])("adds no page on %s", async (_, path, last) => {
+    await renderAt(path, {
+      ...answers(),
+      Server: { server: path.includes("gone") ? null : SERVICES[0] },
+      EnvGroup: { envGroup: ENV_GROUPS[0] },
+    });
+    expect(trail().at(-1)![0]).toBe(last);
+  });
+});
+
+describe("PageCrumb", () => {
+  it("draws the only page a menu would list as a crumb alone", () => {
+    render(
+      <PageCrumb
+        pages={[
+          {
+            key: "logs",
+            name: "Logs",
+            icon: ScrollText,
+            open: true,
+            link: (props) => <a href="/logs" {...props} />,
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText("Logs")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

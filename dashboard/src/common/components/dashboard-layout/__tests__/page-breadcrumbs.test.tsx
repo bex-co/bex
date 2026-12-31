@@ -100,6 +100,8 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedServiceName: () => null,
   useCachedServiceType: () => null,
+  useCachedServiceShellAccess: () => null,
+  useCachedUpgradeDialog: () => false,
 }));
 
 vi.mock("@/features/projects/hooks/use-projects", () => ({

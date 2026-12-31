@@ -15,7 +15,7 @@ const OPEN_DELAY_MS = 600;
 /**
  * Render's upgrade badge beside a Free service's Shell and Disk sidebar items
  * (w1/m693; Render's service navigation wraps their titles in its upsell
- * badge): a bolt that, after the pointer rests on it, opens "Upgrade your
+ * badge), and in the top bar's crumb and menu of those pages: a bolt that, after the pointer rests on it, opens "Upgrade your
  * compute plan to use this feature." with the link to the service's Compute
  * page. It stays open until a click elsewhere or Escape, so the pointer can
  * reach the link. Hover only, as Render's: the tab itself opens the dialog

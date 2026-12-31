@@ -121,6 +121,7 @@ const ruCommon: Record<string, string> = {
   "common.topbarSwitchEnvGroup": "Сменить группу окружения",
   "common.topbarSwitchBlueprint": "Сменить Blueprint",
   "common.topbarBlueprintSwitcher": "{name}: сменить Blueprint",
+  "common.topbarSwitchPage": "Сменить страницу",
   "common.topbarSwitchDeploy": "Сменить деплой",
   "common.topbarDeploySwitcher": "{id}: сменить деплой",
   "common.topbarAllDeploys": "Все деплои",

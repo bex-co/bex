@@ -475,6 +475,11 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the breadcrumb menu that switches to another Blueprint ({name} = the open Blueprint's name)",
   },
+  "common.topbarSwitchPage": {
+    message: "Switch page",
+    description:
+      "Heading in the breadcrumb dropdown of a resource's own pages (Logs, Metrics, Settings, ...)",
+  },
   "common.topbarSwitchDeploy": {
     message: "Switch deploy",
     description: "Heading in a deploy breadcrumb dropdown (w1/165)",

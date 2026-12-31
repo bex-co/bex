@@ -1,14 +1,10 @@
 import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { PageScroll } from "@/common/components/page-frame";
-import {
-  Link,
-  Outlet,
-  createFileRoute,
-  useMatchRoute,
-} from "@tanstack/react-router";
+import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
 import { cn } from "@/common/lib/utils/utils";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
+import { useShownPathname } from "@/common/components/dashboard-layout/resource-page-nav";
 import { WebhookDetailShellSkeleton } from "@/common/components/route-skeletons";
 import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
 import {
@@ -24,6 +20,7 @@ import { useWorkspaceSubject } from "@/common/hooks/use-workspace-subject-label"
 import { WebhookDetailContext } from "@/features/webhooks/components/webhook-detail-context";
 import { WebhookDetailHeader } from "@/features/webhooks/components/webhook-detail-header";
 import { useWebhook } from "@/features/webhooks/hooks/use-webhook";
+import { isWebhookPageOpen, WEBHOOK_PAGES } from "@/features/webhooks/lib/nav";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
 import { WebhookEndpointDocument } from "@/graphql/definitions";
 import {
@@ -105,23 +102,7 @@ function WebhookDetailShell() {
     detail.endpoint?.ownerId,
   );
   const endpoint = adopting ? null : detail.endpoint;
-  const matchRoute = useMatchRoute();
-  const isActivityTab =
-    Boolean(matchRoute({ to: "/webhook/$webhookId", params: { webhookId } })) ||
-    Boolean(
-      matchRoute({
-        to: "/webhook/$webhookId/activity",
-        params: { webhookId },
-        fuzzy: true,
-      }),
-    );
-  const isSettingsTab = Boolean(
-    matchRoute({
-      to: "/webhook/$webhookId/settings",
-      params: { webhookId },
-      fuzzy: true,
-    }),
-  );
+  const pathname = useShownPathname();
   const creator = useWorkspaceSubject(endpoint?.createdBy ?? "");
 
   // A dead id keeps its URL and draws Render's Page not found, and a refused
@@ -160,22 +141,16 @@ function WebhookDetailShell() {
         <>
           <WebhookDetailHeader endpoint={endpoint} creator={creator} />
           <nav className="flex gap-4 border-b px-4 sm:px-6">
-            {/* Render's Activity entry links `/activity` and is also the bare
-                URL's (w3/m707). */}
-            <TabLink
-              to="/webhook/$webhookId/activity"
-              webhookId={webhookId}
-              active={isActivityTab}
-            >
-              {t("webhooks.tabActivity")}
-            </TabLink>
-            <TabLink
-              to="/webhook/$webhookId/settings"
-              webhookId={webhookId}
-              active={isSettingsTab}
-            >
-              {t("webhooks.tabSettings")}
-            </TabLink>
+            {WEBHOOK_PAGES.map((page) => (
+              <TabLink
+                key={page.to}
+                to={page.to}
+                webhookId={webhookId}
+                active={isWebhookPageOpen(pathname, webhookId, page.to)}
+              >
+                {t(page.labelKey)}
+              </TabLink>
+            ))}
           </nav>
           <PageScroll>
             <div className="mx-auto w-full max-w-5xl space-y-6">
@@ -205,7 +180,7 @@ function TabLink({
   active,
   children,
 }: {
-  to: "/webhook/$webhookId/activity" | "/webhook/$webhookId/settings";
+  to: string;
   webhookId: string;
   active: boolean;
   children: React.ReactNode;

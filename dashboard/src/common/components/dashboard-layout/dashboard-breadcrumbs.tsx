@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { Suspense, useState, type ReactNode } from "react";
 import { Link, useParams, useRouterState } from "@tanstack/react-router";
 import {
   Activity,
@@ -11,7 +11,6 @@ import {
   Building2,
   Check,
   ChevronDown,
-  ChevronRight,
   CreditCard,
   Database,
   FolderKanban,
@@ -36,7 +35,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
@@ -78,7 +76,7 @@ import {
   type CreateTypeItem,
 } from "@/common/components/dashboard-layout/create-type-items";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
-import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
+import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   splitEnvironmentPath,
   type EnvironmentScope,
@@ -87,8 +85,12 @@ import { isEnvironmentCreatePath } from "@/features/environments/lib/environment
 import { inEnvironment } from "@/features/environments/lib/link-id";
 import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
 import { workspaceAliasLandingPath } from "@/common/lib/render-alias";
+import { PAGE_CRUMBS, type PageCrumbKind } from "./contextual-rails";
 import { isCatchAllRouteMatch } from "./nav-active";
 import {
+  BreadcrumbSeparator,
+  CrumbMenu,
+  CrumbName,
   SwitcherErrorItem,
   SwitcherLoadingItem,
   SwitcherRow,
@@ -109,6 +111,52 @@ type DashboardParams = {
   sandboxGroupId?: string;
   webhookId?: string;
 };
+
+/**
+ * How the crumbs give way when the trail does not fit, as on Render: from the
+ * left, each down to its icon and arrow before the next gives up a pixel,
+ * which is what the distance between the factors does. `CrumbMenu` has the
+ * open page's, and the last crumb's.
+ */
+const FIRST_CRUMB = "shrink-[1e20]";
+const SECOND_CRUMB = "shrink-[1e15]";
+const RESOURCE_CRUMB = "shrink-[1e10]";
+
+const TRAIL_CLASS =
+  "flex min-w-0 flex-1 items-center self-stretch overflow-x-auto overflow-y-hidden px-3 scrollbar-none sm:px-4";
+
+/**
+ * The trail of a page under something: a resource, a section or a create
+ * menu. Below `lg` the bar has no room for it, so it takes a row of its own
+ * under the bar, as Render's does on a small screen (w3-routine/346). That is
+ * CSS alone, so the server draws the row and no page moves once it loads.
+ */
+function Trail({ children }: { children: ReactNode }) {
+  const { t } = useTranslations();
+  return (
+    <nav
+      aria-label={t("common.topbarBreadcrumbs")}
+      className={cn(
+        TRAIL_CLASS,
+        "gap-0.5 max-lg:order-last max-lg:h-12 max-lg:w-full max-lg:flex-none max-lg:border-t",
+        // The crumbs' touch targets are as tall as the row.
+        "max-lg:*:relative max-lg:*:after:absolute max-lg:*:after:inset-x-0 max-lg:*:after:-inset-y-2 max-lg:*:after:content-['']",
+      )}
+    >
+      {children}
+    </nav>
+  );
+}
+
+/** The crumb of the open page of a resource, and the menu of its pages. */
+function OpenPage({ kind, id }: { kind: PageCrumbKind; id: string }) {
+  const Crumb = PAGE_CRUMBS[kind].Component;
+  return (
+    <Suspense fallback={null}>
+      <Crumb id={id} />
+    </Suspense>
+  );
+}
 
 /** Contextual hierarchy shown on the left of every dashboard topbar. */
 export function DashboardBreadcrumbs() {
@@ -165,6 +213,7 @@ export function DashboardBreadcrumbs() {
       <ProjectBreadcrumbs
         projectId={params.projectId}
         environmentId={environmentId}
+        creating={onEnvironmentCreate}
         leafKey={
           onEnvironmentCreate &&
           splitEnvironmentPath(pathname).path === "/new/env-group"
@@ -234,7 +283,7 @@ function prefetchSwitcherRows() {
 function SwitcherMenu({
   title,
   name,
-  icon: Icon,
+  icon,
   rows,
   children,
 }: {
@@ -257,40 +306,28 @@ function SwitcherMenu({
   }
 
   return (
-    <DropdownMenu
+    <CrumbMenu
+      title={title}
+      name={name}
+      icon={icon}
+      className={RESOURCE_CRUMB}
       onOpenChange={(open) => {
         if (open) loadRows();
       }}
+      triggerProps={{
+        onPointerEnter: prefetchSwitcherRows,
+        onFocus: prefetchSwitcherRows,
+      }}
     >
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="min-w-0 max-w-48 shrink gap-1 px-2 font-medium"
-          onPointerEnter={prefetchSwitcherRows}
-          onFocus={prefetchSwitcherRows}
-        >
-          {Icon ? (
-            <Icon aria-hidden="true" className="shrink-0" />
-          ) : Icon === undefined ? (
-            <span aria-hidden="true" className="size-4 shrink-0" />
-          ) : null}
-          <span className="truncate">{name}</span>
-          <ChevronDown aria-hidden="true" className="shrink-0" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
-        <DropdownMenuLabel>{title}</DropdownMenuLabel>
-        {failed ? (
-          <SwitcherErrorItem />
-        ) : chunk && rows ? (
-          rows(chunk)
-        ) : (
-          <SwitcherLoadingItem />
-        )}
-        {children}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      {failed ? (
+        <SwitcherErrorItem />
+      ) : chunk && rows ? (
+        rows(chunk)
+      ) : (
+        <SwitcherLoadingItem />
+      )}
+      {children}
+    </CrumbMenu>
   );
 }
 
@@ -364,46 +401,29 @@ function ServiceBreadcrumbs({
     usePlacementLists(placement);
 
   return (
-    <nav
-      aria-label={t("common.topbarBreadcrumbs")}
-      className="flex min-w-0 items-center gap-0.5"
-    >
-      {/* Below `lg` the bar has room for the service crumb alone: beside a
-          visible sidebar (768–1023) all three were cut to a letter or two
-          ("s… › P… › ed…"), which named nothing. The service crumb keeps its
-          switcher; project and environment return from `lg` up. */}
-      <div className="hidden lg:contents">
-        {placement === undefined ? (
-          <>
-            <PendingCrumb />
-            <BreadcrumbSeparator />
-          </>
-        ) : projectId ? (
-          <>
-            <ProjectMenu currentId={projectId} projects={projects} />
-            <BreadcrumbSeparator />
-          </>
-        ) : (
-          <>
-            <BreadcrumbLink
-              to="/"
-              icon={FolderKanban}
-              label={t("common.navProjects")}
-            />
-            <BreadcrumbSeparator />
-          </>
-        )}
-        {projectId && environmentId ? (
-          <>
-            <EnvironmentMenu
-              projectId={projectId}
-              currentId={environmentId}
-              environments={environments}
-            />
-            <BreadcrumbSeparator />
-          </>
-        ) : null}
-      </div>
+    <Trail>
+      {placement === undefined ? (
+        <PendingCrumb />
+      ) : projectId ? (
+        <ProjectMenu currentId={projectId} projects={projects} />
+      ) : (
+        <BreadcrumbLink
+          to="/"
+          icon={FolderKanban}
+          label={t("common.navProjects")}
+        />
+      )}
+      <BreadcrumbSeparator />
+      {projectId && environmentId ? (
+        <>
+          <EnvironmentMenu
+            projectId={projectId}
+            currentId={environmentId}
+            environments={environments}
+          />
+          <BreadcrumbSeparator />
+        </>
+      ) : null}
       <ResourceMenu
         id={service?.id ?? serviceId}
         name={name}
@@ -413,13 +433,14 @@ function ServiceBreadcrumbs({
         current={{ service }}
         placement={placement}
       />
+      <OpenPage kind="service" id={serviceId} />
       {deployId ? (
         <>
           <BreadcrumbSeparator />
           <DeployMenu serviceId={serviceId} deployId={deployId} />
         </>
       ) : null}
-    </nav>
+    </Trail>
   );
 }
 
@@ -459,70 +480,55 @@ function DeployMenu({
   });
 
   return (
-    <DropdownMenu
+    <CrumbMenu
+      title={t("common.topbarSwitchDeploy")}
+      name={deployId}
+      label={t("common.topbarDeploySwitcher", { id: deployId })}
+      icon={Rocket}
       onOpenChange={(open) => {
         if (!open) return;
         switcher.want();
         if (error) retry();
       }}
+      triggerProps={switcher.triggerProps}
     >
-      <DropdownMenuTrigger asChild>
-        {/* The id shows from xl, where the whole trail has room for it, and
-            gives way before the names do. Narrower, the crumb is its icon,
-            whole: the id cut beside them named nothing ("e… › dep-…" at
-            390 px), and the page's own header shows it in full. */}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="min-w-0 max-w-64 shrink-0 gap-1 px-2 font-medium xl:shrink-[100]"
-          aria-label={t("common.topbarDeploySwitcher", { id: deployId })}
-          {...switcher.triggerProps}
-        >
-          <Rocket aria-hidden="true" className="shrink-0" />
-          <span className="hidden truncate xl:inline">{deployId}</span>
-          <ChevronDown aria-hidden="true" className="shrink-0" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-72">
-        <DropdownMenuLabel>{t("common.topbarSwitchDeploy")}</DropdownMenuLabel>
-        {loading ? (
-          <SwitcherLoadingItem />
-        ) : error ? (
-          <DropdownMenuItem disabled>
-            {t("common.topbarDeploysLoadError")}
-          </DropdownMenuItem>
-        ) : (
-          deployIds.map((id) => (
-            <SwitcherRow
-              key={id}
-              icon={Rocket}
-              name={id}
-              selected={id === deployId}
-              link={(props) => (
-                <Link
-                  to={`${base}/$serviceId/deploys/$deployId`}
-                  params={{ serviceId, deployId: id }}
-                  {...props}
-                />
-              )}
-            />
-          ))
-        )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link
-            to={`${base}/$serviceId/deploys`}
-            params={{ serviceId }}
-            // Not the current page: the router would mark the list current
-            // under every deploy's path.
-            activeOptions={{ exact: true }}
-          >
-            <List aria-hidden="true" />
-            {t("common.topbarAllDeploys")}
-          </Link>
+      {loading ? (
+        <SwitcherLoadingItem />
+      ) : error ? (
+        <DropdownMenuItem disabled>
+          {t("common.topbarDeploysLoadError")}
         </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      ) : (
+        deployIds.map((id) => (
+          <SwitcherRow
+            key={id}
+            icon={Rocket}
+            name={id}
+            selected={id === deployId}
+            link={(props) => (
+              <Link
+                to={`${base}/$serviceId/deploys/$deployId`}
+                params={{ serviceId, deployId: id }}
+                {...props}
+              />
+            )}
+          />
+        ))
+      )}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem asChild>
+        <Link
+          to={`${base}/$serviceId/deploys`}
+          params={{ serviceId }}
+          // Not the current page: the router would mark the list current
+          // under every deploy's path.
+          activeOptions={{ exact: true }}
+        >
+          <List aria-hidden="true" />
+          {t("common.topbarAllDeploys")}
+        </Link>
+      </DropdownMenuItem>
+    </CrumbMenu>
   );
 }
 
@@ -545,10 +551,7 @@ function CreateTypeBreadcrumbs({
   const { t } = useTranslations();
   const CurrentIcon = current.icon;
   return (
-    <nav
-      aria-label={t("common.topbarBreadcrumbs")}
-      className="flex min-w-0 items-center gap-0.5"
-    >
+    <Trail>
       {scope ? (
         <ProjectTrail
           projectId={scope.projectId}
@@ -629,7 +632,7 @@ function CreateTypeBreadcrumbs({
           })}
         </DropdownMenuContent>
       </DropdownMenu>
-    </nav>
+    </Trail>
   );
 }
 
@@ -647,7 +650,9 @@ function DatabaseBreadcrumbs({ id }: { id: string }) {
       placement={placementOf(database, loading)}
       icon={Database}
       typeLabel={t("databases.resourceType")}
-    />
+    >
+      <OpenPage kind="database" id={id} />
+    </DatastoreBreadcrumbs>
   );
 }
 
@@ -662,7 +667,9 @@ function KeyValueBreadcrumbs({ id }: { id: string }) {
       placement={placementOf(keyValue, loading)}
       icon={KeyRound}
       typeLabel={t("keyvalue.resourceType")}
-    />
+    >
+      <OpenPage kind="keyValue" id={id} />
+    </DatastoreBreadcrumbs>
   );
 }
 
@@ -730,6 +737,7 @@ function DatastoreBreadcrumbs({
   placement,
   icon: Icon,
   typeLabel,
+  children,
 }: {
   id: string;
   name: string;
@@ -737,48 +745,41 @@ function DatastoreBreadcrumbs({
   placement: Placement;
   icon: LucideIcon;
   typeLabel: string;
+  /** The open page's crumb. */
+  children: ReactNode;
 }) {
-  const { t } = useTranslations();
   const { projectId, environmentId, projects, environments } =
     usePlacementLists(placement);
   const ungrouped = placement !== undefined && !projectId;
 
   return (
-    <nav
-      aria-label={t("common.topbarBreadcrumbs")}
-      className="flex min-w-0 items-center gap-0.5"
-    >
-      {/* Below `lg` the bar has room for the store's own crumb alone, as on a
-          service's trail. */}
+    <Trail>
       {placement === undefined ? (
-        <div className="hidden lg:contents">
-          <PendingCrumb />
-          <BreadcrumbSeparator />
-        </div>
+        <PendingCrumb />
       ) : projectId ? (
-        <div className="hidden lg:contents">
-          <ProjectMenu currentId={projectId} projects={projects} />
-          <BreadcrumbSeparator />
-          {environmentId ? (
-            <>
-              <EnvironmentMenu
-                projectId={projectId}
-                currentId={environmentId}
-                environments={environments}
-              />
-              <BreadcrumbSeparator />
-            </>
-          ) : null}
-        </div>
+        <ProjectMenu currentId={projectId} projects={projects} />
       ) : (
+        <span
+          className={cn(
+            "flex min-w-8 items-center gap-1.5 px-2 text-sm font-medium",
+            FIRST_CRUMB,
+          )}
+        >
+          <Icon className="size-4 shrink-0 text-muted-foreground" />
+          <CrumbName name={typeLabel} />
+        </span>
+      )}
+      <BreadcrumbSeparator />
+      {projectId && environmentId ? (
         <>
-          <span className="flex items-center gap-1.5 px-2 text-sm font-medium">
-            <Icon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="hidden truncate sm:inline">{typeLabel}</span>
-          </span>
+          <EnvironmentMenu
+            projectId={projectId}
+            currentId={environmentId}
+            environments={environments}
+          />
           <BreadcrumbSeparator />
         </>
-      )}
+      ) : null}
       <ResourceMenu
         id={id}
         name={name}
@@ -787,7 +788,8 @@ function DatastoreBreadcrumbs({
         current={current}
         placement={placement}
       />
-    </nav>
+      {children}
+    </Trail>
   );
 }
 
@@ -811,8 +813,7 @@ function useGroupPlacement(environmentId: string | null | undefined) {
     : null;
 }
 
-/** The project and environment crumbs before a group's own. Below `lg` the bar
- *  has room for the group's alone, as on a service's trail. */
+/** The project and environment crumbs before a group's own. */
 function GroupPlacementCrumbs({
   project,
   projects,
@@ -820,7 +821,7 @@ function GroupPlacementCrumbs({
   environments,
 }: NonNullable<ReturnType<typeof useGroupPlacement>>) {
   return (
-    <div className="hidden lg:contents">
+    <>
       <ProjectMenu currentId={project.id} projects={projects} />
       <BreadcrumbSeparator />
       <EnvironmentMenu
@@ -829,7 +830,7 @@ function GroupPlacementCrumbs({
         environments={environments}
       />
       <BreadcrumbSeparator />
-    </div>
+    </>
   );
 }
 
@@ -848,10 +849,7 @@ function EnvGroupBreadcrumbs({ id }: { id: string }) {
   const placement = useGroupPlacement(group?.environmentId);
 
   return (
-    <nav
-      aria-label={t("common.topbarBreadcrumbs")}
-      className="flex min-w-0 items-center gap-0.5"
-    >
+    <Trail>
       {placement ? (
         <GroupPlacementCrumbs {...placement} />
       ) : (
@@ -877,7 +875,7 @@ function EnvGroupBreadcrumbs({ id }: { id: string }) {
           <Skeleton className="h-4 w-24" />
         </span>
       )}
-    </nav>
+    </Trail>
   );
 }
 
@@ -886,20 +884,23 @@ function BuildSourceBreadcrumbs({ id }: { id: string }) {
   // The Build Source's layout loader reads it on every entry.
   const { buildSource } = useBuildSource(id, { primed: true });
   return (
-    <nav
-      aria-label={t("common.topbarBreadcrumbs")}
-      className="flex min-w-0 items-center gap-0.5"
-    >
+    <Trail>
       <BreadcrumbLink
         to="/build-sources"
         icon={Package}
         label={t("common.navBuildSources")}
       />
       <BreadcrumbSeparator />
-      <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
-        <span className="max-w-48 truncate">{buildSource?.name ?? id}</span>
+      <span
+        className={cn(
+          "max-w-48 min-w-12 truncate px-2 text-sm font-medium",
+          RESOURCE_CRUMB,
+        )}
+      >
+        {buildSource?.name ?? id}
       </span>
-    </nav>
+      <OpenPage kind="buildSource" id={id} />
+    </Trail>
   );
 }
 
@@ -937,10 +938,7 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
       : blueprints;
 
   return (
-    <nav
-      aria-label={t("common.topbarBreadcrumbs")}
-      className="flex min-w-0 items-center gap-0.5"
-    >
+    <Trail>
       <BreadcrumbLink
         to="/blueprints"
         icon={Layers}
@@ -949,50 +947,38 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
       {current ? (
         <>
           <BreadcrumbSeparator />
-          <DropdownMenu
+          <CrumbMenu
+            title={t("common.topbarSwitchBlueprint")}
+            name={current.name}
+            label={t("common.topbarBlueprintSwitcher", { name: current.name })}
+            // The Blueprints crumb before it has the icon.
+            icon={null}
+            className={RESOURCE_CRUMB}
             onOpenChange={(open) => {
               if (open) switcher.want();
             }}
+            triggerProps={switcher.triggerProps}
           >
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="min-w-0 max-w-48 shrink gap-1 px-2 font-medium"
-                aria-label={t("common.topbarBlueprintSwitcher", {
-                  name: current.name,
-                })}
-                {...switcher.triggerProps}
-              >
-                <span className="truncate">{current.name}</span>
-                <ChevronDown aria-hidden="true" className="shrink-0" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-64">
-              <DropdownMenuLabel>
-                {t("common.topbarSwitchBlueprint")}
-              </DropdownMenuLabel>
-              {items.map((item) => {
-                const selected =
-                  canonicalBlueprintLinkId(item.id) === currentId;
-                return (
-                  <SwitcherRow
-                    key={item.id}
-                    icon={Layers}
-                    name={selected ? current.name : item.name}
-                    selected={selected}
-                    link={(props) => (
-                      <Link
-                        to="/blueprints/$blueprintId"
-                        params={{ blueprintId: item.id }}
-                        {...props}
-                      />
-                    )}
-                  />
-                );
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
+            {items.map((item) => {
+              const selected = canonicalBlueprintLinkId(item.id) === currentId;
+              return (
+                <SwitcherRow
+                  key={item.id}
+                  icon={Layers}
+                  name={selected ? current.name : item.name}
+                  selected={selected}
+                  link={(props) => (
+                    <Link
+                      to="/blueprints/$blueprintId"
+                      params={{ blueprintId: item.id }}
+                      {...props}
+                    />
+                  )}
+                />
+              );
+            })}
+          </CrumbMenu>
+          <OpenPage kind="blueprint" id={id} />
         </>
       ) : loading ? (
         <>
@@ -1002,7 +988,7 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
           </span>
         </>
       ) : null}
-    </nav>
+    </Trail>
   );
 }
 
@@ -1025,10 +1011,7 @@ function SandboxGroupBreadcrumbs({ id }: { id: string }) {
   const name = group?.name?.trim() || (pending ? cached?.name : null) || null;
 
   return (
-    <nav
-      aria-label={t("common.topbarBreadcrumbs")}
-      className="flex min-w-0 items-center gap-0.5"
-    >
+    <Trail>
       {placement ? (
         <GroupPlacementCrumbs {...placement} />
       ) : (
@@ -1060,7 +1043,8 @@ function SandboxGroupBreadcrumbs({ id }: { id: string }) {
           <Skeleton className="h-4 w-24" />
         </span>
       ) : null}
-    </nav>
+      {name ? <OpenPage kind="sandboxGroup" id={id} /> : null}
+    </Trail>
   );
 }
 
@@ -1079,10 +1063,7 @@ function WebhookBreadcrumbs({ id }: { id: string }) {
   const name = endpoint?.name.trim() || endpoint?.url.trim() || null;
 
   return (
-    <nav
-      aria-label={t("common.topbarBreadcrumbs")}
-      className="flex min-w-0 items-center gap-0.5"
-    >
+    <Trail>
       <BreadcrumbLink
         to="/webhooks"
         icon={Webhook}
@@ -1100,6 +1081,7 @@ function WebhookBreadcrumbs({ id }: { id: string }) {
               <WebhookRows current={endpoint} name={name} />
             )}
           />
+          <OpenPage kind="webhook" id={id} />
         </>
       ) : pending ? (
         <>
@@ -1109,27 +1091,28 @@ function WebhookBreadcrumbs({ id }: { id: string }) {
           </span>
         </>
       ) : null}
-    </nav>
+    </Trail>
   );
 }
 
 function ProjectBreadcrumbs({
   projectId,
   environmentId,
+  creating,
   leafKey,
 }: {
   projectId: string;
   environmentId?: string;
+  /** Whether it is one of an environment's create pages, not a project's own. */
+  creating: boolean;
   /** The page's own name after the environment ("New Environment Group"). */
   leafKey?: keyof typeof en;
 }) {
   const { t } = useTranslations();
   return (
-    <nav
-      aria-label={t("common.topbarBreadcrumbs")}
-      className="flex min-w-0 items-center gap-0.5"
-    >
+    <Trail>
       <ProjectTrail projectId={projectId} environmentId={environmentId} />
+      {creating ? null : <OpenPage kind="project" id={projectId} />}
       {leafKey ? (
         <>
           <BreadcrumbSeparator />
@@ -1138,7 +1121,7 @@ function ProjectBreadcrumbs({
           </span>
         </>
       ) : null}
-    </nav>
+    </Trail>
   );
 }
 
@@ -1167,15 +1150,14 @@ function ProjectTrail({
         name={project?.name}
       />
       {environmentId ? (
-        // The environment crumb shows from md, as on a service's trail.
-        <div className="hidden md:contents">
+        <>
           <BreadcrumbSeparator />
           <EnvironmentMenu
             projectId={projectId}
             currentId={environmentId}
             environments={environments}
           />
-        </div>
+        </>
       ) : null}
     </>
   );
@@ -1196,51 +1178,41 @@ function ProjectMenu({
     projects.find((project) => project.id === currentId)?.name || name;
   const byName = [...projects].sort((a, b) => a.name.localeCompare(b.name));
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="min-w-0 max-w-48 shrink gap-1 px-2 font-medium"
-          aria-label={label ? undefined : t("common.topbarSwitchProject")}
-        >
-          <FolderKanban className="shrink-0" />
-          <CrumbName name={label} />
-          <ChevronDown className="shrink-0" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
-        <DropdownMenuLabel>{t("common.topbarSwitchProject")}</DropdownMenuLabel>
-        {byName.map((project) => (
-          <SwitcherRow
-            key={project.id}
-            icon={FolderKanban}
-            name={project.name}
-            selected={project.id === currentId}
-            link={(props) => (
-              <Link
-                to="/project/$projectId"
-                params={{ projectId: project.id }}
-                {...props}
-              />
-            )}
-          />
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link to="/">
-            <FolderKanban />
-            {t("common.navProjects")}
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link to="/" search={{ new: "project" }}>
-            <Plus />
-            {t("projects.createTitle")}
-          </Link>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <CrumbMenu
+      title={t("common.topbarSwitchProject")}
+      name={label}
+      icon={FolderKanban}
+      className={FIRST_CRUMB}
+    >
+      {byName.map((project) => (
+        <SwitcherRow
+          key={project.id}
+          icon={FolderKanban}
+          name={project.name}
+          selected={project.id === currentId}
+          link={(props) => (
+            <Link
+              to="/project/$projectId"
+              params={{ projectId: project.id }}
+              {...props}
+            />
+          )}
+        />
+      ))}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem asChild>
+        <Link to="/">
+          <FolderKanban />
+          {t("common.navProjects")}
+        </Link>
+      </DropdownMenuItem>
+      <DropdownMenuItem asChild>
+        <Link to="/" search={{ new: "project" }}>
+          <Plus />
+          {t("projects.createTitle")}
+        </Link>
+      </DropdownMenuItem>
+    </CrumbMenu>
   );
 }
 
@@ -1258,66 +1230,29 @@ function EnvironmentMenu({
   const current = environments.find((environment) =>
     inEnvironment(currentId, environment.id),
   );
-  const label = current?.name;
-  const Icon = current?.protectedStatus === "protected" ? LockKeyhole : Boxes;
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="hidden min-w-0 max-w-40 shrink gap-1 px-2 font-medium md:inline-flex"
-          aria-label={label ? undefined : t("common.topbarSwitchEnvironment")}
-        >
-          <Icon className="shrink-0" />
-          <CrumbName name={label} />
-          <ChevronDown className="shrink-0" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
-        <DropdownMenuLabel>
-          {t("common.topbarSwitchEnvironment")}
-        </DropdownMenuLabel>
-        {environments.map((environment) => (
-          <SwitcherRow
-            key={environment.id}
-            icon={Boxes}
-            name={environment.name}
-            selected={environment === current}
-            link={(props) => (
-              <Link
-                to="/project/$projectId/environment/$environmentId"
-                params={{ projectId, environmentId: environment.id }}
-                {...props}
-              />
-            )}
-          />
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/**
- * A switcher crumb's name, or while no read has named it a bar of a fixed
- * size: never the raw `prj-…` or `evm-…` id its URL carries (w1/188).
- */
-function CrumbName({ name }: { name: string | undefined }) {
-  return name ? (
-    <span className="truncate">{name}</span>
-  ) : (
-    <span className="relative h-4 w-24 shrink-0">
-      <SkeletonSpan />
-    </span>
-  );
-}
-
-function BreadcrumbSeparator() {
-  return (
-    <ChevronRight
-      aria-hidden="true"
-      className="hidden size-3.5 shrink-0 text-muted-foreground sm:block"
-    />
+    <CrumbMenu
+      title={t("common.topbarSwitchEnvironment")}
+      name={current?.name}
+      icon={current?.protectedStatus === "protected" ? LockKeyhole : Boxes}
+      className={cn("max-w-40", SECOND_CRUMB)}
+    >
+      {environments.map((environment) => (
+        <SwitcherRow
+          key={environment.id}
+          icon={Boxes}
+          name={environment.name}
+          selected={environment === current}
+          link={(props) => (
+            <Link
+              to="/project/$projectId/environment/$environmentId"
+              params={{ projectId, environmentId: environment.id }}
+              {...props}
+            />
+          )}
+        />
+      ))}
+    </CrumbMenu>
   );
 }
 
@@ -1326,28 +1261,23 @@ function BreadcrumbLink({
   icon: Icon,
   label,
 }: {
-  to:
-    | "/"
-    | "/env-groups"
-    | "/build-sources"
-    | "/blueprints"
-    | "/sandbox-groups"
-    | "/webhooks";
+  to: "/" | NonNullable<PageDefinition["parent"]>["to"];
   icon: LucideIcon;
   label: string;
 }) {
   return (
-    <Button variant="ghost" size="sm" className="min-w-0 gap-1.5 px-2" asChild>
-      {/* The text label is display:none below sm, which drops it from the
-          accessible name; name the icon-only link explicitly (w4/254).
-          exact avoids marking this ancestor link current on prefix-matched child routes (w3-routine/206). */}
+    <Button
+      variant="ghost"
+      size="sm"
+      className={cn("min-w-9 gap-1.5 px-2", FIRST_CRUMB)}
+      asChild
+    >
+      {/* Named outright: only its icon may show (w4/254). exact avoids marking
+          this ancestor link current on prefix-matched child routes
+          (w3-routine/206). */}
       <Link to={to} aria-label={label} activeOptions={{ exact: true }}>
         <Icon className="shrink-0" />
-        {/* Beside a visible sidebar (768 to 1023) it left the name after it a
-            few letters. */}
-        <span className="hidden truncate sm:inline md:hidden lg:inline">
-          {label}
-        </span>
+        <CrumbName name={label} />
       </Link>
     </Button>
   );
@@ -1649,36 +1579,28 @@ function PageBreadcrumb({
   const detailId = DETAIL_ID_PARAMS.map((key) => params[key]).find(Boolean);
   const Icon = definition.icon;
 
+  if (definition.parent) {
+    return (
+      <Trail>
+        <BreadcrumbLink
+          to={definition.parent.to}
+          icon={definition.parent.icon}
+          label={t(definition.parent.labelKey)}
+        />
+        <BreadcrumbSeparator />
+        <span className="max-w-56 truncate px-2 text-sm font-medium">
+          {t(definition.labelKey)}
+        </span>
+      </Trail>
+    );
+  }
   return (
     <nav
       aria-label={t("common.topbarBreadcrumbs")}
-      className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium"
+      className={cn(TRAIL_CLASS, "gap-1.5 pl-5 text-sm font-medium sm:pl-6")}
     >
-      {definition.parent ? (
-        <>
-          {/* The label is display:none below sm, which drops it from the
-              accessible name; name the icon-only link explicitly (w4/254).
-              exact avoids marking the parent link current on prefix-matched child routes (w3-routine/206). */}
-          <Link
-            to={definition.parent.to}
-            activeOptions={{ exact: true }}
-            aria-label={t(definition.parent.labelKey)}
-            className="text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-1.5"
-          >
-            <definition.parent.icon className="size-4 shrink-0" />
-            <span className="hidden truncate sm:inline">
-              {t(definition.parent.labelKey)}
-            </span>
-          </Link>
-          <BreadcrumbSeparator />
-          <span className="max-w-56 truncate">{t(definition.labelKey)}</span>
-        </>
-      ) : (
-        <>
-          <Icon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="max-w-48 truncate">{t(definition.labelKey)}</span>
-        </>
-      )}
+      <Icon className="size-4 shrink-0 text-muted-foreground" />
+      <span className="max-w-48 truncate">{t(definition.labelKey)}</span>
       {detailId ? (
         <>
           <BreadcrumbSeparator />
