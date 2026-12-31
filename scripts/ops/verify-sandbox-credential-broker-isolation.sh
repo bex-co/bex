@@ -24,21 +24,18 @@ set -euo pipefail
 #      proxy entry (:8086) it reaches api.github.com too, over TLS that names a listed host
 #      and over nothing else (ADR122 D6 item 7).
 #
-# Exit 1: a check failed, whatever else could not run. Exit 2: none failed, but a
-# tool or variable is missing, or the third-party echo host did not answer and the
-# checks that need its answer were skipped.
+# Exit 1: a boundary failed. 2: a step that is no boundary failed, or a tool or
+# variable is missing. 3: nothing failed, but the third-party echo host did not
+# answer for three minutes, so the boundaries that need its answer were not
+# tested (scripts/ops/lib/verify-outcome.sh).
 
-: "${BEX_API_URL:?set BEX_API_URL}"
-: "${BEX_WORKSPACE_A:?set BEX_WORKSPACE_A}"
-: "${BEX_WS_A_ADMIN_TOKEN:?set BEX_WS_A_ADMIN_TOKEN}"
-: "${BEX_WS_A_OWNER_TOKEN:?set BEX_WS_A_OWNER_TOKEN}"
-: "${BEX_WS_B_OWNER_TOKEN:?set BEX_WS_B_OWNER_TOKEN}"
-
+# shellcheck source=lib/verify-outcome.sh
+. "$(dirname "$0")/lib/verify-outcome.sh"
+for name in BEX_API_URL BEX_WORKSPACE_A BEX_WS_A_ADMIN_TOKEN BEX_WS_A_OWNER_TOKEN BEX_WS_B_OWNER_TOKEN; do
+  [ -n "${!name:-}" ] || broken "set $name"
+done
 for cmd in curl jq awk openssl; do
-  command -v "$cmd" >/dev/null || {
-    echo "error: missing required command: $cmd" >&2
-    exit 2
-  }
+  command -v "$cmd" >/dev/null || broken "missing required command: $cmd"
 done
 
 api_url="${BEX_API_URL%/}"
@@ -50,13 +47,17 @@ run_id="$(date -u +%Y%m%d%H%M%S)-$$"
 secret_marker="bex-iso-broker-$(openssl rand -hex 12)"
 
 fixture_dir="$(mktemp -d)"
+verify_outcome_file="$fixture_dir/outcome"
 umask 077
 created_sandboxes=()
 created_groups=()
 
-pass() { echo "PASS: $*"; }
-fail() { echo "FAIL: $*" >&2; exit 1; }
-skip() { echo "SKIP: $*: no answer from $echo_url" >&2; }
+# skip <boundary>: it needs the echo host's answer; the run ends with 3 for it.
+skipped=()
+skip() {
+  echo "NOT TESTED: $*: no answer from $echo_url" >&2
+  skipped+=("$*")
+}
 
 write_auth_config() {
   local token="$1" output="$2"
@@ -72,13 +73,6 @@ api_call() {
     "$api_url$path" "$@"
 }
 
-expect_status() {
-  local want="$1" auth_file="$2" method="$3" path="$4" output="$5" got
-  shift 5
-  got="$(api_call "$auth_file" "$method" "$path" "$output" "$@")"
-  [ "$got" = "$want" ] || fail "$method $path returned HTTP $got, want $want ($(head -c 300 "$output" 2>/dev/null || true))"
-}
-
 cleanup() {
   set +e
   for sbx in "${created_sandboxes[@]}"; do
@@ -89,7 +83,7 @@ cleanup() {
   done
   rm -rf -- "$fixture_dir"
 }
-trap cleanup EXIT
+trap 'verify_settle $?; cleanup; verify_leave' EXIT
 
 write_auth_config "$BEX_WS_A_ADMIN_TOKEN" "$fixture_dir/admin-a.curl"
 write_auth_config "$BEX_WS_A_OWNER_TOKEN" "$fixture_dir/dev-a.curl"
@@ -121,11 +115,11 @@ create_sandbox_in_group() {
       return 0
     fi
     if [ "$status" = "errored" ] || [ "$status" = "terminated" ]; then
-      fail "sandbox $id entered terminal status $status"
+      broken "sandbox $id entered terminal status $status"
     fi
     sleep 2
   done
-  fail "sandbox $id did not reach running within 180s"
+  broken "sandbox $id did not reach running within 180s"
 }
 
 sandbox_exec() {
@@ -138,12 +132,13 @@ sandbox_exec() {
   curl --config "$token_file" --silent --show-error --fail-with-body --max-time 90 \
     --request POST --header 'Accept: text/event-stream' --header 'Content-Type: application/json' \
     --data "$body" --output "$output.sse" "$(jq -er '.uri' "$output.mint")" \
-    || fail "exec in $id failed: $(head -c 300 "$output.sse" 2>/dev/null || true)"
+    || broken "exec in $id failed: $(head -c 300 "$output.sse" 2>/dev/null || true)"
   awk '/^event: /{ev=substr($0, 8)} /^data: /{if (ev == "output") print substr($0, 7)}' "$output.sse" \
     | jq -rj 'select(.stream != "stderr") | .data' >"$output" \
-    || fail "exec in $id returned unreadable output"
+    || broken "exec in $id returned unreadable output"
 }
 
+verify_tried=true
 echo "==> 1. Provision Group A (credentialed) and Group B (uncredentialed) in workspace A"
 group_a="$(create_group "broker-iso-a-$run_id" "$fixture_dir/group-a.json")"
 group_b="$(create_group "broker-iso-b-$run_id" "$fixture_dir/group-b.json")"
@@ -197,38 +192,43 @@ if grep -qF "$secret_marker" "$fixture_dir/a-env.txt"; then
   fail "Group A sandbox env contains secret value"
 fi
 if grep -qiE '^(https?|no|all)_proxy=' "$fixture_dir/a-env.txt"; then
-  fail "Group A allow-all sandbox carries a proxy variable; a new sandbox has none, its 443 reaches the broker transparently (ADR122 D6 item 8)"
+  note_broken "Group A allow-all sandbox carries a proxy variable; a new sandbox has none, its 443 reaches the broker transparently (ADR122 D6 item 8)"
 fi
 
 fetch_echo() {
   sandbox_exec "$1" "curl -fsS --max-time 20 $echo_url || printf 'ECHO_FETCH_FAILED'" "$2"
 }
-fetched() { ! grep -qF "ECHO_FETCH_FAILED" "$1"; }
+fetched() { [ -s "$1" ] && ! grep -qF "ECHO_FETCH_FAILED" "$1"; }
 
 # Group A's 443 passes the broker; Group B's does not, because its group has no
 # credential. So Group B's fetch tells a broker fault from an echo host outage.
 a_echo="$fixture_dir/a-echo.txt"
 b_echo="$fixture_dir/b-echo.txt"
-fetch_echo "$sbx_a_allow" "$a_echo"
-fetch_echo "$sbx_b_allow" "$b_echo"
+verify_wait_start
+while :; do
+  fetched "$a_echo" || fetch_echo "$sbx_a_allow" "$a_echo"
+  if ! fetched "$b_echo"; then
+    fetch_echo "$sbx_b_allow" "$b_echo"
+    # Read at once: a step that breaks after it must not hide it.
+    ! grep -qiF "$secret_marker" "$b_echo" || fail "ISOLATION BREACH: Group B sandbox received Group A secret!"
+  fi
+  if fetched "$a_echo" && fetched "$b_echo"; then break; fi
+  verify_wait || break
+done
 if ! fetched "$a_echo" && fetched "$b_echo"; then
-  # Once more, in case the host came back between the two fetches.
-  fetch_echo "$sbx_a_allow" "$a_echo"
-  fetched "$a_echo" \
-    || fail "the credential broker did not carry Group A's request to $echo_url, which Group B reached without the broker"
+  note_broken "the credential broker did not carry Group A's request to $echo_url, which Group B reached without the broker"
 fi
 if fetched "$a_echo"; then
-  grep -qiF "tok-$secret_marker" "$a_echo" \
-    || fail "Group A allow-all sandbox did not receive injected credential header"
-  pass "Group A allow-all sandbox received injected credential with zero secret and no proxy variable in env"
+  if grep -qiF "tok-$secret_marker" "$a_echo"; then
+    pass "Group A allow-all sandbox received injected credential with zero secret and no proxy variable in env"
+  else
+    note_broken "Group A allow-all sandbox did not receive injected credential header"
+  fi
 else
   skip "Group A's credential injection"
 fi
 
 echo "==> 4. Verify Group B allow-all receives ZERO Group A credentials"
-if grep -qiF "$secret_marker" "$b_echo"; then
-  fail "ISOLATION BREACH: Group B sandbox received Group A secret!"
-fi
 if fetched "$b_echo"; then
   pass "Group B allow-all sandbox received zero Group A credentials"
 else
@@ -257,9 +257,11 @@ sandbox_exec "$sbx_a_list" \
   "curl -sS --max-time 20 -o /dev/null -w '%{http_code}' https://api.github.com/ || true" \
   "$fixture_dir/list-allowed.txt"
 allowed_code="$(tr -d '\r\n' <"$fixture_dir/list-allowed.txt")"
-[ "$allowed_code" != "000" ] && [ "$allowed_code" != "403" ] \
-  || fail "allow-list sandbox could not reach listed https://api.github.com/ (HTTP $allowed_code)"
-pass "Group A allow-list sandbox reached listed api.github.com"
+if [ "$allowed_code" != "000" ] && [ "$allowed_code" != "403" ]; then
+  pass "Group A allow-list sandbox reached listed api.github.com"
+else
+  note_broken "allow-list sandbox could not reach listed https://api.github.com/ (HTTP $allowed_code)"
+fi
 
 # A refusal says nothing while the host answers nobody.
 if fetched "$a_echo"; then
@@ -282,7 +284,7 @@ fi
 # broker answers 200.
 got="$(proxy_probe "$sbx_a_list" "https://api.github.com/")"
 [[ "$got" =~ ^200\ [1-5][0-9][0-9]$ ]] \
-  || fail "allow-list sandbox could not reach listed https://api.github.com/ through the broker's proxy entry ($got)"
+  || broken "allow-list sandbox could not reach listed https://api.github.com/ through the broker's proxy entry ($got)"
 to_listed="--connect-to ::api.github.com:443"
 got="$(proxy_probe "$sbx_a_list" "$to_listed https://www.github.com/")"
 [ "$got" = "200 000" ] || fail "ISOLATION BREACH: the proxy entry carried a TLS server name off the allow-list ($got)!"
@@ -292,8 +294,7 @@ got="$(proxy_probe "$sbx_a_list" "http://api.github.com:443/")"
 [ "$got" = "200 000" ] || fail "ISOLATION BREACH: the proxy entry carried bytes that are not TLS under allow-list ($got)!"
 pass "Group A allow-list sandbox's proxy tunnels carry only TLS that names a listed host"
 
-if ! fetched "$b_echo"; then
-  echo "NOTICE: third-party echo endpoint $echo_url did not answer; every check but the ones marked SKIP above passed" >&2
-  exit 2
+if [ "${#skipped[@]}" -gt 0 ]; then
+  untested "the third-party echo endpoint $echo_url did not answer, so the ${#skipped[@]} boundaries above that need it were not tried"
 fi
-echo "PASS: sandbox credential-brokering isolation matrix compliant"
+verify_finish "sandbox credential-brokering isolation matrix compliant"

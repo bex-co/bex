@@ -2,8 +2,9 @@
 # Self-test for verify-drop-record.sh and the cells of verify-sandbox-isolation.sh
 # that use it, run as the script writes them. Their probes fail whether the
 # policy is there or not, so each must be red when Hubble recorded no drop, and
-# when it recorded another pod's cell or a drop no policy made. A stub kubectl
-# answers for the cluster; no cluster and no network.
+# when it recorded another pod's cell or a drop no policy made. Those are a breach
+# (exit 1); a record no agent gives leaves the cell not tested (exit 3). A stub
+# kubectl answers for the cluster; no cluster and no network.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="${SCRIPT:-$here/../verify-sandbox-isolation.sh}"
@@ -21,6 +22,13 @@ cat >"$tmp/bin/kubectl" <<'STUB'
 case " $* " in
   *" get pod "*) printf 'node-1' ;;
   *" get pods -l k8s-app=cilium "*"spec.nodeName=node-1 "*)
+    # $AWAY holds how many more times the node's agent is not there.
+    left="$(cat "$AWAY" 2>/dev/null || echo 0)"
+    if [ "$left" -gt 0 ]; then
+      echo $((left - 1)) >"$AWAY"
+      echo '{"items":[]}'
+      exit 0
+    fi
     echo '{"items":[{"metadata":{"name":"cilium-x"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}' ;;
   *" exec cilium-x "*" hubble observe "*" --verdict DROPPED "*)
     pod="$(sed -E 's/.* --from-pod ([^ ]+) .*/\1/' <<<" $* ")"
@@ -36,8 +44,9 @@ chmod +x "$tmp"/bin/*
 awk '/^expect_dropped / { on = 1 } on { print } on && !/\\$/ { on = 0 }' "$SCRIPT" >"$tmp/cells"
 cat >"$tmp/run.sh" <<'RUN'
 set -euo pipefail
-fail() { echo "FAIL: $*" >&2; exit 1; }
-pass() { echo "PASS: $*"; }
+. "$(dirname "$1")/verify-outcome.sh"
+verify_outcome_file="$FIXTURES/outcome" verify_tried=true
+trap 'verify_settle $?; rm -f "$FIXTURES/outcome"; verify_leave' EXIT
 . "$1"
 started_at=2026-01-01T00:00:00Z fixture_dir="$FIXTURES"
 run_id=m35-20260101000000-1 namespace_a=tea-0-sandbox pod_a=box-a pod_d=box-d
@@ -46,9 +55,12 @@ exec_a() { kubectl probe "$@"; }
 exec_d() { kubectl probe "$@"; }
 eval "$2"
 RUN
-# cell <statement> <drops file>: runs one cell on that drop record.
+# cell <statement> <drops file> [<times the agent is away>]: runs one cell on
+# that drop record. Its exit code goes to $rc and its output to $said.
 cell() {
-  PATH="$tmp/bin:$PATH" DROPS="$2" FIXTURES="$tmp" bash "$tmp/run.sh" "$here/verify-drop-record.sh" "$1" 2>&1
+  echo "${3:-0}" >"$tmp/away"
+  rc=0
+  said="$(PATH="$tmp/bin:$PATH" DROPS="$2" AWAY="$tmp/away" FIXTURES="$tmp" bash "$tmp/run.sh" "$here/verify-drop-record.sh" "$1" 2>&1)" || rc=$?
 }
 
 # The records production's Hubble writes for the four cells.
@@ -74,17 +86,23 @@ while IFS= read -r line; do
   [ "${line%\\}" = "$line" ] || continue
   name="$(sed -nE '1s/^expect_dropped "([^"]+)".*/\1/p' <<<"$statement")"
   names="$names$name"$'\n'
-  said="$(cell "$statement" "$tmp/drops")" || problem "$name: red with its drop on record: $said"
+  cell "$statement" "$tmp/drops"
+  [ "$rc" = 0 ] || problem "$name: exit $rc with its drop on record: $said"
+  cell "$statement" "$tmp/drops" 5
+  [ "$rc" = 0 ] || problem "$name: exit $rc though the agent came back with the drop: $said"
   for record in no-drops other-drops; do
-    if said="$(cell "$statement" "$tmp/$record")"; then
-      problem "$name: green on $record: $said"
-    elif [[ "$said" != *"$name failed, but no drop of it was recorded"* ]]; then
-      problem "$name: red on $record for another reason: $said"
-    fi
+    cell "$statement" "$tmp/$record"
+    [ "$rc" = 1 ] && [[ "$said" == *"FAIL: $name failed, but no drop of it was recorded"* ]] \
+      || problem "$name: exit $rc on $record, want a breach for the missing drop: $said"
   done
-  if said="$(PROBE=0 cell "$statement" "$tmp/drops")" || [[ "$said" != *"$name unexpectedly succeeded"* ]]; then
-    problem "$name: a probe that connected is not red: $said"
-  fi
+  cell "$statement" "$tmp/drops" 1000
+  [ "$rc" = 3 ] && [[ "$said" == *"NOT TESTED: $name: the drop record of "* ]] \
+    || problem "$name: exit $rc without a readable record, want not tested: $said"
+  for away in 0 1000; do
+    PROBE=0 cell "$statement" "$tmp/drops" "$away"
+    [ "$rc" = 1 ] && [[ "$said" == *"FAIL: $name unexpectedly succeeded"* ]] \
+      || problem "$name: exit $rc for a probe that connected, want a breach: $said"
+  done
   statement=""
 done <"$tmp/cells"
 

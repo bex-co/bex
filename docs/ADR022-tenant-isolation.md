@@ -460,7 +460,7 @@ The same-workspace allow is per region, as Render's private network is ([ADR043 
 
 The metadata + node DENY probes and the external-egress ALLOW counter-probe are asserted by `scripts/ops/verify-tenant-isolation.sh` (w7/m4); its egress-probe pod carries a per-App policy so it faithfully models a real tenant pod under the CNP.
 
-A deny is BLOCKED only when its target is there (the Service, its port and a ready endpoint are read from the cluster first) and the probe pod itself reports that it could not connect; anything else fails the cell. `scripts/ops/verify-tenant-isolation.test.sh` runs the script on a stub cluster that isolates nothing, where every deny must be red.
+A deny is BLOCKED only when its target is there (the Service, its port and a ready endpoint are read from the cluster first) and the probe pod itself reports that it could not connect. A connection is a breach. A target that is not there, or a pod that could not try, leaves the cell not tested once three minutes of trying again are over, and a blocked allow is broken; both fail the run under an issue of their own ([ADR088 § Three outcomes of an isolation leg](ADR088-platform-observability-ui.md#three-outcomes-of-an-isolation-leg)). `scripts/ops/verify-tenant-isolation.test.sh` runs the script on a stub cluster that isolates nothing, where every deny must be a breach.
 
 ## Repeatable verification (w6/m6)
 

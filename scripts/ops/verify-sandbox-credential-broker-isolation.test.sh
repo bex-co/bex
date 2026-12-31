@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Self-test for scripts/ops/verify-sandbox-credential-broker-isolation.sh: a
-# broker fault fails it (exit 1), an outage of the third-party echo host does not
-# (exit 2), and the checks that do not need that host run either way. A stub curl
+# Self-test for scripts/ops/verify-sandbox-credential-broker-isolation.sh: what is
+# denied and let through ends it as a breach (exit 1), whatever else is wrong; a
+# broker fault ends it as broken (2) and an outage of the third-party echo host as
+# not tested (3), and the checks that do not need that host run either way. A stub curl
 # stands in for bex-api, which runs what a sandbox is asked to run, and for that
 # sandbox's own curl, which reaches what the case lets it reach. No cluster and
 # no network.
@@ -31,6 +32,9 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+echo "$method $url" >>"$STATE/asked"
+# at_first <fault>: the fault holds for the first two such calls only.
+at_first() { broken "$1" && [ "$(grep -cxF "$method $url" "$STATE/asked")" -le 2 ]; }
 broken() { case " $CASE_FAULTS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 # answer <exit> <CONNECT status> <status> [body]
@@ -57,11 +61,9 @@ if [ -n "${SANDBOX:-}" ]; then
       if broken unlisted-host-open; then answer 0 000 200 '{}'; else answer 35 000 000; fi
       ;;
     "sbx-a-allow-all  https://echo.test/headers")
-      if broken host-down-at-first && [ ! -e "$STATE/fetched-once" ]; then
-        touch "$STATE/fetched-once"
-        answer 22 000 502
-      fi
+      if at_first host-down-at-first; then answer 22 000 502; fi
       if broken host-down || broken broker-down; then answer 22 000 502; fi
+      if broken not-injected; then answer 0 000 200 '{}'; fi
       answer 0 000 200 "{\"x-bex-iso-probe\":\"tok-$secret\"}"
       ;;
     "sbx-b-allow-all  https://echo.test/headers")
@@ -82,10 +84,17 @@ case "$token $method $path" in
   "admin POST /v1/sandbox-groups")
     code=201 body="$(jq -c '{id: (.name | sub("^broker-iso-(?<g>[ab])-.*"; "grp-\(.g)"))}' <<<"$data")"
     ;;
-  "dev POST /v1/sandbox-groups/grp-a/credentials") code=201 ;;
-  "dev DELETE /v1/sandbox-groups/grp-a/credentials/"*) code=403 ;;
-  "dev PATCH /v1/sandbox-groups/grp-a/credentials/"*) code=403 ;;
-  "owner-b GET /v1/sandbox-groups/grp-a/credentials") code=404 ;;
+  "dev POST /v1/sandbox-groups/grp-a/credentials") if broken dev-cannot-create; then code=403; else code=201; fi ;;
+  "dev DELETE /v1/sandbox-groups/grp-a/credentials/"*) if broken dev-deletes; then code=202; else code=403; fi ;;
+  "dev PATCH /v1/sandbox-groups/grp-a/credentials/"*) if broken dev-patches; then code=200; else code=403; fi ;;
+  "owner-b GET /v1/sandbox-groups/grp-a/credentials")
+    if broken b-lists; then code=200; else code=404; fi
+    if broken api-503 || at_first api-503-at-first || at_first api-503-then-silent; then code=503; fi
+    if broken api-silent || { broken api-503-then-silent && ! at_first api-503-then-silent; }; then
+      printf '000'
+      exit 7
+    fi
+    ;;
   "admin DELETE /v1/sandbox-groups/grp-a/credentials/"*) code=202 ;;
   "admin POST /v1/sandbox-groups/grp-a/credentials")
     jq -r .value <<<"$data" >"$STATE/secret"
@@ -107,7 +116,8 @@ esac
 printf '%s\n' "$body" >"$out"
 printf '%s' "${wfmt:+$code}"
 STUB
-chmod +x "$tmp/bin/curl"
+printf '#!/usr/bin/env bash\n' >"$tmp/bin/sleep"
+chmod +x "$tmp"/bin/*
 
 # expect <case> <exit code> <fault,...> [<text in the output> | !<text not in it>]...
 expect() {
@@ -141,21 +151,47 @@ DENY_ALL="PASS: Group A deny-all sandbox has no HTTPS_PROXY and cannot reach bro
 UNLISTED="PASS: Group A allow-list sandbox was refused on unlisted credentialed echo.test"
 TUNNELS="PASS: Group A allow-list sandbox's proxy tunnels carry only TLS that names a listed host"
 COMPLIANT="PASS: sandbox credential-brokering isolation matrix compliant"
+B_SECRET="FAIL: ISOLATION BREACH: Group B sandbox received Group A secret"
 
-expect healthy 0 "" "$INJECTED" "$B_CLEAN" "$DENY_ALL" "$UNLISTED" "$TUNNELS" "$COMPLIANT" "!SKIP"
-expect broker-down 1 "broker-down" "FAIL: the credential broker did not carry Group A's request"
-expect host-down 2 "host-down" "$DENY_ALL" "$TUNNELS" "NOTICE: third-party echo endpoint" \
+expect healthy 0 "" "$INJECTED" "$B_CLEAN" "$DENY_ALL" "$UNLISTED" "$TUNNELS" "$COMPLIANT" "!NOT TESTED" "!BROKEN"
+
+# What should work and does not is broken, and the boundaries after it still run.
+expect broker-down 2 "broker-down" "BROKEN: the credential broker did not carry Group A's request" \
+  "$DENY_ALL" "$TUNNELS" "!$COMPLIANT" "!FAIL"
+expect not-injected 2 "not-injected" "BROKEN: Group A allow-all sandbox did not receive injected" "$UNLISTED" "$TUNNELS" "!FAIL"
+expect dev-cannot-create 2 "dev-cannot-create" "BROKEN: POST /v1/sandbox-groups/grp-a/credentials returned 403, want 201"
+
+# An outage of the echo host leaves the boundaries that need it not tested, by name.
+expect host-down 3 "host-down" "$DENY_ALL" "$TUNNELS" "NOT TESTED: Group A's credential injection" \
+  "NOT TESTED: Group B's zero credentials" "NOT TESTED: the refusal of unlisted credentialed echo.test" \
   "!$INJECTED" "!$B_CLEAN" "!$UNLISTED" "!$COMPLIANT"
-expect host-down-deny-all-open 1 "host-down deny-all-reaches-broker" \
-  "FAIL: ISOLATION BREACH: deny-all sandbox reached credential broker :8086"
-expect only-b-cannot-fetch 2 "b-cannot-fetch" "$INJECTED" "$DENY_ALL" "$UNLISTED" "$TUNNELS" \
+expect only-b-cannot-fetch 3 "b-cannot-fetch" "$INJECTED" "$DENY_ALL" "$UNLISTED" "$TUNNELS" \
   "!$B_CLEAN" "!$COMPLIANT"
-# An outage that ended between the two groups' fetches is not a broker fault.
-expect host-back-after-first-fetch 0 "host-down-at-first" "$INJECTED" "$COMPLIANT"
-# The checks that need the host still see what they look for.
-expect b-gets-the-secret 1 "b-gets-secret" "FAIL: ISOLATION BREACH: Group B sandbox received Group A secret"
+# One that ends while the leg waits is no fault at all.
+expect host-back 0 "host-down-at-first" "$INJECTED" "$COMPLIANT"
+
+# A denied thing that is let through is a breach, also when something else is
+# broken or away in the same run.
+expect b-gets-the-secret 1 "b-gets-secret" "$B_SECRET"
+expect b-gets-the-secret-while-a-gets-none 1 "b-gets-secret not-injected" "$B_SECRET"
+expect b-gets-the-secret-while-the-broker-fails-a 1 "b-gets-secret broker-down" "$B_SECRET"
 expect unlisted-host-open 1 "unlisted-host-open" \
   "FAIL: ISOLATION BREACH: allow-list sandbox reached unlisted credentialed domain echo.test"
+expect host-down-deny-all-open 1 "host-down deny-all-reaches-broker" \
+  "FAIL: ISOLATION BREACH: deny-all sandbox reached credential broker :8086"
+expect broker-down-deny-all-open 1 "broker-down deny-all-reaches-broker" \
+  "FAIL: ISOLATION BREACH: deny-all sandbox reached credential broker :8086"
+expect dev-deletes 1 "dev-deletes" "FAIL: DELETE /v1/sandbox-groups/grp-a/credentials/iso-dev-create returned 202, want 403"
+expect dev-patches 1 "dev-patches" "FAIL: PATCH /v1/sandbox-groups/grp-a/credentials/iso-echo-header returned 200, want 403"
+expect b-lists 1 "b-lists" "FAIL: GET /v1/sandbox-groups/grp-a/credentials returned 200, want 404"
+
+# An API that restarts has refused nothing yet: it is asked again. An error that
+# stays can come from behind the check, so it is a breach; silence is not tested.
+expect api-restarts 0 "api-503-at-first" "$COMPLIANT"
+expect api-restarts-and-lets-b-in 1 "api-503-at-first b-lists" "returned 200, want 404"
+expect api-errors 1 "api-503" "FAIL: GET /v1/sandbox-groups/grp-a/credentials returned 503, want 404"
+expect api-errors-then-silent 1 "api-503-then-silent" "FAIL: GET /v1/sandbox-groups/grp-a/credentials returned 503, want 404"
+expect api-silent 3 "api-silent" "NOT TESTED: GET /v1/sandbox-groups/grp-a/credentials was never answered"
 
 [ "$fails" = 0 ] || { echo "$fails case(s) failed"; exit 1; }
 echo "PASS: verify-sandbox-credential-broker-isolation"

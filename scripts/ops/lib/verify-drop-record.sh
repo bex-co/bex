@@ -3,12 +3,12 @@
 # listens on, or of a name nobody registered, fails with the policy and without
 # it, so only Hubble's record of the drop shows that the policy refused it.
 #
-# Sourced by scripts/ops/verify-sandbox-isolation.sh, which provides pass, fail
-# (it exits), $started_at and $fixture_dir.
+# Sourced by scripts/ops/verify-sandbox-isolation.sh, which provides pass,
+# $started_at, $fixture_dir and lib/verify-outcome.sh.
 
-# collect_hubble_drops <namespace>/<pod> <output>: the flows from that pod that
-# were dropped since the run started, one a line.
-collect_hubble_drops() {
+# read_hubble_drops <namespace>/<pod> <output>: the flows from that pod that were
+# dropped since the run started, one a line; 1 when no agent gave them.
+read_hubble_drops() {
   local source="$1" output="$2" node agent_pod
   if command -v hubble >/dev/null 2>&1 \
     && hubble status >/dev/null 2>&1 \
@@ -17,18 +17,27 @@ collect_hubble_drops() {
       >"$output"; then
     return 0 # Prefer an available relay because it includes cluster-wide flow context.
   fi
-  node="$(kubectl -n "${source%%/*}" get pod "${source#*/}" -o jsonpath='{.spec.nodeName}')" \
-    || fail "the node of $source could not be read"
+  node="$(kubectl -n "${source%%/*}" get pod "${source#*/}" -o jsonpath='{.spec.nodeName}')" || return 1
   agent_pod="$(kubectl -n kube-system get pods -l k8s-app=cilium \
     --field-selector "spec.nodeName=$node" -o json | jq -er '
       first(.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name)')" \
-    || fail "no Ready Cilium agent is running on node $node"
+    || return 1
   kubectl -n kube-system exec "$agent_pod" -c cilium-agent -- \
     hubble observe --server unix:///var/run/cilium/hubble.sock \
       --from-pod "$source" \
       --since "$started_at" --verdict DROPPED --output compact \
-      >"$output" \
-    || fail "could not collect local Hubble flows from node $node"
+      >"$output"
+}
+
+# collect_hubble_drops <what they show> <namespace>/<pod> <output>: the same,
+# asked again while the node's agent restarts.
+collect_hubble_drops() {
+  # shellcheck disable=SC2034 # verify_wait's, in verify-outcome.sh
+  local verify_wait_left verify_wait_until
+  verify_wait_start
+  until read_hubble_drops "$2" "$3"; do
+    verify_wait || untested "$1: the drop record of $2 could not be read"
+  done
 }
 
 # expect_dropped <cell> <namespace>/<pod> <pattern> <probe command...>: the probe
@@ -43,7 +52,7 @@ expect_dropped() {
     if "$@" >/dev/null 2>&1; then
       fail "$name unexpectedly succeeded"
     fi
-    collect_hubble_drops "$source" "$drops"
+    collect_hubble_drops "$name" "$source" "$drops"
     if grep -qE -- "$pattern" "$drops"; then
       pass "$name denied, by its drop record"
       return

@@ -48,7 +48,13 @@ set -euo pipefail
 # teardown. The public deleteWorkspace refuses this wrapper's client_credentials
 # bootstrap since w33/m975 (w22/089).
 
+# Exit: the probe's own code (scripts/ops/lib/verify-outcome.sh for the isolation
+# legs). Before the probe starts no boundary is tried, so every failure here is 2,
+# broken.
+
 cd "$(dirname "$0")/../.."
+# shellcheck source=scripts/ops/lib/verify-outcome.sh
+. scripts/ops/lib/verify-outcome.sh
 . scripts/ops/lib/require-bash.sh
 require_bash 4
 # shellcheck source=scripts/ops/lib/port-forward.sh
@@ -58,8 +64,8 @@ require_bash 4
   echo "error: set BEX_LIVE_VERIFY=1 to authorize disposable live verification fixtures" >&2
   exit 2
 }
-: "${BEX_API_URL:?set BEX_API_URL to the bex-api origin}"
-: "${KUBECONFIG:?set KUBECONFIG to the target app-cluster kubeconfig}"
+[ -n "${BEX_API_URL:-}" ] || broken "set BEX_API_URL to the bex-api origin"
+[ -n "${KUBECONFIG:-}" ] || broken "set KUBECONFIG to the target app-cluster kubeconfig"
 
 for command in bash base64 curl jq kubectl openssl python3; do
   command -v "$command" >/dev/null || {
@@ -84,6 +90,7 @@ workspace_name_b="m35-b-$(date -u +%m%d%H%M%S)-$((BASHPID % 10000))"
 bootstrap_client="m35-bootstrap-$run_id"
 bootstrap_secret="$(openssl rand -hex 32)"
 fixture_dir="$(mktemp -d)"
+verify_outcome_file="$fixture_dir/outcome"
 umask 077
 
 cp_port=""
@@ -97,11 +104,6 @@ shared_user=""
 key_member_b=""
 key_admin_a=""
 key_owner_b=""
-
-fail() {
-  echo "FAIL: $*" >&2
-  exit 1
-}
 
 # The private auth services, through this run's own port-forwards, set once up.
 hydra_public=""
@@ -124,7 +126,7 @@ token_for() {
   code="$(curl --silent --show-error --output "$output" --write-out '%{http_code}' \
     --header 'Content-Type: application/x-www-form-urlencoded' \
     --data-binary "@$form" "$hydra_public/oauth2/token")"
-  [ "$code" = 200 ] || fail "Hydra token exchange for $label returned HTTP $code"
+  [ "$code" = 200 ] || broken "Hydra token exchange for $label returned HTTP $code"
   jq -er '.access_token' "$output"
 }
 
@@ -143,7 +145,7 @@ create_bound_principal() {
   local workspace="$1" name="$2" relation="$3" output="$4" creator="${5:-}"
   local client_id client_secret client_body code
   case "$relation" in developer | admin) ;; *)
-    fail "create_bound_principal: relation must be developer or admin, got $relation"
+    broken "create_bound_principal: relation must be developer or admin, got $relation"
     ;;
   esac
   client_id="m35-$(openssl rand -hex 10)"
@@ -156,7 +158,7 @@ create_bound_principal() {
   code="$(curl --silent --show-error --output "$fixture_dir/hydra-create-$client_id.json" \
     --write-out '%{http_code}' --request POST --header 'Content-Type: application/json' \
     --data-binary "@$client_body" "$hydra_admin/admin/clients")"
-  [ "$code" = 201 ] || fail "creating Hydra client for $name returned HTTP $code"
+  [ "$code" = 201 ] || broken "creating Hydra client for $name returned HTTP $code"
 
   bind_subject "$workspace" "$client_id" "$relation" "$name"
   jq -Rnc --arg id "$client_id" '{id:$id,secret:input}' >"$output" <<<"$client_secret"
@@ -172,11 +174,11 @@ db_primary() {
 bind_subject() {
   local workspace="$1" subject="$2" relation="$3" name="$4" primary grant_body code
   primary="$(db_primary)"
-  [ -n "$primary" ] || fail "bex-db has no primary for binding $name"
+  [ -n "$primary" ] || broken "bex-db has no primary for binding $name"
   kubectl -n "$api_namespace" exec -i "$primary" -c postgres -- \
     psql -X -q -v ON_ERROR_STOP=1 -U postgres -d bex \
     -v client="$subject" -v tenant="$workspace" -v role="$relation" <<'SQL' >/dev/null \
-    || fail "binding $name into tenant_members failed"
+    || broken "binding $name into tenant_members failed"
 DELETE FROM tenant_members WHERE subject = :'client';
 INSERT INTO tenant_members (tenant_id, subject, role)
 VALUES (:'tenant', :'client', :'role');
@@ -186,7 +188,7 @@ SQL
     '{writes:{tuple_keys:[{user:$user,relation:$rel,object:$ws}]}}')"
   code="$(fga_call POST "/stores/$store_id/write" "$fixture_dir/fga-bind-$subject.json" \
     --header 'Content-Type: application/json' --data-binary "$grant_body")"
-  [ "$code" = 200 ] || fail "granting $relation on $workspace for $name returned HTTP $code"
+  [ "$code" = 200 ] || broken "granting $relation on $workspace for $name returned HTTP $code"
 }
 
 # delete_workspace tears one fixture workspace down through the operators'
@@ -345,25 +347,25 @@ cleanup() {
   find "$fixture_dir" -type f -delete 2>/dev/null || true
   find "$fixture_dir" -depth -type d -empty -delete 2>/dev/null || true
 }
-trap cleanup EXIT
+trap 'verify_settle $?; cleanup; verify_leave' EXIT
 
 echo "==> validate live target and open private control-plane forwards"
-kubectl get --raw=/readyz >/dev/null || fail "target Kubernetes API is not ready"
+kubectl get --raw=/readyz >/dev/null || broken "target Kubernetes API is not ready"
 kubectl -n "$auth_namespace" get service hydra-public hydra-admin openfga >/dev/null \
-  || fail "required auth services are absent"
+  || broken "required auth services are absent"
 kubectl -n "$api_namespace" get secret "$fga_secret" >/dev/null \
-  || fail "OpenFGA credential Secret is absent"
+  || broken "OpenFGA credential Secret is absent"
 
-pf_start kubectl -n "$auth_namespace" -- service/hydra-public 4444 || fail "no port-forward to Hydra's public API"
+pf_start kubectl -n "$auth_namespace" -- service/hydra-public 4444 || broken "no port-forward to Hydra's public API"
 hydra_public="http://$pf_addr"
-pf_start kubectl -n "$auth_namespace" -- service/hydra-admin 4445 || fail "no port-forward to Hydra's admin API"
+pf_start kubectl -n "$auth_namespace" -- service/hydra-admin 4445 || broken "no port-forward to Hydra's admin API"
 hydra_admin="http://$pf_addr"
-pf_start kubectl -n "$auth_namespace" -- service/openfga 8080 || fail "no port-forward to OpenFGA"
+pf_start kubectl -n "$auth_namespace" -- service/openfga 8080 || broken "no port-forward to OpenFGA"
 openfga="http://$pf_addr"
 
 fga_token="$(kubectl -n "$api_namespace" get secret "$fga_secret" \
   -o "jsonpath={.data.$fga_secret_key}" | base64 -d)"
-[ -n "$fga_token" ] || fail "OpenFGA credential Secret key is empty"
+[ -n "$fga_token" ] || broken "OpenFGA credential Secret key is empty"
 printf 'header = "Authorization: Bearer %s"\n' "$fga_token" >"$fixture_dir/openfga.curl"
 chmod 600 "$fixture_dir/openfga.curl"
 
@@ -377,7 +379,7 @@ for _ in $(seq 1 60); do
   fi
   sleep 1
 done
-[ "$ready" = true ] || fail "private auth service forwards did not become ready"
+[ "$ready" = true ] || broken "private auth service forwards did not become ready"
 
 echo "==> create a short-lived bootstrap principal"
 client_body="$fixture_dir/bootstrap-client.json"
@@ -388,20 +390,20 @@ jq -Rnc --arg id "$bootstrap_client" \
 code="$(curl --silent --show-error --output "$fixture_dir/bootstrap-create.json" \
   --write-out '%{http_code}' --request POST --header 'Content-Type: application/json' \
   --data-binary "@$client_body" "$hydra_admin/admin/clients")"
-[ "$code" = 201 ] || fail "creating the disposable Hydra bootstrap client returned HTTP $code"
+[ "$code" = 201 ] || broken "creating the disposable Hydra bootstrap client returned HTTP $code"
 bootstrap_created=true
 
 code="$(fga_call GET '/stores?page_size=100' "$fixture_dir/fga-stores.json")"
-[ "$code" = 200 ] || fail "listing OpenFGA stores returned HTTP $code"
+[ "$code" = 200 ] || broken "listing OpenFGA stores returned HTTP $code"
 store_id="$(jq -er 'first(.stores[] | select(.name == "bex")) | .id' "$fixture_dir/fga-stores.json")"
 
 echo "==> open the control-plane forward (tenant create and the operators' workspace delete)"
 pf_start kubectl -n "$api_namespace" -- deploy/bex-api 8091 \
-  || fail "control-plane port-forward never reported a local port"
+  || broken "control-plane port-forward never reported a local port"
 cp_port="$pf_port"
 cp_log="$pf_log"
 cp_token="$(kubectl -n "$api_namespace" get secret bex-control-plane -o 'jsonpath={.data.token}' | base64 -d)"
-[ -n "$cp_token" ] || fail "control-plane internal API token is empty"
+[ -n "$cp_token" ] || broken "control-plane internal API token is empty"
 printf 'header = "Authorization: Bearer %s"\n' "$cp_token" >"$fixture_dir/cp.curl"
 chmod 600 "$fixture_dir/cp.curl"
 cp_ready=false
@@ -416,7 +418,7 @@ done
 [ "$cp_ready" = true ] || {
   echo "---- cp-forward.log ----" >&2
   cat "$cp_log" >&2 || true
-  fail "control-plane internal API forward did not become ready"
+  broken "control-plane internal API forward did not become ready"
 }
 
 echo "==> remove fixtures an earlier run left behind"
@@ -441,13 +443,13 @@ create_cp_tenant() {
     | curl -sS --config "$fixture_dir/cp.curl" --output "$output" \
         --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' \
         --data-binary @- "http://127.0.0.1:$cp_port/v1/tenants")"
-  [ "$code" = 201 ] || fail "control-plane createTenant $name returned HTTP $code"
+  [ "$code" = 201 ] || broken "control-plane createTenant $name returned HTTP $code"
   jq -er '.id' "$output"
 }
 
 workspace_a="$(create_cp_tenant "$workspace_name_a" pro "$fixture_dir/workspace-a.json")"
 workspace_b="$(create_cp_tenant "$workspace_name_b" hobby "$fixture_dir/workspace-b.json")"
-[ "$workspace_a" != "$workspace_b" ] || fail "workspace creation returned duplicate ids"
+[ "$workspace_a" != "$workspace_b" ] || broken "workspace creation returned duplicate ids"
 
 echo "==> billing-exclude the disposable workspaces (ADR046 paid-intent gate)"
 for workspace in "$workspace_a" "$workspace_b"; do
@@ -455,7 +457,7 @@ for workspace in "$workspace_a" "$workspace_b"; do
     | curl -sS --config "$fixture_dir/cp.curl" --output "$fixture_dir/exclude-$workspace.json" \
         --write-out '%{http_code}' -X PATCH -H 'Content-Type: application/json' \
         --data-binary @- "http://127.0.0.1:$cp_port/v1/tenants/$workspace/billing-excluded")"
-  [ "$code" = 200 ] || fail "billing-excluding disposable workspace $workspace returned HTTP $code"
+  [ "$code" = 200 ] || broken "billing-excluding disposable workspace $workspace returned HTTP $code"
 done
 
 echo "==> create four independent owner/member/admin principals"
@@ -505,13 +507,15 @@ for _ in $(seq 1 120); do
   fi
   sleep 2
 done
-[ "$namespaces_ready" = true ] || fail "disposable sandbox namespaces did not reconcile"
+[ "$namespaces_ready" = true ] || broken "disposable sandbox namespaces did not reconcile"
 
 # A GitOps rollout may legitimately overlap fixture provisioning. Wait for both
 # shared OpenSandbox components before the verifier takes its fail-closed
 # availability snapshot; the verifier still rechecks every generation/replica.
-kubectl -n opensandbox-system rollout status deployment/opensandbox-server --timeout=180s
-kubectl -n opensandbox-system rollout status deployment/opensandbox-controller-manager --timeout=180s
+kubectl -n opensandbox-system rollout status deployment/opensandbox-server --timeout=180s \
+  || broken "opensandbox-server did not finish rolling out"
+kubectl -n opensandbox-system rollout status deployment/opensandbox-controller-manager --timeout=180s \
+  || broken "opensandbox-controller-manager did not finish rolling out"
 
 echo "==> run ${BEX_VERIFY_PROBE:-the complete gVisor/Cilium/OpenFGA adversarial matrix}"
 BEX_API_URL="$api_url" \
@@ -527,6 +531,6 @@ BEX_WS_A_ADMIN_TOKEN="$token_admin_a" \
 BEX_WS_B_OWNER_TOKEN="$token_owner_b" \
 BEX_VERIFY_AGENT_DRIVER="${BEX_VERIFY_AGENT_DRIVER:-0}" \
 BEX_VERIFY_AGENT_RETENTION="${BEX_VERIFY_AGENT_RETENTION:-0}" \
-  bash "${BEX_VERIFY_PROBE:-scripts/ops/verify-sandbox-isolation.sh}"
+  bash "${BEX_VERIFY_PROBE:-scripts/ops/verify-sandbox-isolation.sh}" || verify_end "$?"
 
 echo "PASS: disposable principals/workspaces provisioned, matrix passed, cleanup armed"

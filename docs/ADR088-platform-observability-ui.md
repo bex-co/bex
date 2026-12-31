@@ -183,8 +183,24 @@ An alert rule fires on a series that moved. It cannot fire on a series that is *
 | `hcloud_volumes.py` | 6h | does every PersistentVolume still have its Hetzner volume | `volume-missing` |
 | `tenant-view-liveness.sh` | 6h | with a tenant's key: does the canary serve, and does bex-api report that request back through logs, metrics, and events | `tenant-view-down` |
 | `deploy-canary.sh` | weekly | does a repo become a running HTTPS URL, and does deleting it converge on every read surface | `deploy-canary-down` |
-| `verify-tenant-isolation.sh` | weekly | ADR043 reachability matrix on the real substrate | `tenant-isolation-down` |
-| `verify-sandbox-isolation-live.sh` | weekly | ADR042 / w3-routine/m35 sandbox boundary matrix | `sandbox-isolation-down` |
+| `verify-tenant-isolation.sh` | weekly, and after a deploy that changes `.github/isolation-matrix-paths` | ADR043 reachability matrix on the real substrate | `tenant-isolation-down`, `-broken` or `-untested` ([below](#three-outcomes-of-an-isolation-leg)) |
+| `verify-sandbox-isolation-live.sh` | the same | ADR042 / w3-routine/m35 sandbox boundary matrix | `sandbox-isolation-down`, `-broken` or `-untested` |
+| `verify-sandbox-credential-broker-isolation.sh` | the same | [ADR122](ADR122-sandbox-credential-brokering.md) credential brokering: one group's secret reaches no other group's sandbox | `sandbox-broker-isolation-down`, `-broken` or `-untested` |
+
+##### Three outcomes of an isolation leg
+
+Amended 2026-12-31. Until then any failure of a leg opened its `-down` issue, which says to treat it as a live breach. The five opened between 2026-12-26 and 12-30 were none: an Argo CD application that was not Synced, an exec that answered 503, a create that answered 429 (twice), and a registry that was restarting when its deny was tried. A real breach would have read as one more of those. So a leg's exit code now says what failed, and `scripts/ops/isolation-issue.sh` opens the issue for it:
+
+| Exit | Outcome | Means | Issue |
+| --- | --- | --- | --- |
+| 1, and any code nobody declared | breach | a denied thing was allowed | `-down`, with the wording of a live breach |
+| 2 | broken | a step that is no boundary failed: something allowed does not work, or the leg could not run | `-broken`; it names the step |
+| 3 | not tested | what a boundary is tried against was not there, and still was not after three minutes, which outlasts a restart | `-untested`; it names each boundary that was not checked |
+
+- **Breach is the default.** A check is a boundary until its script says otherwise with `broken`, `note_broken`, `untested` or `no_boundary` (`scripts/ops/lib/verify-outcome.sh`), so a new check raises the loud alarm. Under `set -e` a command can end a script with its own 2 or 3 (`jq` and `curl` both have them); that counts as a breach too.
+- **The worst outcome wins.** A breach found in the same run as a broken or an untested check opens the breach issue. A broken step that no later check needs does not end the run, so it hides no breach behind it.
+- **All three fail the run,** a tool missing on the runner included, which was only a notice before. Only a leg that passed closes its issues.
+- An API that keeps answering an error where it must refuse is a breach, because the error can come from behind a check that let the call through. One that never answers is not tested.
 
 **Cadence is configured, not guaranteed (w7/055, measured 2026-09-15..17).** The column above is the cron interval these workflows _request_; GitHub schedules are documented best-effort, and measurement says the difference is large. Across ten consecutive `event: schedule` runs of `ssh-edge-liveness.yml` (`cron: "37 */6 * * *"`) the run was created **3h04m-5h27m after its slot**, and consecutive gaps ran 4h25m-7h28m — four of eight gaps exceeding six hours.
 
@@ -208,7 +224,7 @@ Configuration is split by secrecy, not convenience: the key is a repository **se
 
 **First green `workflow_dispatch` runs (w5/m96, 2026-09-14):** tenant-view [34900604101](https://github.com/bex-co/bex/actions/runs/34900604101) / recover [34901991820](https://github.com/bex-co/bex/actions/runs/34901991820); deploy-canary [34900607525](https://github.com/bex-co/bex/actions/runs/34900607525) / recover [34901994088](https://github.com/bex-co/bex/actions/runs/34901994088); isolation-matrix [34904592320](https://github.com/bex-co/bex/actions/runs/34904592320). Red-path proofs: tenant-view #68 (break `BEX_CANARY_SERVICE_ID`), deploy-canary #69 (break `BEX_CANARY_WORKSPACE_ID`), isolation #66/#67 (pre-fix harness failures, closed by the green isolation run).
 
-**Operator steps (completed w5/m96):** create the `bex-canary` workspace and mark it `billing_excluded`; deploy the `examples/hello-go` web service into it on the free plan; mint one workspace API key; record the four ids as repository variables; put the key in `.env` and run `scripts/gh-secrets.sh`; dispatch each workflow once and record the run ids. **No placeholder id is committed** — a fabricated `srv-…` that reads as live is worse than an absent one. A soft-skip is deliberately not a failure: a red run on these workflows must always mean production is broken.
+**Operator steps (completed w5/m96):** create the `bex-canary` workspace and mark it `billing_excluded`; deploy the `examples/hello-go` web service into it on the free plan; mint one workspace API key; record the four ids as repository variables; put the key in `.env` and run `scripts/gh-secrets.sh`; dispatch each workflow once and record the run ids. **No placeholder id is committed** — a fabricated `srv-…` that reads as live is worse than an absent one. A soft-skip is deliberately not a failure: a red run on these workflows must always mean production is broken. The isolation matrix is the exception since 2026-12-31: a boundary that nobody could test is red too, under its own issue.
 
 One probe stays narrower than its script allows, on purpose. (The deploy canary's static leg, owed until 2026-10-30, now runs every time against [`bex-co/bex-canary-static`](https://github.com/bex-co/bex-canary-static) and must serve 200 before its delete-timing check — first green run `40983090469`.) The sandbox matrix's model-key check ([`scripts/ops/verify-sandbox-isolation.sh`](../scripts/ops/verify-sandbox-isolation.sh) `BEX_VERIFY_AGENT_DRIVER=1` + `BEX_VERIFY_AGENT_MODEL=1`, both default 0) costs real model tokens per run while adding nothing to the admission-regression class the weekly run exists to catch; it remains a manual invocation. Enabling it later is two flags plus `BEX_LIVE_AGENT_MODEL_API_KEY` on the job — no script change.
 

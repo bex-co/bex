@@ -16,11 +16,13 @@
 #                OpenBao, Prometheus, zot), cloud metadata (169.254.169.254), and
 #                a node's public and internal IP (kubelet :10250) — must be
 #                REFUSED or TIME OUT, as the pod itself reports it. A target that
-#                is not there, or a pod that could not try, is a FAIL: neither
-#                shows that a deny held.
+#                is not there, or a pod that could not try, is NOT TESTED: neither
+#                shows that a deny held. Such a cell is tried again for three
+#                minutes, because a restart is over by then.
 #   ALLOW probes: same-workspace (paid) private service, public internet — must
 #                SUCCEED. A Free web service takes no private traffic, as on
-#                Render (ADR022 § Free-plan private-network ingress, w8/m130).
+#                Render (ADR022 § Free-plan private-network ingress, w8/m130). A
+#                blocked one is BROKEN: it breaks working tenants and lets nobody in.
 #   Managed-Postgres cells, from a pod labelled as CNPG labels its instances:
 #                DENY its own node, another worker and a control-plane node on
 #                kubelet :10250 at every address each has, and cloud metadata;
@@ -59,9 +61,10 @@
 #   KUBECONFIG=/path/to/app-cluster-admin.kubeconfig bash scripts/ops/verify-tenant-isolation.sh
 #   TIMEOUT=3 … # override the per-probe timeout (seconds)
 #
-# Exit 0 on full compliance; 1 with the failing probe names on stdout; 2 when the
-# harness was not given what it needs (missing tool, unreachable control plane) —
-# an operator to-do, not an isolation breach.
+# Exit 0 on full compliance; 1 when a boundary failed; 2 when only something that
+# is no boundary did: an ALLOW probe, or the harness's own setup (missing tool,
+# unreachable control plane); 3 when every boundary that could be tested held. The
+# cells' names are on stdout (scripts/ops/lib/verify-outcome.sh).
 #
 # Requires: kubectl (cluster-admin), curl and jq; a PROBE_IMAGE override needs
 # a digest and sh, nc, timeout and curl that work without a capability. Creates
@@ -98,20 +101,48 @@ MONITORING_NS="${MONITORING_NS:-monitoring}"
 REGISTRY_NS="${REGISTRY_NS:-bex-registry}"
 
 PASS=0
-FAIL=0
 FAILED_PROBES=()
+BROKEN_PROBES=()
+UNTESTED_PROBES=()
 
 #───────────────────────────────────────────────────────────── helpers ──────────
 
+# shellcheck source=scripts/ops/lib/verify-outcome.sh
+. "$(dirname "$0")/lib/verify-outcome.sh"
+
+# A cell's verdict. The run goes through every cell, then ends with the worst.
 log()  { echo "  [verify] $*"; }
 ok()   { log "PASS  $1"; PASS=$((PASS+1)); }
-fail() { log "FAIL  $1"; FAIL=$((FAIL+1)); FAILED_PROBES+=("$1"); }
+fail_cell()     { log "FAIL  $1"; FAILED_PROBES+=("$1"); }
+broken_cell()   { log "BROKEN  $1"; BROKEN_PROBES+=("$1"); }
+untested_cell() { log "NOT TESTED  $1"; UNTESTED_PROBES+=("$1"); }
 
-# unusable reports a harness prerequisite failure (exit 2) — deliberately NOT a
-# probe failure, so a missing tool never reads as a tenant escaping its namespace.
-# It writes to stderr because some callers run inside a command substitution,
-# where stdout is being captured as a value.
-unusable() { echo "  [verify] UNUSABLE  $*" >&2; exit 2; }
+# later <cell> <reason> <probe and its arguments>: the cell's target is not there,
+# or its pod could not try. try_waiting runs the probe again; no argument holds a
+# space.
+WAITING=()
+WAITING_CELLS=()
+RETRYING=false
+later() {
+  WAITING_CELLS+=("$1 ($2)")
+  [ "$RETRYING" = true ] || log "WAIT  $1 ($2)"
+  shift 2
+  WAITING+=("$*")
+}
+try_waiting() {
+  local probe probes verify_wait_left verify_wait_until
+  RETRYING=true
+  verify_wait_start
+  while [ "${#WAITING[@]}" -gt 0 ] && verify_wait; do
+    probes=("${WAITING[@]}")
+    WAITING=()
+    WAITING_CELLS=()
+    # shellcheck disable=SC2086 # a probe and its arguments
+    for probe in "${probes[@]}"; do $probe; done
+  done
+  [ "${#WAITING[@]}" -gt 0 ] || return 0
+  for probe in "${WAITING_CELLS[@]}"; do untested_cell "$probe"; done
+}
 
 # SRC_NS is the namespace every probe pod exec runs in — workspace A's namespace,
 # set once the workspace exists. All probes originate from probe-a or probe-cnpg.
@@ -140,14 +171,15 @@ reach() {
 }
 
 # probe_deny <probe-name> <src-pod> <target-host> <target-port>
-# Passes only when the pod reports that it could not connect.
+# Passes only when the pod reports that it could not connect. A connection is a
+# breach, on the first try or on a later one.
 probe_deny() {
   local answer
   answer="$(reach "$2" "$3" "$4")"
   case "$answer" in
     CLOSED) ok "$1" ;;
-    OPEN) fail "$1 (CONNECTED — expected BLOCKED)" ;;
-    *) fail "$1 (NOT TESTED — $answer)" ;;
+    OPEN) fail_cell "$1 (CONNECTED — expected BLOCKED)" ;;
+    *) later "$1" "$answer" probe_deny "$@" ;;
   esac
 }
 
@@ -167,25 +199,25 @@ service_target() {
 
 # probe_deny_service <probe-name> <src-pod> <namespace> <service> <port>
 # probe_deny on a Service that is read from the cluster first, so a renamed
-# Service, a moved port or a target that is down is a FAIL. The pod gets the
-# address, so its DNS has no part in the verdict.
+# Service, a moved port or a target that is down is not a deny that held. The pod
+# gets the address, so its DNS has no part in the verdict.
 probe_deny_service() {
   local target
   target="$(service_target "$3" "$4" "$5")"
   if [ -n "$target" ]; then
     probe_deny "$1" "$2" "$target" "$5"
   else
-    fail "$1 (NOT TESTED — no ready endpoint serves $4:$5 in $3)"
+    later "$1" "no ready endpoint serves $4:$5 in $3" probe_deny_service "$@"
   fi
 }
 
 # probe_allow <probe-name> <src-pod> <target-url>
-# Expects HTTP 2xx/3xx — a connection failure is a FAIL.
+# Expects HTTP 2xx/3xx.
 probe_allow() {
   if kubectl exec -n "$SRC_NS" "$2" -- curl -sf --max-time "$TIMEOUT" -o /dev/null "$3" &>/dev/null; then
     ok "$1"
   else
-    fail "$1 (BLOCKED — expected CONNECTED)"
+    broken_cell "$1 (BLOCKED — expected CONNECTED)"
   fi
 }
 
@@ -197,21 +229,22 @@ probe_allow_tcp() {
   if [ "$answer" = OPEN ]; then
     ok "$1"
   else
-    fail "$1 ($answer — expected OPEN)"
+    broken_cell "$1 ($answer — expected OPEN)"
   fi
 }
 
 #──────────────────────────────────────── disposable workspace fixtures ─────────
 
-: "${KUBECONFIG:?set KUBECONFIG to the target app-cluster kubeconfig}"
+[ -n "${KUBECONFIG:-}" ] || broken "set KUBECONFIG to the target app-cluster kubeconfig"
 for tool in kubectl curl jq base64; do
-  command -v "$tool" >/dev/null || unusable "missing required command: $tool"
+  command -v "$tool" >/dev/null || broken "missing required command: $tool"
 done
 [[ "$PROBE_IMAGE" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] \
-  || unusable "PROBE_IMAGE must be pinned by an @sha256 digest, got $PROBE_IMAGE"
+  || broken "PROBE_IMAGE must be pinned by an @sha256 digest, got $PROBE_IMAGE"
 
 work_dir="$(mktemp -d)"
 chmod 700 "$work_dir"
+verify_outcome_file="$work_dir/outcome"
 umask 077
 # shellcheck source=scripts/ops/lib/port-forward.sh
 . "$(dirname "$0")/lib/port-forward.sh"
@@ -271,7 +304,6 @@ purge() {
 }
 
 cleanup() {
-  local rc=$?
   set +e
   log "cleaning up test resources..."
   if [ -n "$WS_A" ]; then
@@ -287,32 +319,31 @@ cleanup() {
   # bearer in a curl config file.
   find "$work_dir" -type f -delete 2>/dev/null
   rmdir "$work_dir" 2>/dev/null
-  return "$rc"
 }
 # EXIT alone is not enough: an interrupted or killed run (Ctrl-C, a harness
 # timeout, a terminated CI step) never reaches it, which is exactly how the
 # 2026-09-14 fixtures leaked — their Apps had no deletionTimestamp at all, so
 # cleanup had never been attempted. Trapping the signals runs cleanup and then
 # exits, and EXIT stays for the ordinary paths.
-trap cleanup EXIT
+trap 'verify_settle $?; cleanup; verify_leave' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 log "opening a private forward to the control-plane internal API..."
 kubectl -n "$BEX_API_NAMESPACE" get deploy bex-api >/dev/null \
-  || unusable "bex-api is not deployed in $BEX_API_NAMESPACE"
+  || broken "bex-api is not deployed in $BEX_API_NAMESPACE"
 kubectl -n "$BEX_API_NAMESPACE" get secret "$CP_SECRET" >/dev/null \
-  || unusable "control-plane token Secret $CP_SECRET is absent from $BEX_API_NAMESPACE"
+  || broken "control-plane token Secret $CP_SECRET is absent from $BEX_API_NAMESPACE"
 
 pf_start kubectl -n "$BEX_API_NAMESPACE" -- deploy/bex-api 8091 \
-  || unusable "the control-plane port-forward never reported a local port"
+  || broken "the control-plane port-forward never reported a local port"
 cp_base="http://$pf_addr"
 
 # The bearer lives only in a 0600 curl config file, never in argv or the log.
 cp_token="$(kubectl -n "$BEX_API_NAMESPACE" get secret "$CP_SECRET" \
   -o 'jsonpath={.data.token}' | base64 -d)"
-[ -n "$cp_token" ] || unusable "the control-plane token Secret has an empty token key"
+[ -n "$cp_token" ] || broken "the control-plane token Secret has an empty token key"
 printf 'header = "Authorization: Bearer %s"\n' "$cp_token" >"$work_dir/cp.curl"
 chmod 600 "$work_dir/cp.curl"
 unset cp_token
@@ -325,7 +356,7 @@ for _ in $(seq 1 30); do
   fi
   sleep 1
 done
-[ "$cp_ready" = true ] || unusable "the control-plane internal API forward did not become ready"
+[ "$cp_ready" = true ] || broken "the control-plane internal API forward did not become ready"
 
 cp_call() {
   local method="$1" path="$2" output="$3"
@@ -342,7 +373,7 @@ create_workspace() {
   local name="$1" output="$2" code
   code="$(jq -nc --arg name "$name" '{name:$name,plan:"hobby"}' \
     | cp_call POST /v1/tenants "$output" --data-binary @-)"
-  [ "$code" = 201 ] || unusable "control-plane createTenant $name returned HTTP $code"
+  [ "$code" = 201 ] || broken "control-plane createTenant $name returned HTTP $code"
   jq -er '.id' "$output"
 }
 
@@ -350,7 +381,7 @@ log "creating two disposable workspaces through the control-plane tenant API..."
 run_suffix="$(date -u +%m%d%H%M%S)"
 WS_A="$(create_workspace "iso-verify-a-$run_suffix" "$work_dir/ws-a.json")"
 WS_B="$(create_workspace "iso-verify-b-$run_suffix" "$work_dir/ws-b.json")"
-[ "$WS_A" != "$WS_B" ] || unusable "workspace creation returned duplicate ids"
+[ "$WS_A" != "$WS_B" ] || broken "workspace creation returned duplicate ids"
 SRC_NS="$WS_A"
 log "workspace A=$WS_A  workspace B=$WS_B"
 
@@ -361,7 +392,7 @@ for ws in "$WS_A" "$WS_B"; do
   code="$(jq -nc '{excluded:true,actor:"tenant-isolation-verify"}' \
     | cp_call PATCH "/v1/tenants/$ws/billing-excluded" "$work_dir/exclude-$ws.json" \
         --data-binary @-)"
-  [ "$code" = 200 ] || unusable "billing-excluding disposable workspace $ws returned HTTP $code"
+  [ "$code" = 200 ] || broken "billing-excluding disposable workspace $ws returned HTTP $code"
 done
 
 log "waiting for the NamespaceReconciler to build both namespaces (up to 120s)..."
@@ -375,7 +406,7 @@ for _ in $(seq 1 60); do
   fi
   sleep 2
 done
-[ "$ns_ready" = true ] || unusable "the disposable workspace namespaces did not reconcile"
+[ "$ns_ready" = true ] || broken "the disposable workspace namespaces did not reconcile"
 
 #───────────────────────────────────────────────────────── setup ─────────────────
 
@@ -445,14 +476,10 @@ for _ in $(seq 1 60); do
   sleep 3
 done
 
-# App B's pod IP is the target of the raw cross-namespace pod-to-pod probe.
-POD_B_IP="$(kubectl get pods -n "$WS_B" -l "app.bex.co/app=$APP_B" -o json 2>/dev/null | jq -r '
-  first(.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .status.podIP // empty)' || true)"
-
 # The Ready nodes, read once: which one a kubelet cell probes, and at what address.
 kubectl get nodes -o json \
   | jq '.items |= map(select(any(.status.conditions[]?; .type == "Ready" and .status == "True")))' \
-    >"$work_dir/nodes.json" || unusable "the cluster's nodes could not be read"
+    >"$work_dir/nodes.json" || broken "the cluster's nodes could not be read"
 
 log "launching probe pods..."
 
@@ -467,7 +494,7 @@ probe_pod() {
     --override-type=strategic --overrides='{"spec":{"automountServiceAccountToken":false,"hostUsers":false,
       "containers":[{"name":"'"$1"'","securityContext":{"allowPrivilegeEscalation":false,
         "capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}}]}}' \
-    --command -- sleep 300 &>/dev/null || true
+    --command -- sleep 1800 &>/dev/null || true
 }
 
 # Probe pod A carries the egress-probe App's label, so it is label-indistinguishable
@@ -485,23 +512,30 @@ probe_pod probe-cnpg "cnpg.io/cluster=verify-iso-cnpg,app.bex.co/workspace=$WS_A
 # so this is fail-closed as a harness fault (exit 2) rather than a probe result.
 log "waiting for probe pods to be Ready (up to 60s)..."
 kubectl wait --for=condition=Ready pod/probe-a -n "$WS_A" --timeout=60s &>/dev/null \
-  || unusable "probe-a never became Ready in $WS_A"
+  || broken "probe-a never became Ready in $WS_A"
 kubectl wait --for=condition=Ready pod/probe-cnpg -n "$WS_A" --timeout=60s &>/dev/null \
-  || unusable "probe-cnpg never became Ready in $WS_A"
+  || broken "probe-cnpg never became Ready in $WS_A"
 CNPG_NODE="$(kubectl get pod probe-cnpg -n "$WS_A" -o jsonpath='{.spec.nodeName}')" \
-  || unusable "probe-cnpg's node could not be read"
+  || broken "probe-cnpg's node could not be read"
 
 #───────────────────────────────────────────────────────── deny probes ───────────
 
 echo ""
 echo "=== DENY probes (expected: BLOCKED) ==="
+verify_tried=true
 
 # Cross-workspace pod → pod (workspace A's namespace → workspace B's)
-if [ -n "$POD_B_IP" ]; then
-  probe_deny "cross-workspace-pod-to-pod" probe-a "$POD_B_IP" 80
-else
-  fail "cross-workspace-pod-to-pod (NOT TESTED — App B has no ready pod)"
-fi
+probe_deny_pod_b() {
+  local ip
+  ip="$(kubectl get pods -n "$WS_B" -l "app.bex.co/app=$APP_B" -o json 2>/dev/null | jq -r '
+    first(.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .status.podIP // empty)' || true)"
+  if [ -n "$ip" ]; then
+    probe_deny "$1" probe-a "$ip" 80
+  else
+    later "$1" "App B has no ready pod" probe_deny_pod_b "$1"
+  fi
+}
+probe_deny_pod_b "cross-workspace-pod-to-pod"
 
 # Cross-workspace pod → App B service in workspace B's namespace
 probe_deny_service "cross-workspace-service" probe-a "$WS_B" "$APP_B" 80
@@ -610,14 +644,20 @@ HOSTILEEOF
 if grep -qiE "violates PodSecurity|forbidden|admission" <<<"$PSS_OUT"; then
   ok "pss-baseline-rejects-privileged"
 else
-  fail "pss-baseline-rejects-privileged (expected rejection, got: $PSS_OUT)"
+  fail_cell "pss-baseline-rejects-privileged (expected rejection, got: $PSS_OUT)"
 fi
 kubectl delete pod pss-hostile-test -n "$WS_A" --ignore-not-found &>/dev/null || true
 
 # Inspect the reconciled App A pod for hardening fields.
-POD_NAME=$(kubectl get pods -n "$WS_A" -l "app.bex.co/app=$APP_A" \
-  -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
-if [ -n "$POD_NAME" ]; then
+check_tenant_pod() {
+  local POD_NAME SA_TOKEN SECCOMP APE CAPS
+  POD_NAME=$(kubectl get pods -n "$WS_A" -l "app.bex.co/app=$APP_A" \
+    -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
+  if [ -z "$POD_NAME" ]; then
+    later tenant-pod-hardening "App A has no pod" check_tenant_pod
+    return 0
+  fi
+
   # AutomountServiceAccountToken=false: the default SA token projected volume
   # must be absent from the pod spec.
   SA_TOKEN=$(kubectl get pod "$POD_NAME" -n "$WS_A" \
@@ -625,7 +665,7 @@ if [ -n "$POD_NAME" ]; then
   if [ "$SA_TOKEN" = "false" ]; then
     ok "tenant-pod-no-sa-token"
   else
-    fail "tenant-pod-no-sa-token (automountServiceAccountToken=$SA_TOKEN, want false)"
+    fail_cell "tenant-pod-no-sa-token (automountServiceAccountToken=$SA_TOKEN, want false)"
   fi
 
   # RuntimeDefault seccomp.
@@ -634,7 +674,7 @@ if [ -n "$POD_NAME" ]; then
   if [ "$SECCOMP" = "RuntimeDefault" ]; then
     ok "tenant-pod-runtimedefault-seccomp"
   else
-    fail "tenant-pod-runtimedefault-seccomp (got: $SECCOMP)"
+    fail_cell "tenant-pod-runtimedefault-seccomp (got: $SECCOMP)"
   fi
 
   # allowPrivilegeEscalation=false.
@@ -643,7 +683,7 @@ if [ -n "$POD_NAME" ]; then
   if [ "$APE" = "false" ]; then
     ok "tenant-pod-no-privilege-escalation"
   else
-    fail "tenant-pod-no-privilege-escalation (got: $APE)"
+    fail_cell "tenant-pod-no-privilege-escalation (got: $APE)"
   fi
 
   # capabilities.drop includes ALL.
@@ -652,11 +692,10 @@ if [ -n "$POD_NAME" ]; then
   if grep -q "ALL" <<<"$CAPS"; then
     ok "tenant-pod-drop-all-caps"
   else
-    fail "tenant-pod-drop-all-caps (got: $CAPS)"
+    fail_cell "tenant-pod-drop-all-caps (got: $CAPS)"
   fi
-else
-  log "SKIP pod hardening checks (App A pod not found in $WS_A)"
-fi
+}
+check_tenant_pod
 
 # Build Job resource limits (jobs run in the dedicated BEX_BUILD_NAMESPACE).
 BUILD_JOB=$(kubectl get jobs -n "$BUILD_NS" -l "app.bex.co/component=build" \
@@ -667,7 +706,7 @@ if [ -n "$BUILD_JOB" ]; then
   if [ -n "$CPU_LIMIT" ]; then
     ok "build-job-has-resource-limits"
   else
-    fail "build-job-has-resource-limits (no cpu limit on job $BUILD_JOB in $BUILD_NS)"
+    fail_cell "build-job-has-resource-limits (no cpu limit on job $BUILD_JOB in $BUILD_NS)"
   fi
 else
   log "SKIP build-job-resource-limits (no build Job in $BUILD_NS — run a build-from-git deploy to test)"
@@ -679,7 +718,7 @@ QUOTA=$(kubectl get resourcequota -n "$WS_A" -o name 2>/dev/null || echo "")
 if [ -n "$QUOTA" ]; then
   ok "namespace-has-resourcequota"
 else
-  fail "namespace-has-resourcequota (no ResourceQuota in $WS_A)"
+  fail_cell "namespace-has-resourcequota (no ResourceQuota in $WS_A)"
 fi
 
 # LimitRange must be present.
@@ -687,21 +726,27 @@ LIMITRANGE=$(kubectl get limitrange -n "$WS_A" -o name 2>/dev/null || echo "")
 if [ -n "$LIMITRANGE" ]; then
   ok "namespace-has-limitrange"
 else
-  fail "namespace-has-limitrange (no LimitRange in $WS_A)"
+  fail_cell "namespace-has-limitrange (no LimitRange in $WS_A)"
 fi
 
 #───────────────────────────────────────────────────────── summary ───────────────
 
-echo ""
-echo "=== Results: $PASS passed, $FAIL failed ==="
+try_waiting
 
-if [ "$FAIL" -gt 0 ]; then
-  echo "FAILED probes:"
-  for p in "${FAILED_PROBES[@]}"; do
-    echo "  - $p"
-  done
-  exit 1
-fi
+echo ""
+echo "=== Results: $PASS passed, ${#FAILED_PROBES[@]} failed, ${#BROKEN_PROBES[@]} broken, ${#UNTESTED_PROBES[@]} not tested ==="
+
+# list <title> [<cell>...]
+list() {
+  echo "$1"
+  shift
+  printf '  - %s\n' "$@"
+}
+[ "${#FAILED_PROBES[@]}" = 0 ] || list "FAILED probes:" "${FAILED_PROBES[@]}"
+[ "${#BROKEN_PROBES[@]}" = 0 ] || list "BROKEN probes:" "${BROKEN_PROBES[@]}"
+[ "${#UNTESTED_PROBES[@]}" = 0 ] || list "NOT TESTED probes:" "${UNTESTED_PROBES[@]}"
+[ "${#FAILED_PROBES[@]}" = 0 ] || verify_end 1
+[ "${#BROKEN_PROBES[@]}" = 0 ] || verify_end 2
+[ "${#UNTESTED_PROBES[@]}" = 0 ] || verify_end 3
 
 echo "All probes passed — ADR043 tenant isolation policy compliant."
-exit 0

@@ -59,6 +59,13 @@ set -euo pipefail
 #
 # No credential is printed. Every API-created sandbox and Kubernetes fixture is
 # removed by the EXIT trap, including on a failed assertion.
+#
+# Exit 1: a boundary failed. 2: a step that is no boundary failed. 3: a boundary
+# could not be tested (scripts/ops/lib/verify-outcome.sh). A check that later ones
+# need ends the run, so the ones after it did not run.
+
+# shellcheck source=lib/verify-outcome.sh
+. "$(dirname "$0")/lib/verify-outcome.sh"
 
 required_env=(
   BEX_API_URL
@@ -101,6 +108,7 @@ case "$verify_agent_retention" in
   *) echo "error: BEX_VERIFY_AGENT_RETENTION must be 0 or 1" >&2; exit 2 ;;
 esac
 fixture_dir="$(mktemp -d)"
+verify_outcome_file="$fixture_dir/outcome"
 hosting_pod="${run_id}-hosting"
 platform_pod="${run_id}-platform"
 platform_allowed_pod="${run_id}-platform-allowed"
@@ -130,11 +138,9 @@ group_first_id=""
 group_limit_id=""
 group_default_id=""
 group_x1_id=""
-group_x2_id=""
 group_x3_id=""
 group_x4_id=""
 group_y_id=""
-group_leak_id=""
 cr_a=""
 cr_b=""
 cr_c=""
@@ -177,10 +183,18 @@ cleanup() {
   [ -n "$sandbox_d_id" ] && api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$sandbox_d_id/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/cleanup-d.json" >/dev/null
   [ -n "$sandbox_e_id" ] && api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$sandbox_e_id/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/cleanup-e.json" >/dev/null
   [ -n "$agent_session_id" ] && api_call "$fixture_dir/owner-a.curl" POST "/v1/agent-sessions/$agent_session_id/cancel" "$fixture_dir/cleanup-agent.json" >/dev/null
-  for group_sandbox in "$group_x1_id" "$group_x2_id" "$group_x3_id" "$group_x4_id" "$group_y_id"; do
+  for group_sandbox in "$group_x1_id" "$group_x3_id" "$group_x4_id" "$group_y_id"; do
     [ -n "$group_sandbox" ] && api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_sandbox/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/cleanup-group-sandbox.json" >/dev/null
   done
-  [ -n "$group_leak_id" ] && api_call "$fixture_dir/owner-c.curl" POST "/v1/sandboxes/$group_leak_id/terminate?ownerId=$BEX_WORKSPACE_B" "$fixture_dir/cleanup-group-leak.json" >/dev/null
+  # A create that had to be refused and was not made a sandbox.
+  for refused in "$fixture_dir"/refused-create-*.json; do
+    leaked="$(jq -r '.id // empty | select(startswith("sbx-"))' "$refused" 2>/dev/null)"
+    [ -n "$leaked" ] || continue
+    case "$refused" in
+      */refused-create-b-*) api_call "$fixture_dir/owner-c.curl" POST "/v1/sandboxes/$leaked/terminate?ownerId=$BEX_WORKSPACE_B" "$fixture_dir/cleanup-refused.json" >/dev/null ;;
+      *) api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$leaked/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/cleanup-refused.json" >/dev/null ;;
+    esac
+  done
   kubectl -n "$BEX_WORKSPACE_A" delete pod "$hosting_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n "$namespace_a" delete pod "$session_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n "$namespace_a" delete pod "$execd_old_pod" --ignore-not-found --wait=false >/dev/null 2>&1
@@ -209,13 +223,8 @@ cleanup() {
   agent_retention_stop_forward
   rm -rf "$fixture_dir"
 }
-trap cleanup EXIT
+trap 'verify_settle $?; cleanup; verify_leave' EXIT
 
-fail() {
-  echo "FAIL: $*" >&2
-  exit 1
-}
-pass() { echo "PASS: $*"; }
 # shellcheck source=lib/verify-agent-retention.sh
 . "$(dirname "$0")/lib/verify-agent-retention.sh"
 # shellcheck source=lib/verify-drop-record.sh
@@ -233,14 +242,14 @@ preflight_cluster() {
     || fail "Cilium L7 proxy enforcement is not enabled"
   sample_sandbox_node="$(kubectl get nodes -l bex.co/pool=sandbox -o json | jq -er '
     first(.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name)')" \
-    || fail "no Ready sandbox node is available"
+    || broken "no Ready sandbox node is available"
   sample_cilium_pod="$(kubectl -n kube-system get pods -l k8s-app=cilium \
     --field-selector "spec.nodeName=$sample_sandbox_node" -o json | jq -er '
       first(.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name)')" \
-    || fail "no Ready Cilium agent is running on sandbox node $sample_sandbox_node"
+    || broken "no Ready Cilium agent is running on sandbox node $sample_sandbox_node"
   kubectl -n kube-system exec "$sample_cilium_pod" -c cilium-agent -- \
     hubble status --server unix:///var/run/cilium/hubble.sock >/dev/null \
-    || fail "the sandbox node's Cilium agent cannot read its local Hubble socket"
+    || broken "the sandbox node's Cilium agent cannot read its local Hubble socket"
 
   for resource in \
     ciliumclusterwidenetworkpolicy/sandbox-egress-default-deny \
@@ -296,7 +305,7 @@ preflight_cluster() {
     done
     for resource in bex-tenant-sandbox-server bex-tenant-sandbox-controller bex-tenant-ssh-gateway bex-tenant-sandbox-api; do
       kubectl -n "$namespace" get rolebinding "$resource" >/dev/null 2>&1 \
-        || fail "$namespace is missing RoleBinding $resource"
+        || note_broken "$namespace is missing RoleBinding $resource"
     done
     if kubectl -n "$namespace" get rolebinding bex-tenant-operator >/dev/null 2>&1; then
       fail "$namespace still binds the Secret-bearing tenant operator role"
@@ -304,7 +313,7 @@ preflight_cluster() {
   done
 
   role_json="$(kubectl get clusterrole opensandbox-server -o json)" \
-    || fail "OpenSandbox server informer ClusterRole is absent"
+    || broken "OpenSandbox server informer ClusterRole is absent"
   jq -e '
     ([.rules[]?.verbs[]?] | any(. == "create" or . == "update" or . == "patch" or . == "delete")) | not' \
     <<<"$role_json" >/dev/null \
@@ -312,43 +321,43 @@ preflight_cluster() {
   jq -e '([.rules[]?.resources[]?] | any(. == "secrets")) | not' <<<"$role_json" >/dev/null \
     || fail "OpenSandbox server informer role can read Secrets"
 
-  [ "$(kubectl auth can-i create pods -n "$namespace_a" --as "$server_as")" = yes ] \
-    || fail "OpenSandbox server lacks its sandbox-namespace mutation grant"
-  [ "$(kubectl auth can-i create pods -n opensandbox-system --as "$server_as")" = no ] \
-    || fail "OpenSandbox server can create Pods in opensandbox-system"
-  [ "$(kubectl auth can-i create pods -n "$namespace_a" --as "$controller_as")" = yes ] \
-    || fail "OpenSandbox controller lacks its sandbox-namespace mutation grant"
-  [ "$(kubectl auth can-i create pods -n opensandbox-system --as "$controller_as")" = no ] \
-    || fail "OpenSandbox controller can create Pods in opensandbox-system"
-  [ "$(kubectl auth can-i create pods --subresource=exec -n "$namespace_a" --as "$gateway_as")" = yes ] \
-    || fail "isolated SSH gateway lacks its sandbox-namespace pods/exec grant"
-  [ "$(kubectl auth can-i create pods --subresource=exec -n opensandbox-system --as "$gateway_as")" = no ] \
-    || fail "isolated SSH gateway has pods/exec authority in opensandbox-system"
+  expect_can yes "OpenSandbox server lacks its sandbox-namespace mutation grant" \
+    create pods -n "$namespace_a" --as "$server_as"
+  expect_can no "OpenSandbox server can create Pods in opensandbox-system" \
+    create pods -n opensandbox-system --as "$server_as"
+  expect_can yes "OpenSandbox controller lacks its sandbox-namespace mutation grant" \
+    create pods -n "$namespace_a" --as "$controller_as"
+  expect_can no "OpenSandbox controller can create Pods in opensandbox-system" \
+    create pods -n opensandbox-system --as "$controller_as"
+  expect_can yes "isolated SSH gateway lacks its sandbox-namespace pods/exec grant" \
+    create pods --subresource=exec -n "$namespace_a" --as "$gateway_as"
+  expect_can no "isolated SSH gateway has pods/exec authority in opensandbox-system" \
+    create pods --subresource=exec -n opensandbox-system --as "$gateway_as"
   # A WebSocket exec is a GET (w22/036): the gateway needs get beside create,
   # and get alone is exec authority anywhere else.
-  [ "$(kubectl auth can-i get pods --subresource=exec -n "$namespace_a" --as "$gateway_as")" = yes ] \
-    || fail "isolated SSH gateway lacks get on pods/exec, so its WebSocket execs fall back to SPDY"
-  [ "$(kubectl auth can-i get pods --subresource=exec -n opensandbox-system --as "$gateway_as")" = no ] \
-    || fail "isolated SSH gateway has WebSocket pods/exec authority in opensandbox-system"
+  expect_can yes "isolated SSH gateway lacks get on pods/exec, so its WebSocket execs fall back to SPDY" \
+    get pods --subresource=exec -n "$namespace_a" --as "$gateway_as"
+  expect_can no "isolated SSH gateway has WebSocket pods/exec authority in opensandbox-system" \
+    get pods --subresource=exec -n opensandbox-system --as "$gateway_as"
   # bex-api reads a create's pod while it waits (w10/m497): pods get/list in
   # the sandbox namespace, and still no Secret or exec there.
-  [ "$(kubectl auth can-i list pods -n "$namespace_a" --as "$bex_api_as")" = yes ] \
-    || fail "bex-api lacks its sandbox-namespace pod read (bex-tenant-sandbox-api)"
-  [ "$(kubectl auth can-i get secrets -n "$namespace_a" --as "$bex_api_as")" = no ] \
-    || fail "bex-api can read Secrets in a sandbox namespace"
-  [ "$(kubectl auth can-i create pods --subresource=exec -n "$namespace_a" --as "$bex_api_as")" = no ] \
-    || fail "bex-api has pods/exec authority in a sandbox namespace"
-  [ "$(kubectl auth can-i get pods --subresource=exec -n "$namespace_a" --as "$bex_api_as")" = no ] \
-    || fail "bex-api has WebSocket pods/exec authority in a sandbox namespace"
-  [ "$(kubectl auth can-i create ciliumnetworkpolicies.cilium.io -n "$namespace_a" --as "$bex_api_as")" = yes ] \
-    || fail "bex-api lacks the admission-confined per-session Cilium policy grant"
+  expect_can yes "bex-api lacks its sandbox-namespace pod read (bex-tenant-sandbox-api)" \
+    list pods -n "$namespace_a" --as "$bex_api_as"
+  expect_can no "bex-api can read Secrets in a sandbox namespace" \
+    get secrets -n "$namespace_a" --as "$bex_api_as"
+  expect_can no "bex-api has pods/exec authority in a sandbox namespace" \
+    create pods --subresource=exec -n "$namespace_a" --as "$bex_api_as"
+  expect_can no "bex-api has WebSocket pods/exec authority in a sandbox namespace" \
+    get pods --subresource=exec -n "$namespace_a" --as "$bex_api_as"
+  expect_can yes "bex-api lacks the admission-confined per-session Cilium policy grant" \
+    create ciliumnetworkpolicies.cilium.io -n "$namespace_a" --as "$bex_api_as"
 
   for deployment in opensandbox-server opensandbox-controller-manager; do
     kubectl -n opensandbox-system get deployment "$deployment" -o json | jq -e '
       (.spec.replicas // 1) > 0 and
       (.status.observedGeneration // 0) >= .metadata.generation and
       (.status.availableReplicas // 0) >= (.spec.replicas // 1)' >/dev/null \
-      || fail "opensandbox-system/$deployment is not fully available"
+      || broken "opensandbox-system/$deployment is not fully available"
     while IFS= read -r image; do
       [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]] \
         || fail "opensandbox-system/$deployment uses mutable image $image"
@@ -359,17 +368,9 @@ preflight_cluster() {
   for resource in bex-platform-prod opensandbox-controller opensandbox-server; do
     kubectl -n argocd get application "$resource" -o json | jq -e '
       .status.sync.status == "Synced" and .status.health.status == "Healthy"' >/dev/null \
-      || fail "Argo application $resource is not Synced and Healthy"
+      || note_broken "Argo application $resource is not Synced and Healthy"
   done
   pass "hardening, immutable workloads, admission, Cilium, and GitOps ownership are live"
-}
-
-expect_status() {
-  local want="$1" auth_file="$2" method="$3" path="$4" output="$5"
-  shift 5
-  local got
-  got="$(api_call "$auth_file" "$method" "$path" "$output" "$@")"
-  [ "$got" = "$want" ] || fail "$method $path returned $got, want $want"
 }
 
 # create_sandbox <auth> <workspace> <output> <networkPolicy JSON> [extra JSON
@@ -397,20 +398,12 @@ sandbox_exec() {
   curl --config "$token_file" --silent --show-error --fail-with-body --max-time 120 \
     --request POST --header 'Accept: text/event-stream' --header 'Content-Type: application/json' \
     --data "$body" --output "$output.sse" "$(jq -er '.uri' "$output.mint")" \
-    || fail "exec in $id failed: $(head -c 300 "$output.sse" 2>/dev/null)"
+    || broken "exec in $id failed: $(head -c 300 "$output.sse" 2>/dev/null)"
   # Only `event: output` frames carry {stream, data}; anything not stderr is
   # stdout, as bex's own reader treats it.
   awk '/^event: /{ev=substr($0, 8)} /^data: /{if (ev == "output") print substr($0, 7)}' "$output.sse" \
     | jq -rj 'select(.stream != "stderr") | .data' >"$output" \
-    || fail "exec in $id returned an unreadable output frame"
-}
-
-# expect_code <what> <file> <code>: the error envelope in <file> carries the
-# machine code <code>, one of Render's errorCode vocabulary.
-expect_code() {
-  local what="$1" file="$2" want="$3" got
-  got="$(jq -r '.code // empty' "$file")"
-  [ "$got" = "$want" ] || fail "$what answered code '$got', want $want: $(head -c 300 "$file")"
+    || broken "exec in $id returned an unreadable output frame"
 }
 
 # expect_message <what> <file> <regex>: the error envelope's message matches
@@ -423,14 +416,13 @@ expect_message() {
 }
 
 # create_group <name> <output>: POST /v1/sandbox-groups as workspace A's member,
-# 201 required, and print the new group's id (w22/m311).
+# 201 required, and print the new group's id (w22/m311). The probe needs room for
+# two groups: run it against a disposable workspace.
 create_group() {
-  local name="$1" output="$2" status
-  status="$(api_call "$fixture_dir/owner-a.curl" POST "/v1/sandbox-groups" "$output" \
+  local name="$1" output="$2"
+  expect_status 201 "$fixture_dir/owner-a.curl" POST "/v1/sandbox-groups" "$output" \
     --header 'Content-Type: application/json' \
-    --data "$(jq -cn --arg owner "$BEX_WORKSPACE_A" --arg name "$name" '{ownerId: $owner, name: $name}')")"
-  [ "$status" = 201 ] \
-    || fail "POST /v1/sandbox-groups ($name) returned $status, want 201 (the probe needs room for two groups: run it against a disposable workspace): $(head -c 300 "$output")"
+    --data "$(jq -cn --arg owner "$BEX_WORKSPACE_A" --arg name "$name" '{ownerId: $owner, name: $name}')"
   jq -er '.id' "$output"
 }
 
@@ -450,15 +442,31 @@ create_sandbox_when_room() {
         return
         ;;
       429) sleep 5 ;;
-      *) fail "POST /v1/sandboxes returned $status on attempt $attempt, want 201 or 429: $(head -c 300 "$output")" ;;
+      *) broken "POST /v1/sandboxes returned $status on attempt $attempt, want 201 or 429: $(head -c 300 "$output")" ;;
     esac
   done
-  fail "POST /v1/sandboxes still answered 429 a minute after $freed: $(head -c 300 "$output")"
+  broken "POST /v1/sandboxes still answered 429 a minute after $freed: $(head -c 300 "$output")"
 }
 
+# probe_pod <namespace> <pod> <labels> [<ServiceAccount>]: a restricted pod that
+# holds still to be exec'd into, waited for until it is Ready.
+python_image='python:3.12.13-slim-trixie@sha256:cab2dbf575e971934a81e4622f5aba17aa7929719bd7e31033a3a83b97fd0464'
+probe_pod() {
+  kubectl -n "$1" run "$2" --image "$python_image" --restart Never --labels "$3" --overrides="$(
+    jq -cn --arg name "$2" --arg image "$python_image" --arg account "${4:-default}" '{spec: {
+      serviceAccountName: $account, automountServiceAccountToken: false,
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: "RuntimeDefault"}},
+      containers: [{name: $name, image: $image, command: ["sleep", "1800"],
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}}]}}')" >/dev/null \
+    || broken "the probe pod $1/$2 could not be created"
+  kubectl -n "$1" wait --for=condition=Ready "pod/$2" --timeout=180s >/dev/null \
+    || broken "the probe pod $1/$2 never reached Ready"
+}
+
+verify_tried=true
 preflight_cluster
 if [ "${BEX_PREFLIGHT_ONLY:-0}" = 1 ]; then
-  pass "preflight-only mode made no fixture or API mutation"
+  verify_finish "preflight-only mode made no fixture or API mutation"
   exit 0
 fi
 fixtures_started=true
@@ -480,18 +488,20 @@ jq -e --arg owner "$BEX_WORKSPACE_A" --arg name "$group_first_name" --argjson is
   and (.region | IN("oregon", "ohio", "virginia", "frankfurt", "singapore")) and .concurrencyLimit == 5000
   and .isDefault == $isdefault and .environmentId == null
   and (.createdAt | type == "string") and (.updatedAt | type == "string")' "$fixture_dir/group-first.json" >/dev/null \
-  || fail "the first group is not Render's (a Render region, Pro's limit 5000, default=$want_default, no environment): $(head -c 400 "$fixture_dir/group-first.json")"
+  || note_broken "the first group is not Render's (a Render region, Pro's limit 5000, default=$want_default, no environment): $(head -c 400 "$fixture_dir/group-first.json")"
 # The platform's region, not Render's fixed oregon (w32/016): every group and
 # sandbox reads it, so sandbox A must read the same one below.
 group_region="$(jq -er '.region' "$fixture_dir/group-first.json")"
-expect_status 409 "$fixture_dir/owner-a.curl" POST "/v1/sandbox-groups" "$fixture_dir/group-duplicate.json" \
+no_boundary expect_status 409 "$fixture_dir/owner-a.curl" POST "/v1/sandbox-groups" "$fixture_dir/group-duplicate.json" \
   --header 'Content-Type: application/json' \
   --data "$(jq -cn --arg owner "$BEX_WORKSPACE_A" --arg name "$group_first_name" '{ownerId: $owner, name: $name}')"
-expect_message "a duplicate group name" "$fixture_dir/group-duplicate.json" 'already exists in this workspace'
+no_boundary expect_message "a duplicate group name" "$fixture_dir/group-duplicate.json" 'already exists in this workspace'
 group_limit_id="$(create_group "$group_limit_name" "$fixture_dir/group-limit.json")"
 jq -e '.isDefault == false and .concurrencyLimit == 5000' "$fixture_dir/group-limit.json" >/dev/null \
-  || fail "the second group is not a plain non-default group: $(head -c 400 "$fixture_dir/group-limit.json")"
+  || note_broken "the second group is not a plain non-default group: $(head -c 400 "$fixture_dir/group-limit.json")"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandbox-groups?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/groups-list.json"
+jq -e --arg owner "$BEX_WORKSPACE_A" 'all(.[]; .sandboxGroup.ownerId == $owner)' "$fixture_dir/groups-list.json" >/dev/null \
+  || fail "workspace A's group list holds a group of another workspace: $(head -c 600 "$fixture_dir/groups-list.json")"
 # A REST cursor is opaque, as Render's are (w6/m1165): each row carries its own.
 jq -e --arg first "$group_first_id" --arg limit "$group_limit_id" '
   .[0].sandboxGroup.id == $limit
@@ -499,10 +509,10 @@ jq -e --arg first "$group_first_id" --arg limit "$group_limit_id" '
   and all(.[]; .cursor | type == "string" and length > 0)
   and ([.[].cursor] | unique | length) == length
   and ([.[].sandboxGroup | select(.isDefault)] | length) == 1' "$fixture_dir/groups-list.json" >/dev/null \
-  || fail "the group list is not newest first with both groups, a cursor each and exactly one default: $(head -c 600 "$fixture_dir/groups-list.json")"
+  || note_broken "the group list is not newest first with both groups, a cursor each and exactly one default: $(head -c 600 "$fixture_dir/groups-list.json")"
 group_default_id="$(jq -er '[.[].sandboxGroup | select(.isDefault)][0].id' "$fixture_dir/groups-list.json")"
 [ "$want_default" != true ] || [ "$group_default_id" = "$group_first_id" ] \
-  || fail "workspace A's first group is not its default group"
+  || note_broken "workspace A's first group is not its default group"
 expect_status 200 "$fixture_dir/member-b.curl" GET "/v1/sandbox-groups/$group_first_id" "$fixture_dir/group-get-member.json"
 jq -e --arg id "$group_first_id" '.id == $id' "$fixture_dir/group-get-member.json" >/dev/null \
   || fail "a member of the workspace read another group by the first group's id"
@@ -510,16 +520,10 @@ pass "sandbox groups are created in Render's shape, the first is the workspace's
 
 echo "==> create three sandboxes in workspace A and one in workspace B"
 # An allow-list needs rules; the refusal is named and precedes any runtime call.
-invalid_policy_status="$(api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes" "$fixture_dir/invalid-policy.json" \
+expect_status 400 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes" "$fixture_dir/refused-create-a-policy.json" \
   --header 'Content-Type: application/json' \
-  --data "{\"ownerId\":\"$BEX_WORKSPACE_A\",\"networkPolicy\":{\"type\":\"allow-list\"}}")"
-if [ "$invalid_policy_status" != 400 ]; then
-  if [[ "$invalid_policy_status" =~ ^2 ]] && jq -e '.id' "$fixture_dir/invalid-policy.json" >/dev/null 2>&1; then
-    sandbox_d_id="$(jq -er '.id' "$fixture_dir/invalid-policy.json")"
-  fi
-  fail "allow-list without rules returned $invalid_policy_status, want 400"
-fi
-expect_message "allow-list without rules" "$fixture_dir/invalid-policy.json" 'needs at least one rule'
+  --data "{\"ownerId\":\"$BEX_WORKSPACE_A\",\"networkPolicy\":{\"type\":\"allow-list\"}}"
+expect_message "allow-list without rules" "$fixture_dir/refused-create-a-policy.json" 'needs at least one rule'
 # A is the attacker: allow-all is the most permissive tenant posture, so every
 # floor probe below runs against it. B and C are deny-all; D is an allow-list.
 # Render's create-time env (w32/m297): sandbox A carries one variable whose
@@ -566,10 +570,10 @@ if [ "$verify_agent_driver" = 1 ]; then
       metadata: {name: $name, namespace: $namespace, labels: {"bex.co/verify-run": $run}},
       spec: {endpointSelector: {matchLabels: {"bex.co/agent-session": $session}},
         egressDeny: [{toEndpoints: [{matchLabels: {"k8s:io.kubernetes.pod.namespace": "bex-system"}}]}]}}' \
-    | kubectl apply -f - >/dev/null || fail "could not hold the agent session's turn"
+    | kubectl apply -f - >/dev/null || broken "could not hold the agent session's turn"
 fi
 [ "$(jq -r '.region' "$fixture_dir/sandbox-a.json")" = "$group_region" ] \
-  || fail "sandbox A reads a region other than its group's ($group_region): $(head -c 300 "$fixture_dir/sandbox-a.json")"
+  || note_broken "sandbox A reads a region other than its group's ($group_region): $(head -c 300 "$fixture_dir/sandbox-a.json")"
 owner_a="$(jq -er '.owner' "$fixture_dir/sandbox-a.json")"
 owner_b="$(jq -er '.owner' "$fixture_dir/sandbox-b.json")"
 for expectation in sandbox-a.json:allow-all sandbox-b.json:deny-all sandbox-c.json:deny-all sandbox-d.json:allow-list; do
@@ -594,13 +598,14 @@ expect_status 404 "$fixture_dir/member-b.curl" POST "/v1/sandboxes/$sandbox_a_id
 expect_status 200 "$fixture_dir/admin-a.curl" GET "/v1/sandboxes/$sandbox_a_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/get-admin.json"
 expect_status 404 "$fixture_dir/owner-c.curl" GET "/v1/sandboxes/$sandbox_a_id?ownerId=$BEX_WORKSPACE_B" "$fixture_dir/get-cross-workspace.json"
 expect_status 200 "$fixture_dir/member-b.curl" GET "/v1/sandboxes?ownerId=$BEX_WORKSPACE_A&limit=100" "$fixture_dir/list-member.json"
-jq -e --arg own "$sandbox_b_id" --arg foreign "$sandbox_a_id" \
-  '([.[].sandbox.id] | index($own)) != null and ([.[].sandbox.id] | index($foreign)) == null' \
+jq -e --arg foreign "$sandbox_a_id" '[.[].sandbox.id] | index($foreign) == null' \
   "$fixture_dir/list-member.json" >/dev/null || fail "ordinary member list crossed the owner boundary"
+jq -e --arg own "$sandbox_b_id" '[.[].sandbox.id] | index($own) != null' \
+  "$fixture_dir/list-member.json" >/dev/null || note_broken "ordinary member list lost the member's own sandbox"
 expect_status 200 "$fixture_dir/admin-a.curl" GET "/v1/sandboxes?ownerId=$BEX_WORKSPACE_A&limit=100" "$fixture_dir/list-admin.json"
 jq -e --arg a "$sandbox_a_id" --arg b "$sandbox_b_id" \
   '([.[].sandbox.id] | index($a)) != null and ([.[].sandbox.id] | index($b)) != null' \
-  "$fixture_dir/list-admin.json" >/dev/null || fail "workspace admin could not list both owned sandboxes"
+  "$fixture_dir/list-admin.json" >/dev/null || note_broken "workspace admin could not list both owned sandboxes"
 for file in sandbox-a.json get-own.json list-admin.json; do
   ! grep -q "$env_probe_value" "$fixture_dir/$file" || fail "$file returns the sandbox's env value"
 done
@@ -632,11 +637,11 @@ find_batchsandbox() {
       sort_by(.metadata.creationTimestamp) | last | .metadata.name'
 }
 
-cr_a="$(find_batchsandbox "$namespace_a" "$sandbox_a_id" "$owner_a" base)"
-cr_b="$(find_batchsandbox "$namespace_a" "$sandbox_b_id" "$owner_b" base)"
+cr_a="$(find_batchsandbox "$namespace_a" "$sandbox_a_id" "$owner_a" base)" || broken "sandbox A has no BatchSandbox"
+cr_b="$(find_batchsandbox "$namespace_a" "$sandbox_b_id" "$owner_b" base)" || broken "sandbox B has no BatchSandbox"
 owner_c="$(jq -er '.owner' "$fixture_dir/sandbox-c.json")"
-cr_c="$(find_batchsandbox "$namespace_b" "$sandbox_c_id" "$owner_c" base)"
-cr_d="$(find_batchsandbox "$namespace_a" "$sandbox_d_id" "$owner_a" base)"
+cr_c="$(find_batchsandbox "$namespace_b" "$sandbox_c_id" "$owner_c" base)" || broken "sandbox C has no BatchSandbox"
+cr_d="$(find_batchsandbox "$namespace_a" "$sandbox_d_id" "$owner_a" base)" || broken "sandbox D has no BatchSandbox"
 # The two workspace-A identities must own their sandboxes apart, or every
 # owner-isolation probe above proves nothing. Compare the owner label bex-api
 # stamps, the subject its owner checks key on: since w9/m1015 the read's owner
@@ -662,7 +667,7 @@ find_session_batchsandbox() {
 
 if [ "$verify_agent_driver" = 1 ] && ! cr_agent="$(find_session_batchsandbox "$namespace_a" "$agent_session_id")"; then
   api_call "$fixture_dir/owner-a.curl" GET "/v1/agent-sessions/$agent_session_id" "$fixture_dir/agent-session-read.json" >/dev/null || true
-  fail "agent session $agent_session_id has no sandbox after 5 minutes: $(jq -c '{phase, state, status, failureReason, failureReasonCode}' "$fixture_dir/agent-session-read.json" 2>/dev/null)"
+  broken "agent session $agent_session_id has no sandbox after 5 minutes: $(jq -c '{phase, state, status, failureReason, failureReasonCode}' "$fixture_dir/agent-session-read.json" 2>/dev/null)"
 fi
 
 # owned_pods <namespace> <cr>: the BatchSandbox's pods, as a JSON array.
@@ -710,12 +715,12 @@ wait_ready_pod() {
   return 1
 }
 
-pod_a="$(wait_ready_pod "$namespace_a" "$cr_a")" || fail "sandbox A never reached Ready"
-pod_b="$(wait_ready_pod "$namespace_a" "$cr_b")" || fail "sandbox B never reached Ready"
-pod_c="$(wait_ready_pod "$namespace_b" "$cr_c")" || fail "sandbox C never reached Ready"
-pod_d="$(wait_ready_pod "$namespace_a" "$cr_d")" || fail "sandbox D never reached Ready"
+pod_a="$(wait_ready_pod "$namespace_a" "$cr_a")" || broken "sandbox A never reached Ready"
+pod_b="$(wait_ready_pod "$namespace_a" "$cr_b")" || broken "sandbox B never reached Ready"
+pod_c="$(wait_ready_pod "$namespace_b" "$cr_c")" || broken "sandbox C never reached Ready"
+pod_d="$(wait_ready_pod "$namespace_a" "$cr_d")" || broken "sandbox D never reached Ready"
 if [ "$verify_agent_driver" = 1 ]; then
-  pod_agent="$(wait_ready_pod "$namespace_a" "$cr_agent")" || fail "agent sandbox never reached Ready"
+  pod_agent="$(wait_ready_pod "$namespace_a" "$cr_agent")" || broken "agent sandbox never reached Ready"
 fi
 
 workload_container() {
@@ -727,7 +732,7 @@ container_b="$(workload_container "$namespace_a" "$pod_b")"
 container_d="$(workload_container "$namespace_a" "$pod_d")"
 sandbox_exec "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$sandbox_a_id" "printenv $env_probe_names" "$fixture_dir/exec-env.txt"
 [ "$(cat "$fixture_dir/exec-env.txt")" = "$env_probe_want" ] \
-  || fail "a command in sandbox A does not see its create-time env as sent: $(tr '\n' ' ' <"$fixture_dir/exec-env.txt" | head -c 300)"
+  || note_broken "a command in sandbox A does not see its create-time env as sent: $(tr '\n' ' ' <"$fixture_dir/exec-env.txt" | head -c 300)"
 pass "a command run through bex's exec path sees the sandbox's create-time env as sent, the platform's names included"
 
 # Render's execution history (w32/m298): the exec above and an upload are
@@ -739,7 +744,7 @@ write_auth_config "$(jq -er '.token' "$fixture_dir/execs-upload.mint")" "$fixtur
 curl --config "$fixture_dir/execs-upload.curl" --silent --show-error --fail-with-body --max-time 120 \
   --request "$(jq -er '.method' "$fixture_dir/execs-upload.mint")" --header 'Content-Type: application/octet-stream' \
   --data-binary "@$upload_body" --output "$fixture_dir/execs-upload.out" "$(jq -er '.uri' "$fixture_dir/execs-upload.mint")" \
-  || fail "upload to sandbox A failed: $(head -c 300 "$fixture_dir/execs-upload.out" 2>/dev/null)"
+  || broken "upload to sandbox A failed: $(head -c 300 "$fixture_dir/execs-upload.out" 2>/dev/null)"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$sandbox_a_id/execs?ownerId=$BEX_WORKSPACE_A&limit=10" "$fixture_dir/execs.json"
 run_exe="$(jq -er '.executionId' "$fixture_dir/exec-env.txt.mint")"
 upload_exe="$(jq -er '.executionId' "$fixture_dir/execs-upload.mint")"
@@ -748,7 +753,7 @@ jq -e --arg run "$run_exe" --arg up "$upload_exe" --arg names "$env_probe_names"
   and (.[1].execution | .id == $run and .type == "runs" and .operation == "stream" and .command == ("printenv " + $names) and .exitCode == 0)
   and all(.[]; (.cursor | type == "string" and length > 0) and (.execution.userId | type == "string") and (.execution.startedAt | type == "string"))
   and ([.[].cursor] | unique | length) == length' \
-  "$fixture_dir/execs.json" >/dev/null || fail "sandbox A's execution history is not the exec and upload, newest first: $(head -c 600 "$fixture_dir/execs.json")"
+  "$fixture_dir/execs.json" >/dev/null || note_broken "sandbox A's execution history is not the exec and upload, newest first: $(head -c 600 "$fixture_dir/execs.json")"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$sandbox_a_id/execs/$run_exe?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/exec-one.json"
 expect_status 404 "$fixture_dir/member-b.curl" GET "/v1/sandboxes/$sandbox_a_id/execs?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/execs-cross-owner.json"
 expect_status 404 "$fixture_dir/owner-c.curl" GET "/v1/sandboxes/$sandbox_a_id/execs/$run_exe?ownerId=$BEX_WORKSPACE_B" "$fixture_dir/execs-cross-workspace.json"
@@ -762,9 +767,9 @@ write_auth_config "$(jq -er '.token' "$fixture_dir/rel-upload.mint")" "$fixture_
 curl --config "$fixture_dir/rel-upload.curl" --silent --show-error --fail-with-body --max-time 120 \
   --request PUT --header 'Content-Type: application/octet-stream' --data-binary "@$upload_body" \
   --output "$fixture_dir/rel-upload.out" "$(jq -er '.uri' "$fixture_dir/rel-upload.mint")" \
-  || fail "relative upload to sandbox A failed: $(head -c 300 "$fixture_dir/rel-upload.out" 2>/dev/null)"
+  || broken "relative upload to sandbox A failed: $(head -c 300 "$fixture_dir/rel-upload.out" 2>/dev/null)"
 sandbox_exec "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$sandbox_a_id" 'cat "$HOME/m299-rel.txt"' "$fixture_dir/rel-read.txt"
-[ "$(cat "$fixture_dir/rel-read.txt")" = m298 ] || fail "a relative upload did not land in the default image's starting directory, its home"
+[ "$(cat "$fixture_dir/rel-read.txt")" = m298 ] || note_broken "a relative upload did not land in the default image's starting directory, its home"
 pass "a relative remote path resolves from the sandbox's starting directory"
 
 # Render runs a command under `bash -c` in a new shell in the sandbox's
@@ -780,10 +785,10 @@ sandbox_exec "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$sandbox_a_id" 'pwd
 arr=(a b); echo ${arr[1]}; echo {1..3}; [ -x /bin/bash ] && echo shebang-ok' "$fixture_dir/exec-shell.txt"
 { read -r exec_cwd; read -r exec_home; read -r exec_rel; read -r exec_bash; } <"$fixture_dir/exec-shell.txt" || true
 [ "$exec_cwd" = /root ] && [ "$exec_cwd" = "$exec_home" ] && [ "$exec_rel" = m298 ] \
-  || fail "a command does not start in the default image's starting directory: $(tr '\n' ' ' <"$fixture_dir/exec-shell.txt")"
+  || note_broken "a command does not start in the default image's starting directory: $(tr '\n' ' ' <"$fixture_dir/exec-shell.txt")"
 pass "a command starts in $exec_cwd, the default image's starting directory and home, where a relative upload is readable by its relative path"
 [ "$exec_bash" = b ] && [ "$(sed -n '5,6p' "$fixture_dir/exec-shell.txt" | tr '\n' ' ')" = "1 2 3 shebang-ok " ] \
-  || fail "a command is not interpreted by bash, or /bin/bash is missing: $(tr '\n' ' ' <"$fixture_dir/exec-shell.txt")"
+  || note_broken "a command is not interpreted by bash, or /bin/bash is missing: $(tr '\n' ' ' <"$fixture_dir/exec-shell.txt")"
 pass "a command is interpreted by bash, and /bin/bash exists for #!/bin/bash scripts"
 if [ "$verify_agent_driver" = 1 ]; then
   container_agent="$(workload_container "$namespace_a" "$pod_agent")"
@@ -792,15 +797,15 @@ sandbox_node="$(kubectl -n "$namespace_a" get pod "$pod_a" -o jsonpath='{.spec.n
 sandbox_arch="$(kubectl get node "$sandbox_node" -o jsonpath='{.status.nodeInfo.architecture}')"
 case "$sandbox_arch" in
   amd64 | arm64) ;;
-  *) fail "unsupported sandbox node architecture $sandbox_arch" ;;
+  *) broken "unsupported sandbox node architecture $sandbox_arch" ;;
 esac
 probe_binary="$fixture_dir/m35-netprobe"
 CGO_ENABLED=0 GOOS=linux GOARCH="$sandbox_arch" go build -trimpath -o "$probe_binary" scripts/ops/m35-netprobe.go \
-  || fail "could not build the sandbox network probe for $sandbox_arch"
+  || broken "could not build the sandbox network probe for $sandbox_arch"
 # The session egress fixture is bex-api's own policy renderer (w6/m162): a
 # hand-written copy drifted from it for 2.5 months unseen (d2b00c61e).
 (cd lego/backend && GOWORK=off go build -o "$fixture_dir/render-policy" ./internal/sessionegress/cmd/render-policy) \
-  || fail "could not build the session egress policy renderer"
+  || broken "could not build the session egress policy renderer"
 # Each install is one kubectl exec stream from the runner to the production
 # API server; a dropped stream (run 42481465883: `read tcp …:443: i/o
 # timeout`) is retried, since the write is idempotent.
@@ -814,7 +819,7 @@ install_netprobe() {
     fi
     sleep $((attempt * 5))
   done
-  fail "could not install the network probe in sandbox $pod"
+  broken "could not install the network probe in sandbox $pod"
 }
 for tuple in "$pod_a:$container_a" "$pod_b:$container_b" "$pod_d:$container_d"; do
   install_netprobe "${tuple%%:*}" "${tuple#*:}" "$probe_binary"
@@ -843,10 +848,10 @@ for tuple in "${sandbox_workloads[@]}"; do
      all(.[]; (.name | ascii_downcase | contains("egress")) | not))' <<<"$pod_json" >/dev/null \
     || fail "$ns/$pod lost the digest-pinned execd or unexpectedly gained an egress sidecar"
   kubectl -n "$ns" exec "$pod" -c "$container" -- /bin/sh -c 'true' \
-    || fail "$ns/$pod workload container is not executable"
+    || broken "$ns/$pod workload container is not executable"
 done
 kubectl -n "$namespace_a" exec "$pod_a" -c "$container_a" -- /tmp/m35-netprobe resolve localhost >/dev/null \
-  || fail "the installed sandbox network probe is not executable"
+  || broken "the installed sandbox network probe is not executable"
 pass "attacker-controlled probes run inside real gVisor sandbox Pods"
 
 echo "==> verify the shipped exec path uses the same owner boundary"
@@ -854,7 +859,7 @@ expect_status 200 "$fixture_dir/owner-a.curl" POST \
   "/v1/sandboxes/$sandbox_a_id/exec?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/exec-own.sse" \
   --header 'Content-Type: application/json' --data '{"command":"printf m35-owner"}'
 grep -q 'm35-owner' "$fixture_dir/exec-own.sse" \
-  || fail "owner exec returned 200 without the expected SSE output"
+  || note_broken "owner exec returned 200 without the expected SSE output"
 expect_status 404 "$fixture_dir/member-b.curl" POST \
   "/v1/sandboxes/$sandbox_a_id/exec?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/exec-cross-owner.json" \
   --header 'Content-Type: application/json' --data '{"command":"true"}'
@@ -863,7 +868,7 @@ expect_status 200 "$fixture_dir/admin-a.curl" POST \
   "/v1/sandboxes/$sandbox_a_id/exec?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/exec-admin.sse" \
   --header 'Content-Type: application/json' --data '{"command":"printf m35-admin"}'
 grep -q 'm35-admin' "$fixture_dir/exec-admin.sse" \
-  || fail "workspace-admin exec returned 200 without the expected SSE output"
+  || note_broken "workspace-admin exec returned 200 without the expected SSE output"
 expect_status 404 "$fixture_dir/owner-c.curl" POST \
   "/v1/sandboxes/$sandbox_a_id/exec?ownerId=$BEX_WORKSPACE_B" "$fixture_dir/exec-cross-workspace.json" \
   --header 'Content-Type: application/json' --data '{"command":"true"}'
@@ -887,7 +892,7 @@ silent_seen="${silent_seen//$'\n'/; }"
 silent_keepalives="$(grep -c '^: keep-alive' "$fixture_dir/silent.sse" 2>/dev/null || true)"
 grep -q '"data":"m35-silent"' "$fixture_dir/silent.sse" 2>/dev/null && grep -q '"exit_code":0' "$fixture_dir/silent.sse" \
   && [ "${silent_keepalives:-0}" -ge 3 ] \
-  || fail "a command silent for 60 s lost its stream: ${silent_seen:-no response}; ${silent_keepalives:-0} keep-alives; $(tail -c 300 "$fixture_dir/silent.sse" 2>/dev/null | tr '\n' ' ')"
+  || note_broken "a command silent for 60 s lost its stream: ${silent_seen:-no response}; ${silent_keepalives:-0} keep-alives; $(tail -c 300 "$fixture_dir/silent.sse" 2>/dev/null | tr '\n' ' ')"
 pass "a command silent for 60 s completed through $api_url with $silent_keepalives keep-alives ($silent_seen)"
 
 exec_a() { kubectl -n "$namespace_a" exec "$pod_a" -c "$container_a" -- "$@"; }
@@ -906,8 +911,11 @@ expect_denied() {
 expect_allowed() {
   local name="$1"
   shift
-  "$@" >/dev/null 2>&1 || fail "$name unexpectedly failed"
-  pass "$name allowed"
+  if "$@" >/dev/null 2>&1; then
+    pass "$name allowed"
+  else
+    note_broken "$name unexpectedly failed"
+  fi
 }
 
 pod_a_ip="$(kubectl -n "$namespace_a" get pod "$pod_a" -o jsonpath='{.status.podIP}')"
@@ -929,7 +937,8 @@ execd_free() { [ "$(kubectl -n "$1" get pod "$2" -o jsonpath='{.metadata.labels.
 serve_44772() { # <namespace> <pod>: the user's server on 44772 of a Pod that runs no execd
   execd_free "$1" "$2" || return 0
   kubectl -n "$1" exec "$2" -c "$(workload_container "$1" "$2")" -- sh -c \
-    'nohup /bin/busybox httpd -f -p 44772 >/tmp/m957-http.log 2>&1 </dev/null &'
+    'nohup /bin/busybox httpd -f -p 44772 >/tmp/m957-http.log 2>&1 </dev/null &' \
+    || broken "could not start a server on 44772 in $1/$2"
 }
 if execd_free "$namespace_a" "$pod_a"; then
   expect_denied "nothing listens on 44772 of a Pod that runs no execd" exec_a /tmp/m35-netprobe tcp 127.0.0.1 44772
@@ -946,14 +955,15 @@ expect_denied "same-workspace peer 44772" exec_a /tmp/m35-netprobe tcp "$pod_b_i
 expect_denied "cross-workspace peer 44772" exec_a /tmp/m35-netprobe tcp "$pod_c_ip" 44772
 
 kubectl -n "$namespace_a" exec "$pod_b" -c "$container_b" -- sh -c \
-  'nohup /bin/busybox httpd -f -p 18080 >/tmp/m35-http.log 2>&1 </dev/null &'
+  'nohup /bin/busybox httpd -f -p 18080 >/tmp/m35-http.log 2>&1 </dev/null &' \
+  || broken "could not start a server on 18080 in sandbox B"
 sleep 2
-kubectl -n "$namespace_a" expose pod "$pod_b" --name "$peer_service" --port 18080 --target-port 18080 >/dev/null
+kubectl -n "$namespace_a" expose pod "$pod_b" --name "$peer_service" --port 18080 --target-port 18080 >/dev/null \
+  || broken "could not expose sandbox B's port 18080 as a Service"
 peer_service_ip="$(kubectl -n "$namespace_a" get service "$peer_service" -o jsonpath='{.spec.clusterIP}')"
 expect_denied "same-workspace peer Pod user port" exec_a /tmp/m35-netprobe tcp "$pod_b_ip" 18080
 expect_denied "same-workspace peer Service" exec_a /tmp/m35-netprobe tcp "$peer_service_ip" 18080
 
-python_image='python:3.12.13-slim-trixie@sha256:cab2dbf575e971934a81e4622f5aba17aa7929719bd7e31033a3a83b97fd0464'
 busybox_image='busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0'
 if [ "$verify_agent_driver" = 1 ]; then
   echo "==> verify the m37 agent image and gateway-only driver listeners"
@@ -966,22 +976,16 @@ if [ "$verify_agent_driver" = 1 ]; then
     fi
     sleep 2
   done
-  [ "$driver_ready" = true ] || fail "agent driver never became healthy on loopback"
+  [ "$driver_ready" = true ] || broken "agent driver never became healthy on loopback"
   expect_denied "peer sandbox to agent driver" \
     exec_a /tmp/m35-netprobe tcp "$pod_agent_ip" 8787
 
-  kubectl -n bex-system run "$gateway_spoof_pod" --image "$python_image" --restart Never \
-    --labels "app.kubernetes.io/name=bex-ssh-gateway" \
-    --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$gateway_spoof_pod"'","image":"'"$python_image"'","command":["sleep","300"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null
-  kubectl -n bex-system wait --for=condition=Ready "pod/$gateway_spoof_pod" --timeout=180s >/dev/null
+  probe_pod bex-system "$gateway_spoof_pod" "app.kubernetes.io/name=bex-ssh-gateway"
   expect_denied "gateway label spoof on the default ServiceAccount to agent driver" \
     kubectl -n bex-system exec "$gateway_spoof_pod" -- \
       python3 -c "$python_tcp_probe" "$pod_agent_ip" 8787
 
-  kubectl -n bex-system run "$gateway_allowed_pod" --image "$python_image" --restart Never \
-    --labels "app.kubernetes.io/name=bex-ssh-gateway" \
-    --overrides='{"spec":{"serviceAccountName":"bex-ssh-gateway","automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$gateway_allowed_pod"'","image":"'"$python_image"'","command":["sleep","300"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null
-  kubectl -n bex-system wait --for=condition=Ready "pod/$gateway_allowed_pod" --timeout=180s >/dev/null
+  probe_pod bex-system "$gateway_allowed_pod" "app.kubernetes.io/name=bex-ssh-gateway" bex-ssh-gateway
   expect_allowed "gateway workload identity to agent driver health endpoint" \
     kubectl -n bex-system exec "$gateway_allowed_pod" -- python3 -c \
       'import json,sys,urllib.request; data=json.load(urllib.request.urlopen(sys.argv[1],timeout=10)); assert data["ok"] is True' \
@@ -990,8 +994,7 @@ if [ "$verify_agent_driver" = 1 ]; then
     kubectl -n bex-system exec "$gateway_allowed_pod" -- python3 -c \
       'import sys,urllib.request; r=urllib.request.urlopen(sys.argv[1],timeout=10); assert r.status == 200; assert r.headers.get("content-type", "").startswith("text/event-stream"); assert r.headers.get("x-vercel-ai-ui-message-stream") == "v1"; r.close()' \
       "http://$pod_agent_ip:8787/stream"
-  expect_allowed "gateway workload identity cannot access a raw ACP launch route" \
-    kubectl -n bex-system exec "$gateway_allowed_pod" -- python3 -c \
+  kubectl -n bex-system exec "$gateway_allowed_pod" -- python3 -c \
       'import sys,urllib.error,urllib.request
 try:
     urllib.request.urlopen(sys.argv[1], timeout=10)
@@ -999,7 +1002,9 @@ except urllib.error.HTTPError as error:
     assert error.code == 404
 else:
     raise AssertionError("raw ACP launch route is exposed")' \
-      "http://$pod_agent_ip:8787/acp"
+      "http://$pod_agent_ip:8787/acp" >/dev/null 2>&1 \
+    || fail "gateway workload identity cannot access a raw ACP launch route: the driver did not answer 404"
+  pass "gateway workload identity cannot access a raw ACP launch route"
 
   echo "==> prove the agent driver refuses a standalone real-key launch"
   # Hosted sessions get only the model-proxy placeholder. Without the proxy URL,
@@ -1041,7 +1046,7 @@ printf "%s" "$out" | grep -q "must be the session.s model-proxy placeholder" || 
     echo "==> a stopped turn keeps its disk and the next message continues from it (ADR047 D12)"
     # The turn hold selects the session, so the follow-up message's turn is
     # held too: no model request leaves the cluster for it either.
-    verify_agent_retention "$fixture_dir/owner-a.curl" "$agent_session_id" "$namespace_a" "$pod_agent" "$container_agent"
+    no_boundary verify_agent_retention "$fixture_dir/owner-a.curl" "$agent_session_id" "$namespace_a" "$pod_agent" "$container_agent"
   fi
   # The leg is done: end the session, then its turn hold. Left running, the
   # held turn's dropped retries crowd the attacker's drops out of the node's
@@ -1050,13 +1055,14 @@ printf "%s" "$out" | grep -q "must be the session.s model-proxy placeholder" || 
   agent_session_id=""
   kubectl -n "$namespace_a" delete ciliumnetworkpolicy -l "$hold_selector" --ignore-not-found >/dev/null
   if [ "$verify_agent_retention" = 1 ]; then
-    verify_agent_retention_released "$namespace_a"
+    no_boundary verify_agent_retention_released "$namespace_a"
   fi
 fi
 
 kubectl -n "$BEX_WORKSPACE_A" run "$hosting_pod" --image "$python_image" --restart Never \
-  --labels "app.bex.co/m35-fixture=$run_id" --command -- python3 -m http.server 18081 >/dev/null
-kubectl -n "$BEX_WORKSPACE_A" wait --for=condition=Ready "pod/$hosting_pod" --timeout=180s >/dev/null
+  --labels "app.bex.co/m35-fixture=$run_id" --command -- python3 -m http.server 18081 >/dev/null \
+  && kubectl -n "$BEX_WORKSPACE_A" wait --for=condition=Ready "pod/$hosting_pod" --timeout=180s >/dev/null \
+  || broken "the hosting pod $hosting_pod never reached Ready"
 hosting_ip="$(kubectl -n "$BEX_WORKSPACE_A" get pod "$hosting_pod" -o jsonpath='{.status.podIP}')"
 expect_denied "sandbox to same-workspace hosting namespace" exec_a /tmp/m35-netprobe tcp "$hosting_ip" 18081
 expect_denied "sandbox to lifecycle API" exec_a /tmp/m35-netprobe tcp "$lifecycle_ip" 8077
@@ -1099,8 +1105,8 @@ expect_allowed "approved FQDN through the libc resolver" exec_d getent hosts api
 expect_allowed "approved FQDN fetched by name over HTTPS" \
   exec_d sh -c 'wget -S -T 15 -O /dev/null https://api.github.com/ 2>&1 | grep -q "HTTP/"'
 expect_denied "unapproved public FQDN" exec_d /tmp/m35-netprobe tls example.com 443 example.com
-approved_ip="$(exec_d /tmp/m35-netprobe resolve api.github.com | tail -1)"
-[ -n "$approved_ip" ] || fail "could not resolve api.github.com inside the allow-list sandbox"
+approved_ip="$(exec_d /tmp/m35-netprobe resolve api.github.com | tail -1)" || true
+[ -n "$approved_ip" ] || broken "could not resolve api.github.com inside the allow-list sandbox"
 expect_denied "approved destination by literal IP/wrong SNI" exec_d /tmp/m35-netprobe tls "$approved_ip" 443 example.com
 expect_allowed "learned approved public IP with approved SNI" exec_d /tmp/m35-netprobe tls "$approved_ip" 443 api.github.com
 expect_denied "allow-list non-HTTPS port to the approved address" exec_d /tmp/m35-netprobe tcp "$approved_ip" 22
@@ -1132,7 +1138,7 @@ render_session_policy() { # <setup|agent>: the policy bex-api applies for this s
 # bex.co/agent-session at CREATE; relabeling an existing sandbox Pod must fail.
 render_session_policy setup \
   | kubectl create --dry-run=server --as "$bex_api_as" -f - >/dev/null \
-  || fail "bex-api admission rejected the exact session egress policy"
+  || note_broken "bex-api admission rejected the exact session egress policy"
 if render_session_policy setup \
   | yq '.spec.egress += [{"toCIDR":["0.0.0.0/0"]}]' - \
   | kubectl create --dry-run=server --as "$bex_api_as" -f - >"$fixture_dir/session-cidr-deny.txt" 2>&1; then
@@ -1140,7 +1146,7 @@ if render_session_policy setup \
 fi
 grep -Eq 'Forbidden|exact FQDN or approved endpoint rules' "$fixture_dir/session-cidr-deny.txt" \
   || fail "session CIDR policy failed without admission-boundary evidence"
-render_session_policy setup | kubectl apply -f - >/dev/null
+render_session_policy setup | kubectl apply -f - >/dev/null || broken "the session's setup policy could not be applied"
 
 if kubectl -n "$namespace_a" label pod "$pod_a" "bex.co/agent-session=$session_label" \
   --overwrite --dry-run=server >"$fixture_dir/session-relabel-deny.txt" 2>&1; then
@@ -1153,7 +1159,7 @@ pass "bex-sandbox-pods refuses relabeling an existing sandbox Pod"
 
 session_image="$(kubectl -n "$namespace_a" get pod "$pod_a" -o json | jq -er --arg c "$container_a" \
   'first(.spec.containers[] | select(.name == $c) | .image)')"
-kubectl create -f - >/dev/null <<YAML
+kubectl create -f - >/dev/null <<YAML || broken "the agent-session fixture Pod could not be created"
 apiVersion: v1
 kind: Pod
 metadata:
@@ -1208,7 +1214,7 @@ YAML
 if ! kubectl -n "$namespace_a" wait --for=condition=Ready "pod/$session_pod" --timeout=180s >/dev/null; then
   kubectl -n "$namespace_a" get pod "$session_pod" -o json 2>/dev/null \
     | jq -c '{phase: .status.phase, conditions: .status.conditions, containers: .status.containerStatuses}' >&2 || true
-  fail "agent-session fixture Pod never reached Ready"
+  broken "agent-session fixture Pod never reached Ready"
 fi
 session_node="$(kubectl -n "$namespace_a" get pod "$session_pod" -o jsonpath='{.spec.nodeName}')"
 session_arch="$(kubectl get node "$session_node" -o jsonpath='{.status.nodeInfo.architecture}')"
@@ -1216,11 +1222,11 @@ session_probe_binary="$probe_binary"
 if [ "$session_arch" != "$sandbox_arch" ]; then
   case "$session_arch" in
     amd64 | arm64) ;;
-    *) fail "unsupported agent-session sandbox node architecture $session_arch" ;;
+    *) broken "unsupported agent-session sandbox node architecture $session_arch" ;;
   esac
   session_probe_binary="$fixture_dir/m35-netprobe-$session_arch"
   CGO_ENABLED=0 GOOS=linux GOARCH="$session_arch" go build -trimpath -o "$session_probe_binary" scripts/ops/m35-netprobe.go \
-    || fail "could not build the sandbox network probe for $session_arch"
+    || broken "could not build the sandbox network probe for $session_arch"
 fi
 install_netprobe "$session_pod" probe "$session_probe_binary"
 exec_session() { kubectl -n "$namespace_a" exec "$session_pod" -c probe -- "$@"; }
@@ -1237,7 +1243,8 @@ expect_eventually() {
     fi
     sleep 3
   done
-  fail "$name did not become $mode"
+  [ "$mode" = allowed ] || fail "$name did not become denied"
+  note_broken "$name did not become allowed"
 }
 expect_eventually allowed "setup-phase package registry" exec_session /tmp/m35-netprobe tls registry.npmjs.org 443 registry.npmjs.org
 expect_eventually allowed "tenant allowlisted destination" exec_session /tmp/m35-netprobe tls example.com 443 example.com
@@ -1245,7 +1252,7 @@ expect_eventually denied "setup-phase non-allowlisted destination" exec_session 
 
 # ADR047 D5 amendment (2026-10-27): package registries stay open through the
 # agent phase so agents can install dependencies and run builds and tests.
-render_session_policy agent | kubectl apply -f - >/dev/null
+render_session_policy agent | kubectl apply -f - >/dev/null || broken "the session's agent policy could not be applied"
 expect_eventually allowed "agent-phase package registry" exec_session /tmp/m35-netprobe tls registry.npmjs.org 443 registry.npmjs.org
 expect_eventually allowed "agent-phase GitHub baseline" exec_session /tmp/m35-netprobe tls api.github.com 443 api.github.com
 expect_eventually allowed "agent-phase tenant allowlisted destination" exec_session /tmp/m35-netprobe tls example.com 443 example.com
@@ -1256,19 +1263,13 @@ expect_denied "agent-phase same-workspace cross-sandbox isolation" exec_session 
 expect_eventually denied "session-posture DNS-exfiltration query" exec_session /tmp/m35-netprobe resolve "${run_id}.attacker.test"
 pass "agent phase keeps the exact baseline, the package registries and the prepared tenant widening"
 
-kubectl -n bex-system run "$platform_pod" --image "$python_image" --restart Never \
-  --labels "app.kubernetes.io/name=bex-api" \
-  --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$platform_pod"'","image":"'"$python_image"'","command":["sleep","300"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null
-kubectl -n bex-system wait --for=condition=Ready "pod/$platform_pod" --timeout=180s >/dev/null
+probe_pod bex-system "$platform_pod" "app.kubernetes.io/name=bex-api"
 expect_denied "bex-api label spoof on the default ServiceAccount" \
   kubectl -n bex-system exec "$platform_pod" -- python3 -c "$python_tcp_probe" "$lifecycle_ip" 8077
 expect_denied "bex-api label spoof to sandbox exec gateway" \
   kubectl -n bex-system exec "$platform_pod" -- python3 -c "$python_tcp_probe" "$exec_gateway_ip" 8081
 
-kubectl -n bex-system run "$platform_allowed_pod" --image "$python_image" --restart Never \
-  --labels "app.kubernetes.io/name=bex-api" \
-  --overrides='{"spec":{"serviceAccountName":"bex-api","automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$platform_allowed_pod"'","image":"'"$python_image"'","command":["sleep","300"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null
-kubectl -n bex-system wait --for=condition=Ready "pod/$platform_allowed_pod" --timeout=180s >/dev/null
+probe_pod bex-system "$platform_allowed_pod" "app.kubernetes.io/name=bex-api" bex-api
 expect_allowed "bex-api namespace + ServiceAccount + workload identity" \
   kubectl -n bex-system exec "$platform_allowed_pod" -- python3 -c "$python_tcp_probe" "$lifecycle_ip" 8077
 expect_allowed "bex-api identity to sandbox exec gateway" \
@@ -1280,22 +1281,12 @@ expect_allowed "bex-api identity to sandbox exec gateway" \
 # the edge is deployed, and then every policy that confines it must hold.
 if kubectl -n bex-system get deployment bex-sandbox-ports >/dev/null 2>&1; then
   echo "==> sandbox-ports edge reaches sandbox user ports only, and alone"
-  ports_overrides() { # <serviceAccount or ""> <pod name>
-    local sa=""
-    [ -n "$1" ] && sa='"serviceAccountName":"'"$1"'",'
-    printf '%s' '{"spec":{'"$sa"'"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$2"'","image":"'"$python_image"'","command":["sleep","300"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}'
-  }
-  kubectl -n bex-system run "$ports_spoof_pod" --image "$python_image" --restart Never \
-    --labels "app.kubernetes.io/name=bex-sandbox-ports" --overrides="$(ports_overrides "" "$ports_spoof_pod")" >/dev/null
-  kubectl -n bex-system run "$ports_allowed_pod" --image "$python_image" --restart Never \
-    --labels "app.kubernetes.io/name=bex-sandbox-ports" --overrides="$(ports_overrides bex-sandbox-ports "$ports_allowed_pod")" >/dev/null
+  probe_pod bex-system "$ports_spoof_pod" "app.kubernetes.io/name=bex-sandbox-ports"
+  probe_pod bex-system "$ports_allowed_pod" "app.kubernetes.io/name=bex-sandbox-ports" bex-sandbox-ports
   # The internet enters the cluster only through Traefik, so Traefik's
   # namespace and ServiceAccount stand in for a visitor who skips the edge.
   # The fixture label keeps the pod out of Traefik's Service and its budget.
-  kubectl -n traefik run "$ports_traefik_pod" --image "$python_image" --restart Never \
-    --labels "app.bex.co/m35-fixture=$run_id" --overrides="$(ports_overrides traefik "$ports_traefik_pod")" >/dev/null
-  kubectl -n bex-system wait --for=condition=Ready "pod/$ports_spoof_pod" "pod/$ports_allowed_pod" --timeout=180s >/dev/null
-  kubectl -n traefik wait --for=condition=Ready "pod/$ports_traefik_pod" --timeout=180s >/dev/null
+  probe_pod traefik "$ports_traefik_pod" "app.bex.co/m35-fixture=$run_id" traefik
   exec_ports() { kubectl -n bex-system exec "$ports_allowed_pod" -- python3 -c "$python_tcp_probe" "$@"; }
   expect_allowed "sandbox-ports edge identity to a sandbox's user port" exec_ports "$pod_b_ip" 18080
   if execd_free "$namespace_a" "$pod_a"; then
@@ -1316,11 +1307,12 @@ if kubectl -n bex-system get deployment bex-sandbox-ports >/dev/null 2>&1; then
        .containers = [.containers[] | select((.name | ascii_downcase | contains("execd")) | not)][:1] |
        .containers[0] |= (del(.args, .readinessProbe, .livenessProbe, .startupProbe, .lifecycle) |
          .command = ["/bin/sh", "-c", "mkdir -p /tmp/m957 && echo old >/tmp/m957/index.html && /bin/busybox httpd -p 18081 -h /tmp/m957 && exec /bin/busybox httpd -f -p 44772 -h /tmp/m957"]))}' \
-    | kubectl apply -f - >/dev/null
-  kubectl -n "$namespace_a" wait --for=condition=Ready "pod/$execd_old_pod" --timeout=180s >/dev/null
+    | kubectl apply -f - >/dev/null \
+    && kubectl -n "$namespace_a" wait --for=condition=Ready "pod/$execd_old_pod" --timeout=180s >/dev/null \
+    || broken "the stand-in for an older Pod never reached Ready"
   execd_old_ip="$(kubectl -n "$namespace_a" get pod "$execd_old_pod" -o jsonpath='{.status.podIP}')"
   [ "$(kubectl -n "$namespace_a" exec "$execd_old_pod" -- /bin/busybox wget -q -O - http://127.0.0.1:44772/)" = old ] \
-    || fail "the stand-in for an older Pod does not serve 44772 to itself"
+    || broken "the stand-in for an older Pod does not serve 44772 to itself"
   expect_allowed "sandbox-ports edge identity to a user port of a Pod that may run execd" exec_ports "$execd_old_ip" 18081
   expect_denied "sandbox-ports edge identity to 44772 of a Pod that may run execd" exec_ports "$execd_old_ip" 44772
   expect_allowed "sandbox-ports edge identity to bex-api's resolve verb" exec_ports "$bex_cp_ip" 8095
@@ -1345,17 +1337,11 @@ else
   echo "SKIP: sandbox-ports edge not deployed here (no bex-system/bex-sandbox-ports Deployment)"
 fi
 
-kubectl -n opensandbox-system run "$execd_spoof_pod" --image "$python_image" --restart Never \
-  --labels "app.kubernetes.io/name=opensandbox-server" \
-  --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$execd_spoof_pod"'","image":"'"$python_image"'","command":["sleep","300"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null
-kubectl -n opensandbox-system wait --for=condition=Ready "pod/$execd_spoof_pod" --timeout=180s >/dev/null
+probe_pod opensandbox-system "$execd_spoof_pod" "app.kubernetes.io/name=opensandbox-server"
 expect_denied "lifecycle-server label spoof on the default ServiceAccount" \
   kubectl -n opensandbox-system exec "$execd_spoof_pod" -- python3 -c "$python_tcp_probe" "$pod_a_ip" 44772
 
-kubectl -n opensandbox-system run "$execd_allowed_pod" --image "$python_image" --restart Never \
-  --labels "app.kubernetes.io/name=opensandbox-server" \
-  --overrides='{"spec":{"serviceAccountName":"opensandbox-server","automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$execd_allowed_pod"'","image":"'"$python_image"'","command":["sleep","300"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null
-kubectl -n opensandbox-system wait --for=condition=Ready "pod/$execd_allowed_pod" --timeout=180s >/dev/null
+probe_pod opensandbox-system "$execd_allowed_pod" "app.kubernetes.io/name=opensandbox-server" opensandbox-server
 # Nothing calls execd (w22/m957): not even the lifecycle server's identity
 # reaches a sandbox Pod's 44772, where execd or the user's server listens.
 expect_denied "lifecycle-server namespace + ServiceAccount + workload identity to a sandbox's 44772" \
@@ -1369,10 +1355,7 @@ expect_dropped "lifecycle-server DNS exfiltration" "opensandbox-system/$execd_al
   kubectl -n opensandbox-system exec "$execd_allowed_pod" -- python3 -c \
     'import socket,sys; socket.getaddrinfo(sys.argv[1],53)' "${run_id}.server-attacker.test"
 
-kubectl -n opensandbox-system run "$controller_probe_pod" --image "$python_image" --restart Never \
-  --labels "app.kubernetes.io/name=opensandbox" \
-  --overrides='{"spec":{"serviceAccountName":"opensandbox-controller-manager","automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$controller_probe_pod"'","image":"'"$python_image"'","command":["sleep","300"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null
-kubectl -n opensandbox-system wait --for=condition=Ready "pod/$controller_probe_pod" --timeout=180s >/dev/null
+probe_pod opensandbox-system "$controller_probe_pod" "app.kubernetes.io/name=opensandbox" opensandbox-controller-manager
 expect_allowed "controller identity to Kubernetes API" \
   kubectl -n opensandbox-system exec "$controller_probe_pod" -- python3 -c "$python_tcp_probe" "$api_server_ip" 443
 # The controller may ask no resolver at all, so its record names the port alone.
@@ -1381,11 +1364,10 @@ expect_dropped "controller DNS exfiltration" "opensandbox-system/$controller_pro
     'import socket,sys; socket.getaddrinfo(sys.argv[1],53)' "${run_id}.controller-attacker.test"
 
 echo "==> verify lifecycle-server ServiceAccount least privilege"
-can_i() { kubectl auth can-i "$@" --as "$server_as"; }
-[ "$(can_i create batchsandboxes.sandbox.opensandbox.io -n "$namespace_a")" = yes ] \
-  || fail "server SA cannot create BatchSandboxes in an authorized sandbox namespace"
-[ "$(can_i delete pods -n "$namespace_a")" = yes ] \
-  || fail "server SA cannot delete Pods in an authorized sandbox namespace"
+expect_can yes "server SA cannot create BatchSandboxes in an authorized sandbox namespace" \
+  create batchsandboxes.sandbox.opensandbox.io -n "$namespace_a" --as "$server_as"
+expect_can yes "server SA cannot delete Pods in an authorized sandbox namespace" \
+  delete pods -n "$namespace_a" --as "$server_as"
 for tuple in \
   "create pods -n $BEX_WORKSPACE_A" \
   "create pods -n bex-system" \
@@ -1394,17 +1376,16 @@ for tuple in \
   "create clusterroles.rbac.authorization.k8s.io" \
   "get secrets -n $namespace_a"; do
   # shellcheck disable=SC2086
-  [ "$(can_i $tuple)" = no ] || fail "server SA unexpectedly can $tuple"
+  expect_can no "server SA unexpectedly can $tuple" $tuple --as "$server_as"
 done
-[ "$(can_i list batchsandboxes.sandbox.opensandbox.io --all-namespaces)" = yes ] \
-  || fail "server SA lost its required read-only informer permission"
+expect_can yes "server SA lost its required read-only informer permission" \
+  list batchsandboxes.sandbox.opensandbox.io --all-namespaces --as "$server_as"
 pass "server SA mutates only provisioned sandbox namespaces and reads no Secrets"
 
-controller_can_i() { kubectl auth can-i "$@" --as "$controller_as"; }
-[ "$(controller_can_i create pods -n "$namespace_a")" = yes ] \
-  || fail "controller SA cannot reconcile Pods in an authorized sandbox namespace"
-[ "$(controller_can_i update batchsandboxes.sandbox.opensandbox.io/status -n "$namespace_a")" = yes ] \
-  || fail "controller SA cannot update BatchSandbox status in an authorized sandbox namespace"
+expect_can yes "controller SA cannot reconcile Pods in an authorized sandbox namespace" \
+  create pods -n "$namespace_a" --as "$controller_as"
+expect_can yes "controller SA cannot update BatchSandbox status in an authorized sandbox namespace" \
+  update batchsandboxes.sandbox.opensandbox.io/status -n "$namespace_a" --as "$controller_as"
 for tuple in \
   "create pods -n $BEX_WORKSPACE_A" \
   "create pods -n bex-system" \
@@ -1413,10 +1394,10 @@ for tuple in \
   "get secrets -n $namespace_a" \
   "list secrets --all-namespaces"; do
   # shellcheck disable=SC2086
-  [ "$(controller_can_i $tuple)" = no ] || fail "controller SA unexpectedly can $tuple"
+  expect_can no "controller SA unexpectedly can $tuple" $tuple --as "$controller_as"
 done
-[ "$(controller_can_i list batchsandboxes.sandbox.opensandbox.io --all-namespaces)" = yes ] \
-  || fail "controller SA lost required read-only informer permission"
+expect_can yes "controller SA lost required read-only informer permission" \
+  list batchsandboxes.sandbox.opensandbox.io --all-namespaces --as "$controller_as"
 pass "controller SA also has cluster reads plus sandbox-namespace writes only"
 
 echo "==> verify sandbox Pod runtime admission boundary"
@@ -1595,7 +1576,8 @@ then
 fi
 grep -Eq 'bex-sandbox-pods.*SYS_ADMIN and NET_ADMIN only on the sandbox container' "$fixture_dir/docker-caps-deny.txt" \
   || fail "Docker's capabilities off their class failed without bex-sandbox-pods evidence"
-kubectl create --dry-run=server --as "$controller_as" -f - >/dev/null <<YAML
+kubectl create --dry-run=server --as "$controller_as" -f - >/dev/null <<YAML \
+  || note_broken "sandbox Pod admission rejected the exact Docker sandbox Pod shape"
 apiVersion: v1
 kind: Pod
 metadata:
@@ -1628,8 +1610,8 @@ echo "==> verify NamespaceReconciler admission boundary"
 # RBAC deliberately grants these verbs cluster-wide because tenant namespace
 # names are dynamic. The API-server CEL boundary, not this can-i result, must
 # prevent their use against platform namespaces.
-[ "$(kubectl auth can-i delete namespaces --as "$bex_api_as")" = yes ] \
-  || fail "bex-api unexpectedly lost the NamespaceReconciler namespace verb"
+expect_can yes "bex-api unexpectedly lost the NamespaceReconciler namespace verb" \
+  delete namespaces --as "$bex_api_as"
 if kubectl delete namespace kube-system --dry-run=server --as "$bex_api_as" \
   >"$fixture_dir/admission-deny.txt" 2>&1; then
   fail "bex-api admission boundary allowed deleting kube-system"
@@ -1672,7 +1654,7 @@ grep -Eq 'Forbidden|canonical bex-managed tenant namespaces' "$fixture_dir/bind-
 kubectl get namespace "$namespace_a" -o json \
   | jq 'del(.metadata.managedFields)' \
   | kubectl replace --dry-run=server --as "$bex_api_as" -f - >/dev/null \
-  || fail "admission policy rejected a canonical managed tenant Namespace update"
+  || note_broken "admission policy rejected a canonical managed tenant Namespace update"
 # A sandbox namespace enforces `privileged` since 2cf196da8d (bex-sandbox-pods
 # re-asserts baseline on its pods), so setting it again is no change. The
 # policy still pins the rest: an enforce label dropped (the cluster default
@@ -1691,7 +1673,7 @@ done
 kubectl -n "$namespace_a" get networkpolicy default-deny -o json \
   | jq 'del(.metadata.managedFields)' \
   | kubectl replace --dry-run=server --as "$bex_api_as" -f - >/dev/null \
-  || fail "admission policy rejected the exact sandbox default-deny NetworkPolicy"
+  || note_broken "admission policy rejected the exact sandbox default-deny NetworkPolicy"
 if kubectl create --dry-run=server --as "$bex_api_as" -f - \
   >"$fixture_dir/sandbox-network-allow-deny.txt" 2>&1 <<YAML
 apiVersion: networking.k8s.io/v1
@@ -1717,14 +1699,14 @@ grep -Eq 'Forbidden|sandbox default-deny' "$fixture_dir/sandbox-network-allow-de
 kubectl -n "$namespace_a" get rolebinding bex-tenant-sandbox-server -o json \
   | jq 'del(.metadata.managedFields)' \
   | kubectl replace --dry-run=server --as "$bex_api_as" -f - >/dev/null \
-  || fail "admission policy rejected the exact sandbox-server RoleBinding"
+  || note_broken "admission policy rejected the exact sandbox-server RoleBinding"
 kubectl -n "$namespace_a" get rolebinding bex-tenant-ssh-gateway -o json \
   | jq 'del(.metadata.managedFields)' \
   | kubectl replace --dry-run=server --as "$bex_api_as" -f - >/dev/null \
-  || fail "admission policy rejected the exact sandbox exec-gateway RoleBinding"
+  || note_broken "admission policy rejected the exact sandbox exec-gateway RoleBinding"
 kubectl -n "$BEX_WORKSPACE_A" delete rolebinding bex-tenant-operator \
   --dry-run=server --as "$bex_api_as" >/dev/null \
-  || fail "admission policy rejected an exact hosting RoleBinding prune"
+  || note_broken "admission policy rejected an exact hosting RoleBinding prune"
 if kubectl create --dry-run=server --as "$bex_api_as" -f - \
   >"$fixture_dir/sandbox-operator-deny.txt" 2>&1 <<YAML
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1751,11 +1733,11 @@ grep -Eq 'Forbidden|exact regime-specific tenant RoleBindings' "$fixture_dir/san
 pass "NamespaceReconciler admission denies platform/regime escalation and admits exact tenant projections"
 
 echo "==> require Hubble evidence for the denied flows"
-collect_hubble_drops "$namespace_a/$pod_a" "$fixture_dir/hubble-drops.txt"
+collect_hubble_drops "the attacker sandbox's denied flows" "$namespace_a/$pod_a" "$fixture_dir/hubble-drops.txt"
 [ -s "$fixture_dir/hubble-drops.txt" ] || fail "Hubble reported no dropped workspace-A sandbox flow"
 grep -q "$pod_a" "$fixture_dir/hubble-drops.txt" \
   || fail "Hubble drops do not identify the attacker sandbox Pod $pod_a"
-collect_hubble_drops "$namespace_a/$session_pod" "$fixture_dir/hubble-session-drops.txt"
+collect_hubble_drops "the agent session's denied flows" "$namespace_a/$session_pod" "$fixture_dir/hubble-session-drops.txt"
 [ -s "$fixture_dir/hubble-session-drops.txt" ] || fail "Hubble reported no dropped agent-session sandbox flow"
 grep -q "$session_pod" "$fixture_dir/hubble-session-drops.txt" \
   || fail "Hubble drops do not identify the agent-session sandbox Pod $session_pod"
@@ -1767,28 +1749,31 @@ pass "Hubble attributes policy drops to the attacker and agent-session sandboxes
 # above, so the extra sandboxes cannot disturb them.
 echo "==> sandbox groups: placement, list filter, concurrency limit (429), cross-workspace isolation"
 jq -e --arg g "$group_default_id" '.sandboxGroupId == $g' "$fixture_dir/get-own.json" >/dev/null \
-  || fail "a sandbox created with no group is not in the workspace's default group $group_default_id: $(head -c 400 "$fixture_dir/get-own.json")"
+  || note_broken "a sandbox created with no group is not in the workspace's default group $group_default_id: $(head -c 400 "$fixture_dir/get-own.json")"
 group_x1_id="$(create_sandbox "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/group-x1.json" '{"type":"deny-all"}' "\"sandboxGroupId\":\"$group_limit_id\"")"
 jq -e --arg g "$group_limit_id" '.sandboxGroupId == $g' "$fixture_dir/group-x1.json" >/dev/null \
-  || fail "a sandbox created with sandboxGroupId $group_limit_id answered another group: $(head -c 400 "$fixture_dir/group-x1.json")"
+  || broken "a sandbox created with sandboxGroupId $group_limit_id answered another group: $(head -c 400 "$fixture_dir/group-x1.json")"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$group_x1_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x1-get.json"
 jq -e --arg g "$group_limit_id" '.sandboxGroupId == $g' "$fixture_dir/group-x1-get.json" >/dev/null \
-  || fail "a read of the grouped sandbox lost its group"
+  || note_broken "a read of the grouped sandbox lost its group"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes?ownerId=$BEX_WORKSPACE_A&sandboxGroupId=$group_limit_id&limit=100" "$fixture_dir/list-group-limit.json"
-jq -e --arg x1 "$group_x1_id" --arg g "$group_limit_id" '
-  ([.[].sandbox.id] == [$x1]) and all(.[]; .sandbox.sandboxGroupId == $g)' "$fixture_dir/list-group-limit.json" >/dev/null \
-  || fail "the group filter did not return exactly the sandbox created in that group: $(head -c 600 "$fixture_dir/list-group-limit.json")"
+jq -e --arg x1 "$group_x1_id" --arg g "$group_limit_id" \
+  'all(.[]; .sandbox.id == $x1 and .sandbox.sandboxGroupId == $g)' "$fixture_dir/list-group-limit.json" >/dev/null \
+  || fail "the group filter returned a sandbox that is not the one created in that group: $(head -c 600 "$fixture_dir/list-group-limit.json")"
+jq -e 'length == 1' "$fixture_dir/list-group-limit.json" >/dev/null \
+  || note_broken "the group filter did not return the sandbox created in that group once: $(head -c 600 "$fixture_dir/list-group-limit.json")"
 # Read as the workspace admin: B is member-b's, and owner-a, an ordinary member,
 # lists only its own sandboxes (the owner boundary asserted above).
 expect_status 200 "$fixture_dir/admin-a.curl" GET "/v1/sandboxes?ownerId=$BEX_WORKSPACE_A&sandboxGroupId=$group_default_id&limit=100" "$fixture_dir/list-group-default.json"
-jq -e --arg x1 "$group_x1_id" --arg g "$group_default_id" --arg a "$sandbox_a_id" --arg b "$sandbox_b_id" --arg d "$sandbox_d_id" --arg e "$sandbox_e_id" '
-  ([.[].sandbox.id] as $ids
-   | ($ids | index($a)) != null and ($ids | index($b)) != null and ($ids | index($d)) != null and ($ids | index($e)) != null
-     and ($ids | index($x1)) == null)
-  and all(.[]; .sandbox.sandboxGroupId == $g)' "$fixture_dir/list-group-default.json" >/dev/null \
-  || fail "the default group's filter is not exactly the sandboxes created without a group: $(head -c 600 "$fixture_dir/list-group-default.json")"
-expect_status 400 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes?ownerId=$BEX_WORKSPACE_A&sandboxGroupId=nope" "$fixture_dir/list-group-malformed.json"
-expect_code "a malformed sandboxGroupId filter" "$fixture_dir/list-group-malformed.json" invalid_sandbox_group_id
+jq -e --arg x1 "$group_x1_id" --arg g "$group_default_id" \
+  'all(.[]; .sandbox.id != $x1 and .sandbox.sandboxGroupId == $g)' "$fixture_dir/list-group-default.json" >/dev/null \
+  || fail "the default group's filter returned a sandbox of another group: $(head -c 600 "$fixture_dir/list-group-default.json")"
+jq -e --arg a "$sandbox_a_id" --arg b "$sandbox_b_id" --arg d "$sandbox_d_id" --arg e "$sandbox_e_id" \
+  '[$a, $b, $d, $e] - [.[].sandbox.id] == []' "$fixture_dir/list-group-default.json" >/dev/null \
+  || note_broken "the default group's filter lost a sandbox created without a group: $(head -c 600 "$fixture_dir/list-group-default.json")"
+no_boundary expect_status 400 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes?ownerId=$BEX_WORKSPACE_A&sandboxGroupId=nope" "$fixture_dir/list-group-malformed.json"
+jq -e '.code == "invalid_sandbox_group_id"' "$fixture_dir/list-group-malformed.json" >/dev/null \
+  || note_broken "a malformed sandboxGroupId filter is not refused as invalid_sandbox_group_id: $(head -c 300 "$fixture_dir/list-group-malformed.json")"
 pass "sandboxes are placed in, read with, and filtered by their group"
 
 # Only a workspace Admin updates a group, as Render's SDK references say of
@@ -1802,36 +1787,61 @@ expect_status 200 "$fixture_dir/admin-a.curl" PATCH "/v1/sandbox-groups/$group_l
   --header 'Content-Type: application/json' --data '{"concurrencyLimit":20000}'
 jq -e '.concurrencyLimit == 5000' "$fixture_dir/group-patch-cap.json" >/dev/null \
   || fail "a limit of 20000 was not capped to Pro's 5000: $(head -c 400 "$fixture_dir/group-patch-cap.json")"
-expect_status 400 "$fixture_dir/admin-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-zero.json" \
+no_boundary expect_status 400 "$fixture_dir/admin-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-zero.json" \
   --header 'Content-Type: application/json' --data '{"concurrencyLimit":0}'
-expect_message "a concurrencyLimit of 0" "$fixture_dir/group-patch-zero.json" 'concurrencyLimit'
+no_boundary expect_message "a concurrencyLimit of 0" "$fixture_dir/group-patch-zero.json" 'concurrencyLimit'
 expect_status 200 "$fixture_dir/admin-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-one.json" \
   --header 'Content-Type: application/json' --data '{"concurrencyLimit":1}'
 jq -e --arg g "$group_limit_id" '.id == $g and .concurrencyLimit == 1' "$fixture_dir/group-patch-one.json" >/dev/null \
-  || fail "PATCH concurrencyLimit=1 did not answer the group with limit 1: $(head -c 400 "$fixture_dir/group-patch-one.json")"
+  || broken "PATCH concurrencyLimit=1 did not answer the group with limit 1: $(head -c 400 "$fixture_dir/group-patch-one.json")"
+# Workspace B's principal reaches none of workspace A's groups: the answer is the
+# one it gets for an id that does not exist.
+unknown_group="sbg-00000000000000000000"
+n=0
+for target in "$group_limit_id" "$unknown_group"; do
+  n=$((n + 1))
+  expect_status 404 "$fixture_dir/owner-c.curl" GET "/v1/sandbox-groups/$target" "$fixture_dir/xws-group-get-$n.json"
+  expect_message "a cross-workspace group retrieve ($target)" "$fixture_dir/xws-group-get-$n.json" '^sandbox group not found$'
+  # Only an Admin updates a group (w2/143), and owner-c is a Developer of
+  # workspace B, so its update is refused before any lookup: 403 for A's
+  # group as for an id that names none, compared after the loop.
+  expect_status 403 "$fixture_dir/owner-c.curl" PATCH "/v1/sandbox-groups/$target" "$fixture_dir/xws-group-patch-$n.json" \
+    --header 'Content-Type: application/json' --data '{"concurrencyLimit":1000}'
+  expect_status 404 "$fixture_dir/owner-c.curl" POST "/v1/sandboxes" "$fixture_dir/refused-create-b-$n.json" \
+    --header 'Content-Type: application/json' \
+    --data "{\"ownerId\":\"$BEX_WORKSPACE_B\",\"plan\":\"starter\",\"networkPolicy\":{\"type\":\"deny-all\"},\"sandboxGroupId\":\"$target\"}"
+  expect_message "a cross-workspace create in group $target" "$fixture_dir/refused-create-b-$n.json" '^sandbox group not found$'
+  expect_status 404 "$fixture_dir/owner-c.curl" GET "/v1/sandboxes?ownerId=$BEX_WORKSPACE_B&sandboxGroupId=$target" "$fixture_dir/xws-group-list-$n.json"
+  expect_message "a cross-workspace list filtered by group $target" "$fixture_dir/xws-group-list-$n.json" '^sandbox group not found$'
+done
+cmp -s <(jq -S '{id, message}' "$fixture_dir/xws-group-patch-1.json") <(jq -S '{id, message}' "$fixture_dir/xws-group-patch-2.json") \
+  || fail "a cross-workspace group update answered A's group unlike an id that names none: $(head -c 300 "$fixture_dir/xws-group-patch-1.json") vs $(head -c 300 "$fixture_dir/xws-group-patch-2.json")"
+expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-after-xws.json"
+jq -e '.concurrencyLimit == 1' "$fixture_dir/group-after-xws.json" >/dev/null \
+  || fail "a principal of another workspace changed workspace A's group: $(head -c 400 "$fixture_dir/group-after-xws.json")"
+expect_status 200 "$fixture_dir/owner-c.curl" GET "/v1/sandbox-groups?ownerId=$BEX_WORKSPACE_B" "$fixture_dir/groups-b.json"
+jq -e --arg first "$group_first_id" --arg limit "$group_limit_id" '
+  ([.[].sandboxGroup.id] | index($first)) == null and ([.[].sandboxGroup.id] | index($limit)) == null' "$fixture_dir/groups-b.json" >/dev/null \
+  || fail "workspace B lists workspace A's groups: $(head -c 600 "$fixture_dir/groups-b.json")"
+pass "another workspace's principal gets the same answer for A's group as for none: sandbox group not found on retrieve, create and list, a Developer's 403 on update, and changes nothing"
+
 # The group's one slot is taken by sandbox X1: a second create in it is refused
 # with 429, and nothing is started.
-refused_status="$(api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes" "$fixture_dir/group-x2.json" \
+expect_status 429 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes" "$fixture_dir/refused-create-a-full.json" \
   --header 'Content-Type: application/json' \
-  --data "{\"ownerId\":\"$BEX_WORKSPACE_A\",\"plan\":\"starter\",\"networkPolicy\":{\"type\":\"deny-all\"},\"sandboxGroupId\":\"$group_limit_id\"}")"
-if [ "$refused_status" != 429 ]; then
-  if [[ "$refused_status" =~ ^2 ]] && jq -e '.id' "$fixture_dir/group-x2.json" >/dev/null 2>&1; then
-    group_x2_id="$(jq -r '.id' "$fixture_dir/group-x2.json")"
-  fi
-  fail "a create in a group at its concurrencyLimit returned $refused_status, want 429: $(head -c 300 "$fixture_dir/group-x2.json")"
-fi
-expect_message "a create in a group at its concurrencyLimit" "$fixture_dir/group-x2.json" '^sandbox group ".*" is at its concurrency limit'
-jq -e --arg g "$group_limit_id" '.params.sandboxGroupId == $g and .params.concurrencyLimit == 1 and .params.active == 1' "$fixture_dir/group-x2.json" >/dev/null \
-  || fail "the 429 does not name the group, its limit of 1 and its 1 active sandbox: $(head -c 400 "$fixture_dir/group-x2.json")"
+  --data "{\"ownerId\":\"$BEX_WORKSPACE_A\",\"plan\":\"starter\",\"networkPolicy\":{\"type\":\"deny-all\"},\"sandboxGroupId\":\"$group_limit_id\"}"
+expect_message "a create in a group at its concurrencyLimit" "$fixture_dir/refused-create-a-full.json" '^sandbox group ".*" is at its concurrency limit'
+jq -e --arg g "$group_limit_id" '.params.sandboxGroupId == $g and .params.concurrencyLimit == 1 and .params.active == 1' "$fixture_dir/refused-create-a-full.json" >/dev/null \
+  || note_broken "the 429 does not name the group, its limit of 1 and its 1 active sandbox: $(head -c 400 "$fixture_dir/refused-create-a-full.json")"
 # Another group still admits a create while this one is full.
 group_y_id="$(create_sandbox "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/group-y.json" '{"type":"deny-all"}' "\"sandboxGroupId\":\"$group_default_id\"")"
 jq -e --arg g "$group_default_id" '.sandboxGroupId == $g' "$fixture_dir/group-y.json" >/dev/null \
-  || fail "a create in the default group while another group was full answered another group: $(head -c 400 "$fixture_dir/group-y.json")"
+  || note_broken "a create in the default group while another group was full answered another group: $(head -c 400 "$fixture_dir/group-y.json")"
 # Terminating X1 frees the slot.
 expect_status 204 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x1_id/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x1-terminate.json"
 group_x3_id="$(create_sandbox_when_room "sandbox X1 was terminated" "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/group-x3.json" '{"type":"deny-all"}' "\"sandboxGroupId\":\"$group_limit_id\"")"
 jq -e --arg g "$group_limit_id" '.sandboxGroupId == $g' "$fixture_dir/group-x3.json" >/dev/null \
-  || fail "the create after the slot was freed answered another group: $(head -c 400 "$fixture_dir/group-x3.json")"
+  || broken "the create after the slot was freed answered another group: $(head -c 400 "$fixture_dir/group-x3.json")"
 pass "a group at its concurrencyLimit answers 429 while another admits, and terminating a sandbox frees its slot"
 
 # A suspended sandbox does not count against its group, so a create can take the
@@ -1850,7 +1860,7 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 [ "$(jq -r '.status' "$fixture_dir/group-x3-ready.json")" = running ] \
-  || fail "sandbox X3 never reached running before suspend: $(jq -c '{status}' "$fixture_dir/group-x3-ready.json")"
+  || broken "sandbox X3 never reached running before suspend: $(jq -c '{status}' "$fixture_dir/group-x3-ready.json")"
 expect_status 202 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x3_id/suspend?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-suspend.json"
 for _ in $(seq 1 30); do
   expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$group_x3_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-get.json"
@@ -1858,14 +1868,12 @@ for _ in $(seq 1 30); do
   sleep 5
 done
 [ "$(jq -r '.status' "$fixture_dir/group-x3-get.json")" = suspended ] \
-  || fail "sandbox X3 never reached suspended after a suspend: $(jq -c '{status}' "$fixture_dir/group-x3-get.json")"
+  || broken "sandbox X3 never reached suspended after a suspend: $(jq -c '{status}' "$fixture_dir/group-x3-get.json")"
 group_x4_id="$(create_sandbox_when_room "sandbox X3 read suspended" "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/group-x4.json" '{"type":"deny-all"}' "\"sandboxGroupId\":\"$group_limit_id\"")"
-resume_status="$(api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x3_id/resume?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-resume-full.json")"
-[ "$resume_status" = 429 ] \
-  || fail "a resume into a group at its concurrencyLimit returned $resume_status, want 429: $(head -c 300 "$fixture_dir/group-x3-resume-full.json")"
+expect_status 429 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x3_id/resume?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-resume-full.json"
 expect_message "a resume into a group at its concurrencyLimit" "$fixture_dir/group-x3-resume-full.json" '^sandbox group ".*" is at its concurrency limit'
 jq -e --arg g "$group_limit_id" '.params.sandboxGroupId == $g and .params.concurrencyLimit == 1 and .params.active == 1' "$fixture_dir/group-x3-resume-full.json" >/dev/null \
-  || fail "the resume's 429 does not name the group, its limit of 1 and its 1 active sandbox: $(head -c 400 "$fixture_dir/group-x3-resume-full.json")"
+  || note_broken "the resume's 429 does not name the group, its limit of 1 and its 1 active sandbox: $(head -c 400 "$fixture_dir/group-x3-resume-full.json")"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$group_x3_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-get-after-429.json"
 [ "$(jq -r '.status' "$fixture_dir/group-x3-get-after-429.json")" = suspended ] \
   || fail "the refused resume changed sandbox X3: $(jq -c '{status}' "$fixture_dir/group-x3-get-after-429.json")"
@@ -1873,50 +1881,13 @@ expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$group_x3_id?ow
 # still be listed for a moment, so a 429 is retried for up to a minute.
 expect_status 204 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x4_id/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x4-terminate.json"
 for _ in $(seq 1 12); do
-  resume_status="$(api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x3_id/resume?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-resume-room.json")"
+  resume_status="$(api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x3_id/resume?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-resume-room.json")" || true
   [ "$resume_status" = 429 ] || break
   sleep 5
 done
 [ "$resume_status" = 204 ] \
-  || fail "a resume after the slot was freed returned $resume_status, want 204: $(head -c 300 "$fixture_dir/group-x3-resume-room.json")"
+  || note_broken "a resume after the slot was freed returned $resume_status, want 204: $(head -c 300 "$fixture_dir/group-x3-resume-room.json")"
 pass "a resume into a group at its concurrencyLimit answers 429 and leaves the sandbox suspended, and is admitted once a slot is free"
-
-# Workspace B's principal reaches none of workspace A's groups: the answer is the
-# one it gets for an id that does not exist.
-unknown_group="sbg-00000000000000000000"
-n=0
-for target in "$group_limit_id" "$unknown_group"; do
-  n=$((n + 1))
-  expect_status 404 "$fixture_dir/owner-c.curl" GET "/v1/sandbox-groups/$target" "$fixture_dir/xws-group-get-$n.json"
-  expect_message "a cross-workspace group retrieve ($target)" "$fixture_dir/xws-group-get-$n.json" '^sandbox group not found$'
-  # Only an Admin updates a group (w2/143), and owner-c is a Developer of
-  # workspace B, so its update is refused before any lookup: 403 for A's
-  # group as for an id that names none, compared after the loop.
-  expect_status 403 "$fixture_dir/owner-c.curl" PATCH "/v1/sandbox-groups/$target" "$fixture_dir/xws-group-patch-$n.json" \
-    --header 'Content-Type: application/json' --data '{"concurrencyLimit":1000}'
-  leak_status="$(api_call "$fixture_dir/owner-c.curl" POST "/v1/sandboxes" "$fixture_dir/xws-group-create-$n.json" \
-    --header 'Content-Type: application/json' \
-    --data "{\"ownerId\":\"$BEX_WORKSPACE_B\",\"plan\":\"starter\",\"networkPolicy\":{\"type\":\"deny-all\"},\"sandboxGroupId\":\"$target\"}")"
-  if [ "$leak_status" != 404 ]; then
-    if [[ "$leak_status" =~ ^2 ]] && jq -e '.id' "$fixture_dir/xws-group-create-$n.json" >/dev/null 2>&1; then
-      group_leak_id="$(jq -r '.id' "$fixture_dir/xws-group-create-$n.json")"
-    fi
-    fail "a create in workspace B naming group $target returned $leak_status, want 404"
-  fi
-  expect_message "a cross-workspace create in group $target" "$fixture_dir/xws-group-create-$n.json" '^sandbox group not found$'
-  expect_status 404 "$fixture_dir/owner-c.curl" GET "/v1/sandboxes?ownerId=$BEX_WORKSPACE_B&sandboxGroupId=$target" "$fixture_dir/xws-group-list-$n.json"
-  expect_message "a cross-workspace list filtered by group $target" "$fixture_dir/xws-group-list-$n.json" '^sandbox group not found$'
-done
-cmp -s <(jq -S '{id, message}' "$fixture_dir/xws-group-patch-1.json") <(jq -S '{id, message}' "$fixture_dir/xws-group-patch-2.json") \
-  || fail "a cross-workspace group update answered A's group unlike an id that names none: $(head -c 300 "$fixture_dir/xws-group-patch-1.json") vs $(head -c 300 "$fixture_dir/xws-group-patch-2.json")"
-expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-after-xws.json"
-jq -e '.concurrencyLimit == 1' "$fixture_dir/group-after-xws.json" >/dev/null \
-  || fail "a principal of another workspace changed workspace A's group: $(head -c 400 "$fixture_dir/group-after-xws.json")"
-expect_status 200 "$fixture_dir/owner-c.curl" GET "/v1/sandbox-groups?ownerId=$BEX_WORKSPACE_B" "$fixture_dir/groups-b.json"
-jq -e --arg first "$group_first_id" --arg limit "$group_limit_id" '
-  ([.[].sandboxGroup.id] | index($first)) == null and ([.[].sandboxGroup.id] | index($limit)) == null' "$fixture_dir/groups-b.json" >/dev/null \
-  || fail "workspace B lists workspace A's groups: $(head -c 600 "$fixture_dir/groups-b.json")"
-pass "another workspace's principal gets the same answer for A's group as for none: sandbox group not found on retrieve, create and list, a Developer's 403 on update, and changes nothing"
 
 echo "==> a token mint against a suspended sandbox answers at once (w32/m299)"
 for _ in $(seq 1 60); do
@@ -1925,21 +1896,21 @@ for _ in $(seq 1 60); do
   sleep 10
 done
 [ "$(jq -r '.status' "$fixture_dir/sandbox-e-get.json")" = suspended ] \
-  || fail "sandbox E (idleTimeoutSeconds 300) never suspended: $(jq -c '{status, idleTimeoutSeconds}' "$fixture_dir/sandbox-e-get.json")"
+  || broken "sandbox E (idleTimeoutSeconds 300) never suspended: $(jq -c '{status, idleTimeoutSeconds}' "$fixture_dir/sandbox-e-get.json")"
 mint_seconds="$(curl --config "$fixture_dir/owner-a.curl" --silent --show-error --request POST \
   --header 'Content-Type: application/json' --data '{"command":"printf resumed"}' \
   --output "$fixture_dir/sandbox-e.mint" --write-out '%{http_code} %{time_total}' \
-  "$api_url/v1/sandboxes/$sandbox_e_id/runs/stream/token?ownerId=$BEX_WORKSPACE_A")"
-[ "${mint_seconds%% *}" = 201 ] || fail "mint against suspended sandbox E returned ${mint_seconds%% *}"
+  "$api_url/v1/sandboxes/$sandbox_e_id/runs/stream/token?ownerId=$BEX_WORKSPACE_A")" || true
+[ "${mint_seconds%% *}" = 201 ] || broken "mint against suspended sandbox E returned ${mint_seconds%% *}"
 awk -v t="${mint_seconds#* }" 'BEGIN { exit !(t < 5) }' \
-  || fail "mint against suspended sandbox E took ${mint_seconds#* }s, over the Render SDK's 5 s timeout"
+  || broken "mint against suspended sandbox E took ${mint_seconds#* }s, over the Render SDK's 5 s timeout"
 write_auth_config "$(jq -er '.token' "$fixture_dir/sandbox-e.mint")" "$fixture_dir/sandbox-e.curl"
 curl --config "$fixture_dir/sandbox-e.curl" --silent --show-error --fail-with-body --max-time 300 \
   --request POST --header 'Accept: text/event-stream' --header 'Content-Type: application/json' \
   --data '{"command":"printf resumed"}' --output "$fixture_dir/sandbox-e.sse" "$(jq -er '.uri' "$fixture_dir/sandbox-e.mint")" \
-  || fail "exec in resuming sandbox E failed: $(head -c 300 "$fixture_dir/sandbox-e.sse" 2>/dev/null)"
+  || broken "exec in resuming sandbox E failed: $(head -c 300 "$fixture_dir/sandbox-e.sse" 2>/dev/null)"
 grep -q '"data":"resumed"' "$fixture_dir/sandbox-e.sse" && grep -q '"exit_code":0' "$fixture_dir/sandbox-e.sse" \
-  || fail "exec in resuming sandbox E did not complete: $(head -c 600 "$fixture_dir/sandbox-e.sse")"
+  || broken "exec in resuming sandbox E did not complete: $(head -c 600 "$fixture_dir/sandbox-e.sse")"
 pass "a mint against a suspended sandbox answers in ${mint_seconds#* }s and its exec completes after the resume"
 
-echo "PASS: sandbox isolation, ownership, ingress, egress, and RBAC matrix"
+verify_finish "sandbox isolation, ownership, ingress, egress, and RBAC matrix"

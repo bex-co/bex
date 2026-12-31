@@ -160,6 +160,7 @@ case "$method $path" in
     client="$(sed -n 's/.*client_id=\([^&]*\).*/\1/p' <<<"$data")"
     echo "tok-$n $client" >>"$STATE/tokens"
     body="{\"access_token\":\"tok-$n\"}"
+    [ ! -e "$STATE/token-exchange-fails" ] || code=500
     ;;
   "GET /") code=404 ;;
   "POST /v1/tenants")
@@ -167,7 +168,8 @@ case "$method $path" in
     echo "$n" >"$STATE/tenant-count"
     code=201 body="{\"id\":\"tea-0000000000000000000$n\"}"
     ;;
-  "PATCH /v1/tenants/"*) ;;
+  # A connection that drops: curl's own failure, which no step of the wrapper names.
+  "PATCH /v1/tenants/"*) [ ! -e "$STATE/billing-exclude-fails" ] || exit 56 ;;
   # RevokeAPIKey takes the mint class too (w34-routine/258).
   "DELETE /v1/api-keys/"*) if expired; then code=401; else code=403; fi ;;
   "POST /graphql")
@@ -217,6 +219,7 @@ cat >"$tmp/probe.sh" <<'PROBE'
 case "${PROBE_MODE:-pass}" in
   expire) cut -d' ' -f1 "$STATE/tokens" >>"$STATE/expired"; echo "FAIL: syscall burst 1 did not complete" >&2; exit 1 ;;
   api-down) touch "$STATE/api-down"; exit 1 ;;
+  exit-*) exit "${PROBE_MODE#exit-}" ;;
   hold) cp "$STATE/tuples.jsonl" "$STATE/tuples-at-probe.jsonl"; touch "$STATE/holding"; exec sleep 600 ;;
   *) exit 0 ;;
 esac
@@ -380,7 +383,7 @@ check "api down: the port-forwards are stopped" forwards_stopped "$s"
 # A forward whose log opens late, or whose port line comes late, is
 # scripts/ops/lib/port-forward.test.sh's, the helper both open it with.
 real_script="$SCRIPT"
-for case in "live $real_script 1" "tenant $here/verify-tenant-isolation.sh 2"; do
+for case in "live $real_script 2" "tenant $here/verify-tenant-isolation.sh 2"; do
   read -r name source want <<<"$case"
   s="$(new_state "cp-fails-$name")"
   touch "$s/cp-forward-fails"
@@ -410,6 +413,24 @@ for signal in INT TERM HUP; do
   check "SIG$signal: no tuple is left" [ "$(jq -s length "$s/tuples.jsonl")" = 0 ]
   check "SIG$signal: the port-forwards are stopped" forwards_stopped "$s"
   check "SIG$signal: no credential file is left on disk" no_credential_left "$s"
+done
+
+# --- 7. The exit code says what failed: the probe's own code is the wrapper's, and
+# a failure before the probe is broken (2), because no boundary was tried.
+for code in 1 2 3 56; do
+  s="$(new_state "probe-$code")"
+  rc="$(run_wrapper "$s" "PROBE_MODE=exit-$code")"
+  check "a probe that ends with $code: so does the wrapper" [ "$rc" = "$code" ]
+done
+for case in "token-exchange ^BROKEN: Hydra token exchange for owner-a returned HTTP 500" \
+  "billing-exclude ^BROKEN: before the first check, the run stopped on a failure it did not expect (exit 56)"; do
+  read -r name said <<<"$case"
+  s="$(new_state "$name-fails")"
+  touch "$s/$name-fails"
+  rc="$(run_wrapper "$s")"
+  check "$name fails: the wrapper is broken (2), not a breach" [ "$rc" = 2 ]
+  check "$name fails: it names the step" grep -q "$said" "$s/out.txt"
+  check "$name fails: every Hydra client the run minted is deleted" [ "$(jq -s length "$s/clients.jsonl")" = 0 ]
 done
 
 if [ "$fails" -gt 0 ]; then

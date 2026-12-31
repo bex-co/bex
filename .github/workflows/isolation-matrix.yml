@@ -10,7 +10,9 @@ name: Isolation matrix (weekly and after deploys)
 # CEL-vs-native-selector admission gap found late in m35, where a policy that
 # read correctly did not select the pods it was meant to. Nothing in unit CI can
 # see that — it needs real pods on real nodes under the real CNI. So the matrix
-# runs against production and opens an issue when a DENY stops denying: weekly,
+# runs against production and opens an issue when a DENY stops denying, and
+# another when a step that is no boundary fails or a boundary could not be tried
+# (scripts/ops/isolation-issue.sh); all three fail the run. It runs weekly,
 # and once a deploy whose range changes what it re-proves has gone live
 # (.github/isolation-matrix-paths). Between 2026-12-21 and 12-25 parity changes
 # to those paths made six of its assertions stale, and the weekly run alone
@@ -182,11 +184,8 @@ jobs:
       # deletes the disposable tenant rows on every exit path, which is what makes
       # the reconciler prune those namespaces again.
       #
-      # Exit 2 is the harness's "I was not given what I need" code (missing tool,
-      # no control-plane forward), the same convention the sandbox leg uses: an
-      # operator to-do, not an isolation breach, so it reports as a notice and
-      # does not open the security label. A run that tested nothing recovered
-      # nothing either: down=untested leaves an open issue open, in every leg.
+      # Each leg writes its verifier's exit code before it redacts the output, so
+      # an output that cannot be redacted still leaves the code to raise the issue.
       #
       # This log and the issues below are public (ADR019 §Decision 5): only each
       # leg's redacted output leaves the runner's temp directory.
@@ -195,40 +194,17 @@ jobs:
         run: |
           code=0
           bash scripts/ops/verify-tenant-isolation.sh > "$RUNNER_TEMP/tenant-isolation.txt" 2>&1 || code=$?
-          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/tenant-isolation.txt" > tenant-isolation.txt
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          if [ "$code" = 0 ]; then
-            echo "down=false" >> "$GITHUB_OUTPUT"
-          elif [ "$code" = 2 ]; then
-            echo "down=untested" >> "$GITHUB_OUTPUT"
-            echo "::notice::tenant isolation matrix could not run (exit 2 — missing tool or unreachable control plane on this runner); see the step log. Not treated as an isolation failure."
-          else
-            echo "down=true" >> "$GITHUB_OUTPUT"
-          fi
+          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/tenant-isolation.txt" > tenant-isolation.txt
           cat tenant-isolation.txt
-      - name: Open or update the tenant-isolation issue
-        if: always() && steps.tenant.outputs.down == 'true'
-        run: |
-          body="The weekly ADR043 tenant-isolation matrix failed on production (exit ${{ steps.tenant.outputs.code }}). The failing probe names are in the output below."$'\n\n'
-          body+="Probe output:"$'\n\n```\n'"$(cat tenant-isolation.txt)"$'\n```\n\n'
-          body+="A failed DENY probe means one tenant can reach something it must not — treat as a live isolation breach, not a flaky test. First suspect is a policy whose selector no longer matches the pods it names (the CEL-vs-native-selector class found in w3/m35): compare the CiliumNetworkPolicy/NetworkPolicy selectors against the labels the operator actually stamps on tenant pods. A failed ALLOW probe is the opposite failure and breaks working tenants."
-          printf '%s\n' "$body" > issue-body.md
-          bash scripts/ops/lib/tracking-issue.sh open --label tenant-isolation-down \
-            --color B60205 --description "A tenant-isolation DENY stopped denying (ADR043, w3/m83)" \
-            --title "Tenant isolation matrix is red on production" --body-file issue-body.md
-      - name: Close the tenant-isolation issue after recovery
-        if: always() && steps.tenant.outputs.down == 'false'
-        run: |
-          bash scripts/ops/lib/tracking-issue.sh close --label tenant-isolation-down --comment "The ADR043 reachability matrix is compliant again on production."
+      - name: Open, update or close the tenant-isolation issue
+        if: always() && steps.tenant.outputs.code != ''
+        run: bash scripts/ops/isolation-issue.sh tenant "${{ steps.tenant.outputs.code }}" tenant-isolation.txt
       # The sandbox leg provisions four disposable machine principals through the
       # real Hydra/tenant-store/OpenFGA paths, runs the boundary matrix, and
       # removes every credential, tuple, workspace, and local file. BEX_LIVE_VERIFY=1
       # is its explicit authorization to create those fixtures.
       #
-      # Exit 2 is the script's "I was not given what I need" code (missing tool
-      # or unset variable on this runner), which is an operator to-do, not an
-      # isolation breach — it is reported as a notice and does not open the
-      # security label. Any other non-zero exit is a real failure.
       # verify-sandbox-isolation.sh builds its probe with go; without it the
       # leg exited 2 ("missing required command: go") and never ran.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -245,31 +221,12 @@ jobs:
         run: |
           code=0
           bash scripts/ops/verify-sandbox-isolation-live.sh > "$RUNNER_TEMP/sandbox-isolation.txt" 2>&1 || code=$?
-          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/sandbox-isolation.txt" > sandbox-isolation.txt
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          if [ "$code" = 0 ]; then
-            echo "down=false" >> "$GITHUB_OUTPUT"
-          elif [ "$code" = 2 ]; then
-            echo "down=untested" >> "$GITHUB_OUTPUT"
-            echo "::notice::sandbox isolation matrix could not run (exit 2 — missing tool or environment on this runner); see the step log. Not treated as an isolation failure."
-          else
-            echo "down=true" >> "$GITHUB_OUTPUT"
-          fi
+          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/sandbox-isolation.txt" > sandbox-isolation.txt
           cat sandbox-isolation.txt
-      - name: Open or update the sandbox-isolation issue
-        if: always() && steps.sandbox.outputs.down == 'true'
-        run: |
-          body="The weekly sandbox isolation matrix failed on production (exit ${{ steps.sandbox.outputs.code }})."$'\n\n'
-          body+="Probe output:"$'\n\n```\n'"$(cat sandbox-isolation.txt)"$'\n```\n\n'
-          body+="These are adversarial checks across the owner/member/admin/cross-workspace matrix (docs/ADR042-sandbox-cluster-substrate.md, w3/m35). A failure means a principal reached a sandbox or credential outside its authorization. The wrapper removes its own fixtures on every exit path; if the run died mid-provision, confirm no \`m35-a-*\`/\`m35-b-*\` workspace or bootstrap client survives before closing."
-          printf '%s\n' "$body" > issue-body.md
-          bash scripts/ops/lib/tracking-issue.sh open --label sandbox-isolation-down \
-            --color B60205 --description "A sandbox boundary check failed on production (ADR042, w3/m83)" \
-            --title "Sandbox isolation matrix is red on production" --body-file issue-body.md
-      - name: Close the sandbox-isolation issue after recovery
-        if: always() && steps.sandbox.outputs.down == 'false'
-        run: |
-          bash scripts/ops/lib/tracking-issue.sh close --label sandbox-isolation-down --comment "The sandbox boundary matrix passed again on production."
+      - name: Open, update or close the sandbox-isolation issue
+        if: always() && steps.sandbox.outputs.code != ''
+        run: bash scripts/ops/isolation-issue.sh sandbox "${{ steps.sandbox.outputs.code }}" sandbox-isolation.txt
       # Sandbox group credential-brokering isolation leg (ADR122 / ADR123, w2/m536):
       # proves Group A's brokered credentials never inject into Group B's sandbox,
       # deny-all sandboxes cannot reach the :8086 broker, and allow-list sandboxes
@@ -283,31 +240,12 @@ jobs:
         run: |
           code=0
           bash scripts/ops/verify-sandbox-isolation-live.sh > "$RUNNER_TEMP/broker-isolation.txt" 2>&1 || code=$?
-          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/broker-isolation.txt" > broker-isolation.txt
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          if [ "$code" = 0 ]; then
-            echo "down=false" >> "$GITHUB_OUTPUT"
-          elif [ "$code" = 2 ]; then
-            echo "down=untested" >> "$GITHUB_OUTPUT"
-            echo "::notice::sandbox credential-brokering isolation leg did not run in full (exit 2 — missing tool or unreachable echo host); see the step log. Not treated as an isolation failure."
-          else
-            echo "down=true" >> "$GITHUB_OUTPUT"
-          fi
+          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/broker-isolation.txt" > broker-isolation.txt
           cat broker-isolation.txt
-      - name: Open or update the broker-isolation issue
-        if: always() && steps.broker.outputs.down == 'true'
-        run: |
-          body="The weekly sandbox credential-brokering isolation leg failed on production (exit ${{ steps.broker.outputs.code }})."$'\n\n'
-          body+="Probe output:"$'\n\n```\n'"$(cat broker-isolation.txt)"$'\n```\n\n'
-          body+="These checks verify cross-group non-injection, deny-all broker refusal, allow-list intersection, and split RBAC (docs/ADR122-sandbox-credential-brokering.md, docs/ADR123-security-review-sandbox-credentials.md). Treat a breach as P0."
-          printf '%s\n' "$body" > issue-body.md
-          bash scripts/ops/lib/tracking-issue.sh open --label sandbox-broker-isolation-down \
-            --color B60205 --description "A sandbox credential-brokering isolation check failed on production (ADR122, w2/m536)" \
-            --title "Sandbox credential-brokering isolation leg is red on production" --body-file issue-body.md
-      - name: Close the broker-isolation issue after recovery
-        if: always() && steps.broker.outputs.down == 'false'
-        run: |
-          bash scripts/ops/lib/tracking-issue.sh close --label sandbox-broker-isolation-down --comment "The sandbox credential-brokering isolation leg passed again on production."
+      - name: Open, update or close the broker-isolation issue
+        if: always() && steps.broker.outputs.code != ''
+        run: bash scripts/ops/isolation-issue.sh broker "${{ steps.broker.outputs.code }}" broker-isolation.txt
       # Both probes promise to clean up; this is the audit on that promise. It
       # reports rather than fails, because a leftover fixture is a hygiene
       # problem and must not be confused with an isolation breach.
@@ -343,19 +281,13 @@ jobs:
           else
             echo "  none"
           fi
-      - name: Fail the run when an isolation invariant regressed
-        if: always() && (steps.tenant.outputs.down == 'true' || steps.sandbox.outputs.down == 'true' || steps.broker.outputs.down == 'true')
+      # A leg with no code never ran, and its own step or job has failed already.
+      - name: Fail the run when a leg did not pass
+        if: always()
         run: |
-          if [[ "${{ steps.tenant.outputs.down }}" == true ]]; then
-            echo "::error::ADR043 tenant-isolation matrix is red on production" >&2
-          fi
-          if [[ "${{ steps.sandbox.outputs.down }}" == true ]]; then
-            echo "::error::ADR042 sandbox isolation matrix is red on production" >&2
-          fi
-          if [[ "${{ steps.broker.outputs.down }}" == true ]]; then
-            echo "::error::ADR122 sandbox credential-brokering isolation leg is red on production" >&2
-          fi
-          exit 1
+          for code in "${{ steps.tenant.outputs.code }}" "${{ steps.sandbox.outputs.code }}" "${{ steps.broker.outputs.code }}"; do
+            [ "${code:-0}" = 0 ] || exit 1
+          done
       # Last, and only after every cluster read: admin.conf outlives the SSH key
       # because the probes need it, so it is scrubbed here rather than above.
       - name: Scrub the cluster kubeconfig

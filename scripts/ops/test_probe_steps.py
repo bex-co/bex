@@ -79,9 +79,11 @@ class Workspace:
         self.temp.mkdir()
         self.bin.mkdir()
         shutil.copy(ROOT / "scripts/ops/lib/public_log.py", self.path / "scripts/ops/lib")
+        shutil.copy(ROOT / "scripts/ops/isolation-issue.sh", self.path / "scripts/ops")
         self.script(self.bin / "kubectl", "#!/usr/bin/env bash\nexit 1\n")
         self.script(self.path / "scripts/ops/lib/tracking-issue.sh",
-                    '#!/usr/bin/env bash\nprintf "%s\\n" "$@" >issue-args\ncp issue-body.md issue\n')
+                    '#!/usr/bin/env bash\nprintf "%s\\n" "$@" >issue-args\necho "$1 $3" >>issue-calls\n'
+                    'while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cp "$2" issue; shift; done\n')
 
     @staticmethod
     def script(path, text):
@@ -137,7 +139,7 @@ class ProbeSteps(unittest.TestCase):
                     if step_id == "probe":
                         self.assertEqual(outputs["request"], "dark")
             opened = [s for s in every if f"steps.{step_id}.outputs" in str(s.get("if"))
-                      and "tracking-issue.sh open" in s.get("run", "")]
+                      and re.search(r"tracking-issue\.sh open|isolation-issue\.sh", s.get("run", ""))]
             self.assertTrue(opened, f"{workflow}/{step_id} opens no issue")
             for issue_step in opened:
                 with self.subTest(workflow=workflow, issue=issue_step["name"]):
@@ -167,22 +169,75 @@ class ProbeSteps(unittest.TestCase):
                 fails, = (s for s in every if s.get("if") == f"always() && steps.{step_id}.outputs.status != 'ok'")
                 self.assertEqual(self.work.run(fails)[0], 1)
 
-    def test_only_a_matrix_leg_that_ran_opens_or_closes_its_issue(self):
-        for workflow, job, step_id, probe in PROBES:
-            if workflow != "isolation-matrix":
-                continue
-            self.work.script(self.work.path / "scripts/ops" / probe, PROBE)
-            every = steps(workflow, job)
-            step = next(s for s in every if s.get("id") == step_id)
-            for code, want in ((0, ["close"]), (1, ["open"]), (2, [])):
+    def matrix_leg(self, step_id, probe, code, output=None):
+        """The leg's issue calls, issue, title and log when its verifier ends with code, through the workflow's own steps."""
+        every = steps("isolation-matrix", "isolation-matrix")
+        self.work.script(self.work.path / "scripts/ops" / probe,
+                         PROBE if output is None else f"#!/usr/bin/env bash\ncat <<'OUT'\n{output}\nOUT\nexit {code}\n")
+        for name in ("issue", "issue-args", "issue-calls"):
+            (self.work.path / name).unlink(missing_ok=True)
+        _, log = self.work.run(next(s for s in every if s.get("id") == step_id), STUB_CODE=str(code))
+        outputs = self.work.outputs()
+        issue_step, = (s for s in every if f"isolation-issue.sh {step_id} " in s.get("run", ""))
+        self.assertEqual(issue_step["if"], f"always() && steps.{step_id}.outputs.code != ''")
+        returned, issue_log = self.work.run(issue_step, outputs)
+        self.assertEqual(returned, 0, issue_log)
+        last, = (s for s in every if s.get("name") == "Fail the run when a leg did not pass")
+        self.assertEqual(last["if"], "always()")
+        self.assertEqual(self.work.run(last, outputs)[0], 0 if code == 0 else 1)
+        args = (self.work.path / "issue-args").read_text().splitlines()
+        if "--description" in args:
+            # GitHub refuses a longer one, and the issue with it.
+            self.assertLessEqual(len(args[args.index("--description") + 1]), 100)
+        issue = self.work.path / "issue"
+        return ((self.work.path / "issue-calls").read_text().splitlines(), issue.read_text() if issue.exists() else "",
+                args[args.index("--title") + 1] if "--title" in args else "", log + issue_log)
+
+    LEGS = (("tenant", "verify-tenant-isolation.sh", "tenant-isolation"),
+            ("sandbox", "verify-sandbox-isolation-live.sh", "sandbox-isolation"),
+            ("broker", "verify-sandbox-isolation-live.sh", "sandbox-broker-isolation"))
+
+    def test_a_matrix_leg_calls_a_breach_only_what_its_verifier_did_not_call_something_else(self):
+        titles = {
+            "tenant": "Tenant isolation matrix is red on production",
+            "sandbox": "Sandbox isolation matrix is red on production",
+            "broker": "Sandbox credential-brokering isolation leg is red on production",
+        }
+        for step_id, probe, label in self.LEGS:
+            # A code nobody declared, 0 excepted, is a breach: a crash, a signal, a new verdict.
+            for code in (1, 4, 5, 22, 126, 127, 137, 143, 255):
                 with self.subTest(step=step_id, code=code):
-                    _, log = self.work.run(step, STUB_CODE=str(code))
-                    down = self.work.outputs()["down"]
-                    ran = [action for s in every for action in ("open", "close")
-                           if f"tracking-issue.sh {action}" in s.get("run", "")
-                           and s["if"] == f"always() && steps.{step_id}.outputs.down == '{down}'"]
-                    self.assertEqual(ran, want)
-                    self.assertEqual("::notice::" in log, code == 2, log)
+                    calls, issue, title, _ = self.matrix_leg(step_id, probe, code)
+                    self.assertEqual((calls, title), ([f"open {label}-down"], titles[step_id]))
+                    self.assertRegex(issue, "live isolation breach|outside its authorization|Treat a breach as P0")
+                    self.assertNotIn("No boundary failed", issue)
+            for code, suffix, said in ((2, "broken", "BROKEN: Argo application x is not Synced and Healthy"),
+                                       (3, "untested", "  [verify] NOT TESTED  tenant-to-zot (no ready endpoint)")):
+                with self.subTest(step=step_id, code=code):
+                    calls, issue, title, _ = self.matrix_leg(
+                        step_id, probe, code, f"PASS: one\n{said}\nBROKEN probes:\nNOT TESTED probes:")
+                    self.assertEqual(calls, [f"open {label}-{suffix}"])
+                    self.assertNotIn("is red on production", title)
+                    self.assertIn("No boundary failed in this run", issue)
+                    self.assertNotRegex(issue, "live isolation breach|outside its authorization|Treat a breach")
+                    self.assertIn(f"```\n{said}\n```", issue)
+            with self.subTest(step=step_id, code=0):
+                calls, _, _, _ = self.matrix_leg(step_id, probe, 0)
+                self.assertEqual(calls, [f"close {label}-{suffix}" for suffix in ("down", "broken", "untested")])
+
+    def test_a_breach_opens_its_issue_though_its_output_is_huge_or_cannot_be_redacted(self):
+        for step_id, probe, label in self.LEGS:
+            with self.subTest(step=step_id):
+                calls, issue, _, _ = self.matrix_leg(step_id, probe, 1, "PASS: a line of it\n" * 9000 + "FAIL: the last line")
+                self.assertEqual(calls, [f"open {label}-down"])
+                self.assertLess(len(issue), 65536)
+                self.assertIn("FAIL: the last line", issue)
+        (self.work.path / "scripts/ops/lib/public_log.py").write_text("raise SystemExit(1)\n")
+        for step_id, probe, label in self.LEGS:
+            with self.subTest(step=step_id, redacted=False):
+                calls, issue, _, log = self.matrix_leg(step_id, probe, 1)
+                self.assertEqual(calls, [f"open {label}-down"])
+                self.assertNotIn(ADDRESS, issue + log)
 
     def test_the_disk_inventorys_own_error_is_redacted_and_fails_the_step(self):
         self.work.script(self.work.path / "scripts/ops/service-disk-inventory.sh", PROBE)
