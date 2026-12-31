@@ -115,6 +115,13 @@ type MembershipGranter interface {
 	RevokeWorkspaceMember(ctx context.Context, tenantID, subject, relation string) error
 }
 
+// maxAPIRequestBytes bounds a control-plane request body: every route
+// here decodes short scalar fields (a name, an actor, a reason), and
+// every other handler on the internal listener bounds its body the
+// same way, so an oversized body is refused before it decodes instead
+// of being buffered whole.
+const maxAPIRequestBytes = 1 << 16
+
 // Handler returns the wired mux:
 //
 //	GET  /healthz                    (open)     DB ping — 200/503
@@ -157,7 +164,7 @@ func (a *API) Handler() http.Handler {
 	// its lookup bearer as its Authorization auth_token plus the caller's
 	// OPEN-SANDBOX-API-KEY, and this resolves the key to its namespace.
 	mux.Handle("GET /v1/sandbox-tenants", a.lookupBearer(http.HandlerFunc(a.sandboxTenant)))
-	return mux
+	return http.MaxBytesHandler(mux, maxAPIRequestBytes)
 }
 
 type BillingOverrideRequest struct {

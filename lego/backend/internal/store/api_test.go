@@ -434,6 +434,45 @@ func TestSandboxTenantLookupBearerOpensOnlyTheLookup(t *testing.T) {
 	}
 }
 
+// The control-plane API's handlers decode their bodies under
+// maxAPIRequestBytes, as every other handler on the internal listener
+// bounds its own (settingsguard, logical replication, port holds,
+// operator delete): a body past the cap is refused before it decodes,
+// on every route that reads one.
+func TestAPIRequestBodyIsBounded(t *testing.T) {
+	api, mem, _ := newTestAPI(t)
+	h := api.Handler()
+	padded := func(json string) string {
+		return strings.Repeat(" ", maxAPIRequestBytes+1) + json
+	}
+
+	rr := do(t, h, "POST", "/v1/tenants", padded(`{"name":"acme"}`))
+	if rr.Code != http.StatusBadRequest {
+		t.Errorf("oversized create-tenant body: got %d %s, want 400", rr.Code, rr.Body)
+	}
+	if len(mem.tenants) != 0 {
+		t.Errorf("oversized body created %d tenants, want 0", len(mem.tenants))
+	}
+
+	ten, err := mem.CreateTenant(t.Context(), "acme", PlanHobby)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr = do(t, h, "PATCH", "/v1/tenants/"+ten.ID+"/billing-excluded", padded(`{"excluded":true}`))
+	if rr.Code != http.StatusBadRequest {
+		t.Errorf("oversized billing-excluded body: got %d %s, want 400", rr.Code, rr.Body)
+	}
+	if mem.billingExcluded[ten.ID] {
+		t.Error("oversized body flipped billing exclusion")
+	}
+
+	// A body at the cap still decodes.
+	rr = do(t, h, "POST", "/v1/tenants", `{"name":"globex"}`)
+	if rr.Code != http.StatusCreated {
+		t.Errorf("ordinary create-tenant body: got %d %s, want 201", rr.Code, rr.Body)
+	}
+}
+
 func TestSandboxTenantUnconfiguredIs503(t *testing.T) {
 	api, _, _ := newTestAPI(t)
 	api.Token = "cp-secret"
