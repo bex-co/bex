@@ -3548,7 +3548,8 @@ func releaseIsActive(open Deploy, app *appv1alpha1.App) bool {
 // failureReasonFor picks what to stamp as a failing deploy's failure_reason
 // (w9/011): the current generation's Ready-condition message when the operator
 // diagnosed a concrete defect (crash loop, image pull, unresolvable container
-// config, a quota-blocked rollout, build or pre-deploy failure — their messages
+// config, a container the runtime cannot create, a quota-blocked rollout,
+// build or pre-deploy failure — their messages
 // are written to be user-actionable), the raw condition message for any other
 // PhaseFailed, and a synthesized timeout line when the condition proves nothing
 // (a pure health-gate-timeout close).
@@ -3677,6 +3678,7 @@ func stallDiagnosis(reason string) bool {
 	switch reason {
 	case appv1alpha1.ReasonHealthCheckFailing, appv1alpha1.ReasonHTTPPortDiscovery, appv1alpha1.ReasonCrashLoopBackOff,
 		appv1alpha1.ReasonImagePullBackOff, appv1alpha1.ReasonInvalidImageName, appv1alpha1.ReasonCreateContainerConfigError,
+		appv1alpha1.ReasonCreateContainerError,
 		appv1alpha1.ReasonRolloutBlockedByQuota, appv1alpha1.ReasonUnschedulable,
 		appv1alpha1.ReasonContainerCreating, appv1alpha1.ReasonServedReleaseCannotStart,
 		appv1alpha1.ReasonImageRegistryRateLimited, appv1alpha1.ReasonImageRegistryUnavailable,
@@ -3726,10 +3728,16 @@ func abandonedDeployReason(status string) string {
 // handled one layer up by debounceUnhealthy, which requires two consecutive
 // passes — so a Secret that simply has not been materialised yet costs one
 // tick, not a false alarm.
+//
+// CreateContainerError can pass too, on a new node that does not have its
+// seccomp profile yet, and that outlasts the debounce. The operator writes it
+// only for a container that still cannot be created minutes after its pod was
+// placed (stuckPodMessage).
 func concreteContainerFailure(reason string) bool {
 	switch reason {
 	case appv1alpha1.ReasonImagePullBackOff, appv1alpha1.ReasonInvalidImageName,
-		appv1alpha1.ReasonCrashLoopBackOff, appv1alpha1.ReasonCreateContainerConfigError:
+		appv1alpha1.ReasonCrashLoopBackOff, appv1alpha1.ReasonCreateContainerConfigError,
+		appv1alpha1.ReasonCreateContainerError:
 		return true
 	}
 	return false
@@ -3923,8 +3931,9 @@ func observedServiceStateFor(appID string, app *appv1alpha1.App, hasOpenDeploy b
 // withOutageCause is obs naming why the outage ready, app's Ready condition,
 // describes happened (w3-routine/289): the exit a crash loop repeats, an image
 // that cannot be pulled, or otherwise the failed health check, with what the
-// check last got back. A crash loop whose exit no record holds, and a container
-// whose configuration does not resolve, name no reason rather than a health
+// check last got back. A crash loop whose exit no record holds, a container
+// whose configuration does not resolve, and a container the runtime cannot
+// create name no reason rather than a health
 // check that never ran. A loop of restarts for failed health checks names the
 // check.
 func withOutageCause(obs ObservedServiceState, app *appv1alpha1.App, ready *metav1.Condition, hasOpenDeploy bool) ObservedServiceState {
@@ -3938,7 +3947,8 @@ func withOutageCause(obs ObservedServiceState, app *appv1alpha1.App, ready *meta
 		}
 	case imagePullFailure(ready.Reason):
 		obs.ReasonCode = EventReasonImagePullBackoff
-	case ready.Reason == appv1alpha1.ReasonCreateContainerConfigError:
+	case ready.Reason == appv1alpha1.ReasonCreateContainerConfigError,
+		ready.Reason == appv1alpha1.ReasonCreateContainerError:
 	default:
 		obs.ReasonCode = EventReasonReadinessFailed
 		obs.HealthCheckResult = healthCheckResult(app, ready)

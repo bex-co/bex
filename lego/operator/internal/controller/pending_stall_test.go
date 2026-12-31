@@ -24,6 +24,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -96,7 +97,7 @@ func TestPendingPodMessage(t *testing.T) {
 // settle-time scan; the last recorded pending diagnosis must still reach the
 // failed deploy instead of the bare progress deadline.
 func TestLastStallDiagnosisKeepsPendingReasons(t *testing.T) {
-	for _, reason := range []string{appv1alpha1.ReasonUnschedulable, appv1alpha1.ReasonContainerCreating} {
+	for _, reason := range []string{appv1alpha1.ReasonUnschedulable, appv1alpha1.ReasonContainerCreating, appv1alpha1.ReasonCreateContainerError} {
 		app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Generation: 3}}
 		app.Status.Conditions = []metav1.Condition{{
 			Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reason, Message: "m", ObservedGeneration: 3,
@@ -183,5 +184,84 @@ func TestPendingPodWaitingForANewNode(t *testing.T) {
 		if final := appv1alpha1.TerminalStallText(msg); strings.Contains(final, unschedulableWaiting) || !strings.Contains(final, unschedulableFailed) {
 			t.Fatalf("triggered=%v: the failed deploy's record still promises a start: %q", triggered, final)
 		}
+	}
+}
+
+// A container the runtime cannot create, for example because the image sets a
+// USER that it does not have, never crash-loops and never pulls badly, so its
+// deploy timed out with no cause. The rollout names it, as cron runs and one-off
+// jobs do, once it has outlasted what a new node takes to get its seccomp
+// profile, and keeps the deadline it had.
+func TestRolloutNamesAContainerThatCannotBeCreated(t *testing.T) {
+	const kubelet = `failed to create containerd container: cannot load seccomp profile "/var/lib/kubelet/seccomp/profiles/p.json"`
+	const want = "The image was pulled, but its container could not be created. " + uncreatedContainerAdvice + "."
+	for _, tc := range []struct {
+		name string
+		// placed is how long ago the pod got its node, 0 for not known.
+		placed time.Duration
+		change func(*corev1.Pod)
+		named  bool
+	}{
+		{name: "it outlasts a new node's setup", placed: containerCreatingStallAfter + time.Minute, named: true},
+		{name: "a node that may not have its seccomp profile yet", placed: containerCreatingStallAfter - time.Minute},
+		{name: "not known to be placed"},
+		{name: "an earlier release's pod", placed: time.Hour, change: func(p *corev1.Pod) { p.Labels[labelRevision] = "old" }},
+		{name: "another container", placed: time.Hour, change: func(p *corev1.Pod) { p.Status.ContainerStatuses[0].Name = "sidecar" }},
+		{name: "a pod being deleted", placed: time.Hour, change: func(p *corev1.Pod) {
+			p.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+			p.Finalizers = []string{"test.bex.co/hold"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Generation: 1}}
+			dep := progressDeadlineDep(app.Name)
+			deadline := dep.Status.Conditions
+			dep.Status.Conditions = nil
+			// Created long before it was placed: the wait for a node is not the
+			// container's.
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "web-new", Namespace: "default", CreationTimestamp: metav1.NewTime(time.Now().Add(-2 * time.Hour)),
+					Labels: map[string]string{"app": "web", labelRevision: "rev-1"}},
+				Status: corev1.PodStatus{Phase: corev1.PodPending, ContainerStatuses: []corev1.ContainerStatus{{
+					Name: appContainerName, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CreateContainerError", Message: kubelet}},
+				}}},
+			}
+			if tc.placed > 0 {
+				pod.Status.Conditions = []corev1.PodCondition{{
+					Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(time.Now().Add(-tc.placed)),
+				}}
+			}
+			if tc.change != nil {
+				tc.change(pod)
+			}
+			cl := fake.NewClientBuilder().WithScheme(rolloutFailScheme(t)).WithObjects(app, dep, pod).
+				WithStatusSubresource(&appv1alpha1.App{}).Build()
+			r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes}
+			ready := func(phase appv1alpha1.AppPhase) *metav1.Condition {
+				t.Helper()
+				if _, err := r.reportRolloutProgress(t.Context(), app, dep, 1, 3000, "waiting"); err != nil {
+					t.Fatal(err)
+				}
+				if app.Status.Phase != phase {
+					t.Fatalf("phase = %q, want %q", app.Status.Phase, phase)
+				}
+				return meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
+			}
+
+			inFlight := ready(appv1alpha1.PhaseDeploying)
+			if !tc.named {
+				if inFlight.Reason != reasonRolloutProgressing || inFlight.Message != "waiting" {
+					t.Fatalf("a rollout with nothing to report reads %s: %q", inFlight.Reason, inFlight.Message)
+				}
+				return
+			}
+			if inFlight.Reason != appv1alpha1.ReasonCreateContainerError || inFlight.Message != want {
+				t.Fatalf("in flight = %s: %q, want %q", inFlight.Reason, inFlight.Message, want)
+			}
+			dep.Status.Conditions = deadline
+			if failed := ready(appv1alpha1.PhaseFailed); failed.Reason != appv1alpha1.ReasonCreateContainerError || failed.Message != want {
+				t.Fatalf("at the deadline = %s: %q, want %q", failed.Reason, failed.Message, want)
+			}
+		})
 	}
 }

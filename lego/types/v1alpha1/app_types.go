@@ -442,9 +442,9 @@ const ConditionBuild = "Build"
 //
 // Written only as False, stamped with the RELEASE generation that failed to
 // roll out, with the operator's diagnosis as Reason (ImagePullBackOff,
-// CrashLoopBackOff, CreateContainerConfigError, HealthCheckFailing,
-// RolloutBlockedByQuota, Unschedulable, ContainerCreating, or
-// ProgressDeadlineExceeded when nothing was found)
+// CrashLoopBackOff, CreateContainerConfigError, CreateContainerError,
+// HealthCheckFailing, RolloutBlockedByQuota, Unschedulable,
+// ContainerCreating, or ProgressDeadlineExceeded when nothing was found)
 // and its user-facing text as Message. Bounded to one slot like ConditionBuild.
 //
 // A static site's rollout is its publication (w4/m155): a publish that failed,
@@ -797,7 +797,10 @@ const (
 	// image reference it cannot even parse, passed through the same way.
 	// ReasonCreateContainerConfigError is the kubelet's Waiting reason for a
 	// container whose Secret/ConfigMap reference cannot be resolved, passed
-	// through as the Ready reason. The operator writes all three; bex-api's
+	// through as the Ready reason. ReasonCreateContainerError is its Waiting
+	// reason for a container the runtime cannot create from a pulled image, for
+	// example one whose USER the image does not have; it becomes the Ready
+	// reason once it has lasted. The operator writes them all; bex-api's
 	// availability, stall and image-pull projections read them
 	// (lego/backend/internal/store/reconciler.go imagePullFailure,
 	// stallDiagnosis, concreteContainerFailure). They live here, the one
@@ -808,6 +811,7 @@ const (
 	ReasonImagePullBackOff           = "ImagePullBackOff"
 	ReasonInvalidImageName           = "InvalidImageName"
 	ReasonCreateContainerConfigError = "CreateContainerConfigError"
+	ReasonCreateContainerError       = "CreateContainerError"
 	// ReasonRolloutBlockedByQuota is the operator's Ready reason for a rollout
 	// whose surge pod a workspace ResourceQuota rejects, read back by bex-api's
 	// stall projection under the same spelling.
