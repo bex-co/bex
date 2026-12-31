@@ -211,6 +211,21 @@ describe("sharedFileIdFrom", () => {
       [{ type: "text", text: JSON.stringify(file) }],
       { content: [{ type: "text", text: JSON.stringify(file) }] },
       { structuredContent: file, content: [] },
+      // Codex puts the whole MCP result one level down, beside `error`.
+      {
+        result: {
+          content: [{ type: "text", text: JSON.stringify(file) }],
+          structuredContent: file,
+        },
+        error: null,
+      },
+      {
+        result: {
+          content: [{ type: "text", text: JSON.stringify(file) }],
+          structuredContent: null,
+        },
+        error: null,
+      },
     ]) {
       expect(sharedFileIdFrom(output)).toBe("att-abc1");
     }
@@ -219,6 +234,7 @@ describe("sharedFileIdFrom", () => {
   it("ignores errors, other ids and plain text", () => {
     for (const output of [
       { error: { code: "too_large", message: "x" } },
+      { result: null, error: { message: "tool call failed" } },
       { attachmentId: "srv-abc", name: "x" },
       { attachmentId: "att-ABC", name: "x" },
       "not json",

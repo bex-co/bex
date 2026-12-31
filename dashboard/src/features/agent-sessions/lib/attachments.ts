@@ -161,8 +161,9 @@ const ATTACHMENT_ID = /^att-[a-z0-9]+$/;
 /**
  * The attachment id a `share_file` tool call returned (ADR095 D6), from
  * whatever shape the agent's ACP adapter relayed: the structured result, its
- * JSON text, or MCP content blocks / `structuredContent` around it. Only the
- * id is taken; the card shows the stored attachment, never the tool's words.
+ * JSON text, or MCP content blocks / `structuredContent` around it, which Codex
+ * wraps once more as `{ result, error }`. Only the id is taken; the card shows
+ * the stored attachment, never the tool's words.
  */
 export function sharedFileIdFrom(
   output: unknown,
@@ -192,6 +193,7 @@ export function sharedFileIdFrom(
   return (
     sharedFileIdFrom(record.structuredContent, depth + 1) ??
     sharedFileIdFrom(record.content, depth + 1) ??
-    sharedFileIdFrom(record.text, depth + 1)
+    sharedFileIdFrom(record.text, depth + 1) ??
+    sharedFileIdFrom(record.result, depth + 1)
   );
 }
