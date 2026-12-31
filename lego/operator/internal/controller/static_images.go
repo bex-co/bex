@@ -44,10 +44,14 @@ import (
 // deploy, whatever becomes of the pass.
 
 // annotStaticImagesLeft names the revision whose publish left images, and when
-// that publish was seen to succeed: "<revision> <RFC 3339 time>". The reconcile
-// that makes the revision live is the last to read the publish's Job, so this
-// is what a restarted operator goes by. It goes once the image pass's Job exists,
-// so a pass whose Job was removed since never starts again.
+// that publish finished storing: "<revision> <RFC 3339 time>", the storing
+// pod's last container end (publish.StoredAt). The static server counts its
+// late-manifest window from the manifest that pod stored, so the pass's start
+// window must count from the same moment, not from when the operator first
+// saw the publish succeed, which a restart or a roll can put well after it.
+// The reconcile that makes the revision live is the last to read the publish's
+// Job, so this is what a restarted operator goes by. It goes once the image
+// pass's Job exists, so a pass whose Job was removed since never starts again.
 const annotStaticImagesLeft = "app.bex.co/static-images-left"
 
 const (
@@ -64,15 +68,21 @@ const (
 	staticImagesRequeue = 30 * time.Second
 )
 
-// recordStaticImagesLeft notes on app that the publish of rev left images. The
-// deploy goes on without the note, unless the App changed since it was read,
-// which would refuse the rest of this reconcile too.
-func (r *AppReconciler) recordStaticImagesLeft(ctx context.Context, app *appv1alpha1.App, rev string, left int) error {
+// recordStaticImagesLeft notes on app that the publish of rev left images, at
+// storedAt, when that publish finished storing it (the storing pod's end; the
+// note's own writing is only the fallback for a publish no storing pod was
+// seen for, which reports no images left anyway). The deploy goes on without
+// the note, unless the App changed since it was read, which would refuse the
+// rest of this reconcile too.
+func (r *AppReconciler) recordStaticImagesLeft(ctx context.Context, app *appv1alpha1.App, rev string, left int, storedAt time.Time) error {
 	if named, _, _ := strings.Cut(app.Annotations[annotStaticImagesLeft], " "); left == 0 || named == rev {
 		return nil
 	}
+	if storedAt.IsZero() {
+		storedAt = time.Now()
+	}
 	err := r.patchAppMeta(ctx, app, func(meta *metav1.ObjectMeta) {
-		metav1.SetMetaDataAnnotation(meta, annotStaticImagesLeft, rev+" "+time.Now().UTC().Format(time.RFC3339))
+		metav1.SetMetaDataAnnotation(meta, annotStaticImagesLeft, rev+" "+storedAt.UTC().Format(time.RFC3339))
 	})
 	if err != nil && !apierrors.IsConflict(err) {
 		logf.FromContext(ctx).Error(err, "static site's image pass is not recorded; the images its publish left stay as published",

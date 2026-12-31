@@ -144,6 +144,27 @@ func ImagesJobName(appID, revision string) string {
 	return appv1alpha1.RevisionJobName("img-", appID, revision)
 }
 
+// storedAt is when pod, the pod that stored a revision, finished: the last
+// container end its statuses record. The manifest that pod stored carries
+// about that moment as its store time (the upload stores it last), which is
+// the epoch the static server counts its late-manifest window from
+// (staticmanifest.LateWindow), so the image pass's start window must count
+// from here too, not from when the operator first saw the pod done: an
+// operator that was down or rolling while the publish finished would
+// otherwise start a pass the server has stopped asking for, and store a late
+// manifest it never reads.
+func storedAt(pod *corev1.Pod) time.Time {
+	var at time.Time
+	for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for _, cs := range statuses {
+			if cs.State.Terminated != nil && cs.State.Terminated.FinishedAt.After(at) {
+				at = cs.State.Terminated.FinishedAt.Time
+			}
+		}
+	}
+	return at
+}
+
 // imagesLeft is how many images the publish of pod, the pod that stored the
 // revision, left without their forms, as the step that knows reported it: the
 // variants step, or a restore's copy. That step reads a customer's files, or

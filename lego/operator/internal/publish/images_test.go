@@ -25,6 +25,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/identity"
@@ -156,6 +157,35 @@ func TestTheImagePassIsLabelledAsItself(t *testing.T) {
 	next.Revision = "rev-4"
 	if job.Name == JobName(o.AppID, o.Revision) || job.Name == ImagesJobName(o.AppID, next.Revision) || job.Name != ImagesJob(o, time.Now().Add(time.Hour)).Name {
 		t.Errorf("Job name %q is not the revision's own", job.Name)
+	}
+}
+
+// StoredAt is when the pod that stored the revision finished: the last
+// container end its statuses record, the same moment the manifest it stored
+// carries as its store time, which the server's late-manifest window counts
+// from. A container still running, or with no end recorded, counts for
+// nothing.
+func TestStoredAtIsWhenTheStoringPodFinished(t *testing.T) {
+	at := func(minutes int) metav1.Time {
+		return metav1.NewTime(time.Date(2026, 12, 31, 0, minutes, 0, 0, time.UTC))
+	}
+	ended := func(name string, minutes int) corev1.ContainerStatus {
+		return corev1.ContainerStatus{Name: name, State: corev1.ContainerState{
+			Terminated: &corev1.ContainerStateTerminated{FinishedAt: at(minutes)}}}
+	}
+	pod := &corev1.Pod{Status: corev1.PodStatus{
+		InitContainerStatuses: []corev1.ContainerStatus{ended(cloneStep, 1)},
+		ContainerStatuses: []corev1.ContainerStatus{
+			ended(variantsStep, 5), ended(uploadStep, 9),
+			{Name: extractStep},
+			{Name: "later", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+		},
+	}}
+	if got, want := storedAt(pod), at(9).Time; !got.Equal(want) {
+		t.Errorf("stored at %v, want %v", got, want)
+	}
+	if got := storedAt(&corev1.Pod{}); !got.IsZero() {
+		t.Errorf("a pod with no container end stored at %v, want zero", got)
 	}
 }
 

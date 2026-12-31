@@ -6053,7 +6053,7 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	case publish.PhaseSucceeded:
 		// Rides the status write that records the published revision.
 		recordUnpublished(app, obs)
-		return ctrl.Result{}, r.recordStaticImagesLeft(ctx, app, rev, obs.ImagesLeft)
+		return ctrl.Result{}, r.recordStaticImagesLeft(ctx, app, rev, obs.ImagesLeft, obs.StoredAt)
 	case publish.PhaseWaiting:
 		// A direct publish's clone is a build that has not started: Render's
 		// static deploy builds from its clone (w32/028).

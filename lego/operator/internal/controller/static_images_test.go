@@ -262,30 +262,46 @@ func TestAnImagePassThatCannotStartLeavesTheSiteAsItWas(t *testing.T) {
 
 // The publish's note is written once a revision, so a pass repeated before the
 // revision is live does not put its time off, and a deploy goes on without it
-// unless the App changed under it.
+// unless the App changed under it. The note carries when the publish finished
+// storing, not when the operator saw it succeed: the server counts its
+// late-manifest window from the manifest that publish stored, so a note first
+// written after that window's start has already spent part of it starts no
+// pass the server would still ask for.
 func TestTheNoteOfImagesLeft(t *testing.T) {
 	ctx := context.Background()
 	h := newImagesHarness(t, imagesApp("web", time.Time{}))
-	h.must(h.r.recordStaticImagesLeft(ctx, h.app, "rev-8", 0))
+	h.must(h.r.recordStaticImagesLeft(ctx, h.app, "rev-8", 0, time.Time{}))
 	if note, ok := h.app.Annotations[annotStaticImagesLeft]; ok {
 		t.Errorf("a publish that left none is noted: %q", note)
 	}
-	h.must(h.r.recordStaticImagesLeft(ctx, h.app, "rev-8", 3))
+	stored := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	h.must(h.r.recordStaticImagesLeft(ctx, h.app, "rev-8", 3, stored))
 	if !staticImagesWanted(h.app, "rev-8") || staticImagesWanted(h.app, "rev-7") {
 		t.Errorf("note = %q", h.app.Annotations[annotStaticImagesLeft])
 	}
+	if want := "rev-8 " + stored.Format(time.RFC3339); h.app.Annotations[annotStaticImagesLeft] != want {
+		t.Errorf("note = %q, want the publish's own finish %q", h.app.Annotations[annotStaticImagesLeft], want)
+	}
 	h.app.Annotations[annotStaticImagesLeft] = "rev-8 2026-12-31T00:00:00Z"
-	h.must(h.r.recordStaticImagesLeft(ctx, h.app, "rev-8", 3))
+	h.must(h.r.recordStaticImagesLeft(ctx, h.app, "rev-8", 3, stored))
 	if got := h.app.Annotations[annotStaticImagesLeft]; got != "rev-8 2026-12-31T00:00:00Z" {
 		t.Errorf("the note was written again: %q", got)
 	}
+	// A publish that finished storing longer ago than the start window, first
+	// seen by an operator that was down or rolling while it finished, is
+	// noted at its own finish and so starts nothing.
+	lateH := newImagesHarness(t, imagesApp("late", time.Time{}))
+	lateH.must(lateH.r.recordStaticImagesLeft(ctx, lateH.app, "rev-8", 3, time.Now().Add(-staticImagesStartWindow-time.Minute)))
+	if staticImagesWanted(lateH.app, "rev-8") {
+		t.Errorf("note = %q, a pass %v after its publish is wanted", lateH.app.Annotations[annotStaticImagesLeft], staticImagesStartWindow)
+	}
 	gone := imagesApp("gone", time.Time{})
-	if err := h.r.recordStaticImagesLeft(ctx, gone, "rev-8", 3); err != nil {
+	if err := h.r.recordStaticImagesLeft(ctx, gone, "rev-8", 3, stored); err != nil {
 		t.Errorf("a note that cannot be written failed the deploy: %v", err)
 	}
 	behind := h.app.DeepCopy()
 	behind.ResourceVersion = "1"
-	if err := h.r.recordStaticImagesLeft(ctx, behind, "rev-9", 3); !apierrors.IsConflict(err) {
+	if err := h.r.recordStaticImagesLeft(ctx, behind, "rev-9", 3, stored); !apierrors.IsConflict(err) {
 		t.Errorf("a note on an App that changed = %v, want the conflict", err)
 	}
 }

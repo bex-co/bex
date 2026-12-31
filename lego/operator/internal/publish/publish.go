@@ -392,6 +392,11 @@ type Observation struct {
 	// ImagesLeft is how many images a succeeded publish left without their
 	// smaller forms, for an ImagesJob to make (imagesLeft).
 	ImagesLeft int
+	// StoredAt is when the pod that stored a succeeded publish finished
+	// (storedAt): the epoch the image pass's start window counts from, as
+	// the static server counts its late-manifest window from the manifest
+	// that pod stored. Zero when no pod that stored it was seen.
+	StoredAt time.Time
 }
 
 // NextLook is how long the reconciler waits before it observes an in-flight
@@ -457,6 +462,7 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		if stored >= 0 {
 			obs.Unpublished = unpublishedFiles(&pods[stored])
 			obs.ImagesLeft = imagesLeft(&pods[stored])
+			obs.StoredAt = storedAt(&pods[stored])
 		}
 		return obs, nil
 	case execution.JobHasCondition(cur, batchv1.JobFailed):
