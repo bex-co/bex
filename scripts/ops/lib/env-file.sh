@@ -18,7 +18,8 @@ bex_env_file_guard() {
   local file="$1" mode
   [ -e "$file" ] || return 0
   # GNU stat first (Linux runners); BSD stat (macOS) when -c is unsupported.
-  mode="$(stat -c '%a' "$file" 2>/dev/null || stat -f '%Lp' "$file" 2>/dev/null)" || {
+  # -L: the mode of the file that is loaded, also when .env is a link to it.
+  mode="$(stat -L -c '%a' "$file" 2>/dev/null || stat -L -f '%Lp' "$file" 2>/dev/null)" || {
     echo "ERROR: cannot read the permissions of $file" >&2
     return 1
   }

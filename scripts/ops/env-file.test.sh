@@ -9,9 +9,11 @@ here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 fails=0
 
-check() { # <label> <mode-or-missing> <want-rc>
-  local label="$1" mode="$2" want="$3" f="$tmp/env-$RANDOM" got err
-  if [ "$mode" != missing ]; then printf 'X=1\n' >"$f"; chmod "$mode" "$f"; fi
+check() { # <label> <mode-or-missing> <want-rc> [link]; with link, .env is a link to a file of that mode
+  local label="$1" mode="$2" want="$3" f file got err
+  f="$(mktemp -d "$tmp/XXXXXX")/env"; file="$f"
+  if [ "${4:-}" = link ]; then file="$f.target"; ln -s "$file" "$f"; fi
+  if [ "$mode" != missing ]; then printf 'X=1\n' >"$file"; chmod "$mode" "$file"; fi
   set +e; err="$(bex_env_file_guard "$f" 2>&1)"; got=$?; set -e
   if [ "$got" -ne "$want" ]; then echo "FAIL: $label — rc $got, want $want" >&2; fails=$((fails + 1)); return; fi
   if [ "$want" -ne 0 ] && ! grep -qF "chmod 600 $f" <<<"$err"; then
@@ -26,6 +28,21 @@ check "0644 (world-readable) refused" 644 1
 check "0640 (group-readable) refused" 640 1
 check "0604 (other-readable only) refused" 604 1
 check "0660 (group-writable) refused" 660 1
+check "a link to a 0600 file passes" 600 0 link
+check "a link to a 0644 file refused" 644 1 link
+# The same through the guard's macOS call, where GNU stat can stand in for BSD's.
+if stat -c '%a' / >/dev/null 2>&1; then
+  stat() { # as BSD's: no -c, and a link's own mode without -L
+    case "$*" in
+      "-L -f %Lp "*) command stat -L -c '%a' "$4" ;;
+      "-f %Lp "*) command stat -c '%a' "$3" ;;
+      *) return 1 ;;
+    esac
+  }
+  check "BSD stat: a link to a 0600 file passes" 600 0 link
+  check "BSD stat: a link to a 0644 file refused" 644 1 link
+  unset -f stat
+fi
 
 # bex_load_env refuses before sourcing and exports what it loads.
 f="$tmp/load.env"; printf 'BEX_LOAD_PROBE=loaded\n' >"$f"; chmod 644 "$f"
