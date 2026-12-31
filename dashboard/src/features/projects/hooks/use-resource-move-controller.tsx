@@ -44,6 +44,8 @@ type PendingModal =
 export interface UseResourceMoveControllerOptions {
   /** Called when the panel should close (e.g. close popover or row menu). */
   onClosePanel?: () => void;
+  /** Called as a move or an ungroup starts. */
+  onStart?: () => void;
   /** Called with the rows that successfully moved or ungrouped (bulk selection deselect). */
   onMoved?: (moved: readonly ResourceRow[]) => void;
 }
@@ -81,6 +83,7 @@ export interface ResourceMoveController {
  */
 export function useResourceMoveController({
   onClosePanel,
+  onStart,
   onMoved,
 }: UseResourceMoveControllerOptions = {}): ResourceMoveController {
   const { t } = useTranslations();
@@ -109,6 +112,7 @@ export function useResourceMoveController({
     ) => {
       if (rows.length === 0) return;
       setMoving(true);
+      onStart?.();
       try {
         const candidates = rows.map((row) => ({
           key: resourceSelectionKey(row),
@@ -151,7 +155,7 @@ export function useResourceMoveController({
         setMoving(false);
       }
     },
-    [moveServices, onMoved, router, t],
+    [moveServices, onMoved, onStart, router, t],
   );
 
   const moveToEnvironment = useCallback(
@@ -185,10 +189,11 @@ export function useResourceMoveController({
     async (project: ProjectRef | undefined, rows: readonly ResourceRow[]) => {
       if (rows.length === 0 || !project?.id) return;
       onClosePanel?.();
+      onStart?.();
       const left = await ungroupResources(project, rows);
       if (left.length > 0) onMoved?.(left);
     },
-    [onClosePanel, onMoved, ungroupResources],
+    [onClosePanel, onMoved, onStart, ungroupResources],
   );
 
   const openCreateProject = useCallback(
@@ -208,9 +213,13 @@ export function useResourceMoveController({
   );
 
   const handleProjectCreated = useCallback(
-    async (details: CreatedProjectDetails, pendingRows: readonly ResourceRow[]) => {
+    async (
+      details: CreatedProjectDetails,
+      pendingRows: readonly ResourceRow[],
+    ) => {
       setModal(null);
       setMoving(true);
+      onStart?.();
       try {
         // Refresh projects and placement so the new project's first environment
         // is discoverable and stays cached even if the follow-up move refuses.
@@ -244,7 +253,7 @@ export function useResourceMoveController({
         setMoving(false);
       }
     },
-    [client, executeMoveInto, ownerId, t],
+    [client, executeMoveInto, onStart, ownerId, t],
   );
 
   const handleEnvironmentCreated = useCallback(

@@ -16,7 +16,7 @@ import {
   type UseDatabaseLifecycleResult,
 } from "@/features/databases/hooks/use-database-lifecycle";
 import { MoveResourceMenu } from "@/features/projects/components/move-resource-menu";
-import { useResourceMoveController } from "@/features/projects/hooks/use-resource-move-controller";
+import { useRowMove } from "@/features/projects/hooks/use-row-move";
 import { toDatabaseRow } from "@/features/projects/hooks/use-grouped-resources";
 import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
@@ -54,9 +54,8 @@ export function DatabaseRowActions({
   // Asked only while the menu is open (w22/135): the Suspend dialog and
   // Resume dispatch through the gate's own fresh check.
   const gate = useLifecycleGate("database", database.id, suspended, menuOpen);
-  const move = useResourceMoveController({
-    onClosePanel: () => setMenuOpen(false),
-  });
+  const row = toDatabaseRow(database);
+  const move = useRowMove(row, () => setMenuOpen(false));
   const [suspendConfirmOpen, setSuspendConfirmOpen] = useState(false);
   const [protectedConfirm, setProtectedConfirm] = useState<{
     action: LifecycleVerb;
@@ -88,6 +87,7 @@ export function DatabaseRowActions({
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
+            {...move.menuButton}
             variant="ghost"
             size="icon-sm"
             disabled={busy}
@@ -103,11 +103,7 @@ export function DatabaseRowActions({
             target={{ kind: "database", id: database.id }}
             disabled={busy}
           />
-          <MoveResourceMenu
-            row={toDatabaseRow(database)}
-            disabled={busy}
-            controller={move}
-          />
+          <MoveResourceMenu row={row} disabled={busy} controller={move} />
           <GenerateBlueprintMenuItem
             disabled={busy}
             handed={{

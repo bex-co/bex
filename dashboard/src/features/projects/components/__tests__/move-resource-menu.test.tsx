@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   DropdownMenu,
@@ -7,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
 import { MoveResourceMenu } from "@/features/projects/components/move-resource-menu";
+import { useRowMove } from "@/features/projects/hooks/use-row-move";
 import { MoveDisabledContext } from "@/features/projects/lib/move-disabled";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
@@ -62,6 +64,19 @@ vi.mock("@/features/environments/hooks/use-move-services", () => ({
 }));
 vi.mock("@/features/projects/hooks/use-ungroup-resources", () => ({
   useUngroupResources: () => ({ ungroup: writes.ungroup, ungrouping: false }),
+}));
+vi.mock("@/features/projects/hooks/use-create-project", () => ({
+  useCreateProject: () => ({ create: async () => "billing", busy: false }),
+}));
+vi.mock("@/features/environments/hooks/use-create-environment", () => ({
+  useCreateEnvironment: () => ({ create: async () => "first", busy: false }),
+}));
+const readPlacement = vi.hoisted(() => vi.fn());
+vi.mock("@/features/environments/lib/workspace-placement", async (orig) => ({
+  ...(await orig<
+    typeof import("@/features/environments/lib/workspace-placement")
+  >()),
+  readPlacement,
 }));
 const read = vi.hoisted(() => ({
   placement: null as WorkspacePlacement | null,
@@ -471,5 +486,105 @@ describe("the row menu's Move and who may move (w3/m281)", () => {
     expect(item).toHaveAttribute("aria-disabled", "true");
     item.focus();
     expect(await screen.findByRole("tooltip")).toHaveTextContent(CREATE_REASON);
+  });
+});
+
+describe("the row menu's Move through a dialog, by keyboard (w3-routine/352)", () => {
+  /** A row's menu, whose button is off while a move runs. */
+  function RowMenu({ row }: { row: ResourceRow }) {
+    const [open, setOpen] = useState(false);
+    const move = useRowMove(row, () => setOpen(false));
+    return (
+      <>
+        <DropdownMenu open={open} onOpenChange={setOpen}>
+          <DropdownMenuTrigger {...move.menuButton} disabled={move.busy}>
+            Actions
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <MoveResourceMenu row={row} controller={move} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {move.modals}
+      </>
+    );
+  }
+
+  const actions = () => screen.getByRole("button", { name: "Actions" });
+
+  /** Opens the panel by keyboard and presses each control named in it. */
+  async function pressInPanel(user: User, names: (string | RegExp)[]) {
+    act(() => actions().focus());
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.getByRole("menuitem", { name: "Move" })).toHaveFocus(),
+    );
+    await user.keyboard("{Enter}");
+    const panel = await screen.findByRole("dialog", { name: "Move" });
+    for (const name of names) {
+      act(() => within(panel).getByRole("button", { name }).focus());
+      await user.keyboard("{Enter}");
+    }
+  }
+
+  /** Makes a new project, or an environment in the one named, for the row. */
+  async function create(user: User, path: string[]) {
+    await pressInPanel(user, path);
+    await waitFor(() => expect(screen.getByLabelText("Name")).toHaveFocus());
+    await user.keyboard("Billing{Enter}");
+  }
+
+  it.each([
+    { made: "project", path: ["Create new project"] },
+    { made: "environment", path: ["empty", "Create new environment"] },
+  ])("is on the row's button once a new $made has it", async ({ path }) => {
+    readPlacement.mockResolvedValue({
+      projects: [project("billing")],
+      environments: [environment("first", "billing")],
+    });
+    const user = userEvent.setup();
+    render(<RowMenu row={web} />);
+    await create(user, path);
+    await waitFor(() =>
+      expect(writes.move).toHaveBeenCalledExactlyOnceWith(
+        "first",
+        [{ key: "service:web", row: web }],
+        "created",
+      ),
+    );
+    await waitFor(() => expect(actions()).toHaveFocus());
+  });
+
+  it("is on the row's button when the new project cannot be read", async () => {
+    readPlacement.mockRejectedValue(new Error("down"));
+    const user = userEvent.setup();
+    render(<RowMenu row={web} />);
+    await create(user, ["Create new project"]);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(writes.move).not.toHaveBeenCalled();
+    await waitFor(() => expect(actions()).toHaveFocus());
+  });
+
+  it("is on the row's button after the Build Source warning, either way", async () => {
+    const user = userEvent.setup();
+    render(<RowMenu row={{ ...web, buildSourceId: "bds-1" }} />);
+    await pressInPanel(user, ["tools", /vault/, "Move service"]);
+    const warning = await screen.findByRole("alertdialog");
+    await waitFor(() =>
+      expect(
+        within(warning).getByRole("button", { name: "Cancel" }),
+      ).toHaveFocus(),
+    );
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(actions()).toHaveFocus());
+    expect(writes.move).not.toHaveBeenCalled();
+
+    await pressInPanel(user, ["tools", /vault/, "Move service"]);
+    const again = await screen.findByRole("alertdialog");
+    act(() =>
+      within(again).getByRole("button", { name: "Move service" }).focus(),
+    );
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(writes.move).toHaveBeenCalledOnce());
+    await waitFor(() => expect(actions()).toHaveFocus());
   });
 });

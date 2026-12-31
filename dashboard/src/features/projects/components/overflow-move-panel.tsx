@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   Check,
   ChevronLeft,
@@ -13,6 +13,12 @@ import {
 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { Separator } from "@/common/components/ui/separator";
+import {
+  dialogOf,
+  firstControl,
+  tabStops,
+  useFocusNext,
+} from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -38,8 +44,7 @@ import {
 type ProjectRef = Pick<ProjectView, "id" | "name">;
 
 type MoveStep =
-  | { kind: "projects" }
-  | { kind: "environments"; projectId: string };
+  { kind: "projects" } | { kind: "environments"; projectId: string };
 
 type MoveSelection =
   | { kind: "workspace" }
@@ -99,6 +104,9 @@ const DISABLED_ITEM_CLASS =
  *   protected lock icon and non-Admin permission tooltips.
  * - Footer: `Close` and `Move service` / `Move N services`, disabled until a
  *   target is explicitly selected.
+ *
+ * Its rows are buttons in a dialog in both places, as on Render, not items of
+ * the row's menu, so it has its own keys (`moveFocus`, w3-routine/352).
  */
 export function OverflowMovePanel(props: OverflowMovePanelProps) {
   if (props.placementState) {
@@ -139,6 +147,31 @@ function OverflowMovePanelBody({
 
   const [step, setStep] = useState<MoveStep>({ kind: "projects" });
   const [selection, setSelection] = useState<MoveSelection | null>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const focusNext = useFocusNext();
+
+  // Opened by keyboard from a row's menu, the dialog around the panel has the
+  // focus, and its first row takes it once the projects are read. A press by
+  // mouse beside the rows focuses the dialog too, and moves nothing.
+  useEffect(() => {
+    const dialog = rowsRef.current && dialogOf(rowsRef.current);
+    if (!dialog) return;
+    let pressed = false;
+    const onPointer = ({ type }: Event) => {
+      pressed = type === "pointerdown";
+    };
+    const onFocus = () => {
+      if (!pressed) focusNext(() => firstControl(rowsRef.current));
+    };
+    dialog.addEventListener("pointerdown", onPointer, true);
+    dialog.addEventListener("pointerup", onPointer, true);
+    dialog.addEventListener("focus", onFocus);
+    return () => {
+      dialog.removeEventListener("pointerdown", onPointer, true);
+      dialog.removeEventListener("pointerup", onPointer, true);
+      dialog.removeEventListener("focus", onFocus);
+    };
+  }, [focusNext]);
 
   const resolvedProjectLimit =
     projectLimitProp !== undefined
@@ -168,6 +201,24 @@ function OverflowMovePanelBody({
   const workspaceLabel =
     currentWorkspace?.name?.trim() || t("projects.moveMenuNoProject");
 
+  function showStep(next: MoveStep) {
+    setSelection(null);
+    setStep(next);
+    focusNext(() => firstControl(rowsRef.current));
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "ArrowLeft" && activeProject) {
+      showStep({ kind: "projects" });
+    } else if (!moveFocus(event)) {
+      return;
+    }
+    event.preventDefault();
+    // The row's menu would hold Tab, and close the panel on Left.
+    event.stopPropagation();
+  }
+
   async function handleConfirmMove() {
     if (!selection || busy) return;
     if (selection.kind === "workspace") {
@@ -178,11 +229,13 @@ function OverflowMovePanelBody({
   }
 
   return (
+    // eslint-disable-next-line jsx-a11y-x/no-static-element-interactions -- the panel only moves focus between its own buttons; each of them is the control
     <div
       data-slot="overflow-move-panel"
       className="flex w-[min(18rem,calc(100vw-2rem))] max-w-full flex-col overflow-hidden"
+      onKeyDown={handleKeyDown}
     >
-      <div className="max-h-64 overflow-y-auto p-1">
+      <div ref={rowsRef} className="max-h-64 overflow-y-auto p-1">
         {placement === null ? (
           error ? (
             <div className="space-y-2 p-2 text-sm">
@@ -217,10 +270,7 @@ function OverflowMovePanelBody({
             environmentLimit={resolvedEnvLimit}
             selection={selection}
             protectedPlacement={protectedPlacement}
-            onBack={() => {
-              setSelection(null);
-              setStep({ kind: "projects" });
-            }}
+            onBack={() => showStep({ kind: "projects" })}
             onSelectEnvironment={(environment) =>
               setSelection({
                 kind: "environment",
@@ -239,10 +289,9 @@ function OverflowMovePanelBody({
             projectLimit={resolvedProjectLimit}
             selection={selection}
             onSelectWorkspace={() => setSelection({ kind: "workspace" })}
-            onOpenProject={(projectId) => {
-              setSelection(null);
-              setStep({ kind: "environments", projectId });
-            }}
+            onOpenProject={(projectId) =>
+              showStep({ kind: "environments", projectId })
+            }
             onCreateProject={onCreateProject}
             onClose={onClose}
           />
@@ -312,7 +361,10 @@ function ProjectsStep({
             )}
             onClick={onSelectWorkspace}
           >
-            <Users className="size-4 text-muted-foreground" aria-hidden="true" />
+            <Users
+              className="size-4 text-muted-foreground"
+              aria-hidden="true"
+            />
             <span className="truncate" title={workspaceLabel}>
               {workspaceLabel}
             </span>
@@ -402,22 +454,9 @@ function EnvironmentsStep({
   const environmentCapped =
     environmentLimit !== null && allProjectEnvs.length >= environmentLimit;
 
-  function handleStepBackKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      event.stopPropagation();
-      onBack();
-    }
-  }
-
   return (
     <div className="space-y-0.5">
-      <button
-        type="button"
-        className={ITEM_CLASS}
-        onClick={onBack}
-        onKeyDown={handleStepBackKeyDown}
-      >
+      <button type="button" className={ITEM_CLASS} onClick={onBack}>
         <ChevronLeft
           className="size-4 text-muted-foreground"
           aria-hidden="true"
@@ -445,7 +484,6 @@ function EnvironmentsStep({
           type="button"
           className={ITEM_CLASS}
           onClick={onCreateEnvironment}
-          onKeyDown={handleStepBackKeyDown}
         >
           <Plus className="size-4 text-muted-foreground" aria-hidden="true" />
           <span className="truncate">{t("projects.createNewEnvironment")}</span>
@@ -501,7 +539,6 @@ function EnvironmentsStep({
                 aria-disabled="true"
                 className={DISABLED_ITEM_CLASS}
                 onClick={(event) => event.preventDefault()}
-                onKeyDown={handleStepBackKeyDown}
               >
                 {content}
               </button>
@@ -519,7 +556,6 @@ function EnvironmentsStep({
               selected && "bg-accent text-accent-foreground",
             )}
             onClick={() => onSelectEnvironment(environment)}
-            onKeyDown={handleStepBackKeyDown}
           >
             {content}
           </button>
@@ -562,6 +598,27 @@ function PlanLimitUpsellRow({
       </p>
     </div>
   );
+}
+
+/**
+ * Moves the focus between the panel's controls, and says whether the key did.
+ * Up, Down, Home and End stop at the ends, as in the menu beside it. Tab goes
+ * around, as in a popover: the menu's own Tab goes nowhere.
+ */
+function moveFocus(event: KeyboardEvent<HTMLDivElement>): boolean {
+  const controls = tabStops(event.currentTarget);
+  const last = controls.length - 1;
+  const at = controls.findIndex((control) => control === event.target);
+  const to = {
+    ArrowDown: Math.min(at + 1, last),
+    ArrowUp: Math.max(at - 1, 0),
+    Home: 0,
+    End: last,
+    Tab: (at + (event.shiftKey ? last : 1)) % controls.length,
+  }[event.key];
+  if (to === undefined) return false;
+  controls[to]?.focus();
+  return true;
 }
 
 /**

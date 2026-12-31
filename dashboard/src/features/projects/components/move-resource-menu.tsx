@@ -14,9 +14,9 @@ import { useWorkspacePlacement } from "@/features/environments/hooks/use-workspa
 import { rowEnvironment } from "@/features/environments/lib/move-candidates";
 import { OverflowMovePanel } from "@/features/projects/components/overflow-move-panel";
 import {
-  useResourceMoveController,
-  type ResourceMoveController,
-} from "@/features/projects/hooks/use-resource-move-controller";
+  useRowMove,
+  type RowMove,
+} from "@/features/projects/hooks/use-row-move";
 import { useMoveDisabled } from "@/features/projects/lib/move-disabled";
 import type { ResourceRow } from "@/features/projects/types";
 
@@ -29,7 +29,7 @@ export interface MoveResourceMenuProps {
    * Environment / Build Source confirmation modals stay mounted outside the
    * row menu after the dropdown closes.
    */
-  controller?: ResourceMoveController;
+  controller?: RowMove;
 }
 
 /**
@@ -50,7 +50,7 @@ export function MoveResourceMenu(props: MoveResourceMenuProps) {
 function MoveSubmenuStandalone(
   props: Omit<MoveResourceMenuProps, "controller">,
 ) {
-  const controller = useResourceMoveController();
+  const controller = useRowMove(props.row);
   return (
     <>
       <MoveSubmenu {...props} controller={controller} />
@@ -67,7 +67,7 @@ function MoveSubmenu({
   disabled,
   controller,
 }: Omit<MoveResourceMenuProps, "controller"> & {
-  controller: ResourceMoveController;
+  controller: RowMove;
 }) {
   const { t } = useTranslations();
   const { placement } = useWorkspacePlacement("cache-first");
@@ -103,12 +103,22 @@ function MoveSubmenu({
 
   return (
     <DropdownMenuSub open={subOpen} onOpenChange={setSubOpen}>
-      <DropdownMenuSubTrigger disabled={disabled || controller.busy}>
+      <DropdownMenuSubTrigger
+        aria-haspopup="dialog"
+        disabled={disabled || controller.busy}
+      >
         <FolderInput />
         {t("projects.moveToProject")}
       </DropdownMenuSubTrigger>
       <DropdownMenuPortal>
-        <DropdownMenuSubContent className={SUB_CONTENT_CLASS}>
+        {/* A dialog, as the popover of the selection toolbar's Move is: the
+            panel's buttons are no menu items (w3-routine/352). */}
+        <DropdownMenuSubContent
+          role="dialog"
+          aria-orientation={undefined}
+          className={SUB_CONTENT_CLASS}
+          onClickCapture={controller.onPress}
+        >
           {subOpen ? (
             <OverflowMovePanel
               rows={[row]}

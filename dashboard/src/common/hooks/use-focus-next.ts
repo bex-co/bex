@@ -121,6 +121,11 @@ function controlsIn(root: ParentNode): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(CONTROLS)];
 }
 
+/** The controls in `root` that Tab stops at, in its order. */
+export function tabStops(root: ParentNode): HTMLElement[] {
+  return controlsIn(root).filter(isTabStop);
+}
+
 /** The first control in `root` that Tab stops at. */
 export function firstControl(
   root: ParentNode | null | undefined,

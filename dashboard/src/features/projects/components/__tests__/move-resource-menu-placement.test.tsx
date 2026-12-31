@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApolloProvider } from "@apollo/client/react";
 import {
@@ -48,9 +48,8 @@ vi.mock("@/features/workspaces/context/hooks", async () => {
   return mockWorkspaceContext();
 });
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } = await import(
-    "@/test/mocks/resource-actions"
-  );
+  const { mockAllowedResourceActions } =
+    await import("@/test/mocks/resource-actions");
   return mockAllowedResourceActions();
 });
 vi.mock("@/features/environments/components/environment-menu", () => ({
@@ -58,15 +57,12 @@ vi.mock("@/features/environments/components/environment-menu", () => ({
 }));
 // Each row is its name and the kind's real row menu.
 vi.mock("@/features/projects/components/resource-table", async () => {
-  const { ServiceRowActions } = await import(
-    "@/features/services/components/service-row-actions"
-  );
-  const { DatabaseRowActions } = await import(
-    "@/features/databases/components/database-row-actions"
-  );
-  const { KeyValueRowActions } = await import(
-    "@/features/keyvalue/components/key-value-row-actions"
-  );
+  const { ServiceRowActions } =
+    await import("@/features/services/components/service-row-actions");
+  const { DatabaseRowActions } =
+    await import("@/features/databases/components/database-row-actions");
+  const { KeyValueRowActions } =
+    await import("@/features/keyvalue/components/key-value-row-actions");
   const actions = (row: ResourceRow) => {
     if (row.service) {
       return (
@@ -143,7 +139,9 @@ function Overview() {
   );
 }
 
-async function renderPages() {
+/** The Overview and two projects' pages at once, or the Overview alone, which
+ *  a row that moves into a project leaves. */
+async function renderPages({ overviewOnly = false } = {}) {
   const client = server.client();
   const panel = (projectId: string) => (
     <EnvironmentsPanel
@@ -161,8 +159,8 @@ async function renderPages() {
       component: () => (
         <>
           <Overview />
-          {panel("shop")}
-          {panel("tools")}
+          {overviewOnly ? null : panel("shop")}
+          {overviewOnly ? null : panel("tools")}
         </>
       ),
     }),
@@ -173,8 +171,10 @@ async function renderPages() {
       <RouterProvider router={router} />
     </ApolloProvider>,
   );
-  await screen.findByRole("region", { name: "staging" });
-  await screen.findByRole("region", { name: "ops" });
+  if (!overviewOnly) {
+    await screen.findByRole("region", { name: "staging" });
+    await screen.findByRole("region", { name: "ops" });
+  }
   await waitFor(() => expect(rows("Overview")).toHaveLength(3));
 }
 
@@ -236,6 +236,33 @@ async function openMovePanel(user: User, where: string, id: string) {
   return document.querySelector<HTMLElement>(
     '[data-slot="overflow-move-panel"]',
   )!;
+}
+
+/** A row's Actions button in `where`. */
+const actionsButton = (where: string, id: string) =>
+  within(screen.getByRole("region", { name: where })).getByRole("button", {
+    name: `Actions for ${id}`,
+  });
+
+/** Presses a key, and waits for the focus to be on the control named. */
+async function pressTo(
+  user: User,
+  keys: string,
+  role: string,
+  name: string | RegExp,
+) {
+  await user.keyboard(keys);
+  await waitFor(() => expect(screen.getByRole(role, { name })).toHaveFocus());
+}
+
+/** Opens a row's Move panel by keyboard, from its Actions button on. */
+async function openByKeyboard(user: User, where: string, id: string) {
+  act(() => actionsButton(where, id).focus());
+  await pressTo(user, "{Enter}", "menuitem", "Metrics");
+  await pressTo(user, "{ArrowDown}", "menuitem", "Settings");
+  await pressTo(user, "{ArrowDown}", "menuitem", "Move");
+  await user.keyboard("{Enter}");
+  return screen.findByRole("dialog", { name: "Move" });
 }
 
 /** The text of a success toast, which holds links. */
@@ -421,5 +448,180 @@ describe("a row's Move that does not go through", () => {
     expect(toast.success).not.toHaveBeenCalled();
     expect(rows("staging")).toContain("api");
     expect(server.environments.staging.serviceIds).toContain("api");
+  });
+});
+
+describe("a row's Move by keyboard (w3-routine/352)", () => {
+  it.each([
+    { kind: "service", id: "api" },
+    { kind: "database", id: "shop-db" },
+    { kind: "keyvalue", id: "shop-kv" },
+  ] as const)(
+    "moves a $kind from its row's menu, and lands on its button in its new place",
+    async ({ kind, id }) => {
+      const user = setupUser();
+      await renderPages();
+      await openByKeyboard(user, "staging", id);
+
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Test" })).toHaveFocus(),
+      );
+      await pressTo(user, "{ArrowDown}", "button", "Create new project");
+      await pressTo(user, "{ArrowDown}", "button", "shop");
+      await pressTo(user, "{ArrowDown}", "button", "tools");
+      // Its environments open on the way back, a row of the same name.
+      await pressTo(user, "{Enter}", "button", "tools");
+      await pressTo(user, "{ArrowDown}", "link", "Upgrade");
+      await pressTo(user, "{ArrowDown}", "button", "ops");
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("button", { name: "ops" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(server.writes()).toEqual([]);
+      await pressTo(user, "{End}", "button", "Move service");
+      await user.keyboard("{Enter}");
+
+      await waitFor(() => expect(rows("staging")).not.toContain(id));
+      expect(server.environments.ops[FIELD[kind]]).toContain(id);
+      await waitFor(() => expect(actionsButton("ops", id)).toHaveFocus());
+    },
+  );
+
+  it("goes back by its row and by Left, and Escape closes it all", async () => {
+    const user = setupUser();
+    await renderPages();
+    const panel = await openByKeyboard(user, "staging", "api");
+    const button = (name: string) =>
+      within(panel).getByRole("button", { name });
+
+    // Tab goes around, over Move service while it is off.
+    await waitFor(() => expect(button("Test")).toHaveFocus());
+    await pressTo(user, "{Shift>}{Tab}{/Shift}", "button", "Close");
+    await pressTo(user, "{Tab}", "button", "Test");
+    await pressTo(user, "{ArrowUp}", "button", "Test");
+
+    act(() => button("shop").focus());
+    await user.keyboard("{Enter}");
+    expect(within(panel).getByText("Environments")).toBeInTheDocument();
+    expect(button("shop")).toHaveFocus();
+    await pressTo(user, "{Enter}", "button", "Test");
+    expect(within(panel).getByText("Projects")).toBeInTheDocument();
+
+    act(() => button("shop").focus());
+    await user.keyboard("{Enter}");
+    // From any of its controls, a chosen environment included.
+    act(() => button("production").focus());
+    await user.keyboard("{Enter}");
+    await pressTo(user, "{End}", "button", "Move service");
+    await pressTo(user, "{ArrowLeft}", "button", "Test");
+    expect(within(panel).getByText("Projects")).toBeInTheDocument();
+    expect(button("Move service")).toBeDisabled();
+
+    // From the projects, Left closes the panel, as it does a submenu.
+    await pressTo(user, "{ArrowLeft}", "menuitem", "Move");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Test" })).toHaveFocus(),
+    );
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(actionsButton("staging", "api")).toHaveFocus());
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(server.writes()).toEqual([]);
+  });
+
+  it("reaches an environment that is off, and reads why", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "DEVELOPER", canManage: false }),
+    );
+    const user = setupUser();
+    await renderPages();
+    const panel = await openByKeyboard(user, "staging", "api");
+    act(() => within(panel).getByRole("button", { name: "tools" }).focus());
+    await user.keyboard("{Enter}");
+    await pressTo(user, "{End}{ArrowUp}", "button", /vault/);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Only an admin can create resources in a protected environment or move them into or out of it.",
+    );
+    await user.keyboard("{Enter}");
+    expect(
+      within(panel).getByRole("button", { name: "Move service" }),
+    ).toBeDisabled();
+    expect(server.writes()).toEqual([]);
+  });
+
+  /** Chooses where a row goes, and presses Move service. */
+  async function moveByKeyboard(user: User, where: string, path: string[]) {
+    const [id, project, environment] = path;
+    const panel = await openByKeyboard(user, where, id);
+    for (const name of [project, environment]) {
+      act(() => within(panel).getByRole("button", { name }).focus());
+      await user.keyboard("{Enter}");
+    }
+    await pressTo(user, "{End}", "button", "Move service");
+    await user.keyboard("{Enter}");
+  }
+
+  it("waits for the projects, then goes to the first row", async () => {
+    server.hold.add("EnvGroupScopeIndex");
+    const user = setupUser();
+    await renderPages({ overviewOnly: true });
+    const panel = await openByKeyboard(user, "Overview", "loose");
+    await waitFor(() => expect(panel).toHaveFocus());
+    expect(within(panel).getByRole("status")).toBeInTheDocument();
+    server.release("EnvGroupScopeIndex");
+    await waitFor(() =>
+      expect(
+        within(panel).getByRole("button", { name: "Create new project" }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it("goes on to the control after a row that has left the page", async () => {
+    const user = setupUser();
+    await renderPages({ overviewOnly: true });
+    await moveByKeyboard(user, "Overview", ["loose", "shop", "production"]);
+    await waitFor(() => expect(rows("Overview")).not.toContain("loose"));
+    await waitFor(() =>
+      expect(actionsButton("Overview", "loose-db")).toHaveFocus(),
+    );
+  });
+
+  it("comes back to the row's button when the move is refused", async () => {
+    server.intercept = (op) =>
+      op === "SetEnvironmentServices"
+        ? { error: codedGraphQLError("ENVIRONMENT_BUSY", {}, "busy") }
+        : undefined;
+    const user = setupUser();
+    await renderPages();
+    await moveByKeyboard(user, "staging", ["api", "tools", "ops"]);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    await waitFor(() => expect(actionsButton("staging", "api")).toHaveFocus());
+  });
+
+  it("stays where the person has gone while the move ran", async () => {
+    server.hold.add("SetEnvironmentServices");
+    const user = setupUser();
+    await renderPages();
+    await moveByKeyboard(user, "staging", ["api", "tools", "ops"]);
+    await waitFor(() =>
+      expect(server.waiting("SetEnvironmentServices")).toBe(1),
+    );
+    const elsewhere = actionsButton("production", "web");
+    act(() => elsewhere.focus());
+    server.release("SetEnvironmentServices");
+    await waitFor(() => expect(rows("staging")).not.toContain("api"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledOnce());
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it("leaves the focus alone after a move by mouse", async () => {
+    const user = setupUser();
+    await renderPages();
+    await moveRow(user, "staging", "api", ["Move", "tools", "ops"]);
+    await waitFor(() => expect(rows("staging")).not.toContain("api"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledOnce());
+    expect(document.body).toHaveFocus();
   });
 });

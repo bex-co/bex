@@ -273,19 +273,16 @@ describe("OverflowMovePanel two-step flow and plan caps (w2/m814)", () => {
     const prod = screen.getByRole("button", { name: /Production/ });
     expect(prod).toBeInTheDocument();
 
-    // ArrowLeft steps back to Projects.
+    // ArrowLeft steps back to Projects, and keeps the keyboard in the panel.
     prod.focus();
     await user.keyboard("{ArrowLeft}");
     expect(screen.getByText("Projects")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Acme" })).toHaveFocus();
   });
 
   it("disables Create new project with Render's limit copy and Upgrade link when at project cap", () => {
     render(
-      <ControllerHarness
-        rows={[web]}
-        placement={placement}
-        projectLimit={2}
-      />,
+      <ControllerHarness rows={[web]} placement={placement} projectLimit={2} />,
     );
     expect(
       screen.getByRole("button", { name: "Project limit reached" }),

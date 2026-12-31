@@ -16,7 +16,7 @@ import {
 } from "@/features/keyvalue/hooks/use-key-value-lifecycle";
 import type { KeyValueView } from "@/features/keyvalue/types";
 import { MoveResourceMenu } from "@/features/projects/components/move-resource-menu";
-import { useResourceMoveController } from "@/features/projects/hooks/use-resource-move-controller";
+import { useRowMove } from "@/features/projects/hooks/use-row-move";
 import { toKeyValueRow } from "@/features/projects/hooks/use-grouped-resources";
 import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
@@ -55,9 +55,8 @@ export function KeyValueRowActions({
     keyValue.suspended,
     menuOpen,
   );
-  const move = useResourceMoveController({
-    onClosePanel: () => setMenuOpen(false),
-  });
+  const row = toKeyValueRow(keyValue);
+  const move = useRowMove(row, () => setMenuOpen(false));
   const [suspendConfirmOpen, setSuspendConfirmOpen] = useState(false);
   const [protectedConfirm, setProtectedConfirm] = useState<{
     action: LifecycleVerb;
@@ -88,6 +87,7 @@ export function KeyValueRowActions({
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
+            {...move.menuButton}
             variant="ghost"
             size="icon-sm"
             disabled={busy}
@@ -103,11 +103,7 @@ export function KeyValueRowActions({
             target={{ kind: "keyvalue", id: keyValue.id }}
             disabled={busy}
           />
-          <MoveResourceMenu
-            row={toKeyValueRow(keyValue)}
-            disabled={busy}
-            controller={move}
-          />
+          <MoveResourceMenu row={row} disabled={busy} controller={move} />
           <GenerateBlueprintMenuItem
             disabled={busy}
             handed={{
