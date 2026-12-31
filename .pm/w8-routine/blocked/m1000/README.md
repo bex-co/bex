@@ -1,6 +1,6 @@
 # w8-routine · m1000 — A Blueprint with a Free background worker creates the file's other resources and fails at the worker, as on Render
 
-**Worker:** worker8 **Goal:** a `render.yaml` whose new worker says `plan: free` plans and applies on bex; its other resources are created, and the sync fails at the worker and names the refusal. **Status:** todo (t001–t005, t007 and t008 done)
+**Worker:** worker8 **Goal:** a `render.yaml` whose new worker says `plan: free` plans and applies on bex; its other resources are created, and the sync fails at the worker and names the refusal. **Status:** blocked (t001–t005, t007 and t008 done in `8f3f6ddb20`; t006's production walk and t009 wait for the pin to carry it)
 
 ## Tasks (in order)
 
@@ -27,7 +27,7 @@ Total: **9 tasks, about 6h40m**.
 
 ## Evidence from Render
 
-Read 2026-12-31 with `GET` requests alone, every Render deployment record of the four repositories, oldest included. [ADR049](../../../docs/ADR049-render-yaml-parity.md#four-shapes-renders-schema-refuses-and-its-server-syncs-w8-routinem998-2026-12-31) says how to read them. Each row is that repository's first Render record of any kind, at a commit whose file has a new worker on `plan: free`.
+Read 2026-12-31 with `GET` requests alone, every Render deployment record of the four repositories, oldest included. [ADR049](../../../../docs/ADR049-render-yaml-parity.md#four-shapes-renders-schema-refuses-and-its-server-syncs-w8-routinem998-2026-12-31) says how to read them. Each row is that repository's first Render record of any kind, at a commit whose file has a new worker on `plan: free`.
 
 | Repository and commit | Other resources in the file | What Render deployed there | The worker |
 | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ Read 2026-12-31 with `GET` requests alone, every Render deployment record of the
 
 **What they do not prove: that Render creates everything else.** In the second row it did not. The service left out is the one that references another service of the same sync, and it came as soon as the worker was gone. Two other explanations fail:
 
-- Render waiting for the referenced service, whose first build failed at 17:19:14Z: `pramod213/pramod-portfolio@a37f7ada` ([w8-routine/m998](../blocked/m998/README.md#evidence-from-render)) has two services that reference each other's `host`, and Render deployed them a second apart, twice.
+- Render waiting for the referenced service, whose first build failed at 17:19:14Z: `pramod213/pramod-portfolio@a37f7ada` ([w8-routine/m998](../m998/README.md#evidence-from-render)) has two services that reference each other's `host`, and Render deployed them a second apart, twice.
 - A fault in the entry itself: the next commit left it as it was.
 
 **The rule bex takes, which fits all four files:** the sync writes every service that references no service still to be created, the worker's own create fails among them, and the sync ends there. The part about what comes after rests on one repository.
@@ -56,17 +56,17 @@ Read 2026-12-31 with `GET` requests alone, every Render deployment record of the
 - a new private service on Free. Its plan has the same enum in Render's published schema (`serverPlan`, which lists `free`), so the file check cannot tell the two apart;
 - an existing paid worker whose entry turns to Free.
 
-A cron job stays refused with the whole file: its enum (`cronPlan`) has no `free` ([w8-routine/048](../done/048.md)).
+A cron job stays refused with the whole file: its enum (`cronPlan`) has no `free` ([w8-routine/048](../../done/048.md)).
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/600](../done/600.md) on 2026-12-31 by `/loopx w8-routine`, itself a follow-up from routine `cli-qa`, sweep `d31a`.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); a `render.yaml` that works on Render works on bex.
+- **Source:** promoted from [w8-routine/600](../../done/600.md) on 2026-12-31 by `/loopx w8-routine`, itself a follow-up from routine `cli-qa`, sweep `d31a`.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); a `render.yaml` that works on Render works on bex.
 - **Expected outcome:** a customer whose file holds one Free worker gets the rest of the application and a sync that says what to change, where bex creates nothing today.
 - **Why now:** w8-routine/m998 took the four other shapes these records answer, and this whole-file refusal is what is left of what they show.
 - **Severity:** minor. The refusal names its cause and its line, and one edit gets past it.
 - **Render parity is included**, because every surface that validates, plans or applies a Blueprint changes.
-- **Not in this milestone:** the dashboard showing a plan's warnings ([w8-routine/601](../601.md)), and a database's deployment on GitHub ([w8-routine/602](../602.md)).
+- **Not in this milestone:** the dashboard showing a plan's warnings ([w8-routine/601](../../601.md)), and a database's deployment on GitHub ([w8-routine/602](../../602.md)).
 
 ## Findings from triage (2026-12-31, `7e423a1a29`)
 

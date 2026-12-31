@@ -605,7 +605,7 @@ A deployment of one lone service proves nothing about the file: a service keeps 
 
 Render sells no Free background worker, but its sync does not refuse a file that declares one. It creates the file's other resources and fails at the worker. bex refused the whole file until then.
 
-**What the records show.** Four public repositories have Render deployment records at a commit whose file has a new worker on `plan: free` ([w8-routine/m1000](../.pm/w8-routine/m1000/README.md#evidence-from-render) names them). None has a record of the worker.
+**What the records show.** Four public repositories have Render deployment records at a commit whose file has a new worker on `plan: free` ([w8-routine/m1000](../.pm/w8-routine/blocked/m1000/README.md#evidence-from-render) names them). None has a record of the worker.
 
 - At two of them Render created a database, which only a Blueprint ties to a repository, and those are the first Render records of either repository. So the sync had started to apply the file.
 - At a third, a push that changed only the worker's plan deployed the worker five seconds later. So a Blueprint applied with the worker on Free was already attached.
