@@ -26,6 +26,7 @@ import (
 // entrypoints trust them (w8/402), in both spellings.
 func forgedForwarded() http.Header {
 	return http.Header{
+		"Forwarded":                        {"for=203.0.113.7;host=proxy.example;proto=http"},
 		"X-Forwarded-For":                  {"203.0.113.7"},
 		"X-Forwarded-Proto":                {"gopher"},
 		"X-Forwarded-Host":                 {"evil.example"},
@@ -45,9 +46,10 @@ func forgedForwarded() http.Header {
 	}
 }
 
-// w8/402: X-Forwarded-For passes as the caller sent it (Traefik's proxy then
-// appends the client), and every other forwarded header reaches the app as
-// Traefik set it for an untrusted caller, whatever the caller sent.
+// w8/402: Forwarded passes as the caller sent it, as on Render, and so does
+// X-Forwarded-For (Traefik's proxy then appends the client). Every other
+// forwarded header reaches the app as Traefik set it for an untrusted caller,
+// whatever the caller sent.
 func TestForwardedHeaders(t *testing.T) {
 	websocket := http.Header{"Connection": {"keep-alive, Upgrade"}, "Upgrade": {"websocket"}}
 	for _, tc := range []struct {
@@ -56,6 +58,7 @@ func TestForwardedHeaders(t *testing.T) {
 		want                  map[string]string // "" = absent
 	}{
 		{"forged over HTTPS", "https://web.onbex.co/", "", "198.51.100.20:51234", forgedForwarded(), map[string]string{
+			"Forwarded":       "for=203.0.113.7;host=proxy.example;proto=http",
 			"X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "web.onbex.co",
 			"X-Forwarded-Port": "443", "X-Forwarded-Server": "traefik-pod", "X-Real-Ip": "198.51.100.20",
 			"X-Forwarded-Uri": "", "X-Forwarded-Method": "", "X-Forwarded-Prefix": "",
@@ -66,7 +69,7 @@ func TestForwardedHeaders(t *testing.T) {
 			"X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "http", "X-Forwarded-Port": "80", "X-Real-Ip": "198.51.100.20",
 		}},
 		{"none sent", "https://web.onbex.co/", "", "198.51.100.20:51234", http.Header{}, map[string]string{
-			"X-Forwarded-For": "", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "web.onbex.co",
+			"Forwarded": "", "X-Forwarded-For": "", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "web.onbex.co",
 			"X-Forwarded-Port": "443", "X-Real-Ip": "198.51.100.20",
 		}},
 		{"a Host with a port", "https://web.onbex.co:8443/", "", "198.51.100.20:51234", forgedForwarded(), map[string]string{

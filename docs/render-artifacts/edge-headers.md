@@ -116,6 +116,21 @@ Render drops every copy when a deploy goes live ([static sites](https://render.c
 | `CDN-Loop: cloudflare; loops=16` (or 17–20) | the `403` `error code: 1000` |
 | two `CDN-Loop` lines, `a` and `b` | the app read `a, cloudflare; loops=1`; whether Cloudflare or the echo dropped `b` is not known |
 
+### A caller's `Forwarded`
+
+**Captured:** 2026-12-31 01:08 UTC and the minutes after, on `httpbin.onrender.com/headers`, over HTTP/1.1 and HTTP/2, each request sent twice beside one without the field.
+
+| Sent by the caller | What the app received |
+| --- | --- |
+| no `Forwarded` | none: the edge adds none |
+| `Forwarded: for=203.0.113.9;host=forged.example;proto=http` | the same value, unchanged, beside the edge's own `host`, `x-forwarded-for` and `x-forwarded-proto` |
+| a list, `for="[2001:db8::1]:80", for=203.0.113.9`; text that is no RFC 7239 element | the same, unchanged (HTTP/2 only) |
+| two `Forwarded` lines | the first line. The echo reads one line of `X-Dup-Test` too, so whether it or the edge dropped the second is not known |
+
+Render's cache keeps a page for each value: of four `HEAD`s in a row to `/favicon.ico` on `create-react-app.onrender.com`, the two with a `Forwarded` of their own read `cf-cache-status: MISS`, and the two without one `EXPIRED`, then `HIT`.
+
+**bex answers** the same: the app receives the caller's lines unchanged on a web service with or without its edge cache, on one that is waking, and through a static site's external rewrite, and the cache keeps a page for each value ([ADR004](../ADR004-app-deployment.md)). What Render sends an external rewrite's destination was not captured.
+
 ## A path that decodes to a NUL (w8-routine/488)
 
 **Captured:** 2026-12-23 and 2026-12-24 05:17 UTC, with `curl -g`, on `wc3v.onrender.com` (a static site), `httpbin.onrender.com` (a web service), `api.render.com` and `dashboard.render.com`.

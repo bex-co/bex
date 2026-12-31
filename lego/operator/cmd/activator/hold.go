@@ -185,18 +185,19 @@ type proxyTarget struct {
 	connected func()
 }
 
-// forwardedHeaders are the forwarding headers the trusted ingress sets.
+// forwardedHeaders are the forwarding headers the trusted ingress sets, and the
+// caller's Forwarded, which it passes on as Render's edge does.
 var forwardedHeaders = []string{
-	"X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-Port", "X-Real-Ip",
+	"Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-Port", "X-Real-Ip",
 }
 
 // newProxy builds the reverse proxy to a woken App. The public host, and the
-// forwarding headers the trusted ingress set, reach the App unchanged. A
-// connection refused while the Service's endpoint propagates is retried until
-// the request's hold deadline; nothing has been sent by then, so a request with
-// a body is safe to retry. Every request has a connection of its own: an App may
-// close one it has answered on without saying so, and the next request sent on it
-// would be lost, or sent again by the transport.
+// forwardedHeaders, reach the App unchanged. A connection refused while the
+// Service's endpoint propagates is retried until the request's hold deadline;
+// nothing has been sent by then, so a request with a body is safe to retry.
+// Every request has a connection of its own: an App may close one it has
+// answered on without saying so, and the next request sent on it would be lost,
+// or sent again by the transport.
 func (h *holder) newProxy() *httputil.ReverseProxy {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	return &httputil.ReverseProxy{

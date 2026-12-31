@@ -300,6 +300,7 @@ func TestAForwardKeepsTheVisitorsRequest(t *testing.T) {
 		"X-Forwarded-Proto":    {"https"},
 		"X-Forwarded-For":      {"198.51.100.1"},
 		"X-Forwarded-Host":     {testHost},
+		"Forwarded":            {"for=198.51.100.1"},
 		trueClientIPHeader:     {"198.51.100.1"},
 		noAcceptEncodingHeader: {"1"},
 		"Accept-Encoding":      {"gzip"},
@@ -315,7 +316,7 @@ func TestAForwardKeepsTheVisitorsRequest(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"X-Forwarded-Proto": "https", "X-Forwarded-For": "198.51.100.1", "X-Forwarded-Host": testHost,
-		trueClientIPHeader: "198.51.100.1", noAcceptEncodingHeader: "1", "Accept-Encoding": "gzip", peerHopHeader: "1",
+		"Forwarded": "for=198.51.100.1", trueClientIPHeader: "198.51.100.1", noAcceptEncodingHeader: "1", "Accept-Encoding": "gzip", peerHopHeader: "1",
 	} {
 		if v := got.Header.Values(name); len(v) != 1 || v[0] != want {
 			t.Errorf("the owner got %s %q, want %q", name, v, want)

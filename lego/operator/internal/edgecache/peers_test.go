@@ -26,6 +26,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -247,14 +248,25 @@ func TestOnlyAPeerCanMarkAHop(t *testing.T) {
 	}
 }
 
-// The app sees the same client address, host and scheme whichever replica
-// the edge reached, and never the replicas' hop marker.
+// The app sees the same client address, host and scheme, and the caller's own
+// Forwarded, whichever replica the edge reached, and never the replicas' hop
+// marker.
 func TestTheAppSeesTheSameForwardingHeadersWhicheverReplicaTheEdgeReached(t *testing.T) {
 	app := &recorder{}
 	a, b := newTier(t, app)
-	direct := ownedBy(t, a, b, ".css")
-	hopped := ownedBy(t, a, b, ".css", direct)
-	edge := map[string]string{"X-Forwarded-For": "198.51.100.77", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "spoofed.test"}
+	edge := map[string]string{"X-Forwarded-For": "198.51.100.77", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "spoofed.test",
+		"Forwarded": "for=203.0.113.9;host=proxy.test;proto=http"}
+	var owned []string // by a, for a request with edge's fields
+	for i := 0; len(owned) < 2; i++ {
+		r := request("GET", fmt.Sprintf("/f%d.css", i))
+		for name, value := range edge {
+			r.Header.Set(name, value)
+		}
+		if b.h.owner(resourceKey(r)) == a.addr {
+			owned = append(owned, r.URL.Path)
+		}
+	}
+	direct, hopped := owned[0], owned[1]
 	a.do(t, direct, edge)
 	b.do(t, hopped, edge)
 	if a.hopsServed.Load() != 1 {
@@ -268,9 +280,10 @@ func TestTheAppSeesTheSameForwardingHeadersWhicheverReplicaTheEdgeReached(t *tes
 		if v := seen[0].Values(HopHeader); v != nil {
 			t.Errorf("the app saw %s: %v", HopHeader, v)
 		}
-		return []string{seen[0].Get("X-Forwarded-For"), seen[0].Get("X-Forwarded-Host"), seen[0].Get("X-Forwarded-Proto")}
+		return []string{seen[0].Get("X-Forwarded-For"), seen[0].Get("X-Forwarded-Host"), seen[0].Get("X-Forwarded-Proto"),
+			strings.Join(seen[0].Values("Forwarded"), "|")}
 	}
-	want := []string{"198.51.100.77, 127.0.0.1", "app.test", "https"}
+	want := []string{"198.51.100.77, 127.0.0.1", "app.test", "https", edge["Forwarded"]}
 	if got := forwarding(direct); !slices.Equal(got, want) {
 		t.Errorf("served by its owner, the app saw %q, want %q", got, want)
 	}

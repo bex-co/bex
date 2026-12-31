@@ -225,6 +225,7 @@ func TestExternalRewriteDropsPlatformInternalHeaders(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "https://site.onbex.co/api/x", nil)
 	req.Header.Set("X-Forwarded-Server", "traefik-7d9c5b8f6-abcde")
 	req.Header.Set("X-Forwarded-For", "203.0.113.7")
+	req.Header.Set("Forwarded", "for=203.0.113.7;host=proxy.example")
 	req.Header.Set(noAcceptEncodingHeader, "1")
 	h.ServeHTTP(httptest.NewRecorder(), req)
 
@@ -242,6 +243,9 @@ func TestExternalRewriteDropsPlatformInternalHeaders(t *testing.T) {
 	}
 	if v := got.Get("X-Forwarded-For"); v != "203.0.113.7" {
 		t.Errorf("X-Forwarded-For = %q, want the visitor's", v)
+	}
+	if v := got.Values("Forwarded"); len(v) != 1 || v[0] != "for=203.0.113.7;host=proxy.example" {
+		t.Errorf("Forwarded = %q, want the visitor's", v)
 	}
 }
 

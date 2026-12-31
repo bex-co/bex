@@ -64,6 +64,7 @@ func holdFixture(
 		w.Header().Set("X-Seen-Method", r.Method)
 		w.Header().Set("X-Seen-Path", r.URL.RequestURI())
 		w.Header().Set("X-Seen-Custom", r.Header.Get("X-Custom"))
+		w.Header()["X-Seen-Forwarded"] = r.Header.Values("Forwarded")
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write(append([]byte("app:"), body...))
 	}))
@@ -83,6 +84,7 @@ func TestHeldRequestIsServedByTheWokenApp(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "https://sleeping.onbex.co/hooks/x?a=1", strings.NewReader("payload"))
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Custom", "kept")
+	req.Header.Set("Forwarded", "for=203.0.113.9;host=proxy.example")
 	rr := httptest.NewRecorder()
 	start := time.Now()
 	h.ServeHTTP(rr, req)
@@ -95,6 +97,7 @@ func TestHeldRequestIsServedByTheWokenApp(t *testing.T) {
 	}
 	for header, want := range map[string]string{
 		"X-Seen-Host": "sleeping.onbex.co", "X-Seen-Method": "POST", "X-Seen-Path": "/hooks/x?a=1", "X-Seen-Custom": "kept",
+		"X-Seen-Forwarded": "for=203.0.113.9;host=proxy.example",
 	} {
 		if got := rr.Header().Get(header); got != want {
 			t.Errorf("%s = %q, want %q", header, got, want)

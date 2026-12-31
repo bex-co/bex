@@ -701,16 +701,21 @@ func (p *bufferPool) Get() []byte {
 
 func (p *bufferPool) Put(b []byte) { p.Pool.Put(&b) }
 
-// setForwarded sets the X-Forwarded-For, -Host and -Proto the app sees.
-// ReverseProxy strips the inbound ones. Traefik sets them and is the only edge
-// that reaches this proxy, so the app sees the client address and scheme the
-// edge saw, as through the activator's proxy (ADR004; w21/m394 t015, R25-07):
-// the inbound X-Forwarded-For is copied before SetXForwarded, which appends the
-// peer, and an http or https X-Forwarded-Proto replaces its "http". A request
-// another replica forwarded (an accepted hop, peers.go) carries the three as
+// setForwarded sets the Forwarded and the X-Forwarded-For, -Host and -Proto the
+// app sees. ReverseProxy strips the inbound ones. Forwarded is the caller's
+// own, as on Render and on a service with no cache, so the key holds it
+// (keyFields). Traefik sets the others and is the only edge that reaches this
+// proxy, so the app sees the client address and scheme the edge saw, as through
+// the activator's proxy (ADR004; w21/m394 t015, R25-07): the inbound
+// X-Forwarded-For is copied before SetXForwarded, which appends the peer, and an
+// http or https X-Forwarded-Proto replaces its "http". A request another replica
+// forwarded (an accepted hop, peers.go) carries those three as
 // that replica computed them here for its own request, so they pass on
 // verbatim: the app sees the same whichever replica fills.
 func setForwarded(pr *httputil.ProxyRequest) {
+	if forwarded := pr.In.Header.Values("Forwarded"); len(forwarded) > 0 {
+		pr.Out.Header["Forwarded"] = slices.Clone(forwarded)
+	}
 	if hop, _ := pr.In.Context().Value(hopKey{}).(bool); hop {
 		for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
 			if values := pr.In.Header.Values(name); len(values) > 0 {
@@ -934,10 +939,12 @@ func (h *Handler) requestEligible(r *http.Request) bool {
 // keyFields are the request fields a cache key holds beside the host, path
 // and query: those of Cloudflare's default key
 // (developers.cloudflare.com/cache/how-to/cache-keys, read 2026-12-28), less
-// X-Forwarded-Host and Forwarded, which reach the app as the edge set them
-// (setForwarded). Cloudflare leaves out an X-Forwarded-Scheme of http or
-// https; here every value counts, since an app may answer by any.
+// X-Forwarded-Host, which reaches the app as the edge set it (setForwarded).
+// Forwarded reaches it as the caller sent it, so it must stay here. Cloudflare
+// leaves out an X-Forwarded-Scheme of http or https; here every value counts,
+// since an app may answer by any.
 var keyFields = map[string]bool{
+	"Forwarded":              true,
 	"Origin":                 true,
 	"X-Forwarded-Scheme":     true,
 	"X-Host":                 true,

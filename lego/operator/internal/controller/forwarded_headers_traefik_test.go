@@ -134,6 +134,8 @@ func TestForwardedHeadersOnTheDeployedTraefik(t *testing.T) {
 		{"none sent", tlsBase + "/", http.Header{}, map[string]string{"X-Forwarded-For": client}},
 		{"two lines join in order", tlsBase + "/", http.Header{"X-Forwarded-For": {"203.0.113.7", "198.51.100.9"}},
 			map[string]string{"X-Forwarded-For": "203.0.113.7, 198.51.100.9, " + client}},
+		{"the caller's Forwarded", tlsBase + "/", http.Header{"Forwarded": {"for=203.0.113.9;host=proxy.example;proto=http"}},
+			map[string]string{"Forwarded": "for=203.0.113.9;host=proxy.example;proto=http"}},
 		{"plain HTTP with a forged https", base + "/", http.Header{"X-Forwarded-Proto": {"https"}, "X-Forwarded-For": {"203.0.113.7"}},
 			map[string]string{"X-Forwarded-Proto": "http", "X-Forwarded-Port": "80", "X-Forwarded-For": "203.0.113.7, " + client}},
 		{"a WebSocket upgrade", tlsBase + "/", http.Header{

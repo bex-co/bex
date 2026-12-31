@@ -67,9 +67,9 @@ func TestEachValueOfAKeyFieldHasAPageOfItsOwn(t *testing.T) {
 	const target = "http://app.test/x.css"
 	values := map[string][]string{"X-Forwarded-Scheme": {"http", "https"}}
 	for _, field := range []string{
-		// Cloudflare's default key (read 2026-12-28), less the two the edge sets.
+		// Cloudflare's default key (read 2026-12-28), less the one the edge sets.
 		"Origin", "X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override",
-		"X-Host", "X-Forwarded-Scheme", "X-Original-URL", "X-Rewrite-URL",
+		"X-Host", "X-Forwarded-Scheme", "X-Original-URL", "X-Rewrite-URL", "Forwarded",
 		// The spelling a CGI-style framework reads as the same variable.
 		"X_Original_URL", "X-Original_URL",
 	} {
@@ -288,5 +288,29 @@ func TestARequestWithABodyJoinsNoFill(t *testing.T) {
 	close(gate)
 	if w := <-leader; w.Header().Get(StatusHeader) != statusMiss || w.Body.String() != answer("", "") {
 		t.Errorf("the fill's leader got %s %s, want its page", w.Header().Get(StatusHeader), w.Body.String())
+	}
+}
+
+// A page belongs to the Forwarded it was asked with: the app reads that field,
+// and no request without it, or with another, gets the page.
+func TestAPageIsItsForwardedsAlone(t *testing.T) {
+	app := &echoApp{field: "Forwarded"}
+	a, b := newDiskTier(t, app)
+	const named = "for=203.0.113.9;host=proxy.test;proto=http"
+	for _, path := range []string{"/", "/x.css"} {
+		for _, step := range []struct{ value, status string }{
+			{named, statusMiss}, {"", statusMiss}, {"host=other.test", statusMiss}, {named, statusHit}, {"", statusHit},
+		} {
+			for i, rep := range []*replica{a, b} {
+				want := step.status
+				if i > 0 {
+					want = statusHit
+				}
+				resp, body := rep.do(t, path, with("Forwarded", step.value))
+				if got := resp.Header.Get(StatusHeader); got != want || body != answer(step.value, "") {
+					t.Errorf("GET %s with Forwarded %q through replica %d = %s %s, want its own page as a %s", path, step.value, i, got, body, want)
+				}
+			}
+		}
 	}
 }
