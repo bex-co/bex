@@ -55,7 +55,7 @@ Everything an operator can do to the app cluster traces back to **one SSH privat
 
 One mirror tracks it, value-less, and is kept in sync by `scripts/env-example-validate.sh` (CI and `/land`):
 
-- [`.env.example`](../.env.example) — the single checked-in mirror (`cp .env.example .env`), serving both the local runtime env and the CI-secrets source (`scripts/gh-secrets.sh` pushes the filled `.env` into GitHub Actions).
+- [`.env.example`](../.env.example) — the single checked-in mirror (`cp .env.example .env`) of the secrets that operator scripts and `scripts/gh-secrets.sh` (which pushes the filled `.env` into GitHub Actions) read. A setting that is no secret does not belong in it: its default is in code and an installation's own value in a manifest (`lego/operator/config/`), and the script caps how many names the file has.
 
 **CI custody:** GitHub Actions holds its own copy of the same secrets as repository/environment secrets (`BEX_SSH_PRIVATE_KEY`, `HCLOUD_TOKEN`, `TF_STATE_*`, …). So the credential set exists in **three places**: the operator's `.env`, GitHub Actions secrets, and (for the derived ones) the clusters themselves. Rotating a credential means rotating all copies.
 

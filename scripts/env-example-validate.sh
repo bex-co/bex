@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # env-example-validate.sh — `cp .env.example .env` must never fall out of date,
-# and bex's environment variables only become fewer.
+# and it only becomes shorter.
 #
 #   1. Every `secrets.NAME` a workflow reads (GITHUB_TOKEN aside) is a
 #      `NAME=` or `NAME_FILE=` line in .env.example, since scripts/gh-secrets.sh
@@ -9,9 +9,10 @@
 #   2. When a local .env exists, each name it sets is in .env.example: a name
 #      only one checkout knows is lost to the next. Names only, never values.
 #      Warns (exit 0): the local file is not part of any push.
-#   3. .env.example has at most max_example names, and the servers' Go code
-#      (tests aside) at most max_go "BEX_…" strings. Fails above; warns below,
-#      where the number is to be lowered.
+#   3. .env.example has at most max_example names. It is for secrets: a setting
+#      that is none has its default in code and its value in a manifest
+#      (lego/operator/config/), and how many of those there are is not counted.
+#      Fails above; warns below, where the number is to be lowered.
 #
 #   bash scripts/env-example-validate.sh [repo-root]
 #       the files on disk
@@ -19,8 +20,7 @@
 #       .env.example and the workflows at <rev>: /land's gate judges the
 #       commit being pushed, never an uncommitted edit beside it
 set -euo pipefail
-max_example=285
-max_go=513
+max_example=132
 rev=""
 if [ "${1:-}" = --rev ]; then
   rev=${2:?usage: $0 --rev <rev> [repo-root]}
@@ -53,18 +53,13 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
-limit() { # <what> <count> <its limit> <the limit's name here>
-  if [ "$2" -gt "$3" ]; then
-    echo "env-example-validate: $1 has $2 environment variables, over the limit of $3. Make the new one a constant, or, where it differs per environment and is no secret, set it in a manifest instead of .env. If it must be added, remove one that nothing sets, or raise $4 in $0 and say why in the commit message." >&2
-    exit 1
-  elif [ "$2" -lt "$3" ]; then
-    echo "env-example-validate: warning: $1 is down to $2 environment variables; lower $4 in $0 to match" >&2
-  fi
-}
-# git grep exits 1 when nothing matches, and higher on an error.
-go=$(git grep -h -o -E '"BEX_[A-Z0-9_]+"' ${rev:+"$rev"} -- 'lego/backend/*.go' 'lego/operator/*.go' 'lego/types/*.go' ':(exclude)*_test.go' || [ $? -eq 1 ])
-limit .env.example "$(grep -c . <<<"$example" || true)" "$max_example" max_example
-limit "the servers' Go code" "$(sort -u <<<"$go" | grep -c . || true)" "$max_go" max_go
+count=$(grep -c . <<<"$example" || true)
+if [ "$count" -gt "$max_example" ]; then
+  echo "env-example-validate: .env.example has $count names, over the limit of $max_example. It is for secrets: give a setting that is none its default in code and, where an installation changes it, its value in a manifest (lego/operator/config/). For a new secret, remove a name that is none, or raise max_example in $0 and say why in the commit message." >&2
+  exit 1
+elif [ "$count" -lt "$max_example" ]; then
+  echo "env-example-validate: warning: .env.example is down to $count names; lower max_example in $0 to match" >&2
+fi
 
 if [ -f .env ]; then
   local_only=$(LC_ALL=C comm -23 <(names <.env) <(printf '%s\n' "$example") | sed '/^$/d')

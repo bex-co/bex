@@ -123,6 +123,9 @@ spec:
               value: /var/cache/bex-static
             - name: BEX_STATIC_CACHE_DISK_BYTES
               value: "4294967296"
+            # The disk cache's index, in memory: raise it with the disk.
+            - name: BEX_STATIC_CACHE_INDEX_BYTES
+              value: "134217728"
             # Each path is served by the replica that owns it among those the
             # headless peers Service lists, so the pool fetches and caches it
             # once (w37/m1135); BEX_STATIC_SELF tells this pod which one it is.

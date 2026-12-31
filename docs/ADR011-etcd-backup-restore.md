@@ -30,10 +30,11 @@ bash scripts/backup-s3-credentials.sh provision etcd   # then move the reader's 
 bash scripts/backup-s3-credentials.sh verify etcd
 ```
 
-The snapshot is encrypted before upload when `kube-system` has the `bex-backup-age` ConfigMap. Without it the Job fails on production, and elsewhere uploads the snapshot as it is. Production's is in Git (`deploy/gitops/overlays/prod/backup-age-key.yaml`) and needs no step here. On another cluster, create it from your own age public key ([ADR050](ADR050-encrypted-platform-backups.md) §1):
+The snapshot is encrypted before upload when `kube-system` has the `bex-backup-age` ConfigMap. Without it the Job fails on production, and elsewhere uploads the snapshot as it is. Production's is in Git (`deploy/gitops/overlays/prod/backup-age-key.yaml`) and needs no step here. On another cluster, create it from the key file `age-keygen` wrote ([ADR050](ADR050-encrypted-platform-backups.md) §1). An empty key counts as none, so nothing is created when the file cannot be read:
 
 ```sh
-kubectl -n kube-system create configmap bex-backup-age --from-literal=AGE_PUBLIC_KEY="$AGE_BACKUP_PUBLIC_KEY"
+recipient="$(age-keygen -y path/to/age-key.txt)" &&
+  kubectl -n kube-system create configmap bex-backup-age --from-literal=AGE_PUBLIC_KEY="$recipient"
 ```
 
 Verify a backup landed (or trigger one now). Manual one-shot Job creation is break-glass since codex-security round-9 #2 (cluster-wide `jobs:create` is unconstrained pod-template authoring, so the routine operator credential no longer holds it) — use the admin kubeconfig from `fetch-app-kubeconfig.sh` here, not `scripts/operator-kubeconfig.sh`:

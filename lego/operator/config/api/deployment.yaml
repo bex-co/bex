@@ -340,6 +340,49 @@ spec:
             # meter retries, and SandboxStorageUnsized says why.
             - name: BEX_SANDBOX_SNAPSHOT_REGISTRY_SECRET
               value: bex-registry/bex-sandbox-registry
+            # Numbers an installation sets for itself; each value here is also
+            # the code's default. Decimal GB every workspace's imported sandbox
+            # images may hold together: keep it below the Zot volume's size.
+            - name: BEX_SANDBOX_IMPORT_PLATFORM_BUDGET_GB
+              value: "80"
+            # A workspace's Free instance hours per month, and the bytes a Free
+            # web service may send in 24 hours before it is suspended.
+            - name: BEX_FREE_INSTANCE_HOURS
+              value: "750"
+            - name: BEX_FREE_HIGH_EGRESS_BYTES
+              value: "10737418240"
+            # The general request budget, a minute, of one caller and of one
+            # workspace. A company on one workspace shares it; 0 turns the API's
+            # rate limits off.
+            - name: BEX_RATE_LIMIT
+              value: "500"
+            # Live log tails held at once: across every replica, and in one
+            # workspace. 0 turns either off.
+            - name: BEX_MAX_SSE_CONNS
+              value: "100"
+            - name: BEX_MAX_SSE_CONNS_PER_WORKSPACE
+              value: "20"
+            # Workspaces one GitHub App installation may serve, and so how wide
+            # one push fans out (ADR078 §2); 0 turns it off.
+            - name: BEX_MAX_WORKSPACES_PER_GIT_INSTALLATION
+              value: "10"
+            # Outbound webhook deliveries kept as history: for how many days, and
+            # how many an endpoint keeps at most, whichever ends first.
+            - name: BEX_WEBHOOK_RETENTION_DAYS
+              value: "90"
+            - name: BEX_WEBHOOK_RETENTION_KEEP
+              value: "1000"
+            # How much of the sandbox pool one workspace may hold: live
+            # agent-session sandboxes (0 = no limit), and active sandboxes across
+            # its groups (0 = no limit, as on Render).
+            - name: BEX_AGENT_MAX_LIVE_SANDBOXES_PER_WORKSPACE
+              value: "5"
+            - name: BEX_SANDBOX_MAX_ACTIVE_PER_WORKSPACE
+              value: "0"
+            # Live sessions on the installation's own Meta API key, across every
+            # workspace: size it to that key's rate limits (ADR108).
+            - name: BEX_AGENT_META_ROUTE_MAX_SESSIONS
+              value: "6"
             - name: BEX_STRIPE_COMP_COUPON_ID
               valueFrom:
                 secretKeyRef:

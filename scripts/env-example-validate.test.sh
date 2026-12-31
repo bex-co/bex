@@ -2,7 +2,7 @@
 # env-example-validate.test.sh — the .env.example name-parity guard against
 # throwaway trees: a workflow secret with no example line fails, a NAME_FILE=
 # line covers NAME, a local .env's extra name only warns (names, no values), and
-# one environment variable over either limit fails.
+# one name over the limit fails.
 # shellcheck disable=SC2016 # the workflow text is literal ${{ }} on purpose
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -53,26 +53,16 @@ printf 'COMMITTED=\n' >>"$tmp/r/.env.example"
 if bash "$here/env-example-validate.sh" --rev HEAD "$tmp/r" 2>"$tmp/err"; then fail "an uncommitted .env.example line rescued a broken commit"; fi
 grep -q COMMITTED "$tmp/err" || fail "the committed gap is not named: $(cat "$tmp/err")"
 
-# The limits: at one passes in silence, one over fails, one under warns.
-max() { sed -n "s/^$1=//p" "$here/env-example-validate.sh"; }
-go() { # <how many names>; the test file's one never counts
-  mkdir -p "$tmp/r/lego/types"
-  seq -f 'var _ = "BEX_N%g"' 1 "$1" >"$tmp/r/lego/types/a.go"
-  echo 'var _ = "BEX_ONLY_A_TEST"' >"$tmp/r/lego/types/a_test.go"
-  git -C "$tmp/r" add -A
-}
-example=$(max max_example) go=$(max max_go)
+# The limit: at it passes in silence, one over fails, one under warns.
+example=$(sed -n 's/^max_example=//p' "$here/env-example-validate.sh")
 tree "$(seq -f 'N%g=' 1 "$example")" 'run: true'
-go "$go"
-run || fail "both at their limit must pass: $(cat "$tmp/err")"
+run || fail "at the limit must pass: $(cat "$tmp/err")"
 [ ! -s "$tmp/err" ] || fail "at the limit there is nothing to say: $(cat "$tmp/err")"
 echo 'ONE_MORE=' >>"$tmp/r/.env.example"
 if run; then fail "a name over max_example must fail"; fi
 grep -q 'raise max_example' "$tmp/err" || fail "the refusal does not name max_example: $(cat "$tmp/err")"
 tree "$(seq -f 'N%g=' 1 "$((example - 1))")" 'run: true'
-go "$((go + 1))"
-if run; then fail "a name over max_go must fail"; fi
-grep -q 'raise max_go' "$tmp/err" || fail "the refusal does not name max_go: $(cat "$tmp/err")"
+run || fail "under the limit must pass: $(cat "$tmp/err")"
 grep -q 'lower max_example' "$tmp/err" || fail "a limit with room left must warn: $(cat "$tmp/err")"
 
 echo "PASS: env-example-validate.sh"

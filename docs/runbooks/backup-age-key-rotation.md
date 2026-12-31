@@ -26,7 +26,6 @@ Securely edit the local, gitignored `.env`:
 
 - Copy the current `AGE_BACKUP_PRIVATE_KEY` value into `AGE_BACKUP_PRIVATE_KEY_PREVIOUS` before replacing anything.
 - Set `AGE_BACKUP_PRIVATE_KEY` from `new.identity` (the `AGE-SECRET-KEY-...` line).
-- Set both `AGE_BACKUP_PUBLIC_KEY` and `BEX_BACKUP_AGE_PUBLIC_KEY` to `new.recipient` (public, not secret).
 
 Mirror custody with `bash scripts/gh-secrets.sh`. That script sends private values over stdin, including `_PREVIOUS`, without printing them. Both `openbao-restore-drill.yml` and `keyvalue-restore-drill.yml` forward the optional previous identity to their decrypt helper. Keep the temporary directory protected through the cutover and verification steps below, then remove it once custody and restores are verified.
 
