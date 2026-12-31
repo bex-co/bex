@@ -141,13 +141,17 @@ const (
 // no authored Content-Encoding (a precompressed asset is served exactly as
 // published, w4/204) and no Cache-Control: no-transform.
 func encodingCandidate(hdr http.Header) compression {
-	if _, authored := hdr["Content-Encoding"]; authored {
-		return uncompressed
-	}
-	if httpguts.HeaderValuesContainsToken(hdr.Values("Cache-Control"), "no-transform") {
+	if transformForbidden(hdr) {
 		return uncompressed
 	}
 	return compressionOf(hdr.Get("Content-Type"))
+}
+
+// transformForbidden reports whether the site's headers have the file sent
+// exactly as published: an authored Content-Encoding, or no-transform.
+func transformForbidden(hdr http.Header) bool {
+	_, authored := hdr["Content-Encoding"]
+	return authored || httpguts.HeaderValuesContainsToken(hdr.Values("Cache-Control"), "no-transform")
 }
 
 // compressionOf is where Render compresses a media type, the one the file is
@@ -369,35 +373,39 @@ func (h *Handler) negotiatedBody(r *http.Request, site Site, servedPath string, 
 	} else {
 		enc, ok = h.storedVariant(r.Context(), site, servedPath, coding)
 	}
+	if ok {
+		release, ok = h.leaseVariant(r, enc)
+	}
 	if !ok {
 		return obj, "", release
 	}
-	if enc.Open != nil {
-		// A streamed variant holds a stream slot while it is copied, as a
-		// streamed identity body does (stream.go).
-		return enc, coding, release
-	}
-	// The encoded body leases its own bytes on top of the identity lease (the
-	// identity body stays referenced); HEAD writes none, and a filed one is
-	// copied from its file. Without room, serve identity rather than shed.
-	lease := int64(len(enc.Body))
-	if r.Method == http.MethodHead {
+	return enc, coding, release
+}
+
+// leaseVariant leases a variant's bytes for r's response on top of the
+// identity lease (the identity body stays referenced). HEAD writes none, and a
+// filed one is copied from its file; a streamed one holds a stream slot while
+// it is copied, as a streamed identity body does (stream.go). ok=false means
+// there is no room: the published file is served rather than the request shed.
+func (h *Handler) leaseVariant(r *http.Request, variant Object) (release func(), ok bool) {
+	lease := int64(len(variant.Body))
+	if variant.Open != nil || r.Method == http.MethodHead {
 		lease = 0
 	}
 	if !h.liveBodies.TryAcquire(lease) {
 		h.metrics.encodeFellBack(fallbackBodyLeaseBusy)
-		return obj, "", release
+		return func() {}, false
 	}
-	return enc, coding, func() { h.liveBodies.Release(lease) }
+	return func() { h.liveBodies.Release(lease) }, true
 }
 
-// storedVariant is the coding variant of the file served from servedPath
-// that the site's publish stored (variants.go), read through the cache, the
-// fetch gate and the singleflight like the file itself: its bytes up to
-// maxOriginObjectBytes, an opener above. ok=false means serve identity: the
-// publish stored none (a revision published before w6/m744, or a file past
-// the publish's bounds), or the fetch was shed or failed. Only a confirmed
-// miss is cached.
+// storedVariant is the coding variant, or an image's form, of the file served
+// from servedPath that the site's publish stored (variants.go), read through
+// the cache, the fetch gate and the singleflight like the file itself: its
+// bytes up to maxOriginObjectBytes, an opener above. ok=false means serve
+// identity: the publish stored none (a revision published before w6/m744, or a
+// file past the publish's bounds), or the fetch was shed or failed. Only a
+// confirmed miss is cached.
 func (h *Handler) storedVariant(ctx context.Context, site Site, servedPath, coding string) (variant Object, ok bool) {
 	variant, err := h.getKey(ctx, site, manifestName(coding, servedPath), site.variantKeyFor(coding, servedPath), nil)
 	return variant, err == nil

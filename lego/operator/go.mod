@@ -18,6 +18,7 @@ require (
 	github.com/aws/smithy-go v1.28.11
 	github.com/cilium/ebpf v0.22.0
 	github.com/container-storage-interface/spec v1.14.0
+	github.com/gen2brain/vpx v0.4.1
 	github.com/google/nftables v0.3.0
 	github.com/klauspost/compress v1.20.5
 	github.com/mdlayher/netlink v1.11.2
@@ -28,6 +29,7 @@ require (
 	github.com/prometheus/prometheus v0.316.0
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/robfig/cron/v3 v3.0.1
+	golang.org/x/image v0.48.0
 	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	k8s.io/api v0.37.4

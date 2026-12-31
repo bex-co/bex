@@ -199,6 +199,8 @@ type edgeFile struct {
 	framed bool
 	// revalidated is whether Render's edge has revalidated its copy (edgeCopy).
 	revalidated bool
+	// reencoded is whether it is an image with a smaller form (images.go).
+	reencoded bool
 }
 
 // cacheControl is the name the edge writes the file's Cache-Control under.
@@ -297,11 +299,20 @@ func listFileOrder(hdr http.Header, r *http.Request, code int, coding string, fi
 //     by name, but the one after those two on a stored copy of a Brotli that
 //     origin named the length of, and on a fetched copy of any other Brotli.
 //
+// An image it has re-encoded keeps every field in its place by name instead
+// (9 of 9 304s of four images, captured 2026-12-31, w8-routine/m1002).
 // cf-cache-status follows them all.
 func listNotModifiedOrder(hdr http.Header, r *http.Request, stored bool, file edgeFile) {
 	order := edgeFieldsByName(hdr, func(key string) bool { return key == cacheStatusKey || stored && key == "Age" })
 	if stored {
 		order = append(order, "Age")
+	}
+	if file.reencoded {
+		if place, sent := placeByName(order[:len(order)-1], "Cache-Control"); sent {
+			order[place] = file.cacheControl(stored)
+		}
+		setEdgeOrder(hdr, append(order, cacheStatusKey))
+		return
 	}
 	last := func() string {
 		name := order[len(order)-1]

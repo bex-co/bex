@@ -47,21 +47,21 @@ import ci_test_inputs  # noqa: E402
 # The build context, and the images built from it.
 CONTEXT = pathlib.Path(__file__).resolve().parent.parent / "lego"
 DOCKERFILES = ("Dockerfile", "agent-image/Dockerfile")
-_BUILD = re.compile(r"\bcd (\w+)\s+&& [^&]*\bgo build [^&]*?(\./cmd/[\w-]+)\s*$")
+_BUILD = re.compile(r"\bcd (\w+)\s+&& [^&]*\bgo build (?:-tags ([\w,]+) )?[^&]*?(\./cmd/[\w-]+)\s*$")
 
 
-def programs(dockerfile: str) -> dict[str, list[str]]:
-    """{module: the programs the Dockerfile builds in it}."""
-    found: dict[str, list[str]] = {}
+def programs(dockerfile: str) -> dict[tuple[str, str], list[str]]:
+    """{(module, build tags): the programs the Dockerfile builds in it with them}."""
+    found: dict[tuple[str, str], list[str]] = {}
     text = re.sub(r"(?m)^\s*#.*\n", "", dockerfile).replace("\\\n", " ")
     for line in text.splitlines():
         # `xargs go build` warms a cache with packages that are not this repository's.
         if not re.search(r"(?<!xargs )\bgo build\b", line):
             continue
         build = _BUILD.search(line)
-        if not build or "-tags" in line:
+        if not build or line.count("-tags") != bool(build[2]):
             raise ValueError(f"cannot tell what this Dockerfile line builds, so teach this check to read it: {line}")
-        found.setdefault(build[1], []).append(build[2])
+        found.setdefault((build[1], build[2] or ""), []).append(build[3])
     return found
 
 
@@ -106,7 +106,9 @@ def left_out(packages: dict[str, dict], dockerignore: str, context: pathlib.Path
         for file in package["EmbedFiles"]:
             if ci_test_inputs.covered(f"{here}/{file}", patterns):
                 source, pattern = embedding(directory, package["GoFiles"], file)
-                missing.setdefault((f"lego/{here}/{source}", f"{here}/{pattern}"), []).append(f"{here}/{file}")
+                files = missing.setdefault((f"lego/{here}/{source}", f"{here}/{pattern}"), [])
+                if f"{here}/{file}" not in files:  # a package may be listed under several tags
+                    files.append(f"{here}/{file}")
     return [f"{source} embeds lego/{files[0]}" + (f" and {len(files) - 1} more" if files[1:] else "")
             + ", which lego/.dockerignore leaves out of the image build; add the line "
             + f"!{pattern if files[1:] else files[0]}"
@@ -114,16 +116,18 @@ def left_out(packages: dict[str, dict], dockerignore: str, context: pathlib.Path
 
 
 def list_packages(context: pathlib.Path) -> dict[str, dict]:
-    """go list of every program the images build and of all it imports, by import path."""
-    built: dict[str, list[str]] = {}
+    """go list of every program the images build and of all it imports, by import path and build tags."""
+    built: dict[tuple[str, str], list[str]] = {}
     for dockerfile in DOCKERFILES:
-        for module, names in programs((context / dockerfile).read_text(encoding="utf-8")).items():
-            built.setdefault(module, []).extend(names)
+        for build, names in programs((context / dockerfile).read_text(encoding="utf-8")).items():
+            built.setdefault(build, []).extend(names)
     # What go list reports depends on the platform, and backend_gate hands it this environment.
     os.environ.update(GOOS="linux", GOARCH="amd64", CGO_ENABLED="0")
     with concurrent.futures.ThreadPoolExecutor() as pool:
-        listed = pool.map(lambda module: backend_gate.list_packages(context / module, ("-deps", *built[module])), built)
-        return {name: package for packages in listed for name, package in packages.items()}
+        listed = pool.map(lambda build: backend_gate.list_packages(
+            context / build[0], ("-deps", f"-tags={build[1]}", *built[build])), built)
+        return {f"{name} {tags}": package for (_, tags), packages in zip(built, listed)
+                for name, package in packages.items()}
 
 
 def main() -> int:

@@ -24,6 +24,10 @@ limitations under the License.
 // file (staticserver.Precompressed) once per deploy, and the upload stores
 // them beside the revision (identity.StaticVariantPrefix).
 //
+// After those files it re-encodes the site's PNG and JPEG images smaller, as
+// WebP and in their own format (staticserver.Reencoded, staticserver.ImageForms,
+// w8-routine/m1002), in a process of its own (images.go).
+//
 // Beside them it writes the revision's manifest (staticserver.Manifest,
 // w37/m1137): every file the upload stores, and every variant this run
 // wrote, with their sizes, so the server answers a path the site has no file
@@ -38,7 +42,7 @@ limitations under the License.
 // published before it.
 //
 // Usage: static-variants -site <dir> -out <dir> -staging <dir> -prefix <revision prefix>
-// [-running <file>] [-staged <fifo>] [-max-bytes N] [-max-duration D]
+// [-running <file>] [-staged <fifo>] [-max-bytes N] [-max-duration D] [-max-image-duration D]
 //
 // The step runs in a container of its own beside the publish pod's upload,
 // not before it (w37/045): the kubelet takes about a second to start each
@@ -68,7 +72,7 @@ limitations under the License.
 // cannot read, and every file once its byte or time budget is spent, has no
 // variant and is served identity; it exits 0. It prints nothing unless the
 // variants stopped early or -running could not be held: Render's build log
-// says nothing about compression, nor about a manifest.
+// says nothing about compression, nor about a manifest or an image.
 package main
 
 import (
@@ -100,6 +104,9 @@ func main() {
 // publish goes on, and stagesignal.NotStagedExit for a site the staging
 // step beside it did not stage.
 func variants(args []string, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == imagesMode {
+		return images(args[1:], stderr)
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			_, _ = fmt.Fprintf(stderr, "static-variants: stopped: %v\n", r)
@@ -113,6 +120,7 @@ func variants(args []string, stderr io.Writer) int {
 	prefix := flags.String("prefix", "", "the revision's key prefix the upload stores the site under, ending in /")
 	maxBytes := flags.Int64("max-bytes", 512<<20, "variant bytes to write in all")
 	maxDuration := flags.Duration("max-duration", 2*time.Minute, "time to spend encoding")
+	maxImageDuration := flags.Duration("max-image-duration", 5*time.Second, "time of it to spend on images")
 	running := flags.String("running", "", "a file, outside -out, the step holds locked until it ends")
 	staged := flags.String("staged", "", "the FIFO to make and wait on for the staging step beside this one")
 	if err := flags.Parse(args); err != nil {
@@ -139,7 +147,7 @@ func variants(args []string, stderr io.Writer) int {
 		}
 	}
 	b := &budget{left: *maxBytes, deadline: time.Now().Add(*maxDuration)}
-	if err := run(*site, *out, *staging, *prefix, b); err != nil {
+	if err := run(*site, *out, *staging, *prefix, b, *maxImageDuration); err != nil {
 		_, _ = fmt.Fprintf(stderr, "static-variants: stopped: %v\n", err)
 	}
 	return 0
@@ -203,10 +211,17 @@ func (b *budget) refund(n int64) {
 	b.left += n
 }
 
+// remaining is what is left of the bytes.
+func (b *budget) remaining() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.left
+}
+
 // run writes the variants of every file under siteDir that gets them into
 // outDir, and the revision's manifest, for the revision stored under prefix.
 // It returns the error that stopped the variants early, if any.
-func run(siteDir, outDir, stagingDir, prefix string, b *budget) error {
+func run(siteDir, outDir, stagingDir, prefix string, b *budget, maxImageDuration time.Duration) error {
 	// The upload syncs outDir whether or not any file gets a variant.
 	for _, dir := range []string{outDir, stagingDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -218,18 +233,42 @@ func run(siteDir, outDir, stagingDir, prefix string, b *budget) error {
 		return err
 	}
 	defer func() { _ = site.Close() }()
+	files, listed := list(site, prefix)
 	var manifest staticserver.Manifest
-	listed := true // whether the manifest lists every file
-	var large []siteFile
+	var large, reencoded []siteFile
+	for _, f := range files {
+		manifest.AddFile(f.rel, f.listed.Size())
+		switch {
+		case staticserver.Precompressed("/"+f.rel, f.listed.Size()):
+			large = append(large, f)
+		case staticserver.Reencoded("/"+f.rel, f.listed.Size()):
+			reencoded = append(reencoded, f)
+		}
+	}
+	stopped := encodeAll(site, large, identity.StaticVariantPrefix(prefix), outDir, stagingDir, b, &manifest)
+	if len(reencoded) > 0 {
+		err := encodeImages(siteDir, outDir, stagingDir, prefix, b, maxImageDuration)
+		listImageForms(&manifest, reencoded, outDir)
+		stopped = errors.Join(stopped, err)
+	}
+	if listed {
+		// Without it the revision is served as one published before it.
+		_ = place(filepath.Join(outDir, identity.StaticManifestName), stagingDir, manifest.Write)
+	}
+	return stopped
+}
+
+// list is every file of site that the upload stores under prefix, and whether
+// that is all of them: an unreadable directory's files are left out. So is
+// every entry but a regular file (a symlink, a device), as the upload leaves
+// it out, a file whose key the store cannot name, or a directory whose every
+// file's key it cannot, and git metadata, which the server never serves.
+func list(site *os.Root, prefix string) (files []siteFile, all bool) {
+	all = true
 	// Every error is judged here, so the walk itself never fails.
 	_ = fs.WalkDir(site.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
-		// An unreadable directory's files are left out, and so the
-		// manifest; every entry but a regular file (a symlink, a device) is
-		// left out of both, as the upload leaves it out, and so is a file
-		// whose key the store cannot name, or a directory whose every file's
-		// key it cannot.
 		if err != nil {
-			listed = false
+			all = false
 			return nil
 		}
 		if d.Name() == ".git" {
@@ -246,21 +285,13 @@ func run(siteDir, outDir, stagingDir, prefix string, b *budget) error {
 		}
 		info, err := d.Info()
 		if err != nil {
-			listed = false
+			all = false
 			return nil
 		}
-		manifest.AddFile(rel, info.Size())
-		if staticserver.Precompressed("/"+rel, info.Size()) {
-			large = append(large, siteFile{rel: rel, listed: info})
-		}
+		files = append(files, siteFile{rel: rel, listed: info})
 		return nil
 	})
-	stopped := encodeAll(site, large, identity.StaticVariantPrefix(prefix), outDir, stagingDir, b, &manifest)
-	if listed {
-		// Without it the revision is served as one published before it.
-		_ = place(filepath.Join(outDir, identity.StaticManifestName), stagingDir, manifest.Write)
-	}
-	return stopped
+	return files, all
 }
 
 // siteFile is a regular file of the site, by its slash-separated path, as the
@@ -336,8 +367,7 @@ func writeVariant(site *os.Root, f siteFile, coding, outDir, stagingDir string, 
 	}
 	defer func() { _ = src.Close() }()
 	var written int64
-	final := filepath.Join(outDir, filepath.FromSlash(staticserver.VariantPath(coding, f.rel)))
-	err = place(final, stagingDir, func(w io.Writer) error {
+	err = place(variantFile(outDir, coding, f.rel), stagingDir, func(w io.Writer) error {
 		dst := &budgetWriter{w: w, b: b}
 		defer func() { written = dst.written }()
 		if err := staticserver.EncodeVariant(dst, &deadlineReader{r: src, deadline: b.deadline}, coding); err != nil {
@@ -346,6 +376,11 @@ func writeVariant(site *os.Root, f siteFile, coding, outDir, stagingDir string, 
 		return nil
 	})
 	return written, err
+}
+
+// variantFile is where outDir holds the variant of the site file rel.
+func variantFile(outDir, coding, rel string) string {
+	return filepath.Join(outDir, filepath.FromSlash(staticserver.VariantPath(coding, rel)))
 }
 
 // place writes a file to final with write: under stagingDir until it is

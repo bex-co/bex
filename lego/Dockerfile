@@ -68,8 +68,10 @@ RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -ldflags='-s -w' -o /workspace/apiserver-handoff ./cmd/apiserver-handoff
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/node-fence ./cmd/node-fence
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/image-pull-proxy ./cmd/image-pull-proxy
-# The static-site publish Job's compression step (w6/m744).
-RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/static-variants ./cmd/static-variants
+# The static-site publish Job's compression step (w6/m744). It decodes images a
+# customer published (w8-routine/m1002), so its codecs are built without their
+# assembly: every read and write of a pixel is bounds-checked Go.
+RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -tags noasm -o /workspace/static-variants ./cmd/static-variants
 # The static-site publish Job's store step: the site's upload and a rollback's copy in the store (w37/m1138).
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -ldflags='-s -w' -o /workspace/static-publish ./cmd/static-publish
 # A build's S3 cache-save phase, which runs beside BuildKit (docs/ADR060 D3).

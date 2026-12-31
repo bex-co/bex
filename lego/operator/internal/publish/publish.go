@@ -110,8 +110,10 @@ const (
 // a gzip variant of each compressible file larger than the static server's
 // encode bound (staticserver.Precompressed) into its own emptyDir, and the
 // upload stores them beside the revision (identity.StaticVariantPrefix), so the
-// shared server never encodes such a file. The step never fails the publish:
-// past its byte or time budget, a file has no variant and is served identity.
+// shared server never encodes such a file. It stores smaller forms of the
+// site's PNG and JPEG images the same way (w8-routine/m1002, § Images). The step
+// never fails the publish: past its byte or time budget, a file has no variant
+// and is served identity.
 const (
 	variantsStep   = "variants"
 	variantsVolume = "variants"
@@ -1522,10 +1524,17 @@ func modestResources() corev1.ResourceRequirements {
 // encoded one at a time; its request stays modestResources'.
 const variantsCPULimit = "2"
 
-// variantsResources are modestResources with variantsCPULimit.
+// variantsMemoryLimit is the variants step's memory limit. The step bounds the
+// process it decodes the site's images in to less (cmd/static-variants,
+// imageDataLimit), since a step the kernel ends for its memory fails the
+// publish.
+const variantsMemoryLimit = "1Gi"
+
+// variantsResources are modestResources with the step's own limits.
 func variantsResources() corev1.ResourceRequirements {
 	r := modestResources()
 	r.Limits[corev1.ResourceCPU] = resource.MustParse(variantsCPULimit)
+	r.Limits[corev1.ResourceMemory] = resource.MustParse(variantsMemoryLimit)
 	return r
 }
 

@@ -53,8 +53,36 @@ func Precompressed(sitePath string, size int64) bool {
 	return size > maxBrotliBytes && compressionOf(renderType(sitePath)) != uncompressed
 }
 
+// The forms of an image a publish stores beside its codings (w8-routine/m1002,
+// ADR029 § Images). Each is there only if it is smaller than what it is sent
+// in place of, so the manifest says which bodies a request can get: the WebP
+// is smaller than the other form and the published file, and the other form,
+// in the image's own format, than the published file.
+const (
+	ImageWebP    = "webp"
+	ImageSmaller = "smaller"
+)
+
+// ImageForms are the forms of an image a publish may store.
+var ImageForms = []string{ImageWebP, ImageSmaller}
+
+// maxReencodedBytes is the largest image a publish re-encodes, the largest
+// Cloudflare's documentation has its Polish take.
+const maxReencodedBytes = 20 << 20
+
+// Reencoded reports whether a publish stores forms of the file at sitePath,
+// size bytes long: a PNG or a JPEG, by its extension as Precompressed goes.
+func Reencoded(sitePath string, size int64) bool {
+	return size <= maxReencodedBytes && reencodedType(renderType(sitePath))
+}
+
+func reencodedType(contentType string) bool {
+	return contentType == "image/png" || contentType == "image/jpeg"
+}
+
 // VariantPath is where the coding variant of the file at sitePath lives
 // under its revision's identity.StaticVariantPrefix: "<coding>/<site path>".
+// An image's form goes by its name as a coding does.
 func VariantPath(coding, sitePath string) string {
 	return coding + "/" + strings.TrimPrefix(sitePath, "/")
 }

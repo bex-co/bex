@@ -64,8 +64,10 @@ class RealTree(unittest.TestCase):
         dockerfile = (guard.CONTEXT / "Dockerfile").read_text()
         built = guard.programs(dockerfile)
         self.assertEqual(sum(map(len, built.values())), dockerfile.count(" go build -"))
-        self.assertIn("./cmd/manager", built["operator"])
-        self.assertIn("./cmd/api", built["backend"])
+        self.assertIn("./cmd/manager", built["operator", ""])
+        self.assertIn("./cmd/api", built["backend", ""])
+        # It decodes customers' images, in codecs whose assembly this tag leaves out.
+        self.assertEqual(built["operator", "noasm"], ["./cmd/static-variants"])
 
 
 class Rules(unittest.TestCase):
@@ -93,14 +95,14 @@ class Rules(unittest.TestCase):
         for line in ("a?b", "a+b", "a\\*b", "**.sql", "a/b**"):
             with self.subTest(line), self.assertRaisesRegex(ValueError, "cannot judge"):
                 guard.ignore_patterns(line)
-        for command in ("go build ./...", "cd backend && go build -tags x ./cmd/api", "cd backend && go build ."):
+        for command in ("go build ./...", "cd backend && go build -o /a -tags x ./cmd/api", "cd backend && go build ."):
             with self.subTest(command), self.assertRaisesRegex(ValueError, "cannot tell what"):
                 guard.programs(f"FROM scratch\nRUN {command}\n")
 
     def test_a_dockerfile_command_over_several_lines_is_one(self):
         self.assertEqual(guard.programs("# go build ./x\nRUN cd backend  && GOOS=linux \\\n  go build -o /a ./cmd/a\n"
                                         "RUN until xargs go build < deps.txt; do sleep 1; done\n"),
-                         {"backend": ["./cmd/a"]})
+                         {("backend", ""): ["./cmd/a"]})
 
 
 class Main(unittest.TestCase):
@@ -135,6 +137,19 @@ class Main(unittest.TestCase):
         with (self.context / ".dockerignore").open("a") as f:
             f.writelines(line.rpartition("add the line ")[2] + "\n" for line in err.splitlines())
         self.assertEqual(self.run_main(), (0, ""))
+
+    def test_a_program_is_read_with_its_build_tags(self):
+        (self.context / "Dockerfile").write_text("RUN cd app && go build -o /a ./cmd/a\n"
+                                                 "RUN cd app && go build -tags extra,more -o /b ./cmd/a\n")
+        (self.context / "app/cmd/a/tagged.go").write_text("//go:build extra && more\n\npackage main\n\n"
+                                                          'import _ "embed"\n\n//go:embed four.txt\nvar _ string\n')
+        (self.context / "app/cmd/a/four.txt").write_text("")
+        code, err = self.run_main()
+        self.assertEqual(code, 1, err)
+        # A file both builds embed is named once.
+        self.assertEqual([line.rpartition("add the line ")[2] for line in err.splitlines()],
+                         ["!app/cmd/a/docs/in/two.txt", "!app/cmd/a/one.txt", "!app/cmd/a/three.txt",
+                          "!app/cmd/a/four.txt"])
 
     def test_a_dockerfile_it_cannot_read_is_no_pass(self):
         (self.context / "Dockerfile").write_text("RUN go build ./...\n")

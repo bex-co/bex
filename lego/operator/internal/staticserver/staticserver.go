@@ -773,8 +773,10 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	setFileHeaders(hdr, r, site, requestPath, servedType, obj)
 	stored, revalidated := h.edgeCopy(r, site, obj.cached)
 	hdr.Set(cachepolicy.StatusHeader, fileCacheStatus(stored, hdr))
+	forms := h.imageForms(r.Context(), site, servedPath, hdr)
+	forms.mark(hdr, obj.size())
 	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
-	file := edgeFile{class: encodingCandidate(hdr), framed: obj.size() <= maxFramedBytes, revalidated: revalidated}
+	file := edgeFile{class: encodingCandidate(hdr), framed: obj.size() <= maxFramedBytes, revalidated: revalidated, reencoded: forms != imageForms{}}
 
 	// A revalidation of the file the visitor holds is answered before any body
 	// is leased, encoded or fetched (w37/m1134): with Render's max-age=0
@@ -797,6 +799,9 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// and its tag (w8/361) are chosen before ServeContent, so its byte ranges
 	// apply to the bytes actually sent.
 	body, ranged, release := h.encodeBody(r, hdr, site, servedPath, obj, true)
+	if form := forms.pick(r.Header); form != "" { // an image, which encodeBody leaves alone
+		body, release = h.imageBody(r, hdr, site, servedPath, obj, form)
+	}
 	defer release()
 	noteOutcome(r, fileOutcome(obj, body))
 

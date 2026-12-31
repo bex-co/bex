@@ -199,8 +199,15 @@ func TestTheVariantsStepIsBoundedInSpaceAndTime(t *testing.T) {
 		req.Cmp(modestResources().Requests[corev1.ResourceCPU]) != 0 {
 		t.Errorf("variants step CPU = request %s, limit %s; want the modest request and 2 cores", req.String(), lim.String())
 	}
-	if got := modestResources().Limits[corev1.ResourceCPU]; got.Cmp(resource.MustParse("1")) != 0 {
-		t.Errorf("raising the step's CPU changed the shared limit to %s", got.String())
+	// Memory for the images it decodes, which its request does not grow by.
+	if lim, req := step.Limits[corev1.ResourceMemory], step.Requests[corev1.ResourceMemory]; lim.Cmp(resource.MustParse("1Gi")) != 0 ||
+		req.Cmp(modestResources().Requests[corev1.ResourceMemory]) != 0 {
+		t.Errorf("variants step memory = request %s, limit %s; want the modest request and 1Gi", req.String(), lim.String())
+	}
+	for name, want := range map[corev1.ResourceName]string{corev1.ResourceCPU: "1", corev1.ResourceMemory: "512Mi"} {
+		if got := modestResources().Limits[name]; got.Cmp(resource.MustParse(want)) != 0 {
+			t.Errorf("raising the step's %s changed the shared limit to %s", name, got.String())
+		}
 	}
 	wantDeadline := *plain.Spec.ActiveDeadlineSeconds + int64(variantsTimeout/time.Second)
 	if got := *job.Spec.ActiveDeadlineSeconds; got != wantDeadline {
