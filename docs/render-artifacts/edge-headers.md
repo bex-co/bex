@@ -1281,7 +1281,7 @@ The other fields keep their places. nginx has this rule for an upstream's answer
 
 **A static site's own redirect rule** reads the same whatever it names, since `location` is the first of its fields by name and a header rule adds none to it: 37 live sites found through public `render.yaml`s (names left out), 21 with a URL and 16 with a path for a destination, a `GET` and a `HEAD` each, `location`, `rndr-id`, `vary`, `cf-cache-status`, `server`. An external rewrite's answer follows the table ([w8-routine/597](../../.pm/w8-routine/done/597.md)).
 
-**bex answered** with every `Location` by name. **bex answers** as the table says since its Traefik build's `bex.72` index, whose patch `0056` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) moves that value, on a web service and in the order the static server lists. `TestHTTP2HeaderOrderOnTheDeployedTraefik` pins it on bex's build.
+**bex answered** with every `Location` by name. **bex answers** as the table says since its Traefik build's `bex.72` index, whose patch `0056` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) moves that value, on a web service and in the order the static server lists. `TestHTTP2HeaderOrderOnTheDeployedTraefik` pins it on bex's build. **Walked on production** on 2026-12-31 at 08:18 UTC ([w8-routine/599](../../.pm/w8-routine/done/599.md)): 112 of the 132 shapes read alike beside Render in every field, where 34 did on `bex.71`; 9 more differ only in the Brotli Render names, and 11 the disposable service's app refused.
 
 ### A static site's answers (w8-routine/537)
 
