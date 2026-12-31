@@ -105,6 +105,7 @@ func (c *CachedResolver) Refresh(ctx context.Context) error {
 			PlatformSuspended: app.platformSuspended(),
 			// Render's miss handling for sites created after the cutoff (w8/183).
 			NoSPAFallback: !app.CreationTimestamp.Time.Before(SPAFallbackCutoff),
+			BaseDomain:    c.baseDomain,
 		}
 		platformHost := ""
 		if app.Spec.usesPlatformHost(c.baseDomain) {

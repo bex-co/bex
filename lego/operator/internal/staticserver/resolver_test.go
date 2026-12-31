@@ -200,6 +200,11 @@ func TestHeaderSnapshotRefreshPreservesPublicationAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPolicy("before")
+	for _, host := range []string{testHost, "custom.example.test"} {
+		if site, _ := resolver.Resolve(host); !site.onPlatform("api.onbex.co") || site.onPlatform("api.example.com") {
+			t.Errorf("%s: BaseDomain = %q, want the resolver's", host, site.BaseDomain)
+		}
+	}
 	if err := cl.Get(t.Context(), client.ObjectKeyFromObject(app), app); err != nil {
 		t.Fatal(err)
 	}

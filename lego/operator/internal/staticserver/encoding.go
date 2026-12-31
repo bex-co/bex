@@ -235,13 +235,18 @@ func qvalue(params string) float64 {
 // images once (captured 2026-12-27 and 2026-12-28 on vue, hugo and
 // create-react-app .onrender.com, w8-routine/546).
 func varyAcceptEncoding(hdr http.Header) {
-	vary := hdr.Values("Vary")
-	if !httpguts.HeaderValuesContainsToken(vary, "Accept-Encoding") && !httpguts.HeaderValuesContainsToken(vary, "*") {
+	if !coversAcceptEncoding(hdr.Values("Vary")) {
 		hdr.Add("Vary", "Accept-Encoding")
 	}
 	if encodingCandidate(hdr) == originCompressed {
 		hdr.Add("Vary", "Accept-Encoding")
 	}
+}
+
+// coversAcceptEncoding reports whether Vary lines name Accept-Encoding or "*",
+// which covers it.
+func coversAcceptEncoding(vary []string) bool {
+	return httpguts.HeaderValuesContainsToken(vary, "Accept-Encoding") || httpguts.HeaderValuesContainsToken(vary, "*")
 }
 
 // weakenETag marks a strong ETag, generated or authored, weak.

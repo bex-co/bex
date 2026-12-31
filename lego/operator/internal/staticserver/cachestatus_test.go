@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -300,11 +301,14 @@ func TestASuspendedSiteReadsBypass(t *testing.T) {
 	}
 }
 
-// w4/m703: an external rewrite's answer reads DYNAMIC, whatever its
-// destination or a rule sent.
-func TestAnExternalRewriteReadsDynamic(t *testing.T) {
+// An external rewrite's answer reads as any other the site's origin does not
+// store, whatever its destination or a rule sent, a 200 a shared cache may store
+// included: BYPASS to a GET and a HEAD, on 116 of 116 rewrites on Render, and
+// DYNAMIC to another method (captured 2026-12-31, w8-routine/593).
+func TestAnExternalRewriteReadsBypass(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("CF-Cache-Status", "HIT")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
 		_, _ = w.Write([]byte("api"))
 	}))
 	defer upstream.Close()
@@ -312,10 +316,13 @@ func TestAnExternalRewriteReadsDynamic(t *testing.T) {
 	site.Headers = []StaticHeader{{Path: "/*", Name: "CF-Cache-Status", Value: "MISS"}}
 	h, _ := newTestHandler(t, site, nil)
 	h.external = newExternalProxy(func(net.IP) bool { return false })
-	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		rec := do(h, method, "/api/users")
-		if rec.Code != http.StatusOK || rec.Header().Values("Cf-Cache-Status")[0] != "DYNAMIC" || len(rec.Header().Values("Cf-Cache-Status")) != 1 {
-			t.Errorf("%s: %d %q, want 200 DYNAMIC", method, rec.Code, rec.Header().Values("Cf-Cache-Status"))
+	for _, tc := range []struct{ method, want string }{
+		{http.MethodGet, "BYPASS"}, {http.MethodGet, "BYPASS"}, {http.MethodHead, "BYPASS"},
+		{http.MethodPost, "DYNAMIC"}, {http.MethodPut, "DYNAMIC"}, {http.MethodOptions, "DYNAMIC"},
+	} {
+		rec := do(h, tc.method, "/api/users")
+		if got := rec.Header().Values("Cf-Cache-Status"); rec.Code != http.StatusOK || !slices.Equal(got, []string{tc.want}) {
+			t.Errorf("%s: %d %q, want 200 %s", tc.method, rec.Code, got, tc.want)
 		}
 	}
 }

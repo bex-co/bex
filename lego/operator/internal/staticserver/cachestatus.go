@@ -35,9 +35,10 @@ import (
 // 200 for a path that is not UTF-8 or too long reads MISS (serveEmptyMiss); any
 // other answer to a GET or HEAD, a missing file's 404 (its 404.html page too),
 // a route redirect, an error and the suspended site's 503, reads BYPASS, but a
-// HEAD of a missing path an answer has marked MISS (takeMissMark); and an
-// answer to any other method, or one an external rewrite fetched elsewhere,
-// DYNAMIC.
+// HEAD of a missing path an answer has marked MISS (takeMissMark), and so does
+// one an external rewrite relays, a 200 its Cache-Control lets a shared cache
+// store included (captured 2026-12-31, w8-routine/593); and an answer to any
+// other method, DYNAMIC.
 // A header rule cannot change it, as Cloudflare overwrites an origin's.
 //
 // A revision's objects never change, so the cache never expires one, where
@@ -87,9 +88,7 @@ func fileCacheStatus(stored bool, hdr http.Header) string {
 // no-server), Cf-Ray and Rndr-Id are minted by Traefik's clientipheaders
 // sanitizer, X-Render-Origin-Server belongs to Render's web-service edge, and
 // edgeOrderHeader lists the order the edge writes an answer in (edgeorder.go).
-// A header rule naming one is accepted by the API and skipped on emit; an
-// external-rewrite upstream's copy is stripped so it cannot spoof platform
-// routing or duplicate edge tracing headers.
+// A header rule naming one is accepted by the API and skipped on emit.
 var edgeOwnedHeaders = map[string]struct{}{
 	http.CanonicalHeaderKey(cachepolicy.StatusHeader): {},
 	http.CanonicalHeaderKey(notserving.RoutingHeader): {},
@@ -97,6 +96,15 @@ var edgeOwnedHeaders = map[string]struct{}{
 	"Rndr-Id":                {},
 	"X-Render-Origin-Server": {},
 	edgeOrderHeader:          {},
+}
+
+// edgeWrittenHeaders are the edgeOwnedHeaders the edge writes over any origin's,
+// so an external rewrite's destination cannot send them: Cloudflare's own two,
+// and the order bex's edge writes an answer in.
+var edgeWrittenHeaders = map[string]struct{}{
+	http.CanonicalHeaderKey(cachepolicy.StatusHeader): {},
+	"Cf-Ray":        {},
+	edgeOrderHeader: {},
 }
 
 // edgeOwnedHeader reports whether a header rule names a header Render's edge

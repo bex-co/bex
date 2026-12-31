@@ -29,7 +29,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
+	"github.com/bex-co/bex/lego/operator/internal/notserving"
 	"github.com/bex-co/bex/lego/types/netutil"
 )
 
@@ -102,15 +102,23 @@ func newExternalProxy(unsafe func(net.IP) bool) *externalProxy {
 	}, gate: newFetchGate(maxConcurrentProxies, 0, maxSiteProxies), maxResponse: maxProxyResponseBytes, timeout: proxyTimeout}
 }
 
-// serveExternalRewrite proxies r to target and writes the answer, with the
-// site's custom headers applied to it as to any response. Errors answer 502
-// (an unreachable or refused destination), 508 (a loop), 413 (a body over
-// the budget) or 503 (the site's or the server's proxies all in flight), and
-// a response over its budget is aborted.
+// serveExternalRewrite proxies r to target and relays the answer as Render does
+// (captured 2026-12-31 on 116 rewrites of 81 sites, w8-routine/593,
+// docs/render-artifacts/edge-headers.md § An external rewrite's answer): the
+// destination's own fields, HSTS or its absence included, and neither a header
+// rule of the site's nor its platform host's HSTS default, so a rule for the
+// site's pages never replaces what its API says. The fields the CDN writes are
+// the only ones that differ: its cache status (defaultCacheStatus: it stores no
+// such answer, whatever the Cache-Control allows), its Vary (relayVary) and a
+// Cache-Control where a destination elsewhere sent none. Errors answer 502 (an
+// unreachable or refused destination, serveRewriteError), 508 (a loop), 413 (a
+// body over the budget) or 503 (the site's or the server's proxies all in
+// flight), and a response over its budget is aborted.
 func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, site Site, requestPath string, target *url.URL) {
 	// Whatever the destination answers, or its failure, is the destination's,
 	// never the object store's.
 	noteOutcome(r, outcomeRewriteExternal)
+	site.Headers = nil // no answer below carries one, an error of ours included
 	if r.Header.Get(proxyHopHeader) != "" {
 		serveSiteError(w, site, requestPath, http.StatusLoopDetected, "rewrite loop")
 		return
@@ -137,7 +145,7 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 	}
 	out, err := http.NewRequestWithContext(ctx, r.Method, withVisitorQuery(target, r.URL.RawQuery).String(), body)
 	if err != nil {
-		serveSiteError(w, site, requestPath, http.StatusBadGateway, "bad gateway")
+		serveRewriteError(w, r)
 		return
 	}
 	if body != nil {
@@ -163,7 +171,7 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 			serveSiteError(w, site, requestPath, http.StatusRequestEntityTooLarge, "request body too large")
 			return
 		}
-		serveSiteError(w, site, requestPath, http.StatusBadGateway, "bad gateway")
+		serveRewriteError(w, r)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -172,18 +180,53 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 	copyProxyResponseHeaders(hdr, resp.Header, site.PlatformHost)
 	stripHopByHop(hdr)
 	hdr.Del("Content-Length") // re-framed by the response writer below
-	applyHeaders(hdr, site.Headers, requestPath)
-	// As for the site's files: neither the destination nor a header rule can
-	// downgrade or suppress the platform host's HSTS.
-	setPlatformHSTS(hdr, r, site)
-	// Not one of the site's files: Render's edge reports such an answer as
-	// it reports a web service's, whatever the destination sent (w4/m703).
-	hdr.Set(cachepolicy.StatusHeader, "DYNAMIC")
+	relayVary(hdr, r.Method)
+	// Render adds it where the destination runs outside the region its static
+	// sites are served from. Every service of bex's runs beside this server
+	// (ADR128 D5), so there it is a destination that is not bex's.
+	if len(hdr.Values("Cache-Control")) == 0 && !site.onPlatform(target.Hostname()) {
+		hdr.Set("Cache-Control", "max-age=0")
+	}
 	w.WriteHeader(resp.StatusCode)
 	if r.Method == http.MethodHead {
 		return
 	}
 	copyProxyBody(w, r.Context(), resp.Body, h.external.maxResponse, shouldStreamProxyResponse(resp, hdr))
+}
+
+// routingRewriteError is Render's X-Render-Routing on the answer to a rewrite
+// whose destination gave none.
+const routingRewriteError = "rewrite-error"
+
+// serveRewriteError answers a rewrite whose destination gave no answer, one that
+// cannot be reached, that the dialer refuses or that ran out of time, as Render
+// does: an empty 502 that names itself in X-Render-Routing (captured 2026-12-31
+// on 26 static sites, w8-routine/593).
+func serveRewriteError(w http.ResponseWriter, r *http.Request) {
+	hdr := w.Header()
+	hdr.Set(notserving.RoutingHeader, routingRewriteError)
+	hdr.Set("Content-Length", "0")
+	relayVary(hdr, r.Method)
+	w.WriteHeader(http.StatusBadGateway)
+}
+
+// relayVary writes a relayed answer's Vary as Render's CDN does on a GET, a HEAD
+// and a PUT, whatever the status and the client's Accept-Encoding (222 answers
+// of 37 rewrites, captured 2026-12-31, w8-routine/593): an answer with none
+// reads accept-encoding, one whose first line names neither that nor "*" reads
+// that line with it, the lines after it left out, and any other keeps its own.
+// An answer to another method keeps its own too.
+func relayVary(hdr http.Header, method string) {
+	if method != http.MethodGet && method != http.MethodHead && method != http.MethodPut {
+		return
+	}
+	vary := hdr.Values("Vary")
+	switch {
+	case len(vary) == 0:
+		hdr.Set("Vary", "accept-encoding")
+	case !coversAcceptEncoding(vary[:1]):
+		hdr.Set("Vary", vary[0]+", accept-encoding")
+	}
 }
 
 var proxyCopyBufPool = sync.Pool{
@@ -194,14 +237,16 @@ var proxyCopyBufPool = sync.Pool{
 }
 
 // copyProxyResponseHeaders copies upstream response headers in canonical form,
-// skipping platform-owned edge headers so an upstream cannot spoof routing or
-// duplicate edge tracing headers. On the shared platform suffix (*.onbex.co),
+// skipping those the edge writes over any origin's (edgeWrittenHeaders). A
+// destination behind an edge like Render's relays what that edge added, as on
+// Render: its X-Render-Origin-Server, its X-Render-Routing and its Rndr-Id, a
+// second value beside this request's. On the shared platform suffix (*.onbex.co),
 // any Set-Cookie carrying a Domain attribute is dropped (matching applyHeaders),
 // while host-only cookies and all custom-domain cookies pass through intact.
 func copyProxyResponseHeaders(dst, src http.Header, platformHost bool) {
 	for name, values := range src {
 		canon := http.CanonicalHeaderKey(name)
-		if _, owned := edgeOwnedHeaders[canon]; owned {
+		if _, written := edgeWrittenHeaders[canon]; written {
 			continue
 		}
 		if canon == "Set-Cookie" && platformHost {

@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -79,7 +80,7 @@ func TestExternalRewriteProxiesAnyMethodAtTheOriginalPath(t *testing.T) {
 		"X-Upstream-Path": "/v1/users?x=1", "X-Upstream-Method": "POST", "X-Upstream-Host": host,
 		"X-Upstream-Custom": "kept", "X-Upstream-Hop": "1",
 		"Location": "https://elsewhere.example/next", // a redirect is passed through, not followed
-		"X-Site":   "yes",                            // the site's custom headers apply
+		"X-Site":   "",                               // no header rule of the site's applies (w8-routine/593)
 	} {
 		if got := rr.Header().Get(header); got != want {
 			t.Errorf("%s = %q, want %q", header, got, want)
@@ -198,8 +199,8 @@ func TestExternalRewriteRefusesLoops(t *testing.T) {
 	h, _ := newTestHandler(t, externalSite("https://"+testHost+"/*"), nil)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "https://site.onbex.co/api/x", nil)) // the test resolver knows site.onbex.co
-	if rr.Code != http.StatusLoopDetected {
-		t.Errorf("a static-host destination = %d, want 508", rr.Code)
+	if rr.Code != http.StatusLoopDetected || rr.Header().Get("X-Site") != "" {
+		t.Errorf("a static-host destination = %d %v, want 508 and no header rule", rr.Code, rr.Header())
 	}
 	req := httptest.NewRequest(http.MethodGet, "https://site.onbex.co/api/x", nil)
 	req.Header.Set(proxyHopHeader, "1")
@@ -365,13 +366,12 @@ func (w *nonFlushingWriter) Header() http.Header         { return w.hdr }
 func (w *nonFlushingWriter) WriteHeader(code int)        { w.code = code }
 func (w *nonFlushingWriter) Write(p []byte) (int, error) { return w.body.Write(p) }
 
-// TestExternalRewriteFiltersPlatformHostCookiesAndEnforcesHSTS verifies w33/m1110
-// t001: on the shared platform suffix (*.onbex.co), upstream Domain= Set-Cookie
-// headers are stripped and default HSTS is enforced even over upstream max-age=0
-// or custom rules, while custom domains pass upstream Set-Cookie and HSTS
-// through unchanged. Under a port the platform host keeps its cookie filter and
-// reads HSTS as a custom domain, as on Render (w8-routine/591).
-func TestExternalRewriteFiltersPlatformHostCookiesAndEnforcesHSTS(t *testing.T) {
+// TestExternalRewriteFiltersPlatformHostCookiesAndRelaysHSTS: on the shared
+// platform suffix (*.onbex.co), under a port too, upstream Domain= Set-Cookie
+// headers are stripped (w33/m1110 t001), while a custom domain passes them on.
+// Both relay the upstream's HSTS or its absence, whatever rule the site has, as
+// 116 of 116 rewrites on Render did (w8-routine/593).
+func TestExternalRewriteFiltersPlatformHostCookiesAndRelaysHSTS(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Set-Cookie", "host=1; Path=/")
 		w.Header().Add("Set-Cookie", "bad1=1; Domain=.onbex.co")
@@ -415,30 +415,29 @@ func TestExternalRewriteFiltersPlatformHostCookiesAndEnforcesHSTS(t *testing.T) 
 		wantHSTS     string
 	}{
 		{
-			name:         "platform host drops Domain cookies and overrides upstream max-age=0",
+			name:         "platform host drops Domain cookies and relays upstream HSTS",
 			host:         testHost,
 			path:         "/api/test",
 			method:       http.MethodGet,
-			upstreamHSTS: "max-age=0",
+			upstreamHSTS: "max-age=600",
 			wantCookies:  wantPlatformCookies,
-			wantHSTS:     defaultStrictTransportSecurity,
+			wantHSTS:     "max-age=600",
 		},
 		{
-			name:        "platform host injects default HSTS when upstream omits it (POST)",
+			name:        "platform host sends no HSTS when upstream omits it (POST)",
 			host:        testHost,
 			path:        "/api/test",
 			method:      http.MethodPost,
 			wantCookies: wantPlatformCookies,
-			wantHSTS:    defaultStrictTransportSecurity,
+			wantHSTS:    "",
 		},
 		{
-			name:         "platform host overrides custom HSTS rule (HEAD)",
-			host:         testHost,
-			path:         "/api/rule/test",
-			method:       http.MethodHead,
-			upstreamHSTS: "max-age=0",
-			wantCookies:  wantPlatformCookies,
-			wantHSTS:     defaultStrictTransportSecurity,
+			name:        "platform host lets no HSTS rule apply (HEAD)",
+			host:        testHost,
+			path:        "/api/rule/test",
+			method:      http.MethodHead,
+			wantCookies: wantPlatformCookies,
+			wantHSTS:    "",
 		},
 		{
 			name:         "platform host under a port drops Domain cookies and keeps upstream HSTS",
@@ -475,13 +474,13 @@ func TestExternalRewriteFiltersPlatformHostCookiesAndEnforcesHSTS(t *testing.T) 
 			wantHSTS:    "",
 		},
 		{
-			name:         "custom domain lets site HSTS header rule apply",
+			name:         "custom domain lets no HSTS rule replace upstream's",
 			host:         "app.example.com",
 			path:         "/api/rule/test",
 			method:       http.MethodGet,
 			upstreamHSTS: "max-age=600",
 			wantCookies:  wantCustomCookies,
-			wantHSTS:     "max-age=60",
+			wantHSTS:     "max-age=600",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -504,76 +503,175 @@ func TestExternalRewriteFiltersPlatformHostCookiesAndEnforcesHSTS(t *testing.T) 
 	}
 }
 
-// TestExternalRewriteStripsPlatformEdgeHeaders verifies w33/m1110 t002: neither
-// an external-rewrite upstream nor a custom header rule can spoof platform-owned
-// edge headers (X-Render-Routing, Cf-Ray, Rndr-Id, X-Render-Origin-Server,
-// CF-Cache-Status) on either the platform host or a custom domain, nor list
-// the order the edge writes the answer in (X-Bex-Edge-Order, w8-routine/537),
-// which it keeps as an app's.
-func TestExternalRewriteStripsPlatformEdgeHeaders(t *testing.T) {
+// TestExternalRewriteRelaysTheDestinationsFields: a header rule for the site's
+// pages, whatever it names, reaches no answer the site relays, and the
+// destination's own fields do, those an edge like Render's adds included: 52
+// static sites whose rules read on / sent none of them on a rewritten path, 100
+// of 100 destinations on Render had their X-Render-Origin-Server and Rndr-Id
+// relayed, and a suspended one its X-Render-Routing (captured 2026-12-31,
+// w8-routine/593). The fields the CDN writes over an origin's stay its own: the
+// cache status, the ray and the order bex's edge writes the answer in.
+func TestExternalRewriteRelaysTheDestinationsFields(t *testing.T) {
+	const upstreamCSP = "default-src 'none'"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		routing := r.URL.Query().Get("routing")
-		if routing == "" {
-			routing = notserving.RoutingSuspendByUser
+		for name, value := range map[string]string{
+			"X-Render-Origin-Server": "uvicorn", "Rndr-Id": "0f7f9bdb-3e4d-4aeb",
+			"Content-Security-Policy": upstreamCSP, "X-App": "kept",
+			// The edge's own.
+			"CF-Cache-Status": "HIT", "Cf-Ray": "0000000000000000-AAA", edgeOrderHeader: "X-App, Cf-Ray",
+		} {
+			w.Header().Set(name, value)
 		}
-		w.Header().Set(notserving.RoutingHeader, routing)
-		w.Header().Set("CF-Cache-Status", "HIT")
-		w.Header().Set("Cf-Ray", "0000000000000000-AAA")
-		w.Header().Set("Rndr-Id", "forged-rndr-id")
-		w.Header().Set("X-Render-Origin-Server", "forged-origin")
-		w.Header().Set(edgeOrderHeader, "X-App, Cf-Ray")
-		w.Header().Set("X-App", "kept")
-		if r.URL.Query().Get("status") == "503" {
+		if r.URL.Path == "/suspended" {
+			w.Header().Set(notserving.RoutingHeader, notserving.RoutingSuspendByUser)
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 		_, _ = io.WriteString(w, "upstream")
 	}))
 	defer upstream.Close()
 
-	h := newDualHostExternalHandler(Site{
-		Routes: []StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/*"}},
-		Headers: []StaticHeader{
-			{Path: "/*", Name: "X-Site", Value: "yes"},
-			{Path: "/*", Name: "x-render-routing", Value: "no-server"},
-			{Path: "/*", Name: "cf-ray", Value: "rule-ray"},
-			{Path: "/*", Name: "rndr-id", Value: "rule-id"},
-			{Path: "/*", Name: "x-render-origin-server", Value: "rule-origin"},
-			{Path: "/*", Name: "cf-cache-status", Value: "HIT"},
-			{Path: "/*", Name: "x-bex-edge-order", Value: "X-Site"},
-		},
-	})
-
-	for _, tc := range []struct {
-		host, query string
-		wantCode    int
-	}{
-		{testHost, "routing=suspend-by-user", http.StatusOK},
-		{testHost, "routing=no-server&status=503", http.StatusServiceUnavailable},
-		{"app.example.com", "routing=suspend-by-user", http.StatusOK},
-		{"app.example.com", "routing=no-server&status=503", http.StatusServiceUnavailable},
+	site := Site{Routes: []StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/*"}}}
+	for _, name := range []string{
+		"X-Site", "X-App", "Content-Security-Policy", "Cache-Control", "Content-Type", "Vary", "Strict-Transport-Security",
+		"x-render-routing", "cf-ray", "rndr-id", "x-render-origin-server", "cf-cache-status", "x-bex-edge-order",
 	} {
-		t.Run(tc.host+"?"+tc.query, func(t *testing.T) {
+		site.Headers = append(site.Headers, StaticHeader{Path: "/*", Name: name, Value: "rule"}, StaticHeader{Path: "/api/*", Name: name, Value: "rule"})
+	}
+	h := newDualHostExternalHandler(site)
+
+	for _, host := range []string{testHost, customDomainHost} {
+		for _, tc := range []struct {
+			method, path, routing, status string
+			code                          int
+		}{
+			{http.MethodGet, "/api/ping", "", "BYPASS", http.StatusOK},
+			{http.MethodHead, "/api/ping", "", "BYPASS", http.StatusOK},
+			{http.MethodPost, "/api/ping", "", "DYNAMIC", http.StatusOK},
+			{http.MethodGet, "/api/suspended", notserving.RoutingSuspendByUser, "BYPASS", http.StatusServiceUnavailable},
+		} {
 			rr := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, "https://"+tc.host+"/api/ping?"+tc.query, nil)
-			h.ServeHTTP(rr, req)
-			if rr.Code != tc.wantCode {
-				t.Fatalf("status = %d, want %d", rr.Code, tc.wantCode)
+			h.ServeHTTP(rr, httptest.NewRequest(tc.method, "https://"+host+tc.path, nil))
+			if rr.Code != tc.code {
+				t.Errorf("%s %s%s = %d, want %d", tc.method, host, tc.path, rr.Code, tc.code)
 			}
-			for _, stripped := range []string{notserving.RoutingHeader, "Cf-Ray", "Rndr-Id", "X-Render-Origin-Server", edgeOrderHeader} {
-				if vals := rr.Header().Values(stripped); len(vals) != 0 {
-					t.Errorf("%s = %q, want stripped", stripped, vals)
+			for name, want := range map[string]string{
+				"X-Render-Origin-Server": "uvicorn", "Rndr-Id": "0f7f9bdb-3e4d-4aeb", notserving.RoutingHeader: tc.routing,
+				"Content-Security-Policy": upstreamCSP, "X-App": "kept", "X-Site": "", "Strict-Transport-Security": "",
+				"CF-Cache-Status": tc.status, "Cf-Ray": "", edgeOrderHeader: "",
+			} {
+				if got := strings.Join(rr.Header().Values(name), "|"); got != want {
+					t.Errorf("%s %s%s: %s = %q, want %q", tc.method, host, tc.path, name, got, want)
 				}
 			}
-			if vals := rr.Header().Values("Cf-Cache-Status"); !slices.Equal(vals, []string{"DYNAMIC"}) {
-				t.Errorf("CF-Cache-Status = %q, want [DYNAMIC]", vals)
+			for name, values := range rr.Header() {
+				if slices.Contains(values, "rule") {
+					t.Errorf("%s %s%s: %s = %q, a header rule's", tc.method, host, tc.path, name, values)
+				}
 			}
-			if got := rr.Header().Get("X-App"); got != "kept" {
-				t.Errorf("X-App = %q, want kept", got)
+		}
+	}
+}
+
+// TestExternalRewriteWritesVaryAsRendersCDN reads each shape of Vary a
+// destination was found to send, and what Render's CDN made of it, whatever the
+// status (222 answers of 37 rewrites, captured 2026-12-31, w8-routine/593).
+func TestExternalRewriteWritesVaryAsRendersCDN(t *testing.T) {
+	var vary []string
+	status := http.StatusOK
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header()["Vary"] = vary
+		w.WriteHeader(status)
+	}))
+	defer upstream.Close()
+	h, _ := newTestHandler(t, externalSite(upstream.URL+"/*"), nil)
+	h.external = newExternalProxy(func(net.IP) bool { return false })
+
+	for _, tc := range []struct{ sent, want []string }{
+		{nil, []string{"accept-encoding"}},
+		{[]string{"Accept-Encoding"}, []string{"Accept-Encoding"}},
+		{[]string{"Accept-Encoding, origin"}, []string{"Accept-Encoding, origin"}},
+		{[]string{"Origin"}, []string{"Origin, accept-encoding"}},
+		{[]string{"Origin", "Accept-Encoding"}, []string{"Origin, accept-encoding"}},
+		{[]string{"Origin", "Accept-Encoding", "Accept-Encoding"}, []string{"Origin, accept-encoding"}},
+		{[]string{"Origin, Accept-Encoding", "Accept-Encoding"}, []string{"Origin, Accept-Encoding", "Accept-Encoding"}},
+		{
+			[]string{"Origin", "Access-Control-Request-Method", "Access-Control-Request-Headers", "Accept-Encoding"},
+			[]string{"Origin, accept-encoding"},
+		},
+		{[]string{"*"}, []string{"*"}},
+	} {
+		for _, status = range []int{http.StatusOK, http.StatusNotModified, http.StatusNotFound} {
+			for method, want := range map[string][]string{
+				http.MethodGet: tc.want, http.MethodHead: tc.want, http.MethodPut: tc.want,
+				http.MethodPost: tc.sent, http.MethodOptions: tc.sent,
+			} {
+				vary = tc.sent
+				if got := do(h, method, "/api/x").Header().Values("Vary"); !slices.Equal(got, want) {
+					t.Errorf("%s, %d, sent %q: Vary = %q, want %q", method, status, tc.sent, got, want)
+				}
 			}
-			if got := rr.Header().Get("X-Site"); got != "yes" {
-				t.Errorf("X-Site = %q, want yes", got)
+		}
+	}
+}
+
+// TestExternalRewriteNamesACacheControlForADestinationElsewhere: Render sends
+// max-age=0 where the destination sent no Cache-Control and runs outside its
+// static sites' region, another host or a service in another region (31 of 31
+// rewrites), and none for a service in that region (38 of 39), to any method
+// (captured 2026-12-31, w8-routine/593). Every service of bex's runs beside the
+// static server.
+func TestExternalRewriteNamesACacheControlForADestinationElsewhere(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if sent := r.URL.Query().Get("cc"); sent != "" {
+			w.Header().Set("Cache-Control", sent)
+		}
+	}))
+	defer upstream.Close()
+	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
+	}
+	for _, tc := range []struct{ base, destination, query, want string }{
+		{"onbex.co", "api.example.com", "", "max-age=0"},
+		{"onbex.co", "api.example.com", "?cc=public,max-age=60", "public,max-age=60"},
+		{"onbex.co", "api.onbex.co", "", ""},
+		{"onbex.co", "API.OnBex.co", "", ""},
+		{"onbex.co", "api.onbex.co:8080", "", ""},
+		{"onbex.co", "api.onbex.co", "?cc=no-store", "no-store"},
+		{"onbex.co", "notonbex.co", "", "max-age=0"},
+		{"", "api.example.com", "", "max-age=0"},
+	} {
+		site := externalSite("http://" + tc.destination + "/*")
+		site.BaseDomain = tc.base
+		h, _ := newTestHandler(t, site, nil)
+		h.external.client.Transport.(*http.Transport).DialContext = dial
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+			rr := do(h, method, "/api/x"+tc.query)
+			if got := rr.Header().Get("Cache-Control"); rr.Code != http.StatusOK || got != tc.want {
+				t.Errorf("%s of %s%s on %q: %d, Cache-Control %q, want %q", method, tc.destination, tc.query, tc.base, rr.Code, got, tc.want)
 			}
-		})
+		}
+	}
+}
+
+// TestExternalRewriteAnswersForASilentDestinationAsRender: a destination that
+// gives no answer reads Render's empty 502, which names itself, with none of
+// the site's rules or HSTS (captured 2026-12-31 on 26 static sites,
+// w8-routine/593).
+func TestExternalRewriteAnswersForASilentDestinationAsRender(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	h := newDualHostExternalHandler(externalSite(gone.URL + "/*"))
+	for method, want := range map[string]http.Header{
+		http.MethodGet: {
+			"X-Render-Routing": {"rewrite-error"}, "Content-Length": {"0"},
+			"Cf-Cache-Status": {"BYPASS"}, "Vary": {"accept-encoding"},
+		},
+		http.MethodPost: {"X-Render-Routing": {"rewrite-error"}, "Content-Length": {"0"}, "Cf-Cache-Status": {"DYNAMIC"}},
+	} {
+		rr := do(h, method, "/api/x")
+		if rr.Code != http.StatusBadGateway || rr.Body.Len() != 0 || !maps.EqualFunc(rr.Header(), want, slices.Equal) {
+			t.Errorf("%s = %d %q %v, want an empty 502 with %v", method, rr.Code, rr.Body, rr.Header(), want)
+		}
 	}
 }
 
@@ -658,9 +756,8 @@ func TestExternalRewriteStreamsSSEAndChunkedIncrementally(t *testing.T) {
 			}
 			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode != http.StatusOK ||
-				resp.Header.Get("Cf-Cache-Status") != "DYNAMIC" ||
-				resp.Header.Get("Strict-Transport-Security") != defaultStrictTransportSecurity {
-				t.Fatalf("headers = %d %v, want 200 DYNAMIC with default HSTS", resp.StatusCode, resp.Header)
+				resp.Header.Get("Cf-Cache-Status") != "BYPASS" {
+				t.Fatalf("headers = %d %v, want 200 BYPASS", resp.StatusCode, resp.Header)
 			}
 
 			// Release chunk 1 while keeping chunk 2 blocked: client must read chunk 1 immediately.
@@ -710,9 +807,8 @@ func TestExternalRewriteStreamsSSEAndChunkedIncrementally(t *testing.T) {
 		} {
 			rr := do(h, tc.method, tc.path)
 			if rr.Code != tc.wantCode || rr.Body.Len() != 0 || rr.Flushed ||
-				rr.Header().Get("Cf-Cache-Status") != "DYNAMIC" ||
-				rr.Header().Get(notserving.RoutingHeader) != "" ||
-				rr.Header().Get("Strict-Transport-Security") != defaultStrictTransportSecurity {
+				rr.Header().Get("Cf-Cache-Status") != "BYPASS" ||
+				rr.Header().Get(notserving.RoutingHeader) != "no-server" {
 				t.Errorf("%s %s = %d flushed=%v body=%q hdr=%v", tc.method, tc.path, rr.Code, rr.Flushed, rr.Body.String(), rr.Header())
 			}
 		}
@@ -1031,8 +1127,8 @@ func testExternalRewriteNonCanonicalHeaders(t *testing.T) {
 	if got := dst.Values("Set-Cookie"); !slices.Equal(got, []string{"host=1; Path=/"}) {
 		t.Errorf("Set-Cookie = %q, want [host=1; Path=/]", got)
 	}
-	if got := dst.Values(notserving.RoutingHeader); len(got) != 0 {
-		t.Errorf("X-Render-Routing = %q, want stripped", got)
+	if got := dst.Get(notserving.RoutingHeader); got != "suspend-by-user" {
+		t.Errorf("X-Render-Routing = %q, want relayed", got)
 	}
 	if got := dst.Values("Cf-Ray"); len(got) != 0 {
 		t.Errorf("Cf-Ray = %q, want stripped", got)

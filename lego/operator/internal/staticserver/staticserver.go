@@ -222,6 +222,15 @@ type Site struct {
 	// static-site HSTS default only on the onrender.com host
 	// (setPlatformHSTS). The resolver sets it per host.
 	PlatformHost bool
+	// BaseDomain is the platform's BEX_BASE_DOMAIN, the name its services' hosts
+	// are under (onPlatform).
+	BaseDomain string
+}
+
+// onPlatform reports whether host is one of the platform's own service hosts, a
+// name under BaseDomain. A service's custom domain is not told apart.
+func (s Site) onPlatform(host string) bool {
+	return strings.HasSuffix(strings.ToLower(host), "."+strings.ToLower(s.BaseDomain))
 }
 
 // SPAFallbackCutoff is when the static server stopped serving a site's root
