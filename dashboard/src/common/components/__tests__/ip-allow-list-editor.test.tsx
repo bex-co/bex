@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FocusKeeper } from "@/common/components/focus-keeper";
 import { IPAllowListEditor } from "@/common/components/ip-allow-list-editor";
@@ -11,7 +11,7 @@ import {
 } from "@/common/lib/ip-allow-list";
 import type { AdminOnlyGate } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { CHECKING } from "@/test/mocks/admin-only";
-import { press } from "@/test/press";
+import { leaveDisabled, press } from "@/test/press";
 import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import i18n, { ensureLanguage } from "@/i18n/init";
 
@@ -861,6 +861,30 @@ describe("IPAllowListEditor Save (w3-routine/316)", () => {
     );
     await waitFor(() => expect(field("New CIDR block")).toHaveFocus());
     expect(save()).toBeDisabled();
+  });
+
+  it("goes back to the empty CIDR block field after Add by keyboard (w3-routine/354)", async () => {
+    const user = renderSaving();
+    await user.type(field("New CIDR block"), "192.0.2.0/24");
+    await press(user, button("Add"));
+    await waitFor(() => expect(field("New CIDR block")).toHaveFocus());
+    expect(field("New CIDR block")).toHaveValue("");
+    expect(field("CIDR block for rule 2")).toHaveValue("192.0.2.0/24");
+
+    // One it cannot add leaves Add on, and the keyboard there.
+    await user.keyboard("192.0.2.0/24");
+    await press(user, button("Add"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a valid CIDR.");
+    expect(button("Add")).toHaveFocus();
+  });
+
+  it("leaves the focus alone after Add by mouse", async () => {
+    const user = renderSaving();
+    await user.type(field("New CIDR block"), "192.0.2.0/24");
+    await user.click(button("Add"));
+    leaveDisabled();
+    await act(() => new Promise((done) => setTimeout(done, 200)));
+    expect(document.body).toHaveFocus();
   });
 
   it("holds the dialog through a permission check, and closes it for good on a refusal", async () => {

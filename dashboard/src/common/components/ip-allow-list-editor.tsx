@@ -510,7 +510,11 @@ export function IPAllowListEditor({
             type="button"
             variant="outline"
             size="sm"
-            onClick={add}
+            onClick={() => {
+              add();
+              // Add is off again until the next rule is typed.
+              if (typedRule) focusAfterPress()(() => cidrInputRef.current);
+            }}
             disabled={off || !cidr.trim()}
           >
             <Plus />

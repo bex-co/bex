@@ -209,6 +209,12 @@ function BulkMoveControl({
           align="start"
           aria-label={t("projects.moveToProject")}
           className="w-auto max-w-[min(18rem,var(--radix-popover-content-available-width))] overflow-hidden p-0"
+          // Radix would focus Close while the projects are read. The panel
+          // hands the focus on to its first row once they are.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (event.currentTarget as HTMLElement).focus();
+          }}
         >
           {open ? (
             <OverflowMovePanel

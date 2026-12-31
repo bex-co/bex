@@ -1,6 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import {
   AutoDeployFieldRow,
   BuildSection,
@@ -10,6 +18,7 @@ import { DeployCard } from "@/features/services/components/deploy-card";
 import { isDockerBuild } from "@/features/services/lib/service-type";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
+import { leaveDisabled, press } from "@/test/press";
 
 const setRootDir = vi.fn(async () => true);
 const setAutoDeployTrigger = vi.fn(async () => true);
@@ -1621,6 +1630,64 @@ describe("BuildFilterEditor — saved filter refresh (w4/274)", () => {
     view.rerender(section({ paths: ["site/**"], ignoredPaths: [] }));
     expect(included()).toEqual(["site/**"]);
     expect(save()).toBeDisabled();
+  });
+});
+
+describe("Build Filters by keyboard (w3-routine/354)", () => {
+  type Filter = NonNullable<BuildSectionProps["buildFilter"]>;
+  const page = (buildFilter: Filter) => (
+    <>
+      <FocusKeeper />
+      <BuildSection serviceId="app" rootDir="web" buildFilter={buildFilter} />
+    </>
+  );
+  const button = (name: string) => screen.getByRole("button", { name });
+  const save = () => button("Save Build Filters");
+
+  it.each([
+    { add: "Add included path", field: "Included Paths" },
+    { add: "Add ignored path", field: "Ignored Paths" },
+  ])("$add goes on in the row it adds", async ({ add, field }) => {
+    const user = userEvent.setup();
+    render(page({ paths: ["src/**"], ignoredPaths: ["docs/**"] }));
+    await press(user, button(add));
+    const [, added] = screen.getAllByRole("textbox", { name: field });
+    expect(added).toHaveFocus();
+    expect(added).toHaveValue("");
+  });
+
+  it.each([
+    { left: ["src/**"], next: () => screen.getByDisplayValue("src/**") },
+    { left: [], next: () => button("Add included path") },
+  ])(
+    "Save goes on to the first control that is on, with $left.length included paths",
+    async ({ left, next }) => {
+      const user = userEvent.setup();
+      const view = render(page({ paths: left, ignoredPaths: ["docs/**"] }));
+      await press(user, button("Remove ignored path"));
+      await press(user, save());
+      expect(setBuildFilter).toHaveBeenCalledWith("app", left, []);
+      view.rerender(page({ paths: left, ignoredPaths: [] }));
+      leaveDisabled();
+      await waitFor(() => expect(next()).toHaveFocus());
+      expect(save()).toBeDisabled();
+    },
+  );
+
+  it("by mouse, neither moves the focus", async () => {
+    const user = userEvent.setup();
+    const view = render(page({ paths: ["src/**"], ignoredPaths: [] }));
+    await user.click(button("Add ignored path"));
+    expect(button("Add ignored path")).toHaveFocus();
+    await user.type(
+      screen.getByRole("textbox", { name: "Ignored Paths" }),
+      "docs/**",
+    );
+    await user.click(save());
+    view.rerender(page({ paths: ["src/**"], ignoredPaths: ["docs/**"] }));
+    leaveDisabled();
+    await act(() => new Promise((done) => setTimeout(done, 200)));
+    expect(document.body).toHaveFocus();
   });
 });
 

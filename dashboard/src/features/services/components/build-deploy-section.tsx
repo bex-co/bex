@@ -4,8 +4,10 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import type { en } from "@/i18n";
 import {
@@ -18,6 +20,7 @@ import {
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
+import { firstControl, focusAfterPress } from "@/common/hooks/use-focus-next";
 import {
   useTranslations,
   type Translate,
@@ -536,6 +539,7 @@ function BuildFilterEditor({
     paths: buildFilter?.paths ?? [],
     ignoredPaths: buildFilter?.ignoredPaths ?? [],
   };
+  const editor = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState(current);
   // The saved lists the draft last synced to. An untouched draft follows a
   // newer saved filter (another tab, the API) instead of offering the old
@@ -569,13 +573,16 @@ function BuildFilterEditor({
     const submitted = draft;
     const paths = clean(submitted.paths);
     const ignoredPaths = clean(submitted.ignoredPaths);
-    const ok = await setBuildFilter(serviceId, paths, ignoredPaths);
+    // Save stays off once all is saved.
+    const focusNext = focusAfterPress();
+    if (!(await setBuildFilter(serviceId, paths, ignoredPaths))) return;
     // Adopt the normalized lists, but never over typing done meanwhile.
-    if (ok) setDraft((d) => (d === submitted ? { paths, ignoredPaths } : d));
+    setDraft((d) => (d === submitted ? { paths, ignoredPaths } : d));
+    focusNext(() => firstControl(editor.current));
   }
 
   return (
-    <div id="build-filters" className="space-y-4">
+    <div ref={editor} id="build-filters" className="space-y-4">
       <div>
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           {t("services.buildFilterLabel")}
@@ -663,8 +670,18 @@ export function PathList({
   disabled?: boolean;
 }) {
   const idPrefix = useId();
+  const list = useRef<HTMLDivElement>(null);
+
+  function add({ detail }: MouseEvent) {
+    flushSync(() => onChange([...values, ""]));
+    // A press by keyboard or a screen reader has no click count: it goes on in
+    // the row it added. A press by mouse leaves the focus alone.
+    if (detail !== 0) return;
+    [...(list.current?.querySelectorAll("input") ?? [])].at(-1)?.focus();
+  }
+
   return (
-    <div className="space-y-2">
+    <div ref={list} className="space-y-2">
       <div className="text-sm font-medium">{title}</div>
       <div className="text-xs text-muted-foreground">{hint}</div>
       {values.map((value, i) => {
@@ -703,12 +720,7 @@ export function PathList({
           </div>
         );
       })}
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={disabled}
-        onClick={() => onChange([...values, ""])}
-      >
+      <Button variant="outline" size="sm" disabled={disabled} onClick={add}>
         <Plus /> {addLabel}
       </Button>
     </div>

@@ -9,15 +9,18 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import { ProjectPage } from "@/features/projects/pages/project-page";
 import { Route as ProjectRoute } from "@/routes/project.$projectId";
 import type { ResourceRow } from "@/features/projects/types";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 import {
   databaseViews,
   keyValueViews,
   placementServer,
   serviceViews,
 } from "@/test/mocks/placement-server";
+import { leaveDisabled, press } from "@/test/press";
 
 // A project's page while resources move out of the project (w1/m685): the real
 // page, its route's real loader, the sections, the toolbar, the write and the
@@ -164,6 +167,7 @@ async function renderPage() {
   });
   render(
     <ApolloProvider client={client}>
+      <FocusKeeper />
       <RouterProvider router={router} />
     </ApolloProvider>,
   );
@@ -230,5 +234,117 @@ describe("a project's page while resources leave the project", () => {
     });
     // Reading the cache costs no request: the loader's first read is the only one.
     expect(server.log.filter(({ op }) => op === "Project")).toHaveLength(1);
+  });
+});
+
+// Where a move leaves the keyboard. The table's own first control, Select all,
+// is not in the stand-in for it: the rows' checkboxes come first here.
+describe("a move by keyboard on a project's page (w3-routine/354)", () => {
+  const setupUser = () => userEvent.setup({ pointerEventsCheck: 0 });
+  type User = ReturnType<typeof setupUser>;
+  const checkbox = (id: string) =>
+    screen.getByRole("checkbox", { name: `Select ${id}` });
+  const moveButton = () => screen.getByRole("button", { name: "Move" });
+
+  /** Selects rows, opens the toolbar's Move and presses Move service. */
+  async function moveOut(user: User, ids: string[]) {
+    for (const id of ids) {
+      act(() => checkbox(id).focus());
+      await user.keyboard(" ");
+    }
+    await press(user, moveButton());
+    const panel = await screen.findByRole("dialog", { name: "Move" });
+    await press(
+      user,
+      await within(panel).findByRole("button", { name: "Test" }),
+    );
+    await press(user, within(panel).getByRole("button", { name: /^Move / }));
+    leaveDisabled();
+  }
+
+  it("goes on to the control after the selection toolbar's Move, which stays off", async () => {
+    const user = setupUser();
+    await renderPage();
+    await moveOut(user, ["web"]);
+    await waitFor(() =>
+      expect(rows("production")).toEqual(["api", "db", "kv"]),
+    );
+    await waitFor(() => expect(checkbox("api")).toHaveFocus());
+    expect(moveButton()).toBeDisabled();
+  });
+
+  it("comes back to Move while a refused row is still selected", async () => {
+    server.intercept = (op) =>
+      op === "SetProjectServices"
+        ? { error: codedGraphQLError("BUSY", {}, "busy") }
+        : undefined;
+    const user = setupUser();
+    await renderPage();
+    await moveOut(user, ["web", "db"]);
+    await waitFor(() => expect(rows("production")).not.toContain("db"));
+    await waitFor(() => expect(moveButton()).toHaveFocus());
+    expect(moveButton()).toBeEnabled();
+  });
+
+  it("leaves the focus alone after a move by mouse", async () => {
+    const user = setupUser();
+    await renderPage();
+    await user.click(checkbox("web"));
+    await user.click(moveButton());
+    const panel = await screen.findByRole("dialog", { name: "Move" });
+    await user.click(
+      await within(panel).findByRole("button", { name: "Test" }),
+    );
+    await user.click(
+      within(panel).getByRole("button", { name: "Move service" }),
+    );
+    await waitFor(() => expect(toast.success).toHaveBeenCalledOnce());
+    leaveDisabled();
+    await act(() => new Promise((done) => setTimeout(done, 200)));
+    expect(document.body).toHaveFocus();
+  });
+
+  it("opens the toolbar's Move on its first row, also once the projects are read late", async () => {
+    const user = setupUser();
+    await renderPage();
+    act(() => checkbox("web").focus());
+    await user.keyboard(" ");
+    server.hold.add("EnvGroupScopeIndex");
+    await press(user, moveButton());
+    const panel = await screen.findByRole("dialog", { name: "Move" });
+    expect(within(panel).getByRole("status")).toBeInTheDocument();
+    expect(panel).toHaveFocus();
+    server.release("EnvGroupScopeIndex");
+    const first = await within(panel).findByRole("button", { name: "Test" });
+    await waitFor(() => expect(first).toHaveFocus());
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(moveButton()).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Test" })).toHaveFocus(),
+    );
+  });
+
+  it("goes on to the list that takes an empty environment's place", async () => {
+    server.environment("staging", "shop");
+    const user = setupUser();
+    await renderPage();
+    await press(
+      user,
+      await screen.findByRole("button", { name: "Move existing services" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Move Services" });
+    const search = within(dialog).getByRole("combobox", { name: "Services" });
+    await waitFor(() => expect(search).toHaveFocus());
+    await user.keyboard("api");
+    await within(dialog).findByRole("option", { name: /api/ });
+    await user.keyboard("{Enter}");
+    await press(
+      user,
+      within(dialog).getByRole("button", { name: "Move service" }),
+    );
+    await waitFor(() => expect(rows("staging")).toEqual(["api"]));
+    await waitFor(() => expect(checkbox("api")).toHaveFocus());
   });
 });
