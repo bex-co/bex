@@ -75,6 +75,7 @@ import {
   SECTION_NAVIGATION_STICKY_CLASS,
   SECTION_NAVIGATION_TARGET_CLASS,
 } from "@/common/components/section-navigation";
+import { pageHasPlace } from "@/common/lib/scroll-reset";
 import { cn } from "@/common/lib/utils/utils";
 import { useKnownWorkspacePlan } from "@/features/workspaces/hooks/use-known-workspace-plan";
 
@@ -523,7 +524,8 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
  * Directory) rows of Build, and the `#danger-zone` and `#suspend` buttons of
  * "Delete or suspend" (the header's suspended notice links the latter). The
  * row is scrolled to when it is drawn, else its section (Build's
- * no-permission card, for a member who may not change settings).
+ * no-permission card, for a member who may not change settings). A page the
+ * reader has scrolled, or came Back to, stays where it is.
  */
 function useScrollToHashedSection(
   sections: readonly string[],
@@ -540,6 +542,7 @@ function useScrollToHashedSection(
     }
     if (!rendered || !settled || scrolledHash.current === hash) return;
     scrolledHash.current = hash;
+    if (pageHasPlace()) return;
     (
       document.getElementById(hash) ?? document.getElementById(section)
     )?.scrollIntoView();

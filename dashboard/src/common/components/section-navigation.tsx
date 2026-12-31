@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
+import {
+  holdPlace,
+  observeContent,
+  pageHasPlace,
+} from "@/common/lib/scroll-reset";
 import { cn } from "@/common/lib/utils/utils";
 
 export interface SectionNavigationItem {
@@ -56,12 +61,13 @@ export const SECTION_NAVIGATION_STICKY_CLASS =
   "sticky top-[calc(var(--page-pad-top,0px)*-1)] z-20 -mx-4 min-w-0 border-b bg-background px-4 sm:-mx-6 sm:px-6 supports-[backdrop-filter]:bg-background/85 supports-[backdrop-filter]:backdrop-blur-md @4xl/page:top-[calc(1.5rem_-_var(--page-pad-top,0px))] @4xl/page:col-start-2 @4xl/page:row-start-1 @4xl/page:mx-0 @4xl/page:border-0 @4xl/page:bg-transparent @4xl/page:px-0 @4xl/page:supports-[backdrop-filter]:bg-transparent @4xl/page:supports-[backdrop-filter]:backdrop-blur-none";
 
 /**
- * Scroll margin for a section a link jumps to. Under the bar (48px + its
- * border, flush at the scrollport top) the heading lands 24px below it;
- * beside the rail it lands 24px below the scrollport top, level with the rail.
+ * Scroll margin for a section a link jumps to. Under the bar, flush at the
+ * scrollport top, the section lands 24px below it: the bar is 49px tall, and
+ * 61px where its links are touch targets (LINK_CLASS). Beside the rail the
+ * section lands 24px below the scrollport top, level with the rail.
  */
 export const SECTION_NAVIGATION_TARGET_CLASS =
-  "scroll-mt-[4.5625rem] @4xl/page:scroll-mt-6";
+  "scroll-mt-[4.5625rem] max-lg:scroll-mt-[5.3125rem] @max-4xl/page:pointer-coarse:scroll-mt-[5.3125rem] @4xl/page:scroll-mt-6";
 
 /** The links' list: a scrolling row of pills, or the rail's column. -mx-3
  *  lines the first pill's label up with the content's left edge. */
@@ -170,10 +176,8 @@ function useSectionState(
     // column changes size.
     const observer =
       scroller && typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(schedule)
+        ? observeContent(scroller, schedule)
         : null;
-    if (scroller?.firstElementChild)
-      observer?.observe(scroller.firstElementChild);
     return () => {
       if (frame) cancelAnimationFrame(frame);
       target.removeEventListener("scroll", schedule);
@@ -192,56 +196,57 @@ function useSectionState(
   return { active, pin, empty };
 }
 
-/** How long a section the URL names is held in place while the page loads. */
+/** How long a section a link names is held in place while the page loads. */
 const HASH_HOLD_MS = 5000;
 
-/** What counts as the reader taking over the scroll position. */
-const READER_INPUT_EVENTS = [
-  "wheel",
-  "touchstart",
-  "pointerdown",
-  "keydown",
-] as const;
-
 /**
- * Holds the section the URL's hash names (`/settings#api-keys`) at the top
- * of the page while the content above it settles. The router scrolls to the
- * hash once, as the page renders, and cards that load after it then move the
- * section away: Workspace Settings' Agents cards shrink by about 2,000px
- * once they load, which left `#registry-credentials` scrolled past (w4/711).
- * Every content resize re-aligns the section until the reader scrolls,
- * clicks or presses a key, or HASH_HOLD_MS passes.
+ * Holds a section at the top of the page while the content above it settles:
+ * the one the URL's hash names (`/settings#api-keys`) as the page opens, then
+ * any the returned function is given. The browser keeps the first line in view
+ * in place, not the section, and that line is the end of the card before it,
+ * under the bar: a service's Custom Domains card grew 210px above its last
+ * line and then lost the line, which left `#networking` 32px too high, under
+ * the bar (w3-routine/350). Workspace Settings' Agents cards, about 2,000px
+ * shorter once loaded, carried `#registry-credentials` off the screen (w4/711).
+ *
+ * Every content resize aligns the section again until the reader scrolls,
+ * clicks or presses a key, or HASH_HOLD_MS passes. A page that has its place
+ * already is not moved to its hash.
  */
-function useHoldHashTarget(navRef: React.RefObject<HTMLElement | null>) {
+function useSectionHold(navRef: React.RefObject<HTMLElement | null>) {
+  const release = useRef(() => {});
+
+  const hold = useCallback(
+    (id: string, { travelling = false } = {}) => {
+      release.current();
+      const scroller = navRef.current && scrollParent(navRef.current);
+      if (!scroller) return;
+      release.current = holdPlace(
+        scroller,
+        () => {
+          // Aligning at once would cut a clicked link's smooth scroll short.
+          if (travelling) {
+            travelling = false;
+            return;
+          }
+          const target = document.getElementById(id);
+          if (target && scroller.contains(target)) {
+            target.scrollIntoView({ block: "start" });
+          }
+        },
+        HASH_HOLD_MS,
+      );
+    },
+    [navRef],
+  );
+
   useEffect(() => {
     const id = window.location.hash.slice(1);
-    const nav = navRef.current;
-    if (!id || !nav || typeof ResizeObserver === "undefined") return;
-    const scroller = scrollParent(nav);
-    const content = scroller?.firstElementChild;
-    if (!scroller || !content) return;
+    if (id && !pageHasPlace()) hold(id);
+    return () => release.current();
+  }, [hold]);
 
-    const observer = new ResizeObserver(() => {
-      const target = document.getElementById(id);
-      if (target && scroller.contains(target)) {
-        target.scrollIntoView({ block: "start" });
-      }
-    });
-    let timer = 0;
-    const release = () => {
-      observer.disconnect();
-      window.clearTimeout(timer);
-      for (const type of READER_INPUT_EVENTS) {
-        window.removeEventListener(type, release, true);
-      }
-    };
-    observer.observe(content);
-    timer = window.setTimeout(release, HASH_HOLD_MS);
-    for (const type of READER_INPUT_EVENTS) {
-      window.addEventListener(type, release, { capture: true, passive: true });
-    }
-    return release;
-  }, [navRef]);
+  return hold;
 }
 
 /**
@@ -266,7 +271,7 @@ export function SectionNavigation({
     items.map((item) => item.href),
     navRef,
   );
-  useHoldHashTarget(navRef);
+  const hold = useSectionHold(navRef);
 
   const visible = items.filter(({ href }) => !empty.has(href));
   const visibleKey = visible.map(({ href }) => href).join("|");
@@ -351,6 +356,7 @@ export function SectionNavigation({
                 block: "start",
               });
               history.replaceState(history.state, "", href);
+              hold(href.slice(1), { travelling: !reduce });
             }}
             className={LINK_CLASS}
           >

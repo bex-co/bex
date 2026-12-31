@@ -2,6 +2,7 @@ import { Scripts } from "@tanstack/react-router";
 import { I18nextProvider } from "react-i18next";
 import { EntryReloadScript } from "@/common/components/document/entry-reload-script";
 import { GoogleAnalytics } from "@/common/components/document/google-analytics";
+import { ReaderScrollScript } from "@/common/components/document/reader-scroll-script";
 import { ThemeScript } from "@/common/components/document/theme-script";
 import { useRootContext } from "@/common/hooks/use-root-context";
 import { DashboardHeadContent } from "@/common/lib/document-head";
@@ -32,6 +33,7 @@ export function ShellComponent({
       <html lang={shellLanguage} suppressHydrationWarning>
         <head>
           <EntryReloadScript />
+          <ReaderScrollScript />
           <ThemeScript />
           <DashboardHeadContent />
           <GoogleAnalytics />

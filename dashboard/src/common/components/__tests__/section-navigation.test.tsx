@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { KeyRound, UserRound } from "lucide-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SectionNavigation } from "@/common/components/section-navigation";
+import {
+  SECTION_NAVIGATION_TARGET_CLASS,
+  SectionNavigation,
+} from "@/common/components/section-navigation";
 
 describe("SectionNavigation", () => {
   it("renders an accessible list of in-page section links", () => {
@@ -113,6 +116,29 @@ describe("SectionNavigation forms", () => {
     expect(link.parentElement).toHaveClass("scrollbar-none", "overflow-x-auto");
   });
 
+  // Taller links on a phone once put a section's top under the bar
+  // (w3-routine/350).
+  it("lands a section 24px below the bar, however tall its links are", () => {
+    render(
+      <SectionNavigation
+        ariaLabel="Sections"
+        items={[{ href: "#plan", label: "Plan", icon: UserRound }]}
+      />,
+    );
+    const link = screen.getByRole("link", { name: "Plan" });
+    expect(link).toHaveClass("h-8", "max-lg:h-11", "pointer-coarse:h-11");
+    expect(link.parentElement).toHaveClass("py-2");
+    // The bar is its links, 8px above and below them, and a 1px border.
+    const margin = (linkPx: number) =>
+      `scroll-mt-[${(linkPx + 8 + 8 + 1 + 24) / 16}rem]`;
+    expect(SECTION_NAVIGATION_TARGET_CLASS.split(" ")).toEqual([
+      margin(32),
+      `max-lg:${margin(44)}`,
+      `@max-4xl/page:pointer-coarse:${margin(44)}`,
+      "@4xl/page:scroll-mt-6",
+    ]);
+  });
+
   it("scrolls smoothly to a clicked section and marks it current at once", async () => {
     const scrolled: ScrollIntoViewOptions[] = [];
     render(
@@ -172,6 +198,7 @@ describe("SectionNavigation holds the URL's section while the page loads", () =>
   afterEach(() => {
     globalThis.ResizeObserver = OriginalResizeObserver;
     history.replaceState(history.state, "", location.pathname);
+    delete window.bexReaderScrolled;
     vi.useRealTimers();
   });
 
@@ -182,9 +209,11 @@ describe("SectionNavigation holds the URL's section while the page loads", () =>
     }
   }
 
+  // As a service's page has it: the header beside the content, not around it.
   function renderPage() {
     render(
       <div data-page-scroll="">
+        <header />
         <div data-testid="content">
           <SectionNavigation
             ariaLabel="Sections"
@@ -231,5 +260,31 @@ describe("SectionNavigation holds the URL's section while the page loads", () =>
     const { content, scrolled } = renderPage();
     contentResized(content);
     expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it("holds nothing on a page the reader scrolled before it hydrated", () => {
+    window.bexReaderScrolled = true;
+    history.replaceState(history.state, "", "#charges");
+    const { content, scrolled } = renderPage();
+    contentResized(content);
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it("holds a clicked section too, without cutting its smooth scroll short", () => {
+    const { content, scrolled } = renderPage();
+    fireEvent.click(screen.getByRole("link", { name: "Charges" }));
+    // The observer's first report, of the size the content already has.
+    contentResized(content);
+    expect(scrolled.mock.calls).toEqual([
+      [{ behavior: "smooth", block: "start" }],
+    ]);
+
+    contentResized(content);
+    expect(scrolled).toHaveBeenCalledTimes(2);
+    expect(scrolled).toHaveBeenLastCalledWith({ block: "start" });
+
+    fireEvent.wheel(window);
+    contentResized(content);
+    expect(scrolled).toHaveBeenCalledTimes(2);
   });
 });

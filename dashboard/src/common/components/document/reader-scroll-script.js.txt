@@ -1,0 +1,11 @@
+(function () {
+  function note(scrolled) {
+    return function () {
+      window.bexReaderScrolled = scrolled;
+    };
+  }
+  ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) {
+    addEventListener(type, note(true), { capture: true, passive: true });
+  });
+  addEventListener("hashchange", note(false));
+})();

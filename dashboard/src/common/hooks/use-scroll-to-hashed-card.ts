@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useRouterState } from "@tanstack/react-router";
+import { pageHasPlace } from "@/common/lib/scroll-reset";
 
 /** How long a hashed card that mounts late (a lazy section's) is waited for,
  *  and how long a scrolled card is kept in view while the page settles. */
@@ -27,7 +28,8 @@ const READER_EVENTS = ["wheel", "touchstart", "keydown", "pointerdown"];
  * neither for a card it did not scroll to itself, so the card is scrolled to
  * again whenever its ancestors resize, until the wait runs out. Once the
  * reader scrolls, types or taps, before the card is reached or after, the
- * scroll position is theirs, as a browser leaves a fragment alone then.
+ * scroll position is theirs, as a browser leaves a fragment alone then; so it
+ * is on a page Back returned them to (`pageHasPlace`).
  */
 export function useScrollToHashedCard(
   pathname: string,
@@ -42,11 +44,11 @@ export function useScrollToHashedCard(
   // read refetches); a new hash or leaving the page ends it, and a page
   // effects run on again (React's development double run) scrolls again.
   const holding = useRef<(() => void) | null>(null);
-  // Set by the reader's first scroll, key or tap under this hash.
+  // Set by the reader's first scroll, key or tap on the page.
   const readerTookOver = useRef(false);
   const id = Object.hasOwn(aliases, hash) ? aliases[hash] : hash;
   useEffect(() => {
-    readerTookOver.current = false;
+    readerTookOver.current = pageHasPlace();
     if (!hash) return;
     const takeOver = () => {
       readerTookOver.current = true;

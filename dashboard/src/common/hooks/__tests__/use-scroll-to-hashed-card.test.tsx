@@ -48,6 +48,7 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.innerHTML = "";
+  delete window.bexReaderScrolled;
 });
 
 describe("useScrollToHashedCard", () => {
@@ -78,6 +79,15 @@ describe("useScrollToHashedCard", () => {
     await renderAt("/#storage");
 
     window.dispatchEvent(new Event("wheel"));
+    await act(async () => showLate());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(scrolled).toEqual([]);
+  });
+
+  it("leaves the page where the reader scrolled it before it hydrated", async () => {
+    window.bexReaderScrolled = true;
+    await renderAt("/#storage");
+
     await act(async () => showLate());
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(scrolled).toEqual([]);

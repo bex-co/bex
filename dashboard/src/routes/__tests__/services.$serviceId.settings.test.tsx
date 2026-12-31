@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, onTestFinished, vi, beforeEach } from "vitest";
 import { useState } from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -2517,6 +2517,17 @@ describe("ServiceSettingsPage", () => {
     act(() => reload());
     // Once: a later render does not pull the page back to the section.
     expect(scroll.mock.calls).toHaveLength(calls);
+  });
+
+  it("leaves the page where the reader scrolled it before the section renders", async () => {
+    window.bexReaderScrolled = true;
+    onTestFinished(() => void delete window.bexReaderScrolled);
+    const { scroll } = await loadAtHash("compute", svc({ type: "cron_job" }));
+
+    await waitFor(() =>
+      expect(document.getElementById("compute")).not.toBeNull(),
+    );
+    expect(scroll).not.toHaveBeenCalled();
   });
 
   // Render puts a static site's Publish Directory in Build, after Build

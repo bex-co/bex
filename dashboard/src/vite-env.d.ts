@@ -29,6 +29,9 @@ declare global {
   interface Window {
     /** GA4 gtag.js, present only when VITE_GA_MEASUREMENT_ID loaded it */
     gtag?: (...args: unknown[]) => void;
+    /** Set by ReaderScrollScript: the reader has scrolled, pressed or typed
+     *  since the page opened or a link in it was followed. */
+    bexReaderScrolled?: boolean;
   }
 }
 
