@@ -74,7 +74,7 @@ The gate cleared by itself: production runs pin `1c55e0776e65`, which carries `5
 
 ## Unverified
 
-What is left here belongs to [w8-routine/609](../../609.md), but for `no-transform`, the web service with edge caching and Render's billing, which nobody has read.
+What is left here belongs to [w8-routine/609](../609.md), but for `no-transform`, the web service with edge caching and Render's billing, which nobody has read.
 
 
 - GIF, animated images, very large ones, CMYK or 16-bit ones, and what a header rule's `Cache-Control: no-transform` does.

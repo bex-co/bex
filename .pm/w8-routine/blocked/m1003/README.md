@@ -57,4 +57,4 @@ Total: **10 tasks, about 8h**.
 - **Why now:** the encoder, the forms and the serving rules are on `main` since `5f4c021231`, and each deploy of such a site starts again with the same largest images.
 - **Severity:** minor. Every image shows.
 - **Render parity is included:** a tenant's site is what visitors see. REST, GraphQL, MCP, the CLI and the dashboard do not change.
-- **Not in this milestone:** the kinds of image bex leaves alone ([w8-routine/609](../../609.md)), and carrying unchanged images' forms over from the last publication, which would save work but is not needed for the result.
+- **Not in this milestone:** the kinds of image bex leaves alone ([w8-routine/609](../../done/609.md)), and carrying unchanged images' forms over from the last publication, which would save work but is not needed for the result.
