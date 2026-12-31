@@ -60,6 +60,7 @@ bex does the same. What is its own:
 
 - The trail of a sandbox group in no project starts with Sandbox Groups. bex's navigation has that entry and Render's does not.
 - New Automation starts with bex's own Automations entry.
+- New Workspace ends with its name, as bex's other create pages do. Render's page sets no trail, so its bar has Projects alone, by name, still a link ([w3-routine/355](../../.pm/w3-routine/done/355.md)).
 
 ## The resource switcher
 

@@ -98,21 +98,21 @@ describe("workspace and organization alias breadcrumbs (w3/169)", () => {
     },
   );
 
-  it("keeps neighboring organization and /w* routes on their own breadcrumbs", async () => {
-    const newWorkspace = await renderBreadcrumb(
-      "/organization/org-acme/new/workspace",
-    );
-    expect(newWorkspace.text).toBe("New Workspace");
-
+  it("keeps the neighboring /webhooks on its own breadcrumb", async () => {
     const webhooks = await renderBreadcrumb("/webhooks");
     expect(webhooks.text).toBe("Webhooks");
   });
 
-  // Render draws its New Workspace page at its older `/new/team` (w1/244).
-  it("titles /new/team as /new/workspace", async () => {
-    const team = await renderBreadcrumb("/new/team");
-    expect(team.text).toBe("New Workspace");
-    expect(team).toEqual(await renderBreadcrumb("/new/workspace"));
+  // Render draws its New Workspace page at its older `/new/team` too (w1/244),
+  // and at an organization's address (w3/157).
+  it.each([
+    "/new/workspace",
+    "/new/team",
+    "/organization/org-acme/new/workspace",
+  ])("leads home from New Workspace on %s (w3-routine/355)", async (path) => {
+    const { text, links } = await renderBreadcrumb(path);
+    expect(text).toBe("ProjectsNew Workspace");
+    expect(links).toEqual([{ text: "Projects", href: "/", ariaCurrent: null }]);
   });
 
   // w3-routine/224: plan-change routes and their /w/<id>/billing/update-plan*

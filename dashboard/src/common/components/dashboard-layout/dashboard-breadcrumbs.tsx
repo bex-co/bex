@@ -1234,6 +1234,7 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
       /^\/organization\/[^/]+\/new\/workspace$/.test(path),
     labelKey: "workspaces.newTitle",
     icon: Plus,
+    parent: "/",
   },
   {
     match: (path) => path === "/blueprint/new",
