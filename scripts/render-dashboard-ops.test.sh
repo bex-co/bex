@@ -284,8 +284,10 @@ check "a placeholder pointer fails" 1 "matched row has no pointer" \
   run "$page" "$(ledger_with placeholder 's#| `server` | query | matched | .* |#| `server` | query | matched | TBD |#')"
 check "a non-goal row must cite DO_NOT_DO or ADR018" 1 "non-goal row cites neither" \
   run "$page" "$(ledger_with non-goal 's#DO_NOT_DO: ADR071 tenant billing credits#we decided#')"
-check "a partial row must name what owns the rest" 1 "partial row names neither" \
+check "a partial row must name what owns the rest" 1 "partial row names no board item" \
   run "$page" "$(ledger_with partial 's#| `addPromotion` | mutation | non-goal | .* |#| `addPromotion` | mutation | partial | some of it |#')"
+check "a partial row whose rest DO_NOT_DO declines passes" 0 "every operation, flag and URL has a row" \
+  run "$page" "$(ledger_with partial-declined 's#| `addPromotion` | mutation | non-goal | .* |#| `addPromotion` | mutation | partial | the rest is declined (DO_NOT_DO) |#')"
 check "a flagged operation row must name a flag from the Flag table" 1 "flagged row names no flag from the Flag table" \
   run "$page" "$(ledger_with flagged-op 's#| `rollbackComparison` | query | gap | `w1/m646` |#| `rollbackComparison` | query | flagged | `some-other-flag` |#')"
 check "a flag row that is not flagged fails" 1 "flag skip-banner has disposition 'matched', want flagged" \

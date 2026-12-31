@@ -93,7 +93,8 @@ def main(argv: list[str]) -> int:
             f"\n{failures} of {judged} gap/partial rows name no live owner. For each, read its owner's\n"
             "definition of done and closing evidence, then: mark the row `matched` citing that evidence,\n"
             "point it at the open or blocked item that owns the rest (file one with /pm add), or name the\n"
-            "ADR018 row that records the divergence (`ADR018 § <section>: <row>`, a ◐ or ✖ cell).",
+            "ADR018 row that records the divergence (`ADR018 § <section>: <row>`, a ◐ or ✖ cell) or the\n"
+            "DO_NOT_DO.md line that declines the rest of a partial.",
             file=sys.stderr,
         )
         return 1

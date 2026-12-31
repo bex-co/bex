@@ -120,8 +120,11 @@ check "an UNOWNED marker fails" 1 "partial row has no pointer" \
 check "a non-goal row must cite DO_NOT_DO or ADR018" 1 "non-goal row cites neither" \
   run_with "$feed" "$page" "$(table_with non-goal 's#| matched | ADR024 |#| non-goal | we decided |#')"
 
-check "a partial row must name what owns the rest" 1 "partial row names neither" \
+check "a partial row must name what owns the rest" 1 "partial row names no board item" \
   run_with "$feed" "$page" "$(table_with partial 's#the rest is `w2/m263`#the rest later#')"
+
+check "a partial row whose rest DO_NOT_DO declines passes" 0 "all 3 entries dispositioned" \
+  run_with "$feed" "$page" "$(table_with partial-declined 's#the rest is `w2/m263`#the rest is declined (DO_NOT_DO)#')"
 
 check "an unknown disposition fails" 1 "disposition 'done' is not one of" \
   run_with "$feed" "$page" "$(table_with done-word 's#| matched | ADR024 |#| done | ADR024 |#')"

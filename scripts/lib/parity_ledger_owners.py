@@ -36,6 +36,11 @@ board, never from the path it was written with.
   ADR018 row is signed off or owned is the ADR018 row's own rule, not the
   ledger's.
 
+`names_rest` is the part of the `partial` rule that the pointer's text settles
+without the board. The three drift checks (render-changelog-drift.sh,
+render-docs-drift.sh and render-dashboard-ops.sh) ask it of their own ledger's
+rows, and `judge` asks it too, so no row passes here that they refuse.
+
 Only the repository is read: no network, no git.
 """
 
@@ -61,6 +66,10 @@ MAX_RANGE = 20
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)\s]*\)")
 ANCHOR = re.compile(r"DO_NOT_DO|#AUTH-[A-Z]")
 ADR018_REFERENCE = "ADR018 § "
+NO_REST = (
+    "partial row names no board item owning the rest, no ADR018 divergence "
+    "and no DO_NOT_DO.md / #AUTH- anchor declining it"
+)
 # What may join two row names in one reference ("A, B and C").
 ROW_JOINER = re.compile(r",\s*(?:and\s+)?|\s+and\s+")
 DIVERGENT = ("◐", "✖")
@@ -242,6 +251,15 @@ class Verdict:
     reasons: list[str]
 
 
+def names_rest(pointer: str) -> bool:
+    """Whether a `partial` row's pointer names something that owns or declines the rest (else `NO_REST`).
+
+    Only `judge` knows whether a named item is still open, or a named ADR018 row
+    records a divergence.
+    """
+    return bool(POINTER.search(pointer) or "ADR018" in pointer or ANCHOR.search(pointer))
+
+
 def judge(disposition: str, pointer: str, board: Board, adr018: Adr018) -> Verdict:
     """Whether a `gap` or `partial` row names what still owns it; other rows pass."""
     if disposition not in JUDGED:
@@ -252,6 +270,9 @@ def judge(disposition: str, pointer: str, board: Board, adr018: Adr018) -> Verdi
     reasons = [f"owners: {describe(named)}"]
     if disposition == "gap":
         reasons.append("a gap needs an open or blocked owner")
+        return Verdict(False, reasons)
+    if not names_rest(pointer):
+        reasons.append(NO_REST)
         return Verdict(False, reasons)
     if ANCHOR.search(pointer):
         return Verdict(True, [])

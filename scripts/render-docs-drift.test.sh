@@ -186,8 +186,10 @@ check "a gap naming no board item fails" 1 "gap row names no board item" \
   run_with "$docs" "$(ledger_with gap-unowned 's#log retention is `w9/m123`#log retention is unowned#')" validate
 check "a non-goal citing neither DO_NOT_DO nor ADR018 fails" 1 "non-goal row cites neither DO_NOT_DO.md nor an ADR018 row" \
   run_with "$docs" "$(ledger_with non-goal 's#| n/a | a deprecated SDK version |#| non-goal | we decided |#')" validate
-check "a partial naming neither an item nor ADR018 fails" 1 "partial row names neither" \
+check "a partial naming nothing that owns or declines the rest fails" 1 "partial row names no board item" \
   run_with "$docs" "$(ledger_with partial 's#| n/a | a deprecated SDK version |#| partial | half of it |#')" validate
+check "a partial whose rest DO_NOT_DO declines passes" 0 "3 rows well formed" \
+  run_with "$docs" "$(ledger_with partial-declined 's#| n/a | a deprecated SDK version |#| partial | the rest is declined (DO_NOT_DO) |#')" validate
 check "a placeholder pointer fails" 1 "n/a row has no pointer" \
   run_with "$docs" "$(ledger_with placeholder 's#a deprecated SDK version#TBD#')" validate
 check "an unknown disposition fails" 1 "disposition 'done' is not one of" \

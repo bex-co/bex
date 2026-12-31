@@ -13,7 +13,7 @@ Read 2026-12-07 (`w1/257`): 501 chunks, 726 operations (403 queries, 297 mutatio
 Each row has one disposition, and its pointer says why:
 
 - `matched`: bex has the capability the operation serves. The pointer is the ADR018 row, ADR or artifact that shows it. Render's dashboard and bex's often name the same operation differently; the ADR018 row has bex's names.
-- `partial`: bex has part of it. The pointer names the board item that owns the rest, or the ADR018 row that records the divergence.
+- `partial`: bex has part of it. The pointer names the board item that owns the rest, the ADR018 row that records the divergence, or the `DO_NOT_DO.md` line or `#AUTH-…` anchor that declines it.
 - `gap`: bex lacks it. The pointer names the open or parked board item that owns it (`wN/mN` or `wN/NNN`); a gap with no owner is filed with `/pm add` before its row lands.
 - `non-goal`: bex declines it. The pointer cites the [`DO_NOT_DO.md`](../../.pm/DO_NOT_DO.md) line or the [ADR018](../ADR018-render-parity.md) `—` row.
 - `n/a`: there is nothing for bex to match: Render's own staff tools, support vendors, legal paperwork or growth experiments, or a feature Render retired whose code is still in the bundle but which no customer can start any more. The pointer gives the reason.

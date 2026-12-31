@@ -45,7 +45,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from parity_ledger_owners import POINTER as BOARD_ITEM  # noqa: E402
+from parity_ledger_owners import NO_REST, POINTER as BOARD_ITEM, names_rest  # noqa: E402
 
 USER_AGENT = "Mozilla/5.0 (compatible; bex-render-docs-drift)"
 MAX_BYTES = 4 * 1024 * 1024
@@ -181,8 +181,8 @@ def read_ledger(path: str) -> tuple[dict[str, Row], list[str]]:
                 problems.append(f"{where}: {disposition} row has no pointer")
             elif disposition == "gap" and not BOARD_ITEM.search(pointer):
                 problems.append(f"{where}: gap row names no board item (wN/mN or wN/NNN)")
-            elif disposition == "partial" and not (BOARD_ITEM.search(pointer) or "ADR018" in pointer):
-                problems.append(f"{where}: partial row names neither the board item owning the rest nor an ADR018 divergence")
+            elif disposition == "partial" and not names_rest(pointer):
+                problems.append(f"{where}: {NO_REST}")
             elif disposition == "non-goal" and not ("DO_NOT_DO" in pointer or "ADR018" in pointer):
                 problems.append(f"{where}: non-goal row cites neither DO_NOT_DO.md nor an ADR018 row")
     if not rows and not problems:
@@ -295,8 +295,9 @@ Action: read each page named above and fix its row in {ledger}:
   gone     delete the row, after checking whether the page moved to a new slug
   changed  re-read the page, re-check the row's disposition and pointer (and the
            ADR018 row it names), then replace the hash with the new one
-Dispositions: matched (the ADR018 row, ADR or code), partial or gap (the board
-item that owns the rest; file one with /pm add), non-goal (DO_NOT_DO.md or the
+Dispositions: matched (the ADR018 row, ADR or code), gap (the board item that owns
+it; file one with /pm add), partial (the board item that owns the rest, the ADR018
+divergence or the DO_NOT_DO.md line declining it), non-goal (DO_NOT_DO.md or the
 ADR018 "—" row), n/a (the reason). This job never writes the ledger.""",
             file=sys.stderr,
         )

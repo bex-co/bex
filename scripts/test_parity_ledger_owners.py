@@ -34,6 +34,7 @@ from parity_ledger_owners import (  # noqa: E402
     Adr018,
     Board,
     judge,
+    names_rest,
     pointers,
 )
 
@@ -258,6 +259,25 @@ class Partial(Fixture):
         verdict = self.judge("partial", "bex has most of it")
         self.assertFalse(verdict.ok)
         self.assertEqual(verdict.reasons[0], "owners: no board item")
+        self.assertIn("names no board item owning the rest", verdict.reasons[1])
+
+
+class NamesRest(Fixture):
+    # The drift checks' half of the rule: the text alone, whatever the board says.
+    def test_an_item_an_adr018_row_or_an_anchor_names_the_rest(self) -> None:
+        for pointer in (
+            "the rest was `w1/m12`",
+            "ADR018 § Services & lifecycle: Create service (web / private)",
+            "the rest is declined (DO_NOT_DO)",
+            "Kratos cannot (`#AUTH-UPSTREAM`)",
+        ):
+            with self.subTest(pointer=pointer):
+                self.assertTrue(names_rest(pointer))
+
+    def test_a_pointer_that_names_none_of_them_does_not(self) -> None:
+        for pointer in ("bex has most of it", "ADR024", "the #authentication section"):
+            with self.subTest(pointer=pointer):
+                self.assertFalse(names_rest(pointer))
 
 
 class OtherDispositions(Fixture):

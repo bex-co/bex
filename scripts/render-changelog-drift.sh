@@ -54,7 +54,7 @@ import xml.etree.ElementTree as ET
 
 feed_path, page_path, table_path, feed_url, page_url, lib = sys.argv[1:7]
 sys.path.insert(0, lib)
-from parity_ledger_owners import POINTER as BOARD_ITEM  # noqa: E402
+from parity_ledger_owners import NO_REST, POINTER as BOARD_ITEM, names_rest  # noqa: E402
 ATOM = "{http://www.w3.org/2005/Atom}"
 ENTRY_URL = re.compile(r"https://render\.com/changelog/[a-z0-9][a-z0-9-]*")
 DISPOSITIONS = ("matched", "partial", "gap", "non-goal", "n/a")
@@ -134,8 +134,8 @@ with open(table_path, encoding="utf-8") as handle:
             problems.append(f"{where}: {disposition} row has no pointer")
         elif disposition == "gap" and not BOARD_ITEM.search(pointer):
             problems.append(f"{where}: gap row names no board item (wN/mN or wN/NNN)")
-        elif disposition == "partial" and not (BOARD_ITEM.search(pointer) or "ADR018" in pointer):
-            problems.append(f"{where}: partial row names neither the board item owning the rest nor an ADR018 divergence")
+        elif disposition == "partial" and not names_rest(pointer):
+            problems.append(f"{where}: {NO_REST}")
         elif disposition == "non-goal" and not ("DO_NOT_DO" in pointer or "ADR018" in pointer):
             problems.append(f"{where}: non-goal row cites neither DO_NOT_DO.md nor an ADR018 row")
 if not rows:
@@ -162,7 +162,8 @@ if problems:
         f"""
 Action: read each new entry and add one row to {table_path}, newest first:
   matched   bex ships it: the ADR018 row, ADR, artifact or code that says so
-  partial   bex ships part: what it has, and the board item owning the rest
+  partial   bex ships part: what it has, and the board item owning the rest, the
+            ADR018 divergence or the DO_NOT_DO.md line declining it
   gap       bex lacks it: the board item that owns it (file one with /pm add)
   non-goal  declined: the DO_NOT_DO.md line or the ADR018 "—" row
   n/a       nothing to match, and why (a Render-internal change, a Render bug fix)

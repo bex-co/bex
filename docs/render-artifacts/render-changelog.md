@@ -11,7 +11,7 @@ Read 2026-12-15: 181 entries.
 Each row has one disposition, and its pointer says why:
 
 - `matched`: bex ships what the entry announces. The pointer is the ADR018 row, ADR, artifact, shipped board item or code that shows it.
-- `partial`: bex ships part of it. The pointer says what bex has and names the board item that owns the rest, or the ADR018 row that records the divergence.
+- `partial`: bex ships part of it. The pointer says what bex has and names the board item that owns the rest, the ADR018 row that records the divergence, or the `DO_NOT_DO.md` line or `#AUTH-…` anchor that declines it.
 - `gap`: bex lacks it. The pointer names the open or parked board item that owns it (`wN/mN` or `wN/NNN`); a gap with no owner is filed with `/pm add` before its row lands.
 - `non-goal`: bex declines it. The pointer cites the [`DO_NOT_DO.md`](../../.pm/DO_NOT_DO.md) line or the [ADR018](../ADR018-render-parity.md) `—` row.
 - `n/a`: there is nothing for bex to match. The pointer gives the reason: a Render-internal change, a region launch, a Render bug fix with no bex counterpart, or a build-speed figure with no contract.

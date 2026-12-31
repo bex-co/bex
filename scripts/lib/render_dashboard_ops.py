@@ -93,7 +93,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from parity_ledger_owners import POINTER as BOARD_ITEM  # noqa: E402
+from parity_ledger_owners import NO_REST, POINTER as BOARD_ITEM, names_rest  # noqa: E402
 
 USER_AGENT = "Mozilla/5.0 (compatible; dashboard-ops-inventory)"
 MAX_BYTES = 32 * 1024 * 1024
@@ -1656,8 +1656,8 @@ def check_row(where: str, disposition: str, pointer: str, flags: dict) -> str | 
         return f"{where}: {disposition} row has no pointer"
     if disposition == "gap" and not BOARD_ITEM.search(pointer):
         return f"{where}: gap row names no board item (wN/mN or wN/NNN)"
-    if disposition == "partial" and not (BOARD_ITEM.search(pointer) or "ADR018" in pointer):
-        return f"{where}: partial row names neither the board item owning the rest nor an ADR018 divergence"
+    if disposition == "partial" and not names_rest(pointer):
+        return f"{where}: {NO_REST}"
     if disposition == "non-goal" and not ("DO_NOT_DO" in pointer or "ADR018" in pointer):
         return f"{where}: non-goal row cites neither DO_NOT_DO.md nor an ADR018 row"
     if disposition == "flagged" and not any(f"`{flag}`" in pointer for flag in flags):
@@ -1804,7 +1804,8 @@ def check(page_url: str, ledger: str, routes_ledger: str) -> int:
 Action: give each new operation or flag one row in {ledger},
 and each new URL one row in {routes_ledger}'s URL table:
   matched   bex ships it: the ADR018 row, ADR, artifact or code that says so
-  partial   bex ships part: the board item owning the rest, or the ADR018 divergence
+  partial   bex ships part: the board item owning the rest, the ADR018 divergence
+            or the DO_NOT_DO.md line declining it
   gap       bex lacks it: the board item that owns it (file one with /pm add)
   non-goal  declined: the DO_NOT_DO.md line or the ADR018 "—" row
   n/a       nothing to match (Render-internal, staff-only), and why
