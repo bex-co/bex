@@ -272,13 +272,15 @@ func (b *Broker) admit(r *http.Request, namespace string, authorize podAuthorize
 		release()
 		return admission{}, false
 	}
-	if !budget.ChargeSession(namespace, verified.SessionID) {
+	// Both dimensions charge atomically or neither does: a workspace refusal
+	// spends no session token (#722, #725, #734).
+	switch budget.Charge(namespace, verified.SessionID, verified.Workspace) {
+	case "session":
 		b.Metrics.LimitRejected(budget.label + "_session_budget")
 		refuse(refusedSessionBudget)
 		release()
 		return admission{}, false
-	}
-	if !budget.ChargeWorkspace(verified.Workspace) {
+	case "workspace":
 		b.Metrics.LimitRejected(budget.label + "_workspace_budget")
 		refuse(refusedWorkspaceBudget)
 		release()

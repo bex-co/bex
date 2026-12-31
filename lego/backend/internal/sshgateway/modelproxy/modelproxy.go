@@ -210,15 +210,16 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	}
 	// Cumulative budget (round-13 #8), charged before the mint so an exhausted
 	// session is refused before any credential is attached or the provider hit.
-	// The counter is atomic under the broker's budget. Every request but a HEAD is
+	// Both dimensions charge atomically or neither does: a workspace refusal
+	// spends no session token (#722, #725, #734). Every request but a HEAD is
 	// charged, one the operation allowlist refuses below included (conservative
 	// by design — refunds would let a loop probe forever).
-	if !b.budgets().ChargeSession(namespace, sessionID) {
+	switch b.budgets().Charge(namespace, sessionID, verified.Workspace) {
+	case "session":
 		b.Metrics.LimitRejected("model_session_budget")
 		http.Error(w, sessionBudgetExhausted, statusBudgetExhausted)
 		return
-	}
-	if !b.budgets().ChargeWorkspace(verified.Workspace) {
+	case "workspace":
 		b.Metrics.LimitRejected("model_workspace_budget")
 		http.Error(w, workspaceBudgetExhausted, statusBudgetExhausted)
 		return

@@ -253,3 +253,30 @@ func TestProxyBudgetAtomicAcrossConnections(t *testing.T) {
 		t.Fatalf("budget outcomes ok=%d rejected=%d, want 8/24 under an 8-exchange budget", ok.Load(), rejected.Load())
 	}
 }
+
+// A workspace-budget refusal spends no session token: a session that only
+// ever exchanged under the workspace cap keeps naming the workspace budget,
+// never its own, however often it retries. The refusal dimensions are one
+// charge (sshgateway.ExchangeBudget.Charge), as core.ReserveEach refuses a
+// request whole (#722, #725, #734).
+func TestProxyWorkspaceRefusalSpendsNoSessionToken(t *testing.T) {
+	proxy, mints := budgetHarness(t, 3, 2)
+	for i := 1; i <= 2; i++ {
+		resp := request(t, proxy, "ags-one", "/v1/messages", "X-Api-Key", "placeholder")
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("exchange #%d = %d, want 200 (within both budgets)", i, resp.StatusCode)
+		}
+	}
+	for i := 3; i <= 5; i++ {
+		resp := request(t, proxy, "ags-one", "/v1/messages", "X-Api-Key", "placeholder")
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "for this workspace") {
+			t.Fatalf("exchange #%d = %d %q, want 400 naming the workspace budget", i, resp.StatusCode, body)
+		}
+	}
+	if got := mints.Load(); got != 2 {
+		t.Fatalf("credential mints = %d, want 2", got)
+	}
+}

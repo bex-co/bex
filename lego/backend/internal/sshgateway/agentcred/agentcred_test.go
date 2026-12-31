@@ -270,6 +270,33 @@ func TestGitProxyWorkspaceRequestBudgetAndDisabled(t *testing.T) {
 	}
 }
 
+// A workspace-budget refusal spends no session token: retries keep naming
+// the workspace budget, never the session's own (#722, #725, #734).
+func TestGitProxyWorkspaceRefusalSpendsNoSessionToken(t *testing.T) {
+	broker, repoURL, gh := gitBudgetHarness(t, 3, 2)
+	request := func() (int, string) {
+		req := httptest.NewRequest(http.MethodGet, repoURL+"/info/refs?service=git-upload-pack", nil)
+		req.RemoteAddr = "10.0.0.1:43210"
+		rec := httptest.NewRecorder()
+		broker.Handler().ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	for i := 0; i < 2; i++ {
+		if code, _ := request(); code != http.StatusOK {
+			t.Fatalf("request %d = %d, want 200 (within both budgets)", i+1, code)
+		}
+	}
+	for i := 3; i <= 5; i++ {
+		code, body := request()
+		if code != http.StatusTooManyRequests || body != "git request budget exhausted for this workspace\n" {
+			t.Fatalf("request %d = %d %q, want 429 naming the workspace budget", i, code, body)
+		}
+	}
+	if gh.calls != 2 {
+		t.Fatalf("credential mints = %d, want 2", gh.calls)
+	}
+}
+
 func TestGitProxyReceivePackAllowsOnlyBoundBranch(t *testing.T) {
 	secret := []byte("secret")
 	gh := &credentialGitHub{}

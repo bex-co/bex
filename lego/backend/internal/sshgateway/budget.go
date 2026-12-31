@@ -58,37 +58,61 @@ func NewExchangeBudget(perSession, perWorkspace int) *ExchangeBudget {
 	}
 }
 
-// ChargeSession counts one exchange for the session and reports whether it
-// fits the per-session cap.
-func (b *ExchangeBudget) ChargeSession(namespace, sessionID string) bool {
-	return b.charge("session|"+namespace+"|"+sessionID, b.perSession, time.Now())
+// Charge counts one exchange against both caps in one lock: either both
+// dimensions count it or neither does, and it names the dimension that
+// refused — "session" when the session is at its cap (named first, as the
+// proxies always charged it first), else "workspace" — or "" when admitted.
+// A refusal spends no token in either dimension (#722, #725, #734: the
+// gateways' request tokens, core.ReserveEach's whole-request refusal), so a
+// session retrying against an exhausted workspace budget never burns its own
+// budget on exchanges that mint nothing and never comes to name its own cap.
+// A cap <= 0 disables that dimension. There are no split per-dimension
+// charges: no caller can spend one dimension and refuse on the other.
+func (b *ExchangeBudget) Charge(namespace, sessionID, workspace string) string {
+	return b.chargeBoth(namespace, sessionID, workspace, time.Now())
 }
 
-// ChargeWorkspace counts one exchange for the workspace and reports whether it
-// fits the per-workspace cap.
-func (b *ExchangeBudget) ChargeWorkspace(workspace string) bool {
-	return b.charge("workspace|"+workspace, b.perWorkspace, time.Now())
-}
-
-// charge counts one exchange against key. A refusal still marks the key as
-// seen: an exhausted key that keeps getting requests (a runaway loop retrying
-// its 429s) must stay exhausted, not age out of the idle sweep and come back
-// with a fresh budget.
-func (b *ExchangeBudget) charge(key string, limit int, now time.Time) bool {
-	if limit <= 0 {
-		return true
+// chargeBoth is Charge at a stated time, for tests. A refusal still marks
+// the refusing key as seen (and, on a workspace refusal, the session's too,
+// as the split charges did): an exhausted key that keeps getting requests
+// (a runaway loop retrying its 429s) must stay exhausted, not age out of the
+// idle sweep and come back with a fresh budget. Counters move only together.
+func (b *ExchangeBudget) chargeBoth(namespace, sessionID, workspace string, now time.Time) string {
+	if b.perSession <= 0 && b.perWorkspace <= 0 {
+		return ""
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sweepIdle(now)
-	entry := b.entries[key]
-	entry.lastSeen = now
-	admitted := entry.charged < limit
-	if admitted {
-		entry.charged++
+	sessionKey := "session|" + namespace + "|" + sessionID
+	workspaceKey := "workspace|" + workspace
+	session := b.entries[sessionKey]
+	if b.perSession > 0 && session.charged >= b.perSession {
+		session.lastSeen = now
+		b.entries[sessionKey] = session
+		return "session"
 	}
-	b.entries[key] = entry
-	return admitted
+	ws := b.entries[workspaceKey]
+	if b.perWorkspace > 0 && ws.charged >= b.perWorkspace {
+		ws.lastSeen = now
+		b.entries[workspaceKey] = ws
+		if b.perSession > 0 {
+			session.lastSeen = now
+			b.entries[sessionKey] = session
+		}
+		return "workspace"
+	}
+	if b.perSession > 0 {
+		session.charged++
+		session.lastSeen = now
+		b.entries[sessionKey] = session
+	}
+	if b.perWorkspace > 0 {
+		ws.charged++
+		ws.lastSeen = now
+		b.entries[workspaceKey] = ws
+	}
+	return ""
 }
 
 // sweepIdle drops keys unseen for exchangeBudgetIdleTTL, at most once per
