@@ -146,6 +146,40 @@ func TestASandboxSuspendedBeforeItsCreateSettlesIsKept(t *testing.T) {
 	}
 }
 
+// A group at its limit takes a new sandbox once its own reads suspended, also
+// when the suspend came before the create settled: the settle gives the
+// suspended sandbox no place back.
+func TestAGroupTakesASandboxOnceItsOwnReadsSuspended(t *testing.T) {
+	for how, settle := range createSettlements {
+		t.Run(how, func(t *testing.T) {
+			f := newReadFixture(t)
+			g := f.setLimit(t, f.createGroup(t, "one"), 1)
+			f.hold(t, 0, "")
+			_, sb, _, _ := f.createBody(t, g.ID, "")
+			f.startsUnanswered(t, sb.ID)
+			f.suspend(t, sb)
+			f.moves(sb.ID, "Pausing")
+			settle(f)
+			if code, body := f.create(t, g.ID); code != http.StatusTooManyRequests {
+				t.Errorf("create while it is suspending = %d %s, want 429", code, body)
+			}
+
+			f.pass(time.Second)
+			f.moves(sb.ID, "Paused")
+			if code, got, body := f.getSandbox(t, "id-a", sb.ID); code != http.StatusOK || got.Status != StatusSuspended {
+				t.Fatalf("GET = %d %s, want it suspended", code, body)
+			}
+			if code, body := f.create(t, g.ID); code != http.StatusCreated {
+				t.Errorf("create once it reads suspended = %d %s, want 201", code, body)
+			}
+			if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/resume?ownerId="+f.ws, ""); code != http.StatusTooManyRequests {
+				t.Errorf("resume into the full group = %d %s, want 429", code, body)
+			}
+			f.run()
+		})
+	}
+}
+
 // A suspend that finishes after OpenSandbox answered that the sandbox runs, and
 // before bex settles the create from that answer, leaves the sandbox suspended:
 // the settle charges it for nothing more (w6/535), takes its slot back for no

@@ -434,12 +434,12 @@ create_group() {
   jq -er '.id' "$output"
 }
 
-# create_sandbox_when_room <auth> <workspace> <output> <networkPolicy JSON> [extra
-# JSON fields]: create_sandbox, but a 429 is retried for up to a minute, because
-# a sandbox that was just terminated can still be listed for a moment and hold
-# its group's slot.
+# create_sandbox_when_room <what freed the slot> <auth> <workspace> <output>
+# <networkPolicy JSON> [extra JSON fields]: create_sandbox, but a 429 is retried
+# for up to a minute, because a sandbox that was just terminated can still be
+# listed for a moment and hold its group's slot.
 create_sandbox_when_room() {
-  local auth_file="$1" workspace="$2" output="$3" policy="$4" extra="${5:-}" status attempt
+  local freed="$1" auth_file="$2" workspace="$3" output="$4" policy="$5" extra="${6:-}" status attempt
   for attempt in $(seq 1 12); do
     status="$(api_call "$auth_file" POST "/v1/sandboxes" "$output" \
       --header 'Content-Type: application/json' \
@@ -453,7 +453,7 @@ create_sandbox_when_room() {
       *) fail "POST /v1/sandboxes returned $status on attempt $attempt, want 201 or 429: $(head -c 300 "$output")" ;;
     esac
   done
-  fail "POST /v1/sandboxes still answered 429 a minute after the sandbox holding the slot was terminated: $(head -c 300 "$output")"
+  fail "POST /v1/sandboxes still answered 429 a minute after $freed: $(head -c 300 "$output")"
 }
 
 preflight_cluster
@@ -1829,7 +1829,7 @@ jq -e --arg g "$group_default_id" '.sandboxGroupId == $g' "$fixture_dir/group-y.
   || fail "a create in the default group while another group was full answered another group: $(head -c 400 "$fixture_dir/group-y.json")"
 # Terminating X1 frees the slot.
 expect_status 204 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x1_id/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x1-terminate.json"
-group_x3_id="$(create_sandbox_when_room "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/group-x3.json" '{"type":"deny-all"}' "\"sandboxGroupId\":\"$group_limit_id\"")"
+group_x3_id="$(create_sandbox_when_room "sandbox X1 was terminated" "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/group-x3.json" '{"type":"deny-all"}' "\"sandboxGroupId\":\"$group_limit_id\"")"
 jq -e --arg g "$group_limit_id" '.sandboxGroupId == $g' "$fixture_dir/group-x3.json" >/dev/null \
   || fail "the create after the slot was freed answered another group: $(head -c 400 "$fixture_dir/group-x3.json")"
 pass "a group at its concurrencyLimit answers 429 while another admits, and terminating a sandbox frees its slot"
@@ -1859,7 +1859,7 @@ for _ in $(seq 1 30); do
 done
 [ "$(jq -r '.status' "$fixture_dir/group-x3-get.json")" = suspended ] \
   || fail "sandbox X3 never reached suspended after a suspend: $(jq -c '{status}' "$fixture_dir/group-x3-get.json")"
-group_x4_id="$(create_sandbox_when_room "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/group-x4.json" '{"type":"deny-all"}' "\"sandboxGroupId\":\"$group_limit_id\"")"
+group_x4_id="$(create_sandbox_when_room "sandbox X3 read suspended" "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/group-x4.json" '{"type":"deny-all"}' "\"sandboxGroupId\":\"$group_limit_id\"")"
 resume_status="$(api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x3_id/resume?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-resume-full.json")"
 [ "$resume_status" = 429 ] \
   || fail "a resume into a group at its concurrencyLimit returned $resume_status, want 429: $(head -c 300 "$fixture_dir/group-x3-resume-full.json")"
