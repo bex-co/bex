@@ -84,7 +84,9 @@ const (
 // bex.55 build fails those rows. The host a request names is read as
 // Cloudflare reads it (testHost). The bex.56 build fails those rows. A line's
 // target is read before its version. The bex.67 build fails those rows. A line
-// the front refuses is answered as it ends. The bex.68 build fails those rows.
+// the front refuses is answered as it ends. The bex.68 build fails those rows. The
+// path of a target with a space in it is written again. The bex.69 build fails
+// those rows.
 // Opt-in: needs Docker.
 func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -198,6 +200,9 @@ func (e *unreadEdge) testPages(t *testing.T) {
 		{"g", "400 Bad Request", badRequestPage, false},
 		{"GET http://a_", "400 Bad Request", badRequestPage, false},
 		{"GET / HTTP/2", "505 HTTP Version Not Supported", versionPage, false},
+		// So it does past the server's 4 KiB buffer (w8-routine/594).
+		{"GET / HTTP/1.1\r\nX-V: " + strings.Repeat("a", 5000) + "\x00", "400 Bad Request", badRequestPage, false},
+		{"HEAD /" + strings.Repeat("a", 5000) + "\ra", "400 Bad Request", badRequestPage, true},
 		// An unknown transfer coding comes after a header with no Host and TRACE.
 		{"GET / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n", "400 Bad Request", badRequestPage, false},
 		{unreadRequest("TRACE / HTTP/1.1", "Transfer-Encoding: gzip"), "405 Method Not Allowed", notAllowedPage, false},
@@ -244,6 +249,8 @@ func (e *unreadEdge) testHTTP09(t *testing.T) {
 			{"GET /%zz\r\n", badRequestPage},
 			{"GET /%e\r\n", pages[l.name]},
 			{"GET /a?b c\r\n", query[l.name]},
+			{"GET /é\r\n", query[l.name]},
+			{"GET /é b%e\r\n", pages[l.name]},
 			{"GET http://probe.onbex.co/a\r\n", named[l.name]},
 			{"GET http://probe.onbex.co \r\n", named[l.name]},
 			{"GET http://a..b/\r\n", badRequestPage},
@@ -445,6 +452,14 @@ func (e *unreadEdge) testNginxLines(t *testing.T) {
 		{"GET /seen#a b HTTP/1.1", "/seen"},
 		{"GET /seen#/../%zz HTTP/1.1", "/seen"},
 		{"GET /seen?x=1#b?c HTTP/1.1", "/seen?x=1"},
+		// A space anywhere in a target has its path written again
+		// (w8-routine/594).
+		{"GET /seen/café menu.pdf HTTP/1.1", "/seen/caf%C3%A9%20menu.pdf"},
+		{"GET /seen/a \x01\x7f?x=%2F HTTP/1.1", "/seen/a%20%01%7F?x=%2F"},
+		{"GET /seen/a b%2Fc%3f%25%e HTTP/1.1", "/seen/a%20b/c%3F%25"},
+		{"GET /x y%2F..//seen/./é#\x01 HTTP/1.1", "/seen/%C3%A9"},
+		{"GET http://probe.onbex.co/seen/é b HTTP/1.1", "/seen/%C3%A9%20b"},
+		{"GET http://[probe.onbex.co]/seen HTTP/1.1", "/seen"},
 	} {
 		for _, l := range e.listeners[:2] {
 			before := e.reached.Load()
@@ -457,7 +472,7 @@ func (e *unreadEdge) testNginxLines(t *testing.T) {
 	}
 	// A space in the query, or a control byte or one past ASCII in the
 	// target, gets Cloudflare's empty 400 once its front has read it.
-	for _, line := range []string{"GET /seen?x=1 y HTTP/1.1", "GET /seen/a\tb HTTP/1.1", "GET /seen#\x01 HTTP/1.1", "GET /seen/é HTTP/1.1"} {
+	for _, line := range []string{"GET /seen?x=1 y HTTP/1.1", "GET /seen/a\tb HTTP/1.1", "GET /seen#\x01 HTTP/1.1", "GET /seen/é HTTP/1.1", "GET /seen/a b?é HTTP/1.1"} {
 		for _, l := range e.listeners[:2] {
 			before := e.reached.Load()
 			answers := unreadExchange(t, l, unreadRequest(line)+unreadRequest("GET /next HTTP/1.1", "Connection: close"))

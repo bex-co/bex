@@ -232,12 +232,17 @@ func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passed
 }
 
 // testRedirectOfAFragment sends path with a fragment to base over plain HTTP,
-// and reads a Location of want, without it (w8-routine/587).
+// and reads a Location of want, without it (w8-routine/587), and the path of a
+// target with a space in it as the edge writes it again (w8-routine/594).
 func testRedirectOfAFragment(t *testing.T, base, path, want string) {
 	t.Helper()
 	answer, _ := rawExchange(t, strings.TrimPrefix(base, "http://"), false, "GET "+path+"#a?b c HTTP/1.1\r\nHost: probe.onbex.co\r\nConnection: close\r\n\r\n")
 	if status, _, header, _ := rawAnswerParts(answer); status != "HTTP/1.1 301 Moved Permanently" || header["Location"] != want {
 		t.Errorf("a target with a fragment: %q Location %q; want a 301 to %q", status, header["Location"], want)
+	}
+	answer, _ = rawExchange(t, strings.TrimPrefix(base, "http://"), false, "GET /x//café%2Fmenu 1.pdf%e HTTP/1.1\r\nHost: probe.onbex.co\r\nConnection: close\r\n\r\n")
+	if _, _, header, _ := rawAnswerParts(answer); header["Location"] != "https://probe.onbex.co/x/caf%C3%A9/menu%201.pdf" {
+		t.Errorf("a target with a space: Location %q", header["Location"])
 	}
 }
 

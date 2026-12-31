@@ -101,6 +101,7 @@ func TestUnparsedTargetsOnTheDeployedTraefik(t *testing.T) {
 			{http.MethodGet, "/sale-20%-off.html", false, nil, nil},
 			{http.MethodPost, "/%e?x=1", false, nil, nil},
 			{http.MethodGet, "/%4#a", false, nil, nil},
+			{http.MethodGet, "/a é/../%2e./", false, nil, nil},
 			{http.MethodOptions, "*", false, nil, nil},
 			{http.MethodGet, "*", false, nil, nil},
 			{"PURGE", "/%zz", false, looped, nil},
@@ -143,10 +144,12 @@ func TestUnparsedTargetsOnTheDeployedTraefik(t *testing.T) {
 		}
 	}
 
-	// A bad escape in the query, and an escaped "%", reach the app, and a
-	// target with a fragment does without it (w8-routine/587).
+	// A bad escape in the query, and an escaped "%", reach the app, a target
+	// with a fragment does without it (w8-routine/587), and one with a space in it
+	// has its path written again (w8-routine/594).
 	for target, seen := range map[string]string{
 		"/?q=%zz": "/?q=%zz", "/?q=50%": "/?q=50%", "/%25zz": "/%25zz", "/a#b": "/a", "/#%zz": "/", "/a?q=1#b?c": "/a?q=1",
+		"/é%2F../a é%e": "/a%20%C3%A9",
 	} {
 		for _, rt := range []http.RoundTripper{h1, h2} {
 			resp, _ := edgeTargetRoundTrip(t, rt, http.MethodGet, tlsBase, target, nil, nil)

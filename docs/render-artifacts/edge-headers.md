@@ -262,11 +262,40 @@ Express matches the guard on the path as sent, and the static handler decodes an
 | no path ahead of the `#`: `#a`, `#/a`, `?a#b`, `a#b`, `*#`, `http://<host>#a`, `http://<host>#/a`, `http://<host>?x/#a`, `CONNECT <host>:443#a` | the same page |
 | a NUL or a CR in the fragment | the same page; over HTTP/2 the stream is reset with `PROTOCOL_ERROR` |
 | any other control byte in the fragment (`\x01`, a tab, `\x7f`) | the empty `400` of one anywhere in a target ([§ A request the edge cannot read](#a-request-the-edge-cannot-read-w8-routine516)), in its order |
-| a byte past ASCII anywhere in the target, UTF-8 (`/é`, `/a?q=é`, `/a#é`) or not (`\xe9`, `\x80`), on a static site too | the same empty `400`, in the same order; percent-encoded (`/%e9`) it is served, and in a header field's value too |
+| a byte past ASCII anywhere in the target, UTF-8 (`/é`, `/a?q=é`, `/a#é`) or not (`\xe9`, `\x80`), on a static site too, with no space beside it ([below](#a-target-with-a-space-in-it-w8-routine594)) | the same empty `400`, in the same order; percent-encoded (`/%e9`) it is served, and in a header field's value too |
 
 **bex answered** a `#` in the path with Traefik's empty `400`, with no `Server` and no `CF-RAY`, and a space or a bad escape in the fragment as one of the target's own; it passed a `#` in the query on, so the app read `q` as `1#b` and port 80 redirected to it. A byte past ASCII reached the app, in the path percent-encoded.
 
 **bex answers** these rows as Render's hosts do since the build's `bex.67` index, whose patch `0051` cuts the fragment before the server parses the target ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/587](../../.pm/w8-routine/done/587.md)). `TestUnparsedTargetsOnTheDeployedTraefik`, `TestUnreadRequestsOnTheDeployedTraefik` and `TestHTTPSRedirectOnTheDeployedTraefik` pin them, and `bex.66` fails them. **Walked on production** on 2026-12-30 (pinned in `003121fb07`) on a disposable web service of the same image and a disposable static site beside `go-httpbin.onrender.com` and `wc3v.onrender.com`: of 804 requests 351 read as Render's at 20:45 UTC on `bex.66` and 668 at 21:19 UTC on `bex.67`. None of the other 136 is a row above: they are the connection bex closes after an empty `400` beside a body (ADR018 edge-headers (20)), a path Traefik cleans ((22)), an HTTP/0.9 line ([w8-routine/589](../../.pm/w8-routine/done/589.md)), `CONNECT` and the words of `TRACE`'s status line ([w8-routine/498](../../.pm/w8-routine/blocked/498.md)).
+
+### A target with a space in it (w8-routine/594)
+
+**Captured:** 2026-12-31 02:11–02:30 UTC, about 1,300 requests by hand on `go-httpbin.onrender.com`, over TLS, on port 80 and as plain HTTP to port 443, with HTTP/1.1, HTTP/1.0, no version and HTTP/2, whose `:path` may hold a space too, and 21 on `wc3v.onrender.com` (a static site). The front passes a target on as it came, unless a space is anywhere in it, its fragment included. It then writes the target again from the path it read, so the app and port 80's `Location` read another one. So does nginx before 1.21.1, the last to take a space in a request line: a model of its `ngx_http_parse_complex_uri` and `ngx_escape_uri` gives every row, over HTTP/1.1 and HTTP/2 alike.
+
+| Target | Render's app reads |
+| --- | --- |
+| a byte past ASCII or a control byte in the path, or anywhere in the fragment: `/café menu.pdf`, `/a \x01`, `/é#b c`, `/a#b \x01` | the path percent-encoded, in upper case, and no fragment: `/caf%C3%A9%20menu.pdf`, `/a%20%01`, `/%C3%A9`, `/a` |
+| an escape in the path: `/a b%2Fc`, `/a%2F?b#c d`, `/a b%7e%2B`, `/a b%e9`, `/a b%3F%23%25` | decoded, then a space, a `#`, a `%`, a `?`, a control byte and a byte past ASCII escaped again: `/a%20b/c`, `/a/?b`, `/a%20b~+`, `/a%20b%E9`, `/a%20b%3F%23%25` |
+| slashes in a row, a `.` or `..` a slash follows, escaped too: `/a b//c`, `/a b/./c`, `/a b/../c`, `/a b%2F%2e%2e%2Fc` | `/a%20b/c`, `/a%20b/c`, `/c`, `/c`; one at the target's end stays (`/a%20b/..`) |
+| an escape the target's end cuts short: `/a b%e`, `/a b%` | `/a%20b`, where `/a%e` gets the `520` |
+| the query: `/a b?x%2Fy`, `/a b?%zz`, `/a b?/../c//d`; an empty one, `/a b?` | as it came; without its `?` |
+
+| Target | Render's answer |
+| --- | --- |
+| a space, a control byte or a byte past ASCII in the query: `/a b?é`, `/é?b c`, `/a b?c d` | the empty `400` of one in a target with no space |
+| a path the front refuses: `/a b%zz`, `/a%2 b`, `/a b%00`, `/a b/../../c`, and an escape cut short ahead of a `?` or a `#` (`/a b%e?x`) | the `400` page |
+
+It is so whatever the method, in an absolute-form target, and for every answer the edge gives itself. With no version, one it writes again reads on port 80 the 57 bytes of any other target ([§ An HTTP/0.9 request](#an-http09-request-w8-routine589)). A static site's file is found by the path written again: `/x y/../index.html` and `/index.html#a b` are `/index.html`, `HIT` once that is.
+
+Beside it, read 02:24–02:33 UTC:
+
+- A NUL, or a CR no line feed follows, is answered at once however long its line is, up to the 60,000 bytes sent; so are a method, a host and a version the front refuses.
+- Brackets in an absolute-form target around the name the `Host` field gives are read as if they were not there: `GET http://[<host>]/a` is served, and `GET http://[a]/a` with `Host: a:0` reads the 57 bytes of a port that is none. Around any other name they are a host nobody serves.
+- On port 80 the 57 bytes of empty brackets (`http://[]/a`) come with `Server: cloudflare` ahead of their `CF-RAY`, but with no `Host` have none.
+
+**bex answered** a byte past ASCII or a control byte beside a space with the empty `400`, and wrote the space alone as `%20`: `/a b%2Fc` reached the app as `/a%20b%2Fc`, and `/a b%e` got the `520`. **bex answers** these rows as Render's hosts do since the build's `bex.70` index, whose patch `0054` writes the path again ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/594](../../.pm/w8-routine/594.md)). `TestUnreadRequestsOnTheDeployedTraefik`, `TestUnparsedTargetsOnTheDeployedTraefik` and `TestHTTPSRedirectOnTheDeployedTraefik` pin them, and `bex.69` fails all three.
+
+What still differs: a path that climbs above the root is cleaned and served, with a space in it or none ([w8-routine/498](../../.pm/w8-routine/blocked/498.md)), and a `.` or `..` at a target's end, which Render's edge leaves to the app, is resolved, as in any path (ADR018 edge-headers (22)). Two more that no client meets: over TLS a name in brackets the connection's certificate names, beside another `Host`, reads error `1003` on Render and the `403` page on bex, and with no `Host` the 57 bytes there; and a method, a host or a version past the first 4 KiB of a line is refused as the line ends on bex.
 
 ## The HTTP/1.1 reason phrase (w8-routine/502)
 
@@ -784,11 +813,11 @@ Plain HTTP to port 443 gets the `400`, `501` and `505` rows' pages, and the plai
 
 | Request line | Render's answer |
 | --- | --- |
-| a space in the target's path: `GET /anything/a b HTTP/1.1`, `/a  b`, `/a b c`, `/a b?x=1`, `/a b%20c`, a `HEAD`, the absolute form `https://<host>/anything/a b` | served: the app receives each space as `%20` (`/anything/a%20b`, `/anything/a%20%20b`), and port 80's `301` names the same `Location` |
+| a space in the target's path: `GET /anything/a b HTTP/1.1`, `/a  b`, `/a b c`, `/a b?x=1`, `/a b%20c`, a `HEAD`, the absolute form `https://<host>/anything/a b` | served: the app receives each space as `%20` (`/anything/a%20b`, `/anything/a%20%20b`), and port 80's `301` names the same `Location`. The rest of such a path is [written again](#a-target-with-a-space-in-it-w8-routine594) |
 | runs of spaces before the target or the version, and spaces after the version: `GET  /anything HTTP/1.1`, `GET /anything  HTTP/1.1`, `GET /anything HTTP/1.1 `, `GET  /anything/a b  HTTP/1.1  ` | served as `GET /anything HTTP/1.1` (`/anything/a%20b`) |
 | a minor version nginx reads digit by digit: `HTTP/1.2`, `HTTP/1.9`, `HTTP/1.10`, `HTTP/1.99`, `HTTP/1.100`, `HTTP/1.01` | served as HTTP/1.1, with `Connection: keep-alive`, and the next request on the connection served |
 | `HTTP/1.1000`, a tab after the version or between the method and the target, `GET /a Hb HTTP/1.1`, `GET /a HTTP/1.1 HTTP/1.1` (the first run of spaces an `H` follows starts the version) | the 400 page |
-| a space in the query (`/anything/a?x=1 y`, `/a b c?x=1 y`), a control byte in the target (`\t`, `\x01`, `\x7f`) | Cloudflare's empty `400` of a control byte in a field's value: `Date`, `Content-Length: 0`, `Connection: keep-alive`, a real `CF-RAY`, and the next request served |
+| a space in the query (`/anything/a?x=1 y`, `/a b c?x=1 y`), a control byte in a target with no space in it (`\t`, `\x01`, `\x7f`) | Cloudflare's empty `400` of a control byte in a field's value: `Date`, `Content-Length: 0`, `Connection: keep-alive`, a real `CF-RAY`, and the next request served |
 | a tab between the target and the version (`GET /anything\tHTTP/1.1`), and HTTP/0.9's `GET /a\tb` | read as HTTP/0.9: the 403 page over TLS, the plain-HTTP page on 443, and on port 80 nothing at all, where `GET /a b` gets the 57 bytes |
 
 | Framing | Render's answer |
@@ -871,7 +900,7 @@ On port 80 an absolute-form target whose brackets are empty (`http://[]/a`, with
 
 **bex answers** these rows as Render's hosts do since the build's `bex.69` index, whose patch `0053` answers a line it refuses as it reads it ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/592](../../.pm/w8-routine/done/592.md)). `TestUnreadRequestsOnTheDeployedTraefik` pins them, and `bex.68` fails them. **Walked on production** on 2026-12-31 (pinned in `d073970ce6`) on a disposable web service of the same image beside `go-httpbin.onrender.com`: of 1,476 requests, most of them cut short or with two faults, 786 read as Render's at 01:03 UTC on `bex.68` and 1,428 at 01:30 UTC on `bex.69`, and 672 of 672 refused uploads read the page.
 
-What still differs: on port 80 the 57 bytes of `http://[]/a` come with `Server: cloudflare` on Render, `http://[a]/a` with `Host: a:0` reads the 57 bytes there, and a NUL more than 4 KiB into a field's line, the size of the server's buffer, is answered as the line ends on bex ([w8-routine/594](../../.pm/w8-routine/594.md)). A path that climbs above the root and `CONNECT`'s authority still wait for the header's end ([w8-routine/498](../../.pm/w8-routine/blocked/498.md)).
+Three rows left here are closed in [§ A target with a space in it](#a-target-with-a-space-in-it-w8-routine594): the `Server` of `http://[]/a` on port 80, `http://[a]/a` with `Host: a:0`, and a NUL more than 4 KiB into a line. What still differs: a path that climbs above the root and `CONNECT`'s authority still wait for the header's end ([w8-routine/498](../../.pm/w8-routine/blocked/498.md)).
 
 ### A control byte over HTTP/2 (w8-routine/566)
 
