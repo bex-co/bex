@@ -821,7 +821,24 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.kind }} {{ $labels.namespace }}/{{ $labels.name }} has waited over 10 minutes for its publicly trusted certificate ({{ $labels.reason }})"
-          description: "The datastore's PublicCertificateReady condition has been False for over 10 minutes. Reason RateLimited means Let's Encrypt refused the order with its new-certificates-per-registered-domain limit for bex.co (50 per rolling week, refilled about one per 202 minutes); cert-manager then backs the Certificate off 1h, 2h, 4h up to 32h. Debug: kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }}-public-tls (Database) or {{ $labels.name }}-kv-tls (Key Value). The lasting fix is the *.db.bex.co / *.kv.bex.co DNS-01 wildcard in docs/ADR009-postgresql-management.md § Publicly trusted server certificates."
+          description: "The datastore's PublicCertificateReady condition has been False for over 10 minutes. Reason RateLimited means Let's Encrypt refused the order with its new-certificates-per-registered-domain limit for bex.co (50 per rolling week, refilled about one per 202 minutes); cert-manager then backs the Certificate off 1h, 2h, 4h up to 32h. Reason RenewalNotServed means a Key Value still serves its expired certificate although a new one was issued: follow 'When a store does not take its certificate' in docs/ADR021-keyvalue-management.md. Debug: kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }}-public-tls (Database) or {{ $labels.name }}-kv-tls (Key Value). The lasting fix is the *.db.bex.co / *.kv.bex.co DNS-01 wildcard in docs/ADR009-postgresql-management.md § Publicly trusted server certificates."
+      # w4/882: cert-manager's series stop at the Secret, and Valkey reads
+      # its certificate only when told to, so nothing else sees a store that
+      # goes on presenting the previous one. A failing step is retried every
+      # 5 to 35 s: 17 or more in 10 minutes, where a normal renewal counts
+      # none, or one or two on a slow node. `for` is longer than the window,
+      # so a short outage does not fire from failures still inside it.
+      - alert: KeyValueServedCertificateFailing
+        expr: |
+          sum by (namespace, name) (
+            increase(bex_datastore_served_certificate_failures_total{job="bex-operator"}[10m])
+          ) > 5
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Key Value {{ $labels.namespace }}/{{ $labels.name }} may not be serving its current TLS certificate"
+          description: "The operator counts each pass that could not establish that this public Key Value presents its current certificate, and this one has kept failing for over half an hour. A renewal normally reaches the store within a minute. Clients still connect while the previous certificate is valid, about 30 days past its renewal; after that every client that verifies it is refused. Read the failing step (reason) on the Data plane dashboard and its error with: kubectl -n bex-system logs deploy/bex-controller-manager | grep {{ $labels.name }}. Do not restart the store first: a store with Persistence Off comes back empty. Runbook: docs/ADR021-keyvalue-management.md, 'When a store does not take its certificate'."
       # A tenant namespace never receives the shared backup keys: a paid
       # datastore's backups wait for its workspace's own key, which the
       # operator mints within seconds of being asked. Minutes of waiting

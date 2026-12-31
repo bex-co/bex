@@ -389,9 +389,9 @@ type KeyValueReconciler struct {
 	// switchTLS turns a running store's TLS listener on or off; nil is
 	// switchValkeyTLSAtPod. Tests substitute it.
 	switchTLS func(ctx context.Context, pod *corev1.Pod, platform *corev1.Secret, on bool) error
-	// servedTLS reads the certificate, DER-encoded, that a running store's TLS
-	// listener presents; nil is valkeyServedCertificateAtPod. Tests substitute it.
-	servedTLS func(ctx context.Context, pod *corev1.Pod) ([]byte, error)
+	// servedTLS reads the certificate that a running store's TLS listener
+	// presents; nil is valkeyServedCertificateAtPod. Tests substitute it.
+	servedTLS func(ctx context.Context, pod *corev1.Pod) (*x509.Certificate, error)
 	// setMaxmemory sets a running store's memory budget and eviction policy;
 	// nil is setValkeyMaxmemoryAtPod. Tests substitute it.
 	setMaxmemory func(ctx context.Context, pod *corev1.Pod, platform *corev1.Secret, maxmemory, policy string) error
@@ -1106,6 +1106,9 @@ func valkeyReadinessProbe() *corev1.Probe {
 func (r *KeyValueReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var kv appv1alpha1.KeyValue
 	if err := r.Get(ctx, req.NamespacedName, &kv); err != nil {
+		if apierrors.IsNotFound(err) {
+			forgetServedCertificateFailures(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !kv.DeletionTimestamp.IsZero() {
@@ -1261,8 +1264,9 @@ func (r *KeyValueReconciler) reconcileKeyValueRuntime(ctx context.Context, kv *a
 		kv.Status.ExternalHost = kv.Status.ReservedExternalHost
 	}
 	var tlsPending, policyPending bool
-	kv.Status.TLSListener, tlsPending = r.reconcileKeyValueTLSListener(ctx, kv, sts, platform, intent)
-	r.setKeyValuePublicCertificate(ctx, kv, intent.public, kv.Status.TLSListener)
+	var served *x509.Certificate
+	kv.Status.TLSListener, served, tlsPending = r.reconcileKeyValueTLSListener(ctx, kv, sts, platform, intent)
+	r.setKeyValuePublicCertificate(ctx, kv, intent.public, kv.Status.TLSListener, served)
 	kv.Status.TLSRuntimeSwitch = intent.tlsRuntime
 	kv.Status.MaxmemoryPolicy, policyPending = r.reconcileKeyValueMaxmemory(ctx, kv, sts, platform, intent)
 	clientsPending := r.reconcileKeyValueMaxclients(ctx, kv, sts, platform, intent)

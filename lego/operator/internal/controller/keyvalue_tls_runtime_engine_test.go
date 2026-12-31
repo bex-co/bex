@@ -17,7 +17,6 @@ limitations under the License.
 package controller
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -104,11 +103,11 @@ func (e *tlsSwitchEngine) renewUnderOpenListener(step string) {
 	log := e.serverLog()
 
 	e.projectCertificate()
-	if !bytes.Equal(e.servedCertificate(), previous) {
+	if !e.servedCertificate().Equal(previous) {
 		e.t.Fatalf("%s: Valkey reread its certificate files by itself, so nothing need tell it to", step)
 	}
 	e.switchTo(step, true, true, false)
-	if bytes.Equal(e.servedCertificate(), previous) {
+	if e.servedCertificate().Equal(previous) {
 		e.t.Fatalf("%s: the switch left the previous certificate served", step)
 	}
 	if got := e.serverLog(); got != log {
@@ -125,7 +124,7 @@ func (e *tlsSwitchEngine) renewUnderOpenListener(step string) {
 	}
 }
 
-func (e *tlsSwitchEngine) servedCertificate() []byte {
+func (e *tlsSwitchEngine) servedCertificate() *x509.Certificate {
 	e.t.Helper()
 	served, err := valkeyServedCertificate(e.ctx, e.tlsAddr)
 	if err != nil {

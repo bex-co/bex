@@ -17,8 +17,8 @@ limitations under the License.
 package controller
 
 import (
-	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"os"
 	"os/exec"
@@ -29,10 +29,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -98,18 +100,20 @@ type runtimeTLSFixture struct {
 	template *corev1.PodTemplateSpec
 	spec     *appsv1.StatefulSetSpec
 
-	listening bool     // the server's TLS listener is open
-	files     []byte   // the certificate projected into the pod
-	served    []byte   // the certificate the server last read from there
-	switchErr error    // what a switch fails with
-	servedErr error    // what a handshake with the listener fails with
-	nudges    []string // each annotKVTLSSwitch written to the pod
-	nudgeErr  error    // what the API server refuses that write with
-	slowNode  bool     // that write brings no files
+	listening bool              // the server's TLS listener is open
+	files     *x509.Certificate // the certificate projected into the pod
+	served    *x509.Certificate // the certificate the server last read from there
+	readErr   error             // what reading the listener's state fails with
+	switchErr error             // what a switch fails with
+	servedErr error             // what a handshake with the listener fails with
+	nudges    []string          // each annotKVTLSSwitch written to the pod
+	nudgeErr  error             // what the API server refuses that write with
+	slowNode  bool              // that write brings no files
 }
 
 func newRuntimeTLSFixture(t *testing.T) *runtimeTLSFixture {
 	f := &runtimeTLSFixture{t: t, ctx: context.Background(), nn: types.NamespacedName{Name: "cache-kv", Namespace: "default"}}
+	t.Cleanup(func() { forgetServedCertificateFailures(f.nn) })
 	f.kv = &appv1alpha1.KeyValue{
 		ObjectMeta: metav1.ObjectMeta{Name: "cache-kv", Namespace: "default", UID: "kv-runtime-tls"},
 		Spec:       appv1alpha1.KeyValueSpec{Plan: "free", PersistenceMode: appv1alpha1.KeyValuePersistenceOff},
@@ -145,7 +149,7 @@ func newRuntimeTLSFixture(t *testing.T) *runtimeTLSFixture {
 	f.r = &KeyValueReconciler{Client: f.cl, Scheme: f.cl.Scheme(), KvDomain: "kv.example.test", ClusterIssuer: "letsencrypt-prod",
 		readTLS: func(_ context.Context, pod *corev1.Pod, platform *corev1.Secret) (bool, error) {
 			dialed(pod, platform)
-			return f.listening, nil
+			return f.listening, f.readErr
 		},
 		switchTLS: func(_ context.Context, pod *corev1.Pod, platform *corev1.Secret, on bool) error {
 			dialed(pod, platform)
@@ -155,7 +159,7 @@ func newRuntimeTLSFixture(t *testing.T) *runtimeTLSFixture {
 			}
 			return f.switchErr
 		},
-		servedTLS: func(_ context.Context, pod *corev1.Pod) ([]byte, error) {
+		servedTLS: func(_ context.Context, pod *corev1.Pod) (*x509.Certificate, error) {
 			if pod.Status.PodIP != "10.0.0.7" || !f.listening {
 				t.Fatalf("a handshake with pod %q, listening %v", pod.Status.PodIP, f.listening)
 			}
@@ -244,13 +248,13 @@ func (f *runtimeTLSFixture) projectCertificate() {
 }
 
 // issued is the certificate the Secret holds, as a handshake presents it.
-func (f *runtimeTLSFixture) issued() []byte {
+func (f *runtimeTLSFixture) issued() *x509.Certificate {
 	f.t.Helper()
 	chain, err := certificateChain(f.certificateSecret())
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return chain[0].Raw
+	return chain[0]
 }
 
 // renewCertificate stands in for cert-manager writing the Secret again.
@@ -491,11 +495,14 @@ func TestKeyValueServesItsRenewedCertificate(t *testing.T) {
 				time.Sleep(kvTLSProjectionWait)
 				f.reconcileTwice()
 				f.expect("after the wait", 1, []bool{true}, true)
-				if !bytes.Equal(f.served, f.issued()) {
+				if !f.served.Equal(f.issued()) {
 					t.Fatal("the listener still presents the previous certificate")
 				}
 				if f.result.RequeueAfter <= kvRuntimePendingRequeue {
 					t.Fatalf("a renewed store is polled every %v", f.result.RequeueAfter)
+				}
+				if got := f.failures(); len(got) != 0 {
+					t.Fatalf("a normal renewal counted failures: %v", got)
 				}
 			})
 		})
@@ -517,7 +524,7 @@ func TestKeyValueRenewalWaitsForASlowNode(t *testing.T) {
 		time.Sleep(kvTLSRefusedRetry)
 		f.reconcileTwice()
 		f.expect("the retry", 2, []bool{true, true}, true)
-		if !bytes.Equal(f.served, f.issued()) {
+		if !f.served.Equal(f.issued()) {
 			t.Fatal("the listener still presents the previous certificate")
 		}
 	})
@@ -535,6 +542,185 @@ func TestKeyValueRenewalNeedsTheServedCertificate(t *testing.T) {
 		f.servedErr = nil
 		f.reconcileTwice()
 		f.expect("once it answers", 1, nil, true)
+	})
+}
+
+// failures is what servedCertificateFailures counted for the store, by reason.
+func (f *runtimeTLSFixture) failures() map[string]float64 {
+	f.t.Helper()
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(servedCertificateFailures)
+	families, err := registry.Gather()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	counted := map[string]float64{}
+	for _, family := range families {
+		for _, m := range family.Metric {
+			labels := map[string]string{}
+			for _, l := range m.Label {
+				labels[l.GetName()] = l.GetValue()
+			}
+			if labels["namespace"] == f.nn.Namespace && labels["name"] == f.nn.Name {
+				counted[labels["reason"]] = m.Counter.GetValue()
+			}
+		}
+	}
+	return counted
+}
+
+// A public store that keeps failing to take its renewed certificate, or to
+// show which one it presents, is counted on every try, under the step that
+// failed. It was only logged, so nothing told anyone before clients refused it.
+func TestKeyValueCountsAServedCertificateItCannotEstablish(t *testing.T) {
+	for reason, fail := range map[string]func(*runtimeTLSFixture){
+		servedCertificateListener:  func(f *runtimeTLSFixture) { f.readErr = errors.New("dial tcp 10.0.0.7:6379: i/o timeout") },
+		servedCertificateHandshake: func(f *runtimeTLSFixture) { f.servedErr = errors.New("dial tcp 10.0.0.7:6380: i/o timeout") },
+		servedCertificateSwitch: func(f *runtimeTLSFixture) {
+			f.renewCertificate()
+			f.slowNode = true
+		},
+		servedCertificateSecret: func(f *runtimeTLSFixture) {
+			secret := f.certificateSecret()
+			secret.Data[corev1.TLSCertKey] = []byte("not a certificate")
+			if err := f.cl.Update(f.ctx, secret); err != nil {
+				f.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := listeningTLSFixture(t)
+				if got := f.failures(); len(got) != 0 {
+					t.Fatalf("a healthy store counted %v", got)
+				}
+				fail(f)
+				// KeyValueServedCertificateFailing needs more than 5 in 10
+				// minutes, at the operator's own pace, from every one of them.
+				for start := time.Now(); time.Since(start) < 10*time.Minute; time.Sleep(f.result.RequeueAfter) {
+					var err error
+					if f.result, err = f.r.Reconcile(f.ctx, reconcile.Request{NamespacedName: f.nn}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				got := f.failures()
+				t.Logf("ten minutes counted %v", got)
+				if got[reason] <= 10 || len(got) != 1 {
+					t.Fatalf("ten minutes of failures counted %v, want %q well above 5", got, reason)
+				}
+				f.reconcileTwice()
+				if c := f.publicCertificate(); c.Status != metav1.ConditionTrue {
+					t.Fatalf("the certificate it serves is still valid, but the store reads %s/%s", c.Status, c.Reason)
+				}
+
+				// The store's series go with it.
+				if err := f.cl.Get(f.ctx, f.nn, f.kv); err != nil {
+					t.Fatal(err)
+				}
+				f.kv.Finalizers = nil
+				if err := f.cl.Update(f.ctx, f.kv); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.cl.Delete(f.ctx, f.kv); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.r.Reconcile(f.ctx, reconcile.Request{NamespacedName: f.nn}); err != nil {
+					t.Fatal(err)
+				}
+				if got := f.failures(); len(got) != 0 {
+					t.Fatalf("a deleted store still exports %v", got)
+				}
+			})
+		})
+	}
+}
+
+// Nobody reaches the listener a store keeps while private, and a suspended
+// store runs none, so neither counts a failure.
+func TestKeyValueCountsNoCertificateFailureNobodyMeets(t *testing.T) {
+	for name, quiet := range map[string]func(*runtimeTLSFixture){
+		"private": func(f *runtimeTLSFixture) { f.setPublic(false) },
+		"suspended": func(f *runtimeTLSFixture) {
+			f.kv.Spec.Suspended = true
+			if err := f.cl.Update(f.ctx, f.kv); err != nil {
+				f.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := staticTLSFixture(t)
+				quiet(f)
+				f.renewCertificate()
+				f.servedErr = errors.New("dial tcp 10.0.0.7:6380: i/o timeout")
+				f.reconcileTwice()
+				if got := f.failures(); len(got) != 0 {
+					t.Fatalf("counted %v", got)
+				}
+			})
+		})
+	}
+}
+
+func (f *runtimeTLSFixture) publicCertificate() metav1.Condition {
+	f.t.Helper()
+	c := meta.FindStatusCondition(f.kv.Status.Conditions, appv1alpha1.ConditionPublicCertificateReady)
+	if c == nil {
+		f.t.Fatal("a public store carries no PublicCertificateReady condition")
+	}
+	return *c
+}
+
+// The condition follows the certificate the store presents. A renewal it has
+// not taken yet changes nothing while the previous one is valid, and once that
+// expires the store stops reading trusted, however new the Secret's is.
+func TestKeyValuePublicCertificateFollowsTheServedOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := listeningTLSFixture(t)
+		issued := f.publicCertificate()
+		unchanged := func(step string) {
+			t.Helper()
+			if got := f.publicCertificate(); got != issued {
+				t.Fatalf("%s: condition %+v, want it left at %+v", step, got, issued)
+			}
+		}
+		if issued.Status != metav1.ConditionTrue {
+			t.Fatalf("a serving store reads %+v", issued)
+		}
+
+		// Half an hour before the served certificate ends, a renewal the store
+		// does not take.
+		time.Sleep(30 * time.Minute)
+		f.renewCertificate()
+		f.slowNode = true
+		f.reconcileTwice()
+		unchanged("a renewal waiting for its files")
+		time.Sleep(kvTLSProjectionWait)
+		f.reconcileTwice()
+		unchanged("a renewal not taken")
+
+		time.Sleep(30 * time.Minute)
+		f.reconcileTwice()
+		stuck := f.publicCertificate()
+		if stuck.Status != metav1.ConditionFalse || stuck.Reason != reasonRenewalNotServed {
+			t.Fatalf("a store serving an expired certificate reads %s/%s, want False/%s", stuck.Status, stuck.Reason, reasonRenewalNotServed)
+		}
+		if !f.kv.Status.TLSListener {
+			t.Fatal("the listener was reported closed")
+		}
+		f.servedErr = errors.New("dial tcp 10.0.0.7:6380: i/o timeout")
+		f.reconcileTwice()
+		if got := f.publicCertificate(); got != stuck {
+			t.Fatalf("one unread pass turned %+v into %+v", stuck, got)
+		}
+
+		f.servedErr = nil
+		f.projectCertificate()
+		time.Sleep(kvTLSRefusedRetry)
+		f.reconcileTwice()
+		if got := f.publicCertificate(); got.Status != metav1.ConditionTrue || got.Reason != appv1alpha1.ReasonPublicCertificateIssued {
+			t.Fatalf("a store that took its renewal reads %s/%s", got.Status, got.Reason)
+		}
 	})
 }
 

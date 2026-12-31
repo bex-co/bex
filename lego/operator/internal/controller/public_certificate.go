@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"crypto/x509"
 	"strings"
 	"time"
 
@@ -77,12 +78,23 @@ func certificateFailedAttempt(cert *unstructured.Unstructured) (message string, 
 	return "", false
 }
 
+// reasonRenewalNotServed is a False PublicCertificateReady of a Key Value whose
+// certificate was renewed while its running process still presents the expired
+// one. bex-api reads it as pending: the operator retries every half minute.
+const reasonRenewalNotServed = "RenewalNotServed"
+
 // setKeyValuePublicCertificate reports a public Key Value's certificate as
 // its PublicCertificateReady condition. The external TLS listener opens only
 // once cert-manager has written the certificate (ADR021), so until then a
 // public store has no external access at all, and bex-api tells the user so
 // instead of presenting the store as reachable (w4/m357).
-func (r *KeyValueReconciler) setKeyValuePublicCertificate(ctx context.Context, kv *appv1alpha1.KeyValue, public, listening bool) {
+//
+// Once the listener is open, the condition follows served, the certificate it
+// presents, because that is the one clients verify: a renewal the store has not
+// taken yet changes nothing while the previous certificate is valid, and does
+// not hide its end date once it is not. served is nil on a pass that could not
+// read it.
+func (r *KeyValueReconciler) setKeyValuePublicCertificate(ctx context.Context, kv *appv1alpha1.KeyValue, public, listening bool, served *x509.Certificate) {
 	if !public {
 		meta.RemoveStatusCondition(&kv.Status.Conditions, appv1alpha1.ConditionPublicCertificateReady)
 		return
@@ -93,11 +105,16 @@ func (r *KeyValueReconciler) setKeyValuePublicCertificate(ctx context.Context, k
 		Message:            "the external endpoint serves a publicly trusted certificate",
 		ObservedGeneration: kv.Generation,
 	}
-	if !listening {
+	now := time.Now()
+	if r.Now != nil {
+		now = r.Now()
+	}
+	cert := &unstructured.Unstructured{}
+	cert.SetGroupVersionKind(certManagerCertificateGVK)
+	key := client.ObjectKey{Namespace: kv.Namespace, Name: keyValueTLSName(kv)}
+	switch {
+	case !listening:
 		cond.Status = metav1.ConditionFalse
-		cert := &unstructured.Unstructured{}
-		cert.SetGroupVersionKind(certManagerCertificateGVK)
-		key := client.ObjectKey{Namespace: kv.Namespace, Name: keyValueTLSName(kv)}
 		// A Certificate not in the cache yet reads as still issuing.
 		issued := r.Get(ctx, key, cert) == nil && certificateReady(cert)
 		if !issued && r.WildcardTLSSecret.Name != "" {
@@ -109,7 +126,9 @@ func (r *KeyValueReconciler) setKeyValuePublicCertificate(ctx context.Context, k
 		} else {
 			cond.Reason, cond.Message = certificateIssuance(cert)
 		}
-	} else if r.keyValueServedCertificateExpired(ctx, kv) {
+	case served != nil && !now.After(served.NotAfter):
+		// Issued.
+	case r.keyValueIssuedCertificateExpired(ctx, key, now):
 		// The listener stays open on the certificate it loaded, so a renewal
 		// that keeps failing leaves it serving an expired one while
 		// cert-manager can still call the Certificate Ready. What visitors
@@ -117,30 +136,27 @@ func (r *KeyValueReconciler) setKeyValuePublicCertificate(ctx context.Context, k
 		// (appv1alpha1.CertificateIssued): the condition carries the renewal's
 		// own words, pending while it is still in flight.
 		cond.Status = metav1.ConditionFalse
-		cert := &unstructured.Unstructured{}
-		cert.SetGroupVersionKind(certManagerCertificateGVK)
-		_ = r.Get(ctx, client.ObjectKey{Namespace: kv.Namespace, Name: keyValueTLSName(kv)}, cert)
+		_ = r.Get(ctx, key, cert)
 		cond.Reason, cond.Message = certificateIssuance(cert)
+	case served != nil:
+		cond.Status = metav1.ConditionFalse
+		cond.Reason, cond.Message = reasonRenewalNotServed, "the certificate was renewed, but the running store still serves the expired one; the switch is retried"
+	case meta.IsStatusConditionFalse(kv.Status.Conditions, cond.Type):
+		// One unread pass is no proof that a store clients refuse has recovered.
+		return
 	}
 	meta.SetStatusCondition(&kv.Status.Conditions, cond)
 }
 
-// keyValueServedCertificateExpired reports whether the TLS Secret the
-// listener serves from holds a certificate past its end date. A Secret that
-// cannot be read, or holds no certificate to parse an end date from, is not
-// proved expired: the listener keeps the standing it had.
-func (r *KeyValueReconciler) keyValueServedCertificateExpired(ctx context.Context, kv *appv1alpha1.KeyValue) bool {
+// keyValueIssuedCertificateExpired reports whether the TLS Secret the store
+// serves from holds a certificate past its end date, which no store can serve a
+// newer one than. A Secret that cannot be read, or holds no certificate to
+// parse an end date from, is not proved expired.
+func (r *KeyValueReconciler) keyValueIssuedCertificateExpired(ctx context.Context, key client.ObjectKey, now time.Time) bool {
 	secret := &corev1.Secret{}
-	if err := r.secretClient().Get(ctx, client.ObjectKey{Namespace: kv.Namespace, Name: keyValueTLSName(kv)}, secret); err != nil {
+	if err := r.secretClient().Get(ctx, key, secret); err != nil {
 		return false
 	}
 	crt := secret.Data[corev1.TLSCertKey]
-	if len(crt) == 0 {
-		return false
-	}
-	now := time.Now
-	if r.Now != nil {
-		now = r.Now
-	}
-	return !appv1alpha1.CertificateIssued(crt, now())
+	return len(crt) > 0 && !appv1alpha1.CertificateIssued(crt, now)
 }

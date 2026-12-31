@@ -220,7 +220,59 @@ tests:
               reason: RateLimited
             exp_annotations:
               summary: "database tea-a/dpg-slow has waited over 10 minutes for its publicly trusted certificate (RateLimited)"
-              description: "The datastore's PublicCertificateReady condition has been False for over 10 minutes. Reason RateLimited means Let's Encrypt refused the order with its new-certificates-per-registered-domain limit for bex.co (50 per rolling week, refilled about one per 202 minutes); cert-manager then backs the Certificate off 1h, 2h, 4h up to 32h. Debug: kubectl -n tea-a describe certificate dpg-slow-public-tls (Database) or dpg-slow-kv-tls (Key Value). The lasting fix is the *.db.bex.co / *.kv.bex.co DNS-01 wildcard in docs/ADR009-postgresql-management.md § Publicly trusted server certificates."
+              description: "The datastore's PublicCertificateReady condition has been False for over 10 minutes. Reason RateLimited means Let's Encrypt refused the order with its new-certificates-per-registered-domain limit for bex.co (50 per rolling week, refilled about one per 202 minutes); cert-manager then backs the Certificate off 1h, 2h, 4h up to 32h. Reason RenewalNotServed means a Key Value still serves its expired certificate although a new one was issued: follow 'When a store does not take its certificate' in docs/ADR021-keyvalue-management.md. Debug: kubectl -n tea-a describe certificate dpg-slow-public-tls (Database) or dpg-slow-kv-tls (Key Value). The lasting fix is the *.db.bex.co / *.kv.bex.co DNS-01 wildcard in docs/ADR009-postgresql-management.md § Publicly trusted server certificates."
+
+  # w4/882: a public Key Value that never takes its renewed certificate fires.
+  # The slowest failure, a refused switch, is retried every 35 s or so.
+  - name: a Key Value that keeps failing to serve its certificate fires, once per store
+    interval: 1m
+    input_series:
+      - series: 'bex_datastore_served_certificate_failures_total{job="bex-operator",namespace="tea-a",name="red-stuck",reason="switch"}'
+        values: "0+1.7x30 _x3 0+1.7x30"
+      - series: 'bex_datastore_served_certificate_failures_total{job="bex-operator",namespace="tea-a",name="red-stuck",reason="handshake"}'
+        values: "0x63"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: KeyValueServedCertificateFailing
+        exp_alerts: []
+      # Still firing across an operator restart, which resets the counter.
+      - eval_time: 37m
+        alertname: KeyValueServedCertificateFailing
+        exp_alerts: &servedCertificateFailing
+          - exp_labels: { severity: warning, namespace: tea-a, name: red-stuck }
+            exp_annotations:
+              summary: "Key Value tea-a/red-stuck may not be serving its current TLS certificate"
+              description: "The operator counts each pass that could not establish that this public Key Value presents its current certificate, and this one has kept failing for over half an hour. A renewal normally reaches the store within a minute. Clients still connect while the previous certificate is valid, about 30 days past its renewal; after that every client that verifies it is refused. Read the failing step (reason) on the Data plane dashboard and its error with: kubectl -n bex-system logs deploy/bex-controller-manager | grep red-stuck. Do not restart the store first: a store with Persistence Off comes back empty. Runbook: docs/ADR021-keyvalue-management.md, 'When a store does not take its certificate'."
+      - eval_time: 60m
+        alertname: KeyValueServedCertificateFailing
+        exp_alerts: *servedCertificateFailing
+
+  - name: a normal renewal, a short outage and a store that recovered stay quiet
+    interval: 1m
+    input_series:
+      # A renewal on a slow node: two retries, then served.
+      - series: 'bex_datastore_served_certificate_failures_total{job="bex-operator",namespace="tea-a",name="red-renewed",reason="switch"}'
+        values: "_x5 1 2x114"
+      # Five minutes out of reach at a retry every 5 s, then well. A window
+      # longer than `for` would still hold those 60 failures and fire.
+      - series: 'bex_datastore_served_certificate_failures_total{job="bex-operator",namespace="tea-a",name="red-blip",reason="listener"}'
+        values: "0x5 0+12x5 60x109"
+      # One lost handshake every five minutes.
+      - series: 'bex_datastore_served_certificate_failures_total{job="bex-operator",namespace="tea-a",name="red-flaky",reason="handshake"}'
+        values: "0x4 1x4 2x4 3x4 4x4 5x4 6x4 7x4 8x4 9x4 10x4 11x4 12x4 13x4 14x4 15x44"
+    alert_rule_test:
+      - eval_time: 36m
+        alertname: KeyValueServedCertificateFailing
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: KeyValueServedCertificateFailing
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: KeyValueServedCertificateFailing
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: KeyValueServedCertificateFailing
+        exp_alerts: []
 
   # A platform certificate a day past its renewal time pages at once. The clock
   # starts at unix 0, so a renewal time of 1 is as long ago as the test runs.

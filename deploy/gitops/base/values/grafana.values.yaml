@@ -7703,6 +7703,36 @@ dashboards:
               ]
             },
             {
+             "id": 94,
+             "type": "timeseries",
+             "title": "Key Value certificate failures (10m)",
+             "description": "Passes in 10 minutes that could not establish that a public Key Value presents its current certificate, by the step that failed: listener (reading whether it is open), handshake (reading the certificate it presents), secret (parsing the issued one) and switch (having the server take the renewed one). A normal renewal counts none, or one or two. KeyValueServedCertificateFailing fires when a store stays above 5 (red line) for 30 minutes. No data while no store has failed.",
+             "gridPos": { "h": 9, "w": 24, "x": 0, "y": 158 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "short",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "green", "value": null },
+                      { "color": "red", "value": 5 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (namespace, name, reason) (increase(bex_datastore_served_certificate_failures_total{job=\"bex-operator\"}[10m]))",
+                 "legendFormat": "{{namespace}}/{{name}} {{reason}}"
+                }
+              ]
+            },
+            {
              "id": 4,
              "type": "timeseries",
              "title": "Platform DB WAL archiver age",

@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"crypto/x509"
 	"strings"
 	"testing"
 	"time"
@@ -128,15 +129,15 @@ func TestKeyValuePublicCertificateCondition(t *testing.T) {
 	}
 
 	// Round 254/304: public, but no listener while issuance is refused.
-	r.setKeyValuePublicCertificate(context.Background(), kv, true, false)
+	r.setKeyValuePublicCertificate(context.Background(), kv, true, false, nil)
 	if got := reason(); got != appv1alpha1.ReasonPublicCertificateRateLimited {
 		t.Fatalf("rate-limited store reason = %q", got)
 	}
-	r.setKeyValuePublicCertificate(context.Background(), kv, true, true)
+	r.setKeyValuePublicCertificate(context.Background(), kv, true, true, &x509.Certificate{NotAfter: time.Now().Add(time.Hour)})
 	if got := reason(); got != appv1alpha1.ReasonPublicCertificateIssued {
 		t.Fatalf("listening store reason = %q", got)
 	}
-	r.setKeyValuePublicCertificate(context.Background(), kv, false, false)
+	r.setKeyValuePublicCertificate(context.Background(), kv, false, false, nil)
 	if got := reason(); got != "" {
 		t.Fatalf("private store kept the condition (%q)", got)
 	}
@@ -164,7 +165,7 @@ func TestKeyValuePublicCertificateConditionExpiredCertificate(t *testing.T) {
 		Client: fake.NewClientBuilder().WithScheme(publicTLSScheme(t)).WithObjects(cert, secret).Build(),
 		Now:    func() time.Time { return publicTLSNow },
 	}
-	r.setKeyValuePublicCertificate(context.Background(), kv, true, true)
+	r.setKeyValuePublicCertificate(context.Background(), kv, true, true, leafOf(t, secret))
 	c := apimeta.FindStatusCondition(kv.Status.Conditions, appv1alpha1.ConditionPublicCertificateReady)
 	if c.Status != metav1.ConditionFalse || c.Reason != appv1alpha1.ReasonPublicCertificateRateLimited {
 		t.Fatalf("expired served certificate condition = %s/%q, want False/%q", c.Status, c.Reason, appv1alpha1.ReasonPublicCertificateRateLimited)
@@ -179,11 +180,21 @@ func TestKeyValuePublicCertificateConditionExpiredCertificate(t *testing.T) {
 		Client: fake.NewClientBuilder().WithScheme(publicTLSScheme(t)).WithObjects(cert, valid).Build(),
 		Now:    func() time.Time { return publicTLSNow },
 	}
-	r.setKeyValuePublicCertificate(context.Background(), kv, true, true)
+	r.setKeyValuePublicCertificate(context.Background(), kv, true, true, leafOf(t, valid))
 	c = apimeta.FindStatusCondition(kv.Status.Conditions, appv1alpha1.ConditionPublicCertificateReady)
 	if c.Status != metav1.ConditionTrue || c.Reason != appv1alpha1.ReasonPublicCertificateIssued {
 		t.Fatalf("valid served certificate condition = %s/%q, want True/%q", c.Status, c.Reason, appv1alpha1.ReasonPublicCertificateIssued)
 	}
+}
+
+// leafOf is the certificate a server that read secret's files presents.
+func leafOf(t *testing.T, secret *corev1.Secret) *x509.Certificate {
+	t.Helper()
+	chain, err := certificateChain(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return chain[0]
 }
 
 // TestDatastoreMetricsSurfaceAPendingPublicCertificate: the series behind

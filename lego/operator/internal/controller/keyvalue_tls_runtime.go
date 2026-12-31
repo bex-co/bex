@@ -17,22 +17,24 @@ limitations under the License.
 package controller
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -87,6 +89,41 @@ const (
 	// previous certificate.
 	kvTLSRefusedRetry = 30 * time.Second
 )
+
+// The step of a pass that failed, servedCertificateFailures' reason.
+const (
+	servedCertificateListener  = "listener"  // reading whether the listener is open
+	servedCertificateHandshake = "handshake" // reading the certificate it presents
+	servedCertificateSecret    = "secret"    // parsing the issued certificate
+	servedCertificateSwitch    = "switch"    // having the server take the renewed one
+)
+
+// servedCertificateFailures counts the passes that could not establish that a
+// public Key Value presents its current certificate. cert-manager's series stop
+// at the Secret, so nothing else sees a store that never takes its renewal
+// until clients refuse it. It feeds the KeyValueServedCertificateFailing alert,
+// and a store's series go with the store (forgetServedCertificateFailures).
+var servedCertificateFailures = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "bex_datastore_served_certificate_failures_total",
+	Help: "Passes that could not establish that a public Key Value presents its current certificate, by the step that failed: listener, handshake, secret or switch. A renewal the store takes counts none, or one or two on a slow node.",
+}, []string{metricLabelNamespace, "name", metricLabelReason})
+
+func init() {
+	ctrlmetrics.Registry.MustRegister(servedCertificateFailures)
+}
+
+// servedCertificateFailed logs a failed step and, for a public store, counts
+// it. The error can name the pod address, so it goes to the log, not status.
+func servedCertificateFailed(ctx context.Context, kv *appv1alpha1.KeyValue, reason, message string, err error) {
+	logf.FromContext(ctx).Info(message, "name", kv.Name, "error", err.Error())
+	if kv.Status.ExternalHost != "" {
+		servedCertificateFailures.WithLabelValues(kv.Namespace, kv.Name, reason).Inc()
+	}
+}
+
+func forgetServedCertificateFailures(key client.ObjectKey) {
+	servedCertificateFailures.DeletePartialMatch(prometheus.Labels{metricLabelNamespace: key.Namespace, "name": key.Name})
+}
 
 // valkeyTLSConfig is the listener's configuration, in the order a runtime
 // enable applies it: the files first, then the port that opens the listener.
@@ -150,56 +187,69 @@ func keyValueTLSRuntime(kv *appv1alpha1.KeyValue, sts *appsv1.StatefulSet, kvDom
 
 // reconcileKeyValueTLSListener brings the running process's TLS listener to
 // the store's external access and to its current certificate. It reports
-// whether the process listens, plus whether a switch or a renewal is still
-// pending. It never fails the store: a store that cannot open its listener yet
-// still serves internally, and the next pass retries.
-func (r *KeyValueReconciler) reconcileKeyValueTLSListener(ctx context.Context, kv *appv1alpha1.KeyValue, sts *appsv1.StatefulSet, platform *corev1.Secret, intent keyValueIntent) (listening, pending bool) {
+// whether the process listens, the certificate it presents (nil when this pass
+// did not learn it), and whether a switch or a renewal is still pending. It
+// never fails the store: a store that cannot open its listener yet still serves
+// internally, and the next pass retries.
+func (r *KeyValueReconciler) reconcileKeyValueTLSListener(ctx context.Context, kv *appv1alpha1.KeyValue, sts *appsv1.StatefulSet, platform *corev1.Secret, intent keyValueIntent) (listening bool, served *x509.Certificate, pending bool) {
 	if intent.replicas == 0 || !intent.tlsForwarded() {
-		return !intent.tlsRuntime && intent.tlsListener, false
+		return !intent.tlsRuntime && intent.tlsListener, nil, false
 	}
 	pod := r.servingKeyValuePod(ctx, kv, sts)
 	if !intent.tlsRuntime {
 		// An older store's process opened its static listener as it started, so
 		// only the certificate can be behind.
-		return true, pod != nil && r.refreshKeyValueTLSCertificate(ctx, kv, pod, r.issuedKeyValueTLSSecret(ctx, kv, intent), platform)
+		if pod != nil {
+			served, pending = r.refreshKeyValueTLSCertificate(ctx, kv, pod, r.issuedKeyValueTLSSecret(ctx, kv, intent), platform)
+		}
+		return true, served, pending
 	}
 	if pod == nil || !keyValueVolumesSwitchTLS(pod.Spec.Volumes) {
 		// No serving process with the switch yet (still starting, or an older
 		// pod mid-roll); the pod watch brings the next pass.
-		return false, intent.public
+		return false, nil, intent.public
 	}
 	var secret *corev1.Secret
 	if intent.public {
 		// The listener can open only once cert-manager has written the Secret.
 		if secret = r.issuedKeyValueTLSSecret(ctx, kv, intent); secret == nil {
-			return false, true
+			return false, nil, true
 		}
 	}
 	readTLS := r.readTLS
 	if readTLS == nil {
 		readTLS = valkeyTLSListeningAtPod
 	}
-	// The errors can name the pod address; they go to the log, not status.
-	log := logf.FromContext(ctx).WithValues("name", kv.Name, "on", intent.public)
 	listening, err := readTLS(ctx, pod, platform)
 	if err != nil {
-		log.Info("Valkey TLS listener state could not be read; retrying", "error", err.Error())
-		return kv.Status.TLSListener, true
+		servedCertificateFailed(ctx, kv, servedCertificateListener, "Valkey TLS listener state could not be read; retrying", err)
+		return kv.Status.TLSListener, nil, true
 	}
 	if listening == intent.public {
-		return listening, listening && r.refreshKeyValueTLSCertificate(ctx, kv, pod, secret, platform)
+		if listening {
+			served, pending = r.refreshKeyValueTLSCertificate(ctx, kv, pod, secret, platform)
+		}
+		return listening, served, pending
 	}
 	if intent.public && !r.keyValueTLSFilesDue(ctx, pod, secret) {
-		return false, true
+		return false, nil, true
 	}
 	if err := r.switchKeyValueTLS(ctx, pod, platform, intent.public); err != nil {
-		log.Info("Valkey TLS listener switch did not complete; retrying", "error", err.Error())
+		// The error can name the pod address; it goes to the log, not status.
+		logf.FromContext(ctx).Info("Valkey TLS listener switch did not complete; retrying", "name", kv.Name, "on", intent.public, "error", err.Error())
 		if intent.public && valkeyRefused(err) {
 			r.projectKeyValueTLSFiles(ctx, pod, secret, kvTLSRefusedRetry)
 		}
-		return listening, true
+		return listening, nil, true
 	}
-	return intent.public, false
+	if intent.public {
+		// The listener loaded secret's files as it opened; the next pass's
+		// handshake confirms it.
+		if issued, err := certificateChain(secret); err == nil {
+			served = issued[0]
+		}
+	}
+	return intent.public, served, false
 }
 
 // servingKeyValuePod returns the store's Ready pod, nil while none serves.
@@ -225,51 +275,54 @@ func (r *KeyValueReconciler) issuedKeyValueTLSSecret(ctx context.Context, kv *ap
 }
 
 // refreshKeyValueTLSCertificate has a running listener present the certificate
-// secret holds, and reports whether it does not yet (w4/882). Valkey never
-// rereads its certificate files by itself, so without this a store that runs
-// longer than its certificate lives presents an expired one. What the listener
-// presents is read from a handshake with it: a record of the last renewal
-// would miss a process that started on files the kubelet had yet to replace.
+// secret holds, and reports the certificate it presents, nil when that could
+// not be read, and whether the renewed one is still to come (w4/882). Valkey
+// never rereads its certificate files by itself, so without this a store that
+// runs longer than its certificate lives presents an expired one. What the
+// listener presents is read from a handshake with it: a record of the last
+// renewal would miss a process that started on files the kubelet had yet to
+// replace.
 //
 // The previous certificate is still valid when cert-manager renews it, so
-// every failure waits for a later pass, and the store keeps serving.
-func (r *KeyValueReconciler) refreshKeyValueTLSCertificate(ctx context.Context, kv *appv1alpha1.KeyValue, pod *corev1.Pod, secret, platform *corev1.Secret) (pending bool) {
-	if secret == nil {
-		return false
-	}
-	log := logf.FromContext(ctx).WithValues("name", kv.Name)
-	issued, err := certificateChain(secret)
-	if err != nil {
-		log.Info("the Key Value certificate could not be parsed", "error", err.Error())
-		return false
-	}
+// every failure is counted and waits for a later pass, and the store keeps
+// serving.
+func (r *KeyValueReconciler) refreshKeyValueTLSCertificate(ctx context.Context, kv *appv1alpha1.KeyValue, pod *corev1.Pod, secret, platform *corev1.Secret) (served *x509.Certificate, pending bool) {
 	servedTLS := r.servedTLS
 	if servedTLS == nil {
 		servedTLS = valkeyServedCertificateAtPod
 	}
 	served, err := servedTLS(ctx, pod)
 	if err != nil {
-		log.Info("the certificate Valkey serves could not be read", "error", err.Error())
-		return false
+		servedCertificateFailed(ctx, kv, servedCertificateHandshake, "the certificate Valkey serves could not be read", err)
+		return nil, false
 	}
-	if bytes.Equal(served, issued[0].Raw) {
-		return false
+	if secret == nil {
+		return served, false
+	}
+	issued, err := certificateChain(secret)
+	if err != nil {
+		servedCertificateFailed(ctx, kv, servedCertificateSecret, "the Key Value certificate could not be parsed", err)
+		return served, false
+	}
+	if served.Equal(issued[0]) {
+		return served, false
 	}
 	if !r.keyValueTLSFilesDue(ctx, pod, secret) {
-		return true
+		return served, true
 	}
 	if err = r.switchKeyValueTLS(ctx, pod, platform, true); err == nil {
-		if served, err = servedTLS(ctx, pod); err == nil && !bytes.Equal(served, issued[0].Raw) {
+		var now *x509.Certificate
+		if now, err = servedTLS(ctx, pod); err == nil && !now.Equal(issued[0]) {
 			err = errors.New("it still serves the previous one")
 		}
 	}
 	if err != nil {
-		log.Info("Valkey did not take its renewed certificate; retrying", "error", err.Error())
+		servedCertificateFailed(ctx, kv, servedCertificateSwitch, "Valkey did not take its renewed certificate; retrying", err)
 		r.projectKeyValueTLSFiles(ctx, pod, secret, kvTLSRefusedRetry)
-		return true
+		return served, true
 	}
-	log.Info("Valkey serves its renewed certificate", "notAfter", issued[0].NotAfter)
-	return false
+	logf.FromContext(ctx).Info("Valkey serves its renewed certificate", "name", kv.Name, "notAfter", issued[0].NotAfter)
+	return issued[0], false
 }
 
 // switchKeyValueTLS runs switchTLS, or its test stand-in. Turning on a
@@ -362,22 +415,22 @@ func switchValkeyTLS(ctx context.Context, c *redis.Client, on bool) error {
 
 // valkeyServedCertificateAtPod runs valkeyServedCertificate against pod's TLS
 // listener, within the budget every runtime switch gets.
-func valkeyServedCertificateAtPod(ctx context.Context, pod *corev1.Pod) ([]byte, error) {
+func valkeyServedCertificateAtPod(ctx context.Context, pod *corev1.Pod) (*x509.Certificate, error) {
 	timeout, cancel := context.WithTimeout(ctx, kvRuntimeDialTimeout)
 	defer cancel()
 	return valkeyServedCertificate(timeout, net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(kvTLSPort)))
 }
 
-// valkeyServedCertificate returns the certificate, DER-encoded, that the TLS
-// listener at addr presents. It only completes the handshake and hangs up. The
-// certificate is what is asked for, so nothing verifies it, and no credential
-// is sent to whoever presented it.
-func valkeyServedCertificate(ctx context.Context, addr string) ([]byte, error) {
+// valkeyServedCertificate returns the certificate that the TLS listener at addr
+// presents. It only completes the handshake and hangs up. The certificate is
+// what is asked for, so nothing verifies it, and no credential is sent to
+// whoever presented it.
+func valkeyServedCertificate(ctx context.Context, addr string) (*x509.Certificate, error) {
 	dialer := &tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}}
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = conn.Close() }()
-	return conn.(*tls.Conn).ConnectionState().PeerCertificates[0].Raw, nil
+	return conn.(*tls.Conn).ConnectionState().PeerCertificates[0], nil
 }
