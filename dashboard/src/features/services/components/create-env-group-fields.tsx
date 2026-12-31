@@ -1,4 +1,3 @@
-import { useEffect, useRef } from "react";
 import { Link2Off } from "lucide-react";
 
 import { Button } from "@/common/components/ui/button";
@@ -15,11 +14,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
+import { controlAfter, useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import { linkableEnvGroups } from "@/features/services/lib/create-env-groups";
 
 const ADD_ID = "svc-env-group-add";
+const rowId = (index: number) => `svc-env-group-${index}`;
 
 /**
  * Render's Linked Environment Groups in the create form's Advanced card
@@ -50,13 +51,17 @@ export function CreateEnvGroupFields({
   const { t } = useTranslations();
   // Unlink removes the button pressed, so focus moves to the picker that
   // offers the group again instead of falling back to the page; a row whose
-  // group changes keeps it.
-  const focusNext = useRef<string | null>(null);
-  useEffect(() => {
-    if (focusNext.current === null) return;
-    document.getElementById(focusNext.current)?.focus();
-    focusNext.current = null;
-  });
+  // group changes is keyed by it, so it remounts and keeps the focus. Either
+  // picker can be on the page before that, so the row has to go first.
+  const focusNext = useFocusNext();
+  const focusOnceRowGone = (index: number, nextId: string) => {
+    const row = document.getElementById(rowId(index));
+    if (!row) return;
+    const after = controlAfter(row);
+    focusNext(() =>
+      row.isConnected ? null : (document.getElementById(nextId) ?? after()),
+    );
+  };
 
   const linkable = linkableEnvGroups(groups, environmentId);
   const anyLinkable =
@@ -78,7 +83,7 @@ export function CreateEnvGroupFields({
         {value.map((groupId, index) => (
           <li key={groupId} className="flex items-center gap-2">
             <EnvGroupPicker
-              id={`svc-env-group-${index}`}
+              id={rowId(index)}
               label={t("services.createEnvGroupRowLabel", {
                 n: String(index + 1),
               })}
@@ -88,8 +93,7 @@ export function CreateEnvGroupFields({
               taken={value}
               onOpen={onOpen}
               onPick={(next) => {
-                // The row is keyed by its group, so it remounts.
-                focusNext.current = `svc-env-group-${index}`;
+                focusOnceRowGone(index, rowId(index));
                 onChange(value.map((id, i) => (i === index ? next : id)));
               }}
             />
@@ -100,8 +104,11 @@ export function CreateEnvGroupFields({
               aria-label={t("services.envGroupUnlinkAria", {
                 name: nameOf(groupId),
               })}
-              onClick={() => {
-                focusNext.current = ADD_ID;
+              onClick={(event) => {
+                // Safari focuses no button pressed by mouse, and useFocusNext
+                // moves only a focus that went with its button.
+                event.currentTarget.focus();
+                focusOnceRowGone(index, ADD_ID);
                 onChange(value.filter((_, i) => i !== index));
               }}
             >

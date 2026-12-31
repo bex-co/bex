@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef } from "react";
+import { useId } from "react";
 
 import { withSupport } from "@/common/lib/with-support";
 import { Button } from "@/common/components/ui/button";
 import { CreateField } from "@/common/components/create-form";
 import { CreateTextField } from "@/common/components/create-text-field";
+import { useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { en } from "@/i18n";
 import {
@@ -41,20 +42,18 @@ export function CreateDiskFields({
   const sizeErrorId = useId();
   // The button pressed is replaced by the fields (or they by it), so focus
   // moves to what took its place instead of falling back to the page.
-  const focusNext = useRef<string | null>(null);
-  useEffect(() => {
-    if (focusNext.current === null) return;
-    document.getElementById(focusNext.current)?.focus();
-    focusNext.current = null;
-  });
+  const focusNext = useFocusNext();
 
-  const add = () => {
-    focusNext.current = MOUNT_PATH_ID;
-    onChange({ mountPath: "", sizeGB: DISK_DEFAULT_SIZE_GB });
-  };
-  const remove = () => {
-    focusNext.current = ADD_ID;
-    onChange(null);
+  const swap = (
+    pressed: HTMLElement,
+    next: DiskDraft | null,
+    nextId: string,
+  ) => {
+    // Safari focuses no button pressed by mouse, and useFocusNext moves only a
+    // focus that went with its button.
+    pressed.focus();
+    focusNext(() => document.getElementById(nextId));
+    onChange(next);
   };
 
   return (
@@ -67,13 +66,28 @@ export function CreateDiskFields({
         {disk ? (
           <div className="space-y-3">
             <DiskWarnings />
-            <Button type="button" variant="outline" onClick={remove}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={(event) => swap(event.currentTarget, null, ADD_ID)}
+            >
               {t("services.createDiskRemove")}
             </Button>
           </div>
         ) : (
           <div>
-            <Button id={ADD_ID} type="button" variant="outline" onClick={add}>
+            <Button
+              id={ADD_ID}
+              type="button"
+              variant="outline"
+              onClick={(event) =>
+                swap(
+                  event.currentTarget,
+                  { mountPath: "", sizeGB: DISK_DEFAULT_SIZE_GB },
+                  MOUNT_PATH_ID,
+                )
+              }
+            >
               {t("services.diskAddAction")}
             </Button>
           </div>
