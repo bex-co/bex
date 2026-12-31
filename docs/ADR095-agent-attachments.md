@@ -196,7 +196,7 @@ DELETE /v1/agent-attachments/{id}        → 204 (unbound, or by an admin on a t
 
 **Authorization.** Reading an attachment's metadata or content requires `can_operate` on its session, the same relation as reading the transcript. An unbound upload is readable only by its uploader.
 
-**The presigned URL.** It pins `response-content-type` to the sniffed type and sets `response-content-disposition`: `inline` for the four raster image types, `attachment; filename*=UTF-8''<name>` for everything else. Wasabi serves `X-Content-Type-Options: nosniff`.
+**The presigned URL.** It pins `response-content-type` to the sniffed type and sets `response-content-disposition: attachment` with the file's name, for every type. A click on a file therefore downloads it and the page stays, and an `<img>` still draws an image answered this way. Until 2026-12-30 the four raster image types were `inline`, so a click on an image in the Files sheet left the dashboard. Wasabi serves `X-Content-Type-Options: nosniff`.
 
 **Why serve from the storage origin.** Bytes are never served from `api.bex.co` or `dashboard.bex.co`. A user-supplied HTML or SVG file therefore can never run script on a bex origin. This is why the content route redirects rather than proxies.
 
@@ -232,7 +232,7 @@ These are proposals, sized against Devin's typical use (screenshots, logs, small
   - At most 255 bytes.
   - Empty becomes `attachment`.
   - Shown and downloaded, never used as a key.
-- **Images** render inline. **SVG, HTML, PDF and everything else** are download-only in the dashboard. An SVG is an image to the eye and a script host to the browser.
+- **Images** (PNG, JPEG, GIF, WebP) render inline in the conversation, as a thumbnail and a lightbox. Their links download, as every file's do (D7). **SVG, HTML, PDF and everything else** are download-only in the dashboard. An SVG is an image to the eye and a script host to the browser.
 - **No malware scanning in v1.** Files are delivered only to the uploading workspace's own sandbox and members, never to third parties. Re-evaluated 2026-12-05 (`w9-routine/079`): kept unscanned as an accepted residual for future security reviews (see [Residual re-evaluation](#residual-re-evaluation-2026-12-05-w9-routine079)).
 
 ### D10 — Dashboard: `dashboard.bex.co/agents`
@@ -414,6 +414,6 @@ Measured directly against production Postgres (`agent_session_attachments`, `age
 - **Decision:** Do not add malware or content scanning to `POST /v1/agent-attachments` or `share_file`. Retain as an accepted residual for future security reviews.
 - **Basis:**
   - **Single-workspace trust boundary.** Attachments are readable only by authorized members of the uploading workspace (`can_operate` on the session; uploader-only while unbound) and copied only into that workspace's own ephemeral, gVisor-isolated, placeholder-only sandbox (ADR062) under `/attachments` (outside `/workspace`, mode `0444`). Any caller with `can_create` on agent sessions can already supply arbitrary code and repository contents to the same sandbox.
-  - **Storage-origin serving.** Downloads redirect (`302`) to a 15-minute presigned GET on the Wasabi storage origin, never proxied from `api.bex.co` or `dashboard.bex.co`, with server-sniffed `response-content-type`, `Content-Disposition: attachment` for everything except raster images (SVG, HTML, and PDF are download-only), and `X-Content-Type-Options: nosniff`.
+  - **Storage-origin serving.** Downloads redirect (`302`) to a 15-minute presigned GET on the Wasabi storage origin, never proxied from `api.bex.co` or `dashboard.bex.co`, with server-sniffed `response-content-type`, `Content-Disposition: attachment` for every type (raster images too since 2026-12-30), and `X-Content-Type-Options: nosniff`.
   - **Prior review and reference product.** Security review round 24 ([ADR107](ADR107-security-review-round24.md), 2026-11-13) audited ADR095 attachments in the Cloud Agents plane and found no exploitable vulnerability. Devin (`docs.devin.ai`, checked 2026-12-05) likewise has no antivirus/malware gate on session attachments. Adding ClamAV or a third-party scanner would introduce a stateful signature daemon (or external data sharing), upload latency, and false positives on legitimate developer/security test files without closing a cross-tenant attack path.
 - **Revisit trigger:** Any future feature that shares attachments publicly, across workspaces, or to external third-party recipients (e.g. public links or outbound email attachments), where uploader and downloader no longer share one workspace boundary.

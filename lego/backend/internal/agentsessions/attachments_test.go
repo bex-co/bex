@@ -661,7 +661,7 @@ func TestRESTContentRedirectsAndTurnParsing(t *testing.T) {
 	}
 	rec := serve("/v1/agent-attachments/" + a.ID + "/content")
 	if rec.Code != http.StatusFound || !strings.HasPrefix(rec.Header().Get("Location"), "https://storage.example/tea-a/"+a.ID) ||
-		!strings.Contains(rec.Header().Get("Location"), "disposition=inline") || rec.Header().Get("Cache-Control") != "no-store" {
+		!strings.Contains(rec.Header().Get("Location"), "type=image/png&disposition=attachment") || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("content = %d %v", rec.Code, rec.Header())
 	}
 	if rec := serve("/v1/agent-sessions/" + view.ID + "/attachments?turn=x"); rec.Code != http.StatusBadRequest {
@@ -705,13 +705,10 @@ func TestAttachmentNamesTypesAndDisposition(t *testing.T) {
 	if got := sniffMediaType(pngBytes, "data.csv"); got != "image/png" {
 		t.Errorf("png named csv = %q", got)
 	}
-	if got := attachmentDisposition("a b.png", "image/png"); got != `inline; filename="a b.png"` {
+	if got := attachmentDisposition("a b.png"); got != `attachment; filename="a b.png"` {
 		t.Errorf("png disposition = %q", got)
 	}
-	if got := attachmentDisposition("x.svg", "image/svg+xml"); !strings.HasPrefix(got, "attachment;") {
-		t.Errorf("svg disposition = %q, want download-only", got)
-	}
-	if got := attachmentDisposition("résumé.pdf", "application/pdf"); got != "attachment; filename*=utf-8''r%C3%A9sum%C3%A9.pdf" {
+	if got := attachmentDisposition("résumé.pdf"); got != "attachment; filename*=utf-8''r%C3%A9sum%C3%A9.pdf" {
 		t.Errorf("unicode disposition = %q", got)
 	}
 }

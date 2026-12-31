@@ -411,7 +411,7 @@ func (s *Service) AttachmentURL(ctx context.Context, id string) (string, error) 
 
 func (s *Service) presign(ctx context.Context, row store.AgentAttachment) (string, error) {
 	signed, err := s.Attachments.PresignGet(ctx, row.ObjectKey, row.MediaType,
-		attachmentDisposition(row.Name, row.MediaType), attachmentURLTTL)
+		attachmentDisposition(row.Name), attachmentURLTTL)
 	if err != nil {
 		return "", core.HideCause(errAttachmentsUnavailable, err)
 	}
@@ -541,8 +541,8 @@ func mapAttachmentError(err error) error {
 	return err
 }
 
-// inlineImageTypes are the only types a browser may render in place (ADR095
-// D9); SVG is an image to the eye and a script host to the browser.
+// inlineImageTypes are the raster images an MCP caller is handed as an image
+// (ADR095 D11). SVG is not one: it is a script host to the browser.
 var inlineImageTypes = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
 
 // textByExtension refines a sniffed text/plain within the same family.
@@ -566,15 +566,13 @@ func sniffMediaType(head []byte, name string) string {
 	return detected
 }
 
-func attachmentDisposition(name, mediaType string) string {
-	kind := "attachment"
-	if slices.Contains(inlineImageTypes, mediaType) {
-		kind = "inline"
-	}
-	if disposition := mime.FormatMediaType(kind, map[string]string{"filename": name}); disposition != "" {
+// attachmentDisposition makes a link to any attachment download it under its
+// name, images included (ADR095 D7). An <img> draws such an answer all the same.
+func attachmentDisposition(name string) string {
+	if disposition := mime.FormatMediaType("attachment", map[string]string{"filename": name}); disposition != "" {
 		return disposition
 	}
-	return kind
+	return "attachment"
 }
 
 // maxAttachmentNameBytes keeps `<att-id>-<name>`, the file name a sandbox
