@@ -107,14 +107,13 @@ func mcpSessionFrom(ctx context.Context) string {
 // and every other request and notification must carry one in mcp-go's format,
 // to any replica, or answers mcp-go's 404 "Invalid session ID", which tells
 // the client to initialize. One that does keeps its session active. A missing
-// id is counted
-// (bex_api_mcp_sessionless_requests_total), so production says who meets
-// that answer. An initialize, and any message in a session, then meets what
-// mcp-go's dispatcher refuses before the go-sdk sees it (answerUnserved), and
-// a request for a method bex serves what its request type refuses
-// (serveAsMCPGo). It reports false when it has answered the request, and
-// otherwise returns the request as the go-sdk handler is to see it
-// (mcpGoSDKRequest) and how its answer is to be written.
+// id is counted (bex_api_mcp_sessionless_requests_total), so production says
+// who meets that answer. An initialize, and any message in a session, then
+// meets what mcp-go's dispatcher answers itself (answerUnserved), every
+// notification included, and a request for a method bex serves what its
+// request type refuses (serveAsMCPGo). It reports false when it has answered
+// the request, and otherwise returns the request as the go-sdk handler is to
+// see it (mcpGoSDKRequest) and how its answer is to be written.
 //
 // /mcp/cloud-agents reads a POST as Devin's MCP server does instead. It
 // reads its headers first, and answers there what that server's 2026-07-28
@@ -297,8 +296,7 @@ func mcpGoSDKRequest(ctx context.Context, r *http.Request, body []byte) *http.Re
 
 // mcpServed is how bex hands a request for a method it serves to the go-sdk,
 // and writes the go-sdk's answer, so it reads and answers as mcp-go v1.4.0's
-// dispatcher does for Render's server (w37/m1153). The zero value is a
-// notification's, which the go-sdk reads as it was sent.
+// dispatcher does for Render's server (w37/m1153).
 type mcpServed struct {
 	method string
 	// body, when set, is the message the go-sdk is to read instead of the
@@ -340,15 +338,10 @@ func (s mcpServed) modern() bool { return s.modernID != nil }
 //     case, a key twice, members mcp-go does not read, no protocol version
 //     or params where mcp-go assumes them) is written anew from what mcp-go
 //     read.
-//
-// A notification, which has no request type, is the go-sdk's as it was sent.
 func (m mcpMessage) serveAsMCPGo(w http.ResponseWriter, body []byte, session string) (mcpServed, bool) {
-	id, _ := m.dispatchedID()
-	if id == nil || !slices.Contains(mcpRequestMethods, m.Method) {
-		return mcpServed{}, true
-	}
 	read := readMCPGo(m.Method, body)
 	if read.fault != "" {
+		id, _ := m.dispatchedID()
 		if session != "" {
 			w.Header().Set(mcpSessionHeader, session)
 		}

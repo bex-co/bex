@@ -1135,8 +1135,8 @@ var (
 type devinMessage struct {
 	kind  devinMessageKind
 	value *pyValue
-	// message is its members under their exact names, the last of two, as bex
-	// reads a message elsewhere.
+	// message is its id and method, each under its exact name and the last of
+	// two. bex reads the rest from value.
 	message mcpMessage
 }
 
@@ -1164,16 +1164,12 @@ func readDevinMessage(w http.ResponseWriter, body []byte) (devinMessage, bool) {
 	return read, true
 }
 
-// devinMCPMessage is the message value holds, its members under their exact
-// names.
+// devinMCPMessage is the id and method of the message value holds.
 func devinMCPMessage(value *pyValue) mcpMessage {
-	raw := func(key string) json.RawMessage {
-		if member, ok := value.member(key); ok {
-			return member.raw
-		}
-		return nil
+	var message mcpMessage
+	if id, ok := value.member("id"); ok {
+		message.ID = id.raw
 	}
-	message := mcpMessage{JSONRPC: raw("jsonrpc"), ID: raw("id"), Params: raw("params"), Result: raw("result"), Error: raw("error")}
 	if method, ok := value.member("method"); ok && method.kind == pyStr {
 		message.Method = method.text
 	}

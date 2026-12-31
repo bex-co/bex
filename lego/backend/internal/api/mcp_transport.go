@@ -263,15 +263,10 @@ func mcpUnknownProtocolVersion(version string) bool {
 	return version != "" && !slices.Contains(mcpKnownProtocolVersions, version)
 }
 
-// mcpRequestMethods and mcpNotificationMethods are the methods bex serves: the
-// ones it hands to the go-sdk, with an id and without one. A request for any
-// other is answered by answerUnserved.
-var (
-	mcpRequestMethods      = []string{"initialize", "ping", "tools/list", "tools/call"}
-	mcpNotificationMethods = []string{
-		"notifications/initialized", "notifications/cancelled", "notifications/progress", "notifications/roots/list_changed",
-	}
-)
+// mcpRequestMethods are the methods bex serves, the ones it hands to the
+// go-sdk. answerUnserved answers a request for any other, and every
+// notification.
+var mcpRequestMethods = []string{"initialize", "ping", "tools/list", "tools/call"}
 
 // mcpRefusedMethods are the request methods mcp-go v1.4.0's dispatcher knows
 // and refuses for Render's server, each with its sentence: that server has
@@ -301,24 +296,43 @@ var mcpRefusedMethods = map[string]string{
 // types, so a body parses here exactly when it parses there, and the jsonrpc
 // version and params, kept raw for the same reason.
 type mcpMessage struct {
-	JSONRPC json.RawMessage `json:"jsonrpc"`
+	JSONRPC mcpSentValues   `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
 	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params"`
+	Params  mcpSentValues   `json:"params"`
 	Result  json.RawMessage `json:"result"`
 	Error   json.RawMessage `json:"error"`
+}
+
+// mcpSentValues are the values of each member that reads into a field, in
+// the message's order, where a json.RawMessage keeps the last. mcp-go reads
+// each into the field's type, which can refuse the first of two.
+type mcpSentValues []json.RawMessage
+
+func (v *mcpSentValues) UnmarshalJSON(value []byte) error {
+	*v = append(*v, bytes.Clone(value))
+	return nil
 }
 
 // protocolVersion is the protocol version the message's params._meta names,
 // "" when it names none, as mcp-go's detectRequestEra reads it.
 func (m mcpMessage) protocolVersion() string {
 	var params struct {
-		Meta map[string]any `json:"_meta"`
+		Meta mcpSentValues `json:"_meta"`
 	}
-	if json.Unmarshal(m.Params, &params) != nil {
-		return ""
+	for _, sent := range m.Params {
+		if json.Unmarshal(sent, &params) != nil {
+			return ""
+		}
 	}
-	version, _ := params.Meta[mcpMetaProtocolVersion].(string)
+	var meta map[string]any // the last sent
+	for _, sent := range params.Meta {
+		meta = nil
+		if json.Unmarshal(sent, &meta) != nil {
+			return ""
+		}
+	}
+	version, _ := meta[mcpMetaProtocolVersion].(string)
 	return version
 }
 
@@ -347,7 +361,7 @@ func mcpJSONEmpty(raw json.RawMessage) bool {
 // answerUnserved answers a message the go-sdk is not to see as mcp-go
 // v1.4.0's dispatcher answers it for Render's server (server/request_handler.go
 // HandleMessage), in its order, and reports whether it did (w34-routine/559,
-// w37/065). The go-sdk refuses each of these 400 in plain text before any
+// w37/065). The go-sdk refuses most of these 400 in plain text before any
 // middleware sees it, which a client reads as a broken transport.
 //
 //   - a jsonrpc that is no string: -32700 "Failed to parse message";
@@ -355,8 +369,10 @@ func mcpJSONEmpty(raw json.RawMessage) bool {
 //   - a jsonrpc other than "2.0", or none: -32600 "Invalid JSON-RPC version";
 //   - a notification, a message with no id or a null one, whatever its
 //     method: -32700 "Failed to parse notification" when mcp-go cannot read its
-//     params (mcpGoReadsNotification), and otherwise 202, unless bex serves the
-//     method;
+//     params (mcpGoReadsNotification), and otherwise 202. The go-sdk has
+//     nothing to do for one: each POST is a connection of its own there, so
+//     it has no request to cancel, and it refuses some that mcp-go reads
+//     (w37/102);
 //   - a request that carries a result, which mcp-go takes for an answer to a
 //     request of its own: 202;
 //   - a request for a method bex does not serve: -32601 "Method <m> not found",
@@ -379,8 +395,10 @@ func (m mcpMessage) answerUnserved(w http.ResponseWriter, session string) bool {
 		return true
 	}
 	var version string
-	if len(m.JSONRPC) > 0 && json.Unmarshal(m.JSONRPC, &version) != nil {
-		return refuse(nil, jsonrpc.CodeParseError, "Failed to parse message")
+	for _, sent := range m.JSONRPC {
+		if json.Unmarshal(sent, &version) != nil {
+			return refuse(nil, jsonrpc.CodeParseError, "Failed to parse message")
+		}
 	}
 	id, ok := m.dispatchedID()
 	switch {
@@ -389,11 +407,10 @@ func (m mcpMessage) answerUnserved(w http.ResponseWriter, session string) bool {
 	case version != "2.0":
 		return refuse(id, jsonrpc.CodeInvalidRequest, "Invalid JSON-RPC version")
 	case id == nil:
-		if !mcpGoReadsNotification(m.Params) {
-			return refuse(nil, jsonrpc.CodeParseError, "Failed to parse notification")
-		}
-		if slices.Contains(mcpNotificationMethods, m.Method) {
-			return false
+		for _, params := range m.Params {
+			if !mcpGoReadsNotification(params) {
+				return refuse(nil, jsonrpc.CodeParseError, "Failed to parse notification")
+			}
 		}
 		return accept()
 	case !mcpJSONNull(m.Result):
@@ -694,7 +711,7 @@ var mcpGoEscaper = strings.NewReplacer("<", `\u003c`, ">", `\u003e`, "&", `\u002
 // stream the go-sdk wrote for the request.
 func (s mcpServed) mcpGoBytes(b []byte, contentType string) []byte {
 	mediaType, _, _ := mime.ParseMediaType(contentType)
-	if s.method == "" || (mediaType != "application/json" && mediaType != "text/event-stream") {
+	if mediaType != "application/json" && mediaType != "text/event-stream" {
 		return b
 	}
 	b = s.withID(b)

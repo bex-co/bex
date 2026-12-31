@@ -658,6 +658,40 @@ func mcpReplayRows() []mcpReplayRow {
 			add(method+" "+params, `{"jsonrpc":"2.0","method":"`+method+`","params":`+params+`}`)
 		}
 	}
+	// One more member, first and last (w37/102): one mcp-go does not read, which
+	// it skips whatever its value, and a second of one it reads, where it reads
+	// both, so the first can be refused.
+	deep := strings.Repeat("[", 1200) + strings.Repeat("]", 1200) // past the go-sdk's bound
+	for _, message := range []struct{ name, members string }{
+		{"initialize", `"jsonrpc":"2.0","id":1,"method":"initialize",` + calls["initialize"]},
+		{"ping", `"jsonrpc":"2.0","id":1,"method":"ping",` + calls["ping"]},
+		{"tools/list", `"jsonrpc":"2.0","id":1,"method":"tools/list",` + calls["tools/list"]},
+		{"tools/call", `"jsonrpc":"2.0","id":1,"method":"tools/call",` + calls["tools/call"]},
+		{"a request not served", `"jsonrpc":"2.0","id":1,"method":"no/such","params":{}`},
+		{"notifications/initialized", `"jsonrpc":"2.0","method":"notifications/initialized","params":{}`},
+		{"notifications/progress", `"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"p","progress":1}`},
+		{"a notification not served", `"jsonrpc":"2.0","method":"no/such","params":{}`},
+	} {
+		for _, member := range []string{
+			`"error":1`, `"error":"x"`, `"error":[]`, `"error":null`, `"error":{}`, `"error":{"code":"x"}`, `"error":{"code":1.5}`, `"error":{"code":1,"message":1}`,
+			`"error":{"code":1,"message":"m"}`, `"ERROR":1`, `"x":1`, `"x":` + deep, `"error":` + deep, `"result":null`, `"result":1`,
+			`"jsonrpc":1`, `"jsonrpc":null`, `"jsonrpc":"1.0"`, `"jsonrpc":"2.0"`, `"JSONRPC":{}`, `"method":null`, `"method":1`, `"id":null`, `"id":2`,
+			`"params":[1]`, `"params":"x"`, `"params":null`, `"params":{"x":1e400}`, `"PARAMS":1`,
+			`"params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}`,
+		} {
+			label := strings.Replace(member, deep, "deep", 1)
+			add(message.name+" after "+label, `{`+member+`,`+message.members+`}`)
+			add(message.name+" before "+label, `{`+message.members+`,`+member+`}`)
+		}
+	}
+	for _, body := range []string{`{"JSONRPC":"2.0","METHOD":"notifications/initialized"}`, `{"jsonrpc":"2.0","Method":"notifications/cancelled","Params":{"requestId":1}}`,
+		`{"jsonrpc":"2.0","method":"notifications/progress"}`, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"_meta":{"progressToken":1}}}`} {
+		add("a notification "+body, body)
+	}
+	const modern = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}`
+	for _, params := range []string{`"params":{` + modern + `,"_meta":{}}`, `"params":{` + modern + `,"_meta":null}`, `"params":[1],"params":{` + modern + `}`} {
+		add("a protocol version in "+params, `{"jsonrpc":"2.0","id":1,"method":"ping",`+params+`}`)
+	}
 	// The rows Devin's server answered live (TestMCPDevinAnswers, w37/m1154):
 	// mcp-go's answers on /mcp, and Devin's on /mcp/cloud-agents.
 	for _, row := range devinAnswers() {

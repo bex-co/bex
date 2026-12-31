@@ -409,10 +409,12 @@ type mcpGoRead struct {
 	// fault is encoding/json's refusal, "" when mcp-go reads the request.
 	fault string
 	// canonical reports a message the go-sdk reads as mcp-go does: jsonrpc,
-	// id, method and params each once and under its own name, and params only
-	// with the members the go-sdk is to read (mcpGoSDKFields), each once and
-	// under its own name, down to a capability's. Otherwise the go-sdk is to
-	// read params instead: what mcp-go read, under the fields' own names.
+	// id, method and params each once and under its own name, with no other
+	// member, as the go-sdk refuses some that mcp-go skips (an error that is
+	// no JSON-RPC error, w37/102), and params only with the members the go-sdk
+	// is to read (mcpGoSDKFields), each once and under its own name, down to a
+	// capability's. Otherwise the go-sdk is to read params instead: what
+	// mcp-go read, under the fields' own names.
 	canonical bool
 	params    json.RawMessage
 	// progress reports a tools/call whose _meta carries a progressToken.
@@ -448,6 +450,7 @@ func readMCPGo(method string, message json.RawMessage) mcpGoRead {
 	for _, member := range members {
 		f := mcpGoEnvelope.field(member.key)
 		if f == nil {
+			read.canonical = false
 			continue
 		}
 		read.canonical = read.canonical && f.name == member.key && !seen[f.name]

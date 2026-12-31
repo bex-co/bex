@@ -456,21 +456,12 @@ func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
 func TestMCPServedMethodsAreTheSDKs(t *testing.T) {
 	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return progressServer() },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	refused := func(id, method string) bool {
+	for _, method := range mcpRequestMethods {
 		// The message has no params: a refusal for that comes after the method
 		// is accepted.
-		rec := postMCP(t, sdk, `{"jsonrpc":"2.0",`+id+`"method":"`+method+`"}`, nil)
-		body := rec.Body.String()
-		return strings.HasPrefix(body, "JSON RPC not handled: ") || strings.HasPrefix(body, "invalid request: unexpected id") || strings.HasPrefix(body, "invalid request: missing id")
-	}
-	for _, method := range mcpRequestMethods {
-		if refused(`"id":1,`, method) {
+		body := postMCP(t, sdk, `{"jsonrpc":"2.0","id":1,"method":"`+method+`"}`, nil).Body.String()
+		if strings.HasPrefix(body, "JSON RPC not handled: ") || strings.HasPrefix(body, "invalid request: unexpected id") {
 			t.Errorf("the go-sdk refuses %s with an id, so mcpRequestMethods must not name it", method)
-		}
-	}
-	for _, method := range mcpNotificationMethods {
-		if refused("", method) {
-			t.Errorf("the go-sdk refuses %s without an id, so mcpNotificationMethods must not name it", method)
 		}
 	}
 }

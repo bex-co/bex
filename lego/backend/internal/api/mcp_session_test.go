@@ -664,6 +664,9 @@ func TestMCPSessionlessProtocolAnswersMCPGos(t *testing.T) {
 				{"an id that is a boolean", list("true", v), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("null", v)},
 				{"a fractional id", list("1.50", v), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("1.5", v)},
 				{"an exponent id", list("1e3", v), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("1000", v)},
+				{"_meta in the first of two params", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{` + meta(v) + `},"params":{}}`, []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("1", v)},
+				{"_meta twice, the version in the first", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{` + meta(v) + `,"_meta":{}}}`, []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, answer("1", "-32602", noMeta)},
+				{"_meta after params that are no object", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":[1],"params":{` + meta(v) + `}}`, []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, answer("1", "-32602", noMeta)},
 				{"a version in markup", list("1", "<x>"), []string{"Mcp-Protocol-Version", "<x>"}, http.StatusBadRequest, unsupported("1", `\u003cx\u003e`)},
 			} {
 				m := map[string]string{mcpSessionHeader: session}
@@ -700,6 +703,7 @@ func TestMCPUnreadableMessagesAnswerMCPGos(t *testing.T) {
 	version, parse, invalidID := "Invalid JSON-RPC version", "Failed to parse message", "Invalid request id"
 	notification := "Failed to parse notification"
 	initializeParams := `,"params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+	pinged := `{"jsonrpc":"2.0","id":1,"result":{}}` + "\n"
 	for path, h := range map[string]http.Handler{"/mcp": srv.mcpHTTPHandler()} {
 		for _, c := range []struct {
 			name, body, want string
@@ -737,6 +741,18 @@ func TestMCPUnreadableMessagesAnswerMCPGos(t *testing.T) {
 			{"an initialize without an id", `{"jsonrpc":"2.0","method":"initialize"` + initializeParams, "", false},
 			{"an initialize without an id whose params are no object", `{"jsonrpc":"2.0","method":"initialize","params":"x"}`, answer("null", "-32700", notification), true},
 			{"an initialize with a result", `{"jsonrpc":"2.0","id":1,"method":"initialize","result":1` + initializeParams, "", false},
+			// Members mcp-go skips, and each of two it reads (w37/102).
+			{"a request with an error that is a number", `{"jsonrpc":"2.0","id":1,"method":"ping","error":1}`, pinged, false},
+			{"a request with an error whose code is a string", `{"error":{"code":"x"},"jsonrpc":"2.0","id":1,"method":"ping","params":{}}`, pinged, false},
+			{"a request with a member nested past the go-sdk's bound", `{"jsonrpc":"2.0","id":1,"method":"ping","x":` + strings.Repeat("[", 1200) + strings.Repeat("]", 1200) + `}`, pinged, false},
+			{"a notification with an error that is a number", `{"jsonrpc":"2.0","method":"notifications/initialized","error":1}`, "", false},
+			{"a notification in capitals", `{"JSONRPC":"2.0","METHOD":"notifications/initialized"}`, "", false},
+			{"a progress notification with no params", `{"jsonrpc":"2.0","method":"notifications/progress"}`, "", false},
+			{"a notification with two params, the first no object", `{"jsonrpc":"2.0","method":"notifications/initialized","params":[1],"params":{}}`, answer("null", "-32700", notification), false},
+			{"a notification with two params, the last no object", `{"jsonrpc":"2.0","method":"no/such","params":{},"PARAMS":[1]}`, answer("null", "-32700", notification), false},
+			{"a jsonrpc twice, the first a number", `{"jsonrpc":1,"jsonrpc":"2.0","id":1,"method":"ping"}`, answer("null", "-32700", parse), false},
+			{"a jsonrpc twice, the last null", `{"jsonrpc":"2.0","jsonrpc":null,"id":1,"method":"ping"}`, pinged, false},
+			{"a jsonrpc twice, the last another", `{"jsonrpc":"2.0","jsonrpc":"1.0","id":1,"method":"ping"}`, answer("1", "-32600", version), false},
 		} {
 			code, contentType := http.StatusOK, "application/json"
 			if c.want == "" {
