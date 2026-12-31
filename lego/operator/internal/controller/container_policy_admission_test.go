@@ -1321,6 +1321,7 @@ type admissionPublishJobShape struct {
 // publication), each with bex's own image and with aws-cli alone, and the
 // purge.
 func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJobShape {
+	GinkgoHelper()
 	base := publish.Options{
 		AppID: "site", AppUID: "uid-site", Workspace: workspace, AppNamespace: workspace, Namespace: namespace, Revision: "rev-2", PublishPath: "out",
 		Store: publish.Store{Bucket: "static", Endpoint: "https://s3.example.invalid", Region: "eu-central-2", Secret: "static-upload"},
@@ -1335,6 +1336,8 @@ func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJo
 		o.HelperImage = "ghcr.io/bex-co/bex:test"
 		return publish.PublishJob(o)
 	}
+	purge, err := publish.PurgeJob("site", "uid-site", workspace, workspace, base.Store, namespace, "bex-registry-pull", "")
+	Expect(err).NotTo(HaveOccurred())
 	return []admissionPublishJobShape{
 		{"publish of a built image", withHelper(built)},
 		{"publish of a static carrier", withHelper(carrier)},
@@ -1343,7 +1346,7 @@ func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJo
 		{"publish of a built image with aws-cli", publish.PublishJob(built)},
 		{"publish of a clone with aws-cli", publish.PublishJob(cloned)},
 		{"restore of a retained publication with aws-cli", publish.PublishJob(retained)},
-		{"purge", publish.PurgeJob("site", "uid-site", workspace, workspace, base.Store, namespace, "bex-registry-pull", "")},
+		{"purge", purge},
 	}
 }
 

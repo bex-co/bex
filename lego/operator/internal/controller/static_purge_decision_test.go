@@ -43,6 +43,16 @@ import (
 
 var staticPurgeStore = publish.Store{Bucket: "static", Endpoint: "https://s3.example", Secret: "static-creds"}
 
+// staticPurgeJob is the purge Job app's deletion dispatches to store.
+func staticPurgeJob(t *testing.T, app *appv1alpha1.App, store publish.Store) *batchv1.Job {
+	t.Helper()
+	job, err := publish.PurgeJob(app.Name, string(app.UID), "", app.Namespace, store, app.Namespace, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
 func staticPurgeDecisionApp(name string, mutate func(*appv1alpha1.App)) *appv1alpha1.App {
 	app := deletionApp(name)
 	app.Spec.Type = appv1alpha1.TypeStaticSite
@@ -119,7 +129,7 @@ func TestStaticDeletionWithoutCredentialFinalizesANeverPublishedSite(t *testing.
 			if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &appv1alpha1.App{}); !apierrors.IsNotFound(err) {
 				t.Fatalf("never-published static App stayed Terminating: %v", err)
 			}
-			purge := publish.PurgeJob(app.Name, string(app.UID), "", app.Namespace, staticPurgeStore, app.Namespace, "", "")
+			purge := staticPurgeJob(t, app, staticPurgeStore)
 			if err := cl.Get(context.Background(), client.ObjectKeyFromObject(purge), &batchv1.Job{}); !apierrors.IsNotFound(err) {
 				t.Fatalf("a purge Job was dispatched without a credential: %v", err)
 			}
@@ -181,7 +191,7 @@ func TestStaticDeletionWithCredentialPurgesAPublishedSite(t *testing.T) {
 		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
 	r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes, StaticStore: staticPurgeStore}
 	_ = reconcileStaticDeletion(t, r, app, 1)
-	purge := publish.PurgeJob(app.Name, string(app.UID), "", app.Namespace, staticPurgeStore, app.Namespace, "", "")
+	purge := staticPurgeJob(t, app, staticPurgeStore)
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(purge), &batchv1.Job{}); err != nil {
 		t.Fatalf("published static App with a credential dispatched no purge Job: %v", err)
 	}

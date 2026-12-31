@@ -221,11 +221,12 @@ func TestNoHelperImageLeavesThePublishJobAsItWas(t *testing.T) {
 
 // publishPods is the pod of every Job a publish can dispatch, by source and
 // uploader, and the purge's.
-func publishPods() map[string]corev1.PodSpec {
+func publishPods(t *testing.T) map[string]corev1.PodSpec {
+	t.Helper()
 	clone := testOptions()
 	clone.Image, clone.Repo, clone.CloneSecret = "", "https://github.com/bex-co/site", "web-clone"
 	pods := map[string]corev1.PodSpec{
-		"purge": PurgeJob("mysite", "uid-mysite", "", "", testOptions().Store, "bex-build", "", "").Spec.Template.Spec,
+		"purge": testPurgeJob(t, "mysite", "uid-mysite", "").Spec.Template.Spec,
 	}
 	for source, o := range map[string]Options{"extract": testOptions(), "clone": clone, "retained": retainedOptions()} {
 		pods[source] = PublishJob(o).Spec.Template.Spec
@@ -245,7 +246,7 @@ func publishPods() map[string]corev1.PodSpec {
 // and the upload, which reads what a non-root extract staged.
 func TestEveryPublishStepIsRestricted(t *testing.T) {
 	steps := 0
-	for name, pod := range publishPods() {
+	for name, pod := range publishPods(t) {
 		t.Run(name, func(t *testing.T) {
 			for _, v := range pod.Volumes {
 				if v.EmptyDir == nil {

@@ -18,7 +18,11 @@ package publish
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -34,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/execution/executiontest"
 	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -104,19 +109,27 @@ func TestPrefixWorkspaceScoped(t *testing.T) {
 	}
 }
 
+// testPurgeJob is the purge Job of one App lifetime in testOptions' store.
+func testPurgeJob(t *testing.T, app, uid, workspace string, prefixes ...string) *batchv1.Job {
+	t.Helper()
+	job, err := PurgeJob(app, uid, workspace, workspace, testOptions().Store, "bex-system", "", "", prefixes...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
 // TestPurgeJobNameBoundary pins Kubernetes' 63-char DNS-label cap for the
 // terminal static-site purge Job (w4/064). Parent length 48 still fits the
 // short form; 49+ must use the budgeted fallback (44-char parent + 12-hex
 // UID hash), never the old %.45s off-by-one that produced 64-char names.
 func TestPurgeJobNameBoundary(t *testing.T) {
-	o := testOptions()
 	const uid = "15c840e0-ff4c-46bf-aec6-b7de5dfa78e9"
 	const otherUID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 
 	for _, n := range []int{48, 49, 50, 63} {
 		parent := strings.Repeat("a", n)
-		job := PurgeJob(parent, uid, "tea-aaaaaaaaaaaaaaaaaaaa", "tea-aaaaaaaaaaaaaaaaaaaa",
-			o.Store, "bex-system", "", "")
+		job := testPurgeJob(t, parent, uid, "tea-aaaaaaaaaaaaaaaaaaaa")
 		name := job.Name
 		if len(name) > 63 {
 			t.Errorf("parent length %d: Job name %q is %d chars, want ≤63", n, name, len(name))
@@ -148,12 +161,9 @@ func TestPurgeJobNameBoundary(t *testing.T) {
 	if len(tenantParent) != 50 {
 		t.Fatalf("fixture parent length = %d, want 50", len(tenantParent))
 	}
-	a := PurgeJob(tenantParent, uid, "tea-d98210cbbpdc73dcrkvg", "tea-d98210cbbpdc73dcrkvg",
-		o.Store, "bex-system", "", "")
-	b := PurgeJob(tenantParent, uid, "tea-d98210cbbpdc73dcrkvg", "tea-d98210cbbpdc73dcrkvg",
-		o.Store, "bex-system", "", "")
-	c := PurgeJob(tenantParent, otherUID, "tea-d98210cbbpdc73dcrkvg", "tea-d98210cbbpdc73dcrkvg",
-		o.Store, "bex-system", "", "")
+	a := testPurgeJob(t, tenantParent, uid, "tea-d98210cbbpdc73dcrkvg")
+	b := testPurgeJob(t, tenantParent, uid, "tea-d98210cbbpdc73dcrkvg")
+	c := testPurgeJob(t, tenantParent, otherUID, "tea-d98210cbbpdc73dcrkvg")
 	if len(a.Name) > 63 {
 		t.Errorf("tenant-prefixed Job name %q is %d chars, want ≤63", a.Name, len(a.Name))
 	}
@@ -168,32 +178,138 @@ func TestPurgeJobNameBoundary(t *testing.T) {
 	}
 
 	// Short parents keep the untruncated form (UID separation via 8 hex).
-	short := PurgeJob("web", uid, "tea-aaaaaaaaaaaaaaaaaaaa", "tea-aaaaaaaaaaaaaaaaaaaa",
-		o.Store, "bex-system", "", "")
+	short := testPurgeJob(t, "web", uid, "tea-aaaaaaaaaaaaaaaaaaaa")
 	if wantPrefix := "purge-web-"; !strings.HasPrefix(short.Name, wantPrefix) || len(short.Name) != len(wantPrefix)+8 {
 		t.Errorf("short parent name = %q, want purge-web-<8hex>", short.Name)
 	}
 }
 
-func TestPurgeJobHitsOnlyOwningPrefixes(t *testing.T) {
-	o := testOptions()
-	job := PurgeJob("web", "uid-a", "tea-aaaaaaaaaaaaaaaaaaaa", "tea-aaaaaaaaaaaaaaaaaaaa",
-		o.Store, "bex-system", "", "", "tea-aaaaaaaaaaaaaaaaaaaa/web/")
-	script := job.Spec.Template.Spec.Containers[0].Command[2]
-	if !strings.Contains(script, "s3://bex-static/tea-aaaaaaaaaaaaaaaaaaaa/web/") {
-		t.Errorf("purge missed scoped prefix: %s", script)
+// runPurge runs the purge Job's own command as the kubelet starts it, with a
+// stub aws that fails on the root failOn. It returns the arguments of every aws
+// call and the Job's exit code.
+func runPurge(t *testing.T, job *batchv1.Job, failOn string) ([][]string, int) {
+	t.Helper()
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	// Each argument ends with NUL, and each call with a newline and NUL.
+	const stub = `#!/bin/sh
+printf '%s\0' "$@" >>"$CALLS"; printf '\n\0' >>"$CALLS"
+[ "$3" != "$FAIL_ON" ] || exit 7
+`
+	if err := os.WriteFile(filepath.Join(dir, "aws"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(script, "s3://bex-static/web/") {
-		t.Errorf("purge must not touch a legacy same-named sibling: %s", script)
+	purge := job.Spec.Template.Spec.Containers[0]
+	env := map[string]string{}
+	for _, e := range purge.Env {
+		env[e.Name] = executiontest.Expand(e.Value, env)
 	}
+	command := make([]string, len(purge.Command))
+	for i, arg := range purge.Command {
+		command[i] = executiontest.Expand(arg, env)
+	}
+	cmd := exec.Command(command[0], command[1:]...)
+	cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "CALLS=" + calls, "FAIL_ON=" + failOn}
+	for name, value := range env {
+		cmd.Env = append(cmd.Env, name+"="+value)
+	}
+	code := 0
+	if out, err := cmd.CombinedOutput(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("%v: %s", err, out)
+		}
+		code = exit.ExitCode()
+	}
+	recorded, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatalf("the purge made no aws call: %v", err)
+	}
+	var got [][]string
+	for call := range strings.SplitSeq(strings.TrimSuffix(string(recorded), "\n\x00"), "\n\x00") {
+		got = append(got, strings.Split(strings.TrimSuffix(call, "\x00"), "\x00"))
+	}
+	return got, code
+}
 
-	legacy := PurgeJob("web", "uid-legacy", "", "default", o.Store, "bex-system", "", "")
-	legacyScript := legacy.Spec.Template.Spec.Containers[0].Command[2]
-	if !strings.Contains(legacyScript, "s3://bex-static/web/") {
-		t.Errorf("unlabeled purge missed legacy prefix: %s", legacyScript)
+// purgeCall is the one aws call that deletes prefix from testOptions' store.
+func purgeCall(prefix string) []string {
+	store := testOptions().Store
+	return []string{"s3", "rm", "s3://" + store.Bucket + "/" + prefix, "--recursive", "--endpoint-url", store.Endpoint}
+}
+
+func TestPurgeJobHitsOnlyOwningPrefixes(t *testing.T) {
+	const ws = "tea-aaaaaaaaaaaaaaaaaaaa"
+	for _, tc := range []struct {
+		name, workspace string
+		prefixes, want  []string
+	}{
+		{"the prefix it is given", ws, []string{ws + "/web/"}, []string{ws + "/web/"}},
+		{"both roots of a site labeled after it was published", ws, []string{ws + "/web/", "web/"}, []string{ws + "/web/", "web/"}},
+		{"no prefix is the App's own root", ws, nil, []string{ws + "/web/"}},
+		{"no prefix is an unlabeled App's own root", "", nil, []string{"web/"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := make([][]string, 0, len(tc.want))
+			for _, prefix := range tc.want {
+				want = append(want, purgeCall(prefix))
+			}
+			if got, code := runPurge(t, testPurgeJob(t, "web", "uid-a", tc.workspace, tc.prefixes...), ""); code != 0 || !reflect.DeepEqual(got, want) {
+				t.Errorf("aws calls = %q, exit %d; want %q", got, code, want)
+			}
+		})
 	}
-	if strings.Contains(legacyScript, "tea-aaaaaaaaaaaaaaaaaaaa") {
-		t.Errorf("unlabeled purge touched a scoped sibling: %s", legacyScript)
+}
+
+// A prefix is data: aws gets every character of it, whatever a shell or the
+// kubelet would read into it.
+func TestPurgeJobHandsAWSEachPrefixWhole(t *testing.T) {
+	for name, prefix := range map[string]string{
+		"separator":            "web; touch MADE #/",
+		"command substitution": "$(touch MADE)/",
+		"backquotes":           "`touch MADE`/",
+		"quotes and globs":     `a "quoted" 'name' \ * ?/`,
+		"variables":            "a$$b/$(ENDPOINT)/${ENDPOINT}/",
+	} {
+		t.Run(name, func(t *testing.T) {
+			made := filepath.Join(t.TempDir(), "made")
+			prefix := strings.ReplaceAll(prefix, "MADE", made)
+			got, code := runPurge(t, testPurgeJob(t, "web", "uid-a", "", prefix, "web/"), "")
+			if want := [][]string{purgeCall(prefix), purgeCall("web/")}; code != 0 || !reflect.DeepEqual(got, want) {
+				t.Errorf("aws calls = %q, exit %d; want %q", got, code, want)
+			}
+			if _, err := os.Stat(made); !os.IsNotExist(err) {
+				t.Fatalf("the purge made a file (stat: %v)", err)
+			}
+		})
+	}
+}
+
+// The Job's exit status is the first failure's, so the finalizer never reads a
+// purge that left a root behind as complete.
+func TestPurgeJobStopsAtItsFirstFailure(t *testing.T) {
+	const failing = "s3://bex-static/first/"
+	got, code := runPurge(t, testPurgeJob(t, "web", "uid-a", "", "first/", "second/"), failing)
+	if want := [][]string{purgeCall("first/")}; code != 7 || !reflect.DeepEqual(got, want) {
+		t.Errorf("aws calls = %q, exit %d; want %q and aws's own status 7", got, code, want)
+	}
+	got, code = runPurge(t, testPurgeJob(t, "web", "uid-a", "", "zeroth/", "first/"), failing)
+	if want := [][]string{purgeCall("zeroth/"), purgeCall("first/")}; code != 7 || !reflect.DeepEqual(got, want) {
+		t.Errorf("aws calls = %q, exit %d; want %q and aws's own status 7", got, code, want)
+	}
+}
+
+// Every static site shares one bucket, so a prefix that names no App makes no
+// Job at all, whatever the other prefixes are.
+func TestPurgeJobRefusesAPrefixThatNamesNoApp(t *testing.T) {
+	store := testOptions().Store
+	for _, prefixes := range [][]string{{""}, {"/"}, {"//"}, {" "}, {" /"}, {"web/", ""}, {"", "web/"}} {
+		if job, err := PurgeJob("web", "uid-a", "", "default", store, "bex-system", "", "", prefixes...); err == nil || job != nil {
+			t.Errorf("prefixes %q: Job returned %t, err %v; want a refusal", prefixes, job != nil, err)
+		}
+	}
+	if job, err := PurgeJob("", "uid-a", "", "default", store, "bex-system", "", ""); err == nil || job != nil {
+		t.Errorf("no App name and no prefix: Job returned %t, err %v; want a refusal", job != nil, err)
 	}
 }
 
@@ -205,9 +321,7 @@ func TestPurgeJobHitsOnlyOwningPrefixes(t *testing.T) {
 // create in bex-build, and the App finalizer that creates it retries forever
 // (observed live 2026-08: qa-* static-site Apps stuck Terminating for days).
 func TestPurgeJobSatisfiesBuildJobShapePolicy(t *testing.T) {
-	o := testOptions()
-	job := PurgeJob("web", "uid-a", "tea-aaaaaaaaaaaaaaaaaaaa", "tea-aaaaaaaaaaaaaaaaaaaa",
-		o.Store, "bex-system", "", "", "tea-aaaaaaaaaaaaaaaaaaaa/web/")
+	job := testPurgeJob(t, "web", "uid-a", "tea-aaaaaaaaaaaaaaaaaaaa", "tea-aaaaaaaaaaaaaaaaaaaa/web/")
 
 	spec := job.Spec.Template.Spec
 	if len(spec.Volumes) == 0 {

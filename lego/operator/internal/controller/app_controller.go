@@ -10349,10 +10349,13 @@ func (r *AppReconciler) reclaimAppExternalArtifacts(ctx context.Context, app *ap
 					"app", app.Name, "reason", unavailable.Error())
 			}
 		} else {
-			purgeJob := publish.PurgeJob(app.Name, string(app.UID), app.Labels[labelWorkspace],
+			purgeJob, purgeErr := publish.PurgeJob(app.Name, string(app.UID), app.Labels[labelWorkspace],
 				app.Namespace, r.StaticStore, namespace, r.RegistryBuildPullSecret, "",
 				appIdentity(app).PurgePrefixes(app.Status.StaticPrefix)...)
-			done, purgeErr := reconcileCleanupJob(ctx, cl, app, purgeJob, annotStaticPurgeComplete)
+			done := false
+			if purgeErr == nil {
+				done, purgeErr = reconcileCleanupJob(ctx, cl, app, purgeJob, annotStaticPurgeComplete)
+			}
 			pending = pending || !done
 			if purgeErr != nil {
 				errs = append(errs, fmt.Errorf("purge static content: %w", purgeErr))

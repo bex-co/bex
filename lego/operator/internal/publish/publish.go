@@ -1537,31 +1537,35 @@ func JobName(appID, revision string) string {
 	return appv1alpha1.RevisionJobName("pub-", appID, revision)
 }
 
+// purgeScript deletes everything under each s3:// address it is given, in
+// order, and stops at the first failure with aws's own exit status.
+const purgeScript = `for uri in "$@"; do
+  aws s3 rm "$uri" --recursive --endpoint-url "$ENDPOINT" || exit
+done`
+
 // PurgeJob constructs the durable terminal cleanup Job for one exact App
 // lifetime. The App finalizer creates, observes, and deletes this Job; success
 // is persisted on the App before the Job is removed, so a manager restart can
-// never acknowledge cleanup that has not completed.
-func PurgeJob(appName, appUID, workspace, appNamespace string, store Store, namespace, pullSecret, awsCLIImage string, prefixes ...string) *batchv1.Job {
+// never acknowledge cleanup that has not completed. No prefixes means the App's
+// own root; an empty one, which would name the whole bucket, is refused.
+func PurgeJob(appName, appUID, workspace, appNamespace string, store Store, namespace, pullSecret, awsCLIImage string, prefixes ...string) (*batchv1.Job, error) {
 	if awsCLIImage == "" {
 		awsCLIImage = DefaultAWSCLIImage
 	}
 	if len(prefixes) == 0 {
 		prefixes = identity.ForApp(appName, workspace).PurgePrefixes("")
 	}
-	var b strings.Builder
-	for i, p := range prefixes {
-		if i > 0 {
-			b.WriteString(" && ")
+	command := []string{"sh", "-c", purgeScript, "purge"}
+	for _, p := range prefixes {
+		p = strings.TrimPrefix(p, "/")
+		if strings.Trim(p, "/ ") == "" {
+			return nil, fmt.Errorf("static purge for %q: an empty prefix names no App's files", appName)
 		}
-		b.WriteString("aws s3 rm ")
-		b.WriteString("s3://" + store.Bucket + "/" + strings.TrimPrefix(p, "/"))
-		b.WriteString(" --recursive --endpoint-url ")
-		b.WriteString(store.Endpoint)
+		command = append(command, execution.KubernetesLiteral(store.uri(p)))
 	}
-	script := b.String()
 	deadline := int64((15 * time.Minute) / time.Second)
 	backoff := int32(3)
-	var env []corev1.EnvVar
+	env := []corev1.EnvVar{{Name: "ENDPOINT", Value: store.Endpoint}}
 	if store.Region != "" {
 		env = append(env, corev1.EnvVar{Name: "AWS_DEFAULT_REGION", Value: store.Region})
 	}
@@ -1615,7 +1619,7 @@ func PurgeJob(appName, appUID, workspace, appNamespace string, store Store, name
 					Containers: []corev1.Container{{
 						Name:    "purge",
 						Image:   awsCLIImage,
-						Command: []string{"sh", "-c", script},
+						Command: command,
 						Env:     env,
 						EnvFrom: []corev1.EnvFromSource{{
 							SecretRef: &corev1.SecretEnvSource{
@@ -1638,5 +1642,5 @@ func PurgeJob(appName, appUID, workspace, appNamespace string, store Store, name
 		},
 	}
 	execution.HardenPod(&job.Spec.Template.Spec)
-	return job
+	return job, nil
 }

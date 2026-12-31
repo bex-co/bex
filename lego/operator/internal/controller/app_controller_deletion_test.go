@@ -148,7 +148,7 @@ func TestStaticAppDeletionOverrunStillFinalizesOnCompletion(t *testing.T) {
 	if _, err := r.Reconcile(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
-	desired := publish.PurgeJob(app.Name, string(app.UID), "", app.Namespace, store, app.Namespace, "", "")
+	desired := staticPurgeJob(t, app, store)
 	var job batchv1.Job
 	if err := cl.Get(context.Background(), types.NamespacedName{Name: desired.Name, Namespace: desired.Namespace}, &job); err != nil {
 		t.Fatalf("purge Job not created: %v", err)
