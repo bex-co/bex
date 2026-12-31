@@ -1,6 +1,6 @@
 # w8-routine · m1003 — A static site's images past the publish's five seconds get their smaller forms after the deploy is live
 
-**Worker:** worker8 **Goal:** every image of a site goes out smaller a few minutes after a deploy, however many it has, and no deploy takes longer for it. **Status:** todo (t001 to t006, t008 and t009 done; t007 waits for a production pin)
+**Worker:** worker8 **Goal:** every image of a site goes out smaller a few minutes after a deploy, however many it has, and no deploy takes longer for it. **Status:** blocked (t001 to t006, t008 and t009 done; t007 waits for a production pin)
 
 ## Tasks (in order)
 
@@ -44,12 +44,17 @@ Total: **10 tasks, about 8h**.
 - **The static server keeps a revision's manifest for good,** a missing one too (`manifestOf`). It looks names up, so a record it does not know is harmless to a server of an older version.
 - **Labels and names other code reads:** `appArtifactOwned` (`internal/build/artifacts.go`) reclaims a deleted App's Jobs by a fixed list of component labels, and `isPublishObject` (`plane_wake.go`) wakes the App for `publish`. Admission lets only `extract` and `upload` add a capability.
 
+## Shipped (2026-12-31)
+
+- `2a713cd2b3`: t002, the purge of a deleted site waits for its publishes.
+- `970ba703d3`: t001, t003 to t006, t008 and t009. The design and its bounds are in [ADR029 § Images left](../../../../docs/ADR029-static-sites.md#images-left-w8-routinem1003).
+
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/608](../done/608.md) on 2026-12-31 by `/loopx w8-routine`, itself from the measurements of [w8-routine/m1002](../blocked/m1002/README.md).
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). ADR018's Static site row lists the difference as unsigned, and this milestone owns it.
+- **Source:** promoted from [w8-routine/608](../../done/608.md) on 2026-12-31 by `/loopx w8-routine`, itself from the measurements of [w8-routine/m1002](../m1002/README.md).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). ADR018's Static site row lists the difference as unsigned, and this milestone owns it.
 - **Expected outcome:** a photographer's or a shop's site weighs on bex what it weighs on Render, not only its largest 20 to 34 photos.
 - **Why now:** the encoder, the forms and the serving rules are on `main` since `5f4c021231`, and each deploy of such a site starts again with the same largest images.
 - **Severity:** minor. Every image shows.
 - **Render parity is included:** a tenant's site is what visitors see. REST, GraphQL, MCP, the CLI and the dashboard do not change.
-- **Not in this milestone:** the kinds of image bex leaves alone ([w8-routine/609](../609.md)), and carrying unchanged images' forms over from the last publication, which would save work but is not needed for the result.
+- **Not in this milestone:** the kinds of image bex leaves alone ([w8-routine/609](../../609.md)), and carrying unchanged images' forms over from the last publication, which would save work but is not needed for the result.
