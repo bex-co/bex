@@ -100,6 +100,58 @@ test("a value split across deltas never reaches a published part", () => {
   assert.equal(parts.at(-1)?.type, "text-end");
 });
 
+test("a shorter value inside a longer one leaves no fragment of the longer", () => {
+  // The inner value completes in the first delta, the outer in the second.
+  // Redacting the held tail first would hide the outer value's start, and
+  // its "prefix-" and "-suffix" fragments would be published around the
+  // inner label instead of the outer value being replaced whole, as a
+  // one-shot redaction (and bex-api's) replaces it.
+  const secrets = new Map([
+    ["INNER", "fixture-inner-1234"],
+    ["OUTER", "prefix-fixture-inner-1234-suffix"],
+  ]);
+  const text = "a prefix-fixture-inner-1234-suffix b";
+  const cut =
+    text.indexOf("fixture-inner-1234") + "fixture-inner-1234".length + 3;
+  const r = new SecretRedactor(secrets);
+  const parts = [
+    ...r.apply({
+      type: "text-delta",
+      id: "txt-1",
+      delta: text.slice(0, cut),
+    }),
+    ...r.apply({ type: "text-delta", id: "txt-1", delta: text.slice(cut) }),
+    ...r.apply({ type: "text-end", id: "txt-1" }),
+  ];
+  for (const p of parts)
+    assert.ok(!JSON.stringify(p).includes("prefix-"), JSON.stringify(p));
+  assert.equal(joinDeltas(parts), "a [redacted:OUTER] b");
+  assert.equal(
+    joinDeltas(parts),
+    new SecretRedactor(secrets).redactString(text),
+  );
+});
+
+test("a padded base64 value split at its padding is replaced whole", () => {
+  // The unpadded form completes a delta before the padding arrives; holding
+  // it back keeps the padded form, the longer needle, the one replaced.
+  const value = "split-padding-value-99";
+  const padded = Buffer.from(value, "utf8").toString("base64");
+  assert.ok(padded.endsWith("="), padded);
+  const cut = padded.length - 1;
+  const r = new SecretRedactor(new Map([["TOKEN", value]]));
+  const parts = [
+    ...r.apply({
+      type: "text-delta",
+      id: "txt-1",
+      delta: padded.slice(0, cut),
+    }),
+    ...r.apply({ type: "text-delta", id: "txt-1", delta: padded.slice(cut) }),
+    ...r.apply({ type: "text-end", id: "txt-1" }),
+  ];
+  assert.equal(joinDeltas(parts), "[redacted:TOKEN]");
+});
+
 test("a held tail that never completes a value is released unchanged", () => {
   const r = redactor();
   const parts = [

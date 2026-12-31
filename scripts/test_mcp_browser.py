@@ -74,7 +74,9 @@ class Session:
         self.tmp, self.name = Path(tmp), name
         self.out = self.tmp / f"{name}.out"
         self.go = self.tmp / f"{name}.go"
-        self.standin = self.tmp / "standin.sh"
+        # Each session executes its own copy: rewriting a script another
+        # session's processes are running can end them mid-flight.
+        self.standin = self.tmp / f"standin-{name}.sh"
         self.standin.write_text(STANDIN)
         self.labels = []
         root_spec = self._spec(tree, [name])
@@ -125,7 +127,13 @@ class Session:
         raise AssertionError(f"stand-in {self.name} never started: {self.tree()}")
 
     def pid(self, label):
+        # One ps snapshot can miss a live process; poll like _wait_for_tree
+        # until exactly one match is stable, then fail with the last reading.
+        deadline = time.monotonic() + 10
         found = self.pids(label)
+        while len(found) != 1 and time.monotonic() < deadline:
+            time.sleep(0.05)
+            found = self.pids(label)
         if len(found) != 1:
             raise AssertionError(f"{label!r}: {found}")
         return found[0]

@@ -63,8 +63,10 @@ export class SecretRedactor {
   private readonly longest: number;
   // The needles' first characters: a held tail must start with one.
   private readonly starts: Set<string>;
-  // Per text/reasoning block: the tail held back because it could be the start
-  // of a value split across deltas.
+  // Per text/reasoning block: the raw tail held back because it could be the
+  // start of a value split across deltas. It stays unredacted until it is
+  // emitted: redacting first would hide a longer value a shorter one sits
+  // inside, and its fragments would reach the transcript.
   private readonly held = new Map<string, { type: string; tail: string }>();
 
   constructor(secrets: Map<string, string>) {
@@ -127,9 +129,11 @@ export class SecretRedactor {
     const id = typeof part.id === "string" ? part.id : "";
     if ((type === "text-delta" || type === "reasoning-delta") && id) {
       const prior = this.held.get(id)?.tail ?? "";
-      const combined = this.redactString(prior + String(part.delta ?? ""));
+      const combined = prior + String(part.delta ?? "");
       const keep = this.holdBack(combined);
-      const emit = combined.slice(0, combined.length - keep);
+      const emit = this.redactString(
+        combined.slice(0, combined.length - keep),
+      );
       this.held.set(id, { type, tail: combined.slice(combined.length - keep) });
       return emit ? [{ ...part, delta: emit }] : [];
     }
@@ -151,22 +155,42 @@ export class SecretRedactor {
     const held = this.held.get(id);
     this.held.delete(id);
     if (!held || !held.tail) return [];
-    return [{ type: held.type, id, delta: held.tail }];
+    return [{ type: held.type, id, delta: this.redactString(held.tail) }];
   }
 
-  // holdBack is the length of the longest suffix of text that is a proper
-  // prefix of some needle: those characters might complete a value next delta.
+  // holdBack is the length of the raw tail to hold: the longest suffix of
+  // text that is a proper prefix of some needle (those characters might
+  // complete a value next delta), extended left until no complete value
+  // crosses the cut, so no value is split by emitting.
   private holdBack(text: string): number {
     const max = Math.min(text.length, this.longest - 1);
+    let keep = 0;
     for (let n = max; n > 0; n--) {
       if (!this.starts.has(text[text.length - n]!)) continue;
       const suffix = text.slice(text.length - n);
       if (
         this.needles.some((x) => x.text.length > n && x.text.startsWith(suffix))
       ) {
-        return n;
+        keep = n;
+        break;
       }
     }
-    return 0;
+    let cut = text.length - keep;
+    for (;;) {
+      let moved = cut;
+      for (const needle of this.needles) {
+        const from = Math.max(0, cut - needle.text.length + 1);
+        for (
+          let s = text.indexOf(needle.text, from);
+          s !== -1 && s < cut;
+          s = text.indexOf(needle.text, s + 1)
+        ) {
+          if (s + needle.text.length > cut) moved = Math.min(moved, s);
+        }
+      }
+      if (moved === cut) return keep;
+      keep = text.length - moved;
+      cut = moved;
+    }
   }
 }
