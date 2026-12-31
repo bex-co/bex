@@ -12,6 +12,11 @@
 # backoff, so the window costs seconds, never a lost pod. Tolerates every
 # taint so no pool is skipped; the file is inert on nodes that never run
 # render-v1.
+#
+# The image is bex's own copy of busybox (docs/ADR060 D7), so a node added while
+# Docker Hub refuses the platform gets its profiles too (w8-routine/613). A node
+# keeps the profiles it has through a rollout, one that cannot start the new pod
+# included: nothing here removes a file, and a new one takes its place by rename.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -44,7 +49,7 @@ spec:
         - operator: Exists
       initContainers:
         - name: install
-          image: busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
+          image: ghcr.io/bex-co/bex-cnb-run:busybox-1.37.0-5b0da975d434@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
           # Write to a temp name then rename: the kubelet never reads a
           # half-written profile.
           command:
@@ -67,7 +72,7 @@ spec:
         # Idles so the DaemonSet reports Ready per node and re-runs the
         # install on every rollout of a changed profile.
         - name: pause
-          image: busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
+          image: ghcr.io/bex-co/bex-cnb-run:busybox-1.37.0-5b0da975d434@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
           command: ["/bin/sh", "-c", "while true; do sleep 3600; done"]
           securityContext:
             allowPrivilegeEscalation: false

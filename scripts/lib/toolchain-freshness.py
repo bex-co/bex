@@ -50,9 +50,12 @@ CANONICAL_PIN_SITES = (
     "lego/operator/internal/build/build.go",
     "lego/operator/cmd/manager/main.go",
     "lego/operator/config/manager/manager.yaml",
+    "lego/operator/internal/controller/keyvalue_backup.go",
+    "lego/operator/internal/controller/keyvalue_controller.go",
     "lego/operator/internal/publish/publish.go",
     "deploy/gitops/charts/kpack/platform.yaml",
     "deploy/gitops/base/build-image-prewarm.yaml",
+    "deploy/gitops/base/seccomp-profiles.yaml",
     "deploy/cnb-run/Dockerfile",
     "deploy/native-base/Dockerfile",
     "deploy/native-common/Dockerfile",
@@ -564,11 +567,12 @@ def check_native_images() -> None:
              + "\n  ".join(wrong))
 
 
-# Every image a build takes from Docker Hub under a pin of ours is copied,
-# digest and all, into bex's own public package, which no other build's pulls
-# count against (docs/ADR060 D7, w8-routine/m1004). kpack's images are not a
-# native, static or Dockerfile build's, and a pin that no file of lego/ holds is
-# one of this repository's own workflows'.
+# Every image that a build or a Key Value's pod takes from Docker Hub under a pin
+# of ours is copied, digest and all, into bex's own public package, which no
+# other build's pulls count against (docs/ADR060 D7, w8-routine/m1004,
+# w8-routine/613). kpack's images are not a native, static or Dockerfile build's,
+# and a pin that no file of lego/ holds is one of this repository's own
+# workflows'.
 COPIES = "ghcr.io/bex-co/bex-cnb-run"
 COPIED_KINDS = frozenset({"native-base", "helper"})
 COPY_RE = re.compile(re.escape(COPIES) + r":[A-Za-z0-9._-]+@sha256:[a-f0-9]{64}")

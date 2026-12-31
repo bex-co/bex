@@ -104,6 +104,17 @@
       ]
     },
     {
+      "id": "helper-redis-exporter",
+      "kind": "helper",
+      "upstream": "docker.io/oliver006/redis_exporter:alpine",
+      "committed": "oliver006/redis_exporter:alpine@sha256:d4e0a0ad55fa4f968eea4519b518b16dac887debd06c790a6be2f60940538d82",
+      "resolved_at": "2026-08-19T06:00:15Z",
+      "source": "Docker Hub oliver006/redis_exporter:alpine multi-arch index (redis_exporter v1.89.0), pinned by w1/m73 and inventoried 2026-12-31 (w8-routine/613): the metrics sidecar of every Key Value, so a new digest restarts each of them once",
+      "files": [
+        "lego/operator/internal/controller/keyvalue_controller.go"
+      ]
+    },
+    {
       "id": "helper-skopeo",
       "kind": "helper",
       "upstream": "quay.io/skopeo/stable:v1.22.2",
@@ -115,6 +126,28 @@
       ]
     },
     {
+      "id": "helper-valkey-7",
+      "kind": "helper",
+      "upstream": "docker.io/valkey/valkey:7-alpine",
+      "committed": "valkey/valkey:7-alpine@sha256:211d9cb02395987d3740b11fdbb7be0cb66c5f36a065640ce5753c933700d6cc",
+      "resolved_at": "2026-08-19T06:00:15Z",
+      "source": "Docker Hub valkey/valkey:7-alpine multi-arch index, VALKEY_VERSION=7.2.14 on the linux/amd64 and linux/arm64 image configs, pinned by w1/m73 and inventoried 2026-12-31 (w8-routine/613): the server of a Key Value on version 7, so a new digest restarts each of them once",
+      "files": [
+        "lego/operator/internal/controller/keyvalue_controller.go"
+      ]
+    },
+    {
+      "id": "helper-valkey-8",
+      "kind": "helper",
+      "upstream": "docker.io/valkey/valkey:8-alpine",
+      "committed": "valkey/valkey:8-alpine@sha256:a038175878d66b9d274fbf8be73c0305e93798b83917647f167e18cef3c71eec",
+      "resolved_at": "2026-08-18T03:27:24Z",
+      "source": "Docker Hub valkey/valkey:8-alpine multi-arch index, VALKEY_VERSION=8.1.9 on the linux/amd64 and linux/arm64 image configs, pinned by the round-14 security review (ADR069 #5) and inventoried 2026-12-31 (w8-routine/613): the server of a Key Value on the default version, so a new digest restarts each of them once",
+      "files": [
+        "lego/operator/internal/controller/keyvalue_controller.go"
+      ]
+    },
+    {
       "id": "native-busybox",
       "kind": "helper",
       "upstream": "docker.io/library/busybox:1.37.0",
@@ -122,7 +155,9 @@
       "resolved_at": "2026-12-28T20:00:00Z",
       "source": "Docker Hub library/busybox:1.37.0 multi-arch index (linux/amd64 + linux/arm64 included), rebuild reviewed 2026-12-28 (w37/m1151): BusyBox 1.37.0 unchanged, every platform manifest rebuilt",
       "files": [
-        "lego/operator/internal/build/native.go"
+        "lego/operator/internal/build/native.go",
+        "lego/operator/internal/controller/keyvalue_backup.go",
+        "deploy/gitops/base/seccomp-profiles.yaml"
       ]
     },
     {

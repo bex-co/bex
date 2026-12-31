@@ -56,13 +56,15 @@ func valkeyArgsMaxmemoryPolicy(containers []corev1.Container) string {
 }
 
 // applyKeyValueStatefulSet writes the desired StatefulSet shape, keeping the
-// template's own maxmemory policy and client limit when they are the only
-// change, so a policy edit or the operator upgrade that adds the limit does
-// not roll the pod. The limit is kept only where CONFIG SET can lower the
-// running server to the new one (valkeyMaxclientsHoldable). A new template, or
-// one without the platform user that could take the CONFIG SET, differs
-// anyway and takes the current values. It is a pure function of (sts, kv,
-// intent) so the workload shape is testable without a client.
+// template's own maxmemory policy, client limit and image names when they are
+// the only change, so a policy edit, or an operator upgrade that adds the limit
+// or renames an image, does not roll the pod. The limit is kept only where
+// CONFIG SET can lower the running server to the new one
+// (valkeyMaxclientsHoldable), and an image name only while it means the same
+// bytes (holdImageNames). A new template, or one without the platform user that
+// could take the CONFIG SET, differs anyway and takes the current values. It is
+// a pure function of (sts, kv, intent) so the workload shape is testable
+// without a client.
 //
 // The held values go through the write itself, so the priority class and
 // in-place label holds inside it compare against a template that already keeps
@@ -76,7 +78,8 @@ func applyKeyValueStatefulSet(sts *appsv1.StatefulSet, kv *appv1alpha1.KeyValue,
 	// A template started before the store's id user keeps running without it
 	// (w9/m521): ACL SETUSER adds the user to its server.
 	holdUsername := !sts.CreationTimestamp.IsZero() && !valkeyHasUser(sts.Spec.Template.Spec.Containers, kv.Name)
-	if (heldPolicy == kv.Spec.MaxmemoryPolicy && !holdClients && !holdUsername) || intent.replicas == 0 {
+	if len(sts.Spec.Template.Spec.Containers) == 0 || intent.replicas == 0 {
+		// Nothing runs from the template: a new store's, or a suspended one's.
 		writeKeyValueStatefulSet(sts, kv, intent)
 		return
 	}
@@ -87,13 +90,29 @@ func applyKeyValueStatefulSet(sts *appsv1.StatefulSet, kv *appv1alpha1.KeyValue,
 	if holdClients {
 		held.heldMaxclients = &heldClients
 	}
-	held.withoutUsername = holdUsername
+	held.withoutUsername, held.heldImageNames = holdUsername, true
 	writeKeyValueStatefulSet(sts, holding, held)
 	if apiequality.Semantic.DeepEqual(sts.Spec.Template, before.Spec.Template) {
 		return
 	}
 	before.DeepCopyInto(sts)
 	writeKeyValueStatefulSet(sts, kv, intent)
+}
+
+// holdImageNames gives each container the name that the container of its name in
+// before has for the same image. A digest names the same bytes under any name,
+// so a pin that moved to another registry is no reason to restart a store; a
+// new digest is.
+func holdImageNames(containers, before []corev1.Container) {
+	for i := range containers {
+		c := &containers[i]
+		digest := imageDigestFromRef(c.Image)
+		for _, old := range before {
+			if digest != "" && old.Name == c.Name && imageDigestFromRef(old.Image) == digest {
+				c.Image = old.Image
+			}
+		}
+	}
 }
 
 // withValkeyArg returns args with flag's value set, or with the flag removed

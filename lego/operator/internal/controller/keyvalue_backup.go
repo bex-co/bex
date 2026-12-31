@@ -54,9 +54,9 @@ const (
 	keyValueBackupRetention       = 7
 	keyValueBackupDeadlineSeconds = int64(15 * time.Minute / time.Second)
 	// keyValueBackupBusyboxImage compresses the plaintext RDB (round-14 #5):
-	// digest-pinned like the build preparer's busybox so the mutable tag cannot
-	// resolve to different bytes.
-	keyValueBackupBusyboxImage = "busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0"
+	// digest-pinned, and the build preparer's own busybox, so the mutable tag
+	// cannot resolve to different bytes.
+	keyValueBackupBusyboxImage = "ghcr.io/bex-co/bex-cnb-run:busybox-1.37.0-5b0da975d434@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
 )
 
 // keyValueBackupWorkHeadroomGiB is the slack added on top of the derived peak

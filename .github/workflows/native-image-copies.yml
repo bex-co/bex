@@ -1,12 +1,12 @@
 name: native image copies (Docker Hub → ghcr.io)
 
-# Keeps bex's own copy of every Docker Hub image a build uses under a pin of
-# ours (docs/ADR060 D7, w8-routine/m1004). Docker Hub counts anonymous pulls by
-# address, and every workspace's builds leave through the same few, so one
-# workspace's builds could use up the quota for all. The copies are in the
-# public package the common base is in: a new package starts private, and a
-# build pulls without a credential. Each has every platform and its upstream's
-# digest, under a tag of its own that never moves.
+# Keeps bex's own copy of every Docker Hub image a build or a Key Value uses
+# under a pin of ours (docs/ADR060 D7, w8-routine/m1004, w8-routine/613). Docker
+# Hub counts anonymous pulls by address, and every workspace leaves through the
+# same few, so one workspace's builds could use up the quota for all. The copies
+# are in the public package the common base is in: a new package starts private,
+# and a build pulls without a credential. Each has every platform and its
+# upstream's digest, under a tag of its own that never moves.
 #
 # A pin may only name a copy that exists. So a pin that moves by hand is
 # copied first, from this workflow with `image`, and native-images refuses to

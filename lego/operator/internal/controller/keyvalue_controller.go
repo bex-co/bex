@@ -113,7 +113,12 @@ const (
 	// tag is retained ahead of the digest for human legibility; the digest is
 	// what resolves. Bumping it is a deliberate code change that rolls the
 	// StatefulSets (see docs/ADR069-security-review-round14.md #5).
-	kvDefaultImage = "valkey/valkey:8-alpine@sha256:a038175878d66b9d274fbf8be73c0305e93798b83917647f167e18cef3c71eec"
+	//
+	// Like the other images of a Key Value's pod it is bex's own copy of the
+	// Docker Hub image, so a new node starts a store while Docker Hub refuses
+	// the platform (docs/ADR060 D7, w8-routine/613). A new name for the same
+	// digest rolls nothing (holdImageNames).
+	kvDefaultImage = "ghcr.io/bex-co/bex-cnb-run:valkey-valkey-8-alpine-a038175878d6@sha256:a038175878d66b9d274fbf8be73c0305e93798b83917647f167e18cef3c71eec"
 	// kvExporterPort / kvExporterImage back the redis_exporter metrics sidecar
 	// (w5/011): it scrapes Valkey's INFO stats and exposes them as Prometheus
 	// metrics on kvExporterPort, discovered by the valkey-instances scrape job.
@@ -123,7 +128,7 @@ const (
 	// poll INFO, so a retagged `alpine` would become code running beside the
 	// datastore with its credential. Bumping it is a deliberate change that
 	// rolls the StatefulSets.
-	kvExporterImage = "oliver006/redis_exporter:alpine@sha256:d4e0a0ad55fa4f968eea4519b518b16dac887debd06c790a6be2f60940538d82"
+	kvExporterImage = "ghcr.io/bex-co/bex-cnb-run:oliver006-redis_exporter-alpine-d4e0a0ad55fa@sha256:d4e0a0ad55fa4f968eea4519b518b16dac887debd06c790a6be2f60940538d82"
 	// labelKeyValue marks the workload/Service a KeyValue creates, and is the
 	// StatefulSet selector + Service selector so the two stay coupled. No
 	// other pod may carry it, or it becomes an endpoint of the store's
@@ -167,7 +172,7 @@ func resolveKVPlan(spec appv1alpha1.KeyValueSpec) (tiers.ValkeyTier, int32) {
 // that enum without adding its digest here fails
 // TestValkeyImagesArePinnedForEveryPermittedVersion.
 var kvVersionImages = map[string]string{
-	"7":                                "valkey/valkey:7-alpine@sha256:211d9cb02395987d3740b11fdbb7be0cb66c5f36a065640ce5753c933700d6cc",
+	"7":                                "ghcr.io/bex-co/bex-cnb-run:valkey-valkey-7-alpine-211d9cb02395@sha256:211d9cb02395987d3740b11fdbb7be0cb66c5f36a065640ce5753c933700d6cc",
 	appv1alpha1.DefaultKeyValueVersion: kvDefaultImage,
 }
 
@@ -832,6 +837,9 @@ type keyValueIntent struct {
 	// existing template started before it holds (applyKeyValueStatefulSet);
 	// ACL SETUSER adds the user to its server (reconcileKeyValueUsername).
 	withoutUsername bool
+	// heldImageNames keeps the names an existing template gives its images
+	// (holdImageNames).
+	heldImageNames bool
 }
 
 func keyValueIntentFor(kv *appv1alpha1.KeyValue, plan tiers.ValkeyTier, storageGB int32, kvDomain string, listening, tlsRuntime bool) keyValueIntent {
@@ -994,6 +1002,10 @@ func writeKeyValueStatefulSet(sts *appsv1.StatefulSet, kv *appv1alpha1.KeyValue,
 		sts.Spec.Template.Spec.InitContainers = []corev1.Container{keyValuePersistenceInit(kv, intent, sourceMode)}
 	}
 	applyValkeyPodSpec(&sts.Spec.Template.Spec, kv, intent)
+	if intent.heldImageNames {
+		holdImageNames(sts.Spec.Template.Spec.InitContainers, before.Spec.InitContainers)
+		holdImageNames(sts.Spec.Template.Spec.Containers, before.Spec.Containers)
+	}
 	holdDatastorePriority(&sts.Spec.Template, !sts.CreationTimestamp.IsZero(), before)
 	holdIsolationLabel(&sts.Spec.Template, !sts.CreationTimestamp.IsZero(), before, inPlaceLabelsOf(kv))
 }

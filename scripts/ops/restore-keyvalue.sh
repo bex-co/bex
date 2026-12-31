@@ -37,7 +37,7 @@ SNAPSHOT="latest"
 # lego/operator/internal/controller/keyvalue_controller.go): the decrypted RDB
 # is checked and served only by a digest-pinned image, like every recovery
 # container (scripts/ops/lib/restore.sh).
-IMAGE="valkey/valkey:8-alpine@sha256:a038175878d66b9d274fbf8be73c0305e93798b83917647f167e18cef3c71eec"
+IMAGE="ghcr.io/bex-co/bex-cnb-run:valkey-valkey-8-alpine-a038175878d6@sha256:a038175878d66b9d274fbf8be73c0305e93798b83917647f167e18cef3c71eec"
 CONFIRM=""
 TEARDOWN=""
 TEARDOWN_ON_SUCCESS=0

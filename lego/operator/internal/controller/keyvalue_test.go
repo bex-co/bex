@@ -1029,6 +1029,36 @@ var _ = Describe("KeyValue Controller", func() {
 		}
 	})
 
+	It("leaves a running store alone when only the names of its images changed (w8-routine/613)", func() {
+		kv := &appv1alpha1.KeyValue{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+			Spec:       appv1alpha1.KeyValueSpec{Name: name, Plan: "starter"},
+		}
+		Expect(k8sClient.Create(ctx, kv)).To(Succeed())
+		reconcileN()
+		sts := &appsv1.StatefulSet{}
+		Expect(k8sClient.Get(ctx, nn, sts)).To(Succeed())
+		nameImages(&sts.Spec.Template.Spec, dockerHubNames)
+		Expect(k8sClient.Update(ctx, sts)).To(Succeed())
+		older, images := sts.Generation, keyValuePodImages(sts.Spec.Template.Spec)
+		Expect(images).To(HaveLen(3))
+
+		reconcileN()
+		Expect(k8sClient.Get(ctx, nn, sts)).To(Succeed())
+		Expect(sts.Generation).To(Equal(older), "the StatefulSet's spec was written, which restarts the store")
+		Expect(keyValuePodImages(sts.Spec.Template.Spec)).To(Equal(images))
+
+		By("taking the new names with a change that restarts the store anyway")
+		Expect(k8sClient.Get(ctx, nn, kv)).To(Succeed())
+		kv.Spec.Version = "7"
+		Expect(k8sClient.Update(ctx, kv)).To(Succeed())
+		reconcileN()
+		Expect(k8sClient.Get(ctx, nn, sts)).To(Succeed())
+		Expect(keyValuePodImages(sts.Spec.Template.Spec)).To(Equal(map[string]string{
+			"persistence-handoff": kvVersionImages["7"], keyValueContainerName: kvVersionImages["7"], "metrics": kvExporterImage,
+		}))
+	})
+
 	It("scales to zero when suspended and back on resume, preserving the Secret", func() {
 		By("creating a running KeyValue")
 		kv := &appv1alpha1.KeyValue{
