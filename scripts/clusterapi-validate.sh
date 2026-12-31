@@ -1617,6 +1617,28 @@ for file in "$OVERLAY" "$SANDBOX_OVERLAY"; do
       | if type == "array" then from_entries else . end
       | "\(."image-gc-high-threshold")/\(."image-gc-low-threshold")")')
 done
+# w8-routine/m1001, ADR022 § The ids a pod's user namespace holds: root in a
+# tenant pod can give a file only an owner its user namespace holds, and the
+# kubelet's default is 65,536 of them. A kubelet does not start, so its node
+# never joins, unless the length divides 2^32 and fits max-pods times between
+# one length left out at each end (pkg/kubelet/userns, v1.35.12). Pools are
+# found by their node label, so one added later is held to it too.
+echo "==> every tenant pool's kubelet gives a pod 1,048,576 ids, in a range that holds max-pods"
+min_ids_per_pod=1048576
+while read -r name ids max_pods; do
+  [ -n "$name" ] || continue
+  if ! [[ "$ids" =~ ^[0-9]+$ ]] || ((ids < min_ids_per_pod)); then
+    echo "FAIL: KubeadmConfigTemplate/$name gives a pod '$ids' ids, want userNamespaces.idsPerPod of at least $min_ids_per_pod in kubeletconfiguration+merge.yaml in its joinConfiguration.patches.directory (w8-routine/m1001)" >&2
+    fail=1
+  elif (((1 << 32) % ids != 0 || (1 << 32) / ids - 2 < max_pods)); then
+    echo "FAIL: KubeadmConfigTemplate/$name's kubelet would not start: idsPerPod $ids must divide 2^32 and fit max-pods $max_pods times (w8-routine/m1001)" >&2
+    fail=1
+  fi
+done < <(yq -N 'select(.kind=="KubeadmConfigTemplate" and .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs."node-labels" == "*bex.co/pool=tenant*")
+  | .metadata.name as $name | .spec.template.spec as $spec
+  | ($spec.joinConfiguration.patches.directory // "") as $dir
+  | ([$spec.files[] | select(.path == $dir + "/kubeletconfiguration+merge.yaml") | .content | from_yaml | .userNamespaces.idsPerPod] | .[0] // "default") as $ids
+  | [$name, $ids, $spec.joinConfiguration.nodeRegistration.kubeletExtraArgs."max-pods" // "110"] | join(" ")' "$OVERLAY")
 for non_tenant in \
   "KubeadmConfigTemplate bex-platform $OVERLAY" \
   "KubeadmControlPlane bex-control-plane $OVERLAY" \

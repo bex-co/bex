@@ -366,6 +366,32 @@ d="$(fixture image-gc-platform-default)"
 yq -i 'del(select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-platform") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.image-gc-high-threshold)' "$d/cluster.yaml"
 assert "platform pool without the early image GC" 1 "$d" "bex-platform image-gc-high/low-threshold"
 
+# ── RED (w8-routine/m1001): a tenant pool whose pods hold 65,536 ids ─────────
+# Silent until a customer's build or service gives a file an owner above
+# 65,535; a length the kubelet refuses is worse, since no node of the pool joins.
+kct() { printf '(select(.kind == "KubeadmConfigTemplate" and .metadata.name == "%s") | .spec.template.spec)' "$1"; }
+ids_file='.files[] | select(.path == "/etc/kubernetes/patches/kubeletconfiguration+merge.yaml")'
+for pool in $(yq -N 'select(.kind == "KubeadmConfigTemplate" and .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs."node-labels" == "*bex.co/pool=tenant*") | .metadata.name' "$OVERLAY_SRC"); do
+  d="$(fixture "ids-default-$pool")"
+  yq -i "del($(kct "$pool") | $ids_file)" "$d/cluster.yaml"
+  assert "$pool on the kubelet's default id length" 1 "$d" "KubeadmConfigTemplate/$pool gives a pod 'default' ids"
+done
+# kubeadm reads the file only from the directory its joinConfiguration names.
+d="$(fixture ids-patch-unread)"
+yq -i "del($(kct bex-tenant-xl) | .joinConfiguration.patches)" "$d/cluster.yaml"
+assert "an id length kubeadm never reads" 1 "$d" "KubeadmConfigTemplate/bex-tenant-xl gives a pod 'default' ids"
+d="$(fixture ids-new-pool)"
+yq 'select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-tenant-0") | .metadata.name = "bex-new" | del(.spec.template.spec.joinConfiguration.patches)' "$d/cluster.yaml" >"$d/new.yaml"
+{ echo "---"; cat "$d/new.yaml"; } >>"$d/cluster.yaml" && rm "$d/new.yaml"
+assert "a new tenant pool on the default id length" 1 "$d" "KubeadmConfigTemplate/bex-new gives a pod 'default' ids"
+# A kubelet refuses each of these at its start: a multiple of 65,536 that does
+# not divide 2^32, and one that fits fewer than max-pods times.
+for ids in 25165824 33554432; do
+  d="$(fixture "ids-$ids")"
+  ids="$ids" yq -i "($(kct bex-tenant-0) | $ids_file | .content) = \"userNamespaces: {idsPerPod: \" + strenv(ids) + \"}\"" "$d/cluster.yaml"
+  assert "an id length of $ids" 1 "$d" "KubeadmConfigTemplate/bex-tenant-0's kubelet would not start: idsPerPod $ids"
+done
+
 # ── RED (w2/m250): the dedicated serving pools ──────────────────────────────
 # Each failure mode is silent in production: an untainted pool fills with small
 # tiers and never returns to zero, a warm floor bills forever, and a tier that

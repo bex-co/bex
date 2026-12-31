@@ -47,6 +47,18 @@ spec:
           owner: root:root
           path: /etc/kubernetes/resolv.conf
           permissions: "0744"
+        # w8-routine/m1001: root in a build or a service can chown to any id up to
+        # 1,048,575, not 65,535 (the kubelet's default), and pods' host ids still
+        # never overlap. kubeadm merges this into the kubelet's configuration as the
+        # node joins; no kubelet flag sets it. A kubelet does not start on another
+        # length while pods made under the old one remain, so it reaches new nodes
+        # only. ADR022 § The ids a pod's user namespace holds.
+        - content: |
+            userNamespaces:
+              idsPerPod: 1048576
+          owner: root:root
+          path: /etc/kubernetes/patches/kubeletconfiguration+merge.yaml
+          permissions: "0644"
         - content: |
             # Copyright The containerd Authors.
             #
@@ -185,6 +197,8 @@ spec:
           path: /etc/systemd/system/bex-image-proxy-activate.service
           permissions: "0644"
       joinConfiguration:
+        patches:
+          directory: /etc/kubernetes/patches
         nodeRegistration:
           kubeletExtraArgs:
             anonymous-auth: "false"
@@ -330,6 +344,12 @@ spec:
           path: /etc/kubernetes/resolv.conf
           permissions: "0744"
         - content: |
+            userNamespaces:
+              idsPerPod: 1048576
+          owner: root:root
+          path: /etc/kubernetes/patches/kubeletconfiguration+merge.yaml
+          permissions: "0644"
+        - content: |
             # Copyright The containerd Authors.
             #
             # Licensed under the Apache License, Version 2.0 (the "License");
@@ -467,6 +487,8 @@ spec:
           path: /etc/systemd/system/bex-image-proxy-activate.service
           permissions: "0644"
       joinConfiguration:
+        patches:
+          directory: /etc/kubernetes/patches
         nodeRegistration:
           # The build pools' one divergence from bex-tenant-0: nodes register
           # with the build-only taint so ONLY build pods (which tolerate it,
@@ -627,6 +649,12 @@ spec:
           path: /etc/kubernetes/resolv.conf
           permissions: "0744"
         - content: |
+            userNamespaces:
+              idsPerPod: 1048576
+          owner: root:root
+          path: /etc/kubernetes/patches/kubeletconfiguration+merge.yaml
+          permissions: "0644"
+        - content: |
             # Copyright The containerd Authors.
             #
             # Licensed under the Apache License, Version 2.0 (the "License");
@@ -764,6 +792,8 @@ spec:
           path: /etc/systemd/system/bex-image-proxy-activate.service
           permissions: "0644"
       joinConfiguration:
+        patches:
+          directory: /etc/kubernetes/patches
         nodeRegistration:
           # The serving pool's divergence from bex-tenant-0: nodes register with
           # their own pool taint so ONLY App pods of the tiers that name this
@@ -924,6 +954,12 @@ spec:
           path: /etc/kubernetes/resolv.conf
           permissions: "0744"
         - content: |
+            userNamespaces:
+              idsPerPod: 1048576
+          owner: root:root
+          path: /etc/kubernetes/patches/kubeletconfiguration+merge.yaml
+          permissions: "0644"
+        - content: |
             # Copyright The containerd Authors.
             #
             # Licensed under the Apache License, Version 2.0 (the "License");
@@ -1061,6 +1097,8 @@ spec:
           path: /etc/systemd/system/bex-image-proxy-activate.service
           permissions: "0644"
       joinConfiguration:
+        patches:
+          directory: /etc/kubernetes/patches
         nodeRegistration:
           # The serving pool's divergence from bex-tenant-0: nodes register with
           # their own pool taint so ONLY App pods of the tiers that name this
@@ -1221,6 +1259,12 @@ spec:
           path: /etc/kubernetes/resolv.conf
           permissions: "0744"
         - content: |
+            userNamespaces:
+              idsPerPod: 1048576
+          owner: root:root
+          path: /etc/kubernetes/patches/kubeletconfiguration+merge.yaml
+          permissions: "0644"
+        - content: |
             # Copyright The containerd Authors.
             #
             # Licensed under the Apache License, Version 2.0 (the "License");
@@ -1358,6 +1402,8 @@ spec:
           path: /etc/systemd/system/bex-image-proxy-activate.service
           permissions: "0644"
       joinConfiguration:
+        patches:
+          directory: /etc/kubernetes/patches
         nodeRegistration:
           # The overflow pool's divergence from bex-tenant-0 (w22/m1231,
           # docs/ADR053 § Overflow onto cpx). NoSchedule keeps every pod off but

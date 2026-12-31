@@ -512,6 +512,14 @@ metadata:
 spec:
   template:
     spec:
+      files:
+      # Production's id length for a pod's user namespace (hetzner-caph/cluster.yaml).
+      - content: |
+          userNamespaces:
+            idsPerPod: 1048576
+        owner: root:root
+        path: /etc/kubernetes/patches/kubeletconfiguration+merge.yaml
+        permissions: "0644"
       preKubeadmCommands:
       - mkdir -p /etc/containerd/certs.d/zot.bex-registry.svc:5000 /etc/containerd/certs.d/zot.local:5000
       - printf 'server = "http://127.0.0.1:30500"\n[host."http://127.0.0.1:30500"]\n  skip_verify = true\n  capabilities = ["pull", "resolve"]\n' > /etc/containerd/certs.d/zot.bex-registry.svc:5000/hosts.toml
@@ -531,6 +539,8 @@ spec:
       - systemctl daemon-reload && systemctl restart containerd
       - nft list table inet bex_containerd_egress | grep -q '169.254.169.254'
       joinConfiguration:
+        patches:
+          directory: /etc/kubernetes/patches
         nodeRegistration:
           kubeletExtraArgs:
           - name: eviction-hard

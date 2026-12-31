@@ -1,24 +1,24 @@
 # w8-routine · m1001 — A build unpacks an archive whose files belong to a user id above 65,535, as on Render, so `flutter build web` works
 
-**Worker:** worker8 **Goal:** root in a build or a service can give a file any owner id an archive in common use names, so the Flutter sites and Dockerfiles that build on Render build on bex. **Status:** todo
+**Worker:** worker8 **Goal:** root in a build or a service can give a file any owner id an archive in common use names, so the Flutter sites and Dockerfiles that build on Render build on bex. **Status:** in progress (t001, t002, t003, t006 and t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Every node template gives a pod 1,048,576 ids instead of 65,536 | 45m | — |
-| [t002](t002.md) | Until the nodes are replaced, a native build's `tar` leaves the archive's owner out | 30m | — |
-| [t003](t003.md) | The ledger and the ADRs say which owner ids a pod can hold | 30m | t001, t002 |
+| [t001](done/t001.md) | Every node template gives a pod 1,048,576 ids instead of 65,536 — **DONE** | 45m | — |
+| [t002](done/t002.md) | Until the nodes are replaced, a native build's `tar` leaves the archive's owner out — **DONE** | 30m | — |
+| [t003](done/t003.md) | The ledger and the ADRs say which owner ids a pod can hold — **DONE** | 30m | t001, t002 |
 | [t004](t004.md) | The nodes are replaced, and production is walked | 1h | t001, t002, t003 |
 | [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 20m | t005 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 20m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 ## Definition of done
 
 - On production, the static site under [Repro](#repro) goes live with the bex CLI, with no `TAR_OPTIONS` of its own, and serves Flutter's page.
-- A Dockerfile whose `RUN` step runs `flutter precache --web` as root builds.
+- A Dockerfile whose `RUN` step runs `flutter precache --web` as root builds. (Render refuses this one; see [Settled](#settled-2026-12-31).)
 - `tar -xzf` of an archive with owner `397546:5000` exits 0 as root in a native build, a Dockerfile's `RUN` step and a running service.
 - Two pods on one node still hold ranges of host ids that do not overlap.
 
@@ -56,7 +56,7 @@ Flutter could not download and/or extract https://storage.googleapis.com/flutter
 
 - Builds, services, cron runs and pre-deploy commands run in a pod user namespace (`hostUsers: false`; [ADR022](../../../docs/ADR022-tenant-isolation.md), [ADR089](../../../docs/ADR089-render-container-compatibility.md)). The kubelet maps 65,536 ids into each, its default (`userNamespaces.idsPerPod` in `KubeletConfiguration`, a setting since the gate bex already turns on). The kernel refuses `chown` to an id with no mapping with `EINVAL`.
 - GNU `tar` restores the owner when it runs as root, and exits 2 when it cannot. Flutter runs `tar -xzf` on an archive Google packed as `397546:5000` (`gradle-wrapper.tgz`), on the first `flutter build web` or `flutter precache` after a clone, in the three versions built here.
-- **Render runs no user namespace** ([container-privileges.md](../../../docs/render-artifacts/container-privileges.md), the `uid_map` row), so root there can give a file any owner. Four public repositories whose `render.yaml` builds Flutter for a static site were live on Render on 2026-12-31, the newest published 2026-12-12.
+- **Render runs its services in no user namespace** ([container-privileges.md](../../../docs/render-artifacts/container-privileges.md), the `uid_map` row), so root there can give a file any owner. Four public repositories whose `render.yaml` builds Flutter for a static site were live on Render on 2026-12-31, the newest published 2026-12-12.
 
 ## Fix
 
@@ -64,11 +64,13 @@ Flutter could not download and/or extract https://storage.googleapis.com/flutter
 - **Until then (t002):** `TAR_OPTIONS=--no-same-owner` in the native build step. It reaches no Dockerfile and no running service.
 - **Not fixed by either:** an id above 1,048,575, such as OpenShift's `1000660000`, in a Dockerfile. t003 records it.
 
-## Unverified
+## Settled (2026-12-31)
 
-- Whether Render builds a Dockerfile in a user namespace. Its services run in none, and its native builds unpack this archive.
-- An image whose `USER` is above 65,535, and the `builder: buildpack` extension.
-- That t001's change takes effect with the node images in use: nothing was tried on a node.
+- **Render builds Dockerfiles in a user namespace, or something that refuses the same ids.** Seven public repositories changed a Dockerfile because Render's builder would not `chown` to 147,382, 197,609 or 397,546, four of them quoting `Invalid argument`. So the Dockerfile builds above fail on Render as well, and parity asks t001 for services, not for Dockerfiles. New build nodes take those owners all the same, because the kubelet has one length for a node; ADR018 records it for the user.
+- **Why its native builds unpack the archive is open:** no namespace, or a build user that is not root (w32/039).
+- **The node setting works** on production's kubelet, kubeadm, containerd and runc versions, on a local cluster, and the node image's own kubelet accepts it (t001's outcome). No Hetzner node has run it.
+- **An image whose `USER` is above 65,535** does not start on an older node (`container ID 100000 cannot be mapped to a host ID`) and runs on a new one, up to 1,048,575.
+- **Not checked:** the `builder: buildpack` extension.
 
 ## Source + Goal linkage
 

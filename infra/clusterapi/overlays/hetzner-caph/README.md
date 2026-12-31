@@ -64,6 +64,14 @@ Then, one node at a time, and the next only once the last is Ready:
 2. Restart the kubelet, from a `systemd-run` unit on the node, so that a dropped SSH session cannot stop the rollback. Containers keep running. If it is not `active`, with `localhost:10248/healthz` answering `ok`, after 15 seconds, the same command must put the backup back and restart it again: the node fence powers a platform server off after about 80 seconds without a kubelet ([node-fence.md](../../../../docs/runbooks/node-fence.md)).
 3. Read the value back from the node's `configz` (`kubectl get --raw /api/v1/nodes/<node>/proxy/configz`).
 
+### The id length of a pod's user namespace
+
+The tenant templates give each pod 1,048,576 user and group ids instead of the kubelet's default 65,536 (w8-routine/m1001, [ADR022](../../../../docs/ADR022-tenant-isolation.md#the-ids-a-pods-user-namespace-holds-w8-routinem1001-2026-12-31)). Machines made before 2026-12-31 keep the default until they are replaced.
+
+- **Never change it in place.** With one user-namespaced pod on the node, the kubelet does not start under another length (`wrong user namespace length`), in either direction.
+- **Replace the tenant pools before the build pool**, and do not stop halfway. An image built on a new node can hold files whose owner an older node cannot map: root in a service there cannot read such a file with mode `0600`, and a build there cannot start `FROM` such an image. A file a service wrote to its disk under such an owner has the same problem on an older node.
+- **Check a node** from a pod on it: `cat /proc/self/uid_map` ends in `1048576`. `kubectl get --raw /api/v1/nodes/<node>/proxy/configz` shows `userNamespaces.idsPerPod`.
+
 ## Primary IPs (w5/m1151)
 
 Hetzner counts each public address of a Cloud server, one IPv4 and one IPv6, as a Primary IP against the project's limit. CAPH allocates both unless the `HCloudMachineTemplate` says otherwise (`spec.template.spec.publicNetwork.enableIPv4` and `enableIPv6`, both defaulting to `true` in CAPH v1.1.7's CRD). On 2026-12-14 the project held 38 of its 40, and a roll's surge node was refused with `403 resource_limit_exceeded: Primary IP limit exceeded` (w5/m988).

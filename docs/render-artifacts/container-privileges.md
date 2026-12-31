@@ -17,7 +17,7 @@ This is the t001 evidence for [w6/m149](../../.pm/w6/done/m149/README.md) (ADR08
 | `NoNewPrivs` | `1` | `1` | `1` | `0` |
 | Seccomp | `0` (**no filter**) | `2` (RuntimeDefault, 1 filter) | `2` (RuntimeDefault, 1 filter) | `2` |
 | AppArmor | `cri-containerd.apparmor.d (enforce)` | same | same | `docker-default` |
-| User namespace (`uid_map`) | none | none | none | none |
+| User namespace (`uid_map`) | none (its Docker builds differ, [below](#file-owners-a-build-or-a-service-can-set-w8-routinem1001-2026-12-31)) | none | none | none |
 | `ip_unprivileged_port_start` | `0` | **`0`** | **`0`** | `0` |
 | `ping_group_range` | `0 2147483647` | same | same | — |
 | `fs.protected_regular` / `protected_fifos` | `2` / `1` | `2` / `1` | `2` / `1` | `0` / `0` |
@@ -94,3 +94,52 @@ The local CAPD cluster runs Kubernetes v1.36.1, containerd 2.3.1 and the 7.0.12-
 | Snapshot/restore | go | The snapshot Job was emulated with the same security context (root, no user namespace, `DAC_OVERRIDE, CHOWN, FOWNER`, a read-only source bind). It ran `tar` from the userns-written volume into a new one with `--numeric-owner`. A `hostUsers: false` Postgres then started on the restored volume and read the sentinel. |
 
 **Verdict.** Pod user namespaces work for disk-backed runtime services on ext4, with every runtime path above. They must not be projected until Hetzner `hcloud-volumes` passes the same idmap check (w6/m149/t009): a filesystem that cannot be idmapped would turn every such deploy into a start failure.
+
+## File owners a build or a service can set (w8-routine/m1001, 2026-12-31)
+
+Root in a user namespace can give a file only an owner the namespace holds; the kernel answers any other `chown` with `EINVAL`. GNU `tar` restores owners when it runs as root, and exits 2 when it cannot. An image whose `USER` is outside the namespace does not start.
+
+| Where | Owners root can set | Evidence |
+| --- | --- | --- |
+| Render, a running Docker service | any | no user namespace (the probe above) |
+| Render, a Docker build | not 147,382, 197,609 or 397,546, so a user namespace | public build failures, below |
+| Render, a native build | `tar` unpacks an archive of `397546:5000` | four public Flutter static sites with a native build command were live on 2026-12-31 |
+| bex, node made before w8-routine/m1001 | 0 to 65,535 | production probe, below |
+| bex, node made since | 0 to 1,048,575 | local cluster, below |
+
+**Render's Docker builds refuse a high owner, as bex's do.** Seven public repositories changed a Dockerfile because of it between 2026-07-11 and 2026-12-24. Four quote the message, `Cannot change ownership …: Invalid argument`, which is `EINVAL` (an id with no mapping), not the `EPERM` of a missing capability:
+
+- [voidomin/AlignX](https://github.com/voidomin/AlignX/commit/f5a9b2f8e4a8dbfa0259308f583c57cfdfcbde8c), 2026-07-11: owner `147382:418`, "a real deploy attempt against Render". It is the lowest id seen refused.
+- [ShivDyutiVerma/vRAG](https://github.com/ShivDyutiVerma/vRAG/commit/4987b6c7f3d73d2378d305a3ed70620907d5952e), 2026-08-18: owner `197609:197609`, read from Render's `/v1/logs`.
+- [jfgafgfagfbja/FAMS-SYSTEM](https://github.com/jfgafgfagfbja/FAMS-SYSTEM/commit/c7ed6d27ce1895b69a48d494c4b7d0382fbb9d59), 2026-11-25: Flutter's `gradle-wrapper.tgz`, owner `397546`, in `flutter precache`.
+- [NazarLiashenko/web-messenger](https://github.com/NazarLiashenko/web-messenger/commit/983153028f763c229b9916cd0e2943f300af96c6), 2026-11-24: `flutter precache` again.
+- The other three name Render's builder without the message: [cuonglatao1](https://github.com/cuonglatao1/m44-labeler/commit/347f64b57c65e48eb1fa7abc5fe63157c27262ac) (owner `197609`), [UniSphere](https://github.com/Suraj-1010/UniSphere/commit/d9ab207e80eefdb568391a3c7229985625408698) and [agale](https://github.com/anandakhil781-hash/agale/commit/424c27ed751d65265d384872ace5c87be2e1276e) (2026-12-24, the newest).
+
+So a Dockerfile that unpacks Flutter as root fails on Render too, and people there set `TAR_OPTIONS=--no-same-owner` themselves. The size of Render's range is not measured; 65,536 fits every report.
+
+**Not settled: why Render's native builds unpack it.** Either root there has no user namespace, or the build runs as a user that is not root, whose `tar` restores no owner. The public evidence points to a `render` user (w32/039, which waits for a Render account).
+
+**bex production, 2026-12-31, pin `8f3f6ddb2044`.** A native build packed one file under each owner and unpacked it: `1000`, `65534` and `65535` exited 0; `65536`, `397546` and `1000660000` exited 2. `uid_map` read `0 3506438144 65536`. A running Free service gave the same answers.
+
+| Flutter as root, on that pin | bex |
+| --- | --- |
+| native static site, `flutter build web`, 3.44.0 | `build_failed`; live with `TAR_OPTIONS=--no-same-owner` |
+| a public native site Render serves, 3.44.0 | `build_failed`; with the variable its `main.dart.js` is Render's byte for byte |
+| a public native site Render serves, 3.47.2 | `build_failed` |
+| a public Dockerfile, `flutter precache --web`, 3.44.4 | `build_failed`, as Render's Docker builds do |
+
+**Local cluster, 2026-12-31.** Two nodes with production's exact versions (kubelet and kubeadm v1.35.12, containerd 2.3.3, runc 1.5.1), on arm64 and a 7.0 kernel. One joined with the lines of `cluster.yaml`'s tenant templates (`idsPerPod: 1048576`), the other kept the default:
+
+| Check | 1,048,576 ids | default, 65,536 |
+| --- | --- | --- |
+| `uid_map` of three pods on the node | `0 123731968 1048576`, `0 1409286144 1048576`, `0 2363490304 1048576`: no overlap | `0 2577596416 65536` |
+| unpack an archive owned by `397546`, `1048575` | exit 0, owner kept | exit 2 |
+| unpack one owned by `1048576`, `1000660000` | exit 2 | exit 2 |
+| BuildKit under the build pod's security context: `flutter precache --web` as root | builds | fails with production's lines |
+| bex's own native recipe with `flutter build web` | not run | builds; fails with the `TAR_OPTIONS` line taken out |
+| image with `USER 100000` | runs | `StartError`: `container ID 100000 cannot be mapped to a host ID` |
+| image with `USER 1000660000` | `StartError` | `StartError` |
+| run an image that holds a `0600` file owned by `397546` | root reads it | shown as `65534`; root gets `Permission denied` |
+| `FROM` that image in a build | builds | fails: `failed to Lchown … invalid argument` |
+
+The released amd64 kubelet the node image carries (`bex-kubelet/v1.35.12-cri-records.1`) accepts the value too, and refuses `100000`; it ran under qemu, up to its first call to the API server. No Hetzner node has run it yet (w8-routine/m1001/t004).
