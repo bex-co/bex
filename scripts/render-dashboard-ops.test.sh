@@ -87,6 +87,18 @@ check "a page without its import map fails on the first renamed chunk" 1 \
   run "$(bundle_with no-map index.html '/<script type="importmap">/,/<\/script>/d')" "$ledger"
 check "an import map with no imports object fails closed" 1 "is not JSON with an imports object" \
   run "$(bundle_with bad-map index.html 's#"imports"#"scopes"#')" "$ledger"
+# Every file read keeps the page's scheme and host: an import map target or an
+# entry script that does not is named and never fetched.
+elsewhere() { echo "loads $1, which does not have the page's own scheme and host, so it was not fetched"; }
+check "an import mapped to another scheme fails and is named" 1 \
+  "$(elsewhere https://other.test/assets/git-Hq7mZ3cV.js)" \
+  run "$(bundle_with map-scheme index.html 's#"./assets/git-Hq7mZ3cV.js"#"https://other.test/assets/git-Hq7mZ3cV.js"#')" "$ledger"
+check "an import mapped to another host fails and is named" 1 \
+  "$(elsewhere file://other.test/assets/git-Hq7mZ3cV.js)" \
+  run "$(bundle_with map-host index.html 's#"./assets/git-Hq7mZ3cV.js"#"//other.test/assets/git-Hq7mZ3cV.js"#')" "$ledger"
+check "an entry script on another host fails and is named" 1 \
+  "$(elsewhere https://other.test/assets/index-Ent1y-_A.js)" \
+  run "$(bundle_with entry-host index.html 's#src="assets/index#src="https://other.test/assets/index#')" "$ledger"
 # Root fields: an alias names its field, a fragment spread and the arguments'
 # braces are skipped, an inline fragment's fields count, and a selection built
 # at run time is marked.

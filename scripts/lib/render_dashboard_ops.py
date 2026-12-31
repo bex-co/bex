@@ -32,7 +32,9 @@ that change on every Render deploy, so everything is keyed by operation or
 flag name, and chunks only by family (the name without its hash). The chunks
 import each other by names the page's `<script type="importmap">` points at
 the files Render serves (w1/256), so each name is fetched through that map,
-and fetched as is when the map lacks it.
+and fetched as is when the map lacks it. Every file read has the page's own
+scheme and host: one named anywhere else fails the run, which prints its
+address.
 
 A flag gate is a call to one of the hooks a flag chunk exports, under
 whatever local name the caller imports it, with a string literal first
@@ -187,6 +189,17 @@ def import_map(page: str, page_url: str) -> dict[str, str]:
         ) from None
 
 
+def on_page_host(url: str, page_url: str) -> str:
+    """url, once it is known to keep the page's scheme and host."""
+    if urllib.parse.urlsplit(url)[:2] != urllib.parse.urlsplit(page_url)[:2]:
+        raise BundleError(
+            "Render dashboard file on another host",
+            f"{page_url} loads {url}, which does not have the page's own scheme and host, so it was not fetched; "
+            "if Render now serves its files there, update on_page_host",
+        )
+    return url
+
+
 def crawl(page_url: str) -> tuple[str, dict[str, str]]:
     """Return the entry chunk's file name and every chunk reachable from it,
     each keyed by the name the chunks import it by."""
@@ -198,7 +211,7 @@ def crawl(page_url: str) -> tuple[str, dict[str, str]]:
             f"no <script src=…assets/index-*.js> on {page_url}; the page changed, so update ENTRY_SCRIPT",
         )
     mapped = import_map(page, page_url)
-    entry_url = urllib.parse.urljoin(page_url, match.group(1))
+    entry_url = on_page_host(urllib.parse.urljoin(page_url, match.group(1)), page_url)
     base = entry_url.rsplit("/", 1)[0] + "/"
     entry = entry_url[len(base) :]
     # A chunk that imports the entry names the map key pointing at its file,
@@ -209,7 +222,8 @@ def crawl(page_url: str) -> tuple[str, dict[str, str]]:
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         while wave:
             names = sorted(wave)
-            for name, text in zip(names, pool.map(lambda n: fetch(mapped.get(base + n, base + n)), names)):
+            urls = [on_page_host(mapped.get(base + n, base + n), page_url) for n in names]
+            for name, text in zip(names, pool.map(fetch, urls)):
                 chunks[name] = text
             wave = {ref for name in names for ref in CHUNK_REF.findall(chunks[name])} - chunks.keys()
     return entry, chunks

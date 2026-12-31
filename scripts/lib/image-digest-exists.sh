@@ -72,7 +72,8 @@ if [ "$status" = "401" ]; then
   fi
   token_url="${realm}?scope=repository:${repo}:pull"
   [ -n "$service" ] && token_url="${token_url}&service=${service}"
-  token="$(curl -fsSL "$token_url" |
+  # The registry chooses this address, so only https is fetched, redirects included.
+  token="$(curl -fsSL --proto '=https' --proto-redir '=https' "$token_url" |
     python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("token") or d.get("access_token",""))')"
   if [ -z "$token" ]; then
     echo "$ref -> anonymous pull token refused by $realm" >&2
