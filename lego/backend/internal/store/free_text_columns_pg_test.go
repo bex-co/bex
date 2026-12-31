@@ -209,6 +209,7 @@ var idText = map[string]string{
 	"app_router_names":                     "router",
 	"apps":                                 "build_source_image container_policy image object_name port_mode type",
 	"audit_events":                         "auto_deploy_reason auto_deploy_trigger billing_status_from billing_status_to build_source_from build_source_to caller caller_method domain login_methods_from login_methods_to maxmemory_policy oauth_audience oauth_grant_scopes oauth_scopes outcome overlapping_deploy_policy persistence_mode plan_from plan_to relation repo_from repo_to resource role_from role_to service_event_actor source_ip suspender_actor verb",
+	"avatar_uploads":                       "method oauth_audience oauth_scopes",
 	"billing_agent_model_writeoffs":        "card_fingerprint",
 	"billing_export_issues":                "actor event_name resolution",
 	"billing_lifecycles":                   "recovery_target source_event_outcome",
