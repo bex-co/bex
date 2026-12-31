@@ -86,7 +86,8 @@ type freeWorkerStop struct {
 	// leavesExisting says that a service the workspace has is among waiting.
 	leavesExisting bool
 	// unkept are the sync: false variables that the caller gave a value for, of
-	// services the apply does not create. No later sync has the values.
+	// services the apply does not create. No later sync has the values, and the
+	// Blueprint's next plan asks for them.
 	unkept []string
 }
 
@@ -229,8 +230,8 @@ type stoppedApplyError struct {
 	stop *freeWorkerStop
 	// created are the resources the apply created, as the answer names them.
 	created []string
-	// unset are the sync: false variables a direct deploy created a service
-	// without, which no other answer names.
+	// unset are the sync: false variables a direct deploy, or a sync nobody
+	// answered, created a service without.
 	unset []ManualEnvVar
 	// blueprintID and syncID are the sync that ended here, "" for a direct deploy,
 	// which records none.
@@ -266,15 +267,14 @@ func answerStoppedApply(err error) error {
 		}
 	}
 	add("Created before the apply stopped there: ", stopped.created)
-	var waiting, unset []string
+	var waiting []string
 	for _, svc := range stopped.stop.waiting {
 		waiting = append(waiting, fmt.Sprintf("%s %q", blueprintKindNoun(BlueprintResourceService), svc.typedName()))
 	}
-	for _, v := range stopped.unset {
-		unset = append(unset, fmt.Sprintf("%s of %q", v.Key, v.ServiceName))
-	}
 	add("Not applied, because it needs a service that is not created yet: ", waiting)
-	add("Created without a value, so set it: ", unset)
+	if note := unsetManualEnvVarsNote(stopped.unset); note != "" {
+		message = append(message, note)
+	}
 	var params map[string]any
 	if stopped.syncID != "" {
 		if note := stopped.stop.unkeptNote(); note != "" {
@@ -329,7 +329,7 @@ func (stop *freeWorkerStop) unkeptNote() string {
 	if len(stop.unkept) == 0 {
 		return ""
 	}
-	return "A value given for a service that was not created is not kept, so set it once the service exists: " + strings.Join(stop.unkept, ", ")
+	return "A value given for a service that was not created is not kept. Give it again when you approve the next plan, or set it once a push has created the service: " + strings.Join(stop.unkept, ", ")
 }
 
 // recordStoppedSync stores the refusals of the sync run e ended, each where the

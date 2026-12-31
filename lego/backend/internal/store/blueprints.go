@@ -54,6 +54,12 @@ type Blueprint struct {
 	// approval compares this with its newest planning attempt. Read by
 	// GetBlueprint; other readers leave it nil.
 	NoChangesPlannedAt *time.Time `json:"-"`
+	// FirstAppliedAt is when a sync, a direct deploy or a plan that found
+	// nothing to change first left the whole file applied (w8-routine/603,
+	// migration 0486), nil while none has: a first sync that failed halfway
+	// leaves it nil, whatever Status says. Every reader fills it, because nil
+	// means that the Blueprint is still being set up.
+	FirstAppliedAt *time.Time `json:"-"`
 	// GitHubRepoID is GitHub's numeric id for Repo (w10/m490), which a push
 	// matches the Blueprint by: 0 when unknown. Read by ListAutoSyncBlueprints;
 	// other readers leave it zero. Internal, never on an API view.
@@ -126,7 +132,9 @@ const (
 
 // UpsertBlueprint registers the Blueprint that a direct deploy of a repo's
 // manifest stands for, or refreshes that Blueprint's manifest. Returns the
-// current row.
+// current row. The deploy has applied the whole manifest, so the row's
+// first_applied_at is stamped, except on a Blueprint still waiting for its
+// first approval, which has values to ask for.
 //
 // A deploy applies the manifest's own names, so the Blueprint it stands for is
 // the one that manages unsuffixed resources: the oldest live row for
@@ -159,7 +167,8 @@ func (s *PGStore) UpsertBlueprint(ctx context.Context, b Blueprint) (Blueprint, 
 			return err
 		}
 		err := scan(tx.QueryRow(ctx, `
-			UPDATE blueprints SET manifest = $4, updated_at = now()
+			UPDATE blueprints SET manifest = $4, updated_at = now(),
+				first_applied_at = CASE WHEN status = 'created' THEN first_applied_at ELSE COALESCE(first_applied_at, now()) END
 			WHERE id = (
 				SELECT id FROM blueprints
 				WHERE tenant_id = $1 AND repo = $2 AND branch = $3
@@ -170,8 +179,8 @@ func (s *PGStore) UpsertBlueprint(ctx context.Context, b Blueprint) (Blueprint, 
 			return err
 		}
 		return scan(tx.QueryRow(ctx, `
-			INSERT INTO blueprints (id, tenant_id, name, repo, branch, path, auto_sync, manifest, status)
-			SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
+			INSERT INTO blueprints (id, tenant_id, name, repo, branch, path, auto_sync, manifest, status, first_applied_at)
+			SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, now()
 			WHERE NOT EXISTS (
 				SELECT 1 FROM blueprints
 				WHERE tenant_id = $2 AND repo = $4 AND branch = $5
@@ -206,12 +215,12 @@ func (s *PGStore) GetBlueprint(ctx context.Context, id, tenantID string) (Bluepr
 	var out Blueprint
 	err := s.Pool.QueryRow(ctx,
 		`SELECT id, tenant_id, name, repo, branch, path, auto_sync, manifest, status,
-		        last_sync_at, created_at, updated_at, existing_resources, resource_suffix, no_changes_planned_at
+		        last_sync_at, created_at, updated_at, existing_resources, resource_suffix, no_changes_planned_at, first_applied_at
 		 FROM blueprints WHERE id = $1 AND tenant_id = $2 AND status != 'disconnected'`,
 		ids.BlueprintStorageID(id), tenantID,
 	).Scan(&out.ID, &out.TenantID, &out.Name, &out.Repo, &out.Branch, &out.Path,
 		&out.AutoSync, &out.Manifest, &out.Status, &out.LastSyncAt, &out.CreatedAt, &out.UpdatedAt,
-		&out.ExistingResources, &out.ResourceSuffix, &out.NoChangesPlannedAt)
+		&out.ExistingResources, &out.ResourceSuffix, &out.NoChangesPlannedAt, &out.FirstAppliedAt)
 	if err != nil {
 		return Blueprint{}, classify("blueprint", err)
 	}
@@ -276,7 +285,7 @@ func (s *PGStore) BlueprintCreateRetry(ctx context.Context, tenantID, repo, bran
 func (s *PGStore) ListBlueprints(ctx context.Context, tenantID string) ([]Blueprint, error) {
 	rows, err := s.Pool.Query(ctx,
 		`SELECT id, tenant_id, name, repo, branch, path, auto_sync, manifest, status,
-		        last_sync_at, created_at, updated_at, existing_resources, resource_suffix
+		        last_sync_at, created_at, updated_at, existing_resources, resource_suffix, first_applied_at
 		 FROM blueprints WHERE tenant_id = $1 AND status != 'disconnected'
 		 ORDER BY created_at DESC`,
 		tenantID,
@@ -289,7 +298,7 @@ func (s *PGStore) ListBlueprints(ctx context.Context, tenantID string) ([]Bluepr
 	for rows.Next() {
 		var b Blueprint
 		if err := rows.Scan(&b.ID, &b.TenantID, &b.Name, &b.Repo, &b.Branch, &b.Path,
-			&b.AutoSync, &b.Manifest, &b.Status, &b.LastSyncAt, &b.CreatedAt, &b.UpdatedAt, &b.ExistingResources, &b.ResourceSuffix); err != nil {
+			&b.AutoSync, &b.Manifest, &b.Status, &b.LastSyncAt, &b.CreatedAt, &b.UpdatedAt, &b.ExistingResources, &b.ResourceSuffix, &b.FirstAppliedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -313,10 +322,10 @@ func (s *PGStore) UpdateBlueprint(ctx context.Context, id, tenantID string, name
 			updated_at  = now()
 		 WHERE id = $1 AND tenant_id = $2 AND status != 'disconnected'
 		 RETURNING id, tenant_id, name, repo, branch, path, auto_sync, manifest, status,
-		           last_sync_at, created_at, updated_at, existing_resources, resource_suffix`,
+		           last_sync_at, created_at, updated_at, existing_resources, resource_suffix, first_applied_at`,
 		id, tenantID, name, autoSync, path, status, lastSyncAt, branch,
 	).Scan(&out.ID, &out.TenantID, &out.Name, &out.Repo, &out.Branch, &out.Path,
-		&out.AutoSync, &out.Manifest, &out.Status, &out.LastSyncAt, &out.CreatedAt, &out.UpdatedAt, &out.ExistingResources, &out.ResourceSuffix)
+		&out.AutoSync, &out.Manifest, &out.Status, &out.LastSyncAt, &out.CreatedAt, &out.UpdatedAt, &out.ExistingResources, &out.ResourceSuffix, &out.FirstAppliedAt)
 	if err != nil {
 		return Blueprint{}, classify("blueprint", err)
 	}

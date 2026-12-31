@@ -150,6 +150,9 @@ func (f *fakeBlueprintStore) SettleNoChangesPlan(_ context.Context, blueprintID,
 	// A plan still waiting is left as it is (w32/073).
 	now := time.Now()
 	b.NoChangesPlannedAt = &now
+	if b.FirstAppliedAt == nil {
+		b.FirstAppliedAt = &now
+	}
 	if b.Status == store.BlueprintStatusCreated && b.ActiveRunID == "" {
 		b.Status, b.Manifest, b.LastSyncAt = fakeProjectStatus(store.BlueprintSyncStateSuccess, b.AutoSync), manifest, &now
 	}

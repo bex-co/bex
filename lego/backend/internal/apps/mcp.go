@@ -957,8 +957,8 @@ type renderStack struct {
 	// BuildSources are the build sources the file declares (ADR097 §
 	// Blueprints), applied before the services that link them.
 	BuildSources []StackBuildSourceView `json:"buildSources,omitempty"`
-	// RequiredManualEnvVars are the variables a direct deploy left unset
-	// (StackResult.RequiredManualEnvVars); a sync's stack never has them.
+	// RequiredManualEnvVars are the variables the call left unset
+	// (StackResult.RequiredManualEnvVars).
 	RequiredManualEnvVars []ManualEnvVar `json:"requiredManualEnvVars,omitempty"`
 }
 
@@ -1928,7 +1928,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "sync_blueprint",
 		Title:       "Sync Blueprint",
-		Description: "Re-apply a Blueprint by pulling render.yaml from its Git repo (or from the stored manifest if no repo). Pass commitId+path from a prior preview_blueprint to pin the reviewed revision (branch moves cannot silently apply unreviewed bytes); omit commitId to resolve the current branch HEAD. Records a sync run. Returns {blueprint, stack: {services, databases?, keyValues?, envGroups?, buildSources?}, detachedResources: [{id, name, type}]}: services are the objects get_service returns, the status of a database or key value is the one get_postgres or get_key_value answers, a kind the file does not declare is left out, and detachedResources are the resources this sync stopped managing, which keep running.",
+		Description: "Re-apply a Blueprint by pulling render.yaml from its Git repo (or from the stored manifest if no repo). Pass commitId+path from a prior preview_blueprint to pin the reviewed revision (branch moves cannot silently apply unreviewed bytes); omit commitId to resolve the current branch HEAD. Records a sync run. Returns {blueprint, stack: {services, databases?, keyValues?, envGroups?, buildSources?, requiredManualEnvVars?}, detachedResources: [{id, name, type}]}: services are the objects get_service returns, the status of a database or key value is the one get_postgres or get_key_value answers, a kind the file does not declare is left out, requiredManualEnvVars are the sync: false variables of what it created that have no value (a Blueprint whose whole file was applied before ignores them), and detachedResources are the resources this sync stopped managing, which keep running.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in syncBlueprintArgs) (*mcp.CallToolResult, renderBlueprintSync, error) {
 		res, err := s.syncBlueprintAsSent(ctx, in.ID, core.NamedWorkspace(ctx), sentBlueprintSync{
 			BexYAML: in.BexYAML, CommitID: in.CommitID, Path: in.Path, Repo: in.Repo, Confirm: in.Confirm})

@@ -974,10 +974,14 @@ func (s *Service) blueprintValidationFor(ctx context.Context, repo, branch, bexY
 	return s.validateBlueprintManifest(ctx, repo, branch, bexYAML, b, nil)
 }
 
-// A Blueprint stays created until its first approval. Both initial plans
-// and updates can create resources and have a sync in the created state.
+// blueprintUpdate reports whether a sync of b updates a Blueprint, which ignores
+// its file's sync: false variables, or still sets it up. Setup lasts until the
+// whole file has been applied once, so after a first sync that failed halfway a
+// plan asks for the values of what is still missing (w8-routine/603). The status
+// cannot tell: such a sync leaves created like any other, and both initial plans
+// and updates can create resources.
 func blueprintUpdate(b store.Blueprint) bool {
-	return b.ID != "" && b.Status != store.BlueprintStatusCreated
+	return b.FirstAppliedAt != nil
 }
 
 // validateBlueprintManifest uses the same lifecycle and resource names as
@@ -1652,7 +1656,7 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 				preview.SuggestedName = name
 			}
 		}
-		creating := store.Blueprint{ID: selfID, ResourceSuffix: preview.ResourceSuffix, Status: store.BlueprintStatusCreated}
+		creating := store.Blueprint{ID: selfID, ResourceSuffix: preview.ResourceSuffix}
 		validation, err = s.validateBlueprintManifest(ctx, repo, branch, contents, creating, snap)
 	}
 	if err != nil {
@@ -2617,7 +2621,22 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 	}
 
 	b, cerr := s.completeAdmittedSync(ctx, b, run, applyErr, "sync")
+	if prepared != nil {
+		// Nobody answers a push or a manual sync of a Blueprint still being
+		// set up, and no later sync asks once this one has applied the file.
+		stack.RequiredManualEnvVars = s.unsetManualEnvVars(ctx, *prepared, planned, envVarValues, cerr != nil)
+	}
+	notes := core.Filter([]string{run.Note, unsetManualEnvVarsNote(stack.RequiredManualEnvVars)}, func(note string) bool { return note != "" })
 	if cerr != nil {
+		var stopped *stoppedApplyError
+		if errors.As(cerr, &stopped) {
+			stopped.unset = stack.RequiredManualEnvVars
+		}
+		if len(stack.RequiredManualEnvVars) > 0 {
+			if err := s.Blueprints.SetBlueprintSyncNote(context.WithoutCancel(ctx), run.ID, strings.Join(notes, "\n")); err != nil {
+				log.Printf("blueprint sync %s: recording its note failed: %v", run.ID, err)
+			}
+		}
 		return SyncBlueprintResult{}, answerStoppedApply(cerr)
 	}
 	if len(baseline) > 0 {
@@ -2625,12 +2644,11 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 		for _, resource := range baseline {
 			names = append(names, fmt.Sprintf("%s %q (%s)", resource.Type, resource.Name, resource.ID))
 		}
-		note := "Detached from this blueprint: " + strings.Join(names, ", ") + ". These resources continue running and may incur charges."
-		if run.Note != "" {
-			note = run.Note + "\n" + note
-		}
+		notes = append(notes, "Detached from this blueprint: "+strings.Join(names, ", ")+". These resources continue running and may incur charges.")
+	}
+	if note := strings.Join(notes, "\n"); note != run.Note {
 		if err := s.Blueprints.SetBlueprintSyncNote(ctx, run.ID, note); err != nil {
-			return SyncBlueprintResult{}, fmt.Errorf("sync applied but recording detached resources failed: %w", err)
+			return SyncBlueprintResult{}, fmt.Errorf("sync applied but recording its note failed: %w", err)
 		}
 	}
 	return SyncBlueprintResult{Blueprint: s.blueprintView(ctx, b), Stack: stack, DetachedResources: baseline}, nil

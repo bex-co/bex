@@ -223,7 +223,8 @@ func (s *PGStore) DeleteExpiredBlueprintPlans(ctx context.Context, now time.Time
 // stored file and stamps last_sync_at. A Blueprint in any other status keeps
 // it. Whatever the status, the plan is stamped as no_changes_planned_at, so
 // approval can tell that the newest plan found nothing to approve when no plan
-// is waiting (w32/071). It returns the Blueprint as it now stands.
+// is waiting (w32/071), and the whole file is applied (first_applied_at). It
+// returns the Blueprint as it now stands.
 func (s *PGStore) SettleNoChangesPlan(ctx context.Context, blueprintID, tenantID, manifest string) (Blueprint, error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -231,7 +232,8 @@ func (s *PGStore) SettleNoChangesPlan(ctx context.Context, blueprintID, tenantID
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `
-		UPDATE blueprints SET no_changes_planned_at = now() WHERE id = $1 AND tenant_id = $2`, blueprintID, tenantID); err != nil {
+		UPDATE blueprints SET no_changes_planned_at = now(), first_applied_at = COALESCE(first_applied_at, now())
+		WHERE id = $1 AND tenant_id = $2`, blueprintID, tenantID); err != nil {
 		return Blueprint{}, err
 	}
 	if _, err := tx.Exec(ctx, `

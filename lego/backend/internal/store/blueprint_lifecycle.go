@@ -95,7 +95,7 @@ type AbandonedBlueprintSync struct {
 
 const blueprintColumns = `id, tenant_id, name, repo, branch, path, auto_sync, manifest, status,
 	last_sync_at, created_at, updated_at, execution_generation, COALESCE(active_run_id, ''),
-	existing_resources, resource_suffix`
+	existing_resources, resource_suffix, first_applied_at`
 
 const blueprintSyncColumns = `id, blueprint_id, commit_id, state, started_at, completed_at, created_at, error_message, execution_generation, note,
  COALESCE(auto_intent_id, ''), auto_claim_generation, auto_source_repo, auto_source_branch, auto_source_path, commit_message`
@@ -138,7 +138,7 @@ func insertAdmittedRun(ctx context.Context, tx pgx.Tx, run BlueprintSync) (Bluep
 func scanBlueprint(out *Blueprint, active *string) []any {
 	return []any{&out.ID, &out.TenantID, &out.Name, &out.Repo, &out.Branch, &out.Path,
 		&out.AutoSync, &out.Manifest, &out.Status, &out.LastSyncAt, &out.CreatedAt, &out.UpdatedAt,
-		&out.ExecutionGeneration, active, &out.ExistingResources, &out.ResourceSuffix}
+		&out.ExecutionGeneration, active, &out.ExistingResources, &out.ResourceSuffix, &out.FirstAppliedAt}
 }
 
 // AdmitBlueprintSyncRun atomically claims the active apply for an existing
@@ -402,11 +402,12 @@ func (s *PGStore) StageBlueprintManifest(ctx context.Context, id, tenantID strin
 // CompleteBlueprintSync commits a run's terminal state together with the
 // Blueprint status projection, computed from the CURRENT row (w8/m37 t005):
 // success lands in_sync unless auto-sync is currently off (paused); failure
-// lands error unless auto-sync is currently off (paused). The run settles only
-// from running under the admitted generation, and the Blueprint updates only
-// while the admitted generation still owns the claim on a connected row — a
-// stale completion cannot overwrite a newer run or a disconnected row, and a
-// failed persistence never reports success.
+// lands error unless auto-sync is currently off (paused). The first success
+// also stamps first_applied_at. The run settles only from running under the
+// admitted generation, and the Blueprint updates only while the admitted
+// generation still owns the claim on a connected row — a stale completion
+// cannot overwrite a newer run or a disconnected row, and a failed persistence
+// never reports success.
 func (s *PGStore) CompleteBlueprintSync(ctx context.Context, id, tenantID, runID string, generation int64, state string, completedAt time.Time, errMsg *string) (Blueprint, error) {
 	var out Blueprint
 	var active string
@@ -438,10 +439,11 @@ func (s *PGStore) CompleteBlueprintSync(ctx context.Context, id, tenantID, runID
 			finalStatus = BlueprintStatusPaused
 		}
 		tag, err = tx.Exec(ctx, `
-			UPDATE blueprints SET status = $3, last_sync_at = $4, active_run_id = NULL, updated_at = now()
+			UPDATE blueprints SET status = $3, last_sync_at = $4, active_run_id = NULL, updated_at = now(),
+				first_applied_at = CASE WHEN $7 THEN COALESCE(first_applied_at, $4) ELSE first_applied_at END
 			WHERE id = $1 AND tenant_id = $2
 			  AND execution_generation = $5 AND active_run_id = $6 AND status != 'disconnected'`,
-			id, tenantID, finalStatus, completedAt, generation, runID)
+			id, tenantID, finalStatus, completedAt, generation, runID, state == BlueprintSyncStateSuccess)
 		if err != nil {
 			return err
 		}

@@ -599,8 +599,8 @@ func plannedSyncRecord(b store.Blueprint, p store.PlannedBlueprintSync) ([]Bluep
 		}
 	}
 	required := []ManualEnvVar{}
-	// A waiting update saved before the creation-only rule can still list
-	// prompts. Show and accept answers only for the initial approval.
+	// A plan saved before the Blueprint's whole file was applied, by a push for
+	// one, can still list prompts. Show and accept answers only until then.
 	if !blueprintUpdate(b) && p.State == store.BlueprintSyncStateCreated && len(p.RequiredManualEnvVars) > 0 {
 		if err := json.Unmarshal(p.RequiredManualEnvVars, &required); err != nil {
 			return nil, nil, fmt.Errorf("read sync %s's manual env vars: %w", ids.BlueprintSyncPublicID(p.ID), err)
@@ -831,6 +831,43 @@ func unansweredManualEnvVars(required []ManualEnvVar, values map[string]string) 
 		_, answered := values[manualEnvVarValueKey(v)]
 		return !answered
 	})
+}
+
+// unsetManualEnvVars are the sync: false variables that a sync of st created a
+// service or build source without, given values. actions are what it planned. One
+// that failed created only some of them, so the workspace says which: the next
+// plan asks for the rest. Of a workspace that cannot be read it names none.
+func (s *Service) unsetManualEnvVars(ctx context.Context, st parsedStack, actions []BlueprintPlanAction, values map[string]string, failed bool) []ManualEnvVar {
+	unset := unansweredManualEnvVars(requiredManualEnvVarsFromStack(st, actions), values)
+	if len(unset) == 0 || !failed {
+		return unset
+	}
+	ctx = context.WithoutCancel(ctx) // the failure may be the caller's going away
+	snap := s.newWorkspaceSnapshot(ctx)
+	services, err := snap.services(ctx)
+	if err != nil {
+		return nil
+	}
+	sources, err := snap.buildSources(ctx)
+	if err != nil {
+		return nil
+	}
+	st.services = core.Filter(st.services, func(svc parsedService) bool { return services[svc.req.Name] != nil })
+	st.buildSources = core.Filter(st.buildSources, func(b parsedBuildSource) bool { return sources[b.name] != nil })
+	return unansweredManualEnvVars(requiredManualEnvVarsFromStack(st, actions), values)
+}
+
+// unsetManualEnvVarsNote names the variables a service was created without, never
+// a value, "" for none.
+func unsetManualEnvVarsNote(unset []ManualEnvVar) string {
+	if len(unset) == 0 {
+		return ""
+	}
+	names := make([]string, len(unset))
+	for i, v := range unset {
+		names[i] = fmt.Sprintf("%s of %q", v.Key, v.ServiceName)
+	}
+	return "Created without a value, so set it: " + strings.Join(names, ", ")
 }
 
 var blueprintNoticeGQLType = graphql.NewObject(graphql.ObjectConfig{

@@ -112,6 +112,10 @@ func newFakeBlueprintStore(bs ...store.Blueprint) *fakeBlueprintStore {
 		claims:     make(map[fakeClaimKey]string),
 	}
 	for _, b := range bs {
+		// A row that reads as in sync has had its file applied.
+		if b.FirstAppliedAt == nil && (b.Status == store.BlueprintStatusInSync || b.Status == "active") {
+			b.FirstAppliedAt = &time.Time{}
+		}
 		f.blueprints[b.ID] = b
 	}
 	return f
@@ -171,8 +175,12 @@ func (f *fakeBlueprintStore) UpsertBlueprint(_ context.Context, b store.Blueprin
 			target = &e
 		}
 	}
+	now := time.Now().UTC()
 	if target != nil {
 		target.Manifest = b.Manifest
+		if target.FirstAppliedAt == nil && target.Status != store.BlueprintStatusCreated {
+			target.FirstAppliedAt = &now
+		}
 		f.blueprints[target.ID] = *target
 		return *target, nil
 	}
@@ -182,6 +190,7 @@ func (f *fakeBlueprintStore) UpsertBlueprint(_ context.Context, b store.Blueprin
 	if b.ID == "" {
 		b.ID = fmt.Sprintf("blp-fake-%d", len(f.blueprints))
 	}
+	b.FirstAppliedAt = &now
 	f.blueprints[b.ID] = b
 	return b, nil
 }
@@ -794,6 +803,9 @@ func (f *fakeBlueprintStore) CompleteBlueprintSync(_ context.Context, id, tenant
 	f.syncs[runID] = run
 	b.Status = fakeProjectStatus(state, b.AutoSync)
 	b.LastSyncAt = &completedAt
+	if state == store.BlueprintSyncStateSuccess && b.FirstAppliedAt == nil {
+		b.FirstAppliedAt = &completedAt
+	}
 	b.ActiveRunID = ""
 	f.blueprints[id] = b
 	f.lastSyncUpdate = store.BlueprintSync{ID: runID, State: state, CompletedAt: &completedAt, ErrorMessage: errMsg}

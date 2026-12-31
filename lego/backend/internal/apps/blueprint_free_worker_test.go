@@ -820,12 +820,12 @@ func TestADeployThatEndsAtAFreeWorkerNamesTheVariablesItLeftUnset(t *testing.T) 
 	}
 }
 
-// A value given for a service the sync did not create is in no store, and a later
-// sync asks for none, so the answer and the sync's page say that it is gone.
+// A value given for a service the sync did not create is in no store, so the
+// answer and the sync's page say that it is gone and where to give it again.
 func TestAnApplyThatEndsAtAFreeWorkerNamesTheValuesItDidNotKeep(t *testing.T) {
 	file := "services:\n" + webEntry("  ", "api", "a:1", "{key: API_KEY, sync: false}") + webEntry("  ", "front", "a:1", apiHost, "{key: STRIPE_KEY, sync: false}") +
 		strings.Replace(freeJobs, "plan: free", "plan: free, envVars: [{key: QUEUE_KEY, sync: false}]", 1)
-	const note = `A value given for a service that was not created is not kept, so set it once the service exists: STRIPE_KEY of "front", QUEUE_KEY of "jobs"`
+	const note = `A value given for a service that was not created is not kept. Give it again when you approve the next plan, or set it once a push has created the service: STRIPE_KEY of "front", QUEUE_KEY of "jobs"`
 	const repo = "https://github.com/a/other"
 	for verb, apply := range map[string]func(w freeWorkerWorkspace) error{
 		"create": func(w freeWorkerWorkspace) error {

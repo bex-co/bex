@@ -332,8 +332,9 @@ type StackResult struct {
 	// Blueprints).
 	BuildSources []StackBuildSourceView
 	// RequiredManualEnvVars are the sync: false variables of the services and
-	// build sources a direct deploy created that it was given no value for, as
-	// the plan lists them. They are unset (w34-routine/634).
+	// build sources the apply created that it was given no value for, as the
+	// plan lists them. They are unset (w34-routine/634). A sync has them only
+	// until the Blueprint's whole file has been applied once (blueprintUpdate).
 	RequiredManualEnvVars []ManualEnvVar
 }
 
