@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createContext, useContext } from "react";
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
@@ -13,6 +13,7 @@ import {
 } from "@tanstack/react-router";
 import { ROUTE_SKELETON_MANIFEST } from "@/common/lib/route-skeleton-manifest";
 import { mockCapabilities } from "@/test/mocks/capabilities";
+import { holdRepoRuntimes } from "@/test/repo-runtimes";
 import type { Capabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { BuildSourcePartiallyLinked } from "@/features/build-sources/types";
 import type { RepoView } from "@/features/services/hooks/use-repos";
@@ -226,6 +227,7 @@ function renderWizard(ui: React.ReactNode) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  client.setLink(ApolloLink.empty());
   createHookState.busy = false;
   createHookState.nameTaken = false;
   createHookState.partiallyLinked = null;
@@ -267,6 +269,7 @@ describe("CreateBuildSourcePage", () => {
     expect(
       screen.queryByLabelText(/Docker Build Context/i),
     ).not.toBeInTheDocument();
+    await user.clear(screen.getByLabelText(/Build Command/i));
     await user.type(screen.getByLabelText(/Build Command/i), "npm run build");
 
     // Expand Advanced -> workspace env group shown, environment-scoped group excluded.
@@ -473,10 +476,128 @@ describe("CreateBuildSourcePage", () => {
     expect(mockCreate).toHaveBeenCalledWith({
       name: "new-app",
       projectId: "prj-1",
-      git: { repoUrl: "https://github.com/acme/new-app", runtime: "node" },
+      git: {
+        repoUrl: "https://github.com/acme/new-app",
+        runtime: "node",
+        buildCommand: "npm install",
+      },
     });
     // A name refused for the last repository is not this one's.
     expect(mockClearNameTaken).toHaveBeenCalled();
+  });
+
+  // w3-routine/m835: every repository was a Node one here, its build command
+  // only a suggestion the create left out.
+  it("takes a public repository's runtime and build command, each its own", async () => {
+    const APP = "https://github.com/acme/flask-app";
+    const OTHER = "https://github.com/acme/go-app";
+    const asked = holdRepoRuntimes(client);
+    mockCreate.mockResolvedValue({ id: "bds-new", name: "my-api" });
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage />);
+    await user.click(await screen.findByRole("tab", { name: /Public Git/i }));
+    const url = () => screen.getByLabelText("Repository URL");
+    const enter = async (value: string) => {
+      await user.clear(url());
+      await user.paste(value);
+    };
+    const runtime = () => screen.getByRole("combobox", { name: /Runtime/i });
+    const command = () => screen.getByLabelText(/Build Command/i);
+
+    await enter(APP);
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toMatchObject({ repo: APP, branch: null, rootDir: null });
+
+    // Another one, whose answer comes first.
+    await enter(OTHER);
+    await waitFor(() => expect(asked).toHaveLength(2));
+    asked[1].answer("go");
+    await waitFor(() => expect(runtime()).toHaveTextContent("Go"));
+    await act(async () => asked[0].answer("python"));
+    expect(command()).toHaveValue("go build -o app .");
+    expect(runtime()).toHaveTextContent("Go");
+
+    await enter(APP);
+    await waitFor(() => expect(asked).toHaveLength(3));
+    asked[2].answer("python");
+    await waitFor(() => expect(runtime()).toHaveTextContent("Python 3"));
+    expect(command()).toHaveValue("pip install -r requirements.txt");
+    await user.click(
+      screen.getByRole("button", { name: "Create Build Source" }),
+    );
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        git: {
+          repoUrl: APP,
+          runtime: "python",
+          buildCommand: "pip install -r requirements.txt",
+        },
+      }),
+    );
+  });
+
+  it("reads a pasted link at its branch and folder, and leaves what the customer set", async () => {
+    const asked = holdRepoRuntimes(client);
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage />);
+    await user.click(await screen.findByRole("tab", { name: /Public Git/i }));
+    const url = () => screen.getByLabelText("Repository URL");
+    const runtime = () => screen.getByRole("combobox", { name: /Runtime/i });
+    const command = () => screen.getByLabelText(/Build Command/i);
+
+    await user.click(url());
+    await user.paste("https://github.com/acme/mono/tree/dev/services/api");
+    await user.tab();
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toMatchObject({
+      repo: "https://github.com/acme/mono",
+      branch: "dev",
+      rootDir: "services/api",
+    });
+    await user.clear(command());
+    await user.type(command(), "make");
+    asked[0].answer("python");
+    await user.type(screen.getByLabelText(/^Root Directory/), "/v2");
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1]).toMatchObject({ rootDir: "services/api/v2" });
+    await act(async () => asked[1].answer("python"));
+    expect(runtime()).toHaveTextContent("Node");
+    expect(command()).toHaveValue("make");
+  });
+
+  it("asks at once for a repository picked on the GitHub tab, whose own answer it shows", async () => {
+    const repo = (id: number, name: string) => ({
+      id,
+      fullName: `acme/${name}`,
+      private: true,
+      defaultBranch: "main",
+      htmlUrl: `https://github.com/acme/${name}`,
+      cloneUrl: `https://github.com/acme/${name}.git`,
+      accountLogin: "acme",
+    });
+    gitHubState.connected = true;
+    gitHubState.repos = [repo(1, "slow-app"), repo(2, "ruby-app")];
+    const asked = holdRepoRuntimes(client);
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage />);
+    const runtime = () => screen.getByRole("combobox", { name: /Runtime/i });
+
+    await user.click(
+      await screen.findByRole("button", { name: /acme\/slow-app/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Change source" }));
+    await user.click(screen.getByRole("button", { name: /acme\/ruby-app/ }));
+    expect(asked.map(({ repo, branch }) => [repo, branch])).toEqual([
+      ["https://github.com/acme/slow-app.git", "main"],
+      ["https://github.com/acme/ruby-app.git", "main"],
+    ]);
+    asked[1].answer("ruby");
+    await waitFor(() => expect(runtime()).toHaveTextContent("Ruby"));
+    await act(async () => asked[0].answer("docker"));
+    expect(screen.getByLabelText(/Build Command/i)).toHaveValue(
+      "bundle install",
+    );
+    expect(runtime()).toHaveTextContent("Ruby");
   });
 
   // w3-routine/334

@@ -58,12 +58,13 @@ query GitRepoRefBranches(
   )
 }
 
-# Best-effort runtime inference for the connected-repo create wizard. Nullable
-# fields mean the directory could not be read or carried no unambiguous signal;
-# the UI then keeps its manual selection without surfacing an error.
+# Best-effort runtime inference for the create forms, of a connected or a public
+# GitHub repository; no branch is its default one. Nullable fields mean the
+# directory could not be read or carried no unambiguous signal; the UI then keeps
+# its manual selection without surfacing an error.
 query RepoRuntimeDetection(
   $repo: String!
-  $branch: String!
+  $branch: String
   $rootDir: String
   $ownerId: String
 ) {

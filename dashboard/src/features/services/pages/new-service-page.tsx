@@ -530,7 +530,9 @@ function ServiceSourceField({
             setEditingSource(false);
           }}
           gitUrl={form.gitUrl}
-          onGitUrlChange={(gitUrl) => setSource({ gitUrl })}
+          onGitUrlChange={(gitUrl, linkReading) =>
+            setSource({ gitUrl, linkReading })
+          }
           onGitHubPage={fillFromPage}
           // A static site has no image source (ADR029): omitting the
           // prop is what removes the Existing Image tab, same as the

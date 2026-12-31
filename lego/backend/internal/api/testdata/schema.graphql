@@ -3277,7 +3277,7 @@ type Query {
   registryCredentials(createdAfter: String, createdBefore: String, cursor: String, limit: Int, name: [String!], ownerId: String, type: [String!], updatedAfter: String, updatedBefore: String, username: [String!]): [RegistryCredential]
   repoBranches(ownerId: String, repo: String!): [String]
   repoBranchesNamed(names: [String!]!, ownerId: String, repo: String!): [String!]
-  repoRuntimeDetection(branch: String!, ownerId: String, repo: String!, rootDir: String): RepoRuntimeDetection
+  repoRuntimeDetection(branch: String, ownerId: String, repo: String!, rootDir: String): RepoRuntimeDetection
   repos(ownerId: String): [Repo]
   rollbackComparison(deployId: String!, serviceId: String!): RollbackComparison
   routerAccessKey(id: String!, ownerId: String!): String

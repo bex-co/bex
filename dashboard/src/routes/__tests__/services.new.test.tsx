@@ -45,9 +45,10 @@ import {
   answerDefaultDataCenter,
   expectDataCenterRowAndNoRegion,
 } from "@/test/mocks/data-center";
+import { holdRepoRuntimes } from "@/test/repo-runtimes";
 
 // The form tells Apollo's cache about its create (useFirstProject); its reads
-// are mocked below.
+// are mocked below, but for the repository's runtime (`holdRepoRuntimes`).
 const client = new ApolloClient({
   link: ApolloLink.empty(),
   cache: new InMemoryCache(),
@@ -96,9 +97,18 @@ vi.mock("@/features/services/hooks/use-instance-types", () => ({
   useInstanceTypes: () => instanceTypesState,
 }));
 
-vi.mock("@/features/services/hooks/use-repo-runtime-detection", () => ({
-  useRepoRuntimeDetection: () => null,
-}));
+// A repository's runtime is asked for in a workspace, which only the tests of
+// it select.
+const workspaceState: { currentWorkspaceId: string | null } = {
+  currentWorkspaceId: null,
+};
+vi.mock("@/features/workspaces/context/hooks", async (importOriginal) => {
+  const { useWorkspace } =
+    await importOriginal<
+      typeof import("@/features/workspaces/context/hooks")
+    >();
+  return { useWorkspace: () => ({ ...useWorkspace(), ...workspaceState }) };
+});
 
 // Render's branch reads (w2/m863): a repository bex cannot read unless a test
 // answers otherwise.
@@ -2672,6 +2682,188 @@ describe("NewServicePage Branch check (w2/m863)", () => {
       expect(screen.getByLabelText(/^Branch/)).toHaveValue("feature"),
     );
     expect(screen.getByLabelText(/^Root Directory/)).toHaveValue("x/web");
+  });
+});
+
+// w3-routine/m835: only a picked GitHub repository's runtime was read, so a
+// Python repository's URL deployed with Node's commands.
+describe("NewServicePage runtime of the repository", () => {
+  const FLASK = "https://github.com/render-examples/flask-hello-world";
+  const OTHER = "https://github.com/render-examples/go-gin";
+  const NODE = ["Node", "npm install", "npm start"];
+  const PYTHON = [
+    "Python 3",
+    "pip install -r requirements.txt",
+    "gunicorn app:app",
+  ];
+  beforeEach(() => {
+    workspaceState.currentWorkspaceId = "tea-1";
+  });
+  afterEach(() => {
+    workspaceState.currentWorkspaceId = null;
+    client.setLink(ApolloLink.empty());
+  });
+
+  const values = () => [
+    screen.getByRole("combobox", { name: /Runtime/i }).textContent,
+    ...[/^Build Command/, /^Start Command/].map(
+      (label) => screen.getByLabelText<HTMLInputElement>(label).value,
+    ),
+  ];
+  /** Opens the page on its Public Git URL tab. */
+  async function publicTab(type: ServiceType = "web_service") {
+    const user = userEvent.setup();
+    renderPage(`/?type=${type}`);
+    await user.click(
+      await screen.findByRole("tab", { name: /Public Git URL/i }),
+    );
+    const url = screen.getByPlaceholderText("https://github.com/you/your-repo");
+    return {
+      user,
+      paste: async (value: string) => {
+        await user.clear(url);
+        await user.click(url);
+        await user.paste(value);
+      },
+    };
+  }
+
+  it("turns the form to a public repository's own, asked for once its URL has settled", async () => {
+    const asked = holdRepoRuntimes(client);
+    const { user, paste } = await publicTab();
+    await paste("https://github.com/render-examples");
+    await user.keyboard("/flask-hello-world");
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toMatchObject({
+      repo: FLASK,
+      branch: null,
+      rootDir: null,
+    });
+    expect(values()).toEqual(NODE);
+
+    act(() => asked[0].answer("python"));
+    await waitFor(() => expect(values()).toEqual(PYTHON));
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          repo: FLASK,
+          runtime: "python",
+          buildCommand: PYTHON[1],
+          startCommand: PYTHON[2],
+        }),
+      ),
+    );
+    expect(asked).toHaveLength(1);
+  });
+
+  it("gives a slow answer to no other repository, and each one its own", async () => {
+    const asked = holdRepoRuntimes(client);
+    const { paste } = await publicTab();
+    await paste(FLASK);
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await paste(OTHER);
+    act(() => asked[0].answer("python"));
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(values()).toEqual(NODE);
+    act(() => asked[1].answer("go"));
+    await waitFor(() =>
+      expect(values()).toEqual(["Go", "go build -o app .", "./app"]),
+    );
+
+    await paste(FLASK);
+    expect(values()).toEqual(NODE);
+    await waitFor(() => expect(asked).toHaveLength(3));
+    act(() => asked[2].answer("python"));
+    await waitFor(() => expect(values()).toEqual(PYTHON));
+  });
+
+  it("keeps what was set before the answer, and shows it again after another repository's", async () => {
+    const asked = holdRepoRuntimes(client, { [OTHER]: "go" });
+    const { user, paste } = await publicTab();
+    await paste(FLASK);
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await user.type(screen.getByLabelText(/^Start Command/), " -- --port 80");
+    const own = ["Node", "npm install", "npm start -- --port 80"];
+    await act(async () => asked[0].answer("python"));
+    expect(values()).toEqual(own);
+
+    await paste(OTHER);
+    await waitFor(() => expect(values()[0]).toBe("Go"));
+    await paste(FLASK);
+    expect(values()).toEqual(own);
+  });
+
+  it.each(["answer", "fail"] as const)(
+    "stays as it is, with nothing shown, when the repository cannot be read (%s)",
+    async (how) => {
+      const asked = holdRepoRuntimes(client);
+      const { paste } = await publicTab();
+      await paste(FLASK);
+      await waitFor(() => expect(asked).toHaveLength(1));
+      await act(async () => asked[0][how](null));
+      expect(values()).toEqual(NODE);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("reads a pasted link at its branch and folder, once the form has them", async () => {
+    let branchRead: (branch: string) => void = () => {};
+    refBranch.mockReturnValueOnce(
+      new Promise((resolve) => {
+        branchRead = resolve;
+      }),
+    );
+    const asked = holdRepoRuntimes(client);
+    const { user, paste } = await publicTab();
+    await paste(`${OTHER}/tree/feature/x/services/api`);
+    await user.tab();
+    // Longer than a typed URL takes to settle: the link is still being read.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(asked).toHaveLength(0);
+
+    await act(async () => branchRead("feature/x"));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toMatchObject({
+      repo: OTHER,
+      branch: "feature/x",
+      rootDir: "services/api",
+    });
+    act(() => asked[0].answer("docker"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: /Runtime/i }),
+      ).toHaveTextContent("Docker"),
+    );
+  });
+
+  it("asks at once for a picked repository, and again for another Root Directory", async () => {
+    const asked = holdRepoRuntimes(client);
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    expect(asked).toMatchObject([
+      { repo: REPO.cloneUrl, branch: "main", rootDir: null },
+    ]);
+    act(() => asked[0].answer("go"));
+    await waitFor(() => expect(values()[0]).toBe("Go"));
+
+    await user.type(screen.getByLabelText(/^Root Directory/), "api");
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1]).toMatchObject({ repo: REPO.cloneUrl, rootDir: "api" });
+    act(() => asked[1].answer("python"));
+    await waitFor(() => expect(values()).toEqual(PYTHON));
+  });
+
+  it("asks for no static site's, and for the same repository's once it is a web service", async () => {
+    const asked = holdRepoRuntimes(client, { [REPO.cloneUrl]: "go" });
+    const user = userEvent.setup();
+    const { router } = renderPage("/?type=static_site");
+    await pickRepo(user);
+    await screen.findByLabelText(/^Publish Directory/);
+    expect(asked).toHaveLength(0);
+    await chooseType(router, "web_service");
+    await waitFor(() => expect(values()[0]).toBe("Go"));
   });
 });
 

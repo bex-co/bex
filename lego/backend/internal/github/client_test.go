@@ -609,6 +609,24 @@ func TestListRepoTreeFetchesNestedDirectoryAtRef(t *testing.T) {
 	}
 }
 
+// GitHub reads the default branch when the request names no ref.
+func TestListRepoTreeWithoutARefNamesNone(t *testing.T) {
+	keyPEM, _ := testKeyPEM(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.String(); got != "/repos/acme/mono/contents" {
+			t.Errorf("request = %s, want no ref", got)
+		}
+		fmt.Fprint(w, `[]`)
+	}))
+	defer server.Close()
+
+	client, _ := NewClient(Config{AppID: "1", PrivateKey: keyPEM, Slug: "bex"})
+	client.baseURL = server.URL
+	if _, err := client.ListRepoTree(context.Background(), "ghs-tree", "acme", "mono", "", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestVerifyInstallationAdminRequiresExplicitOrganizationAdmin(t *testing.T) {
 	for _, tc := range []struct {
 		name, state, role string

@@ -26,4 +26,6 @@ bex follows the same semantic lifecycle: repository selection produces a suggest
 
 Because Render's multi-manifest ranking remains server-side and unpublished, bex uses a deterministic conservative rule: `Dockerfile` wins; exactly one native runtime wins; conflicting native runtimes return no suggestion. Python's `requirements.txt` and `pyproject.toml` count as two signals for the same runtime, not a conflict. Returning no suggestion preserves manual selection and does not block creation.
 
+Since w3-routine/m835 (2026-12-31) both create forms ask, on both of their repository tabs, and a public repository no connection covers has an answer as well. bex reads it without the GitHub App: a HEAD for each manifest on GitHub's raw CDN, all at once within the probe's five seconds, on the branch given or on the one the Git advertisement names. The conservative rule is the same. One read without an answer makes the whole result unknown, since the missing manifest could be the one that decides.
+
 The operation remains dashboard-only GraphQL. Render's corresponding operation is private dashboard GraphQL, and its public REST API and MCP server do not publish a runtime-inference contract. Adding public REST or MCP adapters would invent a surface rather than close a Render parity gap.

@@ -278,7 +278,11 @@ export function ServiceSourcePicker({
    */
   currentRepo?: string | null;
   gitUrl: string;
-  onGitUrlChange: (url: string) => void;
+  /**
+   * `linkReading`: the field held a link to a branch or folder, which is still
+   * being read. It ends as `onGitHubPage` gets them, or with another URL.
+   */
+  onGitUrlChange: (url: string, linkReading: boolean) => void;
   /**
    * A pasted GitHub folder page leaves its repository in the field and hands
    * its branch and folder here when the field loses focus, and a file page is
@@ -695,19 +699,20 @@ export function ServiceSourcePicker({
               value={gitUrl}
               onChange={(e) => {
                 pageReadRef.current = null;
-                onGitUrlChange(e.target.value);
+                onGitUrlChange(e.target.value, false);
               }}
               onBlur={() => {
                 const fill = onGitHubPage;
                 const page = fill && parseGitHubPage(gitUrl);
                 if (!fill || !page || page.file) return;
                 pageReadRef.current = page;
-                onGitUrlChange(page.repo);
+                onGitUrlChange(page.repo, true);
                 const ref = page.rootDir
                   ? `${page.branch}/${page.rootDir}`
                   : page.branch;
                 void refBranch(page.repo, ref).then((branch) => {
                   if (pageReadRef.current !== page) return;
+                  onGitUrlChange(page.repo, false);
                   fill(
                     branch === null
                       ? page

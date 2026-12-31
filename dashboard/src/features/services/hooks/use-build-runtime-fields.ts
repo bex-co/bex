@@ -1,8 +1,11 @@
-import { useCallback } from "react";
+import { useEffect } from "react";
+import { isValidGitUrl, parseGitHubPage } from "@/common/lib/utils/git-url";
 import {
   useRepoField,
   type FormSource,
 } from "@/features/services/hooks/use-repo-field";
+import { useRepoRuntimeDetection } from "@/features/services/hooks/use-repo-runtime-detection";
+import { repoSlug } from "@/features/services/lib/repo";
 import {
   RUNTIME_COMMANDS,
   type GitRuntime,
@@ -29,32 +32,84 @@ function buildFieldsFor(runtime: GitRuntime): BuildFields {
 
 const START = buildFieldsFor("node");
 
+/** `fields` on another runtime, as Render's forms switch it: with that
+ *  runtime's commands, but for one the customer typed. A Dockerfile build and a
+ *  native one share neither a start command, which Docker's own is, nor a
+ *  Dockerfile path: a value left behind would still be submitted. */
+function onRuntime(fields: BuildFields, runtime: GitRuntime): BuildFields {
+  const old = buildFieldsFor(fields.runtime);
+  const next = buildFieldsFor(runtime);
+  const sameKind = (fields.runtime === "docker") === (runtime === "docker");
+  if (fields.buildCommand !== old.buildCommand) {
+    next.buildCommand = fields.buildCommand;
+  }
+  if (sameKind && fields.startCommand !== old.startCommand) {
+    next.startCommand = fields.startCommand;
+  }
+  return next;
+}
+
+/** The repository whose runtime a form can ask for: one picked on the GitHub
+ *  tab, or a whole Public Git URL. A link to a branch or folder is one once the
+ *  form has read which it names. */
+function repoToRead({
+  tab,
+  selectedRepo,
+  gitUrl,
+  linkReading,
+}: FormSource): string {
+  if (tab === "github") return selectedRepo?.cloneUrl ?? "";
+  const url = gitUrl.trim();
+  const whole =
+    isValidGitUrl(url) &&
+    repoSlug(url)?.includes("/") &&
+    parseGitHubPage(url) === null;
+  return tab === "git" && whole && !linkReading ? url : "";
+}
+
 /**
- * The four coupled build fields on the create-service form, kept with their
- * repository, and the one rule that binds them.
+ * The coupled build fields of a create form, kept with their repository.
  *
- * Changing the runtime rewrites its siblings in the same commit: a Dockerfile
- * build has no build/start command, and a native runtime has no Dockerfile
- * path. The reset is the whole point — a value left behind from the previous
- * runtime is still submitted, which is how a stale dockerfilePath used to reach
- * the API after switching back to a native runtime. A detected runtime can
- * initialize these fields only until the user edits any of them; later probe
- * results must preserve that explicit configuration.
+ * They start on the runtime its branch and folder are read to have, with that
+ * runtime's commands, until the customer sets any of them: a later answer
+ * preserves that explicit configuration. Choosing a runtime rewrites its
+ * siblings in the same commit (`onRuntime`).
  */
-export function useBuildRuntimeFields(source: FormSource) {
+export function useBuildRuntimeFields(
+  source: FormSource,
+  {
+    branch,
+    rootDir,
+    hasRuntime = true,
+  }: {
+    branch: string;
+    rootDir: string;
+    /** A static site has none to read. */
+    hasRuntime?: boolean;
+  },
+) {
   const { value, update, fill } = useRepoField(source, { start: START });
 
-  /** The runtime a picked GitHub repository was read to have. */
-  const fillRuntime = useCallback(
-    (repo: string, runtime: GitRuntime) =>
-      fill(repo, buildFieldsFor(runtime), "github"),
-    [fill],
-  );
+  const { tab, selectedRepo } = source;
+  const gitTab = tab === "github" ? "github" : "git";
+  const repo = hasRuntime ? repoToRead(source) : "";
+  const detected = useRepoRuntimeDetection({
+    repo,
+    branch,
+    rootDir,
+    picked:
+      gitTab === "github" &&
+      branch === selectedRepo?.defaultBranch &&
+      rootDir === "",
+  });
+  useEffect(() => {
+    if (repo && detected) fill(repo, buildFieldsFor(detected), gitTab);
+  }, [repo, detected, gitTab, fill]);
 
   return {
     ...value,
-    fillRuntime,
-    setRuntime: (runtime: GitRuntime) => update(() => buildFieldsFor(runtime)),
+    setRuntime: (runtime: GitRuntime) =>
+      update((fields) => onRuntime(fields, runtime)),
     setBuildCommand: (buildCommand: string) =>
       update((fields) => ({ ...fields, buildCommand })),
     setStartCommand: (startCommand: string) =>

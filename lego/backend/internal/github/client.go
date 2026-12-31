@@ -1233,15 +1233,17 @@ func (c *Client) ListBranches(ctx context.Context, installationID int64, owner, 
 // unbounded body. A missing path remains an *APIError{Status: 404}; the service
 // converts it (and other probe failures) to its typed unknown outcome.
 func (c *Client) ListRepoTree(ctx context.Context, token, owner, repo, path, ref string) ([]RepoTreeEntry, error) {
-	contentsPath := c.baseURL + "/repos/" + neturl.PathEscape(owner) + "/" + neturl.PathEscape(repo) + "/contents"
+	contentsURL := c.baseURL + "/repos/" + neturl.PathEscape(owner) + "/" + neturl.PathEscape(repo) + "/contents"
 	if path != "" {
 		parts := strings.Split(path, "/")
 		for i := range parts {
 			parts[i] = neturl.PathEscape(parts[i])
 		}
-		contentsPath += "/" + strings.Join(parts, "/")
+		contentsURL += "/" + strings.Join(parts, "/")
 	}
-	contentsURL := contentsPath + "?ref=" + neturl.QueryEscape(ref)
+	if ref != "" {
+		contentsURL += "?ref=" + neturl.QueryEscape(ref)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, contentsURL, nil)
 	if err != nil {
 		return nil, err

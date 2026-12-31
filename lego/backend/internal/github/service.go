@@ -1080,9 +1080,11 @@ func (s *Service) ListBranches(ctx context.Context, ownerID, repoURL string) ([]
 }
 
 // RepoTreeProbe is the typed result of the best-effort repository listing used
-// by runtime detection. Unknown is deliberately data, not an error: a missing
-// directory, empty repository, rate limit, or GitHub outage must leave the
-// create wizard on its existing manual runtime selection path.
+// by runtime detection: every file of the directory in a connected repository,
+// and of a public one no connection covers only the runtime manifests, the
+// names bex asks about (publicRepoManifests). Unknown is deliberately data, not
+// an error: a missing directory, empty repository, rate limit, or GitHub outage
+// must leave the create wizard on its existing manual runtime selection path.
 type RepoTreeProbe struct {
 	Entries []RepoTreeEntry
 	Unknown bool
@@ -1092,7 +1094,7 @@ type repoTreeTarget struct {
 	workspaceID string
 	owner       string
 	repo        string
-	branch      string
+	branch      string // "" is the repository's default branch
 	rootDir     string
 }
 
@@ -1101,16 +1103,13 @@ func (t repoTreeTarget) cacheKey() string {
 }
 
 func (s *Service) repoTreeTarget(ctx context.Context, repoURL, branch, rootDir string) (repoTreeTarget, bool, error) {
-	if !s.configured() {
-		return repoTreeTarget{}, false, nil
-	}
 	rootDir = store.NormalizeRootDir(strings.TrimSpace(rootDir))
 	if problem := store.RootDirProblem(rootDir); problem != "" {
 		return repoTreeTarget{}, false, fmt.Errorf("%w: rootDir %s", core.ErrBadRequest, problem)
 	}
 	owner, repo, ok := githubOwnerRepo(repoURL)
 	branch = strings.TrimSpace(branch)
-	if !ok || branch == "" {
+	if !ok || (branch != "" && !core.ValidGitRefName(branch)) {
 		return repoTreeTarget{}, false, nil
 	}
 	return repoTreeTarget{
@@ -1122,10 +1121,13 @@ func (s *Service) repoTreeTarget(ctx context.Context, repoURL, branch, rootDir s
 	}, true, nil
 }
 
-// ProbeRepoTree returns the immediate files at rootDir on branch for a repo in
-// ownerID's connected GitHub installation. Developer and up, like ListRepos
-// and ListBranches. Expected probe failures collapse to Unknown so transport
-// adapters never need to understand GitHub's rate-limit or contents dialect.
+// ProbeRepoTree returns the immediate files at rootDir on branch ("" for the
+// default one) of a github.com repository: through ownerID's connection for its
+// account, else as anyone reads a public one (RepoTreeProbe). Developer and up,
+// like ListRepos and ListBranches. Expected probe failures collapse to Unknown
+// so transport adapters never need to understand GitHub's rate-limit or
+// contents dialect, and a private repository no connection covers answers as a
+// missing one does.
 func (s *Service) ProbeRepoTree(ctx context.Context, ownerID, repoURL, branch, rootDir string) (RepoTreeProbe, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if err := s.Authorize(ctx, repoReadRelation); err != nil {
@@ -1144,21 +1146,49 @@ func (s *Service) ProbeRepoTree(ctx context.Context, ownerID, repoURL, branch, r
 func (s *Service) probeRepoTree(ctx context.Context, target repoTreeTarget) (RepoTreeProbe, error) {
 	ctx, cancel := context.WithTimeout(ctx, repoTreeProbeTimeout)
 	defer cancel()
-	row, err := s.Store.GetGitConnectionByOwner(ctx, target.workspaceID, target.owner)
-	if errors.Is(err, store.ErrNotFound) {
-		return RepoTreeProbe{Unknown: true}, nil
+	if s.configured() {
+		row, err := s.Store.GetGitConnectionByOwner(ctx, target.workspaceID, target.owner)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return RepoTreeProbe{}, err
+		}
+		if err == nil {
+			entries, err := s.connectedRepoTree(ctx, row.InstallationID, target)
+			if err == nil {
+				return probeOfFiles(entries), nil
+			}
+			if !repoReadRefused(err) {
+				return RepoTreeProbe{Unknown: true}, nil
+			}
+		}
 	}
+	return probeOfFiles(s.publicRepoManifests(ctx, target)), nil
+}
+
+func (s *Service) connectedRepoTree(ctx context.Context, installationID int64, target repoTreeTarget) ([]RepoTreeEntry, error) {
+	tok, err := s.GitHub.MintInstallationToken(ctx, installationID)
 	if err != nil {
-		return RepoTreeProbe{}, err
+		return nil, err
 	}
-	tok, err := s.GitHub.MintInstallationToken(ctx, row.InstallationID)
-	if err != nil {
-		return RepoTreeProbe{Unknown: true}, nil
+	return s.GitHub.ListRepoTree(ctx, tok.Token, target.owner, target.repo, target.rootDir, target.branch)
+}
+
+// repoReadRefused reports whether err is GitHub's answer that an installation
+// cannot read a repository: its grant leaves it out, or the installation is
+// gone. The repository may still be public. A rate limit or an outage says
+// nothing about it.
+func repoReadRefused(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.RateLimited {
+		return false
 	}
-	entries, err := s.GitHub.ListRepoTree(ctx, tok.Token, target.owner, target.repo, target.rootDir, target.branch)
-	if err != nil {
-		return RepoTreeProbe{Unknown: true}, nil
+	switch apiErr.Status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return true
 	}
+	return false
+}
+
+func probeOfFiles(entries []RepoTreeEntry) RepoTreeProbe {
 	files := make([]RepoTreeEntry, 0, len(entries))
 	for _, entry := range entries {
 		if entry.Type == "file" && entry.Name != "" {
@@ -1166,9 +1196,9 @@ func (s *Service) probeRepoTree(ctx context.Context, target repoTreeTarget) (Rep
 		}
 	}
 	if len(files) == 0 {
-		return RepoTreeProbe{Unknown: true}, nil
+		return RepoTreeProbe{Unknown: true}
 	}
-	return RepoTreeProbe{Entries: files}, nil
+	return RepoTreeProbe{Entries: files}
 }
 
 // githubOwnerRepo extracts owner + repo when repoURL is a real github.com origin.
@@ -2071,15 +2101,18 @@ func (s *Service) fetchBlueprintFileAtCommit(ctx context.Context, workspaceID, r
 	return fc.Contents, nil
 }
 
-// rawContentBaseURL serves a public repo's files by commit.
+// rawContentBaseURL serves a public repo's files by commit or ref.
 const rawContentBaseURL = "https://raw.githubusercontent.com"
+
+func rawContentURL(owner, repo, ref, filePath string) string {
+	return rawContentBaseURL + "/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/" + escapeRepoPath(ref) + "/" + escapeRepoPath(filePath)
+}
 
 // readPublicRawFile reads one file of a public repo at a commit from GitHub's
 // raw CDN, through the anonymous SSRF-guarded client, with the blueprint size
 // limit. A 404 answers as the contents API's not-found does.
 func (s *Service) readPublicRawFile(ctx context.Context, owner, repo, commitSHA, filePath string) (string, error) {
-	target := rawContentBaseURL + "/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/" + commitSHA + "/" + escapeRepoPath(filePath)
-	status, body, err := getRawBlueprintFile(ctx, s.anonymousGitClient(publicGitRedirect), target)
+	status, body, err := getRawBlueprintFile(ctx, s.anonymousGitClient(publicGitRedirect), rawContentURL(owner, repo, commitSHA, filePath))
 	switch {
 	case err != nil:
 		return "", fmt.Errorf("github: raw file: %w", err)

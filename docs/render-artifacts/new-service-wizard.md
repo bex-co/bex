@@ -32,9 +32,9 @@ If GitHub is not connected, Render shows a "Connect GitHub" button inline; once 
 | **Region** | Dropdown of Render's hosting regions (Oregon, Frankfurt, etc.) |
 | **Branch** | Auto-filled from repo's default branch |
 | **Root directory** | Empty (repo root) |
-| **Runtime** | Auto-detected (Node, Python, Go, Docker, etc.) |
-| **Build command** | Auto-detected or empty |
-| **Start command** | Auto-detected or empty |
+| **Runtime** | The repository's ([§ below](#what-the-forms-take-from-the-repository-read-2026-12-31-w3-routinem835)) |
+| **Build command** | The repository's, or its runtime's sample |
+| **Start command** | The repository's, or its runtime's sample |
 | **Instance type** | Radio-group card grid: Free → Starter → Standard → Pro → … |
 | **Auto-deploy** | Toggle: on by default |
 | **Env vars** | Key/value table inline (add row button) |
@@ -64,6 +64,22 @@ Single "Create Web Service" button at the bottom. On success, Render redirects t
 | Runtime / Build / Start | ✅ Render-native runtime selector plus editable Build Command and Start Command; Docker uses its repository Dockerfile |
 | Deploy button | ✅ `createService` mutation → redirect to `/services/$serviceId` |
 
+## What the forms take from the repository (read 2026-12-31, w3-routine/m835)
+
+Read in Render's public bundle, in the chunks the next section names, not seen signed in. One handler serves the list of connected repositories and the field for a public repository's URL, so both start the form the same way. bex's two forms share one hook for it (`dashboard/src/features/services/hooks/use-build-runtime-fields.ts`).
+
+|  | Render | bex |
+| --- | --- | --- |
+| Starts on | the suggestion's language (`repoSuggestion.primarySuggestion`), else the repository's languages (`repoSuggestion.languages`), else the first in the list | the runtime its manifests name ([runtime-inference.md](runtime-inference.md)), else Node |
+| Commands | the suggestion's, else the language's sample | the runtime's own |
+| New Build Source's Build Command | filled in and required | filled in; empty runs none |
+| Read again | New Service: on leaving Root Directory, for its folder and the branch. New Build Source: never | both forms: when the branch or Root Directory has settled |
+| Left alone | a later suggestion changes nothing once the customer set the language, a command or the publish path | the same, with Dockerfile Path |
+| Another language by hand | brings its sample commands, except for a command the customer typed | the same, but no Start Command crosses between a native runtime and Docker, whose field is the Docker Command |
+| Repositories | GitHub, GitLab and Bitbucket, connected or public | GitHub, connected or public ([w3-routine/358](../../.pm/w3-routine/358.md)) |
+
+A URL is typed into bex's page rather than confirmed with **Connect**, so bex asks once it has settled, and about a pasted link to a branch or folder only when it has read which part names the branch. The question is GraphQL only: in Render's REST API and MCP server the caller names the runtime.
+
 ## Another source starts the form afresh (read 2026-12-30, w3-routine/332)
 
 Render's public bundle gives both create forms a React key made of the source, so choosing another one mounts a new form and drops everything set on the last, Name, Compute, environment variables and Advanced included. Each field then starts on the new source's suggestion or on its default. Only the Project and Environment the page's address names stay.
@@ -76,6 +92,7 @@ Render's public bundle gives both create forms a React key made of the source, s
 bex's forms follow the repository the same way (`dashboard/src/features/services/hooks/use-repo-field.ts`), and the Build Source and the image since w3-routine/334. A URL or an image is typed into the page rather than confirmed with Render's **Connect**, so some changes that mount a new form on Render keep what was set on bex:
 
 - another spelling of the same URL or image, one half typed, and a change of tab;
+- the Runtime, the commands and the other fields set for a Public Git URL, while another one is typed, until a repository is picked from the list;
 - another tag or digest of the same image, though Render's key holds the whole image URL;
 - an image that could not be deployed, for the one that corrects it, on the service forms. Render opens its form only on an image that can be deployed. New Build Source does not check its image, so there any other name is another image.
 

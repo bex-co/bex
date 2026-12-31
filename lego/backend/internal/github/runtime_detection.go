@@ -18,7 +18,13 @@ package github
 
 import (
 	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"path"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -41,6 +47,10 @@ const dockerManifest = "Dockerfile"
 // milestone's conservative fallback is therefore Dockerfile-first, with native
 // manifests in one tier. If more than one native runtime appears, returning
 // unknown is safer than silently choosing an undocumented language precedence.
+//
+// Render reads more: its repoSuggestion falls back to the repository's
+// languages (repoSuggestion.languages), and it reads GitLab and Bitbucket too.
+// Both are unknown here.
 var nativeRuntimeManifests = []runtimeManifest{
 	{name: "go.mod", runtime: "go"},
 	{name: "package.json", runtime: "node"},
@@ -81,6 +91,68 @@ func DetectRuntime(entries []RepoTreeEntry) RuntimeDetection {
 	return detection
 }
 
+// publicRepoManifests answers which runtime manifests a public github.com
+// repository has in target's folder, as anyone reads it: one HEAD each on
+// GitHub's raw CDN, all at once, after the Git advertisement when target names
+// no branch. Neither spends api.github.com's anonymous 60 req/h/IP, which every
+// workspace shares (w6/185).
+//
+// It answers none unless every read was an answer: a manifest the CDN did not
+// speak for (a timeout, a 429) could be the one that decides the runtime. A
+// private repository and a missing one have none alike.
+func (s *Service) publicRepoManifests(ctx context.Context, target repoTreeTarget) []RepoTreeEntry {
+	branch := target.branch
+	if branch == "" {
+		branch = s.readPublicGitHead(ctx, githubPublicAdvertisementURL(target.owner, target.repo)).branch
+		if !core.ValidGitRefName(branch) {
+			return nil
+		}
+	}
+	entries := make([]RepoTreeEntry, 1+len(nativeRuntimeManifests))
+	entries[0].Name = dockerManifest
+	for i, manifest := range nativeRuntimeManifests {
+		entries[1+i].Name = manifest.name
+	}
+	client := s.anonymousGitClient(publicGitRedirect)
+	group, ctx := errgroup.WithContext(ctx)
+	for i := range entries {
+		group.Go(func() error {
+			file := rawContentURL(target.owner, target.repo, "refs/heads/"+branch, path.Join(target.rootDir, entries[i].Name))
+			found, err := publicFileExists(ctx, client, file)
+			if found {
+				entries[i].Type = "file"
+			}
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		log.Printf("github: runtime manifests of public %s/%s had no answer: %v", target.owner, target.repo, err)
+		return nil
+	}
+	return entries
+}
+
+// publicFileExists asks for a file's headers alone. Any answer but the file or
+// a 404 is an error: it says nothing about the file.
+func publicFileExists(ctx context.Context, client *http.Client, file string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, file, nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	_ = resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return true, nil
+	case http.StatusNotFound:
+		return false, nil
+	}
+	return false, fmt.Errorf("status %d", resp.StatusCode)
+}
+
 func (s *Service) runtimeDetectionMemo() *core.TTLCache[RuntimeDetection] {
 	s.runtimeDetectionOnce.Do(func() {
 		s.runtimeDetectionCache = core.NewTTLCache[RuntimeDetection]()
@@ -89,8 +161,9 @@ func (s *Service) runtimeDetectionMemo() *core.TTLCache[RuntimeDetection] {
 }
 
 // DetectRepoRuntime combines the authorized GitHub probe with the pure
-// heuristic. Probe failures and unrecognized trees intentionally return an
-// empty verdict without a transport error so the wizard remains manual.
+// heuristic, for a connected repository or a public one; an empty branch is
+// the default one. Probe failures and unrecognized trees intentionally return
+// an empty verdict without a transport error so the wizard remains manual.
 func (s *Service) DetectRepoRuntime(ctx context.Context, ownerID, repoURL, branch, rootDir string) (RuntimeDetection, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if err := s.Authorize(ctx, repoReadRelation); err != nil {

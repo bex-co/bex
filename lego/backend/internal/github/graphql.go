@@ -152,11 +152,12 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		// repoRuntimeDetection is dashboard-only repo introspection. Render has
 		// no public REST or MCP counterpart; expected GitHub failures resolve to
 		// nullable fields so service creation always retains its manual fallback.
+		// No branch is the repository's default one.
 		"repoRuntimeDetection": &graphql.Field{
 			Type: repoRuntimeDetectionGQLType,
 			Args: graphql.FieldConfigArgument{
 				"repo":    gqlutil.ReqArg(graphql.String),
-				"branch":  gqlutil.ReqArg(graphql.String),
+				"branch":  gqlutil.Arg(graphql.String),
 				"rootDir": gqlutil.Arg(graphql.String),
 				"ownerId": gqlutil.Arg(graphql.String),
 			},

@@ -61,6 +61,8 @@ function renderFields(initial: FormSource) {
     fields: () => result.current.value,
     set: (patch: Partial<Fields>) =>
       act(() => result.current.update((fields) => ({ ...fields, ...patch }))),
+    read: (url: string, command: string, tab?: "github" | "git") =>
+      act(() => result.current.fill(url, { command, keys: [] }, tab)),
     to: rerender,
   };
 }
@@ -102,6 +104,40 @@ describe("useRepoField", () => {
     expect(form.fields()).toEqual(START);
     form.to(git(`${URL}.git`));
     expect(form.fields()).toEqual({ command: "make", keys: ["A"] });
+  });
+
+  // w3-routine/m835: reading another repository's runtime dropped it.
+  it("keeps what was set for a repository while another one's is read, and each one's own", () => {
+    const form = renderFields(git(URL));
+    form.set({ command: "make" });
+    form.to(git(OTHER_URL));
+    form.read(OTHER_URL, "npm start");
+    expect(form.fields().command).toBe("npm start");
+
+    form.to(git(URL));
+    form.read(URL, "go run .");
+    expect(form.fields().command).toBe("make");
+    // Cleared, the URL still shows the one on it last.
+    form.to(git(""));
+    expect(form.fields().command).toBe("make");
+    form.to(git(OTHER_URL));
+    expect(form.fields().command).toBe("npm start");
+    form.read(OTHER_URL, "npm run dev");
+    expect(form.fields().command).toBe("npm run dev");
+  });
+
+  it("reads nothing over what was set before any source, on whichever tab", () => {
+    const form = renderFields(github());
+    form.set({ command: "make" });
+    form.to(git(URL));
+    form.read(URL, "npm start");
+    expect(form.fields().command).toBe("make");
+
+    const picked = renderFields(git(""));
+    picked.set({ command: "make" });
+    picked.to(github(OLD));
+    picked.read(OLD.cloneUrl, "npm start", "github");
+    expect(picked.fields().command).toBe("make");
   });
 
   it("gives what was set before any source to the first one, on whichever tab", () => {

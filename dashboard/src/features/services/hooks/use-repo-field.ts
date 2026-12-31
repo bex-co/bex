@@ -12,6 +12,9 @@ export interface FormSource {
   tab: SourceTab;
   selectedRepo: RepoView | null;
   gitUrl: string;
+  /** The URL was a link to a branch or folder, and which part of it names the
+   *  branch is still being read. */
+  linkReading?: boolean;
   image?: string;
   /** Whether the image's registry said that it can be deployed; left out by a
    *  form that does not ask. */
@@ -28,8 +31,9 @@ interface Draft<T> {
   typed: boolean;
 }
 
-/** One per tab: leaving a tab and coming back changes none. */
-type Drafts<T> = Partial<Record<SourceTab, Draft<T>>>;
+/** Each tab's own, one per source and the last set first: leaving a tab and
+ *  coming back changes none. */
+type Drafts<T> = Partial<Record<SourceTab, Draft<T>[]>>;
 
 const TABS: SourceTab[] = ["github", "git", "image", "build-source"];
 
@@ -70,11 +74,11 @@ function isFor({ origin }: Draft<unknown>, other: string): boolean {
   return origin === "" || origin === other || sameRepo(origin, other);
 }
 
-/** The tab whose draft `tab` uses: its own, or else one set on another tab
+/** The tab whose drafts `tab` uses: its own, or else one set on another tab
  *  before the form had a source, which the first one takes. */
 function holderOf(drafts: Drafts<unknown>, tab: SourceTab): SourceTab {
-  if (drafts[tab]) return tab;
-  return TABS.find((other) => drafts[other]?.origin === "") ?? tab;
+  if (drafts[tab]?.length) return tab;
+  return TABS.find((other) => drafts[other]?.[0]?.origin === "") ?? tab;
 }
 
 /** The draft a source shows. A URL or an image that names none, as one being
@@ -84,16 +88,71 @@ function shownDraft<T>(
   tab: SourceTab,
   origin: string,
 ): Draft<T> | undefined {
-  const draft = drafts[holderOf(drafts, tab)];
-  return draft && (origin === "" || isFor(draft, origin)) ? draft : undefined;
+  const held = drafts[holderOf(drafts, tab)];
+  return origin === "" ? held?.[0] : held?.find((d) => isFor(d, origin));
 }
 
+/** `draft` in place of `old`, beside the tab's other sources' own. */
 function withDraft<T>(
   drafts: Drafts<T>,
   tab: SourceTab,
+  old: Draft<T> | undefined,
   draft: Draft<T> | undefined,
 ): Drafts<T> {
-  return { ...drafts, [holderOf(drafts, tab)]: undefined, [tab]: draft };
+  const holder = holderOf(drafts, tab);
+  const others = (drafts[holder] ?? []).filter((d) => d !== old);
+  return {
+    ...drafts,
+    [holder]: undefined,
+    [tab]: draft ? [draft, ...others] : others,
+  };
+}
+
+/** The drafts once the form is on `source`: the same ones when it moves none. */
+function draftsOn<T>(
+  drafts: Drafts<T>,
+  source: FormSource,
+  namedByLink: boolean,
+): Drafts<T> {
+  const { tab } = source;
+  const origin = originOf(source);
+  const holder = holderOf(drafts, tab);
+  const held = drafts[holder]?.[0];
+  if (!held) return drafts;
+
+  const picked = tab === "github" || tab === "build-source";
+  const deployable = tab === "image" && source.imageDeployable;
+  if (
+    origin !== "" &&
+    held.origin !== origin &&
+    (picked || (held.origin === "" && deployable))
+  ) {
+    // The first source takes what was set before it. Picking another from a
+    // list then drops the last one's value for good, and typing one only hides
+    // it: ".git" passes through other repositories' names.
+    return {
+      ...drafts,
+      [holder]: undefined,
+      [tab]: held.origin === "" ? [{ ...held, origin }] : undefined,
+    };
+  }
+
+  // A link to a branch or folder starts its own repository afresh as well: the
+  // key of Render's forms holds the link's branch too.
+  const link = linkedRepo(source);
+  const relinked =
+    link === ""
+      ? undefined
+      : drafts[holder]?.find((d) =>
+          d.origin === "" ? namedByLink : sameRepo(d.origin, link),
+        );
+  if (relinked) return withDraft(drafts, tab, relinked, undefined);
+
+  // The one shown last is the one a cleared URL still shows.
+  const shown = shownDraft(drafts, tab, origin);
+  return shown && shown !== held
+    ? withDraft(drafts, tab, shown, shown)
+    : drafts;
 }
 
 /**
@@ -127,38 +186,13 @@ export function useRepoField<T>(
   const [drafts, setDrafts] = useState<Drafts<T>>(() =>
     linked === undefined
       ? {}
-      : { git: { origin: source.gitUrl, value: linked, typed: false } },
+      : { git: [{ origin: source.gitUrl, value: linked, typed: false }] },
   );
 
   // Adjusted during render (React's "storing information from previous
   // renders"), so no commit shows one source's value on another.
-  const holder = holderOf(drafts, tab);
-  const held = drafts[holder];
-  const link = linkedRepo(source);
-  // A link to a branch or folder starts its own repository afresh as well: the
-  // key of Render's forms holds the link's branch too.
-  const relinked =
-    held !== undefined &&
-    link !== "" &&
-    (held.origin === "" ? namedByLink : sameRepo(held.origin, link));
-  const picked = tab === "github" || tab === "build-source";
-  if (
-    held &&
-    origin !== "" &&
-    held.origin !== origin &&
-    (picked || (held.origin === "" && imageDeployable))
-  ) {
-    // The first source takes what was set before it. Picking another from a
-    // list then drops the last one's value for good, and typing one only hides
-    // it: ".git" passes through other repositories' names.
-    setDrafts({
-      ...drafts,
-      [holder]: undefined,
-      [tab]: held.origin === "" ? { ...held, origin } : undefined,
-    });
-  } else if (relinked) {
-    setDrafts({ ...drafts, [holder]: undefined });
-  }
+  const adjusted = draftsOn(drafts, source, namedByLink);
+  if (adjusted !== drafts) setDrafts(adjusted);
 
   /** The customer changed the field, to nothing included. */
   const update = useCallback(
@@ -173,6 +207,7 @@ export function useRepoField<T>(
         return withDraft(
           current,
           tab,
+          draft,
           owner === "" && value === start
             ? undefined
             : { origin: owner, value, typed: true },
@@ -182,14 +217,15 @@ export function useRepoField<T>(
     [tab, origin, imageDeployable, start],
   );
 
-  /** The form read a value for a repository of one of the Git tabs. */
+  /** The form read a value for a repository of one of the Git tabs. What the
+   *  customer set stays, for this repository and for any other. */
   const fill = useCallback(
     (readRepo: string, value: T, gitTab: "github" | "git" = "git") => {
       setDrafts((current) => {
-        const own = current[gitTab];
-        return own?.typed && isFor(own, readRepo)
+        const own = shownDraft(current, gitTab, readRepo);
+        return own?.typed
           ? current
-          : withDraft(current, gitTab, {
+          : withDraft(current, gitTab, own, {
               origin: readRepo,
               value,
               typed: false,

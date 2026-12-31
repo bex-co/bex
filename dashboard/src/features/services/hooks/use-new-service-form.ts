@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useInstanceTypes } from "@/features/services/hooks/use-instance-types";
 import { offeredInstanceTypes } from "@/features/services/lib/instance-type";
 import { useBuildRuntimeFields } from "@/features/services/hooks/use-build-runtime-fields";
@@ -13,7 +13,6 @@ import {
 } from "@/features/services/hooks/use-repo-field";
 import { useServiceNameDraft } from "@/features/services/hooks/use-service-name-draft";
 import { useSourceBranchAndFolder } from "@/features/services/hooks/use-source-branch";
-import { useRepoRuntimeDetection } from "@/features/services/hooks/use-repo-runtime-detection";
 import type { SourceTab } from "@/features/services/components/service-source-picker";
 import {
   DEFAULT_SERVICE_TYPE,
@@ -126,10 +125,10 @@ export function useNewServiceForm(search: NewServiceSearch) {
     projectId: search.projectId ?? null,
     environmentId: search.environmentId ?? null,
   }));
-  const { tab, selectedRepo, gitUrl } = source;
+  const { tab, selectedRepo, gitUrl, linkReading } = source;
   // An image or a Build Source has no Branch, Root Directory or build of its
   // own to set, so it takes none that was set for a repository.
-  const repoSource: FormSource = { tab, selectedRepo, gitUrl };
+  const repoSource: FormSource = { tab, selectedRepo, gitUrl, linkReading };
   // Render's isDeployableImage (w1/m673): the image is read from its registry
   // as it is typed, and Deploy waits for a deployable answer.
   const imageCheck = useImageCheck({
@@ -153,8 +152,6 @@ export function useNewServiceForm(search: NewServiceSearch) {
       })),
     [update],
   );
-  const build = useBuildRuntimeFields(repoSource);
-
   const buildSourcesState = useBuildSources(
     source.serviceType !== "static_site" && tab === "build-source",
   );
@@ -173,18 +170,11 @@ export function useNewServiceForm(search: NewServiceSearch) {
 
   const { branch, setBranch, rootDir, setRootDir, fillFromPage } =
     useSourceBranchAndFolder(repoSource);
-
-  const pickedRepo = tab === "github" ? selectedRepo : null;
-  const detectedRuntime = useRepoRuntimeDetection({
-    repo: pickedRepo?.htmlUrl ?? null,
+  const build = useBuildRuntimeFields(repoSource, {
     branch,
     rootDir,
+    hasRuntime: source.serviceType !== "static_site",
   });
-  const pickedUrl = pickedRepo?.cloneUrl;
-  const { fillRuntime } = build;
-  useEffect(() => {
-    if (pickedUrl && detectedRuntime) fillRuntime(pickedUrl, detectedRuntime);
-  }, [pickedUrl, detectedRuntime, fillRuntime]);
 
   // Paid-only types (workers, private services, cron jobs; ADR030 §7) are not offered Free,
   // so the plan grid renders the filtered catalog, the default is its first

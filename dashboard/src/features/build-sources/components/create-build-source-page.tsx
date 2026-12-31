@@ -57,6 +57,7 @@ import {
 } from "@/features/services/components/service-source-picker";
 import { useRepoField } from "@/features/services/hooks/use-repo-field";
 import { useServices } from "@/features/services/hooks/use-services";
+import { useBuildRuntimeFields } from "@/features/services/hooks/use-build-runtime-fields";
 import { useSourceBranchAndFolder } from "@/features/services/hooks/use-source-branch";
 import { buildFilterPatternError } from "@/features/services/lib/build-settings-validation";
 import {
@@ -95,12 +96,19 @@ export interface CreateBuildSourcePageProps {
 type SourceFields = Pick<
   CreateBuildSourceFormState,
   "tab" | "selectedRepo" | "gitUrl" | "imageUrl" | "imageRegistryCredentialId"
->;
+> & { linkReading: boolean };
 
-/** The fields below it, without the two a link can name (useSourceBranchAndFolder). */
+/** The fields below it, without the two a link can name
+ *  (useSourceBranchAndFolder) and the runtime's own (useBuildRuntimeFields). */
 interface FormFields extends Omit<
   CreateBuildSourceFormState,
-  keyof SourceFields | "branch" | "rootDir" | "name"
+  | keyof SourceFields
+  | "branch"
+  | "rootDir"
+  | "name"
+  | "runtime"
+  | "buildCommand"
+  | "dockerfilePath"
 > {
   /** As typed; null while the form suggests one. */
   name: string | null;
@@ -110,6 +118,7 @@ const NO_SOURCE: SourceFields = {
   tab: "github",
   selectedRepo: null,
   gitUrl: "",
+  linkReading: false,
   imageUrl: "",
   imageRegistryCredentialId: "",
 };
@@ -118,9 +127,6 @@ function initialFormFields(initialProjectId?: string): FormFields {
   return {
     name: null,
     projectId: initialProjectId ?? null,
-    runtime: "node",
-    buildCommand: "",
-    dockerfilePath: "",
     dockerContext: "",
     gitRegistryCredentialId: "",
     buildFilterPaths: [],
@@ -180,9 +186,13 @@ export function CreateBuildSourcePage({
   );
   const { branch, setBranch, rootDir, setRootDir, fillFromPage } =
     useSourceBranchAndFolder(source);
+  const build = useBuildRuntimeFields(source, { branch, rootDir });
   const form: CreateBuildSourceFormState = {
     ...source,
     ...fields,
+    runtime: build.runtime,
+    buildCommand: build.buildCommand,
+    dockerfilePath: build.dockerfilePath,
     branch,
     rootDir,
     name: fields.name ?? suggestBuildSourceName(sourceName(source)),
@@ -454,7 +464,9 @@ export function CreateBuildSourcePage({
                     setEditingSource(false);
                   }}
                   gitUrl={form.gitUrl}
-                  onGitUrlChange={(gitUrl) => setSource({ gitUrl })}
+                  onGitUrlChange={(gitUrl, linkReading) =>
+                    setSource({ gitUrl, linkReading })
+                  }
                   onGitHubPage={fillFromPage}
                   image={{
                     value: form.imageUrl,
@@ -548,9 +560,7 @@ export function CreateBuildSourcePage({
                 label={t("buildSources.fieldRuntime")}
                 description={t("buildSources.fieldRuntimeDescription")}
                 value={form.runtime}
-                onValueChange={(value) =>
-                  patch({ runtime: value as GitRuntime })
-                }
+                onValueChange={(value) => build.setRuntime(value as GitRuntime)}
               >
                 {RUNTIME_DEFS.map(({ id, labelKey }) => (
                   <SelectItem key={id} value={id}>
@@ -580,7 +590,7 @@ export function CreateBuildSourcePage({
                   optional
                   command
                   value={form.buildCommand}
-                  onChange={(buildCommand) => patch({ buildCommand })}
+                  onChange={build.setBuildCommand}
                   placeholder={buildCommandPlaceholder}
                   description={t("services.createFieldBuildCommandDescription")}
                 />
@@ -592,7 +602,7 @@ export function CreateBuildSourcePage({
                     optional
                     mono
                     value={form.dockerfilePath}
-                    onChange={(dockerfilePath) => patch({ dockerfilePath })}
+                    onChange={build.setDockerfilePath}
                     placeholder="./Dockerfile"
                     description={t("services.dockerfilePathHint")}
                     error={
