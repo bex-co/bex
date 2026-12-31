@@ -48,6 +48,19 @@ while i < len(args):
         assert name is None, "multiple names are outside this fixture's scope"
         name = flag
         i += 1
+if kind == "deployment":
+    # Where the operator writes Key Value backups: the one read outside the
+    # supplied namespace, and of one variable's value.
+    assert (namespace, name) == ("bex-system", "bex-controller-manager"), "unexpected Deployment read"
+    settings = {"BEX_KV_BACKUP_DESTINATION": "s3://audit-backups", "BEX_KV_BACKUP_ENDPOINT": "https://s3.example.test"}
+    wanted = [key for key in settings
+              if output == 'jsonpath={.spec.template.spec.containers[*].env[?(@.name=="' + key + '")].value}']
+    assert len(wanted) == 1, "operator output must be one backup setting"
+    if os.environ["AUDIT_TEST_SCENARIO"] == "operator-error":
+        sys.exit(43)
+    if os.environ["AUDIT_TEST_SCENARIO"].startswith("operator-"):
+        print(settings[wanted[0]], end="")
+    sys.exit(0)
 assert namespace == "tea-audit", "the audit must use the supplied namespace"
 assert kind in {
     "keyvalues.app.bex.co", "pvc", "statefulset", "secret",
@@ -162,13 +175,21 @@ PY
 cat >"$tmp/bin/aws" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$*" != 's3 ls s3://audit-backups/red-audit/ --recursive --endpoint-url https://s3.example.test' ]]; then
-  echo 'HARNESS_ERROR: unexpected S3 operation' >>"$AUDIT_TEST_TRACE"
-  exit 91
-fi
+# Key Value backups are listed with their own reader key, a static site's
+# objects with the AWS_ pair.
+case "$* $AWS_ACCESS_KEY_ID/$AWS_SECRET_ACCESS_KEY" in
+  's3 ls s3://audit-backups/red-audit/ --recursive --endpoint-url https://s3.example.test fixture-reader-id/fixture-reader-key') ;;
+  's3 ls s3://audit-static/red-audit/ --recursive --endpoint-url https://s3.example.test fixture-other-id/fixture-other-key') ;;
+  *)
+    echo 'HARNESS_ERROR: unexpected S3 operation or key' >>"$AUDIT_TEST_TRACE"
+    exit 91
+    ;;
+esac
+# As the real CLI does: 1 for a prefix that holds nothing, 254 for a refusal.
 case "$AUDIT_TEST_SCENARIO" in
-  s3-error) exit 44 ;;
-  s3-orphan) echo '2026-10-02 00:00:00 100 dump.rdb' ;;
+  *s3-error) exit 254 ;;
+  *s3-orphan) echo '2026-10-02 00:00:00 100 dump.rdb' ;;
+  *) exit 1 ;;
 esac
 SH
 # OpenBao: a service that still holds a value, for the token it is sent on
@@ -196,6 +217,10 @@ run_case() {
   env -i PATH="$tmp/bin:$PATH" APPS_NS=tea-audit \
     AUDIT_TEST_SCENARIO="$scenario" AUDIT_TEST_TRACE="$tmp/trace" AUDIT_TEST_TARGET="$target" \
     BEX_KV_BACKUP_DESTINATION="$destination" BEX_KV_BACKUP_ENDPOINT="$endpoint" \
+    BEX_STATIC_S3_BUCKET=audit-static BEX_STATIC_S3_ENDPOINT=https://s3.example.test \
+    BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID=fixture-reader-id \
+    BEX_BACKUP_READER_KEYVALUE_SECRET_ACCESS_KEY=fixture-reader-key \
+    AWS_ACCESS_KEY_ID=fixture-other-id AWS_SECRET_ACCESS_KEY=fixture-other-key \
     BEX_OPENBAO_URL="$bao" BAO_TOKEN="${bao:+fixture-bao-token}" \
     bash "$tmp/repo/scripts/delete-audit.sh" "$target" red-audit \
     >"$tmp/output" 2>&1 || status=$?
@@ -221,6 +246,8 @@ requests = [json.loads(line) for line in open(sys.argv[1]) if not line.startswit
 assert requests, "audit made no metadata queries"
 for args in requests:
     assert args[0] == "get", "audit attempted a mutation"
+    if args[1:5] == ["deployment", "bex-controller-manager", "-n", "bex-system"]:
+        continue
     assert "-n" in args and args[args.index("-n") + 1] == "tea-audit", "wrong namespace"
     kind = args[1]
     output = args[args.index("-o") + 1]
@@ -266,12 +293,18 @@ run_case backup-error fail 'Cannot inspect jobs'
 run_case keyvalue-error fail ''
 run_case s3-absent pass 'no KeyValue backup objects' 1
 run_case s3-orphan fail '1 KeyValue backup object(s) remain' 1
-run_case s3-error fail '' 1
+run_case s3-error fail 'could not list s3://audit-backups/red-audit/' 1
+run_case operator-s3-absent pass 'no KeyValue backup objects'
+run_case operator-s3-orphan fail '1 KeyValue backup object(s) remain'
+run_case operator-error fail 'could not read where the operator writes KeyValue backups'
 run_case app-absent pass 'no App-owned jobs' 0 --app
 run_case app-helper-orphan fail '1 App-owned jobs' 0 --app
 run_case app-helper-error fail 'Cannot inspect jobs' 0 --app
 run_case app-secret-orphan fail 'services/red-audit/env' 0 --app http://bao.example.test
 run_case static-helper-error fail 'Cannot inspect jobs' 0 --static
+run_case static-s3-absent pass 'no S3 objects under s3://audit-static/red-audit/' 0 --static
+run_case static-s3-orphan fail '1 S3 object(s) still under s3://audit-static/red-audit/' 0 --static
+run_case static-s3-error fail 'could not list s3://audit-static/red-audit/' 0 --static
 run_case db-absent pass 'no durable backup-purge jobs' 0 --db
 run_case db-helper-orphan fail '1 backup-purge jobs remain' 0 --db
 run_case db-helper-error fail 'Cannot inspect jobs' 0 --db

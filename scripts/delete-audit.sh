@@ -42,6 +42,9 @@
 #   BAO_TOKEN         — OpenBao root/admin token
 #   BEX_STATIC_S3_BUCKET / BEX_STATIC_S3_ENDPOINT — for S3 audit
 #   BEX_KV_BACKUP_DESTINATION / BEX_KV_BACKUP_ENDPOINT — for KeyValue S3 audit
+#                       (default: what the cluster's operator runs with)
+#   BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID / _SECRET_ACCESS_KEY — for KeyValue
+#                       S3 audit (default: the AWS_ pair)
 #   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY — for S3 audit
 #
 # Exit 0: all checks pass. Non-zero: which check failed is printed to stderr.
@@ -93,6 +96,21 @@ FAIL=0
 ok()   { echo "  PASS  $1"; PASS=$((PASS+1)); }
 fail() { echo "  FAIL  $1" >&2; FAIL=$((FAIL+1)); }
 skip() { echo "  SKIP  $1 (prerequisite not configured)"; }
+
+# s3_count: number of objects under a prefix. `aws s3 ls` exits 1 for a prefix
+# that holds none, and 25x when it could not look.
+s3_count() {
+  local prefix="$1" endpoint="$2" listing status=0
+  listing=$(aws s3 ls "$prefix" --recursive --endpoint-url "$endpoint" 2>/dev/null) || status=$?
+  [ "$status" -le 1 ] || return 1
+  printf '%s' "$listing" | grep -c '' || true
+}
+
+# operator_env: the value the cluster's operator runs with, empty when unset.
+operator_env() {
+  kubectl get deployment bex-controller-manager -n "${BEX_SYSTEM_NAMESPACE:-bex-system}" --ignore-not-found \
+    -o "jsonpath={.spec.template.spec.containers[*].env[?(@.name==\"$1\")].value}" 2>/dev/null
+}
 
 # k8s_count: number of k8s resources matching a label selector in a namespace.
 k8s_count() {
@@ -254,8 +272,9 @@ audit_static_s3() {
   if [ -n "$STATIC_BUCKET" ] && [ -n "$STATIC_ENDPOINT" ]; then
     local prefix="s3://$STATIC_BUCKET/$name/"
     local cnt
-    cnt=$(aws s3 ls "$prefix" --recursive --endpoint-url "$STATIC_ENDPOINT" 2>/dev/null | wc -l | tr -d ' ')
-    if [ "$cnt" = "0" ]; then
+    if ! cnt=$(s3_count "$prefix" "$STATIC_ENDPOINT"); then
+      fail "could not list $prefix"
+    elif [ "$cnt" = "0" ]; then
       ok "no S3 objects under $prefix"
     else
       fail "$cnt S3 object(s) still under $prefix"
@@ -390,10 +409,18 @@ audit_kv() {
     done
   done
 
-  if [ -n "$KV_BACKUP_DESTINATION" ] && [ -n "$KV_BACKUP_ENDPOINT" ] && command -v aws >/dev/null 2>&1; then
+  if { [ -z "$KV_BACKUP_DESTINATION" ] && ! KV_BACKUP_DESTINATION=$(operator_env BEX_KV_BACKUP_DESTINATION); } ||
+    { [ -z "$KV_BACKUP_ENDPOINT" ] && ! KV_BACKUP_ENDPOINT=$(operator_env BEX_KV_BACKUP_ENDPOINT); }; then
+    fail "could not read where the operator writes KeyValue backups"
+  elif [ -n "$KV_BACKUP_DESTINATION" ] && [ -n "$KV_BACKUP_ENDPOINT" ] && command -v aws >/dev/null 2>&1; then
     local prefix="${KV_BACKUP_DESTINATION%/}/$name/"
-    cnt=$(aws s3 ls "$prefix" --recursive --endpoint-url "$KV_BACKUP_ENDPOINT" 2>/dev/null | wc -l | tr -d ' ')
-    if [ "$cnt" = "0" ]; then
+    if [ -n "${BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID:-}" ]; then
+      export AWS_ACCESS_KEY_ID="$BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID"
+      export AWS_SECRET_ACCESS_KEY="${BEX_BACKUP_READER_KEYVALUE_SECRET_ACCESS_KEY:-}"
+    fi
+    if ! cnt=$(s3_count "$prefix" "$KV_BACKUP_ENDPOINT"); then
+      fail "could not list $prefix"
+    elif [ "$cnt" = "0" ]; then
       ok "no KeyValue backup objects under $prefix"
     else
       fail "$cnt KeyValue backup object(s) remain under $prefix"
