@@ -128,6 +128,8 @@ So a Dockerfile that unpacks Flutter as root fails on Render too, and people the
 | a public native site Render serves, 3.47.2 | `build_failed` |
 | a public Dockerfile, `flutter precache --web`, 3.44.4 | `build_failed`, as Render's Docker builds do |
 
+**bex production, 2026-12-31, pin `1c55e0776e65`,** the first with `TAR_OPTIONS=--no-same-owner` in the native build step. The first three rows go live with no variable of their own, and the two public sites' `main.dart.js` is Render's byte for byte. The archives of `65536`, `397546:5000` and `1000660000` unpack with exit 0, their files root's; with the variable unset they still exit 2, because the build node was an older one (`uid_map` `0 1792933888 65536`).
+
 **Local cluster, 2026-12-31.** Two nodes with production's exact versions (kubelet and kubeadm v1.35.12, containerd 2.3.3, runc 1.5.1), on arm64 and a 7.0 kernel. One joined with the lines of `cluster.yaml`'s tenant templates (`idsPerPod: 1048576`), the other kept the default:
 
 | Check | 1,048,576 ids | default, 65,536 |

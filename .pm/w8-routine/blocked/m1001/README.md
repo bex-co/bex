@@ -1,6 +1,6 @@
 # w8-routine · m1001 — A build unpacks an archive whose files belong to a user id above 65,535, as on Render, so `flutter build web` works
 
-**Worker:** worker8 **Goal:** root in a build or a service can give a file any owner id an archive in common use names, so the Flutter sites and Dockerfiles that build on Render build on bex. **Status:** blocked (t001, t002, t003, t006 and t007 done; t004 waits for a production pin, then for cluster access)
+**Worker:** worker8 **Goal:** root in a build or a service can give a file any owner id an archive in common use names, so the Flutter sites and Dockerfiles that build on Render build on bex. **Status:** blocked (t001, t002, t003, t005, t006 and t007 done; t004's native builds passed on production, and the rest waits for the user: cluster access and leave to replace nodes)
 
 ## Tasks (in order)
 
@@ -10,16 +10,16 @@
 | [t002](done/t002.md) | Until the nodes are replaced, a native build's `tar` leaves the archive's owner out — **DONE** | 30m | — |
 | [t003](done/t003.md) | The ledger and the ADRs say which owner ids a pod can hold — **DONE** | 30m | t001, t002 |
 | [t004](t004.md) | The nodes are replaced, and production is walked | 1h | t001, t002, t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 20m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 ## Definition of done
 
-- On production, the static site under [Repro](#repro) goes live with the bex CLI, with no `TAR_OPTIONS` of its own, and serves Flutter's page.
+- On production, the static site under [Repro](#repro) goes live with the bex CLI, with no `TAR_OPTIONS` of its own, and serves Flutter's page. **Met** on pin `1c55e0776e65`, 2026-12-31 ([t004](t004.md)).
 - A Dockerfile whose `RUN` step runs `flutter precache --web` as root builds. (Render refuses this one; see [Settled](#settled-2026-12-31).)
-- `tar -xzf` of an archive with owner `397546:5000` exits 0 as root in a native build, a Dockerfile's `RUN` step and a running service.
+- `tar -xzf` of an archive with owner `397546:5000` exits 0 as root in a native build, a Dockerfile's `RUN` step and a running service. **Met in a native build** on the same pin; the other two need the new nodes.
 - Two pods on one node still hold ranges of host ids that do not overlap.
 
 ## Repro
