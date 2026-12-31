@@ -3,13 +3,14 @@
 cd "$(dirname "$0")/../.."
 . scripts/lib/gitops-check.sh
 
-# The platform-pod baseline (w7/m58) over the Deployments and DaemonSets that
-# deploy/gitops itself renders. Names carry their namespace here, so the bare
-# names the guard exempts do not count: a pod below the baseline is listed
-# here with its reason, and leaves the list once it meets the baseline.
+# The platform-pod baseline (w7/m58) over the Deployments, DaemonSets and
+# StatefulSets that deploy/gitops itself renders. Names carry their namespace
+# here, so the bare names the guard exempts do not count: a pod below the
+# baseline is listed here with its reason, and leaves the list once it meets
+# the baseline.
 echo "==> deploy/gitops' own pods meet the platform hardening baseline"
 render="$(gitops_render prod-apps)"
-pods="$(yq 'select(.kind == "Deployment" or .kind == "DaemonSet")
+pods="$(yq 'select(.kind == "Deployment" or .kind == "DaemonSet" or .kind == "StatefulSet")
   | .metadata.name = (.metadata.namespace + "/" + .metadata.name)' "$render")"
 # names EXPRESSION: the pods it selects, sorted.
 names() {

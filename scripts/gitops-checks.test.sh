@@ -138,6 +138,37 @@ refuses $hardened "extra:   bex-system/coredns" \
   '(select(.kind == "Deployment" and .metadata.name == "coredns") | .metadata.namespace) = "bex-system"' prod-apps
 refuses $hardened "missing: kube-system/seccomp-profiles" \
   'del(select(.kind == "DaemonSet" and .metadata.name == "seccomp-profiles"))' prod-apps
+refuses $hardened "extra:   bex-system/tenant-headroom" \
+  '(select(.kind == "Deployment" and .metadata.name == "tenant-headroom") | .spec.template.spec.initContainers) = [{"name": "setup", "image": "x"}]' prod-apps
+refuses $hardened "extra:   bex-system/tenant-headroom" \
+  '(select(.kind == "Deployment" and .metadata.name == "tenant-headroom")) |= (.kind = "StatefulSet" | del(.spec.template.spec.securityContext))' prod-apps
+reviewed=prod-applications-use-reviewed-sources
+# app NAME: the yq path of Application NAME's spec.
+app() {
+  printf '(select(.kind == "Application" and .metadata.name == "%s") | .spec)' "$1"
+}
+refuses $reviewed "Application prometheus is in project default, not bex-platform" "$(app prometheus).project = \"default\"" prod-apps
+refuses $reviewed "Application etcd-metrics is in project null, not bex-platform" "del($(app etcd-metrics).project)" prod-apps
+refuses $reviewed "Application etcd-metrics names no source" "del($(app etcd-metrics).source)" prod-apps
+# A source of its own, and one of several.
+refuses $reviewed "Application prometheus deploys prometheus of https://prometheus-community.github.io/helm-charts at 25.27.0, which is neither" \
+  "$(app prometheus).source = {\"repoURL\": \"https://prometheus-community.github.io/helm-charts\", \"chart\": \"prometheus\", \"targetRevision\": \"25.27.0\"}" prod-apps
+refuses $reviewed "Application grafana deploys charts of git@github.com:other/charts.git at main, which is neither" \
+  "$(app grafana).sources += [{\"repoURL\": \"git@github.com:other/charts.git\", \"path\": \"charts\", \"targetRevision\": \"main\"}]" prod-apps
+refuses $reviewed "Application etcd-metrics deploys etcd-metrics of git@github.com:bex-co/bex.git at main, which is neither" \
+  "$(app etcd-metrics).source.chart = \"etcd-metrics\"" prod-apps
+# A mirror chart by a digest the lock does not hold, by a tag, and by another chart's digest.
+stale="sha256:$(printf '0%.0s' {1..64})"
+for revision in "$stale" 25.27.0 "$(awk -F '|' '$1 == "loki" { print $5 }' deploy/helm-artifacts.lock)"; do
+  refuses $reviewed "Application prometheus deploys . of oci://ghcr.io/bex-co/bex-charts/prometheus at $revision, which is neither" \
+    "$(app prometheus).source.targetRevision = \"$revision\"" prod-apps
+done
+# A chart the lock holds without a mirror digest, and one it does not hold.
+for chart in cilium unknown; do
+  refuses $reviewed "Application prometheus deploys . of oci://ghcr.io/bex-co/bex-charts/$chart at -, which is neither" \
+    "$(app prometheus).source |= (.repoURL = \"oci://ghcr.io/bex-co/bex-charts/$chart\" | .targetRevision = \"-\")" prod-apps
+done
+refuses $reviewed "prod-apps renders no Application" 'select(.kind != "Application")' prod-apps
 refuses client-side-applied-objects-fit-annotation "ConfigMap monitoring/prometheus-alerting-rules is" \
   'del(select(.kind == "ConfigMap" and .metadata.name == "prometheus-alerting-rules") | .metadata.annotations)' prod-apps
 edge=edge-pods-memory-is-bounded

@@ -5,9 +5,10 @@ set -euo pipefail
 # single-sourced yq expression the CI guard uses (scripts/gitops-validate.sh reads
 # lib/platform-pod-hardening-guard.yq) against inline fixtures, proving it:
 #   (a) flags a workload with NO securityContext at all (the static-server bug),
-#   (b) flags a workload missing exactly ONE baseline field (each field in turn),
-#   (c) does NOT flag the egress-meter exemption,
-#   (d) passes a fully-hardened workload.
+#   (b) flags a workload missing exactly ONE baseline field, or with one container
+#       field that undoes the baseline (each in turn, init containers included),
+#   (c) does NOT flag the exemptions,
+#   (d) passes a fully-hardened workload, a StatefulSet as much as a Deployment.
 # So a regression that weakens the guard — or a future unhardened platform pod —
 # turns this red, not just the one-time manual revert in t003. Run directly or via
 # CI alongside gitops-validate.sh.
@@ -65,6 +66,29 @@ expect "allowPrivEsc true"        "bad" "$(hardened bad | yq ea '.spec.template.
 expect "readOnlyRootFilesystem missing" "bad" "$(hardened bad | yq ea 'del(.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem)' - | flagged)"
 expect "drop ALL missing"         "bad" "$(hardened bad | yq ea '.spec.template.spec.containers[0].securityContext.capabilities.drop = ["NET_RAW"]' - | flagged)"
 
+# (b) one container field that undoes the baseline -> flagged, in a container and
+# in an init container that is otherwise hardened (and passes without it).
+with_init="$(hardened bad | yq ea '.spec.template.spec.initContainers = .spec.template.spec.containers' -)"
+expect "hardened init container passes" "" "$(flagged <<<"$with_init")"
+for containers in containers initContainers; do
+  context=".spec.template.spec.${containers}[0].securityContext"
+  expect "$containers: adds a capability" "bad" "$(yq ea "$context.capabilities.add = [\"SYS_ADMIN\"]" - <<<"$with_init" | flagged)"
+  expect "$containers: runAsNonRoot false" "bad" "$(yq ea "$context.runAsNonRoot = false" - <<<"$with_init" | flagged)"
+  expect "$containers: seccomp Unconfined" "bad" "$(yq ea "$context.seccompProfile.type = \"Unconfined\"" - <<<"$with_init" | flagged)"
+  expect "$containers: no securityContext" "bad" "$(yq ea "del($context)" - <<<"$with_init" | flagged)"
+done
+expect "container repeats the pod's fields" "" \
+  "$(yq ea '.spec.template.spec.containers[0].securityContext += {"runAsNonRoot": true, "seccompProfile": {"type": "RuntimeDefault"}}' - <<<"$with_init" | flagged)"
+
+# A StatefulSet is held to the same rule.
+expect "hardened StatefulSet passes" "" "$(hardened good | yq ea '.kind = "StatefulSet"' - | flagged)"
+expect "StatefulSet, no securityContext" "bad" "$(cat <<'YAML' | flagged
+kind: StatefulSet
+metadata: { name: bad }
+spec: { template: { spec: { containers: [ { name: c } ] } } }
+YAML
+)"
+
 # (c) egress-meter is exempt even when totally unhardened; a hardened sibling in
 # the same stream is still checked (the exemption is scoped to one name).
 expect "egress-meter exempt, sibling checked" "" "$( { cat <<'YAML'
@@ -98,6 +122,18 @@ metadata: { name: bex-oidc-csi }
 spec: { template: { spec: { containers: [ { name: c, securityContext: { privileged: true, runAsUser: 0 } } ] } } }
 YAML
 } | flagged)"
+
+# (f) w6/m888: the shared filesystems' NFS server is exempt in its own namespace,
+# where Pod Security admits privileged pods, and nowhere else.
+sfs_store() {
+  cat <<YAML
+kind: StatefulSet
+metadata: { name: sfs-store, namespace: $1 }
+spec: { template: { spec: { containers: [ { name: c, securityContext: { privileged: true } } ] } } }
+YAML
+}
+expect "sfs-store exempt" "" "$(sfs_store bex-sfs | flagged)"
+expect "sfs-store in another namespace is not" "sfs-store" "$(sfs_store bex-system | flagged)"
 
 if [ "$fail" -ne 0 ]; then
   echo "platform-pod hardening guard self-test FAILED" >&2

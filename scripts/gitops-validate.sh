@@ -191,6 +191,7 @@ independent bash scripts/gitops-checks/bex-db-readers-roll-beside-bex-api.sh
 independent bash scripts/gitops-checks/operator-credentials-keep-sessions-apart.sh
 independent bash scripts/gitops-checks/host-privileged-pods-stay-out-operator-sessions.sh
 independent bash scripts/gitops-checks/gitops-pods-are-hardened.sh
+independent bash scripts/gitops-checks/prod-applications-use-reviewed-sources.sh
 independent bash scripts/gitops-checks/edge-cache-tier-boundary.sh
 independent bash scripts/gitops-checks/edge-pods-memory-is-bounded.sh
 independent bash scripts/gitops-checks/client-side-applied-objects-fit-annotation.sh

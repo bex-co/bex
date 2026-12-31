@@ -35,28 +35,6 @@ for required in \
     fail=1
   }
 done
-for app in deploy/gitops/base/*.yaml; do
-  [ "$(yq -r '.kind // ""' "$app")" = Application ] || continue
-  if [ "$(yq -r '.spec.project // ""' "$app")" != bex-platform ]; then
-    echo "FAIL: $app is outside the restricted bex-platform AppProject" >&2
-    fail=1
-  fi
-  while IFS=$'\t' read -r repo digest path; do
-    [ -n "$repo" ] || continue
-    chart=${repo##*/}
-    locked_digest=$(awk -F '|' -v chart="$chart" '$1 == chart { print $5 }' deploy/helm-artifacts.lock)
-    if [ "$repo" != "oci://ghcr.io/bex-co/bex-charts/$chart" ] \
-      || [ "$path" != . ] \
-      || ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
-      || [ "$digest" != "$locked_digest" ]; then
-      echo "FAIL: $app OCI source does not match the reviewed lock for $chart" >&2
-      fail=1
-    fi
-  done < <(yq -r '
-    [(.spec.source // {}), (.spec.sources[]?)][] |
-    select(.repoURL | test("^oci://")) |
-    [.repoURL, .targetRevision, .path] | @tsv' "$app")
-done
 for required in \
   'git@github.com:bex-co/bex.git' \
   'oci://ghcr.io/bex-co/bex-charts/*'; do
