@@ -66,6 +66,9 @@ func TestEveryMemberQueryDecidesAboutKind(t *testing.T) {
 		"SELECT tenant_id, subject, role, created_at, kind FROM tenant_members WHERE tenant_id = $1 AND subject = $2": "" +
 			"GetTenantMember: the one-row read the member verbs use to DECIDE about a subject — it " +
 			"returns the kind rather than filtering on it, which is how guardMachine can refuse",
+		"SELECT m.role, r.role IS NOT NULL FROM tenant_members m": "" +
+			"MembershipRole: what OpenFGA owes ONE named subject — an API key's role is queued and " +
+			"written the same way as its creator's",
 		"LEFT JOIN tenant_members m ON m.tenant_id = c.tenant_id AND m.subject = c.subject": "" +
 			"the push-delivery claim query reads the recipient's role; the recipient is already " +
 			"constrained to a registered device/browser subscription, which only a human has",

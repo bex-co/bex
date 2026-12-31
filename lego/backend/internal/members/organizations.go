@@ -822,7 +822,7 @@ func (s *Service) RemoveFromOrganization(ctx context.Context, orgID, member stri
 		memberships = append(memberships, wm)
 	}
 	for _, wm := range memberships {
-		revokedKeys, err := s.endMembership(ctx, wm.TenantID, subject, wm.Role, lastAdminRemove)
+		revokedKeys, err := s.endMembership(ctx, wm.TenantID, subject, lastAdminRemove)
 		if err != nil {
 			return err
 		}
@@ -920,7 +920,7 @@ func (s *Service) join(ctx context.Context, workspaceID, role, verb string, allo
 	default:
 		return JoinedWorkspaceView{}, err
 	}
-	if _, err := s.reconcileQueuedRole(ctx, workspaceID, id.Subject, role); err != nil {
+	if err := s.settleJoinedRole(ctx, workspaceID, id.Subject, role); err != nil {
 		log.Printf("members: reconciling %s's %s role on %s: %v", id.Subject, role, workspaceID, err)
 	}
 	s.invalidateResolution(id.Subject, workspaceID)

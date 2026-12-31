@@ -92,23 +92,22 @@ func (s *PGStore) HasPendingRoleReconciliation(ctx context.Context, tenantID, su
 	return exists, nil
 }
 
-// QueuedRole returns the role still queued for subject in tenantID, "" when
-// none is: it was applied, or the membership ended and took it along. Every
-// role change replaces the queued role in the transaction that writes the
-// membership, so under the workspace's lock (WithTenantAdvisoryLock) this is
-// the role the membership has. Like the claim, it has none for a workspace
-// whose delete has started.
-func (s *PGStore) QueuedRole(ctx context.Context, tenantID, subject string) (string, error) {
-	var role string
-	err := s.Pool.QueryRow(ctx, `
-		SELECT r.role FROM membership_role_reconciliations r
-		JOIN tenants t ON t.id = r.tenant_id
-		WHERE r.tenant_id = $1 AND r.subject = $2 AND t.delete_started_at IS NULL`,
-		tenantID, subject).Scan(&role)
+// MembershipRole returns the role subject's membership in tenantID has, "" when
+// they have none, and whether OpenFGA is still owed it. The transaction that
+// writes the role queues it, under the workspace's lock, so while the caller
+// holds that lock (WithMembershipLock) neither answer changes. Like the claim,
+// it knows no member of a workspace whose delete has started.
+func (s *PGStore) MembershipRole(ctx context.Context, tenantID, subject string) (role string, queued bool, err error) {
+	err = s.Pool.QueryRow(ctx, `
+		SELECT m.role, r.role IS NOT NULL FROM tenant_members m
+		JOIN tenants t ON t.id = m.tenant_id
+		LEFT JOIN membership_role_reconciliations r ON r.tenant_id = m.tenant_id AND r.subject = m.subject
+		WHERE m.tenant_id = $1 AND m.subject = $2 AND t.delete_started_at IS NULL`,
+		tenantID, subject).Scan(&role, &queued)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return "", false, nil
 	}
-	return role, err
+	return role, queued, err
 }
 
 // CompleteRoleReconciliation acknowledges only the role that was applied. A

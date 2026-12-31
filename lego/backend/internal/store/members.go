@@ -204,7 +204,7 @@ func (s *PGStore) SubjectIsWorkspaceAdmin(ctx context.Context, tenantID, subject
 func (s *PGStore) UpdateMemberRole(ctx context.Context, tenantID, subject, role string) error {
 	var affected int64
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if err := lockTenant(ctx, tx, tenantID); err != nil {
+		if err := s.lockTenant(ctx, tx, tenantID); err != nil {
 			return err
 		}
 		// A workspace that is being deleted re-roles no one (w9/121): the new
@@ -279,7 +279,7 @@ func refuseLastAdmin(ctx context.Context, tx pgx.Tx, tenantID, subject string) e
 func (s *PGStore) RemoveMember(ctx context.Context, tenantID, subject string) error {
 	var affected int64
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if err := lockTenant(ctx, tx, tenantID); err != nil {
+		if err := s.lockTenant(ctx, tx, tenantID); err != nil {
 			return err
 		}
 		var currentRole string
@@ -620,7 +620,7 @@ func (s *PGStore) AcceptInvite(ctx context.Context, ref InviteRef, subject, emai
 		if err != nil {
 			return err
 		}
-		if err := admitToTenant(ctx, tx, inv.TenantID); err != nil {
+		if err := s.admitToTenant(ctx, tx, inv.TenantID); err != nil {
 			return err
 		}
 		if inv, err = read(" FOR UPDATE"); err != nil {

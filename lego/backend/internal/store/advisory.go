@@ -48,19 +48,28 @@ const WorkspaceBusyCode = "WORKSPACE_BUSY"
 
 var admissionLockWait = 5 * time.Second
 
+func errWorkspaceBusy() error {
+	return core.NewUnavailableError(WorkspaceBusyCode, "this workspace is being changed; try again in a moment", nil)
+}
+
 // lockTenant takes the workspace's admission lock, the one
-// WithTenantAdvisoryLock holds, for the rest of the transaction.
+// WithTenantAdvisoryLock holds, for the rest of the transaction. Under that
+// lock already, by ctx, it takes none: the holder has it for as long as the
+// transaction runs, and would wait for itself.
 //
 // The wait is bounded, and so is every later lock wait of the transaction: a
 // waiter holds one of the pool's connections, and whoever holds the lock
 // (WithTenantAdvisoryLock) needs the pool for its work.
-func lockTenant(ctx context.Context, tx pgx.Tx, tenantID string) error {
+func (s *PGStore) lockTenant(ctx context.Context, tx pgx.Tx, tenantID string) error {
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = %d`, admissionLockWait.Milliseconds())); err != nil {
 		return err
 	}
+	if s.holdsRequestLock(ctx, s.requestLocks.workspace, tenantID) {
+		return nil
+	}
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, tenantID)
 	if sqlState(err) == "55P03" { // lock_not_available
-		return core.NewUnavailableError(WorkspaceBusyCode, "this workspace is being changed; try again in a moment", nil)
+		return errWorkspaceBusy()
 	}
 	return err
 }
@@ -164,9 +173,10 @@ func newRequestLocks() requestLocks {
 }
 
 // heldRequestLock is what the context of a lock's callback carries, by store:
-// the lock, and the one its caller held already.
+// the lock and what it is for, and the one its caller held already.
 type heldRequestLock struct {
 	requestLock
+	key      string
 	outer    *heldRequestLock
 	released atomic.Bool // a context can outlive the callback it was given to
 }
@@ -207,6 +217,18 @@ func (l *requestLocks) checkOrder(held *heldRequestLock, wanted requestLock) err
 	return nil
 }
 
+// holdsRequestLock reports whether ctx is that of a callback that runs holding
+// lock for key.
+func (s *PGStore) holdsRequestLock(ctx context.Context, lock requestLock, key string) bool {
+	held, _ := ctx.Value(heldRequestLockKey{s}).(*heldRequestLock)
+	for ; held != nil; held = held.outer {
+		if held.name == lock.name && held.key == key && !held.released.Load() {
+			return true
+		}
+	}
+	return false
+}
+
 // connectOutsidePool opens a connection the query pool does not count, for a
 // caller that holds it while other work needs the pool. The caller closes it.
 func (s *PGStore) connectOutsidePool(ctx context.Context) (*pgx.Conn, error) {
@@ -224,8 +246,9 @@ func closeLockConn(conn *pgx.Conn) {
 }
 
 // withRequestLockConn runs fn with one of the connections lock allows, and
-// releases the locks fn took on it. The context fn gets says that lock is held.
-func (s *PGStore) withRequestLockConn(ctx context.Context, lock requestLock, fn func(context.Context, *pgx.Conn) error) error {
+// releases the locks fn took on it. The context fn gets says that lock is held
+// for key.
+func (s *PGStore) withRequestLockConn(ctx context.Context, lock requestLock, key string, fn func(context.Context, *pgx.Conn) error) error {
 	outer, _ := ctx.Value(heldRequestLockKey{s}).(*heldRequestLock)
 	if err := s.requestLocks.checkOrder(outer, lock); err != nil {
 		return err
@@ -239,7 +262,7 @@ func (s *PGStore) withRequestLockConn(ctx context.Context, lock requestLock, fn 
 		return err
 	}
 	defer closeLockConn(conn)
-	held := &heldRequestLock{requestLock: lock, outer: outer}
+	held := &heldRequestLock{requestLock: lock, key: key, outer: outer}
 	defer held.released.Store(true)
 	return fn(context.WithValue(ctx, heldRequestLockKey{s}, held), conn)
 }
@@ -247,7 +270,7 @@ func (s *PGStore) withRequestLockConn(ctx context.Context, lock requestLock, fn 
 // withRequestLock runs fn holding the advisory lock lockSQL takes for key, on
 // one of the connections lock allows.
 func (s *PGStore) withRequestLock(ctx context.Context, lock requestLock, lockSQL, key string, fn func(context.Context) error) error {
-	return s.withRequestLockConn(ctx, lock, func(ctx context.Context, conn *pgx.Conn) error {
+	return s.withRequestLockConn(ctx, lock, key, func(ctx context.Context, conn *pgx.Conn) error {
 		if _, err := conn.Exec(ctx, lockSQL, key); err != nil {
 			return err
 		}
@@ -261,6 +284,27 @@ func (s *PGStore) withRequestLock(ctx context.Context, lock requestLock, lockSQL
 // persisting its tenant binding.
 func (s *PGStore) WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func(context.Context) error) error {
 	return s.withRequestLock(ctx, s.requestLocks.workspace, `SELECT pg_advisory_lock(hashtext($1))`, tenantID, fn)
+}
+
+// WithMembershipLock is WithTenantAdvisoryLock for a change to who is in the
+// workspace and as what. It waits only as long as the membership writes
+// themselves do (lockTenant), then answers their retryable 503 before fn runs.
+func (s *PGStore) WithMembershipLock(ctx context.Context, tenantID string, fn func(context.Context) error) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	busy := errWorkspaceBusy()
+	wait := time.AfterFunc(admissionLockWait, func() { stop(busy) })
+	defer wait.Stop()
+	err := s.WithTenantAdvisoryLock(ctx, tenantID, func(ctx context.Context) error {
+		if !wait.Stop() {
+			return busy
+		}
+		return fn(ctx)
+	})
+	if err != nil && context.Cause(ctx) == busy {
+		return busy
+	}
+	return err
 }
 
 // appLockSQL takes a per-app lock. Its keys are prefixed, which keeps them
@@ -317,7 +361,7 @@ func (s *PGStore) WithIsolationLock(ctx context.Context, workspaceID string, fn 
 // tryRequestLock runs fn holding key's advisory lock, or answers held when
 // another call holds it.
 func (s *PGStore) tryRequestLock(ctx context.Context, lock requestLock, key string, held error, fn func(context.Context) error) error {
-	return s.withRequestLockConn(ctx, lock, func(ctx context.Context, conn *pgx.Conn) error {
+	return s.withRequestLockConn(ctx, lock, key, func(ctx context.Context, conn *pgx.Conn) error {
 		ran, err := tryLocked(ctx, conn, key, fn)
 		if err == nil && !ran {
 			return held

@@ -961,7 +961,7 @@ func (s *PGStore) JoinOrganizationWorkspace(ctx context.Context, workspaceID, su
 		if err := refuseDeletingSubject(ctx, tx, subject); err != nil {
 			return err
 		}
-		if err := admitToTenant(ctx, tx, workspaceID); err != nil {
+		if err := s.admitToTenant(ctx, tx, workspaceID); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO tenant_members (tenant_id, subject, role) VALUES ($1, $2, $3)

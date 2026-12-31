@@ -438,7 +438,7 @@ func TestAccountDeletionSeatsNoOneInItsWorkspacesPG(t *testing.T) {
 			joined := make(chan error, 1)
 			o.must(pgx.BeginFunc(o.ctx, o.st.Pool, func(tx pgx.Tx) error {
 				// Begin's own steps: the workspace's lock, then the intent.
-				if err := lockTenant(o.ctx, tx, o.beta); err != nil {
+				if err := o.st.lockTenant(o.ctx, tx, o.beta); err != nil {
 					return err
 				}
 				go func() { joined <- join(o, ref, email) }()

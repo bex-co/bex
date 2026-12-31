@@ -1387,7 +1387,7 @@ func (s *PGStore) AddMember(ctx context.Context, subject, tenantID, role string)
 		if err := refuseDeletingSubject(ctx, tx, subject); err != nil {
 			return err
 		}
-		if err := admitToTenant(ctx, tx, tenantID); err != nil {
+		if err := s.admitToTenant(ctx, tx, tenantID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `

@@ -278,7 +278,7 @@ func (s *PGStore) BeginAccountDeletion(ctx context.Context, subject, email strin
 			return err
 		}
 		for _, id := range ids {
-			if err := lockTenant(ctx, tx, id); err != nil {
+			if err := s.lockTenant(ctx, tx, id); err != nil {
 				return err
 			}
 		}
@@ -441,7 +441,7 @@ func (s *PGStore) FailAccountDeletion(ctx context.Context, subject, message stri
 // another human admin remains, whatever the departing member's role.
 func (s *PGStore) RemoveAccountMember(ctx context.Context, tenantID, subject string) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if err := lockTenant(ctx, tx, tenantID); err != nil {
+		if err := s.lockTenant(ctx, tx, tenantID); err != nil {
 			return err
 		}
 		var otherAdmins int

@@ -57,6 +57,9 @@ type queuedFakeStore struct {
 	// afterClaim, when set, runs once, between a claim and the repair of what it
 	// returned.
 	afterClaim func()
+	// beforeLock, when set, runs once, as a caller is about to take the
+	// workspace's lock.
+	beforeLock func()
 }
 
 func newQueuedFakeStore(plan string) *queuedFakeStore {
@@ -102,13 +105,18 @@ func (f *queuedFakeStore) RemoveMember(ctx context.Context, tenantID, subject st
 	return nil
 }
 
-func (f *queuedFakeStore) QueuedRole(_ context.Context, tenantID, subject string) (string, error) {
-	return f.queued[roleQueueKey(tenantID, subject)].Role, nil
+func (f *queuedFakeStore) MembershipRole(_ context.Context, tenantID, subject string) (string, bool, error) {
+	_, queued := f.queued[roleQueueKey(tenantID, subject)]
+	return f.members[subject].Role, queued, nil
 }
 
-// WithTenantAdvisoryLock only runs fn: these tests run one call at a time.
+// WithMembershipLock only runs fn: these tests run one call at a time.
 // role_repair_pg_test.go has the lock.
-func (f *queuedFakeStore) WithTenantAdvisoryLock(ctx context.Context, _ string, fn func(context.Context) error) error {
+func (f *queuedFakeStore) WithMembershipLock(ctx context.Context, _ string, fn func(context.Context) error) error {
+	if hook := f.beforeLock; hook != nil {
+		f.beforeLock = nil
+		hook()
+	}
 	return fn(ctx)
 }
 
@@ -1171,22 +1179,73 @@ func TestTheRoleRepairLeavesALaterChangeAlone(t *testing.T) {
 	}
 }
 
-// Once an exit has revoked the role, a repair that runs before the row is gone
-// gives nothing back.
-func TestTheRoleRepairGivesNothingBackDuringAnExit(t *testing.T) {
-	s, st, g, sessions := roleChangeLeftToTheRepair(t, "viewer", "developer")
-	repaired := false
-	sessions.onEnd = func() {
-		repaired = true
-		if err := s.repairQueuedRole(context.Background(), st, "tea-1", "bob"); err != nil {
-			t.Error(err)
-		}
+// Once an exit has revoked the role, the repair gives nothing back, also when
+// the rest of the exit fails and leaves the row for the retry.
+func TestTheRoleRepairGivesNothingBackAfterAFailedExit(t *testing.T) {
+	s, _, g, sessions := roleChangeLeftToTheRepair(t, "viewer", "developer")
+	sessions.endErr = errors.New("database unavailable")
+	if err := s.Remove(ctxWith("admin-1"), "tea-1", "bob"); err == nil {
+		t.Fatal("a failed end of the member's turns was swallowed")
 	}
-	if err := s.Remove(ctxWith("admin-1"), "tea-1", "bob"); err != nil {
+	if err := s.reconcilePendingRoles(context.Background(), 100); err != nil {
 		t.Fatal(err)
 	}
-	if got := heldRoles(g, "bob"); !repaired || len(got) != 0 {
-		t.Errorf("a repair ran %v and the removed member holds %v, want none", repaired, got)
+	if got := heldRoles(g, "bob"); len(got) != 0 {
+		t.Errorf("after the failed removal the member holds %v, want none", got)
+	}
+}
+
+// Two admins who leave at the same moment: the later one is refused with their
+// role intact, so the workspace keeps an admin who can administer it.
+func TestALaterExitOfTheLastAdminRevokesNothing(t *testing.T) {
+	st := newQueuedFakeStore(store.PlanScale)
+	g := newFakeGranter()
+	s := svc(st, g, nil, g)
+	for _, admin := range []string{"admin-1", "admin-2"} {
+		st.seedMember(admin, "admin")
+		g.tuples[key("admin", "tea-1", "user:"+admin)] = true
+		g.tuples[key(core.RelCanView, "tea-1", "user:"+admin)] = true // the leave's gate
+	}
+	st.beforeLock = func() {
+		if err := s.LeaveWorkspace(ctxWith("admin-2"), "tea-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.LeaveWorkspace(ctxWith("admin-1"), "tea-1"); codedErrorCode(err) != ErrorLastAdmin {
+		t.Fatalf("the last admin's leave = %v, want %s", err, ErrorLastAdmin)
+	}
+	if one, two := heldRoles(g, "admin-1"), heldRoles(g, "admin-2"); !slices.Equal(one, []string{"admin"}) || len(two) != 0 {
+		t.Errorf("the one who stays holds %v and the one who left %v, want admin and none", one, two)
+	}
+}
+
+// A change that OpenFGA refused stands and the repair applies it, so it is on
+// record, once.
+func TestARoleChangeLeftToTheRepairIsOnRecord(t *testing.T) {
+	st := newQueuedFakeStore(store.PlanScale)
+	st.seedMember("admin-1", "admin")
+	st.seedMember("bob", "developer")
+	g := newFakeGranter()
+	g.tuples[key(core.RelCanManage, "tea-1", "user:admin-1")] = true // caller authorization
+	g.tuples[key("developer", "tea-1", "user:bob")] = true
+	g.revokeErr = errors.New("openfga unavailable")
+	s := svc(st, g, nil, g)
+	audit := withAudit(s)
+	if _, err := s.ChangeRole(ctxWith("admin-1"), "tea-1", "bob", "viewer"); err == nil {
+		t.Fatal("a role change OpenFGA refused was reported as done")
+	}
+	g.revokeErr = nil
+	if err := s.reconcilePendingRoles(context.Background(), 100); err != nil {
+		t.Fatal(err)
+	}
+	var recorded []string
+	for _, ev := range audit.events {
+		if ev.Verb == core.AuditVerbMemberRoleChanged && ev.Outcome == core.AuditAllowed {
+			recorded = append(recorded, *ev.RoleFrom+" to "+*ev.RoleTo)
+		}
+	}
+	if !slices.Equal(recorded, []string{"developer to viewer"}) || !slices.Equal(heldRoles(g, "bob"), []string{"viewer"}) {
+		t.Errorf("recorded %v while bob holds %v, want one change to the role he holds", recorded, heldRoles(g, "bob"))
 	}
 }
 

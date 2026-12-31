@@ -560,8 +560,8 @@ func tenantDeleteStarted(ctx context.Context, q queryRower, tenantID string) (bo
 // It takes the workspace's advisory lock, which BeginAccountDeletion holds
 // while it reads who is there, and then refuses a workspace that is being
 // deleted: either the deletion sees the new member, or the member is refused.
-func admitToTenant(ctx context.Context, tx pgx.Tx, tenantID string) error {
-	if err := lockTenant(ctx, tx, tenantID); err != nil {
+func (s *PGStore) admitToTenant(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	if err := s.lockTenant(ctx, tx, tenantID); err != nil {
 		return err
 	}
 	return refuseDeletingTenant(ctx, tx, tenantID)

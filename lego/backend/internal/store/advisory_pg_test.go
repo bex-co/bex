@@ -389,6 +389,129 @@ func TestAWrongLockOrderInProductionIsCountedAndRuns(t *testing.T) {
 	}
 }
 
+// A change to a workspace's members waits for its lock only so long too, and
+// then nothing of it has run: while another call holds that lock, and while
+// other workspaces hold every connection there is for one.
+func TestWithMembershipLockWaitsOnlySoLong(t *testing.T) {
+	wait := admissionLockWait
+	admissionLockWait = 50 * time.Millisecond
+	t.Cleanup(func() { admissionLockWait = wait })
+	st, ctx := newPoolTestStore(t, 1)
+	run := uniqueMachineRun()
+	refused := func(why string) {
+		t.Helper()
+		err := st.WithMembershipLock(ctx, "lock-a-"+run, func(context.Context) error {
+			t.Errorf("%s: ran without the lock", why)
+			return nil
+		})
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != WorkspaceBusyCode || !errors.Is(err, core.ErrUnavailable) {
+			t.Errorf("%s: %v, want a 503 %s", why, err, WorkspaceBusyCode)
+		}
+	}
+	if err := st.WithTenantAdvisoryLock(ctx, "lock-a-"+run, func(context.Context) error {
+		refused("the workspace is locked")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const conns = 2 // newRequestLocks
+	var held, done sync.WaitGroup
+	release := make(chan struct{})
+	for i := range conns {
+		held.Add(1)
+		done.Go(func() {
+			if err := st.WithTenantAdvisoryLock(ctx, fmt.Sprintf("lock-%d-%s", i, run), func(context.Context) error {
+				held.Done()
+				<-release
+				return nil
+			}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	held.Wait()
+	refused("no connection is free")
+	close(release)
+	done.Wait()
+
+	// The wait limits nothing once the lock is held, and what fn answers stands.
+	// A machine may need longer than the wait to connect, so try again then.
+	failed := errors.New("failed")
+	var err error
+	for range 100 {
+		if err = st.WithMembershipLock(ctx, "lock-a-"+run, func(ctx context.Context) error {
+			time.Sleep(2 * admissionLockWait)
+			if err := ctx.Err(); err != nil {
+				t.Errorf("the wait ended the work: %v", err)
+			}
+			return failed
+		}); !errors.Is(err, core.ErrUnavailable) {
+			break
+		}
+	}
+	if !errors.Is(err, failed) {
+		t.Errorf("the change's own error came back as %v", err)
+	}
+}
+
+// Whoever holds a workspace's lock writes its memberships at once, where every
+// other caller waits: with the context the holder was given, for that workspace
+// alone, and only until the lock is released.
+func TestAMembershipWriteIsUnderTheLockItsCallerHolds(t *testing.T) {
+	wait := admissionLockWait
+	admissionLockWait = 50 * time.Millisecond
+	t.Cleanup(func() { admissionLockWait = wait })
+	st, ctx := newPoolTestStore(t, 2)
+	run := uniqueMachineRun()
+	admin, member := "held-admin-"+run, "held-member-"+run
+	var ws [2]string
+	for i := range ws {
+		w, err := st.CreateWorkspace(ctx, fmt.Sprintf("held-%d-%s", i, run), PlanPro, admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws[i] = w.ID
+		t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), w.ID) })
+		if err := st.AddMember(ctx, member, w.ID, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	busy := func(err error) bool {
+		var coded *core.CodedError
+		return errors.As(err, &coded) && coded.Code == WorkspaceBusyCode
+	}
+	var kept context.Context
+	if err := st.WithTenantAdvisoryLock(ctx, ws[0], func(held context.Context) error {
+		kept = held
+		if err := st.UpdateMemberRole(ctx, ws[0], member, "developer"); !busy(err) {
+			t.Errorf("a write that is not the holder's = %v, want it to wait", err)
+		}
+		if err := st.UpdateMemberRole(held, ws[0], member, "developer"); err != nil {
+			t.Errorf("the holder's role change: %v", err)
+		}
+		if err := st.RemoveMember(held, ws[0], member); err != nil {
+			t.Errorf("the holder's removal: %v", err)
+		}
+		return st.WithTenantAdvisoryLock(ctx, ws[1], func(context.Context) error {
+			if err := st.RemoveMember(held, ws[1], member); !busy(err) {
+				t.Errorf("a write to another workspace, which someone else holds = %v, want it to wait", err)
+			}
+			return nil
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WithTenantAdvisoryLock(ctx, ws[0], func(context.Context) error {
+		if err := st.UpdateMemberRole(context.WithoutCancel(kept), ws[0], admin, "admin"); !busy(err) {
+			t.Errorf("a write with the context of a lock that was released = %v, want it to wait", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Every write that waits for a workspace's admission lock on a connection of
 // the query pool waits only so long, answers the retryable 503, writes nothing,
 // and leaves the pool to whoever holds the lock.

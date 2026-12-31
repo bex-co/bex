@@ -6,7 +6,7 @@
 
 ## Scope
 
-`lego/backend/internal/core/keyrole.go` (`keyCeiling`, `AuthorizeExportClass`, `AttributedAPIKey`, `HoldsFresh`) and its two call sites in `core/base.go` (`checkAuthz`, `checkAuthzFresh`); `twofactor.Gate.APIKeyCreator` and its wiring in `cmd/api/main.go`; the mint (`tenancy.BindKey`, `store.BindClientForCreator`), the follow (`store.enqueueRoleReconciliation`, `members.Service.reconcileCreatorKeys`, and the startup backfill `store.RecordKeyCreators`, deleted by w27/m1140) and the revoke (`tenancy.UnbindKey`); the webhook verbs' class gate; the three projections moved to `HoldsFresh` (webhook secrets, usage billing figures, the sandbox admin view). Attacker: a workspace member with any role, a holder of a stolen or stale key, a delegated third-party OAuth client, and anyone who can register a Hydra client through public dynamic client registration.
+`lego/backend/internal/core/keyrole.go` (`keyCeiling`, `AuthorizeExportClass`, `AttributedAPIKey`, `HoldsFresh`) and its two call sites in `core/base.go` (`checkAuthz`, `checkAuthzFresh`); `twofactor.Gate.APIKeyCreator` and its wiring in `cmd/api/main.go`; the mint (`tenancy.BindKey`, `store.BindClientForCreator`), the follow (`store.enqueueRoleReconciliation`, `members.Service.settleCreatorKeys`, and the startup backfill `store.RecordKeyCreators`, deleted by w27/m1140) and the revoke (`tenancy.UnbindKey`); the webhook verbs' class gate; the three projections moved to `HoldsFresh` (webhook secrets, usage billing figures, the sandbox admin view). Attacker: a workspace member with any role, a holder of a stolen or stale key, a delegated third-party OAuth client, and anyone who can register a Hydra client through public dynamic client registration.
 
 ## Verdicts
 
