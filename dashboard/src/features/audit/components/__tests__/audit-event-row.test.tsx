@@ -75,12 +75,16 @@ function actorLabel(row: AuditEvent): string {
 }
 
 /** The CSV export's actor column for the same row as REST answers it. */
-function csvActorColumn(actor: RenderAuditLog["actor"], deleted = false) {
+function csvActorColumn(
+  actor: RenderAuditLog["actor"],
+  deleted = false,
+  status = "success",
+) {
   const csv = auditLogsToCSV([
     {
       timestamp: "2026-11-18T00:00:00Z",
       event: "ViewEnvVarValuesEvent",
-      status: "success",
+      status,
       actor,
       metadata: {},
       actorDeleted: deleted,
@@ -167,6 +171,48 @@ describe("AuditEventRow actor (w9/101)", () => {
     const cell = within(screen.getByRole("row")).getAllByRole("cell")[1]!;
     expect(cell.querySelector("span[title]")).toBeNull();
     expect(cell).toHaveTextContent(/^Unknown$/);
+  });
+
+  it("says a refused caller the log does not name is not a member, as the export does", () => {
+    render(
+      <table>
+        <tbody>
+          <AuditEventRow event={event({ status: "denied" })} />
+        </tbody>
+      </table>,
+    );
+    const cell = within(screen.getByRole("row")).getAllByRole("cell")[1]!;
+    expect(cell).toHaveTextContent(/^Not a membersession$/);
+    expect(csvActorColumn({ type: "user" }, false, "error")).toBe(
+      "Not a member",
+    );
+    // A system row and an allowed row of no one keep the blank they had.
+    expect(csvActorColumn({ type: "system" }, false, "error")).toBe("");
+    expect(csvActorColumn({ type: "user" })).toBe("");
+  });
+
+  it("names a member whose request was refused", () => {
+    expect(
+      actorLabel(
+        event({
+          status: "denied",
+          actor: "6f1d2c3b-0a9e-4f8d-b7c6-5e4d3c2b1a09",
+          actorId: "usr-00000000000000000ada",
+          actorEmail: "ada@example.com",
+        }),
+      ),
+    ).toBe("ada@example.com");
+    expect(
+      csvActorColumn(
+        {
+          type: "user",
+          id: "usr-00000000000000000ada",
+          email: "ada@example.com",
+        },
+        false,
+        "error",
+      ),
+    ).toBe("ada@example.com");
   });
 });
 

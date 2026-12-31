@@ -114,14 +114,25 @@ export function deletedUserLabel(id: string): string {
 }
 
 /**
+ * The actor column of a refused row whose signed-in caller the log does not
+ * name, since they do not belong to it (ADR072). In English in every locale,
+ * as the file's other words are; the table's cell is `audit.actorOutsider`.
+ */
+const OUTSIDER_LABEL = "Not a member";
+
+/**
  * Render's actor column: a person's email; a deleted user as Render names one
  * (deletedUserLabel); else the id REST answers (a person whose email could not
- * be read, an API key's client id); a system row has neither.
+ * be read, an API key's client id); OUTSIDER_LABEL for a refused caller with
+ * none; a system row is empty.
  */
 function csvActor(log: RenderAuditLog): string {
   if (log.actor.email) return log.actor.email;
   if (log.actorDeleted && log.actor.id) return deletedUserLabel(log.actor.id);
-  return log.actor.id || "";
+  if (log.actor.id) return log.actor.id;
+  return log.status === "error" && log.actor.type !== "system"
+    ? OUTSIDER_LABEL
+    : "";
 }
 
 /** Render's export columns: timestamp, actor, event, status, metadata. */

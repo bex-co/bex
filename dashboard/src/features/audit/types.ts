@@ -9,7 +9,8 @@ export interface AuditEvent {
   actor: string;
   actorMethod: string;
   /** Render's actor.id: a person's usr- id (which a deleted user keeps), else
-   *  the stored subject (w9/m450). */
+   *  the stored subject (w9/m450). "" on a refused row whose caller does not
+   *  belong to the log: actorMethod alone says someone was signed in. */
   actorId: string;
   /** A person's current email (Render's actor.email); "" for an API key, the
    *  system and a deleted user. */

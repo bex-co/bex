@@ -53,7 +53,7 @@ type AuditEvent struct {
 	// same fact more than once — a redelivered webhook — sets a derived id so
 	// the repeat records nothing.
 	ID           string
-	Caller       string // core.Identity.Subject; empty for an unauthenticated caller
+	Caller       string // core.Identity.Subject; empty for an unauthenticated caller and for a refused one the log may not name (withholdOutsider)
 	CallerMethod string // core.Identity.Method ("oauth2" | "session")
 	// ServiceEventActor is the recorded creator of the key that performed a
 	// service lifecycle action. The workspace audit log uses Caller.
@@ -1913,9 +1913,10 @@ type AuditBatchSink interface {
 	RecordAll(ctx context.Context, evs []AuditEvent) error
 }
 
-// auditRecordTimeout bounds Base.emit's sink call: recording must never
-// indefinitely block the verb path it's instrumenting (a stalled sink adds at
-// most this much latency, not an unbounded stall). Short relative to
+// auditRecordTimeout bounds Base.emit's sink call, and the membership read a
+// refusal makes before it (belongsTo): recording must never indefinitely block
+// the verb path it's instrumenting (a stalled sink adds at most this much
+// latency, not an unbounded stall). Short relative to
 // apikeys.Service.TouchAPIKey's fully-detached 10s fire-and-forget — this call
 // is still synchronous on the verb's own path, so it stays tight.
 const auditRecordTimeout = 2 * time.Second
@@ -1931,7 +1932,7 @@ const auditRecordTimeout = 2 * time.Second
 // aggregate row against the CALLER's workspace records that the probe
 // continued past the individually-audited candidates. Worst-case added
 // latency on the denial path: (maxFallbackCandidateAudits+1) *
-// auditRecordTimeout.
+// auditRecordTimeout, and as much again for the membership reads.
 const maxFallbackCandidateAudits = 3
 
 // noopAuditSink is the store-less default: recording is a no-op, the same
@@ -2204,10 +2205,58 @@ func (b *Base) emit(ctx context.Context, verb, relation, resource, target string
 	ev.Relation = relation
 	if authzErr != nil {
 		ev.Outcome = AuditDenied
+		b.withholdOutsider(ctx, &ev)
 	} else if b.hold(ctx, ev) {
 		return
 	}
 	b.recordAudit(ctx, ev)
+}
+
+// withholdOutsider takes the caller off a refused row whose log they do not
+// belong to (belongsTo): a log says that somebody was refused, on what and
+// when, and names only its own people and keys (docs/ADR072's by-id matrix).
+// With no caller, attachRequestOrigin leaves the address and user agent empty
+// too. CallerMethod stays: it tells such a row from one no caller made.
+func (b *Base) withholdOutsider(ctx context.Context, ev *AuditEvent) {
+	id, ok := IdentityFrom(ctx)
+	if !ok || b.belongsTo(ctx, id, ev.Resource) {
+		return
+	}
+	ev.Caller, ev.OAuthClientID, ev.OAuthAudience, ev.OAuthScopes = "", "", "", nil
+	if ev.Target == MemberTarget(id.Subject) {
+		ev.Target = "" // the caller is what they acted on (members.LeaveWorkspace)
+	}
+}
+
+// belongsTo reports whether the log that resource files a row in may name id:
+// a member or an API key of the workspace, whoever can view the organization,
+// or an organization's audit-log key where it may read. A membership that
+// cannot be read counts as none, so an outage names nobody. The default
+// workspace is the platform's own and has no members, and no log lists the rows
+// of any other object (an agent session's).
+func (b *Base) belongsTo(ctx context.Context, id Identity, resource string) bool {
+	if id.AuditSubject != "" {
+		return true // the row names an S3 key, which is the workspace's own
+	}
+	ctx, cancel := context.WithTimeout(ctx, auditRecordTimeout)
+	defer cancel()
+	workspaceID, isWorkspace := strings.CutPrefix(resource, WorkspaceObjectPrefix)
+	switch {
+	case isWorkspace && b.Workspace != nil && workspaceID != "" && workspaceID != DefaultTenant:
+		if b.requireMember(ctx, id, workspaceID) == nil {
+			return true
+		}
+	case strings.HasPrefix(resource, OrganizationObjectPrefix) && b.Authz != nil:
+		// Not checkAuthz: what the caller's token may do says nothing about
+		// whether they belong.
+		if allowed, err := b.Authz.Check(ctx, "user:"+id.Subject, RelCanView, resource); err == nil && allowed {
+			return true
+		}
+	default:
+		return true
+	}
+	orgID, isOrgKey, err := b.OrganizationKey(ctx)
+	return err == nil && isOrgKey && b.organizationKeyReads(ctx, orgID, resource) == nil
 }
 
 // recordAudit is the one bounded, fail-open sink path for both authorization

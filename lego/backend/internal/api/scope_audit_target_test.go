@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 // A scope denial's audit row is written best-effort, so a target Postgres
@@ -35,5 +36,29 @@ func TestScopeDenialTargetIsStorableText(t *testing.T) {
 	rows := auditOfVerb(sink.events, core.AuditVerbScopeClass)
 	if len(rows) != 1 || rows[0].Target != prefix {
 		t.Fatalf("denial rows = %+v, want one whose target drops the character across the cap", rows)
+	}
+}
+
+// A scope denial is filed in a workspace its caller belongs to: naming another
+// one leaves the row out of every log.
+func TestScopeDenialIsFiledOnlyInTheCallersWorkspace(t *testing.T) {
+	_, srv, sink := scopedAPI(t, "identity-1", "dcr-client", "openid "+core.ScopeRead,
+		[]string{bexResource}, map[string]bool{"dcr-client": false})
+	srv.scopeBase().Workspace = coretest.Members{"identity-1": {"tea-own", "tea-second"}}
+	caller := core.WithIdentity(context.Background(), core.Identity{Subject: "identity-1", Method: core.MethodSession, Human: true})
+	for named, want := range map[string]string{
+		"":           core.WorkspaceObject("tea-own"),
+		"tea-second": core.WorkspaceObject("tea-second"),
+		"tea-other":  scopeAuditUnscoped,
+	} {
+		sink.events = nil
+		ctx := caller
+		if named != "" {
+			ctx = core.WithWorkspace(caller, named)
+		}
+		srv.recordScopeClassDenial(ctx, "REST GET /v1/services", core.OpClassRead)
+		if rows := auditOfVerb(sink.events, core.AuditVerbScopeClass); len(rows) != 1 || rows[0].Resource != want {
+			t.Errorf("naming %q files %+v, want one row in %s", named, rows, want)
+		}
 	}
 }

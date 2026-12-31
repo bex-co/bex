@@ -18,6 +18,7 @@ const esAudit: Record<string, string> = {
   "audit.statusAllowed": "Permitida",
   "audit.statusDenied": "Denegada",
   "audit.actorUnknown": "Desconocido",
+  "audit.actorOutsider": "No es miembro",
   "audit.oauthDelegation": "{client} · {scopes}",
   "audit.loadMore": "Cargar más",
   "audit.emptyTitle": "Aún no hay eventos de auditoría",

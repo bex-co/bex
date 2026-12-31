@@ -18,6 +18,7 @@ const ptAudit: Record<string, string> = {
   "audit.statusAllowed": "Permitida",
   "audit.statusDenied": "Negada",
   "audit.actorUnknown": "Desconhecido",
+  "audit.actorOutsider": "Não é membro",
   "audit.oauthDelegation": "{client} · {scopes}",
   "audit.loadMore": "Carregar mais",
   "audit.emptyTitle": "Nenhum evento de auditoria ainda",

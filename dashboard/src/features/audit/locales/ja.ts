@@ -18,6 +18,7 @@ const jaAudit: Record<string, string> = {
   "audit.statusAllowed": "許可",
   "audit.statusDenied": "拒否",
   "audit.actorUnknown": "不明",
+  "audit.actorOutsider": "メンバー以外",
   "audit.oauthDelegation": "{client} · {scopes}",
   "audit.loadMore": "さらに読み込む",
   "audit.emptyTitle": "監査イベントはまだありません",

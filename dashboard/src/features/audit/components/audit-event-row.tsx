@@ -96,6 +96,9 @@ export function AuditEventRow({ event }: AuditEventRowProps) {
             title carries the whole label the cell may truncate. */}
         {subject ? (
           <EmailText title={actor}>{actor}</EmailText>
+        ) : event.status === "denied" && event.actorMethod ? (
+          // Someone signed in whom the log does not name (ADR072).
+          t("audit.actorOutsider")
         ) : (
           t("audit.actorUnknown")
         )}

@@ -83,6 +83,11 @@ const enAudit: Record<string, TranslationEntry> = {
     description:
       "Audit Log actor cell placeholder for an unauthenticated caller",
   },
+  "audit.actorOutsider": {
+    message: "Not a member",
+    description:
+      "Audit Log actor cell of a refused row whose signed-in caller is not in this workspace, so the log does not name them",
+  },
   "audit.oauthDelegation": {
     message: "{client} · {scopes}",
     description:

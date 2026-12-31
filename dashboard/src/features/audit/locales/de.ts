@@ -18,6 +18,7 @@ const deAudit: Record<string, string> = {
   "audit.statusAllowed": "Erlaubt",
   "audit.statusDenied": "Abgelehnt",
   "audit.actorUnknown": "Unbekannt",
+  "audit.actorOutsider": "Kein Mitglied",
   "audit.oauthDelegation": "{client} · {scopes}",
   "audit.loadMore": "Mehr laden",
   "audit.emptyTitle": "Noch keine Audit-Ereignisse",

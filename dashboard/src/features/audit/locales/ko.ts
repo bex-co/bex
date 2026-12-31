@@ -18,6 +18,7 @@ const koAudit: Record<string, string> = {
   "audit.statusAllowed": "허용됨",
   "audit.statusDenied": "거부됨",
   "audit.actorUnknown": "알 수 없음",
+  "audit.actorOutsider": "멤버 아님",
   "audit.oauthDelegation": "{client} · {scopes}",
   "audit.loadMore": "더 보기",
   "audit.emptyTitle": "아직 감사 이벤트가 없습니다",

@@ -18,6 +18,7 @@ const ruAudit: Record<string, string> = {
   "audit.statusAllowed": "Разрешено",
   "audit.statusDenied": "Отклонено",
   "audit.actorUnknown": "Неизвестно",
+  "audit.actorOutsider": "Не участник",
   "audit.oauthDelegation": "{client} · {scopes}",
   "audit.loadMore": "Показать ещё",
   "audit.emptyTitle": "Событий аудита пока нет",

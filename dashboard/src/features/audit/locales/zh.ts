@@ -18,6 +18,7 @@ const zhAudit: Record<string, string> = {
   "audit.statusAllowed": "已允许",
   "audit.statusDenied": "已拒绝",
   "audit.actorUnknown": "未知",
+  "audit.actorOutsider": "非成员",
   "audit.oauthDelegation": "{client} · {scopes}",
   "audit.loadMore": "加载更多",
   "audit.emptyTitle": "暂无审计事件",

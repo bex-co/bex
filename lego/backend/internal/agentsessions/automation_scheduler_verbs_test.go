@@ -102,8 +102,10 @@ func TestSchedulerFireRecordsItsOwnAuditVerb(t *testing.T) {
 			}
 		}
 	}
-	if len(fires) != 2 || fires["alice"] != core.AuditAllowed || fires["bob"] != core.AuditDenied {
-		t.Fatalf("fire rows by creator = %v, want alice allowed and bob denied under %s", fires, AuditVerbFireAgentAutomation)
+	// bob's run is refused in a log he does not belong to, so its row names
+	// nobody; his automation still names him.
+	if len(fires) != 2 || fires["alice"] != core.AuditAllowed || fires[""] != core.AuditDenied {
+		t.Fatalf("fire rows by caller = %v, want alice allowed and one denied with no caller under %s", fires, AuditVerbFireAgentAutomation)
 	}
 }
 

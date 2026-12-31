@@ -53,14 +53,16 @@ The severity profile keeps falling (round 5: 8 high / 7 medium; round 6: 2 high 
 
 | Request | Answer |
 | --- | --- |
-| `ownerId` / `workspaceId` names W | acts in W; not a member of W → 403, audited in W |
+| `ownerId` / `workspaceId` names W | acts in W; not a member of W → 403, audited in W without a name |
 | W is named and the id lives in another workspace | 404 from every family for a member of W (`core.ErrNotInNamedWorkspace`, recorded as a denial against W); a non-member of W gets 403 as in the first row. Naming W scopes the request, so "not in W" is the answer. Apps, Postgres and Key Value (`resourceWorkspaceFor` and `AuthorizeLabeled`, which w6/m14 made a 403), env groups, API keys, the other store-backed families, and a project or its environments read by id (`core.Base.AuthorizeOnOwner`, which used to ignore W and answer from the project's own workspace) all agree (w5/086, 2026-10-26). Ids referenced in a create body (an `environmentId`) keep their own 403 contract (ADR018 "Create service") |
 | No owner named; the id lives in W; the caller holds the verb's relation in W | acts in W |
 | No owner named; the caller is a member of W without the relation | 403, audited in W |
-| No owner named; the caller is not a member of W | 403, audited in W |
+| No owner named; the caller is not a member of W | 403, audited in W without a name |
 | No owner named; the id exists nowhere | 404 for a caller who holds the verb's relation in the workspace they act in; otherwise 403, audited there. Projects, their observability views and project or environment metrics scopes answer this too (w34-routine/218, 2026-12-22) |
 | The id lives in several workspaces (a service event, a push notification) | the caller's default if among them, else the only one they belong to; two or more of theirs → 409 `OWNER_AMBIGUOUS` (name the workspace); none of theirs → the first, where the verb refuses with 403 |
 | A by-parent-id create (an environment under a project) | the parent's workspace, authorized once there; a named workspace that does not hold the parent → 404 |
+
+**The audit row names only who belongs to W (2026-12-30).** W's log says that somebody was refused, on what and when. It names the caller, with their address, user agent and OAuth client, only when they are a member of W or one of its API keys; for an organization's log, when they can view the organization. Anyone else's row says how the caller signed in (`actorMethod`) and nothing more about them, a person W has invited or removed included. A membership that cannot be read counts as none. `core.Base.emit` decides it as the row is written, so every surface reads the same row.
 
 **The 403 discloses existence, and that is accepted.** A caller outside W learns that the id exists somewhere they cannot reach. Typed ids are xids (time, machine, process and a counter), so an id is no secret once a neighbour of it is known. Nothing beyond existence is disclosed, and #8's reason stands: the 403 tells a member of several workspaces that access, not existence, is the problem. Hydra API-key ids get the same treatment.
 

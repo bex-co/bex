@@ -258,8 +258,8 @@ func TestSharedFilesystemsNeedOneOwnerID(t *testing.T) {
 
 // Authorization comes first: a workspace the caller is not a member of gets
 // 403 on the list and on the create, whatever the name (a bad one included),
-// each with one denied audit row naming the verb and the workspace, and
-// nothing is read from or written to it.
+// each with one denied audit row naming the verb and the workspace but not the
+// caller, who does not belong to it, and nothing is read from or written to it.
 func TestSharedFilesystemsInAForeignWorkspaceAreForbiddenAndAudited(t *testing.T) {
 	f := newSharedFilesystemFixture(t)
 	if rec := f.create("tea-b", "data"); rec.Code != http.StatusForbidden {
@@ -281,8 +281,8 @@ func TestSharedFilesystemsInAForeignWorkspaceAreForbiddenAndAudited(t *testing.T
 		t.Fatalf("audit rows = %+v, want one denial per request", f.audit.events)
 	}
 	for i, ev := range f.audit.events {
-		if ev.Verb != want[i] || ev.Outcome != core.AuditDenied || ev.Resource != core.WorkspaceObject("tea-b") || ev.Caller != "id-a" {
-			t.Errorf("audit row %d = %+v, want %s denied on tea-b for id-a", i, ev, want[i])
+		if ev.Verb != want[i] || ev.Outcome != core.AuditDenied || ev.Resource != core.WorkspaceObject("tea-b") || ev.Caller != "" {
+			t.Errorf("audit row %d = %+v, want %s denied on tea-b with no caller", i, ev, want[i])
 		}
 	}
 }
