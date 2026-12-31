@@ -304,12 +304,12 @@ func TestPathFilterSuggestionsServiceContract(t *testing.T) {
 
 	t.Run("plan retention clamping and app creation floor", func(t *testing.T) {
 		app := sampleApp("web")
-		app.Labels = map[string]string{core.LabelTenant: "tea-hobby"}
-		app.CreationTimestamp = metav1.NewTime(now.Add(-10 * retentionDay))
+		app.Labels = map[string]string{core.LabelTenant: "tea-pro"}
+		app.CreationTimestamp = metav1.NewTime(now.Add(-30 * retentionDay))
 
 		svc := newService(nil, nil, app)
 		svc.Clock = func() time.Time { return now }
-		svc.Plans = &planReader{plan: "hobby"} // 7 days retention
+		svc.Plans = &planReader{plan: "pro"} // 14 days retention; Hobby has no paths (w6/527)
 
 		var gotReqs []PathFilterSuggestionsRequest
 		svc.PathFilterSuggestionsSource = func(_ context.Context, req PathFilterSuggestionsRequest) ([]string, error) {
@@ -317,7 +317,7 @@ func TestPathFilterSuggestionsServiceContract(t *testing.T) {
 			return []string{"/ok"}, nil
 		}
 
-		// 20-day range clamps to Hobby's 7-day floor.
+		// 20-day range clamps to Pro's 14-day floor.
 		got, err := svc.PathFilterSuggestions(context.Background(), PathFilterSuggestionsQuery{
 			Apps:  []string{"web"},
 			Start: now.Add(-20 * retentionDay),
@@ -326,16 +326,16 @@ func TestPathFilterSuggestionsServiceContract(t *testing.T) {
 		if err != nil || !slices.Equal(got, []string{"/ok"}) || len(gotReqs) != 1 {
 			t.Fatalf("clamped read: got=%v err=%v reqs=%d", got, err, len(gotReqs))
 		}
-		if wantStart := now.Add(-7 * retentionDay); !gotReqs[0].Start.Equal(wantStart) {
-			t.Errorf("clamped start = %v, want %v (Hobby 7d floor)", gotReqs[0].Start, wantStart)
+		if wantStart := now.Add(-14 * retentionDay); !gotReqs[0].Start.Equal(wantStart) {
+			t.Errorf("clamped start = %v, want %v (Pro 14d floor)", gotReqs[0].Start, wantStart)
 		}
 
-		// Range wholly before Hobby's 7-day floor returns [] without calling Loki.
+		// Range wholly before Pro's 14-day floor returns [] without calling Loki.
 		gotReqs = nil
 		got, err = svc.PathFilterSuggestions(context.Background(), PathFilterSuggestionsQuery{
 			Apps:  []string{"web"},
-			Start: now.Add(-15 * retentionDay),
-			End:   now.Add(-8 * retentionDay),
+			Start: now.Add(-22 * retentionDay),
+			End:   now.Add(-15 * retentionDay),
 		})
 		if err != nil || got == nil || len(got) != 0 || len(gotReqs) != 0 {
 			t.Errorf("before-retention read: got=%v err=%v reqs=%d, want empty without querying Loki", got, err, len(gotReqs))

@@ -343,3 +343,134 @@ func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
 		}
 	}
 }
+
+// w6/527: the hosts, status codes and paths Render's filters/http and
+// filters/path list, read live 2026-12-31 with the reference account's Render
+// CLI login, read-only, on a running web service of its Hobby workspace and one
+// of a workspace on a higher plan. On Hobby a request names no host and no
+// path: filters/http lists the status codes alone, none beside a host filter
+// but a blank one, and filters/path nothing, whatever it names. Above it a
+// blank host alone keeps nothing, as in a request read. GraphQL, whose HOST and
+// PATH controls the dashboard disables below Pro, lists the same.
+func TestRenderFilterValuesNameNoHostOrPathBelowPro(t *testing.T) {
+	const web, other, nowhere = "srv-aaaaaaaaaaaaaaaaaaaa", "srv-bbbbbbbbbbbbbbbbbbbb", "srv-cccccccccccccccccccc"
+	now := currentHour()
+	webApp, otherApp := tenantWebApp("tea-a", web, "web"), tenantWebApp("tea-a", other, "other")
+	lines := map[string][]requestLine{
+		webApp.Name:   {{"web.example.com", "200", "/", 1}, {"web.example.com", "503", "/api/users", 1}, {"www.example.com", "301", "/old", 1}},
+		otherApp.Name: {{"other.example.com", "404", "/nope", 1}},
+	}
+	server := func(plan string, values metrics.HTTPFilterValuesSource, paths metrics.PathFilterSuggestionsSource) http.Handler {
+		h, _ := serverWith(t, &core.Base{
+			Client: fakeClient(webApp.DeepCopy(), otherApp.DeepCopy()), Namespace: "default", Workspace: coretest.Workspaces{"tea-a"},
+			Clock: func() time.Time { return now },
+			Plans: core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil }),
+		}, Deps{APIKeys: newFakeKeyStore(), HTTPFilterValues: values, PathFilterSuggestions: paths})
+		return h
+	}
+	values := func(_ context.Context, req metrics.HTTPFilterValuesRequest) (metrics.HTTPFilterValues, error) {
+		var got metrics.HTTPFilterValues
+		for _, l := range lines[req.App] {
+			if (len(req.Hosts) == 0 || slices.Contains(req.Hosts, l.host)) && (len(req.StatusCodes) == 0 || slices.Contains(req.StatusCodes, l.code)) {
+				got.Hosts, got.StatusCodes = append(got.Hosts, l.host), append(got.StatusCodes, l.code)
+			}
+		}
+		return got, nil
+	}
+	paths := func(_ context.Context, req metrics.PathFilterSuggestionsRequest) ([]string, error) {
+		var got []string
+		for _, l := range lines[req.App] {
+			got = append(got, l.path)
+		}
+		return got, nil
+	}
+	pro := server(store.PlanPro, values, paths)
+	hobby := server(store.PlanHobby, func(ctx context.Context, req metrics.HTTPFilterValuesRequest) (metrics.HTTPFilterValues, error) {
+		if len(req.Hosts) > 0 {
+			t.Errorf("below Pro the log was read by host: %+v", req)
+		}
+		return values(ctx, req)
+	}, func(context.Context, metrics.PathFilterSuggestionsRequest) ([]string, error) {
+		t.Error("below Pro the log was read for paths")
+		return nil, nil
+	})
+	noLog := server(store.PlanHobby, nil, nil)
+
+	const (
+		codes   = `{"filter":"statusCode","values":["200","301","503"]}`
+		www     = `[{"filter":"statusCode","values":["301"]},{"filter":"host","values":["www.example.com"]}]`
+		listed  = `["/","/api/users","/old"]`
+		ofBoth  = `{"filter":"statusCode","values":["200","301","404","503"]}`
+		badTime = `{"message":"end time must be after start time"}`
+	)
+	for _, tc := range []struct {
+		plan string
+		h    http.Handler
+		read string
+		want string
+	}{
+		{"Pro", pro, "filters/http?service=" + web, "[" + codes + `,{"filter":"host","values":["web.example.com","www.example.com"]}]`},
+		{"Pro", pro, "filters/http?host=www.example.com&service=" + web, www},
+		{"Pro", pro, "filters/http?host=&host=www.example.com&service=" + web, www},
+		{"Pro", pro, "filters/http?host=&service=" + web, "[]"},
+		{"Pro", pro, "filters/http?host=&statusCode=200&service=" + web, "[]"},
+		{"Pro", pro, "filters/path?resource=" + web, listed},
+		{"Pro", pro, "filters/path?path=/*&host=web.example.com&resource=" + web, listed},
+		{"Hobby", hobby, "filters/http?service=" + web, "[" + codes + "]"},
+		{"Hobby", hobby, "filters/http?service=" + web + "&service=" + other, "[" + ofBoth + "]"},
+		{"Hobby", hobby, "filters/http?statusCode=503&service=" + web, `[{"filter":"statusCode","values":["503"]}]`},
+		{"Hobby", hobby, "filters/http?statusCode=599&service=" + web, "[]"},
+		{"Hobby", hobby, "filters/http?host=web.example.com&service=" + web, "[]"},
+		{"Hobby", hobby, "filters/http?host=web.example.com&statusCode=200&service=" + web, "[]"},
+		{"Hobby", hobby, "filters/http?host=web.example.com&service=" + web + "&service=" + other, "[]"},
+		{"Hobby", hobby, "filters/http?host=&service=" + web, "[" + codes + "]"},
+		{"Hobby", hobby, "filters/http?host=&host=web.example.com&service=" + web, "[" + codes + "]"},
+		{"Hobby", hobby, "filters/http?host=&statusCode=200&service=" + web, `[{"filter":"statusCode","values":["200"]}]`},
+		{"Hobby", hobby, "filters/path?resource=" + web, "[]"},
+		{"Hobby", hobby, "filters/path?resource=" + web + "&resource=" + other, "[]"},
+		{"Hobby", hobby, "filters/path?path=/*&resource=" + web, "[]"},
+		{"Hobby", hobby, "filters/path?path=&resource=" + web, "[]"},
+		{"Hobby", hobby, "filters/path?host=web.example.com&statusCode=200&path=/&resource=" + web, "[]"},
+		{"Hobby with no log store", noLog, "filters/http?host=web.example.com&service=" + web, "[]"},
+		{"Hobby with no log store", noLog, "filters/path?resource=" + web, "[]"},
+		// The arguments and the resource are judged as on any plan.
+		{"Hobby", hobby, "filters/http?host=web.example.com&startTime=2026-07-05T10:00:00Z&endTime=2026-07-05T09:00:00Z&service=" + web, badTime},
+		{"Hobby", hobby, "filters/http?host=web.example.com&service=" + nowhere, `{"message":"not found: ` + nowhere + `"}`},
+		{"Hobby", hobby, "filters/path?resource=" + web + "&resource=" + nowhere, `{"message":"not found"}`},
+		{"Hobby", hobby, "filters/path?foo=1&resource=" + web, `{"message":"invalid filter parameter: foo is not a valid field"}`},
+	} {
+		rec := do(t, tc.h, http.MethodGet, "/v1/metrics/"+tc.read, testToken, "")
+		got := strings.TrimSpace(rec.Body.String())
+		if strings.HasPrefix(tc.want, "{") {
+			var refusal struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal([]byte(got), &refusal)
+			said, _ := json.Marshal(refusal)
+			got = string(said)
+		}
+		if got != tc.want {
+			t.Errorf("on %s GET %s = %d %s, want %s", tc.plan, tc.read, rec.Code, rec.Body, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		plan        string
+		h           http.Handler
+		query, want string
+	}{
+		{"Pro", pro, `metricsFilters(query: {filters: [{field: "RESOURCE", values: ["` + web + `"]}], outputFilters: ["STATUS_CODE", "HOST"]}) { values { field values } }`,
+			`{"data":{"metricsFilters":{"values":[{"field":"STATUS_CODE","values":["200","301","503"]},{"field":"HOST","values":["web.example.com","www.example.com"]}]}}}`},
+		{"Pro", pro, `metricsPathFilterSuggestions(query: {serviceIDs: ["` + web + `"], paths: ["*"]}) { paths }`, `{"data":{"metricsPathFilterSuggestions":{"paths":` + listed + `}}}`},
+		{"Hobby", hobby, `metricsFilters(query: {filters: [{field: "RESOURCE", values: ["` + web + `"]}], outputFilters: ["STATUS_CODE", "HOST"]}) { values { field values } }`,
+			`{"data":{"metricsFilters":{"values":[{"field":"STATUS_CODE","values":["200","301","503"]},{"field":"HOST","values":[]}]}}}`},
+		{"Hobby", hobby, `metricsFilters(query: {filters: [{field: "RESOURCE", values: ["` + web + `"]}, {field: "HOST", values: ["web.example.com"]}], outputFilters: ["STATUS_CODE", "HOST"]}) { values { field values } }`,
+			`{"data":{"metricsFilters":{"values":[{"field":"STATUS_CODE","values":[]},{"field":"HOST","values":[]}]}}}`},
+		{"Hobby", hobby, `metricsPathFilterSuggestions(query: {serviceIDs: ["` + web + `"], paths: ["*"]}) { paths }`, `{"data":{"metricsPathFilterSuggestions":{"paths":[]}}}`},
+	} {
+		body, _ := json.Marshal(map[string]string{"query": "{ " + tc.query + " }"})
+		if got := strings.TrimSpace(do(t, tc.h, http.MethodPost, "/graphql", testToken, string(body)).Body.String()); got != tc.want {
+			t.Errorf("on %s GraphQL %s = %s, want %s", tc.plan, tc.query, got, tc.want)
+		}
+	}
+}

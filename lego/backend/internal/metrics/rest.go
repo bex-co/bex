@@ -366,8 +366,10 @@ func (s *Service) applicationFilters(r *http.Request) (any, error) {
 // the next; bex always answers statusCode first.
 func (s *Service) httpFilters(r *http.Request) (any, error) {
 	v := r.URL.Query()
+	hosts := nonEmptyValues(v["host"])
 	values, err := s.restFilterValues(r, true, MetricsFiltersQuery{
-		Hosts:                  nonEmptyValues(v["host"]),
+		Hosts:                  hosts,
+		blankHosts:             len(v["host"]) - len(hosts),
 		StatusCodes:            nonEmptyValues(v["statusCode"]),
 		OutputFilters:          []string{filterFieldStatusCode, filterFieldHost},
 		datastoresAnswerNoHTTP: true,

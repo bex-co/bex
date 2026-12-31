@@ -494,7 +494,7 @@ func TestMCPMetricsResourceNothingViewableHoldsAnswersRendersSentence(t *testing
 
 // What Render's metrics check does not cover keeps its answer: a name the
 // named workspace resolves (CR name, displayed name or service-name label, a
-// bex extension), a blank value, the legacy resource array, a project or
+// bex extension), the legacy resource array beside a blank one, a project or
 // environment scope, a read replica of a Postgres the named workspace holds,
 // the same id on a tool that is not get_metrics, a workspace the session
 // selected, and a call with no workspaceId. A read replica of a Postgres the
@@ -528,7 +528,6 @@ func TestMCPMetricsResourceCheckKeepsTheToolsAnswer(t *testing.T) {
 		{"get_metrics", map[string]any{"resourceId": "First Display Name", "workspaceId": first.ID}},
 		{"get_metrics", map[string]any{"resourceId": "first-cr", "workspaceId": first.ID}},
 		{"get_metrics", map[string]any{"resourceId": "first-label-name", "workspaceId": first.ID}},
-		{"get_metrics", map[string]any{"resourceId": "  ", "workspaceId": first.ID}},
 		{"get_metrics", map[string]any{"resource": []any{"nope"}, "workspaceId": first.ID}},
 		{"get_metrics", map[string]any{"resourceId": "  ", "resource": []any{"nope"}, "workspaceId": first.ID}},
 		{"get_metrics", map[string]any{"project": ids.New(ids.Project), "workspaceId": first.ID}},

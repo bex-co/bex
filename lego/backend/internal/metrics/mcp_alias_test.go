@@ -264,19 +264,42 @@ func TestMCPGetMetricsUnscopedDedupeAndCap(t *testing.T) {
 		t.Errorf("51 resources executed %d backend reads, want 0", reads)
 	}
 
-	// Missing or whitespace-only resourceId and missing metricTypes keep Render's exact ordering and wording (w9/m801, w31/510).
+	// A missing resourceId and missing metricTypes keep Render's exact ordering and wording (w9/m801, w31/510).
 	for _, args := range []map[string]any{
 		{"metricTypes": []string{"cpu_usage"}},
-		{"resourceId": "   ", "metricTypes": []string{"cpu_usage"}},
 		{"resource": []string{"   "}, "metricTypes": []string{"cpu_usage"}},
-		{"resourceId": "   ", "project": "   ", "metricTypes": []string{"cpu_usage"}},
+		{"project": "   ", "metricTypes": []string{"cpu_usage"}},
 	} {
 		res, err = cs.CallTool(ctx, &mcp.CallToolParams{
 			Name:      "get_metrics",
 			Arguments: args,
 		})
 		if err != nil || !res.IsError || rendertest.MCPText(t, res) != "resourceId parameter error: required parameter not present: resourceId" {
-			t.Errorf("missing/blank resourceId(%v) = %v %q", args, err, rendertest.MCPText(t, res))
+			t.Errorf("missing resourceId(%v) = %v %q", args, err, rendertest.MCPText(t, res))
+		}
+	}
+	// A blank one is a resource that exists nowhere (w6/527), unless bex's own
+	// arguments name what to read, and Render's handler judges the rest of the
+	// call first.
+	const nowhere = "failed to get metrics: failed to fetch cpu_usage metrics: API returned status 404"
+	for _, tc := range []struct {
+		args map[string]any
+		want string // "" when it reads
+	}{
+		{map[string]any{"resourceId": ""}, nowhere},
+		{map[string]any{"resourceId": "   ", "project": "   ", "resource": []string{" "}}, nowhere},
+		{map[string]any{"resourceId": "", "metricTypes": []string{}}, "at least one metric type must be specified"},
+		{map[string]any{"resourceId": "", "metricTypes": []string{"cpu_usage", "nope"}}, "invalid metric type: nope. Must be one of: " + renderMCPMetricTypesList},
+		{map[string]any{"resourceId": "", "startTime": "x"}, `invalid startTime format, expected RFC3339: parsing time "x" as "2006-01-02T15:04:05Z07:00": cannot parse "x" as "2006"`},
+		{map[string]any{"resourceId": "", "resource": []string{"web"}}, ""},
+		{map[string]any{"resourceId": "", "resource": []string{"nope"}}, "NOT_FOUND: service not found"},
+	} {
+		if tc.args["metricTypes"] == nil {
+			tc.args["metricTypes"] = []string{"cpu_usage"}
+		}
+		res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_metrics", Arguments: tc.args})
+		if err != nil || res.IsError != (tc.want != "") || tc.want != "" && rendertest.MCPText(t, res) != tc.want {
+			t.Errorf("get_metrics %v = %v %q, want %q", tc.args, err, rendertest.MCPText(t, res), tc.want)
 		}
 	}
 	// Padded valid resourceId trims cleanly and succeeds.

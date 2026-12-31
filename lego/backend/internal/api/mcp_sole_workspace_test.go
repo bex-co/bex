@@ -1077,7 +1077,9 @@ func TestMCPInfersNoWorkspaceFromANamedResource(t *testing.T) {
 // one selected, for a caller with several workspaces and with one. Its by-id
 // writes make the same lookups first (render-mcp-server bb083ca; the writes
 // were not called, w6/526). get_metrics answers its status alone, once a
-// workspace is chosen, and names the id for one the call names. A resource the
+// workspace is chosen, and names the id for one the call names, a blank one
+// included (read live 2026-12-31, w6/527; beside a named workspace Render meets
+// "" with a fault of its own and " " with this answer). A resource the
 // caller may not see answers as one that exists nowhere, and an id that is not
 // made of an id's characters, which Render repeats, is left out (ADR006).
 func TestRenderMCPByIDToolsAnswerAMissingResource(t *testing.T) {
@@ -1171,7 +1173,7 @@ func TestRenderMCPByIDToolsAnswerAMissingResource(t *testing.T) {
 			}
 		}
 
-		missing := []string{nowhereServiceID, "crn-c0000000000000000000", nowherePostgresID, nowherePostgresID + "-ro-read1", nowhereKeyValueID, "no-such-service", nowhereDeployID}
+		missing := []string{nowhereServiceID, "crn-c0000000000000000000", nowherePostgresID, nowherePostgresID + "-ro-read1", nowhereKeyValueID, "no-such-service", nowhereDeployID, "", " "}
 		if caller.hides {
 			missing = append(missing, secondServiceID, secondPostgresID, secondKeyValueID)
 		}

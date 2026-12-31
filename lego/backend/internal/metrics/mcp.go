@@ -41,7 +41,8 @@ import (
 type getMetricsArgs struct {
 	// ResourceID is Render's single-id spelling. Resource is the legacy bex
 	// multi-id array; when ResourceID is set it wins as a one-element list.
-	ResourceID  string   `json:"resourceId,omitempty" jsonschema:"id of the resource to read metrics for: a service (srv-... or crn-...), a Postgres (dpg-...) or a Key Value (red-...) — Render's MCP spelling"`
+	// A blank ResourceID alone names a resource that exists nowhere (scope).
+	ResourceID  *string  `json:"resourceId,omitempty" jsonschema:"id of the resource to read metrics for: a service (srv-... or crn-...), a Postgres (dpg-...) or a Key Value (red-...) — Render's MCP spelling"`
 	Resource    []string `json:"resource,omitempty" jsonschema:"legacy bex alias of resourceId as a list of resource ids or service names; ignored when resourceId is also set"`
 	Project     string   `json:"project,omitempty" jsonschema:"bex extension (Render REST parity) — project id (prj-...) whose readable resources to read metrics for"`
 	Environment string   `json:"environment,omitempty" jsonschema:"bex extension (Render REST parity) — environment id (evm-...) whose readable resources to read metrics for"`
@@ -269,8 +270,8 @@ func (s *Service) mcpBandwidth(ctx context.Context, q MetricQuery, resolved save
 // its sentence alone (render-mcp-server pkg/metrics/tools.go, w5/207).
 var errNoMetricTypes = core.BadRequestSentence("at least one metric type must be specified")
 
-// errNoResourceID is Render's get_metrics refusal of a call that names no
-// resource: pkg/validate's sentence under the handler's "resourceId parameter
+// errNoResourceID is Render's get_metrics refusal of a call with no
+// resourceId: pkg/validate's sentence under the handler's "resourceId parameter
 // error: " lead (render-mcp-server pkg/metrics/tools.go, w5/209). The handler
 // reads resourceId before metricTypes, so it is checked first. MCP only: REST
 // and GraphQL name their own resource arguments.
@@ -345,6 +346,9 @@ func (s *Service) mcpMetricReadError(q MetricQuery, err error) error {
 
 // scope is the resources a call reads, each value trimmed and a blank one
 // absent (w9/m801, w37/m923): resourceId wins over the legacy resource array.
+// A blank resourceId that nothing else in the call stands in for stays, as "":
+// Render's get_metrics sends it to REST, which finds no such resource (read
+// live 2026-12-31, w6/527), and openMetricRead refuses it as a missing one.
 func (a getMetricsArgs) scope() savedsearch.ScopeRequest {
 	scope := savedsearch.ScopeRequest{
 		Project:     a.Project,
@@ -352,10 +356,21 @@ func (a getMetricsArgs) scope() savedsearch.ScopeRequest {
 		Region:      a.Region,
 		Resources:   a.Resource,
 	}
-	if strings.TrimSpace(a.ResourceID) != "" {
-		scope.Resources = []string{a.ResourceID}
+	if id := strings.TrimSpace(ptr.Deref(a.ResourceID, "")); id != "" {
+		scope.Resources = []string{id}
 	}
-	return scope.Trimmed()
+	scope = scope.Trimmed()
+	if a.ResourceID != nil && len(scope.Resources) == 0 && !namesScope(scope) {
+		scope.Resources = []string{""}
+	}
+	return scope
+}
+
+// byResourceID reports whether resourceId names the resource scope, the
+// call's, reads, rather than bex's own resource list or a project,
+// environment or region alone.
+func (a getMetricsArgs) byResourceID(scope savedsearch.ScopeRequest) bool {
+	return a.ResourceID != nil && slices.Equal(scope.Resources, []string{strings.TrimSpace(*a.ResourceID)})
 }
 
 // namesScope reports whether scope names a project, environment or region.
@@ -364,21 +379,18 @@ func namesScope(scope savedsearch.ScopeRequest) bool {
 }
 
 // namedMetricsResourceNotFound reports whether get_metrics failed to resolve a
-// non-blank resourceId with no typed prefix in an explicitly named workspace
-// (w37/025): Render's validateMetricsResourceWorkspace looks up any
-// non-prefixed resourceId and answers "resource <id> was not found" when none
-// is found. Typed ids and prefixes are already decided by the workspace gate.
+// resourceId with no typed prefix, a blank one included, in an explicitly named
+// workspace (w37/025, w6/527): Render's validateMetricsResourceWorkspace looks
+// up any non-prefixed resourceId and answers "resource <id> was not found" when
+// none is found. Typed ids and prefixes are already decided by the workspace gate.
 // A call with a session-selected or omitted workspace answers
 // renderMetricNotFound, and legacy resource arrays and project or environment
 // scopes, bex's own, keep their answers.
-func namedMetricsResourceNotFound(ctx context.Context, in getMetricsArgs, byScope bool, err error) bool {
-	if !mcputil.NamedWorkspace(ctx) || byScope || !errors.Is(err, core.ErrNotFound) {
+func namedMetricsResourceNotFound(ctx context.Context, in getMetricsArgs, scope savedsearch.ScopeRequest, err error) bool {
+	if !mcputil.NamedWorkspace(ctx) || namesScope(scope) || !in.byResourceID(scope) || !errors.Is(err, core.ErrNotFound) {
 		return false
 	}
-	id := strings.TrimSpace(in.ResourceID)
-	if id == "" {
-		return false
-	}
+	id := scope.Resources[0]
 	if _, isID := ids.KindOf(id); isID {
 		return false
 	}
@@ -486,7 +498,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// with one List of Apps per service (core.AppLookups).
 		ctx = core.WithAppLookups(ctx, &s.appLookups)
 		// Each value is read trimmed, and a blank one is absent (w9/m801,
-		// w37/m923): the checks below and the read take the same scope.
+		// w37/m923) but for a resourceId alone: the checks below and the read
+		// take the same scope.
 		scopeReq := in.scope()
 		explicit := scopeReq.Resources
 		byScope := namesScope(scopeReq)
@@ -511,8 +524,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			keep:         keep,
 			named:        s.namedResources,
 			arguments: func(scopeErr error) error {
-				if namedMetricsResourceNotFound(ctx, in, byScope, scopeErr) {
-					return mcputil.ResourceNotFound(in.ResourceID)
+				if namedMetricsResourceNotFound(ctx, in, scopeReq, scopeErr) {
+					return mcputil.ResourceNotFound(*in.ResourceID)
 				}
 				if scopeErr != nil {
 					if err := in.checkBeforeWorkspace(); err != nil {
@@ -543,7 +556,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				return nil
 			},
 		})
-		if strings.TrimSpace(in.ResourceID) != "" && errors.As(err, new(*notFoundNamed)) {
+		if in.byResourceID(scopeReq) && errors.As(err, new(*notFoundNamed)) {
 			return nil, nil, renderMetricNotFound(in.MetricTypes[0])
 		}
 		if err != nil {

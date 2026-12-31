@@ -37,9 +37,10 @@ import (
 // Group by Host below Pro). On Hobby GraphQL, the dashboard's read, refuses
 // them with PLAN_FEATURE_REQUIRED requestFilters, and REST and MCP answer as
 // Render's REST does (w6/502): a filter keeps no request, so nothing is read,
-// and a breakdown by host is the total. The scope may name the service, a
-// project holding it or an empty project. Status-code filters and the other
-// breakdowns stay open, and Pro is unchanged.
+// and a breakdown by host is the total. No host or path is listed to filter by,
+// on GraphQL either (w6/527). The scope may name the service, a project holding
+// it or an empty project. Status-code filters and the other breakdowns stay
+// open, and Pro is unchanged.
 
 const requestFiltersRefusal = "bad request: request metrics by host or path require the Pro plan or higher; this workspace is on Hobby"
 
@@ -55,7 +56,14 @@ func planScopeService(plan string, empty bool, reads *int) *Service {
 	}
 	svc := newService(staticResourceMetrics(map[string]PodResourceUsage{webInst: {CPUCores: 0.5}}), count, app, podWithLimits(webInst))
 	svc.RequestLogMetrics = count
-	svc.PathFilterSuggestionsSource = func(context.Context, PathFilterSuggestionsRequest) ([]string, error) { return nil, nil }
+	svc.PathFilterSuggestionsSource = func(context.Context, PathFilterSuggestionsRequest) ([]string, error) {
+		*reads++
+		return nil, nil
+	}
+	svc.HTTPFilterValuesSource = func(context.Context, HTTPFilterValuesRequest) (HTTPFilterValues, error) {
+		*reads++
+		return HTTPFilterValues{}, nil
+	}
 	projects := fakeProjects{workspace: "tea-a"}
 	if !empty {
 		projects.resources = []savedsearch.Resource{{ID: "web", Name: "web", Type: appv1alpha1.TypeWebService}}
@@ -77,6 +85,9 @@ func TestRequestFiltersFollowThePlan(t *testing.T) {
 		"REST host beside codes": restRefusal("/v1/metrics/http-requests", "statusCode=500&host=web.onbex.co"),
 		"MCP httpHost":           mcpRefusal(map[string]any{"metricTypes": []string{"http_request_count"}, "httpHost": "web.onbex.co"}),
 		"MCP httpPath":           mcpRefusal(map[string]any{"metricTypes": []string{"http_request_count"}, "httpPath": "/api/*"}),
+		"REST filters/path":      restRefusal("/v1/metrics/filters/path", "path=/api/*&host=web.onbex.co"),
+		"REST filters/http host": restRefusal("/v1/metrics/filters/http", "host=web.onbex.co&statusCode=200"),
+		"GraphQL HOST values":    gqlRefusal(`{ metricsFilters(query: {type: "HTTP", filters: [%s], outputFilters: ["HOST"]}) { values { field } } }`),
 	}
 	open := map[string]refusal{
 		"REST statusCode":               restRefusal("/v1/metrics/http-requests", "statusCode=500"),
@@ -87,8 +98,7 @@ func TestRequestFiltersFollowThePlan(t *testing.T) {
 		"GraphQL aggregateBy METHOD":    gqlRefusal(`{ metrics(query: {name: "HTTP_REQUESTS", aggregateBy: ["METHOD"], filters: [%s]}) { series { unit } } }`),
 		"MCP aggregate by host":         mcpRefusal(map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}),
 		"MCP aggregate by statusCode":   mcpRefusal(map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "statusCode"}),
-		"REST filters/path":             restRefusal("/v1/metrics/filters/path", "path=/api/*&host=web.onbex.co"),
-		"GraphQL metricsFilters HOST":   gqlRefusal(`{ metricsFilters(query: {type: "HTTP", filters: [%s], outputFilters: ["HOST"]}) { values { field } } }`),
+		"REST filters/http":             restRefusal("/v1/metrics/filters/http", "statusCode=200"),
 		"MCP host on bandwidth and cpu": mcpRefusal(map[string]any{"metricTypes": []string{"bandwidth_usage", "cpu_usage"}, "httpHost": "web.onbex.co"}),
 	}
 	for i, scope := range scopes {

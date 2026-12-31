@@ -1023,8 +1023,8 @@ func checkMetricFilters(q MetricQuery) (MetricQuery, error) {
 // whose requests then name no host or path: no filter keeps one but a blank
 // host, which keeps them all, and a breakdown by host is by its other value
 // alone. A status-code filter and a status or method breakdown are open on
-// every plan, as are the filter value reads (MetricsFilters,
-// PathFilterSuggestions).
+// every plan. The filter value reads (MetricsFilters, PathFilterSuggestions)
+// ask here too, GraphQL's included, and list no host and no path below Pro.
 func (s *Service) requestFiltersInPlan(ctx context.Context, workspace string, q MetricQuery) (_ MetricQuery, none bool, err error) {
 	if len(q.Hosts) == 0 && q.blankHosts == 0 && !q.namesPath() && !groupsByHost(q.GroupBy) {
 		return q, false, nil
@@ -2097,6 +2097,9 @@ type MetricsFiltersQuery struct {
 	// `instance`, read live 2026-12-22, w6/336).
 	Instances     []string
 	OutputFilters []string
+	// blankHosts counts the blank `host` values REST's filters/http names, as
+	// MetricQuery.blankHosts does (read live 2026-12-31, w6/527).
+	blankHosts int
 	// datastoresAnswerNoHTTP marks REST's filters/http, which answers a
 	// Postgres or Key Value no status code and no host, as Render's does (read
 	// live 2026-12-27, w6/455). GraphQL refuses the HTTP fields of one.
@@ -2158,7 +2161,8 @@ func (s *Service) filterResourceWindow(ctx context.Context, tenant string, notBe
 //   - STATUS_CODE / HOST: observed HTTP status codes and hosts over [Start, End],
 //     with host/statusCode cross-filtering via Loki (503 when cross-filtering
 //     with Loki unwired; unfiltered statusCode still works on Prometheus-only
-//     servers with honest [] for HOST).
+//     servers with honest [] for HOST). Below Pro there is no HOST, and a host
+//     filter keeps no status code either (requestFiltersInPlan, w6/527).
 func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]MetricsFilterValues, error) {
 	resources := savedsearch.NonBlank(q.Resources)
 	if len(resources) == 0 && strings.TrimSpace(q.App) != "" {
@@ -2226,7 +2230,8 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 	// so requesting both in one call performs a single Loki scan per resource.
 	var httpCodes, httpHosts []string
 	if needsHTTP {
-		httpCodes, httpHosts, err = s.discoverHTTPFilterValues(ctx, services, q.Start, q.End, hosts, statusCodes, needsStatusCode, needsHost)
+		q.Hosts, q.StatusCodes = hosts, statusCodes
+		httpCodes, httpHosts, err = s.discoverHTTPFilterValues(ctx, services, q, needsStatusCode, needsHost)
 		if err != nil {
 			return nil, err
 		}
@@ -2477,14 +2482,25 @@ func appendMatchingInstancePods(out []string, pods []corev1.Pod, pattern string)
 	return out
 }
 
-func (s *Service) discoverHTTPFilterValues(
-	ctx context.Context,
-	targets []filterTarget,
-	start, end time.Time,
-	hosts, statusCodes []string,
-	needsStatusCode, needsHost bool,
-) ([]string, []string, error) {
-	hasCrossFilter := len(hosts) > 0 || len(statusCodes) > 0
+// discoverHTTPFilterValues is the status codes and hosts of the requests to
+// targets that q, its window and filters normalized, keeps, as the workspace's
+// plan answers them.
+func (s *Service) discoverHTTPFilterValues(ctx context.Context, targets []filterTarget, q MetricsFiltersQuery, needsStatusCode, needsHost bool) ([]string, []string, error) {
+	workspace, err := oneWorkspace(targetWorkspaces(targets), errResourcesOfTwoWorkspaces)
+	if err != nil {
+		return nil, nil, err
+	}
+	// To the plan, a list of hosts is a breakdown by host.
+	requests := MetricQuery{Hosts: q.Hosts, blankHosts: q.blankHosts, restAnswer: true}
+	if needsHost {
+		requests.GroupBy = groupByHost
+	}
+	requests, none, err := s.requestFiltersInPlan(ctx, workspace, requests)
+	if err != nil || none {
+		return []string{}, []string{}, err
+	}
+	needsHost = groupsByHost(requests.GroupBy)
+	hasCrossFilter := len(requests.Hosts) > 0 || len(q.StatusCodes) > 0
 	if hasCrossFilter && s.HTTPFilterValuesSource == nil {
 		return nil, nil, core.ErrLogStoreUnavailable
 	}
@@ -2494,7 +2510,7 @@ func (s *Service) discoverHTTPFilterValues(
 	codeSet := map[string]struct{}{}
 	hostSet := map[string]struct{}{}
 	for _, t := range targets {
-		clampedStart, kept, err := s.filterResourceWindow(ctx, t.tenant, t.notBefore, start, end)
+		clampedStart, kept, err := s.filterResourceWindow(ctx, t.tenant, t.notBefore, q.Start, q.End)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -2514,13 +2530,13 @@ func (s *Service) discoverHTTPFilterValues(
 				Routers:   routers,
 				Label:     "code",
 				Since:     clampedStart,
-				End:       end,
+				End:       q.End,
 			})
 			if err != nil {
 				return nil, nil, err
 			}
 			for _, v := range s.ownStatusCodes(ctx, vals, HTTPFilterValuesRequest{
-				Namespace: t.namespace, App: t.name, Start: clampedStart, End: end, Limit: lokiHTTPFilterValuesLimit,
+				Namespace: t.namespace, App: t.name, Start: clampedStart, End: q.End, Limit: lokiHTTPFilterValuesLimit,
 			}) {
 				if v != "" {
 					codeSet[v] = struct{}{}
@@ -2532,9 +2548,9 @@ func (s *Service) discoverHTTPFilterValues(
 				Namespace:   t.namespace,
 				App:         t.name,
 				Start:       clampedStart,
-				End:         end,
-				Hosts:       hosts,
-				StatusCodes: statusCodes,
+				End:         q.End,
+				Hosts:       requests.Hosts,
+				StatusCodes: q.StatusCodes,
 				Limit:       lokiHTTPFilterValuesLimit,
 			})
 			if err != nil {
@@ -2546,7 +2562,7 @@ func (s *Service) discoverHTTPFilterValues(
 				}
 			}
 			for _, v := range got.Hosts {
-				if v != "" {
+				if v != "" && needsHost {
 					hostSet[v] = struct{}{}
 				}
 			}
@@ -2620,8 +2636,9 @@ func normalizePathFilters(paths []string) ([]string, error) {
 // PathFilterSuggestions derives distinct HTTP path filter suggestions for one
 // or more authorized services from the most recent 5,000 matching Traefik
 // access-log lines in Loki within each workspace plan's metrics retention
-// floor (w34/m587). Shared by REST GET /v1/metrics/filters/path and GraphQL
-// metricsPathFilterSuggestions so authz, bounds, and results stay identical.
+// floor (w34/m587), none below Pro (requestFiltersInPlan, w6/527). Shared by
+// REST GET /v1/metrics/filters/path and GraphQL metricsPathFilterSuggestions so
+// authz, bounds, and results stay identical.
 func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggestionsQuery) ([]string, error) {
 	apps := savedsearch.NonBlank(q.Apps)
 	if len(apps) == 0 {
@@ -2637,6 +2654,7 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 		return nil, err
 	}
 	resolved := make([]*appv1alpha1.App, 0, len(apps))
+	workspaces := make([]string, 0, len(apps))
 	seenApp := make(map[string]struct{}, len(apps))
 	for _, name := range apps {
 		app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, name)
@@ -2649,8 +2667,12 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 		}
 		seenApp[key] = struct{}{}
 		resolved = append(resolved, app)
+		workspaces = append(workspaces, app.Labels[core.LabelTenant])
 	}
-	var err error
+	workspace, err := oneWorkspace(workspaces, errPathServicesOfTwoWorkspaces)
+	if err != nil {
+		return nil, err
+	}
 	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		return nil, err
 	}
@@ -2661,6 +2683,10 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 	q.Start, q.End, err = s.normalizeFilterWindow(q.Start, q.End)
 	if err != nil {
 		return nil, err
+	}
+	// To the plan, a list of paths is a filter that keeps every path.
+	if _, none, err := s.requestFiltersInPlan(ctx, workspace, MetricQuery{Paths: []string{"*"}, restAnswer: true}); err != nil || none {
+		return []string{}, err
 	}
 	if s.PathFilterSuggestionsSource == nil {
 		return nil, core.ErrLogStoreUnavailable
