@@ -60,6 +60,17 @@ targetRules = ["generic-api-key"]
 regexTarget = "match"
 regexes = ['''native-ready-key: "[0-9a-f]{64}"''']
 
+# The official Python images name the OpenPGP key their release was signed with in
+# GPG_KEY, and lego/operator/internal/build/native-images.json records what those
+# images hold. A key's fingerprint, 40 uppercase hex digits, is published so that
+# a signature can be checked; it opens nothing. Matched on the finding, so
+# another shape under that name is still reported.
+[[allowlists]]
+description = "an OpenPGP key's fingerprint is public, not a credential"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = ['''GPG_KEY=[0-9A-F]{40}\b''']
+
 # The values the render-examples live runs answer a template's Deploy form
 # with (scripts/ops/render-examples-live-values/) start with bex-placeholder by
 # rule (docs/render-artifacts/render-examples-live.md, the value rule): they
