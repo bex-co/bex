@@ -27,6 +27,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -246,6 +247,9 @@ func TestASiteWithNoImageStartsNoImagePass(t *testing.T) {
 func TestTheStepOutlivesItsImagePass(t *testing.T) {
 	for ends, reason := range map[string]string{"stuck": "time budget for images", "outgrown": "image pass"} {
 		t.Run(ends, func(t *testing.T) {
+			if ends == "outgrown" && runtime.GOOS == "darwin" {
+				t.Skip("macOS sets the pass no memory limit to outgrow")
+			}
 			t.Setenv(passEnds, ends)
 			d := newDirs(t)
 			listed := d.writeSite(t, map[string][]byte{"a.png": pngFile(t, picture(240, 180, 12)), "index.html": []byte("hi")})
@@ -388,7 +392,7 @@ func TestTheImagePassFitsTheStepsContainer(t *testing.T) {
 
 // A form whose own key the store cannot name is not written.
 func TestAFormTheStoreCannotNameIsLeftOut(t *testing.T) {
-	d := newDirs(t)
+	d := relativeDirs(t)
 	// The file's key fits the store's 1,024 bytes and its forms' do not.
 	dir := strings.Repeat(strings.Repeat("d", 200)+"/", 4)
 	rel := dir + strings.Repeat("n", 1024-len(testPrefix)-len(dir)-len(".png")) + ".png"

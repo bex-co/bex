@@ -85,6 +85,14 @@ func newDirs(t *testing.T) dirs {
 	return d
 }
 
+// relativeDirs is newDirs by relative paths, for a site path near the store's
+// 1,024 bytes: macOS refuses a whole path that long.
+func relativeDirs(t *testing.T) dirs {
+	t.Helper()
+	t.Chdir(filepath.Dir(newDirs(t).site))
+	return dirs{site: "out", out: filepath.Join("variants", "encoded"), staging: filepath.Join("variants", "partial")}
+}
+
 // testPrefix is the revision prefix the publish Job passes (-prefix).
 const testPrefix = "tea-x/web/rev-3/"
 
@@ -463,9 +471,7 @@ func TestTheManifestLeavesOutWhatTheStoreCannotName(t *testing.T) {
 // variant whose own key the store can name and no other, and is served
 // identity without them.
 func TestTheStepNamesOnlyKeysTheStoreCanName(t *testing.T) {
-	// Relative, because macOS refuses a whole path of 1,024 bytes.
-	t.Chdir(filepath.Dir(newDirs(t).site))
-	d := dirs{site: "out", out: filepath.Join("variants", "encoded"), staging: filepath.Join("variants", "partial")}
+	d := relativeDirs(t)
 	variantPrefix := identity.StaticVariantPrefix(testPrefix)
 	dirs := strings.Repeat(strings.Repeat("d", 199)+"/", 4)
 	// path is the site path whose key under testPrefix is keyBytes long.

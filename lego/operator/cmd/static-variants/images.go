@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -204,8 +205,10 @@ func imagePass(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
+	// macOS, where only the tests run, refuses a limit under the hundreds of
+	// GiB of address space every process starts with, so there it has none.
 	limit := syscall.Rlimit{Cur: imageDataLimit, Max: imageDataLimit}
-	if err := syscall.Setrlimit(syscall.RLIMIT_DATA, &limit); err != nil {
+	if err := syscall.Setrlimit(syscall.RLIMIT_DATA, &limit); err != nil && runtime.GOOS != "darwin" {
 		_, _ = fmt.Fprintf(stderr, "static-variants: bound the image pass's memory: %v\n", err)
 		return 1
 	}
