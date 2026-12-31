@@ -138,11 +138,6 @@ func (f *queuedFakeStore) FailRoleReconciliation(_ context.Context, tenantID, su
 	return nil
 }
 
-func (f *queuedFakeStore) HasPendingRoleReconciliation(_ context.Context, tenantID, subject string) (bool, error) {
-	_, ok := f.queued[roleQueueKey(tenantID, subject)]
-	return ok, nil
-}
-
 func newFakeStore(plan string) *fakeStore {
 	return &fakeStore{
 		tenant:  store.Tenant{ID: "tea-1", Name: "acme", Plan: plan},
@@ -573,8 +568,12 @@ func ctxAs(subject, email string) context.Context {
 }
 
 func svc(st MembersStore, g *fakeGranter, mailer Mailer, authz core.Checker) *Service {
+	base := &core.Base{Authz: authz}
+	if q, ok := st.(*queuedFakeStore); ok {
+		base.QueuedRole = q.MembershipRole // as api.NewServer wires the store's
+	}
 	return &Service{
-		Base:    &core.Base{Authz: authz},
+		Base:    base,
 		Store:   st,
 		Granter: g,
 		Revoker: g,
@@ -1305,41 +1304,44 @@ func roleChangeLeftToTheRepair(t *testing.T, from, to string) (*Service, *queued
 	return s, st, g, sessions
 }
 
-// TestPendingRoleReconciliationRefusesCallerCanManage pins round-19 #3's veto:
-// while the CALLER's own role intent has not converged into OpenFGA (the row is
-// committed, the stale higher tuple still answers fresh checks), the members
-// can_manage verbs must refuse — that window is the demoted-admin
-// re-promotion / colluding-invite path. Clearing the outbox row restores the
-// verbs, proving the refusal tracks convergence rather than the row's role.
+// The role a caller's membership has decides the member verbs while OpenFGA is
+// still owed it (round-19 #3): below Admin each verb is refused, and an Admin
+// whose Admin role is queued manages members as before.
 func TestPendingRoleReconciliationRefusesCallerCanManage(t *testing.T) {
 	st := newQueuedFakeStore(store.PlanPro)
-	st.seedMember("admin-1", "admin")
+	st.seedMember("admin-1", "developer")
 	st.seedMember("bob", "developer")
 	g := newFakeGranter()
 	g.tuples[key(core.RelCanManage, "tea-1", "user:admin-1")] = true // caller authorization
 	g.tuples[key("admin", "tea-1", "user:admin-1")] = true
 	s := svc(st, g, nil, g)
-	// The caller's demotion committed but has not converged (the outbox row is
-	// the round-19 #3 partial-failure state; OpenFGA still answers admin).
-	st.queued[roleQueueKey("tea-1", "admin-1")] = store.RoleReconciliation{TenantID: "tea-1", Subject: "admin-1", Role: "developer"}
+	queue := func(role string) {
+		st.seedMember("admin-1", role)
+		st.queued[roleQueueKey("tea-1", "admin-1")] = store.RoleReconciliation{TenantID: "tea-1", Subject: "admin-1", Role: role}
+	}
+	ctx := ctxWith("admin-1")
+	verbs := map[string]func() error{
+		"ChangeRole": func() error { _, err := s.ChangeRole(ctx, "tea-1", "bob", "developer"); return err },
+		"Invite":     func() error { _, err := s.Invite(ctx, "tea-1", "new@example.com", "DEVELOPER"); return err },
+		"ResendInvite": func() error {
+			_, err := s.ResendInvite(ctx, "tea-1", "inv-none")
+			return err
+		},
+		"RevokeInvite": func() error { return s.RevokeInvite(ctx, "tea-1", "inv-none") },
+		"Remove":       func() error { return s.Remove(ctx, "tea-1", "bob") },
+	}
 
-	if _, err := s.ChangeRole(ctxWith("admin-1"), "tea-1", "bob", "viewer"); !errors.Is(err, core.ErrForbidden) {
-		t.Fatalf("ChangeRole during caller's pending demotion: want ErrForbidden, got %v", err)
+	queue("developer")
+	for name, verb := range verbs {
+		if err := verb(); !errors.Is(err, core.ErrForbidden) || !strings.Contains(err.Error(), "still being applied") {
+			t.Errorf("%s during the caller's queued step down = %v, want the pending refusal", name, err)
+		}
 	}
-	if _, err := s.Invite(ctxWith("admin-1"), "tea-1", "new@example.com", "DEVELOPER"); !errors.Is(err, core.ErrForbidden) {
-		t.Fatalf("Invite during caller's pending demotion: want ErrForbidden, got %v", err)
-	}
-	if err := s.Remove(ctxWith("admin-1"), "tea-1", "bob"); !errors.Is(err, core.ErrForbidden) {
-		t.Fatalf("Remove during caller's pending demotion: want ErrForbidden, got %v", err)
-	}
-	// A settled caller is unaffected (their own row is absent even though bob
-	// has one — the veto is per-caller, not per-workspace).
-	delete(st.queued, roleQueueKey("tea-1", "admin-1"))
-	// "developer", not "viewer": the pro plan (this test's fixture) only allows
-	// admin|developer, and this assertion is only about the veto clearing, not
-	// plan gating.
-	if _, err := s.ChangeRole(ctxWith("admin-1"), "tea-1", "bob", "developer"); err != nil {
-		t.Fatalf("ChangeRole after caller's reconciliation settled: %v", err)
+	queue("admin")
+	for name, verb := range verbs {
+		if err := verb(); errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s by an Admin whose Admin role is queued again = %v, want it allowed", name, err)
+		}
 	}
 }
 

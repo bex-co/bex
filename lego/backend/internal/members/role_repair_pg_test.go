@@ -127,7 +127,7 @@ func (r *memberRace) settled(want string) {
 	if !slices.Equal(held, wantHeld) {
 		r.t.Errorf("OpenFGA holds %v for the person, want %v", held, wantHeld)
 	}
-	if pending, err := r.st.HasPendingRoleReconciliation(r.ctx, r.ws, r.member); err != nil || pending {
+	if _, pending, err := r.st.QueuedRole(r.ctx, r.ws, r.member); err != nil || pending {
 		r.t.Errorf("a role is still queued: %v (%v)", pending, err)
 	}
 }

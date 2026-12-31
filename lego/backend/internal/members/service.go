@@ -253,10 +253,6 @@ type RoleReconciliationStore interface {
 	MembershipRole(ctx context.Context, tenantID, subject string) (role string, queued bool, err error)
 	CompleteRoleReconciliation(ctx context.Context, tenantID, subject, role string) error
 	FailRoleReconciliation(ctx context.Context, tenantID, subject, role, message string) error
-	// HasPendingRoleReconciliation backs the can_manage fail-closed veto
-	// (round-19 #3): true while the caller's own role intent in this workspace
-	// has not converged into OpenFGA yet.
-	HasPendingRoleReconciliation(ctx context.Context, tenantID, subject string) (bool, error)
 }
 
 // A store that stopped matching would run without the queue.
@@ -820,12 +816,6 @@ func (s *Service) inviteAddresses(ctx context.Context, workspaceID string, email
 	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
 		return nil, err
 	}
-	// round-19 #3: an invite is durable-capability issuance — refuse it while
-	// the caller's own role reconciliation is pending (a stale higher tuple is
-	// exactly what a demoted admin would invite through).
-	if err := s.guardCallerRoleSettled(ctx, workspaceID); err != nil {
-		return nil, err
-	}
 	if s.Store == nil {
 		return nil, ErrMembersUnavailable
 	}
@@ -942,11 +932,6 @@ func (s *Service) ResendInvite(ctx context.Context, workspaceID, inviteID string
 		return InviteView{}, err
 	}
 	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
-		return InviteView{}, err
-	}
-	// round-19 #3: resending re-issues a redeemable capability — the members
-	// can_manage verbs fail closed while the caller's reconciliation pends.
-	if err := s.guardCallerRoleSettled(ctx, workspaceID); err != nil {
 		return InviteView{}, err
 	}
 	if s.Store == nil {
@@ -1343,13 +1328,6 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
 		return MemberView{}, err
 	}
-	// round-19 #3: a fresh check still reads OpenFGA's UNION of role tuples, so
-	// a caller whose own demotion has not converged yet answers can_manage from
-	// the stale higher tuple. Refuse while the caller's reconciliation is
-	// pending — this is the re-promotion path that ordering alone cannot close.
-	if err := s.guardCallerRoleSettled(ctx, workspaceID); err != nil {
-		return MemberView{}, err
-	}
 	// An admin may change their own role, as on Render (w10/m1106: its role
 	// dialog takes the signed-in member's own row, "Update your role to …").
 	// The last admin is refused below, like any demotion of the last admin.
@@ -1671,11 +1649,6 @@ func (s *Service) Remove(ctx context.Context, workspaceID, member string) error 
 	// re-assert can_manage uncached (the Invite/ChangeRole pattern) so a caller
 	// demoted or revoked inside PositiveTTL cannot drop one last member.
 	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
-		return err
-	}
-	// round-19 #3: the members can_manage verbs fail closed while the caller's
-	// own role reconciliation is pending (see ChangeRole).
-	if err := s.guardCallerRoleSettled(ctx, workspaceID); err != nil {
 		return err
 	}
 	// w5/m101: acting on yourself is not managing a teammate. Checked before any
@@ -2008,11 +1981,6 @@ func (s *Service) RevokeInvite(ctx context.Context, workspaceID, inviteID string
 	if err != nil {
 		return err
 	}
-	// round-19 #3: the members can_manage verbs fail closed while the caller's
-	// own role reconciliation is pending (see ChangeRole).
-	if err := s.guardCallerRoleSettled(ctx, workspaceID); err != nil {
-		return err
-	}
 	if s.Store == nil {
 		return ErrMembersUnavailable
 	}
@@ -2078,10 +2046,7 @@ func guardSelf(ctx context.Context, subject, code, msg string) error {
 //     re-roles its creator as its creator re-roles themselves (w10/m1106);
 //   - a key with no recorded creator, or one whose creator is not a person in
 //     this workspace (a key minted by a key, a creator who left): no person
-//     stands behind it whose role could cap it;
-//   - a creator whose own role change is still being applied (round-19 #3, as
-//     guardCallerRoleSettled refuses the caller): their tuples may still say
-//     the old, higher role.
+//     stands behind it whose role could cap it.
 //
 // guardKeyCreatorRole then compares the roles. The relation checks already
 // cap the key at its creator (core.keyCeiling); this is the same rule stated
@@ -2103,9 +2068,6 @@ func (s *Service) keyCreatorRole(ctx context.Context, workspaceID, subject strin
 		return "", mapStoreErr(err)
 	case row.Kind == store.MemberKindMachine:
 		return "", core.ErrForbidden
-	}
-	if err := s.guardRoleSettled(ctx, workspaceID, creator, "the key creator's"); err != nil {
-		return "", err
 	}
 	return row.Role, nil
 }
@@ -2268,44 +2230,6 @@ func (s *Service) revokeHeldRoles(ctx context.Context, tenantID, subject, prior,
 		return err
 	}
 	return s.revokeOtherRoles(ctx, tenantID, subject, keep)
-}
-
-// guardCallerRoleSettled refuses a can_manage verb while the CALLER's own role
-// reconciliation for this workspace is still pending (round-19 #3). The
-// tenant_members row commits before the OpenFGA tuples converge, and the model
-// ORs role relations, so a fresh check during that window can answer from the
-// caller's OLD, possibly higher tuple — the exact path a demoted administrator
-// would use to re-promote themselves (or invite a colluding admin) before the
-// 15s reconciler catches up. Failing closed here is bounded: the synchronous
-// path deletes the outbox row before returning, so this only fires while
-// convergence genuinely has not finished. A store without the outbox (DB-less
-// mode, narrow fakes) keeps its historical behavior; a caller with no identity
-// (background sweeps) was already decided by the Authorize gate above.
-func (s *Service) guardCallerRoleSettled(ctx context.Context, workspaceID string) error {
-	id, ok := core.IdentityFrom(ctx)
-	if !ok || id.Subject == "" {
-		return nil
-	}
-	return s.guardRoleSettled(ctx, workspaceID, id.Subject, "your")
-}
-
-// guardRoleSettled refuses while subject's own role reconciliation in
-// workspaceID is pending; whose names them in the refusal.
-func (s *Service) guardRoleSettled(ctx context.Context, workspaceID, subject, whose string) error {
-	queue, ok := s.Store.(RoleReconciliationStore)
-	if !ok {
-		return nil
-	}
-	pending, err := queue.HasPendingRoleReconciliation(ctx, workspaceID, subject)
-	if err != nil {
-		// Fail closed on the check itself: an unreadable outbox cannot vouch
-		// that the subject's authorization has converged.
-		return fmt.Errorf("workspace %s: check pending role reconciliation: %w", workspaceID, err)
-	}
-	if pending {
-		return fmt.Errorf("%w: %s workspace role change is still being applied; retry shortly", core.ErrForbidden, whose)
-	}
-	return nil
 }
 
 func (s *Service) checkRoleFresh(ctx context.Context, subject, relation, tenantID string) (bool, error) {

@@ -429,7 +429,7 @@ func TestAPIKeyActsWithItsCreatorsRoleE2E(t *testing.T) {
 	if !tupleHeld(keyA, "admin") {
 		t.Fatal("the injected revoke failure did not strand the key's admin tuple; the test proves nothing")
 	}
-	if pending, err := st.HasPendingRoleReconciliation(ctx, ws.ID, keyA); err != nil || !pending {
+	if _, pending, err := st.QueuedRole(ctx, ws.ID, keyA); err != nil || !pending {
 		t.Fatalf("the key's failed re-seat left no queued intent: %v %v", pending, err)
 	}
 	expect("the demoted Admin's key (stale admin tuple)", keyOf(keyA), false)
@@ -442,7 +442,7 @@ func TestAPIKeyActsWithItsCreatorsRoleE2E(t *testing.T) {
 	if tupleHeld(keyA, "admin") || !tupleHeld(keyA, "developer") {
 		t.Error("a retried role change left the key's tuples unconverged")
 	}
-	if pending, _ := st.HasPendingRoleReconciliation(ctx, ws.ID, keyA); pending {
+	if _, pending, _ := st.QueuedRole(ctx, ws.ID, keyA); pending {
 		t.Error("the converged key still has a queued intent")
 	}
 

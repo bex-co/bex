@@ -537,6 +537,11 @@ type Base struct {
 	// member of workspaceID. Feeds Render's GraphQL-only extensions.joinHint on
 	// refused reads (w3/158); nil disables hints (store-off mode).
 	CanSeeOrgWorkspace func(ctx context.Context, subject, workspaceID string) (bool, error)
+	// QueuedRole answers whether OpenFGA is still owed subject's role in
+	// workspaceID, and the role their membership has. The Admin's relations ask
+	// it (queuedrole.go). nil => the store-off mode, where no role is queued,
+	// and the SSH and S3 gateways, which decide none of those relations.
+	QueuedRole func(ctx context.Context, workspaceID, subject string) (role string, queued bool, err error)
 	// Audit records write-verb authorization decisions (w4/m10); nil => audit.go's
 	// NoopAuditSink, the store-off degrade every other store-backed feature uses.
 	Audit AuditSink
@@ -1316,12 +1321,8 @@ func (b *Base) checkAuthz(ctx context.Context, relation, object string) error {
 	if !validFGAObject(object) {
 		return ErrForbidden // an id OpenFGA cannot hold names nothing the caller may touch (w4/481)
 	}
-	allowed, err := b.Authz.Check(ctx, "user:"+id.Subject, relation, object)
-	if err != nil {
-		return authzUnavailable(ctx, err)
-	}
-	if !allowed {
-		return ErrForbidden
+	if err := b.holds(ctx, id.Subject, "your", relation, object, b.Authz.Check); err != nil {
+		return err
 	}
 	// An API key is never allowed what its creator is not (keyrole.go).
 	return b.keyCeiling(ctx, id, relation, object, b.Authz.Check)
@@ -1367,12 +1368,8 @@ func (b *Base) checkAuthzFresh(ctx context.Context, relation, object string) err
 	if !validFGAObject(object) {
 		return ErrForbidden // as checkAuthz: every freshRelations gate decides here (w4/518)
 	}
-	allowed, err := fresh.CheckFresh(ctx, "user:"+id.Subject, relation, object)
-	if err != nil {
-		return authzUnavailable(ctx, err)
-	}
-	if !allowed {
-		return ErrForbidden
+	if err := b.holds(ctx, id.Subject, "your", relation, object, fresh.CheckFresh); err != nil {
+		return err
 	}
 	// The creator is re-checked as uncached as the key was (keyrole.go).
 	return b.keyCeiling(ctx, id, relation, object, fresh.CheckFresh)

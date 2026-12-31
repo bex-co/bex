@@ -115,12 +115,8 @@ func (b *Base) keyCeiling(ctx context.Context, id Identity, relation, object str
 			}
 			return nil
 		}
-		allowed, err := check(ctx, "user:"+creator, relation, object)
-		if err != nil {
-			return authzUnavailable(ctx, err)
-		}
-		if !allowed {
-			return ErrForbidden
+		if err := b.holds(ctx, creator, "the key creator's", relation, object, check); err != nil {
+			return err
 		}
 		clientID = creator
 	}

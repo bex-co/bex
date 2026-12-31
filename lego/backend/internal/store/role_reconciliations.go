@@ -77,19 +77,19 @@ func (s *PGStore) ClaimRoleReconciliations(ctx context.Context, limit int) ([]Ro
 	return out, rows.Err()
 }
 
-// HasPendingRoleReconciliation reports whether subject still has an
-// unconverged role intent for tenantID (round-19 #3). Not filtered on
-// next_attempt_at: a row backed off after failures is still pending
-// convergence, and that is exactly the window the caller needs to know about.
-func (s *PGStore) HasPendingRoleReconciliation(ctx context.Context, tenantID, subject string) (bool, error) {
-	var exists bool
-	err := s.Pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM membership_role_reconciliations WHERE tenant_id = $1 AND subject = $2)`,
-		tenantID, subject).Scan(&exists)
-	if err != nil {
-		return false, err
+// QueuedRole reports whether OpenFGA is still owed subject's role in tenantID,
+// and the role their membership has (core.Base.QueuedRole). Not filtered on
+// next_attempt_at: a role backed off after failures is still owed. Nor, unlike
+// MembershipRole, on a started delete.
+func (s *PGStore) QueuedRole(ctx context.Context, tenantID, subject string) (role string, queued bool, err error) {
+	err = s.Pool.QueryRow(ctx, `
+		SELECT m.role FROM membership_role_reconciliations r
+		JOIN tenant_members m ON m.tenant_id = r.tenant_id AND m.subject = r.subject
+		WHERE r.tenant_id = $1 AND r.subject = $2`, tenantID, subject).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
 	}
-	return exists, nil
+	return role, err == nil, err
 }
 
 // MembershipRole returns the role subject's membership in tenantID has, "" when

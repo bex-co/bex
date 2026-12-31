@@ -134,7 +134,7 @@ func TestTheRoleReconcilerConvergesAKeyWhoseReseatFailed(t *testing.T) {
 	if !held(key, "admin") {
 		t.Fatal("the injected failure did not strand the key's admin tuple")
 	}
-	if pending, err := st.HasPendingRoleReconciliation(ctx, ws.ID, key); err != nil || !pending {
+	if _, pending, err := st.QueuedRole(ctx, ws.ID, key); err != nil || !pending {
 		t.Fatalf("no intent queued for the key: %v %v", pending, err)
 	}
 
@@ -148,7 +148,7 @@ func TestTheRoleReconcilerConvergesAKeyWhoseReseatFailed(t *testing.T) {
 	if held(key, "admin") || !held(key, "developer") {
 		t.Fatal("the reconciler did not converge the key to its creator's role")
 	}
-	if pending, _ := st.HasPendingRoleReconciliation(ctx, ws.ID, key); pending {
+	if _, pending, _ := st.QueuedRole(ctx, ws.ID, key); pending {
 		t.Fatal("the converged key's intent is still queued")
 	}
 }
