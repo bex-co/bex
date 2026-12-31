@@ -261,9 +261,15 @@
 }
 /* Focus: a field pairs the border swap with a 2px ring at full strength
    (focus-visible:ring-ring ring-2), which reaches 3:1 on every surface
-   (w3/m642); Ory only swaps the border. */
-.ory-elements input[data-testid^="ory/form/node/input"]:focus-visible,
-.ory-elements div:focus-within > input[data-testid^="ory/form/node/input"] {
+   (w3/m642); Ory only swaps the border. A password field's box is the wrapper
+   its input shares with the show-password button (UniqueIdPasswordInput), so
+   the wrapper draws both, and only while the input has the keyboard: the
+   button has an outline of its own (w28-routine/016). */
+.ory-elements
+  input[data-testid^="ory/form/node/input"]:focus-visible:not(:has(+ button)),
+.ory-elements
+  div:has(> input[data-testid^="ory/form/node/input"]:focus-visible + button) {
+  border-color: var(--input-border-focus);
   box-shadow: 0 0 0 2px var(--ring);
 }
 /* Ory's buttons and links draw the shared Button's 2px outline 2px off their

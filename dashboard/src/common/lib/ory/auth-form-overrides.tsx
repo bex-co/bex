@@ -77,7 +77,6 @@ export function UniqueIdPasswordInput({ inputProps }: OryNodeInputProps) {
       className={cn(
         "flex w-full justify-stretch rounded-forms border leading-tight antialiased transition-colors",
         "border-input-border-default bg-input-background-default text-input-foreground-primary",
-        "focus-within:border-input-border-focus",
         "not-focus-within:hover:border-input-border-hover hover:bg-input-background-hover",
       )}
       data-disabled={rest.disabled}

@@ -23,4 +23,4 @@
 - [x] [013](done/013.md) — Enter in the name of a new security key removes a registered one ← w28-routine/011, 2026-12-28
 - [x] [014](done/014.md) — Adding a security key without a name answers with the field's internal name ← w28-routine/013, 2026-12-28
 - [x] [015](done/015.md) — After a click on Save, a refused authenticator code leaves the keyboard in no field ← w28-routine/014, 2026-12-28
-- [ ] [016](016.md) — On the sign-in page the focus ring goes around part of the Password field, and stays on a field the keyboard has left (~40m) ← the daily sign-up walk, 2026-12-31
+- [x] [016](done/016.md) — On the sign-in page the focus ring goes around part of the Password field, and stays on a field the keyboard has left ← the daily sign-up walk, 2026-12-31
