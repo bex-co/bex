@@ -1,6 +1,6 @@
 # w3-routine · m835 — The create forms read a public repository's runtime, as Render's do
 
-**Worker:** worker3 **Goal:** a customer who pastes a public repository's URL starts from its own runtime and commands, not from Node's **Status:** blocked (w3-routine/m835/t001 to w3-routine/m835/t005 done in `2db7db74cf`; w3-routine/m835/t006 reads production once the pin carries it)
+**Worker:** worker3 **Goal:** a customer who pastes a public repository's URL starts from its own runtime and commands, not from Node's **Status:** done 2026-12-31 (`2db7db74cf`, walked on production pin `8f3f6ddb2044`)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | Render parity — **DONE** | 15m | t002 |
 | [t004](done/t004.md) | Simplify — **DONE** | 10m | t003 |
 | [t005](done/t005.md) | Test coverage — **DONE** | 20m | t004 |
-| [t006](t006.md) | Closeout | 10m | t005 |
+| [t006](done/t006.md) | Closeout — **DONE** | 10m | t005 |
 
 ## Definition of done
 
@@ -27,3 +27,8 @@ On production, New Web Service ▸ Public Git URL with `https://github.com/rende
 - **Render:** one handler serves the list of connected repositories and the public repository's field (`NewServiceSourceCode-yGIp3FAK.js`), and the form starts on the repository's `repoSuggestion`: its runtime and its build command, read again when Root Directory changes (`FieldWithLabel-BTXvdiZg.js`). Read in the public bundle on 2026-12-31, not seen signed in.
 - **Expected outcome:** the first deploy from a public repository in Python, Go, Ruby, Rust, Elixir or Docker does not need its runtime set by hand.
 - **Why now:** [w2/m87](../../../w2/done/m87/README.md) built the detection for connected repositories only. A new customer without a GitHub connection meets the gap first.
+
+## Unblocked 2026-12-31 (verified finding)
+
+- **Gate:** `pin must carry 2db7db74cf`. The pin `8f3f6ddb2044` (`54ed4263ed`) carries it (`git merge-base --is-ancestor`), and its `deploy` job ended in success at 12:19Z. It moved both the dashboard's image and the one bex-api runs.
+- **Left:** w3-routine/m835/t006 only. Its walk found the definition of done to hold, so the milestone closed the same day.
