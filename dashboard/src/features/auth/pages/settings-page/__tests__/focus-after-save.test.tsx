@@ -190,10 +190,10 @@ describe("disconnecting an account", () => {
   });
 
   it("that is refused leaves the focus on its button", async () => {
-    kratos(flow(LINKED), 400);
+    const submitted = kratos(flow(LINKED), 400);
     open();
     await userEvent.click(account("unlink", "github")!);
-    await waitFor(() => expect(account("unlink", "github")).toBeDisabled());
+    await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
     await waitFor(() => expect(account("unlink", "github")).toHaveFocus());
   });
 });
