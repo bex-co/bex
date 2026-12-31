@@ -198,8 +198,7 @@ func (s *Service) resolvePublicBlueprintCommit(ctx context.Context, src publicBl
 // redirect: GitLab sends a repository it does not show to its sign-in page.
 // A 404 answers as the contents API's not-found does.
 func (s *Service) readPublicBlueprintFile(ctx context.Context, src publicBlueprintSource, commitSHA, filePath string) (string, error) {
-	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	status, body, err := getRawBlueprintFile(ctx, s.anonymousGitClient(noRedirect), src.rawPrefix+commitSHA+"/"+escapeRepoPath(filePath))
+	status, body, err := getRawBlueprintFile(ctx, s.anonymousGitClient(noPublicGitRedirect), src.rawPrefix+commitSHA+"/"+escapeRepoPath(filePath))
 	switch {
 	case err != nil:
 		return "", fmt.Errorf("github: %s raw file: %w", src.host, err)

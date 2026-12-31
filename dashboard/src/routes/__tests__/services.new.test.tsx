@@ -2763,6 +2763,22 @@ describe("NewServicePage runtime of the repository", () => {
     expect(asked).toHaveLength(1);
   });
 
+  // w3-routine/358: which other hosts are read is bex-api's to say.
+  it.each([
+    "https://gitlab.com/acme/platform/api",
+    "https://bitbucket.org/acme/api",
+  ])("starts on the runtime of %s too", async (repo) => {
+    const asked = holdRepoRuntimes(client);
+    const { paste } = await publicTab();
+    await paste(repo);
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toMatchObject({ repo, branch: null, rootDir: null });
+    act(() => asked[0].answer("go"));
+    await waitFor(() =>
+      expect(values()).toEqual(["Go", "go build -o app .", "./app"]),
+    );
+  });
+
   it("gives a slow answer to no other repository, and each one its own", async () => {
     const asked = holdRepoRuntimes(client);
     const { paste } = await publicTab();

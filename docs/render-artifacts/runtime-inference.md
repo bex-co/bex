@@ -28,4 +28,13 @@ Because Render's multi-manifest ranking remains server-side and unpublished, bex
 
 Since w3-routine/m835 (2026-12-31) both create forms ask, on both of their repository tabs, and a public repository no connection covers has an answer as well. bex reads it without the GitHub App: a HEAD for each manifest on GitHub's raw CDN, all at once within the probe's five seconds, on the branch given or on the one the Git advertisement names. The conservative rule is the same. One read without an answer makes the whole result unknown, since the missing manifest could be the one that decides.
 
+Since w3-routine/358 (2026-12-31) a public repository on gitlab.com or bitbucket.org has an answer too, under the same rule and time limit. How each is asked follows what it allows an anonymous client, whose budget every workspace shares, on that day:
+
+| Host | Asked | Allowed, from one address |
+| --- | --- | --- |
+| gitlab.com | one GraphQL question for the eight manifests | 240 an hour for GraphQL alone; 60 an hour for the web pages and REST together ([limits](https://docs.gitlab.com/user/gitlab_com/rate_limits/)) |
+| bitbucket.org | a HEAD for each on `/raw/<ref>/<file>` | 60 an hour for the API ([limits](https://support.atlassian.com/bitbucket-cloud/docs/api-request-limits/)); none is given for an anonymous raw file, 5,000 an hour with an account |
+
+Neither answers for a repository it does not show, private or missing alike. GitLab's GraphQL does not follow a moved project's old path, as a clone does, so that one is unknown.
+
 The operation remains dashboard-only GraphQL. Render's corresponding operation is private dashboard GraphQL, and its public REST API and MCP server do not publish a runtime-inference contract. Adding public REST or MCP adapters would invent a surface rather than close a Render parity gap.

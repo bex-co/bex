@@ -1092,14 +1092,23 @@ type RepoTreeProbe struct {
 
 type repoTreeTarget struct {
 	workspaceID string
-	owner       string
+	owner       string // of a github.com repository, as repo is
 	repo        string
-	branch      string // "" is the repository's default branch
+	elsewhere   publicBlueprintSource // a gitlab.com or bitbucket.org repository's, else zero
+	branch      string                // "" is the repository's default branch
 	rootDir     string
 }
 
 func (t repoTreeTarget) cacheKey() string {
-	return strings.Join([]string{t.workspaceID, t.owner, t.repo, t.branch, t.rootDir}, "\x00")
+	return strings.Join([]string{t.workspaceID, t.repository(), t.branch, t.rootDir}, "\x00")
+}
+
+// repository names the target's repository with its host.
+func (t repoTreeTarget) repository() string {
+	if t.elsewhere.host != "" {
+		return t.elsewhere.host + "/" + t.elsewhere.path
+	}
+	return "github.com/" + t.owner + "/" + t.repo
 }
 
 func (s *Service) repoTreeTarget(ctx context.Context, repoURL, branch, rootDir string) (repoTreeTarget, bool, error) {
@@ -1107,24 +1116,25 @@ func (s *Service) repoTreeTarget(ctx context.Context, repoURL, branch, rootDir s
 	if problem := store.RootDirProblem(rootDir); problem != "" {
 		return repoTreeTarget{}, false, fmt.Errorf("%w: rootDir %s", core.ErrBadRequest, problem)
 	}
-	owner, repo, ok := githubOwnerRepo(repoURL)
 	branch = strings.TrimSpace(branch)
-	if !ok || (branch != "" && !core.ValidGitRefName(branch)) {
+	if branch != "" && !core.ValidGitRefName(branch) {
 		return repoTreeTarget{}, false, nil
 	}
-	return repoTreeTarget{
-		workspaceID: s.WorkspaceOrDefault(ctx),
-		owner:       owner,
-		repo:        repo,
-		branch:      branch,
-		rootDir:     rootDir,
-	}, true, nil
+	target := repoTreeTarget{workspaceID: s.WorkspaceOrDefault(ctx), branch: branch, rootDir: rootDir}
+	var ok bool
+	if target.owner, target.repo, ok = githubOwnerRepo(repoURL); ok {
+		return target, true, nil
+	}
+	var err error
+	target.elsewhere, err = parsePublicBlueprintSource(repoURL)
+	return target, err == nil, nil // any other host is never asked
 }
 
 // ProbeRepoTree returns the immediate files at rootDir on branch ("" for the
 // default one) of a github.com repository: through ownerID's connection for its
-// account, else as anyone reads a public one (RepoTreeProbe). Developer and up,
-// like ListRepos and ListBranches. Expected probe failures collapse to Unknown
+// account, else as anyone reads a public one (RepoTreeProbe). A gitlab.com or
+// bitbucket.org repository is read the second way only. Developer and up, like
+// ListRepos and ListBranches. Expected probe failures collapse to Unknown
 // so transport adapters never need to understand GitHub's rate-limit or
 // contents dialect, and a private repository no connection covers answers as a
 // missing one does.
@@ -1146,7 +1156,7 @@ func (s *Service) ProbeRepoTree(ctx context.Context, ownerID, repoURL, branch, r
 func (s *Service) probeRepoTree(ctx context.Context, target repoTreeTarget) (RepoTreeProbe, error) {
 	ctx, cancel := context.WithTimeout(ctx, repoTreeProbeTimeout)
 	defer cancel()
-	if s.configured() {
+	if target.elsewhere.host == "" && s.configured() {
 		row, err := s.Store.GetGitConnectionByOwner(ctx, target.workspaceID, target.owner)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return RepoTreeProbe{}, err

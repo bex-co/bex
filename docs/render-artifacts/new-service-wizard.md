@@ -76,7 +76,7 @@ Read in Render's public bundle, in the chunks the next section names, not seen s
 | Read again | New Service: on leaving Root Directory, for its folder and the branch. New Build Source: never | both forms: when the branch or Root Directory has settled |
 | Left alone | a later suggestion changes nothing once the customer set the language, a command or the publish path | the same, with Dockerfile Path |
 | Another language by hand | brings its sample commands, except for a command the customer typed | the same, but no Start Command crosses between a native runtime and Docker, whose field is the Docker Command |
-| Repositories | GitHub, GitLab and Bitbucket, connected or public | GitHub, connected or public ([w3-routine/358](../../.pm/w3-routine/358.md)) |
+| Repositories | GitHub, GitLab and Bitbucket, connected or public | GitHub, connected or public; GitLab and Bitbucket, public (w3-routine/358) |
 
 A URL is typed into bex's page rather than confirmed with **Connect**, so bex asks once it has settled, and about a pasted link to a branch or folder only when it has read which part names the branch. The question is GraphQL only: in Render's REST API and MCP server the caller names the runtime.
 

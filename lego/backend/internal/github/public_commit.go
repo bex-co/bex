@@ -78,8 +78,7 @@ func (s *Service) lookupPublicHostCommit(ctx context.Context, repoURL, ref strin
 		return cachedPublicCommit{}
 	}
 	return s.memoPublicCommit(ctx, "commit-api:"+endpoint, func(ctx context.Context) (cachedPublicCommit, time.Duration) {
-		noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		status, body, err := getRawBlueprintFile(ctx, s.anonymousGitClient(noRedirect), endpoint)
+		status, body, err := getRawBlueprintFile(ctx, s.anonymousGitClient(noPublicGitRedirect), endpoint)
 		switch {
 		case err != nil:
 			log.Printf("github: %s commit lookup had no answer: %v", host, err)

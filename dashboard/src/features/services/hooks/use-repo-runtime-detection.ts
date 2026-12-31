@@ -14,8 +14,9 @@ function gitRuntime(value: string | null | undefined): GitRuntime | null {
 }
 
 /**
- * Best-effort runtime inference for one folder of a GitHub repository, a
- * connected or a public one; an empty branch is its default one.
+ * Best-effort runtime inference for one folder of a repository: a connected
+ * one, or a public one on GitHub, GitLab or Bitbucket. An empty branch is its
+ * default one.
  *
  * A repository picked from the list is asked about at once (`picked`), and
  * anything typed once it has settled: each question is a read of the

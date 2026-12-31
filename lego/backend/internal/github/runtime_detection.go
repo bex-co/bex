@@ -17,11 +17,16 @@ limitations under the License.
 package github
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"path"
+	"strings"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -49,8 +54,7 @@ const dockerManifest = "Dockerfile"
 // unknown is safer than silently choosing an undocumented language precedence.
 //
 // Render reads more: its repoSuggestion falls back to the repository's
-// languages (repoSuggestion.languages), and it reads GitLab and Bitbucket too.
-// Both are unknown here.
+// languages (repoSuggestion.languages), which are unknown here.
 var nativeRuntimeManifests = []runtimeManifest{
 	{name: "go.mod", runtime: "go"},
 	{name: "package.json", runtime: "node"},
@@ -91,45 +95,151 @@ func DetectRuntime(entries []RepoTreeEntry) RuntimeDetection {
 	return detection
 }
 
-// publicRepoManifests answers which runtime manifests a public github.com
-// repository has in target's folder, as anyone reads it: one HEAD each on
-// GitHub's raw CDN, all at once, after the Git advertisement when target names
-// no branch. Neither spends api.github.com's anonymous 60 req/h/IP, which every
-// workspace shares (w6/185).
+// publicRepoManifests answers which runtime manifests a public repository has
+// in target's folder, as anyone reads it, spending no budget that other reads
+// of its host need and every workspace shares (w6/185, w3-routine/358):
 //
-// It answers none unless every read was an answer: a manifest the CDN did not
+//   - github.com: a HEAD each on its raw CDN, after the Git advertisement when
+//     target names no branch. api.github.com allows 60 requests an hour.
+//   - gitlab.com: one GraphQL question for all of them. GraphQL has 240
+//     requests an hour of its own, and everything else but Git shares 60
+//     (https://docs.gitlab.com/user/gitlab_com/rate_limits/).
+//   - bitbucket.org: a HEAD each on its raw files. Its API allows 60 requests
+//     an hour, which the commit lookups of deploys need (publicHostCommitURL).
+//
+// It answers none unless every read was an answer: a manifest the host did not
 // speak for (a timeout, a 429) could be the one that decides the runtime. A
 // private repository and a missing one have none alike.
 func (s *Service) publicRepoManifests(ctx context.Context, target repoTreeTarget) []RepoTreeEntry {
-	branch := target.branch
-	if branch == "" {
-		branch = s.readPublicGitHead(ctx, githubPublicAdvertisementURL(target.owner, target.repo)).branch
-		if !core.ValidGitRefName(branch) {
-			return nil
+	files := []string{path.Join(target.rootDir, dockerManifest)}
+	for _, manifest := range nativeRuntimeManifests {
+		files = append(files, path.Join(target.rootDir, manifest.name))
+	}
+	var found []string
+	var err error
+	switch target.elsewhere.host {
+	case "gitlab.com":
+		found, err = gitlabFiles(ctx, s.anonymousGitClient(noPublicGitRedirect), target.elsewhere.path, target.branch, files)
+	case "bitbucket.org":
+		ref := "HEAD"
+		if target.branch != "" {
+			ref = "refs/heads/" + target.branch
 		}
-	}
-	entries := make([]RepoTreeEntry, 1+len(nativeRuntimeManifests))
-	entries[0].Name = dockerManifest
-	for i, manifest := range nativeRuntimeManifests {
-		entries[1+i].Name = manifest.name
-	}
-	client := s.anonymousGitClient(publicGitRedirect)
-	group, ctx := errgroup.WithContext(ctx)
-	for i := range entries {
-		group.Go(func() error {
-			file := rawContentURL(target.owner, target.repo, "refs/heads/"+branch, path.Join(target.rootDir, entries[i].Name))
-			found, err := publicFileExists(ctx, client, file)
-			if found {
-				entries[i].Type = "file"
+		// Its names are lowercase, and it redirects any other spelling.
+		prefix := strings.ToLower(target.elsewhere.rawPrefix) + escapeRepoPath(ref) + "/"
+		found, err = publicFiles(ctx, s.anonymousGitClient(noPublicGitRedirect), files, func(file string) string {
+			return prefix + escapeRepoPath(file)
+		})
+	default:
+		branch := target.branch
+		if branch == "" {
+			branch = s.readPublicGitHead(ctx, githubPublicAdvertisementURL(target.owner, target.repo)).branch
+			if !core.ValidGitRefName(branch) {
+				return nil
 			}
+		}
+		found, err = publicFiles(ctx, s.anonymousGitClient(publicGitRedirect), files, func(file string) string {
+			return rawContentURL(target.owner, target.repo, "refs/heads/"+branch, file)
+		})
+	}
+	if err != nil {
+		log.Printf("github: runtime manifests of public %q had no answer: %v", target.repository(), err)
+		return nil
+	}
+	entries := make([]RepoTreeEntry, len(found))
+	for i, file := range found {
+		entries[i] = RepoTreeEntry{Name: path.Base(file), Type: "file"}
+	}
+	return entries
+}
+
+// publicFiles answers which of files exist at the URL each has, asked for all
+// at once.
+func publicFiles(ctx context.Context, client *http.Client, files []string, urlOf func(file string) string) ([]string, error) {
+	exists := make([]bool, len(files))
+	group, ctx := errgroup.WithContext(ctx)
+	for i, file := range files {
+		group.Go(func() (err error) {
+			exists[i], err = publicFileExists(ctx, client, urlOf(file))
 			return err
 		})
 	}
 	if err := group.Wait(); err != nil {
-		log.Printf("github: runtime manifests of public %s/%s had no answer: %v", target.owner, target.repo, err)
-		return nil
+		return nil, err
 	}
-	return entries
+	var found []string
+	for i, file := range files {
+		if exists[i] {
+			found = append(found, file)
+		}
+	}
+	return found, nil
+}
+
+const (
+	gitlabGraphQLURL = "https://gitlab.com/api/graphql"
+	// maxGitLabFilesAnswer is far past gitlabFilesQuery's answer: a path and a
+	// mode for each file asked about.
+	maxGitLabFilesAnswer = 64 << 10
+	// No $branch is the default one. HEADS keeps a tag of the same name out.
+	gitlabFilesQuery = `query($project: ID!, $branch: String, $files: [String!]!) {
+  project(fullPath: $project) {
+    repository { blobs(ref: $branch, refType: HEADS, paths: $files) { nodes { path mode } } }
+  }
+}`
+)
+
+// gitlabFiles answers which of files a public gitlab.com project has on branch
+// ("" for its default one). A project it does not show, private or missing,
+// has none.
+func gitlabFiles(ctx context.Context, client *http.Client, project, branch string, files []string) ([]string, error) {
+	variables := map[string]any{"project": project, "files": files}
+	if branch != "" {
+		variables["branch"] = branch
+	}
+	question, err := json.Marshal(map[string]any{"query": gitlabFilesQuery, "variables": variables})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gitlabGraphQLURL, bytes.NewReader(question))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var answer struct {
+		Data *struct {
+			Project struct {
+				Repository struct {
+					Blobs struct {
+						Nodes []struct{ Path, Mode string }
+					}
+				}
+			}
+		}
+		Errors []struct{}
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxGitLabFilesAnswer)).Decode(&answer); err != nil {
+		return nil, err
+	}
+	if answer.Data == nil || len(answer.Errors) != 0 {
+		return nil, errors.New("GraphQL errors")
+	}
+	var found []string
+	for _, node := range answer.Data.Project.Repository.Blobs.Nodes {
+		// A folder and a submodule are listed too, by their Git modes.
+		if strings.HasPrefix(node.Mode, "100") || node.Mode == "120000" {
+			found = append(found, node.Path)
+		}
+	}
+	return found, nil
 }
 
 // publicFileExists asks for a file's headers alone. Any answer but the file or
@@ -160,10 +270,11 @@ func (s *Service) runtimeDetectionMemo() *core.TTLCache[RuntimeDetection] {
 	return s.runtimeDetectionCache
 }
 
-// DetectRepoRuntime combines the authorized GitHub probe with the pure
-// heuristic, for a connected repository or a public one; an empty branch is
-// the default one. Probe failures and unrecognized trees intentionally return
-// an empty verdict without a transport error so the wizard remains manual.
+// DetectRepoRuntime combines the authorized probe with the pure heuristic, for
+// a connected GitHub repository or a public one on GitHub, GitLab or Bitbucket;
+// an empty branch is the default one. Probe failures and unrecognized trees
+// intentionally return an empty verdict without a transport error so the wizard
+// remains manual.
 func (s *Service) DetectRepoRuntime(ctx context.Context, ownerID, repoURL, branch, rootDir string) (RuntimeDetection, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if err := s.Authorize(ctx, repoReadRelation); err != nil {

@@ -302,6 +302,11 @@ func publicGitRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+// noPublicGitRedirect hands a redirect back as the answer. The web pages of
+// gitlab.com and bitbucket.org send a repository they do not show to sign in,
+// and that page answers 200.
+func noPublicGitRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 // publicGitAnswer is one anonymous advertisement GET: the host's status and
 // media type, and for a 200 at most maxPublicGitAdvertisement+1 body bytes.
 type publicGitAnswer struct {
