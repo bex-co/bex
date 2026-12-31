@@ -1,20 +1,20 @@
 # w8-routine · m1002 — A static site's PNG and JPEG images go out recompressed, and as WebP to a browser that takes it, as on Render
 
-**Worker:** worker8 **Goal:** a site's images weigh on bex what they weigh on Render, with nothing for the customer to set. **Status:** todo
+**Worker:** worker8 **Goal:** a site's images weigh on bex what they weigh on Render, with nothing for the customer to set. **Status:** blocked (t001 to t005, t008 and t009 done; t006 waits for a production pin)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Render's rules for a static site's images are read and recorded | 45m | — |
-| [t002](t002.md) | An encoder is chosen and measured on real images | 45m | — |
-| [t003](t003.md) | A publish stores each image's smaller forms beside the site | 1h | t001, t002 |
-| [t004](t004.md) | The static server answers with the form the request takes | 1h | t001, t003 |
-| [t005](t005.md) | ADR029 and the ledger carry the rules and what is left | 30m | t004 |
+| [t001](done/t001.md) | Render's rules for a static site's images are read and recorded — **DONE** | 45m | — |
+| [t002](done/t002.md) | An encoder is chosen and measured on real images — **DONE** | 45m | — |
+| [t003](done/t003.md) | A publish stores each image's smaller forms beside the site — **DONE** | 1h | t001, t002 |
+| [t004](done/t004.md) | The static server answers with the form the request takes — **DONE** | 1h | t001, t003 |
+| [t005](done/t005.md) | ADR029 and the ledger carry the rules and what is left — **DONE** | 30m | t004 |
 | [t006](t006.md) | Production is walked beside Render | 45m | t005 |
 | [t007](t007.md) | Render parity | 30m | t006 |
-| [t008](t008.md) | Simplify | 20m | t007 |
-| [t009](t009.md) | Test coverage | 30m | t007 |
+| [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
 | [t010](t010.md) | Closeout | 10m | t008, t009 |
 
 ## Definition of done
@@ -57,22 +57,26 @@ The eight images of public sites weigh 3,733,490 bytes on bex and 566,756 on Ren
 
 ## Where it goes on bex
 
-- The publish Job already encodes beside the upload: the `variants` step (`lego/operator/cmd/static-variants`), a container of its own with no store credential, bounded in time and bytes, stores Brotli and gzip forms of large files under the revision's `.encoded/` prefix ([ADR029](../../../docs/ADR029-static-sites.md) § Publish-time variants above 8 MiB). Images fit the same shape.
+- The publish Job already encodes beside the upload: the `variants` step (`lego/operator/cmd/static-variants`), a container of its own with no store credential, bounded in time and bytes, stores Brotli and gzip forms of large files under the revision's `.encoded/` prefix ([ADR029](../../../../docs/ADR029-static-sites.md) § Publish-time variants above 8 MiB). Images fit the same shape.
 - `staticserver.Precompressed` picks the files, `VariantPath` names them, and `storedVariant` reads them through the server's cache, fetch gate and singleflight. Today the choice is by `Accept-Encoding` alone.
 - Go's standard library and `golang.org/x/image` read WebP and write none, so t002 picks an encoder.
+
+## Shipped (2026-12-31)
+
+`5f4c021231`: t001 to t005, t008 and t009. What was unverified below is read, or listed as unread, in [static-site-images.md](../../../../docs/render-artifacts/static-site-images.md).
 
 ## Unverified
 
 - GIF, animated images, very large ones, CMYK or 16-bit ones, and what a header rule's `Cache-Control: no-transform` does.
-- A custom domain on Render, and a web service with edge caching on. A web service without it is not touched: `httpbin.onrender.com/image/png` is passed on as the app wrote it ([edge-headers.md](../../../docs/render-artifacts/edge-headers.md)).
+- A custom domain on Render, and a web service with edge caching on. A web service without it is not touched: `httpbin.onrender.com/image/png` is passed on as the app wrote it ([edge-headers.md](../../../../docs/render-artifacts/edge-headers.md)).
 - Whether Render bills a site's bandwidth by the smaller form. bex meters the bytes it sends, so a customer's metered bandwidth falls with this.
 
 ## Source + Goal linkage
 
 - **Source:** routine `cli-qa`, sweep `7f3c`, 2026-12-31: it built public repositories that Render serves, by the bex CLI from the same commit, and compared the answers. Pages, scripts and stylesheets were the same byte for byte wherever the build's variables were. The images were not.
 - **Severity:** minor. Every image shows; it weighs 1.5 to 14 times what it weighs on Render.
-- **Already known:** [edge-headers.md](../../../docs/render-artifacts/edge-headers.md) and ADR029 record that bex sends no Polish headers. No record says the images themselves are smaller.
-- **Not the CDN decision:** [w4/742](../../w4/blocked/742.md) asks the user about a CDN in front of static sites. This needs none. If the user puts Cloudflare there, its Polish could take this over.
+- **Already known:** [edge-headers.md](../../../../docs/render-artifacts/edge-headers.md) and ADR029 record that bex sends no Polish headers. No record says the images themselves are smaller.
+- **Not the CDN decision:** [w4/742](../../../w4/blocked/742.md) asks the user about a CDN in front of static sites. This needs none. If the user puts Cloudflare there, its Polish could take this over.
 - **Goal linkage:** ADR008 § Render parity first.
 - **Expected outcome:** a page with photos loads on bex with about the bytes it takes on Render.
 - **Why now:** a site moved from Render gets heavier without a word, and its owner pays for the bytes.
