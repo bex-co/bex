@@ -54,10 +54,10 @@ import (
 //   - method: bounded to the HTTP methods bex registers; anything else folds to
 //     "other" (a client may send any valid token).
 //   - status: the response code as written, and 500 for a request whose handler
-//     panicked, whatever it had written. A REST request whose caller hung up
-//     before an unclassified error was written reads 499
-//     (core.StatusClientClosedRequest, w37/078), apart from the 5xx of a
-//     failure, as Traefik's edge counts it.
+//     panicked, whatever it had written. A REST request, and one on any
+//     surface still in the auth gate, that ended because its caller hung up
+//     reads 499 (core.WriteHangUp), apart from the 5xx of a failure, as
+//     Traefik's edge counts it.
 //   - GraphQL operation: the document's first top-level field, and only when
 //     apiActions (api_actions.go) lists it;
 //     everything else, including an anonymous or unparseable document, is

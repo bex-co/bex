@@ -1327,12 +1327,19 @@ func (b *Base) checkAuthz(ctx context.Context, relation, object string) error {
 	return b.keyCeiling(ctx, id, relation, object, b.Authz.Check)
 }
 
-// authzUnavailable is the refusal of a check that could not be made, its cause
-// logged unless the caller went away: then no one was refused and nothing is down.
+// authzUnavailable is the refusal of an OpenFGA check that could not be made.
 func authzUnavailable(ctx context.Context, err error) error {
-	if !CallerCanceled(ctx, err) {
-		log.Printf("core: authorization unavailable: %v", err)
+	return checkUnavailable(ctx, "authorization", err)
+}
+
+// checkUnavailable is the refusal of a check that could not be made, its cause
+// logged under the name of what was checked unless the caller went away: then
+// no one was refused and nothing is down.
+func checkUnavailable(ctx context.Context, checked string, err error) error {
+	if CallerCanceled(ctx, err) {
+		return errAuthzAbandoned
 	}
+	log.Printf("core: %s unavailable: %v", checked, err)
 	return ErrAuthzUnavailable
 }
 
@@ -2813,8 +2820,7 @@ func (b *Base) requireMember(ctx context.Context, id Identity, tenantID string) 
 		if sqlDataException(err) {
 			return ErrForbidden // the store refused the value itself: no such workspace to be a member of
 		}
-		log.Printf("core: workspace membership unavailable: %v", err)
-		return ErrAuthzUnavailable
+		return checkUnavailable(ctx, "workspace membership", err)
 	}
 	if !member {
 		return ErrForbidden

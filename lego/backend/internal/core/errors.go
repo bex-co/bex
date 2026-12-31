@@ -154,6 +154,10 @@ var (
 	// ErrAuthzUnavailable is returned when a wired authorization checker cannot be
 	// consulted — requests fail closed (503), never pass through.
 	ErrAuthzUnavailable = Unavailable("authorization service unavailable")
+	// errAuthzAbandoned is ErrAuthzUnavailable, text included, for a check that
+	// ended because its caller went away. It is context.Canceled too, so
+	// WriteErr answers it as the hang-up it is (w37/100).
+	errAuthzAbandoned error = &sentenceErr{sentinel: errors.Join(ErrAuthzUnavailable, context.Canceled), msg: ErrAuthzUnavailable.Error()}
 	// ErrUsageUnavailable is returned by the usage verb when the store isn't
 	// wired (BEX_CP_DB_URI unset); adapters surface it as 503.
 	ErrUsageUnavailable = Unavailable("usage unavailable")

@@ -25,9 +25,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/tenancy"
@@ -228,6 +232,147 @@ func TestOnboardingFaultIsOneAnswerOnEverySurface(t *testing.T) {
 			} else if w.Body.String() != first {
 				t.Errorf("%s %s body %s differs from %s", credential, surface, w.Body.String(), first)
 			}
+		}
+	}
+}
+
+// onboardFunc is an onboarding a test scripts.
+type onboardFunc func(ctx context.Context) error
+
+func (f onboardFunc) EnsureTenant(ctx context.Context, _, _ string) (string, error) {
+	return "tea-1", f(ctx)
+}
+
+// revocationsFunc is a revocation store whose read a test scripts.
+type revocationsFunc func(ctx context.Context) error
+
+func (revocationsFunc) BumpOAuthRevocation(context.Context, string, string) error { return nil }
+
+func (f revocationsFunc) OAuthRevokedAt(ctx context.Context, _, _ string) (time.Time, bool, error) {
+	return time.Time{}, false, f(ctx)
+}
+
+// w37/100: a caller that left while the gate still checked who it was, or
+// onboarded it, was logged as a fault of Ory's or the store's and counted as a
+// 503, which BexApiOriginHighErrorRate reads: 16 times in a day on production,
+// all log streams a browser opened and closed. It is not logged and is counted
+// under 499, on every surface. A dependency that fails after the caller left,
+// and a cancellation under a caller that still waits, are still logged 503s.
+func TestACallerThatLeavesTheGateIsNoFault(t *testing.T) {
+	logged := captureLog(t)
+	// The gate's dependencies call these, and each case sets what they do.
+	var onSession func()
+	var onRevocations, onOnboard func(ctx context.Context) error
+	kratos := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		onSession()
+		_, _ = w.Write([]byte(`{"identity":{"id":"identity-1","traits":{"email":"ada@example.com"}}}`))
+	}))
+	t.Cleanup(kratos.Close)
+
+	reg := prometheus.NewRegistry()
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{
+		Onboard: onboardFunc(func(ctx context.Context) error {
+			return tenancy.StepFailed(tenancy.StepTombstone, tenancy.DepStore, onOnboard(ctx))
+		}),
+	})
+	srv.HydraAdminURL, srv.KratosURL = fakeHumanHydra(t).URL, kratos.URL
+	srv.OAuthPlatformClients = []string{"platform-cli"}
+	srv.OAuthRevocations = revocationsFunc(func(ctx context.Context) error { return onRevocations(ctx) })
+	srv.OriginMetrics = NewOriginMetrics(reg)
+	h := srv.OriginMetrics.Middleware(buildHandler(t, srv))
+
+	var leave context.CancelFunc
+	// A store read ends with its context, as pgx's does.
+	read := func(ctx context.Context) error { return ctx.Err() }
+	leaveThenRead := func(ctx context.Context) error {
+		leave()
+		return read(ctx)
+	}
+	session, bearer := [2]string{"Cookie", "ory_kratos_session=live"}, [2]string{"Authorization", "Bearer " + testToken}
+	type surfaceCall struct{ surface, method, path, body string }
+	graphQL := surfaceCall{surfaceGraphQL, http.MethodPost, "/graphql", `{"query":"{ services { name } }"}`}
+	calls := []surfaceCall{
+		{surfaceREST, http.MethodGet, "/v1/logs/subscribe", ""},
+		graphQL,
+		{surfaceMCP, http.MethodPost, "/mcp", `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`},
+	}
+	count := func(surface string, status int) float64 {
+		labels := map[string]string{"surface": surface, "status": strconv.Itoa(status)}
+		if !hasSample(gatherSamples(t, reg), "bex_api_http_requests_total", labels) {
+			return 0
+		}
+		return counterValue(t, reg, "bex_api_http_requests_total", labels)
+	}
+	reset := func() {
+		leave = func() {}
+		onSession, onRevocations, onOnboard = func() {}, read, read
+		logged.Reset()
+	}
+	send := func(ctx context.Context, call surfaceCall, credential [2]string) int {
+		r := httptest.NewRequestWithContext(ctx, call.method, call.path, strings.NewReader(call.body))
+		r.Header.Set(credential[0], credential[1])
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	// The gate holds the bearer's introspection from here on, so a request that
+	// carries it asks the revocation store first.
+	reset()
+	send(context.Background(), graphQL, bearer)
+
+	for _, c := range []struct {
+		name       string
+		credential [2]string
+		set        func()
+		want       int
+		line       string // the line a 503 leaves
+	}{
+		{"leaves during the session check", session, func() { onSession = func() { leave() } }, core.StatusClientClosedRequest, ""},
+		{"leaves during the revocation check", bearer, func() { onRevocations = leaveThenRead }, core.StatusClientClosedRequest, ""},
+		{"leaves during onboarding", session, func() { onOnboard = leaveThenRead }, core.StatusClientClosedRequest, ""},
+		{"leaves, then the revocation store fails", bearer,
+			func() { onRevocations = func(context.Context) error { leave(); return errStoreReset } },
+			http.StatusServiceUnavailable, "auth: auth upstream unavailable"},
+		{"leaves, then onboarding fails", session,
+			func() { onOnboard = func(context.Context) error { leave(); return errStoreReset } },
+			http.StatusServiceUnavailable, "auth: tenant onboarding unavailable"},
+		{"waits while the revocation check is canceled", bearer,
+			func() { onRevocations = func(context.Context) error { return context.Canceled } },
+			http.StatusServiceUnavailable, "auth: auth upstream unavailable"},
+		{"waits while onboarding is canceled", session,
+			func() { onOnboard = func(context.Context) error { return context.Canceled } },
+			http.StatusServiceUnavailable, "auth: tenant onboarding unavailable"},
+	} {
+		for _, call := range calls {
+			t.Run(c.name+"/"+call.surface, func(t *testing.T) {
+				reset()
+				var ctx context.Context
+				ctx, leave = context.WithCancel(context.Background())
+				defer leave()
+				c.set()
+				hangUps, faults := count(call.surface, core.StatusClientClosedRequest), count(call.surface, http.StatusServiceUnavailable)
+				if got := send(ctx, call, c.credential); got != c.want {
+					t.Errorf("answered %d, want %d", got, c.want)
+				}
+				if c.line == "" && logged.Len() != 0 {
+					t.Errorf("logged:\n%s", logged)
+				}
+				if !strings.Contains(logged.String(), c.line) {
+					t.Errorf("logged %q, want %q", logged, c.line)
+				}
+				if c.want == core.StatusClientClosedRequest {
+					hangUps++
+				} else {
+					faults++
+				}
+				if got := count(call.surface, core.StatusClientClosedRequest); got != hangUps {
+					t.Errorf("%v 499s counted, want %v", got, hangUps)
+				}
+				if got := count(call.surface, http.StatusServiceUnavailable); got != faults {
+					t.Errorf("%v 503s counted, want %v", got, faults)
+				}
+			})
 		}
 	}
 }

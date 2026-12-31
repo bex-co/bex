@@ -19,6 +19,9 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -368,6 +371,64 @@ type failingMembers struct {
 }
 
 func (f failingMembers) IsMember(context.Context, Identity, string) (bool, error) {
+	return false, f.err
+}
+
+// w37/100: a membership or OpenFGA check that ended because the request's
+// caller went away is still a refusal, but it is not logged as an outage, and
+// REST answers it 499. A store that fails, and a cancellation under a caller
+// that still waits, are logged and answered 503.
+func TestACheckItsCallerAbandonedIsNoOutage(t *testing.T) {
+	waiting := WithIdentity(context.Background(), Identity{Subject: "user", Method: "session"})
+	gone, leave := context.WithCancel(waiting)
+	leave()
+	canceled := fmt.Errorf("read: %w", context.Canceled)
+	for _, c := range []struct {
+		name   string
+		ctx    context.Context
+		err    error
+		status int
+	}{
+		{"a caller that left", gone, canceled, StatusClientClosedRequest},
+		{"a cancellation while the caller waits", waiting, canceled, http.StatusServiceUnavailable},
+		{"an outage after the caller left", gone, errors.New("connection refused"), http.StatusServiceUnavailable},
+	} {
+		for check, call := range map[string]func() error{
+			"workspace membership": func() error {
+				_, err := (&Base{Workspace: failingMembers{fakeWorkspace{"user": "tea-own"}, c.err}}).resolveWorkspace(WithWorkspace(c.ctx, "tea-x"))
+				return err
+			},
+			"authorization": func() error {
+				return (&Base{Authz: failingChecker{c.err}}).checkAuthz(c.ctx, RelCanView, WorkspaceObject("tea-x"))
+			},
+		} {
+			t.Run(c.name+"/"+check, func(t *testing.T) {
+				logged := captureLog(t)
+				err := call()
+				if !errors.Is(err, ErrAuthzUnavailable) || err.Error() != ErrAuthzUnavailable.Error() {
+					t.Errorf("refused with %v, want %v", err, ErrAuthzUnavailable)
+				}
+				want := "core: " + check + " unavailable: " + c.err.Error() + "\n"
+				if c.status == StatusClientClosedRequest {
+					want = ""
+				}
+				if got := logged(); got != want {
+					t.Errorf("logged %q, want %q", got, want)
+				}
+				w := httptest.NewRecorder()
+				AnswerHangUps(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { WriteErr(w, err) })).
+					ServeHTTP(w, httptest.NewRequestWithContext(c.ctx, http.MethodGet, "/v1/services", nil))
+				if w.Code != c.status {
+					t.Errorf("answered %d, want %d", w.Code, c.status)
+				}
+			})
+		}
+	}
+}
+
+type failingChecker struct{ err error }
+
+func (f failingChecker) Check(context.Context, string, string, string) (bool, error) {
 	return false, f.err
 }
 

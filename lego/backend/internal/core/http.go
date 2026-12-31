@@ -385,6 +385,10 @@ func WriteErr(w http.ResponseWriter, err error) {
 		WriteJSON(w, http.StatusServiceUnavailable, body)
 		return
 	}
+	if hungUp(w, err) {
+		WriteHangUp(w)
+		return
+	}
 	code := ErrorStatus(err)
 	msg := restMessage(err)
 	status, text, routeSentence := notFoundAnswer(w, err)
@@ -417,14 +421,6 @@ func WriteErr(w http.ResponseWriter, err error) {
 	// Every classified (public) error keeps its intended, safe message. The
 	// GraphQL surface shares IsPublicError so the two answer identically.
 	if !IsPublicError(err) {
-		// A request its caller hung up on is no failure of bex-api's
-		// (w37/078): nothing is logged, and its 499 keeps it out of the 5xx
-		// bex_api_http_requests_total counts for a failure, as GraphQL's
-		// canceled outcome does (w37/055).
-		if hungUp(w, err) {
-			WriteErrStatus(w, StatusClientClosedRequest, clientClosedRequestMessage)
-			return
-		}
 		log.Printf("bex-api: internal error: %v", err)
 		WriteErrStatus(w, http.StatusInternalServerError, "internal error")
 		return
@@ -490,12 +486,18 @@ func notFoundAnswer(w http.ResponseWriter, err error) (int, string, bool) {
 	return 0, "", false
 }
 
-// StatusClientClosedRequest is what WriteErr answers a request whose caller
-// hung up before the answer (AnswerHangUps): nginx's 499, which Traefik, bex's
-// edge, records for the same request. Nobody reads it.
+// StatusClientClosedRequest is what a request whose caller hung up before the
+// answer gets (WriteHangUp): nginx's 499, which Traefik, bex's edge, records
+// for the same request. Nobody reads it.
 const StatusClientClosedRequest = 499
 
-const clientClosedRequestMessage = "client closed request"
+// WriteHangUp answers a request that ended because its caller hung up
+// (CallerCanceled). That is no failure of bex-api's (w37/078): it is not
+// logged, and the 499 keeps it out of the 5xx bex_api_http_requests_total
+// counts for a failure, as GraphQL's canceled outcome does (w37/055).
+func WriteHangUp(w http.ResponseWriter) {
+	WriteErrStatus(w, StatusClientClosedRequest, "client closed request")
+}
 
 // hangUpWriter carries the context of the request it answers to WriteErr,
 // forwarding Flush and Unwrap as codeFilterWriter does.
@@ -505,9 +507,9 @@ type hangUpWriter struct {
 }
 
 // AnswerHangUps lets WriteErr tell a request's caller hanging up from a
-// failure: an unclassified error that is the request's own cancellation
-// (CallerCanceled) is answered StatusClientClosedRequest and not logged. Any
-// other error, a context.Canceled while the caller still waits included, is
+// failure: an error that is the request's own cancellation (CallerCanceled) is
+// answered StatusClientClosedRequest and not logged. Any other error, a
+// context.Canceled while the caller still waits included, is answered and
 // logged as before. bex-api wraps every REST request (w37/078).
 func AnswerHangUps(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

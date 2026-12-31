@@ -466,6 +466,8 @@ func (a *oryAuth) middleware(next http.Handler) http.Handler {
 			// Shed before the upstream call: the caller is spending more
 			// authentication work than its source is budgeted for.
 			writeAuthOverloaded(w, r)
+		case core.CallerCanceled(r.Context(), err):
+			core.WriteHangUp(w)
 		case err != nil: // Ory unreachable/broken — fail closed, honestly
 			logGateFailure(r, "auth upstream unavailable", credential.kind, err)
 			core.WriteErrStatus(w, http.StatusServiceUnavailable, "auth upstream unavailable")
@@ -490,6 +492,10 @@ func (a *oryAuth) middleware(next http.Handler) http.Handler {
 					var coded *core.CodedError
 					if errors.As(err, &coded) {
 						core.WriteErr(w, err)
+						return
+					}
+					if core.CallerCanceled(ctx, err) {
+						core.WriteHangUp(w)
 						return
 					}
 					logGateFailure(r, "tenant onboarding unavailable", id.Method, err)
