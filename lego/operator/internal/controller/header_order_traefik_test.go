@@ -719,7 +719,9 @@ func (orderSite) Resolve(host string) (staticserver.Site, bool) {
 // as one just fetched, and port 80's redirect with no Vary and its length to
 // every HEAD (w8-routine/580). A file reads MISS once under each host, port and
 // path the edge passes on (w8-routine/581), and its 304 in an order that tells
-// a fetched copy from a stored one (w8-routine/583). Opt-in: needs Docker.
+// a fetched copy from a stored one (w8-routine/583). The Vary of a rewrite's 502
+// is one Cloudflare adds, which it spells Vary (w8-routine/597), and bex.70 fails
+// it. Opt-in: needs Docker.
 func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of a static site's answers on the deployed Traefik build")
@@ -807,11 +809,11 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		{"the empty 200 to an Upgrade", tlsBase, request("GET /%ff HTTP/1.1", "Upgrade: foo\r\n"),
 			slices.Concat(empty, []string{"Last-Modified", "Rndr-Id", "Accept-Ranges", "cf-cache-status", "Server", "CF-RAY"})},
 		// A rewrite whose destination gives no answer (w8-routine/595), whose
-		// Vary Render spells so.
+		// Vary is Cloudflare's own and reads so (w8-routine/597).
 		{"a rewrite's 502", tlsBase, request("GET /gone/x HTTP/1.1", ""),
-			[]string{"Date", "Content-Length", "Connection", "vary", "rndr-id", "x-render-routing", "cf-cache-status", "Server", "CF-RAY"}},
+			[]string{"Date", "Content-Length", "Connection", "Vary", "rndr-id", "x-render-routing", "cf-cache-status", "Server", "CF-RAY"}},
 		{"a rewrite's 502 to a HEAD", tlsBase, request("HEAD /gone/x HTTP/1.1", ""),
-			[]string{"Date", "Connection", "rndr-id", "x-render-routing", "cf-cache-status", "vary", "Server", "CF-RAY"}},
+			[]string{"Date", "Connection", "rndr-id", "x-render-routing", "cf-cache-status", "Vary", "Server", "CF-RAY"}},
 		{"a rewrite's 502 to an Upgrade", tlsBase, request("GET /gone/x HTTP/1.1", "Upgrade: foo\r\n"),
 			[]string{"Date", "Content-Length", "Connection", "Rndr-Id", "X-Render-Routing", "cf-cache-status", "Server", "CF-RAY"}},
 		// Port 80's redirect.
