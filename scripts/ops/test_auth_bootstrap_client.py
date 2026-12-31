@@ -14,7 +14,7 @@ client on the forum's own host, which the dashboard stamps profile claims for,
 and which a run without its secret leaves out while it seeds the rest.
 
 OpsClientsTest keeps each ops client's callback off the domains that serve
-tenants' pages (docs/ADR088-platform-observability-ui.md §2).
+tenants' pages (ADR088 §2).
 
 SecretsStayOffArgvTest runs it with a stub kubectl and a curl that records its
 argv, on the default path (a port-forward) and with HYDRA_ADMIN_URL: each
