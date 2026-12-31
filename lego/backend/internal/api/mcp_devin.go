@@ -821,6 +821,7 @@ const (
 	pyDictType
 	pyModelType
 	pyUnionType
+	pyJSONObjectType
 )
 
 type pySchemaField struct {
@@ -846,7 +847,26 @@ var (
 	pyStrSchema  = &pySchema{kind: pyStrType}
 	pyIntSchema  = &pySchema{kind: pyIntType}
 	pyBoolSchema = &pySchema{kind: pyBoolType}
+	// pyJSONObject is the generated wire models' JSONObject, whose values are
+	// of a type that names itself (JSONValue), which pydantic holds to its
+	// depth limit.
+	pyJSONObject       = &pySchema{kind: pyJSONObjectType}
+	pyJSONObjectOrNone = pyNullable(pyJSONObject)
 )
+
+// pydanticDepthLimit is how many levels pydantic-core reads of a value of a
+// type that names itself, and writes of a value of any type, before its
+// recursion guard ends it: the value the first, and each it holds, a scalar
+// too, one level below (read live on mcp.deepwiki.com on 2026-12-30,
+// w37/104).
+const pydanticDepthLimit = 256
+
+// nestsWithin reports a value of at most depth levels, itself the first.
+func (v *pyValue) nestsWithin(depth int) bool {
+	past := func(held *pyValue) bool { return !held.nestsWithin(depth - 1) }
+	return depth > 0 && !slices.ContainsFunc(v.items, past) &&
+		!slices.ContainsFunc(v.keys, func(key string) bool { return past(v.byKey[key]) })
+}
 
 func (s *pySchema) holds(v *pyValue) bool {
 	if v.kind == pyNone && (s.nullable || s.kind == pyAnyType) {
@@ -893,6 +913,8 @@ func (s *pySchema) holds(v *pyValue) bool {
 			}
 		}
 		return true
+	case pyJSONObjectType:
+		return v.kind == pyDict && v.nestsWithin(pydanticDepthLimit)
 	}
 	return slices.ContainsFunc(s.members, func(m *pySchema) bool { return m.holds(v) })
 }

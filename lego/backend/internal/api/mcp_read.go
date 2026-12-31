@@ -407,7 +407,7 @@ func mcpGoReadsNotification(params json.RawMessage) bool {
 // mcpGoRead is a served request as mcp-go reads it.
 type mcpGoRead struct {
 	// fault is encoding/json's refusal, "" when mcp-go reads the request, or
-	// bex's own of a call it cannot hand the go-sdk whole (mcpGoSDKMaxDepth).
+	// bex's own of a call it cannot hand the go-sdk whole (mcpGoSDKParams).
 	fault string
 	// canonical reports a message the go-sdk reads as mcp-go does: jsonrpc,
 	// id, method and params each once and under its own name, with no other
@@ -437,12 +437,29 @@ var mcpGoSDKFields = map[string][]string{
 // mcpGoSDKMaxDepth is how deep the go-sdk lets a message nest objects and
 // arrays, itself the first (its internal/json defaultMaxDepth, which no option
 // changes). It refuses a deeper one with a plain-text 400, where mcp-go reads
-// up to encoding/json's own 10,000. bex hands the go-sdk such a request with
-// null in place of each value past the bound (w37/103): no tool reads one that
-// deep, but in an input that takes any JSON object (mcpJSONInputs), which
-// null would change. A call of one of those tools, none of them Render's, is
-// refused when its arguments nest past the bound.
+// up to encoding/json's own 10,000 (w37/103), and Devin's 2026-07-28 entry up
+// to pyJSONDepthLimit (w37/104).
 const mcpGoSDKMaxDepth = 1000
+
+// mcpGoSDKParams are a request's params as bex hands them to the go-sdk, with
+// null in place of each value nested past mcpGoSDKMaxDepth: no tool reads one
+// that deep, but in an input that takes any JSON object (mcpJSONInputs), which
+// null would change. It reports false for a call of a tool with such an input,
+// none of them Render's, whose arguments nest past the bound: bex refuses it.
+func mcpGoSDKParams(params json.RawMessage) (json.RawMessage, bool) {
+	// params are the message's second level, and a call's arguments its third.
+	within, past := mcpWithinDepth(params, mcpGoSDKMaxDepth-1)
+	if !past {
+		return params, true
+	}
+	var call struct {
+		Name      string
+		Arguments json.RawMessage
+	}
+	_ = json.Unmarshal(params, &call)
+	_, cut := mcpWithinDepth(call.Arguments, mcpGoSDKMaxDepth-2)
+	return within, !cut || mcpJSONInputs[call.Name] == nil
+}
 
 // mcpWithinDepth is raw, a JSON value, with null in place of each object and
 // array nested more than depth deep in it, and whether it held one.
@@ -550,17 +567,11 @@ func readMCPGo(method string, message json.RawMessage) mcpGoRead {
 	}
 	read.params = value.encode(paramsShape)
 	if _, past := mcpWithinDepth(message, mcpGoSDKMaxDepth); past {
-		var call struct {
-			Name      string
-			Arguments json.RawMessage
-		}
-		_ = json.Unmarshal(read.params, &call)
-		// params are the message's second level, and a call's arguments its third.
-		if _, cut := mcpWithinDepth(call.Arguments, mcpGoSDKMaxDepth-2); cut && mcpJSONInputs[call.Name] != nil {
+		params, whole := mcpGoSDKParams(read.params)
+		if !whole {
 			return mcpGoRead{fault: "json: exceeded maximum nesting depth of " + strconv.Itoa(mcpGoSDKMaxDepth)}
 		}
-		read.canonical = false
-		read.params, _ = mcpWithinDepth(read.params, mcpGoSDKMaxDepth-1)
+		read.canonical, read.params = false, params
 	}
 	return read
 }

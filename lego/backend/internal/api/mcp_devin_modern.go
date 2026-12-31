@@ -39,6 +39,10 @@ import (
 //
 //   - on tools/call, prompts/get and resources/read, a requestState that is
 //     not null: -32602 "Invalid or expired requestState" (request_state.py);
+//   - on server/discover, a _meta the version-free model holds that nests
+//     past pydanticDepthLimit: 200 -32603 "Internal server error", since
+//     FastMCP writes the params out again before the kernel reads them
+//     (low_level.py _run_discover_mw; w37/104);
 //   - a method 2026-07-28 does not define, initialize, ping,
 //     logging/setLevel and resources/subscribe among them: -32601 "Method
 //     not found", the method as data;
@@ -67,11 +71,11 @@ var devinModernParams = func() map[string]*pySchema {
 	levels := pyLiteralOf("alert", "critical", "debug", "emergency", "error", "info", "notice", "warning")
 	meta := pyReq("_meta", pyModelOf(
 		pyReq(mcp.MetaKeyClientCapabilities, pyModelOf(
-			pyOpt("elicitation", pyNullable(pyModelOf(pyOpt("form", pyDictOrNone), pyOpt("url", pyDictOrNone)))),
-			pyOpt("experimental", pyNullable(pyDictOf(pyDictOf(pyAnySchema)))),
-			pyOpt("extensions", pyNullable(pyDictOf(pyDictOf(pyAnySchema)))),
+			pyOpt("elicitation", pyNullable(pyModelOf(pyOpt("form", pyJSONObjectOrNone), pyOpt("url", pyJSONObjectOrNone)))),
+			pyOpt("experimental", pyNullable(pyDictOf(pyJSONObject))),
+			pyOpt("extensions", pyNullable(pyDictOf(pyJSONObject))),
 			pyOpt("roots", pyDictOrNone),
-			pyOpt("sampling", pyNullable(pyModelOf(pyOpt("context", pyDictOrNone), pyOpt("tools", pyDictOrNone)))),
+			pyOpt("sampling", pyNullable(pyModelOf(pyOpt("context", pyJSONObjectOrNone), pyOpt("tools", pyJSONObjectOrNone)))),
 		)),
 		pyOpt(mcp.MetaKeyClientInfo, pyNullable(pyModelOf(
 			pyOpt("description", pyStrOrNone), pyOpt("icons", pyIcons), pyReq("name", pyStrSchema),
@@ -189,6 +193,8 @@ func answerDevinModernRequest(w http.ResponseWriter, message *pyValue) (mcpServe
 	switch {
 	case slices.Contains(devinStatefulMethods, method) && devinStatefulRequest(params):
 		return answer(nil, devinExpiredRequestState)
+	case method == "server/discover" && devinPingModel.holds(params) && !params.byKey["_meta"].nestsWithin(pydanticDepthLimit):
+		return answer(nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "Internal server error"})
 	case !defined:
 		return answer(nil, devinMethodNotFound(method))
 	case !wire.holds(params):
@@ -206,13 +212,23 @@ func answerDevinModernRequest(w http.ResponseWriter, message *pyValue) (mcpServe
 		if refusal != nil {
 			return answer(nil, refusal)
 		}
-		served := request.message.served(read)
-		if !json.Valid(served.body) {
+		if !json.Valid(read.params) {
 			// A NaN or an Infinity in an input that takes any JSON, which
 			// json.loads reads and no number can stand in for (devinStandIns).
 			writeMCPGoError(w, http.StatusBadRequest, nil, jsonrpc.CodeParseError, "request body is not valid json", nil)
 			return mcpServed{}, false
 		}
+		within, whole := mcpGoSDKParams(read.params)
+		if !whole {
+			// Devin's server would hand the tool such arguments whole. They are
+			// refused as it refuses params its models do not hold, unless the
+			// endpoint does not serve the tool, which is all their answer says.
+			if _, serves := mcpToolsets[ToolsetCloudAgents][params.byKey["name"].text]; serves {
+				return answer(nil, devinInvalidParams)
+			}
+		}
+		read.params = within
+		served := request.message.served(read)
 		served.devin, served.modernID = true, devinModernID(id)
 		return served, true
 	}

@@ -229,6 +229,145 @@ func TestMCPDevinModernTools(t *testing.T) {
 	}
 }
 
+// nestedJSON is a value of levels arrays and objects by turns, leaf in the
+// innermost, or nothing when it is "".
+func nestedJSON(levels int, leaf string) string {
+	value := leaf
+	for i := range levels {
+		if i%2 == 0 {
+			value = "[" + value + "]"
+		} else {
+			value = `{"a":` + value + `}`
+		}
+	}
+	return value
+}
+
+// A request at the 2026-07-28 entry is served however deep it nests, up to
+// what Python's json.loads reads, where the go-sdk refuses one past 1,000
+// (mcpGoSDKMaxDepth), but in the two places Devin's server refuses it: a
+// client capability the wire model holds as a JSON object, past 256 levels
+// of it, and the _meta of a server/discover, past 256 of it, a scalar being a
+// level of its own. Each answer was read live on mcp.deepwiki.com on
+// 2026-12-30 (w37/104).
+func TestMCPDevinModernNestedRequests(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	h := srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)
+	const (
+		version  = `"io.modelcontextprotocol/protocolVersion":"2026-07-28"`
+		caps     = `"io.modelcontextprotocol/clientCapabilities":`
+		meta     = `"_meta":{` + version + `,` + caps + `{}}`
+		info     = `"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"bex","version":"0.1.0"}}`
+		refusal  = `400 {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}`
+		internal = `200 {"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"Internal server error"}}`
+		parse    = `400 {"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error"},"id":null}`
+		unknown  = `200 {"jsonrpc":"2.0","id":1,"result":{"content":[{"text":"Unknown tool: 'no_such'","type":"text"}],"isError":true,"resultType":"complete",` + info + `}}`
+		prompts  = `200 {"jsonrpc":"2.0","id":1,"result":{"cacheScope":"private","prompts":[],"resultType":"complete","ttlMs":0,` + info + `}}`
+	)
+	discovery := `200 {"jsonrpc":"2.0","id":1,"result":` + string(devinModernDiscovery) + `}`
+	send := func(method, name, params, member string) string {
+		rec := postMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":{`+params+`}`+member+`}`, modernHeader(method, name))
+		return strconv.Itoa(rec.Code) + " " + rec.Body.String()
+	}
+	for _, c := range []struct {
+		method, name, params, member string // @ is the nested value
+		above                        int    // the levels it is in
+		want                         string
+		most                         int // the deepest message answered so, an empty array innermost
+		past                         string
+	}{
+		{"tools/call", "no_such", `"name":"no_such","arguments":{"x":@},` + meta, "", 3, unknown, pyJSONDepthLimit, parse},
+		{"tools/call", "no_such", `"name":"no_such","_meta":{` + version + `,` + caps + `{},"x":@}`, "", 3, unknown, pyJSONDepthLimit, parse},
+		{"tools/call", "no_such", `"name":"no_such","_meta":{` + version + `,` + caps + `{"x":@}}`, "", 4, unknown, pyJSONDepthLimit, parse},
+		{"tools/call", "no_such", `"name":"no_such","_meta":{` + version + `,` + caps + `{"roots":{"x":@}}}`, "", 5, unknown, pyJSONDepthLimit, parse},
+		{"tools/call", "no_such", `"name":"no_such","x":@,` + meta, "", 2, unknown, pyJSONDepthLimit, parse},
+		{"tools/call", "no_such", `"name":"no_such",` + meta, `,"x":@`, 1, unknown, pyJSONDepthLimit, parse},
+		{"tools/call", "no_such", `"name":"no_such","_meta":{` + version + `,` + caps + `{"experimental":{"e":{"x":@}}}}`, "", 6, unknown, 261, refusal},
+		{"tools/call", "no_such", `"name":"no_such","_meta":{` + version + `,` + caps + `{"extensions":{"e":{"x":@}}}}`, "", 6, unknown, 261, refusal},
+		{"tools/call", "no_such", `"name":"no_such","_meta":{` + version + `,` + caps + `{"elicitation":{"form":{"x":@}}}}`, "", 6, unknown, 261, refusal},
+		{"tools/call", "no_such", `"name":"no_such","_meta":{` + version + `,` + caps + `{"elicitation":{"url":{"x":@}}}}`, "", 6, unknown, 261, refusal},
+		{"tools/call", "no_such", `"name":"no_such","_meta":{` + version + `,` + caps + `{"sampling":{"context":{"x":@}}}}`, "", 6, unknown, 261, refusal},
+		{"tools/call", "no_such", `"name":"no_such","_meta":{` + version + `,` + caps + `{"sampling":{"tools":{"x":@}}}}`, "", 6, unknown, 261, refusal},
+		{"prompts/list", "", `"_meta":{` + version + `,` + caps + `{},"x":@}`, "", 3, prompts, pyJSONDepthLimit, parse},
+		{"server/discover", "", `"_meta":{` + version + `,` + caps + `{},"x":@}`, "", 3, discovery, 258, internal},
+		{"server/discover", "", `"_meta":{` + version + `,` + caps + `{"experimental":{"e":{"x":@}}}}`, "", 6, discovery, 258, internal},
+		{"server/discover", "", `"x":@,` + meta, "", 2, discovery, pyJSONDepthLimit, parse},
+		// What FastMCP cannot write out again it answers before the wire model
+		// refuses the client info, and after the version-free model refuses
+		// the progress token.
+		{"server/discover", "", `"_meta":{` + version + `,` + caps + `{},"io.modelcontextprotocol/clientInfo":{},"x":@}`, "", 3, refusal, 258, internal},
+		{"server/discover", "", `"_meta":{` + version + `,` + caps + `{},"progressToken":{},"x":@}`, "", 3, refusal, pyJSONDepthLimit, parse},
+	} {
+		answer := func(depth int, leaf string) string {
+			value := nestedJSON(depth-c.above, leaf)
+			return send(c.method, c.name, strings.Replace(c.params, "@", value, 1), strings.Replace(c.member, "@", value, 1))
+		}
+		for _, depth := range []int{c.above + 1, 257, mcpGoSDKMaxDepth, mcpGoSDKMaxDepth + 1, 5000, pyJSONDepthLimit, c.most, c.most + 1, pyJSONDepthLimit + 1} {
+			want := c.want
+			switch {
+			case depth > pyJSONDepthLimit:
+				want = parse
+			case depth > c.most:
+				want = c.past
+			}
+			if got := answer(depth, ""); got != want {
+				t.Errorf("%s %.120s%s, %d deep = %.300s, want Devin's %.300s", c.method, c.params, c.member, depth, got, want)
+			}
+		}
+		if c.most == pyJSONDepthLimit {
+			continue
+		}
+		for depth, want := range map[int]string{c.most - 1: c.want, c.most: c.past} {
+			if got := answer(depth, "1"); got != want {
+				t.Errorf("%s %.120s, a number %d deep = %.300s, want Devin's %.300s", c.method, c.params, depth, got, want)
+			}
+		}
+	}
+
+	// A tool the endpoint serves answers as it answers the rest.
+	for name, params := range map[string]string{
+		"list_workspaces":     `"arguments":{},"_meta":{` + version + `,` + caps + `{},"progressToken":"p","x":@}`,
+		"list_agent_sessions": `"arguments":{"tag":@},` + meta,
+		"get_agent_session":   `"arguments":{"id":"x","nope":@},` + meta,
+	} {
+		call := func(levels int) string {
+			return send("tools/call", name, `"name":"`+name+`",`+strings.Replace(params, "@", nestedJSON(levels, ""), 1), "")
+		}
+		want := call(1)
+		if !strings.HasPrefix(want, `200 {"jsonrpc":"2.0","id":1,"result":{`) {
+			t.Fatalf("%s = %.300s, want a result", name, want)
+		}
+		if got := call(5001); got != want { // an array, as at 1
+			t.Errorf("%s holding a value 5,001 deep = %.300s, want what it answers one 1 deep, %.300s", name, got, want)
+		}
+	}
+
+	// An input that takes any JSON object would keep null in place of what was
+	// sent, so its tool is not called past the go-sdk's bound.
+	for tool, paths := range mcpJSONInputs {
+		_, serves := mcpToolsets[ToolsetCloudAgents][tool]
+		for _, path := range paths {
+			call := func(depth int, leaf string) string {
+				value := `{"const":` + nestedJSON(depth-3-len(path), leaf) + `}`
+				for _, name := range slices.Backward(path) {
+					value = `{"` + name + `":` + value + `}`
+				}
+				return send("tools/call", tool, `"name":"`+tool+`","arguments":`+value+`,`+meta, "")
+			}
+			within, past, want := call(mcpGoSDKMaxDepth, ""), call(mcpGoSDKMaxDepth+1, ""), refusal
+			if !serves {
+				want = strings.Replace(unknown, "no_such", tool, 1)
+			}
+			if !strings.HasPrefix(within, `200 {"jsonrpc":"2.0","id":1,"result":{`) || past != want {
+				t.Errorf("%s %v 1,000 deep = %.300s,\n want a result; 1,001 deep = %.300s,\n want %s", tool, path, within, past, want)
+			}
+			if got := call(mcpGoSDKMaxDepth+1, "NaN"); !strings.Contains(got, `"code":-32700,"message":"request body is not valid json"`) {
+				t.Errorf("%s %v holding NaN 1,001 deep = %.300s, want the parse error it answers at any depth", tool, path, got)
+			}
+		}
+	}
+}
+
 // handshakeToolNames are the tools /mcp/cloud-agents lists in a session in
 // 2025-06-18.
 func handshakeToolNames(t *testing.T, srv *Server) []string {
