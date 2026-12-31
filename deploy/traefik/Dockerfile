@@ -418,6 +418,14 @@
 # nothing there; and takes a host in brackets that is no address as one the edge
 # does not serve (w8-routine/589).
 #
+# patches/0053-net-http-answer-a-request-line-or-a-host-the-edge-refuses-as-its-line-ends-as-render-s-edge-does.patch
+# answers a request line or a Host Cloudflare's front refuses as its line ends,
+# and a method, a scheme, a host, a version, or a NUL in a field, at the byte
+# that has the front refuse it, where the server waited for the header; and a
+# header with no Host, or a Content-Length that is none, and TRACE ahead of an
+# unknown transfer coding's 501 page, which waits for a declared body
+# (w8-routine/592).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
